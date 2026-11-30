@@ -61,6 +61,9 @@ EXPORT_PANELS: tuple[tuple[str, str, tuple[tuple[str, str, str], ...]], ...] = (
         ('site_classes', 'Points lost per site type (Legacy, eMOCN, NNS)', FOCUS_OPERATORS),
         ('sites', 'Sites to review', FOCUS_OPERATORS),
         ('stretches', 'Route stretches', FOCUS_OPERATORS))),
+    # The Route Comparison tab (an optional step, see scoring_route_comparison): exported when the Saved Scoring has it on.
+    ('route_comparison', 'Route Comparison', (
+        ('routes', 'Where two campaigns drove (one slide per operator)', FOCUS_OPERATORS),)),
     # The documents of the Methodology Impact tab (see scoring_impact_exports).
     ('impact', 'Methodology Impact', (
         ('changes', 'What changed in the methodology', ALL_OPERATORS),
@@ -71,9 +74,6 @@ EXPORT_PANELS: tuple[tuple[str, str, tuple[tuple[str, str, str], ...]], ...] = (
         ('areas', 'Impact per Region, Cluster and City', ALL_OPERATORS),
         ('gap', 'Impact on the GAP Analysis', ALL_OPERATORS),
         ('points', 'Impact on the Points Lost', ALL_OPERATORS))),
-    # The Route Comparison tab (an optional step, see scoring_route_comparison): exported when the Saved Scoring has it on.
-    ('route_comparison', 'Route Comparison', (
-        ('routes', 'Where two campaigns drove (one slide per operator)', FOCUS_OPERATORS),)),
 )
 
 

@@ -169,7 +169,7 @@
     encodeURIComponent(document.body.dataset.authenticatedUser || 'anonymous'),
     encodeURIComponent(root.dataset.scoringWorkspaceId || 'unknown'),
   ].join(':');
-  const resultTabNames = new Set(['summary', 'charts', 'scoring', 'geographical-areas', 'trends', 'nns', 'gap', 'points', 'impact', 'route']);
+  const resultTabNames = new Set(['summary', 'charts', 'scoring', 'geographical-areas', 'trends', 'nns', 'gap', 'points', 'route', 'impact']);
   function readScoringViewState() {
     try {
       const stored = JSON.parse(window.sessionStorage.getItem(scoringViewStorageKey) || 'null');
@@ -13284,8 +13284,8 @@
     areas: {step: 4, title: 'Country Areas', eyebrow: 'Country Areas tab only', color: 'areas', scope: true},
     trends: {step: 5, title: 'Scoring Trends', eyebrow: 'Scoring Trends tab only', color: 'trends'},
     nns: {step: 6, title: 'NNS Break-down', eyebrow: 'NNS Break-down tab only', color: 'nns'},
-    impact: {step: 7, title: 'Methodology Impact', eyebrow: 'Methodology Impact tab only', color: 'impact'},
-    route: {step: 8, title: 'Route Comparison', eyebrow: 'Route Comparison tab only', color: 'route'},
+    route: {step: 7, title: 'Route Comparison', eyebrow: 'Route Comparison tab only', color: 'route'},
+    impact: {step: 8, title: 'Methodology Impact', eyebrow: 'Methodology Impact tab only', color: 'impact'},
   };
   let configOpenBlock = null;
   let configBefore = null;

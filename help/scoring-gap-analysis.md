@@ -30,8 +30,8 @@ guide:scoring-gap-analysis.md
 | <span class="guide-sub">↳ Find where and why points are lost</span> | <span class="guide-sub">↳ [Points Lost](#points-lost)</span> |
 | <span class="guide-sub">↳ Follow the scoring across campaigns</span> | <span class="guide-sub">↳ [Scoring Trends](#scoring-trends)</span> |
 | <span class="guide-sub">↳ Score each city and road with its NNS sites</span> | <span class="guide-sub">↳ [NNS Break-down](#nns-break-down)</span> |
-| <span class="guide-sub">↳ Compare two methodologies on the same tests</span> | <span class="guide-sub">↳ [Methodology Impact](#methodology-impact)</span> |
 | <span class="guide-sub">↳ See where two campaigns drove</span> | <span class="guide-sub">↳ [Route Comparison](#route-comparison)</span> |
+| <span class="guide-sub">↳ Compare two methodologies on the same tests</span> | <span class="guide-sub">↳ [Methodology Impact](#methodology-impact)</span> |
 | Leave calls out of the scoring | [Excluded Calls](#excluded-calls) |
 | Change the methodology and its KPIs | [Methodology](#methodology) |
 | <span class="guide-sub">↳ Use named methodologies and portable JSON</span> | <span class="guide-sub">↳ [Named methodologies and portable JSON](#named-methodologies-and-portable-json)</span> |
@@ -82,14 +82,15 @@ Everything happens in the **Scoring & GAP Analysis** panel, with the results bel
 | **4 Country Areas** | The areas of the Country Areas tab, always scored on the whole country |
 | **5 Trends** | Campaigns, Time split and areas of the Scoring Trends tab |
 | **6 NNS Break-down** | Campaigns, Regions and connecting roads of the NNS Break-down tab (off by default) |
-| **7 Methodology Impact** | Whether the Methodology Impact tab shows (off by default) |
-| **8 Route Comparison** | Whether the Route Comparison tab shows and the exports have it (off by default) |
+| **7 Route Comparison** | Whether the Route Comparison tab shows and the exports have it (off by default) |
+| **8 Methodology Impact** | Whether the Methodology Impact tab shows (off by default) |
 
 - **Environment** is not a block: it is a view option beside **Scoring** above the results, applied without calculating.
-- **Switching Country Areas or Trends off:** each card has a switch in its top right corner (on by default). Off, it is not calculated (with both off, the rows of the whole country are not read either), its card says *Off* and its tab hides from that scoring. When the same scoring with them on is already calculated and up to date, its result is used at once (without the tabs switched off), nothing is calculated again; switched on again, a part already calculated for the same scoring (the Favourite Scoring with the other part off, up to date) is taken from it and only the other part is calculated. See [Country Areas & Scoring Trends](#country-areas-scoring-trends).
+- **Switching Country Areas or Trends off:** each card has a switch in its top right corner (on by default), and its block the same one. Off, it is not calculated (with both off, the rows of the whole country are not read either), its card says *Off* and its tab hides from that scoring. When the same scoring with them on is already calculated and up to date, its result is used at once (without the tabs switched off), nothing is calculated again; switched on again, a part already calculated for the same scoring (the Favourite Scoring with the other part off, up to date) is taken from it and only the other part is calculated. See [Country Areas & Scoring Trends](#country-areas-scoring-trends).
 - **NNS Break-down:** off by default; switched on with the switch of its card, it is calculated with the scoring and its tab shows (see [NNS Break-down](#nns-break-down)).
-- **Methodology Impact and Route Comparison:** off by default; switched on with the switch of their card, their tab shows and calculates in the background when it opens. They are calculated apart from the scoring: switching them on or off keeps the same Saved Scoring and its result, nothing is calculated again (see [Methodology Impact](#methodology-impact) and [Route Comparison](#route-comparison)).
-- **What each optional part shows:** the **i** beside the switch of the Country Areas, Trends and NNS Break-down cards opens a panel with what its tab shows, its settings and what to know.
+- **Route Comparison and Methodology Impact:** off by default; switched on with the switch of their card (or inside their block), their tab shows and calculates in the background when it opens. They are calculated apart from the scoring: switching them on or off keeps the same Saved Scoring and its result, nothing is calculated again (see [Methodology Impact](#methodology-impact) and [Route Comparison](#route-comparison)).
+- **Switch inside each block:** the blocks of the optional steps (4 to 8) have the same switch as their card at their top, in the colour of the step; both follow each other, and **Cancel** puts the switch back as it was.
+- **What each block does:** the **i** of every card (beside its switch on the optional ones) opens a panel with what it sets or what its tab shows, its settings and what to know.
 - **Layout:** on large screens steps 1–3 share the first row and the other cards go two per row, all the same width; one-line pills on phones and narrow windows.
 - **View:** Best Network or Most Reliable, NSA vs SA, NSA & SA charts and the KPI and GAP values, then **Report (PPT/Word)** with **Export this scoring** and **Custom report…** (see [Results exports](#results-exports)).
 
@@ -419,10 +420,10 @@ The title of every chart and table of the results tabs ends with three pills, so
 | [**Country Areas**](#country-areas) | The scoring Nationwide and per City, Cluster or Region, the locations ranked and each operator against the reference per location |
 | [**Scoring Trends**](#scoring-trends) | The Scoring Trend and the National & Country Areas Trends |
 | [**NNS Break-down**](#nns-break-down) | Each city and the connecting roads campaign by campaign with their NNS and eMOCN sites, and the latest campaign by city size and scenario (when switched on) |
-| [**Methodology Impact**](#methodology-impact) | What two methodologies change in the scoring, categories, KPIs, areas, GAPs and points lost of each operator (when switched on) |
 | [**Route Comparison**](#route-comparison) | Where two campaigns drove, operator by operator, and the stretches that differ most (when switched on) |
+| [**Methodology Impact**](#methodology-impact) | What two methodologies change in the scoring, categories, KPIs, areas, GAPs and points lost of each operator (when switched on) |
 
-- **Order:** the tabs always shown come first, then the optional ones (Country Areas, Scoring Trends, NNS Break-down, Methodology Impact, Route Comparison) in the order of their blocks; an optional tab switched off hides.
+- **Order:** the tabs always shown come first, then the optional ones (Country Areas, Scoring Trends, NNS Break-down, Route Comparison, Methodology Impact) in the order of their blocks: Methodology Impact is the last tab; an optional tab switched off hides.
 
 **Moving between tabs:**
 
@@ -717,9 +718,22 @@ The NNS Break-down tab scores each city and the connecting roads over several ca
   - **Projection:** each area and operator of the latest campaign over the financial years the Master Grid plans: the share of NNS sites once the planned sites up to that year are NNS, and the points of the year before plus the rise of that share times the NNS points minus the area points (cumulative); the same by the share of tests served by those sites; the reference operator growing its points by **Reference growth** a year, and the GAPs to it. Areas with fewer than 30 NNS tests are not projected. Each Region (and all the chosen Regions) comes first: its points today (as Country Areas) plus, each year, what the projections of its areas add, weighted as the methodology weighs them. It is not part of the PowerPoint and Word documents, so it has no Scoring Export Panels.
 - **Cost:** it reads the CDRs of its campaigns (about as long as a scoring of them); the same CDRs, methodology, options and Master Grid are taken from the cache of the workspace.
 
+### Route Comparison
+
+The Route Comparison tab shows where two campaigns drove, operator by operator, over OpenStreetMap: a stretch no longer driven or a new one changes the scoring even when the network does not. It is **off by default**; switch it on in block **7 Route Comparison** (the scoring is not calculated again).
+
+- **Choices:** **Campaign A** and **Campaign B**, any two campaigns of the workspace with Data, Voice and Speech CDRs (the latest campaign of the Saved Scoring and the one before it by default; the earlier one is always A), the **NR Mode** (NSA vs SA), the **Service** (all by default) and the **Cell size** (250 m by default, also 100 m, 500 m and 1 km). The **Operators** chips choose the maps (the Focus operators by default), one card per operator.
+- **The route in cells:** the tests (Data tests, Voice calls and Speech samples) at their start position, grouped in square cells of the chosen size, the same grid for both campaigns. Each cell is **Driven in both** (grey: the other campaign drove it or a cell next to it, since the tests of a road fall in neighbouring cells from one campaign to the other), **Only in A** (blue, no longer driven) or **Only in B** (orange, new). The legend sits inside each map (bottom left): a click on a part hides or shows it on every map, and its **Legend** header folds or unfolds it on every map (remembered on this browser). The screenshots and downloads of the map include it as shown.
+- **Cards:** the km of route of A and of B with their tests, the share **In common** (of every cell either campaign drove) and the km **Only in A** and **Only in B**. A cell stands for its side of road, so the km are an estimate of the route, not of the distance driven.
+- **Stretches that differ most:** the cells of one campaign only, by the City of their tests (else their Region), with km and tests, the longest first (up to 15, at least four cells each). A click zooms the map to the stretch.
+- **Map:** drag to move, the wheel to zoom, **+**, **−** and **Fit** (the whole route). A double-click or **⤢** opens a larger view over the whole screen but 2% on each side (a double-click there zooms in; <kbd>Esc</kbd> or a click outside closes it).
+- **Images:** the screenshot and download buttons of the map, in the larger view too, and of the card of each operator (see [Larger view, zoom and images](#larger-view-zoom-and-images)).
+- **Scope:** the CDRs of each campaign that the Saved Scoring uses (else those the campaign uses by itself), with its filters on the whole country (its Region, Cluster, City and Vendor filters aside); the operators the Operator Maps exclude are left out.
+- **Calculated once:** only when its tab opens, in the background (the tab shows how it goes); then it is read from `.cache/scoring` of the workspace until a CDR or the Operator Maps change. The cells of each CDR are kept too: another pair of campaigns, service or Saved Scoring with the same CDRs and filters only compares them, in seconds. Each calculation is registered in App Events.
+
 ### Methodology Impact
 
-**Methodology Impact** scores the same tests with two methodologies, so every difference comes from the methodology and none from the network. It is **off by default**; switch it on in block **7 Methodology Impact** (the scoring is not calculated again). It keeps the scope of the open Saved Scoring (NR Mode, filters, GAP reference) and follows the **Scoring**, **Environment** and **Operators** of the page; Break down by does not matter and every operator starts enabled.
+**Methodology Impact** scores the same tests with two methodologies, so every difference comes from the methodology and none from the network. It is **off by default**; switch it on in block **8 Methodology Impact** (the scoring is not calculated again). It keeps the scope of the open Saved Scoring (NR Mode, filters, GAP reference) and follows the **Scoring**, **Environment** and **Operators** of the page; Break down by does not matter and every operator starts enabled.
 
 **Choose what to compare:**
 
@@ -744,19 +758,6 @@ The NNS Break-down tab scores each city and the connecting roads over several ca
 
 - **Colours:** B − A, green gains and red losses, stronger when larger, with A and B below. A KPI or category one methodology lacks counts as **none** there, so differences add up. Long lists expand with **Show all N**; maps zoom like the others.
 - **Export to CSV** (every value of every panel and environment, maps included), **Export to PowerPoint** and **Export to Word** (the panels [Scoring Export Panels](workspace-config.md#scoring-export-panels) exports, for the Environment and Operators of the page, map areas of up to four operators per slide), in the theme of the page. These panels are only in this tab's documents, not in other Scoring documents or [Reporting](reporting.md).
-
-### Route Comparison
-
-The Route Comparison tab shows where two campaigns drove, operator by operator, over OpenStreetMap: a stretch no longer driven or a new one changes the scoring even when the network does not. It is **off by default**; switch it on in block **8 Route Comparison** (the scoring is not calculated again).
-
-- **Choices:** **Campaign A** and **Campaign B**, any two campaigns of the workspace with Data, Voice and Speech CDRs (the latest campaign of the Saved Scoring and the one before it by default; the earlier one is always A), the **NR Mode** (NSA vs SA), the **Service** (all by default) and the **Cell size** (250 m by default, also 100 m, 500 m and 1 km). The **Operators** chips choose the maps (the Focus operators by default), one card per operator.
-- **The route in cells:** the tests (Data tests, Voice calls and Speech samples) at their start position, grouped in square cells of the chosen size, the same grid for both campaigns. Each cell is **Driven in both** (grey: the other campaign drove it or a cell next to it, since the tests of a road fall in neighbouring cells from one campaign to the other), **Only in A** (blue, no longer driven) or **Only in B** (orange, new). The legend sits inside each map (bottom left): a click on a part hides or shows it on every map, and its **Legend** header folds or unfolds it on every map (remembered on this browser). The screenshots and downloads of the map include it as shown.
-- **Cards:** the km of route of A and of B with their tests, the share **In common** (of every cell either campaign drove) and the km **Only in A** and **Only in B**. A cell stands for its side of road, so the km are an estimate of the route, not of the distance driven.
-- **Stretches that differ most:** the cells of one campaign only, by the City of their tests (else their Region), with km and tests, the longest first (up to 15, at least four cells each). A click zooms the map to the stretch.
-- **Map:** drag to move, the wheel to zoom, **+**, **−** and **Fit** (the whole route). A double-click or **⤢** opens a larger view over the whole screen but 2% on each side (a double-click there zooms in; <kbd>Esc</kbd> or a click outside closes it).
-- **Images:** the screenshot and download buttons of the map, in the larger view too, and of the card of each operator (see [Larger view, zoom and images](#larger-view-zoom-and-images)).
-- **Scope:** the CDRs of each campaign that the Saved Scoring uses (else those the campaign uses by itself), with its filters on the whole country (its Region, Cluster, City and Vendor filters aside); the operators the Operator Maps exclude are left out.
-- **Calculated once:** only when its tab opens, in the background (the tab shows how it goes); then it is read from `.cache/scoring` of the workspace until a CDR or the Operator Maps change. The cells of each CDR are kept too: another pair of campaigns, service or Saved Scoring with the same CDRs and filters only compares them, in seconds. Each calculation is registered in App Events.
 
 ### Incomplete coverage and achievable scoring
 

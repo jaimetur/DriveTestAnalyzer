@@ -2090,6 +2090,19 @@
   .scoring-config-switch input { width: 1.1rem; height: 1.1rem; margin: .1rem 0 0; flex: 0 0 auto; }
   .scoring-config-switch span { display: grid; gap: .1rem; color: var(--muted); }
   .scoring-config-switch strong { color: var(--text); }
+  /* The switch of an optional step inside its block: the same switch as on its card, in the colour of the step. */
+  .scoring-config-switch.is-toggle { position: relative; align-items: center; }
+  .scoring-config-switch.is-toggle input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; }
+  .scoring-config-toggle { position: relative; flex: 0 0 auto; width: 2.1rem; height: 1.2rem; border-radius: 999px; background: #c3cad4; transition: background .15s; }
+  .scoring-config-toggle::after { content: ''; position: absolute; top: .15rem; left: .15rem; width: .9rem; height: .9rem; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform .15s; }
+  .scoring-config-switch.is-toggle input:checked + .scoring-config-toggle { background: var(--toggle-color, var(--brand)); }
+  .scoring-config-switch.is-toggle input:checked + .scoring-config-toggle::after { transform: translateX(.9rem); }
+  .scoring-config-switch.is-toggle input:focus-visible + .scoring-config-toggle { outline: 2px solid var(--brand-3); outline-offset: 2px; }
+  .scoring-config-switch.is-toggle[data-part="areas"] { --toggle-color: #6b3fb8; }
+  .scoring-config-switch.is-toggle[data-part="trends"] { --toggle-color: #1d8a5b; }
+  .scoring-config-switch.is-toggle[data-part="nns"] { --toggle-color: #0f766e; }
+  .scoring-config-switch.is-toggle[data-part="impact"] { --toggle-color: #a21caf; }
+  .scoring-config-switch.is-toggle[data-part="route"] { --toggle-color: #a16207; }
   [data-scoring-part-fields].is-part-off { opacity: .45; pointer-events: none; }
   .scoring-config-pill.is-off { background: repeating-linear-gradient(135deg,#fff,#fff 6px,#f4f5f7 6px,#f4f5f7 12px); }
   .scoring-config-pill.is-off .scoring-config-pill-value, .scoring-config-pill.is-off .scoring-config-card-line span { color: var(--muted); font-style: italic; }
@@ -2121,6 +2134,14 @@
   .scoring-config-pill-wrap.is-areas button.scoring-config-pill-info { color: #6b3fb8; }
   .scoring-config-pill-wrap.is-trends button.scoring-config-pill-info { color: #1d8a5b; }
   .scoring-config-pill-wrap.is-nns button.scoring-config-pill-info { color: #0f766e; }
+  .scoring-config-pill-wrap.is-impact button.scoring-config-pill-info { color: #a21caf; }
+  .scoring-config-pill-wrap.is-route button.scoring-config-pill-info { color: #a16207; }
+  .scoring-config-pill-wrap.is-setup button.scoring-config-pill-info { color: #3a4a63; }
+  .scoring-config-pill-wrap.is-context button.scoring-config-pill-info { color: #1f5fbf; }
+  .scoring-config-pill-wrap.is-split button.scoring-config-pill-info { color: #0d7c86; }
+  /* (Steps 1–3 have no switch: their i stands in the corner of the switch.) */
+  .scoring-config-pill-wrap.no-switch > button.scoring-config-pill { padding-right: 2.4rem; }
+  .scoring-config-pill-wrap.no-switch > button.scoring-config-pill-info { right: .55rem; }
   .scoring-part-info-dialog { width: min(46rem, calc(100vw - 2rem)); max-height: min(88vh, 52rem); padding: 0; border: 0; border-radius: 16px; box-shadow: 0 30px 80px rgba(16, 49, 74, .35); }
   .scoring-part-info-dialog[open] { display: flex; flex-direction: column; }
   .scoring-part-info-dialog::backdrop { background: rgba(10, 22, 34, .45); }
@@ -2140,10 +2161,16 @@
   .scoring-part-info-dialog[data-part="areas"] { --part-color: #6b3fb8; }
   .scoring-part-info-dialog[data-part="trends"] { --part-color: #1d8a5b; }
   .scoring-part-info-dialog[data-part="nns"] { --part-color: #0f766e; }
+  .scoring-part-info-dialog[data-part="impact"] { --part-color: #a21caf; }
+  .scoring-part-info-dialog[data-part="route"] { --part-color: #a16207; }
+  .scoring-part-info-dialog[data-part="setup"] { --part-color: #3a4a63; }
+  .scoring-part-info-dialog[data-part="context"] { --part-color: #1f5fbf; }
+  .scoring-part-info-dialog[data-part="split"] { --part-color: #0d7c86; }
   .scoring-config-pill-switch input:focus-visible + span { outline: 2px solid var(--brand-3); outline-offset: 2px; }
   @media(max-width:640px) { .scoring-config-pill-wrap { width: 100%; } }
   @media(min-width:1200px) {
     .scoring-config-pills > .scoring-config-pill-wrap { grid-column: span 3; }
+    .scoring-config-pills > .scoring-config-pill-wrap:is(.is-setup, .is-context, .is-split) { grid-column: span 2; }
     .scoring-config-pill-switch { top: .5rem; transform: none; }
     button.scoring-config-pill-info { top: .45rem; transform: none; }
   }
@@ -2426,8 +2453,8 @@
        Filters do not apply. #}
     <section class="scoring-config-section" data-scoring-config-section="areas" data-scoring-trends aria-labelledby="scoring-config-areas-title">
       <h3 class="scoring-config-section-title" id="scoring-config-areas-title">Country Areas</h3>
-      {# Switched off (with the switch of its card, which this hidden box follows), Country Areas is not calculated and its tab hides from the results. #}
-      <label class="scoring-config-switch" data-scoring-config-key="country_areas" hidden><input type="checkbox" data-scoring-country-areas-enabled checked> <span><strong>Include Country Areas</strong> Calculated with the scoring and shown in its own tab of the results; off, the tab hides and the scoring is quicker.</span></label>
+      {# Switched off (here or with the switch of its card: both follow each other), Country Areas is not calculated and its tab hides from the results. #}
+      <label class="scoring-config-switch is-toggle" data-part="areas" data-scoring-config-key="country_areas"><input type="checkbox" role="switch" data-scoring-country-areas-enabled checked><i class="scoring-config-toggle" aria-hidden="true"></i> <span><strong>Include Country Areas</strong> Calculated with the scoring and shown in its own tab of the results; off, the tab hides and the scoring is quicker.</span></label>
       <div class="scoring-picker scoring-area-summary" data-scoring-area-summary data-scoring-part-fields="country_areas">
         <div class="scoring-picker-head" title="Always the whole country: the Region, Cluster and City of the Context Filters do not apply"><strong>Areas of the country</strong><span>Whole country</span></div>
         <div class="scoring-area-grid">
@@ -2448,7 +2475,7 @@
     <section class="scoring-config-section" data-scoring-config-section="trends" aria-labelledby="scoring-config-trends-title">
       <h3 class="scoring-config-section-title" id="scoring-config-trends-title">Scoring Trends</h3>
       {# Switched off (with the switch of their card, which this hidden box follows), the Scoring Trends are not calculated and their tab hides from the results. #}
-      <label class="scoring-config-switch" data-scoring-config-key="trends" hidden><input type="checkbox" data-scoring-trends-enabled checked> <span><strong>Include Scoring Trends</strong> Calculated with the scoring and shown in their own tab of the results; off, the tab hides and the scoring is quicker.</span></label>
+      <label class="scoring-config-switch is-toggle" data-part="trends" data-scoring-config-key="trends"><input type="checkbox" role="switch" data-scoring-trends-enabled checked><i class="scoring-config-toggle" aria-hidden="true"></i> <span><strong>Include Scoring Trends</strong> Calculated with the scoring and shown in their own tab of the results; off, the tab hides and the scoring is quicker.</span></label>
       <div class="scoring-picker scoring-area-summary scoring-trends-options" data-scoring-part-fields="trends">
         <div class="scoring-picker-head" title="The Scoring Trends tab only: with these campaigns, whatever the Campaign filter (without campaigns, those of the Campaign filter)"><strong>Scoring Trends</strong><span>Independent of the Campaign of the Context Filters</span></div>
         <div class="scoring-area-grid scoring-trends-grid">
@@ -2487,7 +2514,7 @@
        NNS and eMOCN sites and the NNS sites the Master Grid plans, and the latest campaign by city size and scenario. #}
     <section class="scoring-config-section" data-scoring-config-section="nns" aria-labelledby="scoring-config-nns-title">
       <h3 class="scoring-config-section-title" id="scoring-config-nns-title">NNS Break-down</h3>
-      <label class="scoring-config-switch" data-scoring-config-key="nns_breakdown" hidden><input type="checkbox" data-scoring-nns-enabled> <span><strong>Include the NNS Break-down</strong> Calculated with the scoring and shown in its own tab of the results; off (by default), the tab hides.</span></label>
+      <label class="scoring-config-switch is-toggle" data-part="nns" data-scoring-config-key="nns_breakdown"><input type="checkbox" role="switch" data-scoring-nns-enabled><i class="scoring-config-toggle" aria-hidden="true"></i> <span><strong>Include the NNS Break-down</strong> Calculated with the scoring and shown in its own tab of the results; off (by default), the tab hides.</span></label>
       <div class="scoring-picker scoring-area-summary scoring-nns-options" data-scoring-part-fields="nns_breakdown">
         <div class="scoring-picker-head" title="Its own campaigns and Regions, whatever the Campaign, Region, Cluster and City of the Context Filters (the other filters apply)"><strong>NNS Break-down</strong><span>Independent of the Campaign and areas of the Context Filters</span></div>
         <div class="scoring-area-grid scoring-nns-grid">
@@ -2514,15 +2541,15 @@
         <p class="scoring-context-filter-note"><strong>Areas:</strong> each Region (as Country Areas), each city (G_Level_4, its size from G_Level_3) and the connecting roads, campaign by campaign, with the Best Network and Most Reliable points and their GAPs. <strong>Sites:</strong> the serving sites of the tests of the latest campaign by eMOCN scenario (newest <strong>Multivendor Mapping</strong>), the NNS by the capacity of the newest <strong>Master Grid</strong>, and the Keep sites it plans for NNS by financial year. <strong>Scenarios:</strong> the latest campaign by city size and the kind of site that served each test. <strong>Projection</strong> (Excel): the points of each area over the financial years of the Master Grid, the reference operator growing by its yearly growth. NSA vs SA scores each NR Mode apart.</p>
       </div>
     </section>
-    <section class="scoring-config-section" data-scoring-config-section="impact" aria-labelledby="scoring-config-impact-title">
-      <h3 class="scoring-config-section-title" id="scoring-config-impact-title">Methodology Impact</h3>
-      <label class="scoring-config-switch" data-scoring-config-key="methodology_impact"><input type="checkbox" data-scoring-impact-enabled> <span><strong>Include the Methodology Impact</strong> Shown in its own tab of the results, calculated there in the background when it opens; off (by default), the tab hides. Switching it on or off never calculates the scoring again.</span></label>
-      <p class="scoring-context-filter-note"><strong>What it shows:</strong> the same tests scored with two methodologies (or two campaigns with theirs), A and B in every panel: what changed in the methodology, the scoring, categories, KPIs, maps, areas, GAP Analysis and Points Lost.</p>
-    </section>
     <section class="scoring-config-section" data-scoring-config-section="route" aria-labelledby="scoring-config-route-title">
       <h3 class="scoring-config-section-title" id="scoring-config-route-title">Route Comparison</h3>
-      <label class="scoring-config-switch" data-scoring-config-key="route_comparison"><input type="checkbox" data-scoring-route-enabled> <span><strong>Include the Route Comparison</strong> Shown in its own tab of the results, calculated there in the background when it opens and in the PowerPoint and Word exports; off (by default), the tab hides. Switching it on or off never calculates the scoring again.</span></label>
+      <label class="scoring-config-switch is-toggle" data-part="route" data-scoring-config-key="route_comparison"><input type="checkbox" role="switch" data-scoring-route-enabled><i class="scoring-config-toggle" aria-hidden="true"></i> <span><strong>Include the Route Comparison</strong> Shown in its own tab of the results, calculated there in the background when it opens and in the PowerPoint and Word exports; off (by default), the tab hides. Switching it on or off never calculates the scoring again.</span></label>
       <p class="scoring-context-filter-note"><strong>What it shows:</strong> where two campaigns drove, operator by operator, over OpenStreetMap: the route driven in both, only in the first campaign (no longer driven) or only in the second (new), with its km and the stretches that differ most. The campaigns, service and cell size are chosen in its tab.</p>
+    </section>
+    <section class="scoring-config-section" data-scoring-config-section="impact" aria-labelledby="scoring-config-impact-title">
+      <h3 class="scoring-config-section-title" id="scoring-config-impact-title">Methodology Impact</h3>
+      <label class="scoring-config-switch is-toggle" data-part="impact" data-scoring-config-key="methodology_impact"><input type="checkbox" role="switch" data-scoring-impact-enabled><i class="scoring-config-toggle" aria-hidden="true"></i> <span><strong>Include the Methodology Impact</strong> Shown in its own tab of the results, calculated there in the background when it opens; off (by default), the tab hides. Switching it on or off never calculates the scoring again.</span></label>
+      <p class="scoring-context-filter-note"><strong>What it shows:</strong> the same tests scored with two methodologies (or two campaigns with theirs), A and B in every panel: what changed in the methodology, the scoring, categories, KPIs, maps, areas, GAP Analysis and Points Lost.</p>
     </section>
     {# Shown in the dialog of a Saved Scoring being edited or duplicated. #}
     <div class="scoring-config-edit-foot" data-scoring-config-edit-foot>
@@ -2590,9 +2617,18 @@
             </details>
           </div>
           <div class="scoring-config-pills" role="group" aria-label="Configuration of the scoring">
-            <button type="button" class="scoring-config-pill is-setup" data-scoring-config-open="setup" title="Methodology, GAP reference and Points Lost: the whole panel"><span class="scoring-config-pill-label"><span class="scoring-config-step" aria-label="Step 1">1</span>Scoring Setup</span><span class="scoring-config-pill-value" data-scoring-config-summary="setup"></span><span class="scoring-config-card-lines" data-scoring-config-details="setup"></span><span class="scoring-config-pill-edit" aria-hidden="true">✎</span></button>
-            <button type="button" class="scoring-config-pill is-context" data-scoring-config-open="context"><span class="scoring-config-pill-label"><span class="scoring-config-step" aria-label="Step 2">2</span>Context</span><span class="scoring-config-pill-value" data-scoring-config-summary="context"></span><span class="scoring-config-card-lines" data-scoring-config-details="context"></span><span class="scoring-config-pill-edit" aria-hidden="true">✎</span></button>
-            <button type="button" class="scoring-config-pill is-split" data-scoring-config-open="split"><span class="scoring-config-pill-label"><span class="scoring-config-step" aria-label="Step 3">3</span>Break down by</span><span class="scoring-config-pill-value" data-scoring-config-summary="split"></span><span class="scoring-config-card-lines" data-scoring-config-details="split"></span><span class="scoring-config-pill-edit" aria-hidden="true">✎</span></button>
+            <div class="scoring-config-pill-wrap is-setup no-switch">
+              <button type="button" class="scoring-config-pill is-setup" data-scoring-config-open="setup" title="Methodology, GAP reference and Points Lost: the whole panel"><span class="scoring-config-pill-label"><span class="scoring-config-step" aria-label="Step 1">1</span>Scoring Setup</span><span class="scoring-config-pill-value" data-scoring-config-summary="setup"></span><span class="scoring-config-card-lines" data-scoring-config-details="setup"></span><span class="scoring-config-pill-edit" aria-hidden="true">✎</span></button>
+              <button type="button" class="scoring-config-pill-info" data-scoring-part-info="setup" title="What the Scoring Setup sets" aria-label="What the Scoring Setup sets">i</button>
+            </div>
+            <div class="scoring-config-pill-wrap is-context no-switch">
+              <button type="button" class="scoring-config-pill is-context" data-scoring-config-open="context"><span class="scoring-config-pill-label"><span class="scoring-config-step" aria-label="Step 2">2</span>Context</span><span class="scoring-config-pill-value" data-scoring-config-summary="context"></span><span class="scoring-config-card-lines" data-scoring-config-details="context"></span><span class="scoring-config-pill-edit" aria-hidden="true">✎</span></button>
+              <button type="button" class="scoring-config-pill-info" data-scoring-part-info="context" title="What the Context sets" aria-label="What the Context sets">i</button>
+            </div>
+            <div class="scoring-config-pill-wrap is-split no-switch">
+              <button type="button" class="scoring-config-pill is-split" data-scoring-config-open="split"><span class="scoring-config-pill-label"><span class="scoring-config-step" aria-label="Step 3">3</span>Break down by</span><span class="scoring-config-pill-value" data-scoring-config-summary="split"></span><span class="scoring-config-card-lines" data-scoring-config-details="split"></span><span class="scoring-config-pill-edit" aria-hidden="true">✎</span></button>
+              <button type="button" class="scoring-config-pill-info" data-scoring-part-info="split" title="What Break down by sets" aria-label="What Break down by sets">i</button>
+            </div>
             <div class="scoring-config-pill-wrap is-areas">
               <button type="button" class="scoring-config-pill is-areas" data-scoring-config-open="areas" title="Always the whole country: the Region, Cluster and City of the Context Filters do not apply"><span class="scoring-config-pill-label"><span class="scoring-config-step" aria-label="Step 4">4</span>Country Areas</span><span class="scoring-config-pill-scope">whole country</span><span class="scoring-config-pill-value" data-scoring-config-summary="areas"></span><span class="scoring-config-card-lines" data-scoring-config-details="areas"></span><span class="scoring-config-pill-edit" aria-hidden="true">✎</span></button>
               <button type="button" class="scoring-config-pill-info" data-scoring-part-info="areas" title="What Country Areas shows and its settings" aria-label="What Country Areas shows and its settings">i</button>
@@ -2608,13 +2644,15 @@
               <button type="button" class="scoring-config-pill-info" data-scoring-part-info="nns" title="What the NNS Break-down shows and its settings" aria-label="What the NNS Break-down shows and its settings">i</button>
               <label class="scoring-config-pill-switch" title="Include the NNS Break-down: switched on, it is calculated with the scoring and shown in its own tab"><input type="checkbox" role="switch" data-scoring-part-switch="nns_breakdown" aria-label="Include the NNS Break-down"><span aria-hidden="true"></span></label>
             </div>
-            <div class="scoring-config-pill-wrap is-impact">
-              <button type="button" class="scoring-config-pill is-impact" data-scoring-config-open="impact"><span class="scoring-config-pill-label"><span class="scoring-config-step" aria-label="Step 7">7</span>Methodology Impact</span><span class="scoring-config-pill-value" data-scoring-config-summary="impact"></span><span class="scoring-config-card-lines" data-scoring-config-details="impact"></span><span class="scoring-config-pill-edit" aria-hidden="true">✎</span></button>
-              <label class="scoring-config-pill-switch" title="Include the Methodology Impact: switched on, its tab shows (it never calculates the scoring again)"><input type="checkbox" role="switch" data-scoring-part-switch="methodology_impact" aria-label="Include the Methodology Impact"><span aria-hidden="true"></span></label>
-            </div>
             <div class="scoring-config-pill-wrap is-route">
-              <button type="button" class="scoring-config-pill is-route" data-scoring-config-open="route"><span class="scoring-config-pill-label"><span class="scoring-config-step" aria-label="Step 8">8</span>Route Comparison</span><span class="scoring-config-pill-value" data-scoring-config-summary="route"></span><span class="scoring-config-card-lines" data-scoring-config-details="route"></span><span class="scoring-config-pill-edit" aria-hidden="true">✎</span></button>
+              <button type="button" class="scoring-config-pill is-route" data-scoring-config-open="route"><span class="scoring-config-pill-label"><span class="scoring-config-step" aria-label="Step 7">7</span>Route Comparison</span><span class="scoring-config-pill-value" data-scoring-config-summary="route"></span><span class="scoring-config-card-lines" data-scoring-config-details="route"></span><span class="scoring-config-pill-edit" aria-hidden="true">✎</span></button>
+              <button type="button" class="scoring-config-pill-info" data-scoring-part-info="route" title="What the Route Comparison shows" aria-label="What the Route Comparison shows">i</button>
               <label class="scoring-config-pill-switch" title="Include the Route Comparison: switched on, its tab shows and the exports have it (it never calculates the scoring again)"><input type="checkbox" role="switch" data-scoring-part-switch="route_comparison" aria-label="Include the Route Comparison"><span aria-hidden="true"></span></label>
+            </div>
+            <div class="scoring-config-pill-wrap is-impact">
+              <button type="button" class="scoring-config-pill is-impact" data-scoring-config-open="impact"><span class="scoring-config-pill-label"><span class="scoring-config-step" aria-label="Step 8">8</span>Methodology Impact</span><span class="scoring-config-pill-value" data-scoring-config-summary="impact"></span><span class="scoring-config-card-lines" data-scoring-config-details="impact"></span><span class="scoring-config-pill-edit" aria-hidden="true">✎</span></button>
+              <button type="button" class="scoring-config-pill-info" data-scoring-part-info="impact" title="What the Methodology Impact shows" aria-label="What the Methodology Impact shows">i</button>
+              <label class="scoring-config-pill-switch" title="Include the Methodology Impact: switched on, its tab shows (it never calculates the scoring again)"><input type="checkbox" role="switch" data-scoring-part-switch="methodology_impact" aria-label="Include the Methodology Impact"><span aria-hidden="true"></span></label>
             </div>
           </div>
           {# What each optional part (Country Areas, Scoring Trends, NNS Break-down) shows and its settings (its "i"). #}
@@ -2698,6 +2736,86 @@
                   <li><b>Off by default:</b> switched on, it is calculated with the scoring (one or two minutes per NR Mode) and shown in its own tab.</li>
                   <li><b>One Region per city:</b> each city belongs to the Region with most of its tests; the few tests of a city in another Region go to the adjustment.</li>
                   <li><b>NSA vs SA:</b> each NR Mode is scored apart.</li>
+                </ul>
+              </section>
+              <section data-scoring-part-info-section="setup" data-title="Scoring Setup" data-step="Step 1 · The whole panel" hidden>
+                <p class="scoring-part-info-lead">How the tests are scored: the methodology, and the operator every other is compared with.</p>
+                <h3>Settings</h3>
+                <dl>
+                  <dt>Methodology</dt><dd>The KPIs, thresholds and weights of the scoring, or <b>By campaign</b>: each campaign with the methodology chosen for it.</dd>
+                  <dt>GAP reference operator</dt><dd>The operator the GAP Analysis compares each operator with.</dd>
+                  <dt>Points Lost per Postal Code</dt><dd>Adds the postal codes to the maps of the Points Lost Map (off by default), with the postal code map to use.</dd>
+                </dl>
+                <h3>Good to know</h3>
+                <ul>
+                  <li><b>Every tab:</b> these settings apply to every tab of the results and to the exports.</li>
+                  <li><b>A change</b> calculates the scoring again.</li>
+                </ul>
+              </section>
+              <section data-scoring-part-info-section="context" data-title="Context" data-step="Step 2 · What is scored" hidden>
+                <p class="scoring-part-info-lead">Which tests are scored: the NR Mode, the campaigns, the CDRs and the filters.</p>
+                <h3>Settings</h3>
+                <dl>
+                  <dt>NR Mode</dt><dd>NSA, SA, or NSA vs SA (each mode scored apart, side by side).</dd>
+                  <dt>Campaign</dt><dd><b>Latest campaign</b> (the default), another automatic choice or chosen campaigns.</dd>
+                  <dt>CDRs used</dt><dd>Chosen automatically from the NR Mode and the campaigns, with the CDRs left out and why.</dd>
+                  <dt>Filters</dt><dd>Region, Cluster, City, Operator, Vendor, Test Name and Test Type, with Include or Exclude.</dd>
+                </dl>
+                <h3>Good to know</h3>
+                <ul>
+                  <li><b>Country Areas and Trends</b> always score the whole country: the Region, Cluster and City filters do not apply to them.</li>
+                  <li><b>A change</b> calculates the scoring again.</li>
+                </ul>
+              </section>
+              <section data-scoring-part-info-section="split" data-title="Break down by" data-step="Step 3 · How the results are broken down" hidden>
+                <p class="scoring-part-info-lead">The levels the results are split by, such as Operator and Campaign.</p>
+                <h3>Settings</h3>
+                <dl>
+                  <dt>Levels</dt><dd>Operator, Campaign, Region, Cluster, City, Vendor… in the order chosen: each level splits the one before.</dd>
+                </dl>
+                <h3>Good to know</h3>
+                <ul>
+                  <li><b>Charts and tables:</b> the first level gives their columns or cards, the others the rows inside them.</li>
+                  <li><b>A change</b> calculates the scoring again.</li>
+                </ul>
+              </section>
+              <section data-scoring-part-info-section="route" data-title="Route Comparison" data-step="Step 7 · Route Comparison tab" hidden>
+                <p class="scoring-part-info-lead">Where two campaigns drove, operator by operator, on a map.</p>
+                <h3>What the tab shows</h3>
+                <ul>
+                  <li><b>A map per operator:</b> the route in cells, <b>Driven in both</b>, <b>Only in A</b> (no longer driven) or <b>Only in B</b> (new), with its legend inside the map.</li>
+                  <li><b>The km of each part</b> and the share in common.</li>
+                  <li><b>Stretches that differ most</b> by City or Region: a click zooms the map to them.</li>
+                </ul>
+                <h3>Settings (in its tab)</h3>
+                <dl>
+                  <dt>Campaigns</dt><dd>Any two campaigns of the workspace: the latest of the Saved Scoring and the one before it by default.</dd>
+                  <dt>Service</dt><dd>Every test, or Data, Voice or Speech only.</dd>
+                  <dt>Cell size</dt><dd>250 m by default (100 m to 1 km).</dd>
+                </dl>
+                <h3>Good to know</h3>
+                <ul>
+                  <li><b>Off by default:</b> switched on, its tab shows; switching it never calculates the scoring again.</li>
+                  <li><b>Calculated in the background</b> when its tab opens, in seconds once the cells of each CDR are in the cache.</li>
+                  <li><b>Exports:</b> a slide per operator in the PowerPoint and Word of a Saved Scoring with it on.</li>
+                  <li><b>A larger map:</b> a double-click opens it over the whole screen, with the screenshot and download buttons.</li>
+                </ul>
+              </section>
+              <section data-scoring-part-info-section="impact" data-title="Methodology Impact" data-step="Step 8 · Methodology Impact tab" hidden>
+                <p class="scoring-part-info-lead">The same tests scored with two methodologies (or two campaigns with theirs), A and B side by side.</p>
+                <h3>What the tab shows</h3>
+                <ul>
+                  <li><b>What changed in the methodology:</b> the KPIs, thresholds and weights that differ.</li>
+                  <li><b>A and B in every panel:</b> the scoring, categories, KPIs, maps, areas, GAP Analysis and Points Lost.</li>
+                </ul>
+                <h3>Settings (in its tab)</h3>
+                <dl>
+                  <dt>Methodologies</dt><dd>The two methodologies, or two campaigns each with its own.</dd>
+                </dl>
+                <h3>Good to know</h3>
+                <ul>
+                  <li><b>Off by default:</b> switched on, its tab shows; switching it never calculates the scoring again.</li>
+                  <li><b>Calculated in the background</b> when its tab opens.</li>
                 </ul>
               </section>
             </div>
@@ -2787,8 +2905,8 @@
         <button type="button" class="scoring-result-tab" role="tab" aria-selected="false" aria-controls="scoring-geographical-areas-pane" data-result-tab="geographical-areas" title="Not filtered by Region, Cluster or City: the National scoring and the Areas and Cities on their own of Country Areas (the other filters apply; a City breakdown shows the cities of the City filter and the Cities on their own only)."><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 17.5s5.5-5 5.5-9.5a5.5 5.5 0 0 0-11 0c0 4.5 5.5 9.5 5.5 9.5z"/><circle cx="10" cy="8" r="2"/></svg><span>Country Areas</span><span class="scoring-tab-scope" role="img" aria-label="Not filtered by Region, Cluster or City"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 4.5h13l-5 6v5l-3 1.5v-6.5z"/><path d="M3 17 17 3"/></svg></span></button>
         <button type="button" class="scoring-result-tab" role="tab" aria-selected="false" aria-controls="scoring-trends-pane" data-result-tab="trends" title="Not filtered by Region, Cluster or City: the National scoring and the Areas and Cities on their own of Country Areas, with the Campaigns of the Scoring Trends (the other filters apply; a City breakdown shows the cities of the City filter and the Cities on their own only)."><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 16.5h14"/><path d="m3.5 13 4-4.5 3 2.5 5.5-6.5"/><path d="M13 4.5h3v3"/></svg><span>Scoring Trends</span><span class="scoring-tab-scope" role="img" aria-label="Not filtered by Region, Cluster or City"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 4.5h13l-5 6v5l-3 1.5v-6.5z"/><path d="M3 17 17 3"/></svg></span></button>
         <button type="button" class="scoring-result-tab" role="tab" aria-selected="false" aria-controls="scoring-nns-pane" data-result-tab="nns" hidden title="Its own campaigns and Regions: each city and the connecting roads with their NNS and eMOCN sites, and the latest campaign by city size and scenario."><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v4M6.5 5.5 10 7l3.5-1.5"/><path d="M10 7v10M7 17h6"/><circle cx="4.5" cy="12" r="1.5"/><circle cx="15.5" cy="12" r="1.5"/><path d="M6 12h2.5M11.5 12H14"/></svg><span>NNS Break-down</span></button>
-        <button type="button" class="scoring-result-tab" role="tab" aria-selected="false" aria-controls="scoring-impact-pane" data-result-tab="impact" hidden><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v14M6 17h8M4 5.5h12"/><path d="m4 5.5-2.5 6a2.6 2.6 0 0 0 5 0zM16 5.5l-2.5 6a2.6 2.6 0 0 0 5 0z"/></svg><span>Methodology Impact</span></button>
         <button type="button" class="scoring-result-tab" role="tab" aria-selected="false" aria-controls="scoring-route-pane" data-result-tab="route" hidden title="Where two campaigns drove, operator by operator: driven in both, only in the first or only in the second campaign."><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="4.5" cy="15.5" r="1.8"/><circle cx="15.5" cy="4.5" r="1.8"/><path d="M6 14.5c3-1 1.5-5 4.5-6s3.5-2 3.8-2.5"/><path d="M4 12c-.5-3 2-4 4-5.5" stroke-dasharray="1.6 1.8"/></svg><span>Route Comparison</span></button>
+        <button type="button" class="scoring-result-tab" role="tab" aria-selected="false" aria-controls="scoring-impact-pane" data-result-tab="impact" hidden><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v14M6 17h8M4 5.5h12"/><path d="m4 5.5-2.5 6a2.6 2.6 0 0 0 5 0zM16 5.5l-2.5 6a2.6 2.6 0 0 0 5 0z"/></svg><span>Methodology Impact</span></button>
       </div>
       <div class="scoring-result-panels">
       <div class="scoring-result-pane" id="scoring-summary-pane" role="tabpanel" data-result-pane="summary"><div class="scoring-empty">No scoring summary is selected.</div></div>

@@ -48,7 +48,7 @@ def test_the_panels_of_each_tab_and_the_operators_they_export_by_default():
     from src.modules.reporting.bundle_report_templates import SCORING_SUBMODULES
     assert [(group['key'], group['title'], [panel['key'] for panel in group['panels']]) for group in export_panel_catalogue()
             ] == [(key, title, [name for name, _label in components]) for key, title, components in SCORING_SUBMODULES]
-    assert [group['key'] for group in export_panel_catalogue()][-2:] == ['impact', 'route_comparison']
+    assert [group['key'] for group in export_panel_catalogue()][-2:] == ['route_comparison', 'impact']
 
 
 def test_the_options_of_a_document_leave_out_the_panels_that_are_not_exportable():
