@@ -119,7 +119,7 @@ NQ_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ('nq_cluster_id', 'VARCHAR', 'The Cluster of NQ Calls (C-...) it is in, empty when none: failures of its operator '
                                  'close to each other.'),
     ('nq_cluster_calls', 'BIGINT', 'How many NQ Calls its Cluster holds.'),
-    ('version_state', 'VARCHAR', 'How the CDRs see it: current, changed, newer, not_in_final or qualified.'),
+    ('version_state', 'VARCHAR', 'How the CDRs see it: current, changed, newer, removed (a newer CDR no longer has it) or qualified.'),
     ('cdr_count', 'BIGINT', 'In how many CDRs it is.'),
 )
 # The NQ Calls fields of the analysts that become columns (field_<key>): not the long texts.

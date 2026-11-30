@@ -1025,10 +1025,15 @@ def normalize_status_rules(rules: Any, statuses: list[str], fields: list[dict[st
     return normalized
 
 
+# Whether a newer CDR no longer has the call (removed by NetCheck after its review, ticket #211), for the status rules.
+REMOVED_FIELD = '@removed'
+
+
 def condition_fields(fields: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """The fields a status rule can read, with the values it can choose."""
     known: dict[str, dict[str, Any]] = {ATTENDED_FIELD: {'label': 'Attended (followed up or commented)', 'values': list(YES_NO)},
-                                        '@service': {'label': 'Call type', 'values': list(CALL_TYPES)}}
+                                        '@service': {'label': 'Call type', 'values': list(CALL_TYPES)},
+                                        REMOVED_FIELD: {'label': 'Removed in a newer CDR', 'values': list(YES_NO)}}
     for field in fields:
         if field['source'] == 'tracking' and field['source_ref'] in {'team', 'analyst', 'reviewer', 'root_category', 'root_cause'}:
             known[f"@{field['source_ref']}"] = {'label': field['label'], 'values': []}

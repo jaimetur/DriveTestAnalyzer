@@ -787,7 +787,9 @@ span.nq-root-suggestion { cursor: default; }
 .nq-version { display: inline-block; margin-top: .25rem; padding: .1rem .5rem; border-radius: 999px; background: #eef1f6; color: #3d4a63; font-size: .7rem; font-weight: 850; white-space: nowrap; cursor: help; }
 .nq-version.is-changed { background: #fff1d6; color: #8a5300; }
 .nq-version.is-newer { background: #e3eefc; color: #1d4f8f; }
-.nq-version.is-not-in-final { background: #fde3e7; color: #a3263a; }
+.nq-version.is-removed { background: #fde3e7; color: #a3263a; }
+.nq-removed-notice { padding: .2rem .7rem; border: 1px solid #f4b6c0; border-radius: 999px; background: #fde3e7; color: #a3263a; font-size: .78rem; font-weight: 600; cursor: pointer; }
+.nq-removed-notice:hover { background: #fbd0d7; }
 .nq-version.is-qualified { background: #e2f4e8; color: #1d6b3f; }
 .nq-version.is-latest { background: #e2f4e8; color: #1d6b3f; margin-top: 0; }
 .nq-version.is-shown { background: var(--nq-soft); color: var(--nq-dark); margin-top: 0; }

@@ -40,7 +40,9 @@ RASPBERRY = RGBColor(0xB0, 0x23, 0x4F)
 
 VERSION_LABELS = {
     'current': 'Latest version', 'changed': 'Changed between CDRs', 'newer': 'Newer version in another CDR',
-    'not_in_final': 'Not in the Final CDR', 'qualified': 'Completed in a newer CDR',
+    'removed': 'Removed in a newer CDR', 'qualified': 'Completed in a newer CDR',
+    # (The state of before, in the filters saved with it.)
+    'not_in_final': 'Removed in a newer CDR',
 }
 
 

@@ -387,7 +387,7 @@ DTA_ERICSSON_STATE_KEY = 'nq_dta_rca_ericsson'
 DTA_ERICSSON_MAX_PENDING = 900
 # Set once the tables and columns of this version exist, so the requests check the schema without writing.
 SCHEMA_STATE_KEY = 'nq_calls_schema'
-SCHEMA_VERSION = '2026-11-19.2'
+SCHEMA_VERSION = '2026-11-30.1'
 # Indexed call fields that the suggestion rule can read, with their labels.
 RULE_FIELDS = {
     'failure_classification': 'Failure Classification', 'failure_category': 'Failure Category',
@@ -511,11 +511,18 @@ SEARCH_FIELDS = (
     'extra_json',
 )
 # How the CDRs see a call (see ``_base_sql``); "current" is the latest version with nothing to tell.
-VERSION_STATES = ('current', 'changed', 'newer', 'not_in_final', 'qualified')
+VERSION_STATES = ('current', 'changed', 'newer', 'removed', 'qualified')
 VERSION_LABELS = {
     'current': 'Latest version', 'changed': 'Changed between CDRs', 'newer': 'Newer version in another CDR',
-    'not_in_final': 'Not in the Final CDR', 'qualified': 'Completed in a newer CDR',
+    'removed': 'Removed in a newer CDR', 'qualified': 'Completed in a newer CDR',
 }
+# The state of before, a call missing from the Final CDR of its campaign, is one case of Removed in a newer CDR (#211).
+LEGACY_VERSION_STATES = {'not_in_final': 'removed'}
+# The states of the calls that are no longer Non-Qualified, left out unless the CDR Version filter chooses them.
+UNLISTED_VERSION_STATES = "('qualified', 'removed')"
+# The calls a newer CDR no longer has: no longer calls of their campaign, they are left out of the NQ rates and of the
+# population the failure panels count (``{scope}``: the CDRs chosen, whose removals count; empty for every CDR).
+REMOVED_CALLS_SQL = "call_key NOT IN (SELECT call_key FROM nq_call_versions WHERE removed_in {scope})"
 
 # The UEs (A, B or Data) of the Layer3 Logs sessions of a call, by its JOIN_ID (see l3_dt_logs).
 L3_LOG_SQL = (f"COALESCE((SELECT j.ues FROM {l3_dt_logs.JOIN_IDS_TABLE} j "
@@ -579,7 +586,10 @@ CREATE TABLE IF NOT EXISTS {NQ_CALL_VERSIONS_TABLE} (
     in_final INTEGER NOT NULL DEFAULT 0,
     final_covered INTEGER NOT NULL DEFAULT 0,
     changed INTEGER NOT NULL DEFAULT 0,
-    cdr_count INTEGER NOT NULL DEFAULT 1
+    cdr_count INTEGER NOT NULL DEFAULT 1,
+    -- The newer CDR (Final, Weekly or later Daily) of its service, NR Mode and campaign that covers the day of the
+    -- call but no longer has it: NetCheck removed it (0 when none, see _rebuild_removed, ticket #211).
+    removed_in INTEGER NOT NULL DEFAULT 0
 );
 -- The latest version of every call (the Final CDR first, then the newest data) with its Operator and Vendor
 -- mapped: the part of the calls query that only changes when the CDRs are indexed or the maps change.
@@ -597,7 +607,8 @@ CREATE TABLE IF NOT EXISTS {NQ_CALL_LATEST_TABLE} (
     nq_samples INTEGER NOT NULL DEFAULT 1,
     latest_dataset_id INTEGER NOT NULL DEFAULT 0,
     cdr_count INTEGER NOT NULL DEFAULT 1,
-    version_state TEXT NOT NULL DEFAULT ''
+    version_state TEXT NOT NULL DEFAULT '',
+    removed_in INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS {NQ_FIELDS_TABLE} (
     field_key TEXT PRIMARY KEY,
@@ -894,6 +905,12 @@ def ensure_nq_tables(task_repository: Any) -> None:
                                    ('combined_rank', 'INTEGER NOT NULL DEFAULT -1')):
             if sources and column not in sources:
                 connection.execute(f'ALTER TABLE {NQ_CALL_SOURCES_TABLE} ADD COLUMN {column} {definition}')
+        # The newer CDR that removed each call (ticket #211), worked out once for the calls indexed before.
+        versions = _columns_of(connection, NQ_CALL_VERSIONS_TABLE)
+        if versions and 'removed_in' not in versions:
+            connection.execute(f'ALTER TABLE {NQ_CALL_VERSIONS_TABLE} ADD COLUMN removed_in INTEGER NOT NULL DEFAULT 0')
+            _rebuild_removed(connection)
+            connection.execute('DELETE FROM workspace_state WHERE key = ?', (LATEST_STATE_KEY,))
         latest = _columns_of(connection, NQ_CALL_LATEST_TABLE)
         if latest and set(LATEST_COLUMNS) - latest:
             connection.execute(f'DROP TABLE {NQ_CALL_LATEST_TABLE}')
@@ -3093,14 +3110,13 @@ def _rebuild_versions(connection: Any, affected: set[str], *, everything: bool =
     """Which CDR holds the latest version of each call and how the versions differ.
 
     The latest version is the one of a Final CDR before the Daily ones, then of the CDR with the
-    newest data. Only the calls of the changed CDRs are recalculated, except whether a Final CDR
-    covers the campaign of the calls that are only in Weekly or Daily CDRs. With ``everything`` (every
+    newest data. Only the calls of the changed CDRs are recalculated (which newer CDR removed a call is worked out for
+    every call afterwards, see _rebuild_removed). With ``everything`` (every
     CDR indexed again, the latest version of each call already marked in its population) every call is.
     """
     if everything:
         connection.execute(f'DELETE FROM {NQ_CALL_VERSIONS_TABLE}')
         connection.execute(_VERSIONS_INSERT_SQL.format(keys=f'SELECT DISTINCT call_key FROM {NQ_CALLS_TABLE}'))
-        _rebuild_final_coverage(connection)
         return
     connection.execute('CREATE TEMP TABLE IF NOT EXISTS nq_affected_keys (call_key TEXT PRIMARY KEY)')
     connection.execute('DELETE FROM nq_affected_keys')
@@ -3124,7 +3140,6 @@ def _rebuild_versions(connection: Any, affected: set[str], *, everything: bool =
     connection.execute(f'DELETE FROM {NQ_CALL_VERSIONS_TABLE} WHERE call_key IN (SELECT call_key FROM nq_affected_keys)')
     connection.execute(_VERSIONS_INSERT_SQL.format(
         keys=f'SELECT DISTINCT call_key FROM {NQ_CALLS_TABLE} WHERE call_key IN (SELECT call_key FROM nq_affected_keys)'))
-    _rebuild_final_coverage(connection)
 
 
 _ASCII_LOWER = str.maketrans('ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')
@@ -3329,25 +3344,45 @@ _VERSIONS_INSERT_SQL = f"""
     """
 
 
-def _rebuild_final_coverage(connection: Any) -> None:
-    """Whether a Final CDR covers the campaign of each call whose latest version is in a Weekly or Daily CDR.
+def _rebuild_removed(connection: Any) -> set[str]:
+    """Which newer CDR no longer has each Non-Qualified call: NetCheck removed it after its review (ticket #211).
 
-    Each call is looked up by its key (``+p.is_latest`` keeps SQLite from the index of is_latest, which would read every
-    latest row for each call when the population has no statistics, as after a Reindex rebuilt its indexes)."""
-    # A Final CDR covers the campaigns (of its service and NR Mode) it contains.
-    connection.execute('CREATE TEMP TABLE IF NOT EXISTS nq_final_campaigns (service TEXT, nr_mode TEXT, campaign TEXT)')
-    connection.execute('DELETE FROM nq_final_campaigns')
-    connection.execute(f"""
-        INSERT INTO nq_final_campaigns (service, nr_mode, campaign)
-        SELECT DISTINCT p.service, p.nr_mode, lower(p.campaign) FROM {NQ_CALL_POPULATION_TABLE} p
-        JOIN {NQ_CALL_SOURCES_TABLE} s ON s.dataset_id = p.dataset_id WHERE s.stage_rank = 1
-    """)
-    connection.execute(f"""
-        UPDATE {NQ_CALL_VERSIONS_TABLE} SET final_covered = CASE WHEN in_final = 0 AND EXISTS (
-            SELECT 1 FROM {NQ_CALL_POPULATION_TABLE} p JOIN nq_final_campaigns f
-              ON f.service = p.service AND f.nr_mode = p.nr_mode AND f.campaign = lower(p.campaign)
-            WHERE p.call_key = {NQ_CALL_VERSIONS_TABLE}.call_key AND +p.is_latest = 1) THEN 1 ELSE 0 END
-    """)
+    A call whose latest version is Non-Qualified is removed when a CDR of its service, NR Mode and campaign no longer
+    has it although it covers it: a Final CDR covers its whole campaign; a Weekly or Daily CDR that ranks above the CDR
+    of its latest version (see _combined_ranks) covers the days of its calls, from its first to its newest one. Every
+    call is worked out again, since a new CDR removes calls of the other CDRs. Returns the keys of the removed calls."""
+    sources = {int(row[0]): (int(row[1]), int(row[2]), str(row[3] or ''), int(row[0])) for row in connection.execute(
+        f'SELECT dataset_id, combined_rank, stage_rank, data_date FROM {NQ_CALL_SOURCES_TABLE}')}
+    # What each CDR covers: its campaigns (of its service and NR Mode), from the first day of its calls to its newest.
+    covers: dict[tuple[str, str, str], list[tuple[tuple, int, bool, str, str]]] = {}
+    for dataset_id, service, nr_mode, campaign, first_day in connection.execute(
+            f'SELECT dataset_id, service, nr_mode, lower(campaign), MIN(substr(start_time, 1, 10)) FROM {NQ_CALLS_TABLE} '
+            "WHERE campaign <> '' GROUP BY dataset_id, service, nr_mode, lower(campaign)"):
+        rank = sources.get(int(dataset_id))
+        if rank is None:
+            continue
+        covers.setdefault((str(service), str(nr_mode), str(campaign)), []).append(
+            (rank, int(dataset_id), rank[1] == 1, str(first_day or ''), rank[2][:10]))
+    removed: dict[str, int] = {}
+    for call_key, dataset_id, in_final, service, nr_mode, campaign, day in connection.execute(f"""
+            SELECT v.call_key, v.latest_dataset_id, v.in_final, c.service, c.nr_mode, lower(c.campaign), MIN(substr(c.start_time, 1, 10))
+            FROM {NQ_CALL_VERSIONS_TABLE} v
+            JOIN {NQ_CALLS_TABLE} c ON c.call_key = v.call_key AND c.dataset_id = v.latest_dataset_id
+            WHERE v.latest_is_nq = 1 GROUP BY v.call_key"""):
+        rank = sources.get(int(dataset_id))
+        if rank is None:
+            continue
+        day = str(day or '')
+        found = [(other, other_id) for other, other_id, final, first, last in covers.get((str(service), str(nr_mode), str(campaign)), [])
+                 if other_id != int(dataset_id) and (
+                     (final and not in_final) or (not final and other > rank and day and first <= day <= last))]
+        if found:
+            removed[str(call_key)] = max(found)[1]
+    before = {str(row[0]): int(row[1]) for row in connection.execute(
+        f'SELECT call_key, removed_in FROM {NQ_CALL_VERSIONS_TABLE} WHERE removed_in > 0')}
+    connection.executemany(f'UPDATE {NQ_CALL_VERSIONS_TABLE} SET removed_in = ? WHERE call_key = ?',
+                           [(removed.get(key, 0), key) for key in set(before) | set(removed) if before.get(key, 0) != removed.get(key, 0)])
+    return set(removed)
 
 
 def _combined_ranks(task_repository: Any) -> dict[int, int]:
@@ -3887,12 +3922,20 @@ def sync_nq_calls(task_repository: Any, *, force: bool = False) -> dict[str, Any
         # The latest versions of the calls and the DT Analyzer RCA of the new ones are calculated here, in the
         # background, rather than by the next page.
         _progress(task_repository, 'Building the latest versions of the calls', 90)
+        with task_repository.connection() as connection:
+            # (The latest versions still hold the calls removed before this indexing.)
+            removed_before = {str(row[0]) for row in connection.execute(
+                f'SELECT call_key FROM {NQ_CALL_LATEST_TABLE} WHERE removed_in > 0')}
+            removed_now = _rebuild_removed(connection)
         refresh_latest_calls(task_repository)
+        if removed_before ^ removed_now and _rules_read_removed(task_repository):
+            # The status rules on Removed in a newer CDR set the status of the calls removed or back again.
+            recompute_statuses(task_repository, 'system', sorted(removed_before ^ removed_now))
         _progress(task_repository, 'Calculating the DT Analyzer RCA', 92)
         _refresh_dta_rca(task_repository)
         _progress(task_repository, 'Counting the population', 98)
         # The failure panels read the counts of this indexing.
-        refresh_population_counts(task_repository, None if reranked else counted)
+        refresh_population_counts(task_repository, None if reranked or removed_now else counted)
         with task_repository.connection() as connection:
             total = connection.execute(f'SELECT COUNT(DISTINCT call_key) FROM {NQ_CALLS_TABLE}').fetchone()[0]
             synced_at = connection.execute(f'SELECT MAX(synced_at) FROM {NQ_CALL_SOURCES_TABLE}').fetchone()[0]
@@ -5354,7 +5397,8 @@ def save_status_rules(task_repository: Any, rules: Any, username: str) -> list[d
     return normalized
 
 
-def _status_inputs(call: Any, stored: dict[str, str], fields: list[dict[str, Any]], tracking: dict[str, Any], attended: bool) -> dict[str, str]:
+def _status_inputs(call: Any, stored: dict[str, str], fields: list[dict[str, Any]], tracking: dict[str, Any], attended: bool,
+                   removed: bool | None = None) -> dict[str, str]:
     """The values the status rules read for a call."""
     values = {field['key']: (stored.get(field['key'], '') if field['source'] == 'user' else derived_value(field, call) if call is not None else '')
               for field in fields if field['source'] in {'user', 'derived'}}
@@ -5363,7 +5407,28 @@ def _status_inputs(call: Any, stored: dict[str, str], fields: list[dict[str, Any
         values[f'@{ref}'] = str(tracking.get(ref) or '')
     # The call type (Voice, Speech or Data), which says when some fields apply.
     values['@service'] = str(_row_value(call, 'service') or '')
+    # Whether a newer CDR no longer has the call: NetCheck removed it (ticket #211); read from the call when not given.
+    if removed is None:
+        removed = _row_value(call, 'version_state') == 'removed'
+    values[nq_catalog.REMOVED_FIELD] = 'Yes' if removed else 'No'
     return values
+
+
+def _removed_keys(connection: Any, keys: list[str] | None = None) -> set[str]:
+    """The calls (of ``keys``, or all) that a newer CDR no longer has."""
+    if keys is None:
+        return {str(row[0]) for row in connection.execute(f'SELECT call_key FROM {NQ_CALL_VERSIONS_TABLE} WHERE removed_in > 0')}
+    found: set[str] = set()
+    for start in range(0, len(keys), 500):
+        chunk = keys[start:start + 500]
+        found.update(str(row[0]) for row in connection.execute(
+            f"SELECT call_key FROM {NQ_CALL_VERSIONS_TABLE} WHERE removed_in > 0 AND call_key IN ({', '.join('?' for _ in chunk)})", chunk))
+    return found
+
+
+def _rules_read_removed(task_repository: Any) -> bool:
+    """Whether a status rule reads whether a newer CDR removed the call."""
+    return any(condition.get('field') == nq_catalog.REMOVED_FIELD for rule in status_rules(task_repository) for condition in rule['conditions'])
 
 
 def _row_value(row: Any, name: str) -> Any:
@@ -5405,6 +5470,7 @@ def recompute_statuses(task_repository: Any, username: str, keys: list[str] | No
             candidates &= set(keys)
         candidates = [key for key in candidates if tracked.get(key, {}).get('status_mode', 'auto') != 'manual']
         stored = field_values(connection, candidates)
+        removed = _removed_keys(connection) if candidates else set()
         rows: dict[str, Any] = {}
         if needs_call:
             for start in range(0, len(candidates), 500):
@@ -5417,7 +5483,8 @@ def recompute_statuses(task_repository: Any, username: str, keys: list[str] | No
         for key in candidates:
             tracking = tracked.get(key, {})
             attended = bool(tracking.get('attended_at')) or key in commented
-            status = evaluate_status(rules, _status_inputs(rows.get(key), stored.get(key, {}), fields, tracking, attended), fallback)
+            status = evaluate_status(rules, _status_inputs(rows.get(key), stored.get(key, {}), fields, tracking, attended,
+                                                           key in removed), fallback)
             current = str(tracking.get('status') or '') or fallback
             if status == current:
                 continue
@@ -5546,8 +5613,11 @@ def _scope(filters: dict[str, Any] | None) -> list[int]:
 
 # The columns of the latest version of each call that only change when the CDRs are indexed or the maps change.
 LATEST_COLUMNS = ('dataset_id', 'source_row_id', 'call_key', 'service', 'nr_mode', *CALL_FIELDS, 'vendor_operator', 'last_cell_id',
-                  'join_id', 'extra_json', 'nq_samples', 'latest_dataset_id', 'cdr_count', 'version_state')
+                  'join_id', 'extra_json', 'nq_samples', 'latest_dataset_id', 'cdr_count', 'version_state', 'removed_in')
 LATEST_STATE_KEY = 'nq_call_latest_fingerprint'
+# How the latest versions are worked out: 2 tells the calls removed in a newer CDR (ticket #211), so the Prioritization
+# that reads them is calculated again.
+LATEST_ENGINE = 2
 _latest_locks: dict[str, Lock] = {}
 _latest_guard = Lock()
 
@@ -5557,7 +5627,7 @@ def _latest_sql(maps: dict[str, str], dataset_ids: list[int] | None = None) -> t
 
     A Final CDR comes before the Daily ones, then the CDR with the newest data. ``version_state``
     tells how the other CDRs see the call: ``qualified`` (the latest CDR has it Completed),
-    ``not_in_final`` (only in Weekly or Daily CDRs while a Final CDR covers its campaign), ``newer`` (a newer
+    ``removed`` (a newer CDR that covers its campaign and day no longer has it, ``removed_in``), ``newer`` (a newer
     CDR outside the chosen ones has it) or ``changed`` (its result or failure differs between CDRs).
     Speech calls count their Non-Qualified samples in ``nq_samples``.
     """
@@ -5580,9 +5650,10 @@ def _latest_sql(maps: dict[str, str], dataset_ids: list[int] | None = None) -> t
                COALESCE(v.latest_dataset_id, c.dataset_id) AS latest_dataset_id,
                COALESCE(v.cdr_count, 1) AS cdr_count,
                CASE WHEN v.latest_is_nq = 0 THEN 'qualified'
-                    WHEN v.in_final = 0 AND v.final_covered = 1 THEN 'not_in_final'
+                    WHEN v.removed_in > 0 THEN 'removed'
                     WHEN v.latest_dataset_id IS NOT NULL AND v.latest_dataset_id <> c.dataset_id THEN 'newer'
-                    WHEN v.changed = 1 THEN 'changed' ELSE '' END AS version_state
+                    WHEN v.changed = 1 THEN 'changed' ELSE '' END AS version_state,
+               COALESCE(v.removed_in, 0) AS removed_in
         FROM (
             SELECT n.*, COUNT(*) OVER (PARTITION BY n.call_key, n.dataset_id) AS nq_samples,
                    ROW_NUMBER() OVER (PARTITION BY n.call_key
@@ -5603,7 +5674,7 @@ def _latest_fingerprint(connection: Any, maps: dict[str, str]) -> str:
         f'SELECT dataset_id, revision, stage_rank, data_date, synced_at, combined_rank FROM {NQ_CALL_SOURCES_TABLE} '
         'ORDER BY dataset_id')]
     calls = tuple(connection.execute(f'SELECT COUNT(*), MAX(rowid) FROM {NQ_CALLS_TABLE}').fetchone())
-    payload = json.dumps([INDEX_VERSION, sources, calls, maps], sort_keys=True, default=str)
+    payload = json.dumps([INDEX_VERSION, LATEST_ENGINE, sources, calls, maps], sort_keys=True, default=str)
     return hashlib.sha1(payload.encode()).hexdigest()
 
 
@@ -5950,7 +6021,7 @@ def dta_rules_payload(task_repository: Any) -> dict[str, Any]:
     with task_repository.connection() as connection:
         learned = int(connection.execute(
             f"SELECT COUNT(*) FROM {NQ_CALL_LATEST_TABLE} c JOIN {NQ_DTA_LEARNED_TABLE} l "
-            "ON l.dataset_id = c.dataset_id AND l.source_row_id = c.source_row_id WHERE c.version_state <> 'qualified'").fetchone()[0])
+            f"ON l.dataset_id = c.dataset_id AND l.source_row_id = c.source_row_id WHERE c.version_state NOT IN {UNLISTED_VERSION_STATES}").fetchone()[0])
     return {'rules': rules, 'defaults': nq_dta_rca.default_rules(), 'counts': dta_rule_counts(task_repository), 'pending': pending,
             'settings': nq_dta_rca.load_settings(task_repository), 'learned': learned,
             'learning_min_decisions': nq_dta_rca.LEARNING_MIN_DECISIONS}
@@ -5962,7 +6033,7 @@ def dta_rule_counts(task_repository: Any) -> dict[str, int]:
         return {str(row[0]): int(row[1]) for row in connection.execute(
             f"SELECT d.rule, COUNT(*) FROM {NQ_CALL_LATEST_TABLE} l JOIN {NQ_DTA_RESULTS_TABLE} d "
             "ON d.dataset_id = l.dataset_id AND d.source_row_id = l.source_row_id "
-            "WHERE l.version_state <> 'qualified' GROUP BY d.rule")}
+            f"WHERE l.version_state NOT IN {UNLISTED_VERSION_STATES} GROUP BY d.rule")}
 
 
 # The NQ Prioritization of each call (a Speech sample shows that of its call): its scoring impact, repetitions and rule.
@@ -6047,7 +6118,7 @@ def _sample_sql(default: str, task_repository: Any) -> tuple[str, list[Any]]:
                COALESCE(t.updated_by, '') AS updated_by, COALESCE(t.updated_at, '') AS updated_at,
                COALESCE(t.attended_at, '') AS attended_at,
                (SELECT COUNT(*) FROM {NQ_CALL_COMMENTS_TABLE} m WHERE m.call_key = c.sample_key AND m.deleted_at = '') AS comment_count,
-               c.dataset_id AS latest_dataset_id, 1 AS cdr_count, '' AS version_state,
+               c.dataset_id AS latest_dataset_id, 1 AS cdr_count, '' AS version_state, 0 AS removed_in,
                (SELECT json_group_object(f.field_key, f.value) FROM {NQ_FIELD_VALUES_TABLE} f
                 WHERE f.call_key = c.sample_key AND f.value <> '') AS field_values_json,
                COALESCE((SELECT r.values_json FROM {NQ_RCA_RESULTS_TABLE} r
@@ -6208,10 +6279,19 @@ _key_filters_cache: dict[tuple[str, str], tuple[str, ...]] = {}
 _key_filters_guard = Lock()
 
 
+def _version_values(values: Any) -> list[str]:
+    """The CDR Version states chosen, with the states of before as they are called now (Not in the Final CDR is
+    Removed in a newer CDR, ticket #211)."""
+    return list(dict.fromkeys(LEGACY_VERSION_STATES.get(value, value) for value in _strings(values)
+                              if LEGACY_VERSION_STATES.get(value, value) in VERSION_STATES))
+
+
 def _mapped_filters(task_repository: Any, filters: dict[str, Any]) -> dict[str, Any]:
     """The Operator and Vendor values of a selection as the Operator and Vendor Maps show them, so a source spelling
     saved before (for example Vodafone SM) selects its mapped label (VF SM), and the NetCheck RCA ones as they are
-    shown (RF_Problems selects RF Problems)."""
+    shown (RF_Problems selects RF Problems), and the CDR Version states of before as they are called now."""
+    if any(value in LEGACY_VERSION_STATES for value in _strings(filters.get('version'))):
+        filters = {**filters, 'version': _version_values(filters.get('version'))}
     if any(_strings(filters.get(field)) for field in (*MAPPED_FIELDS, 'vendor_operator')):
         mapper = ValueMapper.from_repository(task_repository)
         filters = {**filters, **{field: list(dict.fromkeys(str(mapper.map(field_kind(field), value)) for value in _strings(filters.get(field))))
@@ -6398,18 +6478,21 @@ def _filter_sql(filters: dict[str, Any], username: str, closed_statuses: list[st
         matches = ['join_id', *(column_filter_sql(f'cdr:{column}') for column in _strings(filters.get('_call_id_columns')))]
         clauses.append('(' + ' OR '.join(f'lower({expression}) IN (SELECT value FROM json_each(?))' for expression in matches) + ')')
         params.extend([json.dumps(join_ids)] * len(matches))
-    # The CDRs filter chooses the versions in the base query. A call whose latest CDR has it
-    # Completed is listed only on request, or while that CDR is not among the chosen ones.
-    versions = ['' if value == 'current' else value for value in _strings(filters.get('version')) if value in VERSION_STATES]
+    # The CDRs filter chooses the versions in the base query. A call whose latest CDR has it Completed, or that a
+    # newer CDR no longer has (removed by NetCheck, ticket #211), is listed only on request, or while that CDR is not
+    # among the chosen ones.
+    versions = ['' if value == 'current' else value for value in _version_values(filters.get('version'))]
     scope = _scope(filters)
     if versions:
         clauses.append(f"version_state IN ({', '.join('?' for _ in versions)})")
         params.extend(versions)
     elif scope:
-        clauses.append(f"(version_state <> 'qualified' OR latest_dataset_id NOT IN ({', '.join('?' for _ in scope)}))")
-        params.extend(scope)
+        marks = ', '.join('?' for _ in scope)
+        clauses.append(f"(version_state NOT IN ('qualified', 'removed') OR (version_state = 'qualified' AND latest_dataset_id NOT IN ({marks})) "
+                       f"OR (version_state = 'removed' AND removed_in NOT IN ({marks})))")
+        params.extend([*scope, *scope])
     else:
-        clauses.append("version_state <> 'qualified'")
+        clauses.append(f"version_state NOT IN {UNLISTED_VERSION_STATES}")
     fields = filters.get('fields') if isinstance(filters.get('fields'), dict) else {}
     for key, values in fields.items():
         values = _strings(values)
@@ -6647,6 +6730,19 @@ def query_calls(task_repository: Any, request: dict[str, Any], username: str) ->
             f"MAX(CAST(impact_points AS REAL)) FROM ({filtered})",
             [*listed, *all_params]).fetchone()
         total, in_queue = int(counted[0] or 0), int(counted[1] or 0)
+        # The calls the filters would list but a newer CDR no longer has (removed by NetCheck, ticket #211): left out
+        # unless CDR Version chooses them, they are told apart, with those someone already followed up or commented.
+        removed = {'calls': 0, 'followed_up': 0}
+        if not _version_values(filters.get('version')):
+            removed_where, removed_params = _filter_sql({**filters, 'version': ['removed']}, username, closed, definitions)
+            scope = _scope(filters)
+            if scope:
+                removed_where += f" AND removed_in IN ({', '.join('?' for _ in scope)})"
+                removed_params = [*removed_params, *scope]
+            found = connection.execute(
+                f"SELECT COUNT(*), SUM(attended_at <> '' OR comment_count > 0) FROM (WITH calls AS ({base}) SELECT * FROM calls{removed_where})",
+                [*base_params, *removed_params]).fetchone()
+            removed = {'calls': int(found[0] or 0), 'followed_up': int(found[1] or 0)}
         # The most Scoring Points Lost by one of the filtered calls: the bars of the column are drawn against it.
         max_points_lost = round(float(counted[2]), 2) if counted[2] is not None else None
         pages = max(1, math.ceil(total / page_size))
@@ -6676,6 +6772,7 @@ def query_calls(task_repository: Any, request: dict[str, Any], username: str) ->
             call['values'] = {field['key']: catalog_value(field, call, call.get('rca'), call.get('fields')) for field in definitions}
             call['dataset_name'] = names.get(int(call['dataset_id']), '')
             call['latest_dataset_name'] = names.get(int(call['latest_dataset_id'] or call['dataset_id']), '')
+            call['removed_dataset_name'] = names.get(int(call.get('removed_in') or 0), '')
         breakdowns = []
         mapping_settings = task_repository.chart_mapping_settings()
         summary_fields = [field for field in definitions if with_breakdowns and field['in_summary']
@@ -6737,7 +6834,7 @@ def query_calls(task_repository: Any, request: dict[str, Any], username: str) ->
         call['analyst_fields'] = analyst_fields_progress(fill_states.get(call['call_key']))
     return {
         'calls': calls, 'total': total, 'in_queue': in_queue, 'page': page, 'pages': pages, 'page_size': page_size,
-        'max_points_lost': max_points_lost, 'sort': sort_key,
+        'max_points_lost': max_points_lost, 'sort': sort_key, 'removed': removed,
         'direction': direction.lower(), 'summary': summary_payload, 'breakdowns': breakdowns,
     }
 
@@ -7483,6 +7580,23 @@ RATE_FILTERS = ('datasets', 'service', 'campaign', 'operator', 'nr_mode', 'in_sc
 RATE_ALL_OPERATORS = 'all_operators'
 
 
+def _latest_counts_sql(columns: list[str], where: list[str], *, scan: bool = False) -> str:
+    """The calls and Non-Qualified Calls of the latest versions by ``columns``, without the calls a newer CDR no longer
+    has (ticket #211): their latest rows are counted apart and taken away, so the rest is still read from its index
+    alone (``scan`` reads every latest row in table order instead). Its placeholders are those of ``where`` twice."""
+    grouped = ', '.join(f'p.{column}' for column in columns)
+    condition = ' AND '.join(where)
+    return f"""
+        SELECT {', '.join(columns)}, SUM(total) AS total, SUM(nq) AS nq FROM (
+            SELECT {grouped}, COUNT(*) AS total, SUM(p.is_nq) AS nq
+            FROM {NQ_CALL_POPULATION_TABLE} p {'NOT INDEXED ' if scan else ''}WHERE {condition} GROUP BY {grouped}
+            UNION ALL
+            SELECT {grouped}, -COUNT(*), -SUM(p.is_nq)
+            FROM {NQ_CALL_VERSIONS_TABLE} v JOIN {NQ_CALL_POPULATION_TABLE} p ON p.call_key = v.call_key
+            WHERE v.removed_in > 0 AND {condition} GROUP BY {grouped}
+        ) GROUP BY {', '.join(columns)} HAVING SUM(total) > 0"""
+
+
 def nq_rates(task_repository: Any, filters: dict[str, Any]) -> dict[str, Any]:
     """Calls, Non-Qualified Calls and their share for each campaign and operator.
 
@@ -7514,6 +7628,9 @@ def nq_rates(task_repository: Any, filters: dict[str, Any]) -> dict[str, Any]:
     if scope:
         where.append(f"p.dataset_id IN ({', '.join('?' for _ in scope)})")
         params.extend(scope)
+        # (A call that one of the chosen CDRs no longer has is left out.)
+        where.append(f"p.{REMOVED_CALLS_SQL.format(scope=f'''IN ({', '.join('?' for _ in scope)})''')}")
+        params.extend(scope)
         source = f"""
             SELECT {', '.join(columns)}, COUNT(*) AS total, SUM(is_nq) AS nq FROM (
                 SELECT {', '.join(f'p.{column}' for column in columns)}, p.is_nq, ROW_NUMBER() OVER (
@@ -7524,10 +7641,8 @@ def nq_rates(task_repository: Any, filters: dict[str, Any]) -> dict[str, Any]:
             ) WHERE rn = 1 GROUP BY {', '.join(columns)}"""
     else:
         where.append('p.is_latest = 1')
-        source = f"""
-            SELECT {', '.join(f'p.{column}' for column in columns)}, COUNT(*) AS total, SUM(p.is_nq) AS nq
-            FROM {NQ_CALL_POPULATION_TABLE} p WHERE {' AND '.join(where)}
-            GROUP BY {', '.join(f'p.{column}' for column in columns)}"""
+        source = _latest_counts_sql(columns, where)
+        params = [*params, *params]
     with task_repository.connection() as connection:
         # The counts change only when the indexed CDRs do, so the same sources and scope reuse them.
         sources = tuple(tuple(row) for row in connection.execute(
@@ -7645,7 +7760,7 @@ def refresh_population_counts(task_repository: Any, counted: list[tuple[Any, ...
                 return True
             rows = counted if counted is not None else connection.execute(
                 f'SELECT {groups}, COUNT(*), SUM(is_nq) FROM {NQ_CALL_POPULATION_TABLE} NOT INDEXED WHERE is_latest = 1 '
-                f'GROUP BY {groups}').fetchall()
+                f"AND {REMOVED_CALLS_SQL.format(scope='> 0')} GROUP BY {groups}").fetchall()
             if _population_counts_signature(connection) != signature:
                 # Indexed meanwhile: counted again next time.
                 return False
@@ -7888,6 +8003,9 @@ def _population_counts(task_repository: Any, filters: dict[str, Any], fields: tu
         if scope:
             where.append(f"p.dataset_id IN ({', '.join('?' for _ in scope)})")
             params.extend(scope)
+            # (A call that one of the chosen CDRs no longer has is left out.)
+            where.append(f"p.{REMOVED_CALLS_SQL.format(scope=f'''IN ({', '.join('?' for _ in scope)})''')}")
+            params.extend(scope)
             source = f"""
                 SELECT {', '.join(wide)}, COUNT(*) AS total, SUM(is_nq) AS nq FROM (
                     SELECT {', '.join(f'p.{column}' for column in wide)}, p.is_nq, ROW_NUMBER() OVER (
@@ -7906,10 +8024,8 @@ def _population_counts(task_repository: Any, filters: dict[str, Any], fields: tu
         else:
             where.append('p.is_latest = 1')
             # Every latest call is read: a scan in table order is faster than through the index.
-            source = f"""
-                SELECT {', '.join(f'p.{column}' for column in wide)}, COUNT(*) AS total, SUM(p.is_nq) AS nq
-                FROM {NQ_CALL_POPULATION_TABLE} p NOT INDEXED WHERE {' AND '.join(where)}
-                GROUP BY {', '.join(f'p.{column}' for column in wide)}"""
+            source = _latest_counts_sql(wide, where, scan=True)
+            params = [*params, *params]
         with task_repository.connection() as connection:
             # (The rank of each CDR in the combined tables also chooses the latest version of its calls.)
             sources = tuple(tuple(row) for row in connection.execute(

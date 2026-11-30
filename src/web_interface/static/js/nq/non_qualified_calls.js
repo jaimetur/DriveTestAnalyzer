@@ -52,7 +52,7 @@
   const VERSION_HINTS = {
     changed: 'Its result or failure is different in another CDR',
     newer: 'A more recent CDR that is not chosen in the CDRs filter has this call',
-    not_in_final: 'Only in Weekly or Daily CDRs, while a Final CDR covers its campaign',
+    removed: 'A newer CDR that covers its campaign and day no longer has it: NetCheck removed it after its review',
     qualified: 'Completed in a more recent CDR',
   };
   const STATE_LABELS = {closed: 'Closed', attended: 'Attended', not_attended: 'Not attended', in_queue: 'In a queue', queued_not_attended: 'Not attended in a queue', in_queues: 'Not Attended', queued_assigned: 'Assigned, not attended yet', queued_analysis: 'Under analysis in a queue', queued_now: 'In Queues', queued_attended: 'Attended', tracked: 'Tracked (in no queue)', with_team: 'With team',
@@ -1424,7 +1424,7 @@
   // condition of when they apply that does not hold. They count as filled (Not applicable (Auto)) while they are empty.
   const notApplicableKeys = (call, pending = {}) => {
     const values = {...(call.values || {}), ...(call.fields || {}), ...pending, '@service': call.service || '',
-      '@attended': call.attended_at || call.comment_count ? 'Yes' : 'No'};
+      '@attended': call.attended_at || call.comment_count ? 'Yes' : 'No', '@removed': call.version_state === 'removed' ? 'Yes' : 'No'};
     ['team', 'analyst', 'reviewer', 'root_category', 'root_cause'].forEach((ref) => { values[`@${ref}`] = call[ref] || ''; });
     return new Set(state.fields.filter((field) => field.source === 'user' && (field.applies_when || []).length
       && !field.applies_when.every((condition) => conditionHolds(condition, values))).map((field) => field.key));
@@ -1927,12 +1927,24 @@
       : `${progress.filled} of ${progress.total} fields of the analysts filled. Still empty:\n${progress.missing.join('\n')}`;
     return cell;
   };
+  // The calls the filters would list but a newer CDR no longer has (removed by NetCheck): a click lists them.
+  const renderRemovedNotice = (removed) => {
+    const notice = $('nq-removed-notice');
+    if (!notice) return;
+    const calls = Number(removed?.calls) || 0;
+    const followed = Number(removed?.followed_up) || 0;
+    notice.hidden = !calls;
+    notice.textContent = calls ? `${number(calls)} ${calls === 1 ? 'call' : 'calls'} removed by NetCheck in a newer CDR`
+      + (followed ? ` · ${number(followed)} followed up` : '') : '';
+  };
+  $('nq-removed-notice')?.addEventListener('click', () => selectOnly('version', 'removed'));
   const versionBadge = (call) => {
     if (!call.version_state) return null;
     const label = state.versionLabels[call.version_state] || call.version_state;
     const badge = node('span', label, `nq-version is-${call.version_state.replace(/_/g, '-')}`);
     const latest = call.latest_dataset_name && call.latest_dataset_name !== call.dataset_name ? `\nLatest CDR: ${call.latest_dataset_name}` : '';
-    badge.title = `${VERSION_HINTS[call.version_state] || label}.\nShown from: ${call.dataset_name || '—'}${latest}`;
+    const removed = call.removed_dataset_name ? `\nRemoved in: ${call.removed_dataset_name}` : '';
+    badge.title = `${VERSION_HINTS[call.version_state] || label}.\nShown from: ${call.dataset_name || '—'}${latest}${removed}`;
     return badge;
   };
 
@@ -2404,6 +2416,7 @@
       renderBulk();
       if (state.detail) renderDetailNav();
       renderPanelCounts(result.total, result.in_queue);
+      renderRemovedNotice(result.removed);
       // The values each filter offers are asked for once the calls are on screen: the list and its count do not wait
       // behind them on the server.
       loadAvailable(filters, quiet);

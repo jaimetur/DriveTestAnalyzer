@@ -112,7 +112,7 @@
         <label>Technology<select data-nq-filter="technology" data-multiselect-exclude multiple size="1" data-multiselect-no-values-label="Loading values…" data-multiselect-empty-label="All values" aria-label="Technology"></select></label>
         <label>Test Name<select data-nq-filter="test_name" data-multiselect-exclude multiple size="1" data-multiselect-no-values-label="Loading values…" data-multiselect-empty-label="All values" aria-label="Test Name"></select></label>
         <label>Result<select data-nq-filter="result" data-multiselect-exclude multiple size="1" data-multiselect-no-values-label="Loading values…" data-multiselect-empty-label="All values" aria-label="Result"></select></label>
-        <label title="How the CDRs see each call: the latest version, changed between CDRs, a newer version in a CDR that is not chosen, not in the Final CDR of its campaign, or Completed in a newer CDR (listed only when chosen here)">CDR Version<select data-nq-filter="version" multiple size="1" data-multiselect-no-values-label="Loading values…" data-multiselect-empty-label="All values" aria-label="CDR Version"></select></label>
+        <label title="How the CDRs see each call: the latest version, changed between CDRs, a newer version in a CDR that is not chosen, Removed in a newer CDR (removed by NetCheck) or Completed in a newer CDR (both listed only when chosen here)">CDR Version<select data-nq-filter="version" multiple size="1" data-multiselect-no-values-label="Loading values…" data-multiselect-empty-label="All values" aria-label="CDR Version"></select></label>
       </div>
       </section>
       {# The fields of Fields & Sections and the follow-up, each in the card of its source (non_qualified_calls.js,
@@ -222,6 +222,8 @@
       <div class="nq-active-filters" data-nq-active-filters hidden></div>
       <div class="nq-toolbar">
         <p class="nq-count" id="nq-count" role="status">Loading calls…</p>
+        {# The calls a newer CDR no longer has (removed by NetCheck, ticket #211): left out of the list, chosen from here. #}
+        <button type="button" class="nq-removed-notice" id="nq-removed-notice" title="Calls a newer CDR of their campaign no longer has: NetCheck removed them after its review. They are not counted as Non-Qualified Calls any more and keep their analysis. Click to list them" hidden></button>
         <div class="nq-toolbar-actions">
           <button type="button" class="nq-secondary-action" id="nq-default-order" title="Sort the calls again by Scoring Points Lost (most first), then by Priority (P1 first), then the most recent first" hidden>Default order</button>
           <label class="nq-page-size">Rows per page<select id="nq-page-size">{% for size in nq_page_sizes %}<option value="{{ size }}"{% if size == nq_default_page_size %} selected{% endif %}>{{ size }}</option>{% endfor %}</select></label>

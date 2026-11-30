@@ -92,11 +92,17 @@ A badge below the result tells how the other CDRs see the call (hover it for the
 
 - **Changed between CDRs:** its result or failure differs in another CDR.
 - **Newer version in another CDR:** a more recent CDR not chosen in the CDR filter has the call.
-- **Not in the Final CDR:** only in Weekly or Daily CDRs while a Final CDR covers its campaign.
+- **Removed in a newer CDR:** NetCheck removed it after its review: a newer CDR of its service, NR Mode and campaign no longer has it, although it covers it (a Final CDR covers its whole campaign; a Weekly or later Daily CDR, the days from its first call to its newest). The badge tells which CDR removed it (hover it). Listed only while that CDR is not chosen in the CDR filter, or when **CDR Version** selects them.
 - **Completed in a newer CDR:** the most recent CDR has it Completed. Listed only while that CDR is not chosen in the CDR filter, or when **CDR Version** selects them.
 
+**Removed calls** are no longer Non-Qualified Calls:
+- **Left out:** of the table, the panels, the [NQ Rate](#nq-rate-by-campaign-and-operator) (neither a call nor an NQ call of their campaign), the Failures panels, the [NQ Prioritization](#nq-prioritization) and the exports.
+- **Told apart:** a pink button beside the count of the NQ Calls table says how many the filters would list (*31 calls removed by NetCheck in a newer CDR · 2 followed up*); a click lists them (**CDR Version** = Removed in a newer CDR).
+- **Their analysis is kept:** their status, fields and comments stay as the analysts left them. A [Status Rule](#status-rules) on **Removed in a newer CDR** can close them on its own.
+- **Back again:** a call that a later CDR has again is a Non-Qualified Call again, with its analysis.
+
 > [!IMPORTANT]
-> The analysis of a call is lost from view only when no loaded CDR contains it any longer (for example, it is not in the Final CDR and its Daily CDRs are deleted). It stays in the database and comes back if a CDR with the call is loaded again.
+> The analysis of a call is lost from view only when no loaded CDR contains it any longer (for example, its Daily CDRs are deleted). It stays in the database and comes back if a CDR with the call is loaded again.
 
 ## Filters
 
@@ -968,7 +974,7 @@ The **NQ Call Status** is semi-automatic: it follows the **Status Rules** of the
 > [!WARNING]
 > **Change these rules with care** (the dialog warns too): without knowing the fields and statuses of the calls, a change can completely change how they are classified, since on **Save** every call with an automatic status takes the status the new rules give.
 
-- **A condition** reads a list or Yes / No field entered by the analysts or derived from the call, the team, the analyst, the root category or cause, or **Attended** (a follow-up change other than assigning the call — its Team, Analyst, Reviewer or Priority — or a comment), and is **is one of** or **is not one of** some values, **is empty** or **is not empty**.
+- **A condition** reads a list or Yes / No field entered by the analysts or derived from the call, the team, the analyst, the root category or cause, **Attended** (a follow-up change other than assigning the call — its Team, Analyst, Reviewer or Priority — or a comment) or **Removed in a newer CDR** (Yes when NetCheck removed the call, see [Daily and Final CDRs](#daily-and-final-cdrs); the calls followed up take the status of their rule when a CDR removes them or has them again), and is **is one of** or **is not one of** some values, **is empty** or **is not empty**.
 - **Values, not names:** renaming a list value or a status renames it in the rules, and a removed value or field leaves their conditions (a rule left without conditions is removed).
 
 The default rules go from the end of the pipeline to its start, so the most advanced phase wins and the rules of each pipeline card follow one another:
@@ -1492,7 +1498,7 @@ The page stays quick with tens of thousands of calls, and never waits for the in
 | The map of a call has no streets | The tiles of the map chosen in **Map** could not load (no Internet access from the browser to OpenStreetMap, OpenTopoMap or Esri): the call, cells, sites, NQ calls and samples still show; another map type may load. |
 | The elevation profile says the elevation could not be read | The browser could not reach the Terrain Tiles of AWS Open Data (`s3.amazonaws.com`): the distance and bearing still show. |
 | The page shows no calls | Read the indexing badge of the Filters panel: CDRs may wait to be indexed, or the indexing may be running. Only ready Voice, Speech and Data CDRs are indexed. Then check the chips, or press **Reset Filters**. |
-| A call I followed up is no longer listed | The most recent CDR may have it Completed, or no loaded CDR may contain it any longer. Choose its case in **CDR Version** (see [Daily and Final CDRs](#daily-and-final-cdrs)); its follow-up stays in the database. |
+| A call I followed up is no longer listed | The most recent CDR may have it Completed, a newer CDR may no longer have it (removed by NetCheck: the pink button beside the count lists them), or no loaded CDR may contain it any longer. Choose its case in **CDR Version** (see [Daily and Final CDRs](#daily-and-final-cdrs)); its follow-up stays in the database. |
 | A value is missing from a filter list | The other filters leave no call with it. Remove a filter or press **Reset Filters**. |
 | The status of a call does not follow its fields | It was set by hand: choose **↺ Back to automatic**. Otherwise check the order of the [Status Rules](#status-rules): the first rule that matches wins. |
 | A call cannot be closed | A field marked **Required to close** is empty, or **Require a root category to close a call** is on and the call has none. |

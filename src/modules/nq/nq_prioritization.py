@@ -2382,7 +2382,7 @@ def _latest_calls(repository: Any) -> list[dict[str, Any]]:
         return [dict(row) for row in connection.execute(
             f'SELECT call_key, dataset_id, source_row_id, service, nr_mode, campaign, operator, region, city, site_id, '
             f'host_network, cell_id, latitude, longitude, start_time, join_id, test_name, session_type, environment '
-            f"FROM {nq.NQ_CALL_LATEST_TABLE} WHERE version_state <> 'qualified'")]
+            f"FROM {nq.NQ_CALL_LATEST_TABLE} WHERE version_state NOT IN {nq.UNLISTED_VERSION_STATES}")]
 
 
 def _call_rows(repository: Any) -> list[dict[str, Any]]:
@@ -2393,7 +2393,7 @@ def _call_rows(repository: Any) -> list[dict[str, Any]]:
         return [dict(row) for row in connection.execute(
             f'SELECT n.call_key, n.dataset_id, n.source_row_id, n.join_id FROM {nq.NQ_CALLS_TABLE} n '
             f'JOIN {nq.NQ_CALL_LATEST_TABLE} l ON l.call_key = n.call_key AND l.dataset_id = n.dataset_id '
-            "WHERE l.version_state <> 'qualified'")]
+            f"WHERE l.version_state NOT IN {nq.UNLISTED_VERSION_STATES}")]
 
 
 def _exclusions(repository: Any) -> Callable[[int, str], bool]:

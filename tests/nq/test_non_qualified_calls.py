@@ -1048,7 +1048,9 @@ def test_daily_follow_up_moves_to_the_final_cdr_and_versions_are_told(client, tm
     assert calls['0x1']['call_key'] == key and calls['0x1']['status'] == 'Under Analysis'
     assert calls['0x1']['dataset_id'] == final and calls['0x1']['result'] == 'Dropped'
     assert calls['0x1']['version_state'] == 'changed' and calls['0x1']['comment_count'] == 1
-    assert calls['0x3']['version_state'] == 'not_in_final'
+    # 0x3 is not in the Final CDR: NetCheck removed it, so it is listed only on request (ticket #211).
+    assert '0x3' not in calls
+    assert [call['join_id'] for call in query(client, filters={'version': ['removed']})['calls']] == ['0x3']
     assert '0x2' not in calls and calls['0x5']['version_state'] == ''
     # Completed in the Final CDR: listed on request, or while only the Daily CDR is chosen.
     assert [call['join_id'] for call in query(client, filters={'version': ['qualified']})['calls']] == ['0x2']
@@ -1056,12 +1058,86 @@ def test_daily_follow_up_moves_to_the_final_cdr_and_versions_are_told(client, tm
     assert set(only_daily) == {'0x1', '0x2', '0x3'}
     assert only_daily['0x1']['version_state'] == 'newer' and only_daily['0x1']['status'] == 'Under Analysis'
     assert only_daily['0x2']['version_state'] == 'qualified'
+    assert only_daily['0x3']['version_state'] == 'removed'
     detail = client.get(f'/api/non-qualified-calls/calls/{key}').json()
     assert [(version['stage'], version['latest']) for version in detail['versions']] == [('Final', True), ('Daily', False)]
     # Deleting the Daily CDR keeps the analysis of the calls the Final CDR still has.
     client.post(f'/datasets-analysis/delete/{daily}', follow_redirects=False)
     calls = {call['join_id']: call for call in query(client)['calls']}
     assert set(calls) == {'0x1', '0x5'} and calls['0x1']['status'] == 'Under Analysis'
+
+
+def test_calls_a_newer_weekly_cdr_no_longer_has_are_removed_and_keep_their_analysis(client, tmp_path):
+    """Ticket #211: NetCheck removes a call after its review; a newer Weekly CDR that covers its day no longer has it."""
+    enable_module()
+    daily = add_stage_cdr(tmp_path, 'UK_Voice_Daily_0921-0922.xlsx', 'voice', joined_voice([
+        ('0x1', 1, 'Failed', '2026-09-21 10:00:00'), ('0xR', 2, 'Failed', '2026-09-21 11:00:00'),
+        ('0x9', 9, 'Completed', '2026-09-22 09:00:00'),
+    ]), 'daily')
+    login(client)
+    removed_key = {call['join_id']: call for call in query(client)['calls']}['0xR']['call_key']
+    client.post(f'/api/non-qualified-calls/calls/{removed_key}/comments', json={'body': 'Being analysed.'})
+    weekly = add_stage_cdr(tmp_path, 'UK_Voice_Weekly_0921-0923.xlsx', 'voice', joined_voice([
+        ('0x1', 1, 'Failed', '2026-09-21 10:00:00'), ('0x9', 9, 'Completed', '2026-09-22 09:00:00'),
+        ('0x7', 7, 'Failed', '2026-09-23 09:00:00'),
+    ]), 'weekly')
+    # A later Daily CDR of one day only covers that day: the calls of the days before are not removed by it.
+    add_stage_cdr(tmp_path, 'UK_Voice_Daily_0924.xlsx', 'voice', joined_voice([('0x8', 8, 'Failed', '2026-09-24 09:00:00')]), 'daily')
+    result = query(client)
+    assert {call['join_id'] for call in result['calls']} == {'0x1', '0x7', '0x8'}
+    # Told apart beside the count, with the calls someone followed up.
+    assert result['removed'] == {'calls': 1, 'followed_up': 1}
+    removed = query(client, filters={'version': ['removed']})
+    assert [call['join_id'] for call in removed['calls']] == ['0xR'] and removed['removed'] == {'calls': 0, 'followed_up': 0}
+    call = removed['calls'][0]
+    assert call['version_state'] == 'removed' and call['dataset_id'] == daily and call['comment_count'] == 1
+    assert call['removed_dataset_name'] == 'UK_Voice_Weekly_0921-0923.xlsx'
+    # Filters saved with Not in the Final CDR choose them too.
+    assert [call['join_id'] for call in query(client, filters={'version': ['not_in_final']})['calls']] == ['0xR']
+    # Listed while the CDR that removed it is not chosen.
+    assert '0xR' in {call['join_id'] for call in query(client, filters={'datasets': [str(daily)]})['calls']}
+    assert '0xR' not in {call['join_id'] for call in query(client, filters={'datasets': [str(daily), str(weekly)]})['calls']}
+    # Neither a call nor an NQ call of the NQ rates: 0x1, 0x9, 0x7 and 0x8 are.
+    rates = client.post('/api/non-qualified-calls/rates', json={'filters': {}}).json()
+    voice = next(matrix for matrix in rates['matrices'] if matrix['service'] == 'voice')
+    assert (voice['total']['total'], voice['total']['nq']) == (4, 3)
+    scoped = client.post('/api/non-qualified-calls/rates', json={'filters': {'datasets': [str(daily), str(weekly)]}}).json()
+    voice = next(matrix for matrix in scoped['matrices'] if matrix['service'] == 'voice')
+    assert (voice['total']['total'], voice['total']['nq']) == (3, 2)
+    # A status rule on Removed in a newer CDR closes the removed calls followed up.
+    rules = client.get('/api/non-qualified-calls/state').json()['status_rules']
+    saved = client.put('/api/non-qualified-calls/status-rules', json={'rules': [
+        {'status': 'Closed', 'conditions': [{'field': '@removed', 'op': 'in', 'values': ['Yes']}]}, *rules]})
+    assert saved.status_code == 200, saved.text
+    assert query(client, filters={'version': ['removed']})['calls'][0]['status'] == 'Closed'
+    # A CDR that has the call again brings it back, with its analysis; the rule gives it its status again.
+    add_stage_cdr(tmp_path, 'UK_Voice_Weekly_0921-0925.xlsx', 'voice', joined_voice([
+        ('0x1', 1, 'Failed', '2026-09-21 10:00:00'), ('0xR', 2, 'Failed', '2026-09-21 11:00:00'),
+        ('0x6', 6, 'Failed', '2026-09-25 09:00:00'),
+    ]), 'weekly')
+    calls = {call['join_id']: call for call in query(client)['calls']}
+    assert calls['0xR']['call_key'] == removed_key and calls['0xR']['comment_count'] == 1
+    assert calls['0xR']['version_state'] != 'removed' and calls['0xR']['status'] != 'Closed'
+
+
+def test_removed_calls_are_worked_out_once_for_workspaces_indexed_before(client, tmp_path):
+    enable_module()
+    add_stage_cdr(tmp_path, 'UK_Voice_Daily.xlsx', 'voice', joined_voice([
+        ('0x1', 1, 'Failed', '2026-09-21 10:00:00'), ('0xR', 2, 'Failed', '2026-09-21 11:00:00')]), 'daily')
+    weekly = add_stage_cdr(tmp_path, 'UK_Voice_Weekly.xlsx', 'voice', joined_voice([
+        ('0x1', 1, 'Failed', '2026-09-21 10:00:00')]), 'weekly')
+    login(client)
+    assert {call['join_id'] for call in query(client)['calls']} == {'0x1'}
+    # A workspace of before: no column for the removed calls.
+    with core.repository.connection() as connection:
+        connection.execute(f'ALTER TABLE {nq.NQ_CALL_VERSIONS_TABLE} DROP COLUMN removed_in')
+        connection.execute(f'DROP TABLE {nq.NQ_CALL_LATEST_TABLE}')
+    core.repository.set_workspace_state(nq.SCHEMA_STATE_KEY, '2026-11-19.2')
+    nq.ensure_nq_tables(core.repository)
+    with core.repository.connection() as connection:
+        assert connection.execute(f'SELECT COUNT(*) FROM {nq.NQ_CALL_VERSIONS_TABLE} WHERE removed_in = ?', (weekly,)).fetchone()[0] == 1
+    result = client.post('/api/non-qualified-calls/calls', json={}).json()
+    assert {call['join_id'] for call in result['calls']} == {'0x1'} and result['removed']['calls'] == 1
 
 
 def test_speech_calls_are_listed_once_and_their_samples_keep_their_own_follow_up(client, tmp_path):
