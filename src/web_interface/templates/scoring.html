@@ -1962,6 +1962,13 @@
   .scoring-strip-actions button svg { flex: 0 0 auto; width: 1.1rem; height: 1.1rem; }
   .scoring-strip-actions button[hidden] { display: none; }
   .scoring-config-pills { display: flex; flex-wrap: wrap; gap: .4rem; }
+  /* Two sub-panels: Core (steps 1–3, every scoring) and Optional (steps 4–8, each switched on or off). */
+  .scoring-config-groups { display: grid; grid-template-columns: minmax(0, 1fr); gap: .6rem; min-width: 0; }
+  .scoring-config-pills.is-core, .scoring-config-pills.is-optional { padding: .5rem .55rem .55rem; border: 1px solid var(--line); border-radius: 13px; background: rgba(255, 255, 255, .55); }
+  .scoring-config-pills.is-optional { border-style: dashed; background: rgba(248, 250, 252, .7); }
+  .scoring-config-group-title { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .6rem; margin: 0 0 .1rem .15rem; }
+  .scoring-config-group-title strong { color: #10314a; font-size: .72rem; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
+  .scoring-config-group-title span { color: var(--muted); font-size: .72rem; }
   button.scoring-config-pill { --pill: #3a4a63; display: inline-flex; align-items: center; gap: .4rem; max-width: 100%; min-width: 0; padding: .32rem .6rem .32rem .55rem; border: 1px solid var(--line-strong); border-left: 4px solid var(--pill); border-radius: 9px; background: #fff; color: var(--text); font-size: .78rem; font-weight: 600; box-shadow: none; text-align: left; }
   button.scoring-config-pill:hover { border-color: var(--pill); box-shadow: 0 2px 8px rgba(18,32,43,.1); }
   button.scoring-config-pill:focus-visible { outline: 2px solid var(--pill); outline-offset: 2px; }
@@ -2014,6 +2021,7 @@
     .scoring-config-pills { display: grid; grid-template-columns: repeat(6, minmax(0,1fr)); align-items: stretch; gap: .55rem; }
     .scoring-config-pills > button.scoring-config-pill { grid-column: span 2; }
     .scoring-config-pills > button.scoring-config-pill:is(.is-areas, .is-trends) { grid-column: span 3; }
+    .scoring-config-pills > .scoring-config-group-title { grid-column: 1 / -1; }
     button.scoring-config-pill { display: grid; grid-template-columns: auto minmax(0,1fr) auto; grid-template-areas: "label scope edit" "lines lines lines"; align-content: start; align-items: center; gap: .3rem .4rem; padding: .55rem .7rem .6rem; border-left-width: 5px; border-radius: 11px; }
     .scoring-config-pill-label { grid-area: label; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: .72rem; letter-spacing: .05em; text-transform: uppercase; }
     .scoring-config-pill-scope { grid-area: scope; justify-self: start; }
@@ -2616,7 +2624,9 @@
               </div>
             </details>
           </div>
-          <div class="scoring-config-pills" role="group" aria-label="Configuration of the scoring">
+          <div class="scoring-config-groups" role="group" aria-label="Configuration of the scoring">
+            <div class="scoring-config-pills is-core" role="group" aria-labelledby="scoring-config-core-title">
+              <p class="scoring-config-group-title" id="scoring-config-core-title"><strong>Core</strong><span>How every scoring is calculated: methodology, what is scored and how it is broken down</span></p>
             <div class="scoring-config-pill-wrap is-setup no-switch">
               <button type="button" class="scoring-config-pill is-setup" data-scoring-config-open="setup" title="Methodology, GAP reference and Points Lost: the whole panel"><span class="scoring-config-pill-label"><span class="scoring-config-step" aria-label="Step 1">1</span>Scoring Setup</span><span class="scoring-config-pill-value" data-scoring-config-summary="setup"></span><span class="scoring-config-card-lines" data-scoring-config-details="setup"></span><span class="scoring-config-pill-edit" aria-hidden="true">✎</span></button>
               <button type="button" class="scoring-config-pill-info" data-scoring-part-info="setup" title="What the Scoring Setup sets" aria-label="What the Scoring Setup sets">i</button>
@@ -2629,6 +2639,9 @@
               <button type="button" class="scoring-config-pill is-split" data-scoring-config-open="split"><span class="scoring-config-pill-label"><span class="scoring-config-step" aria-label="Step 3">3</span>Break down by</span><span class="scoring-config-pill-value" data-scoring-config-summary="split"></span><span class="scoring-config-card-lines" data-scoring-config-details="split"></span><span class="scoring-config-pill-edit" aria-hidden="true">✎</span></button>
               <button type="button" class="scoring-config-pill-info" data-scoring-part-info="split" title="What Break down by sets" aria-label="What Break down by sets">i</button>
             </div>
+            </div>
+            <div class="scoring-config-pills is-optional" role="group" aria-labelledby="scoring-config-optional-title">
+              <p class="scoring-config-group-title" id="scoring-config-optional-title"><strong>Optional</strong><span>Each one switched on or off with its switch: off, it is not calculated and its tab hides</span></p>
             <div class="scoring-config-pill-wrap is-areas">
               <button type="button" class="scoring-config-pill is-areas" data-scoring-config-open="areas" title="Always the whole country: the Region, Cluster and City of the Context Filters do not apply"><span class="scoring-config-pill-label"><span class="scoring-config-step" aria-label="Step 4">4</span>Country Areas</span><span class="scoring-config-pill-scope">whole country</span><span class="scoring-config-pill-value" data-scoring-config-summary="areas"></span><span class="scoring-config-card-lines" data-scoring-config-details="areas"></span><span class="scoring-config-pill-edit" aria-hidden="true">✎</span></button>
               <button type="button" class="scoring-config-pill-info" data-scoring-part-info="areas" title="What Country Areas shows and its settings" aria-label="What Country Areas shows and its settings">i</button>
@@ -2653,6 +2666,7 @@
               <button type="button" class="scoring-config-pill is-impact" data-scoring-config-open="impact"><span class="scoring-config-pill-label"><span class="scoring-config-step" aria-label="Step 8">8</span>Methodology Impact</span><span class="scoring-config-pill-value" data-scoring-config-summary="impact"></span><span class="scoring-config-card-lines" data-scoring-config-details="impact"></span><span class="scoring-config-pill-edit" aria-hidden="true">✎</span></button>
               <button type="button" class="scoring-config-pill-info" data-scoring-part-info="impact" title="What the Methodology Impact shows" aria-label="What the Methodology Impact shows">i</button>
               <label class="scoring-config-pill-switch" title="Include the Methodology Impact: switched on, its tab shows (it never calculates the scoring again)"><input type="checkbox" role="switch" data-scoring-part-switch="methodology_impact" aria-label="Include the Methodology Impact"><span aria-hidden="true"></span></label>
+            </div>
             </div>
           </div>
           {# What each optional part (Country Areas, Scoring Trends, NNS Break-down) shows and its settings (its "i"). #}

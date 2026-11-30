@@ -91,7 +91,7 @@ Everything happens in the **Scoring & GAP Analysis** panel, with the results bel
 - **Route Comparison and Methodology Impact:** off by default; switched on with the switch of their card (or inside their block), their tab shows and calculates in the background when it opens. They are calculated apart from the scoring: switching them on or off keeps the same Saved Scoring and its result, nothing is calculated again (see [Methodology Impact](#methodology-impact) and [Route Comparison](#route-comparison)).
 - **Switch inside each block:** the blocks of the optional steps (4 to 8) have the same switch as their card at their top, in the colour of the step; both follow each other, and **Cancel** puts the switch back as it was.
 - **What each block does:** the **i** of every card (beside its switch on the optional ones) opens a panel with what it sets or what its tab shows, its settings and what to know.
-- **Layout:** on large screens steps 1–3 share the first row and the other cards go two per row, all the same width; one-line pills on phones and narrow windows.
+- **Layout:** two sub-panels, **Core** (steps 1–3, how every scoring is calculated, on one row on large screens) and **Optional** (steps 4–8, each with its switch, two per row, all the same width); one-line pills on phones and narrow windows.
 - **View:** Best Network or Most Reliable, NSA vs SA, NSA & SA charts and the KPI and GAP values, then **Report (PPT/Word)** with **Export this scoring** and **Custom report…** (see [Results exports](#results-exports)).
 
 #### Change a block
