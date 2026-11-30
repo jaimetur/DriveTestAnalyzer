@@ -166,10 +166,28 @@
     button('+', 'Zoom in', () => zoomBy(1));
     button('−', 'Zoom out', () => zoomBy(-1));
     button('Fit', 'The whole route', () => fit());
-    button('⤢', 'Larger view (Esc closes it)', () => {
-      box.classList.toggle('is-expanded');
+    // The larger view: a floating panel over the page, all of it but 2% on each side (a double click opens it too). A modal
+    // dialog, so that no container of the page holds it, and the screenshot and download buttons of the page come with it.
+    let dialog = null;
+    const expand = (open) => {
+      if (open === box.classList.contains('is-expanded')) return;
+      if (open) {
+        dialog = element('dialog', 'scoring-route-dialog');
+        dialog.addEventListener('click', (event) => { if (event.target === dialog) expand(false); });
+        dialog.addEventListener('cancel', (event) => { event.preventDefault(); expand(false); });
+        box.replaceWith(dialog);
+        dialog.append(box);
+        box.classList.add('is-expanded');
+        dialog.showModal();
+      } else {
+        box.classList.remove('is-expanded');
+        dialog.close();
+        dialog.replaceWith(box);
+        dialog = null;
+      }
       window.requestAnimationFrame(() => fit());
-    });
+    };
+    button('⤢', 'Larger view (a double click on the map opens it too; Esc closes it)', () => expand(!box.classList.contains('is-expanded')));
     let drag = null;
     canvas.addEventListener('pointerdown', (event) => {
       drag = {x: event.clientX, y: event.clientY, viewX: view.x, viewY: view.y};
@@ -189,15 +207,14 @@
       const rect = canvas.getBoundingClientRect();
       zoomBy(event.deltaY < 0 ? .5 : -.5, event.clientX - rect.left, event.clientY - rect.top);
     }, {passive: false});
+    // A double click opens the larger view; in the larger view it zooms in where it is.
     canvas.addEventListener('dblclick', (event) => {
+      if (!box.classList.contains('is-expanded')) {
+        expand(true);
+        return;
+      }
       const rect = canvas.getBoundingClientRect();
       zoomBy(1, event.clientX - rect.left, event.clientY - rect.top);
-    });
-    document.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && box.classList.contains('is-expanded')) {
-        box.classList.remove('is-expanded');
-        window.requestAnimationFrame(() => fit());
-      }
     });
     if (typeof ResizeObserver === 'function') {
       let first = true;

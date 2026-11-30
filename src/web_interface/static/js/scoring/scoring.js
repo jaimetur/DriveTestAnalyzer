@@ -10547,14 +10547,14 @@
   // the pointer; also in the larger view of a chart, map or table. App Events records each one with the Saved Scoring.
   // (The tables beside the map of a route have no wrapper of their own, and its map is in a frame.)
   const IMAGE_TABLES = '.scoring-insight-table-wrap, .scoring-matrix-wrap, .scoring-table-wrap, .scoring-position, .scoring-route-side > .scoring-insight-table';
-  const IMAGE_CHARTS = '.scoring-chart-card, .scoring-loss-map-card, .scoring-expandable-part, .scoring-route-map-frame';
+  const IMAGE_CHARTS = '.scoring-chart-card, .scoring-loss-map-card, .scoring-expandable-part, .scoring-route-map-frame, .scoring-route-map';
   // (The panels of the results tabs, as the themes frame them, are cards too.)
   const IMAGE_TARGETS = `${IMAGE_TABLES}, ${IMAGE_CHARTS}, .scoring-result-card, .scoring-table-mode-section,
-    .scoring-best-network-layout, .scoring-insight-section, .scoring-expanded-holder`;
+    .scoring-best-network-layout, .scoring-insight-section, .scoring-expanded-holder, .scoring-route-operator`;
   const IMAGE_TITLES = ':scope > :is(h4, h5, .scoring-insight-banner, .scoring-position-title, figcaption)';
   // The zoom buttons are left out of the image.
   // (The name of an area before the pills of its chart: its images are titled with it.)
-  const IMAGE_EXCLUDED = '.scoring-map-zoom, .scoring-map-zoom-rect, .scoring-content-zoom-rect, .scoring-area-trend-name';
+  const IMAGE_EXCLUDED = '.scoring-map-zoom, .scoring-map-zoom-rect, .scoring-content-zoom-rect, .scoring-area-trend-name, .scoring-route-tools';
 
   // Its own title, after the title of the card it is part of (``Points Lost Map — EE``); a table beside the map of a route
   // has its title just above it, and the larger view the title of its header.
@@ -10601,7 +10601,7 @@
   window.attachImageButtons?.({
     root, targets: IMAGE_TARGETS, within: '[data-result-pane], [data-scoring-chart-overlay]',
     tables: `${IMAGE_TABLES}, .scoring-expanded-holder:has(table)`, charts: `${IMAGE_CHARTS}, .scoring-expanded-holder`,
-    exclude: IMAGE_EXCLUDED, obstacles: '.scoring-map-zoom', title: imageTitle, fallbackName: 'Scoring',
+    exclude: IMAGE_EXCLUDED, obstacles: '.scoring-map-zoom, .scoring-route-tools', title: imageTitle, fallbackName: 'Scoring',
     // The larger view of a chart, map or table keeps its title, with the pills of its area, operators and vendors.
     // The chart of an area has its own title above it (Best Network Trends — National, or — Cardiff).
     header: target => (target.matches('.scoring-expanded-holder') ? expandedChartTitle?.parentElement || null
