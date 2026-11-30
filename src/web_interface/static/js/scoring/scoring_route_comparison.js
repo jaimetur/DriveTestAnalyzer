@@ -59,7 +59,7 @@
   };
 
   // A map of the cells of one operator: drag to move, the wheel to zoom towards the pointer, + − and Fit, and a larger view.
-  function routeMap(cells, cellMetres, hidden) {
+  function routeMap(cells, cellMetres, hidden, legend = null) {
     const box = element('div', 'scoring-route-map');
     const canvas = element('canvas', 'scoring-route-canvas');
     canvas.setAttribute('role', 'img');
@@ -75,6 +75,8 @@
     };
     const attribution = element('span', 'scoring-route-attribution', '© OpenStreetMap contributors');
     box.append(canvas, tools, attribution);
+    // The legend inside the map (folded and unfolded), so that the screenshots and downloads of the map carry it.
+    if (legend) box.append(legend);
     const lons = cells.map(cell => cell[0]);
     const lats = cells.map(cell => cell[1]);
     const whole = cells.length ? [Math.min(...lons), Math.min(...lats), Math.max(...lons), Math.max(...lats)] : [-8, 50, 2, 59];
@@ -344,29 +346,55 @@
       is_reference: false, focus: Boolean(item.focus)}));
     const {control, chosen} = ctx.insightOperatorChips('route-comparison', items);
     const hidden = new Set();
-    const legend = element('div', 'scoring-route-legend');
     const maps = [];
-    for (const [index, part] of PARTS.entries()) {
-      const entry = element('button', 'scoring-route-legend-entry', part.label.replace('A', `A · ${route.campaigns.a.label}`).replace('B', `B · ${route.campaigns.b.label}`));
-      entry.type = 'button';
-      entry.style.setProperty('--route-color', part.color);
-      entry.setAttribute('aria-pressed', 'true');
-      entry.title = 'Click to hide or show this part on every map';
-      entry.addEventListener('click', () => {
-        if (hidden.has(index)) hidden.delete(index); else hidden.add(index);
+    // A legend in each map: a click on a part hides or shows it on every map; the header folds them all.
+    const entries = PARTS.map(() => []);
+    const legends = [];
+    let folded = false;
+    try { folded = window.localStorage.getItem(`${SELECTION_KEY}:legend-folded`) === '1'; } catch (_error) { /* per viewer only */ }
+    const fold = (value) => {
+      folded = value;
+      try { window.localStorage.setItem(`${SELECTION_KEY}:legend-folded`, value ? '1' : '0'); } catch (_error) { /* per viewer only */ }
+      for (const legend of legends) {
+        legend.classList.toggle('is-folded', folded);
+        legend.querySelector('.scoring-route-legend-head')?.setAttribute('aria-expanded', String(!folded));
+      }
+    };
+    const mapLegend = () => {
+      const legend = element('div', 'scoring-route-legend');
+      legend.classList.toggle('is-folded', folded);
+      const head = element('button', 'scoring-route-legend-head', 'Legend');
+      head.type = 'button';
+      head.title = 'Fold or unfold the legend (on every map)';
+      head.setAttribute('aria-expanded', String(!folded));
+      head.addEventListener('click', () => fold(!folded));
+      const list = element('div', 'scoring-route-legend-list');
+      for (const [index, part] of PARTS.entries()) {
+        const entry = element('button', 'scoring-route-legend-entry', part.label.replace('A', `A · ${route.campaigns.a.label}`).replace('B', `B · ${route.campaigns.b.label}`));
+        entry.type = 'button';
+        entry.style.setProperty('--route-color', part.color);
         entry.setAttribute('aria-pressed', String(!hidden.has(index)));
-        maps.forEach(map => map.draw());
-      });
-      legend.append(entry);
-    }
-    body.append(control, legend);
+        entry.title = 'Click to hide or show this part on every map';
+        entry.addEventListener('click', () => {
+          if (hidden.has(index)) hidden.delete(index); else hidden.add(index);
+          entries[index].forEach(item => item.setAttribute('aria-pressed', String(!hidden.has(index))));
+          maps.forEach(map => map.draw());
+        });
+        entries[index].push(entry);
+        list.append(entry);
+      }
+      legend.append(head, list);
+      legends.push(legend);
+      return legend;
+    };
+    body.append(control);
     const grid = element('div', 'scoring-route-grid');
     for (const item of route.operators.filter(entry => chosen.includes(entry.operator))) {
       const card = element('article', 'scoring-route-operator');
       const title = element('h5', 'scoring-route-operator-name', item.label || item.operator);
       const color = ctx.safeHexColor(item.color);
       if (color) title.style.color = color;
-      const map = routeMap(item.cells, route.cell_metres, hidden);
+      const map = routeMap(item.cells, route.cell_metres, hidden, mapLegend());
       maps.push(map);
       card.append(title, summaryCards(item.summary, route), map.box, stretchesTable(item.stretches, map));
       grid.append(card);
