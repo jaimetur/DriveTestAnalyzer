@@ -3599,6 +3599,12 @@
     // The operator of Where to act, its owners and places.
     const actOperator = insightSelections.get('act-operator');
     if (actOperator) chosen['act-operator'] = [String(actOperator)];
+    // The Route Comparison chosen in the Scoring Trends (ticket #212): its operators and campaigns.
+    let routeOperators = null;
+    try { routeOperators = JSON.parse(insightSelections.get('route-comparison') || 'null'); } catch (_error) { routeOperators = null; }
+    if (Array.isArray(routeOperators) && routeOperators.length) chosen['route-comparison'] = routeOperators.map(String);
+    const routeSelection = window.ScoringRouteComparison?.selection?.(selectedSavedScoringId);
+    if (routeSelection) chosen['route-selection'] = routeSelection;
     return chosen;
   }
 
@@ -8003,7 +8009,7 @@
   // ---- Scoring Trends ----------------------------------------------------------------------------------------------
   // The Scoring Trend, then the National & Geographical Areas Trends, of the campaigns of the Scoring Trends of the calculation (those
   // of the scoring without campaigns of their own).
-  function renderTrends(pane, payload, environment) {
+  function renderTrends(pane, payload, environment, savedScoringId = null) {
     pane.replaceChildren();
     if (!environment) return;
     const trends = insightItems(payload, 'campaign_trends', environment);
@@ -8045,6 +8051,11 @@
       empty.textContent = 'No Scoring Trends are available: a trend needs two campaigns or more. Choose the campaigns of the '
         + 'Scoring Trends in its pill of the strip (Trends).';
       pane.append(empty);
+    }
+    // Where two campaigns drove, operator by operator (ticket #212), of any campaign of the workspace.
+    if (window.ScoringRouteComparison && savedScoringId) {
+      const section = insightSection(pane, 'Route Comparison', 'scoring-route-section');
+      window.ScoringRouteComparison.render(section, {savedScoringId, requestJson, insightControls, insightOperatorChips, safeHexColor});
     }
   }
 
@@ -11629,7 +11640,9 @@
     if (shouldRenderPane('summary')) renderSummary(paneOf('summary'), payload, effectiveEnvironment);
     if (shouldRenderPane('summary-scope')) renderSummaryScope(paneOf('summary-scope'), payload, effectiveEnvironment);
     if (shouldRenderPane('geographical-areas')) renderGeographicalAreas(paneOf('geographical-areas'), payload, effectiveEnvironment);
-    if (shouldRenderPane('trends')) renderTrends(paneOf('trends'), payload, effectiveEnvironment);
+    if (shouldRenderPane('trends')) {
+      renderTrends(paneOf('trends'), payload, effectiveEnvironment, savedScoringIdOf(savedScoring || payload.saved_scoring || {}));
+    }
     if (shouldRenderPane('points')) {
       renderPointsLost(paneOf('points'), payload, effectiveEnvironment,
         savedScoringIdOf(savedScoring || payload.saved_scoring || {}));

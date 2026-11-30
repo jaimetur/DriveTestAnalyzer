@@ -44,7 +44,8 @@ EXPORT_PANELS: tuple[tuple[str, str, tuple[tuple[str, str, str], ...]], ...] = (
         ('versus', 'Each operator against the reference per geographical area', FOCUS_OPERATORS))),
     ('trends', 'Scoring Trends', (
         ('trend', 'Scoring Trend (two campaigns or more)', ALL_OPERATORS),
-        ('areas', 'National & Country Areas Trends', ALL_OPERATORS))),
+        ('areas', 'National & Country Areas Trends', ALL_OPERATORS),
+        ('route_comparison', 'Route Comparison: where two campaigns drove (one slide per operator)', FOCUS_OPERATORS))),
     ('gap', 'GAP Analysis', (
         ('all_operators', 'Table comparing all the chosen operators', ALL_OPERATORS),
         ('individual', 'Individual tables against the reference', FOCUS_OPERATORS),

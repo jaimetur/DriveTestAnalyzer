@@ -203,7 +203,7 @@ def test_reports_saved_before_the_scoring_trends_keep_their_trend_after_the_loca
     keys = [item['key'] for item in scoring['items']]
     assert keys[:3] == ['geographical_areas', 'trends', 'charts']
     trends = next(item for item in scoring['items'] if item['key'] == 'trends')
-    assert trends['components'] == {'trend': False, 'areas': True}
+    assert trends['components'] == {'trend': False, 'areas': True, 'route_comparison': True}
     # The campaigns of the Scoring Trends: an automatic choice stands alone.
     assert scoring['options']['area_summary']['campaigns'] == ['@all-campaigns']
     lines = bundle_report_templates._option_lines(scoring, None, None)

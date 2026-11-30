@@ -1,0 +1,453 @@
+// Route Comparison (ticket #212), a section of the Scoring Trends tab: where two campaigns drove, operator by operator, on a
+// web map of OpenStreetMap. The route is grouped in square cells driven in both campaigns, only in the first one (A) or only
+// in the second one (B), with the kilometres of each part and the stretches that differ most.
+(() => {
+  const TILE = 256;
+  const MAX_ZOOM = 17;
+  const TILE_URL = (z, x, y) => `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
+  // The colours of the parts: the first campaign blue, the second orange (as the Tableau maps of the team), both grey.
+  const PARTS = [
+    {key: 'both', label: 'Driven in both', color: '#6b7280'},
+    {key: 'only_a', label: 'Only in A (no longer driven)', color: '#2563eb'},
+    {key: 'only_b', label: 'Only in B (new)', color: '#f97316'},
+  ];
+  const PART_INDEX = {both: 0, only_a: 1, only_b: 2};
+  const SELECTION_KEY = 'scoring-route-comparison';
+  const options = new Map();
+  const routes = new Map();
+  // The comparison drawn for each choice, so that the Operators chips (which draw the tab again) do not ask for it again.
+  const drawn = new Map();
+  const tiles = new Map();
+  let renderToken = 0;
+  let pollTimer = 0;
+
+  const element = (tag, className, text) => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
+  const number = (value, digits = 0) => Number(value || 0).toLocaleString('en-GB', {maximumFractionDigits: digits, minimumFractionDigits: digits});
+
+  const storedSelection = (id) => {
+    try { return JSON.parse(window.localStorage.getItem(`${SELECTION_KEY}:${id}`) || 'null'); } catch (_error) { return null; }
+  };
+  const rememberSelection = (id, selection) => {
+    try { window.localStorage.setItem(`${SELECTION_KEY}:${id}`, JSON.stringify(selection)); } catch (_error) { /* per viewer only */ }
+  };
+
+  // ---- Web Mercator ------------------------------------------------------------------------------------------------
+  const world = (lon, lat, zoom) => {
+    const scale = TILE * 2 ** zoom;
+    const sin = Math.sin(Math.max(-85.05, Math.min(85.05, lat)) * Math.PI / 180);
+    return [(lon + 180) / 360 * scale, (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * scale];
+  };
+  const tileImage = (z, x, y, redraw) => {
+    const key = `${z}/${x}/${y}`;
+    let image = tiles.get(key);
+    if (!image) {
+      image = new Image();
+      image.crossOrigin = 'anonymous';
+      image.onload = redraw;
+      image.src = TILE_URL(z, x, y);
+      tiles.set(key, image);
+      if (tiles.size > 600) tiles.delete(tiles.keys().next().value);
+    } else if (!image.complete) {
+      image.addEventListener('load', redraw, {once: true});
+    }
+    return image;
+  };
+
+  // A map of the cells of one operator: drag to move, the wheel to zoom towards the pointer, + − and Fit, and a larger view.
+  function routeMap(cells, cellMetres, hidden) {
+    const box = element('div', 'scoring-route-map');
+    const canvas = element('canvas', 'scoring-route-canvas');
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', 'Route Comparison map');
+    const tools = element('div', 'scoring-route-tools');
+    const button = (text, title, action) => {
+      const item = element('button', 'scoring-route-tool', text);
+      item.type = 'button';
+      item.title = title;
+      item.addEventListener('click', action);
+      tools.append(item);
+      return item;
+    };
+    const attribution = element('span', 'scoring-route-attribution', '© OpenStreetMap contributors');
+    box.append(canvas, tools, attribution);
+    const lons = cells.map(cell => cell[0]);
+    const lats = cells.map(cell => cell[1]);
+    const whole = cells.length ? [Math.min(...lons), Math.min(...lats), Math.max(...lons), Math.max(...lats)] : [-8, 50, 2, 59];
+    const view = {zoom: 6, x: 0, y: 0};
+    const size = () => [canvas.clientWidth || 600, canvas.clientHeight || 420];
+    const draw = () => {
+      const [width, height] = size();
+      const ratio = window.devicePixelRatio || 1;
+      if (canvas.width !== Math.round(width * ratio)) canvas.width = Math.round(width * ratio);
+      if (canvas.height !== Math.round(height * ratio)) canvas.height = Math.round(height * ratio);
+      const context = canvas.getContext('2d');
+      context.setTransform(ratio, 0, 0, ratio, 0, 0);
+      context.fillStyle = '#eef1f4';
+      context.fillRect(0, 0, width, height);
+      const zoom = Math.max(0, Math.min(MAX_ZOOM, Math.round(view.zoom)));
+      const factor = 2 ** (view.zoom - zoom);
+      const left = view.x / factor - width / 2 / factor;
+      const top = view.y / factor - height / 2 / factor;
+      const count = 2 ** zoom;
+      // The streets in grey under a light veil, so that the route stands out.
+      context.save();
+      context.filter = 'grayscale(1)';
+      for (let tx = Math.floor(left / TILE); tx <= Math.floor((left + width / factor) / TILE); tx += 1) {
+        for (let ty = Math.floor(top / TILE); ty <= Math.floor((top + height / factor) / TILE); ty += 1) {
+          if (ty < 0 || ty >= count) continue;
+          const image = tileImage(zoom, ((tx % count) + count) % count, ty, draw);
+          if (image.complete && image.naturalWidth) {
+            context.drawImage(image, (tx * TILE - left) * factor, (ty * TILE - top) * factor, TILE * factor + .5, TILE * factor + .5);
+          }
+        }
+      }
+      context.restore();
+      context.fillStyle = 'rgba(255,255,255,.45)';
+      context.fillRect(0, 0, width, height);
+      // Each cell as a square of its size on the ground (at least 3 px), the parts in their order: both, then A, then B on top.
+      const scale = TILE * 2 ** view.zoom;
+      const metresPerPixel = 40075016.686 * Math.cos((whole[1] + whole[3]) / 2 * Math.PI / 180) / scale;
+      const side = Math.max(3, cellMetres / metresPerPixel);
+      const originX = view.x - width / 2;
+      const originY = view.y - height / 2;
+      for (const part of [0, 1, 2]) {
+        if (hidden.has(part)) continue;
+        context.fillStyle = PARTS[part].color;
+        context.globalAlpha = part === 0 ? .75 : .9;
+        for (const [lon, lat, cellPart] of cells) {
+          if (cellPart !== part) continue;
+          const [x, y] = world(lon, lat, view.zoom);
+          const px = x - originX;
+          const py = y - originY;
+          if (px < -side || py < -side || px > width + side || py > height + side) continue;
+          context.fillRect(px - side / 2, py - side / 2, side, side);
+        }
+      }
+      context.globalAlpha = 1;
+    };
+    const fit = (bounds = whole) => {
+      const [width, height] = size();
+      const span = (zoom) => {
+        const [x0, y1] = world(bounds[0], bounds[1], zoom);
+        const [x1, y0] = world(bounds[2], bounds[3], zoom);
+        return [x1 - x0, y1 - y0];
+      };
+      let zoom = MAX_ZOOM;
+      while (zoom > 1) {
+        const [w, h] = span(zoom);
+        if (w <= width * .9 && h <= height * .9) break;
+        zoom -= 1;
+      }
+      view.zoom = Math.min(zoom, 14);
+      const [x0, y1] = world(bounds[0], bounds[1], view.zoom);
+      const [x1, y0] = world(bounds[2], bounds[3], view.zoom);
+      view.x = (x0 + x1) / 2;
+      view.y = (y0 + y1) / 2;
+      draw();
+    };
+    const zoomBy = (delta, anchorX = null, anchorY = null) => {
+      const [width, height] = size();
+      const ax = anchorX ?? width / 2;
+      const ay = anchorY ?? height / 2;
+      const next = Math.max(2, Math.min(MAX_ZOOM, view.zoom + delta));
+      const factor = 2 ** (next - view.zoom);
+      const worldX = view.x - width / 2 + ax;
+      const worldY = view.y - height / 2 + ay;
+      view.x = worldX * factor - ax + width / 2;
+      view.y = worldY * factor - ay + height / 2;
+      view.zoom = next;
+      draw();
+    };
+    button('+', 'Zoom in', () => zoomBy(1));
+    button('−', 'Zoom out', () => zoomBy(-1));
+    button('Fit', 'The whole route', () => fit());
+    button('⤢', 'Larger view (Esc closes it)', () => {
+      box.classList.toggle('is-expanded');
+      window.requestAnimationFrame(() => fit());
+    });
+    let drag = null;
+    canvas.addEventListener('pointerdown', (event) => {
+      drag = {x: event.clientX, y: event.clientY, viewX: view.x, viewY: view.y};
+      canvas.setPointerCapture(event.pointerId);
+    });
+    canvas.addEventListener('pointermove', (event) => {
+      if (!drag) return;
+      view.x = drag.viewX - (event.clientX - drag.x);
+      view.y = drag.viewY - (event.clientY - drag.y);
+      draw();
+    });
+    const stop = () => { drag = null; };
+    canvas.addEventListener('pointerup', stop);
+    canvas.addEventListener('pointercancel', stop);
+    canvas.addEventListener('wheel', (event) => {
+      event.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      zoomBy(event.deltaY < 0 ? .5 : -.5, event.clientX - rect.left, event.clientY - rect.top);
+    }, {passive: false});
+    canvas.addEventListener('dblclick', (event) => {
+      const rect = canvas.getBoundingClientRect();
+      zoomBy(1, event.clientX - rect.left, event.clientY - rect.top);
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && box.classList.contains('is-expanded')) {
+        box.classList.remove('is-expanded');
+        window.requestAnimationFrame(() => fit());
+      }
+    });
+    if (typeof ResizeObserver === 'function') {
+      let first = true;
+      new ResizeObserver(() => { if (first) { first = false; fit(); } else draw(); }).observe(canvas);
+    } else {
+      window.requestAnimationFrame(() => fit());
+    }
+    return {box, fit, draw};
+  }
+
+  // ---- The section ---------------------------------------------------------------------------------------------------
+  function selectControl(label, values, current, onChange) {
+    const wrapper = element('label', 'scoring-route-choice');
+    wrapper.append(element('span', '', label));
+    const select = element('select');
+    for (const [value, text] of values) {
+      const option = element('option', '', text);
+      option.value = String(value);
+      option.selected = String(value) === String(current);
+      select.append(option);
+    }
+    select.addEventListener('change', () => onChange(select.value));
+    wrapper.append(select);
+    return wrapper;
+  }
+
+  function controlsBar(offered, selection, ctx, change) {
+    const campaigns = (offered.campaigns[selection.nr_mode] || []).map(entry => [entry.value, entry.label]);
+    const choices = [];
+    if (offered.nr_modes.length > 1) {
+      choices.push(selectControl('NR Mode', offered.nr_modes.map(mode => [mode, mode]), selection.nr_mode,
+        value => change({...selection, nr_mode: value, ...(offered.by_nr_mode[value] || {})})));
+    }
+    choices.push(selectControl('Campaign A', campaigns, selection.campaign_a, value => change({...selection, campaign_a: value})));
+    choices.push(selectControl('Campaign B', campaigns, selection.campaign_b, value => change({...selection, campaign_b: value})));
+    choices.push(selectControl('Service', [['all', 'All services'], ['data', 'Data'], ['voice', 'Voice'], ['speech', 'Speech']],
+      selection.service, value => change({...selection, service: value})));
+    choices.push(selectControl('Cell size', offered.cell_choices.map(value => [value, value >= 1000 ? `${value / 1000} km` : `${value} m`]),
+      selection.cell, value => change({...selection, cell: Number(value)})));
+    return ctx.insightControls(...choices);
+  }
+
+  function selectionOf(id, offered) {
+    const stored = storedSelection(id) || {};
+    const nrMode = offered.nr_modes.includes(stored.nr_mode) ? stored.nr_mode : offered.defaults.nr_mode;
+    const values = new Set((offered.campaigns[nrMode] || []).map(entry => entry.value));
+    const defaults = {...offered.defaults, ...(offered.by_nr_mode[nrMode] || {}), nr_mode: nrMode};
+    return {
+      nr_mode: nrMode,
+      campaign_a: values.has(stored.campaign_a) ? stored.campaign_a : defaults.campaign_a,
+      campaign_b: values.has(stored.campaign_b) ? stored.campaign_b : defaults.campaign_b,
+      service: ['all', 'data', 'voice', 'speech'].includes(stored.service) ? stored.service : 'all',
+      cell: offered.cell_choices.includes(Number(stored.cell)) ? Number(stored.cell) : defaults.cell,
+    };
+  }
+
+  const queryOf = selection => new URLSearchParams({
+    nr_mode: selection.nr_mode, campaign_a: selection.campaign_a, campaign_b: selection.campaign_b,
+    service: selection.service, cell: String(selection.cell),
+  }).toString();
+
+  function progressNote(body, state) {
+    body.replaceChildren(element('div', 'scoring-empty',
+      `Comparing the routes… ${Math.round(state.progress || 0)}%${state.message ? ` · ${state.message}` : ''}`));
+  }
+
+  function summaryCards(summary, route) {
+    const cards = element('div', 'scoring-route-cards');
+    const card = (title, value, detail, color) => {
+      const item = element('div', 'scoring-route-card');
+      if (color) item.style.setProperty('--route-color', color);
+      item.append(element('span', 'scoring-route-card-title', title), element('strong', '', value));
+      if (detail) item.append(element('small', '', detail));
+      cards.append(item);
+    };
+    const a = route.campaigns.a.label;
+    const b = route.campaigns.b.label;
+    card(`Route of ${a} (A)`, `${number(summary.km_a)} km`, `${number(summary.tests_a)} tests`);
+    card(`Route of ${b} (B)`, `${number(summary.km_b)} km`, `${number(summary.tests_b)} tests`);
+    card('In common', `${number(summary.common_share, 1)}%`, `${number(summary.km_both)} km driven in both`, PARTS[0].color);
+    card('Only in A', `${number(summary.km_only_a)} km`, 'No longer driven in B', PARTS[1].color);
+    card('Only in B', `${number(summary.km_only_b)} km`, 'New in B', PARTS[2].color);
+    return cards;
+  }
+
+  function stretchesTable(stretches, map) {
+    if (!stretches.length) return element('p', 'scoring-chart-footnote', 'Both campaigns drove the same route.');
+    const table = element('table', 'scoring-route-stretches');
+    const head = element('tr');
+    for (const title of ['Stretch', 'Region', 'Part', 'km', 'Tests']) head.append(element('th', '', title));
+    const thead = element('thead');
+    thead.append(head);
+    table.append(thead);
+    const body = element('tbody');
+    for (const stretch of stretches) {
+      const row = element('tr');
+      row.tabIndex = 0;
+      row.title = 'Click to zoom the map to this stretch';
+      const part = PARTS[PART_INDEX[stretch.part]];
+      const tag = element('span', 'scoring-route-part', part.label);
+      tag.style.setProperty('--route-color', part.color);
+      const cellOf = (content) => { const cell = element('td'); cell.append(content); return cell; };
+      row.append(cellOf(stretch.place), cellOf(stretch.region || '—'), cellOf(tag), cellOf(number(stretch.km, 1)), cellOf(number(stretch.tests)));
+      const zoom = () => {
+        const [west, south, east, north] = stretch.bounds;
+        const pad = .02;
+        map.fit([west - pad, south - pad, east + pad, north + pad]);
+        map.box.scrollIntoView({block: 'nearest', behavior: 'smooth'});
+      };
+      row.addEventListener('click', zoom);
+      row.addEventListener('keydown', (event) => { if (event.key === 'Enter') zoom(); });
+      body.append(row);
+    }
+    table.append(body);
+    const box = element('div', 'scoring-route-table');
+    box.append(element('h5', '', 'Stretches that differ most'), table);
+    return box;
+  }
+
+  function drawRoute(body, route, ctx) {
+    body.replaceChildren();
+    if (!route.operators?.length) {
+      body.append(element('div', 'scoring-empty', 'The tests of these campaigns have no positions to place on a map.'));
+      return;
+    }
+    const items = route.operators.map(item => ({operator: item.operator, label: item.label || item.operator, color: item.color,
+      is_reference: false, focus: Boolean(item.focus)}));
+    const {control, chosen} = ctx.insightOperatorChips('route-comparison', items);
+    const hidden = new Set();
+    const legend = element('div', 'scoring-route-legend');
+    const maps = [];
+    for (const [index, part] of PARTS.entries()) {
+      const entry = element('button', 'scoring-route-legend-entry', part.label.replace('A', `A · ${route.campaigns.a.label}`).replace('B', `B · ${route.campaigns.b.label}`));
+      entry.type = 'button';
+      entry.style.setProperty('--route-color', part.color);
+      entry.setAttribute('aria-pressed', 'true');
+      entry.title = 'Click to hide or show this part on every map';
+      entry.addEventListener('click', () => {
+        if (hidden.has(index)) hidden.delete(index); else hidden.add(index);
+        entry.setAttribute('aria-pressed', String(!hidden.has(index)));
+        maps.forEach(map => map.draw());
+      });
+      legend.append(entry);
+    }
+    body.append(control, legend);
+    const grid = element('div', 'scoring-route-grid');
+    for (const item of route.operators.filter(entry => chosen.includes(entry.operator))) {
+      const card = element('article', 'scoring-route-operator');
+      const title = element('h5', 'scoring-route-operator-name', item.label || item.operator);
+      const color = ctx.safeHexColor(item.color);
+      if (color) title.style.color = color;
+      const map = routeMap(item.cells, route.cell_metres, hidden);
+      maps.push(map);
+      card.append(title, summaryCards(item.summary, route), map.box, stretchesTable(item.stretches, map));
+      grid.append(card);
+    }
+    body.append(grid);
+    body.append(element('p', 'scoring-chart-footnote',
+      `The tests (${route.selection.service === 'all' ? 'Data tests, Voice calls and Speech samples' : route.selection.service}) `
+      + `at their start position, grouped in cells of ${route.cell_metres} m: a cell stands for ${route.cell_metres} m of route. `
+      + 'Scored on the whole country with the filters of the Saved Scoring (its Region, Cluster and City filters aside).'));
+  }
+
+  function load(body, selection, ctx, token, retry = false) {
+    const base = `/api/scoring/saved-scorings/${encodeURIComponent(ctx.savedScoringId)}/route-comparison`;
+    const show = (state) => {
+      if (token !== renderToken) return;
+      if (state.status === 'completed' && state.route) {
+        routes.set(state.key, state.route);
+        drawn.set(`${ctx.savedScoringId}?${queryOf(selection)}`, state.route);
+        if (drawn.size > 12) drawn.delete(drawn.keys().next().value);
+        drawRoute(body, state.route, ctx);
+        return;
+      }
+      if (state.status === 'failed') {
+        body.replaceChildren(element('div', 'scoring-empty', state.error || 'The Route Comparison could not be calculated.'));
+        const again = element('button', 'scoring-route-tool', 'Try again');
+        again.type = 'button';
+        again.addEventListener('click', () => load(body, selection, ctx, token, true));
+        body.append(again);
+        return;
+      }
+      progressNote(body, state);
+      pollTimer = window.setTimeout(async () => {
+        try {
+          show(await ctx.requestJson(`${base}/status?key=${encodeURIComponent(state.key)}`));
+        } catch (error) {
+          if (token === renderToken) body.replaceChildren(element('div', 'scoring-empty', error.message || 'The Route Comparison could not be read.'));
+        }
+      }, 2000);
+    };
+    ctx.requestJson(`${base}?${queryOf(selection)}${retry ? '&retry=true' : ''}`).then((state) => {
+      if (state.status === 'completed' && !state.route && routes.has(state.key)) state.route = routes.get(state.key);
+      show(state);
+    }, (error) => {
+      if (token === renderToken) body.replaceChildren(element('div', 'scoring-empty', error.message || 'The Route Comparison could not be opened.'));
+    });
+  }
+
+  async function render(section, ctx) {
+    const token = ++renderToken;
+    window.clearTimeout(pollTimer);
+    if (!ctx.savedScoringId) {
+      section.append(element('div', 'scoring-empty', 'Save the scoring to compare the routes of its campaigns.'));
+      return;
+    }
+    const body = element('div', 'scoring-route-body');
+    let offered = options.get(ctx.savedScoringId);
+    if (!offered) {
+      section.append(body);
+      body.append(element('div', 'scoring-empty', 'Loading the Route Comparison…'));
+      try {
+        offered = await ctx.requestJson(`/api/scoring/saved-scorings/${encodeURIComponent(ctx.savedScoringId)}/route-comparison/options`);
+      } catch (error) {
+        if (token === renderToken) body.replaceChildren(element('div', 'scoring-empty', error.message || 'The Route Comparison could not be opened.'));
+        return;
+      }
+      if (token !== renderToken) return;
+      options.set(ctx.savedScoringId, offered);
+    }
+    const open = (selection) => {
+      rememberSelection(ctx.savedScoringId, selection);
+      renderToken += 1;
+      const current = renderToken;
+      window.clearTimeout(pollTimer);
+      const bar = controlsBar(offered, selection, ctx, open);
+      section.querySelector('.scoring-loss-controls')?.remove();
+      body.remove();
+      section.append(bar, body);
+      if (!selection.campaign_a || !selection.campaign_b || selection.campaign_a === selection.campaign_b) {
+        body.replaceChildren(element('div', 'scoring-empty', 'Choose two different campaigns to compare their routes.'));
+        return;
+      }
+      const known = drawn.get(`${ctx.savedScoringId}?${queryOf(selection)}`);
+      if (known) {
+        drawRoute(body, known, ctx);
+        return;
+      }
+      body.replaceChildren(element('div', 'scoring-empty', 'Looking for this comparison…'));
+      load(body, selection, ctx, current);
+    };
+    open(selectionOf(ctx.savedScoringId, offered));
+  }
+
+  // The comparison chosen for a Saved Scoring, as the exports send it ([NR Mode, campaign A, campaign B, service, cell size]).
+  const exportSelection = (id) => {
+    const stored = id ? storedSelection(id) : null;
+    return stored && stored.campaign_a && stored.campaign_b
+      ? [stored.nr_mode, stored.campaign_a, stored.campaign_b, stored.service || 'all', String(stored.cell || 250)].map(String) : null;
+  };
+
+  window.ScoringRouteComparison = {render, selection: exportSelection};
+})();

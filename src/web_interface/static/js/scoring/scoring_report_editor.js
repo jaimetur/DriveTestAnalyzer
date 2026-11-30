@@ -22,7 +22,8 @@
     ['versus', 'Each operator against the reference per geographical area'],
   ];
   // The Scoring Trends, of the campaigns of the Scoring Trends of the scenario.
-  const TREND_OPTIONS = [['trend', 'Scoring Trend (two campaigns or more)'], ['areas', 'National & Country Areas Trends']];
+  const TREND_OPTIONS = [['trend', 'Scoring Trend (two campaigns or more)'], ['areas', 'National & Country Areas Trends'],
+    ['route_comparison', 'Route Comparison: where two campaigns drove (one slide per operator)']];
   const POINTS_OPTIONS = [
     ['stake', 'Where the points go'], ['kpis', 'Points lost per KPI'], ['map', 'Points lost per City / Region map, by points and per 1,000 tests'],
     ['postal_map', 'Points lost per Postal Code map (Saved Scorings with Postal Codes)'], ['vendors', 'Points lost per Vendor'],
@@ -73,7 +74,7 @@
       charts: {service: true, category: true, breakdown: true},
       tables: {summary: true, breakdown: true, kpi_values: false, gap_values: false, campaign_comparison: true},
       geographical_areas: {cards: true, ranking: true, versus: true},
-      trends: {trend: true, areas: true},
+      trends: {trend: true, areas: true, route_comparison: true},
       gap: {all_operators: true, individual: true, parts: true, profile: true},
       points: {stake: true, kpis: true, map: true, postal_map: true, vendors: true, site_types: true, ran_vendors: true, site_classes: true, sites: true,
         stretches: true},

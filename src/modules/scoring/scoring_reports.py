@@ -54,7 +54,7 @@ _OPTION_DEFAULTS = {
                'campaign_comparison': True},
     'geographical_areas': {'cards': True, 'ranking': True, 'versus': True},
     # The Scoring Trends: the scoring trend and the National & Geographical Areas Trends.
-    'trends': {'trend': True, 'areas': True},
+    'trends': {'trend': True, 'areas': True, 'route_comparison': True},
     'gap': {'all_operators': True, 'individual': True, 'parts': True, 'profile': True},
     'points': {'stake': True, 'kpis': True, 'map': True, 'postal_map': True, 'vendors': True, 'site_types': True,
                'ran_vendors': True, 'site_classes': True, 'sites': True, 'stretches': True},

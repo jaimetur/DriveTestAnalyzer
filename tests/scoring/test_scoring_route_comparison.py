@@ -1,0 +1,132 @@
+"""Route Comparison (ticket #212): where two campaigns drove, operator by operator."""
+from __future__ import annotations
+
+import json
+
+import pandas as pd
+import pytest
+
+import src.DriveTestAnalyzer as app_module
+from src.modules.core.repository import Repository
+from src.modules.scoring import saved_scorings
+from src.modules.scoring.scoring_route_comparison import BOTH, ONLY_A, ONLY_B, compare_positions
+from tests.scoring.test_scoring_impact import _add_cdrs, _methodology, _wait_inline
+from tests.support.scoring_cdr_synthetic import SOUTH, synthetic_cdr_frames
+
+LATITUDE = {'data': 'Test_Start_Latitude', 'voice': 'Call_Start_Latitude_A', 'speech': 'Recording_Latitude'}
+LONGITUDE = {'data': 'Test_Start_Longitude', 'voice': 'Call_Start_Longitude_A', 'speech': 'Recording_Longitude'}
+
+
+def _positions(rows: list[tuple[str, float, float, str]]) -> pd.DataFrame:
+    return pd.DataFrame([{'operator': operator, 'latitude': latitude, 'longitude': longitude, 'city': city, 'region': 'North'}
+                         for operator, latitude, longitude, city in rows])
+
+
+def test_each_cell_is_driven_in_both_campaigns_or_only_in_one():
+    # A road of 10 cells of 250 m to the north: both campaigns drive its first half, only A its second half, only B a road to the east.
+    # The cell next to the half driven in both counts as driven in both (the tests of a road fall in neighbouring cells).
+    step = 250 / 111_320
+    first = _positions([('VF', 53.0 + index * step, -1.5, 'Leeds') for index in range(10)])
+    second = _positions([('VF', 53.0 + index * step, -1.5, 'Leeds') for index in range(5)]
+                        + [('VF', 53.0, -1.4 + index * step * 1.7, 'York') for index in range(6)])
+    route = compare_positions(first, second, 250)
+    operator = route['operators'][0]
+    parts = [cell[2] for cell in operator['cells']]
+    assert parts.count(BOTH) == 6 and parts.count(ONLY_A) == 4 and parts.count(ONLY_B) == 6
+    summary = operator['summary']
+    assert (summary['km_a'], summary['km_b'], summary['km_both'], summary['km_only_a'], summary['km_only_b']) == (2.5, 3.0, 1.5, 1.0, 1.5)
+    assert summary['tests_a'] == 10 and summary['tests_b'] == 11 and summary['tests_a_common'] == 6
+    assert summary['common_share'] == round(100 * 6 / 16, 1)
+    # The stretches that differ, by the City of their tests, longest first.
+    assert [(item['place'], item['part']) for item in operator['stretches']] == [('York', 'only_b'), ('Leeds', 'only_a')]
+    assert operator['stretches'][0]['km'] == 1.5
+
+
+@pytest.fixture()
+def workspace(client, tmp_path):
+    assert client.post('/login', data={'username': 'admin', 'password': 'admin123'}, follow_redirects=False).status_code == 303
+    active = app_module.active_workspace
+    repository = Repository(active.database_path, global_db_path=app_module.repository.db_path,
+                            workspace_registry_db_path=app_module.workspace_registry.registry_path)
+    repository.initialize()
+    first, second = _methodology('NetCheck_2026'), _methodology('NetCheck_2026-Q3')
+    repository.replace_scoring_profiles({'active_profile_id': second['id'], 'profiles': [first, second]})
+    data = synthetic_cdr_frames(campaigns=('2026-Q2', '2026-Q3'), repeats=1)
+    data = {kind: frame.assign(Region=frame['City'].map(lambda city: 'South' if city in SOUTH else 'North')) for kind, frame in data.items()}
+    # 2026-Q3 no longer drives London to Birmingham and takes Bristol to Cardiff 5 km further north.
+    for kind, frame in data.items():
+        later = frame['Campaign'] == '2026-Q3'
+        frame = frame.loc[~(later & (frame['City'] == 'London to Birmingham'))].copy()
+        moved = (frame['Campaign'] == '2026-Q3') & (frame['City'] == 'Bristol to Cardiff')
+        for column in {LATITUDE[kind], 'Playing_Latitude'} & set(frame.columns):
+            frame.loc[moved, column] = pd.to_numeric(frame.loc[moved, column]) + .045
+        data[kind] = frame
+    ids = [*_add_cdrs(repository, tmp_path, data, '2026-Q2'), *_add_cdrs(repository, tmp_path, data, '2026-Q3')]
+    saved, _created = saved_scorings.save_saved_scoring(repository, ids, ['Operator', 'Campaign'], 'NSA', username='admin', baseline_operator='EE',
+                                                      scoring_profile_id='by-campaign')
+    return {'client': client, 'repository': repository, 'filter_id': saved['id'], 'ids': ids}
+
+
+def test_the_routes_of_two_campaigns_are_compared_once_in_the_background(workspace, monkeypatch):
+    client, repository, filter_id = workspace['client'], workspace['repository'], workspace['filter_id']
+    jobs = _wait_inline(monkeypatch)
+    offered = client.get(f'/api/scoring/saved-scorings/{filter_id}/route-comparison/options').json()
+    # The latest campaign of the Saved Scoring against the one before it, by default.
+    assert offered['defaults']['campaign_a'] == '2026-Q2' and offered['defaults']['campaign_b'] == '2026-Q3'
+    response = client.get(f'/api/scoring/saved-scorings/{filter_id}/route-comparison')
+    assert response.status_code == 200, response.text
+    state = response.json()
+    assert state['status'] == 'completed' and len(jobs) == 1
+    route = state['route']
+    assert route['campaigns']['a']['value'] == '2026-Q2' and route['campaigns']['b']['value'] == '2026-Q3'
+    operators = {item['operator']: item for item in route['operators']}
+    assert len(operators) == 4 and all(item['color'] is not None for item in operators.values())
+    vodafone = next(item for name, item in operators.items() if 'vodafone' in name.casefold() or name.casefold().startswith('vf'))
+    places = {(item['place'], item['part']) for item in vodafone['stretches']}
+    assert ('London to Birmingham', 'only_a') in places
+    assert ('Bristol to Cardiff', 'only_a') in places and ('Bristol to Cardiff', 'only_b') in places
+    summary = vodafone['summary']
+    assert summary['km_only_a'] > summary['km_only_b'] > 0 and 0 < summary['common_share'] < 100
+    # Asked again: read from the cache, not calculated again.
+    again = client.get(f'/api/scoring/saved-scorings/{filter_id}/route-comparison').json()
+    assert again['status'] == 'completed' and len(jobs) == 1 and again['key'] == state['key']
+    status = client.get(f'/api/scoring/saved-scorings/{filter_id}/route-comparison/status', params={'key': state['key']}).json()
+    assert status['status'] == 'completed'
+    # Another cell size is another comparison; the same campaign twice is refused.
+    assert client.get(f'/api/scoring/saved-scorings/{filter_id}/route-comparison', params={'cell': 1000}).json()['key'] != state['key']
+    refused = client.get(f'/api/scoring/saved-scorings/{filter_id}/route-comparison',
+                         params={'campaign_a': '2026-Q3', 'campaign_b': '2026-Q3'})
+    assert refused.status_code == 400
+    events = [row for row in repository.list_logs(limit=50) if str(row['action']).startswith('scoring_route_comparison')]
+    assert {row['action'] for row in events} >= {'scoring_route_comparison_requested', 'scoring_route_comparison_calculated'}
+    assert json.loads(next(row for row in events if row['action'] == 'scoring_route_comparison_calculated')['details'])['campaign_b'] == '2026-Q3'
+
+
+def test_each_operator_has_a_slide_with_its_route_and_the_stretches_that_differ(monkeypatch):
+    from pptx import Presentation
+
+    from src.modules.cdr_analysis import cdr_reporting
+    from src.modules.scoring.scoring_route_comparison import add_route_comparison_slides, selection_from_choices
+    # (No OpenStreetMap tiles in the tests: the map is drawn on its plain background.)
+    monkeypatch.setattr(cdr_reporting, '_load_osm_tile', lambda *_args: None)
+    step = 250 / 111_320
+    first = _positions([(operator, 53.0 + index * step, -1.5, 'Leeds') for operator in ('VF', 'EE') for index in range(10)])
+    second = _positions([(operator, 53.0 + index * step, -1.5, 'Leeds') for operator in ('VF', 'EE') for index in range(4)])
+    route = {**compare_positions(first, second, 250), 'campaigns': {'a': {'label': '26-Q3'}, 'b': {'label': '26-Q4'}}}
+    presentation = Presentation()
+    titles = []
+
+    def new_slide(deck, title, subtitle):
+        slide = deck.slides.add_slide(deck.slide_layouts[6])
+        titles.append((title, subtitle))
+        return slide
+    add_route_comparison_slides(presentation, route, lambda operator, _label=None: operator == 'VF', new_slide=new_slide)
+    assert titles == [('Route Comparison — VF', '26-Q3 (A) vs 26-Q4 (B)')]
+    slide = presentation.slides[0]
+    assert any(shape.name == 'Route Comparison Map' for shape in slide.shapes)
+    texts = ' '.join(shape.text_frame.text for shape in slide.shapes if shape.has_text_frame)
+    assert 'Only in A' in texts and 'Leeds — Only in A: 1.2 km' in texts
+    # The page sends its choice among the operator choices of the export.
+    assert selection_from_choices({'route-selection': ['SA', '2026-Q3', '2026-Q4', 'all', '500']}) == {
+        'nr_mode': 'SA', 'campaign_a': '2026-Q3', 'campaign_b': '2026-Q4', 'service': 'all', 'cell': '500'}
+    assert selection_from_choices({}) is None

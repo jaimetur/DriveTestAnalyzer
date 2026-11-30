@@ -1,0 +1,514 @@
+"""Route Comparison (ticket #212): where two campaigns drove, operator by operator.
+
+The tests of each campaign (Data tests, Voice calls and Speech samples, at their start position) are grouped in square
+cells of about ``CELL_METRES`` on a side, the same grid for both campaigns. Each cell is driven in both campaigns (the other
+campaign drove it or a cell next to it), only in the first one (A, no longer driven) or only in the second one (B, new). The cells give the kilometres of route of each
+part (a cell stands for its side of road), and the stretches that differ are grouped by the City or Region of their tests.
+
+A comparison is calculated in the background once (its key: the CDRs, the filters, the Operator Maps and the cell size) and
+kept in the scoring cache of the workspace.
+"""
+from __future__ import annotations
+
+import json
+import math
+import threading
+from typing import Any, Callable
+
+import pandas as pd
+
+from src.modules.cdr.cdr_auto_selection import campaign_identity
+from src.modules.cdr.cdr_field_profiles import workspace_field_profile
+from src.modules.cdr.column_names import campaign_sort_key, resolve_column_name
+from src.modules.cdr.nr_mode import NSA_VS_SA, normalize_scoring_nr_mode, nr_mode_label
+from src.modules.mapping.value_maps import ValueMapper, field_kind
+from src.modules.scoring import scoring_cache
+from src.modules.scoring.saved_scorings import _filters_key, _load_source_frames, _read_campaigns, _source_snapshot
+from src.modules.scoring.scoring_area_summary import whole_country_filters
+from src.modules.scoring.scoring_selection import auto_scoring_cdr_ids
+
+CACHE_KIND = 'route-comparison'
+# The version of the calculation: a new one calculates every comparison again.
+ROUTE_VERSION = 2
+CELL_METRES = 250
+CELL_CHOICES = (100, 250, 500, 1000)
+METRES_PER_DEGREE = 111_320.0
+# The parts of a route: driven in both campaigns, only in the first one, only in the second one.
+BOTH, ONLY_A, ONLY_B = 0, 1, 2
+PARTS = {BOTH: 'both', ONLY_A: 'only_a', ONLY_B: 'only_b'}
+SERVICES = ('data', 'voice', 'speech')
+# The stretches that differ listed for each operator.
+TOP_STRETCHES = 15
+# The fewest cells of a stretch: a few cells apart are a detour, not a route of their own.
+MIN_STRETCH_CELLS = 4
+KEPT_JOBS = 20
+
+_guard = threading.Lock()
+_jobs: dict[str, dict[str, Any]] = {}
+
+
+def _job_key(repository: Any, key: str) -> str:
+    return f'{repository.db_path}:{key}'
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# What can be compared
+# ---------------------------------------------------------------------------------------------------------------------
+
+def route_options(repository: Any, saved_scoring: dict[str, Any]) -> dict[str, Any]:
+    """The campaigns the comparison can choose (of each NR Mode, newest first) and what it compares at first: the latest
+    campaign of the Saved Scoring against the campaign before it."""
+    from src.modules.scoring.scoring_impact import _campaign_entries, _own_campaigns
+
+    profiles = repository.get_scoring_profiles()
+    selected = normalize_scoring_nr_mode(saved_scoring.get('nr_mode')) or 'NSA'
+    modes = ['NSA', 'SA'] if selected == NSA_VS_SA else [selected]
+    campaigns = {mode: [{key: entry[key] for key in ('value', 'spellings', 'label', 'flex')}
+                        for entry in _campaign_entries(repository, mode, profiles)] for mode in modes}
+    modes = [mode for mode in modes if campaigns[mode]] or modes
+    own = _own_campaigns(saved_scoring)
+
+    def defaults_of(entries: list[dict[str, Any]]) -> dict[str, str]:
+        usable = [entry for entry in entries if not entry['flex']] or entries
+        latest = next((entry for entry in usable if campaign_identity(entry['value']) in own), usable[0] if usable else None)
+        older = usable[usable.index(latest) + 1:] if latest else []
+        return {'campaign_a': older[0]['value'] if older else '', 'campaign_b': latest['value'] if latest else ''}
+
+    by_nr_mode = {mode: defaults_of(campaigns.get(mode, [])) for mode in modes}
+    return {'nr_modes': modes, 'campaigns': campaigns, 'by_nr_mode': by_nr_mode, 'cell_choices': list(CELL_CHOICES),
+            'services': list(SERVICES),
+            'defaults': {'nr_mode': modes[0], **by_nr_mode[modes[0]], 'cell': CELL_METRES, 'service': 'all'}}
+
+
+def normalize_selection(raw: Any, options: dict[str, Any]) -> dict[str, Any]:
+    """The comparison asked for: what is not given takes its default, and what cannot be compared is refused."""
+    raw = raw if isinstance(raw, dict) else {}
+    nr_mode = str(raw.get('nr_mode') or '').strip()
+    nr_mode = nr_mode if nr_mode in options['nr_modes'] else options['defaults']['nr_mode']
+    defaults = {**options['defaults'], **options['by_nr_mode'].get(nr_mode, {}), 'nr_mode': nr_mode}
+    selection = {key: str(raw.get(key) or defaults[key]).strip() for key in ('campaign_a', 'campaign_b')}
+    selection['nr_mode'] = nr_mode
+    try:
+        cell = int(raw.get('cell') or defaults['cell'])
+    except (TypeError, ValueError):
+        cell = CELL_METRES
+    selection['cell'] = cell if cell in CELL_CHOICES else CELL_METRES
+    service = str(raw.get('service') or 'all').strip().lower()
+    selection['service'] = service if service in SERVICES else 'all'
+    values = {entry['value'] for entry in options['campaigns'].get(nr_mode, [])}
+    for key in ('campaign_a', 'campaign_b'):
+        if selection[key] not in values:
+            raise ValueError(f'Choose two campaigns of {nr_mode_label(nr_mode)} with Data, Voice and Speech CDRs.')
+    if selection['campaign_a'] == selection['campaign_b']:
+        raise ValueError('Choose two different campaigns to compare.')
+    # The earlier campaign first, whichever was chosen first.
+    if campaign_sort_key(selection['campaign_a']) > campaign_sort_key(selection['campaign_b']):
+        selection['campaign_a'], selection['campaign_b'] = selection['campaign_b'], selection['campaign_a']
+    return selection
+
+
+def _campaign_run(repository: Any, saved_scoring: dict[str, Any], nr_mode: str, entry: dict[str, Any]) -> dict[str, Any]:
+    """The CDRs and filters of one campaign: those of the Saved Scoring that hold it, else those the campaign uses by itself,
+    with the filters of the Saved Scoring on the whole country (the route is the whole drive)."""
+    wanted = {campaign_identity(value) for value in entry['spellings']}
+    own = [dataset_id for dataset_id, campaigns in _read_campaigns(repository, [int(value) for value in saved_scoring.get('dataset_ids') or []]).items()
+           if any(campaign_identity(value) in wanted for value in campaigns)]
+    dataset_ids = sorted(own or auto_scoring_cdr_ids(repository, nr_mode, list(entry['spellings'])))
+    if not dataset_ids:
+        raise ValueError(f"The campaign {entry['label']} has no Data, Voice and Speech CDRs of {nr_mode_label(nr_mode)}.")
+    filters = {**whole_country_filters(saved_scoring.get('resolved_context_filters') or saved_scoring.get('context_filters') or {}),
+               'Campaign': list(entry['spellings'])}
+    # Operator, not Vendor: the route of an operator is the same whatever served it.
+    filters.pop('Vendor', None)
+    _sources, _campaigns, fingerprint = _source_snapshot(repository, dataset_ids, expected_nr_mode=nr_mode)
+    return {'campaign': entry['value'], 'label': entry['label'], 'dataset_ids': dataset_ids, 'filters': filters,
+            'fingerprint': fingerprint}
+
+
+def prepare_route(repository: Any, saved_scoring: dict[str, Any], raw_selection: Any = None) -> dict[str, Any]:
+    """What a comparison calculates and its key."""
+    options = route_options(repository, saved_scoring)
+    selection = normalize_selection(raw_selection, options)
+    entries = {entry['value']: entry for entry in options['campaigns'][selection['nr_mode']]}
+    runs = {'a': _campaign_run(repository, saved_scoring, selection['nr_mode'], entries[selection['campaign_a']]),
+            'b': _campaign_run(repository, saved_scoring, selection['nr_mode'], entries[selection['campaign_b']])}
+    key = scoring_cache.key_of({
+        'kind': CACHE_KIND, 'version': ROUTE_VERSION, 'selection': selection,
+        'runs': {name: [run['fingerprint'], _filters_key(run['filters'])] for name, run in runs.items()},
+        'operator_groups': repository.list_operator_mapping_groups(),
+    })
+    return {'key': key, 'selection': selection, 'runs': runs, 'saved_scoring_id': saved_scoring.get('id'),
+            'saved_scoring_name': saved_scoring.get('name') or ''}
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The calculation
+# ---------------------------------------------------------------------------------------------------------------------
+
+def _positions(frame: pd.DataFrame, kind: str, profile: Any, mapper: ValueMapper) -> pd.DataFrame:
+    """The operator, latitude, longitude, City and Region of the located tests of a CDR type."""
+    columns = list(frame.columns)
+    latitude = pd.Series(float('nan'), index=frame.index)
+    longitude = pd.Series(float('nan'), index=frame.index)
+    for lat_name, lon_name in profile.coordinate_sources.get(kind, ()):
+        lat_column, lon_column = resolve_column_name(columns, lat_name), resolve_column_name(columns, lon_name)
+        if lat_column is None or lon_column is None:
+            continue
+        missing = latitude.isna()
+        latitude = latitude.where(~missing, pd.to_numeric(frame[lat_column], errors='coerce'))
+        longitude = longitude.where(~missing, pd.to_numeric(frame[lon_column], errors='coerce'))
+    operator_column = resolve_column_name(columns, 'Operator')
+    if operator_column is None:
+        return pd.DataFrame(columns=['operator', 'latitude', 'longitude', 'city', 'region'])
+
+    def area(field: str) -> pd.Series:
+        for name in profile.area_fields.get(field, (field,)):
+            column = resolve_column_name(columns, name)
+            if column is not None:
+                return frame[column].astype('string').fillna('').str.strip()
+        return pd.Series('', index=frame.index, dtype='string')
+    raw = frame[operator_column].astype('string').fillna('').str.strip()
+    # The Operator Maps label of each operator; those they exclude are left out.
+    labels = {value: str(mapper.map(field_kind('operator'), value)) for value in raw.unique() if value}
+    labels = {value: label for value, label in labels.items() if not mapper.excludes_operator(value, label)}
+    result = pd.DataFrame({'operator': raw.map(labels).fillna(''), 'latitude': latitude, 'longitude': longitude,
+                           'city': area('City'), 'region': area('Region')})
+    valid = (result['operator'] != '') & result['latitude'].between(-90, 90) & result['longitude'].between(-180, 180) \
+        & ~((result['latitude'] == 0) & (result['longitude'] == 0))
+    return result.loc[valid]
+
+
+def _read_positions(repository: Any, run: dict[str, Any], nr_mode: str, service: str, report: Callable[[str], None]) -> pd.DataFrame:
+    profile = workspace_field_profile(repository)
+    mapper = ValueMapper.from_repository(repository)
+    report(f"Reading the positions of the tests of {run['label']}")
+    sources, _campaigns, _fingerprint = _source_snapshot(repository, run['dataset_ids'], expected_nr_mode=nr_mode)
+    kinds = SERVICES if service == 'all' else (service,)
+    sources = [source for source in sources if str(source['metadata']['kind']) in kinds]
+    for source in sources:
+        source['levels'] = ['Operator']
+
+    def columns_of(kind: str, _levels: list[str]) -> list[str]:
+        wanted = ['Operator', 'Campaign']
+        for pair in profile.coordinate_sources.get(kind, ()):
+            wanted.extend(pair)
+        for field in ('City', 'Region'):
+            wanted.extend(profile.area_fields.get(field, (field,)))
+        return list(dict.fromkeys(wanted))
+    if not sources:
+        return pd.DataFrame(columns=['operator', 'latitude', 'longitude', 'city', 'region'])
+    frames = _load_source_frames(repository, sources, lambda *_args: None, columns_of, run['filters'], columnar=True,
+                                 kinds=set(kinds))
+    parts = [_positions(frame, kind, profile, mapper) for kind, frame in frames.items() if frame is not None and len(frame)]
+    return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=['operator', 'latitude', 'longitude', 'city', 'region'])
+
+
+def _most_common(values: pd.Series) -> str:
+    values = values[values != '']
+    return str(values.mode().iloc[0]) if len(values) else ''
+
+
+def compare_positions(first: pd.DataFrame, second: pd.DataFrame, cell_metres: int = CELL_METRES) -> dict[str, Any]:
+    """The route of every operator in both campaigns, cell by cell: the cells, their part, the kilometres and tests of each
+    part and the stretches that differ most."""
+    both = pd.concat([first.assign(run=0), second.assign(run=1)], ignore_index=True)
+    if both.empty:
+        return {'cell_metres': cell_metres, 'operators': []}
+    # One grid for both campaigns: its longitude step at the middle latitude of the tests.
+    reference = math.radians(float(both['latitude'].median()))
+    lat_step = cell_metres / METRES_PER_DEGREE
+    lon_step = cell_metres / (METRES_PER_DEGREE * max(0.05, math.cos(reference)))
+    both['row'] = (both['latitude'] // lat_step).astype('int64')
+    both['column'] = (both['longitude'] // lon_step).astype('int64')
+    counts = both.groupby(['operator', 'row', 'column', 'run'], sort=False).size().unstack('run', fill_value=0)
+    for run in (0, 1):
+        if run not in counts.columns:
+            counts[run] = 0
+    counts = counts.rename(columns={0: 'tests_a', 1: 'tests_b'}).reset_index()
+    # A cell is driven in both when the other campaign drove it or a cell next to it: the tests of a road fall in
+    # neighbouring cells from one campaign to the other (a call every few hundred metres, the GPS fix).
+    driven = {name: set(counts.loc[counts[column] > 0, ['operator', 'row', 'column']].itertuples(index=False, name=None))
+              for name, column in (('a', 'tests_a'), ('b', 'tests_b'))}
+
+    def near(cells: set[tuple[Any, int, int]], row: Any) -> bool:
+        return any((row.operator, row.row + down, row.column + across) in cells
+                   for down in (-1, 0, 1) for across in (-1, 0, 1))
+    parts = []
+    for row in counts.itertuples(index=False):
+        in_a = row.tests_a > 0 or near(driven['a'], row)
+        in_b = row.tests_b > 0 or near(driven['b'], row)
+        parts.append(BOTH if in_a and in_b else ONLY_A if in_a else ONLY_B)
+    counts['part'] = parts
+    # The City and Region of each cell: those most of its tests name.
+    areas = both.groupby(['operator', 'row', 'column'], sort=False).agg(city=('city', _most_common), region=('region', _most_common)).reset_index()
+    counts = counts.merge(areas, on=['operator', 'row', 'column'], how='left')
+    counts['latitude'] = (counts['row'] + 0.5) * lat_step
+    counts['longitude'] = (counts['column'] + 0.5) * lon_step
+    cell_km = cell_metres / 1000
+    operators = []
+    for operator, cells in counts.groupby('operator', sort=True):
+        parts = cells['part']
+        summary = {
+            'km_a': round(float((parts != ONLY_B).sum()) * cell_km, 2), 'km_b': round(float((parts != ONLY_A).sum()) * cell_km, 2),
+            'km_both': round(float((parts == BOTH).sum()) * cell_km, 2), 'km_only_a': round(float((parts == ONLY_A).sum()) * cell_km, 2),
+            'km_only_b': round(float((parts == ONLY_B).sum()) * cell_km, 2),
+            'tests_a': int(cells['tests_a'].sum()), 'tests_b': int(cells['tests_b'].sum()),
+            'tests_a_common': int(cells.loc[parts == BOTH, 'tests_a'].sum()), 'tests_b_common': int(cells.loc[parts == BOTH, 'tests_b'].sum()),
+        }
+        # (Of every cell either campaign drove.)
+        summary['common_share'] = round(100 * float((parts == BOTH).sum()) / max(1, len(cells)), 1)
+        operators.append({
+            'operator': str(operator), 'summary': summary,
+            'cells': [[round(float(lon), 5), round(float(lat), 5), int(part)]
+                      for lon, lat, part in cells[['longitude', 'latitude', 'part']].itertuples(index=False)],
+            'stretches': _stretches(cells, cell_km),
+        })
+    return {'cell_metres': cell_metres, 'operators': operators}
+
+
+def _stretches(cells: pd.DataFrame, cell_km: float) -> list[dict[str, Any]]:
+    """The places where the route differs most: the cells driven in one campaign only, by the City of their tests (else the
+    Region), with their kilometres, tests and extent."""
+    differ = cells.loc[cells['part'] != BOTH].copy()
+    if differ.empty:
+        return []
+    differ['place'] = differ['city'].where(differ['city'] != '', differ['region']).replace('', 'Unknown area')
+    stretches = []
+    for (place, part), group in differ.groupby(['place', 'part'], sort=False):
+        if len(group) < MIN_STRETCH_CELLS:
+            continue
+        stretches.append({
+            'place': str(place), 'region': _most_common(group['region']), 'part': PARTS[int(part)],
+            'km': round(len(group) * cell_km, 2), 'tests': int(group['tests_a'].sum() + group['tests_b'].sum()),
+            'bounds': [round(float(group['longitude'].min()), 5), round(float(group['latitude'].min()), 5),
+                       round(float(group['longitude'].max()), 5), round(float(group['latitude'].max()), 5)],
+        })
+    stretches.sort(key=lambda item: (-item['km'], item['place']))
+    return stretches[:TOP_STRETCHES]
+
+
+def calculate_route(repository: Any, prepared: dict[str, Any], report: Callable[[int, str], None] | None = None) -> dict[str, Any]:
+    """The comparison of a prepared selection."""
+    progress = report or (lambda _value, _message: None)
+    selection = prepared['selection']
+    positions = {}
+    for step, name in enumerate(('a', 'b')):
+        positions[name] = _read_positions(repository, prepared['runs'][name], selection['nr_mode'], selection['service'],
+                                          lambda message, step=step: progress(10 + 40 * step, message))
+    if positions['a'].empty and positions['b'].empty:
+        raise ValueError('The tests of these campaigns have no positions to place on a map.')
+    progress(90, 'Comparing the routes')
+    result = compare_positions(positions['a'], positions['b'], int(selection['cell']))
+    # The colour of each operator in the Operator Maps and whether it is a Focus operator (the chips choose those first).
+    from src.modules.mapping.mapping_order import mapping_group
+    from src.modules.mapping.operator_roles import FOCUS, names_with_role
+    groups = repository.chart_mapping_settings()['operator_mapping_groups']
+    focus = {name.casefold() for name in names_with_role(groups, FOCUS)}
+    for item in result['operators']:
+        group = mapping_group(item['operator'], groups)
+        item.update(label=item['operator'], color=str((group or {}).get('color') or ''),
+                    focus=item['operator'].casefold() in focus)
+    return {'version': ROUTE_VERSION, 'key': prepared['key'], 'selection': selection,
+            'campaigns': {name: {'value': run['campaign'], 'label': run['label'], 'datasets': run['dataset_ids']}
+                          for name, run in prepared['runs'].items()},
+            **result}
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# In the background
+# ---------------------------------------------------------------------------------------------------------------------
+
+def state_of(repository: Any, key: str) -> dict[str, Any] | None:
+    """The state of a comparison by its key: completed with its routes, waiting or being calculated, failed, or None if it
+    never ran."""
+    with _guard:
+        job = _jobs.get(_job_key(repository, key))
+        if job is not None and job['status'] in ('queued', 'processing', 'failed'):
+            return {'key': key, **{name: job[name] for name in ('status', 'progress', 'message', 'error')}}
+    route = scoring_cache.read(repository, CACHE_KIND, key) or (job or {}).get('route')
+    return {'key': key, 'status': 'completed', 'progress': 100, 'message': '', 'error': '', 'route': route} if route else None
+
+
+def read_route(repository: Any, key: str) -> dict[str, Any] | None:
+    """A comparison calculated before, by its key."""
+    with _guard:
+        job = _jobs.get(_job_key(repository, key))
+    return scoring_cache.read(repository, CACHE_KIND, key) or (job or {}).get('route')
+
+
+def queue_route(repository: Any, prepared: dict[str, Any], submit: Callable[..., Any], username: str) -> bool:
+    """Queue the calculation of a comparison unless it is on its way; whether it was queued."""
+    job_key = _job_key(repository, prepared['key'])
+    with _guard:
+        job = _jobs.get(job_key)
+        if job is not None and job['status'] in ('queued', 'processing'):
+            return False
+        _jobs[job_key] = {'status': 'queued', 'progress': 0, 'message': 'Waiting for the work of the workspace before it', 'error': ''}
+        for old in list(_jobs)[:-KEPT_JOBS]:
+            if _jobs[old]['status'] not in ('queued', 'processing'):
+                _jobs.pop(old)
+    submit(run_route, repository, prepared, username)
+    return True
+
+
+def details(prepared: dict[str, Any]) -> dict[str, Any]:
+    """What App Events records of a comparison."""
+    return {'saved_scoring_id': prepared.get('saved_scoring_id'), 'name': prepared.get('saved_scoring_name'),
+            **prepared['selection'], 'datasets_a': prepared['runs']['a']['dataset_ids'],
+            'datasets_b': prepared['runs']['b']['dataset_ids']}
+
+
+def run_route(repository: Any, prepared: dict[str, Any], username: str) -> None:
+    """Calculate a comparison and keep it, or its error, with an App Event."""
+    job_key = _job_key(repository, prepared['key'])
+
+    def update(progress: int, message: str) -> None:
+        with _guard:
+            job = _jobs.get(job_key)
+            if job is not None:
+                job.update(status='processing', progress=int(progress), message=message)
+    try:
+        update(2, 'Starting')
+        route = calculate_route(repository, prepared, update)
+        scoring_cache.write(repository, CACHE_KIND, prepared['key'], route)
+    except Exception as exc:  # The section shows why, and the user can try again.
+        with _guard:
+            _jobs[job_key] = {'status': 'failed', 'progress': 0, 'message': '', 'error': str(exc) or type(exc).__name__}
+        repository.try_add_log(username, 'scoring_route_comparison_failed', json.dumps({**details(prepared), 'error': str(exc)}, default=str))
+        return
+    with _guard:
+        _jobs[job_key] = {'status': 'completed', 'progress': 100, 'message': '', 'error': '', 'route': route}
+    repository.try_add_log(username, 'scoring_route_comparison_calculated', json.dumps(
+        {**details(prepared), 'operators': [item['operator'] for item in route['operators']]}, default=str))
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# In the documents
+# ---------------------------------------------------------------------------------------------------------------------
+
+def route_for_export(repository: Any, saved_scoring: dict[str, Any], raw_selection: Any = None) -> dict[str, Any] | None:
+    """The comparison a document shows: the one chosen on the page (else the default one), from the cache, else calculated
+    now and kept. None when it cannot be compared (a single campaign, no positions)."""
+    try:
+        prepared = prepare_route(repository, saved_scoring, raw_selection)
+    except ValueError:
+        return None
+    route = read_route(repository, prepared['key'])
+    if route is None:
+        try:
+            route = calculate_route(repository, prepared)
+        except ValueError:
+            return None
+        scoring_cache.write(repository, CACHE_KIND, prepared['key'], route)
+    return route
+
+
+def selection_from_choices(choices: Any) -> dict[str, Any] | None:
+    """The comparison the page chose, as the export sends it among the operator choices
+    (``route-selection``: NR Mode, campaign A, campaign B, service, cell size)."""
+    values = (choices or {}).get('route-selection') if isinstance(choices, dict) else None
+    if not isinstance(values, (list, tuple)) or len(values) < 3:
+        return None
+    keys = ('nr_mode', 'campaign_a', 'campaign_b', 'service', 'cell')
+    return {key: str(value) for key, value in zip(keys, values)}
+
+
+PART_COLORS = ('#6B7280', '#2563EB', '#F97316')
+PART_LABELS = ('Driven in both', 'Only in A (no longer driven)', 'Only in B (new)')
+MAP_WIDTH_PX = 1500
+
+
+def render_route_map(cells: list[list[float]], cell_metres: int, width: int = MAP_WIDTH_PX) -> bytes:
+    """The cells of one operator over OpenStreetMap in grey, as the web map draws them, as a PNG."""
+    from io import BytesIO
+
+    from PIL import Image, ImageDraw, ImageOps
+
+    from src.modules.cdr_analysis.cdr_reporting import _osm_map_background, _osm_world_coordinates
+    lons = [cell[0] for cell in cells] or [-8.0, 2.0]
+    lats = [cell[1] for cell in cells] or [50.0, 59.0]
+    pad_lon = max(.02, (max(lons) - min(lons)) * .05)
+    pad_lat = max(.02, (max(lats) - min(lats)) * .05)
+    west, east, south, north = min(lons) - pad_lon, max(lons) + pad_lon, min(lats) - pad_lat, max(lats) + pad_lat
+    # The height that keeps the proportions of the map (Web Mercator).
+    left, top = _osm_world_coordinates(north, west, 10)
+    right, bottom = _osm_world_coordinates(south, east, 10)
+    height = max(200, min(int(width * 1.4), round(width * (bottom - top) / max(1e-9, right - left))))
+    background, project = _osm_map_background(west, east, south, north, width, height)
+    image = (ImageOps.grayscale(background).convert('RGB') if background is not None else Image.new('RGB', (width, height), '#EEF1F4'))
+    image = Image.blend(image, Image.new('RGB', image.size, '#FFFFFF'), .45)
+    draw = ImageDraw.Draw(image, 'RGBA')
+    metres_per_pixel = (40_075_016.686 * math.cos(math.radians((south + north) / 2)) / 360) * (east - west) / width
+    side = max(3.0, cell_metres / max(1e-9, metres_per_pixel))
+    for part in (BOTH, ONLY_A, ONLY_B):
+        red, green, blue = (int(PART_COLORS[part][index:index + 2], 16) for index in (1, 3, 5))
+        fill = (red, green, blue, 190 if part == BOTH else 230)
+        for lon, lat, cell_part in cells:
+            if cell_part != part:
+                continue
+            x, y = project(lat, lon)
+            draw.rectangle([x - side / 2, y - side / 2, x + side / 2, y + side / 2], fill=fill)
+    draw.text((width - 190, height - 18), '© OpenStreetMap contributors', fill=(71, 85, 105, 255))
+    output = BytesIO()
+    image.save(output, format='PNG', optimize=True)
+    return output.getvalue()
+
+
+def add_route_comparison_slides(presentation: Any, route: dict[str, Any] | None, operators: Callable[[str, str], bool], *,
+                                new_slide: Callable, subtitle: str = '', max_slides: int = 6) -> None:
+    """One slide per operator: its route over OpenStreetMap (both, only A, only B), the kilometres of each part and the
+    stretches that differ most."""
+    if not route or not route.get('operators'):
+        return
+    from io import BytesIO
+
+    from PIL import Image
+    from pptx.util import Inches, Pt
+
+    from src.modules.scoring.scoring_insight_slides import _FONT, _box, _rgb
+    first, second = route['campaigns']['a']['label'], route['campaigns']['b']['label']
+    chosen = [item for item in route['operators'] if operators(item['operator'], item.get('label'))]
+    for item in chosen[:max_slides]:
+        slide = new_slide(presentation, f"Route Comparison — {item.get('label') or item['operator']}",
+                          ' · '.join(part for part in (subtitle, f'{first} (A) vs {second} (B)') if part))
+        image = render_route_map(item['cells'], int(route['cell_metres']))
+        with Image.open(BytesIO(image)) as opened:
+            ratio = opened.width / opened.height
+        map_width, map_height = 7.4, 5.55
+        width = min(map_width, map_height * ratio)
+        height = width / ratio
+        picture = slide.shapes.add_picture(BytesIO(image), Inches(.45 + (map_width - width) / 2), Inches(1.5), Inches(width), Inches(height))
+        picture.name = 'Route Comparison Map'
+
+        def text(left: float, top: float, width: float, height: float, lines: list[tuple[str, int, bool, str]]) -> None:
+            box = slide.shapes.add_textbox(Inches(left), Inches(top), Inches(width), Inches(height))
+            frame = box.text_frame
+            frame.word_wrap = True
+            for index, (value, size, bold, color) in enumerate(lines):
+                paragraph = frame.paragraphs[0] if index == 0 else frame.add_paragraph()
+                run = paragraph.add_run()
+                run.text = value
+                run.font.name, run.font.size, run.font.bold = _FONT, Pt(size), bold
+                run.font.color.rgb = _rgb(color)
+        summary = item['summary']
+        cards = [(f'Route of {first} (A)', f"{summary['km_a']:,.0f} km", f"{summary['tests_a']:,} tests", '#4D7C0F'),
+                 (f'Route of {second} (B)', f"{summary['km_b']:,.0f} km", f"{summary['tests_b']:,} tests", '#4D7C0F'),
+                 ('In common', f"{summary['common_share']:.1f}%", f"{summary['km_both']:,.0f} km in both", PART_COLORS[BOTH]),
+                 ('Only in A', f"{summary['km_only_a']:,.0f} km", 'No longer driven in B', PART_COLORS[ONLY_A]),
+                 ('Only in B', f"{summary['km_only_b']:,.0f} km", 'New in B', PART_COLORS[ONLY_B])]
+        for index, (title, value, detail, color) in enumerate(cards):
+            column, row = index % 2, index // 2
+            left, top = 8.15 + column * 2.45, 1.5 + row * .95
+            _box(slide, left, top, .07, .8, color)
+            text(left + .12, top - .02, 2.25, .85, [(title, 9, False, '#64748B'), (value, 15, True, '#111827'), (detail, 8, False, '#64748B')])
+        stretches = item.get('stretches') or []
+        lines = [('Stretches that differ most', 11, True, '#111827')]
+        for stretch in stretches[:8]:
+            part = PART_LABELS[{'both': BOTH, 'only_a': ONLY_A, 'only_b': ONLY_B}[stretch['part']]].split(' (')[0]
+            lines.append((f"{stretch['place']} — {part}: {stretch['km']:,.1f} km", 9, False, '#1F2937'))
+        if not stretches:
+            lines.append(('Both campaigns drove the same route.', 9, False, '#1F2937'))
+        text(8.15, 4.4, 4.9, 2.4, lines)
+        legend = ' · '.join(PART_LABELS)
+        text(.45, 7.05, 12.4, .3, [(f"{legend}. Cells of {route['cell_metres']} m; the whole country with the filters of the "
+                                    'Saved Scoring.', 8, False, '#64748B')])
