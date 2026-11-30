@@ -24,9 +24,9 @@ import pandas as pd
 from src.modules.network import postal_areas
 from src.modules.cdr.column_names import campaign_sort_key, column_identity, resolve_column_name
 from src.modules.scoring.scoring_area_summary import (
-    WARNING_PREFIXES, area_summary_levels, area_summary_part_enabled, country_area_summary, trend_area_summary, calculate_area_summary, calculate_area_summary_from_history,
+    OPTIONAL_PAGES, WARNING_PREFIXES, area_summary_levels, area_summary_part_enabled, country_area_summary, trend_area_summary, calculate_area_summary, calculate_area_summary_from_history,
     calculate_geographical, calculate_geographical_from_history, geographical_levels, has_area_filters,
-    whole_country_filters,
+    whole_country_filters, without_optional_pages,
     detach_area_summary, normalize_area_summary_request, resolve_main_cities, with_breakdown_cities,
 )
 from src.modules.scoring.scoring_test_filters import TEST_FILTER_FIELDS, TEST_FILTERS, filters_kind, row_filter
@@ -594,8 +594,10 @@ def saved_scoring_key(
 ) -> str:
     """The identity of a selection: its CDRs, Split by, NR Mode, GAP reference, filters, methodology and National &
     area summary. The same selection is one Saved Scoring, whatever its CDRs or methodology hold today, and whatever map of
-    its Postal Codes it uses: another one replaces its result."""
-    area_summary = {key: value for key, value in (area_summary or {}).items() if key != 'postal_map'}
+    its Postal Codes it uses: another one replaces its result. Its optional steps (Methodology Impact, Route Comparison)
+    are switched on and off in the same Saved Scoring."""
+    area_summary = {key: value for key, value in (area_summary or {}).items()
+                    if key != 'postal_map' and key not in OPTIONAL_PAGES}
     payload = {
         'dataset_ids': sorted({int(value) for value in dataset_ids}),
         'levels': [str(level) for level in levels],
@@ -921,7 +923,9 @@ def _prepare_saved_scoring_once(
         cache, ('trends', selected_mode, json.dumps(normalized_area_summary, sort_keys=True, default=str), scoring_profile_id),
         lambda: _area_trends(repository, selected_mode, normalized_area_summary, scoring_profile_id))
     # The result changes with the CDRs and methodologies of the campaigns of the trends too.
-    key_area_summary = normalized_area_summary if area_trends is None else {**normalized_area_summary, 'trends': {
+    # (The optional steps are calculated apart: switching them on or off keeps the result.)
+    key_area_summary = without_optional_pages(normalized_area_summary)
+    key_area_summary = key_area_summary if area_trends is None else {**key_area_summary, 'trends': {
         'campaigns': area_trends['campaigns'], 'source_fingerprint': area_trends['source_fingerprint'],
         'methodologies': area_trends.get('configuration_hash', '')}}
     # Results calculated before the Geographical Areas followed the Breakdown and Separate cities on the whole country
@@ -1278,6 +1282,7 @@ def save_saved_scoring(
                 f'UPDATE {SAVED_SCORINGS_TABLE} SET use_count = use_count + 1, last_used_at = ? WHERE id = ?',
                 (now, row['id']),
             )
+            _keep_optional_pages(connection, row, prepared)
             if row['status'] in ('queued', 'processing'):
                 row = connection.execute(f'SELECT * FROM {SAVED_SCORINGS_TABLE} WHERE id = ?', (row['id'],)).fetchone()
                 return _row_to_saved_scoring(row), True
@@ -1317,6 +1322,20 @@ def save_saved_scoring(
         _log_result_reused(repository, username, row, reused)
         return _row_to_saved_scoring(row, include_result=True), True
     return _row_to_saved_scoring(row), False
+
+
+def _keep_optional_pages(connection: Any, row: Any, prepared: dict[str, Any]) -> None:
+    """Switch the optional steps (Methodology Impact, Route Comparison) of a Saved Scoring as the selection asks, without
+    touching its result: they are not part of its identity (see saved_scoring_key)."""
+    asked = {page: True for page in OPTIONAL_PAGES if (prepared['snapshot'].get('area_summary') or {}).get(page) is True}
+    snapshot = _decode_json(row['source_metadata_json'], {}) or {}
+    summary = snapshot.get('area_summary') if isinstance(snapshot.get('area_summary'), dict) else {}
+    if {page: True for page in OPTIONAL_PAGES if summary.get(page) is True} == asked:
+        return
+    summary = {**{key: value for key, value in summary.items() if key not in OPTIONAL_PAGES}, **asked}
+    snapshot['area_summary'] = summary
+    connection.execute(f'UPDATE {SAVED_SCORINGS_TABLE} SET source_metadata_json = ? WHERE id = ?',
+                       (json.dumps(snapshot, ensure_ascii=False, separators=(',', ':')), row['id']))
 
 
 def _log_result_reused(repository: Repository, username: str, row: Any, reused: tuple[str, int]) -> None:

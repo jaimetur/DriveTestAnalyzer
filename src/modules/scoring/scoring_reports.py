@@ -54,15 +54,18 @@ _OPTION_DEFAULTS = {
                'campaign_comparison': True},
     'geographical_areas': {'cards': True, 'ranking': True, 'versus': True},
     # The Scoring Trends: the scoring trend and the National & Geographical Areas Trends.
-    'trends': {'trend': True, 'areas': True, 'route_comparison': True},
+    'trends': {'trend': True, 'areas': True},
     'gap': {'all_operators': True, 'individual': True, 'parts': True, 'profile': True},
     'points': {'stake': True, 'kpis': True, 'map': True, 'postal_map': True, 'vendors': True, 'site_types': True,
                'ran_vendors': True, 'site_classes': True, 'sites': True, 'stretches': True},
+    # The Route Comparison (an optional step: off unless chosen).
+    'route_comparison': {'routes': False},
 }
 # Options of configurations saved before that are now in another group: the location cards and the scoring trend were
 # Scoring Charts and the Points Lost Map was GAP Analysis.
 _MOVED_OPTIONS = {('geographical_areas', 'cards'): ('charts', 'location_cards'), ('points', 'map'): ('gap', 'points_loss_map'),
-                  ('points', 'kpis'): ('gap', 'profile'), ('trends', 'trend'): ('charts', 'trend')}
+                  ('points', 'kpis'): ('gap', 'profile'), ('trends', 'trend'): ('charts', 'trend'),
+                  ('route_comparison', 'routes'): ('trends', 'route_comparison')}
 # Groups of configurations saved before with another name: Geographical Areas was Locations.
 _RENAMED_GROUPS = {'geographical_areas': 'locations'}
 

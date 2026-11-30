@@ -48,7 +48,9 @@ def test_default_scenario_follows_the_requested_defaults():
                                       'places': True, 'route': True, 'scope': True}
         assert options['charts'] == {'service': True, 'category': True, 'breakdown': True}
         assert options['geographical_areas'] == {'cards': True, 'ranking': True, 'versus': True}
-        assert options['trends'] == {'trend': True, 'areas': True, 'route_comparison': True}
+        assert options['trends'] == {'trend': True, 'areas': True}
+        # The Route Comparison, an optional step, only when chosen.
+        assert options['route_comparison'] == {'routes': False}
         assert options['points'] == {'stake': True, 'kpis': True, 'map': True, 'postal_map': True, 'vendors': True, 'site_types': True,
                                      'ran_vendors': True, 'site_classes': True, 'sites': True, 'stretches': True}
         assert options['tables']['kpi_values'] is False and options['tables']['gap_values'] is False

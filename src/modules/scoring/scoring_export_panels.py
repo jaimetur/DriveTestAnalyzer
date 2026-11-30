@@ -44,8 +44,7 @@ EXPORT_PANELS: tuple[tuple[str, str, tuple[tuple[str, str, str], ...]], ...] = (
         ('versus', 'Each operator against the reference per geographical area', FOCUS_OPERATORS))),
     ('trends', 'Scoring Trends', (
         ('trend', 'Scoring Trend (two campaigns or more)', ALL_OPERATORS),
-        ('areas', 'National & Country Areas Trends', ALL_OPERATORS),
-        ('route_comparison', 'Route Comparison: where two campaigns drove (one slide per operator)', FOCUS_OPERATORS))),
+        ('areas', 'National & Country Areas Trends', ALL_OPERATORS))),
     ('gap', 'GAP Analysis', (
         ('all_operators', 'Table comparing all the chosen operators', ALL_OPERATORS),
         ('individual', 'Individual tables against the reference', FOCUS_OPERATORS),
@@ -71,7 +70,10 @@ EXPORT_PANELS: tuple[tuple[str, str, tuple[tuple[str, str, str], ...]], ...] = (
         ('maps', 'Maps per City, Region, Cluster, Map Area and Postal Code', ALL_OPERATORS),
         ('areas', 'Impact per Region, Cluster and City', ALL_OPERATORS),
         ('gap', 'Impact on the GAP Analysis', ALL_OPERATORS),
-        ('points', 'Impact on the Points Lost', ALL_OPERATORS)))
+        ('points', 'Impact on the Points Lost', ALL_OPERATORS))),
+    # The Route Comparison tab (an optional step, see scoring_route_comparison): exported when the Saved Scoring has it on.
+    ('route_comparison', 'Route Comparison', (
+        ('routes', 'Where two campaigns drove (one slide per operator)', FOCUS_OPERATORS),)),
 )
 
 

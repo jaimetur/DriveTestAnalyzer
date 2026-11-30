@@ -2736,13 +2736,15 @@ def _add_insight_slides(presentation, views: dict, environment: str, scoring: st
             add_trend_slides(presentation, _with_operators(items.get('campaign_trends', []), panel_operators('trends', 'trend'),
                                                            'series'),
                              scoring_label=label, subtitle=subtitle, new_slide=_slide, scope=scope)
-        if (_option(options, 'trends', 'route_comparison') and views.get('_route_comparison')
+        return
+    if stage == 'route_comparison':
+        if (_option(options, 'route_comparison', 'routes') and views.get('_route_comparison')
                 and not getattr(presentation, '_route_comparison_added', False)):
             # Once in the document, whatever the scoring and the environment: the route is the same in all (ticket #212).
             presentation._route_comparison_added = True
             from src.modules.scoring.scoring_route_comparison import add_route_comparison_slides
             add_route_comparison_slides(presentation, views['_route_comparison'],
-                                        chosen('route-comparison', panel_operators('trends', 'route_comparison')), new_slide=_slide)
+                                        chosen('route-comparison', panel_operators('route_comparison', 'routes')), new_slide=_slide)
         return
     if stage == 'geographical_areas':
         # Calculated on the whole country: their area is never the City, Cluster or Region filters of the scoring.
@@ -2922,7 +2924,7 @@ def _add_scoring_block(presentation, job: dict[str, Any], result: dict[str, Any]
     views['_export_environment'] = 'all' if combined_only else environment
     # The operators each section of the page has enabled, when the export comes from the page (see _add_insight_slides).
     views['_operator_choices'] = job.get('_operator_choices') or {}
-    # The Route Comparison of the Scoring Trends, read or calculated by the export (see scoring_route_comparison.route_for_export).
+    # The Route Comparison (an optional step), read or calculated by the export (see scoring_route_comparison.route_for_export).
     views['_route_comparison'] = job.get('_route_comparison')
     # The KPI order of the GAP tables and the KPI GAP Profile chosen on the page (see order_gap_kpi_rows).
     views['_gap_kpi_order'] = job.get('_gap_kpi_order') or 'category'
@@ -3040,6 +3042,10 @@ def _add_scoring_block(presentation, job: dict[str, Any], result: dict[str, Any]
             _add_insight_slides(presentation, views, environment_name, scoring, configuration, stage=stage, options=options,
                                 focus=focus)
             section('gap' if stage == 'gaps' else stage)
+        # The optional steps close the block, as their tabs close the results.
+        _add_insight_slides(presentation, views, environment_name, scoring, configuration, stage='route_comparison',
+                            options=options, focus=focus)
+        section('route_comparison')
 
     def score_tables(matrix: dict, render, environment_name: str) -> None:
         for mode, title, key in (('summary', 'Scoring Tables — Summary', 'summary'),
@@ -3147,8 +3153,8 @@ def _add_scoring_block(presentation, job: dict[str, Any], result: dict[str, Any]
 # NSA vs SA (see the results of the Scoring & GAP Analysis page): each NR Mode on its own, in the colour of its tag.
 NR_MODE_COLORS = {'NSA': '#1D4ED8', 'SA': '#BE185D'}
 # The results tabs in the order of a scoring block (see _add_scoring_block) and the content groups of a report scenario.
-_SECTION_ORDER = ('summary', 'charts', 'tables', 'comparison', 'geographical_areas', 'trends', 'gap', 'points')
-_OPTION_GROUPS = ('summary', 'charts', 'tables', 'geographical_areas', 'trends', 'gap', 'points')
+_SECTION_ORDER = ('summary', 'charts', 'tables', 'comparison', 'geographical_areas', 'trends', 'gap', 'points', 'route_comparison')
+_OPTION_GROUPS = ('summary', 'charts', 'tables', 'geographical_areas', 'trends', 'gap', 'points', 'route_comparison')
 _NR_MODE_TOKEN = re.compile(r'(^|[_\- ])(NSA|SA)(?=$|[_\- ])', re.IGNORECASE)
 
 

@@ -408,11 +408,13 @@ MODULE_SECTIONS: dict[str, list[tuple[Any, ...] | None]] = {
                        ('Charts Panel', 'Charts Panel', 'chart')],
     'scoring': [('Scoring & GAP Analysis', 'Scoring & GAP Analysis', 'chart', [
                     ('scoring-results-summary', 'Summary', 'summary'), ('scoring-results-charts', 'Scoring Charts', 'chart'),
-                    ('scoring-results-tables', 'Scoring Tables', 'table'), ('scoring-results-geographical-areas', 'Country Areas', 'pin'),
-                    ('scoring-results-trends', 'Scoring Trends', 'activity'), ('scoring-results-nns', 'NNS Break-down', 'table'),
-                    ('scoring-results-gap', 'GAP Analysis', 'gap'),
+                    ('scoring-results-tables', 'Scoring Tables', 'table'), ('scoring-results-gap', 'GAP Analysis', 'gap'),
                     ('scoring-results-points-lost', 'Points Lost', 'map'),
-                    ('scoring-results-methodology-impact', 'Methodology Impact', 'sliders')]),
+                    # (The optional steps last, in the order they are configured.)
+                    ('scoring-results-geographical-areas', 'Country Areas', 'pin'),
+                    ('scoring-results-trends', 'Scoring Trends', 'activity'), ('scoring-results-nns', 'NNS Break-down', 'table'),
+                    ('scoring-results-methodology-impact', 'Methodology Impact', 'sliders'),
+                    ('scoring-results-route-comparison', 'Route Comparison', 'map')]),
                 ('Excluded Calls', 'Excluded Calls', 'ban'),
                 ('Manage Favourite Scorings', 'Favourite Scorings', 'filter')],
     # In the order of the page (templates/network_insights.html): its category panels, each with its panels as parts.

@@ -506,6 +506,7 @@
   [data-result-pane="trends"] { --pane-accent: #4d7c0f; }
   /* NNS Break-down (ticket #195): designed cells, the points tinted lightly by their share of the maximum. */
   [data-result-pane="nns"] { --pane-accent: #0f766e; }
+  [data-result-pane="route"] { --pane-accent: #a16207; }
   .scoring-nns-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem 1rem; margin-bottom: .8rem; }
   .scoring-nns-facts { display: flex; flex-wrap: wrap; gap: .4rem; }
   .scoring-nns-fact { display: inline-flex; gap: .35rem; padding: .25rem .55rem; border: 1px solid #b7ded8; border-radius: 8px; background: #effaf8; color: #134e48; font-size: .8rem; }
@@ -1073,6 +1074,7 @@
   .scoring-results-tabbed:has([data-result-tab="nns"][aria-selected="true"]) { --result-accent: #0f766e; }
   .scoring-results-tabbed:has([data-result-tab="points"][aria-selected="true"]) { --result-accent: #be123c; }
   .scoring-results-tabbed:has([data-result-tab="impact"][aria-selected="true"]) { --result-accent: #a21caf; }
+  .scoring-results-tabbed:has([data-result-tab="route"][aria-selected="true"]) { --result-accent: #a16207; }
   .scoring-result-tabs { position: relative; z-index: 1; display: flex; flex-wrap: wrap; align-items: flex-end; gap: .3rem; margin: 0; padding: 0; border: 0; }
   /* While the results are scrolled, their tab bar stays at the top, under the bar of the sections, until their end; held
      there, a solid band as wide as the panel covers the page from the top of the window (below the tabs of the modules)
@@ -1101,6 +1103,7 @@
   .scoring-tab-scope svg { width: .95rem; height: .95rem; }
   .scoring-result-tab[data-result-tab="points"] { --tab-color: #be123c; }
   .scoring-result-tab[data-result-tab="impact"] { --tab-color: #a21caf; }
+  .scoring-result-tab[data-result-tab="route"] { --tab-color: #a16207; }
   .scoring-result-tab svg { width: 1rem; height: 1rem; flex: none; }
   .scoring-result-tab:hover:not(:disabled) { border-color: color-mix(in srgb, var(--tab-color) 45%, transparent); background: color-mix(in srgb, var(--tab-color) 14%, white); color: var(--tab-color); box-shadow: none; transform: none; }
   .scoring-result-tab[aria-selected="true"], .scoring-result-tab[aria-selected="true"]:hover:not(:disabled) { margin-bottom: -1px; padding: .62rem 1.06rem .66rem; border-color: var(--tab-color); background: linear-gradient(135deg, var(--tab-color), color-mix(in srgb, var(--tab-color) 72%, #000)); color: #fff; box-shadow: 0 -4px 12px color-mix(in srgb, var(--tab-color) 22%, transparent); }
@@ -1956,6 +1959,8 @@
   .scoring-config-pill.is-areas { --pill: #6b3fb8; }
   .scoring-config-pill.is-trends { --pill: #1d8a5b; }
   .scoring-config-pill.is-nns { --pill: #0f766e; }
+  .scoring-config-pill.is-impact { --pill: #a21caf; }
+  .scoring-config-pill.is-route { --pill: #a16207; }
   .scoring-config-pill-label { flex: 0 0 auto; color: var(--pill); font-weight: 800; white-space: nowrap; }
   .scoring-config-pill-value { min-width: 0; max-width: 30rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .scoring-config-pill-scope { flex: 0 0 auto; padding: .02rem .35rem; border-radius: 5px; background: #efe8fb; color: #6b3fb8; font-size: .66rem; font-weight: 800; white-space: nowrap; }
@@ -2080,7 +2085,9 @@
   /* Their entries in the sections menus hide too (also the copies of the sections bar and of the phone menu). */
   html[data-scoring-hide-geographical-areas] :is(a[href$="#scoring-results-geographical-areas"], li:has(> a[href$="#scoring-results-geographical-areas"])),
   html[data-scoring-hide-trends] :is(a[href$="#scoring-results-trends"], li:has(> a[href$="#scoring-results-trends"])) { display: none !important; }
-  html[data-scoring-hide-nns] :is(a[href$="#scoring-results-nns"], li:has(> a[href$="#scoring-results-nns"])) { display: none !important; }
+  html[data-scoring-hide-nns] :is(a[href$="#scoring-results-nns"], li:has(> a[href$="#scoring-results-nns"])),
+  html[data-scoring-hide-impact] :is(a[href$="#scoring-results-methodology-impact"], li:has(> a[href$="#scoring-results-methodology-impact"])),
+  html[data-scoring-hide-route] :is(a[href$="#scoring-results-route-comparison"], li:has(> a[href$="#scoring-results-route-comparison"])) { display: none !important; }
   /* The switch of the Country Areas and Scoring Trends cards, in their top right corner. */
   .scoring-config-pill-wrap { position: relative; display: flex; min-width: 0; }
   .scoring-config-pill-wrap > button.scoring-config-pill { flex: 1 1 auto; padding-right: 3.3rem; }
@@ -2092,6 +2099,8 @@
   .scoring-config-pill-wrap.is-areas .scoring-config-pill-switch input:checked + span { background: #6b3fb8; }
   .scoring-config-pill-wrap.is-trends .scoring-config-pill-switch input:checked + span { background: #1d8a5b; }
   .scoring-config-pill-wrap.is-nns .scoring-config-pill-switch input:checked + span { background: #0f766e; }
+  .scoring-config-pill-wrap.is-impact .scoring-config-pill-switch input:checked + span { background: #a21caf; }
+  .scoring-config-pill-wrap.is-route .scoring-config-pill-switch input:checked + span { background: #a16207; }
   .scoring-config-pill-switch input:checked + span::after { transform: translateX(.9rem); }
   /* The "i" of each optional part, beside its switch: what it shows and its settings. */
   .scoring-config-pill-wrap > button.scoring-config-pill { padding-right: 5.1rem; }
@@ -2123,8 +2132,6 @@
   @media(max-width:640px) { .scoring-config-pill-wrap { width: 100%; } }
   @media(min-width:1200px) {
     .scoring-config-pills > .scoring-config-pill-wrap { grid-column: span 3; }
-    /* (The NNS Break-down, a row of its own.) */
-    .scoring-config-pills > .scoring-config-pill-wrap.is-nns { grid-column: span 6; }
     .scoring-config-pill-switch { top: .5rem; transform: none; }
     button.scoring-config-pill-info { top: .45rem; transform: none; }
   }
@@ -2194,6 +2201,8 @@
   .scoring-config-dialog-head[data-block="areas"] { --block: #6b3fb8; }
   .scoring-config-dialog-head[data-block="trends"] { --block: #1d8a5b; }
   .scoring-config-dialog-head[data-block="nns"] { --block: #0f766e; }
+  .scoring-config-dialog-head[data-block="impact"] { --block: #a21caf; }
+  .scoring-config-dialog-head[data-block="route"] { --block: #a16207; }
   .scoring-config-dialog-head h3 { margin: .15rem 0 0; color: var(--block); }
   button.scoring-config-dialog-close { flex: 0 0 auto; width: 2.2rem; height: 2.2rem; padding: 0; border: 1px solid var(--line); background: #fff; color: var(--text); font-size: 1.3rem; line-height: 1; box-shadow: none; }
   .scoring-config-dialog-source, .scoring-config-dialog-scope { margin: .8rem 1.2rem 0; padding: .5rem .75rem; border-radius: 9px; font-size: .82rem; }
@@ -2493,6 +2502,16 @@
         <p class="scoring-context-filter-note"><strong>Areas:</strong> each Region (as Country Areas), each city (G_Level_4, its size from G_Level_3) and the connecting roads, campaign by campaign, with the Best Network and Most Reliable points and their GAPs. <strong>Sites:</strong> the serving sites of the tests of the latest campaign by eMOCN scenario (newest <strong>Multivendor Mapping</strong>), the NNS by the capacity of the newest <strong>Master Grid</strong>, and the Keep sites it plans for NNS by financial year. <strong>Scenarios:</strong> the latest campaign by city size and the kind of site that served each test. <strong>Projection</strong> (Excel): the points of each area over the financial years of the Master Grid, the reference operator growing by its yearly growth. NSA vs SA scores each NR Mode apart.</p>
       </div>
     </section>
+    <section class="scoring-config-section" data-scoring-config-section="impact" aria-labelledby="scoring-config-impact-title">
+      <h3 class="scoring-config-section-title" id="scoring-config-impact-title">Methodology Impact</h3>
+      <label class="scoring-config-switch" data-scoring-config-key="methodology_impact"><input type="checkbox" data-scoring-impact-enabled> <span><strong>Include the Methodology Impact</strong> Shown in its own tab of the results, calculated there in the background when it opens; off (by default), the tab hides. Switching it on or off never calculates the scoring again.</span></label>
+      <p class="scoring-context-filter-note"><strong>What it shows:</strong> the same tests scored with two methodologies (or two campaigns with theirs), A and B in every panel: what changed in the methodology, the scoring, categories, KPIs, maps, areas, GAP Analysis and Points Lost.</p>
+    </section>
+    <section class="scoring-config-section" data-scoring-config-section="route" aria-labelledby="scoring-config-route-title">
+      <h3 class="scoring-config-section-title" id="scoring-config-route-title">Route Comparison</h3>
+      <label class="scoring-config-switch" data-scoring-config-key="route_comparison"><input type="checkbox" data-scoring-route-enabled> <span><strong>Include the Route Comparison</strong> Shown in its own tab of the results, calculated there in the background when it opens and in the PowerPoint and Word exports; off (by default), the tab hides. Switching it on or off never calculates the scoring again.</span></label>
+      <p class="scoring-context-filter-note"><strong>What it shows:</strong> where two campaigns drove, operator by operator, over OpenStreetMap: the route driven in both, only in the first campaign (no longer driven) or only in the second (new), with its km and the stretches that differ most. The campaigns, service and cell size are chosen in its tab.</p>
+    </section>
     {# Shown in the dialog of a Saved Scoring being edited or duplicated. #}
     <div class="scoring-config-edit-foot" data-scoring-config-edit-foot>
       <div class="scoring-actions">
@@ -2576,6 +2595,14 @@
               <button type="button" class="scoring-config-pill is-nns" data-scoring-config-open="nns"><span class="scoring-config-pill-label"><span class="scoring-config-step" aria-label="Step 6">6</span>NNS Break-down</span><span class="scoring-config-pill-value" data-scoring-config-summary="nns"></span><span class="scoring-config-card-lines" data-scoring-config-details="nns"></span><span class="scoring-config-pill-edit" aria-hidden="true">✎</span></button>
               <button type="button" class="scoring-config-pill-info" data-scoring-part-info="nns" title="What the NNS Break-down shows and its settings" aria-label="What the NNS Break-down shows and its settings">i</button>
               <label class="scoring-config-pill-switch" title="Include the NNS Break-down: switched on, it is calculated with the scoring and shown in its own tab"><input type="checkbox" role="switch" data-scoring-part-switch="nns_breakdown" aria-label="Include the NNS Break-down"><span aria-hidden="true"></span></label>
+            </div>
+            <div class="scoring-config-pill-wrap is-impact">
+              <button type="button" class="scoring-config-pill is-impact" data-scoring-config-open="impact"><span class="scoring-config-pill-label"><span class="scoring-config-step" aria-label="Step 7">7</span>Methodology Impact</span><span class="scoring-config-pill-value" data-scoring-config-summary="impact"></span><span class="scoring-config-card-lines" data-scoring-config-details="impact"></span><span class="scoring-config-pill-edit" aria-hidden="true">✎</span></button>
+              <label class="scoring-config-pill-switch" title="Include the Methodology Impact: switched on, its tab shows (it never calculates the scoring again)"><input type="checkbox" role="switch" data-scoring-part-switch="methodology_impact" aria-label="Include the Methodology Impact"><span aria-hidden="true"></span></label>
+            </div>
+            <div class="scoring-config-pill-wrap is-route">
+              <button type="button" class="scoring-config-pill is-route" data-scoring-config-open="route"><span class="scoring-config-pill-label"><span class="scoring-config-step" aria-label="Step 8">8</span>Route Comparison</span><span class="scoring-config-pill-value" data-scoring-config-summary="route"></span><span class="scoring-config-card-lines" data-scoring-config-details="route"></span><span class="scoring-config-pill-edit" aria-hidden="true">✎</span></button>
+              <label class="scoring-config-pill-switch" title="Include the Route Comparison: switched on, its tab shows and the exports have it (it never calculates the scoring again)"><input type="checkbox" role="switch" data-scoring-part-switch="route_comparison" aria-label="Include the Route Comparison"><span aria-hidden="true"></span></label>
             </div>
           </div>
           {# What each optional part (Country Areas, Scoring Trends, NNS Break-down) shows and its settings (its "i"). #}
@@ -2743,12 +2770,13 @@
         <button type="button" class="scoring-result-tab" role="tab" aria-selected="true" aria-controls="scoring-summary-pane" data-result-tab="summary"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3.5" width="6" height="5" rx="1"/><rect x="11" y="3.5" width="6" height="5" rx="1"/><path d="M3 12.5h14M3 16h9"/></svg><span>Summary</span></button>
         <button type="button" class="scoring-result-tab" role="tab" aria-selected="false" aria-controls="scoring-chart-pane" data-result-tab="charts"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17h14M5.5 14V9M10 14V5M14.5 14v-3"/></svg><span>Scoring Charts</span></button>
         <button type="button" class="scoring-result-tab" role="tab" aria-selected="false" aria-controls="scoring-table-pane" data-result-tab="scoring"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="1.5"/><path d="M3 8h14M3 12h14M8 4v12"/></svg><span>Scoring Tables</span></button>
+        <button type="button" class="scoring-result-tab" role="tab" aria-selected="false" aria-controls="scoring-gap-pane" data-result-tab="gap"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 21h20"/><path d="M3 21V5h4v16"/><path d="M17 21v-9h4v9"/><path d="M7 5h3.5M13.5 12H17"/><path d="M12 5.5v6"/><path d="m10 7.5 2-2 2 2"/><path d="m10 9.5 2 2 2-2"/></svg><span>GAP Analysis</span></button>
+        <button type="button" class="scoring-result-tab" role="tab" aria-selected="false" aria-controls="scoring-points-pane" data-result-tab="points"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5.5l4.5-2 5 2 4.5-2v11l-4.5 2-5-2-4.5 2z"/><path d="M7.5 3.5v11M12.5 5.5v11"/></svg><span>Points Lost</span></button>
         <button type="button" class="scoring-result-tab" role="tab" aria-selected="false" aria-controls="scoring-geographical-areas-pane" data-result-tab="geographical-areas" title="Not filtered by Region, Cluster or City: the National scoring and the Areas and Cities on their own of Country Areas (the other filters apply; a City breakdown shows the cities of the City filter and the Cities on their own only)."><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 17.5s5.5-5 5.5-9.5a5.5 5.5 0 0 0-11 0c0 4.5 5.5 9.5 5.5 9.5z"/><circle cx="10" cy="8" r="2"/></svg><span>Country Areas</span><span class="scoring-tab-scope" role="img" aria-label="Not filtered by Region, Cluster or City"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 4.5h13l-5 6v5l-3 1.5v-6.5z"/><path d="M3 17 17 3"/></svg></span></button>
         <button type="button" class="scoring-result-tab" role="tab" aria-selected="false" aria-controls="scoring-trends-pane" data-result-tab="trends" title="Not filtered by Region, Cluster or City: the National scoring and the Areas and Cities on their own of Country Areas, with the Campaigns of the Scoring Trends (the other filters apply; a City breakdown shows the cities of the City filter and the Cities on their own only)."><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 16.5h14"/><path d="m3.5 13 4-4.5 3 2.5 5.5-6.5"/><path d="M13 4.5h3v3"/></svg><span>Scoring Trends</span><span class="scoring-tab-scope" role="img" aria-label="Not filtered by Region, Cluster or City"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 4.5h13l-5 6v5l-3 1.5v-6.5z"/><path d="M3 17 17 3"/></svg></span></button>
         <button type="button" class="scoring-result-tab" role="tab" aria-selected="false" aria-controls="scoring-nns-pane" data-result-tab="nns" hidden title="Its own campaigns and Regions: each city and the connecting roads with their NNS and eMOCN sites, and the latest campaign by city size and scenario."><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v4M6.5 5.5 10 7l3.5-1.5"/><path d="M10 7v10M7 17h6"/><circle cx="4.5" cy="12" r="1.5"/><circle cx="15.5" cy="12" r="1.5"/><path d="M6 12h2.5M11.5 12H14"/></svg><span>NNS Break-down</span></button>
-        <button type="button" class="scoring-result-tab" role="tab" aria-selected="false" aria-controls="scoring-gap-pane" data-result-tab="gap"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 21h20"/><path d="M3 21V5h4v16"/><path d="M17 21v-9h4v9"/><path d="M7 5h3.5M13.5 12H17"/><path d="M12 5.5v6"/><path d="m10 7.5 2-2 2 2"/><path d="m10 9.5 2 2 2-2"/></svg><span>GAP Analysis</span></button>
-        <button type="button" class="scoring-result-tab" role="tab" aria-selected="false" aria-controls="scoring-points-pane" data-result-tab="points"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5.5l4.5-2 5 2 4.5-2v11l-4.5 2-5-2-4.5 2z"/><path d="M7.5 3.5v11M12.5 5.5v11"/></svg><span>Points Lost</span></button>
-        <button type="button" class="scoring-result-tab" role="tab" aria-selected="false" aria-controls="scoring-impact-pane" data-result-tab="impact"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v14M6 17h8M4 5.5h12"/><path d="m4 5.5-2.5 6a2.6 2.6 0 0 0 5 0zM16 5.5l-2.5 6a2.6 2.6 0 0 0 5 0z"/></svg><span>Methodology Impact</span></button>
+        <button type="button" class="scoring-result-tab" role="tab" aria-selected="false" aria-controls="scoring-impact-pane" data-result-tab="impact" hidden><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v14M6 17h8M4 5.5h12"/><path d="m4 5.5-2.5 6a2.6 2.6 0 0 0 5 0zM16 5.5l-2.5 6a2.6 2.6 0 0 0 5 0z"/></svg><span>Methodology Impact</span></button>
+        <button type="button" class="scoring-result-tab" role="tab" aria-selected="false" aria-controls="scoring-route-pane" data-result-tab="route" hidden title="Where two campaigns drove, operator by operator: driven in both, only in the first or only in the second campaign."><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="4.5" cy="15.5" r="1.8"/><circle cx="15.5" cy="4.5" r="1.8"/><path d="M6 14.5c3-1 1.5-5 4.5-6s3.5-2 3.8-2.5"/><path d="M4 12c-.5-3 2-4 4-5.5" stroke-dasharray="1.6 1.8"/></svg><span>Route Comparison</span></button>
       </div>
       <div class="scoring-result-panels">
       <div class="scoring-result-pane" id="scoring-summary-pane" role="tabpanel" data-result-pane="summary"><div class="scoring-empty">No scoring summary is selected.</div></div>
@@ -2760,6 +2788,7 @@
       <div class="scoring-result-pane" id="scoring-gap-pane" role="tabpanel" data-result-pane="gap" hidden><div class="scoring-table-export" data-table-export="gap"><a href="#" data-export-gap aria-disabled="true" tabindex="-1" title="The GAP table shown below as CSV"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11.5 2H5.5A1.5 1.5 0 0 0 4 3.5v13A1.5 1.5 0 0 0 5.5 18h9a1.5 1.5 0 0 0 1.5-1.5V6.5z"/><path d="M11.5 2v4.5H16"/><path d="M10 9.5v5.5M7.6 12.6 10 15l2.4-2.4"/></svg><span>Export to CSV</span></a></div><div class="scoring-empty">No GAP analysis is selected.</div></div>
       <div class="scoring-result-pane" id="scoring-points-pane" role="tabpanel" data-result-pane="points" hidden><div class="scoring-empty">No Points Lost are selected.</div></div>
       <div class="scoring-result-pane" id="scoring-impact-pane" role="tabpanel" data-result-pane="impact" hidden><div class="scoring-empty">No Methodology Impact is selected.</div></div>
+      <div class="scoring-result-pane" id="scoring-route-pane" role="tabpanel" data-result-pane="route" hidden><div class="scoring-empty">No Route Comparison is selected.</div></div>
       </div>
       </div>
 

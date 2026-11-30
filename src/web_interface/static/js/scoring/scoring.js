@@ -169,7 +169,7 @@
     encodeURIComponent(document.body.dataset.authenticatedUser || 'anonymous'),
     encodeURIComponent(root.dataset.scoringWorkspaceId || 'unknown'),
   ].join(':');
-  const resultTabNames = new Set(['summary', 'charts', 'scoring', 'geographical-areas', 'trends', 'nns', 'gap', 'points', 'impact']);
+  const resultTabNames = new Set(['summary', 'charts', 'scoring', 'geographical-areas', 'trends', 'nns', 'gap', 'points', 'impact', 'route']);
   function readScoringViewState() {
     try {
       const stored = JSON.parse(window.sessionStorage.getItem(scoringViewStorageKey) || 'null');
@@ -457,6 +457,9 @@
   const trendsEnabled = root.querySelector('[data-scoring-trends-enabled]');
   // The NNS Break-down (ticket #195): off by default, with its own campaigns, Regions and grouping of the roads.
   const nnsEnabled = root.querySelector('[data-scoring-nns-enabled]');
+  // The optional steps calculated apart from the scoring, each in its own tab (off by default).
+  const impactEnabled = root.querySelector('[data-scoring-impact-enabled]');
+  const routeEnabled = root.querySelector('[data-scoring-route-enabled]');
   const nnsCampaigns = root.querySelector('[data-scoring-nns-campaigns]');
   const nnsRegions = root.querySelector('[data-scoring-nns-regions]');
   // The Regions of the CDRs of each NR Mode and campaigns of the NNS Break-down (see nnsCampaignRegions).
@@ -1054,6 +1057,8 @@
       trends: typeof trendsEnabled !== 'undefined' && trendsEnabled ? trendsEnabled.checked : true,
       ...(typeof selectedTrendAreas === 'function' ? selectedTrendAreas() : {}),
       ...(typeof selectedNnsBreakdown === 'function' && selectedNnsBreakdown() ? {nns_breakdown: selectedNnsBreakdown()} : {}),
+      ...(typeof impactEnabled !== 'undefined' && impactEnabled?.checked ? {methodology_impact: true} : {}),
+      ...(typeof routeEnabled !== 'undefined' && routeEnabled?.checked ? {route_comparison: true} : {}),
     };
   }
 
@@ -1810,6 +1815,8 @@
       if (typeof countryAreasEnabled !== 'undefined' && countryAreasEnabled) countryAreasEnabled.checked = summary.country_areas !== false;
       if (typeof trendsEnabled !== 'undefined' && trendsEnabled) trendsEnabled.checked = summary.trends !== false;
       if (typeof applyNnsBreakdown === 'function') applyNnsBreakdown(summary.nns_breakdown);
+      if (typeof impactEnabled !== 'undefined' && impactEnabled) impactEnabled.checked = summary.methodology_impact === true;
+      if (typeof routeEnabled !== 'undefined' && routeEnabled) routeEnabled.checked = summary.route_comparison === true;
       if (areaSummaryPostalMap) areaSummaryPostalMap.value = summary.postal_map || 'full';
       if (areaSummaryPostalMapField) areaSummaryPostalMapField.hidden = !summary.postal_codes;
       if (areaSummaryCities && Array.isArray(summary.cities)) {
@@ -1890,6 +1897,8 @@
         : {enabled: true, breakdown: 'Region', cities: ['London'], time_split: savedScoring.area_summary?.time_split || 'Campaign',
           country_areas: savedScoring.area_summary?.country_areas, trends: savedScoring.area_summary?.trends,
           ...(savedScoring.area_summary?.nns_breakdown ? {nns_breakdown: savedScoring.area_summary.nns_breakdown} : {}),
+          ...(savedScoring.area_summary?.methodology_impact ? {methodology_impact: true} : {}),
+          ...(savedScoring.area_summary?.route_comparison ? {route_comparison: true} : {}),
           ...(Array.isArray(savedScoring.area_summary?.trend_cities) ? {trend_breakdown: savedScoring.area_summary.trend_breakdown,
             trend_cities: savedScoring.area_summary.trend_cities, trend_main_cities: savedScoring.area_summary.trend_main_cities} : {}),
           campaigns: savedScoring.area_summary?.campaigns || [], ...(savedScoring.area_summary?.postal_codes ? {postal_codes: true, postal_map: savedScoring.area_summary.postal_map} : {})},
@@ -2158,6 +2167,7 @@
       ...(summary.campaigns.length ? {campaigns: summary.campaigns} : {}),
       ...(summary.country_areas === false ? {country_areas: false} : {}), ...(summary.trends === false ? {trends: false} : {}),
       ...(summary.nns_breakdown ? {nns_breakdown: summary.nns_breakdown} : {}),
+      ...(summary.methodology_impact ? {methodology_impact: true} : {}), ...(summary.route_comparison ? {route_comparison: true} : {}),
       ...('trend_cities' in summary ? {trend_breakdown: summary.trend_breakdown, trend_cities: summary.trend_cities,
         ...(summary.trend_main_cities ? {trend_main_cities: true} : {})} : {})};
   }
@@ -3599,7 +3609,7 @@
     // The operator of Where to act, its owners and places.
     const actOperator = insightSelections.get('act-operator');
     if (actOperator) chosen['act-operator'] = [String(actOperator)];
-    // The Route Comparison chosen in the Scoring Trends (ticket #212): its operators and campaigns.
+    // The Route Comparison chosen in its tab (ticket #212): its operators and campaigns.
     let routeOperators = null;
     try { routeOperators = JSON.parse(insightSelections.get('route-comparison') || 'null'); } catch (_error) { routeOperators = null; }
     if (Array.isArray(routeOperators) && routeOperators.length) chosen['route-comparison'] = routeOperators.map(String);
@@ -8009,7 +8019,7 @@
   // ---- Scoring Trends ----------------------------------------------------------------------------------------------
   // The Scoring Trend, then the National & Geographical Areas Trends, of the campaigns of the Scoring Trends of the calculation (those
   // of the scoring without campaigns of their own).
-  function renderTrends(pane, payload, environment, savedScoringId = null) {
+  function renderTrends(pane, payload, environment) {
     pane.replaceChildren();
     if (!environment) return;
     const trends = insightItems(payload, 'campaign_trends', environment);
@@ -8051,11 +8061,6 @@
       empty.textContent = 'No Scoring Trends are available: a trend needs two campaigns or more. Choose the campaigns of the '
         + 'Scoring Trends in its pill of the strip (Trends).';
       pane.append(empty);
-    }
-    // Where two campaigns drove, operator by operator (ticket #212), of any campaign of the workspace.
-    if (window.ScoringRouteComparison && savedScoringId) {
-      const section = insightSection(pane, 'Route Comparison', 'scoring-route-section');
-      window.ScoringRouteComparison.render(section, {savedScoringId, requestJson, insightControls, insightOperatorChips, safeHexColor});
     }
   }
 
@@ -11330,8 +11335,8 @@
     // NSA & SA in the same chart: the Scoring Charts of the whole result (each operator with its NSA and SA bars) and the
     // Scoring Trends with the NSA and SA lines on one axis of quarters.
     const together = selectedNrCharts === 'same';
-    // (The Methodology Impact compares one NR Mode at a time, chosen in its tab.)
-    const whole = panesToRender.filter(name => (sameOperator && name === 'gap') || (together && name === 'charts') || name === 'impact');
+    // (The Methodology Impact and the Route Comparison compare one NR Mode at a time, chosen in their tab.)
+    const whole = panesToRender.filter(name => (sameOperator && name === 'gap') || (together && name === 'charts') || name === 'impact' || name === 'route');
     const merged = together ? panesToRender.filter(name => name === 'trends') : [];
     const split = panesToRender.filter(name => !whole.includes(name) && !merged.includes(name));
     const bodies = new Map(parts.map(part => [part.nr_mode, new Map()]));
@@ -11641,11 +11646,21 @@
     if (shouldRenderPane('summary-scope')) renderSummaryScope(paneOf('summary-scope'), payload, effectiveEnvironment);
     if (shouldRenderPane('geographical-areas')) renderGeographicalAreas(paneOf('geographical-areas'), payload, effectiveEnvironment);
     if (shouldRenderPane('trends')) {
-      renderTrends(paneOf('trends'), payload, effectiveEnvironment, savedScoringIdOf(savedScoring || payload.saved_scoring || {}));
+      renderTrends(paneOf('trends'), payload, effectiveEnvironment);
     }
     if (shouldRenderPane('points')) {
       renderPointsLost(paneOf('points'), payload, effectiveEnvironment,
         savedScoringIdOf(savedScoring || payload.saved_scoring || {}));
+    }
+    // Where two campaigns drove, operator by operator (an optional step, ticket #212): calculated when its tab opens.
+    if (shouldRenderPane('route')) {
+      const pane = paneOf('route');
+      const savedScoringId = savedScoringIdOf(savedScoring || savedPayload.saved_scoring || {});
+      pane.replaceChildren();
+      if (window.ScoringRouteComparison && savedScoringId) {
+        const section = insightSection(pane, 'Route Comparison', 'scoring-route-section');
+        window.ScoringRouteComparison.render(section, {savedScoringId, requestJson, insightControls, insightOperatorChips, safeHexColor});
+      }
     }
     if (shouldRenderPane('impact')) {
       window.ScoringImpact?.render(paneOf('impact'), {
@@ -12188,14 +12203,15 @@
     // The switch of a card (Country Areas, Scoring Trends) switches its block on or off without opening it.
     const partSwitch = event.target.closest?.('[data-scoring-part-switch]');
     if (partSwitch) {
-      const input = {country_areas: countryAreasEnabled, trends: trendsEnabled, nns_breakdown: nnsEnabled}[partSwitch.dataset.scoringPartSwitch];
+      const input = {country_areas: countryAreasEnabled, trends: trendsEnabled, nns_breakdown: nnsEnabled,
+        methodology_impact: impactEnabled, route_comparison: routeEnabled}[partSwitch.dataset.scoringPartSwitch];
       if (input) input.checked = partSwitch.checked;
       syncAreaSummary();
       updateSelection();
       scheduleSelectionSave();
       return;
     }
-    if (event.target.matches?.('[data-scoring-area-summary] select, [data-scoring-area-postal-codes], [data-scoring-area-time-split], [data-scoring-trend-campaigns], [data-scoring-country-areas-enabled], [data-scoring-trends-enabled], [data-scoring-nns-enabled], [data-scoring-nns-campaigns], [data-scoring-nns-regions], [data-scoring-nns-roads], [data-scoring-nns-growth], [data-scoring-trend-areas-same], [data-scoring-trend-breakdown], [data-scoring-trend-cities]')) {
+    if (event.target.matches?.('[data-scoring-area-summary] select, [data-scoring-area-postal-codes], [data-scoring-area-time-split], [data-scoring-trend-campaigns], [data-scoring-country-areas-enabled], [data-scoring-trends-enabled], [data-scoring-nns-enabled], [data-scoring-impact-enabled], [data-scoring-route-enabled], [data-scoring-nns-campaigns], [data-scoring-nns-regions], [data-scoring-nns-roads], [data-scoring-nns-growth], [data-scoring-trend-areas-same], [data-scoring-trend-breakdown], [data-scoring-trend-cities]')) {
       syncAreaSummary();
       updateSelection();
       scheduleSelectionSave();
@@ -13120,7 +13136,8 @@
     const name = {'scoring-results-summary': 'summary', 'scoring-results-charts': 'charts', 'scoring-results-tables': 'scoring',
       'scoring-results-geographical-areas': 'geographical-areas', 'scoring-results-locations': 'geographical-areas',
       'scoring-results-trends': 'trends', 'scoring-results-nns': 'nns', 'scoring-results-gap': 'gap',
-      'scoring-results-points-lost': 'points', 'scoring-results-methodology-impact': 'impact'}[
+      'scoring-results-points-lost': 'points', 'scoring-results-methodology-impact': 'impact',
+      'scoring-results-route-comparison': 'route'}[
       decodeURIComponent(window.location.hash.slice(1))];
     if (!name) return;
     // A tab hidden for the scoring shown (Country Areas or Scoring Trends switched off) opens Summary instead.
@@ -13260,6 +13277,8 @@
     areas: {step: 4, title: 'Country Areas', eyebrow: 'Country Areas tab only', color: 'areas', scope: true},
     trends: {step: 5, title: 'Scoring Trends', eyebrow: 'Scoring Trends tab only', color: 'trends'},
     nns: {step: 6, title: 'NNS Break-down', eyebrow: 'NNS Break-down tab only', color: 'nns'},
+    impact: {step: 7, title: 'Methodology Impact', eyebrow: 'Methodology Impact tab only', color: 'impact'},
+    route: {step: 8, title: 'Route Comparison', eyebrow: 'Route Comparison tab only', color: 'route'},
   };
   let configOpenBlock = null;
   let configBefore = null;
@@ -13281,6 +13300,8 @@
       trends: {trends: summary.trends !== false, campaigns: summary.campaigns, time_split: summary.time_split,
         areas: Array.isArray(summary.trend_cities) ? [summary.trend_breakdown, summary.trend_cities, Boolean(summary.trend_main_cities)] : null},
       nns: {nns_breakdown: nnsSignature(summary.nns_breakdown)},
+      impact: {methodology_impact: summary.methodology_impact === true},
+      route: {route_comparison: summary.route_comparison === true},
     };
   }
 
@@ -13294,6 +13315,7 @@
     if (key === 'country_areas' || key === 'trends') return summary[key] !== false;
     if (key === 'trend_same') return !Array.isArray(summary.trend_cities);
     if (key === 'nns_breakdown') return Boolean(summary.nns_breakdown);
+    if (key === 'methodology_impact' || key === 'route_comparison') return summary[key] === true;
     if (['nns_campaigns', 'nns_regions', 'nns_roads', 'nns_growth'].includes(key)) {
       const signature = nnsSignature(summary.nns_breakdown);
       return signature ? signature[['nns_campaigns', 'nns_regions', 'nns_roads', 'nns_growth'].indexOf(key)] : null;
@@ -13370,7 +13392,9 @@
     const blocks = {setup, context, split,
       areas: countryAreasEnabled && !countryAreasEnabled.checked ? [['Country Areas', 'Off: not calculated']] : areasLines,
       trends: trendsEnabled && !trendsEnabled.checked ? [['Scoring Trends', 'Off: not calculated']] : trends,
-      nns: nnsEnabled && !nnsEnabled.checked ? [['NNS Break-down', 'Off: not calculated']] : nns};
+      nns: nnsEnabled && !nnsEnabled.checked ? [['NNS Break-down', 'Off: not calculated']] : nns,
+      impact: [['Methodology Impact', impactEnabled?.checked ? 'On' : 'Off: tab hidden']],
+      route: [['Route Comparison', routeEnabled?.checked ? 'On' : 'Off: tab hidden']]};
     return Object.fromEntries(Object.entries(blocks).map(([key, lines]) => [key, lines.filter(([, value]) => value)]));
   }
 
@@ -13390,7 +13414,7 @@
     const changed = configChangedBlocks();
     for (const [key, lines] of Object.entries(summaries)) {
       const off = lines.length === 1 && String(lines[0][1]).startsWith('Off');
-      const text = off ? 'Off' : key === 'areas'
+      const text = off ? 'Off' : ['impact', 'route'].includes(key) ? 'On: its own tab' : key === 'areas'
         ? [lines[0]?.[1] === 'None' ? '' : lines[0]?.[1], lines[1]?.[1] === 'None' ? '' : `+ ${lines[1]?.[1]}`].filter(Boolean).join(' ').replace(/^\+ /, '') || 'None'
         : key === 'trends' ? `${lines[0]?.[1] || ''} · Time split: ${lines[1]?.[1] || ''}${lines[2] && lines[2][1] !== 'Same as Country Areas' ? ` · Areas: ${lines[2][1]}` : ''}`
         : lines.map(([label, value]) => (['Methodology', 'NR Mode', 'Campaign', 'Area', 'Levels'].includes(label) ? value
@@ -13439,7 +13463,8 @@
     }
     renderShowing(pending);
     // The fields of Country Areas and of the Scoring Trends fade while they are switched off.
-    for (const [input, part] of [[countryAreasEnabled, 'country_areas'], [trendsEnabled, 'trends'], [nnsEnabled, 'nns_breakdown']]) {
+    for (const [input, part] of [[countryAreasEnabled, 'country_areas'], [trendsEnabled, 'trends'], [nnsEnabled, 'nns_breakdown'],
+      [impactEnabled, 'methodology_impact'], [routeEnabled, 'route_comparison']]) {
       // (Country Areas switched off: the trends keep areas of their own, so its fields fade too.)
       const off = Boolean(input) && !input.checked;
       for (const fields of root.querySelectorAll(`[data-scoring-part-fields="${part}"]`)) fields.classList.toggle('is-part-off', off);
@@ -13449,11 +13474,13 @@
     }
     // The tabs of Country Areas and of the Scoring Trends hide when the scoring shown has them switched off.
     const shownSummary = shownSavedScoringId() && selectedSavedScoring?.area_summary ? selectedSavedScoring.area_summary : {};
-    for (const [tab, part] of [['geographical-areas', 'country_areas'], ['trends', 'trends'], ['nns', 'nns_breakdown']]) {
+    for (const [tab, part] of [['geographical-areas', 'country_areas'], ['trends', 'trends'], ['nns', 'nns_breakdown'],
+      ['impact', 'methodology_impact'], ['route', 'route_comparison']]) {
       const button = root.querySelector(`[data-result-tab="${tab}"]`);
       if (!button) continue;
-      // (The NNS Break-down is off unless the scoring shown has it.)
-      const hide = part === 'nns_breakdown' ? !shownSummary[part] : shownSummary[part] === false;
+      // (The NNS Break-down, the Methodology Impact and the Route Comparison are off unless the scoring shown has them.)
+      const hide = ['nns_breakdown', 'methodology_impact', 'route_comparison'].includes(part) ? !shownSummary[part]
+        : shownSummary[part] === false;
       button.hidden = hide;
       // Their entries in the sections menus (the tab menu, Modules & Sections, the sections bar) hide with them.
       document.documentElement.toggleAttribute(`data-scoring-hide-${tab}`, hide);

@@ -38,6 +38,9 @@ AREA_SUMMARY_TIME_SPLITS = ('All', 'Campaign', 'Daily', 'Weekly', 'Monthly', 'Qu
 NATIONAL = 'National'
 # The parts of the Country Areas & Scoring Trends of a job that can be switched off.
 AREA_SUMMARY_PARTS = ('country_areas', 'trends')
+# The optional steps calculated apart from the scoring, each in its own tab (off by default): switching one on or off never
+# calculates the scoring again (they are not part of its identity nor of its result).
+OPTIONAL_PAGES = ('methodology_impact', 'route_comparison')
 # The Areas and Cities on their own of the National & Country Areas Trends, when they are not those of Country Areas.
 TREND_AREA_KEYS = ('trend_breakdown', 'trend_cities', 'trend_main_cities')
 # The prefix of the warnings of the summary (summaries calculated before name it National & Areas Trends or National
@@ -114,6 +117,10 @@ def normalize_area_summary_request(area_summary: Any, context_filters: dict[str,
     nns = normalize_nns_request(area_summary.get(NNS_KEY))
     if nns:
         normalized[NNS_KEY] = nns
+    # Methodology Impact and Route Comparison: only said when switched on.
+    for page in OPTIONAL_PAGES:
+        if area_summary.get(page) is True:
+            normalized[page] = True
     return normalized
 
 
@@ -152,6 +159,18 @@ def trend_area_summary(area_summary: Any) -> Any:
     if area_summary.get('trend_main_cities'):
         trend['main_cities'] = True
     return trend
+
+
+def optional_page_enabled(area_summary: Any, page: str) -> bool:
+    """Whether an optional step (Methodology Impact, Route Comparison) of a Saved Scoring is switched on."""
+    return isinstance(area_summary, dict) and area_summary.get(page) is True
+
+
+def without_optional_pages(area_summary: Any) -> Any:
+    """A request without its optional steps (see OPTIONAL_PAGES): what the identity and the result of a scoring read."""
+    if not isinstance(area_summary, dict):
+        return area_summary
+    return {key: value for key, value in area_summary.items() if key not in OPTIONAL_PAGES}
 
 
 def area_summary_part_enabled(area_summary: Any, part: str) -> bool:

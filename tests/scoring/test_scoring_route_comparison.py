@@ -130,3 +130,35 @@ def test_each_operator_has_a_slide_with_its_route_and_the_stretches_that_differ(
     assert selection_from_choices({'route-selection': ['SA', '2026-Q3', '2026-Q4', 'all', '500']}) == {
         'nr_mode': 'SA', 'campaign_a': '2026-Q3', 'campaign_b': '2026-Q4', 'service': 'all', 'cell': '500'}
     assert selection_from_choices({}) is None
+
+
+def test_the_optional_steps_switch_on_and_off_in_the_same_saved_scoring_and_only_then_export(workspace, monkeypatch):
+    repository, ids, filter_id = workspace['repository'], workspace['ids'], workspace['filter_id']
+    first = saved_scorings.get_saved_scoring(repository, filter_id)
+    assert not saved_scorings.get_saved_scoring(repository, filter_id)['area_summary'].get('route_comparison')
+
+    def save(**steps):
+        return saved_scorings.save_saved_scoring(repository, ids, ['Operator', 'Campaign'], 'NSA', username='admin', baseline_operator='EE',
+                                                 scoring_profile_id='by-campaign', area_summary={**(first['area_summary'] or {}), **steps})[0]
+    # Switched on: the same Saved Scoring, with the same result (the scoring is not calculated again).
+    switched = save(route_comparison=True, methodology_impact=True)
+    assert (switched['id'], switched['selection_key'], switched['result_key']) == (first['id'], first['selection_key'], first['result_key'])
+    summary = saved_scorings.get_saved_scoring(repository, filter_id)['area_summary']
+    assert summary['route_comparison'] is True and summary['methodology_impact'] is True
+    # Only a Saved Scoring with the step on puts it in the documents of its page.
+    monkeypatch.setattr(app_module, 'get_saved_scoring', saved_scorings.get_saved_scoring)
+    job = {'_export_panels': {}}
+    app_module._attach_route_comparison(repository, {'id': filter_id}, job)
+    assert job['_route_comparison']['operators']
+    save()
+    summary = saved_scorings.get_saved_scoring(repository, filter_id)['area_summary']
+    assert 'route_comparison' not in summary and 'methodology_impact' not in summary
+    job = {'_export_panels': {}}
+    app_module._attach_route_comparison(repository, {'id': filter_id}, job)
+    assert '_route_comparison' not in job
+    # A report asks for it on its own; a panel not exported leaves it out.
+    app_module._attach_route_comparison(repository, {'id': filter_id}, job, chosen=True)
+    assert job['_route_comparison']['operators']
+    job = {'_export_panels': {'route_comparison': {'routes': {'exportable': False}}}}
+    app_module._attach_route_comparison(repository, {'id': filter_id}, job, chosen=True)
+    assert '_route_comparison' not in job

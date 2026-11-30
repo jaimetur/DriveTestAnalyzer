@@ -92,7 +92,7 @@ def test_definitions_keep_the_order_and_options_of_every_section():
         assert section['sections'][0]['options']['campaigns'] == kept
     scoring = next(section for section in defaults['sections'] if section['key'] == 'scoring')
     assert [item['key'] for item in scoring['items']] == ['summary', 'charts', 'tables', 'geographical_areas', 'trends', 'gap', 'points',
-                                                         'impact']
+                                                         'impact', 'route_comparison']
     assert all(all(item['components'].values()) for item in scoring['items'])
     assert scoring['options']['scorings'] == ['best_network'] and scoring['options']['environments'] == ['all']
     # Saved order first, then what the report did not have yet; unknown keys are dropped. A report saved when the
@@ -203,7 +203,7 @@ def test_reports_saved_before_the_scoring_trends_keep_their_trend_after_the_loca
     keys = [item['key'] for item in scoring['items']]
     assert keys[:3] == ['geographical_areas', 'trends', 'charts']
     trends = next(item for item in scoring['items'] if item['key'] == 'trends')
-    assert trends['components'] == {'trend': False, 'areas': True, 'route_comparison': True}
+    assert trends['components'] == {'trend': False, 'areas': True}
     # The campaigns of the Scoring Trends: an automatic choice stands alone.
     assert scoring['options']['area_summary']['campaigns'] == ['@all-campaigns']
     lines = bundle_report_templates._option_lines(scoring, None, None)

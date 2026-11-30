@@ -491,6 +491,6 @@ def test_the_tab_is_in_the_page_and_the_menu(workspace):
     assert 'data-result-tab="impact"' in page and 'data-result-pane="impact"' in page and 'js/scoring/scoring_impact.js' in page
     assert 'scoring-results-methodology-impact' in page
     script = (ROOT / 'src/web_interface/static/js/scoring/scoring.js').read_text()
-    assert "'points', 'impact']" in script and "'scoring-results-methodology-impact': 'impact'" in script
+    assert "'points', 'impact', 'route']" in script and "'scoring-results-methodology-impact': 'impact'" in script
     config = workspace['client'].get('/workspace-config').text
     assert 'name="exportable:impact:kpis"' in config and 'Methodology Impact' in config

@@ -6,7 +6,9 @@ campaign drove it or a cell next to it), only in the first one (A, no longer dri
 part (a cell stands for its side of road), and the stretches that differ are grouped by the City or Region of their tests.
 
 A comparison is calculated in the background once (its key: the CDRs, the filters, the Operator Maps and the cell size) and
-kept in the scoring cache of the workspace.
+kept in the scoring cache of the workspace, and so are the cells of each CDR: another comparison or Saved Scoring that uses
+a CDR again only compares its cells. It is an optional step of the Scoring (off by default): only a Saved Scoring with it
+switched on shows its tab and puts it in the documents.
 """
 from __future__ import annotations
 
@@ -15,6 +17,7 @@ import math
 import threading
 from typing import Any, Callable
 
+import numpy as np
 import pandas as pd
 
 from src.modules.cdr.cdr_auto_selection import campaign_identity
@@ -28,8 +31,10 @@ from src.modules.scoring.scoring_area_summary import whole_country_filters
 from src.modules.scoring.scoring_selection import auto_scoring_cdr_ids
 
 CACHE_KIND = 'route-comparison'
+# The cells of each CDR, which every comparison that uses it reads.
+CELLS_KIND = 'route-cells'
 # The version of the calculation: a new one calculates every comparison again.
-ROUTE_VERSION = 2
+ROUTE_VERSION = 3
 CELL_METRES = 250
 CELL_CHOICES = (100, 250, 500, 1000)
 METRES_PER_DEGREE = 111_320.0
@@ -178,15 +183,43 @@ def _positions(frame: pd.DataFrame, kind: str, profile: Any, mapper: ValueMapper
     return result.loc[valid]
 
 
-def _read_positions(repository: Any, run: dict[str, Any], nr_mode: str, service: str, report: Callable[[str], None]) -> pd.DataFrame:
-    profile = workspace_field_profile(repository)
-    mapper = ValueMapper.from_repository(repository)
-    report(f"Reading the positions of the tests of {run['label']}")
-    sources, _campaigns, _fingerprint = _source_snapshot(repository, run['dataset_ids'], expected_nr_mode=nr_mode)
-    kinds = SERVICES if service == 'all' else (service,)
-    sources = [source for source in sources if str(source['metadata']['kind']) in kinds]
-    for source in sources:
-        source['levels'] = ['Operator']
+def _grid(latitude: Any, longitude: Any, cell_metres: int) -> tuple[np.ndarray, np.ndarray]:
+    """The cell (row, column) of each position on one grid for every CDR: rows of ``cell_metres`` of latitude, and in each
+    row columns of ``cell_metres`` of longitude at the latitude of its middle."""
+    lat_step = cell_metres / METRES_PER_DEGREE
+    row = np.floor(np.asarray(latitude, dtype='float64') / lat_step).astype('int64')
+    column = np.floor(np.asarray(longitude, dtype='float64') / _lon_step(row, cell_metres)).astype('int64')
+    return row, column
+
+
+def _lon_step(row: Any, cell_metres: int) -> np.ndarray:
+    middle = (np.asarray(row, dtype='float64') + 0.5) * (cell_metres / METRES_PER_DEGREE)
+    return cell_metres / (METRES_PER_DEGREE * np.maximum(0.05, np.cos(np.radians(middle))))
+
+
+CELL_COLUMNS = ['operator', 'row', 'column', 'city', 'region', 'tests']
+
+
+def cells_of(positions: pd.DataFrame, cell_metres: int) -> pd.DataFrame:
+    """The tests of some positions in each cell, by operator, City and Region."""
+    if positions.empty:
+        return pd.DataFrame(columns=CELL_COLUMNS)
+    row, column = _grid(positions['latitude'], positions['longitude'], cell_metres)
+    frame = pd.DataFrame({'operator': positions['operator'].astype(str).to_numpy(), 'row': row, 'column': column,
+                          'city': positions['city'].astype(str).to_numpy(), 'region': positions['region'].astype(str).to_numpy()})
+    return frame.groupby(['operator', 'row', 'column', 'city', 'region'], sort=False).size().rename('tests').reset_index()
+
+
+def _cdr_cells(repository: Any, source: dict[str, Any], filters: dict[str, Any], cell_metres: int, profile: Any,
+               mapper: ValueMapper, operator_groups: Any) -> pd.DataFrame:
+    """The cells of one CDR, kept in the scoring cache: a CDR is read once for every comparison and Saved Scoring that
+    uses it with the same filters, cell size and Operator Maps."""
+    key = scoring_cache.key_of({'kind': CELLS_KIND, 'version': ROUTE_VERSION, 'signature': source['signature'],
+                                'filters': _filters_key(filters), 'cell': cell_metres, 'operator_groups': operator_groups})
+    kept = scoring_cache.read(repository, CELLS_KIND, key)
+    if isinstance(kept, dict) and set(kept) == set(CELL_COLUMNS):
+        return pd.DataFrame(kept, columns=CELL_COLUMNS)
+    kind = str(source['metadata']['kind'])
 
     def columns_of(kind: str, _levels: list[str]) -> list[str]:
         wanted = ['Operator', 'Campaign']
@@ -195,57 +228,81 @@ def _read_positions(repository: Any, run: dict[str, Any], nr_mode: str, service:
         for field in ('City', 'Region'):
             wanted.extend(profile.area_fields.get(field, (field,)))
         return list(dict.fromkeys(wanted))
-    if not sources:
-        return pd.DataFrame(columns=['operator', 'latitude', 'longitude', 'city', 'region'])
-    frames = _load_source_frames(repository, sources, lambda *_args: None, columns_of, run['filters'], columnar=True,
-                                 kinds=set(kinds))
-    parts = [_positions(frame, kind, profile, mapper) for kind, frame in frames.items() if frame is not None and len(frame)]
-    return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=['operator', 'latitude', 'longitude', 'city', 'region'])
+    try:
+        frames = _load_source_frames(repository, [{**source, 'levels': ['Operator']}], lambda *_args: None, columns_of,
+                                     filters, columnar=True, kinds={kind})
+    except ValueError:
+        # (A CDR without rows for these filters drives nowhere.)
+        frames = {}
+    frame = frames.get(kind)
+    cells = cells_of(_positions(frame, kind, profile, mapper), cell_metres) if frame is not None and len(frame) else \
+        pd.DataFrame(columns=CELL_COLUMNS)
+    scoring_cache.write(repository, CELLS_KIND, key, {column: cells[column].tolist() for column in CELL_COLUMNS})
+    return cells
 
 
-def _most_common(values: pd.Series) -> str:
-    values = values[values != '']
-    return str(values.mode().iloc[0]) if len(values) else ''
+def _read_cells(repository: Any, run: dict[str, Any], nr_mode: str, service: str, cell_metres: int,
+                report: Callable[[str], None]) -> pd.DataFrame:
+    """The cells of the tests of a campaign: those of each of its CDRs of the services compared."""
+    profile = workspace_field_profile(repository)
+    mapper = ValueMapper.from_repository(repository)
+    operator_groups = repository.list_operator_mapping_groups()
+    report(f"Reading the positions of the tests of {run['label']}")
+    sources, _campaigns, _fingerprint = _source_snapshot(repository, run['dataset_ids'], expected_nr_mode=nr_mode)
+    kinds = SERVICES if service == 'all' else (service,)
+    parts = [_cdr_cells(repository, source, run['filters'], cell_metres, profile, mapper, operator_groups)
+             for source in sources if str(source['metadata']['kind']) in kinds]
+    parts = [part for part in parts if len(part)]
+    return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=CELL_COLUMNS)
 
 
-def compare_positions(first: pd.DataFrame, second: pd.DataFrame, cell_metres: int = CELL_METRES) -> dict[str, Any]:
+def _most_tests(cells: pd.DataFrame, field: str) -> pd.DataFrame:
+    """The value of ``field`` (City or Region) most tests of each cell name (none when no test names one)."""
+    named = cells.loc[cells[field] != ''].groupby(['operator', 'row', 'column', field], sort=False)['tests'].sum().reset_index()
+    named = named.sort_values(['tests', field], ascending=[False, True], kind='stable')
+    return named.drop_duplicates(['operator', 'row', 'column'])[['operator', 'row', 'column', field]]
+
+
+def _codes(cells: pd.DataFrame, operators: dict[str, int]) -> np.ndarray:
+    """One number per cell of an operator (rows and columns within a million cells of the equator and meridian)."""
+    operator = cells['operator'].map(operators).to_numpy(dtype='int64')
+    return (operator << 42) | ((cells['row'].to_numpy(dtype='int64') + _HALF) << 21) | (cells['column'].to_numpy(dtype='int64') + _HALF)
+
+
+_HALF = 1 << 20
+_NEIGHBOURS = np.asarray([(down << 21) + across for down in (-1, 0, 1) for across in (-1, 0, 1)], dtype='int64')
+
+
+def compare_cells(first: pd.DataFrame, second: pd.DataFrame, cell_metres: int = CELL_METRES) -> dict[str, Any]:
     """The route of every operator in both campaigns, cell by cell: the cells, their part, the kilometres and tests of each
     part and the stretches that differ most."""
     both = pd.concat([first.assign(run=0), second.assign(run=1)], ignore_index=True)
     if both.empty:
         return {'cell_metres': cell_metres, 'operators': []}
-    # One grid for both campaigns: its longitude step at the middle latitude of the tests.
-    reference = math.radians(float(both['latitude'].median()))
-    lat_step = cell_metres / METRES_PER_DEGREE
-    lon_step = cell_metres / (METRES_PER_DEGREE * max(0.05, math.cos(reference)))
-    both['row'] = (both['latitude'] // lat_step).astype('int64')
-    both['column'] = (both['longitude'] // lon_step).astype('int64')
-    counts = both.groupby(['operator', 'row', 'column', 'run'], sort=False).size().unstack('run', fill_value=0)
+    both[['row', 'column', 'tests']] = both[['row', 'column', 'tests']].astype('int64')
+    counts = both.groupby(['operator', 'row', 'column', 'run'], sort=False)['tests'].sum().unstack('run', fill_value=0)
     for run in (0, 1):
         if run not in counts.columns:
             counts[run] = 0
     counts = counts.rename(columns={0: 'tests_a', 1: 'tests_b'}).reset_index()
+    operators = {name: index for index, name in enumerate(sorted(counts['operator'].unique()))}
+    codes = _codes(counts, operators)
     # A cell is driven in both when the other campaign drove it or a cell next to it: the tests of a road fall in
     # neighbouring cells from one campaign to the other (a call every few hundred metres, the GPS fix).
-    driven = {name: set(counts.loc[counts[column] > 0, ['operator', 'row', 'column']].itertuples(index=False, name=None))
-              for name, column in (('a', 'tests_a'), ('b', 'tests_b'))}
-
-    def near(cells: set[tuple[Any, int, int]], row: Any) -> bool:
-        return any((row.operator, row.row + down, row.column + across) in cells
-                   for down in (-1, 0, 1) for across in (-1, 0, 1))
-    parts = []
-    for row in counts.itertuples(index=False):
-        in_a = row.tests_a > 0 or near(driven['a'], row)
-        in_b = row.tests_b > 0 or near(driven['b'], row)
-        parts.append(BOTH if in_a and in_b else ONLY_A if in_a else ONLY_B)
-    counts['part'] = parts
+    near = {}
+    for name, column in (('a', 'tests_a'), ('b', 'tests_b')):
+        driven = codes[counts[column].to_numpy() > 0]
+        near[name] = np.isin(codes, np.unique((driven[:, None] + _NEIGHBOURS[None, :]).ravel()))
+    counts['part'] = np.where(near['a'] & near['b'], BOTH, np.where(near['a'], ONLY_A, ONLY_B))
     # The City and Region of each cell: those most of its tests name.
-    areas = both.groupby(['operator', 'row', 'column'], sort=False).agg(city=('city', _most_common), region=('region', _most_common)).reset_index()
-    counts = counts.merge(areas, on=['operator', 'row', 'column'], how='left')
+    for field in ('city', 'region'):
+        counts = counts.merge(_most_tests(both, field), on=['operator', 'row', 'column'], how='left')
+        counts[field] = counts[field].fillna('')
+    lat_step = cell_metres / METRES_PER_DEGREE
     counts['latitude'] = (counts['row'] + 0.5) * lat_step
-    counts['longitude'] = (counts['column'] + 0.5) * lon_step
+    counts['longitude'] = (counts['column'] + 0.5) * _lon_step(counts['row'], cell_metres)
     cell_km = cell_metres / 1000
-    operators = []
+    result = []
     for operator, cells in counts.groupby('operator', sort=True):
         parts = cells['part']
         summary = {
@@ -257,13 +314,24 @@ def compare_positions(first: pd.DataFrame, second: pd.DataFrame, cell_metres: in
         }
         # (Of every cell either campaign drove.)
         summary['common_share'] = round(100 * float((parts == BOTH).sum()) / max(1, len(cells)), 1)
-        operators.append({
+        result.append({
             'operator': str(operator), 'summary': summary,
-            'cells': [[round(float(lon), 5), round(float(lat), 5), int(part)]
-                      for lon, lat, part in cells[['longitude', 'latitude', 'part']].itertuples(index=False)],
+            'cells': np.column_stack([cells['longitude'].round(5), cells['latitude'].round(5), parts]).tolist(),
             'stretches': _stretches(cells, cell_km),
         })
-    return {'cell_metres': cell_metres, 'operators': operators}
+    for item in result:
+        item['cells'] = [[lon, lat, int(part)] for lon, lat, part in item['cells']]
+    return {'cell_metres': cell_metres, 'operators': result}
+
+
+def compare_positions(first: pd.DataFrame, second: pd.DataFrame, cell_metres: int = CELL_METRES) -> dict[str, Any]:
+    """compare_cells of the cells of two sets of positions."""
+    return compare_cells(cells_of(first, cell_metres), cells_of(second, cell_metres), cell_metres)
+
+
+def _most_common(values: pd.Series) -> str:
+    values = values[values != '']
+    return str(values.mode().iloc[0]) if len(values) else ''
 
 
 def _stretches(cells: pd.DataFrame, cell_km: float) -> list[dict[str, Any]]:
@@ -291,14 +359,14 @@ def calculate_route(repository: Any, prepared: dict[str, Any], report: Callable[
     """The comparison of a prepared selection."""
     progress = report or (lambda _value, _message: None)
     selection = prepared['selection']
-    positions = {}
+    cells = {}
     for step, name in enumerate(('a', 'b')):
-        positions[name] = _read_positions(repository, prepared['runs'][name], selection['nr_mode'], selection['service'],
-                                          lambda message, step=step: progress(10 + 40 * step, message))
-    if positions['a'].empty and positions['b'].empty:
+        cells[name] = _read_cells(repository, prepared['runs'][name], selection['nr_mode'], selection['service'],
+                                  int(selection['cell']), lambda message, step=step: progress(10 + 40 * step, message))
+    if cells['a'].empty and cells['b'].empty:
         raise ValueError('The tests of these campaigns have no positions to place on a map.')
     progress(90, 'Comparing the routes')
-    result = compare_positions(positions['a'], positions['b'], int(selection['cell']))
+    result = compare_cells(cells['a'], cells['b'], int(selection['cell']))
     # The colour of each operator in the Operator Maps and whether it is a Focus operator (the chips choose those first).
     from src.modules.mapping.mapping_order import mapping_group
     from src.modules.mapping.operator_roles import FOCUS, names_with_role

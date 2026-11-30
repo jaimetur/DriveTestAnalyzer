@@ -21341,15 +21341,18 @@ def scoring_operator_options(task_repository: Repository) -> list[dict[str, str]
 
 
 def _attach_route_comparison(task_repository: Repository, saved_scoring: dict[str, Any], export_job: dict[str, Any],
-                             operator_choices: dict[str, Any] | None = None) -> None:
-    """The Route Comparison of the Scoring Trends a document shows (ticket #212): the one chosen on the page, else the latest
-    campaign against the one before it, read from the cache or calculated now. Left out when the panel is not exported."""
+                             operator_choices: dict[str, Any] | None = None, *, chosen: bool | None = None) -> None:
+    """The Route Comparison a document shows (ticket #212): the one chosen on the page, else the latest campaign against the
+    one before it, read from the cache or calculated now. An optional step: only when the Saved Scoring has it switched on
+    (``chosen``: a report that asks for it) and the panel is exported."""
+    from src.modules.scoring.scoring_area_summary import optional_page_enabled
     panels = export_job.get('_export_panels') or {}
-    if not (panels.get('trends', {}).get('route_comparison') or {}).get('exportable', True) or not saved_scoring.get('id'):
+    if not (panels.get('route_comparison', {}).get('routes') or {}).get('exportable', True) or not saved_scoring.get('id'):
         return
     from src.modules.scoring.scoring_route_comparison import route_for_export, selection_from_choices
     full = get_saved_scoring(task_repository, int(saved_scoring['id']), include_internal_snapshot=True)
-    if full:
+    wanted = chosen if chosen is not None else optional_page_enabled((full or {}).get('area_summary'), 'route_comparison')
+    if full and wanted:
         export_job['_route_comparison'] = route_for_export(task_repository, full, selection_from_choices(operator_choices))
 
 
@@ -22867,7 +22870,9 @@ def build_scoring_report_document(task_repository: Repository, base: dict[str, A
         # all_operators).
         export_job['_export_panels'] = export_panels
         export_job['_all_operators'] = report['all_operators']
-        _attach_route_comparison(task_repository, saved_scoring, export_job)
+        _attach_route_comparison(task_repository, saved_scoring, export_job, chosen=any(
+            bool(((options or {}).get('route_comparison') or {}).get('routes')) for options in (scenario.get('scorings') or {}).values()
+            if isinstance(options, dict) and options.get('enabled', True)))
         entries.append({'scenario': scenario, 'job': export_job, 'result': result})
     content = export_scoring_report(
         entries, template, operator_mapping_groups, split_charts=split_charts,
