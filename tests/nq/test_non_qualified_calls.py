@@ -1132,7 +1132,15 @@ def test_removed_calls_are_worked_out_once_for_workspaces_indexed_before(client,
     with core.repository.connection() as connection:
         connection.execute(f'ALTER TABLE {nq.NQ_CALL_VERSIONS_TABLE} DROP COLUMN removed_in')
         connection.execute(f'DROP TABLE {nq.NQ_CALL_LATEST_TABLE}')
+        connection.execute('DELETE FROM workspace_state WHERE key = ?', (nq.REMOVED_STATE_KEY,))
     core.repository.set_workspace_state(nq.SCHEMA_STATE_KEY, '2026-11-19.2')
+    nq.ensure_nq_tables(core.repository)
+    with core.repository.connection() as connection:
+        assert connection.execute(f'SELECT COUNT(*) FROM {nq.NQ_CALL_VERSIONS_TABLE} WHERE removed_in = ?', (weekly,)).fetchone()[0] == 1
+        # A workspace that has the column but never worked them out (an upgrade stopped half-way) works them out too.
+        connection.execute(f'UPDATE {nq.NQ_CALL_VERSIONS_TABLE} SET removed_in = 0')
+        connection.execute('DELETE FROM workspace_state WHERE key = ?', (nq.REMOVED_STATE_KEY,))
+    core.repository.set_workspace_state(nq.SCHEMA_STATE_KEY, '2026-11-30.1')
     nq.ensure_nq_tables(core.repository)
     with core.repository.connection() as connection:
         assert connection.execute(f'SELECT COUNT(*) FROM {nq.NQ_CALL_VERSIONS_TABLE} WHERE removed_in = ?', (weekly,)).fetchone()[0] == 1

@@ -387,7 +387,9 @@ DTA_ERICSSON_STATE_KEY = 'nq_dta_rca_ericsson'
 DTA_ERICSSON_MAX_PENDING = 900
 # Set once the tables and columns of this version exist, so the requests check the schema without writing.
 SCHEMA_STATE_KEY = 'nq_calls_schema'
-SCHEMA_VERSION = '2026-11-30.1'
+SCHEMA_VERSION = '2026-11-30.2'
+# Set once the calls removed in a newer CDR were worked out for the calls indexed before them (ticket #211).
+REMOVED_STATE_KEY = 'nq_removed_calls'
 # Indexed call fields that the suggestion rule can read, with their labels.
 RULE_FIELDS = {
     'failure_classification': 'Failure Classification', 'failure_category': 'Failure Category',
@@ -909,8 +911,10 @@ def ensure_nq_tables(task_repository: Any) -> None:
         versions = _columns_of(connection, NQ_CALL_VERSIONS_TABLE)
         if versions and 'removed_in' not in versions:
             connection.execute(f'ALTER TABLE {NQ_CALL_VERSIONS_TABLE} ADD COLUMN removed_in INTEGER NOT NULL DEFAULT 0')
+        if versions and not connection.execute('SELECT 1 FROM workspace_state WHERE key = ?', (REMOVED_STATE_KEY,)).fetchone():
             _rebuild_removed(connection)
             connection.execute('DELETE FROM workspace_state WHERE key = ?', (LATEST_STATE_KEY,))
+            connection.execute('INSERT OR REPLACE INTO workspace_state (key, value) VALUES (?, ?)', (REMOVED_STATE_KEY, '1'))
         latest = _columns_of(connection, NQ_CALL_LATEST_TABLE)
         if latest and set(LATEST_COLUMNS) - latest:
             connection.execute(f'DROP TABLE {NQ_CALL_LATEST_TABLE}')
@@ -3351,6 +3355,8 @@ def _rebuild_removed(connection: Any) -> set[str]:
     has it although it covers it: a Final CDR covers its whole campaign; a Weekly or Daily CDR that ranks above the CDR
     of its latest version (see _combined_ranks) covers the days of its calls, from its first to its newest one. Every
     call is worked out again, since a new CDR removes calls of the other CDRs. Returns the keys of the removed calls."""
+    # (``+c.dataset_id`` below: the rows of each call are found by its key; by its CDR, SQLite would read every row of
+    # the CDR for each call, minutes on a large workspace while it holds the write lock.)
     sources = {int(row[0]): (int(row[1]), int(row[2]), str(row[3] or ''), int(row[0])) for row in connection.execute(
         f'SELECT dataset_id, combined_rank, stage_rank, data_date FROM {NQ_CALL_SOURCES_TABLE}')}
     # What each CDR covers: its campaigns (of its service and NR Mode), from the first day of its calls to its newest.
@@ -3367,7 +3373,7 @@ def _rebuild_removed(connection: Any) -> set[str]:
     for call_key, dataset_id, in_final, service, nr_mode, campaign, day in connection.execute(f"""
             SELECT v.call_key, v.latest_dataset_id, v.in_final, c.service, c.nr_mode, lower(c.campaign), MIN(substr(c.start_time, 1, 10))
             FROM {NQ_CALL_VERSIONS_TABLE} v
-            JOIN {NQ_CALLS_TABLE} c ON c.call_key = v.call_key AND c.dataset_id = v.latest_dataset_id
+            JOIN {NQ_CALLS_TABLE} c ON c.call_key = v.call_key AND +c.dataset_id = v.latest_dataset_id
             WHERE v.latest_is_nq = 1 GROUP BY v.call_key"""):
         rank = sources.get(int(dataset_id))
         if rank is None:
@@ -7583,7 +7589,9 @@ RATE_ALL_OPERATORS = 'all_operators'
 def _latest_counts_sql(columns: list[str], where: list[str], *, scan: bool = False) -> str:
     """The calls and Non-Qualified Calls of the latest versions by ``columns``, without the calls a newer CDR no longer
     has (ticket #211): their latest rows are counted apart and taken away, so the rest is still read from its index
-    alone (``scan`` reads every latest row in table order instead). Its placeholders are those of ``where`` twice."""
+    alone (``scan`` reads every latest row in table order instead). The removed calls are read first (CROSS JOIN), each
+    then by its key: read from the population, every latest row would be looked up. Its placeholders are those of
+    ``where`` twice."""
     grouped = ', '.join(f'p.{column}' for column in columns)
     condition = ' AND '.join(where)
     return f"""
@@ -7592,7 +7600,7 @@ def _latest_counts_sql(columns: list[str], where: list[str], *, scan: bool = Fal
             FROM {NQ_CALL_POPULATION_TABLE} p {'NOT INDEXED ' if scan else ''}WHERE {condition} GROUP BY {grouped}
             UNION ALL
             SELECT {grouped}, -COUNT(*), -SUM(p.is_nq)
-            FROM {NQ_CALL_VERSIONS_TABLE} v JOIN {NQ_CALL_POPULATION_TABLE} p ON p.call_key = v.call_key
+            FROM {NQ_CALL_VERSIONS_TABLE} v CROSS JOIN {NQ_CALL_POPULATION_TABLE} p ON p.call_key = v.call_key
             WHERE v.removed_in > 0 AND {condition} GROUP BY {grouped}
         ) GROUP BY {', '.join(columns)} HAVING SUM(total) > 0"""
 
