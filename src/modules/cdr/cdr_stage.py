@@ -49,7 +49,8 @@ _CONTAINMENT_KEY = 'cdr_daily_containment'
 # A newer cumulative CDR may leave out a few calls of an older one (the provider invalidates them on review): it
 # still contains the older CDR when at most this share of its calls is missing. Incremental CDRs share no calls.
 _CONTAINMENT_MISSING_SHARE = 0.05
-_START_COLUMNS = ('event_start_time', 'Call_Start_Time', 'Test_Start_Time')
+START_COLUMNS = ('event_start_time', 'Call_Start_Time', 'Test_Start_Time')
+_START_COLUMNS = START_COLUMNS
 
 
 def normalize_cdr_stage(value: object) -> str | None:
@@ -356,15 +357,33 @@ def _combined_inclusion(repository: Any) -> dict[int, dict[str, Any]]:
         # The newest CDR (a cumulative one has every call so far) and every newer Weekly CDR (which holds
         # the calls of its week even when newer incremental Daily CDRs follow it).
         candidates = list(dict.fromkeys([*newer[:1], *(other_id for other_id in newer if info[other_id]['stage'] == 'weekly')]))
+        if item['stage'] == 'weekly':
+            # A Weekly CDR gives way to a newer Weekly CDR only: one a newer Daily CDR contains stays, and the Daily CDR
+            # adds only its days after it (ticket #213).
+            candidates = [other_id for other_id in candidates if info[other_id]['stage'] == 'weekly']
         container, missing = next(((other_id, left_out) for other_id in candidates
                                    if (left_out := _contained(repository, by_id[dataset_id], by_id[other_id], memo,
                                                                    containment)) is not None),
                                   (None, 0))
+        if container is None and item['stage'] == 'weekly' and newer and info[newer[0]]['stage'] == 'daily' \
+                and _day(item['data_date']) and _contained(repository, by_id[dataset_id], by_id[newer[0]], memo, containment) is not None:
+            daily = info[newer[0]]
+            last_day = _day(item['data_date'])
+            daily['after_day'] = max(daily.get('after_day') or '', last_day)
+            daily.setdefault('windowed_by', []).append(dataset_id)
+            item.update(window_for=newer[0],
+                        reason=f"{item['reason']}; up to {last_day} it is read instead of the newer Daily CDR {names[newer[0]]}")
+            continue
         if container is not None:
             label = CDR_STAGE_LABELS[info[container]['stage']]
             reason = (f'Every call is in the newer {label} CDR {names[container]}' if not missing else
                       f'Every call but {missing} is in the newer {label} CDR {names[container]}')
             item.update(included=False, reason=reason, replaced_by=container, missing_calls=missing)
+    for dataset_id, item in info.items():
+        if item.get('after_day') and item.get('included'):
+            weeklies_named = ', '.join(names[weekly_id] for weekly_id in item['windowed_by'])
+            item['reason'] = (f"{item['reason']}; read with the Weekly CDR {weeklies_named}, only its days after "
+                              f"{item['after_day']}")
     # A Daily CDR whose dates a Weekly CDR covers (not one excluded by hand) holds no call the Weekly CDR has not.
     weeklies = [dataset_id for dataset_id, item in info.items() if item['stage'] == 'weekly' and manual(item) is not False]
     for dataset_id, item in info.items():
@@ -389,6 +408,23 @@ def _combined_inclusion(repository: Any) -> dict[int, dict[str, Any]]:
     for item in info.values():
         item['campaigns'] = sorted(item['campaigns'])
     return info
+
+
+def row_windows(repository: Any, dataset_ids: Any = None) -> dict[int, str]:
+    """The Daily CDRs read only after a day: those read with a Weekly CDR they contain (the Weekly CDR stays, NetCheck
+    may have removed some of their calls from it), by CDR, with the last day of the Weekly CDR (ticket #213). Among
+    ``dataset_ids`` (the CDRs read together; by default those the combined tables include)."""
+    inclusion = combined_inclusion(repository)
+    read = ({dataset_id for dataset_id, item in inclusion.items() if item.get('included')} if dataset_ids is None
+            else {int(dataset_id) for dataset_id in dataset_ids})
+    windows: dict[int, str] = {}
+    for dataset_id, item in inclusion.items():
+        if dataset_id not in read or not item.get('included'):
+            continue
+        days = [_day(inclusion[weekly_id]['data_date']) for weekly_id in item.get('windowed_by') or () if weekly_id in read]
+        if any(days):
+            windows[int(dataset_id)] = max(days)
+    return windows
 
 
 def combined_dataset_ids(repository: Any, kind: str | None = None) -> set[int]:

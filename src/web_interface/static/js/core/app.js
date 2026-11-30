@@ -5018,7 +5018,9 @@ function labelCampaignOptions(select) {
 // The CDRs a module uses, by type (PPT Designer, Network Insights, Reporting): Data, Voice and Speech side by
 // side when there is room (one under the other when narrow), each CDR with its stage and campaigns. `cdrs` maps
 // each type to its CDRs ({id, name, stage, campaigns} or file names); `loading` keeps the CDRs shown, dimmed.
-function renderAutoCdrList(host, cdrs, {loading = false} = {}) {
+// ``leftOut``: the CDRs of the campaigns the combined tables leave out ({name, stage, reason}), listed below with their reason;
+// a row's ``note`` (a Daily CDR read only after the Weekly CDR before it, ticket #213) shows beside its campaigns.
+function renderAutoCdrList(host, cdrs, {loading = false, leftOut = []} = {}) {
   if (!host) return;
   host.classList.add('auto-cdrs');
   host.setAttribute('aria-busy', loading ? 'true' : 'false');
@@ -5075,6 +5077,12 @@ function renderAutoCdrList(host, cdrs, {loading = false} = {}) {
         campaign.textContent = campaigns.join(', ');
         meta.append(campaign);
       }
+      if (row.note) {
+        const note = document.createElement('span');
+        note.className = 'auto-cdr-note';
+        note.textContent = String(row.note);
+        meta.append(note);
+      }
       item.append(name, meta);
       list.append(item);
     }
@@ -5083,6 +5091,37 @@ function renderAutoCdrList(host, cdrs, {loading = false} = {}) {
   }
   const previous = host.querySelector(':scope > .auto-cdr-grid');
   if (previous) previous.replaceWith(grid); else host.append(grid);
+  host.querySelector(':scope > .auto-cdr-left-out')?.remove();
+  const excluded = (Array.isArray(leftOut) ? leftOut : []).filter((row) => row && typeof row === 'object');
+  if (excluded.length && cdrs && !loading) {
+    const box = document.createElement('details');
+    box.className = 'auto-cdr-left-out';
+    const summary = document.createElement('summary');
+    summary.textContent = `Not used: ${excluded.length} CDR${excluded.length === 1 ? '' : 's'} of these campaigns`;
+    const list = document.createElement('ul');
+    for (const row of excluded) {
+      const entry = document.createElement('li');
+      entry.className = 'auto-cdr';
+      entry.dataset.cdrStage = String(row.stage || 'final').toLowerCase();
+      const name = document.createElement('strong');
+      name.className = 'auto-cdr-name';
+      name.textContent = String(row.name || `CDR ${row.id || ''}`);
+      name.title = name.textContent;
+      const stageBadge = document.createElement('span');
+      stageBadge.className = 'auto-cdr-stage';
+      stageBadge.textContent = String(row.stage_label || row.stage || 'Final');
+      const reason = document.createElement('span');
+      reason.className = 'auto-cdr-reason';
+      reason.textContent = String(row.reason || '');
+      const meta = document.createElement('span');
+      meta.className = 'auto-cdr-meta';
+      meta.append(stageBadge, reason);
+      entry.append(name, meta);
+      list.append(entry);
+    }
+    box.append(summary, list);
+    host.append(box);
+  }
 }
 globalThis.renderAutoCdrList = renderAutoCdrList;
 

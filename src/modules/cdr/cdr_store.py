@@ -1435,6 +1435,26 @@ def compact_database(repository: Any, starting: Callable[[], None] = lambda: Non
 # ---------------------------------------------------------------------------------------------------------------------
 # The catalog: one view per CDR type over the copies of the CDRs the combined tables include.
 
+# The key of ``included`` (see included_cdrs) with the Daily CDRs the views read only after a day (cdr_stage.row_windows).
+WINDOWS_KEY = 'windows'
+
+
+def _window_clauses(manifests: list[dict[str, Any]], value: Callable[[str], str], dataset_id: str) -> list[str]:
+    """The conditions that leave out the tests of a Daily CDR up to the last day of the Weekly CDR read with it (its
+    ``after_day``), on its start time column (``value``: the SQL of a column as text; ``dataset_id``: of the row)."""
+    from src.modules.cdr.cdr_stage import START_COLUMNS
+
+    clauses = []
+    for manifest in manifests:
+        if not (day := manifest.get('after_day')):
+            continue
+        columns = [column for column, _type in manifest['columns']]
+        if start := next((found for name in START_COLUMNS if (found := resolve_column(columns, name))), None):
+            clauses.append(f"NOT ({dataset_id} = {int(manifest['dataset_id'])} AND "
+                           f"COALESCE(substr({value(start)}, 1, 10), '') <= {_sql_text(str(day)[:10])})")
+    return clauses
+
+
 def _view_sql(kind: str, manifests: list[dict[str, Any]], root: Path) -> str:
     view = quote(f'cdr_{kind}')
     if not manifests:
@@ -1469,18 +1489,25 @@ def _view_sql(kind: str, manifests: list[dict[str, Any]], root: Path) -> str:
     selected.append(f'COALESCE(CAST({quote(nr_mode)} AS VARCHAR), {quote(NR_MODE)}) AS "NR_Mode"' if nr_mode
                     else f'{quote(NR_MODE)} AS "NR_Mode"')
     files = ', '.join(_sql_text(cdr_parts(root, kind, manifest['dataset_id'])) for manifest in manifests)
-    return f'CREATE VIEW {view} AS SELECT {", ".join(selected)} FROM read_parquet([{files}], union_by_name = true)'
+    windows = _window_clauses(manifests, lambda column: f'CAST({quote(column)} AS VARCHAR)', quote(DATASET_ID))
+    where = f' WHERE {" AND ".join(windows)}' if windows else ''
+    return f'CREATE VIEW {view} AS SELECT {", ".join(selected)} FROM read_parquet([{files}], union_by_name = true){where}'
 
 
 def _catalog_inputs(database_path: Any, included: dict[str, set[int]]) -> tuple[dict[str, list[dict[str, Any]]], dict[str, Any]]:
     """The copies each view reads and the signature of the catalog they make."""
     root = store_root(database_path)
-    manifests = {kind: [manifest for dataset_id in sorted(included.get(kind, ()))
+    windows = {int(dataset_id): str(day) for dataset_id, day in (included.get(WINDOWS_KEY) or {}).items()}
+    manifests = {kind: [{**manifest, **({'after_day': windows[dataset_id]} if dataset_id in windows else {})}
+                        for dataset_id in sorted(included.get(kind, ()))
                         if (manifest := read_manifest(manifest_file(root, kind, dataset_id)))
                         and cdr_folder(root, kind, dataset_id).is_dir()] for kind in CDR_KINDS}
     signature = {'version': STORE_VERSION, 'root': str(root),
                  'cdrs': {kind: [[manifest['dataset_id'], manifest['revision']] for manifest in items]
                           for kind, items in manifests.items()}}
+    if windows:
+        # (Only when some Daily CDR is read after a day: the catalogs written before stay as they are.)
+        signature['windows'] = {str(dataset_id): day for dataset_id, day in sorted(windows.items())}
     return manifests, signature
 
 
@@ -1571,7 +1598,9 @@ def _postgres_view_sql(kind: str, manifests: list[dict[str, Any]]) -> str:
     selected.append(f'COALESCE({field(nr_mode)}::text, {field(NR_MODE)}::text) AS "NR_Mode"' if nr_mode
                     else f'{field(NR_MODE)}::text AS "NR_Mode"')
     files = ', '.join("'{root}/" + f"{kind}/{int(manifest['dataset_id'])}/part-*.parquet'" for manifest in manifests)
-    return f'SELECT {", ".join(selected)} FROM read_parquet(ARRAY[{files}], union_by_name := true) r'
+    windows = _window_clauses(manifests, lambda column: f'{field(column)}::text', f'{field(DATASET_ID)}::bigint')
+    where = f' WHERE {" AND ".join(windows)}' if windows else ''
+    return f'SELECT {", ".join(selected)} FROM read_parquet(ARRAY[{files}], union_by_name := true) r{where}'
 
 
 
@@ -1594,14 +1623,20 @@ def store_job(database_path: Any) -> dict[str, Any] | None:
         return dict(job) if job else None
 
 
-def included_cdrs(repository: Any) -> dict[str, set[int]]:
-    """The ready CDRs of each type the combined tables include (Active), which the views read."""
+def included_cdrs(repository: Any) -> dict[str, Any]:
+    """The ready CDRs of each type the combined tables include (Active), which the views read, and (WINDOWS_KEY) the
+    Daily CDRs among them read only after a day."""
     from src.modules.cdr.cdr_stage import combined_inclusion
 
-    included: dict[str, set[int]] = {kind: set() for kind in CDR_KINDS}
+    from src.modules.cdr.cdr_stage import row_windows
+
+    included: dict[str, Any] = {kind: set() for kind in CDR_KINDS}
     for dataset_id, item in combined_inclusion(repository).items():
         if item['included'] and item['kind'] in included:
             included[item['kind']].add(int(dataset_id))
+    # The Daily CDRs read with the Weekly CDR before them give only their days after it (ticket #213).
+    if windows := row_windows(repository):
+        included[WINDOWS_KEY] = windows
     return included
 
 

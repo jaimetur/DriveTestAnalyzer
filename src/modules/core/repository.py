@@ -5620,12 +5620,14 @@ class Repository:
         return sql_condition(f"LOWER(TRIM(CAST({self._quote_identifier(column)} AS TEXT)))", values)
 
     def load_dataset_rows(self, dataset_id: int, columns: list[str], filters: dict[str, Any], *,
-                          excluded_call_lists: Iterable[int] = (), in_scope_only: bool = False) -> pd.DataFrame:
+                          excluded_call_lists: Iterable[int] = (), in_scope_only: bool = False,
+                          after_day: str | None = None) -> pd.DataFrame:
         """The rows of a dataset with the filters, without the calls of the Scoring Excluded Calls lists given and, with
         ``in_scope_only`` (an analysis, never a rewrite of the rows), without those of the operators out of scope in its
-        NR Mode (see ``operator_roles.out_of_scope_sql``)."""
+        NR Mode (see ``operator_roles.out_of_scope_sql``); with ``after_day``, only the tests that start after that day
+        (a Daily CDR read with the Weekly CDR before it, see cdr_stage.row_windows)."""
         plan = self.dataset_rows_plan(dataset_id, columns, filters, excluded_call_lists=excluded_call_lists,
-                                      in_scope_only=in_scope_only)
+                                      in_scope_only=in_scope_only, after_day=after_day)
         if plan is None:
             return pd.DataFrame()
         selected_columns, where_clauses, params, filter_columns = plan
@@ -5652,7 +5654,7 @@ class Repository:
             return pd.read_sql_query(query, conn, params=params)
 
     def dataset_rows_plan(self, dataset_id: int, columns: list[str], filters: dict[str, Any], *,
-                          excluded_call_lists: Iterable[int] = (), in_scope_only: bool = False,
+                          excluded_call_lists: Iterable[int] = (), in_scope_only: bool = False, after_day: str | None = None,
                           ) -> tuple[list[tuple[str, str]], list[str], list[Any], list[str]] | None:
         """What load_dataset_rows reads: the columns (requested, resolved), the WHERE clauses and their parameters, and
         the columns the WHERE reads; None when the dataset has none of the columns."""
@@ -5759,6 +5761,16 @@ class Repository:
                 where_clauses.append(clause)
                 params.extend(clause_params)
                 filter_columns.append(resolved_operator)
+
+        if after_day:
+            from src.modules.cdr.cdr_stage import START_COLUMNS
+
+            resolved_start = next((resolved for name in START_COLUMNS
+                                   if (resolved := self._resolve_dataset_row_column_name(existing_columns, name))), None)
+            if resolved_start:
+                where_clauses.append(f"substr(CAST({self._quote_identifier(resolved_start)} AS TEXT), 1, 10) > ?")
+                params.append(str(after_day)[:10])
+                filter_columns.append(resolved_start)
         return selected_columns, where_clauses, params, filter_columns
 
     def list_metrics_with_non_null_data(self, dataset_id: int, metrics: list[str]) -> list[str]:

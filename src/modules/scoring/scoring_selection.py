@@ -12,7 +12,7 @@ from src.modules.cdr.cdr_auto_selection import (
     candidate_cdrs, cdr_campaigns, campaign_values, complete_campaign_cdrs, in_progress_campaigns, preset_campaign_groups,
 )
 from src.modules.cdr.cdr_facets import cascading_options
-from src.modules.cdr.cdr_stage import combined_dataset_ids
+from src.modules.cdr.cdr_stage import CDR_STAGE_LABELS, combined_dataset_ids, combined_inclusion, row_windows
 from src.modules.cdr.nr_mode import NSA_VS_SA, SAME_OPERATOR_NSA, normalize_nr_mode, normalize_scoring_nr_mode, nr_modes_of
 from src.modules.core.repository import Repository
 from src.modules.scoring.scoring_vendors import scoring_vendor_name, scoring_vendor_operators
@@ -163,6 +163,27 @@ def auto_scoring_cdr_ids(repository: Repository, nr_mode: str, campaigns: list[s
     return [dataset_id for dataset_id in dataset_ids if repository.dataset_rows_table_exists(dataset_id)]
 
 
+def left_out_cdrs(repository: Repository, mode: object, dataset_ids: list[int],
+                  campaigns_by_id: dict[int, list[str]]) -> list[dict[str, Any]]:
+    """The ready CDRs of the NR Mode and campaigns of the chosen CDRs that the combined tables leave out, with the reason
+    (a Weekly or Daily CDR in a newer one, one a Final CDR replaces, one excluded by hand), so that it is clear why a
+    CDR of the campaign is not used (ticket #213)."""
+    wanted = {str(value).casefold() for dataset_id in dataset_ids for value in campaigns_by_id.get(dataset_id, [])}
+    if not wanted:
+        return []
+    names = {int(row['id']): str(row['file_name'] or '') for row in repository.list_datasets()}
+    left_out = []
+    for dataset_id, item in combined_inclusion(repository).items():
+        if item.get('included') or not set(item.get('campaigns') or ()) & wanted:
+            continue
+        if mode and mode != NSA_VS_SA and item.get('nr_mode') and item['nr_mode'] != mode:
+            continue
+        left_out.append({'id': int(dataset_id), 'name': names.get(int(dataset_id), f'CDR {dataset_id}'), 'kind': item['kind'],
+                         'stage': item['stage'], 'stage_label': CDR_STAGE_LABELS.get(item['stage'], item['stage']),
+                         'reason': item.get('reason') or ''})
+    return sorted(left_out, key=lambda entry: (entry['kind'], entry['name'].casefold()))
+
+
 def scoring_auto_cdrs(repository: Repository, nr_mode: object, context_filters: dict[str, Any] | None,
                       fields: list[str] | None = None, *, default_campaign: bool = False) -> dict[str, Any]:
     """The CDRs chosen for an NR Mode and Campaign filter, and the cascading values of every context filter.
@@ -216,6 +237,9 @@ def scoring_auto_cdrs(repository: Repository, nr_mode: object, context_filters: 
             'stage': by_id[dataset_id]['stage'], 'campaigns': campaigns_by_id.get(dataset_id, []),
         } for dataset_id in dataset_ids if dataset_id in by_id],
         'incomplete_campaigns': incomplete,
+        # The CDRs of those campaigns left out, with the reason, and the Daily CDRs read only after a day (ticket #213).
+        'left_out_cdrs': left_out_cdrs(repository, mode, dataset_ids, campaigns_by_id),
+        'read_after': {str(dataset_id): day for dataset_id, day in row_windows(repository, dataset_ids).items()},
         # The Campaign choice as made (Latest campaign…), for the Campaign filter.
         'campaign_selection': presets[:1] if presets else campaigns,
         # The campaigns each Latest choice stands for now (a calculation uses them).

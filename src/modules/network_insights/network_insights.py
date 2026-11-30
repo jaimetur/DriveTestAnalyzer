@@ -40,6 +40,7 @@ from src.modules.mapping.operator_roles import drop_excluded_operators, drop_out
 from src.modules.mapping.mapping_order import dimension_order_key, operator_order_key, vendor_order_key
 from src.modules.core.output_layout import NETWORK_INSIGHTS_FOLDER, module_output_dir
 from src.modules.cdr import cdr_store
+from src.modules.cdr.cdr_stage import START_COLUMNS, row_windows
 from src.modules.core import workspace_cache
 from src.modules.network_insights import inventory_insights as ii
 from src.modules.network_insights import network_insights_favourites as ni_favourites
@@ -1983,6 +1984,12 @@ def install_network_insights_routes(core: Any) -> None:
             # The CA Appendix fields the CDR tests were given (see ca_appendix).
             columns.update(ca_sample_columns(source_columns))
             requested = list(dict.fromkeys(columns.values()))
+            # A Daily CDR read with the Weekly CDR before it gives only its days after the Weekly CDR (ticket #213).
+            windows = row_windows(task_repository, ids)
+            start = next((name for candidate in START_COLUMNS
+                          if (name := cdr_store.resolve_column(source_columns, candidate))), None) if windows else None
+            added = [name for name in ('dataset_id', start) if start and name not in requested]
+            requested = [*requested, *added]
             if set(ids) <= cdr_store.fresh_copies(task_repository.db_path, ids):
                 # The columnar copies of the CDRs give the rows of their combined table, without copying the radio
                 # fields into it first.
@@ -1992,6 +1999,11 @@ def install_network_insights_routes(core: Any) -> None:
                 for dataset_id in ids:
                     task_repository.copy_dataset_rows_to_reporting(dataset_id, kind, requested)
                 frame = task_repository.load_reporting_rows(kind, ids, requested)
+            if start and not frame.empty:
+                after = pd.to_numeric(frame['dataset_id'], errors='coerce').map(windows)
+                days = frame[start].astype('string').str.slice(0, 10)
+                frame = frame.loc[after.isna() | (days > after.astype('string')).fillna(False).astype(bool)].reset_index(drop=True)
+            frame = frame.drop(columns=added)
             if frame.empty:
                 continue
             if 'source_sheet' in columns and columns['source_sheet'] in frame.columns:

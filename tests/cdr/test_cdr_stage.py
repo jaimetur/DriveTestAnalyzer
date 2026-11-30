@@ -178,6 +178,52 @@ def test_daily_cdrs_in_a_weekly_cdr_stay_out_when_newer_daily_cdrs_follow_it(cli
     assert combined_ids() == {weekly, later}
 
 
+def test_a_weekly_cdr_in_a_newer_daily_cdr_stays_and_the_daily_cdr_adds_only_its_later_days(client, tmp_path):
+    """Ticket #213: NetCheck removes calls from the Weekly CDR after its review; a cumulative Daily CDR delivered before it
+    still has them. The Weekly CDR stays, and the Daily CDR read with it gives only its days after the Weekly CDR."""
+    from src.modules.cdr import cdr_store
+    from src.modules.cdr.cdr_stage import row_windows
+
+    login(client)
+    week = ['2026-11-17', '2026-11-18', '2026-11-19', '2026-11-20', '2026-11-21']
+    reviewed = voice([f'0x{position}' for position in range(1, 41)], week[0]).assign(
+        Call_Start_Time=[f'{week[position % 5]} 10:00:00' for position in range(40)])
+    daily_rows = pd.concat([
+        voice(['0xREMOVED'], '2026-11-19'), reviewed,
+        voice(['0xD1', '0xD2'], '2026-11-22'), voice(['0xD3'], '2026-11-23'),
+    ], ignore_index=True)
+    older = add_cdr(tmp_path, 'UK_Voice_CDR_20261120.xlsx', 'voice', reviewed.iloc[:10], 'daily')
+    daily = add_cdr(tmp_path, 'UK_Voice_CDR_20261124.xlsx', 'voice', daily_rows, 'daily')
+    weekly = add_cdr(tmp_path, 'UK_Voice_Weekly_W47.xlsx', 'voice', reviewed, 'weekly')
+    core.sync_combined_cdr_inclusion()
+    inclusion = combined_inclusion(core.repository)
+    assert inclusion[weekly]['included'] is True
+    assert inclusion[weekly]['reason'].endswith('; up to 2026-11-21 it is read instead of the newer Daily CDR UK_Voice_CDR_20261124.xlsx')
+    assert inclusion[daily]['included'] is True and inclusion[daily]['after_day'] == '2026-11-21'
+    assert inclusion[daily]['reason'].endswith('; read with the Weekly CDR UK_Voice_Weekly_W47.xlsx, only its days after 2026-11-21')
+    assert combined_ids() == {weekly, daily}
+    # CDRs used (Scoring) lists the CDRs of the campaign left out, with the reason.
+    from src.modules.scoring.scoring_selection import left_out_cdrs
+    left_out = left_out_cdrs(core.repository, 'SA', [weekly, daily], {weekly: ['UK_Q3_SA_2026'], daily: ['UK_Q3_SA_2026']})
+    assert [(entry['id'], entry['stage_label']) for entry in left_out] == [(older, 'Daily')]
+    assert left_out[0]['reason'].startswith('Every call is in the newer')
+    # Read together, the Daily CDR gives its last two days only; read alone, every row.
+    assert row_windows(core.repository) == {daily: '2026-11-21'}
+    assert row_windows(core.repository, [daily]) == {}
+    later = core.repository.load_dataset_rows(daily, ['JOIN_ID'], {}, after_day='2026-11-21')
+    assert sorted(later['JOIN_ID']) == ['0xD1', '0xD2', '0xD3']
+    assert len(core.repository.load_dataset_rows(daily, ['JOIN_ID'], {})) == 44
+    # The views of the copies (PPT Designer, AI Assistant) leave out its days the Weekly CDR has.
+    included = cdr_store.included_cdrs(core.repository)
+    assert included[cdr_store.WINDOWS_KEY] == {daily: '2026-11-21'}
+    manifests, signature = cdr_store._catalog_inputs(core.repository.db_path, included)
+    assert signature.get('windows', {str(daily): '2026-11-21'}) == {str(daily): '2026-11-21'}
+    for manifest in manifests['voice']:
+        if manifest['dataset_id'] == daily:
+            sql = cdr_store._view_sql('voice', [manifest], Path(tmp_path))
+            assert f"<= '2026-11-21'" in sql and f'= {daily} AND' in sql
+
+
 def voice_days(days: list[str], campaign: str, prefix: str) -> pd.DataFrame:
     """One call per day, with JOIN_IDs of their own (no CDR contains the calls of another)."""
     frame = voice([f'{prefix}{position}' for position in range(len(days))], days[0], campaign)

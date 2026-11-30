@@ -5489,6 +5489,11 @@ body:has(.confirm-overlay:not([hidden]), .ds-overlay:not([hidden]), .dataset-pre
 .auto-cdr[data-cdr-stage="daily"] .auto-cdr-stage { background: #fcebd7; color: #93500f; }
 .auto-cdr-campaign { color: var(--muted); font-size: .7rem; font-weight: 700; }
 .auto-cdr-empty { color: var(--muted); font-size: .74rem; font-style: italic; }
+.auto-cdr-note { padding: .05rem .45rem; border-radius: 999px; background: #fef3c7; color: #854d0e; font-size: .64rem; font-weight: 700; }
+.auto-cdr-left-out { margin-top: .5rem; font-size: .74rem; }
+.auto-cdr-left-out > summary { cursor: pointer; color: var(--muted); font-weight: 700; }
+.auto-cdr-left-out > ul { display: grid; gap: .3rem; margin: .4rem 0 0; padding: 0; list-style: none; }
+.auto-cdr-reason { color: var(--muted); font-size: .7rem; }
 /* Latest campaign, Latest 2, 3 and 4 campaigns, Previous campaign and All available campaigns, first in the Campaign filters:
    each stands alone, and the menu is taller so more campaigns are seen below them. */
 .multiselect-option.campaign-preset span { font-style: italic; font-weight: 800; }

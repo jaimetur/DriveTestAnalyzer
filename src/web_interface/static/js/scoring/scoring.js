@@ -1939,6 +1939,9 @@
       // CDRs only, which the automatic choices leave out), are tagged.
       withoutTests: new Set((Array.isArray(body?.campaigns_without_tests) ? body.campaigns_without_tests : []).map(String)),
       inProgress: new Set((Array.isArray(body?.campaigns_in_progress) ? body.campaigns_in_progress : []).map(String)),
+      // The CDRs of the campaigns left out, with the reason, and the Daily CDRs read only after a day (ticket #213).
+      leftOut: Array.isArray(body?.left_out_cdrs) ? body.left_out_cdrs : [],
+      readAfter: body?.read_after && typeof body.read_after === 'object' ? body.read_after : {},
     };
     if (pinnedCdrs) return;
     const ids = new Set((Array.isArray(body?.dataset_ids) ? body.dataset_ids : []).map(String));
@@ -2033,11 +2036,15 @@
         && checked.has(String(option.querySelector('[data-dataset-id]')?.value || ''))))
       .map(option => {
         const id = String(option.querySelector('[data-dataset-id]')?.value || '');
+        const after = pinnedCdrs ? '' : autoCdrs.readAfter?.[id];
         return {id, name: option.dataset.datasetName || `CDR ${id}`, stage: String(option.dataset.cdrStage || 'final'),
-          campaigns: [...new Set(uniqueCatalogueValues(datasetCatalogues.get(id)?.campaigns).map(campaignLabelOf))]};
+          campaigns: [...new Set(uniqueCatalogueValues(datasetCatalogues.get(id)?.campaigns).map(campaignLabelOf))],
+          note: after ? `Only its days after ${after}` : ''};
       })]));
-    // The CDRs by type, as every module lists them (dimmed while the server chooses them again).
-    globalThis.renderAutoCdrList?.(root.querySelector('[data-auto-cdr-groups]'), autoCdrs.options ? cdrs : null, {loading: !autoCdrs.options});
+    // The CDRs by type, as every module lists them (dimmed while the server chooses them again), and those of the
+    // campaigns left out, with the reason.
+    globalThis.renderAutoCdrList?.(root.querySelector('[data-auto-cdr-groups]'), autoCdrs.options ? cdrs : null,
+      {loading: !autoCdrs.options, leftOut: pinnedCdrs ? [] : autoCdrs.leftOut});
     if (autoCdrSource) {
       autoCdrSource.textContent = pinnedCdrs ? 'CDRs of the opened Saved Scoring' : 'Chosen automatically';
       autoCdrSource.dataset.source = pinnedCdrs ? 'saved' : 'auto';

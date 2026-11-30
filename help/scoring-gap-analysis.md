@@ -133,6 +133,8 @@ There is no CDR selector: the **NR Mode** and the **Campaign** filter choose the
 - **Every campaign is listed,** whatever the other filters. One they leave no test of is greyed and tagged **No tests with these filters**; a calculation that includes it says in its warnings that it adds nothing (*26-Q4: no tests with the City filter of this calculation*).
 - **No Campaign (All complete campaigns):** every campaign with Data, Voice and Speech CDRs but the Flex ones; those that lack a type are named in a note and left out.
 - **CDRs used:** the CDRs of the calculation by type, newest campaign first, with stage and campaigns (Weekly and Daily outlined; four of each type in sight, the rest scroll). It follows every change at once, and the badge above the panel counts them.
+  - **Only its days after …:** a Daily CDR read with the Weekly CDR before it gives only its later days (see [CDR Stage](workspace-management.md#cdr-stage-final-weekly-and-daily)).
+  - **Not used:** the CDRs of the same campaigns that the combined tables leave out, each with its reason (a newer CDR has its calls, a Final CDR replaces it, **Active?** set to **No**…).
 - **Starting values:** **Latest campaign** on first use and when another NR Mode is chosen. A selection saved when CDRs were chosen by hand opens with the campaigns of its CDRs. An opened Saved Scoring shows its own CDRs (**CDRs of the opened Saved Scoring**, with **Use automatic CDRs**), only those of its campaigns, until the NR Mode or a filter changes.
 
 #### NSA vs SA

@@ -747,8 +747,12 @@ def calculate_scoring_from_history(
     nr_modes = {int(row['id']): dataset_nr_mode(row['dataset_kind'], row['nr_mode'], row['file_name'])
                 for row in repository.list_datasets() if int(row['id']) in set(dataset_ids)}
     out_of_scope = {mode: {name.casefold() for name in out_of_scope_operators(repository, mode)} for mode in NR_MODES}
+    # A Daily CDR read with the Weekly CDR before it gives only its days after the Weekly CDR (ticket #213).
+    from src.modules.cdr.cdr_stage import row_windows
+    windows = row_windows(repository, dataset_ids)
     for dataset_id in dataset_ids:
         left_out = out_of_scope.get(nr_modes.get(dataset_id)) or set()
+        after_day = windows.get(int(dataset_id))
         source = sources[dataset_id]
         kind = str(source['kind'])
         present = set(json.loads(source['columns_json'] or '[]'))
@@ -770,6 +774,8 @@ def calculate_scoring_from_history(
         for record in records:
             values = {dimension: record[dimension] for dimension in DIMENSIONS}
             if left_out and (values['operator'] or '').strip().casefold() in left_out:
+                continue
+            if after_day and str(values['day'] or '')[:10] <= after_day:
                 continue
             if any((values[dimension] or '').strip().lower() not in allowed for dimension, allowed in filters.items()):
                 continue

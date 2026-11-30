@@ -2171,6 +2171,9 @@ def _load_source_frames(
     with_rows = {id(source) for source in _campaign_sources(sources, normalized_filters)}
     from src.modules.scoring.scoring_exclusions import load_scope
     exclusions = load_scope(repository)
+    # A Daily CDR read with the Weekly CDR before it gives only its days after the Weekly CDR (ticket #213).
+    from src.modules.cdr.cdr_stage import row_windows
+    windows = row_windows(repository, [int(source['metadata']['dataset_id']) for source in sources])
     for index, source in enumerate(sources, start=1):
         dataset_id = int(source['metadata']['dataset_id'])
         if kinds is not None and str(source['metadata']['kind']) not in kinds:
@@ -2220,6 +2223,7 @@ def _load_source_frames(
             plan = None if missing_filter_fields else repository.dataset_rows_plan(
                 dataset_id, list(dict.fromkeys(selected_columns)), dataset_filters,
                 **({'excluded_call_lists': excluded_call_lists} if excluded_call_lists else {}), in_scope_only=True,
+                after_day=windows.get(dataset_id),
             )
             kind = str(source['metadata']['kind'])
             rowids = [] if plan is None else cdr_store.plan_rows(
@@ -2251,6 +2255,7 @@ def _load_source_frames(
             frame = repository.load_dataset_rows(
                 dataset_id, list(dict.fromkeys(selected_columns)), dataset_filters,
                 **({'excluded_call_lists': excluded_call_lists} if excluded_call_lists else {}), in_scope_only=True,
+                after_day=windows.get(dataset_id),
             )
         if frame.empty:
             if not active_filters and not excluded_call_lists:
