@@ -42,6 +42,19 @@ def test_each_cell_is_driven_in_both_campaigns_or_only_in_one():
     assert operator['stretches'][0]['km'] == 1.5
 
 
+def test_a_few_cells_of_one_campaign_next_to_the_route_of_the_other_are_the_same_road():
+    # Both campaigns drive the same road of 20 cells; a test of A falls two cells beside it (the GPS, another lane) and
+    # another one of B far from any route. The cell beside the road is the same road; the one far away is a route of its own.
+    step = 250 / 111_320
+    road = [('VF', 53.0 + index * step, -1.5, 'Leeds') for index in range(20)]
+    first = _positions([*road, ('VF', 53.0 + 10 * step, -1.5 + 2 * step * 1.7, 'Leeds')])
+    second = _positions([*road[::3], ('VF', 53.0 + 10 * step, -1.5 + 12 * step * 1.7, 'Leeds')])
+    operator = compare_positions(first, second, 250)['operators'][0]
+    parts = [cell[2] for cell in operator['cells']]
+    assert parts.count(ONLY_A) == 0 and parts.count(ONLY_B) == 1
+    assert operator['summary']['km_only_a'] == 0
+
+
 @pytest.fixture()
 def workspace(client, tmp_path):
     assert client.post('/login', data={'username': 'admin', 'password': 'admin123'}, follow_redirects=False).status_code == 303

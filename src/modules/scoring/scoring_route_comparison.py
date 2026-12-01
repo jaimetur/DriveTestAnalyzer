@@ -34,7 +34,7 @@ CACHE_KIND = 'route-comparison'
 # The cells of each CDR, which every comparison that uses it reads.
 CELLS_KIND = 'route-cells'
 # The version of the calculation: a new one calculates every comparison again.
-ROUTE_VERSION = 4
+ROUTE_VERSION = 5
 # The version of the cells of each CDR (read again only when it changes).
 CELLS_VERSION = 3
 CELL_METRES = 250
@@ -273,6 +273,40 @@ def _codes(cells: pd.DataFrame, operators: dict[str, int]) -> np.ndarray:
 
 _HALF = 1 << 20
 _NEIGHBOURS = np.asarray([(down << 21) + across for down in (-1, 0, 1) for across in (-1, 0, 1)], dtype='int64')
+# The cells within two of a cell: a few cells of one campaign this close to the route of the other are the same road.
+_NEAR = np.asarray([(down << 21) + across for down in range(-2, 3) for across in range(-2, 3)], dtype='int64')
+
+
+def _isolated_cells(codes: np.ndarray, parts: np.ndarray, driven: dict[int, np.ndarray]) -> np.ndarray:
+    """The cells of one campaign only that are noise, not a route that changed: groups of fewer than MIN_STRETCH_CELLS cells
+    next to each other within two cells of the route of the other campaign (its tests fall a little further along the
+    same road, or fewer of them). A changed route is a long stretch, which is kept."""
+    noise = np.zeros(len(codes), dtype=bool)
+    position = {int(code): index for index, code in enumerate(codes)}
+    for part, other in ((ONLY_A, 'b'), (ONLY_B, 'a')):
+        members = {int(code) for code in codes[parts == part]}
+        if not members:
+            continue
+        other_near = set(np.unique((driven[other][:, None] + _NEAR[None, :]).ravel()).tolist()) if len(driven[other]) else set()
+        seen: set[int] = set()
+        for start in members:
+            if start in seen:
+                continue
+            # The cells of this part next to each other (eight neighbours).
+            group, queue = [start], [start]
+            seen.add(start)
+            while queue:
+                code = queue.pop()
+                for offset in _NEIGHBOURS:
+                    neighbour = code + int(offset)
+                    if neighbour in members and neighbour not in seen:
+                        seen.add(neighbour)
+                        group.append(neighbour)
+                        queue.append(neighbour)
+            if len(group) < MIN_STRETCH_CELLS and any(code in other_near for code in group):
+                for code in group:
+                    noise[position[code]] = True
+    return noise
 
 
 def compare_cells(first: pd.DataFrame, second: pd.DataFrame, cell_metres: int = CELL_METRES) -> dict[str, Any]:
@@ -291,11 +325,14 @@ def compare_cells(first: pd.DataFrame, second: pd.DataFrame, cell_metres: int = 
     codes = _codes(counts, operators)
     # A cell is driven in both when the other campaign drove it or a cell next to it: the tests of a road fall in
     # neighbouring cells from one campaign to the other (a call every few hundred metres, the GPS fix).
-    near = {}
+    near, driven = {}, {}
     for name, column in (('a', 'tests_a'), ('b', 'tests_b')):
-        driven = codes[counts[column].to_numpy() > 0]
-        near[name] = np.isin(codes, np.unique((driven[:, None] + _NEIGHBOURS[None, :]).ravel()))
-    counts['part'] = np.where(near['a'] & near['b'], BOTH, np.where(near['a'], ONLY_A, ONLY_B))
+        driven[name] = codes[counts[column].to_numpy() > 0]
+        near[name] = np.isin(codes, np.unique((driven[name][:, None] + _NEIGHBOURS[None, :]).ravel()))
+    parts = np.where(near['a'] & near['b'], BOTH, np.where(near['a'], ONLY_A, ONLY_B))
+    # A few cells of one campaign only next to the route of the other are the same road, not a route that changed.
+    parts[_isolated_cells(codes, parts, driven)] = BOTH
+    counts['part'] = parts
     # The City and Region of each cell: those most of its tests name.
     for field in ('city', 'region'):
         counts = counts.merge(_most_tests(both, field), on=['operator', 'row', 'column'], how='left')
