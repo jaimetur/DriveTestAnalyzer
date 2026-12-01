@@ -673,6 +673,15 @@
   .scoring-route-choice select { min-width: 9rem; }
   .scoring-route-choice .multiselect-shell { min-width: 13rem; max-width: 22rem; }
   .scoring-region-groups { display: grid; gap: .4rem; margin-top: .7rem; }
+  .scoring-route-options-help { margin-top: .8rem; font-size: .9rem; line-height: 1.45; color: #334155; }
+  .scoring-route-options-help p { margin: 0 0 .45rem; }
+  .scoring-route-options-help ul { margin: 0 0 .6rem; padding-left: 1.2rem; display: grid; gap: .25rem; }
+  .scoring-route-options-help b { color: #1e293b; }
+  .scoring-route-options-example { padding: .45rem .7rem; border-radius: 8px; background: #f1f5f9; }
+  .scoring-route-options-tips-title { font-weight: 700; color: #1e3a8a; }
+  .scoring-route-options-tips { padding: .5rem .7rem .5rem 1.6rem !important; border: 1px solid #dbeafe; border-radius: 8px; background: #f8fbff; }
+  .scoring-route-options-foot { color: #64748b; font-size: .82rem; }
+  .scoring-route-options label { align-self: end; }
   .scoring-region-groups-title { font-size: .85rem; font-weight: 700; color: var(--ink, #1f2937); }
   .scoring-region-group-rows { display: grid; gap: .4rem; }
   .scoring-region-group-rows:empty { display: none; }
@@ -2635,17 +2644,34 @@
       <div class="scoring-picker scoring-area-summary" data-scoring-part-fields="route_comparison">
         <div class="scoring-picker-head" title="How the cells of the two campaigns are compared: changing them calculates the comparison again, never the scoring"><strong>Same road or another route</strong><span>In cells of the chosen size</span></div>
         <div class="scoring-area-grid scoring-route-options">
-          <label data-scoring-config-key="route_near">Same road within (cells)
+          <label data-scoring-config-key="route_near">Same road within
             <input type="number" min="0" max="3" step="1" value="1" data-scoring-route-option="near" aria-label="A cell is driven in both when the other campaign drove it or a cell this many cells away">
           </label>
-          <label data-scoring-config-key="route_loose_cells">Loose cells: fewer than (cells)
+          <label data-scoring-config-key="route_loose_cells">Loose cells: fewer than
             <input type="number" min="0" max="20" step="1" value="4" data-scoring-route-option="loose_cells" aria-label="Fewer cells of one campaign next to each other than this are the same road when they are close to the other route (0: none)">
           </label>
-          <label data-scoring-config-key="route_loose_distance">Loose cells: within (cells) of the other route
+          <label data-scoring-config-key="route_loose_distance">Loose cells: within
             <input type="number" min="0" max="5" step="1" value="2" data-scoring-route-option="loose_distance" aria-label="How close loose cells are to the route of the other campaign to be the same road">
           </label>
         </div>
-        <p class="scoring-context-filter-note"><strong>Same road within:</strong> a cell is driven in both when the other campaign drove it or a cell up to this many cells away (1 by default; 0: the same cell). <strong>Loose cells:</strong> fewer cells of one campaign next to each other than this (4 by default, about 1 km with cells of 250 m; 0: none), up to <strong>within</strong> cells (2 by default) from the route of the other campaign, are the same road too: the tests of a road fall a little further along, or fewer of them, from one campaign to the other. Higher values show only the longer changes of route.</p>
+        <div class="scoring-route-options-help">
+          <p class="scoring-route-options-lead">The tests of the same road never fall on the same spot in two campaigns, so loose blue or orange cells appear on roads driven in both. These values, in cells of the size chosen in the tab (250 m by default), decide what is the same road.</p>
+          <ul>
+            <li><b>Same road within</b> (1): a cell is <em>driven in both</em> when the other campaign drove it or a cell up to this many cells away. 1 ≈ 250 m; 0 = only the same cell.</li>
+            <li><b>Loose cells: fewer than</b> (4): smaller groups of cells of one campaign are the same road when they are close to the other route. 4 ≈ 1 km; 0 = off, every cell as it is.</li>
+            <li><b>Loose cells: within</b> (2): how close, in cells, a loose group must be to the other route. 2 ≈ 500 m.</li>
+          </ul>
+          <p class="scoring-route-options-example"><b>Example</b> (1 · 4 · 2, cells of 250 m): a stretch is new or no longer driven when it runs for 1 km or more, or more than 500 m away from the other route.</p>
+          <p class="scoring-route-options-tips-title">Tips to reduce the noise</p>
+          <ul class="scoring-route-options-tips">
+            <li><b>Dots of colour along a grey road:</b> raise <b>Loose cells: fewer than</b> to 6–8 (detours shorter than 1.5–2 km are hidden).</li>
+            <li><b>Short dashes beside the road</b> (GPS, the other side of a dual carriageway): raise <b>Loose cells: within</b> to 3.</li>
+            <li><b>Motorways with few tests</b> (gaps between them): raise <b>Same road within</b> to 2.</li>
+            <li><b>Cell size of 500 m or 1 km</b> in the tab: the same values cover more ground and the map is smoother.</li>
+            <li><b>Every change, even short detours:</b> 1 · 0 · 0.</li>
+          </ul>
+          <p class="scoring-route-options-foot">Changing them calculates the comparison again (seconds), never the scoring.</p>
+        </div>
       </div>
       <p class="scoring-context-filter-note"><strong>What it shows:</strong> where two campaigns drove, operator by operator, over OpenStreetMap: the route driven in both, only in the previous campaign (no longer driven) or only in the current one (new), with its km and the stretches that differ most. The campaigns, service, cell size and Regions are chosen in its tab.</p>
     </section>
