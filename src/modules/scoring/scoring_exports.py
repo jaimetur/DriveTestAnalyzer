@@ -25,7 +25,7 @@ from src.modules.cdr_analysis.cdr_reporting import (
     _named_slide_layout, _remove_all_slides, _set_slide_header,
     _set_structural_slide_text,
 )
-from src.modules.cdr.column_names import campaign_sort_key, compact_campaign_value
+from src.modules.cdr.column_names import campaign_sort_key, compact_campaign_value, format_campaign
 from src.modules.reporting import report_structure
 from src.modules.cdr.nr_mode import NR_MODES, NSA_VS_SA, SAME_OPERATOR_NSA, normalize_scoring_nr_mode, nr_modes_of
 from src.modules.reporting.pptx_compose import PAGE_SUFFIX
@@ -2582,6 +2582,86 @@ def focus_matcher(focus: Any, operators: Any = ()) -> Callable[..., bool]:
 GEOGRAPHICAL_LEVEL_ORDER = {'National': 0, 'Region': 1, 'Cluster': 2, 'City': 3}
 
 
+def area_scoring_series(groups: list[dict[str, Any]], operators: Callable[..., bool] | None = None) -> dict[str, Any]:
+    """The scoring of each operator in each area of Country Areas (each Region of its breakdown, then each city on its
+    own), of the latest campaign: ``operators`` (the categories: label of each operator, in the order of the scoring
+    Nationwide), ``areas`` ([{label, values}] in the order of the cards), ``campaign`` and ``maximum``."""
+    areas_groups = [group for group in groups if group.get('level') != 'National' and group.get('cards')]
+    campaigns = sorted({str(group['campaign']) for group in areas_groups if group.get('campaign')}, key=campaign_sort_key)
+    latest = campaigns[-1] if campaigns else None
+    areas_groups = sorted([group for group in areas_groups if not latest or not group.get('campaign') or group['campaign'] == latest],
+                          key=lambda group: _geographical_level_rank(group['level']))
+    national = next((group for group in groups if group.get('level') == 'National' and group.get('cards')), None)
+    order: list[str] = []
+    for card in (national or {}).get('cards', [])[:1] or [card for group in areas_groups for card in group['cards']]:
+        for item in card.get('operators') or []:
+            if item.get('label') not in order:
+                order.append(item.get('label'))
+    for group in areas_groups:
+        for card in group['cards']:
+            for item in card.get('operators') or []:
+                if item.get('label') not in order:
+                    order.append(item.get('label'))
+    names = {item.get('label'): item.get('operator') for group in areas_groups for card in group['cards']
+             for item in card.get('operators') or []}
+    shown = [label for label in order if operators is None or operators(names.get(label, label), label)]
+    areas = []
+    for group in areas_groups:
+        for card in group['cards']:
+            totals = {item.get('label'): item.get('total') for item in card.get('operators') or []}
+            areas.append({'label': str(card.get('label')), 'values': [totals.get(label) for label in shown]})
+    return {'operators': shown, 'areas': areas, 'campaign': latest,
+            'maximum': max([float(group.get('maximum') or 0) for group in areas_groups] + [0.0])}
+
+
+def add_area_scoring_chart_slide(presentation: Any, groups: list[dict[str, Any]], *, scoring_label: str, subtitle: str,
+                                 new_slide: Callable, operators: Callable[..., bool] | None = None) -> bool:
+    """A slide with the scoring of each operator in each area of Country Areas (its Regions and cities on their own),
+    the latest campaign: a native clustered column chart, a colour per area from the categories of the theme."""
+    series = area_scoring_series(groups, operators)
+    values = [value for area in series['areas'] for value in area['values'] if value is not None]
+    if not series['operators'] or not series['areas'] or not values:
+        return False
+    campaign = format_campaign(series['campaign']) if series['campaign'] else ''
+    title = f"{scoring_label} Scoring by Operator and Area{f' ({campaign})' if campaign else ''}"
+    slide = new_slide(presentation, title, subtitle)
+    data = CategoryChartData()
+    data.categories = series['operators']
+    for area in series['areas']:
+        data.add_series(area['label'], [None if value is None else round(float(value), 1) for value in area['values']])
+    shape = slide.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, Inches(.55), Inches(1.5), Inches(12.2), Inches(5.3), data)
+    shape.name = 'Country Areas Scoring Chart'
+    chart = shape.chart
+    chart.has_legend = True
+    chart.legend.position = XL_LEGEND_POSITION.TOP
+    chart.legend.include_in_layout = False
+    chart.legend.font.size = Pt(11)
+    chart.font.size = Pt(11)
+    plot = chart.plots[0]
+    plot.gap_width = 70
+    plot.overlap = -8
+    plot.has_data_labels = True
+    labels = plot.data_labels
+    labels.number_format, labels.number_format_is_linked = '0.0', False
+    labels.position = XL_DATA_LABEL_POSITION.OUTSIDE_END
+    labels.font.size = Pt(9)
+    palette = list(active_theme().get('categories') or ['#4472C4', '#7030A0', '#C55A11', '#5B9BD5'])
+    for index, item in enumerate(chart.series):
+        item.format.fill.solid()
+        item.format.fill.fore_color.rgb = RGBColor.from_string(palette[index % len(palette)].lstrip('#'))
+    # The scale starts below the lowest score (a round 50), as the page draws it, so the differences show.
+    floor = max(0.0, (min(values) - 20) // 50 * 50)
+    top = max(values)
+    ceiling = min(max(series['maximum'], top), (top + 30) // 50 * 50 + 50) if series['maximum'] else (top // 50 + 1) * 50
+    chart.value_axis.minimum_scale, chart.value_axis.maximum_scale = floor, max(ceiling, floor + 50)
+    chart.value_axis.major_unit = 50
+    chart.value_axis.has_title = True
+    chart.value_axis.axis_title.text_frame.text = 'Score (points)'
+    chart.value_axis.axis_title.text_frame.paragraphs[0].runs[0].font.size = Pt(10)
+    chart.value_axis.major_gridlines.format.line.color.rgb = RGBColor.from_string('E5E7EB')
+    return True
+
+
 def _geographical_level_rank(level: Any) -> int:
     return GEOGRAPHICAL_LEVEL_ORDER.get(str(level), len(GEOGRAPHICAL_LEVEL_ORDER))
 
@@ -2762,6 +2842,11 @@ def _add_insight_slides(presentation, views: dict, environment: str, scoring: st
     if stage == 'geographical_areas':
         # Calculated on the whole country: their area is never the City, Cluster or Region filters of the scoring.
         scope = (lambda context=None: views['_scope'](context, whole_country=True)) if views.get('_scope') else scope
+        if _option(options, 'geographical_areas', 'chart'):
+            # Every operator in each area (its Regions and cities on their own) on one chart, before the cards.
+            add_area_scoring_chart_slide(presentation, items.get('location_cards', []), scoring_label=label, subtitle=subtitle,
+                                         new_slide=_slide, operators=chosen('area-chart-operators',
+                                                                            panel_operators('geographical_areas', 'chart')))
         if _option(options, 'geographical_areas', 'cards'):
             cards_base = panel_operators('geographical_areas', 'cards')
             # The whole country first, then Region, Cluster and City, as the page shows them (split by Vendor, the

@@ -448,3 +448,24 @@ def test_each_user_finds_the_nns_filters_it_last_used(client):
     client.cookies.clear()
     assert client.post('/login', data={'username': 'admin', 'password': 'admin123'}, follow_redirects=False).status_code == 303
     assert client.get('/api/scoring/nns-filters').json() == {'filters': None}
+
+
+def test_the_country_areas_chart_has_a_bar_per_area_for_each_operator():
+    from src.modules.scoring.scoring_exports import area_scoring_series
+
+    def card(label, totals):
+        return {'label': label, 'operators': [{'label': name, 'operator': name, 'total': value} for name, value in totals.items()]}
+
+    groups = [
+        {'level': 'National', 'campaign': '26-Q3', 'maximum': 1000, 'cards': [card('United Kingdom', {'EE': 950, 'VF': 930, 'O2': 900})]},
+        {'level': 'Region', 'campaign': '26-Q2', 'maximum': 1000, 'cards': [card('Vendor A', {'EE': 1, 'VF': 1})]},
+        {'level': 'Region', 'campaign': '26-Q3', 'maximum': 1000, 'cards': [card('Vendor A', {'EE': 938.1, 'VF': 900.7, 'O2': 791.4}),
+                                                                         card('VMO2', {'EE': 918.9, 'VF': 830.8})]},
+        {'level': 'City', 'campaign': '26-Q3', 'maximum': 1000, 'cards': [card('London', {'VF': 955.9, 'EE': 944.3, 'O2': 909.9})]},
+    ]
+    series = area_scoring_series(groups)
+    # The operators in the order of the scoring Nationwide, the latest campaign, Regions then the cities on their own.
+    assert series['operators'] == ['EE', 'VF', 'O2'] and series['campaign'] == '26-Q3'
+    assert [area['label'] for area in series['areas']] == ['Vendor A', 'VMO2', 'London']
+    assert series['areas'][1]['values'] == [918.9, 830.8, None]
+    assert area_scoring_series(groups, lambda operator, label=None: operator != 'O2')['operators'] == ['EE', 'VF']

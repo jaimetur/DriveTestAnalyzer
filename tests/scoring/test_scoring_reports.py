@@ -47,7 +47,7 @@ def test_default_scenario_follows_the_requested_defaults():
         assert options['summary'] == {'standings': True, 'position': True, 'levers': True, 'act': True, 'owners': True,
                                       'places': True, 'route': True, 'scope': True}
         assert options['charts'] == {'service': True, 'category': True, 'breakdown': True}
-        assert options['geographical_areas'] == {'cards': True, 'ranking': True, 'versus': True}
+        assert options['geographical_areas'] == {'chart': True, 'cards': True, 'ranking': True, 'versus': True}
         assert options['trends'] == {'trend': True, 'areas': True}
         # The Route Comparison, an optional step, only when chosen.
         assert options['route_comparison'] == {'routes': False}
@@ -82,7 +82,7 @@ def test_report_configuration_is_normalized():
     assert options['geographical_areas']['ranking'] is True and options['points']['stake'] is True
     # Geographical Areas was called Locations.
     from src.modules.scoring.scoring_reports import _normalize_options
-    assert _normalize_options({'locations': {'ranking': False}})['geographical_areas'] == {'cards': True, 'ranking': False, 'versus': True}
+    assert _normalize_options({'locations': {'ranking': False}})['geographical_areas'] == {'chart': True, 'cards': True, 'ranking': False, 'versus': True}
     assert 'location_cards' not in options['charts'] and 'points_loss_map' not in options['gap']
     with pytest.raises(ValueError, match='at least one scenario'):
         normalize_report_configuration({'scenarios': [{'scorings': {

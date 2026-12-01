@@ -18,6 +18,7 @@
     ['breakdown', 'Scoring per Category (Breakdown)'],
   ];
   const GEOGRAPHICAL_AREA_OPTIONS = [
+    ['chart', 'Scoring of each operator in each area (one chart)'],
     ['cards', 'Scoring Nationwide and per City / Cluster / Region cards'], ['ranking', 'Country Areas ranked'],
     ['versus', 'Each operator against the reference per geographical area'],
   ];
@@ -76,7 +77,7 @@
       summary: {standings: true, position: true, levers: true, act: true, owners: true, places: true, route: true, scope: true},
       charts: {service: true, category: true, breakdown: true},
       tables: {summary: true, breakdown: true, kpi_values: false, gap_values: false, campaign_comparison: true},
-      geographical_areas: {cards: true, ranking: true, versus: true},
+      geographical_areas: {chart: true, cards: true, ranking: true, versus: true},
       trends: {trend: true, areas: true},
       gap: {all_operators: true, individual: true, parts: true, profile: true},
       points: {stake: true, kpis: true, map: true, postal_map: true, vendors: true, site_types: true, ran_vendors: true, site_classes: true, sites: true,
@@ -421,7 +422,7 @@
       optionGroup('Scoring Charts', CHART_OPTIONS.map(([option, text]) => [option, text.startsWith('Scoring per') ? `${label} ${text}` : text]),
         options.charts, (option, checked) => { options.charts[option] = checked; }, `scoring:${key}:charts`, 'charts'),
       group('Scoring Tables', TABLE_OPTIONS, 'tables'),
-      group('Country Areas', GEOGRAPHICAL_AREA_OPTIONS.map(([option, text]) => [option, option === 'cards' ? `${label} ${text}` : text]), 'geographical_areas'),
+      group('Country Areas', GEOGRAPHICAL_AREA_OPTIONS.map(([option, text]) => [option, ['cards', 'chart'].includes(option) ? `${label} ${text}` : text]), 'geographical_areas'),
       group('Scoring Trends', TREND_OPTIONS.map(([option, text]) => [option, `${label} ${text}`]), 'trends'),
     );
     // (The individual GAP comparisons of the PowerPoint and Word are those of the Focus operators of the Operator Maps.)

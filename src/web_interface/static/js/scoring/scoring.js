@@ -1498,7 +1498,9 @@
           segment.style.background = colors[rank - 1];
           segment.style.color = readableTextColor(colors[rank - 1]);
           segment.title = `${operator}, ${campaignLabel(campaign)}: ${rankName(rank)} in ${value} of ${total} areas`;
+          // (The number at its larger size where it fits; smaller in a short segment, none in a thin one.)
           if (value / tallest < .05) segment.classList.add('is-thin');
+          else if (value / tallest < .09) segment.classList.add('is-small');
           stack.append(segment);
         }
         const plot = el('div', 'scoring-nns-rank-plot');
@@ -1546,6 +1548,8 @@
       return node;
     };
     const modes = (nns.modes || []).filter(mode => mode && mode.nr_mode);
+    // The scoring of the Scoring selector above the results, as every tab.
+    nnsScoring = effectiveScoring() === 'most_reliable' ? 'reliable' : 'best';
     loadNnsFilters(() => renderNnsBreakdown(pane, payload));
     if (!modes.some(mode => mode.nr_mode === nnsMode)) nnsMode = modes[0]?.nr_mode || '';
     const mode = modes.find(item => item.nr_mode === nnsMode) || {campaigns: [], latest_campaign: ''};
@@ -1573,7 +1577,6 @@
       wrap.append(select);
       return wrap;
     };
-    controls.append(choice('Scoring', [['best', 'Best Network'], ['reliable', 'Most Reliable']], nnsScoring, value => { nnsScoring = value; }));
 
     // (Drawn before the rest of the result: its Saved Scoring is that of the payload.)
     const savedScoringId = savedScoringIdOf(payload?.saved_scoring || {}) || currentResultsSavedScoringId || '';
@@ -9331,6 +9334,109 @@
       + `City filter and the Cities on their own only). The other tabs show ${filters.join(' · ')} only.`);
   }
 
+  // The scoring of each operator in each area of Country Areas (its Regions and cities on their own), the latest campaign:
+  // the operators along the bottom, a bar per area in the colours of the theme (as scoring_exports.area_scoring_series).
+  function areaScoringSeries(views, environment) {
+    const position = mappedOperatorPosition(currentResults);
+    const groups = (views?.insights?.location_cards || []).filter(group => group?.environment === environment && group.cards?.length);
+    let areaGroups = groups.filter(group => group.level !== 'National');
+    const campaigns = [...new Set(areaGroups.map(group => group.campaign).filter(Boolean))]
+      .sort((left, right) => insightCampaignKey(left) - insightCampaignKey(right));
+    const latest = campaigns.at(-1);
+    if (latest) areaGroups = areaGroups.filter(group => !group.campaign || group.campaign === latest);
+    areaGroups.sort((left, right) => geographicalLevelRank(left.level) - geographicalLevelRank(right.level));
+    const operators = [];
+    for (const group of areaGroups) {
+      for (const card of group.cards) for (const item of card.operators || []) {
+        if (!operators.some(entry => entry.label === item.label)) operators.push({label: item.label, operator: item.operator});
+      }
+    }
+    operators.sort((left, right) => position(left.operator) - position(right.operator));
+    const areas = areaGroups.flatMap(group => group.cards.map(card => ({
+      label: String(card.label),
+      values: operators.map(entry => (card.operators || []).find(item => item.label === entry.label)?.total ?? null),
+    })));
+    return {operators, areas, campaign: latest, maximum: Math.max(0, ...areaGroups.map(group => Number(group.maximum) || 0))};
+  }
+
+  function makeAreaScoringChart(series) {
+    const palette = Array.isArray(activeTheme?.categories) && activeTheme.categories.length
+      ? activeTheme.categories : ['#4472C4', '#7030A0', '#C55A11', '#5B9BD5', '#A64D79', '#548235'];
+    const values = series.areas.flatMap(area => area.values).filter(value => Number.isFinite(Number(value)) && value !== null).map(Number);
+    const wrap = document.createElement('div');
+    wrap.className = 'scoring-area-chart';
+    const legend = document.createElement('div');
+    legend.className = 'scoring-area-chart-legend';
+    series.areas.forEach((area, index) => {
+      const item = document.createElement('span');
+      const swatch = document.createElement('i');
+      swatch.style.background = palette[index % palette.length];
+      item.append(swatch, area.label);
+      legend.append(item);
+    });
+    const width = 900, height = 420, left = 56, right = 12, top = 24, bottom = 34;
+    const floor = Math.max(0, Math.floor((Math.min(...values) - 20) / 50) * 50);
+    const highest = Math.max(...values);
+    const ceiling = Math.max(floor + 50, Math.min(series.maximum || Infinity, Math.floor((highest + 30) / 50) * 50 + 50));
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    svg.setAttribute('class', 'scoring-area-chart-svg');
+    svg.setAttribute('role', 'img');
+    const plotHeight = height - top - bottom, plotWidth = width - left - right;
+    const y = value => top + plotHeight * (1 - (Math.min(ceiling, Math.max(floor, value)) - floor) / (ceiling - floor));
+    for (let tick = floor; tick <= ceiling; tick += 50) {
+      svgElement(svg, 'line', {x1: left, x2: width - right, y1: y(tick), y2: y(tick), stroke: '#E5E7EB'});
+      const label = svgElement(svg, 'text', {x: left - 8, y: y(tick) + 4, 'text-anchor': 'end', 'font-size': 12, fill: '#64748B'});
+      label.textContent = String(tick);
+    }
+    const axisTitle = svgElement(svg, 'text', {x: 14, y: top + plotHeight / 2, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 700,
+      fill: '#475569', transform: `rotate(-90 14 ${top + plotHeight / 2})`});
+    axisTitle.textContent = 'Score (points)';
+    const groupWidth = plotWidth / Math.max(1, series.operators.length);
+    const barWidth = Math.max(6, (groupWidth * .82) / Math.max(1, series.areas.length));
+    series.operators.forEach((operator, index) => {
+      const start = left + index * groupWidth + (groupWidth - barWidth * series.areas.length) / 2;
+      series.areas.forEach((area, areaIndex) => {
+        const value = area.values[index];
+        if (value === null || !Number.isFinite(Number(value))) return;
+        const x = start + areaIndex * barWidth;
+        const bar = svgElement(svg, 'rect', {x: x + 1, y: y(value), width: barWidth - 2, height: Math.max(0, y(floor) - y(value)),
+          fill: palette[areaIndex % palette.length], rx: 2});
+        setChartTooltip(bar, `${operator.label} · ${area.label}: ${insightNumber(value, 1)} points`);
+        const label = svgElement(svg, 'text', {x: x + barWidth / 2, y: y(value) - 4, 'text-anchor': 'middle',
+          'font-size': Math.min(11, Math.max(8, barWidth / 3.4)), fill: '#334155'});
+        label.textContent = insightNumber(value, 1);
+      });
+      const name = svgElement(svg, 'text', {x: left + index * groupWidth + groupWidth / 2, y: height - 10, 'text-anchor': 'middle',
+        'font-size': 13, 'font-weight': 700, fill: '#1F2937'});
+      name.textContent = operator.label;
+    });
+    svgElement(svg, 'line', {x1: left, x2: width - right, y1: y(floor), y2: y(floor), stroke: '#94A3B8'});
+    wrap.append(legend, svg);
+    return wrap;
+  }
+
+  // Both scorings side by side (Most Reliable first, as in the benchmark slides), each of its own result.
+  function makeAreaScoringCharts(environment) {
+    const sources = [
+      ['Most Reliable Network', currentResults?.scorings?.most_reliable?.views],
+      ['Best Network', currentResults?.views],
+    ].filter(([, views]) => views);
+    const cards = [];
+    for (const [name, views] of sources) {
+      const series = areaScoringSeries(views, environment);
+      if (!series.operators.length || !series.areas.length) continue;
+      const campaign = series.campaign ? hierarchyDisplayValue({level: 'Campaign', value: series.campaign}) : '';
+      cards.push(makeExpandableChartCard(`${name} Scoring by Operator and Area${campaign ? ` (${campaign})` : ''}`,
+        environmentLabel(environment), makeAreaScoringChart(series), null, {wholeCountry: true}));
+    }
+    if (!cards.length) return null;
+    const grid = document.createElement('div');
+    grid.className = 'scoring-area-chart-grid';
+    grid.append(...cards);
+    return grid;
+  }
+
   function renderGeographicalAreas(pane, payload, environment) {
     pane.replaceChildren();
     if (!environment) return;
@@ -9347,6 +9453,9 @@
       const notice = wholeCountryNotice('This tab is');
       if (notice) pane.append(notice);
     }
+    // Every operator in each area on one chart per scoring, before the cards.
+    const areaCharts = makeAreaScoringCharts(environment);
+    if (areaCharts) pane.append(areaCharts);
     // The campaign each card scores: its own (with several, the latest one is shown), else those of the result.
     const resultCampaigns = (Array.isArray(payload?.campaigns) ? payload.campaigns : []).filter(Boolean);
     const campaignOf = group => {

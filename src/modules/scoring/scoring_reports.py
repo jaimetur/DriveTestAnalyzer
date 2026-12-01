@@ -52,7 +52,7 @@ _OPTION_DEFAULTS = {
     'charts': {'service': True, 'category': True, 'breakdown': True},
     'tables': {'summary': True, 'breakdown': True, 'kpi_values': False, 'gap_values': False,
                'campaign_comparison': True},
-    'geographical_areas': {'cards': True, 'ranking': True, 'versus': True},
+    'geographical_areas': {'chart': True, 'cards': True, 'ranking': True, 'versus': True},
     # The Scoring Trends: the scoring trend and the National & Geographical Areas Trends.
     'trends': {'trend': True, 'areas': True},
     'gap': {'all_operators': True, 'individual': True, 'parts': True, 'profile': True},
