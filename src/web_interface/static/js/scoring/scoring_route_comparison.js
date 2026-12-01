@@ -1,6 +1,7 @@
 // Route Comparison (ticket #212), a section of the Scoring Trends tab: where two campaigns drove, operator by operator, on a
-// web map of OpenStreetMap. The route is grouped in square cells driven in both campaigns, only in the first one (A) or only
-// in the second one (B), with the kilometres of each part and the stretches that differ most.
+// web map of OpenStreetMap. The route is grouped in square cells driven in both campaigns, only in the previous one or only
+// in the current one, with the kilometres of each part and the stretches that differ most. (Previous and Current, not A and B,
+// which would read as the Regions Vendor A and Vendor B.)
 (() => {
   const TILE = 256;
   const MAX_ZOOM = 17;
@@ -8,8 +9,8 @@
   // The colours of the parts: the first campaign blue, the second orange (as the Tableau maps of the team), both grey.
   const PARTS = [
     {key: 'both', label: 'Driven in both', color: '#6b7280'},
-    {key: 'only_a', label: 'Only in A (no longer driven)', color: '#2563eb'},
-    {key: 'only_b', label: 'Only in B (new)', color: '#f97316'},
+    {key: 'only_a', label: 'Only in the previous campaign (no longer driven)', color: '#2563eb'},
+    {key: 'only_b', label: 'Only in the current campaign (new)', color: '#f97316'},
   ];
   const PART_INDEX = {both: 0, only_a: 1, only_b: 2};
   const SELECTION_KEY = 'scoring-route-comparison';
@@ -285,8 +286,8 @@
       choices.push(selectControl('NR Mode', offered.nr_modes.map(mode => [mode, mode]), selection.nr_mode,
         value => change({...selection, nr_mode: value, ...(offered.by_nr_mode[value] || {})})));
     }
-    choices.push(selectControl('Campaign A', campaigns, selection.campaign_a, value => change({...selection, campaign_a: value})));
-    choices.push(selectControl('Campaign B', campaigns, selection.campaign_b, value => change({...selection, campaign_b: value})));
+    choices.push(selectControl('Previous Campaign', campaigns, selection.campaign_a, value => change({...selection, campaign_a: value})));
+    choices.push(selectControl('Current Campaign', campaigns, selection.campaign_b, value => change({...selection, campaign_b: value})));
     choices.push(selectControl('Service', [['all', 'All services'], ['data', 'Data'], ['voice', 'Voice'], ['speech', 'Speech']],
       selection.service, value => change({...selection, service: value})));
     choices.push(selectControl('Cell size', offered.cell_choices.map(value => [value, value >= 1000 ? `${value / 1000} km` : `${value} m`]),
@@ -336,11 +337,11 @@
     };
     const a = route.campaigns.a.label;
     const b = route.campaigns.b.label;
-    card(`Route of ${a} (A)`, `${number(summary.km_a)} km`, `${number(summary.tests_a)} tests`);
-    card(`Route of ${b} (B)`, `${number(summary.km_b)} km`, `${number(summary.tests_b)} tests`);
+    card(`Route of ${a} (previous)`, `${number(summary.km_a)} km`, `${number(summary.tests_a)} tests`);
+    card(`Route of ${b} (current)`, `${number(summary.km_b)} km`, `${number(summary.tests_b)} tests`);
     card('In common', `${number(summary.common_share, 1)}%`, `${number(summary.km_both)} km driven in both`, PARTS[0].color);
-    card('Only in A', `${number(summary.km_only_a)} km`, 'No longer driven in B', PARTS[1].color);
-    card('Only in B', `${number(summary.km_only_b)} km`, 'New in B', PARTS[2].color);
+    card(`Only in ${a}`, `${number(summary.km_only_a)} km`, `No longer driven in ${b}`, PARTS[1].color);
+    card(`Only in ${b}`, `${number(summary.km_only_b)} km`, `New in ${b}`, PARTS[2].color);
     return cards;
   }
 
@@ -420,7 +421,7 @@
       head.addEventListener('click', () => fold(!folded));
       const list = element('div', 'scoring-route-legend-list');
       for (const [index, part] of PARTS.entries()) {
-        const entry = element('button', 'scoring-route-legend-entry', part.label.replace('A', `A · ${route.campaigns.a.label}`).replace('B', `B · ${route.campaigns.b.label}`));
+        const entry = element('button', 'scoring-route-legend-entry', [`Driven in both`, `Only in ${route.campaigns.a.label} (previous, no longer driven)`, `Only in ${route.campaigns.b.label} (current, new)`][index]);
         entry.type = 'button';
         entry.style.setProperty('--route-color', part.color);
         entry.setAttribute('aria-pressed', String(!hidden.has(index)));

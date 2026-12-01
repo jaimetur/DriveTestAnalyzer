@@ -135,11 +135,11 @@ def test_each_operator_has_a_slide_with_its_route_and_the_stretches_that_differ(
         titles.append((title, subtitle))
         return slide
     add_route_comparison_slides(presentation, route, lambda operator, _label=None: operator == 'VF', new_slide=new_slide)
-    assert titles == [('Route Comparison — VF', '26-Q3 (A) vs 26-Q4 (B)')]
+    assert titles == [('Route Comparison — VF', '26-Q3 (previous) vs 26-Q4 (current)')]
     slide = presentation.slides[0]
     assert any(shape.name == 'Route Comparison Map' for shape in slide.shapes)
     texts = ' '.join(shape.text_frame.text for shape in slide.shapes if shape.has_text_frame)
-    assert 'Only in A' in texts and 'Leeds — Only in A: 1.2 km' in texts
+    assert 'Only in 26-Q3' in texts and 'Leeds — Only in the previous campaign: 1.2 km' in texts and 'Route of 26-Q3 (previous)' in texts
     # The page sends its choice among the operator choices of the export.
     assert selection_from_choices({'route-selection': ['SA', '2026-Q3', '2026-Q4', 'all', '500']}) == {
         'nr_mode': 'SA', 'campaign_a': '2026-Q3', 'campaign_b': '2026-Q4', 'service': 'all', 'cell': '500'}

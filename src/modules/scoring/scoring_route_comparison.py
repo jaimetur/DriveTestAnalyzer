@@ -544,7 +544,8 @@ def selection_from_choices(choices: Any) -> dict[str, Any] | None:
 
 
 PART_COLORS = ('#6B7280', '#2563EB', '#F97316')
-PART_LABELS = ('Driven in both', 'Only in A (no longer driven)', 'Only in B (new)')
+# (Previous and Current, not A and B, which would read as the Regions Vendor A and Vendor B.)
+PART_LABELS = ('Driven in both', 'Only in the previous campaign (no longer driven)', 'Only in the current campaign (new)')
 MAP_WIDTH_PX = 1500
 
 
@@ -600,7 +601,7 @@ def add_route_comparison_slides(presentation: Any, route: dict[str, Any] | None,
     chosen = [item for item in route['operators'] if operators(item['operator'], item.get('label'))]
     for item in chosen[:max_slides]:
         slide = new_slide(presentation, f"Route Comparison — {item.get('label') or item['operator']}",
-                          ' · '.join(part for part in (subtitle, f'{first} (A) vs {second} (B)') if part))
+                          ' · '.join(part for part in (subtitle, f'{first} (previous) vs {second} (current)') if part))
         image = render_route_map(item['cells'], int(route['cell_metres']))
         with Image.open(BytesIO(image)) as opened:
             ratio = opened.width / opened.height
@@ -621,11 +622,11 @@ def add_route_comparison_slides(presentation: Any, route: dict[str, Any] | None,
                 run.font.name, run.font.size, run.font.bold = _FONT, Pt(size), bold
                 run.font.color.rgb = _rgb(color)
         summary = item['summary']
-        cards = [(f'Route of {first} (A)', f"{summary['km_a']:,.0f} km", f"{summary['tests_a']:,} tests", '#4D7C0F'),
-                 (f'Route of {second} (B)', f"{summary['km_b']:,.0f} km", f"{summary['tests_b']:,} tests", '#4D7C0F'),
+        cards = [(f'Route of {first} (previous)', f"{summary['km_a']:,.0f} km", f"{summary['tests_a']:,} tests", '#4D7C0F'),
+                 (f'Route of {second} (current)', f"{summary['km_b']:,.0f} km", f"{summary['tests_b']:,} tests", '#4D7C0F'),
                  ('In common', f"{summary['common_share']:.1f}%", f"{summary['km_both']:,.0f} km in both", PART_COLORS[BOTH]),
-                 ('Only in A', f"{summary['km_only_a']:,.0f} km", 'No longer driven in B', PART_COLORS[ONLY_A]),
-                 ('Only in B', f"{summary['km_only_b']:,.0f} km", 'New in B', PART_COLORS[ONLY_B])]
+                 (f'Only in {first}', f"{summary['km_only_a']:,.0f} km", f'No longer driven in {second}', PART_COLORS[ONLY_A]),
+                 (f'Only in {second}', f"{summary['km_only_b']:,.0f} km", f'New in {second}', PART_COLORS[ONLY_B])]
         for index, (title, value, detail, color) in enumerate(cards):
             column, row = index % 2, index // 2
             left, top = 8.15 + column * 2.45, 1.5 + row * .95
