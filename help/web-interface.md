@@ -99,7 +99,7 @@ Demo Mode keeps the platform for the users of a live demo: everybody else is sig
 
 - **Start:** **Now**, or **At** a date and time of the next 30 days (a scheduled demo, see below).
 - **Expected end of the demo:** a date and time (**+30 min**, **+1 h** and **+2 h** set it from now, or from the start of a scheduled demo); the users are told it as the time the platform will be available again.
-- **Message for the users:** a proposed text that can be changed, shown to the users signed out with who started the demo and its expected end.
+- **Message for the users:** a text proposed from the start and end chosen (when the demo starts and until when the platform is unavailable), kept up to date with them until it is edited (**Propose the message again** writes it anew); shown to the users told of the demo or signed out, with who started it and its expected end.
 - **Users with access during the demo:** every active account, a green dot for those online and a tag for those with unsaved changes. **Online only** lists only the users online now, and **Keep the … online** ticks them all, so that those working keep access. Its starter always keeps access and, when an admin starts it or changes its users, so does every super-admin (a super-admin can leave the others out). A summary counts who keeps access and which online users will be warned or asked to save.
 
 Then:

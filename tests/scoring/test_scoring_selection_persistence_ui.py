@@ -53,8 +53,9 @@ def test_scoring_selection_roundtrips_explicit_empty_filters_and_methodology():
     script = SCORING_SCRIPT.read_text(encoding='utf-8')
     template = SCORING_TEMPLATE.read_text(encoding='utf-8')
 
+    # (And the test filters of ticket #207.)
     assert ("const selectionFieldOrder = ['Region', 'Cluster', 'City', 'Operator', 'Operator_Vendor', 'Vendor_Operator', "
-            "'Vendor', 'Campaign'];") in script
+            "'Vendor', 'Campaign',\n    ...testFilterKeys];") in script
     assert "context_filters: Object.fromEntries(selectionFieldOrder.map(key => [key, filters[key] || []]))" in script
     assert "scoring_profile_id: String(scoringProfileSelect?.value || activeProfileId)" in script
     assert "const requested = filters[key] ?? filters[key.toLowerCase()] ?? [];" in script
@@ -318,6 +319,7 @@ const applyProfileHierarchy = () => {};
 const uniqueCatalogueValues = values => [...new Set(values.map(String))];
 const filterSelect = values => ({
   options: values.map(value => ({value, disabled: false, selected: true})),
+  dataset: {},
   dispatchEvent: () => {},
 });
 const contextFilterSelects = new Map([

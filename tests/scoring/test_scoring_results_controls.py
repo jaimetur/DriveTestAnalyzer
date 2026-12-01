@@ -41,12 +41,19 @@ THEME_PRELUDE = ('const activeTheme = ' + json.dumps({'id': 'netcheck', **THEMES
                  '  vm.createContext = (context = {}, ...rest) => createContext(Object.assign(context, {...bindings, ...context}), ...rest); }\n')
 
 
+def _filter_mode_prelude() -> str:
+    """The helpers of the Include/Exclude filters (ticket #207) the functions of scoring.js taken alone call."""
+    script = SCORING_SCRIPT.read_text(encoding='utf-8')
+    start = script.index('  const exclusionPrefix = ')
+    return script[start:script.index('  let contextFilterDefinitions', start)]
+
+
 def _run_node_json(program: str, payload: dict) -> dict:
     node = shutil.which('node')
     if not node:
         pytest.skip('Node.js is required for scoring results state behavior checks.')
     completed = subprocess.run(
-        [node, '-e', THEME_PRELUDE + program], input=json.dumps(payload), capture_output=True, text=True, check=False,
+        [node, '-e', THEME_PRELUDE + _filter_mode_prelude() + program], input=json.dumps(payload), capture_output=True, text=True, check=False,
     )
     assert completed.returncode == 0, completed.stderr
     return json.loads(completed.stdout)
@@ -1451,6 +1458,7 @@ process.stdout.write(JSON.stringify({
 def test_scoring_job_title_and_cdr_summary_use_saved_scorings_and_source_names():
     script = SCORING_SCRIPT.read_text(encoding='utf-8')
     snippets = [
+        _filter_mode_prelude(),
         _constant_source(script, 'valueOf'),
         _function_source(script, 'uniqueCatalogueValues'),
         _function_source(script, 'operatorGroupLabels'),
@@ -1490,7 +1498,7 @@ const context = {savedScoring: payload.savedScoring,
   datasetCatalogues: new Map([['1', {vendors: ['Nokia']}], ['2', {vendors: ['Ericsson']}]]),
   contextFilterDefinitions: [{key: 'Vendor'}],
   isCampaignPreset: () => false, chosenCampaignPreset: () => '',
-  contextFilterSelects: new Map([['Vendor', {options: [{value: 'Nokia'}, {value: 'Ericsson'}], selectedOptions: [{value: 'Nokia'}, {value: 'Ericsson'}]}]])};
+  contextFilterSelects: new Map([['Vendor', {options: [{value: 'Nokia'}, {value: 'Ericsson'}], selectedOptions: [{value: 'Nokia'}, {value: 'Ericsson'}], dataset: {}}]])};
 vm.createContext(context);
 vm.runInContext(payload.snippets.join('\n') + `
   globalThis.completeVendors = savedSavedScoringValues({dataset_ids: [1, 2], context_filters: {Vendor: ['Ericsson', 'Nokia']}}, 'Vendor');

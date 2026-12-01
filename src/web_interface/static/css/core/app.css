@@ -6254,6 +6254,7 @@ body { padding-top: env(safe-area-inset-top, 0px); padding-right: env(safe-area-
 .demo-mode-chip { padding: .35rem .8rem; border: 1px solid #cfd7dd; border-radius: 99px; background: #f6f8f9; font: inherit; font-size: .8rem; font-weight: 650; cursor: pointer; }
 .demo-mode-users { max-height: 250px; overflow: auto; border: 1px solid #e1e6ea; border-radius: 10px; }
 .demo-mode-user { display: flex; align-items: center; gap: .6rem; padding: .5rem .75rem; border-top: 1px solid #eef1f3; cursor: pointer; }
+.demo-mode-user[hidden] { display: none; }
 .demo-mode-user:first-child { border-top: 0; }
 .demo-mode-user.is-locked { background: #f7f9fa; cursor: default; }
 .demo-mode-user-name { display: grid; flex: 1; min-width: 0; }

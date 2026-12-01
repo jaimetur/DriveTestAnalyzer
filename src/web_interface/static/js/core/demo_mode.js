@@ -247,10 +247,30 @@
       const base = editing ? Math.max(Date.now(), new Date(data.demo.expected_end).getTime())
         : later() && !Number.isNaN(chosenStart().getTime()) ? chosenStart().getTime() : Date.now();
       const next = localValue(new Date(Math.ceil((base + minutes * 60000) / 60000) * 60000));
-      date.value = next.date; time.value = next.time; summary();
+      date.value = next.date; time.value = next.time; proposeMessage(); summary();
     };
     const message = el('textarea', {rows: '4', maxlength: '1000', 'aria-label': 'Message for the users'});
     message.value = editing ? data.demo.message : scheduled ? scheduled.message : data.default_message;
+    // A message is proposed from the start and end chosen (now, or at a time), until it is edited.
+    let messageEdited = editing || Boolean(scheduled);
+    message.addEventListener('input', () => { messageEdited = true; });
+    const proposedMessage = () => {
+      const start = later() ? chosenStart() : null;
+      const endAt = chosenEnd();
+      const validEnd = !Number.isNaN(endAt.getTime());
+      if (!start || Number.isNaN(start.getTime())) {
+        return validEnd
+          ? `DriveTest Analyzer is being used for a live demo until about ${formatTime(endAt.toISOString())}. To keep the demo running smoothly, the platform is unavailable while it lasts. Thanks for your patience: you can sign in again as soon as the demo is over.`
+          : data.default_message;
+      }
+      const day = start.toLocaleDateString([], {weekday: 'long', day: 'numeric', month: 'long'});
+      const from = start.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+      const until = validEnd ? endAt.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) : '';
+      return `DriveTest Analyzer will be used for a live demo on ${day}, from ${from}${until ? ` to about ${until}` : ''}. `
+        + `To keep the demo running smoothly, the platform will be unavailable during that time: please save your work before ${from}. `
+        + 'Thanks for your patience: you can sign in again as soon as the demo is over.';
+    };
+    const proposeMessage = () => { if (!messageEdited) message.value = proposedMessage(); };
     const search = el('input', {type: 'search', class: 'demo-mode-search', placeholder: 'Search users…', 'aria-label': 'Search users', autocomplete: 'off'});
     const rows = data.users.map((user) => {
       const box = el('input', {type: 'checkbox', checked: user.selected, disabled: user.locked, 'aria-label': `Access of ${user.username} during the demo`});
@@ -307,7 +327,7 @@
       summaryBox.replaceChildren(el('strong', {text: `${kept.length} ${kept.length === 1 ? 'user keeps' : 'users keep'} access.`}), el('ul', {}, items.map((text) => el('li', {text}))));
     }
     summary();
-    [date, time, startDate, startTime].forEach((input) => input.addEventListener('change', summary));
+    [date, time, startDate, startTime].forEach((input) => input.addEventListener('change', () => { proposeMessage(); summary(); }));
     const submit = el('button', {type: 'submit', class: 'demo-mode-primary'});
     const whenField = el('div', {class: 'demo-mode-field demo-mode-when', hidden: editing},
       el('span', {class: 'demo-mode-label', text: 'Start'}),
@@ -317,6 +337,7 @@
       el('small', {text: 'Scheduled, it starts by itself; every user is told an hour before when the platform will be unavailable.'}));
     const syncWhen = () => {
       startDate.disabled = startTime.disabled = !later();
+      proposeMessage();
       submit.textContent = editing ? 'Save changes' : later() ? (scheduled ? 'Save the scheduled demo' : 'Schedule Demo Mode') : 'Start Demo Mode';
       summary();
     };
@@ -333,7 +354,8 @@
             ...[[30, '+30 min'], [60, '+1 h'], [120, '+2 h']].map(([minutes, label]) => el('button', {type: 'button', class: 'demo-mode-chip', text: label, onclick: () => shift(minutes)}))),
           el('small', {text: 'Demo Mode never ends by itself: at this time you are asked to extend it or end it (the users are told it as the time it will be available again).'})),
         el('label', {class: 'demo-mode-field'}, el('span', {class: 'demo-mode-label', text: 'Message for the users'}), message,
-          el('small', {text: 'A proposed text: change it if you want. The users also see who started the demo and its expected end.'})),
+          el('small', {text: 'A proposed text, from the start and end chosen (until you edit it). The users also see who started the demo and its expected end.'}),
+          el('button', {type: 'button', class: 'demo-mode-chip', text: 'Propose the message again', onclick: () => { messageEdited = false; proposeMessage(); }})),
         el('div', {class: 'demo-mode-field', 'data-demo-focus': 'users'},
           el('span', {class: 'demo-mode-label', text: 'Users with access during the demo'}), userTools, list,
           el('small', {text: data.role === 'super-admin'

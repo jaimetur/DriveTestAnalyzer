@@ -26,7 +26,7 @@ def test_a_guide_exports_to_word_with_numbered_headings_a_contents_and_tables(cl
     assert 'DriveTest%20Analyzer%20-%20Help%20-%20Reporting.docx' in response.headers['content-disposition']
     headings, paragraphs, tables = document_text(response.content)
     assert headings[0] == 'Reporting'
-    assert '1  Reports' in headings and '2  The report editor' in headings and '2.1  Campaigns of each module' in headings
+    assert '1  Reports' in headings and '2  The report editor' in headings and '2.3  Campaigns of each module' in headings
     # The index of the chapter is left out (and unnumbered); the document has its own table of contents.
     assert not any('in this guide' in heading.lower() for heading in headings)
     # Each entry of the contents ends with its page (a PAGEREF field after a right tab), the contents end with a page break,

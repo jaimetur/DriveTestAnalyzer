@@ -175,10 +175,28 @@ _NOT_LOOKED_AT = re.compile(r'\s*(?:PRAGMA|EXPLAIN|CREATE|DROP|ANALYZE|VACUUM|BE
                             re.IGNORECASE)
 
 
+# A transaction that takes the write lock of SQLite at once (BEGIN IMMEDIATE or EXCLUSIVE).
+_BEGIN_WRITING = re.compile(r'\s*BEGIN\s+(?:IMMEDIATE|EXCLUSIVE)\b', re.IGNORECASE)
+
+
 class _CoordinatedCursor(sqlite3.Cursor):
     """A cursor whose SQL is given the rows of the CDRs whose table is empty (see _CoordinatedConnection)."""
 
     def execute(self, sql, parameters=()):
+        connection = self.connection
+        if (isinstance(sql, str) and connection._workspace_lock is not None and not connection._workspace_lock_acquired
+                and _BEGIN_WRITING.match(sql)):
+            # BEGIN IMMEDIATE takes the write lock of SQLite, which the authorizer does not see: the write lock of the
+            # workspace is taken first, as for any write. Otherwise a connection holding the lock of SQLite waited for
+            # the one of the workspace while its holder waited for SQLite, until "database is locked" (2026-12-01).
+            connection._acquire_workspace_lock()
+            try:
+                return connection._run_with_cdr_rows(
+                    sql, lambda text: super(_CoordinatedCursor, self).execute(text, parameters), parameters)
+            except BaseException:
+                if not connection.in_transaction:
+                    connection._release_workspace_lock()
+                raise
         return self.connection._run_with_cdr_rows(
             sql, lambda text: super(_CoordinatedCursor, self).execute(text, parameters), parameters)
 
@@ -370,17 +388,20 @@ class _CoordinatedConnection(sqlite3.Connection):
             return sqlite3.SQLITE_OK
         # Temporary tables live in the connection, not in the workspace file: writing them takes no lock.
         if action in _SQLITE_WRITE_ACTIONS and _database != 'temp' and not self._workspace_lock_acquired and not self._giving:
-            wait_started = monotonic()
-            assert self._workspace_lock is not None
-            self._workspace_lock.acquire()
-            acquired_at = monotonic()
-            self._workspace_lock_acquired = True
-            self._workspace_lock_acquired_at = acquired_at
-            _count_workspace_write(self._workspace_key)
-            waited = acquired_at - wait_started
-            if waited >= 1.0:
-                logger.warning('Workspace database writer waited %.3fs: %s', waited, self._workspace_key)
+            self._acquire_workspace_lock()
         return sqlite3.SQLITE_OK
+
+    def _acquire_workspace_lock(self) -> None:
+        wait_started = monotonic()
+        assert self._workspace_lock is not None
+        self._workspace_lock.acquire()
+        acquired_at = monotonic()
+        self._workspace_lock_acquired = True
+        self._workspace_lock_acquired_at = acquired_at
+        _count_workspace_write(self._workspace_key)
+        waited = acquired_at - wait_started
+        if waited >= 1.0:
+            logger.warning('Workspace database writer waited %.3fs: %s', waited, self._workspace_key)
 
     def _release_workspace_lock(self) -> None:
         if not self._workspace_lock_acquired:
