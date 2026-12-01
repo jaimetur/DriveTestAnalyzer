@@ -924,7 +924,8 @@ def workbook(breakdown: dict[str, Any], title: str = '', scoring: str | None = N
     sheet('Scenarios', ['NR Mode', 'Campaign', 'Size', 'Scenario', 'Operator', *(name for _key, name in scorings), 'Tests'], rows)
     # Ranks: in how many areas each operator is 1st, 2nd… in each campaign, per NR Mode, Region, Kind and Size (filter
     # them in Excel and add the rows up).
-    rank_rows = rank_counts(breakdown.get('areas') or [], [key for key, _name in scorings])
+    rank_rows = rank_counts(breakdown.get('areas') or [], [key for key, _name in scorings],
+                            {mode['nr_mode']: list(mode.get('campaigns') or []) for mode in modes})
     most = max([len(entry[key]) for entry in rank_rows for key, _name in scorings] + [1])
     rows = [[entry['nr_mode'], entry['region'], entry['kind'], entry['size'], label(entry['campaign']), entry['operator'],
              entry['areas'], *(entry[key].get(rank, 0) for key, _name in scorings for rank in range(1, most + 1))]
@@ -987,8 +988,9 @@ def workbook(breakdown: dict[str, Any], title: str = '', scoring: str | None = N
          'site it pairs with (SITE ID + Pairing, SiteRef2).'],
         ['Ranks', 'NR Mode, Region, Kind, Size, Campaign, Operator', 'Areas, rank 1 … rank n of each scoring',
          'In how many areas (cities, roads) of the Region, kind and size the operator is 1st, 2nd… by its points in the '
-         'campaign (operators with the same points share the rank; Position of the Areas sheet). Filter the rows and add '
-         'them up for any NR Mode, Region, Kind or Size.'],
+         'campaign (operators with the same points share the rank; Position of the Areas sheet), among the areas measured '
+         'in every campaign of the NR Mode (the campaigns compare the same areas). Filter the rows and add them up for any '
+         'NR Mode, Region, Kind or Size.'],
         ['Scenarios', 'Latest campaign', 'Size, Scenario, Best Network, Most Reliable, Tests',
          'Each test scored with the kind of site that served it: an NNS site by its capacity, or its eMOCN scenario '
          '(inventory), per city size and road type.'],
@@ -1021,14 +1023,24 @@ def workbook(breakdown: dict[str, Any], title: str = '', scoring: str | None = N
     return output.getvalue()
 
 
-def rank_counts(areas: Iterable[dict[str, Any]], scorings: Iterable[str] = ('best', 'reliable')) -> list[dict[str, Any]]:
+def rank_counts(areas: Iterable[dict[str, Any]], scorings: Iterable[str] = ('best', 'reliable'),
+                campaigns_by_mode: dict[str, list[str]] | None = None) -> list[dict[str, Any]]:
     """In how many areas each operator is 1st, 2nd… in each campaign and scoring (by its points; operators with the same
     points share the rank), per NR Mode, Region, Kind and Size: rows with ``areas`` (the areas it has points in) and a
-    ``{rank: count}`` per scoring."""
+    ``{rank: count}`` per scoring. With ``campaigns_by_mode`` (the campaigns of each NR Mode), only the areas measured in
+    every campaign of their NR Mode: the campaigns compare the same areas."""
     scorings = list(scorings)
     by_area: dict[tuple, list[dict[str, Any]]] = {}
     for row in areas:
         by_area.setdefault((row['nr_mode'], row['region'], row['area']), []).append(row)
+
+    def measured(rows: list[dict[str, Any]], campaign: str) -> bool:
+        return any(_value(((row.get('campaigns') or {}).get(campaign) or {}).get(key)) is not None
+                   for row in rows for key in scorings)
+
+    if campaigns_by_mode is not None:
+        by_area = {key: rows for key, rows in by_area.items()
+                   if all(measured(rows, campaign) for campaign in campaigns_by_mode.get(key[0]) or [])}
     counts: dict[tuple, dict[str, Any]] = {}
     for rows in by_area.values():
         campaigns = {campaign for row in rows for campaign in (row.get('campaigns') or {})}

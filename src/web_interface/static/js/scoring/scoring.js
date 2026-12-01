@@ -1373,7 +1373,9 @@
   let nnsScoring = 'best';
   let nnsMode = '';
   // The filters of the table of cities and connecting roads (empty: every value).
-  const nnsFilters = {region: '', area: '', size: '', operator: ''};
+  // The values chosen in each filter of the NNS Break-down (several in each; none: every value).
+  const nnsFilters = {region: [], kind: [], size: [], area: [], operator: []};
+  let nnsFilterTimer = 0;
   // The Operator filter of the NNS Break-down on the Focus operators of the Operator Maps.
   const NNS_FOCUS = '__focus__';
   const nnsFocusOperator = operator => {
@@ -1381,6 +1383,10 @@
     const canonical = canonicalOperatorName(operator).toLocaleLowerCase();
     return focusOperatorNames.some(focus => [name, canonical].includes(String(focus).trim().toLocaleLowerCase()));
   };
+
+  // Whether the Operator filter keeps an operator: no operator chosen, the operator itself, or Focus operators.
+  const nnsOperatorChosen = operator => !nnsFilters.operator.length || nnsFilters.operator.includes(String(operator))
+    || (nnsFilters.operator.includes(NNS_FOCUS) && nnsFocusOperator(operator));
 
   // The colours of the ranks, from the best (dark green) to the worst (red), for any number of operators.
   function nnsRankColors(count) {
@@ -1398,13 +1404,19 @@
   // aside: an area is ranked among all its operators).
   function nnsRanksSection(rows, campaigns, campaignLabel, el, section) {
     const box = section(`${nnsScoring === 'reliable' ? 'Most Reliable' : 'Best Network'} rank of each operator in the areas, campaign by campaign`,
-      'In how many areas (cities, roads) each operator is 1st, 2nd, 3rd… by its points in each campaign; operators with the same points share the rank. Filter by Kind or Size (Roads, Big Cities…) to see them apart.');
-    const byArea = new Map();
+      'In how many areas (cities, roads) each operator is 1st, 2nd, 3rd… by its points in each campaign, among the areas measured in every campaign; operators with the same points share the rank. Filter by Kind or Size (Roads, Big Cities…) to see them apart.');
+    // (A card of the page: the screenshot and download buttons of the page take it whole, and each operator apart.)
+    box.classList.add('scoring-nns-ranks');
+    const allAreas = new Map();
     for (const row of rows) {
       const key = `${row.region}|${row.area}`;
-      if (!byArea.has(key)) byArea.set(key, []);
-      byArea.get(key).push(row);
+      if (!allAreas.has(key)) allAreas.set(key, []);
+      allAreas.get(key).push(row);
     }
+    // Only the areas measured in every campaign (an operator with points in each): the campaigns compare the same areas.
+    const measured = (areaRows, campaign) => areaRows.some(row => Number.isFinite(Number(((row.campaigns || {})[campaign] || {})[nnsScoring]?.points)));
+    const byArea = new Map([...allAreas].filter(([, areaRows]) => campaigns.every(campaign => measured(areaRows, campaign))));
+    const leftOut = allAreas.size - byArea.size;
     const counts = new Map();
     let ranks = 1;
     for (const areaRows of byArea.values()) {
@@ -1432,7 +1444,7 @@
       legend.append(item);
     }
     const operators = [...new Set(rows.map(row => row.operator))]
-      .filter(operator => !nnsFilters.operator || (nnsFilters.operator === NNS_FOCUS ? nnsFocusOperator(operator) : String(operator) === nnsFilters.operator))
+      .filter(nnsOperatorChosen)
       .sort((left, right) => String(left).localeCompare(String(right)));
     const totalOf = (operator, campaign) => Object.values(counts.get(`${operator}|${campaign}`) || {}).reduce((sum, value) => sum + value, 0);
     const tallest = Math.max(1, ...operators.flatMap(operator => campaigns.map(campaign => totalOf(operator, campaign))));
@@ -1485,7 +1497,9 @@
       box.append(el('div', 'scoring-empty', 'No area matches these filters.'));
       return box;
     }
-    box.append(legend, grid);
+    const common = el('p', 'scoring-note scoring-nns-rank-common',
+      `${byArea.size} areas measured in every campaign${leftOut ? `; ${leftOut} not measured in all of them ${leftOut === 1 ? 'is' : 'are'} left out` : ''}.`);
+    box.append(common, legend, grid);
     return box;
   }
 
@@ -1572,8 +1586,28 @@
     const modeAreas = (nns.areas || []).filter(row => row.nr_mode === nnsMode);
     // Filters by Region, kind (City, Road), size, area and operator: each lists the values left by the others.
     const filterKeys = ['region', 'kind', 'size', 'area', 'operator'];
-    const matches = (row, except) => filterKeys.every(key => key === except || !nnsFilters[key]
-      || (key === 'operator' && nnsFilters.operator === NNS_FOCUS ? nnsFocusOperator(row.operator) : String(row[key]) === nnsFilters[key]));
+    const matches = (row, except) => filterKeys.every(key => key === except || !nnsFilters[key].length
+      || (key === 'operator' ? nnsOperatorChosen(row.operator) : nnsFilters[key].includes(String(row[key]))));
+    // A list of several values: the app's dropdown; the tab is drawn again a moment after the last value ticked (once
+    // its list closes).
+    const multiChoice = (label, key, options) => {
+      const wrap = el('label', 'scoring-environment-filter scoring-nns-multi');
+      wrap.append(el('span', '', label));
+      const select = el('select');
+      select.multiple = true;
+      select.size = 1;
+      select.dataset.multiselectAutoClose = '1000';
+      select.dataset.multiselectEmptyLabel = `All (${options.filter(([value]) => value !== NNS_FOCUS).length})`;
+      select.setAttribute('aria-label', `Filter the NNS Break-down by ${label}`);
+      for (const [value, text] of options) select.append(new Option(text, value, false, nnsFilters[key].includes(value)));
+      select.addEventListener('change', () => {
+        nnsFilters[key] = [...select.selectedOptions].map(option => option.value);
+        window.clearTimeout(nnsFilterTimer);
+        nnsFilterTimer = window.setTimeout(() => renderNnsBreakdown(pane, payload), 1100);
+      });
+      wrap.append(select);
+      return wrap;
+    };
     const filterBar = el('div', 'scoring-nns-filters');
     // (The NR Mode first: the areas and their ranks are those of one NR Mode.)
     if (modes.length > 1) filterBar.append(choice('NR Mode', modes.map(item => [item.nr_mode, item.nr_mode]), nnsMode, value => { nnsMode = value; }));
@@ -1582,13 +1616,14 @@
         .sort((left, right) => left.localeCompare(right, undefined, {numeric: true}));
       // (Operator: the Focus operators of the Operator Maps together, too.)
       const focus = key === 'operator' && focusOperatorNames.length && values.some(nnsFocusOperator) ? [[NNS_FOCUS, 'Focus operators']] : [];
-      if (nnsFilters[key] && !values.includes(nnsFilters[key]) && !focus.some(([value]) => value === nnsFilters[key])) nnsFilters[key] = '';
-      filterBar.append(choice(label, [['', `All (${values.length})`], ...focus, ...values.map(value => [value, value])], nnsFilters[key], value => { nnsFilters[key] = value; }));
+      // (Values no longer listed, as another filter left them out, are dropped.)
+      nnsFilters[key] = nnsFilters[key].filter(value => values.includes(value) || focus.some(([option]) => option === value));
+      filterBar.append(multiChoice(label, key, [...focus, ...values.map(value => [value, value])]));
     }
-    if (filterKeys.some(key => nnsFilters[key])) {
+    if (filterKeys.some(key => nnsFilters[key].length)) {
       const clear = el('button', 'scoring-nns-filters-clear', 'Clear filters');
       clear.type = 'button';
-      clear.addEventListener('click', () => { filterKeys.forEach(key => { nnsFilters[key] = ''; }); renderNnsBreakdown(pane, payload); });
+      clear.addEventListener('click', () => { filterKeys.forEach(key => { nnsFilters[key] = []; }); renderNnsBreakdown(pane, payload); });
       filterBar.append(clear);
     }
     const areas = modeAreas.filter(row => matches(row, null));
@@ -1707,7 +1742,7 @@
     }
     if (!ordered.length) {
       const empty = el('tr');
-      const td = el('td', 'scoring-empty', filterKeys.some(key => nnsFilters[key]) ? 'No area matches these filters.' : 'No tests in the chosen Regions.');
+      const td = el('td', 'scoring-empty', filterKeys.some(key => nnsFilters[key].length) ? 'No area matches these filters.' : 'No tests in the chosen Regions.');
       td.colSpan = 8 + campaigns.length;
       empty.append(td);
       tbody.append(empty);
@@ -1798,6 +1833,8 @@
     if (totals.length) nodes.push(gapBox);
     nodes.push(scenarioBox);
     pane.replaceChildren(...nodes);
+    // Its lists of several values become the app's dropdowns.
+    if (typeof setupCustomMultiSelects === 'function') setupCustomMultiSelects();
   }
 
   // The NNS Break-down of a Saved Scoring in a line: its campaigns, Regions and roads.
@@ -10676,10 +10713,10 @@
   // the pointer; also in the larger view of a chart, map or table. App Events records each one with the Saved Scoring.
   // (The tables beside the map of a route have no wrapper of their own, and its map is in a frame.)
   const IMAGE_TABLES = '.scoring-insight-table-wrap, .scoring-matrix-wrap, .scoring-table-wrap, .scoring-position, .scoring-route-side > .scoring-insight-table';
-  const IMAGE_CHARTS = '.scoring-chart-card, .scoring-loss-map-card, .scoring-expandable-part, .scoring-route-map-frame, .scoring-route-map';
+  const IMAGE_CHARTS = '.scoring-chart-card, .scoring-loss-map-card, .scoring-expandable-part, .scoring-route-map-frame, .scoring-route-map, .scoring-nns-rank-card';
   // (The panels of the results tabs, as the themes frame them, are cards too.)
   const IMAGE_TARGETS = `${IMAGE_TABLES}, ${IMAGE_CHARTS}, .scoring-result-card, .scoring-table-mode-section,
-    .scoring-best-network-layout, .scoring-insight-section, .scoring-expanded-holder, .scoring-route-operator`;
+    .scoring-best-network-layout, .scoring-insight-section, .scoring-expanded-holder, .scoring-route-operator, .scoring-nns-ranks`;
   const IMAGE_TITLES = ':scope > :is(h4, h5, .scoring-insight-banner, .scoring-position-title, figcaption)';
   // The zoom buttons are left out of the image.
   // (The name of an area before the pills of its chart: its images are titled with it.)

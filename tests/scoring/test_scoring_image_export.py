@@ -77,9 +77,9 @@ def test_scoring_results_place_one_download_button_over_the_chart_or_table_under
     assert '[data-scoring-theme="midnight"] .element-image-button {' in template
     # The charts, maps, tables and panels of Scoring (the tables and the map of a route too), and the larger view of one.
     assert "const IMAGE_TABLES = '.scoring-insight-table-wrap, .scoring-matrix-wrap, .scoring-table-wrap, .scoring-position, .scoring-route-side > .scoring-insight-table';" in script
-    assert "const IMAGE_CHARTS = '.scoring-chart-card, .scoring-loss-map-card, .scoring-expandable-part, .scoring-route-map-frame, .scoring-route-map';" in script
+    assert "const IMAGE_CHARTS = '.scoring-chart-card, .scoring-loss-map-card, .scoring-expandable-part, .scoring-route-map-frame, .scoring-route-map, .scoring-nns-rank-card';" in script
     assert "target.previousElementSibling?.matches('.scoring-route-table-title')" in script
-    assert '.scoring-best-network-layout, .scoring-insight-section, .scoring-expanded-holder, .scoring-route-operator`;' in script
+    assert '.scoring-best-network-layout, .scoring-insight-section, .scoring-expanded-holder, .scoring-route-operator, .scoring-nns-ranks`;' in script
     assert "within: '[data-result-pane], [data-scoring-chart-overlay]'," in script
     assert 'data-scoring-chart-overlay data-image-buttons-host' in template
     # Two pairs of buttons for the page: one over the whole card (the outermost chart, map, table or panel), which stays

@@ -384,3 +384,6 @@ def test_the_ranks_count_the_areas_where_each_operator_is_first_second_and_so_on
     assert counts[('City', '26-Q3', 'VF')] == {1: 1, 2: 1}
     # The roads apart (Kind and Size), and only the campaigns each area has.
     assert counts[('Road', '26-Q3', 'VF')] == {1: 1} and ('Road', '26-Q2', 'EE') not in counts
+    # Only the areas measured in every campaign: the M62, not measured in 26-Q2, is left out.
+    common = rank_counts(rows, ['best'], {'NSA': ['26-Q2', '26-Q3']})
+    assert {row['kind'] for row in common} == {'City'} and sum(row['best'].get(1, 0) for row in common if row['campaign'] == '26-Q3') == 2
