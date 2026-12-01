@@ -21558,6 +21558,28 @@ def scoring_selection_get(user: SessionUser = Depends(current_user)) -> dict[str
     return {'selection': selection, 'warnings': warnings, 'persisted': persisted}
 
 
+@app.get('/api/scoring/nns-filters')
+def scoring_nns_filters_get(user: SessionUser = Depends(current_user)) -> JSONResponse:
+    """The filters the user last used in the NNS Break-down tab of the workspace (None the first time)."""
+    from src.modules.scoring.scoring_nns_breakdown import load_filters
+    return JSONResponse({'filters': load_filters(scoring_repository(user), user.username)}, headers={'Cache-Control': 'no-store'})
+
+
+@app.put('/api/scoring/nns-filters')
+async def scoring_nns_filters_put(request: Request, user: SessionUser = Depends(current_user)) -> JSONResponse:
+    """Keep the filters of the NNS Break-down tab of the user, so that it opens with them next time (on any device)."""
+    from src.modules.scoring.scoring_nns_breakdown import save_filters
+    payload = await json_object(request)
+    task_repository = scoring_repository(user)
+    kept = await run_in_threadpool(save_filters, task_repository, user.username, payload)
+    task_repository.try_add_log(user.username, 'scoring_nns_filters_saved', json.dumps({
+        'nr_mode': kept['nr_mode'],
+        'filters': {key: {'values': entry['values'][:20], 'count': len(entry['values']), 'exclude': entry['exclude']}
+                    for key, entry in kept['filters'].items() if entry['values']},
+    }))
+    return JSONResponse({'filters': kept})
+
+
 @app.put('/api/scoring/selection')
 def scoring_selection_put(
     payload: ScoringSelectionRequest,

@@ -32,6 +32,7 @@ the area, the size and the scenario of each test, and names them back in the res
 """
 from __future__ import annotations
 
+import json
 import re
 from typing import Any, Iterable
 
@@ -1230,3 +1231,46 @@ def add_rank_slides(presentation: Any, breakdown: dict[str, Any] | None, scoring
                      color='#64748B')
                 added += 1
     return added
+
+
+# The filters each user last used in the NNS Break-down tab (per workspace), so that the tab opens with them.
+FILTERS_STATE_KEY = 'scoring_nns_filters'
+FILTER_KEYS = ('region', 'kind', 'size', 'area', 'operator')
+
+
+def clean_filters(value: Any) -> dict[str, Any]:
+    """Filters as the tab sends them: for each key, the values chosen (at most 500) and whether they are left out, and
+    the NR Mode shown."""
+    value = value if isinstance(value, dict) else {}
+    filters = value.get('filters') if isinstance(value.get('filters'), dict) else {}
+    cleaned: dict[str, Any] = {}
+    for key in FILTER_KEYS:
+        entry = filters.get(key)
+        entry = entry if isinstance(entry, dict) else {}
+        values = [str(item)[:200] for item in (entry.get('values') or []) if isinstance(item, (str, int, float)) and str(item).strip()][:500]
+        cleaned[key] = {'values': list(dict.fromkeys(values)), 'exclude': bool(entry.get('exclude')) and bool(values)}
+    return {'filters': cleaned, 'nr_mode': str(value.get('nr_mode') or '')[:20]}
+
+
+def load_filters(repository: Any, username: str) -> dict[str, Any] | None:
+    """The NNS Break-down filters ``username`` last used in the workspace, or None."""
+    try:
+        stored = json.loads(repository.get_workspace_state(FILTERS_STATE_KEY) or '{}')
+    except (TypeError, ValueError):
+        return None
+    entry = (stored.get('users') or {}).get(str(username)) if isinstance(stored, dict) else None
+    return clean_filters(entry) if isinstance(entry, dict) else None
+
+
+def save_filters(repository: Any, username: str, value: Any) -> dict[str, Any]:
+    """Keep the NNS Break-down filters of ``username`` in the workspace; returns them as kept."""
+    cleaned = clean_filters(value)
+    try:
+        stored = json.loads(repository.get_workspace_state(FILTERS_STATE_KEY) or '{}')
+    except (TypeError, ValueError):
+        stored = {}
+    stored = stored if isinstance(stored, dict) else {}
+    users = stored.get('users') if isinstance(stored.get('users'), dict) else {}
+    users[str(username)] = cleaned
+    repository.set_workspace_state(FILTERS_STATE_KEY, json.dumps({'users': users}, sort_keys=True))
+    return cleaned

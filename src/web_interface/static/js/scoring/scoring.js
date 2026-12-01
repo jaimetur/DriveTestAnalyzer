@@ -1373,9 +1373,30 @@
   let nnsScoring = 'best';
   let nnsMode = '';
   // The filters of the table of cities and connecting roads (empty: every value).
-  // The values chosen in each filter of the NNS Break-down (several in each; none: every value).
-  const nnsFilters = {region: [], kind: [], size: [], area: [], operator: []};
+  // The values chosen in each filter of the NNS Break-down (several in each; none: every value), kept ('Include') or
+  // left out ('Exclude'); each user's last ones are kept by the server (/api/scoring/nns-filters) and opened again.
+  const NNS_FILTER_KEYS = ['region', 'kind', 'size', 'area', 'operator'];
+  const nnsFilters = Object.fromEntries(NNS_FILTER_KEYS.map(key => [key, {values: [], exclude: false}]));
   let nnsFilterTimer = 0;
+  let nnsFiltersLoaded = null;
+  // The filters of the user, read once: the tab is drawn again with them.
+  const loadNnsFilters = redraw => {
+    if (nnsFiltersLoaded) return;
+    nnsFiltersLoaded = requestJson('/api/scoring/nns-filters').then(body => {
+      const stored = body?.filters;
+      if (!stored?.filters) return;
+      for (const key of NNS_FILTER_KEYS) {
+        const entry = stored.filters[key] || {};
+        nnsFilters[key] = {values: Array.isArray(entry.values) ? entry.values.map(String) : [], exclude: Boolean(entry.exclude)};
+      }
+      if (stored.nr_mode) nnsMode = stored.nr_mode;
+      redraw();
+    }).catch(() => {});
+  };
+  const saveNnsFilters = () => {
+    fetch('/api/scoring/nns-filters', {method: 'PUT', credentials: 'same-origin', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({filters: nnsFilters, nr_mode: nnsMode})}).catch(() => {});
+  };
   // The Operator filter of the NNS Break-down on the Focus operators of the Operator Maps.
   const NNS_FOCUS = '__focus__';
   const nnsFocusOperator = operator => {
@@ -1385,8 +1406,12 @@
   };
 
   // Whether the Operator filter keeps an operator: no operator chosen, the operator itself, or Focus operators.
-  const nnsOperatorChosen = operator => !nnsFilters.operator.length || nnsFilters.operator.includes(String(operator))
-    || (nnsFilters.operator.includes(NNS_FOCUS) && nnsFocusOperator(operator));
+  const nnsOperatorChosen = operator => {
+    const {values, exclude} = nnsFilters.operator;
+    if (!values.length) return true;
+    const ticked = values.includes(String(operator)) || (values.includes(NNS_FOCUS) && nnsFocusOperator(operator));
+    return exclude ? !ticked : ticked;
+  };
 
   // The colours of the ranks, from the best (dark green) to the worst (red), for any number of operators.
   function nnsRankColors(count) {
@@ -1521,6 +1546,7 @@
       return node;
     };
     const modes = (nns.modes || []).filter(mode => mode && mode.nr_mode);
+    loadNnsFilters(() => renderNnsBreakdown(pane, payload));
     if (!modes.some(mode => mode.nr_mode === nnsMode)) nnsMode = modes[0]?.nr_mode || '';
     const mode = modes.find(item => item.nr_mode === nnsMode) || {campaigns: [], latest_campaign: ''};
     const campaignLabel = value => hierarchyDisplayValue({level: 'Campaign', value});
@@ -1591,8 +1617,9 @@
     const modeAreas = (nns.areas || []).filter(row => row.nr_mode === nnsMode);
     // Filters by Region, kind (City, Road), size, area and operator: each lists the values left by the others.
     const filterKeys = ['region', 'kind', 'size', 'area', 'operator'];
-    const matches = (row, except) => filterKeys.every(key => key === except || !nnsFilters[key].length
-      || (key === 'operator' ? nnsOperatorChosen(row.operator) : nnsFilters[key].includes(String(row[key]))));
+    const matches = (row, except) => filterKeys.every(key => key === except || !nnsFilters[key].values.length
+      || (key === 'operator' ? nnsOperatorChosen(row.operator)
+        : nnsFilters[key].values.includes(String(row[key])) !== nnsFilters[key].exclude));
     // A list of several values: the app's dropdown; the tab is drawn again a moment after the last value ticked (once
     // its list closes).
     const multiChoice = (label, key, options) => {
@@ -1602,33 +1629,42 @@
       select.multiple = true;
       select.size = 1;
       select.dataset.multiselectAutoClose = '1000';
+      // (Include keeps only the ticked values, Exclude every value but them, as the other filters of the tool.)
+      select.dataset.multiselectExclude = '';
+      if (nnsFilters[key].exclude) select.dataset.multiselectExcluding = 'true';
       select.dataset.multiselectEmptyLabel = `All (${options.filter(([value]) => value !== NNS_FOCUS).length})`;
       select.setAttribute('aria-label', `Filter the NNS Break-down by ${label}`);
-      for (const [value, text] of options) select.append(new Option(text, value, false, nnsFilters[key].includes(value)));
+      for (const [value, text] of options) select.append(new Option(text, value, false, nnsFilters[key].values.includes(value)));
       select.addEventListener('change', () => {
-        nnsFilters[key] = [...select.selectedOptions].map(option => option.value);
+        const values = [...select.selectedOptions].map(option => option.value);
+        nnsFilters[key] = {values, exclude: values.length > 0 && select.dataset.multiselectExcluding === 'true'};
         window.clearTimeout(nnsFilterTimer);
-        nnsFilterTimer = window.setTimeout(() => renderNnsBreakdown(pane, payload), 1100);
+        nnsFilterTimer = window.setTimeout(() => { saveNnsFilters(); renderNnsBreakdown(pane, payload); }, 1100);
       });
       wrap.append(select);
       return wrap;
     };
     const filterBar = el('div', 'scoring-nns-filters');
     // (The NR Mode first: the areas and their ranks are those of one NR Mode.)
-    if (modes.length > 1) filterBar.append(choice('NR Mode', modes.map(item => [item.nr_mode, item.nr_mode]), nnsMode, value => { nnsMode = value; }));
+    if (modes.length > 1) filterBar.append(choice('NR Mode', modes.map(item => [item.nr_mode, item.nr_mode]), nnsMode, value => { nnsMode = value; saveNnsFilters(); }));
     for (const [key, label] of [['region', 'Region'], ['kind', 'Kind'], ['size', 'Size'], ['area', 'Area'], ['operator', 'Operator']]) {
       const values = [...new Set(modeAreas.filter(row => matches(row, key)).map(row => String(row[key] ?? '')).filter(Boolean))]
         .sort((left, right) => left.localeCompare(right, undefined, {numeric: true}));
       // (Operator: the Focus operators of the Operator Maps together, too.)
       const focus = key === 'operator' && focusOperatorNames.length && values.some(nnsFocusOperator) ? [[NNS_FOCUS, 'Focus operators']] : [];
       // (Values no longer listed, as another filter left them out, are dropped.)
-      nnsFilters[key] = nnsFilters[key].filter(value => values.includes(value) || focus.some(([option]) => option === value));
+      const kept = nnsFilters[key].values.filter(value => values.includes(value) || focus.some(([option]) => option === value));
+      nnsFilters[key] = {values: kept, exclude: kept.length > 0 && nnsFilters[key].exclude};
       filterBar.append(multiChoice(label, key, [...focus, ...values.map(value => [value, value])]));
     }
-    if (filterKeys.some(key => nnsFilters[key].length)) {
+    if (filterKeys.some(key => nnsFilters[key].values.length)) {
       const clear = el('button', 'scoring-nns-filters-clear', 'Clear filters');
       clear.type = 'button';
-      clear.addEventListener('click', () => { filterKeys.forEach(key => { nnsFilters[key] = []; }); renderNnsBreakdown(pane, payload); });
+      clear.addEventListener('click', () => {
+        filterKeys.forEach(key => { nnsFilters[key] = {values: [], exclude: false}; });
+        saveNnsFilters();
+        renderNnsBreakdown(pane, payload);
+      });
       filterBar.append(clear);
     }
     const areas = modeAreas.filter(row => matches(row, null));
@@ -1747,7 +1783,7 @@
     }
     if (!ordered.length) {
       const empty = el('tr');
-      const td = el('td', 'scoring-empty', filterKeys.some(key => nnsFilters[key].length) ? 'No area matches these filters.' : 'No tests in the chosen Regions.');
+      const td = el('td', 'scoring-empty', filterKeys.some(key => nnsFilters[key].values.length) ? 'No area matches these filters.' : 'No tests in the chosen Regions.');
       td.colSpan = 8 + campaigns.length;
       empty.append(td);
       tbody.append(empty);

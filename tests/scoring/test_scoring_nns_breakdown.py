@@ -428,3 +428,23 @@ def test_the_ranks_go_to_the_powerpoint_one_slide_per_kind_with_a_chart_per_oper
     assert [shape.name for shape in charts] == ['NNS Ranks — VF', 'NNS Ranks — EE']
     assert [series.name for series in charts[0].chart.series] == ['Rank 1', 'Rank 2']
     assert list(charts[0].chart.plots[0].categories) == ['26-Q2', '26-Q3']
+
+
+def test_each_user_finds_the_nns_filters_it_last_used(client):
+    import src.DriveTestAnalyzer as core
+
+    client.cookies.clear()
+    assert client.post('/login', data={'username': 'super', 'password': 'super123'}, follow_redirects=False).status_code == 303
+    assert client.get('/api/scoring/nns-filters').json() == {'filters': None}
+    saved = client.put('/api/scoring/nns-filters', json={'nr_mode': 'SA', 'filters': {
+        'kind': {'values': ['Road'], 'exclude': False}, 'region': {'values': ['Vendor A', 'VMO2 North'], 'exclude': True},
+        'size': {'values': [], 'exclude': True}, 'unknown': {'values': ['x']}}}).json()['filters']
+    assert saved['nr_mode'] == 'SA' and saved['filters']['region'] == {'values': ['Vendor A', 'VMO2 North'], 'exclude': True}
+    # (Exclude without values keeps every value.)
+    assert saved['filters']['size'] == {'values': [], 'exclude': False} and 'unknown' not in saved['filters']
+    assert client.get('/api/scoring/nns-filters').json()['filters'] == saved
+    assert any(row['action'] == 'scoring_nns_filters_saved' for row in core.repository.list_logs(None))
+    # Another user has its own.
+    client.cookies.clear()
+    assert client.post('/login', data={'username': 'admin', 'password': 'admin123'}, follow_redirects=False).status_code == 303
+    assert client.get('/api/scoring/nns-filters').json() == {'filters': None}
