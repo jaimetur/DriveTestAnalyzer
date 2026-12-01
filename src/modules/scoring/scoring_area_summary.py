@@ -48,6 +48,12 @@ TREND_AREA_KEYS = ('trend_breakdown', 'trend_cities', 'trend_main_cities')
 WARNING_PREFIXES = ('National & Country Areas Trends:', 'National & Geographical Areas Trends:', 'National & Areas Trends:',
                     'National & Area Summary:')
 _CITY_COLUMNS = ('City', 'G_Level_4')
+_REGION_COLUMNS = ('Region',)
+# Groups of Regions of Country Areas, each scored as one area with the tests of its Regions (for example VMO2 = VMO2 North
+# + VMO2 South): [{'name': ..., 'regions': [...]}].
+REGION_GROUPS_KEY = 'region_groups'
+# The level of the cards and rankings of the groups of Regions (their rows are scored by Region, named after the group).
+REGION_GROUP_LEVEL = 'Region group'
 # The Geographical Areas & Scoring Trends of a job that chooses neither a Breakdown nor Separate cities (one saved when
 # they could be left out): each Region and London.
 DEFAULT_GEOGRAPHICAL_AREAS = {'breakdown': 'Region', 'cities': ['London']}
@@ -71,6 +77,22 @@ def normalize_trend_campaigns(values: Any) -> list[str]:
     return presets[:1] if presets else list(names.values())
 
 
+def normalize_region_groups(value: Any) -> list[dict[str, Any]]:
+    """The groups of Regions of a request: each with a name and its Regions, the first of each name, without empty ones."""
+    groups: list[dict[str, Any]] = []
+    names: set[str] = set()
+    for item in value if isinstance(value, (list, tuple)) else []:
+        if not isinstance(item, dict):
+            continue
+        regions = list(dict.fromkeys(str(region).strip() for region in item.get('regions') or [] if str(region).strip()))
+        name = str(item.get('name') or '').strip() or ' + '.join(regions)
+        if not regions or name.casefold() in names:
+            continue
+        names.add(name.casefold())
+        groups.append({'name': name, 'regions': regions})
+    return groups
+
+
 def normalize_area_summary_request(area_summary: Any, context_filters: dict[str, list[str]] | None = None) -> dict[str, Any]:
     """The Geographical Areas & Scoring Trends of a job, always included: the breakdown level and the separate cities
     of the Geographical Areas and of the National & Geographical Areas Trends, the time split of the trends and their
@@ -88,6 +110,10 @@ def normalize_area_summary_request(area_summary: Any, context_filters: dict[str,
     normalized = {'breakdown': breakdown, 'cities': cities, 'time_split': time_split}
     if main_cities:
         normalized['main_cities'] = True
+    # The groups of Regions of Country Areas (only said when there are some, so a request of before keeps its identity).
+    region_groups = normalize_region_groups(area_summary.get(REGION_GROUPS_KEY))
+    if region_groups:
+        normalized[REGION_GROUPS_KEY] = region_groups
     # (Only when asked: every other request keeps the form, and the identity, it had.)
     if area_summary.get('postal_codes'):
         normalized['postal_codes'] = True
@@ -274,6 +300,28 @@ def _city_frames(frames: dict[str, pd.DataFrame], cities: list[str]) -> dict[str
     return selected
 
 
+def _region_group_frames(frames: dict[str, pd.DataFrame], groups: list[dict[str, Any]]) -> dict[str, pd.DataFrame]:
+    """The rows of each group of Regions, its Region named after the group (a row of a Region in several groups is in each):
+    scored by Region, each group is one area."""
+    selected = {}
+    for kind, frame in frames.items():
+        column = next((resolved for alias in _REGION_COLUMNS
+                       if (resolved := resolve_column_name(frame.columns, alias)) is not None), None)
+        if column is None:
+            continue
+        regions = frame[column].astype('string').str.strip().str.casefold()
+        parts = []
+        for group in groups:
+            mask = regions.isin({region.casefold() for region in group['regions']}).fillna(False).to_numpy(dtype=bool)
+            if mask.any():
+                part = frame[mask].copy()
+                part[column] = group['name']
+                parts.append(part)
+        if parts:
+            selected[kind] = pd.concat(parts, ignore_index=True)
+    return selected
+
+
 def calculate_area_summary(calculate: Callable[..., dict], frames: dict[str, pd.DataFrame], levels: list[str],
                            area_summary: dict[str, Any], call_kwargs: dict[str, Any],
                            progress: Callable[[int, str], None] | None = None, *, job_filtered: bool = False) -> dict[str, Any]:
@@ -360,6 +408,10 @@ def geographical_passes(levels: list[str], areas: dict[str, Any] | None = None) 
         passes.append(_breakdown_pass(breakdown, base, areas if isinstance(areas, dict) else {}, cities))
     if cities and breakdown != 'City':
         passes.append({'kind': 'City', 'field': 'city', 'levels': [*base, 'City'], 'cities': cities})
+    # The groups of Regions, scored by Region with the rows of each group named after it.
+    groups = normalize_region_groups((areas or {}).get(REGION_GROUPS_KEY) if isinstance(areas, dict) else None)
+    if groups:
+        passes.append({'kind': 'Region', 'field': 'region', 'levels': [*base, 'Region'], REGION_GROUPS_KEY: groups})
     return passes
 
 
@@ -373,7 +425,7 @@ def geographical_levels(levels: list[str], areas: dict[str, Any] | None = None) 
 def _summary_result(item: dict[str, Any], summary: dict[str, Any] | None) -> dict[str, Any] | None:
     """The result of the calculation of an area summary equal to a Geographical one (the same split, cities and filters,
     without a split by period), which is then not calculated again."""
-    if not isinstance(summary, dict) or normalize_time_split(summary.get('time_split')):
+    if not isinstance(summary, dict) or normalize_time_split(summary.get('time_split')) or item.get(REGION_GROUPS_KEY):
         return None
     identities = {column_identity(level) for level in item['levels']}
     cities = [city.casefold() for city in item.get('cities') or []]
@@ -387,7 +439,8 @@ def _summary_result(item: dict[str, Any], summary: dict[str, Any] | None) -> dic
 
 def _summary_reuses_job(item: dict[str, Any], summary: dict[str, Any] | None) -> bool:
     """Whether the area summary has the same calculation as ``item`` and took it from the job's own."""
-    if not isinstance(summary, dict) or normalize_time_split(summary.get('time_split')) or 'cities' in item:
+    if (not isinstance(summary, dict) or normalize_time_split(summary.get('time_split')) or 'cities' in item
+            or REGION_GROUPS_KEY in item):
         return False
     identities = {column_identity(level) for level in item['levels']}
     return any(isinstance(saved, dict) and saved.get('kind') == item['kind'] and saved.get('reuses_job')
@@ -401,7 +454,7 @@ def _geographical(score: Callable[[dict[str, Any]], dict | None], levels: list[s
     passes = []
     identities = {column_identity(level) for level in levels}
     for item in geographical_passes(levels, areas):
-        if reuse_job and 'cities' not in item and {column_identity(level) for level in item['levels']} == identities:
+        if reuse_job and 'cities' not in item and REGION_GROUPS_KEY not in item and {column_identity(level) for level in item['levels']} == identities:
             # The job's own calculation (of the whole country, split by the same levels): its result is read from it.
             passes.append({**item, 'reuses_job': True})
             continue
@@ -436,7 +489,8 @@ def calculate_geographical(calculate: Callable[..., dict], frames: dict[str, pd.
     (``reuse_job``: a job without area filters) or to a calculation of ``summary`` (an area summary of the same rows and
     filters) take its result."""
     def score(item: dict[str, Any]) -> dict | None:
-        source = _city_frames(frames, item['cities']) if 'cities' in item else frames
+        source = (_city_frames(frames, item['cities']) if 'cities' in item
+                  else _region_group_frames(frames, item[REGION_GROUPS_KEY]) if REGION_GROUPS_KEY in item else frames)
         return calculate(source, item['levels'], **call_kwargs) if source else None
     return _geographical(score, levels, progress, summary, areas, reuse_job)
 
@@ -446,9 +500,12 @@ def calculate_geographical_from_history(calculate: Callable[..., dict], levels: 
                                         summary: dict[str, Any] | None = None,
                                         areas: dict[str, Any] | None = None, reuse_job: bool = False) -> dict[str, Any] | None:
     """The Geographical calculations of a job from the Scoring History; ``calculate(levels, cities=...)`` scores the
-    job's CDRs and filters without its Region, Cluster and City filters."""
-    return _geographical(lambda item: calculate(item['levels'], cities=item.get('cities')), levels, progress, summary,
-                         areas, reuse_job)
+    job's CDRs and filters without its Region, Cluster and City filters (``region_groups=...`` for the groups of Regions)."""
+    def score(item: dict[str, Any]) -> dict | None:
+        if REGION_GROUPS_KEY in item:
+            return calculate(item['levels'], cities=None, region_groups=item[REGION_GROUPS_KEY])
+        return calculate(item['levels'], cities=item.get('cities'))
+    return _geographical(score, levels, progress, summary, areas, reuse_job)
 
 
 def geographical_insights(job: dict[str, Any], result: dict[str, Any], operator_mapping_groups: list[dict] | None = None,
@@ -495,7 +552,11 @@ def geographical_insights(job: dict[str, Any], result: dict[str, Any], operator_
             payload['methodology_groups'] = result['methodology_groups']
         views = build_scoring_views(source_job, payload, operator_mapping_groups, vendor_mapping_groups=vendor_mapping_groups)
         for key in insights:
-            insights[key].extend((views.get('insights') or {}).get(key) or [])
+            found = (views.get('insights') or {}).get(key) or []
+            # The groups of Regions: cards and rankings of their own level.
+            if item.get(REGION_GROUPS_KEY):
+                found = [{**entry, 'level': REGION_GROUP_LEVEL} if isinstance(entry, dict) else entry for entry in found]
+            insights[key].extend(found)
     return insights
 
 

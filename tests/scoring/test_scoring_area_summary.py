@@ -661,3 +661,36 @@ def test_the_scoring_trends_can_have_areas_of_their_own():
     # The selection of the page keeps them too.
     kept = _normalize_area_summary({'breakdown': 'Region', 'cities': ['London'], 'trend_breakdown': 'City', 'trend_cities': ['Leeds']})
     assert kept['trend_breakdown'] == 'City' and kept['trend_cities'] == ['Leeds']
+
+
+def test_a_group_of_regions_is_scored_as_one_area_with_the_tests_of_its_regions():
+    job, result, frames, kwargs = _calculation()
+    groups = [{'name': '', 'regions': ['Vendor A', 'VMO2 North']}, {'name': 'North', 'regions': ['VMO2 North']},
+              {'name': 'north', 'regions': ['Vendor A']}, {'name': 'Empty', 'regions': []}]
+    # The request keeps each group with Regions once by name, a group without a name named after its Regions.
+    request = normalize_area_summary_request({'breakdown': 'Region', 'cities': ['London'], 'region_groups': groups})
+    assert request['region_groups'] == [{'name': 'Vendor A + VMO2 North', 'regions': ['Vendor A', 'VMO2 North']},
+                                        {'name': 'North', 'regions': ['VMO2 North']}]
+    assert 'region_groups' not in normalize_area_summary_request({'breakdown': 'Region', 'cities': ['London']})
+    passes = geographical_passes(job['levels'], request)
+    assert [item['kind'] for item in passes] == ['National', 'Region', 'City', 'Region']
+    assert passes[-1]['region_groups'] == request['region_groups']
+    geographical = calculate_geographical(scoring_engine.calculate_scoring, frames, job['levels'], kwargs, areas=request)
+    national, regions, _london, grouped = geographical['passes']
+    assert {row['region'] for row in grouped['result']['scoring']} == {'Vendor A + VMO2 North', 'North'}
+
+    def values_of(rows, region):
+        return {key[1:]: value for key, value in _kpi_values({'scoring': [row for row in rows if row.get('region') in (region, None)]}).items()}
+    # The group of every Region scores as the whole country; the group of one Region as that Region.
+    assert values_of(grouped['result']['scoring'], 'Vendor A + VMO2 North') == pytest.approx(values_of(national['result']['scoring'], None))
+    assert values_of(grouped['result']['scoring'], 'North') == pytest.approx(values_of(regions['result']['scoring'], 'VMO2 North'))
+    # Its cards and rankings are of their own level, after the Regions.
+    result['geographical'] = geographical
+    cards = geographical_insights(job, result)['location_cards']
+    assert ('Region group', frozenset({'Vendor A + VMO2 North', 'North'})) in {
+        (item['level'], frozenset(card['label'] for card in item['cards'])) for item in cards}
+    # A summary of the Regions is never read for the groups.
+    summary = calculate_area_summary(scoring_engine.calculate_scoring, frames, job['levels'],
+                                     {'breakdown': 'Region', 'cities': ['London'], 'time_split': 'All'}, kwargs)
+    again = calculate_geographical(scoring_engine.calculate_scoring, frames, job['levels'], kwargs, summary=summary, areas=request)
+    assert 'result' in again['passes'][-1] and not again['passes'][-1].get('reuses_summary')

@@ -2579,10 +2579,11 @@ def focus_matcher(focus: Any, operators: Any = ()) -> Callable[..., bool]:
 
 
 # The levels of the Geographical Areas from the largest to the smallest, as the page lists them.
-GEOGRAPHICAL_LEVEL_ORDER = {'National': 0, 'Region': 1, 'Cluster': 2, 'City': 3}
+GEOGRAPHICAL_LEVEL_ORDER = {'National': 0, 'Region': 1, 'Region group': 1.5, 'Cluster': 2, 'City': 3}
 
 
-def area_scoring_series(groups: list[dict[str, Any]], operators: Callable[..., bool] | None = None) -> dict[str, Any]:
+def area_scoring_series(groups: list[dict[str, Any]], operators: Callable[..., bool] | None = None,
+                        order_by: str | None = None) -> dict[str, Any]:
     """The scoring of each operator in each area of Country Areas (each Region of its breakdown, then each city on its
     own), of the latest campaign: ``operators`` (the categories: label of each operator, in the order of the scoring
     Nationwide), ``areas`` ([{label, values}] in the order of the cards), ``campaign`` and ``maximum``."""
@@ -2610,6 +2611,15 @@ def area_scoring_series(groups: list[dict[str, Any]], operators: Callable[..., b
         for card in group['cards']:
             totals = {item.get('label'): item.get('total') for item in card.get('operators') or []}
             areas.append({'label': str(card.get('label')), 'values': [totals.get(label) for label in shown]})
+    # The areas in the order of the score of ``order_by`` (an operator label), highest first; every operator keeps that
+    # order (None or an operator not shown keeps the order of the configuration).
+    if order_by not in shown:
+        # (An operator named as in the Operator Maps: its label.)
+        order_by = next((label for label in shown if str(names.get(label, '')).casefold() == str(order_by or '').casefold()
+                         and order_by), order_by)
+    if order_by in shown:
+        index = shown.index(order_by)
+        areas.sort(key=lambda area: -float(area['values'][index]) if area['values'][index] is not None else float('inf'))
     # The areas scored in earlier campaigns only (a City on its own not driven in the latest campaign yet).
     labels = {area['label'] for area in areas}
     missing = list(dict.fromkeys(str(card.get('label')) for group in groups
@@ -2620,10 +2630,13 @@ def area_scoring_series(groups: list[dict[str, Any]], operators: Callable[..., b
 
 
 def add_area_scoring_chart_slide(presentation: Any, groups: list[dict[str, Any]], *, scoring_label: str, subtitle: str,
-                                 new_slide: Callable, operators: Callable[..., bool] | None = None) -> bool:
+                                 new_slide: Callable, operators: Callable[..., bool] | None = None,
+                                 order_by: str | None = None) -> bool:
     """A slide with the scoring of each operator in each area of Country Areas (its Regions and cities on their own),
     the latest campaign: a native clustered column chart, a colour per area from the categories of the theme."""
     series = area_scoring_series(groups, operators)
+    # The areas in the order of the score of an operator: the one chosen on the page, else the first operator of the chart.
+    series = area_scoring_series(groups, operators, series['operators'][0] if order_by is None and series['operators'] else order_by)
     values = [value for area in series['areas'] for value in area['values'] if value is not None]
     if not series['operators'] or not series['areas'] or not values:
         return False
@@ -2698,7 +2711,19 @@ def distinct_colors(palette: list[str], count: int) -> list[str]:
     return [colors[index % len(colors)] for index in range(count)]
 
 
-def _geographical_level_rank(level: Any) -> int:
+def _first_mapped_operator(views: dict) -> str | None:
+    """The first operator in the order of the Operator Maps (the position of its style in the score tables), as the page
+    lists the operators of its charts: the one whose score orders the areas of the Country Areas chart by default."""
+    positions: dict[str, float] = {}
+    for table in views.get('score_tables') or []:
+        styles = (table or {}).get('operator_styles') or {}
+        for index, operator in enumerate((table or {}).get('operators') or []):
+            position = float((styles.get(operator) or {}).get('position', index))
+            positions[str(operator)] = min(position, positions.get(str(operator), position))
+    return min(positions, key=positions.get) if positions else None
+
+
+def _geographical_level_rank(level: Any) -> float:
     return GEOGRAPHICAL_LEVEL_ORDER.get(str(level), len(GEOGRAPHICAL_LEVEL_ORDER))
 
 
@@ -2882,7 +2907,9 @@ def _add_insight_slides(presentation, views: dict, environment: str, scoring: st
             # Every operator in each area (its Regions and cities on their own) on one chart, before the cards.
             add_area_scoring_chart_slide(presentation, items.get('location_cards', []), scoring_label=label, subtitle=subtitle,
                                          new_slide=_slide, operators=chosen('area-chart-operators',
-                                                                            panel_operators('geographical_areas', 'chart')))
+                                                                            panel_operators('geographical_areas', 'chart')),
+                                         order_by=(choices['area-chart-order'][0] if choices.get('area-chart-order')
+                                                   else _first_mapped_operator(views)))
         if _option(options, 'geographical_areas', 'cards'):
             cards_base = panel_operators('geographical_areas', 'cards')
             # The whole country first, then Region, Cluster and City, as the page shows them (split by Vendor, the

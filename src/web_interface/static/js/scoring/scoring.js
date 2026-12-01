@@ -444,6 +444,9 @@
   const areaSummaryTimeSplit = root.querySelector('[data-scoring-area-time-split]');
   const areaSummaryBreakdown = root.querySelector('[data-scoring-area-breakdown]');
   const areaSummaryCities = root.querySelector('[data-scoring-area-cities]');
+  // The groups of Regions of Country Areas: each row a name and its Regions, scored as one area.
+  const regionGroupsBox = root.querySelector('[data-scoring-region-groups]');
+  const regionGroupRows = regionGroupsBox?.querySelector('[data-scoring-region-group-rows]');
   // Postal Codes in the Points Lost Map: only for the Saved Scorings that ask for them.
   const areaSummaryPostalCodes = root.querySelector('[data-scoring-area-postal-codes]');
   // And the map they use, of those the workspace has or a calculation downloads.
@@ -1007,7 +1010,107 @@
 
   // The separate cities: Main Cities first (kept as such, the Main Cities of the workspace when the scoring is
   // calculated), then the cities of the selected CDRs, plus the cities chosen before.
+
+  function regionCatalogue(selectedIds = new Set(selectedDatasetIds())) {
+    const catalogueKey = filterCatalogueKeys.get('Region');
+    const values = [];
+    for (const datasetId of selectedIds) values.push(...uniqueCatalogueValues(datasetCatalogues.get(String(datasetId))?.[catalogueKey]));
+    return contextFilterOptions('Region', [...new Set(values)]).map(entry => entry.value);
+  }
+
+  // A group without a name is named after its Regions; the Regions that share their first word and are all those of the
+  // workspace with it are named by that word (VMO2 North + VMO2 South: VMO2).
+  function regionGroupName(regions, catalogue = regionCatalogue()) {
+    const first = value => String(value).split(/\s+/)[0];
+    const names = [];
+    const done = new Set();
+    for (const region of regions) {
+      const word = first(region);
+      if (done.has(word)) continue;
+      const same = regions.filter(value => first(value) === word);
+      const every = catalogue.filter(value => first(value) === word);
+      if (same.length > 1 && every.length && every.every(value => same.includes(value))) {
+        names.push(word);
+        done.add(word);
+      } else names.push(region);
+    }
+    return [...new Set(names)].join(' + ');
+  }
+
+  function regionGroupChanged() {
+    // (The change of the area fields: the selection is updated and saved.)
+    (regionGroupRows?.querySelector('select') || areaSummaryBreakdown)?.dispatchEvent(new Event('change', {bubbles: true}));
+  }
+
+  function addRegionGroupRow(group = {name: '', regions: []}, catalogue = regionCatalogue()) {
+    if (!regionGroupRows) return;
+    const row = document.createElement('div');
+    row.className = 'scoring-region-group';
+    const name = document.createElement('input');
+    name.type = 'text';
+    name.dataset.regionGroupName = '';
+    name.value = group.name && group.name !== regionGroupName(group.regions || [], catalogue) ? group.name : '';
+    name.setAttribute('aria-label', 'Name of the group of Regions');
+    const select = document.createElement('select');
+    select.multiple = true;
+    select.size = 1;
+    select.dataset.regionGroupRegions = '';
+    select.dataset.multiselectAutoClose = '1000';
+    select.dataset.multiselectEmptyLabel = 'Choose its Regions';
+    select.setAttribute('aria-label', 'Regions of the group');
+    const chosen = (group.regions || []).map(String);
+    for (const value of [...new Set([...catalogue, ...chosen])]) select.append(new Option(value, value, false, chosen.includes(value)));
+    const placeholder = () => { name.placeholder = regionGroupName([...select.selectedOptions].map(option => option.value)) || 'Name (default: its Regions)'; };
+    placeholder();
+    select.addEventListener('change', placeholder);
+    name.addEventListener('change', regionGroupChanged);
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'scoring-region-group-remove';
+    remove.textContent = '×';
+    remove.title = 'Remove this group of Regions';
+    remove.addEventListener('click', () => { row.remove(); regionGroupChanged(); });
+    row.append(name, select, remove);
+    regionGroupRows.append(row);
+    if (typeof setupCustomMultiSelects === 'function') setupCustomMultiSelects();
+  }
+
+  function selectedRegionGroups() {
+    if (!regionGroupRows) return [];
+    const catalogue = regionCatalogue();
+    return [...regionGroupRows.querySelectorAll('.scoring-region-group')].map((row) => {
+      const regions = [...row.querySelector('select').selectedOptions].map(option => option.value).filter(Boolean);
+      return {name: row.querySelector('input').value.trim() || regionGroupName(regions, catalogue), regions};
+    }).filter(group => group.regions.length);
+  }
+
+  function applyRegionGroups(groups) {
+    if (!regionGroupRows) return;
+    regionGroupRows.replaceChildren();
+    const catalogue = regionCatalogue();
+    for (const group of Array.isArray(groups) ? groups : []) addRegionGroupRow(group, catalogue);
+  }
+
+  // The Regions of the selected CDRs in each group (the Regions chosen before are kept).
+  function refreshRegionGroupChoices(selectedIds) {
+    if (!regionGroupRows) return;
+    const catalogue = regionCatalogue(selectedIds);
+    for (const select of regionGroupRows.querySelectorAll('select')) {
+      const chosen = [...select.selectedOptions].map(option => option.value);
+      const values = [...new Set([...catalogue, ...chosen])];
+      if (JSON.stringify([...select.options].map(option => option.value)) === JSON.stringify(values)) continue;
+      select.replaceChildren(...values.map(value => new Option(value, value, false, chosen.includes(value))));
+      select.dispatchEvent(new Event('multiselect:options-updated'));
+    }
+  }
+
+  regionGroupsBox?.querySelector('[data-scoring-region-group-add]')?.addEventListener('click', () => {
+    addRegionGroupRow();
+    // (An empty group is not part of the selection until it has Regions.)
+  });
+
   function refreshAreaSummaryCities(selectedIds = new Set(selectedDatasetIds())) {
+    refreshRegionGroupChoices(selectedIds);
     refreshCityChoices(areaSummaryCities, selectedIds);
     // (The Cities on their own of the trends list the same cities.)
     if (typeof trendCitiesSelect !== 'undefined') refreshCityChoices(trendCitiesSelect, selectedIds);
@@ -1050,6 +1153,7 @@
       breakdown: String(areaSummaryBreakdown?.value || 'Region'),
       cities: chosenAreaCities().filter(value => value !== MAIN_CITIES_TOKEN),
       main_cities: chosenAreaCities().includes(MAIN_CITIES_TOKEN),
+      region_groups: typeof selectedRegionGroups === 'function' ? selectedRegionGroups() : [],
       postal_codes: Boolean(areaSummaryPostalCodes?.checked),
       postal_map: String(areaSummaryPostalMap?.value || 'full'),
       campaigns: selectedTrendCampaigns(),
@@ -2033,6 +2137,7 @@
       if (typeof impactEnabled !== 'undefined' && impactEnabled) impactEnabled.checked = summary.methodology_impact === true;
       if (typeof routeEnabled !== 'undefined' && routeEnabled) routeEnabled.checked = summary.route_comparison === true;
       if (areaSummaryPostalMap) areaSummaryPostalMap.value = summary.postal_map || 'full';
+      if (typeof applyRegionGroups === 'function') applyRegionGroups(summary.region_groups);
       if (areaSummaryPostalMapField) areaSummaryPostalMapField.hidden = !summary.postal_codes;
       if (areaSummaryCities && Array.isArray(summary.cities)) {
         const cities = [...(summary.main_cities ? [MAIN_CITIES_TOKEN] : []), ...summary.cities.map(String)];
@@ -2836,6 +2941,8 @@
     let breakdown = summary.breakdown && summary.breakdown !== 'None' ? summary.breakdown : null;
     if (!breakdown && !cities.length) [breakdown, cities] = ['Region', ['London']];
     return [['breakdown', 'Areas', breakdown || 'None'], ['cities', 'Cities on their own', cities.length ? cities.join(', ') : 'None'],
+      ...(Array.isArray(summary.region_groups) && summary.region_groups.length
+        ? [['region_groups', 'Groups of Regions', summary.region_groups.map(group => group.name).join(', ')]] : []),
       ...(summary.postal_codes ? [['postal', 'Postal Codes', POSTAL_MAP_LABELS[summary.postal_map] || POSTAL_MAP_LABELS.full]] : [])];
   }
 
@@ -3831,6 +3938,8 @@
     // The operator of Where to act, its owners and places.
     const actOperator = insightSelections.get('act-operator');
     if (actOperator) chosen['act-operator'] = [String(actOperator)];
+    // The operator whose score orders the areas of the Country Areas chart ('' keeps the order of the configuration).
+    if (insightSelections.has('area-chart-order')) chosen['area-chart-order'] = [String(insightSelections.get('area-chart-order') ?? '')];
     // The Route Comparison chosen in its tab (ticket #212): its operators and campaigns.
     let routeOperators = null;
     try { routeOperators = JSON.parse(insightSelections.get('route-comparison') || 'null'); } catch (_error) { routeOperators = null; }
@@ -9329,7 +9438,7 @@
   // ---- Geographical Areas ------------------------------------------------------------------------------------------
   // A calculation split by no Region, Cluster or City shows each Region and London (calculated with it).
   // The levels of the Geographical Areas from the largest to the smallest: the whole country, then Region, Cluster and City.
-  const GEOGRAPHICAL_LEVEL_ORDER = {National: 0, Region: 1, Cluster: 2, City: 3};
+  const GEOGRAPHICAL_LEVEL_ORDER = {National: 0, Region: 1, 'Region group': 1.5, Cluster: 2, City: 3};
   const geographicalLevelRank = level => GEOGRAPHICAL_LEVEL_ORDER[level] ?? 4;
 
   // The notice of a tab scored on the whole country (Geographical Areas, Scoring Trends) in a calculation with Region,
@@ -9349,7 +9458,9 @@
 
   // The scoring of each operator in each area of Country Areas (its Regions and cities on their own), the latest campaign:
   // the operators along the bottom, a bar per area in the colours of the theme (as scoring_exports.area_scoring_series).
-  function areaScoringSeries(views, environment) {
+  // ``orderBy``: the operator whose score orders the areas, highest first (every operator keeps that order); none keeps
+  // the order of the configuration.
+  function areaScoringSeries(views, environment, orderBy = null) {
     const position = mappedOperatorPosition(currentResults);
     const groups = (views?.insights?.location_cards || []).filter(group => group?.environment === environment && group.cards?.length);
     let areaGroups = groups.filter(group => group.level !== 'National');
@@ -9369,6 +9480,11 @@
       label: String(card.label),
       values: operators.map(entry => (card.operators || []).find(item => item.label === entry.label)?.total ?? null),
     })));
+    const reference = operators.findIndex(entry => entry.label === orderBy);
+    if (reference >= 0) {
+      const score = area => (Number.isFinite(Number(area.values[reference])) && area.values[reference] !== null ? Number(area.values[reference]) : -Infinity);
+      areas.sort((left, right) => score(right) - score(left));
+    }
     // The areas scored in earlier campaigns only (a City on its own not driven in the latest campaign yet).
     const shown = new Set(areas.map(area => area.label));
     const missing = [...new Set(groups.filter(group => group.level !== 'National' && group.campaign && group.campaign !== latest)
@@ -9476,8 +9592,13 @@
       ['Best Network', currentResults?.views],
     ].filter(([, views]) => views);
     const cards = [];
+    // The areas in the order of the score of an operator (the first one by default: Vodafone in the UK), highest first.
+    const operators = sources.flatMap(([, views]) => areaScoringSeries(views, environment).operators.map(entry => entry.label));
+    const labels = [...new Set(operators)];
+    const {wrapper: orderControl, value: orderBy} = insightSelect('area-chart-order',
+      [...labels.map(label => [label, `${label} score`]), ['', 'Configuration']], 'Order areas by', labels[0] ?? '');
     for (const [name, views] of sources) {
-      const series = areaScoringSeries(views, environment);
+      const series = areaScoringSeries(views, environment, orderBy);
       if (!series.operators.length || !series.areas.length) continue;
       const campaign = series.campaign ? hierarchyDisplayValue({level: 'Campaign', value: series.campaign}) : '';
       // (The pill names the areas of the chart, not National: every area is a bar.)
@@ -9492,7 +9613,9 @@
     const grid = document.createElement('div');
     grid.className = 'scoring-area-chart-grid';
     grid.append(...cards);
-    return grid;
+    const box = document.createElement('div');
+    box.append(insightControls(orderControl), grid);
+    return box;
   }
 
   function renderGeographicalAreas(pane, payload, environment) {
@@ -9574,6 +9697,7 @@
     }
     return {
       Region: {name: 'Region', one: 'region', many: 'regions', title: 'Regions'},
+      'Region group': {name: 'Group of Regions', one: 'group of Regions', many: 'groups of Regions', title: 'Groups of Regions'},
       Cluster: {name: 'Cluster', one: 'cluster', many: 'clusters', title: 'Clusters'},
       City: {name: 'City', one: 'city', many: 'cities', title: 'Cities'},
     }[level] || {name: 'Location', one: 'location', many: 'locations', title: 'Locations'};
@@ -12585,7 +12709,7 @@
       scheduleSelectionSave();
       return;
     }
-    if (event.target.matches?.('[data-scoring-area-summary] select, [data-scoring-area-postal-codes], [data-scoring-area-time-split], [data-scoring-trend-campaigns], [data-scoring-country-areas-enabled], [data-scoring-trends-enabled], [data-scoring-nns-enabled], [data-scoring-impact-enabled], [data-scoring-route-enabled], [data-scoring-nns-campaigns], [data-scoring-nns-regions], [data-scoring-nns-roads], [data-scoring-nns-growth], [data-scoring-trend-areas-same], [data-scoring-trend-breakdown], [data-scoring-trend-cities]')) {
+    if (event.target.matches?.('[data-scoring-area-summary] select, [data-scoring-area-summary] input[data-region-group-name], [data-scoring-area-postal-codes], [data-scoring-area-time-split], [data-scoring-trend-campaigns], [data-scoring-country-areas-enabled], [data-scoring-trends-enabled], [data-scoring-nns-enabled], [data-scoring-impact-enabled], [data-scoring-route-enabled], [data-scoring-nns-campaigns], [data-scoring-nns-regions], [data-scoring-nns-roads], [data-scoring-nns-growth], [data-scoring-trend-areas-same], [data-scoring-trend-breakdown], [data-scoring-trend-cities]')) {
       syncAreaSummary();
       updateSelection();
       scheduleSelectionSave();

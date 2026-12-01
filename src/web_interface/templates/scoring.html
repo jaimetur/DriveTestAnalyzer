@@ -672,6 +672,16 @@
   .scoring-route-choice { display: inline-flex; flex-direction: column; gap: .2rem; font-size: .78rem; font-weight: 600; color: var(--scoring-muted, #475569); }
   .scoring-route-choice select { min-width: 9rem; }
   .scoring-route-choice .multiselect-shell { min-width: 13rem; max-width: 22rem; }
+  .scoring-region-groups { display: grid; gap: .4rem; margin-top: .7rem; }
+  .scoring-region-groups-title { font-size: .85rem; font-weight: 700; color: var(--ink, #1f2937); }
+  .scoring-region-group-rows { display: grid; gap: .4rem; }
+  .scoring-region-group-rows:empty { display: none; }
+  .scoring-region-group { display: grid; grid-template-columns: minmax(9rem, 1fr) minmax(12rem, 2fr) auto; gap: .5rem; align-items: center; }
+  .scoring-region-group > :is(select, .multiselect-shell) { width: 100%; max-width: none; min-width: 0; }
+  .scoring-region-group input { min-width: 0; }
+  button.scoring-region-group-remove { min-width: 0; padding: .3rem .6rem; border: 1px solid var(--line); border-radius: 999px; background: #fff; box-shadow: none; color: #b42318; font-weight: 700; }
+  button.scoring-region-group-add { justify-self: start; min-width: 0; padding: .35rem .8rem; border: 1px dashed var(--line); border-radius: 999px; background: #fff; box-shadow: none; color: var(--brand-3); font-size: .8rem; font-weight: 700; }
+  @media (max-width: 640px) { .scoring-region-group { grid-template-columns: 1fr auto; } .scoring-region-group > input { grid-column: 1 / -1; } }
   /* The legend inside each map (bottom left), folded to its header or unfolded. */
   .scoring-route-legend { position: absolute; left: .5rem; bottom: .5rem; display: grid; gap: .3rem; max-width: calc(100% - 1rem); padding: .4rem .5rem; border: 1px solid #d6dbe3; border-radius: 10px; background: rgba(255, 255, 255, .94); box-shadow: 0 4px 14px rgba(15, 23, 42, .12); }
   .scoring-route-legend-head { display: inline-flex; align-items: center; gap: .35rem; padding: 0; border: 0; background: none; color: #1f2937; -webkit-text-fill-color: #1f2937; font-size: .72rem; font-weight: 800; letter-spacing: .02em; text-transform: uppercase; cursor: pointer; justify-self: start; }
@@ -2509,7 +2519,12 @@
                 </select>
               </label>
         </div>
-        <p class="scoring-context-filter-note">Each area of the Areas level gets its own score; the Cities on their own are scored as extra areas next to them, in the Country Areas tab. The National &amp; Country Areas Trends of Scoring Trends use the same ones by default (<strong>Same as Country Areas</strong> in step 5), or areas of their own.</p>
+        <div class="scoring-region-groups" data-scoring-config-key="region_groups" data-scoring-region-groups>
+          <span class="scoring-region-groups-title">Groups of Regions</span>
+          <div class="scoring-region-group-rows" data-scoring-region-group-rows></div>
+          <button type="button" class="scoring-region-group-add" data-scoring-region-group-add>+ Add a group of Regions</button>
+        </div>
+        <p class="scoring-context-filter-note">Each area of the Areas level gets its own score; the Cities on their own are scored as extra areas next to them, in the Country Areas tab. Each <strong>group of Regions</strong> (for example VMO2 = VMO2 North + VMO2 South) is scored as one more area with the tests of its Regions, in the Country Areas tab only; without a name it is named after its Regions. The National &amp; Country Areas Trends of Scoring Trends use the same ones by default (<strong>Same as Country Areas</strong> in step 5), or areas of their own.</p>
       </div>
     </section>
     <section class="scoring-config-section" data-scoring-config-section="trends" aria-labelledby="scoring-config-trends-title">

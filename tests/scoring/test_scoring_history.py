@@ -511,3 +511,22 @@ def test_the_history_takes_the_operator_patterns_as_the_rows_of_the_cdrs(history
                                                                      context_filters=filters)
         assert {row['operator'] for row in from_history['scoring']} == {'EE', 'Vodafone UK'}
         _assert_same(by_rows, from_history)
+
+
+def test_a_group_of_regions_from_the_history_scores_the_tests_of_its_regions(history_repository):
+    repository, ids, configuration = history_repository
+    scoring_history.sync_history(repository)
+
+    def calculate(levels, **options):
+        return scoring_history.calculate_scoring_from_history(repository, ids, levels, configuration=configuration, **options)
+
+    def values(result, region=None):
+        return {(row['operator'], row['environment'], row['kpi_code']): row['value'] for row in result['scoring']
+                if row['value'] is not None and row.get('region') == region}
+    regions = sorted({row['region'] for row in calculate(['Operator', 'Region'])['scoring'] if row.get('region')})
+    assert regions
+    grouped = calculate(['Operator', 'Region'], region_groups=[{'name': 'Every Region', 'regions': regions},
+                                                                {'name': 'First', 'regions': regions[:1]}])
+    assert {row['region'] for row in grouped['scoring']} == {'Every Region', 'First'}
+    assert values(grouped, 'Every Region') == pytest.approx(values(calculate(['Operator'])))
+    assert values(grouped, 'First') == pytest.approx(values(calculate(['Operator', 'Region']), regions[0]))

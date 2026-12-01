@@ -3050,8 +3050,8 @@ def _history_result(repository: Repository, saved_scoring: dict[str, Any], confi
             # of the summary are read from them.
             country_options = {**options, 'context_filters': whole_country_filters(context_filters)}
             geographical = calculate_geographical_from_history(
-                lambda levels, *, cities=None: calculate_scoring_from_history(repository, dataset_ids, levels, cities=cities,
-                                                                              **country_options),
+                lambda levels, *, cities=None, region_groups=None: calculate_scoring_from_history(
+                    repository, dataset_ids, levels, cities=cities, region_groups=region_groups, **country_options),
                 saved_scoring['levels'], update_progress, result.get('area_summary'), _geographical_areas(saved_scoring),
                 reuse_job=not job_filtered)
             if geographical:

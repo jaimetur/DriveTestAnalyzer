@@ -696,12 +696,13 @@ def calculate_scoring_from_history(
     baseline_operator: str = 'EE', configuration: dict | None = None, baseline_aliases: Iterable[str] = (),
     operator_mappings: dict[str, str] | None = None, context_filters: dict[str, list[str]] | None = None,
     time_split: str | None = None, cities: Iterable[str] | None = None, vendor_operators: Iterable[str] = (),
-    nr_mode_campaigns: bool = False,
+    nr_mode_campaigns: bool = False, region_groups: Iterable[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """The scoring of the CDRs at the split and filters, as ``scoring.calculate_scoring`` calculates it from their rows,
     from the Scoring History (without the points-lost map, which needs the rows of the tests).
 
-    ``cities`` keeps the tests of those cities (the separate cities of a National & area summary); ``vendor_operators``
+    ``cities`` keeps the tests of those cities (the separate cities of a National & area summary); ``region_groups``
+    ([{name, regions}]) keeps the tests of each group of Regions, their Region named after the group; ``vendor_operators``
     are the operator names the Vendor filter removes from vendor names, as when the CDR rows are loaded. With
     ``nr_mode_campaigns`` (NSA vs SA) each campaign and period names the NR Mode of its CDR, as the rows are loaded then.
     """
@@ -735,6 +736,8 @@ def calculate_scoring_from_history(
             values = vendor_match_values(field, values, mapping_names)
         filters[FILTER_DIMENSIONS[field]] = _matcher(values)
     city_filter = _matcher(cities) if cities is not None else None
+    groups = [(str(group['name']), {str(region).strip().lower() for region in group.get('regions') or []})
+              for group in region_groups or [] if isinstance(group, dict) and group.get('name')]
 
     # The groups of the selected CDRs, by type, that the filters keep.
     rows_by_kind: dict[str, list[tuple[dict[str, Any], dict[str, Any]]]] = {}
@@ -784,7 +787,15 @@ def calculate_scoring_from_history(
             if nr_mode_campaigns:
                 values[NR_MODE_COLUMN] = nr_modes.get(dataset_id)
                 values['campaign'] = campaign_with_nr_mode(values['campaign'], values[NR_MODE_COLUMN])
-            kept.append((values, {'rows': int(record['row_count']), 'metrics': json.loads(record['components_json'])}))
+            group_data = {'rows': int(record['row_count']), 'metrics': json.loads(record['components_json'])}
+            if region_groups is not None:
+                # Once in each group of Regions that holds its Region, named after the group.
+                region = (values['region'] or '').strip().lower()
+                # (Each with its own copy of the metrics, as the groups are merged apart.)
+                kept.extend(({**values, 'region': name}, {'rows': group_data['rows'], 'metrics': json.loads(record['components_json'])})
+                            for name, members in groups if region in members)
+                continue
+            kept.append((values, group_data))
         if not kept:
             continue
         rows_by_kind.setdefault(kind, []).extend(kept)
@@ -792,7 +803,7 @@ def calculate_scoring_from_history(
         for values, _group in kept:
             if values['campaign'] and values['campaign'].strip():
                 campaign_values.setdefault(values['campaign'].strip().casefold(), values['campaign'].strip())
-    if any(allowed.includes for allowed in filters.values()) and city_filter is None:
+    if any(allowed.includes for allowed in filters.values()) and city_filter is None and region_groups is None:
         # (A city of the National & area summary without measurements is left out of it, with a warning; filters that
         # only leave values out, such as the operators the Operator Maps exclude, choose no CDR type.)
         labels = {'data': 'Data', 'voice': 'Voice', 'speech': 'Speech'}
