@@ -790,3 +790,25 @@ def test_country_areas_score_campaigns_of_their_own_and_show_the_areas_chosen(sc
     assert again.json()['saved_scoring']['id'] == job_id
     shown = client.get(f'/api/scoring/saved-scorings/{job_id}').json()['views']['insights']['location_cards']
     assert {card['label'] for item in shown if item['level'] == 'Region' for card in item['cards']} == {'Vendor A', 'VMO2 North'}
+
+
+def test_the_trends_can_have_groups_of_regions_of_their_own():
+    from src.modules.scoring.scoring_area_summary import country_area_summary, trend_area_summary
+
+    vmo2 = [{'name': 'VMO2', 'regions': ['VMO2 North', 'VMO2 South']}]
+    both = [{'name': 'Vendor A + VMO2', 'regions': ['Vendor A', 'VMO2 North', 'VMO2 South']}]
+    # The same areas and groups as Country Areas: none of their own.
+    same = normalize_area_summary_request({'breakdown': 'Region', 'cities': ['London'], 'region_groups': vmo2,
+                                           'trend_breakdown': 'Region', 'trend_cities': ['London'], 'trend_region_groups': vmo2})
+    assert not any(key.startswith('trend_') for key in same)
+    assert trend_area_summary(same)['region_groups'] == vmo2
+    # Other groups: the trends' own, and Country Areas keeps its own.
+    own = normalize_area_summary_request({'breakdown': 'Region', 'cities': ['London'], 'region_groups': vmo2,
+                                          'trend_breakdown': 'Region', 'trend_cities': ['London'], 'trend_region_groups': both})
+    assert own['trend_region_groups'] == both and own['trend_cities'] == ['London']
+    assert trend_area_summary(own)['region_groups'] == both
+    assert country_area_summary(own)['region_groups'] == vmo2 and 'trend_region_groups' not in country_area_summary(own)
+    # Their own areas without groups: the trends have none.
+    none = normalize_area_summary_request({'breakdown': 'Region', 'cities': ['London'], 'region_groups': vmo2,
+                                           'trend_breakdown': 'Region', 'trend_cities': ['London']})
+    assert 'region_groups' not in trend_area_summary(none)

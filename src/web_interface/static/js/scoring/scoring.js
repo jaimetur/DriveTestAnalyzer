@@ -447,6 +447,9 @@
   // The groups of Regions of Country Areas: each row a name and its Regions, scored as one area.
   const regionGroupsBox = root.querySelector('[data-scoring-region-groups]');
   const regionGroupRows = regionGroupsBox?.querySelector('[data-scoring-region-group-rows]');
+  // The groups of Regions of the trends: those of Country Areas (shown faded) unless the trends have areas of their own.
+  const trendRegionGroupsBox = root.querySelector('[data-scoring-trend-region-groups]');
+  const trendRegionGroupRows = trendRegionGroupsBox?.querySelector('[data-scoring-region-group-rows]');
   // Postal Codes in the Points Lost Map: only for the Saved Scorings that ask for them.
   const areaSummaryPostalCodes = root.querySelector('[data-scoring-area-postal-codes]');
   // And the map they use, of those the workspace has or a calculation downloads.
@@ -1036,7 +1039,7 @@
   // The areas a tab can show: those of its Areas level in the selected CDRs, its Cities on their own and the groups of
   // Regions, plus those chosen before.
   function refreshShownAreaChoices(selectedIds = new Set(selectedDatasetIds())) {
-    const fill = (select, breakdown, cities) => {
+    const fill = (select, breakdown, cities, groupRows = undefined) => {
       if (!select) return;
       const chosen = [...select.selectedOptions].map(option => option.value).filter(Boolean);
       const level = ['Region', 'Cluster', 'City'].includes(breakdown) ? breakdown : null;
@@ -1045,7 +1048,7 @@
         const catalogueKey = filterCatalogueKeys.get(level);
         for (const datasetId of selectedIds) values.push(...uniqueCatalogueValues(datasetCatalogues.get(String(datasetId))?.[catalogueKey]));
       }
-      const groups = typeof selectedRegionGroups === 'function' ? selectedRegionGroups().map(group => group.name) : [];
+      const groups = typeof selectedRegionGroups === 'function' ? selectedRegionGroups(groupRows).map(group => group.name) : [];
       const options = [...new Set([...(level ? contextFilterOptions(level, [...new Set(values)]).map(entry => entry.value) : []),
         ...cities.filter(city => city !== MAIN_CITIES_TOKEN), ...groups, ...chosen])];
       const signature = JSON.stringify({options, chosen});
@@ -1057,7 +1060,8 @@
     fill(shownAreasSelect, areaSummaryBreakdown?.value || 'Region', chosenAreaCities());
     const ownTrendAreas = typeof trendAreasFollowCountry === 'function' && !trendAreasFollowCountry();
     fill(trendShownAreasSelect, ownTrendAreas ? (trendBreakdownSelect?.value || 'Region') : (areaSummaryBreakdown?.value || 'Region'),
-      ownTrendAreas ? [...(trendCitiesSelect?.selectedOptions || [])].map(option => option.value).filter(Boolean) : chosenAreaCities());
+      ownTrendAreas ? [...(trendCitiesSelect?.selectedOptions || [])].map(option => option.value).filter(Boolean) : chosenAreaCities(),
+      ownTrendAreas ? trendRegionGroupRows : undefined);
   }
 
   // An automatic choice (Latest 2 campaigns…) stands alone; empty, the trends follow the Campaign filter.
@@ -1112,16 +1116,17 @@
     return [...new Set(names)].join(' + ');
   }
 
-  function regionGroupChanged() {
+  function regionGroupChanged(rows = regionGroupRows) {
     // (The change of the area fields: the selection is updated and saved.)
-    (regionGroupRows?.querySelector('select') || areaSummaryBreakdown)?.dispatchEvent(new Event('change', {bubbles: true}));
+    (rows === trendRegionGroupRows ? trendBreakdownSelect : (regionGroupRows?.querySelector('select') || areaSummaryBreakdown))
+      ?.dispatchEvent(new Event('change', {bubbles: true}));
     if (typeof renderRegionGroupLibrary === 'function') renderRegionGroupLibrary();
     // (The groups are areas the tabs can show.)
     if (typeof refreshShownAreaChoices === 'function') refreshShownAreaChoices();
   }
 
-  function addRegionGroupRow(group = {name: '', regions: []}, catalogue = regionCatalogue()) {
-    if (!regionGroupRows) return;
+  function addRegionGroupRow(group = {name: '', regions: []}, catalogue = regionCatalogue(), rows = regionGroupRows) {
+    if (!rows) return;
     const row = document.createElement('div');
     row.className = 'scoring-region-group';
     const name = document.createElement('input');
@@ -1141,7 +1146,8 @@
     const placeholder = () => { name.placeholder = regionGroupName([...select.selectedOptions].map(option => option.value)) || 'Name (default: its Regions)'; };
     placeholder();
     select.addEventListener('change', placeholder);
-    name.addEventListener('change', regionGroupChanged);
+    if (rows === trendRegionGroupRows) select.addEventListener('change', () => regionGroupChanged(rows));
+    name.addEventListener('change', () => regionGroupChanged(rows));
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.className = 'scoring-region-group-remove';
@@ -1149,36 +1155,35 @@
     remove.title = 'Remove this group of Regions';
     remove.addEventListener('click', () => {
       row.remove();
-      regionGroupChanged();
+      regionGroupChanged(rows);
       if (typeof renderRegionGroupLibrary === 'function') renderRegionGroupLibrary();
     });
     row.append(name, select, remove);
-    regionGroupRows.append(row);
+    rows.append(row);
     if (typeof setupCustomMultiSelects === 'function') setupCustomMultiSelects();
   }
 
-  function selectedRegionGroups() {
-    if (!regionGroupRows) return [];
+  function selectedRegionGroups(rows = regionGroupRows) {
+    if (!rows) return [];
     const catalogue = regionCatalogue();
-    return [...regionGroupRows.querySelectorAll('.scoring-region-group')].map((row) => {
+    return [...rows.querySelectorAll('.scoring-region-group')].map((row) => {
       const regions = [...row.querySelector('select').selectedOptions].map(option => option.value).filter(Boolean);
       return {name: row.querySelector('input').value.trim() || regionGroupName(regions, catalogue), regions};
     }).filter(group => group.regions.length);
   }
 
-  function applyRegionGroups(groups) {
-    if (!regionGroupRows) return;
-    regionGroupRows.replaceChildren();
+  function applyRegionGroups(groups, rows = regionGroupRows) {
+    if (!rows) return;
+    rows.replaceChildren();
     const catalogue = regionCatalogue();
-    for (const group of Array.isArray(groups) ? groups : []) addRegionGroupRow(group, catalogue);
+    for (const group of Array.isArray(groups) ? groups : []) addRegionGroupRow(group, catalogue, rows);
     if (typeof renderRegionGroupLibrary === 'function') renderRegionGroupLibrary();
   }
 
   // The Regions of the selected CDRs in each group (the Regions chosen before are kept).
   function refreshRegionGroupChoices(selectedIds) {
-    if (!regionGroupRows) return;
     const catalogue = regionCatalogue(selectedIds);
-    for (const select of regionGroupRows.querySelectorAll('select')) {
+    for (const select of [regionGroupRows, trendRegionGroupRows].flatMap(rows => [...(rows?.querySelectorAll('select') || [])])) {
       const chosen = [...select.selectedOptions].map(option => option.value);
       const values = [...new Set([...catalogue, ...chosen])];
       if (JSON.stringify([...select.options].map(option => option.value)) === JSON.stringify(values)) continue;
@@ -1190,6 +1195,9 @@
   regionGroupsBox?.querySelector('[data-scoring-region-group-add]')?.addEventListener('click', () => {
     addRegionGroupRow();
     // (An empty group is not part of the selection until it has Regions.)
+  });
+  trendRegionGroupsBox?.querySelector('[data-scoring-region-group-add]')?.addEventListener('click', () => {
+    addRegionGroupRow(undefined, regionCatalogue(), trendRegionGroupRows);
   });
 
   // The groups of Regions the user has made in the workspace: offered in every scoring (a click adds one), kept when a
@@ -1251,7 +1259,9 @@
 
   // The groups of the scoring, applied: kept among the user's groups (by name, with their Regions now).
   function rememberRegionGroups() {
-    const groups = typeof selectedRegionGroups === 'function' ? selectedRegionGroups() : [];
+    // (Those of Country Areas and those of the trends.)
+    const groups = typeof selectedRegionGroups === 'function'
+      ? [...selectedRegionGroups(), ...selectedRegionGroups(trendRegionGroupRows)] : [];
     if (!groups.length || !Array.isArray(userRegionGroups)) return;
     const merged = [...userRegionGroups];
     let changed = false;
@@ -1334,9 +1344,11 @@
     if (trendAreasFollowCountry() || !trendBreakdownSelect || !trendCitiesSelect) return {};
     const chosen = [...trendCitiesSelect.selectedOptions].map(option => option.value).filter(Boolean);
     if (trendAreasEqualCountry()) return {};
+    const groups = selectedRegionGroups(trendRegionGroupRows);
     return {trend_breakdown: String(trendBreakdownSelect.value || 'Region'),
       trend_cities: chosen.filter(value => value !== MAIN_CITIES_TOKEN),
-      ...(chosen.includes(MAIN_CITIES_TOKEN) ? {trend_main_cities: true} : {})};
+      ...(chosen.includes(MAIN_CITIES_TOKEN) ? {trend_main_cities: true} : {}),
+      ...(groups.length ? {trend_region_groups: groups} : {})};
   }
 
   // Whether the areas of the trends are those of Country Areas.
@@ -1344,12 +1356,15 @@
     if (typeof trendBreakdownSelect === 'undefined' || !trendBreakdownSelect || !trendCitiesSelect) return true;
     const key = values => values.map(value => value.toLocaleLowerCase()).sort().join('|');
     return trendBreakdownSelect.value === (areaSummaryBreakdown?.value || 'Region')
-      && key([...trendCitiesSelect.selectedOptions].map(option => option.value).filter(Boolean)) === key(chosenAreaCities());
+      && key([...trendCitiesSelect.selectedOptions].map(option => option.value).filter(Boolean)) === key(chosenAreaCities())
+      && JSON.stringify(selectedRegionGroups(trendRegionGroupRows)) === JSON.stringify(selectedRegionGroups());
   }
 
   // The areas of the trends shown as those of Country Areas.
   function mirrorTrendAreas() {
     if (typeof trendBreakdownSelect === 'undefined' || !trendBreakdownSelect || !trendCitiesSelect) return;
+    // (The groups of Regions of Country Areas too.)
+    if (typeof trendRegionGroupRows !== 'undefined' && trendRegionGroupRows) applyRegionGroups(selectedRegionGroups(), trendRegionGroupRows);
     if (areaSummaryBreakdown) trendBreakdownSelect.value = areaSummaryBreakdown.value;
     const wanted = new Set(chosenAreaCities().map(value => value.toLocaleLowerCase()));
     const known = new Set([...trendCitiesSelect.options].map(option => option.value.toLocaleLowerCase()));
@@ -1383,6 +1398,7 @@
     const follow = trendAreasFollowCountry();
     if (follow) mirrorTrendAreas();
     trendAreasFields?.classList.toggle('is-same', follow);
+    if (typeof trendRegionGroupsBox !== 'undefined') trendRegionGroupsBox?.classList.toggle('is-same', follow);
     // None (only the Cities on their own) needs one of them.
     const cities = trendCitiesSelect ? [...trendCitiesSelect.selectedOptions].filter(option => option.value).length : 0;
     const none = trendBreakdownSelect ? [...trendBreakdownSelect.options].find(option => option.value === 'None') : null;
@@ -2334,6 +2350,8 @@
           delete trendCitiesSelect.dataset.scoringCatalogueSignature;
           trendCitiesSelect.dispatchEvent(new Event('multiselect:options-updated'));
           if ([...trendBreakdownSelect.options].some(option => option.value === summary.trend_breakdown)) trendBreakdownSelect.value = summary.trend_breakdown;
+          // (Their own groups of Regions: none when they have none.)
+          if (typeof trendRegionGroupRows !== 'undefined' && trendRegionGroupRows) applyRegionGroups(summary.trend_region_groups || [], trendRegionGroupRows);
         }
       }
       syncAreaSummary();
@@ -2663,7 +2681,8 @@
       ...(summary.nns_breakdown ? {nns_breakdown: summary.nns_breakdown} : {}),
       ...(summary.methodology_impact ? {methodology_impact: true} : {}), ...(summary.route_comparison ? {route_comparison: true} : {}),
       ...('trend_cities' in summary ? {trend_breakdown: summary.trend_breakdown, trend_cities: summary.trend_cities,
-        ...(summary.trend_main_cities ? {trend_main_cities: true} : {})} : {})};
+        ...(summary.trend_main_cities ? {trend_main_cities: true} : {}),
+        ...(summary.trend_region_groups?.length ? {trend_region_groups: summary.trend_region_groups} : {})} : {})};
   }
 
   // Calculate Scoring, or Open Scoring (a folder open) when the selection is a Saved Scoring with its result up to date.
@@ -13969,7 +13988,8 @@
         country_campaigns: summary.country_campaigns || [], shown_areas: summary.shown_areas || null},
       trends: {trends: summary.trends !== false, campaigns: summary.campaigns, time_split: summary.time_split,
         shown_areas: summary.trend_shown_areas || null,
-        areas: Array.isArray(summary.trend_cities) ? [summary.trend_breakdown, summary.trend_cities, Boolean(summary.trend_main_cities)] : null},
+        areas: Array.isArray(summary.trend_cities) ? [summary.trend_breakdown, summary.trend_cities, Boolean(summary.trend_main_cities),
+          summary.trend_region_groups || []] : null},
       nns: {nns_breakdown: nnsSignature(summary.nns_breakdown)},
       impact: {methodology_impact: summary.methodology_impact === true},
       route: {route_comparison: summary.route_comparison === true},
@@ -13996,6 +14016,7 @@
     }
     if (key === 'trend_breakdown') return Array.isArray(summary.trend_cities) ? summary.trend_breakdown : null;
     if (key === 'trend_cities') return Array.isArray(summary.trend_cities) ? [summary.trend_cities, Boolean(summary.trend_main_cities)] : null;
+    if (key === 'trend_region_groups') return Array.isArray(summary.trend_cities) ? summary.trend_region_groups || [] : null;
     if (['breakdown', 'campaigns', 'time_split', 'postal_codes'].includes(key)) return summary[key];
     return value[key];
   }

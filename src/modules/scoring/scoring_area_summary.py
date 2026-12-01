@@ -42,7 +42,7 @@ AREA_SUMMARY_PARTS = ('country_areas', 'trends')
 # calculates the scoring again (they are not part of its identity nor of its result).
 OPTIONAL_PAGES = ('methodology_impact', 'route_comparison')
 # The Areas and Cities on their own of the National & Country Areas Trends, when they are not those of Country Areas.
-TREND_AREA_KEYS = ('trend_breakdown', 'trend_cities', 'trend_main_cities')
+TREND_AREA_KEYS = ('trend_breakdown', 'trend_cities', 'trend_main_cities', 'trend_region_groups')
 # The prefix of the warnings of the summary (summaries calculated before name it National & Areas Trends or National
 # & Area Summary).
 WARNING_PREFIXES = ('National & Country Areas Trends:', 'National & Geographical Areas Trends:', 'National & Areas Trends:',
@@ -197,10 +197,14 @@ def normalize_area_summary_request(area_summary: Any, context_filters: dict[str,
     if any(key in area_summary for key in TREND_AREA_KEYS):
         trend = _normalized_areas(area_summary.get('trend_breakdown'), area_summary.get('trend_cities'),
                                   area_summary.get('trend_main_cities'))
-        if trend != (breakdown, cities, main_cities):
+        # (Their groups of Regions too: those of Country Areas unless they have their own.)
+        trend_groups = normalize_region_groups(area_summary.get('trend_region_groups'))
+        if trend != (breakdown, cities, main_cities) or trend_groups != region_groups:
             normalized['trend_breakdown'], normalized['trend_cities'] = trend[0] or 'None', trend[1]
             if trend[2]:
                 normalized['trend_main_cities'] = True
+            if trend_groups:
+                normalized['trend_region_groups'] = trend_groups
     # Country Areas and Scoring Trends can be switched off: they are then not calculated and their tabs hide. (Only
     # said when off: every other request keeps the form, and the identity, it had.)
     for part in AREA_SUMMARY_PARTS:
@@ -252,6 +256,10 @@ def trend_area_summary(area_summary: Any) -> Any:
     trend.pop('main_cities', None)
     if area_summary.get('trend_main_cities'):
         trend['main_cities'] = True
+    # Their own groups of Regions (none when they have none).
+    trend.pop(REGION_GROUPS_KEY, None)
+    if area_summary.get('trend_region_groups'):
+        trend[REGION_GROUPS_KEY] = area_summary['trend_region_groups']
     return trend
 
 

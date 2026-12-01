@@ -2257,7 +2257,7 @@
     button.scoring-showing-name { font-size: .95rem; }
   }
   /* The areas of the trends follow Country Areas while Same as Country Areas is ticked. */
-  [data-scoring-trend-areas-fields].is-same { opacity: .55; pointer-events: none; }
+  :is([data-scoring-trend-areas-fields], [data-scoring-trend-region-groups]).is-same { opacity: .55; pointer-events: none; }
   /* A list of a dialog floats below its field, over the dialog (see fitDialogList). */
   :is(.scoring-config-dialog, .scoring-edit-dialog) :is(.multiselect-menu, .searchable-select-menu).is-floating { position: fixed; right: auto; bottom: auto; z-index: 1000; }
   /* Each subpanel of a dialog with a line of its own colour on its left, its title in the same colour. */
@@ -2586,6 +2586,13 @@
               <option value="London" selected>London</option>
             </select>
           </label>
+        </div>
+        <div class="scoring-region-groups" data-scoring-config-key="trend_region_groups" data-scoring-trend-region-groups>
+          <span class="scoring-region-groups-title">Groups of Regions</span>
+          <div class="scoring-region-group-rows" data-scoring-region-group-rows></div>
+          <div class="scoring-region-group-tools">
+            <button type="button" class="scoring-region-group-add" data-scoring-region-group-add>+ Add a group of Regions</button>
+          </div>
         </div>
         <p class="scoring-context-filter-note">The Scoring Trends tab shows the National scoring, then the trend of each of these areas and cities. With <strong>Same as Country Areas</strong> they change with step 4; without it, each tab keeps its own: for example every Region in Country Areas and only London and Manchester in the trends.</p>
       </div>
