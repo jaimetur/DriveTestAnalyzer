@@ -15,6 +15,10 @@
   .cdr-route-chip-group > span { font-size: .68rem; letter-spacing: .06em; text-transform: uppercase; color: #64748b; }
   .cdr-route-chip { min-width: 0; padding: .25rem .75rem; border: 2px solid var(--operator-color, #64748b); border-radius: 999px; background: #fff; color: #1f2937; box-shadow: none; font-weight: 700; }
   .cdr-route-chip[aria-pressed="true"] { background: var(--operator-color, #64748b); color: #fff; }
+  /* (Over the buttons of the app, which have a dark background of their own.) */
+  .cdr-route-panel button.cdr-route-chip { background: #fff; background-image: none; color: #1f2937; -webkit-text-fill-color: #1f2937; }
+  .cdr-route-panel button.cdr-route-chip[aria-pressed="true"] { background: var(--operator-color, #64748b); color: #fff; -webkit-text-fill-color: #fff; }
+  .cdr-route-panel .scoring-route-choice .multiselect-trigger { background: #fff; background-image: none; color: #12202b; -webkit-text-fill-color: #12202b; border: 1px solid #d6dbe3; box-shadow: none; }
   .cdr-route-panel .scoring-empty { padding: 1.2rem; border: 1px dashed #cbd5e1; border-radius: 12px; color: #475569; text-align: center; }
   .cdr-route-panel .scoring-chart-footnote { margin: 0; font-size: .8rem; color: #64748b; }
   .cdr-route-help { font-size: .88rem; line-height: 1.45; color: #334155; }
