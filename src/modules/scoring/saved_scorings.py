@@ -24,9 +24,9 @@ import pandas as pd
 from src.modules.network import postal_areas
 from src.modules.cdr.column_names import campaign_sort_key, column_identity, resolve_column_name
 from src.modules.scoring.scoring_area_summary import (
-    OPTIONAL_PAGES, WARNING_PREFIXES, area_summary_levels, area_summary_part_enabled, country_area_summary, trend_area_summary, calculate_area_summary, calculate_area_summary_from_history,
+    COUNTRY_CAMPAIGNS_KEY, OPTIONAL_PAGES, VIEW_OPTIONS, WARNING_PREFIXES, area_summary_levels, area_summary_part_enabled, country_area_summary, trend_area_summary, calculate_area_summary, calculate_area_summary_from_history,
     calculate_geographical, calculate_geographical_from_history, geographical_levels, has_area_filters,
-    whole_country_filters, without_optional_pages,
+    whole_country_filters, without_optional_pages, detach_geographical,
     detach_area_summary, normalize_area_summary_request, resolve_main_cities, with_breakdown_cities,
 )
 from src.modules.scoring.scoring_test_filters import TEST_FILTER_FIELDS, TEST_FILTERS, filters_kind, row_filter
@@ -597,7 +597,7 @@ def saved_scoring_key(
     its Postal Codes it uses: another one replaces its result. Its optional steps (Methodology Impact, Route Comparison)
     are switched on and off in the same Saved Scoring."""
     area_summary = {key: value for key, value in (area_summary or {}).items()
-                    if key != 'postal_map' and key not in OPTIONAL_PAGES}
+                    if key != 'postal_map' and key not in OPTIONAL_PAGES and key not in VIEW_OPTIONS}
     payload = {
         'dataset_ids': sorted({int(value) for value in dataset_ids}),
         'levels': [str(level) for level in levels],
@@ -765,6 +765,9 @@ def _row_to_saved_scoring(
         # The campaigns of its National & Geographical Areas Trends when they have campaigns of their own, as last prepared.
         'trend_campaigns': [str(value) for value in (source_metadata_payload.get('area_trends') or {}).get('campaigns') or []
                             if str(value).strip()] if isinstance(source_metadata_payload.get('area_trends'), dict) else [],
+        # The campaigns of Country Areas when it has campaigns of its own, as last prepared.
+        'country_campaigns': [str(value) for value in (source_metadata_payload.get('area_countries') or {}).get('campaigns') or []
+                              if str(value).strip()] if isinstance(source_metadata_payload.get('area_countries'), dict) else [],
     }
     if include_snapshot:
         saved_scoring['configuration'] = configuration
@@ -784,6 +787,8 @@ def _row_to_saved_scoring(
         saved_scoring['methodology_groups'] = groups if isinstance(groups, list) else []
         trends = source_metadata_payload.get('area_trends')
         saved_scoring['area_trends'] = trends if isinstance(trends, dict) else None
+        countries = source_metadata_payload.get('area_countries')
+        saved_scoring['area_countries'] = countries if isinstance(countries, dict) else None
         nns = source_metadata_payload.get('nns_sources')
         saved_scoring['nns_sources'] = nns if isinstance(nns, dict) else None
         saved_scoring['complete_from'] = source_metadata_payload.get('complete_from')
@@ -922,12 +927,21 @@ def _prepare_saved_scoring_once(
     area_trends = None if not area_summary_part_enabled(normalized_area_summary, 'trends') else _shared(
         cache, ('trends', selected_mode, json.dumps(normalized_area_summary, sort_keys=True, default=str), scoring_profile_id),
         lambda: _area_trends(repository, selected_mode, normalized_area_summary, scoring_profile_id))
+    # Country Areas with campaigns of its own: their CDRs and methodologies (as those of the trends).
+    country_request = (normalized_area_summary or {}).get(COUNTRY_CAMPAIGNS_KEY)
+    area_countries = None if not country_request or not area_summary_part_enabled(normalized_area_summary, 'country_areas') else _shared(
+        cache, ('countries', selected_mode, json.dumps(country_request, sort_keys=True), scoring_profile_id),
+        lambda: _area_trends(repository, selected_mode, {'campaigns': country_request}, scoring_profile_id,
+                             label='Country Areas'))
     # The result changes with the CDRs and methodologies of the campaigns of the trends too.
     # (The optional steps are calculated apart: switching them on or off keeps the result.)
     key_area_summary = without_optional_pages(normalized_area_summary)
     key_area_summary = key_area_summary if area_trends is None else {**key_area_summary, 'trends': {
         'campaigns': area_trends['campaigns'], 'source_fingerprint': area_trends['source_fingerprint'],
         'methodologies': area_trends.get('configuration_hash', '')}}
+    key_area_summary = key_area_summary if area_countries is None else {**key_area_summary, 'countries': {
+        'campaigns': area_countries['campaigns'], 'source_fingerprint': area_countries['source_fingerprint'],
+        'methodologies': area_countries.get('configuration_hash', '')}}
     # Results calculated before the Geographical Areas followed the Breakdown and Separate cities on the whole country
     # are calculated again; with Main Cities, the result changes with the Main Cities of the workspace.
     key_area_summary = {**key_area_summary, 'geographical_version': GEOGRAPHICAL_AREAS_VERSION}
@@ -969,6 +983,8 @@ def _prepare_saved_scoring_once(
         snapshot['area_summary'] = normalized_area_summary
     if area_trends is not None:
         snapshot['area_trends'] = area_trends
+    if area_countries is not None:
+        snapshot['area_countries'] = area_countries
     if nns_sources is not None:
         snapshot['nns_sources'] = nns_sources
     if len(groups) > 1:
@@ -1011,7 +1027,7 @@ def _workspace_main_cities(repository: Repository) -> list[str]:
 
 
 def _area_trends(repository: Repository, nr_mode: str, area_summary: dict[str, Any] | None,
-                 scoring_profile_id: str | None) -> dict[str, Any] | None:
+                 scoring_profile_id: str | None, *, label: str = 'National & Country Areas Trends') -> dict[str, Any] | None:
     """The campaigns, CDRs and methodologies of National & Geographical Areas Trends with campaigns of their own (an automatic
     choice such as Latest 2 campaigns stands for its campaigns now), or None when they score the job's campaigns."""
     if not area_summary or not area_summary.get('campaigns'):
@@ -1021,8 +1037,7 @@ def _area_trends(repository: Repository, nr_mode: str, area_summary: dict[str, A
     campaigns = expand_scoring_campaigns(repository, nr_mode, area_summary['campaigns'])
     dataset_ids = auto_scoring_cdr_ids(repository, nr_mode, area_summary['campaigns'])
     if not dataset_ids:
-        raise ValueError('National & Country Areas Trends: the chosen campaigns have no Data, Voice and Speech CDRs of '
-                         f'{nr_mode_label(nr_mode)} now.')
+        raise ValueError(f'{label}: the chosen campaigns have no Data, Voice and Speech CDRs of {nr_mode_label(nr_mode)} now.')
     sources, _campaigns, fingerprint = _source_snapshot(repository, dataset_ids, expected_nr_mode=nr_mode)
     trends: dict[str, Any] = {'campaigns': list(campaigns), 'dataset_ids': list(dataset_ids), 'source_fingerprint': fingerprint}
     if scoring_profile_id == BY_CAMPAIGN:
@@ -1032,7 +1047,7 @@ def _area_trends(repository: Repository, nr_mode: str, area_summary: dict[str, A
                  if not wanted or campaign.casefold() in wanted]
         groups = methodology_groups(repository.get_scoring_profiles(), found or [''])
         if len(groups) > 1 and area_summary.get('time_split') == 'All':
-            raise ValueError('National & Country Areas Trends of campaigns with different methodologies cannot aggregate every '
+            raise ValueError(f'{label} of campaigns with different methodologies cannot aggregate every '
                              'selected CDR: choose another time split.')
         trends['configuration'] = validate_scoring_configuration(
             groups[0]['configuration'] if len(groups) == 1 else display_configuration(groups))
@@ -1327,12 +1342,17 @@ def save_saved_scoring(
 def _keep_optional_pages(connection: Any, row: Any, prepared: dict[str, Any]) -> None:
     """Switch the optional steps (Methodology Impact, Route Comparison) of a Saved Scoring as the selection asks, without
     touching its result: they are not part of its identity (see saved_scoring_key)."""
-    asked = {page: True for page in OPTIONAL_PAGES if (prepared['snapshot'].get('area_summary') or {}).get(page) is True}
+    requested = prepared['snapshot'].get('area_summary') or {}
+    asked = {page: True for page in OPTIONAL_PAGES if requested.get(page) is True}
+    # (And the areas shown in Country Areas and Scoring Trends: what is shown, never what is calculated.)
+    asked.update({key: requested[key] for key in VIEW_OPTIONS if requested.get(key)})
     snapshot = _decode_json(row['source_metadata_json'], {}) or {}
     summary = snapshot.get('area_summary') if isinstance(snapshot.get('area_summary'), dict) else {}
-    if {page: True for page in OPTIONAL_PAGES if summary.get(page) is True} == asked:
+    kept = {**{page: True for page in OPTIONAL_PAGES if summary.get(page) is True},
+            **{key: summary[key] for key in VIEW_OPTIONS if summary.get(key)}}
+    if kept == asked:
         return
-    summary = {**{key: value for key, value in summary.items() if key not in OPTIONAL_PAGES}, **asked}
+    summary = {**{key: value for key, value in summary.items() if key not in OPTIONAL_PAGES and key not in VIEW_OPTIONS}, **asked}
     snapshot['area_summary'] = summary
     connection.execute(f'UPDATE {SAVED_SCORINGS_TABLE} SET source_metadata_json = ? WHERE id = ?',
                        (json.dumps(snapshot, ensure_ascii=False, separators=(',', ':')), row['id']))
@@ -2412,7 +2432,9 @@ def calculate_saved_scoring(repository: Repository, filter_id: int,
         job_filter = ({**saved_scoring, 'area_summary': None,
                        'geographical_areas': saved_scoring.get('geographical_areas') or saved_scoring.get('area_summary')}
                       if trends or not trends_on else saved_scoring)
-        if not areas_on:
+        # Country Areas with campaigns of its own is scored apart, from the CDRs of those campaigns.
+        countries = saved_scoring.get('area_countries') if areas_on else None
+        if not areas_on or countries:
             job_filter = {**job_filter, 'geographical': False}
         if len(groups) > 1:
             # By campaign: the campaigns of each methodology are scored with it, then put together.
@@ -2436,6 +2458,11 @@ def calculate_saved_scoring(repository: Repository, filter_id: int,
         else:
             result, map_pending = _scoring_result(repository, job_filter, configuration, dataset_ids, sources,
                                                   context_filters, engine, update_progress)
+        if countries:
+            geographical = _country_geographical(repository, saved_scoring, countries, configuration, context_filters, engine,
+                                                 update_progress)
+            if geographical:
+                result['geographical'] = geographical
         if trends:
             summary = _trend_area_summary(repository, saved_scoring, trends, configuration, context_filters, engine,
                                           update_progress)
@@ -2507,6 +2534,43 @@ def _campaigns_without_tests_warning(saved_scoring: dict[str, Any], context_filt
     which = f"the {', '.join(fields)} filter{'s' if len(fields) > 1 else ''}" if fields else 'the filters'
     return (f"{', '.join(missing)}: no tests with {which} of this calculation; "
             f"{'they add' if len(missing) > 1 else 'it adds'} nothing to the results.")
+
+
+def _country_geographical(repository: Repository, saved_scoring: dict[str, Any], countries: dict[str, Any],
+                          configuration: dict[str, Any], context_filters: dict[str, list[str]], engine: Any,
+                          update_progress: Callable[[int, str], None]) -> dict[str, Any] | None:
+    """Country Areas with campaigns of its own: its Areas, Cities on their own and groups of Regions scored on the whole
+    country with the CDRs of those campaigns, the job's other filters and methodology (each campaign with its own By
+    campaign)."""
+    dataset_ids = [int(value) for value in countries.get('dataset_ids') or []]
+    sources, _campaigns, fingerprint = _source_snapshot(repository, dataset_ids, expected_nr_mode=saved_scoring['nr_mode'])
+    if fingerprint != countries.get('source_fingerprint'):
+        raise ValueError('A CDR of the Country Areas changed after this calculation was queued. Calculate it again.')
+    filters = {**whole_country_filters(context_filters), 'Campaign': list(countries.get('campaigns') or [])}
+    country_filter = {**saved_scoring, 'dataset_ids': dataset_ids, 'source_fingerprint': fingerprint, 'area_summary': None,
+                      'geographical': True,
+                      'geographical_areas': saved_scoring.get('geographical_areas') or saved_scoring.get('area_summary')}
+
+    def progress(value: int, message: str) -> None:
+        update_progress(80 + round(value * 8 / 100), f'Country Areas: {message}')
+    groups = countries.get('methodology_groups') or []
+    if len(groups) > 1:
+        from src.modules.scoring.scoring_methodologies import merge_results
+        parts = []
+        for group in groups:
+            group_configuration = validate_scoring_configuration(group['configuration'])
+            part, _from_history = _scoring_result(
+                repository, {**country_filter, 'configuration': group_configuration}, group_configuration, dataset_ids,
+                [dict(source) for source in sources], {**filters, 'Campaign': list(group['campaigns'])}, engine, progress)
+            parts.append((group, {**part, 'geographical': detach_geographical(part)}))
+        result = merge_results(parts)
+    else:
+        country_configuration = (validate_scoring_configuration(countries['configuration']) if countries.get('configuration')
+                                 else configuration)
+        result, _from_history = _scoring_result(repository, country_filter, country_configuration, dataset_ids, sources,
+                                                filters, engine, progress)
+        result = {**result, 'geographical': detach_geographical(result)}
+    return result.get('geographical')
 
 
 def _trend_area_summary(repository: Repository, saved_scoring: dict[str, Any], trends: dict[str, Any],

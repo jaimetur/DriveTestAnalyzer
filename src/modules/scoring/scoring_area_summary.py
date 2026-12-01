@@ -54,6 +54,12 @@ _REGION_COLUMNS = ('Region',)
 REGION_GROUPS_KEY = 'region_groups'
 # The level of the cards and rankings of the groups of Regions (their rows are scored by Region, named after the group).
 REGION_GROUP_LEVEL = 'Region group'
+# The campaigns of Country Areas when it has campaigns of its own (an automatic choice such as Latest campaign included).
+COUNTRY_CAMPAIGNS_KEY = 'country_campaigns'
+# The areas shown in Country Areas and in the trends of Scoring Trends (each of the Areas, Cities on their own and groups of
+# Regions, to include or exclude): only what is shown, never what is calculated, so not part of the identity of a scoring.
+SHOWN_AREAS_KEY, TREND_SHOWN_AREAS_KEY = 'shown_areas', 'trend_shown_areas'
+VIEW_OPTIONS = (SHOWN_AREAS_KEY, TREND_SHOWN_AREAS_KEY)
 # The Geographical Areas & Scoring Trends of a job that chooses neither a Breakdown nor Separate cities (one saved when
 # they could be left out): each Region and London.
 DEFAULT_GEOGRAPHICAL_AREAS = {'breakdown': 'Region', 'cities': ['London']}
@@ -75,6 +81,31 @@ def normalize_trend_campaigns(values: Any) -> list[str]:
             names.setdefault(text.casefold(), text)
     presets = campaign_presets(names.values())
     return presets[:1] if presets else list(names.values())
+
+
+def normalize_shown_areas(value: Any) -> dict[str, Any] | None:
+    """The areas a tab shows: ``{'values': [...], 'exclude': bool}`` (Include shows only those areas, Exclude every area but
+    them), or None to show them all."""
+    if not isinstance(value, dict):
+        return None
+    values = list(dict.fromkeys(str(item).strip() for item in value.get('values') or [] if str(item).strip()))
+    return {'values': values, 'exclude': bool(value.get('exclude'))} if values else None
+
+
+def area_shown(label: Any, shown: dict[str, Any] | None) -> bool:
+    """Whether an area (by its label) is shown with ``shown`` (see normalize_shown_areas); National always is."""
+    if not shown or str(label) == NATIONAL:
+        return True
+    return (str(label).casefold() in {value.casefold() for value in shown['values']}) != shown['exclude']
+
+
+def shown_areas_of(area_summary: Any, *, trends: bool = False) -> dict[str, Any] | None:
+    """The areas shown in Country Areas, or in the trends (their own, else those of Country Areas)."""
+    if not isinstance(area_summary, dict):
+        return None
+    if trends and TREND_SHOWN_AREAS_KEY in area_summary:
+        return normalize_shown_areas(area_summary.get(TREND_SHOWN_AREAS_KEY))
+    return normalize_shown_areas(area_summary.get(SHOWN_AREAS_KEY))
 
 
 def normalize_region_groups(value: Any) -> list[dict[str, Any]]:
@@ -153,6 +184,14 @@ def normalize_area_summary_request(area_summary: Any, context_filters: dict[str,
     # (Without campaigns of its own, the request keeps the form of the summaries saved before they had any.)
     if campaigns:
         normalized['campaigns'] = campaigns
+    # The campaigns of Country Areas, when it has its own (else those of the job).
+    country_campaigns = normalize_trend_campaigns(area_summary.get(COUNTRY_CAMPAIGNS_KEY))
+    if country_campaigns:
+        normalized[COUNTRY_CAMPAIGNS_KEY] = country_campaigns
+    # The areas shown (only said when some are chosen).
+    for key in VIEW_OPTIONS:
+        if shown := normalize_shown_areas(area_summary.get(key)):
+            normalized[key] = shown
     # The Areas and Cities on their own of the National & Country Areas Trends: those of Country Areas unless the request
     # gives its own (only kept when they differ, so a request of before keeps its identity).
     if any(key in area_summary for key in TREND_AREA_KEYS):
@@ -225,7 +264,7 @@ def without_optional_pages(area_summary: Any) -> Any:
     """A request without its optional steps (see OPTIONAL_PAGES): what the identity and the result of a scoring read."""
     if not isinstance(area_summary, dict):
         return area_summary
-    return {key: value for key, value in area_summary.items() if key not in OPTIONAL_PAGES}
+    return {key: value for key, value in area_summary.items() if key not in OPTIONAL_PAGES and key not in VIEW_OPTIONS}
 
 
 def area_summary_part_enabled(area_summary: Any, part: str) -> bool:
@@ -598,7 +637,29 @@ def geographical_insights(job: dict[str, Any], result: dict[str, Any], operator_
             if item.get(REGION_GROUPS_KEY):
                 found = [{**entry, 'level': REGION_GROUP_LEVEL} if isinstance(entry, dict) else entry for entry in found]
             insights[key].extend(found)
+    # The areas shown in Country Areas (the scoring Nationwide always).
+    shown = shown_areas_of(job.get('area_summary') or job.get('geographical_areas'))
+    if shown:
+        insights['location_cards'] = [
+            {**group, 'cards': [card for card in group.get('cards') or [] if area_shown(card.get('label'), shown)]}
+            for group in insights['location_cards'] if group.get('level') == NATIONAL
+            or any(area_shown(card.get('label'), shown) for card in group.get('cards') or [])]
+        insights['location_rankings'] = [
+            {**item, 'rows': kept} for item in insights['location_rankings']
+            if (kept := [row for row in item.get('rows') or [] if area_shown(row.get('location'), shown)])]
     return insights
+
+
+def detach_geographical(result: dict[str, Any]) -> dict[str, Any] | None:
+    """The Geographical calculations of a result with those that reuse it holding a copy of it instead: those of Country
+    Areas with campaigns of its own are scored apart from the job, which they then join."""
+    geographical = result.get('geographical') if isinstance(result, dict) else None
+    if not isinstance(geographical, dict):
+        return None
+    own = {key: result[key] for key in _PASS_RESULT_KEYS if key in result}
+    passes = [{**item, 'reuses_job': False, 'result': own} if isinstance(item, dict) and item.get('reuses_job') else item
+              for item in geographical.get('passes') or []]
+    return {**geographical, 'passes': passes}
 
 
 def detach_area_summary(result: dict[str, Any]) -> dict[str, Any]:
@@ -712,6 +773,9 @@ def build_area_summary(job: dict[str, Any], result: dict[str, Any], operator_map
     if not isinstance(summary, dict) or not summary.get('passes'):
         return []
     areas = _summary_areas(job, result, summary, operator_mapping_groups, vendor_mapping_groups)
+    # The areas shown in the trends (the National trend always).
+    shown = shown_areas_of(job.get('area_summary'), trends=True)
+    areas = [area for area in areas if area_shown(area.get('label'), shown)]
     if not areas:
         return []
     environments = list(dict.fromkeys(

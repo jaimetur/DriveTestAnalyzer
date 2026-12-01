@@ -22016,8 +22016,13 @@ def _saved_scoring_result_key(task_repository: Repository, saved_scoring: dict[s
     fingerprint = hashlib.sha1(json.dumps([operator_groups, vendor_groups, fallback], sort_keys=True,
                                           default=str).encode('utf-8')).hexdigest()
     # (With why a result is shown as it was: its CDRs or methodology are gone.)
+    # (And the areas shown in Country Areas and Scoring Trends, which change what is shown, not the result.)
+    from src.modules.scoring.scoring_area_summary import VIEW_OPTIONS
+    shown = {key: (saved_scoring.get('area_summary') or {}).get(key) for key in VIEW_OPTIONS
+             if isinstance(saved_scoring.get('area_summary'), dict) and (saved_scoring.get('area_summary') or {}).get(key)}
     return (str(task_repository.db_path), int(saved_scoring['id']), saved_scoring.get('updated_at'),
-            saved_scoring.get('finished_at'), fingerprint, json.dumps(saved_scoring.get('unavailable') or '', default=str))
+            saved_scoring.get('finished_at'), fingerprint, json.dumps(saved_scoring.get('unavailable') or '', default=str),
+            *([json.dumps(shown, sort_keys=True)] if shown else []))
 
 
 # The version of the results kept as served: another one builds them again (2: Saved Filters renamed Saved Scorings).

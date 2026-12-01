@@ -726,8 +726,67 @@ def test_the_groups_of_regions_are_areas_of_the_trends_too():
     assert {row['region'] for row in grouped['result']['scoring']} == {'Every Region'}
     trends = build_area_summary(job, {**result, 'area_summary': summary})
     assert 'Every Region' in {area['label'] for trend in trends for area in trend['areas']}
+    # The areas shown in the trends: their own, else those of Country Areas; National always.
+    hidden = {'trend_shown_areas': {'values': ['Every Region'], 'exclude': True}}
+    labels = {area['label'] for trend in build_area_summary({**job, 'area_summary': hidden}, {**result, 'area_summary': summary})
+              for area in trend['areas']}
+    assert 'Every Region' not in labels and 'National' in labels
+    only = {'shown_areas': {'values': ['Vendor A'], 'exclude': False}}
+    labels = {area['label'] for trend in build_area_summary({**job, 'area_summary': only}, {**result, 'area_summary': summary})
+              for area in trend['areas']}
+    assert labels == {'National', 'Vendor A'}
     # The Regions of the breakdown are never read from the groups.
     geographical = calculate_geographical(scoring_engine.calculate_scoring, frames, job['levels'], kwargs, summary=summary,
                                           areas=request)
     regions = next(item for item in geographical['passes'] if item['kind'] == 'Region' and 'region_groups' not in item)
     assert regions['reuses_summary'] and 'result' not in regions
+
+
+def test_country_areas_score_campaigns_of_their_own_and_show_the_areas_chosen(scoring_api, monkeypatch):
+    from types import ModuleType
+
+    from src.modules.scoring import saved_scorings
+
+    client = scoring_api['client']
+    repository = scoring_api['repository']
+    repository.replace_scoring_configuration(_reliable_configuration())
+    earlier = [scoring_api['add_ready_cdr'](name=f'UK_Q1_2026_NSA_{kind.title()}.csv', kind=kind, campaign='2026-Q1')
+               for kind in ('data', 'voice', 'speech')]
+    engine = ModuleType('src.modules.scoring.scoring')
+    engine.METHOD_VERSION = 'scoring-country-campaigns-api-test'
+    engine.required_input_columns = lambda kind, levels: [*levels, 'score']
+
+    def calculate_scoring(frames, levels, *, baseline_operator, configuration=None, **kwargs):
+        # The calls of every campaign of the CDRs read.
+        campaigns = sorted({value for frame in frames.values() if 'Campaign' in frame for value in frame['Campaign']})
+        rows = [{**row, 'Campaign': campaign} for campaign in campaigns for row in ROWS]
+        return scoring_engine.calculate_scoring({'voice': pd.DataFrame(rows)}, levels, baseline_operator=baseline_operator,
+                                                configuration=configuration, **kwargs)
+    engine.calculate_scoring = calculate_scoring
+    monkeypatch.setattr(saved_scorings, '_scoring_engine', lambda: engine)
+    request = {'dataset_ids': scoring_api['complete_dataset_ids'], 'aggregation_levels': ['Operator', 'Campaign'],
+               'nr_mode': 'NSA', 'baseline_operator': 'EE', 'context_filters': {'Campaign': ['2026-Q2']},
+               'area_summary': {'time_split': 'Campaign', 'breakdown': 'Region', 'cities': [], 'trends': False,
+                                'country_campaigns': ['@all-campaigns'],
+                                'shown_areas': {'values': ['VMO2 North'], 'exclude': True}}}
+    created = client.post('/api/scoring/saved-scorings', json=request)
+    assert created.status_code == 200, created.text
+    job_id = created.json()['saved_scoring']['id']
+    assert sorted(created.json()['saved_scoring']['country_campaigns']) == ['2026-Q1', '2026-Q2']
+    saved_scorings.calculate_saved_scoring(repository, job_id)
+    stored = saved_scorings.get_saved_scoring(repository, job_id, include_internal_snapshot=True)
+    assert stored['status'] == 'completed', stored['error']
+    assert sorted(stored['area_countries']['dataset_ids']) == sorted([*earlier, *scoring_api['complete_dataset_ids']])
+    result = client.get(f'/api/scoring/saved-scorings/{job_id}').json()
+    # The job keeps its own campaign; Country Areas scores every campaign, without the area excluded.
+    assert {row['campaign'] for row in result['scoring']} == {'2026-Q2'}
+    cards = result['views']['insights']['location_cards']
+    assert {item['campaign'] for item in cards if item['level'] == 'Region'} == {'2026-Q1', '2026-Q2'}
+    assert {card['label'] for item in cards if item['level'] == 'Region' for card in item['cards']} == {'Vendor A'}
+    assert any(item['level'] == 'National' for item in cards)
+    # The areas shown are not part of the identity: showing them all is the same Saved Scoring, its result kept.
+    again = client.post('/api/scoring/saved-scorings', json={**request, 'area_summary': {
+        **request['area_summary'], 'shown_areas': None}})
+    assert again.json()['saved_scoring']['id'] == job_id
+    shown = client.get(f'/api/scoring/saved-scorings/{job_id}').json()['views']['insights']['location_cards']
+    assert {card['label'] for item in shown if item['level'] == 'Region' for card in item['cards']} == {'Vendor A', 'VMO2 North'}

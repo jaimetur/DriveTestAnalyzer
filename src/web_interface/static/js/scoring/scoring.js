@@ -479,6 +479,10 @@
   // The areas of the National & Country Areas Trends: those of Country Areas (Same as Country Areas), or their own.
   const trendAreasSame = root.querySelector('[data-scoring-trend-areas-same]');
   const trendBreakdownSelect = root.querySelector('[data-scoring-trend-breakdown]');
+  // The own campaigns of Country Areas, and the areas shown in Country Areas and in the trends.
+  const countryCampaigns = root.querySelector('[data-scoring-country-campaigns]');
+  const shownAreasSelect = root.querySelector('[data-scoring-shown-areas]');
+  const trendShownAreasSelect = root.querySelector('[data-scoring-trend-shown-areas]');
   const trendCitiesSelect = root.querySelector('[data-scoring-trend-cities]');
   const trendAreasFields = root.querySelector('[data-scoring-trend-areas-fields]');
   const message = root.querySelector('[data-scoring-message]');
@@ -869,6 +873,8 @@
     }
     refreshAreaSummaryCities(selectedIds);
     refreshTrendCampaigns();
+    if (typeof countryCampaigns !== 'undefined' && typeof refreshCampaignChoices === 'function') refreshCampaignChoices(countryCampaigns);
+    if (typeof refreshShownAreaChoices === 'function') refreshShownAreaChoices(selectedIds);
     refreshNnsOptions();
   }
 
@@ -985,6 +991,75 @@
     nnsRegions?.dispatchEvent(new Event('multiselect:options-updated'));
   }
 
+  // The campaigns of Country Areas: an automatic choice stands alone; empty, those of the Campaign filter.
+  function selectedCountryCampaigns() {
+    if (!countryCampaigns) return [];
+    const preset = chosenCampaignPreset(countryCampaigns);
+    return preset ? [preset] : [...countryCampaigns.selectedOptions].map(option => option.value).filter(Boolean);
+  }
+
+  function applyCountryCampaigns(values) {
+    if (!countryCampaigns) return;
+    const campaigns = (Array.isArray(values) ? values : []).map(String).filter(Boolean);
+    const known = new Set([...countryCampaigns.options].map(option => option.value.toLocaleLowerCase()));
+    for (const value of campaigns) {
+      if (!known.has(value.toLocaleLowerCase())) {
+        countryCampaigns.append(new Option(campaignPresetLabels[value] || hierarchyDisplayValue({level: 'Campaign', value}), value));
+      }
+    }
+    const wanted = new Set(campaigns.map(value => value.toLocaleLowerCase()));
+    for (const option of countryCampaigns.options) option.selected = wanted.has(option.value.toLocaleLowerCase());
+    delete countryCampaigns.dataset.scoringCatalogueSignature;
+    if (typeof countryCampaigns !== 'undefined' && typeof refreshCampaignChoices === 'function') refreshCampaignChoices(countryCampaigns);
+    countryCampaigns.dispatchEvent(new Event('multiselect:options-updated'));
+  }
+
+  // The areas a tab shows ({values, exclude}), or null to show them all.
+  function selectedShownAreas(select) {
+    if (!select) return null;
+    const values = [...select.selectedOptions].map(option => option.value).filter(Boolean);
+    return values.length ? {values, exclude: select.dataset.multiselectExcluding === 'true'} : null;
+  }
+
+  function applyShownAreas(select, shown) {
+    if (!select) return;
+    const values = Array.isArray(shown?.values) ? shown.values.map(String) : [];
+    const known = new Set([...select.options].map(option => option.value));
+    for (const value of values) if (!known.has(value)) select.append(new Option(value, value));
+    for (const option of select.options) option.selected = values.includes(option.value);
+    if (values.length && shown?.exclude) select.dataset.multiselectExcluding = 'true';
+    else delete select.dataset.multiselectExcluding;
+    delete select.dataset.scoringCatalogueSignature;
+    select.dispatchEvent(new Event('multiselect:options-updated'));
+  }
+
+  // The areas a tab can show: those of its Areas level in the selected CDRs, its Cities on their own and the groups of
+  // Regions, plus those chosen before.
+  function refreshShownAreaChoices(selectedIds = new Set(selectedDatasetIds())) {
+    const fill = (select, breakdown, cities) => {
+      if (!select) return;
+      const chosen = [...select.selectedOptions].map(option => option.value).filter(Boolean);
+      const level = ['Region', 'Cluster', 'City'].includes(breakdown) ? breakdown : null;
+      const values = [];
+      if (level) {
+        const catalogueKey = filterCatalogueKeys.get(level);
+        for (const datasetId of selectedIds) values.push(...uniqueCatalogueValues(datasetCatalogues.get(String(datasetId))?.[catalogueKey]));
+      }
+      const groups = typeof selectedRegionGroups === 'function' ? selectedRegionGroups().map(group => group.name) : [];
+      const options = [...new Set([...(level ? contextFilterOptions(level, [...new Set(values)]).map(entry => entry.value) : []),
+        ...cities.filter(city => city !== MAIN_CITIES_TOKEN), ...groups, ...chosen])];
+      const signature = JSON.stringify({options, chosen});
+      if (select.dataset.scoringCatalogueSignature === signature) return;
+      select.dataset.scoringCatalogueSignature = signature;
+      select.replaceChildren(...options.map(value => new Option(value, value, false, chosen.includes(value))));
+      select.dispatchEvent(new Event('multiselect:options-updated'));
+    };
+    fill(shownAreasSelect, areaSummaryBreakdown?.value || 'Region', chosenAreaCities());
+    const ownTrendAreas = typeof trendAreasFollowCountry === 'function' && !trendAreasFollowCountry();
+    fill(trendShownAreasSelect, ownTrendAreas ? (trendBreakdownSelect?.value || 'Region') : (areaSummaryBreakdown?.value || 'Region'),
+      ownTrendAreas ? [...(trendCitiesSelect?.selectedOptions || [])].map(option => option.value).filter(Boolean) : chosenAreaCities());
+  }
+
   // An automatic choice (Latest 2 campaigns…) stands alone; empty, the trends follow the Campaign filter.
   function selectedTrendCampaigns() {
     if (!trendCampaigns) return [];
@@ -1041,6 +1116,8 @@
     // (The change of the area fields: the selection is updated and saved.)
     (regionGroupRows?.querySelector('select') || areaSummaryBreakdown)?.dispatchEvent(new Event('change', {bubbles: true}));
     if (typeof renderRegionGroupLibrary === 'function') renderRegionGroupLibrary();
+    // (The groups are areas the tabs can show.)
+    if (typeof refreshShownAreaChoices === 'function') refreshShownAreaChoices();
   }
 
   function addRegionGroupRow(group = {name: '', regions: []}, catalogue = regionCatalogue()) {
@@ -1231,6 +1308,9 @@
       cities: chosenAreaCities().filter(value => value !== MAIN_CITIES_TOKEN),
       main_cities: chosenAreaCities().includes(MAIN_CITIES_TOKEN),
       region_groups: typeof selectedRegionGroups === 'function' ? selectedRegionGroups() : [],
+      country_campaigns: typeof selectedCountryCampaigns === 'function' ? selectedCountryCampaigns() : [],
+      shown_areas: typeof selectedShownAreas === 'function' ? selectedShownAreas(shownAreasSelect) : null,
+      trend_shown_areas: typeof selectedShownAreas === 'function' ? selectedShownAreas(trendShownAreasSelect) : null,
       postal_codes: Boolean(areaSummaryPostalCodes?.checked),
       postal_map: String(areaSummaryPostalMap?.value || 'full'),
       campaigns: selectedTrendCampaigns(),
@@ -2215,6 +2295,11 @@
       if (typeof routeEnabled !== 'undefined' && routeEnabled) routeEnabled.checked = summary.route_comparison === true;
       if (areaSummaryPostalMap) areaSummaryPostalMap.value = summary.postal_map || 'full';
       if (typeof applyRegionGroups === 'function') applyRegionGroups(summary.region_groups);
+      if (typeof applyCountryCampaigns === 'function') applyCountryCampaigns(summary.country_campaigns);
+      if (typeof applyShownAreas === 'function') {
+        applyShownAreas(shownAreasSelect, summary.shown_areas);
+        applyShownAreas(trendShownAreasSelect, summary.trend_shown_areas);
+      }
       if (areaSummaryPostalMapField) areaSummaryPostalMapField.hidden = !summary.postal_codes;
       if (areaSummaryCities && Array.isArray(summary.cities)) {
         const cities = [...(summary.main_cities ? [MAIN_CITIES_TOKEN] : []), ...summary.cities.map(String)];
@@ -2569,6 +2654,9 @@
       ...(summary.main_cities ? {main_cities: true} : {}), ...(summary.postal_codes ? {postal_codes: true} : {}),
       // (The groups of Regions only when there are some: a selection of before keeps its form.)
       ...(summary.region_groups?.length ? {region_groups: summary.region_groups} : {}),
+      ...(summary.country_campaigns?.length ? {country_campaigns: summary.country_campaigns} : {}),
+      ...(summary.shown_areas ? {shown_areas: summary.shown_areas} : {}),
+      ...(summary.trend_shown_areas ? {trend_shown_areas: summary.trend_shown_areas} : {}),
       ...(summary.postal_codes && summary.postal_map !== 'full' ? {postal_map: summary.postal_map} : {}),
       ...(summary.campaigns.length ? {campaigns: summary.campaigns} : {}),
       ...(summary.country_areas === false ? {country_areas: false} : {}), ...(summary.trends === false ? {trends: false} : {}),
@@ -12788,7 +12876,8 @@
       scheduleSelectionSave();
       return;
     }
-    if (event.target.matches?.('[data-scoring-area-summary] select, [data-scoring-area-summary] input[data-region-group-name], [data-scoring-area-postal-codes], [data-scoring-area-time-split], [data-scoring-trend-campaigns], [data-scoring-country-areas-enabled], [data-scoring-trends-enabled], [data-scoring-nns-enabled], [data-scoring-impact-enabled], [data-scoring-route-enabled], [data-scoring-nns-campaigns], [data-scoring-nns-regions], [data-scoring-nns-roads], [data-scoring-nns-growth], [data-scoring-trend-areas-same], [data-scoring-trend-breakdown], [data-scoring-trend-cities]')) {
+    if (event.target.matches?.('[data-scoring-area-summary] select, [data-scoring-area-summary] input[data-region-group-name], [data-scoring-area-postal-codes], [data-scoring-area-time-split], [data-scoring-trend-campaigns], [data-scoring-country-areas-enabled], [data-scoring-trends-enabled], [data-scoring-nns-enabled], [data-scoring-impact-enabled], [data-scoring-route-enabled], [data-scoring-nns-campaigns], [data-scoring-nns-regions], [data-scoring-nns-roads], [data-scoring-nns-growth], [data-scoring-trend-areas-same], [data-scoring-trend-breakdown], [data-scoring-trend-cities], [data-scoring-trend-shown-areas]')) {
+      if (typeof refreshShownAreaChoices === 'function') refreshShownAreaChoices();
       syncAreaSummary();
       updateSelection();
       scheduleSelectionSave();
@@ -13873,8 +13962,10 @@
         dataset_ids: value.auto_cdrs ? [] : value.dataset_ids},
       split: {aggregation_levels: value.aggregation_levels},
       areas: {country_areas: summary.country_areas !== false, breakdown: summary.breakdown, cities: summary.cities,
-        main_cities: Boolean(summary.main_cities), region_groups: summary.region_groups || []},
+        main_cities: Boolean(summary.main_cities), region_groups: summary.region_groups || [],
+        country_campaigns: summary.country_campaigns || [], shown_areas: summary.shown_areas || null},
       trends: {trends: summary.trends !== false, campaigns: summary.campaigns, time_split: summary.time_split,
+        shown_areas: summary.trend_shown_areas || null,
         areas: Array.isArray(summary.trend_cities) ? [summary.trend_breakdown, summary.trend_cities, Boolean(summary.trend_main_cities)] : null},
       nns: {nns_breakdown: nnsSignature(summary.nns_breakdown)},
       impact: {methodology_impact: summary.methodology_impact === true},
@@ -13890,6 +13981,8 @@
     if (key === 'postal_map') return summary.postal_codes ? summary.postal_map : '';
     if (key === 'cities') return [summary.cities, Boolean(summary.main_cities)];
     if (key === 'region_groups') return summary.region_groups || [];
+    if (key === 'country_campaigns') return summary.country_campaigns || [];
+    if (key === 'shown_areas' || key === 'trend_shown_areas') return summary[key] || null;
     if (key === 'country_areas' || key === 'trends') return summary[key] !== false;
     if (key === 'trend_same') return !Array.isArray(summary.trend_cities);
     if (key === 'nns_breakdown') return Boolean(summary.nns_breakdown);
