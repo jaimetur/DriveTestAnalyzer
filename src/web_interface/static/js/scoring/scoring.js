@@ -11347,6 +11347,8 @@
     root, targets: IMAGE_TARGETS, within: '[data-result-pane], [data-scoring-chart-overlay]',
     tables: `${IMAGE_TABLES}, .scoring-expanded-holder:has(table)`, charts: `${IMAGE_CHARTS}, .scoring-expanded-holder`,
     exclude: IMAGE_EXCLUDED, obstacles: '.scoring-map-zoom, .scoring-route-tools', title: imageTitle, fallbackName: 'Scoring',
+    // (The map of each operator of the Route Comparison has its own buttons, though it is the only map of its card.)
+    singleParts: '.scoring-route-map',
     // The larger view of a chart, map or table keeps its title, with the pills of its area, operators and vendors.
     // The chart of an area has its own title above it (Best Network Trends — National, or — Cardiff).
     header: target => (target.matches('.scoring-expanded-holder') ? expandedChartTitle?.parentElement || null
