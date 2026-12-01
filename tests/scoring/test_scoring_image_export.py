@@ -77,9 +77,9 @@ def test_scoring_results_place_one_download_button_over_the_chart_or_table_under
     assert '[data-scoring-theme="midnight"] .element-image-button {' in template
     # The charts, maps, tables and panels of Scoring (the tables and the map of a route too), and the larger view of one.
     assert "const IMAGE_TABLES = '.scoring-insight-table-wrap, .scoring-matrix-wrap, .scoring-table-wrap, .scoring-position, .scoring-route-side > .scoring-insight-table';" in script
-    assert "const IMAGE_CHARTS = '.scoring-chart-card, .scoring-loss-map-card, .scoring-expandable-part, .scoring-route-map-frame';" in script
+    assert "const IMAGE_CHARTS = '.scoring-chart-card, .scoring-loss-map-card, .scoring-expandable-part, .scoring-route-map-frame, .scoring-route-map';" in script
     assert "target.previousElementSibling?.matches('.scoring-route-table-title')" in script
-    assert '.scoring-best-network-layout, .scoring-insight-section, .scoring-expanded-holder`;' in script
+    assert '.scoring-best-network-layout, .scoring-insight-section, .scoring-expanded-holder, .scoring-route-operator`;' in script
     assert "within: '[data-result-pane], [data-scoring-chart-overlay]'," in script
     assert 'data-scoring-chart-overlay data-image-buttons-host' in template
     # Two pairs of buttons for the page: one over the whole card (the outermost chart, map, table or panel), which stays
@@ -104,7 +104,7 @@ def test_scoring_results_place_one_download_button_over_the_chart_or_table_under
     # Shown with a mouse over it, for a few seconds after a tap on touch screens, beside the zoom buttons.
     assert "if (event.pointerType !== 'mouse' || isImageButton(event.target)) return;" in buttons
     assert 'showAt(event.target, {hideAfter: 5000});' in buttons
-    assert "obstacles: '.scoring-map-zoom'" in script
+    assert "obstacles: '.scoring-map-zoom, .scoring-route-tools'" in script
     assert "[[slot.button, `Download this ${kind} as an image (PNG)`]," in buttons
     # Beside each download, on its left, a screenshot that copies it to the clipboard (green a moment once copied).
     assert "[slot.copy, `Copy this ${kind} to the clipboard as a screenshot, to paste it elsewhere`]]) {" in buttons
@@ -114,7 +114,7 @@ def test_scoring_results_place_one_download_button_over_the_chart_or_table_under
     # The zoom buttons are left out of the image, and every download or copy (or failure) is recorded with the Saved Scoring.
     # (The name of an area before the pills of its chart is left out: its image is titled with it.)
     assert ("const IMAGE_EXCLUDED = '.scoring-map-zoom, .scoring-map-zoom-rect, .scoring-content-zoom-rect, "
-            ".scoring-area-trend-name';") in script
+            ".scoring-area-trend-name, .scoring-route-tools';") in script
     assert "heading.replaceChildren(`${scoringLabel()} Trends — `, area);" in script
     assert 'exclude: IMAGE_EXCLUDED,' in script
     assert 'const options = {exclude, header: header ? header(target) : null};' in buttons

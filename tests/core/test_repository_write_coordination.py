@@ -105,10 +105,38 @@ def test_shared_connection_lends_one_connection_to_the_reads_of_its_block(tmp_pa
         thread.start()
         thread.join(5)
     assert in_thread == [5]
-    assert opened.count(str(tmp_path / 'workspace.db')) == 2
-    # After the block every read opens its own connection again.
+    # This thread lends the connection it keeps (opened before the block); the other thread opened its own.
+    assert opened.count(str(tmp_path / 'workspace.db')) == 1
+    # After the block each thread goes on using the connection it keeps: nothing is opened again.
     repository.get_workspace_state('shared-test')
-    assert opened.count(str(tmp_path / 'workspace.db')) == 3
+    assert opened.count(str(tmp_path / 'workspace.db')) == 1
+
+
+def test_each_thread_keeps_its_connection_and_gets_it_back_as_new(tmp_path) -> None:
+    """2026-12-01: opening a connection reads the whole schema of the workspace (30 ms on UK), and the server spent its
+    CPU doing so; each thread keeps one, given back as it was opened whatever its last use changed."""
+    import sqlite3
+
+    repository = Repository(tmp_path / 'workspace.db')
+    repository.initialize()
+    with repository.connection() as first:
+        cursor = first.execute('SELECT 1 UNION ALL SELECT 2')
+        cursor.fetchone()  # (A statement left unfinished.)
+        first.set_progress_handler(lambda: 1, 1)  # (It would stop every later statement.)
+        first.row_factory = None
+        first.write_cdr_tables()
+    with repository.connection() as second:
+        assert second is first
+        assert second.row_factory is sqlite3.Row and second._shadow_ids is None
+        assert second.execute("SELECT count(*) FROM sqlite_master").fetchone()[0] > 0
+        # A nested use opens a connection of its own.
+        with repository.connection() as nested:
+            assert nested is not second
+    # Another thread writes while the kept connection is idle: nothing of it is left reading.
+    written = []
+    Thread(target=lambda: written.append(repository.set_workspace_state('pool-test', 'x'))).start()
+    with repository.connection() as third:
+        assert third is first
 
 
 def test_reads_that_make_sure_of_their_schema_go_on_while_another_connection_writes(tmp_path) -> None:

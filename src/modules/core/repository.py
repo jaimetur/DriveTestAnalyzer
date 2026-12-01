@@ -8,8 +8,9 @@ import re
 import csv
 import io
 import os
+import weakref
 from datetime import datetime
-from contextlib import closing, contextmanager, nullcontext
+from contextlib import closing, contextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
 import hashlib
@@ -208,6 +209,7 @@ class _CoordinatedConnection(sqlite3.Connection):
     _given_tables: list[str] = []
     _giving = False
     _looking = False
+    _open_cursors: Any = None
 
     def configure_workspace_write_coordinator(self, db_path: Path | str) -> None:
         self._workspace_key = str(Path(db_path).resolve())
@@ -215,7 +217,18 @@ class _CoordinatedConnection(sqlite3.Connection):
         self.set_authorizer(self._authorize_statement)
 
     def cursor(self, factory=None):
-        return super().cursor(factory or _CoordinatedCursor)
+        cursor = super().cursor(factory or _CoordinatedCursor)
+        # (A connection kept for the next use closes them: a statement left unfinished keeps the database read.)
+        if self._open_cursors is None:
+            self._open_cursors = weakref.WeakSet()
+        self._open_cursors.add(cursor)
+        return cursor
+
+    def close_cursors(self) -> None:
+        for cursor in list(self._open_cursors or ()):
+            with suppress(sqlite3.Error):
+                cursor.close()
+        self._open_cursors = None
 
     def write_cdr_tables(self) -> None:
         """Let this connection read and write the tables of the CDRs as they are (the columnar store empties and fills
@@ -891,6 +904,93 @@ _PROFILE_ROW_COUNTS: dict[tuple[Any, ...], int] = {}
 _PROFILE_ROW_COUNTS_LOCK = Lock()
 
 
+# The connection each thread keeps per workspace database between its uses (see Repository.connection).
+_POOL = threading_local()
+
+
+def _database_file(db_path: Any) -> tuple[str, int | None]:
+    key = str(db_path)
+    try:
+        return key, os.stat(key).st_ino
+    except OSError:
+        return key, None
+
+
+def _pooled_connection(db_path: Any) -> sqlite3.Connection | None:
+    """The thread's connection to a database when it has one free (and the file is still the same: a restore replaces
+    it), else None; it is marked in use."""
+    key, inode = _database_file(db_path)
+    entries = getattr(_POOL, 'entries', None)
+    entry = entries.get(key) if entries else None
+    if entry is None or entry['busy']:
+        return None
+    if entry['inode'] != inode:
+        entries.pop(key, None)
+        with suppress(sqlite3.Error):
+            entry['connection'].close()
+        return None
+    try:
+        entry['connection'].total_changes  # (Raises when it was closed.)
+    except sqlite3.ProgrammingError:
+        entries.pop(key, None)
+        return None
+    entry['busy'] = True
+    return entry['connection']
+
+
+def _reset_connection(conn: sqlite3.Connection, busy_timeout: float) -> bool:
+    """Put back what a use may have changed on a connection kept for the next one (its progress handler, authorizer,
+    busy timeout, row factory, the CDR tables it may write and the TEMP tables given to its SQL); False when it cannot
+    be kept."""
+    try:
+        conn.close_cursors()
+        if conn.in_transaction:
+            conn.rollback()
+        conn.set_progress_handler(None, 0)
+        conn.set_authorizer(conn._authorize_statement)
+        conn.row_factory = sqlite3.Row
+        conn._shadow_ids = None
+        conn._forget_given_tables()
+        sqlite3.Connection.execute(conn, f"PRAGMA busy_timeout = {int(busy_timeout * 1000)}")
+        conn._release_workspace_lock()
+        return True
+    except (sqlite3.Error, AttributeError):
+        return False
+
+
+def _return_pooled_connection(db_path: Any, conn: sqlite3.Connection) -> None:
+    entry = (getattr(_POOL, 'entries', None) or {}).get(str(db_path))
+    if entry is None or entry['connection'] is not conn:
+        return
+    if _reset_connection(conn, entry['timeout']):
+        entry['busy'] = False
+    else:
+        _POOL.entries.pop(str(db_path), None)
+        with suppress(sqlite3.Error):
+            conn.close()
+
+
+def _keep_or_close_connection(db_path: Any, conn: sqlite3.Connection, busy_timeout: float) -> None:
+    """Keep a connection opened by a thread without one for the database (the first, not a nested one), else close it."""
+    key, inode = _database_file(db_path)
+    entries = getattr(_POOL, 'entries', None)
+    if entries is None:
+        entries = _POOL.entries = {}
+    if key not in entries and inode is not None and _reset_connection(conn, busy_timeout):
+        entries[key] = {'connection': conn, 'busy': False, 'inode': inode, 'timeout': busy_timeout}
+        return
+    conn.close()
+
+
+def close_pooled_connections(db_path: Any = None) -> None:
+    """Close the connections this thread keeps (to one database, or to all): before its file is replaced or removed."""
+    entries = getattr(_POOL, 'entries', None) or {}
+    for key in [key for key in entries if db_path is None or key == str(db_path)]:
+        entry = entries.pop(key)
+        with suppress(sqlite3.Error):
+            entry['connection'].close()
+
+
 class Repository:
     def __init__(self, db_path: Path, global_db_path: Path | None = None, workspace_registry_db_path: Path | None = None) -> None:
         self.db_path = db_path
@@ -903,22 +1003,39 @@ class Repository:
     # which run in parallel and each write their whole dataset at once, wait much longer.
     busy_timeout_seconds = 30.0
 
+    def _open_connection(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.db_path, timeout=self.busy_timeout_seconds, factory=_CoordinatedConnection)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute(f"PRAGMA busy_timeout = {int(self.busy_timeout_seconds * 1000)}")
+        conn.configure_workspace_write_coordinator(self.db_path)
+        return conn
+
     @contextmanager
     def connection(self) -> Iterator[sqlite3.Connection]:
         shared = (_SHARED_CONNECTIONS.get() or {}).get(str(self.db_path))
         if shared is not None:
             yield shared
             return
-        conn = sqlite3.connect(self.db_path, timeout=self.busy_timeout_seconds, factory=_CoordinatedConnection)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute(f"PRAGMA busy_timeout = {int(self.busy_timeout_seconds * 1000)}")
-        conn.configure_workspace_write_coordinator(self.db_path)
+        # Each thread keeps one connection per database between its uses: opening one reads the whole schema of the
+        # workspace (about 30 ms with the 1,800 indexes of the CDR tables of UK), and the requests open dozens, so the
+        # server spent its CPU opening connections (2026-12-01). A nested use (the thread's connection is in use) opens
+        # one of its own, as before.
+        pooled = _pooled_connection(self.db_path)
+        conn = pooled if pooled is not None else self._open_connection()
         try:
             yield conn
             conn.commit()
+        except BaseException:
+            if pooled is not None:
+                with suppress(sqlite3.Error):
+                    conn.rollback()
+            raise
         finally:
-            conn.close()
+            if pooled is not None:
+                _return_pooled_connection(self.db_path, conn)
+            else:
+                _keep_or_close_connection(self.db_path, conn, self.busy_timeout_seconds)
 
     @contextmanager
     def shared_connection(self) -> Iterator[None]:
