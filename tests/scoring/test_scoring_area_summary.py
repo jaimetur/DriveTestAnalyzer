@@ -694,3 +694,22 @@ def test_a_group_of_regions_is_scored_as_one_area_with_the_tests_of_its_regions(
                                      {'breakdown': 'Region', 'cities': ['London'], 'time_split': 'All'}, kwargs)
     again = calculate_geographical(scoring_engine.calculate_scoring, frames, job['levels'], kwargs, summary=summary, areas=request)
     assert 'result' in again['passes'][-1] and not again['passes'][-1].get('reuses_summary')
+
+
+def test_each_user_keeps_the_groups_of_regions_it_made(client):
+    import src.DriveTestAnalyzer as core
+
+    client.cookies.clear()
+    assert client.post('/login', data={'username': 'super', 'password': 'super123'}, follow_redirects=False).status_code == 303
+    assert client.get('/api/scoring/region-groups').json() == {'region_groups': []}
+    saved = client.put('/api/scoring/region-groups', json={'region_groups': [
+        {'name': 'VMO2', 'regions': ['VMO2 North', 'VMO2 South']}, {'name': '', 'regions': ['Vendor A', 'VMO2 North', 'VMO2 South']},
+        {'name': 'Empty', 'regions': []}]}).json()['region_groups']
+    assert saved == [{'name': 'VMO2', 'regions': ['VMO2 North', 'VMO2 South']},
+                     {'name': 'Vendor A + VMO2 North + VMO2 South', 'regions': ['Vendor A', 'VMO2 North', 'VMO2 South']}]
+    assert client.get('/api/scoring/region-groups').json()['region_groups'] == saved
+    assert any(row['action'] == 'scoring_region_groups_saved' for row in core.repository.list_logs(None))
+    # Another user has its own.
+    client.cookies.clear()
+    assert client.post('/login', data={'username': 'admin', 'password': 'admin123'}, follow_redirects=False).status_code == 303
+    assert client.get('/api/scoring/region-groups').json() == {'region_groups': []}

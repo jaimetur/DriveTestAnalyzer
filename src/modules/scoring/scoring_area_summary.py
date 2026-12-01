@@ -93,6 +93,35 @@ def normalize_region_groups(value: Any) -> list[dict[str, Any]]:
     return groups
 
 
+# The groups of Regions each user has made in a workspace, offered in step 4 of every scoring (workspace state).
+REGION_GROUPS_STATE_KEY = 'scoring-region-groups'
+
+
+def load_region_groups(repository: Any, username: str) -> list[dict[str, Any]]:
+    """The groups of Regions ``username`` has made in the workspace (none the first time)."""
+    import json
+    try:
+        stored = json.loads(repository.get_workspace_state(REGION_GROUPS_STATE_KEY) or '{}')
+    except (TypeError, ValueError):
+        return []
+    users = stored.get('users') if isinstance(stored, dict) else None
+    return normalize_region_groups((users or {}).get(str(username)) if isinstance(users, dict) else None)
+
+
+def save_region_groups(repository: Any, username: str, value: Any) -> list[dict[str, Any]]:
+    """Keep the groups of Regions of ``username`` in the workspace (the whole list); returns them as kept."""
+    import json
+    groups = normalize_region_groups(value)
+    try:
+        stored = json.loads(repository.get_workspace_state(REGION_GROUPS_STATE_KEY) or '{}')
+    except (TypeError, ValueError):
+        stored = {}
+    users = stored.get('users') if isinstance(stored, dict) and isinstance(stored.get('users'), dict) else {}
+    users[str(username)] = groups
+    repository.set_workspace_state(REGION_GROUPS_STATE_KEY, json.dumps({'users': users}, sort_keys=True))
+    return groups
+
+
 def normalize_area_summary_request(area_summary: Any, context_filters: dict[str, list[str]] | None = None) -> dict[str, Any]:
     """The Geographical Areas & Scoring Trends of a job, always included: the breakdown level and the separate cities
     of the Geographical Areas and of the National & Geographical Areas Trends, the time split of the trends and their

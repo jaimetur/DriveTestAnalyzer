@@ -681,6 +681,11 @@
   .scoring-region-group input { min-width: 0; }
   button.scoring-region-group-remove { min-width: 0; padding: .3rem .6rem; border: 1px solid var(--line); border-radius: 999px; background: #fff; box-shadow: none; color: #b42318; font-weight: 700; }
   button.scoring-region-group-add { justify-self: start; min-width: 0; padding: .35rem .8rem; border: 1px dashed var(--line); border-radius: 999px; background: #fff; box-shadow: none; color: var(--brand-3); font-size: .8rem; font-weight: 700; }
+  .scoring-region-group-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; }
+  .scoring-region-group-library { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .35rem; font-size: .78rem; color: #475569; }
+  .scoring-region-group-saved { display: inline-flex; align-items: center; border: 1px solid #c7d2fe; border-radius: 999px; background: #eef2ff; }
+  .scoring-region-group-saved button { min-width: 0; padding: .25rem .55rem; border: 0; background: none; box-shadow: none; color: #3730a3; font-size: .78rem; font-weight: 700; }
+  .scoring-region-group-saved button + button { padding-left: 0; color: #6366f1; font-weight: 600; }
   @media (max-width: 640px) { .scoring-region-group { grid-template-columns: 1fr auto; } .scoring-region-group > input { grid-column: 1 / -1; } }
   /* The legend inside each map (bottom left), folded to its header or unfolded. */
   .scoring-route-legend { position: absolute; left: .5rem; bottom: .5rem; display: grid; gap: .3rem; max-width: calc(100% - 1rem); padding: .4rem .5rem; border: 1px solid #d6dbe3; border-radius: 10px; background: rgba(255, 255, 255, .94); box-shadow: 0 4px 14px rgba(15, 23, 42, .12); }
@@ -2522,7 +2527,10 @@
         <div class="scoring-region-groups" data-scoring-config-key="region_groups" data-scoring-region-groups>
           <span class="scoring-region-groups-title">Groups of Regions</span>
           <div class="scoring-region-group-rows" data-scoring-region-group-rows></div>
-          <button type="button" class="scoring-region-group-add" data-scoring-region-group-add>+ Add a group of Regions</button>
+          <div class="scoring-region-group-tools">
+            <button type="button" class="scoring-region-group-add" data-scoring-region-group-add>+ Add a group of Regions</button>
+            <span class="scoring-region-group-library" data-scoring-region-group-library hidden></span>
+          </div>
         </div>
         <p class="scoring-context-filter-note">Each area of the Areas level gets its own score; the Cities on their own are scored as extra areas next to them, in the Country Areas tab. Each <strong>group of Regions</strong> (for example VMO2 = VMO2 North + VMO2 South) is scored as one more area with the tests of its Regions, in the Country Areas tab only; without a name it is named after its Regions. The National &amp; Country Areas Trends of Scoring Trends use the same ones by default (<strong>Same as Country Areas</strong> in step 5), or areas of their own.</p>
       </div>

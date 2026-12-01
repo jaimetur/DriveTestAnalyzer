@@ -1040,6 +1040,7 @@
   function regionGroupChanged() {
     // (The change of the area fields: the selection is updated and saved.)
     (regionGroupRows?.querySelector('select') || areaSummaryBreakdown)?.dispatchEvent(new Event('change', {bubbles: true}));
+    if (typeof renderRegionGroupLibrary === 'function') renderRegionGroupLibrary();
   }
 
   function addRegionGroupRow(group = {name: '', regions: []}, catalogue = regionCatalogue()) {
@@ -1069,7 +1070,11 @@
     remove.className = 'scoring-region-group-remove';
     remove.textContent = '×';
     remove.title = 'Remove this group of Regions';
-    remove.addEventListener('click', () => { row.remove(); regionGroupChanged(); });
+    remove.addEventListener('click', () => {
+      row.remove();
+      regionGroupChanged();
+      if (typeof renderRegionGroupLibrary === 'function') renderRegionGroupLibrary();
+    });
     row.append(name, select, remove);
     regionGroupRows.append(row);
     if (typeof setupCustomMultiSelects === 'function') setupCustomMultiSelects();
@@ -1089,6 +1094,7 @@
     regionGroupRows.replaceChildren();
     const catalogue = regionCatalogue();
     for (const group of Array.isArray(groups) ? groups : []) addRegionGroupRow(group, catalogue);
+    if (typeof renderRegionGroupLibrary === 'function') renderRegionGroupLibrary();
   }
 
   // The Regions of the selected CDRs in each group (the Regions chosen before are kept).
@@ -1108,6 +1114,77 @@
     addRegionGroupRow();
     // (An empty group is not part of the selection until it has Regions.)
   });
+
+  // The groups of Regions the user has made in the workspace: offered in every scoring (a click adds one), kept when a
+  // block is applied with groups, and forgotten with their ×.
+  const regionGroupLibraryBox = regionGroupsBox?.querySelector('[data-scoring-region-group-library]') || null;
+  let userRegionGroups = null;
+
+  function renderRegionGroupLibrary() {
+    if (!regionGroupLibraryBox || !Array.isArray(userRegionGroups)) return;
+    const present = new Set(selectedRegionGroups().map(group => group.name.toLocaleLowerCase()));
+    const offered = userRegionGroups.filter(group => !present.has(group.name.toLocaleLowerCase()));
+    regionGroupLibraryBox.replaceChildren();
+    regionGroupLibraryBox.hidden = !offered.length;
+    if (!offered.length) return;
+    regionGroupLibraryBox.append('Your groups:');
+    for (const group of offered) {
+      const chip = document.createElement('span');
+      chip.className = 'scoring-region-group-saved';
+      const add = document.createElement('button');
+      add.type = 'button';
+      add.textContent = `+ ${group.name}`;
+      add.title = `Add ${group.name}: ${group.regions.join(', ')}`;
+      add.addEventListener('click', () => {
+        addRegionGroupRow(group);
+        regionGroupChanged();
+        renderRegionGroupLibrary();
+      });
+      const forget = document.createElement('button');
+      forget.type = 'button';
+      forget.textContent = '×';
+      forget.title = `Forget ${group.name} (the scorings that have it keep it)`;
+      forget.setAttribute('aria-label', `Forget the group of Regions ${group.name}`);
+      forget.addEventListener('click', () => saveUserRegionGroups(userRegionGroups.filter(item => item !== group)));
+      chip.append(add, forget);
+      regionGroupLibraryBox.append(chip);
+    }
+  }
+
+  async function loadUserRegionGroups() {
+    if (!regionGroupsBox || userRegionGroups !== null) return;
+    userRegionGroups = [];
+    try {
+      const body = await requestJson('/api/scoring/region-groups');
+      userRegionGroups = Array.isArray(body.region_groups) ? body.region_groups : [];
+    } catch (_error) { /* offered again next time */ userRegionGroups = null; return; }
+    renderRegionGroupLibrary();
+  }
+
+  async function saveUserRegionGroups(groups) {
+    userRegionGroups = groups;
+    renderRegionGroupLibrary();
+    try {
+      const body = await requestJson('/api/scoring/region-groups', {method: 'PUT', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({region_groups: groups})});
+      userRegionGroups = Array.isArray(body.region_groups) ? body.region_groups : groups;
+      renderRegionGroupLibrary();
+    } catch (_error) { /* kept on this page */ }
+  }
+
+  // The groups of the scoring, applied: kept among the user's groups (by name, with their Regions now).
+  function rememberRegionGroups() {
+    const groups = typeof selectedRegionGroups === 'function' ? selectedRegionGroups() : [];
+    if (!groups.length || !Array.isArray(userRegionGroups)) return;
+    const merged = [...userRegionGroups];
+    let changed = false;
+    for (const group of groups) {
+      const index = merged.findIndex(item => item.name.toLocaleLowerCase() === group.name.toLocaleLowerCase());
+      if (index < 0) { merged.push(group); changed = true; }
+      else if (JSON.stringify(merged[index].regions) !== JSON.stringify(group.regions)) { merged[index] = group; changed = true; }
+    }
+    if (changed) saveUserRegionGroups(merged);
+  }
 
   function refreshAreaSummaryCities(selectedIds = new Set(selectedDatasetIds())) {
     refreshRegionGroupChoices(selectedIds);
@@ -2490,6 +2567,8 @@
     const summary = selectedAreaSummary();
     return {time_split: summary.time_split, breakdown: summary.breakdown, cities: summary.cities,
       ...(summary.main_cities ? {main_cities: true} : {}), ...(summary.postal_codes ? {postal_codes: true} : {}),
+      // (The groups of Regions only when there are some: a selection of before keeps its form.)
+      ...(summary.region_groups?.length ? {region_groups: summary.region_groups} : {}),
       ...(summary.postal_codes && summary.postal_map !== 'full' ? {postal_map: summary.postal_map} : {}),
       ...(summary.campaigns.length ? {campaigns: summary.campaigns} : {}),
       ...(summary.country_areas === false ? {country_areas: false} : {}), ...(summary.trends === false ? {trends: false} : {}),
@@ -13794,7 +13873,7 @@
         dataset_ids: value.auto_cdrs ? [] : value.dataset_ids},
       split: {aggregation_levels: value.aggregation_levels},
       areas: {country_areas: summary.country_areas !== false, breakdown: summary.breakdown, cities: summary.cities,
-        main_cities: Boolean(summary.main_cities)},
+        main_cities: Boolean(summary.main_cities), region_groups: summary.region_groups || []},
       trends: {trends: summary.trends !== false, campaigns: summary.campaigns, time_split: summary.time_split,
         areas: Array.isArray(summary.trend_cities) ? [summary.trend_breakdown, summary.trend_cities, Boolean(summary.trend_main_cities)] : null},
       nns: {nns_breakdown: nnsSignature(summary.nns_breakdown)},
@@ -13810,6 +13889,7 @@
     if (key.startsWith('context_filters.')) return (value.context_filters || {})[key.slice('context_filters.'.length)] || [];
     if (key === 'postal_map') return summary.postal_codes ? summary.postal_map : '';
     if (key === 'cities') return [summary.cities, Boolean(summary.main_cities)];
+    if (key === 'region_groups') return summary.region_groups || [];
     if (key === 'country_areas' || key === 'trends') return summary[key] !== false;
     if (key === 'trend_same') return !Array.isArray(summary.trend_cities);
     if (key === 'nns_breakdown') return Boolean(summary.nns_breakdown);
@@ -14183,6 +14263,8 @@
     const section = configSections.get(key);
     const block = CONFIG_BLOCKS[key];
     if (!section || !block || !configDialog || !configDialogBody || editingSavedScoring) return;
+    // (The groups of Regions of the user, offered in Country Areas.)
+    if (key === 'areas' && typeof loadUserRegionGroups === 'function') loadUserRegionGroups();
     if (configDialog.open) closeConfigBlock('cancel');
     for (const selector of savedScoringSelectors) selector.open = false;
     calculateWhenReady = false;
@@ -14224,6 +14306,10 @@
       applySavedCalculationSelection(before.selection);
       scheduleSelectionSave();
       scheduleAutoCdrRefresh({delay: 0});
+    }
+    if (action === 'apply' || action === 'calculate') {
+      // (The groups of Regions applied are offered in every scoring of the user.)
+      if (typeof rememberRegionGroups === 'function') rememberRegionGroups();
     }
     if (action === 'calculate') {
       calculateWhenReady = true;

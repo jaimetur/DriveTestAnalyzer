@@ -21580,6 +21580,25 @@ async def scoring_nns_filters_put(request: Request, user: SessionUser = Depends(
     return JSONResponse({'filters': kept})
 
 
+@app.get('/api/scoring/region-groups')
+def scoring_region_groups_get(user: SessionUser = Depends(current_user)) -> JSONResponse:
+    """The groups of Regions the user has made in the workspace, offered in step 4 (Country Areas) of every scoring."""
+    from src.modules.scoring.scoring_area_summary import load_region_groups
+    return JSONResponse({'region_groups': load_region_groups(scoring_repository(user), user.username)},
+                        headers={'Cache-Control': 'no-store'})
+
+
+@app.put('/api/scoring/region-groups')
+async def scoring_region_groups_put(request: Request, user: SessionUser = Depends(current_user)) -> JSONResponse:
+    """Keep the groups of Regions of the user (the whole list), so that every scoring of the workspace offers them."""
+    from src.modules.scoring.scoring_area_summary import save_region_groups
+    payload = await json_object(request)
+    task_repository = scoring_repository(user)
+    kept = await run_in_threadpool(save_region_groups, task_repository, user.username, payload.get('region_groups'))
+    task_repository.try_add_log(user.username, 'scoring_region_groups_saved', json.dumps({'region_groups': kept}))
+    return JSONResponse({'region_groups': kept})
+
+
 @app.put('/api/scoring/selection')
 def scoring_selection_put(
     payload: ScoringSelectionRequest,
