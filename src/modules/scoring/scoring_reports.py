@@ -58,6 +58,8 @@ _OPTION_DEFAULTS = {
     'gap': {'all_operators': True, 'individual': True, 'parts': True, 'profile': True},
     'points': {'stake': True, 'kpis': True, 'map': True, 'postal_map': True, 'vendors': True, 'site_types': True,
                'ran_vendors': True, 'site_classes': True, 'sites': True, 'stretches': True},
+    # The NNS Break-down ranks (an optional step: only for a Saved Scoring with it).
+    'nns': {'ranks': True},
     # The Route Comparison (an optional step: off unless chosen).
     'route_comparison': {'routes': False},
 }

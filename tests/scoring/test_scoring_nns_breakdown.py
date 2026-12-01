@@ -387,3 +387,44 @@ def test_the_ranks_count_the_areas_where_each_operator_is_first_second_and_so_on
     # Only the areas measured in every campaign: the M62, not measured in 26-Q2, is left out.
     common = rank_counts(rows, ['best'], {'NSA': ['26-Q2', '26-Q3']})
     assert {row['kind'] for row in common} == {'City'} and sum(row['best'].get(1, 0) for row in common if row['campaign'] == '26-Q3') == 2
+
+
+def test_the_ranks_go_to_the_powerpoint_one_slide_per_kind_with_a_chart_per_operator():
+    from pptx import Presentation
+
+    from src.modules.scoring.scoring_nns_breakdown import add_rank_slides, operator_ranks
+
+    def area(name, kind, points):
+        return [{'nr_mode': 'NSA', 'region': 'North', 'area': name, 'kind': kind, 'size': 'Big Cities' if kind == 'City' else 'Roads',
+                 'operator': operator, 'campaigns': {campaign: {'best': {'points': value}} for campaign, value in values.items()}}
+                for operator, values in points.items()]
+
+    breakdown = {'modes': [{'nr_mode': 'NSA', 'campaigns': ['UK_Q2_NSA_2026', 'UK_Q3_NSA_2026']}],
+                 'areas': [*area('Leeds', 'City', {'EE': {'UK_Q2_NSA_2026': 90, 'UK_Q3_NSA_2026': 80},
+                                                    'VF': {'UK_Q2_NSA_2026': 80, 'UK_Q3_NSA_2026': 85}}),
+                           *area('York', 'City', {'EE': {'UK_Q3_NSA_2026': 70}, 'VF': {'UK_Q3_NSA_2026': 60}}),
+                           *area('M62', 'Road', {'EE': {'UK_Q2_NSA_2026': 50, 'UK_Q3_NSA_2026': 50},
+                                                 'VF': {'UK_Q2_NSA_2026': 55, 'UK_Q3_NSA_2026': 45}})]}
+    ranks = operator_ranks(breakdown, 'NSA', 'best', 'City')
+    # York, not measured in UK_Q2, is left out of the cities compared.
+    assert ranks['areas'] == 1 and ranks['left_out'] == 1 and ranks['counts'][('VF', 'UK_Q3_NSA_2026')] == {1: 1}
+    presentation = Presentation()
+    presentation.slide_width = 12192000
+
+    def new_slide(deck, title, subtitle):
+        slide = deck.slides.add_slide(deck.slide_layouts[6])
+        slide.shapes.add_textbox(0, 0, 100, 100).text_frame.text = f'{title}|{subtitle}'
+        return slide
+
+    added = add_rank_slides(presentation, breakdown, 'best', operators=lambda name: name in {'EE', 'VF'},
+                            operator_colors={'VF': '#E60000'}, new_slide=new_slide, scoring_label='Best Network',
+                            focus=lambda name: name == 'VF')
+    assert added == 2
+    titles = [slide.shapes[0].text_frame.text for slide in presentation.slides]
+    assert titles[0].startswith('NNS Break-down — Rank of each operator in the cities|Best Network · 1 cities measured in every campaign (1 left out)')
+    assert titles[1].startswith('NNS Break-down — Rank of each operator in the connecting roads')
+    charts = [shape for shape in presentation.slides[0].shapes if shape.has_chart]
+    # A native stacked chart per operator, the Focus operators first; its series the ranks, its categories the campaigns.
+    assert [shape.name for shape in charts] == ['NNS Ranks — VF', 'NNS Ranks — EE']
+    assert [series.name for series in charts[0].chart.series] == ['Rank 1', 'Rank 2']
+    assert list(charts[0].chart.plots[0].categories) == ['26-Q2', '26-Q3']

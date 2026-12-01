@@ -25,6 +25,8 @@
   const TREND_OPTIONS = [['trend', 'Scoring Trend (two campaigns or more)'], ['areas', 'National & Country Areas Trends']];
   // The Route Comparison, an optional step: off unless chosen.
   const ROUTE_OPTIONS = [['routes', 'Where two campaigns drove (one slide per operator)']];
+  // The NNS Break-down ranks, an optional step: for a Saved Scoring with it.
+  const NNS_OPTIONS = [['ranks', 'Rank of each operator in the cities and in the connecting roads']];
   const POINTS_OPTIONS = [
     ['stake', 'Where the points go'], ['kpis', 'Points lost per KPI'], ['map', 'Points lost per City / Region map, by points and per 1,000 tests'],
     ['postal_map', 'Points lost per Postal Code map (Saved Scorings with Postal Codes)'], ['vendors', 'Points lost per Vendor'],
@@ -79,6 +81,7 @@
       gap: {all_operators: true, individual: true, parts: true, profile: true},
       points: {stake: true, kpis: true, map: true, postal_map: true, vendors: true, site_types: true, ran_vendors: true, site_classes: true, sites: true,
         stretches: true},
+      nns: {ranks: true},
       route_comparison: {routes: false},
     };
   }
@@ -423,7 +426,8 @@
     );
     // (The individual GAP comparisons of the PowerPoint and Word are those of the Focus operators of the Operator Maps.)
     const gap = group('GAP Analysis', GAP_OPTIONS, 'gap');
-    body.append(gap, group('Points Lost', POINTS_OPTIONS, 'points'), group('Route Comparison', ROUTE_OPTIONS, 'route_comparison'));
+    body.append(gap, group('Points Lost', POINTS_OPTIONS, 'points'), group('NNS Break-down', NNS_OPTIONS, 'nns'),
+      group('Route Comparison', ROUTE_OPTIONS, 'route_comparison'));
     panel.append(body);
     return panel;
   }

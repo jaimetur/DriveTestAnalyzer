@@ -1445,10 +1445,13 @@
     }
     const operators = [...new Set(rows.map(row => row.operator))]
       .filter(nnsOperatorChosen)
-      .sort((left, right) => String(left).localeCompare(String(right)));
+      // (The Focus operators first: side by side when the cards go two per row.)
+      .sort((left, right) => Number(nnsFocusOperator(right)) - Number(nnsFocusOperator(left)) || String(left).localeCompare(String(right)));
     const totalOf = (operator, campaign) => Object.values(counts.get(`${operator}|${campaign}`) || {}).reduce((sum, value) => sum + value, 0);
     const tallest = Math.max(1, ...operators.flatMap(operator => campaigns.map(campaign => totalOf(operator, campaign))));
+    // Every operator on one row (up to four; two per row on a narrow window).
     const grid = el('div', 'scoring-nns-rank-grid');
+    grid.style.setProperty('--nns-rank-columns', String(Math.max(1, Math.min(4, operators.length))));
     for (const operator of operators) {
       const card = el('article', 'scoring-nns-rank-card');
       const color = safeHexColor(operatorGroups.find(group => String(group.canonical).trim() === canonicalOperatorName(operator))?.color) || '#334e68';
@@ -1549,7 +1552,9 @@
     // (Drawn before the rest of the result: its Saved Scoring is that of the payload.)
     const savedScoringId = savedScoringIdOf(payload?.saved_scoring || {}) || currentResultsSavedScoringId || '';
     const excelIcon = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11.5 2H5.5A1.5 1.5 0 0 0 4 3.5v13A1.5 1.5 0 0 0 5.5 18h9a1.5 1.5 0 0 0 1.5-1.5V6.5z"/><path d="M11.5 2v4.5H16"/><path d="M10 9.5v5.5M7.6 12.6 10 15l2.4-2.4"/></svg>';
-    // The scoring chosen here on its own, or Best Network and Most Reliable side by side in one workbook.
+    // The scoring chosen here on its own, or Best Network and Most Reliable side by side in one workbook (above the
+    // table of the areas, which is what they export).
+    const exportLinks = el('div', 'scoring-nns-exports');
     const scoringName = nnsScoring === 'reliable' ? 'Most Reliable' : 'Best Network';
     for (const [value, text, title] of [
       [nnsScoring === 'reliable' ? 'most_reliable' : 'best_network', `Export ${scoringName} to Excel`,
@@ -1560,7 +1565,7 @@
       exportLink.href = `/scoring/saved-scorings/${encodeURIComponent(savedScoringId)}/export/nns?scoring=${value}`;
       exportLink.title = title;
       exportLink.innerHTML = `${excelIcon}<span>${text}</span>`;
-      controls.append(exportLink);
+      exportLinks.append(exportLink);
     }
     head.append(facts, controls);
     const points = value => value && Number.isFinite(Number(value.points)) ? value : null;
@@ -1749,7 +1754,7 @@
     }
     table.append(thead, tbody);
     wrap.append(table);
-    areasBox.append(wrap);
+    areasBox.append(exportLinks, wrap);
     const ranksBox = nnsRanksSection(modeAreas.filter(row => matches(row, 'operator')), campaigns, campaignLabel, el, section);
     // The GAP of each Region (and of all the chosen ones) to #1: the weighted GAPs of its areas summed, per operator.
     const totals = (nns.gap_totals || []).filter(row => row.nr_mode === nnsMode);

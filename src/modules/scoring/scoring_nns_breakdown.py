@@ -1070,3 +1070,163 @@ def of_kind(frames: dict[str, pd.DataFrame], kind: str) -> dict[str, pd.DataFram
         if mask.any():
             chosen[name] = frame[mask]
     return chosen
+
+
+# The colours of the ranks, from the best to the worst (as the tab draws them).
+RANK_COLORS = ('#0F7B5A', '#9FD3B9', '#F6BD4F', '#E5533D')
+_RANK_EXTRA = ('#C9CED6', '#F39A6B', '#B7C7E6', '#D9B6E3', '#A8B3BF', '#F2C4A8')
+
+
+def rank_colors(count: int) -> list[str]:
+    """The colour of each rank, from the best (dark green) to the worst (red), for any number of operators."""
+    if count <= 1:
+        return [RANK_COLORS[0]]
+    if count == 2:
+        return [RANK_COLORS[0], RANK_COLORS[3]]
+    if count == 3:
+        return [RANK_COLORS[0], RANK_COLORS[2], RANK_COLORS[3]]
+    return [*RANK_COLORS[:3], *(_RANK_EXTRA[index % len(_RANK_EXTRA)] for index in range(count - 4)), RANK_COLORS[3]]
+
+
+def operator_ranks(breakdown: dict[str, Any], nr_mode: str, scoring: str, kind: str | None = None) -> dict[str, Any]:
+    """The ranks of each operator in the areas of an NR Mode (of one kind: City or Road), campaign by campaign, among the
+    areas measured in every campaign: ``campaigns``, ``operators``, ``ranks`` (how many), ``counts`` ({(operator,
+    campaign): {rank: areas}}), ``areas`` (the areas compared) and ``left_out`` (those not measured in every campaign)."""
+    mode = next((item for item in breakdown.get('modes') or [] if item.get('nr_mode') == nr_mode), {})
+    campaigns = list(mode.get('campaigns') or [])
+    rows = [row for row in breakdown.get('areas') or []
+            if row.get('nr_mode') == nr_mode and (kind is None or row.get('kind') == kind)]
+    every = {(row['region'], row['area']) for row in rows}
+    counted = rank_counts(rows, [scoring], {nr_mode: campaigns})
+    counts: dict[tuple[str, str], dict[int, int]] = {}
+    for entry in counted:
+        target = counts.setdefault((entry['operator'], entry['campaign']), {})
+        for rank, value in entry[scoring].items():
+            target[rank] = target.get(rank, 0) + value
+    compared = {(row['region'], row['area']) for row in rows
+                if all(any(_value(((other.get('campaigns') or {}).get(campaign) or {}).get(scoring)) is not None
+                           for other in rows if (other['region'], other['area']) == (row['region'], row['area']))
+                       for campaign in campaigns)}
+    operators = operator_order({row['operator'] for row in rows})
+    sizes = {}
+    for row in rows:
+        sizes.setdefault((row['region'], row['area']), set()).add(row['operator'])
+    return {'campaigns': campaigns, 'operators': operators, 'counts': counts,
+            'ranks': max([len(names) for names in sizes.values()] + [1]), 'areas': len(compared),
+            'left_out': len(every) - len(compared)}
+
+
+def add_rank_slides(presentation: Any, breakdown: dict[str, Any] | None, scoring: str, *, operators: Any,
+                    operator_colors: dict[str, str], new_slide: Any, scoring_label: str, max_per_slide: int = 4,
+                    focus: Any = None) -> int:
+    """The ranks of each operator in the cities and in the connecting roads, campaign by campaign (the chart of the NNS
+    Break-down tab): one slide per NR Mode and kind, a card per operator (``operators(name)`` chooses them, the Focus
+    operators first), with a native stacked column chart. Returns how many slides were added."""
+    if not breakdown or not breakdown.get('areas'):
+        return 0
+    from pptx.chart.data import CategoryChartData
+    from pptx.dml.color import RGBColor
+    from pptx.enum.chart import XL_CHART_TYPE, XL_DATA_LABEL_POSITION, XL_LEGEND_POSITION
+    from pptx.enum.text import PP_ALIGN
+    from pptx.util import Inches, Pt
+
+    from src.modules.cdr.column_names import format_campaign
+    from src.modules.scoring.scoring_insight_slides import _FONT, _box, _rgb
+
+    def text(slide: Any, left: float, top: float, width: float, height: float, value: str, size: int, *, bold: bool = False,
+             color: str = '#1F2937', align: Any = None) -> None:
+        frame = slide.shapes.add_textbox(Inches(left), Inches(top), Inches(width), Inches(height)).text_frame
+        frame.word_wrap = True
+        paragraph = frame.paragraphs[0]
+        if align is not None:
+            paragraph.alignment = align
+        run = paragraph.add_run()
+        run.text = value
+        run.font.name, run.font.size, run.font.bold = _FONT, Pt(size), bold
+        run.font.color.rgb = _rgb(color)
+
+    added = 0
+    for mode in breakdown.get('modes') or []:
+        nr_mode = mode.get('nr_mode')
+        for kind, kind_label in ((CITY_KIND, 'cities'), (ROAD_KIND, 'connecting roads')):
+            ranks = operator_ranks(breakdown, nr_mode, scoring, kind)
+            if not ranks['areas'] or len(ranks['campaigns']) < 1:
+                continue
+            # (The Focus operators first.)
+            chosen = sorted((name for name in ranks['operators'] if operators(name)),
+                            key=lambda name: not (focus(name) if focus else False))
+            if not chosen:
+                continue
+            colors = rank_colors(ranks['ranks'])
+            # (Each campaign as the tab names it: its NR Mode is that of the slide.)
+            labels = [re.sub(r'-(?:NSA|SA)$', '', format_campaign(value) or value) for value in ranks['campaigns']]
+            for start in range(0, len(chosen), max_per_slide):
+                page = chosen[start:start + max_per_slide]
+                subtitle = ' · '.join(filter(None, [
+                    scoring_label, nr_mode if len(breakdown.get('modes') or []) > 1 else '',
+                    f"{ranks['areas']} {kind_label} measured in every campaign"
+                    + (f" ({ranks['left_out']} left out)" if ranks['left_out'] else '')]))
+                slide = new_slide(presentation, f'NNS Break-down — Rank of each operator in the {kind_label}', subtitle)
+                # The legend: rank 1 (best) … rank n (worst).
+                left = .45
+                text(slide, left, 1.3, 1.2, .3, 'City rank:' if kind == CITY_KIND else 'Road rank:', 10, bold=True, color='#475569')
+                left += 1.2
+                for rank in range(1, ranks['ranks'] + 1):
+                    _box(slide, left, 1.38, .18, .18, colors[rank - 1])
+                    name = f"Rank {rank}{' (best)' if rank == 1 else ' (worst)' if rank == ranks['ranks'] else ''}"
+                    text(slide, left + .22, 1.3, 1.6, .3, name, 10, color='#475569')
+                    left += 1.75
+                width = (12.45 - (len(page) - 1) * .25) / len(page)
+                for index, operator in enumerate(page):
+                    x = .45 + index * (width + .25)
+                    color = operator_colors.get(operator) or '#334E68'
+                    _box(slide, x, 1.8, width, .45, color)
+                    channels = [int(color.lstrip('#')[position:position + 2], 16) for position in (0, 2, 4)]
+                    ink = '#111827' if sum(channel * weight for channel, weight in zip(channels, (.299, .587, .114))) > 150 else '#FFFFFF'
+                    text(slide, x + .12, 1.83, width - .2, .4, operator, 15, bold=True, color=ink)
+                    data = CategoryChartData()
+                    data.categories = labels
+                    for rank in range(1, ranks['ranks'] + 1):
+                        data.add_series(f'Rank {rank}', [ranks['counts'].get((operator, campaign), {}).get(rank, 0)
+                                                         for campaign in ranks['campaigns']])
+                    shape = slide.shapes.add_chart(XL_CHART_TYPE.COLUMN_STACKED, Inches(x), Inches(2.3), Inches(width),
+                                                   Inches(4.0), data)
+                    shape.name = f'NNS Ranks — {operator}'
+                    chart = shape.chart
+                    chart.has_legend = False
+                    chart.font.name, chart.font.size = _FONT, Pt(10)
+                    plot = chart.plots[0]
+                    plot.gap_width = 45
+                    plot.overlap = 100
+                    plot.has_data_labels = True
+                    labels_format = plot.data_labels
+                    labels_format.number_format, labels_format.number_format_is_linked = '0;;;', False
+                    labels_format.position = XL_DATA_LABEL_POSITION.CENTER
+                    labels_format.font.size, labels_format.font.bold = Pt(11), True
+                    for rank, series in enumerate(chart.series, start=1):
+                        series.format.fill.solid()
+                        series.format.fill.fore_color.rgb = _rgb(colors[rank - 1])
+                        series.format.line.color.rgb = RGBColor.from_string('FFFFFF')
+                        series.format.line.width = Pt(.5)
+                        series.data_labels.font.color.rgb = _rgb('#FFFFFF' if rank in (1, ranks['ranks']) else '#1F2937')
+                    value_axis = chart.value_axis
+                    value_axis.visible = False
+                    value_axis.has_major_gridlines = False
+                    value_axis.maximum_scale = max(1, max(sum(ranks['counts'].get((name, campaign), {}).values())
+                                                          for name in chosen for campaign in ranks['campaigns']))
+                    chart.category_axis.tick_labels.font.size = Pt(10)
+                    chart.category_axis.format.line.color.rgb = _rgb('#CBD5E1')
+                    first, last = ranks['campaigns'][0], ranks['campaigns'][-1]
+                    if first != last:
+                        top = lambda campaign: sum(ranks['counts'].get((operator, campaign), {}).get(rank, 0) for rank in (1, 2))
+                        bottom = lambda campaign: ranks['counts'].get((operator, campaign), {}).get(ranks['ranks'], 0)
+                        _box(slide, x, 6.4, .06, .4, color)
+                        text(slide, x + .12, 6.4, width - .15, .4,
+                             f"Rank (1+2): {top(first)} → {top(last)}     Rank ({ranks['ranks']}): {bottom(first)} → {bottom(last)}",
+                             11, bold=True)
+                text(slide, .45, 6.95, 12.4, .3,
+                     f'In how many {kind_label} each operator is 1st, 2nd… by its {scoring_label} points in each campaign; '
+                     'operators with the same points share the rank; only the areas measured in every campaign.', 8,
+                     color='#64748B')
+                added += 1
+    return added

@@ -61,6 +61,9 @@ EXPORT_PANELS: tuple[tuple[str, str, tuple[tuple[str, str, str], ...]], ...] = (
         ('site_classes', 'Points lost per site type (Legacy, eMOCN, NNS)', FOCUS_OPERATORS),
         ('sites', 'Sites to review', FOCUS_OPERATORS),
         ('stretches', 'Route stretches', FOCUS_OPERATORS))),
+    # The NNS Break-down tab (an optional step): its ranks per operator, exported when the Saved Scoring has it.
+    ('nns', 'NNS Break-down', (
+        ('ranks', 'Rank of each operator in the cities and in the connecting roads, campaign by campaign', FOCUS_OPERATORS),)),
     # The Route Comparison tab (an optional step, see scoring_route_comparison): exported when the Saved Scoring has it on.
     ('route_comparison', 'Route Comparison', (
         ('routes', 'Where two campaigns drove (one slide per operator)', FOCUS_OPERATORS),)),

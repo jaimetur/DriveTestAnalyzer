@@ -516,15 +516,18 @@
   .scoring-nns-export:hover { background: #0f766e; color: #fff; }
   .scoring-nns-export svg { width: 1rem; height: 1rem; }
   .scoring-nns-section { margin-bottom: 1.2rem; }
+  .scoring-nns-exports { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; margin: 0 0 .6rem; }
   /* The ranks of each operator in the areas, campaign by campaign: a card per operator, a stacked bar per campaign. */
   .scoring-nns-rank-legend { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1.2rem; margin: .2rem 0 .8rem; font-size: .9rem; color: #475569; }
   .scoring-nns-rank-legend-title { font-weight: 700; }
   .scoring-nns-rank-legend-item { display: inline-flex; align-items: center; gap: .4rem; }
   .scoring-nns-rank-legend-item i { width: .95rem; height: .95rem; border-radius: 3px; }
-  .scoring-nns-rank-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: 1rem; }
+  .scoring-nns-rank-grid { display: grid; grid-template-columns: repeat(var(--nns-rank-columns, 4), minmax(0, 1fr)); gap: 1rem; }
+  @media (max-width: 1100px) { .scoring-nns-rank-grid { grid-template-columns: repeat(min(2, var(--nns-rank-columns, 2)), minmax(0, 1fr)); } }
+  @media (max-width: 640px) { .scoring-nns-rank-grid { grid-template-columns: minmax(0, 1fr); } }
   .scoring-nns-rank-card { display: grid; grid-template-rows: auto 1fr auto; min-width: 0; border: 1px solid #e2e6ec; border-radius: 12px; overflow: hidden; background: #fff; }
   .scoring-nns-rank-title { margin: 0; padding: .65rem .9rem; font-size: 1.25rem; font-weight: 800; }
-  .scoring-nns-rank-bars { display: flex; gap: .8rem; padding: 1rem 1rem .5rem; min-height: 24rem; }
+  .scoring-nns-rank-bars { display: flex; gap: .6rem; padding: 1rem .8rem .5rem; min-height: 24rem; }
   .scoring-nns-rank-column { display: grid; grid-template-rows: 1fr auto; flex: 1 1 0; min-width: 0; gap: .3rem; }
   .scoring-nns-rank-plot { display: flex; align-items: flex-end; border-bottom: 1px solid #cbd5e1; }
   .scoring-nns-rank-stack { display: flex; flex-direction: column; width: 100%; min-height: 2px; }
