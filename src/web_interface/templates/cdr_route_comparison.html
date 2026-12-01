@@ -25,6 +25,11 @@
   .cdr-route-tips :is(th, td) { padding: .3rem .8rem .3rem 0; border-bottom: 1px solid #eef2f6; text-align: left; }
   .cdr-route-tips th { font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; color: #64748b; }
   .cdr-route-exports { display: flex; gap: .5rem; }
+  /* The settings of the comparison: a subpanel of their own, with a line of the colour of the module on its left. */
+  .cdr-route-settings { display: grid; gap: .6rem; padding: .9rem 1rem; border: 1px solid #dbe5f0; border-left: 5px solid #1f5fbf; border-radius: 14px; background: #f8fbff; }
+  .cdr-route-settings-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .3rem 1rem; }
+  .cdr-route-settings-head h3 { margin: 0; font-size: 1rem; color: #1f5fbf; }
+  .cdr-route-settings-head span { font-size: .78rem; color: #64748b; }
   /* (The buttons of the comparison keep their light look, on hover too: the page has none of the dark buttons of the
      analysis of one CDR.) */
   .cdr-route-panel button.cdr-route-chip:hover { background: #f1f5f9; }
@@ -52,28 +57,31 @@
         <button type="button" data-cdr-route-export="word" title="The comparison shown, a page per operator chosen">Word</button>
       </div>
     </div>
-    <div class="cdr-route-options" data-cdr-route-options>
-      {% for key, label, hint in [('near', 'Same road within', 'Cells away still the same road · 1 ≈ 250 m'), ('loose_cells', 'Loose cells: fewer than', 'Shorter loose stretches are ignored · 4 ≈ 1 km · 0 = off'), ('loose_distance', 'Loose cells: within', 'Only this close to the other route · 2 ≈ 500 m')] %}
-      {% set default, low, high = route_option_ranges[key] %}
-      <label>{{ label }}
-        <input type="number" min="{{ low }}" max="{{ high }}" step="1" value="{{ default }}" data-cdr-route-option="{{ key }}" data-default="{{ default }}">
-        <small>{{ hint }}</small>
-      </label>
-      {% endfor %}
-    </div>
-    <details class="cdr-route-help">
-      <summary>Tips to reduce the noise</summary>
-      <table class="cdr-route-tips">
-        <thead><tr><th>You see</th><th>Change</th></tr></thead>
-        <tbody>
-          <tr><td>Coloured dots on grey roads</td><td><b>Loose cells: fewer than</b> → 6–8</td></tr>
-          <tr><td>Coloured dashes beside the road</td><td><b>Loose cells: within</b> → 3</td></tr>
-          <tr><td>Gaps on motorways</td><td><b>Same road within</b> → 2</td></tr>
-          <tr><td>A noisy map overall</td><td><b>Cell size</b> → 500 m</td></tr>
-          <tr><td>You want every detour</td><td>1 · 0 · 0</td></tr>
-        </tbody>
-      </table>
-    </details>
+    <section class="cdr-route-settings" aria-labelledby="cdr-route-settings-title">
+      <div class="cdr-route-settings-head"><h3 id="cdr-route-settings-title">Settings · Same road or another route</h3><span>In cells of the chosen Cell size</span></div>
+      <div class="cdr-route-options" data-cdr-route-options>
+        {% for key, label, hint in [('near', 'Same road within', 'Cells away still the same road · 1 ≈ 250 m'), ('loose_cells', 'Loose cells: fewer than', 'Shorter loose stretches are ignored · 4 ≈ 1 km · 0 = off'), ('loose_distance', 'Loose cells: within', 'Only this close to the other route · 2 ≈ 500 m')] %}
+        {% set default, low, high = route_option_ranges[key] %}
+        <label>{{ label }}
+          <input type="number" min="{{ low }}" max="{{ high }}" step="1" value="{{ default }}" data-cdr-route-option="{{ key }}" data-default="{{ default }}">
+          <small>{{ hint }}</small>
+        </label>
+        {% endfor %}
+      </div>
+      <details class="cdr-route-help">
+        <summary>Tips to reduce the noise</summary>
+        <table class="cdr-route-tips">
+          <thead><tr><th>You see</th><th>Change</th></tr></thead>
+          <tbody>
+            <tr><td>Coloured dots on grey roads</td><td><b>Loose cells: fewer than</b> → 6–8</td></tr>
+            <tr><td>Coloured dashes beside the road</td><td><b>Loose cells: within</b> → 3</td></tr>
+            <tr><td>Gaps on motorways</td><td><b>Same road within</b> → 2</td></tr>
+            <tr><td>A noisy map overall</td><td><b>Cell size</b> → 500 m</td></tr>
+            <tr><td>You want every detour</td><td>1 · 0 · 0</td></tr>
+          </tbody>
+        </table>
+      </details>
+    </section>
     <section data-cdr-route-section></section>
   </article>
 </section>
