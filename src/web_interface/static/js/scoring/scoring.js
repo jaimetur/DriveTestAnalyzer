@@ -1374,6 +1374,113 @@
   let nnsMode = '';
   // The filters of the table of cities and connecting roads (empty: every value).
   const nnsFilters = {region: '', area: '', size: '', operator: ''};
+  // The colours of the ranks, from the best (dark green) to the worst (red), for any number of operators.
+  function nnsRankColors(count) {
+    const best = '#0f7b5a', second = '#9fd3b9', third = '#f6bd4f', worst = '#e5533d';
+    if (count <= 1) return [best];
+    if (count === 2) return [best, worst];
+    if (count === 3) return [best, third, worst];
+    // (More than four operators: shades between the third and the worst.)
+    const extra = ['#c9ced6', '#f39a6b', '#b7c7e6', '#d9b6e3', '#a8b3bf', '#f2c4a8'];
+    return [best, second, third, ...Array.from({length: count - 4}, (_value, index) => extra[index % extra.length]), worst];
+  }
+
+  // In how many areas each operator is 1st, 2nd, 3rd… in each campaign (by its points in the scoring chosen; operators
+  // with the same points share the rank), operator by operator, for the areas the filters leave (the operator filter
+  // aside: an area is ranked among all its operators).
+  function nnsRanksSection(rows, campaigns, campaignLabel, el, section) {
+    const box = section(`${nnsScoring === 'reliable' ? 'Most Reliable' : 'Best Network'} rank of each operator in the areas, campaign by campaign`,
+      'In how many areas (cities, roads) each operator is 1st, 2nd, 3rd… by its points in each campaign; operators with the same points share the rank. Filter by Kind or Size (Roads, Big Cities…) to see them apart.');
+    const byArea = new Map();
+    for (const row of rows) {
+      const key = `${row.region}|${row.area}`;
+      if (!byArea.has(key)) byArea.set(key, []);
+      byArea.get(key).push(row);
+    }
+    const counts = new Map();
+    let ranks = 1;
+    for (const areaRows of byArea.values()) {
+      ranks = Math.max(ranks, areaRows.length);
+      for (const campaign of campaigns) {
+        const scored = areaRows.map(row => [row.operator, Number(((row.campaigns || {})[campaign] || {})[nnsScoring]?.points)])
+          .filter(([, points]) => Number.isFinite(points)).map(([operator, points]) => [operator, Math.round(points * 100) / 100]);
+        for (const [operator, points] of scored) {
+          const rank = 1 + scored.filter(([, other]) => other > points).length;
+          const key = `${operator}|${campaign}`;
+          if (!counts.has(key)) counts.set(key, {});
+          counts.get(key)[rank] = (counts.get(key)[rank] || 0) + 1;
+        }
+      }
+    }
+    const colors = nnsRankColors(ranks);
+    const rankName = rank => `Rank ${rank}${rank === 1 ? ' (best)' : rank === ranks ? ' (worst)' : ''}`;
+    const legend = el('div', 'scoring-nns-rank-legend');
+    legend.append(el('span', 'scoring-nns-rank-legend-title', 'Area rank:'));
+    for (let rank = 1; rank <= ranks; rank += 1) {
+      const item = el('span', 'scoring-nns-rank-legend-item');
+      const swatch = el('i');
+      swatch.style.background = colors[rank - 1];
+      item.append(swatch, el('span', '', rankName(rank)));
+      legend.append(item);
+    }
+    const operators = [...new Set(rows.map(row => row.operator))]
+      .filter(operator => !nnsFilters.operator || String(operator) === nnsFilters.operator)
+      .sort((left, right) => String(left).localeCompare(String(right)));
+    const totalOf = (operator, campaign) => Object.values(counts.get(`${operator}|${campaign}`) || {}).reduce((sum, value) => sum + value, 0);
+    const tallest = Math.max(1, ...operators.flatMap(operator => campaigns.map(campaign => totalOf(operator, campaign))));
+    const grid = el('div', 'scoring-nns-rank-grid');
+    for (const operator of operators) {
+      const card = el('article', 'scoring-nns-rank-card');
+      const color = safeHexColor(operatorGroups.find(group => String(group.canonical).trim() === canonicalOperatorName(operator))?.color) || '#334e68';
+      const title = el('h5', 'scoring-nns-rank-title', operator);
+      title.style.background = color;
+      title.style.color = readableTextColor(color);
+      const bars = el('div', 'scoring-nns-rank-bars');
+      for (const campaign of campaigns) {
+        const column = el('div', 'scoring-nns-rank-column');
+        const total = totalOf(operator, campaign);
+        const stack = el('div', 'scoring-nns-rank-stack');
+        stack.style.height = `${(total / tallest) * 100}%`;
+        const values = counts.get(`${operator}|${campaign}`) || {};
+        for (let rank = 1; rank <= ranks; rank += 1) {
+          const value = values[rank] || 0;
+          if (!value) continue;
+          const segment = el('div', 'scoring-nns-rank-segment', value);
+          segment.style.flexGrow = String(value);
+          segment.style.background = colors[rank - 1];
+          segment.style.color = readableTextColor(colors[rank - 1]);
+          segment.title = `${operator}, ${campaignLabel(campaign)}: ${rankName(rank)} in ${value} of ${total} areas`;
+          if (value / tallest < .05) segment.classList.add('is-thin');
+          stack.append(segment);
+        }
+        const plot = el('div', 'scoring-nns-rank-plot');
+        plot.append(stack);
+        column.append(plot, el('span', 'scoring-nns-rank-campaign', campaignLabel(campaign)));
+        bars.append(column);
+      }
+      card.append(title, bars);
+      // From the first campaign to the latest: the areas where it is among the two best, and where it is the worst.
+      const first = campaigns[0];
+      const last = campaigns[campaigns.length - 1];
+      if (first && last && first !== last) {
+        const top = campaign => [1, 2].reduce((sum, rank) => sum + ((counts.get(`${operator}|${campaign}`) || {})[rank] || 0), 0);
+        const bottom = campaign => (counts.get(`${operator}|${campaign}`) || {})[ranks] || 0;
+        const footer = el('div', 'scoring-nns-rank-footer');
+        footer.style.borderLeftColor = color;
+        footer.append(el('span', '', `Rank (1+2): ${top(first)} → ${top(last)}`), el('span', '', `Rank (${ranks}): ${bottom(first)} → ${bottom(last)}`));
+        footer.title = `From ${campaignLabel(first)} to ${campaignLabel(last)}: the areas where ${operator} is among the two best, and those where it is the worst.`;
+        card.append(footer);
+      }
+      grid.append(card);
+    }
+    if (!operators.length || !byArea.size) {
+      box.append(el('div', 'scoring-empty', 'No area matches these filters.'));
+      return box;
+    }
+    box.append(legend, grid);
+    return box;
+  }
+
   function renderNnsBreakdown(pane, payload) {
     if (!pane) return;
     const nns = payload?.nns_breakdown;
@@ -1416,7 +1523,7 @@
       return wrap;
     };
     controls.append(choice('Scoring', [['best', 'Best Network'], ['reliable', 'Most Reliable']], nnsScoring, value => { nnsScoring = value; }));
-    if (modes.length > 1) controls.append(choice('NR Mode', modes.map(item => [item.nr_mode, item.nr_mode]), nnsMode, value => { nnsMode = value; }));
+
     // (Drawn before the rest of the result: its Saved Scoring is that of the payload.)
     const savedScoringId = savedScoringIdOf(payload?.saved_scoring || {}) || currentResultsSavedScoringId || '';
     const excelIcon = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11.5 2H5.5A1.5 1.5 0 0 0 4 3.5v13A1.5 1.5 0 0 0 5.5 18h9a1.5 1.5 0 0 0 1.5-1.5V6.5z"/><path d="M11.5 2v4.5H16"/><path d="M10 9.5v5.5M7.6 12.6 10 15l2.4-2.4"/></svg>';
@@ -1455,11 +1562,13 @@
     // Cities and connecting roads.
     const campaigns = mode.campaigns || [];
     const modeAreas = (nns.areas || []).filter(row => row.nr_mode === nnsMode);
-    // Filters by Region, area, size and operator: each lists the values left by the others.
-    const filterKeys = ['region', 'area', 'size', 'operator'];
+    // Filters by Region, kind (City, Road), size, area and operator: each lists the values left by the others.
+    const filterKeys = ['region', 'kind', 'size', 'area', 'operator'];
     const matches = (row, except) => filterKeys.every(key => key === except || !nnsFilters[key] || String(row[key]) === nnsFilters[key]);
     const filterBar = el('div', 'scoring-nns-filters');
-    for (const [key, label] of [['region', 'Region'], ['area', 'Area'], ['size', 'Size'], ['operator', 'Operator']]) {
+    // (The NR Mode first: the areas and their ranks are those of one NR Mode.)
+    if (modes.length > 1) filterBar.append(choice('NR Mode', modes.map(item => [item.nr_mode, item.nr_mode]), nnsMode, value => { nnsMode = value; }));
+    for (const [key, label] of [['region', 'Region'], ['kind', 'Kind'], ['size', 'Size'], ['area', 'Area'], ['operator', 'Operator']]) {
       const values = [...new Set(modeAreas.filter(row => matches(row, key)).map(row => String(row[key] ?? '')).filter(Boolean))]
         .sort((left, right) => left.localeCompare(right, undefined, {numeric: true}));
       if (nnsFilters[key] && !values.includes(nnsFilters[key])) nnsFilters[key] = '';
@@ -1594,7 +1703,8 @@
     }
     table.append(thead, tbody);
     wrap.append(table);
-    areasBox.append(filterBar, wrap);
+    areasBox.append(wrap);
+    const ranksBox = nnsRanksSection(modeAreas.filter(row => matches(row, 'operator')), campaigns, campaignLabel, el, section);
     // The GAP of each Region (and of all the chosen ones) to #1: the weighted GAPs of its areas summed, per operator.
     const totals = (nns.gap_totals || []).filter(row => row.nr_mode === nnsMode);
     const gapBox = section(`GAP to #1 of each Region, ${campaignLabel(latest) || 'latest campaign'}`,
@@ -1672,7 +1782,8 @@
     const warnings = (nns.warnings || []).filter(Boolean);
     const nodes = [head];
     if (warnings.length) nodes.push(el('p', 'scoring-note scoring-nns-warning', warnings.join(' ')));
-    nodes.push(areasBox);
+    // (The filters choose the areas of the ranks and of the table below them.)
+    nodes.push(filterBar, ranksBox, areasBox);
     if (totals.length) nodes.push(gapBox);
     nodes.push(scenarioBox);
     pane.replaceChildren(...nodes);

@@ -200,7 +200,15 @@ def test_a_saved_scoring_with_the_nns_breakdown_scores_each_area_and_exports_it(
     reliable = client.get(f"/scoring/saved-scorings/{saved['id']}/export/nns", params={'scoring': 'most_reliable'})
     assert reliable.headers['content-disposition'].endswith('-nns-breakdown-most_reliable.xlsx"')
     book = load_workbook(BytesIO(response.content))
-    assert book.sheetnames == ['Areas', 'GAP Totals', 'Sites', 'Scenarios', 'Projection', 'About']
+    assert book.sheetnames == ['Areas', 'GAP Totals', 'Sites', 'Scenarios', 'Ranks', 'Projection', 'About']
+    # Ranks: in how many areas each operator is 1st, 2nd… per NR Mode, Region, Kind and Size (filterable columns).
+    ranks = list(book['Ranks'].values)
+    assert list(ranks[0][:7]) == ['NR Mode', 'Region', 'Kind', 'Size', 'Campaign', 'Operator', 'Areas']
+    rank_columns = [index for index, name in enumerate(ranks[0]) if 'rank' in str(name)]
+    # Each row counts its areas once per scoring: its ranks add up to its areas.
+    for row in ranks[1:]:
+        per_scoring = len(rank_columns) // 2 if any('Most Reliable' in str(ranks[0][index]) for index in rank_columns) else len(rank_columns)
+        assert sum(row[index] or 0 for index in rank_columns[:per_scoring]) <= row[6]
     # Three header rows: each campaign in a band of its own colour, its Tests then the scoring chosen in the tab.
     areas = book['Areas']
     bands, parts, header = ([cell.value for cell in areas[row]] for row in (1, 2, 3))
@@ -355,3 +363,24 @@ def test_the_areas_sheet_shows_the_position_of_each_operator_beside_its_points()
     assert {name: row[second] for name, row in cities.items()} == {'EE': 3, 'O2': 1, 'VF': 1}
     assert {name: row[second] for name, row in region.items()} == {'VF': 1, 'O2': 2, 'EE': 3}
     assert all(row[8] is None and row[second] is None for row in rows if row[3] == 'Adjustment')
+
+
+
+def test_the_ranks_count_the_areas_where_each_operator_is_first_second_and_so_on():
+    from src.modules.scoring.scoring_nns_breakdown import rank_counts
+
+    def area(name, kind, size, points):
+        return [{'nr_mode': 'NSA', 'region': 'North', 'area': name, 'kind': kind, 'size': size, 'operator': operator,
+                 'campaigns': {campaign: {'best': {'points': value}} for campaign, value in values.items()}}
+                for operator, values in points.items()]
+
+    rows = [*area('Leeds', 'City', 'Big Cities', {'EE': {'26-Q2': 90, '26-Q3': 80}, 'VF': {'26-Q2': 80, '26-Q3': 85}}),
+            *area('York', 'City', 'Big Cities', {'EE': {'26-Q2': 70, '26-Q3': 70}, 'VF': {'26-Q2': 70, '26-Q3': 60}}),
+            *area('M62', 'Road', 'Highway', {'EE': {'26-Q3': 50}, 'VF': {'26-Q3': 55}})]
+    counts = {(row['kind'], row['campaign'], row['operator']): row['best'] for row in rank_counts(rows, ['best'])}
+    # Same points share the rank (York, 26-Q2: both 1st).
+    assert counts[('City', '26-Q2', 'EE')] == {1: 2}
+    assert counts[('City', '26-Q2', 'VF')] == {2: 1, 1: 1}
+    assert counts[('City', '26-Q3', 'VF')] == {1: 1, 2: 1}
+    # The roads apart (Kind and Size), and only the campaigns each area has.
+    assert counts[('Road', '26-Q3', 'VF')] == {1: 1} and ('Road', '26-Q2', 'EE') not in counts

@@ -922,6 +922,15 @@ def workbook(breakdown: dict[str, Any], title: str = '', scoring: str | None = N
             for row in sorted(breakdown.get('scenarios') or [], key=lambda item: (
                 item['nr_mode'], item['size'], order.get(item['scenario'], 999), item['operator']))]
     sheet('Scenarios', ['NR Mode', 'Campaign', 'Size', 'Scenario', 'Operator', *(name for _key, name in scorings), 'Tests'], rows)
+    # Ranks: in how many areas each operator is 1st, 2nd… in each campaign, per NR Mode, Region, Kind and Size (filter
+    # them in Excel and add the rows up).
+    rank_rows = rank_counts(breakdown.get('areas') or [], [key for key, _name in scorings])
+    most = max([len(entry[key]) for entry in rank_rows for key, _name in scorings] + [1])
+    rows = [[entry['nr_mode'], entry['region'], entry['kind'], entry['size'], label(entry['campaign']), entry['operator'],
+             entry['areas'], *(entry[key].get(rank, 0) for key, _name in scorings for rank in range(1, most + 1))]
+            for entry in rank_rows]
+    sheet('Ranks', ['NR Mode', 'Region', 'Kind', 'Size', 'Campaign', 'Operator', 'Areas',
+                    *(f'{name} rank {rank}' for _key, name in scorings for rank in range(1, most + 1))], rows)
     request, grid = breakdown.get('request') or {}, breakdown.get('master_grid') or {}
     inventory = breakdown.get('inventory') or {}
     reference_label = breakdown.get('reference_operator') or 'the reference operator'
@@ -976,6 +985,10 @@ def workbook(breakdown: dict[str, Any], title: str = '', scoring: str | None = N
          'The Keep sites among them, not NNS yet, that the Master Grid plans for NNS, by Target Deployment FY; the sites '
          'serving Vodafone or 3 that the Master Grid does not list. A site is found by its own number or by that of the '
          'site it pairs with (SITE ID + Pairing, SiteRef2).'],
+        ['Ranks', 'NR Mode, Region, Kind, Size, Campaign, Operator', 'Areas, rank 1 … rank n of each scoring',
+         'In how many areas (cities, roads) of the Region, kind and size the operator is 1st, 2nd… by its points in the '
+         'campaign (operators with the same points share the rank; Position of the Areas sheet). Filter the rows and add '
+         'them up for any NR Mode, Region, Kind or Size.'],
         ['Scenarios', 'Latest campaign', 'Size, Scenario, Best Network, Most Reliable, Tests',
          'Each test scored with the kind of site that served it: an NNS site by its capacity, or its eMOCN scenario '
          '(inventory), per city size and road type.'],
@@ -1006,6 +1019,34 @@ def workbook(breakdown: dict[str, Any], title: str = '', scoring: str | None = N
     output = BytesIO()
     book.save(output)
     return output.getvalue()
+
+
+def rank_counts(areas: Iterable[dict[str, Any]], scorings: Iterable[str] = ('best', 'reliable')) -> list[dict[str, Any]]:
+    """In how many areas each operator is 1st, 2nd… in each campaign and scoring (by its points; operators with the same
+    points share the rank), per NR Mode, Region, Kind and Size: rows with ``areas`` (the areas it has points in) and a
+    ``{rank: count}`` per scoring."""
+    scorings = list(scorings)
+    by_area: dict[tuple, list[dict[str, Any]]] = {}
+    for row in areas:
+        by_area.setdefault((row['nr_mode'], row['region'], row['area']), []).append(row)
+    counts: dict[tuple, dict[str, Any]] = {}
+    for rows in by_area.values():
+        campaigns = {campaign for row in rows for campaign in (row.get('campaigns') or {})}
+        for campaign in campaigns:
+            for key in scorings:
+                scored = [(row, round(points, 2)) for row in rows
+                          if (points := _value(((row.get('campaigns') or {}).get(campaign) or {}).get(key))) is not None]
+                for row, points in scored:
+                    rank = 1 + sum(other > points for _row, other in scored)
+                    entry = counts.setdefault((row['nr_mode'], row['region'], row.get('kind', ''), row.get('size', ''), campaign,
+                                               row['operator']), {'areas': set(), **{name: {} for name in scorings}})
+                    entry['areas'].add(row['area'])
+                    entry[key][rank] = entry[key].get(rank, 0) + 1
+    order = {campaign: index for index, campaign in enumerate(sort_campaigns(key[4] for key in counts))}
+    return [{'nr_mode': key[0], 'region': key[1], 'kind': key[2], 'size': key[3], 'campaign': key[4], 'operator': key[5],
+             'areas': len(entry['areas']), **{name: entry[name] for name in scorings}}
+            for key, entry in sorted(counts.items(), key=lambda item: (item[0][0], item[0][1], item[0][2] != CITY_KIND, item[0][3],
+                                                                       order[item[0][4]], item[0][5]))]
 
 
 def of_kind(frames: dict[str, pd.DataFrame], kind: str) -> dict[str, pd.DataFrame]:
