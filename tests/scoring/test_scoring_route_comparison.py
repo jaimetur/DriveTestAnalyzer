@@ -207,7 +207,7 @@ def test_cdr_analysis_compares_the_routes_of_two_campaigns_without_a_saved_scori
     client = workspace['client']
     jobs = _wait_inline(monkeypatch)
     page = client.get('/datasets-analysis/route-comparison')
-    assert page.status_code == 200 and 'data-cdr-route-panel' in page.text and 'aria-current="page">Route Comparison' in page.text
+    assert page.status_code == 200 and 'data-cdr-route-panel' in page.text and 'href="/datasets-analysis/route-comparison" aria-current="page"' in page.text
     assert 'href="/datasets-analysis/route-comparison"' in client.get('/datasets-analysis').text
     offered = client.get('/api/cdr-analysis/route-comparison/options').json()
     assert offered['defaults']['campaign_a'] == '2026-Q2' and offered['defaults']['campaign_b'] == '2026-Q3'

@@ -2,9 +2,6 @@
 {% block content %}
 <link rel="stylesheet" href="{{ static_path('css/core/route_comparison.css') }}?v={{ asset_version('css/core/route_comparison.css') }}">
 <style>
-  .cdr-mode-switch { display: inline-flex; gap: .25rem; margin-top: .6rem; padding: .25rem; border-radius: 999px; background: rgba(255, 255, 255, .18); }
-  .cdr-mode-switch a { padding: .35rem .9rem; border-radius: 999px; color: #fff; font-weight: 700; text-decoration: none; }
-  .cdr-mode-switch a[aria-current="page"] { background: #fff; color: #0c4c8c; }
   .cdr-route-panel { display: grid; gap: .9rem; }
   .cdr-route-panel .scoring-loss-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .6rem 1rem; }
   .cdr-route-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .6rem 1rem; align-items: end; }
@@ -28,16 +25,15 @@
   .cdr-route-tips :is(th, td) { padding: .3rem .8rem .3rem 0; border-bottom: 1px solid #eef2f6; text-align: left; }
   .cdr-route-tips th { font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; color: #64748b; }
   .cdr-route-exports { display: flex; gap: .5rem; }
+  /* (The selects of the comparison in the light look of the fields of the page.) */
+  .cdr-route-panel .scoring-route-choice select { background-color: #fff; color: #12202b; border: 1px solid #d6dbe3; }
 </style>
 <section class="dashboard-stack spacious-stack datasets-analysis-stack">
   <article class="panel module-hero-datasets-analysis" style="background: linear-gradient(135deg, #0c4c8c, #68b8ff) !important; color: #ffffff;">
     <p class="eyebrow">CDR Analysis</p>
     <h2>Route Comparison</h2>
     <p class="lede">Where two campaigns drove, operator by operator, over OpenStreetMap: the route driven in both, only in the previous campaign (no longer driven) or only in the current one (new), with the km of each part and the stretches that differ most.</p>
-    <nav class="cdr-mode-switch" aria-label="Analysis">
-      <a href="/datasets-analysis">One CDR</a>
-      <a href="/datasets-analysis/route-comparison" aria-current="page">Route Comparison</a>
-    </nav>
+    {% set cdr_mode = 'route' %}{% include 'cdr_mode_switch.html' %}
   </article>
   <article class="panel cdr-route-panel" data-cdr-route-panel>
     <div class="section-head tight-head"><div><p class="eyebrow">Campaigns</p><h2>Compare the routes of two campaigns</h2></div>

@@ -45,3 +45,10 @@
 .scoring-route-stretches tbody tr:hover, .scoring-route-stretches tbody tr:focus { background: #f6f7f9; outline: none; }
 .scoring-route-part { display: inline-flex; align-items: center; gap: .3rem; white-space: nowrap; }
 .scoring-route-part::before { content: ''; width: .6rem; height: .6rem; border-radius: 2px; background: var(--route-color); }
+/* The buttons of the map and of its legend keep their light look over the buttons of the app (dark, with a gradient),
+   whatever page shows them (CDR Analysis has no Scoring styles). */
+.scoring-route-map button.scoring-route-tool { background: rgba(255, 255, 255, .92); background-image: none; color: #1f2937; -webkit-text-fill-color: #1f2937; border: 1px solid #d6dbe3; box-shadow: none; }
+.scoring-route-map button.scoring-route-tool:hover { background: #fff; border-color: #94a3b8; }
+.scoring-route-legend button.scoring-route-legend-head { background: none; background-image: none; border: 0; box-shadow: none; color: #1f2937; -webkit-text-fill-color: #1f2937; }
+.scoring-route-legend button.scoring-route-legend-entry { background: #fff; background-image: none; border: 1px solid #d6dbe3; box-shadow: none; color: #1f2937; -webkit-text-fill-color: #1f2937; }
+.scoring-route-body button.scoring-route-tool { background: #fff; background-image: none; color: #1f2937; -webkit-text-fill-color: #1f2937; border: 1px solid #d6dbe3; box-shadow: none; }

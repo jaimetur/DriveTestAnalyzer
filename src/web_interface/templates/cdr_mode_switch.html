@@ -1,0 +1,23 @@
+{# The two modes of CDR Analysis, large in its header: the analysis of one CDR and the Route Comparison of two campaigns.
+   ``cdr_mode``: the one shown (one or route). #}
+<nav class="cdr-mode-switch" aria-label="Analysis">
+  <a href="/datasets-analysis"{% if cdr_mode == 'one' %} aria-current="page"{% endif %}>
+    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 16.5h14"/><path d="M5 14V9M9 14V5M13 14v-3M17 14V7"/></svg>
+    <span><strong>One CDR</strong><small>KPIs, CDFs and benchmarks of one CDR</small></span>
+  </a>
+  <a href="/datasets-analysis/route-comparison"{% if cdr_mode == 'route' %} aria-current="page"{% endif %}>
+    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="4.5" cy="15.5" r="1.8"/><circle cx="15.5" cy="4.5" r="1.8"/><path d="M6 14.5c3-1 1.5-5 4.5-6s3.5-2 3.8-2.5"/></svg>
+    <span><strong>Route Comparison</strong><small>Where two campaigns drove</small></span>
+  </a>
+</nav>
+<style>
+  .cdr-mode-switch { display: inline-flex; flex-wrap: wrap; gap: .4rem; margin-top: .9rem; padding: .35rem; border-radius: 16px; background: rgba(8, 30, 60, .35); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .25); }
+  .cdr-mode-switch a { display: inline-flex; align-items: center; gap: .6rem; padding: .55rem 1.1rem; border-radius: 12px; color: #fff; text-decoration: none; transition: background .15s; }
+  .cdr-mode-switch a:hover { background: rgba(255, 255, 255, .16); }
+  .cdr-mode-switch a svg { width: 1.6rem; height: 1.6rem; flex: none; }
+  .cdr-mode-switch a span { display: grid; line-height: 1.2; }
+  .cdr-mode-switch a strong { font-size: 1.05rem; font-weight: 800; }
+  .cdr-mode-switch a small { font-size: .76rem; opacity: .85; }
+  .cdr-mode-switch a[aria-current="page"] { background: #fff; color: #0c4c8c; box-shadow: 0 6px 18px rgba(8, 30, 60, .25); }
+  @media (max-width: 640px) { .cdr-mode-switch { display: grid; width: 100%; } .cdr-mode-switch a small { display: none; } }
+</style>
