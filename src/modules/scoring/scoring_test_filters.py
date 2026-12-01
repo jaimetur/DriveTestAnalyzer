@@ -16,6 +16,7 @@ Saved Scoring keeps them only when used. Their values come from the CDRs of the 
 """
 from __future__ import annotations
 
+from threading import Lock
 from typing import Any, Iterable
 
 TEST_FILTERS = {
@@ -53,8 +54,26 @@ def row_filter(repository: Any, dataset_id: int, kind: str, field: str) -> str |
     return COMBINED_FILTER_PREFIX + '|'.join(item for item in (column, name) if item)
 
 
+# One request at a time reads the values of the CDRs (see scoring_test_filter_options).
+_OPTIONS_LOCK = Lock()
+
+
 def scoring_test_filter_options(repository: Any, cdrs: Iterable[dict[str, Any]]) -> dict[str, list[str]]:
     """The values each test filter lists among ``cdrs`` (rows with ``id`` and ``kind``), in alphabetical order."""
+    # While another request reads them, this one does not wait (a request waiting holds a thread of the server, and
+    # with every user opening Scoring at once none was left, 2026-12-01): its test filters list no values this time,
+    # the next request lists them from the caches.
+    if not _OPTIONS_LOCK.acquire(blocking=False):
+        return {field: [] for field in TEST_FILTERS}
+    try:
+        # (One connection for the columns of every CDR: opening one per CDR and column took most of the time.)
+        with repository.shared_connection():
+            return _test_filter_options(repository, cdrs)
+    finally:
+        _OPTIONS_LOCK.release()
+
+
+def _test_filter_options(repository: Any, cdrs: Iterable[dict[str, Any]]) -> dict[str, list[str]]:
     from src.modules.cdr import cdr_store
 
     from src.modules.cdr.value_patterns import COMBINED_FILTER_SEPARATOR

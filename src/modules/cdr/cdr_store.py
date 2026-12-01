@@ -1893,6 +1893,35 @@ def _raw(database_path: Any, kind: str, dataset_id: int, columns: list[str], row
 
 _TEXT_VALUES: dict[tuple[Any, ...], list[Any]] = {}
 _TEXT_VALUES_LOCK = Lock()
+# The distinct values read from the copy of a CDR are also kept beside it on disk, so that a restart does not read every
+# copy again (the Test filters of Scoring read every CDR of the NR Mode: minutes after each restart, 2026-12-01).
+VALUES_CACHE_FILE = 'distinct-values.json'
+
+
+def _disk_values(root: Path, kind: str, dataset_id: int, name: str, revision: int) -> list[Any] | None:
+    try:
+        stored = json.loads((cdr_folder(root, kind, dataset_id) / VALUES_CACHE_FILE).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(stored, dict) or stored.get('revision') != revision:
+        return None
+    values = (stored.get('values') or {}).get(name)
+    return values if isinstance(values, list) else None
+
+
+def _keep_disk_values(root: Path, kind: str, dataset_id: int, name: str, revision: int, values: list[Any]) -> None:
+    path = cdr_folder(root, kind, dataset_id) / VALUES_CACHE_FILE
+    try:
+        stored = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        stored = {}
+    if not isinstance(stored, dict) or stored.get('revision') != revision:
+        stored = {'revision': revision, 'values': {}}
+    stored.setdefault('values', {})[name] = values
+    try:
+        _write_json(path, stored)
+    except OSError:
+        pass  # (Read again next time.)
 
 
 def distinct_texts(database_path: Any, kind: str, dataset_id: int, column: str) -> list[str] | None:
@@ -1912,11 +1941,14 @@ def distinct_texts(database_path: Any, kind: str, dataset_id: int, column: str) 
     with _TEXT_VALUES_LOCK:
         if key in _TEXT_VALUES:
             return list(_TEXT_VALUES[key])
-    text = f'TRIM({quote(column)})'
-    with duckdb.connect(config={'threads': 2, 'memory_limit': '1GB'}) as duck:
-        rows = duck.execute(f"SELECT DISTINCT {text} FROM read_parquet({_sql_text(cdr_parts(root, kind, dataset_id))}) "
-                            f"WHERE {quote(column)} IS NOT NULL AND {text} <> ''").fetchall()
-    values = sorted((str(row[0]) for row in rows), key=lambda value: (value.casefold(), value))
+    values = _disk_values(root, kind, dataset_id, f'texts:{column}', key[-1])
+    if values is None:
+        text = f'TRIM({quote(column)})'
+        with duckdb.connect(config={'threads': 2, 'memory_limit': '1GB'}) as duck:
+            rows = duck.execute(f"SELECT DISTINCT {text} FROM read_parquet({_sql_text(cdr_parts(root, kind, dataset_id))}) "
+                                f"WHERE {quote(column)} IS NOT NULL AND {text} <> ''").fetchall()
+        values = sorted((str(row[0]) for row in rows), key=lambda value: (value.casefold(), value))
+        _keep_disk_values(root, kind, dataset_id, f'texts:{column}', key[-1], values)
     with _TEXT_VALUES_LOCK:
         if len(_TEXT_VALUES) > 2048:
             _TEXT_VALUES.clear()
@@ -1942,10 +1974,16 @@ def distinct_combinations(database_path: Any, kind: str, dataset_id: int, column
     with _TEXT_VALUES_LOCK:
         if key in _TEXT_VALUES:
             return list(_TEXT_VALUES[key])
-    texts = ', '.join(f"TRIM(COALESCE({quote(column)}, ''))" for column in columns)
-    with duckdb.connect(config={'threads': 2, 'memory_limit': '1GB'}) as duck:
-        rows = duck.execute(f"SELECT DISTINCT {texts} FROM read_parquet({_sql_text(cdr_parts(root, kind, dataset_id))})").fetchall()
-    values = sorted((tuple(str(value) for value in row) for row in rows), key=lambda row: tuple(item.casefold() for item in row))
+    name = 'combinations:' + '|'.join(columns)
+    stored = _disk_values(root, kind, dataset_id, name, key[-1])
+    if stored is not None:
+        values = [tuple(str(value) for value in row) for row in stored]
+    else:
+        texts = ', '.join(f"TRIM(COALESCE({quote(column)}, ''))" for column in columns)
+        with duckdb.connect(config={'threads': 2, 'memory_limit': '1GB'}) as duck:
+            rows = duck.execute(f"SELECT DISTINCT {texts} FROM read_parquet({_sql_text(cdr_parts(root, kind, dataset_id))})").fetchall()
+        values = sorted((tuple(str(value) for value in row) for row in rows), key=lambda row: tuple(item.casefold() for item in row))
+        _keep_disk_values(root, kind, dataset_id, name, key[-1], [list(row) for row in values])
     with _TEXT_VALUES_LOCK:
         if len(_TEXT_VALUES) > 2048:
             _TEXT_VALUES.clear()
