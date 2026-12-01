@@ -1406,12 +1406,9 @@
   };
 
   // Whether the Operator filter keeps an operator: no operator chosen, the operator itself, or Focus operators.
-  const nnsOperatorChosen = operator => {
-    const {values, exclude} = nnsFilters.operator;
-    if (!values.length) return true;
-    const ticked = values.includes(String(operator)) || (values.includes(NNS_FOCUS) && nnsFocusOperator(operator));
-    return exclude ? !ticked : ticked;
-  };
+  // The operators of the chips of the tab (Focus operators and Other operators, as every tab; see insightOperatorChips).
+  let nnsChosenOperators = null;
+  const nnsOperatorChosen = operator => !nnsChosenOperators || nnsChosenOperators.includes(String(operator));
 
   // The colours of the ranks, from the best (dark green) to the worst (red), for any number of operators.
   function nnsRankColors(count) {
@@ -1618,11 +1615,17 @@
     // Cities and connecting roads.
     const campaigns = mode.campaigns || [];
     const modeAreas = (nns.areas || []).filter(row => row.nr_mode === nnsMode);
-    // Filters by Region, kind (City, Road), size, area and operator: each lists the values left by the others.
-    const filterKeys = ['region', 'kind', 'size', 'area', 'operator'];
+    // Filters by Region, kind (City, Road), size and area: each lists the values left by the others. The operators are
+    // chosen with the chips of the tab, as in every tab.
+    const filterKeys = ['region', 'kind', 'size', 'area'];
+    const operatorItems = [...new Set(modeAreas.map(row => String(row.operator)))].map(operator => ({
+      operator, label: operator,
+      color: operatorGroups.find(group => String(group.canonical).trim() === canonicalOperatorName(operator))?.color || '',
+    }));
+    const {control: operatorChips, chosen: chipsChosen} = insightOperatorChips('nns-operators', operatorItems);
+    nnsChosenOperators = chipsChosen.map(String);
     const matches = (row, except) => filterKeys.every(key => key === except || !nnsFilters[key].values.length
-      || (key === 'operator' ? nnsOperatorChosen(row.operator)
-        : nnsFilters[key].values.includes(String(row[key])) !== nnsFilters[key].exclude));
+      || nnsFilters[key].values.includes(String(row[key])) !== nnsFilters[key].exclude);
     // A list of several values: the app's dropdown; the tab is drawn again a moment after the last value ticked (once
     // its list closes).
     const multiChoice = (label, key, options) => {
@@ -1650,13 +1653,12 @@
     const filterBar = el('div', 'scoring-nns-filters');
     // (The NR Mode first: the areas and their ranks are those of one NR Mode.)
     if (modes.length > 1) filterBar.append(choice('NR Mode', modes.map(item => [item.nr_mode, item.nr_mode]), nnsMode, value => { nnsMode = value; saveNnsFilters(); }));
-    for (const [key, label] of [['region', 'Region'], ['kind', 'Kind'], ['size', 'Size'], ['area', 'Area'], ['operator', 'Operator']]) {
+    for (const [key, label] of [['region', 'Region'], ['kind', 'Kind'], ['size', 'Size'], ['area', 'Area']]) {
       const values = [...new Set(modeAreas.filter(row => matches(row, key)).map(row => String(row[key] ?? '')).filter(Boolean))]
         .sort((left, right) => left.localeCompare(right, undefined, {numeric: true}));
-      // (Operator: the Focus operators of the Operator Maps together, too.)
-      const focus = key === 'operator' && focusOperatorNames.length && values.some(nnsFocusOperator) ? [[NNS_FOCUS, 'Focus operators']] : [];
+      const focus = [];
       // (Values no longer listed, as another filter left them out, are dropped.)
-      const kept = nnsFilters[key].values.filter(value => values.includes(value) || focus.some(([option]) => option === value));
+      const kept = nnsFilters[key].values.filter(value => values.includes(value));
       nnsFilters[key] = {values: kept, exclude: kept.length > 0 && nnsFilters[key].exclude};
       filterBar.append(multiChoice(label, key, [...focus, ...values.map(value => [value, value])]));
     }
@@ -1670,7 +1672,7 @@
       });
       filterBar.append(clear);
     }
-    const areas = modeAreas.filter(row => matches(row, null));
+    const areas = modeAreas.filter(row => matches(row, null) && nnsOperatorChosen(row.operator));
     const sites = new Map((nns.sites || []).filter(row => row.nr_mode === nnsMode).map(row => [`${row.region}|${row.area}`, row]));
     const areasBox = section('Cities and connecting roads',
       `${nnsScoring === 'best' ? 'Best Network' : 'Most Reliable'} points of each campaign; the GAP to #1 (the operator with the most points in the area), its weight in the Region and in all the chosen Regions, and the sites serve the tests of ${campaignLabel(mode.latest_campaign) || 'the latest campaign'}.`);
@@ -1794,7 +1796,8 @@
     table.append(thead, tbody);
     wrap.append(table);
     areasBox.append(exportLinks, wrap);
-    const ranksBox = nnsRanksSection(modeAreas.filter(row => matches(row, 'operator')), campaigns, campaignLabel, el, section);
+    // (Each area ranked among all its operators: the chips choose the cards only.)
+    const ranksBox = nnsRanksSection(modeAreas.filter(row => matches(row, null)), campaigns, campaignLabel, el, section);
     // The GAP of each Region (and of all the chosen ones) to #1: the weighted GAPs of its areas summed, per operator.
     const totals = (nns.gap_totals || []).filter(row => row.nr_mode === nnsMode);
     const gapBox = section(`GAP to #1 of each Region, ${campaignLabel(latest) || 'latest campaign'}`,
@@ -1873,7 +1876,7 @@
     const nodes = [head];
     if (warnings.length) nodes.push(el('p', 'scoring-note scoring-nns-warning', warnings.join(' ')));
     // (The filters choose the areas of the ranks and of the table below them.)
-    nodes.push(filterBar, ranksBox, areasBox);
+    nodes.push(filterBar, operatorChips, ranksBox, areasBox);
     if (totals.length) nodes.push(gapBox);
     nodes.push(scenarioBox);
     pane.replaceChildren(...nodes);
