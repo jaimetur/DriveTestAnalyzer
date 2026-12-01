@@ -6735,7 +6735,8 @@
   // first two names and counts the others; the tooltip lists them all.
   // ``wholeCountry``: a view calculated without the City, Cluster and Region filters (the Geographical Areas), whose area
   // is never taken from them.
-  function resultScope(context = null, {wholeCountry = false} = {}) {
+  // ``areaPill`` ({label, title}) names the area of a view of several areas instead of National.
+  function resultScope(context = null, {wholeCountry = false, areaPill = null} = {}) {
     const areaLevels = new Set(['City', 'Cluster', 'Region']);
     const find = key => {
       for (const source of wholeCountry && areaLevels.has(key) ? [context] : [context, resultScopeFilters]) {
@@ -6751,8 +6752,8 @@
       const list = shown.length > 1 ? `${shown.slice(0, -1).join(', ')} & ${shown.at(-1)}` : shown[0];
       return {label: `${name}: ${list}`, title: `${name}: ${values.join(', ')}`};
     };
-    let area = null;
-    for (const [level, plural] of [['City', 'Cities'], ['Cluster', 'Clusters'], ['Region', 'Regions']]) {
+    let area = areaPill;
+    for (const [level, plural] of areaPill ? [] : [['City', 'Cities'], ['Cluster', 'Clusters'], ['Region', 'Regions']]) {
       const values = find(level);
       if (values.length) {
         area = pill(values, level, plural);
@@ -6807,14 +6808,14 @@
     return note;
   }
 
-  function makeExpandableChartCard(title, meta, chart, context = null, {outOfScope = false, wholeCountry = false} = {}) {
+  function makeExpandableChartCard(title, meta, chart, context = null, {outOfScope = false, wholeCountry = false, areaPill = null} = {}) {
     const card = document.createElement('article');
     card.className = 'scoring-chart-card';
     card.tabIndex = 0;
     card.setAttribute('role', 'button');
     const heading = document.createElement('h4');
     heading.textContent = title;
-    const scope = context === false ? null : appendResultScope(heading, context, {wholeCountry});
+    const scope = context === false ? null : appendResultScope(heading, context, {wholeCountry, areaPill});
     heading.title = scope ? [title, ...scope.map(item => item.title)].join(' — ') : title;
     const label = scope ? `${title} — ${scope.map(item => item.label).join(' · ')}` : title;
     card.setAttribute('aria-label', `${label}. Double-click or press Enter to enlarge.`);
@@ -9359,13 +9360,44 @@
       label: String(card.label),
       values: operators.map(entry => (card.operators || []).find(item => item.label === entry.label)?.total ?? null),
     })));
-    return {operators, areas, campaign: latest, maximum: Math.max(0, ...areaGroups.map(group => Number(group.maximum) || 0))};
+    // The areas scored in earlier campaigns only (a City on its own not driven in the latest campaign yet).
+    const shown = new Set(areas.map(area => area.label));
+    const missing = [...new Set(groups.filter(group => group.level !== 'National' && group.campaign && group.campaign !== latest)
+      .flatMap(group => group.cards.map(card => String(card.label))))].filter(label => !shown.has(label));
+    return {operators, areas, missing, campaign: latest, maximum: Math.max(0, ...areaGroups.map(group => Number(group.maximum) || 0))};
+  }
+
+  // Colours that tell the areas apart: those of the categories of the theme in their order, leaving out one too close
+  // in hue to a colour already taken (two blues), which is used only when no other colour is left.
+  function distinctColors(palette, count) {
+    const hue = (color) => {
+      const value = String(color || '').replace('#', '');
+      const [red, green, blue] = [0, 2, 4].map(index => parseInt(value.slice(index, index + 2), 16) / 255);
+      const high = Math.max(red, green, blue), low = Math.min(red, green, blue);
+      if (!Number.isFinite(high) || high === low) return null;
+      const delta = high - low;
+      const degrees = high === red ? ((green - blue) / delta) % 6 : high === green ? (blue - red) / delta + 2 : (red - green) / delta + 4;
+      return (degrees * 60 + 360) % 360;
+    };
+    const taken = [];
+    const later = [];
+    for (const color of palette) {
+      const own = hue(color);
+      const close = own !== null && taken.some(item => {
+        const other = hue(item);
+        return other !== null && Math.min(Math.abs(own - other), 360 - Math.abs(own - other)) < 30;
+      });
+      (close ? later : taken).push(color);
+    }
+    const colors = [...taken, ...later];
+    return Array.from({length: count}, (_value, index) => colors[index % colors.length]);
   }
 
   function makeAreaScoringChart(series) {
     const palette = Array.isArray(activeTheme?.categories) && activeTheme.categories.length
       ? activeTheme.categories : ['#4472C4', '#7030A0', '#C55A11', '#5B9BD5', '#A64D79', '#548235'];
     const values = series.areas.flatMap(area => area.values).filter(value => Number.isFinite(Number(value)) && value !== null).map(Number);
+    const colors = distinctColors(palette, series.areas.length);
     const wrap = document.createElement('div');
     wrap.className = 'scoring-area-chart';
     const legend = document.createElement('div');
@@ -9373,7 +9405,7 @@
     series.areas.forEach((area, index) => {
       const item = document.createElement('span');
       const swatch = document.createElement('i');
-      swatch.style.background = palette[index % palette.length];
+      swatch.style.background = colors[index];
       item.append(swatch, area.label);
       legend.append(item);
     });
@@ -9406,7 +9438,7 @@
         if (value === null || !Number.isFinite(Number(value))) return;
         const x = start + areaIndex * barWidth;
         const bar = add('rect', {x: x + 1, y: y(value), width: barWidth - 2, height: Math.max(0, y(floor) - y(value)),
-          fill: palette[areaIndex % palette.length], rx: 2});
+          fill: colors[areaIndex], rx: 2});
         setChartTooltip(bar, `${operator.label} · ${area.label}: ${insightNumber(value, 1)} points`);
         const label = add('text', {x: x + barWidth / 2, y: y(value) - 4, 'text-anchor': 'middle',
           'font-size': Math.min(11, Math.max(8, barWidth / 3.4)), fill: '#334155'});
@@ -9418,6 +9450,13 @@
     });
     add('line', {x1: left, x2: width - right, y1: y(floor), y2: y(floor), stroke: '#94A3B8'});
     wrap.append(legend, svg);
+    if (series.missing?.length) {
+      const campaign = series.campaign ? hierarchyDisplayValue({level: 'Campaign', value: series.campaign}) : 'the latest campaign';
+      const note = document.createElement('p');
+      note.className = 'scoring-chart-footnote';
+      note.textContent = `${series.missing.join(', ')}: no tests in ${campaign} (scored in earlier campaigns only).`;
+      wrap.append(note);
+    }
     return wrap;
   }
 
@@ -9432,8 +9471,13 @@
       const series = areaScoringSeries(views, environment);
       if (!series.operators.length || !series.areas.length) continue;
       const campaign = series.campaign ? hierarchyDisplayValue({level: 'Campaign', value: series.campaign}) : '';
+      // (The pill names the areas of the chart, not National: every area is a bar.)
+      const labels = series.areas.map(area => area.label);
+      const listed = labels.length > 3 ? [...labels.slice(0, 2), `${labels.length - 2} more`] : labels;
+      const areaPill = {label: `Areas: ${listed.length > 1 ? `${listed.slice(0, -1).join(', ')} & ${listed.at(-1)}` : listed[0]}`,
+        title: `Areas: ${labels.join(', ')}`};
       cards.push(makeExpandableChartCard(`${name} Scoring by Operator and Area${campaign ? ` (${campaign})` : ''}`,
-        environmentLabel(environment), makeAreaScoringChart(series), null, {wholeCountry: true}));
+        environmentLabel(environment), makeAreaScoringChart(series), null, {wholeCountry: true, areaPill}));
     }
     if (!cards.length) return null;
     const grid = document.createElement('div');

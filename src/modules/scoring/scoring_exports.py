@@ -2610,7 +2610,12 @@ def area_scoring_series(groups: list[dict[str, Any]], operators: Callable[..., b
         for card in group['cards']:
             totals = {item.get('label'): item.get('total') for item in card.get('operators') or []}
             areas.append({'label': str(card.get('label')), 'values': [totals.get(label) for label in shown]})
-    return {'operators': shown, 'areas': areas, 'campaign': latest,
+    # The areas scored in earlier campaigns only (a City on its own not driven in the latest campaign yet).
+    labels = {area['label'] for area in areas}
+    missing = list(dict.fromkeys(str(card.get('label')) for group in groups
+                                 if group.get('level') != 'National' and group.get('campaign') and group['campaign'] != latest
+                                 for card in group.get('cards') or [] if str(card.get('label')) not in labels))
+    return {'operators': shown, 'areas': areas, 'missing': missing, 'campaign': latest,
             'maximum': max([float(group.get('maximum') or 0) for group in areas_groups] + [0.0])}
 
 
@@ -2645,10 +2650,11 @@ def add_area_scoring_chart_slide(presentation: Any, groups: list[dict[str, Any]]
     labels.number_format, labels.number_format_is_linked = '0.0', False
     labels.position = XL_DATA_LABEL_POSITION.OUTSIDE_END
     labels.font.size = Pt(9)
-    palette = list(active_theme().get('categories') or ['#4472C4', '#7030A0', '#C55A11', '#5B9BD5'])
+    palette = distinct_colors(list(active_theme().get('categories') or ['#4472C4', '#7030A0', '#C55A11', '#5B9BD5']),
+                              len(series['areas']))
     for index, item in enumerate(chart.series):
         item.format.fill.solid()
-        item.format.fill.fore_color.rgb = RGBColor.from_string(palette[index % len(palette)].lstrip('#'))
+        item.format.fill.fore_color.rgb = RGBColor.from_string(palette[index].lstrip('#'))
     # The scale starts below the lowest score (a round 50), as the page draws it, so the differences show.
     floor = max(0.0, (min(values) - 20) // 50 * 50)
     top = max(values)
@@ -2659,7 +2665,37 @@ def add_area_scoring_chart_slide(presentation: Any, groups: list[dict[str, Any]]
     chart.value_axis.axis_title.text_frame.text = 'Score (points)'
     chart.value_axis.axis_title.text_frame.paragraphs[0].runs[0].font.size = Pt(10)
     chart.value_axis.major_gridlines.format.line.color.rgb = RGBColor.from_string('E5E7EB')
+    if series['missing']:
+        note = slide.shapes.add_textbox(Inches(.55), Inches(6.85), Inches(12.2), Inches(.3))
+        run = note.text_frame.paragraphs[0].add_run()
+        run.text = f"{', '.join(series['missing'])}: no tests in {campaign or 'the latest campaign'} (scored in earlier campaigns only)."
+        run.font.size = Pt(9)
+        run.font.color.rgb = RGBColor.from_string('64748B')
     return True
+
+
+def distinct_colors(palette: list[str], count: int) -> list[str]:
+    """Colours that tell the areas apart: those of the categories of the theme in their order, leaving out one too close
+    in hue to a colour already taken (two blues), which is used only when no other colour is left."""
+    import colorsys
+
+    def hue(color: str) -> float | None:
+        value = str(color or '').lstrip('#')
+        try:
+            red, green, blue = (int(value[index:index + 2], 16) / 255 for index in (0, 2, 4))
+        except ValueError:
+            return None
+        own, _lightness, saturation = colorsys.rgb_to_hls(red, green, blue)
+        return None if saturation == 0 else own * 360
+    taken: list[str] = []
+    later: list[str] = []
+    for color in palette:
+        own = hue(color)
+        close = own is not None and any(
+            (other := hue(item)) is not None and min(abs(own - other), 360 - abs(own - other)) < 30 for item in taken)
+        (later if close else taken).append(color)
+    colors = taken + later or ['#4472C4']
+    return [colors[index % len(colors)] for index in range(count)]
 
 
 def _geographical_level_rank(level: Any) -> int:

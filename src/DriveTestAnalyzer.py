@@ -22299,11 +22299,12 @@ def scoring_route_options(filter_id: int, user: SessionUser = Depends(current_us
 
 @app.get('/api/scoring/saved-scorings/{filter_id}/route-comparison')
 def scoring_route_comparison(filter_id: int, request: Request, nr_mode: str = '', campaign_a: str = '', campaign_b: str = '',
-                             cell: int = 0, service: str = '', retry: bool = False,
+                             cell: int = 0, service: str = '', regions: str = '', region_exclude: str = '', retry: bool = False,
                              user: SessionUser = Depends(current_user)) -> Response:
     """Where two campaigns drove, operator by operator; one not calculated yet (or calculated before its CDRs or Operator Maps
-    changed) is calculated in the background, and this says how it goes (ticket #212)."""
-    from src.modules.scoring.scoring_route_comparison import details, prepare_route, queue_route, state_of
+    changed) is calculated in the background, and this says how it goes (ticket #212). ``regions`` (joined by ``|``) shows
+    the comparison of those Regions only, or of every Region but them with ``region_exclude``."""
+    from src.modules.scoring.scoring_route_comparison import details, prepare_route, queue_route, state_of, view_route
     task_repository, saved_scoring = _scoring_impact_saved_scoring(user, filter_id)
     try:
         prepared = prepare_route(task_repository, saved_scoring, {'nr_mode': nr_mode, 'campaign_a': campaign_a,
@@ -22318,16 +22319,21 @@ def scoring_route_comparison(filter_id: int, request: Request, nr_mode: str = ''
             task_repository.try_add_log(user.username, 'scoring_route_comparison_requested',
                                         json.dumps({**details(prepared), 'starred': bool(saved_scoring.get('pinned'))}, default=str))
         state = state_of(task_repository, prepared['key'])
+    if state and state.get('route'):
+        state = {**state, 'route': view_route(state['route'], {'regions': regions, 'region_exclude': region_exclude})}
     return _scoring_impact_json(request, {**(state or {'key': prepared['key'], 'status': 'queued', 'progress': 0, 'message': '', 'error': ''}),
                                           'selection': prepared['selection']})
 
 
 @app.get('/api/scoring/saved-scorings/{filter_id}/route-comparison/status')
-def scoring_route_status(filter_id: int, request: Request, key: str, user: SessionUser = Depends(current_user)) -> Response:
+def scoring_route_status(filter_id: int, request: Request, key: str, regions: str = '', region_exclude: str = '',
+                         user: SessionUser = Depends(current_user)) -> Response:
     """How the calculation of a Route Comparison goes, by its key: asked again and again while it is calculated."""
-    from src.modules.scoring.scoring_route_comparison import state_of
+    from src.modules.scoring.scoring_route_comparison import state_of, view_route
     task_repository, _saved_scoring = _scoring_impact_saved_scoring(user, filter_id)
     state = state_of(task_repository, _scoring_impact_key(key)) or {'key': key, 'status': 'queued', 'progress': 0, 'message': '', 'error': ''}
+    if state.get('route'):
+        state = {**state, 'route': view_route(state['route'], {'regions': regions, 'region_exclude': region_exclude})}
     return _scoring_impact_json(request, state)
 
 

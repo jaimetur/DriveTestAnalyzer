@@ -469,3 +469,13 @@ def test_the_country_areas_chart_has_a_bar_per_area_for_each_operator():
     assert [area['label'] for area in series['areas']] == ['Vendor A', 'VMO2', 'London']
     assert series['areas'][1]['values'] == [918.9, 830.8, None]
     assert area_scoring_series(groups, lambda operator, label=None: operator != 'O2')['operators'] == ['EE', 'VF']
+    # A City on its own scored in earlier campaigns only is named, not drawn.
+    earlier = [*groups, {'level': 'City', 'campaign': '26-Q2', 'maximum': 1000, 'cards': [card('Manchester', {'EE': 900})]}]
+    assert area_scoring_series(earlier)['missing'] == ['Manchester']
+
+
+def test_the_areas_take_colours_apart_two_blues_never_side_by_side():
+    from src.modules.scoring.scoring_exports import distinct_colors
+    palette = ['#4472C4', '#7030A0', '#C55A11', '#5B9BD5', '#A64D79', '#548235']
+    assert distinct_colors(palette, 5) == ['#4472C4', '#7030A0', '#C55A11', '#A64D79', '#548235']
+    assert distinct_colors(palette, 7)[-1] == '#4472C4'

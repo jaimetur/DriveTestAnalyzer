@@ -34,7 +34,9 @@ CACHE_KIND = 'route-comparison'
 # The cells of each CDR, which every comparison that uses it reads.
 CELLS_KIND = 'route-cells'
 # The version of the calculation: a new one calculates every comparison again.
-ROUTE_VERSION = 3
+ROUTE_VERSION = 4
+# The version of the cells of each CDR (read again only when it changes).
+CELLS_VERSION = 3
 CELL_METRES = 250
 CELL_CHOICES = (100, 250, 500, 1000)
 METRES_PER_DEGREE = 111_320.0
@@ -214,7 +216,7 @@ def _cdr_cells(repository: Any, source: dict[str, Any], filters: dict[str, Any],
                mapper: ValueMapper, operator_groups: Any) -> pd.DataFrame:
     """The cells of one CDR, kept in the scoring cache: a CDR is read once for every comparison and Saved Scoring that
     uses it with the same filters, cell size and Operator Maps."""
-    key = scoring_cache.key_of({'kind': CELLS_KIND, 'version': ROUTE_VERSION, 'signature': source['signature'],
+    key = scoring_cache.key_of({'kind': CELLS_KIND, 'version': CELLS_VERSION, 'signature': source['signature'],
                                 'filters': _filters_key(filters), 'cell': cell_metres, 'operator_groups': operator_groups})
     kept = scoring_cache.read(repository, CELLS_KIND, key)
     if isinstance(kept, dict) and set(kept) == set(CELL_COLUMNS):
@@ -302,26 +304,85 @@ def compare_cells(first: pd.DataFrame, second: pd.DataFrame, cell_metres: int = 
     counts['latitude'] = (counts['row'] + 0.5) * lat_step
     counts['longitude'] = (counts['column'] + 0.5) * _lon_step(counts['row'], cell_metres)
     cell_km = cell_metres / 1000
+    # The Regions of the cells: each cell keeps the number of its Region, so that the comparison can be shown for some
+    # Regions only without calculating it again (see view_route).
+    regions = sorted(value for value in counts['region'].unique() if value)
+    region_index = {value: index for index, value in enumerate(regions)}
+    counts['region_index'] = counts['region'].map(region_index).fillna(-1).astype('int64')
     result = []
     for operator, cells in counts.groupby('operator', sort=True):
-        parts = cells['part']
-        summary = {
-            'km_a': round(float((parts != ONLY_B).sum()) * cell_km, 2), 'km_b': round(float((parts != ONLY_A).sum()) * cell_km, 2),
-            'km_both': round(float((parts == BOTH).sum()) * cell_km, 2), 'km_only_a': round(float((parts == ONLY_A).sum()) * cell_km, 2),
-            'km_only_b': round(float((parts == ONLY_B).sum()) * cell_km, 2),
-            'tests_a': int(cells['tests_a'].sum()), 'tests_b': int(cells['tests_b'].sum()),
-            'tests_a_common': int(cells.loc[parts == BOTH, 'tests_a'].sum()), 'tests_b_common': int(cells.loc[parts == BOTH, 'tests_b'].sum()),
-        }
-        # (Of every cell either campaign drove.)
-        summary['common_share'] = round(100 * float((parts == BOTH).sum()) / max(1, len(cells)), 1)
         result.append({
-            'operator': str(operator), 'summary': summary,
-            'cells': np.column_stack([cells['longitude'].round(5), cells['latitude'].round(5), parts]).tolist(),
+            'operator': str(operator),
+            'summary': _summary(cells['part'].to_numpy(), cells['tests_a'].to_numpy(), cells['tests_b'].to_numpy(), cell_km),
+            # [longitude, latitude, part, Region (its number, -1 for none), tests of A, tests of B]
+            'cells': [[float(lon), float(lat), int(part), int(region), int(tests_a), int(tests_b)] for lon, lat, part, region, tests_a, tests_b
+                      in zip(cells['longitude'].round(5), cells['latitude'].round(5), cells['part'], cells['region_index'],
+                             cells['tests_a'], cells['tests_b'])],
+            # (Every stretch: view_route keeps the longest of the Regions shown.)
             'stretches': _stretches(cells, cell_km),
         })
-    for item in result:
-        item['cells'] = [[lon, lat, int(part)] for lon, lat, part in item['cells']]
-    return {'cell_metres': cell_metres, 'operators': result}
+    return {'cell_metres': cell_metres, 'regions': regions, 'operators': result}
+
+
+def _summary(parts: np.ndarray, tests_a: np.ndarray, tests_b: np.ndarray, cell_km: float) -> dict[str, Any]:
+    """The kilometres of each part of a route and the tests of each campaign, from its cells."""
+    parts = np.asarray(parts, dtype='int64')
+    tests_a = np.asarray(tests_a, dtype='int64')
+    tests_b = np.asarray(tests_b, dtype='int64')
+    both = parts == BOTH
+    summary = {
+        'km_a': round(float((parts != ONLY_B).sum()) * cell_km, 2), 'km_b': round(float((parts != ONLY_A).sum()) * cell_km, 2),
+        'km_both': round(float(both.sum()) * cell_km, 2), 'km_only_a': round(float((parts == ONLY_A).sum()) * cell_km, 2),
+        'km_only_b': round(float((parts == ONLY_B).sum()) * cell_km, 2),
+        'tests_a': int(tests_a.sum()), 'tests_b': int(tests_b.sum()),
+        'tests_a_common': int(tests_a[both].sum()), 'tests_b_common': int(tests_b[both].sum()),
+    }
+    # (Of every cell either campaign drove.)
+    summary['common_share'] = round(100 * float(both.sum()) / max(1, len(parts)), 1)
+    return summary
+
+
+def region_filter(raw: Any) -> dict[str, Any]:
+    """The Regions a comparison is shown for: ``{'values': [...], 'exclude': bool}`` (Include keeps only those Regions,
+    Exclude every Region but them; no value shows them all)."""
+    raw = raw if isinstance(raw, dict) else {}
+    values = raw.get('regions') or []
+    if isinstance(values, str):
+        values = values.split('|')
+    values = list(dict.fromkeys(str(value).strip() for value in values if str(value).strip()))
+    exclude = str(raw.get('region_exclude') or '').strip().lower() in {'1', 'true', 'yes', 'exclude'}
+    return {'values': values, 'exclude': bool(values) and exclude}
+
+
+def view_route(route: dict[str, Any] | None, regions: Any = None) -> dict[str, Any] | None:
+    """A comparison as the page and the documents show it: the cells, kilometres, tests and stretches of the Regions chosen
+    (all of them when none is), the cells as [longitude, latitude, part] and the longest stretches. The Regions offered are
+    always those of the whole comparison."""
+    if not route:
+        return route
+    chosen = region_filter(regions)
+    names = list(route.get('regions') or [])
+    wanted = {index for index, name in enumerate(names) if name in chosen['values']}
+    cell_km = int(route.get('cell_metres') or CELL_METRES) / 1000
+
+    def shown(region: int) -> bool:
+        if not chosen['values']:
+            return True
+        # (A cell no test names a Region of is left out by Include and kept by Exclude.)
+        return (region in wanted) != chosen['exclude']
+    operators = []
+    for item in route.get('operators') or []:
+        cells = [cell for cell in item.get('cells') or [] if len(cell) < 4 or shown(int(cell[3]))]
+        if chosen['values'] and not cells:
+            continue
+        full = all(len(cell) >= 6 for cell in cells)
+        summary = (_summary([cell[2] for cell in cells], [cell[4] for cell in cells], [cell[5] for cell in cells], cell_km)
+                   if full and (chosen['values'] or 'summary' not in item) else item.get('summary'))
+        stretches = [stretch for stretch in item.get('stretches') or []
+                     if not chosen['values'] or (stretch.get('region') in chosen['values']) != chosen['exclude']]
+        operators.append({**item, 'summary': summary, 'cells': [[cell[0], cell[1], int(cell[2])] for cell in cells],
+                          'stretches': stretches[:TOP_STRETCHES]})
+    return {**route, 'regions': names, 'region_filter': chosen, 'operators': operators}
 
 
 def compare_positions(first: pd.DataFrame, second: pd.DataFrame, cell_metres: int = CELL_METRES) -> dict[str, Any]:
@@ -352,7 +413,7 @@ def _stretches(cells: pd.DataFrame, cell_km: float) -> list[dict[str, Any]]:
                        round(float(group['longitude'].max()), 5), round(float(group['latitude'].max()), 5)],
         })
     stretches.sort(key=lambda item: (-item['km'], item['place']))
-    return stretches[:TOP_STRETCHES]
+    return stretches
 
 
 def calculate_route(repository: Any, prepared: dict[str, Any], report: Callable[[int, str], None] | None = None) -> dict[str, Any]:
@@ -468,16 +529,17 @@ def route_for_export(repository: Any, saved_scoring: dict[str, Any], raw_selecti
         except ValueError:
             return None
         scoring_cache.write(repository, CACHE_KIND, prepared['key'], route)
-    return route
+    return view_route(route, raw_selection)
 
 
 def selection_from_choices(choices: Any) -> dict[str, Any] | None:
     """The comparison the page chose, as the export sends it among the operator choices
-    (``route-selection``: NR Mode, campaign A, campaign B, service, cell size)."""
+    (``route-selection``: NR Mode, campaign A, campaign B, service, cell size, the Regions shown joined by ``|`` and
+    ``exclude`` when they are the Regions left out)."""
     values = (choices or {}).get('route-selection') if isinstance(choices, dict) else None
     if not isinstance(values, (list, tuple)) or len(values) < 3:
         return None
-    keys = ('nr_mode', 'campaign_a', 'campaign_b', 'service', 'cell')
+    keys = ('nr_mode', 'campaign_a', 'campaign_b', 'service', 'cell', 'regions', 'region_exclude')
     return {key: str(value) for key, value in zip(keys, values)}
 
 
@@ -511,7 +573,7 @@ def render_route_map(cells: list[list[float]], cell_metres: int, width: int = MA
     for part in (BOTH, ONLY_A, ONLY_B):
         red, green, blue = (int(PART_COLORS[part][index:index + 2], 16) for index in (1, 3, 5))
         fill = (red, green, blue, 190 if part == BOTH else 230)
-        for lon, lat, cell_part in cells:
+        for lon, lat, cell_part, *_rest in cells:
             if cell_part != part:
                 continue
             x, y = project(lat, lon)
@@ -578,5 +640,8 @@ def add_route_comparison_slides(presentation: Any, route: dict[str, Any] | None,
             lines.append(('Both campaigns drove the same route.', 9, False, '#1F2937'))
         text(8.15, 4.4, 4.9, 2.4, lines)
         legend = ' · '.join(PART_LABELS)
+        chosen = route.get('region_filter') or {}
+        regions = (f"; {'every Region but' if chosen.get('exclude') else 'Regions'} {', '.join(chosen['values'])}"
+                   if chosen.get('values') else '')
         text(.45, 7.05, 12.4, .3, [(f"{legend}. Cells of {route['cell_metres']} m; the whole country with the filters of the "
-                                    'Saved Scoring.', 8, False, '#64748B')])
+                                    f'Saved Scoring{regions}.', 8, False, '#64748B')])

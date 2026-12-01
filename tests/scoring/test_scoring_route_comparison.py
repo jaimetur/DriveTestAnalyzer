@@ -92,6 +92,20 @@ def test_the_routes_of_two_campaigns_are_compared_once_in_the_background(workspa
     assert again['status'] == 'completed' and len(jobs) == 1 and again['key'] == state['key']
     status = client.get(f'/api/scoring/saved-scorings/{filter_id}/route-comparison/status', params={'key': state['key']}).json()
     assert status['status'] == 'completed'
+    # The Region filter shows some Regions only (or every Region but them) from the same comparison, not calculated again.
+    assert route['regions'] == ['North', 'South'] and all(len(cell) == 3 for cell in vodafone['cells'])
+    north = client.get(f'/api/scoring/saved-scorings/{filter_id}/route-comparison', params={'regions': 'North'}).json()
+    left_out = client.get(f'/api/scoring/saved-scorings/{filter_id}/route-comparison',
+                          params={'regions': 'North', 'region_exclude': 'true'}).json()
+    assert north['key'] == left_out['key'] == state['key'] and len(jobs) == 1
+    assert north['route']['regions'] == ['North', 'South'] and north['route']['region_filter'] == {'values': ['North'], 'exclude': False}
+    for shown in (north, left_out):
+        item = next(entry for entry in shown['route']['operators'] if entry['operator'] == vodafone['operator'])
+        assert 0 < len(item['cells']) < len(vodafone['cells']) and item['summary']['km_a'] < summary['km_a']
+    cells = {name: sum(len(next(entry for entry in shown['route']['operators'] if entry['operator'] == vodafone['operator'])['cells'])
+                       for _ in [0]) for name, shown in (('north', north), ('south', left_out))}
+    assert cells['north'] + cells['south'] <= len(vodafone['cells'])
+    assert all(stretch['region'] == 'North' for entry in north['route']['operators'] for stretch in entry['stretches'])
     # Another cell size is another comparison; the same campaign twice is refused.
     assert client.get(f'/api/scoring/saved-scorings/{filter_id}/route-comparison', params={'cell': 1000}).json()['key'] != state['key']
     refused = client.get(f'/api/scoring/saved-scorings/{filter_id}/route-comparison',
@@ -130,6 +144,8 @@ def test_each_operator_has_a_slide_with_its_route_and_the_stretches_that_differ(
     assert selection_from_choices({'route-selection': ['SA', '2026-Q3', '2026-Q4', 'all', '500']}) == {
         'nr_mode': 'SA', 'campaign_a': '2026-Q3', 'campaign_b': '2026-Q4', 'service': 'all', 'cell': '500'}
     assert selection_from_choices({}) is None
+    assert selection_from_choices({'route-selection': ['SA', '2026-Q3', '2026-Q4', 'all', '500', 'Vendor A|VMO2 North', 'exclude']})[
+        'regions'] == 'Vendor A|VMO2 North'
 
 
 def test_the_optional_steps_switch_on_and_off_in_the_same_saved_scoring_and_only_then_export(workspace, monkeypatch):

@@ -18,6 +18,9 @@
   // The comparison drawn for each choice, so that the Operators chips (which draw the tab again) do not ask for it again.
   const drawn = new Map();
   const tiles = new Map();
+  // The Regions of the comparison of each Saved Scoring, for its Region filter (those of the last comparison drawn).
+  const regionsOf = new Map();
+  let regionTimer = 0;
   let renderToken = 0;
   let pollTimer = 0;
 
@@ -243,6 +246,31 @@
     return wrapper;
   }
 
+  // The Regions shown, as the other filters of the tool: the app's list of several values, Include keeping only the ticked
+  // Regions and Exclude every Region but them (for example Vendor A + VMO2 North).
+  function regionControl(regions, selection, change) {
+    const wrapper = element('label', 'scoring-route-choice scoring-route-regions');
+    wrapper.append(element('span', '', 'Region'));
+    const select = element('select');
+    select.multiple = true;
+    select.size = 1;
+    select.dataset.multiselectAutoClose = '1000';
+    select.dataset.multiselectExclude = '';
+    if (selection.region_exclude) select.dataset.multiselectExcluding = 'true';
+    select.dataset.multiselectEmptyLabel = `All (${regions.length})`;
+    select.setAttribute('aria-label', 'Show the Route Comparison of some Regions');
+    const values = [...new Set([...regions, ...selection.regions])].sort((left, right) => left.localeCompare(right, undefined, {numeric: true}));
+    for (const value of values) select.append(new Option(value, value, false, selection.regions.includes(value)));
+    select.addEventListener('change', () => {
+      const chosen = [...select.selectedOptions].map(option => option.value);
+      window.clearTimeout(regionTimer);
+      regionTimer = window.setTimeout(() => change({...selection, regions: chosen,
+        region_exclude: chosen.length > 0 && select.dataset.multiselectExcluding === 'true'}), 1100);
+    });
+    wrapper.append(select);
+    return wrapper;
+  }
+
   function controlsBar(offered, selection, ctx, change) {
     const campaigns = (offered.campaigns[selection.nr_mode] || []).map(entry => [entry.value, entry.label]);
     const choices = [];
@@ -256,6 +284,7 @@
       selection.service, value => change({...selection, service: value})));
     choices.push(selectControl('Cell size', offered.cell_choices.map(value => [value, value >= 1000 ? `${value / 1000} km` : `${value} m`]),
       selection.cell, value => change({...selection, cell: Number(value)})));
+    choices.push(regionControl(regionsOf.get(ctx.savedScoringId) || [], selection, change));
     return ctx.insightControls(...choices);
   }
 
@@ -270,12 +299,15 @@
       campaign_b: values.has(stored.campaign_b) ? stored.campaign_b : defaults.campaign_b,
       service: ['all', 'data', 'voice', 'speech'].includes(stored.service) ? stored.service : 'all',
       cell: offered.cell_choices.includes(Number(stored.cell)) ? Number(stored.cell) : defaults.cell,
+      regions: Array.isArray(stored.regions) ? stored.regions.map(String) : [],
+      region_exclude: Array.isArray(stored.regions) && stored.regions.length > 0 && Boolean(stored.region_exclude),
     };
   }
 
   const queryOf = selection => new URLSearchParams({
     nr_mode: selection.nr_mode, campaign_a: selection.campaign_a, campaign_b: selection.campaign_b,
     service: selection.service, cell: String(selection.cell),
+    ...((selection.regions || []).length ? {regions: selection.regions.join('|'), region_exclude: selection.region_exclude ? 'true' : ''} : {}),
   }).toString();
 
   function progressNote(body, state) {
@@ -336,10 +368,18 @@
     return box;
   }
 
-  function drawRoute(body, route, ctx) {
+  function drawRoute(body, route, ctx, onRegions = null) {
     body.replaceChildren();
+    // (The Region filter lists the Regions of this comparison.)
+    const regions = (route.regions || []).map(String);
+    const known = regionsOf.get(ctx.savedScoringId) || [];
+    if (regions.length && (regions.length !== known.length || regions.some((value, index) => value !== known[index]))) {
+      regionsOf.set(ctx.savedScoringId, regions);
+      onRegions?.();
+    }
     if (!route.operators?.length) {
-      body.append(element('div', 'scoring-empty', 'The tests of these campaigns have no positions to place on a map.'));
+      body.append(element('div', 'scoring-empty', route.region_filter?.values?.length
+        ? 'No operator drove in the Regions chosen.' : 'The tests of these campaigns have no positions to place on a map.'));
       return;
     }
     const items = route.operators.map(item => ({operator: item.operator, label: item.label || item.operator, color: item.color,
@@ -403,10 +443,13 @@
     body.append(element('p', 'scoring-chart-footnote',
       `The tests (${route.selection.service === 'all' ? 'Data tests, Voice calls and Speech samples' : route.selection.service}) `
       + `at their start position, grouped in cells of ${route.cell_metres} m: a cell stands for ${route.cell_metres} m of route. `
-      + 'Scored on the whole country with the filters of the Saved Scoring (its Region, Cluster and City filters aside).'));
+      + 'Scored on the whole country with the filters of the Saved Scoring (its Region, Cluster and City filters aside)'
+      + (route.region_filter?.values?.length
+        ? `; shown for ${route.region_filter.exclude ? 'every Region but' : 'the Regions'} ${route.region_filter.values.join(', ')} (each cell in the Region most of its tests name).`
+        : '.')));
   }
 
-  function load(body, selection, ctx, token, retry = false) {
+  function load(body, selection, ctx, token, retry = false, onRegions = null) {
     const base = `/api/scoring/saved-scorings/${encodeURIComponent(ctx.savedScoringId)}/route-comparison`;
     const show = (state) => {
       if (token !== renderToken) return;
@@ -414,21 +457,23 @@
         routes.set(state.key, state.route);
         drawn.set(`${ctx.savedScoringId}?${queryOf(selection)}`, state.route);
         if (drawn.size > 12) drawn.delete(drawn.keys().next().value);
-        drawRoute(body, state.route, ctx);
+        drawRoute(body, state.route, ctx, onRegions);
         return;
       }
       if (state.status === 'failed') {
         body.replaceChildren(element('div', 'scoring-empty', state.error || 'The Route Comparison could not be calculated.'));
         const again = element('button', 'scoring-route-tool', 'Try again');
         again.type = 'button';
-        again.addEventListener('click', () => load(body, selection, ctx, token, true));
+        again.addEventListener('click', () => load(body, selection, ctx, token, true, onRegions));
         body.append(again);
         return;
       }
       progressNote(body, state);
       pollTimer = window.setTimeout(async () => {
         try {
-          show(await ctx.requestJson(`${base}/status?key=${encodeURIComponent(state.key)}`));
+          const regions = (selection.regions || []).length
+            ? `&regions=${encodeURIComponent(selection.regions.join('|'))}&region_exclude=${selection.region_exclude ? 'true' : ''}` : '';
+          show(await ctx.requestJson(`${base}/status?key=${encodeURIComponent(state.key)}${regions}`));
         } catch (error) {
           if (token === renderToken) body.replaceChildren(element('div', 'scoring-empty', error.message || 'The Route Comparison could not be read.'));
         }
@@ -472,26 +517,35 @@
       section.querySelector('.scoring-loss-controls')?.remove();
       body.remove();
       section.append(bar, body);
+      // When the comparison brings other Regions, the bar is drawn again with them.
+      const onRegions = () => {
+        if (current !== renderToken) return;
+        const next = controlsBar(offered, selection, ctx, open);
+        section.querySelector('.scoring-loss-controls')?.replaceWith(next);
+      };
       if (!selection.campaign_a || !selection.campaign_b || selection.campaign_a === selection.campaign_b) {
         body.replaceChildren(element('div', 'scoring-empty', 'Choose two different campaigns to compare their routes.'));
         return;
       }
       const known = drawn.get(`${ctx.savedScoringId}?${queryOf(selection)}`);
       if (known) {
-        drawRoute(body, known, ctx);
+        drawRoute(body, known, ctx, onRegions);
         return;
       }
       body.replaceChildren(element('div', 'scoring-empty', 'Looking for this comparison…'));
-      load(body, selection, ctx, current);
+      load(body, selection, ctx, current, false, onRegions);
     };
     open(selectionOf(ctx.savedScoringId, offered));
   }
 
-  // The comparison chosen for a Saved Scoring, as the exports send it ([NR Mode, campaign A, campaign B, service, cell size]).
+  // The comparison chosen for a Saved Scoring, as the exports send it ([NR Mode, campaign A, campaign B, service, cell size,
+  // the Regions shown joined by |, 'exclude' when they are the Regions left out]).
   const exportSelection = (id) => {
     const stored = id ? storedSelection(id) : null;
+    const regions = Array.isArray(stored?.regions) ? stored.regions : [];
     return stored && stored.campaign_a && stored.campaign_b
-      ? [stored.nr_mode, stored.campaign_a, stored.campaign_b, stored.service || 'all', String(stored.cell || 250)].map(String) : null;
+      ? [stored.nr_mode, stored.campaign_a, stored.campaign_b, stored.service || 'all', String(stored.cell || 250),
+        regions.join('|'), regions.length && stored.region_exclude ? 'exclude' : ''].map(String) : null;
   };
 
   window.ScoringRouteComparison = {render, selection: exportSelection};
