@@ -21370,22 +21370,6 @@ def scoring_operator_options(task_repository: Repository) -> list[dict[str, str]
     return options
 
 
-def _attach_route_comparison(task_repository: Repository, saved_scoring: dict[str, Any], export_job: dict[str, Any],
-                             operator_choices: dict[str, Any] | None = None, *, chosen: bool | None = None) -> None:
-    """The Route Comparison a document shows (ticket #212): the one chosen on the page, else the latest campaign against the
-    one before it, read from the cache or calculated now. An optional step: only when the Saved Scoring has it switched on
-    (``chosen``: a report that asks for it) and the panel is exported."""
-    from src.modules.scoring.scoring_area_summary import optional_page_enabled
-    panels = export_job.get('_export_panels') or {}
-    if not (panels.get('route_comparison', {}).get('routes') or {}).get('exportable', True) or not saved_scoring.get('id'):
-        return
-    from src.modules.scoring.scoring_route_comparison import route_for_export, selection_from_choices
-    full = get_saved_scoring(task_repository, int(saved_scoring['id']), include_internal_snapshot=True)
-    wanted = chosen if chosen is not None else optional_page_enabled((full or {}).get('area_summary'), 'route_comparison')
-    if full and wanted:
-        export_job['_route_comparison'] = route_for_export(task_repository, full, selection_from_choices(operator_choices))
-
-
 def _scoring_export_job_with_catalogue_defaults(
     task_repository: Repository, job: dict[str, Any],
 ) -> dict[str, Any]:
@@ -22311,59 +22295,8 @@ def scoring_impact_boundaries(filter_id: int, field: str, request: Request, key:
     return _scoring_impact_json(request, map_geometry(read_maps(task_repository, _scoring_impact_key(key)), field))
 
 
-@app.get('/api/scoring/saved-scorings/{filter_id}/route-comparison/options')
-def scoring_route_options(filter_id: int, user: SessionUser = Depends(current_user)) -> dict[str, Any]:
-    """The campaigns the Route Comparison of a Saved Scoring can compare (ticket #212)."""
-    from src.modules.scoring.scoring_route_comparison import route_options
-    task_repository, saved_scoring = _scoring_impact_saved_scoring(user, filter_id)
-    try:
-        return route_options(task_repository, saved_scoring)
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-
-
-@app.get('/api/scoring/saved-scorings/{filter_id}/route-comparison')
-def scoring_route_comparison(filter_id: int, request: Request, nr_mode: str = '', campaign_a: str = '', campaign_b: str = '',
-                             cell: int = 0, service: str = '', regions: str = '', region_exclude: str = '', retry: bool = False,
-                             user: SessionUser = Depends(current_user)) -> Response:
-    """Where two campaigns drove, operator by operator; one not calculated yet (or calculated before its CDRs or Operator Maps
-    changed) is calculated in the background, and this says how it goes (ticket #212). ``regions`` (joined by ``|``) shows
-    the comparison of those Regions only, or of every Region but them with ``region_exclude``."""
-    from src.modules.scoring.scoring_route_comparison import details, prepare_route, queue_route, state_of, view_route
-    task_repository, saved_scoring = _scoring_impact_saved_scoring(user, filter_id)
-    try:
-        prepared = prepare_route(task_repository, saved_scoring, {'nr_mode': nr_mode, 'campaign_a': campaign_a,
-                                                                  'campaign_b': campaign_b, 'cell': cell, 'service': service})
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    state = state_of(task_repository, prepared['key'])
-    if state is None or (retry and state['status'] == 'failed'):
-        def submit(callback: Callable[..., Any], *args: Any) -> None:
-            _submit_workspace_job(task_repository, callback, *args, phase=4)
-        if queue_route(task_repository, prepared, submit, user.username):
-            task_repository.try_add_log(user.username, 'scoring_route_comparison_requested',
-                                        json.dumps({**details(prepared), 'starred': bool(saved_scoring.get('pinned'))}, default=str))
-        state = state_of(task_repository, prepared['key'])
-    if state and state.get('route'):
-        state = {**state, 'route': view_route(state['route'], {'regions': regions, 'region_exclude': region_exclude})}
-    return _scoring_impact_json(request, {**(state or {'key': prepared['key'], 'status': 'queued', 'progress': 0, 'message': '', 'error': ''}),
-                                          'selection': prepared['selection']})
-
-
-@app.get('/api/scoring/saved-scorings/{filter_id}/route-comparison/status')
-def scoring_route_status(filter_id: int, request: Request, key: str, regions: str = '', region_exclude: str = '',
-                         user: SessionUser = Depends(current_user)) -> Response:
-    """How the calculation of a Route Comparison goes, by its key: asked again and again while it is calculated."""
-    from src.modules.scoring.scoring_route_comparison import state_of, view_route
-    task_repository, _saved_scoring = _scoring_impact_saved_scoring(user, filter_id)
-    state = state_of(task_repository, _scoring_impact_key(key)) or {'key': key, 'status': 'queued', 'progress': 0, 'message': '', 'error': ''}
-    if state.get('route'):
-        state = {**state, 'route': view_route(state['route'], {'regions': regions, 'region_exclude': region_exclude})}
-    return _scoring_impact_json(request, state)
-
-
-# Route Comparison in CDR Analysis: the same comparison as that of a Saved Scoring, of any two campaigns of the workspace
-# with their Data, Voice and Speech CDRs, without a Saved Scoring (no filters but those of the comparison).
+# Route Comparison in CDR Analysis: where two campaigns of the workspace drove, with their Data, Voice and Speech CDRs, without
+# a Saved Scoring (no filters but those of the comparison).
 def _cdr_route_source(near: int | None = None, loose_cells: int | None = None, loose_distance: int | None = None) -> dict[str, Any]:
     from src.modules.cdr.nr_mode import NSA_VS_SA
     from src.modules.scoring.scoring_route_comparison import normalize_route_options
@@ -22427,6 +22360,46 @@ def cdr_route_status(request: Request, key: str, regions: str = '', region_exclu
     if state.get('route'):
         state = {**state, 'route': view_route(state['route'], {'regions': regions, 'region_exclude': region_exclude})}
     return _scoring_impact_json(request, state)
+
+
+@app.get('/datasets-analysis/route-comparison/export/{export_kind}')
+def cdr_route_export(export_kind: str, nr_mode: str = '', campaign_a: str = '', campaign_b: str = '', cell: int = 0,
+                     service: str = '', regions: str = '', region_exclude: str = '', near: int | None = None,
+                     loose_cells: int | None = None, loose_distance: int | None = None, operators: str = '',
+                     user: SessionUser = Depends(current_user)) -> Response:
+    """The PowerPoint or Word of a Route Comparison of CDR Analysis already calculated: a slide per operator chosen."""
+    if export_kind not in {'ppt', 'word'}:
+        raise HTTPException(status_code=404, detail='Unknown Route Comparison export format.')
+    from src.modules.reporting.bundle_report_templates import module_document
+    from src.modules.scoring.scoring_route_comparison import export_route_powerpoint, prepare_route, route_filename, state_of, view_route
+    task_repository = scoring_repository(user)
+    try:
+        prepared = prepare_route(task_repository, _cdr_route_source(near, loose_cells, loose_distance),
+                                 {'nr_mode': nr_mode, 'campaign_a': campaign_a, 'campaign_b': campaign_b, 'cell': cell, 'service': service})
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    state = state_of(task_repository, prepared['key'])
+    if not state or state['status'] != 'completed' or not state.get('route'):
+        raise HTTPException(status_code=409, detail='The Route Comparison must finish calculating before export.')
+    route = view_route(state['route'], {'regions': regions, 'region_exclude': region_exclude})
+    chosen = [name for name in operators.split('|') if name.strip()] if operators else None
+    # (In the theme of CDR Analysis.)
+    export_theme = load_user_theme(task_repository, user.username, CDR_ANALYSIS_THEME_MODULE)
+    try:
+        deck = export_route_powerpoint(route, settings.powerpoint_templates_dir / TEMPLATE_NAMES['nsa'], chosen, export_theme,
+                                       title='CDR Analysis: Route Comparison')
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    content = module_document('dataset_analysis', deck, 'word' if export_kind == 'word' else 'powerpoint',
+                              'CDR Analysis: Route Comparison', theme=export_theme)
+    stamp = datetime.now()
+    filename = route_filename(route, stamp, 'docx' if export_kind == 'word' else 'pptx')
+    task_repository.try_add_log(user.username, f'export_cdr_route_comparison_{export_kind}', json.dumps({
+        **prepared['selection'], 'options': prepared['options'], 'regions': route.get('region_filter'), 'operators': chosen,
+        'file_name': filename}, default=str))
+    media_type = ('application/vnd.openxmlformats-officedocument.wordprocessingml.document' if export_kind == 'word'
+                  else 'application/vnd.openxmlformats-officedocument.presentationml.presentation')
+    return Response(content, media_type=media_type, headers={'Content-Disposition': f"attachment; filename*=UTF-8''{quote(filename)}"})
 
 
 @app.get('/scoring/saved-scorings/{filter_id}/impact/export/{export_kind}')
@@ -22833,7 +22806,6 @@ def scoring_saved_scoring_export(
             # the export dialog asks for it.
             export_job['_export_panels'] = load_export_panels(task_repository)
             export_job['_all_operators'] = all_operators
-            _attach_route_comparison(task_repository, saved_scoring, export_job, operator_choices)
             export_job['_scoring_display_selections'] = prepare_scoring_display_selections(
                 export_job, result, settings.powerpoint_templates_dir / TEMPLATE_NAMES['nsa'],
             )
@@ -23019,9 +22991,6 @@ def build_scoring_report_document(task_repository: Repository, base: dict[str, A
         # all_operators).
         export_job['_export_panels'] = export_panels
         export_job['_all_operators'] = report['all_operators']
-        _attach_route_comparison(task_repository, saved_scoring, export_job, chosen=any(
-            bool(((options or {}).get('route_comparison') or {}).get('routes')) for options in (scenario.get('scorings') or {}).values()
-            if isinstance(options, dict) and options.get('enabled', True)))
         entries.append({'scenario': scenario, 'job': export_job, 'result': result})
     content = export_scoring_report(
         entries, template, operator_mapping_groups, split_charts=split_charts,

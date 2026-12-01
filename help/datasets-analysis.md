@@ -126,9 +126,10 @@ First compare group sample counts. Then inspect the CDF and group benchmark. If 
 
 - **What it shows:** where two campaigns drove, operator by operator, over OpenStreetMap: the route driven in both (grey), only in the previous campaign (blue, no longer driven) or only in the current one (orange, new), the km of each part and the stretches that differ most (a click zooms to them).
 - **Choices:** NR Mode, **Previous Campaign** and **Current Campaign** (any two campaigns of the workspace with Data, Voice and Speech CDRs, their CDRs chosen automatically), Service, Cell size, Region (to include or exclude) and the Focus and other operators. No filter of a Saved Scoring applies.
-- **Same road or another route:** **Same road within**, **Loose cells: fewer than** and **within**, in cells; their help lists tips to reduce the loose cells of colour on roads driven in both. They and the choices are remembered on this browser.
+- **Same road or another route:** **Same road within** (1), **Loose cells: fewer than** (4) and **within** (2), in cells, each with a one-line hint; **Tips to reduce the noise** lists what to change for what you see. They and the choices are remembered on this browser.
 - **Map:** drag, wheel, **+**, **−**, **Fit**, a double-click opens it over the whole screen; its legend folds and hides parts; the map and each operator card have their screenshot and download buttons.
-- Calculated in the background the first time, then read from the cache (the same comparison as the Route Comparison tab of Scoring & GAP Analysis).
+- **PowerPoint** and **Word** (top right): a cover and a slide per operator chosen, of the comparison shown, in the theme of CDR Analysis; the **CDR Analysis** section of the Bundle Report Templates has it as its **Route Comparison** sub-module.
+- Calculated in the background the first time, then read from the cache.
 
 ## Tips & shortcuts
 

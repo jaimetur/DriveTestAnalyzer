@@ -40,6 +40,7 @@ NATIONAL = 'National'
 AREA_SUMMARY_PARTS = ('country_areas', 'trends')
 # The optional steps calculated apart from the scoring, each in its own tab (off by default): switching one on or off never
 # calculates the scoring again (they are not part of its identity nor of its result).
+# (The Route Comparison was one of them; now in CDR Analysis, its key is still left out of the identity of a scoring saved with it.)
 OPTIONAL_PAGES = ('methodology_impact', 'route_comparison')
 # The Areas and Cities on their own of the National & Country Areas Trends, when they are not those of Country Areas.
 TREND_AREA_KEYS = ('trend_breakdown', 'trend_cities', 'trend_main_cities', 'trend_region_groups')
@@ -194,10 +195,6 @@ def normalize_area_summary_request(area_summary: Any, context_filters: dict[str,
     for key in (SHOWN_AREAS_KEY, TREND_SHOWN_AREAS_KEY):
         if shown := normalize_shown_areas(area_summary.get(key)):
             normalized[key] = shown
-    # The options of the Route Comparison (only said when they are not the defaults).
-    from src.modules.scoring.scoring_route_comparison import normalize_route_options
-    if route_options := normalize_route_options(area_summary.get(ROUTE_OPTIONS_KEY), only_changed=True):
-        normalized[ROUTE_OPTIONS_KEY] = route_options
     # The Areas and Cities on their own of the National & Country Areas Trends: those of Country Areas unless the request
     # gives its own (only kept when they differ, so a request of before keeps its identity).
     if any(key in area_summary for key in TREND_AREA_KEYS):
@@ -221,9 +218,10 @@ def normalize_area_summary_request(area_summary: Any, context_filters: dict[str,
     nns = normalize_nns_request(area_summary.get(NNS_KEY))
     if nns:
         normalized[NNS_KEY] = nns
-    # Methodology Impact and Route Comparison: only said when switched on.
+    # Methodology Impact: only said when switched on. (The Route Comparison, once a step of the scoring, is in CDR
+    # Analysis: a request of before that has it keeps nothing of it.)
     for page in OPTIONAL_PAGES:
-        if area_summary.get(page) is True:
+        if area_summary.get(page) is True and page != 'route_comparison':
             normalized[page] = True
     return normalized
 

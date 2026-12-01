@@ -413,7 +413,6 @@ MODULE_SECTIONS: dict[str, list[tuple[Any, ...] | None]] = {
                     # (The optional steps last, in the order they are configured.)
                     ('scoring-results-geographical-areas', 'Country Areas', 'pin'),
                     ('scoring-results-trends', 'Scoring Trends', 'activity'), ('scoring-results-nns', 'NNS Break-down', 'table'),
-                    ('scoring-results-route-comparison', 'Route Comparison', 'map'),
                     ('scoring-results-methodology-impact', 'Methodology Impact', 'sliders')]),
                 ('Excluded Calls', 'Excluded Calls', 'ban'),
                 ('Manage Favourite Scorings', 'Favourite Scorings', 'filter')],

@@ -2,13 +2,13 @@
 
 The tests of each campaign (Data tests, Voice calls and Speech samples, at their start position) are grouped in square
 cells of about ``CELL_METRES`` on a side, the same grid for both campaigns. Each cell is driven in both campaigns (the other
-campaign drove it or a cell next to it), only in the first one (A, no longer driven) or only in the second one (B, new). The cells give the kilometres of route of each
+campaign drove it or a cell next to it), only in the previous one (no longer driven) or only in the current one (new). The cells give the kilometres of route of each
 part (a cell stands for its side of road), and the stretches that differ are grouped by the City or Region of their tests.
 
 A comparison is calculated in the background once (its key: the CDRs, the filters, the Operator Maps and the cell size) and
-kept in the scoring cache of the workspace, and so are the cells of each CDR: another comparison or Saved Scoring that uses
-a CDR again only compares its cells. It is an optional step of the Scoring (off by default): only a Saved Scoring with it
-switched on shows its tab and puts it in the documents.
+kept in the scoring cache of the workspace, and so are the cells of each CDR: another comparison that uses a CDR again
+only compares its cells. It is a mode of CDR Analysis (it was a step of the Scoring), in its PowerPoint and Word and in the
+CDR Analysis section of the Bundle Report Templates.
 """
 from __future__ import annotations
 
@@ -586,34 +586,6 @@ def run_route(repository: Any, prepared: dict[str, Any], username: str) -> None:
 # In the documents
 # ---------------------------------------------------------------------------------------------------------------------
 
-def route_for_export(repository: Any, saved_scoring: dict[str, Any], raw_selection: Any = None) -> dict[str, Any] | None:
-    """The comparison a document shows: the one chosen on the page (else the default one), from the cache, else calculated
-    now and kept. None when it cannot be compared (a single campaign, no positions)."""
-    try:
-        prepared = prepare_route(repository, saved_scoring, raw_selection)
-    except ValueError:
-        return None
-    route = read_route(repository, prepared['key'])
-    if route is None:
-        try:
-            route = calculate_route(repository, prepared)
-        except ValueError:
-            return None
-        scoring_cache.write(repository, CACHE_KIND, prepared['key'], route)
-    return view_route(route, raw_selection)
-
-
-def selection_from_choices(choices: Any) -> dict[str, Any] | None:
-    """The comparison the page chose, as the export sends it among the operator choices
-    (``route-selection``: NR Mode, campaign A, campaign B, service, cell size, the Regions shown joined by ``|`` and
-    ``exclude`` when they are the Regions left out)."""
-    values = (choices or {}).get('route-selection') if isinstance(choices, dict) else None
-    if not isinstance(values, (list, tuple)) or len(values) < 3:
-        return None
-    keys = ('nr_mode', 'campaign_a', 'campaign_b', 'service', 'cell', 'regions', 'region_exclude')
-    return {key: str(value) for key, value in zip(keys, values)}
-
-
 PART_COLORS = ('#6B7280', '#2563EB', '#F97316')
 # (Previous and Current, not A and B, which would read as the Regions Vendor A and Vendor B.)
 PART_LABELS = ('Driven in both', 'Only in the previous campaign (no longer driven)', 'Only in the current campaign (new)')
@@ -717,3 +689,57 @@ def add_route_comparison_slides(presentation: Any, route: dict[str, Any] | None,
                    if chosen.get('values') else '')
         text(.45, 7.05, 12.4, .3, [(f"{legend}. Cells of {route['cell_metres']} m; the whole country with the filters of the "
                                     f'Saved Scoring{regions}.', 8, False, '#64748B')])
+
+
+def export_route_powerpoint(route: dict[str, Any], template_path: Any, operators: list[str] | None = None,
+                            theme: str | None = None, *, title: str = 'Route Comparison', subtitle: str = '') -> bytes:
+    """The Route Comparison on its own (CDR Analysis and its section of a Bundle Report Template): a cover, then a slide
+    per operator chosen (``operators``, the Focus operators without them, every one without Focus operators), as the
+    slides of the Scoring show it."""
+    from io import BytesIO
+    from pathlib import Path
+
+    from pptx import Presentation
+
+    from src.modules.cdr_analysis.cdr_reporting import _named_slide_layout, _remove_all_slides, _set_structural_slide_text
+    from src.modules.reporting import report_structure
+    from src.modules.scoring.scoring_exports import _slide, _tag_slides
+    from src.modules.scoring.scoring_themes import DEFAULT_THEME, use_theme
+    if not route or not route.get('operators'):
+        raise ValueError('The tests of these campaigns have no positions to place on a map.')
+    if not Path(template_path).is_file():
+        raise ValueError('The configured PowerPoint template is missing.')
+    items = route['operators']
+    names = {str(name).casefold() for name in operators or []}
+    chosen = ([item for item in items if item['operator'].casefold() in names] if names else
+              [item for item in items if item.get('focus')]) or items
+    wanted = {item['operator'] for item in chosen}
+    first, second = route['campaigns']['a']['label'], route['campaigns']['b']['label']
+    selection = route.get('selection') or {}
+    with use_theme(theme or DEFAULT_THEME):
+        presentation = Presentation(str(template_path))
+        _remove_all_slides(presentation)
+        layout = _named_slide_layout(presentation, 'Title Page')
+        if layout is not None:
+            cover = presentation.slides.add_slide(layout)
+            _tag_slides(presentation, len(presentation.slides) - 1, 'cover')
+            service = selection.get('service') or 'all'
+            chosen_regions = route.get('region_filter') or {}
+            lines = [f'{first} (previous) vs {second} (current) · {selection.get("nr_mode") or ""}',
+                     f"{'Every service' if service == 'all' else str(service).title()} · cells of {route.get('cell_metres')} m"
+                     + (f" · {'every Region but' if chosen_regions.get('exclude') else 'Regions'} {', '.join(chosen_regions['values'])}"
+                        if chosen_regions.get('values') else '')]
+            _set_structural_slide_text(cover, title, '\n'.join(line for line in [subtitle, *lines] if line))
+        add_route_comparison_slides(presentation, route, lambda operator, _label=None: operator in wanted, new_slide=_slide,
+                                    max_slides=len(chosen))
+        report_structure.finish(presentation)
+        output = BytesIO()
+        presentation.save(output)
+    return output.getvalue()
+
+
+def route_filename(route: dict[str, Any], stamp: Any, extension: str, module: str = 'CDR Analysis') -> str:
+    import re
+    text = (f"{stamp:%Y%m%d_%H%M%S} - {module} - Route Comparison - {route['campaigns']['a']['label']} vs "
+            f"{route['campaigns']['b']['label']}")
+    return f"{re.sub(r'[\\/:*?\"<>|]+', '-', text)[:200].rstrip(' .-')}.{extension}"

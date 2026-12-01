@@ -19,7 +19,11 @@
   .cdr-route-panel .scoring-chart-footnote { margin: 0; font-size: .8rem; color: #64748b; }
   .cdr-route-help { font-size: .88rem; line-height: 1.45; color: #334155; }
   .cdr-route-help summary { cursor: pointer; font-weight: 700; color: #1e3a8a; }
-  .cdr-route-help ul { margin: .4rem 0; padding-left: 1.2rem; display: grid; gap: .2rem; }
+  .cdr-route-options small { font-size: .74rem; font-weight: 500; color: #64748b; }
+  .cdr-route-tips { width: auto; margin-top: .4rem; border-collapse: collapse; font-size: .85rem; }
+  .cdr-route-tips :is(th, td) { padding: .3rem .8rem .3rem 0; border-bottom: 1px solid #eef2f6; text-align: left; }
+  .cdr-route-tips th { font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; color: #64748b; }
+  .cdr-route-exports { display: flex; gap: .5rem; }
 </style>
 <section class="dashboard-stack spacious-stack datasets-analysis-stack">
   <article class="panel module-hero-datasets-analysis" style="background: linear-gradient(135deg, #0c4c8c, #68b8ff) !important; color: #ffffff;">
@@ -32,24 +36,33 @@
     </nav>
   </article>
   <article class="panel cdr-route-panel" data-cdr-route-panel>
-    <div class="section-head tight-head"><div><p class="eyebrow">Campaigns</p><h2>Compare the routes of two campaigns</h2></div></div>
+    <div class="section-head tight-head"><div><p class="eyebrow">Campaigns</p><h2>Compare the routes of two campaigns</h2></div>
+      <div class="cdr-route-exports">
+        <button type="button" data-cdr-route-export="ppt" title="The comparison shown, a slide per operator chosen">PowerPoint</button>
+        <button type="button" data-cdr-route-export="word" title="The comparison shown, a page per operator chosen">Word</button>
+      </div>
+    </div>
     <div class="cdr-route-options" data-cdr-route-options>
-      {% for key, label in [('near', 'Same road within (cells)'), ('loose_cells', 'Loose cells: fewer than'), ('loose_distance', 'Loose cells: within (cells)')] %}
+      {% for key, label, hint in [('near', 'Same road within', 'Cells away still the same road · 1 ≈ 250 m'), ('loose_cells', 'Loose cells: fewer than', 'Shorter loose stretches are ignored · 4 ≈ 1 km · 0 = off'), ('loose_distance', 'Loose cells: within', 'Only this close to the other route · 2 ≈ 500 m')] %}
       {% set default, low, high = route_option_ranges[key] %}
       <label>{{ label }}
         <input type="number" min="{{ low }}" max="{{ high }}" step="1" value="{{ default }}" data-cdr-route-option="{{ key }}" data-default="{{ default }}">
+        <small>{{ hint }}</small>
       </label>
       {% endfor %}
     </div>
     <details class="cdr-route-help">
-      <summary>Same road or another route: what these values do, and tips to reduce the noise</summary>
-      <p>The tests of the same road never fall on the same spot in two campaigns, so loose blue or orange cells appear on roads driven in both. These values, in cells of the chosen <b>Cell size</b> (250 m by default), decide what is the same road.</p>
-      <ul>
-        <li><b>Same road within</b> (1): a cell is <em>driven in both</em> when the other campaign drove it or a cell up to this many cells away. 1 ≈ 250 m; 0 = only the same cell.</li>
-        <li><b>Loose cells: fewer than</b> (4): smaller groups of cells of one campaign are the same road when they are close to the other route. 4 ≈ 1 km; 0 = off.</li>
-        <li><b>Loose cells: within</b> (2): how close, in cells, a loose group must be to the other route. 2 ≈ 500 m.</li>
-      </ul>
-      <p><b>Tips:</b> dots of colour along a grey road → raise <b>Loose cells: fewer than</b> to 6–8 · short dashes beside the road → <b>within</b> 3 · motorways with few tests → <b>Same road within</b> 2 · a cell size of 500 m or 1 km smooths the map · every change, even short detours → 1 · 0 · 0.</p>
+      <summary>Tips to reduce the noise</summary>
+      <table class="cdr-route-tips">
+        <thead><tr><th>You see</th><th>Change</th></tr></thead>
+        <tbody>
+          <tr><td>Coloured dots on grey roads</td><td><b>Loose cells: fewer than</b> → 6–8</td></tr>
+          <tr><td>Coloured dashes beside the road</td><td><b>Loose cells: within</b> → 3</td></tr>
+          <tr><td>Gaps on motorways</td><td><b>Same road within</b> → 2</td></tr>
+          <tr><td>A noisy map overall</td><td><b>Cell size</b> → 500 m</td></tr>
+          <tr><td>You want every detour</td><td>1 · 0 · 0</td></tr>
+        </tbody>
+      </table>
     </details>
     <section data-cdr-route-section></section>
   </article>
@@ -132,6 +145,22 @@
         routeOptions: JSON.stringify(chosen), requestJson, insightControls, insightOperatorChips, safeHexColor,
       });
       if (typeof setupCustomMultiSelects === 'function') window.setTimeout(setupCustomMultiSelects, 0);
+    }
+    // PowerPoint and Word of the comparison shown (once it is calculated): its campaigns, options, Regions and operators.
+    for (const button of panel.querySelectorAll('[data-cdr-route-export]')) {
+      button.addEventListener('click', () => {
+        const chosen = window.ScoringRouteComparison.selection?.('cdr-analysis');
+        if (!chosen) {
+          window.alert('Choose two campaigns and wait for the comparison first.');
+          return;
+        }
+        const [nrMode, campaignA, campaignB, service, cell, regions, exclude] = chosen;
+        const query = new URLSearchParams({nr_mode: nrMode, campaign_a: campaignA, campaign_b: campaignB, service, cell,
+          ...Object.fromEntries(Object.entries(options()).map(([key, value]) => [key, String(value)])),
+          ...(regions ? {regions, region_exclude: exclude === 'exclude' ? 'true' : ''} : {}),
+          operators: (read(CHIPS_KEY) || []).join('|')});
+        window.location.href = `/datasets-analysis/route-comparison/export/${button.dataset.cdrRouteExport}?${query}`;
+      });
     }
     let timer = 0;
     for (const input of inputs) input.addEventListener('change', () => { window.clearTimeout(timer); timer = window.setTimeout(draw, 400); });

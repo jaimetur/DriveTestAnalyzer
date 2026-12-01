@@ -92,10 +92,10 @@ def workspace(client, tmp_path):
 def test_the_routes_of_two_campaigns_are_compared_once_in_the_background(workspace, monkeypatch):
     client, repository, filter_id = workspace['client'], workspace['repository'], workspace['filter_id']
     jobs = _wait_inline(monkeypatch)
-    offered = client.get(f'/api/scoring/saved-scorings/{filter_id}/route-comparison/options').json()
-    # The latest campaign of the Saved Scoring against the one before it, by default.
+    offered = client.get('/api/cdr-analysis/route-comparison/options').json()
+    # The latest campaign of the workspace against the one before it, by default.
     assert offered['defaults']['campaign_a'] == '2026-Q2' and offered['defaults']['campaign_b'] == '2026-Q3'
-    response = client.get(f'/api/scoring/saved-scorings/{filter_id}/route-comparison')
+    response = client.get('/api/cdr-analysis/route-comparison')
     assert response.status_code == 200, response.text
     state = response.json()
     assert state['status'] == 'completed' and len(jobs) == 1
@@ -110,14 +110,14 @@ def test_the_routes_of_two_campaigns_are_compared_once_in_the_background(workspa
     summary = vodafone['summary']
     assert summary['km_only_a'] > summary['km_only_b'] > 0 and 0 < summary['common_share'] < 100
     # Asked again: read from the cache, not calculated again.
-    again = client.get(f'/api/scoring/saved-scorings/{filter_id}/route-comparison').json()
+    again = client.get('/api/cdr-analysis/route-comparison').json()
     assert again['status'] == 'completed' and len(jobs) == 1 and again['key'] == state['key']
-    status = client.get(f'/api/scoring/saved-scorings/{filter_id}/route-comparison/status', params={'key': state['key']}).json()
+    status = client.get('/api/cdr-analysis/route-comparison/status', params={'key': state['key']}).json()
     assert status['status'] == 'completed'
     # The Region filter shows some Regions only (or every Region but them) from the same comparison, not calculated again.
     assert route['regions'] == ['North', 'South'] and all(len(cell) == 3 for cell in vodafone['cells'])
-    north = client.get(f'/api/scoring/saved-scorings/{filter_id}/route-comparison', params={'regions': 'North'}).json()
-    left_out = client.get(f'/api/scoring/saved-scorings/{filter_id}/route-comparison',
+    north = client.get('/api/cdr-analysis/route-comparison', params={'regions': 'North'}).json()
+    left_out = client.get('/api/cdr-analysis/route-comparison',
                           params={'regions': 'North', 'region_exclude': 'true'}).json()
     assert north['key'] == left_out['key'] == state['key'] and len(jobs) == 1
     assert north['route']['regions'] == ['North', 'South'] and north['route']['region_filter'] == {'values': ['North'], 'exclude': False}
@@ -129,12 +129,13 @@ def test_the_routes_of_two_campaigns_are_compared_once_in_the_background(workspa
     assert cells['north'] + cells['south'] <= len(vodafone['cells'])
     assert all(stretch['region'] == 'North' for entry in north['route']['operators'] for stretch in entry['stretches'])
     # Another cell size is another comparison; the same campaign twice is refused.
-    assert client.get(f'/api/scoring/saved-scorings/{filter_id}/route-comparison', params={'cell': 1000}).json()['key'] != state['key']
-    refused = client.get(f'/api/scoring/saved-scorings/{filter_id}/route-comparison',
+    assert client.get('/api/cdr-analysis/route-comparison', params={'cell': 1000}).json()['key'] != state['key']
+    refused = client.get('/api/cdr-analysis/route-comparison',
                          params={'campaign_a': '2026-Q3', 'campaign_b': '2026-Q3'})
     assert refused.status_code == 400
     events = [row for row in repository.list_logs(limit=50) if str(row['action']).startswith('scoring_route_comparison')]
-    assert {row['action'] for row in events} >= {'scoring_route_comparison_requested', 'scoring_route_comparison_calculated'}
+    assert 'scoring_route_comparison_calculated' in {row['action'] for row in events}
+    assert any(row['action'] == 'cdr_route_comparison_requested' for row in repository.list_logs(limit=50))
     assert json.loads(next(row for row in events if row['action'] == 'scoring_route_comparison_calculated')['details'])['campaign_b'] == '2026-Q3'
 
 
@@ -142,7 +143,7 @@ def test_each_operator_has_a_slide_with_its_route_and_the_stretches_that_differ(
     from pptx import Presentation
 
     from src.modules.cdr_analysis import cdr_reporting
-    from src.modules.scoring.scoring_route_comparison import add_route_comparison_slides, selection_from_choices
+    from src.modules.scoring.scoring_route_comparison import add_route_comparison_slides
     # (No OpenStreetMap tiles in the tests: the map is drawn on its plain background.)
     monkeypatch.setattr(cdr_reporting, '_load_osm_tile', lambda *_args: None)
     step = 250 / 111_320
@@ -162,44 +163,44 @@ def test_each_operator_has_a_slide_with_its_route_and_the_stretches_that_differ(
     assert any(shape.name == 'Route Comparison Map' for shape in slide.shapes)
     texts = ' '.join(shape.text_frame.text for shape in slide.shapes if shape.has_text_frame)
     assert 'Only in 26-Q3' in texts and 'Leeds — Only in the previous campaign: 1.2 km' in texts and 'Route of 26-Q3 (previous)' in texts
-    # The page sends its choice among the operator choices of the export.
-    assert selection_from_choices({'route-selection': ['SA', '2026-Q3', '2026-Q4', 'all', '500']}) == {
-        'nr_mode': 'SA', 'campaign_a': '2026-Q3', 'campaign_b': '2026-Q4', 'service': 'all', 'cell': '500'}
-    assert selection_from_choices({}) is None
-    assert selection_from_choices({'route-selection': ['SA', '2026-Q3', '2026-Q4', 'all', '500', 'Vendor A|VMO2 North', 'exclude']})[
-        'regions'] == 'Vendor A|VMO2 North'
 
 
-def test_the_optional_steps_switch_on_and_off_in_the_same_saved_scoring_and_only_then_export(workspace, monkeypatch):
-    repository, ids, filter_id = workspace['repository'], workspace['ids'], workspace['filter_id']
+def test_the_route_comparison_left_the_scoring_for_cdr_analysis_and_its_reports_follow(workspace, monkeypatch):
+    from src.modules.reporting.bundle_report_templates import normalize_definition
+    client, repository, ids, filter_id = workspace['client'], workspace['repository'], workspace['ids'], workspace['filter_id']
     first = saved_scorings.get_saved_scoring(repository, filter_id)
-    assert not saved_scorings.get_saved_scoring(repository, filter_id)['area_summary'].get('route_comparison')
-
-    def save(**steps):
-        return saved_scorings.save_saved_scoring(repository, ids, ['Operator', 'Campaign'], 'NSA', username='admin', baseline_operator='EE',
-                                                 scoring_profile_id='by-campaign', area_summary={**(first['area_summary'] or {}), **steps})[0]
-    # Switched on: the same Saved Scoring, with the same result (the scoring is not calculated again).
-    switched = save(route_comparison=True, methodology_impact=True)
-    assert (switched['id'], switched['selection_key'], switched['result_key']) == (first['id'], first['selection_key'], first['result_key'])
-    summary = saved_scorings.get_saved_scoring(repository, filter_id)['area_summary']
-    assert summary['route_comparison'] is True and summary['methodology_impact'] is True
-    # Only a Saved Scoring with the step on puts it in the documents of its page.
-    monkeypatch.setattr(app_module, 'get_saved_scoring', saved_scorings.get_saved_scoring)
-    job = {'_export_panels': {}}
-    app_module._attach_route_comparison(repository, {'id': filter_id}, job)
-    assert job['_route_comparison']['operators']
-    save()
-    summary = saved_scorings.get_saved_scoring(repository, filter_id)['area_summary']
-    assert 'route_comparison' not in summary and 'methodology_impact' not in summary
-    job = {'_export_panels': {}}
-    app_module._attach_route_comparison(repository, {'id': filter_id}, job)
-    assert '_route_comparison' not in job
-    # A report asks for it on its own; a panel not exported leaves it out.
-    app_module._attach_route_comparison(repository, {'id': filter_id}, job, chosen=True)
-    assert job['_route_comparison']['operators']
-    job = {'_export_panels': {'route_comparison': {'routes': {'exportable': False}}}}
-    app_module._attach_route_comparison(repository, {'id': filter_id}, job, chosen=True)
-    assert '_route_comparison' not in job
+    # A Saved Scoring asked with the step of before is the same one, without it (the scoring is not calculated again).
+    again = saved_scorings.save_saved_scoring(repository, ids, ['Operator', 'Campaign'], 'NSA', username='admin', baseline_operator='EE',
+                                              scoring_profile_id='by-campaign',
+                                              area_summary={**(first['area_summary'] or {}), 'route_comparison': True})[0]
+    assert (again['id'], again['result_key']) == (first['id'], first['result_key'])
+    assert 'route_comparison' not in saved_scorings.get_saved_scoring(repository, filter_id)['area_summary']
+    page = client.get('/scoring').text
+    assert 'data-result-tab="route"' not in page and 'data-scoring-config-section="route"' not in page
+    # A report that had it in its Scoring section has it in its CDR Analysis section (the CDR types left out).
+    report = normalize_definition({'sections': [{'key': 'scoring', 'enabled': True, 'items': [
+        {'key': 'summary'}, {'key': 'route_comparison', 'enabled': True, 'components': {'routes': True}}]}]})
+    sections = {section['key']: section for section in report['sections']}
+    assert 'route_comparison' not in {item['key'] for item in sections['scoring']['items']}
+    assert sections['dataset_analysis']['enabled'] and {(item['key'], item['enabled']) for item in sections['dataset_analysis']['items']} == {
+        ('data', False), ('voice', False), ('speech', False), ('route', True)}
+    # Unchecked in a report of before that did not have it.
+    plain = normalize_definition({'sections': [{'key': 'dataset_analysis', 'enabled': True, 'items': [{'key': 'data'}]}]})
+    assert ('route', False) in {(item['key'], item['enabled']) for section in plain['sections'] for item in section['items']
+                                if section['key'] == 'dataset_analysis'}
+    # The PowerPoint and Word of CDR Analysis: a cover and a slide per operator chosen.
+    jobs = _wait_inline(monkeypatch)
+    state = client.get('/api/cdr-analysis/route-comparison').json()
+    assert state['status'] == 'completed' and jobs
+    vodafone = next(item['operator'] for item in state['route']['operators'] if item['operator'].casefold().startswith(('vf', 'vodafone')))
+    deck = client.get('/datasets-analysis/route-comparison/export/ppt', params={'operators': vodafone})
+    assert deck.status_code == 200, deck.text
+    from io import BytesIO
+    from pptx import Presentation
+    titles = [slide.shapes.title.text_frame.text for slide in Presentation(BytesIO(deck.content)).slides if slide.shapes.title is not None]
+    assert any(title.startswith(f'Route Comparison — {vodafone}') for title in titles)
+    assert client.get('/datasets-analysis/route-comparison/export/word').status_code == 200
+    assert any(row['action'] == 'export_cdr_route_comparison_ppt' for row in repository.list_logs(limit=50))
 
 
 def test_cdr_analysis_compares_the_routes_of_two_campaigns_without_a_saved_scoring(workspace, monkeypatch):

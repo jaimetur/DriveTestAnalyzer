@@ -842,8 +842,12 @@ REPORT_PARTS: tuple[tuple[str, str], ...] = (
     ("summary", "CDR Summary"), ("cards", "Selected Metric Cards"), ("visuals", "Visual Analytics of each metric"),
     ("table", "Processed Metrics"),
 )
+# The Route Comparison of the campaigns of a report (not a CDR type): a slide per Focus operator (see
+# scoring_route_comparison.export_route_powerpoint).
+ROUTE_PANEL = "route"
 REPORT_PANELS: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] = (
     ("data", "CDR Data", REPORT_PARTS), ("voice", "CDR Voice", REPORT_PARTS), ("speech", "CDR Speech", REPORT_PARTS),
+    (ROUTE_PANEL, "Route Comparison", (("routes", "A slide per operator: its route over OpenStreetMap, km and stretches"),)),
 )
 REPORT_SECTION_PREFIX = "section:"
 

@@ -48,7 +48,7 @@ def test_the_panels_of_each_tab_and_the_operators_they_export_by_default():
     from src.modules.reporting.bundle_report_templates import SCORING_SUBMODULES
     assert [(group['key'], group['title'], [panel['key'] for panel in group['panels']]) for group in export_panel_catalogue()
             ] == [(key, title, [name for name, _label in components]) for key, title, components in SCORING_SUBMODULES]
-    assert [group['key'] for group in export_panel_catalogue()][-2:] == ['route_comparison', 'impact']
+    assert [group['key'] for group in export_panel_catalogue()][-2:] == ['nns', 'impact']
 
 
 def test_the_options_of_a_document_leave_out_the_panels_that_are_not_exportable():
@@ -136,7 +136,7 @@ def test_every_level_and_group_of_the_geographical_areas_is_exported():
         [('Region', '', 'A')], [('Cluster', '', 'A')], [('City', 'Vendor: X', 'A'), ('City', 'Vendor: X', 'B')],
         [('City', 'Vendor: Y', 'A')]]
     script = (Path(__file__).resolve().parents[2] / 'src/web_interface/static/js/scoring/scoring.js').read_text(encoding='utf-8')
-    assert "const GEOGRAPHICAL_LEVEL_ORDER = {National: 0, Region: 1, Cluster: 2, City: 3};" in script
+    assert "const GEOGRAPHICAL_LEVEL_ORDER = {National: 0, Region: 1, 'Region group': 1.5, Cluster: 2, City: 3};" in script
     assert '.sort((left, right) => geographicalLevelRank(left) - geographicalLevelRank(right));' in script
 
 

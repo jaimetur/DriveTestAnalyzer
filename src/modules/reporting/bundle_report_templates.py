@@ -107,13 +107,16 @@ LATER_SECTIONS = frozenset({'dataset_analysis'})
 SCORING_SUBMODULES: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] = tuple(
     (group, title, tuple((key, label) for key, label, _operators in panels)) for group, title, panels in EXPORT_PANELS)
 # Sub-modules added after reports were saved: those reports keep them unchecked, so they generate what they did.
-LATER_SCORING_SUBMODULES = frozenset({'impact', 'route_comparison', 'nns'})
+LATER_SCORING_SUBMODULES = frozenset({'impact', 'nns'})
 # Sub-modules of the optional steps of the Scoring: unchecked in a new report too.
-OPTIONAL_SCORING_SUBMODULES = frozenset({'route_comparison'})
+OPTIONAL_SCORING_SUBMODULES: frozenset[str] = frozenset()
+# The Route Comparison, a sub-module of CDR Analysis (it was one of Scoring & GAP Analysis): unchecked unless a report
+# asks for it.
+ROUTE_SUBMODULE = 'route'
 # The section each Scoring slide is named after (see scoring_exports) and its results tab.
 SCORING_TAGS = {'summary': 'summary', 'charts': 'charts', 'tables': 'tables', 'comparison': 'tables',
                 'geographical_areas': 'geographical_areas', 'locations': 'geographical_areas',
-                'trends': 'trends', 'gap': 'gap', 'points': 'points', 'nns': 'nns', 'route_comparison': 'route_comparison'}
+                'trends': 'trends', 'gap': 'gap', 'points': 'points', 'nns': 'nns'}
 # Sub-modules of reports saved before with another name: Geographical Areas was Locations.
 RENAMED_SCORING_SUBMODULES = {'locations': 'geographical_areas'}
 SCORINGS = (('best_network', 'Best Network'), ('most_reliable', 'Most Reliable Network'))
@@ -349,6 +352,9 @@ def _normalize_items(section: str, raw: Any) -> list[dict[str, Any]]:
         if section == 'scoring' and key in OPTIONAL_SCORING_SUBMODULES and key not in saved:
             # (An optional step of the Scoring: unchecked until a report asks for it.)
             saved[key] = {'key': key, 'enabled': False}
+        if section == 'dataset_analysis' and key == ROUTE_SUBMODULE and key not in saved:
+            # (The Route Comparison: unchecked until a report asks for it.)
+            saved[key] = {'key': key, 'enabled': False}
         item = saved.get(key, {})
         chosen = item.get('components') if isinstance(item.get('components'), dict) else {}
         items.append({'key': key, 'enabled': bool(item.get('enabled', True)),
@@ -443,6 +449,25 @@ def area_line(area: dict[str, Any]) -> str:
     return ' · '.join(parts) or 'The whole country'
 
 
+def _route_moved_to_cdr_analysis(raw_sections: dict[str, Any]) -> dict[str, Any]:
+    """Reports saved when the Route Comparison was a sub-module of Scoring & GAP Analysis: one that had it checked has it in
+    its CDR Analysis section (checked, with the CDR types unchecked when the section was not generated)."""
+    scoring = raw_sections.get('scoring') or {}
+    former = next((item for item in scoring.get('items') or [] if isinstance(item, dict) and item.get('key') == 'route_comparison'), None)
+    components = former.get('components') if isinstance(former, dict) and isinstance(former.get('components'), dict) else {}
+    if not former or not former.get('enabled', True) or components.get('routes') is False or not scoring.get('enabled', True):
+        return raw_sections
+    cdr = dict(raw_sections.get('dataset_analysis') or {'key': 'dataset_analysis'})
+    items = [item for item in cdr.get('items') or [] if isinstance(item, dict) and item.get('key') != ROUTE_SUBMODULE]
+    if not cdr.get('enabled', False):
+        # (Only the Route Comparison of a section that was not generated: its CDR types stay out.)
+        items = [{**item, 'enabled': False} for item in items] or [
+            {'key': key, 'enabled': False} for key in ('data', 'voice', 'speech')]
+    cdr['items'] = [*items, {'key': ROUTE_SUBMODULE, 'enabled': True, 'components': {'routes': True}}]
+    cdr['enabled'] = True
+    return {**raw_sections, 'dataset_analysis': cdr}
+
+
 def normalize_definition(raw: Any) -> dict[str, Any]:
     """A Bundle Report Template: its title, the common filters and the four sections in order with their sub-modules,
     components and options. Sections, sub-modules and components it lacks are added (checked)."""
@@ -469,6 +494,7 @@ def normalize_definition(raw: Any) -> dict[str, Any]:
     # Reports saved when the Campaigns were a common filter give them to every section.
     legacy = filters.get('campaigns')
     raw_sections = {str(item.get('key')): item for item in raw.get('sections') or [] if isinstance(item, dict)}
+    raw_sections = _route_moved_to_cdr_analysis(raw_sections)
     order = [key for key in dict.fromkeys(str(item.get('key')) for item in raw.get('sections') or [] if isinstance(item, dict))
              if key in SECTION_KEYS]
     order += [key for key in SECTION_KEYS if key not in order]
@@ -595,7 +621,7 @@ def _option_lines(section: dict[str, Any], design_names: dict[str, str] | None,
     if section['key'] == 'dataset_analysis':
         kinds, aggregations, cdf_groupings = _cdr_analysis_choices()
         metrics = ' · '.join(f"{kinds.get(item['key'], item['key'])}: {', '.join(options['metrics'].get(item['key']) or []) or 'All'}"
-                             for item in section['items'])
+                             for item in section['items'] if item['key'] in kinds)
         return [f"Global comparison: {aggregations[options['aggregation']]} · "
                 f"Global CDF comparison: {cdf_groupings[options['cdf_grouping']]}", f"Metrics · {metrics}"]
     return [f"Progress periods: {NQ_GRANULARITIES[options['granularity']]} · "
@@ -2121,8 +2147,29 @@ class SectionGenerator:
         """The CDRs of each checked CDR type of the section: those of the NR Mode of the report and the Campaigns of the
         section in the combined CDR tables, newest first."""
         from src.modules.cdr.cdr_auto_selection import resolve_cdrs
+        from src.modules.cdr_analysis.exports import ROUTE_PANEL
         return resolve_cdrs(self.repository, self.filters['nr_mode'], section['options']['campaigns'],
-                            [item['key'] for item in section['items']])
+                            [item['key'] for item in section['items'] if item['key'] != ROUTE_PANEL])
+
+    def route_prepared(self, section: dict[str, Any]) -> dict[str, Any] | None:
+        """The Route Comparison of the section (its Route Comparison checked): the two latest campaigns of the section, else
+        the latest campaign of the workspace against the one before it, of the NR Mode of the report (NSA of NSA vs SA)."""
+        from src.modules.cdr.column_names import campaign_sort_key
+        from src.modules.cdr.nr_mode import NSA_VS_SA
+        from src.modules.cdr_analysis.exports import ROUTE_PANEL
+        from src.modules.scoring.scoring_route_comparison import prepare_route, route_options
+        from src.modules.scoring.scoring_selection import expand_scoring_campaigns
+        if not any(item['key'] == ROUTE_PANEL for item in section['items']):
+            return None
+        source = {'id': None, 'name': 'Bundle Report', 'nr_mode': NSA_VS_SA, 'dataset_ids': [], 'context_filters': {},
+                  'area_summary': {}}
+        nr_mode = 'NSA' if self.filters['nr_mode'] == NSA_VS_SA else self.filters['nr_mode']
+        offered = route_options(self.repository, source)
+        values = {entry['value'] for entry in offered['campaigns'].get(nr_mode, [])}
+        chosen = sorted([value for value in expand_scoring_campaigns(self.repository, nr_mode, section['options']['campaigns'])
+                         if value in values], key=campaign_sort_key)
+        selection = {'nr_mode': nr_mode, **({'campaign_a': chosen[-2], 'campaign_b': chosen[-1]} if len(chosen) > 1 else {})}
+        return prepare_route(self.repository, source, selection)
 
     def dataset_analysis(self, section: dict[str, Any]) -> SectionDeck:
         from src.modules.cdr_analysis.exports import REPORT_PANELS, export_dataset_summary_powerpoint
@@ -2130,13 +2177,34 @@ class SectionGenerator:
 
         options = section['options']
         titles = {key: title for key, title, _parts in REPORT_PANELS}
+        from src.modules.cdr_analysis.exports import ROUTE_PANEL
         chosen = self.cdr_analysis_cdrs(section)
         filters = {dimension: values for name, dimension in CDR_ANALYSIS_FILTERS.items()
                    if (values := self.cities() if name == 'cities' else list(self.filters[name]))}
         reports: list[dict[str, Any]] = []
         lines: list[str] = []
+        decks: list[tuple[Any, ...]] = []
+        # The Route Comparison of its campaigns, read from the cache or calculated now.
+        if any(item['key'] == ROUTE_PANEL for item in section['items']):
+            from src.modules.scoring.scoring_route_comparison import calculate_route, export_route_powerpoint, read_route
+            from src.modules.scoring import scoring_cache
+            from src.modules.scoring.scoring_route_comparison import CACHE_KIND
+            try:
+                prepared = self.route_prepared(section)
+                self.progress('Comparing the routes of the campaigns')
+                route = read_route(self.repository, prepared['key'])
+                if route is None:
+                    route = calculate_route(self.repository, prepared)
+                    scoring_cache.write(self.repository, CACHE_KIND, prepared['key'], route)
+                from src.config import settings
+                decks.append((ROUTE_PANEL, export_route_powerpoint(route, settings.powerpoint_template, theme=self.definition['theme'],
+                                                                   title='Route Comparison')))
+            except ValueError as exc:
+                lines.append(f'Route Comparison: {exc}')
         # The CDRs of each type in the order of the sub-modules.
         for item in section['items']:
+            if item['key'] == ROUTE_PANEL:
+                continue
             dataset_ids = chosen.get(item['key']) or []
             if not dataset_ids:
                 continue
@@ -2150,16 +2218,19 @@ class SectionGenerator:
                 continue
             reports.extend({**report, 'dataset_kind': item['key']} for report in found)
             lines.extend(f'Skipped: {error}' for error in errors)
-        if not reports:
-            types = ', '.join(titles[item['key']] for item in section['items'])
+        kinds = [item for item in section['items'] if item['key'] != ROUTE_PANEL]
+        if not reports and (kinds or not decks):
+            types = ', '.join(titles[item['key']] for item in kinds) or titles[ROUTE_PANEL]
             raise BundleReportTemplateError(' '.join(lines) or f"There is no ready {self.filters['nr_mode']} {types} of the chosen "
                                                                'campaigns in the combined CDR tables.')
-        destination = self.folder / 'cdr-analysis.pptx'
-        parts = {item['key']: [name for name, checked in item['components'].items() if checked] for item in section['items']}
-        # In the theme of the report, each CDR after a cover named after it.
-        with use_theme(self.definition['theme']):
-            export_dataset_summary_powerpoint(destination, reports, parts=parts, named_covers=True)
-        return SectionDeck('dataset_analysis', '', lines, decks=[(None, destination.read_bytes())],
+        if reports:
+            destination = self.folder / 'cdr-analysis.pptx'
+            parts = {item['key']: [name for name, checked in item['components'].items() if checked] for item in kinds}
+            # In the theme of the report, each CDR after a cover named after it.
+            with use_theme(self.definition['theme']):
+                export_dataset_summary_powerpoint(destination, reports, parts=parts, named_covers=True)
+            decks.insert(0, (None, destination.read_bytes()))
+        return SectionDeck('dataset_analysis', '', lines, decks=decks,
                            order=[item['key'] for item in section['items']], item_titles=titles)
 
 
@@ -2275,8 +2346,13 @@ def section_fingerprint(core: Any, repository: Any, definition: dict[str, Any], 
     elif section['key'] == 'non_qualified_calls':
         inputs['calls'] = _calls_signature(repository)
     elif section['key'] == 'dataset_analysis':
-        # The CDRs its campaigns choose now (a newer campaign, or another Campaign Map, chooses others).
+        # The CDRs its campaigns choose now (a newer campaign, or another Campaign Map, chooses others), and the Route
+        # Comparison of its campaigns.
         inputs['cdrs'] = generator.cdr_analysis_cdrs(section)
+        try:
+            inputs['route'] = (generator.route_prepared(section) or {}).get('key')
+        except ValueError:
+            inputs['route'] = None
     return _json_hash(inputs)
 
 

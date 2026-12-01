@@ -92,7 +92,7 @@ def test_definitions_keep_the_order_and_options_of_every_section():
         assert section['sections'][0]['options']['campaigns'] == kept
     scoring = next(section for section in defaults['sections'] if section['key'] == 'scoring')
     assert [item['key'] for item in scoring['items']] == ['summary', 'charts', 'tables', 'geographical_areas', 'trends', 'gap', 'points',
-                                                         'nns', 'route_comparison', 'impact']
+                                                         'nns', 'impact']
     assert all(all(item['components'].values()) for item in scoring['items'])
     assert scoring['options']['scorings'] == ['best_network'] and scoring['options']['environments'] == ['all']
     # Saved order first, then what the report did not have yet; unknown keys are dropped. A report saved when the
@@ -134,14 +134,16 @@ def test_the_cdr_analysis_section_chooses_cdr_types_parts_metrics_and_comparison
     cdr = next(section for section in defaults['sections'] if section['key'] == 'dataset_analysis')
     # A new report includes it, last: each CDR type with every part of its analysis, every metric, Global Comparison Auto.
     assert defaults['sections'][-1] is cdr and cdr['enabled']
-    assert [item['key'] for item in cdr['items']] == ['data', 'voice', 'speech']
-    assert all(item['components'] == {'summary': True, 'cards': True, 'visuals': True, 'table': True} for item in cdr['items'])
+    assert [item['key'] for item in cdr['items']] == ['data', 'voice', 'speech', 'route']
+    assert all(item['components'] == {'summary': True, 'cards': True, 'visuals': True, 'table': True} for item in cdr['items'][:3])
+    # (The Route Comparison of its campaigns, unchecked unless asked for.)
+    assert cdr['items'][3] == {'key': 'route', 'enabled': False, 'components': {'routes': True}, 'areas': []}
     assert cdr['options'] == {'campaigns': [], 'metrics': {}, 'aggregation': 'all', 'cdf_grouping': 'operator'}
     saved = bundle_report_templates.normalize_definition({'sections': [{'key': 'dataset_analysis', 'items': [
         {'key': 'voice', 'components': {'cards': False}}, {'key': 'data', 'enabled': False}],
         'options': {'metrics': {'voice': ['MOS', 'MOS', ''], 'unknown': ['x']}, 'aggregation': 'vendor', 'cdf_grouping': 'bogus'}}]})
     cdr = saved['sections'][0]
-    assert cdr['enabled'] and [item['key'] for item in cdr['items']] == ['voice', 'data', 'speech']
+    assert cdr['enabled'] and [item['key'] for item in cdr['items']] == ['voice', 'data', 'speech', 'route']
     assert cdr['items'][0]['components']['cards'] is False and not cdr['items'][1]['enabled']
     assert cdr['options'] == {'campaigns': [], 'metrics': {'voice': ['MOS']}, 'aggregation': 'vendor', 'cdf_grouping': 'operator'}
     [chosen] = [section for section in bundle_report_templates.enabled_sections(saved) if section['key'] == 'dataset_analysis']
@@ -177,7 +179,7 @@ def test_the_cdr_analysis_section_analyses_the_cdrs_of_each_chosen_type(client, 
     cdr = next(section for section in definition['sections'] if section['key'] == 'dataset_analysis')
     cdr['options'].update(campaigns=['@latest-campaign'], metrics={'data': ['score']}, aggregation='operator')
     for item in cdr['items']:
-        item['enabled'] = item['key'] != 'speech'
+        item['enabled'] = item['key'] not in {'speech', 'route'}
         item['components'] = {key: key in {'summary', 'visuals'} for key in item['components']}
     _run_id, opened = _generated(client, definition, 'CDRs')
     assert opened['run']['status'] == 'completed', opened
@@ -193,6 +195,47 @@ def test_the_cdr_analysis_section_analyses_the_cdrs_of_each_chosen_type(client, 
     assert 'CDR Summary' in titles and 'Visual Analytics · score' in titles
     assert 'Selected Metric Cards' not in titles and 'Processed Metrics' not in titles
     assert {item['section'] for item in outline[1:-1]} == {'dataset_analysis'}
+
+
+def test_the_cdr_analysis_section_has_the_route_comparison_of_its_campaigns(client, monkeypatch):
+    import pandas as pd
+
+    from src.modules.scoring import scoring_route_comparison
+    login(client)
+    step = 250 / 111_320
+    first = pd.DataFrame([{'operator': 'VF', 'latitude': 53.0 + index * step, 'longitude': -1.5, 'city': 'Leeds', 'region': 'North'}
+                          for index in range(12)])
+    second = first.iloc[:6]
+    route = {**scoring_route_comparison.compare_positions(first, second, 250), 'campaigns': {'a': {'label': '26-Q3'}, 'b': {'label': '26-Q4'}},
+             'selection': {'nr_mode': 'NSA', 'service': 'all'}}
+    route['operators'][0].update(label='VF', focus=True)
+    asked = []
+    monkeypatch.setattr(bundle_report_templates.SectionGenerator, 'route_prepared',
+                        lambda generator, section: asked.append(section['options']['campaigns']) or {'key': 'f' * 64})
+    monkeypatch.setattr(scoring_route_comparison, 'read_route', lambda repository, key: route)
+    monkeypatch.setattr(scoring_route_comparison, 'render_route_map', lambda cells, cell_metres, width=0: _png())
+    monkeypatch.setattr('src.modules.reporting.pptx_to_docx.document_pdf', lambda content, suffix: None)
+    definition = bundle_report_templates.normalize_definition({})
+    for section in definition['sections']:
+        section['enabled'] = section['key'] == 'dataset_analysis'
+    cdr = next(section for section in definition['sections'] if section['key'] == 'dataset_analysis')
+    cdr['options']['campaigns'] = ['@latest-2-campaigns']
+    for item in cdr['items']:
+        item['enabled'] = item['key'] == 'route'
+    _run_id, opened = _generated(client, definition, 'Routes')
+    assert opened['run']['status'] == 'completed', opened
+    assert asked and asked[-1] == ['@latest-2-campaigns']
+    titles = [item['title'] for item in opened['report']['outline']]
+    assert any(title.startswith('Route Comparison — VF') for title in titles), titles
+
+
+def _png():
+    from io import BytesIO
+
+    from PIL import Image
+    output = BytesIO()
+    Image.new('RGB', (40, 30), '#ffffff').save(output, format='PNG')
+    return output.getvalue()
 
 
 def test_reports_saved_before_the_scoring_trends_keep_their_trend_after_the_locations():

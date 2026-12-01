@@ -50,7 +50,7 @@ def test_default_scenario_follows_the_requested_defaults():
         assert options['geographical_areas'] == {'chart': True, 'cards': True, 'ranking': True, 'versus': True}
         assert options['trends'] == {'trend': True, 'areas': True}
         # The Route Comparison, an optional step, only when chosen.
-        assert options['route_comparison'] == {'routes': False}
+        assert 'route_comparison' not in options
         assert options['points'] == {'stake': True, 'kpis': True, 'map': True, 'postal_map': True, 'vendors': True, 'site_types': True,
                                      'ran_vendors': True, 'site_classes': True, 'sites': True, 'stretches': True}
         assert options['tables']['kpi_values'] is False and options['tables']['gap_values'] is False

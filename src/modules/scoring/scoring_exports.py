@@ -2880,15 +2880,6 @@ def _add_insight_slides(presentation, views: dict, environment: str, scoring: st
                                                            'series'),
                              scoring_label=label, subtitle=subtitle, new_slide=_slide, scope=scope)
         return
-    if stage == 'route_comparison':
-        if (_option(options, 'route_comparison', 'routes') and views.get('_route_comparison')
-                and not getattr(presentation, '_route_comparison_added', False)):
-            # Once in the document, whatever the scoring and the environment: the route is the same in all (ticket #212).
-            presentation._route_comparison_added = True
-            from src.modules.scoring.scoring_route_comparison import add_route_comparison_slides
-            add_route_comparison_slides(presentation, views['_route_comparison'],
-                                        chosen('route-comparison', panel_operators('route_comparison', 'routes')), new_slide=_slide)
-        return
     if stage == 'nns':
         # The ranks of each operator in the cities and roads (an optional step): once per scoring, whatever the environment.
         added = getattr(presentation, '_nns_ranks_added', set())
@@ -3088,8 +3079,6 @@ def _add_scoring_block(presentation, job: dict[str, Any], result: dict[str, Any]
     views['_export_environment'] = 'all' if combined_only else environment
     # The operators each section of the page has enabled, when the export comes from the page (see _add_insight_slides).
     views['_operator_choices'] = job.get('_operator_choices') or {}
-    # The Route Comparison (an optional step), read or calculated by the export (see scoring_route_comparison.route_for_export).
-    views['_route_comparison'] = job.get('_route_comparison')
     # The NNS Break-down (an optional step) of the Saved Scoring, when it has one: its ranks per operator.
     views['_nns_breakdown'] = result.get('nns_breakdown') if isinstance(result.get('nns_breakdown'), dict) else None
     # The campaigns of the result: those of the views of one campaign that do not name it (Split by without Campaign).
@@ -3214,9 +3203,6 @@ def _add_scoring_block(presentation, job: dict[str, Any], result: dict[str, Any]
         _add_insight_slides(presentation, views, environment_name, scoring, configuration, stage='nns',
                             options=options, focus=focus)
         section('nns')
-        _add_insight_slides(presentation, views, environment_name, scoring, configuration, stage='route_comparison',
-                            options=options, focus=focus)
-        section('route_comparison')
 
     def score_tables(matrix: dict, render, environment_name: str) -> None:
         for mode, title, key in (('summary', 'Scoring Tables — Summary', 'summary'),
@@ -3324,8 +3310,8 @@ def _add_scoring_block(presentation, job: dict[str, Any], result: dict[str, Any]
 # NSA vs SA (see the results of the Scoring & GAP Analysis page): each NR Mode on its own, in the colour of its tag.
 NR_MODE_COLORS = {'NSA': '#1D4ED8', 'SA': '#BE185D'}
 # The results tabs in the order of a scoring block (see _add_scoring_block) and the content groups of a report scenario.
-_SECTION_ORDER = ('summary', 'charts', 'tables', 'comparison', 'geographical_areas', 'trends', 'gap', 'points', 'nns', 'route_comparison')
-_OPTION_GROUPS = ('summary', 'charts', 'tables', 'geographical_areas', 'trends', 'gap', 'points', 'nns', 'route_comparison')
+_SECTION_ORDER = ('summary', 'charts', 'tables', 'comparison', 'geographical_areas', 'trends', 'gap', 'points', 'nns')
+_OPTION_GROUPS = ('summary', 'charts', 'tables', 'geographical_areas', 'trends', 'gap', 'points', 'nns')
 _NR_MODE_TOKEN = re.compile(r'(^|[_\- ])(NSA|SA)(?=$|[_\- ])', re.IGNORECASE)
 
 

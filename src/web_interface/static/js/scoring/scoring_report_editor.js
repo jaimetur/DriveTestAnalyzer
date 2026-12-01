@@ -25,7 +25,6 @@
   // The Scoring Trends, of the campaigns of the Scoring Trends of the scenario.
   const TREND_OPTIONS = [['trend', 'Scoring Trend (two campaigns or more)'], ['areas', 'National & Country Areas Trends']];
   // The Route Comparison, an optional step: off unless chosen.
-  const ROUTE_OPTIONS = [['routes', 'Where two campaigns drove (one slide per operator)']];
   // The NNS Break-down ranks, an optional step: for a Saved Scoring with it.
   const NNS_OPTIONS = [['ranks', 'Rank of each operator in the cities and in the connecting roads']];
   const POINTS_OPTIONS = [
@@ -36,7 +35,7 @@
   ];
   // Options of configurations saved before that are now in another group.
   const MOVED_OPTIONS = {'geographical_areas:cards': ['charts', 'location_cards'], 'points:map': ['gap', 'points_loss_map'],
-    'points:kpis': ['gap', 'profile'], 'trends:trend': ['charts', 'trend'], 'route_comparison:routes': ['trends', 'route_comparison']};
+    'points:kpis': ['gap', 'profile'], 'trends:trend': ['charts', 'trend']};
   const TABLE_OPTIONS = [
     ['summary', 'Category table'], ['breakdown', 'Breakdown table'], ['kpi_values', 'Show KPI values'],
     ['gap_values', 'Show GAP values'], ['campaign_comparison', 'Campaign comparison (two latest campaigns)'],
@@ -83,7 +82,6 @@
       points: {stake: true, kpis: true, map: true, postal_map: true, vendors: true, site_types: true, ran_vendors: true, site_classes: true, sites: true,
         stretches: true},
       nns: {ranks: true},
-      route_comparison: {routes: false},
     };
   }
 
@@ -427,8 +425,7 @@
     );
     // (The individual GAP comparisons of the PowerPoint and Word are those of the Focus operators of the Operator Maps.)
     const gap = group('GAP Analysis', GAP_OPTIONS, 'gap');
-    body.append(gap, group('Points Lost', POINTS_OPTIONS, 'points'), group('NNS Break-down', NNS_OPTIONS, 'nns'),
-      group('Route Comparison', ROUTE_OPTIONS, 'route_comparison'));
+    body.append(gap, group('Points Lost', POINTS_OPTIONS, 'points'), group('NNS Break-down', NNS_OPTIONS, 'nns'));
     panel.append(body);
     return panel;
   }

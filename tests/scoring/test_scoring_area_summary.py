@@ -814,12 +814,11 @@ def test_the_trends_can_have_groups_of_regions_of_their_own():
     assert 'region_groups' not in trend_area_summary(none)
 
 
-def test_the_route_comparison_options_are_kept_without_being_part_of_the_identity():
+def test_the_route_comparison_of_before_is_left_out_of_the_scoring():
     from src.modules.scoring.saved_scorings import saved_scoring_key
+    # (The Route Comparison is in CDR Analysis: a request of before keeps nothing of it, and its identity is the same.)
     request = normalize_area_summary_request({'breakdown': 'Region', 'cities': ['London'], 'route_comparison': True,
                                               'route_options': {'near': 1, 'loose_cells': 6, 'loose_distance': 3}})
-    assert request['route_options'] == {'loose_cells': 6, 'loose_distance': 3}
-    assert 'route_options' not in normalize_area_summary_request({'breakdown': 'Region', 'cities': ['London'],
-                                                                  'route_options': {'near': 1, 'loose_cells': 4}})
+    assert 'route_comparison' not in request and 'route_options' not in request
     key = lambda summary: saved_scoring_key([1], ['Operator'], 'NSA', 'EE', {}, 'p', summary)
-    assert key(request) == key({key_: value for key_, value in request.items() if key_ != 'route_options'})
+    assert key({**request, 'route_comparison': True, 'route_options': {'loose_cells': 6}}) == key(request)
