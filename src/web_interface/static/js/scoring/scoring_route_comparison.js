@@ -264,8 +264,15 @@
     select.addEventListener('change', () => {
       const chosen = [...select.selectedOptions].map(option => option.value);
       window.clearTimeout(regionTimer);
-      regionTimer = window.setTimeout(() => change({...selection, regions: chosen,
-        region_exclude: chosen.length > 0 && select.dataset.multiselectExcluding === 'true'}), 1100);
+      // (Drawn again once its list closes: drawing the bar while the list is open would close it under the pointer.)
+      const apply = () => {
+        if (wrapper.querySelector('.multiselect-menu:not([hidden])')) {
+          regionTimer = window.setTimeout(apply, 400);
+          return;
+        }
+        change({...selection, regions: chosen, region_exclude: chosen.length > 0 && select.dataset.multiselectExcluding === 'true'});
+      };
+      regionTimer = window.setTimeout(apply, 1100);
     });
     wrapper.append(select);
     return wrapper;

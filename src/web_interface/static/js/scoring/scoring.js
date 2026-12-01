@@ -1645,7 +1645,16 @@
         const values = [...select.selectedOptions].map(option => option.value);
         nnsFilters[key] = {values, exclude: values.length > 0 && select.dataset.multiselectExcluding === 'true'};
         window.clearTimeout(nnsFilterTimer);
-        nnsFilterTimer = window.setTimeout(() => { saveNnsFilters(); renderNnsBreakdown(pane, payload); }, 1100);
+        // (Drawn again once its list closes: drawing the tab while the list is open would close it under the pointer.)
+        const redraw = () => {
+          if (wrap.querySelector('.multiselect-menu:not([hidden])')) {
+            nnsFilterTimer = window.setTimeout(redraw, 400);
+            return;
+          }
+          saveNnsFilters();
+          renderNnsBreakdown(pane, payload);
+        };
+        nnsFilterTimer = window.setTimeout(redraw, 1100);
       });
       wrap.append(select);
       return wrap;
