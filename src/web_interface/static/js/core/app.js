@@ -11829,6 +11829,7 @@ if (appLogsPanel) {
   let appLogsPage = 1;
   let appLogsPages = Number(appLogsPanel.dataset.appLogPages || 1);
   let appLogsRequest = 0;
+  let pageRequestInProgress = false;
   let refreshInProgress = false;
   let executionStreamConnected = false;
   const restorePagePosition = (position) => {
@@ -12097,8 +12098,11 @@ if (appLogsPanel) {
   // Asks for a page of the events matching the filters; a refresh (refresh: true) sends the signature it knows and
   // only gets the events again when they changed. A newer request makes the answers of earlier ones obsolete.
   const loadAppLogs = async ({page = appLogsPage, refresh = false, manual = false, resetMobilePage = false} = {}) => {
-    if (!body || (refresh && (refreshInProgress || (!manual && document.hidden)))) return;
+    // (The silent refresh every 5 seconds waits while a page or filters asked for are on their way: it asked for the page
+    // shown, and as the newest request it threw their answer away, so the pager seemed not to move.)
+    if (!body || (refresh && (refreshInProgress || (!manual && (document.hidden || pageRequestInProgress))))) return;
     const request = ++appLogsRequest;
+    if (!refresh) pageRequestInProgress = true;
     const query = new URLSearchParams({page: String(page)});
     Object.entries(appLogFilters).forEach(([name, control]) => {
       const values = chosenValues(control);
@@ -12120,6 +12124,7 @@ if (appLogsPanel) {
       // Keep the last events shown if a request fails.
     } finally {
       if (refresh) refreshInProgress = false;
+      if (!refresh && request === appLogsRequest) pageRequestInProgress = false;
       if (manual && refreshButton) refreshButton.disabled = false;
     }
   };
