@@ -43,8 +43,8 @@
   const formatTime = (iso) => {
     const moment = new Date(iso);
     if (Number.isNaN(moment.getTime())) return iso || '';
-    const time = moment.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
-    return sameDay(moment, new Date()) ? time : `${moment.toLocaleDateString([], {day: 'numeric', month: 'short'})} ${time}`;
+    const time = moment.toLocaleTimeString('en-GB', {hour: '2-digit', minute: '2-digit'});
+    return sameDay(moment, new Date()) ? time : `${moment.toLocaleDateString('en-GB', {day: 'numeric', month: 'short'})} ${time}`;
   };
   const formatDuration = (seconds) => {
     const minutes = Math.max(0, Math.round(seconds / 60));
@@ -263,9 +263,9 @@
           ? `DriveTest Analyzer is being used for a live demo until about ${formatTime(endAt.toISOString())}. To keep the demo running smoothly, the platform is unavailable while it lasts. Thanks for your patience: you can sign in again as soon as the demo is over.`
           : data.default_message;
       }
-      const day = start.toLocaleDateString([], {weekday: 'long', day: 'numeric', month: 'long'});
-      const from = start.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
-      const until = validEnd ? endAt.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) : '';
+      const day = start.toLocaleDateString('en-GB', {weekday: 'long', day: 'numeric', month: 'long'});
+      const from = start.toLocaleTimeString('en-GB', {hour: '2-digit', minute: '2-digit'});
+      const until = validEnd ? endAt.toLocaleTimeString('en-GB', {hour: '2-digit', minute: '2-digit'}) : '';
       return `DriveTest Analyzer will be used for a live demo on ${day}, from ${from}${until ? ` to about ${until}` : ''}. `
         + `To keep the demo running smoothly, the platform will be unavailable during that time: please save your work before ${from}. `
         + 'Thanks for your patience: you can sign in again as soon as the demo is over.';
