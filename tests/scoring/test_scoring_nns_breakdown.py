@@ -479,3 +479,24 @@ def test_the_areas_take_colours_apart_two_blues_never_side_by_side():
     palette = ['#4472C4', '#7030A0', '#C55A11', '#5B9BD5', '#A64D79', '#548235']
     assert distinct_colors(palette, 5) == ['#4472C4', '#7030A0', '#C55A11', '#A64D79', '#548235']
     assert distinct_colors(palette, 7)[-1] == '#4472C4'
+
+
+def test_the_country_areas_chart_slide_names_the_campaign_it_shows():
+    from pptx import Presentation
+
+    from src.modules.scoring.scoring_exports import add_area_scoring_chart_slide
+
+    def card(label, totals):
+        return {'label': label, 'operators': [{'label': name, 'operator': name, 'total': value} for name, value in totals.items()]}
+
+    titles = []
+
+    def new_slide(presentation, title, subtitle):
+        titles.append(title)
+        return presentation.slides.add_slide(presentation.slide_layouts[6])
+    # A result of one campaign whose cards do not name it (no Campaign in the Split by): the campaign of the result.
+    groups = [{'level': 'Region', 'maximum': 1000, 'cards': [card('Vendor A', {'VF': 900.7, 'EE': 938.1}),
+                                                             card('VMO2', {'VF': 830.8, 'EE': 918.9})]}]
+    assert add_area_scoring_chart_slide(Presentation(), groups, scoring_label='Best Network', subtitle='', new_slide=new_slide,
+                                        campaigns=['2026-Q3'])
+    assert titles[-1].startswith('Best Network Scoring by Operator and Area — ') and 'Q3' in titles[-1]

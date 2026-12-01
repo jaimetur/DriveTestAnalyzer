@@ -2631,7 +2631,7 @@ def area_scoring_series(groups: list[dict[str, Any]], operators: Callable[..., b
 
 def add_area_scoring_chart_slide(presentation: Any, groups: list[dict[str, Any]], *, scoring_label: str, subtitle: str,
                                  new_slide: Callable, operators: Callable[..., bool] | None = None,
-                                 order_by: str | None = None) -> bool:
+                                 order_by: str | None = None, campaigns: list[str] | None = None) -> bool:
     """A slide with the scoring of each operator in each area of Country Areas (its Regions and cities on their own),
     the latest campaign: a native clustered column chart, a colour per area from the categories of the theme."""
     series = area_scoring_series(groups, operators)
@@ -2640,8 +2640,10 @@ def add_area_scoring_chart_slide(presentation: Any, groups: list[dict[str, Any]]
     values = [value for area in series['areas'] for value in area['values'] if value is not None]
     if not series['operators'] or not series['areas'] or not values:
         return False
-    campaign = format_campaign(series['campaign']) if series['campaign'] else ''
-    title = f"{scoring_label} Scoring by Operator and Area{f' ({campaign})' if campaign else ''}"
+    # The campaign it shows, as the titles of the cards name it: its own, else those of the result.
+    campaign = (format_campaign(series['campaign']) if series['campaign']
+                else ' + '.join(format_campaign(value) for value in campaigns or []))
+    title = f"{scoring_label} Scoring by Operator and Area{f' — {campaign}' if campaign else ''}"
     slide = new_slide(presentation, title, subtitle)
     data = CategoryChartData()
     data.categories = series['operators']
@@ -2909,7 +2911,8 @@ def _add_insight_slides(presentation, views: dict, environment: str, scoring: st
                                          new_slide=_slide, operators=chosen('area-chart-operators',
                                                                             panel_operators('geographical_areas', 'chart')),
                                          order_by=(choices['area-chart-order'][0] if choices.get('area-chart-order')
-                                                   else _first_mapped_operator(views)))
+                                                   else _first_mapped_operator(views)),
+                                         campaigns=views.get('_campaigns'))
         if _option(options, 'geographical_areas', 'cards'):
             cards_base = panel_operators('geographical_areas', 'cards')
             # The whole country first, then Region, Cluster and City, as the page shows them (split by Vendor, the
@@ -3089,6 +3092,8 @@ def _add_scoring_block(presentation, job: dict[str, Any], result: dict[str, Any]
     views['_route_comparison'] = job.get('_route_comparison')
     # The NNS Break-down (an optional step) of the Saved Scoring, when it has one: its ranks per operator.
     views['_nns_breakdown'] = result.get('nns_breakdown') if isinstance(result.get('nns_breakdown'), dict) else None
+    # The campaigns of the result: those of the views of one campaign that do not name it (Split by without Campaign).
+    views['_campaigns'] = [str(value) for value in result.get('campaigns') or [] if str(value).strip()]
     # The KPI order of the GAP tables and the KPI GAP Profile chosen on the page (see order_gap_kpi_rows).
     views['_gap_kpi_order'] = job.get('_gap_kpi_order') or 'category'
     views['_panel_operators'] = panel_operators

@@ -9767,13 +9767,16 @@
     for (const [name, views] of sources) {
       const series = areaScoringSeries(views, environment, orderBy);
       if (!series.operators.length || !series.areas.length) continue;
-      const campaign = series.campaign ? hierarchyDisplayValue({level: 'Campaign', value: series.campaign}) : '';
+      // The campaign it shows, as the titles of the cards below name it: its own, else those of the result.
+      const resultCampaigns = (Array.isArray(currentResults?.campaigns) ? currentResults.campaigns : []).filter(Boolean);
+      const campaign = (series.campaign ? [series.campaign] : resultCampaigns)
+        .map(value => hierarchyDisplayValue({level: 'Campaign', value})).join(' + ');
       // (The pill names the areas of the chart, not National: every area is a bar.)
       const labels = series.areas.map(area => area.label);
       const listed = labels.length > 3 ? [...labels.slice(0, 2), `${labels.length - 2} more`] : labels;
       const areaPill = {label: `Areas: ${listed.length > 1 ? `${listed.slice(0, -1).join(', ')} & ${listed.at(-1)}` : listed[0]}`,
         title: `Areas: ${labels.join(', ')}`};
-      cards.push(makeExpandableChartCard(`${name} Scoring by Operator and Area${campaign ? ` (${campaign})` : ''}`,
+      cards.push(makeExpandableChartCard(`${name} Scoring by Operator and Area${campaign ? ` — ${campaign}` : ''}`,
         environmentLabel(environment), makeAreaScoringChart(series), null, {wholeCountry: true, areaPill}));
     }
     if (!cards.length) return null;
