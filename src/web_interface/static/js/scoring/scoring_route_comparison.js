@@ -290,7 +290,8 @@
     choices.push(selectControl('Current Campaign', campaigns, selection.campaign_b, value => change({...selection, campaign_b: value})));
     choices.push(selectControl('Service', [['all', 'All services'], ['data', 'Data'], ['voice', 'Voice'], ['speech', 'Speech']],
       selection.service, value => change({...selection, service: value})));
-    choices.push(selectControl('Cell size', offered.cell_choices.map(value => [value, value >= 1000 ? `${value / 1000} km` : `${value} m`]),
+    // (A page that sets the cell size in its settings, as CDR Analysis, has no list of it here.)
+    if (!ctx.cell) choices.push(selectControl('Cell size', offered.cell_choices.map(value => [value, value >= 1000 ? `${value / 1000} km` : `${value} m`]),
       selection.cell, value => change({...selection, cell: Number(value)})));
     // (The Regions come with the comparison: until then the filter is not shown.)
     const regions = regionsOf.get(ctx.savedScoringId) || [];
@@ -556,7 +557,10 @@
       body.replaceChildren(element('div', 'scoring-empty', 'Looking for this comparison…'));
       load(body, selection, ctx, current, false, onRegions);
     };
-    open(selectionOf(ctx.savedScoringId, offered));
+    const first = selectionOf(ctx.savedScoringId, offered);
+    // (The cell size of the settings of the page, when it has one.)
+    if (ctx.cell && offered.cell_choices.includes(Number(ctx.cell))) first.cell = Number(ctx.cell);
+    open(first);
   }
 
   // The comparison chosen for a Saved Scoring, as the exports send it ([NR Mode, campaign A, campaign B, service, cell size,
