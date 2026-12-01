@@ -2518,7 +2518,7 @@
                   <option value="" disabled>No values</option>
                 </select>
               </label>
-          <label data-scoring-config-key="breakdown">Areas
+          <label data-scoring-config-key="breakdown">Area Type
                 <select data-scoring-area-breakdown aria-label="Areas of the Country Areas and the National &amp; Country Areas Trends" title="Each Region, Cluster or City of the country gets its own score in the Country Areas and the trends; None: only the Cities on their own">
                   {% for value in ['None', 'Region', 'Cluster', 'City'] %}<option value="{{ value }}"{% if value == 'Region' %} selected{% endif %}>{{ 'None (only the Cities on their own)' if value == 'None' else value }}</option>{% endfor %}
                 </select>
@@ -2544,7 +2544,7 @@
                 </select>
               </label>
         </div>
-        <p class="scoring-context-filter-note">With its own <strong>Campaigns</strong>, Country Areas scores those campaigns whatever the Campaign filter (empty: those of the Campaign filter). <strong>Areas shown</strong> includes or excludes areas, the groups of Regions among them (for example London, Vendor A, Vendor A + VMO2 and VMO2 without Vendor B, VMO2 North and VMO2 South), without calculating anything again; the National scoring is always shown. Each area of the Areas level gets its own score; the Cities on their own are scored as extra areas next to them, in the Country Areas tab. Each <strong>group of Regions</strong> (for example VMO2 = VMO2 North + VMO2 South) is scored as one more area with the tests of its Regions, in the Country Areas tab and the trends of Scoring Trends; without a name it is named after its Regions. The National &amp; Country Areas Trends of Scoring Trends use the same ones by default (<strong>Same as Country Areas</strong> in step 5), or areas of their own.</p>
+        <p class="scoring-context-filter-note">With its own <strong>Campaigns</strong>, Country Areas scores those campaigns whatever the Campaign filter (empty: those of the Campaign filter). <strong>Areas shown</strong> includes or excludes areas, the groups of Regions among them (for example London, Vendor A, Vendor A + VMO2 and VMO2 without Vendor B, VMO2 North and VMO2 South), without calculating anything again; the National scoring is always shown. Each area of the Area Type gets its own score; the Cities on their own are scored as extra areas next to them, in the Country Areas tab. Each <strong>group of Regions</strong> (for example VMO2 = VMO2 North + VMO2 South) is scored as one more area with the tests of its Regions, in the Country Areas tab and the trends of Scoring Trends; without a name it is named after its Regions. The National &amp; Country Areas Trends of Scoring Trends use the same ones by default (<strong>Same as Country Areas</strong> in step 5), or areas of their own.</p>
       </div>
     </section>
     <section class="scoring-config-section" data-scoring-config-section="trends" aria-labelledby="scoring-config-trends-title">
@@ -2576,7 +2576,7 @@
         <div class="scoring-picker-head"><strong>Areas of the National &amp; Country Areas Trends</strong><span>Whole country</span></div>
         <label class="scoring-config-switch scoring-trend-areas-same" data-scoring-config-key="trend_same"><input type="checkbox" data-scoring-trend-areas-same checked> <span><strong>Same as Country Areas</strong> The trends follow the Areas and Cities on their own of step 4; untick it to choose areas of their own for the trends only.<em class="scoring-trend-areas-off" data-scoring-trend-areas-off hidden>Country Areas is switched off (step 4): the trends use the areas below, of their own.</em></span></label>
         <div class="scoring-area-grid" data-scoring-trend-areas-fields>
-          <label data-scoring-config-key="trend_breakdown">Areas
+          <label data-scoring-config-key="trend_breakdown">Area Type
             <select data-scoring-trend-breakdown aria-label="Areas of the National &amp; Country Areas Trends" title="Each Region, Cluster or City of the country gets its own trend; None: only the Cities on their own">
                   {% for value in ['None', 'Region', 'Cluster', 'City'] %}<option value="{{ value }}"{% if value == 'Region' %} selected{% endif %}>{{ 'None (only the Cities on their own)' if value == 'None' else value }}</option>{% endfor %}
                 </select>

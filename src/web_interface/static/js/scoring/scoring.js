@@ -3107,7 +3107,7 @@
     let cities = [...(summary.main_cities ? ['Main Cities'] : []), ...(Array.isArray(summary.cities) ? summary.cities : []).filter(Boolean)];
     let breakdown = summary.breakdown && summary.breakdown !== 'None' ? summary.breakdown : null;
     if (!breakdown && !cities.length) [breakdown, cities] = ['Region', ['London']];
-    return [['breakdown', 'Areas', breakdown || 'None'], ['cities', 'Cities on their own', cities.length ? cities.join(', ') : 'None'],
+    return [['breakdown', 'Area Type', breakdown || 'None'], ['cities', 'Cities on their own', cities.length ? cities.join(', ') : 'None'],
       ...(Array.isArray(summary.region_groups) && summary.region_groups.length
         ? [['region_groups', 'Groups of Regions', summary.region_groups.map(group => group.name).join(', ')]] : []),
       ...(summary.postal_codes ? [['postal', 'Postal Codes', POSTAL_MAP_LABELS[summary.postal_map] || POSTAL_MAP_LABELS.full]] : [])];
@@ -14050,7 +14050,7 @@
     const split = [['Levels', aggregationInputs.filter(input => input.checked).map(input => input.value).join(' › ')]];
     const breakdown = areaSummaryBreakdown?.value === 'None' ? 'None' : configSelectText(areaSummaryBreakdown);
     const cities = configOptionTexts(areaSummaryCities);
-    const areasLines = [['Areas', breakdown], ['On their own', cities.length ? cities.join(', ') : 'None']];
+    const areasLines = [['Area Type', breakdown], ['On their own', cities.length ? cities.join(', ') : 'None']];
     const trendCampaignTexts = configOptionTexts(trendCampaigns);
     const trendCityTexts = configOptionTexts(trendCitiesSelect);
     const trendAreasText = trendAreasFollowCountry() ? 'Same as Country Areas'

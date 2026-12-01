@@ -2113,8 +2113,8 @@ process.stdout.write(JSON.stringify([
 '''
     shown = json.loads(subprocess.run(['node', '-e', program], capture_output=True, text=True, check=True).stdout)
     # One saved without areas shows those it is calculated with: each Region and London.
-    default = [['breakdown', 'Areas', 'Region'], ['cities', 'Cities on their own', 'London']]
-    assert shown == [default, [['breakdown', 'Areas', 'None'], ['cities', 'Cities on their own', 'London, Leeds']], default, default,
+    default = [['breakdown', 'Area Type', 'Region'], ['cities', 'Cities on their own', 'London']]
+    assert shown == [default, [['breakdown', 'Area Type', 'None'], ['cities', 'Cities on their own', 'London, Leeds']], default, default,
                      'All selected CDRs', 'Campaign']
 
 
