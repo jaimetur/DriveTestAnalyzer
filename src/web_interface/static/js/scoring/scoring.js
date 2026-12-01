@@ -9385,14 +9385,16 @@
     svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
     svg.setAttribute('class', 'scoring-area-chart-svg');
     svg.setAttribute('role', 'img');
+    // (svgElement only creates an element: each one is added to the chart.)
+    const add = (name, attributes) => svg.appendChild(svgElement(svg, name, attributes));
     const plotHeight = height - top - bottom, plotWidth = width - left - right;
     const y = value => top + plotHeight * (1 - (Math.min(ceiling, Math.max(floor, value)) - floor) / (ceiling - floor));
     for (let tick = floor; tick <= ceiling; tick += 50) {
-      svgElement(svg, 'line', {x1: left, x2: width - right, y1: y(tick), y2: y(tick), stroke: '#E5E7EB'});
-      const label = svgElement(svg, 'text', {x: left - 8, y: y(tick) + 4, 'text-anchor': 'end', 'font-size': 12, fill: '#64748B'});
+      add('line', {x1: left, x2: width - right, y1: y(tick), y2: y(tick), stroke: '#E5E7EB'});
+      const label = add('text', {x: left - 8, y: y(tick) + 4, 'text-anchor': 'end', 'font-size': 12, fill: '#64748B'});
       label.textContent = String(tick);
     }
-    const axisTitle = svgElement(svg, 'text', {x: 14, y: top + plotHeight / 2, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 700,
+    const axisTitle = add('text', {x: 14, y: top + plotHeight / 2, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 700,
       fill: '#475569', transform: `rotate(-90 14 ${top + plotHeight / 2})`});
     axisTitle.textContent = 'Score (points)';
     const groupWidth = plotWidth / Math.max(1, series.operators.length);
@@ -9403,18 +9405,18 @@
         const value = area.values[index];
         if (value === null || !Number.isFinite(Number(value))) return;
         const x = start + areaIndex * barWidth;
-        const bar = svgElement(svg, 'rect', {x: x + 1, y: y(value), width: barWidth - 2, height: Math.max(0, y(floor) - y(value)),
+        const bar = add('rect', {x: x + 1, y: y(value), width: barWidth - 2, height: Math.max(0, y(floor) - y(value)),
           fill: palette[areaIndex % palette.length], rx: 2});
         setChartTooltip(bar, `${operator.label} · ${area.label}: ${insightNumber(value, 1)} points`);
-        const label = svgElement(svg, 'text', {x: x + barWidth / 2, y: y(value) - 4, 'text-anchor': 'middle',
+        const label = add('text', {x: x + barWidth / 2, y: y(value) - 4, 'text-anchor': 'middle',
           'font-size': Math.min(11, Math.max(8, barWidth / 3.4)), fill: '#334155'});
         label.textContent = insightNumber(value, 1);
       });
-      const name = svgElement(svg, 'text', {x: left + index * groupWidth + groupWidth / 2, y: height - 10, 'text-anchor': 'middle',
+      const name = add('text', {x: left + index * groupWidth + groupWidth / 2, y: height - 10, 'text-anchor': 'middle',
         'font-size': 13, 'font-weight': 700, fill: '#1F2937'});
       name.textContent = operator.label;
     });
-    svgElement(svg, 'line', {x1: left, x2: width - right, y1: y(floor), y2: y(floor), stroke: '#94A3B8'});
+    add('line', {x1: left, x2: width - right, y1: y(floor), y2: y(floor), stroke: '#94A3B8'});
     wrap.append(legend, svg);
     return wrap;
   }
