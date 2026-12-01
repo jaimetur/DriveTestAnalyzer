@@ -1,0 +1,147 @@
+{% extends 'base.html' %}
+{% block content %}
+<link rel="stylesheet" href="{{ static_path('css/core/route_comparison.css') }}?v={{ asset_version('css/core/route_comparison.css') }}">
+<style>
+  .cdr-mode-switch { display: inline-flex; gap: .25rem; margin-top: .6rem; padding: .25rem; border-radius: 999px; background: rgba(255, 255, 255, .18); }
+  .cdr-mode-switch a { padding: .35rem .9rem; border-radius: 999px; color: #fff; font-weight: 700; text-decoration: none; }
+  .cdr-mode-switch a[aria-current="page"] { background: #fff; color: #0c4c8c; }
+  .cdr-route-panel { display: grid; gap: .9rem; }
+  .cdr-route-panel .scoring-loss-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .6rem 1rem; }
+  .cdr-route-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .6rem 1rem; align-items: end; }
+  .cdr-route-options label { display: grid; gap: .25rem; font-size: .8rem; font-weight: 700; color: #475569; }
+  .cdr-route-options input { width: 100%; }
+  .cdr-route-chips { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; font-size: .8rem; font-weight: 700; color: #475569; }
+  .cdr-route-chip-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .35rem; padding: .35rem .55rem; border: 1px solid #e2e8f0; border-radius: 12px; background: #f8fafc; }
+  .cdr-route-chip-group > span { font-size: .68rem; letter-spacing: .06em; text-transform: uppercase; color: #64748b; }
+  .cdr-route-chip { min-width: 0; padding: .25rem .75rem; border: 2px solid var(--operator-color, #64748b); border-radius: 999px; background: #fff; color: #1f2937; box-shadow: none; font-weight: 700; }
+  .cdr-route-chip[aria-pressed="true"] { background: var(--operator-color, #64748b); color: #fff; }
+  .cdr-route-panel .scoring-empty { padding: 1.2rem; border: 1px dashed #cbd5e1; border-radius: 12px; color: #475569; text-align: center; }
+  .cdr-route-panel .scoring-chart-footnote { margin: 0; font-size: .8rem; color: #64748b; }
+  .cdr-route-help { font-size: .88rem; line-height: 1.45; color: #334155; }
+  .cdr-route-help summary { cursor: pointer; font-weight: 700; color: #1e3a8a; }
+  .cdr-route-help ul { margin: .4rem 0; padding-left: 1.2rem; display: grid; gap: .2rem; }
+</style>
+<section class="dashboard-stack spacious-stack datasets-analysis-stack">
+  <article class="panel module-hero-datasets-analysis" style="background: linear-gradient(135deg, #0c4c8c, #68b8ff) !important; color: #ffffff;">
+    <p class="eyebrow">CDR Analysis</p>
+    <h2>Route Comparison</h2>
+    <p class="lede">Where two campaigns drove, operator by operator, over OpenStreetMap: the route driven in both, only in the previous campaign (no longer driven) or only in the current one (new), with the km of each part and the stretches that differ most.</p>
+    <nav class="cdr-mode-switch" aria-label="Analysis">
+      <a href="/datasets-analysis">One CDR</a>
+      <a href="/datasets-analysis/route-comparison" aria-current="page">Route Comparison</a>
+    </nav>
+  </article>
+  <article class="panel cdr-route-panel" data-cdr-route-panel>
+    <div class="section-head tight-head"><div><p class="eyebrow">Campaigns</p><h2>Compare the routes of two campaigns</h2></div></div>
+    <div class="cdr-route-options" data-cdr-route-options>
+      {% for key, label in [('near', 'Same road within (cells)'), ('loose_cells', 'Loose cells: fewer than'), ('loose_distance', 'Loose cells: within (cells)')] %}
+      {% set default, low, high = route_option_ranges[key] %}
+      <label>{{ label }}
+        <input type="number" min="{{ low }}" max="{{ high }}" step="1" value="{{ default }}" data-cdr-route-option="{{ key }}" data-default="{{ default }}">
+      </label>
+      {% endfor %}
+    </div>
+    <details class="cdr-route-help">
+      <summary>Same road or another route: what these values do, and tips to reduce the noise</summary>
+      <p>The tests of the same road never fall on the same spot in two campaigns, so loose blue or orange cells appear on roads driven in both. These values, in cells of the chosen <b>Cell size</b> (250 m by default), decide what is the same road.</p>
+      <ul>
+        <li><b>Same road within</b> (1): a cell is <em>driven in both</em> when the other campaign drove it or a cell up to this many cells away. 1 ≈ 250 m; 0 = only the same cell.</li>
+        <li><b>Loose cells: fewer than</b> (4): smaller groups of cells of one campaign are the same road when they are close to the other route. 4 ≈ 1 km; 0 = off.</li>
+        <li><b>Loose cells: within</b> (2): how close, in cells, a loose group must be to the other route. 2 ≈ 500 m.</li>
+      </ul>
+      <p><b>Tips:</b> dots of colour along a grey road → raise <b>Loose cells: fewer than</b> to 6–8 · short dashes beside the road → <b>within</b> 3 · motorways with few tests → <b>Same road within</b> 2 · a cell size of 500 m or 1 km smooths the map · every change, even short detours → 1 · 0 · 0.</p>
+    </details>
+    <section data-cdr-route-section></section>
+  </article>
+</section>
+<script src="{{ static_path('js/scoring/scoring_route_comparison.js') }}?v={{ asset_version('js/scoring/scoring_route_comparison.js') }}"></script>
+<script defer src="{{ static_path('js/core/element_image.js') }}?v={{ asset_version('js/core/element_image.js') }}"></script>
+<script defer src="{{ static_path('js/core/image_buttons.js') }}?v={{ asset_version('js/core/image_buttons.js') }}"></script>
+<script>
+  // CDR Analysis in Route Comparison mode: the comparison of the Scoring (scoring_route_comparison.js) of any two campaigns
+  // of the workspace, with the options of this page, remembered on this browser.
+  (() => {
+    const panel = document.querySelector('[data-cdr-route-panel]');
+    const section = panel.querySelector('[data-cdr-route-section]');
+    const inputs = [...panel.querySelectorAll('[data-cdr-route-option]')];
+    const OPTIONS_KEY = 'cdr-route-comparison:options';
+    const CHIPS_KEY = 'cdr-route-comparison:operators';
+    const read = (key) => { try { return JSON.parse(window.localStorage.getItem(key) || 'null'); } catch (_error) { return null; } };
+    const write = (key, value) => { try { window.localStorage.setItem(key, JSON.stringify(value)); } catch (_error) { /* per viewer only */ } };
+    const stored = read(OPTIONS_KEY) || {};
+    for (const input of inputs) if (Number.isFinite(Number(stored[input.dataset.cdrRouteOption]))) input.value = String(stored[input.dataset.cdrRouteOption]);
+    const options = () => Object.fromEntries(inputs.map(input => {
+      const value = Math.round(Number(input.value));
+      return [input.dataset.cdrRouteOption, Number.isFinite(value) ? Math.min(Number(input.max), Math.max(Number(input.min), value)) : Number(input.dataset.default)];
+    }));
+    const requestJson = async (url) => {
+      const response = await fetch(url, {credentials: 'same-origin', cache: 'no-store', headers: {Accept: 'application/json'}});
+      const body = response.headers.get('content-type')?.includes('application/json') ? await response.json() : null;
+      if (!response.ok) throw new Error(body?.detail || `Route Comparison request failed (HTTP ${response.status}).`);
+      return body || {};
+    };
+    const safeHexColor = value => (/^#[0-9a-f]{3,8}$/i.test(String(value || '').trim()) ? String(value).trim() : '');
+    const insightControls = (...controls) => {
+      const box = document.createElement('div');
+      box.className = 'scoring-loss-controls';
+      box.append(...controls.filter(Boolean));
+      return box;
+    };
+    // The operators shown: the Focus operators by default (every operator without them), a click enables or disables one.
+    const insightOperatorChips = (key, items) => {
+      const names = items.map(item => item.operator);
+      let chosen = (read(CHIPS_KEY) || []).filter(name => names.includes(name));
+      if (!chosen.length) chosen = items.some(item => item.focus) ? items.filter(item => item.focus).map(item => item.operator) : names;
+      const control = document.createElement('div');
+      control.className = 'cdr-route-chips';
+      control.append('Operators:');
+      for (const [title, group] of [['Focus operators', items.filter(item => item.focus)], ['Other operators', items.filter(item => !item.focus)]]) {
+        if (!group.length) continue;
+        const box = document.createElement('span');
+        box.className = 'cdr-route-chip-group';
+        const name = document.createElement('span');
+        name.textContent = title;
+        box.append(name);
+        for (const item of group) {
+          const chip = document.createElement('button');
+          chip.type = 'button';
+          chip.className = 'cdr-route-chip';
+          chip.textContent = item.label;
+          chip.setAttribute('aria-pressed', String(chosen.includes(item.operator)));
+          const color = safeHexColor(item.color);
+          if (color) chip.style.setProperty('--operator-color', color);
+          chip.addEventListener('click', () => {
+            const next = chosen.includes(item.operator) ? chosen.filter(value => value !== item.operator) : [...chosen, item.operator];
+            if (!next.length) return;
+            write(CHIPS_KEY, next);
+            draw();
+          });
+          box.append(chip);
+        }
+        control.append(box);
+      }
+      return {control, chosen};
+    };
+    function draw() {
+      section.replaceChildren();
+      const chosen = options();
+      write(OPTIONS_KEY, chosen);
+      window.ScoringRouteComparison.render(section, {
+        savedScoringId: 'cdr-analysis', baseUrl: '/api/cdr-analysis/route-comparison',
+        extraQuery: new URLSearchParams(Object.entries(chosen).map(([key, value]) => [key, String(value)])).toString(),
+        routeOptions: JSON.stringify(chosen), requestJson, insightControls, insightOperatorChips, safeHexColor,
+      });
+      if (typeof setupCustomMultiSelects === 'function') window.setTimeout(setupCustomMultiSelects, 0);
+    }
+    let timer = 0;
+    for (const input of inputs) input.addEventListener('change', () => { window.clearTimeout(timer); timer = window.setTimeout(draw, 400); });
+    draw();
+    // The screenshot and download buttons of each operator card and of its map.
+    window.addEventListener('load', () => window.attachImageButtons?.({
+      root: panel, targets: '.scoring-route-operator, .scoring-route-map, .scoring-route-table', within: '[data-cdr-route-section]',
+      tables: '.scoring-route-table', charts: '.scoring-route-map', singleParts: '.scoring-route-map',
+      obstacles: '.scoring-route-tools', fallbackName: 'Route Comparison', module: 'CDR Analysis',
+    }));
+  })();
+</script>
+{% endblock %}

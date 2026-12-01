@@ -9,6 +9,15 @@
     <p class="eyebrow">CDR Analysis</p>
     <h2>KPI Analysis of a Single CDR</h2>
     <p class="lede">Explore one processed Data, Voice or Speech CDR with adaptive filters, KPI summaries, percentile scorecards, CDF curves and group benchmarks, then export exactly what you see to PowerPoint or Word.</p>
+    <nav class="cdr-mode-switch" aria-label="Analysis">
+      <a href="/datasets-analysis" aria-current="page">One CDR</a>
+      <a href="/datasets-analysis/route-comparison">Route Comparison</a>
+    </nav>
+    <style>
+      .cdr-mode-switch { display: inline-flex; gap: .25rem; margin-top: .6rem; padding: .25rem; border-radius: 999px; background: rgba(255, 255, 255, .18); }
+      .cdr-mode-switch a { padding: .35rem .9rem; border-radius: 999px; color: #fff; font-weight: 700; text-decoration: none; }
+      .cdr-mode-switch a[aria-current="page"] { background: #fff; color: #0c4c8c; }
+    </style>
   </article>
   <article class="panel dataset-summary-panel select-dataset-card cdr-dataset-panel" data-page-panel-label="Dataset" style="background: linear-gradient(135deg, #0c4c8c, #68b8ff) !important; color: #ffffff;">
         <div class="section-head tight-head">

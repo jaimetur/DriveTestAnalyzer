@@ -583,6 +583,7 @@ FEATURES: tuple[dict[str, Any], ...] = (
     {'key': 'workspace', 'label': 'Workspace', 'pages': ('/workspace',), 'paths': ()},
     {'key': 'datasets-analysis', 'label': 'CDR Analysis', 'pages': ('/datasets-analysis',), 'paths': (
         '/datasets-analysis/analyze', '/datasets-analysis/export', '/datasets-analysis/summary', '/datasets-analysis/metrics',
+        '/datasets-analysis/route-comparison', '/api/cdr-analysis',
         '/dashboard/analyze', '/dashboard/export',
     )},
     {'key': 'ppt-designer', 'label': 'PPT Designer', 'paths': ('/ppt-designer', '/api/ppt-designer', '/ppt-dashboards', '/api/ppt-dashboards')},
@@ -22356,6 +22357,73 @@ def scoring_route_status(filter_id: int, request: Request, key: str, regions: st
     from src.modules.scoring.scoring_route_comparison import state_of, view_route
     task_repository, _saved_scoring = _scoring_impact_saved_scoring(user, filter_id)
     state = state_of(task_repository, _scoring_impact_key(key)) or {'key': key, 'status': 'queued', 'progress': 0, 'message': '', 'error': ''}
+    if state.get('route'):
+        state = {**state, 'route': view_route(state['route'], {'regions': regions, 'region_exclude': region_exclude})}
+    return _scoring_impact_json(request, state)
+
+
+# Route Comparison in CDR Analysis: the same comparison as that of a Saved Scoring, of any two campaigns of the workspace
+# with their Data, Voice and Speech CDRs, without a Saved Scoring (no filters but those of the comparison).
+def _cdr_route_source(near: int | None = None, loose_cells: int | None = None, loose_distance: int | None = None) -> dict[str, Any]:
+    from src.modules.cdr.nr_mode import NSA_VS_SA
+    from src.modules.scoring.scoring_route_comparison import normalize_route_options
+    options = normalize_route_options({key: value for key, value in (('near', near), ('loose_cells', loose_cells),
+                                                                      ('loose_distance', loose_distance)) if value is not None})
+    return {'id': None, 'name': 'CDR Analysis', 'nr_mode': NSA_VS_SA, 'dataset_ids': [], 'context_filters': {},
+            'area_summary': {'route_options': options}}
+
+
+@app.get('/datasets-analysis/route-comparison', response_class=HTMLResponse)
+def cdr_route_comparison_page(request: Request, user: SessionUser = Depends(current_user)) -> HTMLResponse:
+    """CDR Analysis in Route Comparison mode: where two campaigns drove, operator by operator."""
+    if not active_workspace:
+        return RedirectResponse('/workspace?workspace_warning=Open+a+workspace+before+using+Datasets+Analysis.', status_code=status.HTTP_303_SEE_OTHER)
+    from src.modules.scoring.scoring_route_comparison import ROUTE_OPTIONS
+    return render_template(request, 'cdr_route_comparison.html', {'user': user, 'route_option_ranges': ROUTE_OPTIONS})
+
+
+@app.get('/api/cdr-analysis/route-comparison/options')
+def cdr_route_options(user: SessionUser = Depends(current_user)) -> dict[str, Any]:
+    """The campaigns the Route Comparison of CDR Analysis can compare, of each NR Mode."""
+    from src.modules.scoring.scoring_route_comparison import route_options
+    try:
+        return route_options(scoring_repository(user), _cdr_route_source())
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.get('/api/cdr-analysis/route-comparison')
+def cdr_route_comparison(request: Request, nr_mode: str = '', campaign_a: str = '', campaign_b: str = '', cell: int = 0,
+                         service: str = '', regions: str = '', region_exclude: str = '', near: int | None = None,
+                         loose_cells: int | None = None, loose_distance: int | None = None, retry: bool = False,
+                         user: SessionUser = Depends(current_user)) -> Response:
+    """The Route Comparison of two campaigns in CDR Analysis, calculated in the background when it is not yet."""
+    from src.modules.scoring.scoring_route_comparison import details, prepare_route, queue_route, state_of, view_route
+    task_repository = scoring_repository(user)
+    try:
+        prepared = prepare_route(task_repository, _cdr_route_source(near, loose_cells, loose_distance),
+                                 {'nr_mode': nr_mode, 'campaign_a': campaign_a, 'campaign_b': campaign_b, 'cell': cell, 'service': service})
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    state = state_of(task_repository, prepared['key'])
+    if state is None or (retry and state['status'] == 'failed'):
+        def submit(callback: Callable[..., Any], *args: Any) -> None:
+            _submit_workspace_job(task_repository, callback, *args, phase=4)
+        if queue_route(task_repository, prepared, submit, user.username):
+            task_repository.try_add_log(user.username, 'cdr_route_comparison_requested', json.dumps(details(prepared), default=str))
+        state = state_of(task_repository, prepared['key'])
+    if state and state.get('route'):
+        state = {**state, 'route': view_route(state['route'], {'regions': regions, 'region_exclude': region_exclude})}
+    return _scoring_impact_json(request, {**(state or {'key': prepared['key'], 'status': 'queued', 'progress': 0, 'message': '', 'error': ''}),
+                                          'selection': prepared['selection']})
+
+
+@app.get('/api/cdr-analysis/route-comparison/status')
+def cdr_route_status(request: Request, key: str, regions: str = '', region_exclude: str = '',
+                     user: SessionUser = Depends(current_user)) -> Response:
+    """How the calculation of a Route Comparison of CDR Analysis goes, by its key."""
+    from src.modules.scoring.scoring_route_comparison import state_of, view_route
+    state = state_of(scoring_repository(user), _scoring_impact_key(key)) or {'key': key, 'status': 'queued', 'progress': 0, 'message': '', 'error': ''}
     if state.get('route'):
         state = {**state, 'route': view_route(state['route'], {'regions': regions, 'region_exclude': region_exclude})}
     return _scoring_impact_json(request, state)

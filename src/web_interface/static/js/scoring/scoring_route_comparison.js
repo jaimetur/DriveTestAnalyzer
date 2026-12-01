@@ -460,8 +460,13 @@
         : '.')));
   }
 
+  // The address of the comparisons: those of a Saved Scoring, or of CDR Analysis (``ctx.baseUrl``).
+  const baseOf = ctx => ctx.baseUrl || `/api/scoring/saved-scorings/${encodeURIComponent(ctx.savedScoringId)}/route-comparison`;
+
   function load(body, selection, ctx, token, retry = false, onRegions = null) {
-    const base = `/api/scoring/saved-scorings/${encodeURIComponent(ctx.savedScoringId)}/route-comparison`;
+    const base = baseOf(ctx);
+    // (The options of CDR Analysis, sent with each request; a Saved Scoring keeps its own.)
+    const extra = ctx.extraQuery ? `&${ctx.extraQuery}` : '';
     const show = (state) => {
       if (token !== renderToken) return;
       if (state.status === 'completed' && state.route) {
@@ -490,7 +495,7 @@
         }
       }, 2000);
     };
-    ctx.requestJson(`${base}?${queryOf(selection)}${retry ? '&retry=true' : ''}`).then((state) => {
+    ctx.requestJson(`${base}?${queryOf(selection)}${extra}${retry ? '&retry=true' : ''}`).then((state) => {
       if (state.status === 'completed' && !state.route && routes.has(state.key)) state.route = routes.get(state.key);
       show(state);
     }, (error) => {
@@ -511,7 +516,7 @@
       section.append(body);
       body.append(element('div', 'scoring-empty', 'Loading the Route Comparison…'));
       try {
-        offered = await ctx.requestJson(`/api/scoring/saved-scorings/${encodeURIComponent(ctx.savedScoringId)}/route-comparison/options`);
+        offered = await ctx.requestJson(`${baseOf(ctx)}/options`);
       } catch (error) {
         if (token === renderToken) body.replaceChildren(element('div', 'scoring-empty', error.message || 'The Route Comparison could not be opened.'));
         return;

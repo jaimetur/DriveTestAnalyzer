@@ -28,6 +28,7 @@ guide:datasets-analysis.md
 | Look at the rows behind a result and export them | [Preview and export](#preview-and-export) |
 | <span class="guide-sub">↳ Inspect the persisted rows</span> | <span class="guide-sub">↳ [Inspect persisted rows](#inspect-persisted-rows)</span> |
 | <span class="guide-sub">↳ Export the analysis</span> | <span class="guide-sub">↳ [Export the analysis](#export-the-analysis)</span> |
+| Compare the routes of two campaigns | [Route Comparison](#route-comparison) |
 | Follow an example investigation | [Example investigation](#example-investigation) |
 | Make large analyses faster | [Performance](#performance) |
 | Learn the tips and shortcuts | [Tips & shortcuts](#tips-shortcuts) |
@@ -118,6 +119,16 @@ First compare group sample counts. Then inspect the CDF and group benchmark. If 
 - Full analysis starts only after **Update Analysis**.
 - The first four metrics show at once; the other metrics and the Processed Metrics table appear a few at a time as they are calculated, while you already work with the first ones.
 - Repeated dataset/filter/metric combinations reuse process-local in-memory cache entries, cleared by an application restart.
+
+## Route Comparison
+
+**Analysis: One CDR | Route Comparison** at the top of the module switches between the analysis of one CDR and the comparison of the routes of two campaigns.
+
+- **What it shows:** where two campaigns drove, operator by operator, over OpenStreetMap: the route driven in both (grey), only in the previous campaign (blue, no longer driven) or only in the current one (orange, new), the km of each part and the stretches that differ most (a click zooms to them).
+- **Choices:** NR Mode, **Previous Campaign** and **Current Campaign** (any two campaigns of the workspace with Data, Voice and Speech CDRs, their CDRs chosen automatically), Service, Cell size, Region (to include or exclude) and the Focus and other operators. No filter of a Saved Scoring applies.
+- **Same road or another route:** **Same road within**, **Loose cells: fewer than** and **within**, in cells; their help lists tips to reduce the loose cells of colour on roads driven in both. They and the choices are remembered on this browser.
+- **Map:** drag, wheel, **+**, **−**, **Fit**, a double-click opens it over the whole screen; its legend folds and hides parts; the map and each operator card have their screenshot and download buttons.
+- Calculated in the background the first time, then read from the cache (the same comparison as the Route Comparison tab of Scoring & GAP Analysis).
 
 ## Tips & shortcuts
 

@@ -200,3 +200,21 @@ def test_the_optional_steps_switch_on_and_off_in_the_same_saved_scoring_and_only
     job = {'_export_panels': {'route_comparison': {'routes': {'exportable': False}}}}
     app_module._attach_route_comparison(repository, {'id': filter_id}, job, chosen=True)
     assert '_route_comparison' not in job
+
+
+def test_cdr_analysis_compares_the_routes_of_two_campaigns_without_a_saved_scoring(workspace, monkeypatch):
+    client = workspace['client']
+    jobs = _wait_inline(monkeypatch)
+    page = client.get('/datasets-analysis/route-comparison')
+    assert page.status_code == 200 and 'data-cdr-route-panel' in page.text and 'aria-current="page">Route Comparison' in page.text
+    assert 'href="/datasets-analysis/route-comparison"' in client.get('/datasets-analysis').text
+    offered = client.get('/api/cdr-analysis/route-comparison/options').json()
+    assert offered['defaults']['campaign_a'] == '2026-Q2' and offered['defaults']['campaign_b'] == '2026-Q3'
+    state = client.get('/api/cdr-analysis/route-comparison', params={'loose_cells': 4}).json()
+    assert state['status'] == 'completed' and len(jobs) == 1 and state['route']['options']['loose_cells'] == 4
+    # Other options are another comparison; the same ones are read from the cache.
+    assert client.get('/api/cdr-analysis/route-comparison', params={'loose_cells': 4}).json()['key'] == state['key']
+    other = client.get('/api/cdr-analysis/route-comparison', params={'loose_cells': 0}).json()
+    assert other['key'] != state['key'] and other['route']['options']['loose_cells'] == 0
+    status = client.get('/api/cdr-analysis/route-comparison/status', params={'key': state['key'], 'regions': 'North'}).json()
+    assert status['status'] == 'completed' and status['route']['region_filter']['values'] == ['North']
