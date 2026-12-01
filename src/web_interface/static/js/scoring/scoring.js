@@ -1374,6 +1374,14 @@
   let nnsMode = '';
   // The filters of the table of cities and connecting roads (empty: every value).
   const nnsFilters = {region: '', area: '', size: '', operator: ''};
+  // The Operator filter of the NNS Break-down on the Focus operators of the Operator Maps.
+  const NNS_FOCUS = '__focus__';
+  const nnsFocusOperator = operator => {
+    const name = String(operator ?? '').trim().toLocaleLowerCase();
+    const canonical = canonicalOperatorName(operator).toLocaleLowerCase();
+    return focusOperatorNames.some(focus => [name, canonical].includes(String(focus).trim().toLocaleLowerCase()));
+  };
+
   // The colours of the ranks, from the best (dark green) to the worst (red), for any number of operators.
   function nnsRankColors(count) {
     const best = '#0f7b5a', second = '#9fd3b9', third = '#f6bd4f', worst = '#e5533d';
@@ -1424,7 +1432,7 @@
       legend.append(item);
     }
     const operators = [...new Set(rows.map(row => row.operator))]
-      .filter(operator => !nnsFilters.operator || String(operator) === nnsFilters.operator)
+      .filter(operator => !nnsFilters.operator || (nnsFilters.operator === NNS_FOCUS ? nnsFocusOperator(operator) : String(operator) === nnsFilters.operator))
       .sort((left, right) => String(left).localeCompare(String(right)));
     const totalOf = (operator, campaign) => Object.values(counts.get(`${operator}|${campaign}`) || {}).reduce((sum, value) => sum + value, 0);
     const tallest = Math.max(1, ...operators.flatMap(operator => campaigns.map(campaign => totalOf(operator, campaign))));
@@ -1564,15 +1572,18 @@
     const modeAreas = (nns.areas || []).filter(row => row.nr_mode === nnsMode);
     // Filters by Region, kind (City, Road), size, area and operator: each lists the values left by the others.
     const filterKeys = ['region', 'kind', 'size', 'area', 'operator'];
-    const matches = (row, except) => filterKeys.every(key => key === except || !nnsFilters[key] || String(row[key]) === nnsFilters[key]);
+    const matches = (row, except) => filterKeys.every(key => key === except || !nnsFilters[key]
+      || (key === 'operator' && nnsFilters.operator === NNS_FOCUS ? nnsFocusOperator(row.operator) : String(row[key]) === nnsFilters[key]));
     const filterBar = el('div', 'scoring-nns-filters');
     // (The NR Mode first: the areas and their ranks are those of one NR Mode.)
     if (modes.length > 1) filterBar.append(choice('NR Mode', modes.map(item => [item.nr_mode, item.nr_mode]), nnsMode, value => { nnsMode = value; }));
     for (const [key, label] of [['region', 'Region'], ['kind', 'Kind'], ['size', 'Size'], ['area', 'Area'], ['operator', 'Operator']]) {
       const values = [...new Set(modeAreas.filter(row => matches(row, key)).map(row => String(row[key] ?? '')).filter(Boolean))]
         .sort((left, right) => left.localeCompare(right, undefined, {numeric: true}));
-      if (nnsFilters[key] && !values.includes(nnsFilters[key])) nnsFilters[key] = '';
-      filterBar.append(choice(label, [['', `All (${values.length})`], ...values.map(value => [value, value])], nnsFilters[key], value => { nnsFilters[key] = value; }));
+      // (Operator: the Focus operators of the Operator Maps together, too.)
+      const focus = key === 'operator' && focusOperatorNames.length && values.some(nnsFocusOperator) ? [[NNS_FOCUS, 'Focus operators']] : [];
+      if (nnsFilters[key] && !values.includes(nnsFilters[key]) && !focus.some(([value]) => value === nnsFilters[key])) nnsFilters[key] = '';
+      filterBar.append(choice(label, [['', `All (${values.length})`], ...focus, ...values.map(value => [value, value])], nnsFilters[key], value => { nnsFilters[key] = value; }));
     }
     if (filterKeys.some(key => nnsFilters[key])) {
       const clear = el('button', 'scoring-nns-filters-clear', 'Clear filters');
