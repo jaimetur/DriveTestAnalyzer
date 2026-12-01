@@ -12557,13 +12557,22 @@
 
   let pointsLossTimer = 0;
 
+  // Whether the result kept on the page is the one the Saved Scoring shows now: the areas shown in Country Areas and
+  // Scoring Trends change what it shows (not its result), so a result kept with others is asked for again.
+  function cachedResultCurrent(id, savedScoring) {
+    if (!resultCache.has(id)) return false;
+    const views = summary => JSON.stringify(['shown_areas', 'trend_shown_areas'].map(key => summary?.[key] || null));
+    const kept = resultCache.get(id)?.saved_scoring?.area_summary;
+    return !savedScoring?.area_summary || views(kept) === views(savedScoring.area_summary);
+  }
+
   async function loadSavedScoring(savedScoring, force = false, updateSavedScoringList = true) {
     const id = savedScoringIdOf(savedScoring);
     if (!id) return;
     selectedSavedScoringId = id;
     selectedSavedScoring = savedScoring;
     if (updateSavedScoringList) renderSavedScorings();
-    if (!force && resultCache.has(id) && isComplete(savedScoring)) {
+    if (!force && cachedResultCurrent(id, savedScoring) && isComplete(savedScoring)) {
       const cached = resultCache.get(id);
       if (currentResultsSavedScoringId !== id || currentResults !== cached) renderResult(cached, savedScoring);
       return;
@@ -12687,7 +12696,7 @@
       userSelectedSavedScoring = Boolean(requested || retained);
       renderSavedScorings();
       if (selectedSavedScoring) {
-        const hasCached = resultCache.has(savedScoringIdOf(selectedSavedScoring)) && isComplete(selectedSavedScoring);
+        const hasCached = cachedResultCurrent(savedScoringIdOf(selectedSavedScoring), selectedSavedScoring) && isComplete(selectedSavedScoring);
         if (!hasCached || isActive(selectedSavedScoring)) await loadSavedScoring(selectedSavedScoring, isActive(selectedSavedScoring), false);
         else {
           const id = savedScoringIdOf(selectedSavedScoring);
