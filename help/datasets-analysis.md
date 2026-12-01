@@ -1,6 +1,6 @@
 # CDR Analysis
 
-CDR Analysis provides on-demand KPI analysis for one processed CDR in the active workspace.
+CDR Analysis provides on-demand KPI analysis for one processed CDR in the active workspace and, in its **Route Comparison** mode, where two campaigns drove, operator by operator (see [Route Comparison](#route-comparison)).
 
 > [!NOTE]
 > **One dataset at a time.** Use this module for a focused investigation of one processed Data, Voice or Speech CDR. Use PPT Designer for a complete template across multiple datasets.

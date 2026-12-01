@@ -7,8 +7,8 @@
 <section class="dashboard-stack spacious-stack datasets-analysis-stack"{% if cdr_analysis_theme %} data-cdr-theme="{{ cdr_analysis_theme }}" style="{% for name, value in cdr_analysis_chart_tokens[cdr_analysis_theme].items() %}{{ name }}: {{ value }}; {% endfor %}"{% endif %}>
   <article class="panel module-hero-datasets-analysis" style="background: linear-gradient(135deg, #0c4c8c, #68b8ff) !important; color: #ffffff;">
     <p class="eyebrow">CDR Analysis</p>
-    <h2>KPI Analysis of a Single CDR</h2>
-    <p class="lede">Explore one processed Data, Voice or Speech CDR with adaptive filters, KPI summaries, percentile scorecards, CDF curves and group benchmarks, then export exactly what you see to PowerPoint or Word.</p>
+    <h2>KPI Analysis &amp; Route Comparison</h2>
+    <p class="lede">Analyse the KPIs of one processed Data, Voice or Speech CDR with adaptive filters, percentile scorecards, CDF curves and group benchmarks, or compare where two campaigns drove, operator by operator, over OpenStreetMap; export what you see to PowerPoint or Word.</p>
     {% set cdr_mode = 'one' %}{% include 'cdr_mode_switch.html' %}
   </article>
   <article class="panel dataset-summary-panel select-dataset-card cdr-dataset-panel" data-page-panel-label="Dataset" style="background: linear-gradient(135deg, #0c4c8c, #68b8ff) !important; color: #ffffff;">

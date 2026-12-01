@@ -1585,7 +1585,7 @@ def test_designs_lifecycle_and_layout(client):
     workspace_template = (Path(__file__).parents[2] / 'src/web_interface/templates/workspace.html').read_text(encoding='utf-8')
     assert '<p class="eyebrow">Workspaces Management</p>\n        <h2>Select Workspace</h2>' in workspace_template
     datasets_analysis_template = (Path(__file__).parents[2] / 'src/web_interface/templates/datasets_analysis.html').read_text(encoding='utf-8')
-    assert '<p class="eyebrow">CDR Analysis</p>\n    <h2>KPI Analysis of a Single CDR</h2>' in datasets_analysis_template
+    assert '<p class="eyebrow">CDR Analysis</p>\n    <h2>KPI Analysis &amp; Route Comparison</h2>' in datasets_analysis_template
     assert '<p class="eyebrow">Dataset</p>\n            <h2>Select CDR to Analyze</h2>' in datasets_analysis_template
     app_logs_template = (Path(__file__).parents[2] / 'src/web_interface/templates/app_logs.html').read_text(encoding='utf-8')
     assert '<p class="eyebrow">Application activity</p>\n        <h2>App Logs</h2>' in app_logs_template
