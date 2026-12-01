@@ -284,8 +284,11 @@
       selection.service, value => change({...selection, service: value})));
     choices.push(selectControl('Cell size', offered.cell_choices.map(value => [value, value >= 1000 ? `${value / 1000} km` : `${value} m`]),
       selection.cell, value => change({...selection, cell: Number(value)})));
-    choices.push(regionControl(regionsOf.get(ctx.savedScoringId) || [], selection, change));
-    return ctx.insightControls(...choices);
+    // (The Regions come with the comparison: until then the filter is not shown.)
+    const regions = regionsOf.get(ctx.savedScoringId) || [];
+    if (regions.length || selection.regions.length) choices.push(regionControl(regions, selection, change));
+    const bar = ctx.insightControls(...choices);
+    return bar;
   }
 
   function selectionOf(id, offered) {
@@ -517,11 +520,15 @@
       section.querySelector('.scoring-loss-controls')?.remove();
       body.remove();
       section.append(bar, body);
+      // The list of several values of the app for the Region filter (not the browser's).
+      const enhance = () => { if (typeof window.setupCustomMultiSelects === 'function') window.setupCustomMultiSelects(); };
+      enhance();
       // When the comparison brings other Regions, the bar is drawn again with them.
       const onRegions = () => {
         if (current !== renderToken) return;
         const next = controlsBar(offered, selection, ctx, open);
         section.querySelector('.scoring-loss-controls')?.replaceWith(next);
+        enhance();
       };
       if (!selection.campaign_a || !selection.campaign_b || selection.campaign_a === selection.campaign_b) {
         body.replaceChildren(element('div', 'scoring-empty', 'Choose two different campaigns to compare their routes.'));
