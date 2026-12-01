@@ -59,7 +59,9 @@ COUNTRY_CAMPAIGNS_KEY = 'country_campaigns'
 # The areas shown in Country Areas and in the trends of Scoring Trends (each of the Areas, Cities on their own and groups of
 # Regions, to include or exclude): only what is shown, never what is calculated, so not part of the identity of a scoring.
 SHOWN_AREAS_KEY, TREND_SHOWN_AREAS_KEY = 'shown_areas', 'trend_shown_areas'
-VIEW_OPTIONS = (SHOWN_AREAS_KEY, TREND_SHOWN_AREAS_KEY)
+# The options of the Route Comparison (step 7), calculated apart from the scoring (see scoring_route_comparison).
+ROUTE_OPTIONS_KEY = 'route_options'
+VIEW_OPTIONS = (SHOWN_AREAS_KEY, TREND_SHOWN_AREAS_KEY, ROUTE_OPTIONS_KEY)
 # The Geographical Areas & Scoring Trends of a job that chooses neither a Breakdown nor Separate cities (one saved when
 # they could be left out): each Region and London.
 DEFAULT_GEOGRAPHICAL_AREAS = {'breakdown': 'Region', 'cities': ['London']}
@@ -189,9 +191,13 @@ def normalize_area_summary_request(area_summary: Any, context_filters: dict[str,
     if country_campaigns:
         normalized[COUNTRY_CAMPAIGNS_KEY] = country_campaigns
     # The areas shown (only said when some are chosen).
-    for key in VIEW_OPTIONS:
+    for key in (SHOWN_AREAS_KEY, TREND_SHOWN_AREAS_KEY):
         if shown := normalize_shown_areas(area_summary.get(key)):
             normalized[key] = shown
+    # The options of the Route Comparison (only said when they are not the defaults).
+    from src.modules.scoring.scoring_route_comparison import normalize_route_options
+    if route_options := normalize_route_options(area_summary.get(ROUTE_OPTIONS_KEY), only_changed=True):
+        normalized[ROUTE_OPTIONS_KEY] = route_options
     # The Areas and Cities on their own of the National & Country Areas Trends: those of Country Areas unless the request
     # gives its own (only kept when they differ, so a request of before keeps its identity).
     if any(key in area_summary for key in TREND_AREA_KEYS):

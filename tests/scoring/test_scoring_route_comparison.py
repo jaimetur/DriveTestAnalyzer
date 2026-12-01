@@ -53,6 +53,15 @@ def test_a_few_cells_of_one_campaign_next_to_the_route_of_the_other_are_the_same
     parts = [cell[2] for cell in operator['cells']]
     assert parts.count(ONLY_A) == 0 and parts.count(ONLY_B) == 1
     assert operator['summary']['km_only_a'] == 0
+    # The options of step 7: without loose cells the cell beside the road is a route of its own.
+    from src.modules.scoring.scoring_route_comparison import normalize_route_options
+    strict = compare_positions(first, second, 250, {'loose_cells': 0})['operators'][0]
+    assert [cell[2] for cell in strict['cells']].count(ONLY_A) == 1
+    # (Loose cells only as far as their distance: one cell away, the cell two cells beside the road is a route of its own.)
+    close = compare_positions(first, second, 250, {'loose_distance': 0})['operators'][0]
+    assert [cell[2] for cell in close['cells']].count(ONLY_A) == 1
+    assert normalize_route_options({'near': 9, 'loose_cells': 'x'}) == {'near': 3, 'loose_cells': 4, 'loose_distance': 2}
+    assert normalize_route_options({'near': 1, 'loose_cells': 6}, only_changed=True) == {'loose_cells': 6}
 
 
 @pytest.fixture()

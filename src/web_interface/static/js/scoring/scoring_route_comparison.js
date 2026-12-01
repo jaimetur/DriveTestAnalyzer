@@ -466,7 +466,7 @@
       if (token !== renderToken) return;
       if (state.status === 'completed' && state.route) {
         routes.set(state.key, state.route);
-        drawn.set(`${ctx.savedScoringId}?${queryOf(selection)}`, state.route);
+        drawn.set(`${ctx.savedScoringId}:${ctx.routeOptions || ''}?${queryOf(selection)}`, state.route);
         if (drawn.size > 12) drawn.delete(drawn.keys().next().value);
         drawRoute(body, state.route, ctx, onRegions);
         return;
@@ -542,7 +542,8 @@
         body.replaceChildren(element('div', 'scoring-empty', 'Choose two different campaigns to compare their routes.'));
         return;
       }
-      const known = drawn.get(`${ctx.savedScoringId}?${queryOf(selection)}`);
+      // (With other options of step 7 the comparison is another one.)
+      const known = drawn.get(`${ctx.savedScoringId}:${ctx.routeOptions || ''}?${queryOf(selection)}`);
       if (known) {
         drawRoute(body, known, ctx, onRegions);
         return;

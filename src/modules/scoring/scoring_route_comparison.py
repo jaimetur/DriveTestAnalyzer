@@ -48,6 +48,25 @@ SERVICES = ('data', 'voice', 'speech')
 TOP_STRETCHES = 15
 # The fewest cells of a stretch: a few cells apart are a detour, not a route of their own.
 MIN_STRETCH_CELLS = 4
+# The options of step 7 (Route Comparison), with their default and range: ``near`` (a cell is driven in both when the other
+# campaign drove it or a cell this many cells away), ``loose_cells`` (fewer cells of one campaign next to each other than
+# this, 0 for none, are the same road...) and ``loose_distance`` (...when they are this many cells or fewer from the route
+# of the other campaign).
+ROUTE_OPTIONS = {'near': (1, 0, 3), 'loose_cells': (4, 0, 20), 'loose_distance': (2, 0, 5)}
+
+
+def normalize_route_options(raw: Any, *, only_changed: bool = False) -> dict[str, int]:
+    """The options of a Route Comparison, each a whole number within its range (its default when not given); with
+    ``only_changed``, only those that are not the defaults."""
+    raw = raw if isinstance(raw, dict) else {}
+    options = {}
+    for key, (default, low, high) in ROUTE_OPTIONS.items():
+        try:
+            value = int(raw.get(key, default))
+        except (TypeError, ValueError):
+            value = default
+        options[key] = min(high, max(low, value))
+    return {key: value for key, value in options.items() if value != ROUTE_OPTIONS[key][0]} if only_changed else options
 KEPT_JOBS = 20
 
 _guard = threading.Lock()
@@ -139,12 +158,14 @@ def prepare_route(repository: Any, saved_scoring: dict[str, Any], raw_selection:
     entries = {entry['value']: entry for entry in options['campaigns'][selection['nr_mode']]}
     runs = {'a': _campaign_run(repository, saved_scoring, selection['nr_mode'], entries[selection['campaign_a']]),
             'b': _campaign_run(repository, saved_scoring, selection['nr_mode'], entries[selection['campaign_b']])}
+    # The options of step 7 of the Saved Scoring (its defaults when it has none).
+    options = normalize_route_options((saved_scoring.get('area_summary') or {}).get('route_options'))
     key = scoring_cache.key_of({
-        'kind': CACHE_KIND, 'version': ROUTE_VERSION, 'selection': selection,
+        'kind': CACHE_KIND, 'version': ROUTE_VERSION, 'selection': selection, 'options': options,
         'runs': {name: [run['fingerprint'], _filters_key(run['filters'])] for name, run in runs.items()},
         'operator_groups': repository.list_operator_mapping_groups(),
     })
-    return {'key': key, 'selection': selection, 'runs': runs, 'saved_scoring_id': saved_scoring.get('id'),
+    return {'key': key, 'selection': selection, 'options': options, 'runs': runs, 'saved_scoring_id': saved_scoring.get('id'),
             'saved_scoring_name': saved_scoring.get('name') or ''}
 
 
@@ -273,21 +294,29 @@ def _codes(cells: pd.DataFrame, operators: dict[str, int]) -> np.ndarray:
 
 _HALF = 1 << 20
 _NEIGHBOURS = np.asarray([(down << 21) + across for down in (-1, 0, 1) for across in (-1, 0, 1)], dtype='int64')
-# The cells within two of a cell: a few cells of one campaign this close to the route of the other are the same road.
-_NEAR = np.asarray([(down << 21) + across for down in range(-2, 3) for across in range(-2, 3)], dtype='int64')
 
 
-def _isolated_cells(codes: np.ndarray, parts: np.ndarray, driven: dict[int, np.ndarray]) -> np.ndarray:
+def _offsets(distance: int) -> np.ndarray:
+    """The cells within ``distance`` cells of a cell (itself included), as offsets of its number."""
+    return np.asarray([(down << 21) + across for down in range(-distance, distance + 1)
+                       for across in range(-distance, distance + 1)], dtype='int64')
+
+
+def _isolated_cells(codes: np.ndarray, parts: np.ndarray, driven: dict[str, np.ndarray],
+                    loose_cells: int = MIN_STRETCH_CELLS, loose_distance: int = 2) -> np.ndarray:
     """The cells of one campaign only that are noise, not a route that changed: groups of fewer than MIN_STRETCH_CELLS cells
     next to each other within two cells of the route of the other campaign (its tests fall a little further along the
     same road, or fewer of them). A changed route is a long stretch, which is kept."""
     noise = np.zeros(len(codes), dtype=bool)
+    if loose_cells <= 0:
+        return noise
+    near_offsets = _offsets(loose_distance)
     position = {int(code): index for index, code in enumerate(codes)}
     for part, other in ((ONLY_A, 'b'), (ONLY_B, 'a')):
         members = {int(code) for code in codes[parts == part]}
         if not members:
             continue
-        other_near = set(np.unique((driven[other][:, None] + _NEAR[None, :]).ravel()).tolist()) if len(driven[other]) else set()
+        other_near = set(np.unique((driven[other][:, None] + near_offsets[None, :]).ravel()).tolist()) if len(driven[other]) else set()
         seen: set[int] = set()
         for start in members:
             if start in seen:
@@ -303,13 +332,14 @@ def _isolated_cells(codes: np.ndarray, parts: np.ndarray, driven: dict[int, np.n
                         seen.add(neighbour)
                         group.append(neighbour)
                         queue.append(neighbour)
-            if len(group) < MIN_STRETCH_CELLS and any(code in other_near for code in group):
+            if len(group) < loose_cells and any(code in other_near for code in group):
                 for code in group:
                     noise[position[code]] = True
     return noise
 
 
-def compare_cells(first: pd.DataFrame, second: pd.DataFrame, cell_metres: int = CELL_METRES) -> dict[str, Any]:
+def compare_cells(first: pd.DataFrame, second: pd.DataFrame, cell_metres: int = CELL_METRES,
+                  options: dict[str, Any] | None = None) -> dict[str, Any]:
     """The route of every operator in both campaigns, cell by cell: the cells, their part, the kilometres and tests of each
     part and the stretches that differ most."""
     both = pd.concat([first.assign(run=0), second.assign(run=1)], ignore_index=True)
@@ -325,13 +355,15 @@ def compare_cells(first: pd.DataFrame, second: pd.DataFrame, cell_metres: int = 
     codes = _codes(counts, operators)
     # A cell is driven in both when the other campaign drove it or a cell next to it: the tests of a road fall in
     # neighbouring cells from one campaign to the other (a call every few hundred metres, the GPS fix).
+    options = normalize_route_options(options)
+    neighbours = _offsets(options['near'])
     near, driven = {}, {}
     for name, column in (('a', 'tests_a'), ('b', 'tests_b')):
         driven[name] = codes[counts[column].to_numpy() > 0]
-        near[name] = np.isin(codes, np.unique((driven[name][:, None] + _NEIGHBOURS[None, :]).ravel()))
+        near[name] = np.isin(codes, np.unique((driven[name][:, None] + neighbours[None, :]).ravel()))
     parts = np.where(near['a'] & near['b'], BOTH, np.where(near['a'], ONLY_A, ONLY_B))
     # A few cells of one campaign only next to the route of the other are the same road, not a route that changed.
-    parts[_isolated_cells(codes, parts, driven)] = BOTH
+    parts[_isolated_cells(codes, parts, driven, options['loose_cells'], options['loose_distance'])] = BOTH
     counts['part'] = parts
     # The City and Region of each cell: those most of its tests name.
     for field in ('city', 'region'):
@@ -422,9 +454,10 @@ def view_route(route: dict[str, Any] | None, regions: Any = None) -> dict[str, A
     return {**route, 'regions': names, 'region_filter': chosen, 'operators': operators}
 
 
-def compare_positions(first: pd.DataFrame, second: pd.DataFrame, cell_metres: int = CELL_METRES) -> dict[str, Any]:
+def compare_positions(first: pd.DataFrame, second: pd.DataFrame, cell_metres: int = CELL_METRES,
+                      options: dict[str, Any] | None = None) -> dict[str, Any]:
     """compare_cells of the cells of two sets of positions."""
-    return compare_cells(cells_of(first, cell_metres), cells_of(second, cell_metres), cell_metres)
+    return compare_cells(cells_of(first, cell_metres), cells_of(second, cell_metres), cell_metres, options)
 
 
 def _most_common(values: pd.Series) -> str:
@@ -464,7 +497,7 @@ def calculate_route(repository: Any, prepared: dict[str, Any], report: Callable[
     if cells['a'].empty and cells['b'].empty:
         raise ValueError('The tests of these campaigns have no positions to place on a map.')
     progress(90, 'Comparing the routes')
-    result = compare_cells(cells['a'], cells['b'], int(selection['cell']))
+    result = compare_cells(cells['a'], cells['b'], int(selection['cell']), prepared.get('options'))
     # The colour of each operator in the Operator Maps and whether it is a Focus operator (the chips choose those first).
     from src.modules.mapping.mapping_order import mapping_group
     from src.modules.mapping.operator_roles import FOCUS, names_with_role
@@ -475,6 +508,7 @@ def calculate_route(repository: Any, prepared: dict[str, Any], report: Callable[
         item.update(label=item['operator'], color=str((group or {}).get('color') or ''),
                     focus=item['operator'].casefold() in focus)
     return {'version': ROUTE_VERSION, 'key': prepared['key'], 'selection': selection,
+            'options': normalize_route_options(prepared.get('options')),
             'campaigns': {name: {'value': run['campaign'], 'label': run['label'], 'datasets': run['dataset_ids']}
                           for name, run in prepared['runs'].items()},
             **result}
@@ -520,7 +554,7 @@ def queue_route(repository: Any, prepared: dict[str, Any], submit: Callable[...,
 def details(prepared: dict[str, Any]) -> dict[str, Any]:
     """What App Events records of a comparison."""
     return {'saved_scoring_id': prepared.get('saved_scoring_id'), 'name': prepared.get('saved_scoring_name'),
-            **prepared['selection'], 'datasets_a': prepared['runs']['a']['dataset_ids'],
+            **prepared['selection'], 'options': prepared.get('options'), 'datasets_a': prepared['runs']['a']['dataset_ids'],
             'datasets_b': prepared['runs']['b']['dataset_ids']}
 
 

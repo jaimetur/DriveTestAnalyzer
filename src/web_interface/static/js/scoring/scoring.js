@@ -466,6 +466,25 @@
   // The optional steps calculated apart from the scoring, each in its own tab (off by default).
   const impactEnabled = root.querySelector('[data-scoring-impact-enabled]');
   const routeEnabled = root.querySelector('[data-scoring-route-enabled]');
+  // The options of the Route Comparison (step 7): their inputs, with their defaults and ranges.
+  const routeOptionInputs = [...root.querySelectorAll('[data-scoring-route-option]')];
+  const ROUTE_OPTION_DEFAULTS = {near: 1, loose_cells: 4, loose_distance: 2};
+  function selectedRouteOptions() {
+    const options = {};
+    for (const input of routeOptionInputs) {
+      const key = input.dataset.scoringRouteOption;
+      const value = Math.round(Number(input.value));
+      const bounded = Number.isFinite(value) ? Math.min(Number(input.max), Math.max(Number(input.min), value)) : ROUTE_OPTION_DEFAULTS[key];
+      if (bounded !== ROUTE_OPTION_DEFAULTS[key]) options[key] = bounded;
+    }
+    return options;
+  }
+  function applyRouteOptions(options) {
+    for (const input of routeOptionInputs) {
+      const key = input.dataset.scoringRouteOption;
+      input.value = String(options && Number.isFinite(Number(options[key])) ? Number(options[key]) : ROUTE_OPTION_DEFAULTS[key]);
+    }
+  }
   const nnsCampaigns = root.querySelector('[data-scoring-nns-campaigns]');
   const nnsRegions = root.querySelector('[data-scoring-nns-regions]');
   // The Regions of the CDRs of each NR Mode and campaigns of the NNS Break-down (see nnsCampaignRegions).
@@ -1364,6 +1383,8 @@
       ...(typeof selectedNnsBreakdown === 'function' && selectedNnsBreakdown() ? {nns_breakdown: selectedNnsBreakdown()} : {}),
       ...(typeof impactEnabled !== 'undefined' && impactEnabled?.checked ? {methodology_impact: true} : {}),
       ...(typeof routeEnabled !== 'undefined' && routeEnabled?.checked ? {route_comparison: true} : {}),
+      ...(typeof routeEnabled !== 'undefined' && routeEnabled?.checked && Object.keys(selectedRouteOptions()).length
+        ? {route_options: selectedRouteOptions()} : {}),
     };
   }
 
@@ -2343,6 +2364,7 @@
       if (typeof applyNnsBreakdown === 'function') applyNnsBreakdown(summary.nns_breakdown);
       if (typeof impactEnabled !== 'undefined' && impactEnabled) impactEnabled.checked = summary.methodology_impact === true;
       if (typeof routeEnabled !== 'undefined' && routeEnabled) routeEnabled.checked = summary.route_comparison === true;
+      if (typeof applyRouteOptions === 'function') applyRouteOptions(summary.route_options);
       if (areaSummaryPostalMap) areaSummaryPostalMap.value = summary.postal_map || 'full';
       if (typeof applyRegionGroups === 'function') applyRegionGroups(summary.region_groups);
       if (typeof applyCountryCampaigns === 'function') applyCountryCampaigns(summary.country_campaigns);
@@ -2433,6 +2455,7 @@
           ...(savedScoring.area_summary?.nns_breakdown ? {nns_breakdown: savedScoring.area_summary.nns_breakdown} : {}),
           ...(savedScoring.area_summary?.methodology_impact ? {methodology_impact: true} : {}),
           ...(savedScoring.area_summary?.route_comparison ? {route_comparison: true} : {}),
+          ...(savedScoring.area_summary?.route_options ? {route_options: savedScoring.area_summary.route_options} : {}),
           ...(Array.isArray(savedScoring.area_summary?.trend_cities) ? {trend_breakdown: savedScoring.area_summary.trend_breakdown,
             trend_cities: savedScoring.area_summary.trend_cities, trend_main_cities: savedScoring.area_summary.trend_main_cities} : {}),
           campaigns: savedScoring.area_summary?.campaigns || [], ...(savedScoring.area_summary?.postal_codes ? {postal_codes: true, postal_map: savedScoring.area_summary.postal_map} : {})},
@@ -2714,6 +2737,7 @@
       ...(summary.country_areas === false ? {country_areas: false} : {}), ...(summary.trends === false ? {trends: false} : {}),
       ...(summary.nns_breakdown ? {nns_breakdown: summary.nns_breakdown} : {}),
       ...(summary.methodology_impact ? {methodology_impact: true} : {}), ...(summary.route_comparison ? {route_comparison: true} : {}),
+      ...(summary.route_options ? {route_options: summary.route_options} : {}),
       ...('trend_cities' in summary ? {trend_breakdown: summary.trend_breakdown, trend_cities: summary.trend_cities,
         ...(summary.trend_main_cities ? {trend_main_cities: true} : {}),
         ...(summary.trend_region_groups?.length ? {trend_region_groups: summary.trend_region_groups} : {})} : {})};
@@ -12380,7 +12404,8 @@
       pane.replaceChildren();
       if (window.ScoringRouteComparison && savedScoringId) {
         const section = insightSection(pane, 'Route Comparison', 'scoring-route-section');
-        window.ScoringRouteComparison.render(section, {savedScoringId, requestJson, insightControls, insightOperatorChips, safeHexColor});
+        window.ScoringRouteComparison.render(section, {savedScoringId, requestJson, insightControls, insightOperatorChips, safeHexColor,
+          routeOptions: JSON.stringify(selectedSavedScoring?.area_summary?.route_options || {})});
       }
     }
     if (shouldRenderPane('impact')) {
@@ -12561,7 +12586,7 @@
   // Scoring Trends change what it shows (not its result), so a result kept with others is asked for again.
   function cachedResultCurrent(id, savedScoring) {
     if (!resultCache.has(id)) return false;
-    const views = summary => JSON.stringify(['shown_areas', 'trend_shown_areas'].map(key => summary?.[key] || null));
+    const views = summary => JSON.stringify(['shown_areas', 'trend_shown_areas', 'route_options'].map(key => summary?.[key] || null));
     const kept = resultCache.get(id)?.saved_scoring?.area_summary;
     return !savedScoring?.area_summary || views(kept) === views(savedScoring.area_summary);
   }
@@ -12941,7 +12966,7 @@
       scheduleSelectionSave();
       return;
     }
-    if (event.target.matches?.('[data-scoring-area-summary] select, [data-scoring-area-summary] input[data-region-group-name], [data-scoring-area-postal-codes], [data-scoring-area-time-split], [data-scoring-trend-campaigns], [data-scoring-country-areas-enabled], [data-scoring-trends-enabled], [data-scoring-nns-enabled], [data-scoring-impact-enabled], [data-scoring-route-enabled], [data-scoring-nns-campaigns], [data-scoring-nns-regions], [data-scoring-nns-roads], [data-scoring-nns-growth], [data-scoring-trend-areas-same], [data-scoring-trend-breakdown], [data-scoring-trend-cities], [data-scoring-trend-shown-areas]')) {
+    if (event.target.matches?.('[data-scoring-area-summary] select, [data-scoring-area-summary] input[data-region-group-name], [data-scoring-area-postal-codes], [data-scoring-area-time-split], [data-scoring-trend-campaigns], [data-scoring-country-areas-enabled], [data-scoring-trends-enabled], [data-scoring-nns-enabled], [data-scoring-impact-enabled], [data-scoring-route-enabled], [data-scoring-route-option], [data-scoring-nns-campaigns], [data-scoring-nns-regions], [data-scoring-nns-roads], [data-scoring-nns-growth], [data-scoring-trend-areas-same], [data-scoring-trend-breakdown], [data-scoring-trend-cities], [data-scoring-trend-shown-areas]')) {
       if (typeof refreshShownAreaChoices === 'function') refreshShownAreaChoices();
       syncAreaSummary();
       updateSelection();
@@ -14035,7 +14060,7 @@
           summary.trend_region_groups || []] : null},
       nns: {nns_breakdown: nnsSignature(summary.nns_breakdown)},
       impact: {methodology_impact: summary.methodology_impact === true},
-      route: {route_comparison: summary.route_comparison === true},
+      route: {route_comparison: summary.route_comparison === true, route_options: summary.route_options || {}},
     };
   }
 
@@ -14053,6 +14078,7 @@
     if (key === 'trend_same') return !Array.isArray(summary.trend_cities);
     if (key === 'nns_breakdown') return Boolean(summary.nns_breakdown);
     if (key === 'methodology_impact' || key === 'route_comparison') return summary[key] === true;
+    if (key.startsWith('route_') && key !== 'route_comparison') return (summary.route_options || {})[key.slice('route_'.length)] ?? null;
     if (['nns_campaigns', 'nns_regions', 'nns_roads', 'nns_growth'].includes(key)) {
       const signature = nnsSignature(summary.nns_breakdown);
       return signature ? signature[['nns_campaigns', 'nns_regions', 'nns_roads', 'nns_growth'].indexOf(key)] : null;
@@ -14132,7 +14158,11 @@
       trends: trendsEnabled && !trendsEnabled.checked ? [['Scoring Trends', 'Off: not calculated']] : trends,
       nns: nnsEnabled && !nnsEnabled.checked ? [['NNS Break-down', 'Off: not calculated']] : nns,
       impact: [['Methodology Impact', impactEnabled?.checked ? 'On' : 'Off: tab hidden']],
-      route: [['Route Comparison', routeEnabled?.checked ? 'On' : 'Off: tab hidden']]};
+      route: [['Route Comparison', routeEnabled?.checked ? 'On' : 'Off: tab hidden'],
+        ...(routeEnabled?.checked && Object.keys(selectedRouteOptions()).length ? [['Same road', (() => {
+          const options = {...ROUTE_OPTION_DEFAULTS, ...selectedRouteOptions()};
+          return `within ${options.near}, loose < ${options.loose_cells} within ${options.loose_distance} cells`;
+        })()]] : [])]};
     return Object.fromEntries(Object.entries(blocks).map(([key, lines]) => [key, lines.filter(([, value]) => value)]));
   }
 

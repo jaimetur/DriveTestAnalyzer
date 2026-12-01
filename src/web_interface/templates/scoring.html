@@ -2632,7 +2632,22 @@
     <section class="scoring-config-section" data-scoring-config-section="route" aria-labelledby="scoring-config-route-title">
       <h3 class="scoring-config-section-title" id="scoring-config-route-title">Route Comparison</h3>
       <label class="scoring-config-switch is-toggle" data-part="route" data-scoring-config-key="route_comparison"><input type="checkbox" role="switch" data-scoring-route-enabled><i class="scoring-config-toggle" aria-hidden="true"></i> <span><strong>Include the Route Comparison</strong> Shown in its own tab of the results, calculated there in the background when it opens and in the PowerPoint and Word exports; off (by default), the tab hides. Switching it on or off never calculates the scoring again.</span></label>
-      <p class="scoring-context-filter-note"><strong>What it shows:</strong> where two campaigns drove, operator by operator, over OpenStreetMap: the route driven in both, only in the first campaign (no longer driven) or only in the second (new), with its km and the stretches that differ most. The campaigns, service and cell size are chosen in its tab.</p>
+      <div class="scoring-picker scoring-area-summary" data-scoring-part-fields="route_comparison">
+        <div class="scoring-picker-head" title="How the cells of the two campaigns are compared: changing them calculates the comparison again, never the scoring"><strong>Same road or another route</strong><span>In cells of the chosen size</span></div>
+        <div class="scoring-area-grid scoring-route-options">
+          <label data-scoring-config-key="route_near">Same road within (cells)
+            <input type="number" min="0" max="3" step="1" value="1" data-scoring-route-option="near" aria-label="A cell is driven in both when the other campaign drove it or a cell this many cells away">
+          </label>
+          <label data-scoring-config-key="route_loose_cells">Loose cells: fewer than (cells)
+            <input type="number" min="0" max="20" step="1" value="4" data-scoring-route-option="loose_cells" aria-label="Fewer cells of one campaign next to each other than this are the same road when they are close to the other route (0: none)">
+          </label>
+          <label data-scoring-config-key="route_loose_distance">Loose cells: within (cells) of the other route
+            <input type="number" min="0" max="5" step="1" value="2" data-scoring-route-option="loose_distance" aria-label="How close loose cells are to the route of the other campaign to be the same road">
+          </label>
+        </div>
+        <p class="scoring-context-filter-note"><strong>Same road within:</strong> a cell is driven in both when the other campaign drove it or a cell up to this many cells away (1 by default; 0: the same cell). <strong>Loose cells:</strong> fewer cells of one campaign next to each other than this (4 by default, about 1 km with cells of 250 m; 0: none), up to <strong>within</strong> cells (2 by default) from the route of the other campaign, are the same road too: the tests of a road fall a little further along, or fewer of them, from one campaign to the other. Higher values show only the longer changes of route.</p>
+      </div>
+      <p class="scoring-context-filter-note"><strong>What it shows:</strong> where two campaigns drove, operator by operator, over OpenStreetMap: the route driven in both, only in the previous campaign (no longer driven) or only in the current one (new), with its km and the stretches that differ most. The campaigns, service, cell size and Regions are chosen in its tab.</p>
     </section>
     <section class="scoring-config-section" data-scoring-config-section="impact" aria-labelledby="scoring-config-impact-title">
       <h3 class="scoring-config-section-title" id="scoring-config-impact-title">Methodology Impact</h3>
