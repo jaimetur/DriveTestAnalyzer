@@ -25,10 +25,20 @@
   .cdr-route-tips :is(th, td) { padding: .3rem .8rem .3rem 0; border-bottom: 1px solid #eef2f6; text-align: left; }
   .cdr-route-tips th { font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; color: #64748b; }
   .cdr-route-exports { display: flex; gap: .5rem; }
+  /* (The buttons of the comparison keep their light look, on hover too: the page has none of the dark buttons of the
+     analysis of one CDR.) */
+  .cdr-route-panel button.cdr-route-chip:hover { background: #f1f5f9; }
+  .cdr-route-panel button.cdr-route-chip[aria-pressed="true"]:hover { background: var(--operator-color, #64748b); filter: brightness(.95); }
+  .cdr-route-panel .scoring-route-map button.scoring-route-tool:hover,
+  .cdr-route-panel .scoring-route-legend button:hover { background: #f8fafc; background-image: none; color: #1f2937; }
+  .cdr-route-exports button { background: linear-gradient(135deg, #0c4c8c, #287bc2); color: #fff; border: 0; }
+  .cdr-route-exports button:hover { background: linear-gradient(135deg, #08396a, #1b65a6); }
+  .cdr-route-panel .cdr-route-chips { margin-top: 1rem; }
+  .cdr-route-panel .scoring-loss-controls { margin-bottom: .2rem; }
   /* (The selects of the comparison in the light look of the fields of the page.) */
   .cdr-route-panel .scoring-route-choice select { background-color: #fff; color: #12202b; border: 1px solid #d6dbe3; }
 </style>
-<section class="dashboard-stack spacious-stack datasets-analysis-stack">
+<section class="dashboard-stack spacious-stack cdr-route-stack">
   <article class="panel module-hero-datasets-analysis" style="background: linear-gradient(135deg, #0c4c8c, #68b8ff) !important; color: #ffffff;">
     <p class="eyebrow">CDR Analysis</p>
     <h2>KPI Analysis &amp; Route Comparison</h2>
