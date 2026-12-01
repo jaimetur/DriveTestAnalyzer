@@ -92,6 +92,17 @@
           );
           message.textContent = demo.message || '';
           message.hidden = !demo.message;
+        } else if (demo.upcoming) {
+          // A demo scheduled: from an hour before, the sign-in page tells when the platform will be unavailable.
+          notice.hidden = false;
+          notice.classList.remove('is-over');
+          notice.querySelector('[data-demo-login-title]').textContent = 'Demo scheduled';
+          text.replaceChildren('DriveTest Analyzer will be unavailable from ',
+            el('time', {'data-demo-mode-time': true, datetime: demo.upcoming.starts_at, text: formatTime(demo.upcoming.starts_at)}),
+            ' to about ', el('time', {'data-demo-mode-time': true, datetime: demo.upcoming.expected_end, text: formatTime(demo.upcoming.expected_end)}),
+            ' for a demo; only its users can sign in then.');
+          message.textContent = demo.upcoming.message || '';
+          message.hidden = !demo.upcoming.message;
         } else if (signedOut) {
           notice.classList.add('is-over');
           notice.querySelector('[data-demo-login-title]').textContent = 'The demo is over';
@@ -215,19 +226,31 @@
     let data;
     try { data = await request('/api/demo-mode/users'); } catch (error) { window.alert(error.message); return; }
     const editing = Boolean(data.demo);
+    // The demo scheduled (changed here until it starts), or a new one: now or at a start of its own.
+    const scheduled = !editing && data.schedule ? data.schedule : null;
     const {dialog, close} = modal('demo-mode-setup', 'demo-mode-setup-title');
-    const end = editing ? new Date(data.demo.expected_end) : new Date(Math.ceil((Date.now() + 3600000) / 300000) * 300000);
+    const end = editing ? new Date(data.demo.expected_end) : scheduled ? new Date(scheduled.expected_end)
+      : new Date(Math.ceil((Date.now() + 3600000) / 300000) * 300000);
     const initial = localValue(end);
+    const startAt = scheduled ? new Date(scheduled.starts_at) : new Date(Math.ceil((Date.now() + 2 * 3600000) / 900000) * 900000);
+    const startInitial = localValue(startAt);
+    const startDate = el('input', {type: 'date', value: startInitial.date, 'aria-label': 'Date of the start', 'data-native-select': true});
+    const startTime = el('input', {type: 'time', value: startInitial.time, 'aria-label': 'Time of the start'});
+    const whenNow = el('input', {type: 'radio', name: 'demo-mode-when', value: 'now', checked: !scheduled});
+    const whenLater = el('input', {type: 'radio', name: 'demo-mode-when', value: 'later', checked: Boolean(scheduled)});
+    const later = () => whenLater.checked;
+    const chosenStart = () => new Date(`${startDate.value}T${startTime.value}`);
     const date = el('input', {type: 'date', value: initial.date, 'aria-label': 'Date of the expected end', 'data-native-select': true});
     const time = el('input', {type: 'time', value: initial.time, 'aria-label': 'Time of the expected end'});
     const chosenEnd = () => new Date(`${date.value}T${time.value}`);
     const shift = (minutes) => {
-      const base = editing ? Math.max(Date.now(), new Date(data.demo.expected_end).getTime()) : Date.now();
+      const base = editing ? Math.max(Date.now(), new Date(data.demo.expected_end).getTime())
+        : later() && !Number.isNaN(chosenStart().getTime()) ? chosenStart().getTime() : Date.now();
       const next = localValue(new Date(Math.ceil((base + minutes * 60000) / 60000) * 60000));
       date.value = next.date; time.value = next.time; summary();
     };
     const message = el('textarea', {rows: '4', maxlength: '1000', 'aria-label': 'Message for the users'});
-    message.value = editing ? data.demo.message : data.default_message;
+    message.value = editing ? data.demo.message : scheduled ? scheduled.message : data.default_message;
     const search = el('input', {type: 'search', class: 'demo-mode-search', placeholder: 'Search users…', 'aria-label': 'Search users', autocomplete: 'off'});
     const rows = data.users.map((user) => {
       const box = el('input', {type: 'checkbox', checked: user.selected, disabled: user.locked, 'aria-label': `Access of ${user.username} during the demo`});
@@ -243,10 +266,25 @@
       return {user, box, row};
     });
     const list = el('div', {class: 'demo-mode-users'}, rows.map((item) => item.row));
-    search.addEventListener('input', () => {
+    // Only the users online now (a page open), and one click to keep them all.
+    const onlineCount = rows.filter((item) => item.user.online).length;
+    const onlineOnly = el('input', {type: 'checkbox', 'aria-label': 'Show only the users online now'});
+    const filterRows = () => {
       const text = search.value.trim().toLowerCase();
-      rows.forEach(({user, row}) => { row.hidden = Boolean(text) && !`${user.username} ${user.name} ${user.role}`.toLowerCase().includes(text); });
-    });
+      rows.forEach(({user, row}) => {
+        row.hidden = (Boolean(text) && !`${user.username} ${user.name} ${user.role}`.toLowerCase().includes(text))
+          || (onlineOnly.checked && !user.online);
+      });
+    };
+    search.addEventListener('input', filterRows);
+    onlineOnly.addEventListener('change', filterRows);
+    const keepOnline = el('button', {type: 'button', class: 'demo-mode-chip', text: `Keep the ${onlineCount} online`, disabled: !onlineCount,
+      title: 'Tick every user online now: they keep access', onclick: () => {
+        rows.forEach((item) => { if (item.user.online && !item.box.disabled) item.box.checked = true; });
+        summary();
+      }});
+    const userTools = el('div', {class: 'demo-mode-row demo-mode-user-tools'}, search,
+      el('label', {class: 'demo-mode-online-filter'}, onlineOnly, el('span', {text: `Online only (${onlineCount})`})), keepOnline);
     const summaryBox = el('div', {class: 'demo-mode-summary', role: 'status'});
     const error = el('p', {class: 'demo-mode-error', role: 'alert', hidden: true});
     function summary() {
@@ -258,46 +296,78 @@
       const items = [];
       if (online.length) items.push(`${online.length} online ${online.length === 1 ? 'user' : 'users'} (${names(online)}) ${online.length === 1 ? 'is' : 'are'} warned and signed out within 5 minutes at most.`);
       if (saving.length) items.push(`${saving.length} online ${saving.length === 1 ? 'user' : 'users'} (${names(saving)}) ${saving.length === 1 ? 'has' : 'have'} unsaved changes: asked to save them, and signed out once saved.`);
-      items.push('The other users are signed out at once and cannot sign in until the demo is over; nobody being signed out can start new changes.');
+      if (later()) {
+        const start = chosenStart();
+        items.length = 0;
+        items.push(`It starts by itself at ${Number.isNaN(start.getTime()) ? 'its start' : formatTime(start.toISOString())}: then the users without access are warned and signed out as when it is started now.`);
+        items.push(`Every user is told from ${data.notice_minutes || 60} minutes before when the platform will be unavailable (the pages and the sign-in page).`);
+      } else {
+        items.push('The other users are signed out at once and cannot sign in until the demo is over; nobody being signed out can start new changes.');
+      }
       summaryBox.replaceChildren(el('strong', {text: `${kept.length} ${kept.length === 1 ? 'user keeps' : 'users keep'} access.`}), el('ul', {}, items.map((text) => el('li', {text}))));
     }
     summary();
-    [date, time].forEach((input) => input.addEventListener('change', summary));
-    const submit = el('button', {type: 'submit', class: 'demo-mode-primary', text: editing ? 'Save changes' : 'Start Demo Mode'});
+    [date, time, startDate, startTime].forEach((input) => input.addEventListener('change', summary));
+    const submit = el('button', {type: 'submit', class: 'demo-mode-primary'});
+    const whenField = el('div', {class: 'demo-mode-field demo-mode-when', hidden: editing},
+      el('span', {class: 'demo-mode-label', text: 'Start'}),
+      el('div', {class: 'demo-mode-row'},
+        el('label', {class: 'demo-mode-choice'}, whenNow, el('span', {text: 'Now'})),
+        el('label', {class: 'demo-mode-choice'}, whenLater, el('span', {text: 'At'})), startDate, startTime),
+      el('small', {text: 'Scheduled, it starts by itself; every user is told an hour before when the platform will be unavailable.'}));
+    const syncWhen = () => {
+      startDate.disabled = startTime.disabled = !later();
+      submit.textContent = editing ? 'Save changes' : later() ? (scheduled ? 'Save the scheduled demo' : 'Schedule Demo Mode') : 'Start Demo Mode';
+      summary();
+    };
+    [whenNow, whenLater].forEach((input) => input.addEventListener('change', syncWhen));
+    const cancelSchedule = scheduled ? el('button', {type: 'button', class: 'demo-mode-danger', text: 'Cancel the scheduled demo', onclick: async () => {
+      try { await request('/api/demo-mode/schedule/cancel', {}); close(); await poll(); } catch (exc) { error.textContent = exc.message; error.hidden = false; }
+    }}) : null;
     const form = el('form', {class: 'demo-mode-form', novalidate: true},
       el('div', {class: 'demo-mode-dialog-body'},
+        whenField,
         el('div', {class: 'demo-mode-field', 'data-demo-focus': 'end'},
           el('span', {class: 'demo-mode-label', text: 'Expected end of the demo'}),
           el('div', {class: 'demo-mode-row'}, date, time,
             ...[[30, '+30 min'], [60, '+1 h'], [120, '+2 h']].map(([minutes, label]) => el('button', {type: 'button', class: 'demo-mode-chip', text: label, onclick: () => shift(minutes)}))),
-          el('small', {text: 'Demo Mode never ends by itself: at this time you are asked to extend it or end it.'})),
+          el('small', {text: 'Demo Mode never ends by itself: at this time you are asked to extend it or end it (the users are told it as the time it will be available again).'})),
         el('label', {class: 'demo-mode-field'}, el('span', {class: 'demo-mode-label', text: 'Message for the users'}), message,
           el('small', {text: 'A proposed text: change it if you want. The users also see who started the demo and its expected end.'})),
         el('div', {class: 'demo-mode-field', 'data-demo-focus': 'users'},
-          el('span', {class: 'demo-mode-label', text: 'Users with access during the demo'}), search, list,
+          el('span', {class: 'demo-mode-label', text: 'Users with access during the demo'}), userTools, list,
           el('small', {text: data.role === 'super-admin'
             ? 'You always keep access. You can leave the other super-admins out.'
             : 'You always keep access, and so does every super-admin when an admin starts or changes the demo.'})),
         summaryBox, error),
-      el('footer', {class: 'demo-mode-dialog-footer'}, el('button', {type: 'button', class: 'demo-mode-secondary', text: 'Cancel', onclick: close}), submit));
+      el('footer', {class: 'demo-mode-dialog-footer'}, cancelSchedule, el('button', {type: 'button', class: 'demo-mode-secondary', text: 'Close', onclick: close}), submit));
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       const moment = chosenEnd();
-      if (Number.isNaN(moment.getTime()) || moment.getTime() <= Date.now()) {
-        error.textContent = 'The expected end of the demo must be later than now.'; error.hidden = false; return;
+      const start = later() && !editing ? chosenStart() : null;
+      if (start && (Number.isNaN(start.getTime()) || start.getTime() <= Date.now())) {
+        error.textContent = 'The start of the demo must be later than now (or choose Now).'; error.hidden = false; return;
+      }
+      if (Number.isNaN(moment.getTime()) || moment.getTime() <= (start ? start.getTime() : Date.now())) {
+        error.textContent = start ? 'The expected end of the demo must be later than its start.' : 'The expected end of the demo must be later than now.';
+        error.hidden = false; return;
       }
       submit.disabled = true; error.hidden = true;
       const payload = {expected_end: moment.toISOString(), message: message.value, users: rows.filter((item) => item.box.checked).map((item) => item.user.username)};
+      if (start) payload.starts_at = start.toISOString();
       try {
-        await request(editing ? '/api/demo-mode/update' : '/api/demo-mode/start', payload);
+        await request(editing ? '/api/demo-mode/update' : start ? '/api/demo-mode/schedule' : '/api/demo-mode/start', payload);
         close();
         await poll();
       } catch (exc) {
         error.textContent = exc.message; error.hidden = false; submit.disabled = false;
       }
     });
-    dialog.append(header('demo-mode-setup-title', 'demo', editing ? 'Change Demo Mode' : 'Start Demo Mode',
-      editing ? 'Change the expected end, the message or the users who keep access.' : 'Everyone else is signed out and cannot sign in until you end the demo.'), form);
+    dialog.append(header('demo-mode-setup-title', 'demo', editing ? 'Change Demo Mode' : scheduled ? 'Scheduled Demo Mode' : 'Start Demo Mode',
+      editing ? 'Change the expected end, the message or the users who keep access.'
+        : scheduled ? `Scheduled by ${personName(scheduled.scheduled_by, scheduled.scheduled_by_name)}: change it, start it now or cancel it.`
+          : 'Now or at a start of its own: everyone else is signed out and cannot sign in until you end the demo.'), form);
+    syncWhen();
     (focus === 'users' ? search : focus === 'end' ? time : date).focus?.();
     dialog.querySelector(`[data-demo-focus="${focus}"]`)?.scrollIntoView?.({block: 'nearest'});
   }
@@ -499,12 +569,55 @@
         document.documentElement.classList.remove('demo-mode-saving');
       }
       ensurePill();
+      showUpcoming(reply);
       if (reply.time_up) timeUp();
       fillTimes();
     }
     // (While the server does not answer, it is asked again sooner, to tell of its update as soon as it is back.)
     const fast = leaving || (state.active && state.manage) || !reply;
     pollTimer = window.setTimeout(poll, fast ? FAST_POLL : NORMAL_POLL);
+  }
+
+  // -- a demo scheduled --------------------------------------------------------------------------------------------
+  // Every user is told from an hour before (a banner, which can be closed until its last 10 minutes); the admins and
+  // super-admins see it at any time in the app bar, to change or cancel it.
+  let upcomingBanner = null;
+  let schedulePill = null;
+  const UPCOMING_CLOSED = 'drivetest-analyzer:demo-upcoming-closed';
+  function showUpcoming(reply) {
+    const upcoming = !reply.active ? reply.upcoming : null;
+    let closed = '';
+    try { closed = window.localStorage.getItem(UPCOMING_CLOSED) || ''; } catch (_error) { closed = ''; }
+    const soon = upcoming && new Date(upcoming.starts_at).getTime() - Date.now() <= 10 * 60000;
+    const key = upcoming ? `${upcoming.starts_at}|${upcoming.expected_end}` : '';
+    if (!upcoming || (closed === key && !soon)) {
+      upcomingBanner?.remove(); upcomingBanner = null;
+    } else {
+      if (!upcomingBanner) {
+        upcomingBanner = el('div', {class: 'demo-mode-upcoming', role: 'status'});
+        document.body.append(upcomingBanner);
+      }
+      const minutes = Math.max(0, Math.round((new Date(upcoming.starts_at).getTime() - Date.now()) / 60000));
+      upcomingBanner.replaceChildren(icon(ICONS.demo), el('div', {class: 'demo-mode-upcoming-text'},
+        el('strong', {text: `Demo scheduled${minutes ? ` in ${formatDuration(minutes * 60)}` : ' now'}: `}),
+        'DriveTest Analyzer will be unavailable from ',
+        el('time', {'data-demo-mode-time': true, datetime: upcoming.starts_at, text: formatTime(upcoming.starts_at)}),
+        ' to about ', el('time', {'data-demo-mode-time': true, datetime: upcoming.expected_end, text: formatTime(upcoming.expected_end)}),
+        '. Save your work before then.', upcoming.message ? el('span', {class: 'demo-mode-upcoming-message', text: ` “${upcoming.message}”`}) : null),
+        soon ? null : el('button', {type: 'button', class: 'demo-mode-upcoming-close', 'aria-label': 'Close', title: 'Hide it (it shows again 10 minutes before the demo)',
+          onclick: () => { try { window.localStorage.setItem(UPCOMING_CLOSED, key); } catch (_error) { /* per viewer only */ } upcomingBanner?.remove(); upcomingBanner = null; }}, '×'));
+    }
+    const schedule = !reply.active ? reply.schedule : null;
+    if (!schedule || !topnav) { schedulePill?.remove(); schedulePill = null; return; }
+    if (!schedulePill) {
+      schedulePill = el('button', {type: 'button', class: 'topnav-link topnav-demo-pill is-scheduled', 'data-demo-mode-scheduled': true,
+        title: 'A demo is scheduled: change it, start it now or cancel it', onclick: () => openDialog('start')},
+      el('span', {class: 'topnav-demo-dot', 'aria-hidden': 'true'}), el('span', {}, 'DEMO at ', el('time', {'data-demo-mode-time': true})));
+      topnav.prepend(schedulePill);
+    }
+    const time = schedulePill.querySelector('time');
+    time.setAttribute('datetime', schedule.starts_at);
+    time.textContent = formatTime(schedule.starts_at);
   }
 
   startButton?.addEventListener('click', () => {

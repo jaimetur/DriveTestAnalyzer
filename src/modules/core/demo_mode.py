@@ -14,7 +14,13 @@ changes its users), every super-admin too. Everybody else is signed out and cann
 Demo Mode never ends by itself: at the expected end the user who started it (or, while that user has no page open, the
 other admins and super-admins with access) is asked to extend it or end it.
 
-The demo itself (who started it, until when, the message and the users) is kept in ``application_state`` so it
+A demo can also be scheduled (:meth:`DemoMode.schedule`) with its start, its expected end, its message and its users: from
+:data:`NOTICE_MINUTES` before it starts every user is told when the platform will be unavailable (the pages and the
+sign-in page), and at its start it begins by itself, as if the admin who scheduled it had started it. The admins and
+super-admins change or cancel it until then.
+
+The demo itself (who started it, until when, the message and the users), or the demo scheduled, is kept in
+``application_state`` so it
 outlives a restart; who is being signed out, and the pages open, are only kept in memory: after a restart a user without
 access is warned again on its next request. It is not transferable (no export, transfer or backup carries it): it only
 describes what the server is doing now.
@@ -44,6 +50,8 @@ DEFAULT_MESSAGE = ('DriveTest Analyzer is being used for a live demo right now. 
                    'platform is unavailable while it lasts. Thanks for your patience: you can sign in again as soon as the '
                    'demo is over.')
 MANAGER_ROLES = frozenset({'admin', 'super-admin'})
+# The users are told of a scheduled demo this long before it starts.
+NOTICE_MINUTES = 60
 
 
 class DemoModeError(ValueError):
@@ -107,6 +115,8 @@ class DemoMode:
         self._clock, self._now = clock, now
         self._lock = threading.RLock()
         self._state: dict[str, Any] | None = None
+        # The demo scheduled (kept with the demo in the same state, while no demo is on).
+        self._schedule: dict[str, Any] | None = None
         self._loaded: float | None = None
         self._pages: dict[tuple[str, str], _Page] = {}
         self._departures: dict[str, _Departure] = {}
@@ -122,13 +132,23 @@ class DemoMode:
                 except Exception:  # (A busy or missing database keeps what was known.)
                     return self._state
                 self._state = stored if isinstance(stored, dict) and stored.get('active') else None
+                schedule = stored.get('schedule') if isinstance(stored, dict) and not stored.get('active') else None
+                self._schedule = schedule if isinstance(schedule, dict) and schedule.get('starts_at') else None
                 self._loaded = self._clock()
+                if self._state is None and self._schedule is not None:
+                    self._start_scheduled()
             return self._state
+
+    def scheduled(self) -> dict[str, Any] | None:
+        """The demo scheduled to start later (None while a demo is on, or none is scheduled)."""
+        with self._lock:
+            self.state()
+            return None if self._state is not None else self._schedule
 
     def forget(self) -> None:
         """Forget what is kept in memory (another database was opened, or the tests start again)."""
         with self._lock:
-            self._state, self._loaded = None, None
+            self._state, self._loaded, self._schedule = None, None, None
             self._pages.clear()
             self._departures.clear()
             self._signed_out.clear()
@@ -137,9 +157,9 @@ class DemoMode:
     def active(self) -> bool:
         return self.state() is not None
 
-    def _store(self, state: dict[str, Any] | None) -> None:
-        self._save(json.dumps(state or {'active': False}, sort_keys=True))
-        self._state, self._loaded = state, self._clock()
+    def _store(self, state: dict[str, Any] | None, schedule: dict[str, Any] | None = None) -> None:
+        self._save(json.dumps(state or {'active': False, **({'schedule': schedule} if schedule else {})}, sort_keys=True))
+        self._state, self._schedule, self._loaded = state, (None if state else schedule), self._clock()
 
     def _roles(self) -> dict[str, tuple[str, str]]:
         """The active accounts: username in lower case → (username, role)."""
@@ -192,19 +212,118 @@ class DemoMode:
                 raise DemoModeError('Demo Mode is already on.')
             end = self._expected_end(expected_end)
             allowed, keep_super_admins = self._allowed_users(users, actor, actor_role)
-            state = {
-                'active': True, 'started_by': actor, 'started_by_role': actor_role, 'started_at': _iso(self._now()),
-                'expected_end': _iso(end), 'remind_at': '', 'message': self._message(message), 'users': allowed,
-                'keep_super_admins': keep_super_admins,
+            # (Starting a demo now replaces the one scheduled.)
+            replaced = self._schedule
+            return self._begin(actor, actor_role, end, self._message(message), allowed, keep_super_admins,
+                               {'replaced_schedule': replaced['starts_at']} if replaced else {})
+
+    def _begin(self, actor: str, actor_role: str, end: datetime, message: str, allowed: list[str], keep_super_admins: bool,
+               extra: dict[str, Any]) -> dict[str, Any]:
+        state = {
+            'active': True, 'started_by': actor, 'started_by_role': actor_role, 'started_at': _iso(self._now()),
+            'expected_end': _iso(end), 'remind_at': '', 'message': message, 'users': allowed,
+            'keep_super_admins': keep_super_admins,
+        }
+        self._store(state)
+        self._departures.clear()
+        self._log(actor, 'demo_mode_started', {
+            'expected_end': state['expected_end'], 'users': allowed, 'super_admins_always': keep_super_admins,
+            'message': state['message'], **extra,
+        })
+        self._warn_everybody()
+        return state
+
+    # -- a demo scheduled --------------------------------------------------------------------------------------------
+    def _scheduled_times(self, starts_at: Any, expected_end: Any) -> tuple[datetime, datetime]:
+        start = _parse_moment(starts_at)
+        if start <= self._now():
+            raise DemoModeError('The start of the demo must be later than now (or start Demo Mode now).')
+        if start > self._now() + timedelta(days=30):
+            raise DemoModeError('The start of the demo must be within the next 30 days.')
+        end = _parse_moment(expected_end)
+        if end <= start:
+            raise DemoModeError('The expected end of the demo must be later than its start.')
+        if end > start + timedelta(days=7):
+            raise DemoModeError('The demo must end within seven days of its start.')
+        return start, end
+
+    def schedule(self, actor: str, actor_role: str, *, starts_at: Any, expected_end: Any, message: Any,
+                 users: Iterable[Any]) -> dict[str, Any]:
+        """Schedule a demo, or change the one scheduled: it starts by itself at ``starts_at``, as if ``actor`` (the admin
+        who scheduled it) had started it then; the users are told from NOTICE_MINUTES before."""
+        if actor_role not in MANAGER_ROLES:
+            raise DemoModeError('Only admins and super-admins can schedule Demo Mode.')
+        with self._lock:
+            if self.active:
+                raise DemoModeError('Demo Mode is on: schedule the next demo once it is over.')
+            start, end = self._scheduled_times(starts_at, expected_end)
+            previous = self._schedule
+            owner, owner_role = (previous['scheduled_by'], previous['scheduled_by_role']) if previous else (actor, actor_role)
+            allowed, keep_super_admins = self._allowed_users(list(users or []) + [owner], owner, owner_role)
+            if actor_role == 'admin' and owner_role == 'super-admin':
+                keep_super_admins = True
+                allowed = sorted({*allowed, *(name for name, role in self._roles().values() if role == 'super-admin')}, key=str.casefold)
+            schedule = {
+                'scheduled_by': owner, 'scheduled_by_role': owner_role,
+                'scheduled_at': previous['scheduled_at'] if previous else _iso(self._now()),
+                'starts_at': _iso(start), 'expected_end': _iso(end), 'message': self._message(message),
+                'users': allowed, 'keep_super_admins': keep_super_admins,
             }
-            self._store(state)
-            self._departures.clear()
-            self._log(actor, 'demo_mode_started', {
-                'expected_end': state['expected_end'], 'users': allowed, 'super_admins_always': keep_super_admins,
-                'message': state['message'],
-            })
-            self._warn_everybody()
-            return state
+            self._store(None, schedule)
+            if previous:
+                changes = {key: [previous.get(key), schedule[key]] for key in ('starts_at', 'expected_end', 'message', 'users')
+                           if previous.get(key) != schedule[key]}
+                if changes:
+                    self._log(actor, 'demo_mode_schedule_changed', {'scheduled_by': owner, 'changes': changes})
+            else:
+                self._log(actor, 'demo_mode_scheduled', {
+                    'starts_at': schedule['starts_at'], 'expected_end': schedule['expected_end'], 'users': allowed,
+                    'super_admins_always': keep_super_admins, 'message': schedule['message'],
+                })
+            return schedule
+
+    def cancel_schedule(self, actor: str, actor_role: str) -> None:
+        """Cancel the demo scheduled (any admin or super-admin)."""
+        if actor_role not in MANAGER_ROLES:
+            raise DemoModeError('Only admins and super-admins can cancel a scheduled demo.')
+        with self._lock:
+            schedule = self.scheduled()
+            if schedule is None:
+                return
+            self._store(None)
+            self._log(actor, 'demo_mode_schedule_cancelled', {
+                'scheduled_by': schedule['scheduled_by'], 'starts_at': schedule['starts_at'],
+                'expected_end': schedule['expected_end']})
+
+    def _start_scheduled(self) -> None:
+        """Start the demo scheduled once its start comes (called while the state is read); one whose expected end went
+        by while the server was off is dropped."""
+        schedule = self._schedule
+        now = self._now()
+        if schedule is None or now < _parse_moment(schedule['starts_at']):
+            return
+        end = _parse_moment(schedule['expected_end'])
+        if now >= end:
+            self._store(None)
+            self._log('system', 'demo_mode_schedule_missed', {
+                'scheduled_by': schedule['scheduled_by'], 'starts_at': schedule['starts_at'],
+                'expected_end': schedule['expected_end']})
+            return
+        accounts = self._roles()
+        owner = accounts.get(_fold(schedule['scheduled_by']))
+        users = [name for name in schedule['users'] if _fold(name) in accounts]
+        if owner is None:
+            # (The admin who scheduled it is no longer active: the users chosen keep access, and every super-admin.)
+            role = 'admin'
+            owner_name = schedule['scheduled_by']
+        else:
+            owner_name, role = owner
+        allowed = sorted({owner_name, *users}, key=str.casefold)
+        if schedule.get('keep_super_admins'):
+            allowed = sorted({*allowed, *(name for name, account_role in accounts.values() if account_role == 'super-admin')},
+                             key=str.casefold)
+        self._begin(owner_name, role, end, schedule['message'], allowed, bool(schedule.get('keep_super_admins')),
+                    {'scheduled': True, 'scheduled_start': schedule['starts_at'], 'scheduled_at': schedule['scheduled_at']})
 
     def update(self, actor: str, actor_role: str, *, expected_end: Any = None, message: Any = None,
                users: Iterable[Any] | None = None, extend_minutes: Any = None, remind_minutes: Any = None) -> dict[str, Any]:
@@ -373,7 +492,11 @@ class DemoMode:
             self.sweep()
             state = self.state()
             if state is None:
-                return {'active': False}
+                reply = self.public_info()
+                # (The admins and super-admins see the demo scheduled at any time, to change or cancel it.)
+                if role in MANAGER_ROLES and self._schedule is not None:
+                    reply['schedule'] = self._schedule
+                return reply
             reply: dict[str, Any] = {'active': True, **self.public_info()}
             if not self.is_allowed(username, role):
                 departure = self._depart(username, folded)
@@ -413,19 +536,34 @@ class DemoMode:
         starter = _fold(state['started_by'])
         return folded == starter or not self._page_open(starter)
 
+    def upcoming(self) -> dict[str, Any] | None:
+        """The demo scheduled that every user is told of: from NOTICE_MINUTES before its start."""
+        schedule = self.scheduled()
+        if schedule is None or self._now() < _parse_moment(schedule['starts_at']) - timedelta(minutes=NOTICE_MINUTES):
+            return None
+        return {'starts_at': schedule['starts_at'], 'expected_end': schedule['expected_end'], 'message': schedule['message'],
+                'scheduled_by': schedule['scheduled_by']}
+
     def public_info(self) -> dict[str, Any]:
-        """What anybody (the sign-in page too) is told about the demo in progress."""
+        """What anybody (the sign-in page too) is told about the demo in progress, or about the demo scheduled from
+        NOTICE_MINUTES before its start."""
         state = self.state()
         if state is None:
-            return {'active': False}
+            upcoming = self.upcoming()
+            return {'active': False, **({'upcoming': upcoming} if upcoming else {})}
         return {'active': True, 'started_by': state['started_by'], 'started_at': state['started_at'],
                 'expected_end': state['expected_end'], 'message': state['message'],
                 'overdue': self._now() >= _parse_moment(state['expected_end'])}
 
     def users_overview(self, actor: str, actor_role: str) -> list[dict[str, Any]]:
-        """The accounts for the dialog of the demo: whether each keeps access, can be left out, has a page open and
-        unsaved changes."""
+        """The accounts for the dialog of the demo (or of the demo scheduled): whether each keeps access, can be left out,
+        has a page open and unsaved changes."""
         state = self.state()
+        schedule = None if state else self._schedule
+        if schedule:
+            # The demo scheduled: who keeps access when it starts.
+            state = {'started_by': schedule['scheduled_by'], 'users': schedule['users'],
+                     'keep_super_admins': schedule.get('keep_super_admins')}
         with self._lock:
             rows = []
             for row in self._users():
@@ -436,7 +574,9 @@ class DemoMode:
                 is_actor = folded == _fold(actor)
                 is_starter = bool(state) and folded == _fold(state['started_by'])
                 locked = is_actor or is_starter or (role == 'super-admin' and actor_role != 'super-admin')
-                selected = (self.is_allowed(username, role) if state else (locked or role == 'super-admin'))
+                selected = ((folded in {_fold(name) for name in state['users']} or folded == _fold(state['started_by'])
+                             or (role == 'super-admin' and bool(state.get('keep_super_admins')))) if state
+                            else (locked or role == 'super-admin'))
                 rows.append({
                     'username': username, 'role': role,
                     'name': ' '.join(part for part in (str(row['first_name'] or '').strip(), str(row['last_name'] or '').strip()) if part),

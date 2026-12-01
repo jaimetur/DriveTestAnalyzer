@@ -16416,6 +16416,8 @@ def demo_mode_page_info(user: SessionUser | None) -> dict[str, Any]:
     info = demo_mode.public_info()
     if info['active']:
         info['started_by_name'] = person_name(info['started_by'])
+    if info.get('upcoming'):
+        info['upcoming']['scheduled_by_name'] = person_name(info['upcoming']['scheduled_by'])
     if user is not None:
         info['can_start'] = user.role in demo_mode_module.MANAGER_ROLES
         info['can_manage'] = demo_mode.can_manage(user.username, user.role)
@@ -16451,6 +16453,10 @@ async def demo_mode_heartbeat(request: Request) -> JSONResponse:
     if user.role in demo_mode_module.MANAGER_ROLES and not reply.get('signed_out'):
         # (The green dot of the users online in the Users table of Super Admin.)
         reply['online'] = demo_mode.online_usernames()
+    if reply.get('upcoming'):
+        reply['upcoming']['scheduled_by_name'] = person_name(reply['upcoming']['scheduled_by'])
+    if reply.get('schedule'):
+        reply['schedule'] = {**reply['schedule'], 'scheduled_by_name': person_name(reply['schedule']['scheduled_by'])}
     if reply.get('active'):
         reply['started_by_name'] = person_name(reply['started_by'])
         for item in reply.get('departures') or []:
@@ -16468,9 +16474,9 @@ def demo_mode_users(user: SessionUser = Depends(admin_user)) -> JSONResponse:
     if state is not None and not demo_mode.can_manage(user.username, user.role):
         raise HTTPException(status_code=403, detail='Only the admins and super-admins of the demo can change it.')
     return JSONResponse({
-        'users': demo_mode.users_overview(user.username, user.role), 'demo': state,
+        'users': demo_mode.users_overview(user.username, user.role), 'demo': state, 'schedule': demo_mode.scheduled(),
         'default_message': demo_mode_module.DEFAULT_MESSAGE, 'role': user.role,
-        'extend_minutes': list(demo_mode_module.EXTEND_MINUTES),
+        'extend_minutes': list(demo_mode_module.EXTEND_MINUTES), 'notice_minutes': demo_mode_module.NOTICE_MINUTES,
     }, headers={'Cache-Control': 'no-store'})
 
 
@@ -16499,6 +16505,29 @@ async def demo_mode_update(request: Request, user: SessionUser = Depends(admin_u
     except (demo_mode_module.DemoModeError, TypeError, ValueError) as exc:
         raise demo_mode_request_error(exc) from exc
     return JSONResponse({'demo': state})
+
+
+@app.post('/api/demo-mode/schedule')
+async def demo_mode_schedule(request: Request, user: SessionUser = Depends(admin_user)) -> JSONResponse:
+    """Schedule a demo (or change the one scheduled): it starts by itself at its start, and every user is told of it
+    from an hour before."""
+    payload = await json_object(request)
+    try:
+        schedule = await run_in_threadpool(lambda: demo_mode.schedule(
+            user.username, user.role, starts_at=payload.get('starts_at'), expected_end=payload.get('expected_end'),
+            message=payload.get('message'), users=payload.get('users') if isinstance(payload.get('users'), list) else []))
+    except (demo_mode_module.DemoModeError, TypeError, ValueError) as exc:
+        raise demo_mode_request_error(exc) from exc
+    return JSONResponse({'schedule': schedule})
+
+
+@app.post('/api/demo-mode/schedule/cancel')
+def demo_mode_schedule_cancel(user: SessionUser = Depends(admin_user)) -> JSONResponse:
+    try:
+        demo_mode.cancel_schedule(user.username, user.role)
+    except demo_mode_module.DemoModeError as exc:
+        raise demo_mode_request_error(exc) from exc
+    return JSONResponse({'cancelled': True})
 
 
 @app.post('/api/demo-mode/end')

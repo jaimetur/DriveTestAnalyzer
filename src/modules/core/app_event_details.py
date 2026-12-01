@@ -579,8 +579,16 @@ _PPT_DESIGNER_DESCRIBERS: dict[str, Callable[[Any], str]] = {
 
 
 _DESCRIBERS: dict[str, Callable[[Any], str]] = {
-    'demo_mode_started': lambda details: (f"Demo Mode started until {details.get('expected_end')}, with access for "
-                                          f"{_demo_users(details)}."),
+    'demo_mode_started': lambda details: (f"Demo Mode started{' as scheduled' if details.get('scheduled') else ''} until "
+                                          f"{details.get('expected_end')}, with access for {_demo_users(details)}."),
+    'demo_mode_scheduled': lambda details: (f"Demo Mode scheduled from {details.get('starts_at')} to {details.get('expected_end')}, "
+                                            f"with access for {_demo_users(details)}."),
+    'demo_mode_schedule_changed': lambda details: (f"Scheduled Demo Mode changed: "
+                                                   f"{', '.join(sorted(details.get('changes') or {})) or 'nothing'}."),
+    'demo_mode_schedule_cancelled': lambda details: (f"Scheduled Demo Mode cancelled (from {details.get('starts_at')} to "
+                                                     f"{details.get('expected_end')}, scheduled by {details.get('scheduled_by')})."),
+    'demo_mode_schedule_missed': lambda details: (f"Scheduled Demo Mode dropped: its time ({details.get('starts_at')} to "
+                                                  f"{details.get('expected_end')}) went by while the server was off."),
     'demo_mode_changed': _demo_mode_changed,
     'demo_mode_extended': lambda details: (f"Demo Mode extended by {details.get('extended_by_minutes')} minutes, until "
                                            f"{(details.get('changes') or {}).get('expected_end', ['', ''])[1]}."),

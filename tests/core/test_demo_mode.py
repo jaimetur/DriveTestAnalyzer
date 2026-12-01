@@ -270,3 +270,87 @@ def test_the_sessions_outlive_a_restart_for_every_user_so_unsaved_changes_can_st
         assert reply.get('authenticated', True) is True and not reply.get('signed_out')
         assert core.session_user(token).username == username
         assert core.session_lifetime(username) == core.SESSION_IDLE_TIMEOUT
+
+
+def test_a_scheduled_demo_is_told_an_hour_before_and_starts_by_itself():
+    """A demo scheduled: every user is told from an hour before when the platform will be unavailable, and it starts by
+    itself at its start, as if the admin who scheduled it had started it."""
+    stored = {'value': None}
+    logged = []
+    moment = {'now': datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)}
+    users = [{'username': 'ADMIN01', 'role': 'admin', 'active': 1, 'first_name': '', 'last_name': ''},
+             {'username': 'SUPER02', 'role': 'super-admin', 'active': 1, 'first_name': '', 'last_name': ''},
+             {'username': 'EUSER01', 'role': 'user-editor', 'active': 1, 'first_name': '', 'last_name': ''}]
+    clock = {'value': 0.0}
+
+    def tick():
+        clock['value'] += demo.STATE_CACHE_SECONDS + 1
+        return clock['value']
+
+    mode = demo.DemoMode(load=lambda: stored['value'], save=lambda value: stored.update(value=value), users=lambda: users,
+                         session_usernames=lambda: [], end_sessions=lambda username: None,
+                         log=lambda username, action, details: logged.append(action), clock=tick, now=lambda: moment['now'])
+    with pytest.raises(demo.DemoModeError):
+        mode.schedule('EUSER01', 'user-editor', starts_at='2026-12-01T14:00:00+00:00', expected_end='2026-12-01T15:30:00+00:00',
+                      message='', users=[])
+    with pytest.raises(demo.DemoModeError):
+        mode.schedule('ADMIN01', 'admin', starts_at='2026-12-01T14:00:00+00:00', expected_end='2026-12-01T13:00:00+00:00',
+                      message='', users=[])
+    schedule = mode.schedule('ADMIN01', 'admin', starts_at='2026-12-01T14:00:00+00:00', expected_end='2026-12-01T15:30:00+00:00',
+                             message='Customer demo.', users=['EUSER01'])
+    assert schedule['users'] == ['ADMIN01', 'EUSER01', 'SUPER02'] and logged == ['demo_mode_scheduled']
+    # More than an hour before: only the admins and super-admins see it.
+    assert mode.public_info() == {'active': False}
+    assert mode.heartbeat('ADMIN01', 'admin', session='s', tab='t')['schedule']['starts_at'] == '2026-12-01T14:00:00+00:00'
+    assert 'schedule' not in mode.heartbeat('EUSER01', 'user-editor', session='u', tab='t')
+    # From an hour before, every user (and the sign-in page) is told when it is unavailable.
+    moment['now'] = datetime(2026, 12, 1, 13, 5, tzinfo=timezone.utc)
+    upcoming = mode.public_info()['upcoming']
+    assert upcoming == {'starts_at': '2026-12-01T14:00:00+00:00', 'expected_end': '2026-12-01T15:30:00+00:00',
+                        'message': 'Customer demo.', 'scheduled_by': 'ADMIN01'}
+    assert mode.heartbeat('EUSER01', 'user-editor', session='u', tab='t')['upcoming'] == upcoming
+    # At its start it begins by itself.
+    moment['now'] = datetime(2026, 12, 1, 14, 0, 30, tzinfo=timezone.utc)
+    state = mode.state()
+    assert state['started_by'] == 'ADMIN01' and state['expected_end'] == '2026-12-01T15:30:00+00:00'
+    assert mode.is_allowed('EUSER01', 'user-editor') and logged[-1] == 'demo_mode_started'
+    assert mode.scheduled() is None
+
+
+def test_a_scheduled_demo_can_be_cancelled_and_one_whose_time_went_by_is_dropped():
+    stored = {'value': None}
+    logged = []
+    moment = {'now': datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)}
+    users = [{'username': 'ADMIN01', 'role': 'admin', 'active': 1, 'first_name': '', 'last_name': ''}]
+    clock = {'value': 0.0}
+
+    def tick():
+        clock['value'] += demo.STATE_CACHE_SECONDS + 1
+        return clock['value']
+
+    mode = demo.DemoMode(load=lambda: stored['value'], save=lambda value: stored.update(value=value), users=lambda: users,
+                         session_usernames=lambda: [], end_sessions=lambda username: None,
+                         log=lambda username, action, details: logged.append(action), clock=tick, now=lambda: moment['now'])
+    mode.schedule('ADMIN01', 'admin', starts_at='2026-12-01T11:00:00+00:00', expected_end='2026-12-01T12:00:00+00:00', message='', users=[])
+    mode.cancel_schedule('ADMIN01', 'admin')
+    assert mode.scheduled() is None and logged[-1] == 'demo_mode_schedule_cancelled'
+    mode.schedule('ADMIN01', 'admin', starts_at='2026-12-01T11:00:00+00:00', expected_end='2026-12-01T12:00:00+00:00', message='', users=[])
+    # The server was off during the whole demo: it is dropped, not started.
+    moment['now'] = datetime(2026, 12, 1, 12, 30, tzinfo=timezone.utc)
+    assert mode.state() is None and mode.scheduled() is None and logged[-1] == 'demo_mode_schedule_missed'
+
+
+def test_admins_schedule_a_demo_from_the_page(accounts):
+    client = accounts
+    assert login(client, 'ADMIN01', 'Secret123').status_code == 303
+    response = client.post('/api/demo-mode/schedule', json={'starts_at': in_minutes(30), 'expected_end': in_minutes(90),
+                                                            'message': 'Customer demo.', 'users': ['EUSER01']})
+    assert response.status_code == 200 and response.json()['schedule']['scheduled_by'] == 'ADMIN01'
+    assert client.get('/api/demo-mode/users').json()['schedule']['message'] == 'Customer demo.'
+    # Within the hour: the sign-in page tells it.
+    assert core.demo_mode_page_info(None)['upcoming']['scheduled_by_name']
+    assert events('demo_mode_scheduled')
+    assert client.post('/api/demo-mode/schedule/cancel', json={}).status_code == 200
+    assert events('demo_mode_schedule_cancelled') and 'upcoming' not in core.demo_mode_page_info(None)
+    assert login(client, 'EUSER01', 'Secret123').status_code == 303
+    assert client.post('/api/demo-mode/schedule', json={'starts_at': in_minutes(30), 'expected_end': in_minutes(90)}).status_code == 403

@@ -97,9 +97,10 @@ A round button at the bottom left, in the colour of the current module, appears 
 
 Demo Mode keeps the platform for the users of a live demo: everybody else is signed out and cannot sign in until it is over. Admins and super-admins start it with **Start Demo Mode…**, which asks:
 
-- **Expected end of the demo:** a date and time (**+30 min**, **+1 h** and **+2 h** set it from now).
+- **Start:** **Now**, or **At** a date and time of the next 30 days (a scheduled demo, see below).
+- **Expected end of the demo:** a date and time (**+30 min**, **+1 h** and **+2 h** set it from now, or from the start of a scheduled demo); the users are told it as the time the platform will be available again.
 - **Message for the users:** a proposed text that can be changed, shown to the users signed out with who started the demo and its expected end.
-- **Users with access during the demo:** every active account, a green dot for those online and a tag for those with unsaved changes. Its starter always keeps access and, when an admin starts it or changes its users, so does every super-admin (a super-admin can leave the others out). A summary counts who keeps access and which online users will be warned or asked to save.
+- **Users with access during the demo:** every active account, a green dot for those online and a tag for those with unsaved changes. **Online only** lists only the users online now, and **Keep the … online** ticks them all, so that those working keep access. Its starter always keeps access and, when an admin starts it or changes its users, so does every super-admin (a super-admin can leave the others out). A summary counts who keeps access and which online users will be warned or asked to save.
 
 Then:
 
@@ -110,7 +111,13 @@ Then:
 
 Users with access see the **DEMO MODE · until …** pill, with how many users are still leaving or saving; for admins and super-admins it opens a menu with those users (their unsaved changes or time left), **Change end time…**, **Users and message…** and **End Demo Mode now**.
 
-Demo Mode never ends by itself: at the expected end its starter (or, while that user has no page open, the demo's other admins and super-admins) is asked to **extend it by 5, 15, 30, 45 or 60 minutes**, **Remind me in 5 min** or **End Demo Mode now**, while the sign-in page says the demo is taking longer than expected. [App Events](app-logs.md) records its start, changes, extensions and end, every user warned, signed out (and why) or refused at sign-in, and every change refused. It survives a server restart; describing what the server does now, it is never exported, transferred or backed up.
+**A scheduled demo** (Start **At**) is kept until its start, and the users are told:
+
+- **An hour before:** every user with a page open sees a banner with the time the platform will be unavailable (from its start to its expected end) and the message, and the sign-in page says it too. The banner can be closed; it shows again 10 minutes before.
+- **At its start** it begins by itself, as if the admin who scheduled it had started it then: the users without access are warned and signed out as above.
+- **Admins and super-admins** see a **DEMO at …** pill in the app bar from when it is scheduled: it opens the demo to change its start, end, message or users, start it **Now** or **Cancel the scheduled demo**. A demo whose whole time went by while the server was off is dropped.
+
+Demo Mode never ends by itself: at the expected end its starter (or, while that user has no page open, the demo's other admins and super-admins) is asked to **extend it by 5, 15, 30, 45 or 60 minutes**, **Remind me in 5 min** or **End Demo Mode now**, while the sign-in page says the demo is taking longer than expected. [App Events](app-logs.md) records its start (and whether it was scheduled), its schedule, the schedule's changes and cancellation, changes, extensions and end, every user warned, signed out (and why) or refused at sign-in, and every change refused. It survives a server restart; describing what the server does now, it is never exported, transferred or backed up.
 
 ## Panels
 
