@@ -1123,6 +1123,7 @@
     if (typeof renderRegionGroupLibrary === 'function') renderRegionGroupLibrary();
     // (The groups are areas the tabs can show.)
     if (typeof refreshShownAreaChoices === 'function') refreshShownAreaChoices();
+    if (typeof renderTrendRegionGroupOffer === 'function') renderTrendRegionGroupOffer();
   }
 
   function addRegionGroupRow(group = {name: '', regions: []}, catalogue = regionCatalogue(), rows = regionGroupRows) {
@@ -1206,6 +1207,7 @@
   let userRegionGroups = null;
 
   function renderRegionGroupLibrary() {
+    renderTrendRegionGroupOffer();
     if (!regionGroupLibraryBox || !Array.isArray(userRegionGroups)) return;
     const present = new Set(selectedRegionGroups().map(group => group.name.toLocaleLowerCase()));
     const offered = userRegionGroups.filter(group => !present.has(group.name.toLocaleLowerCase()));
@@ -1234,6 +1236,38 @@
       chip.append(add, forget);
       regionGroupLibraryBox.append(chip);
     }
+  }
+
+  // The groups the trends with areas of their own can add with a click: those of Country Areas (step 4), then the user's.
+  function renderTrendRegionGroupOffer() {
+    const box = typeof trendRegionGroupsBox !== 'undefined' ? trendRegionGroupsBox?.querySelector('[data-scoring-trend-region-group-library]') : null;
+    if (!box) return;
+    const present = new Set(selectedRegionGroups(trendRegionGroupRows).map(group => group.name.toLocaleLowerCase()));
+    const sources = [['Country Areas:', selectedRegionGroups()], ['Your groups:', Array.isArray(userRegionGroups) ? userRegionGroups : []]];
+    const seen = new Set(present);
+    box.replaceChildren();
+    for (const [title, groups] of sources) {
+      const offered = groups.filter(group => !seen.has(group.name.toLocaleLowerCase()));
+      offered.forEach(group => seen.add(group.name.toLocaleLowerCase()));
+      if (!offered.length) continue;
+      box.append(title);
+      for (const group of offered) {
+        const chip = document.createElement('span');
+        chip.className = 'scoring-region-group-saved';
+        const add = document.createElement('button');
+        add.type = 'button';
+        add.textContent = `+ ${group.name}`;
+        add.title = `Add ${group.name}: ${group.regions.join(', ')}`;
+        add.addEventListener('click', () => {
+          addRegionGroupRow(group, regionCatalogue(), trendRegionGroupRows);
+          regionGroupChanged(trendRegionGroupRows);
+          renderTrendRegionGroupOffer();
+        });
+        chip.append(add);
+        box.append(chip);
+      }
+    }
+    box.hidden = !box.childNodes.length;
   }
 
   async function loadUserRegionGroups() {
@@ -14381,7 +14415,8 @@
     const block = CONFIG_BLOCKS[key];
     if (!section || !block || !configDialog || !configDialogBody || editingSavedScoring) return;
     // (The groups of Regions of the user, offered in Country Areas.)
-    if (key === 'areas' && typeof loadUserRegionGroups === 'function') loadUserRegionGroups();
+    if ((key === 'areas' || key === 'trends') && typeof loadUserRegionGroups === 'function') loadUserRegionGroups();
+    if (key === 'trends' && typeof renderTrendRegionGroupOffer === 'function') renderTrendRegionGroupOffer();
     if (configDialog.open) closeConfigBlock('cancel');
     for (const selector of savedScoringSelectors) selector.open = false;
     calculateWhenReady = false;
