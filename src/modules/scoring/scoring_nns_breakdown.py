@@ -1129,6 +1129,7 @@ def add_rank_slides(presentation: Any, breakdown: dict[str, Any] | None, scoring
     from pptx.dml.color import RGBColor
     from pptx.enum.chart import XL_CHART_TYPE, XL_DATA_LABEL_POSITION, XL_LEGEND_POSITION
     from pptx.enum.text import PP_ALIGN
+    from pptx.oxml.ns import qn
     from pptx.util import Inches, Pt
 
     from src.modules.cdr.column_names import format_campaign
@@ -1209,22 +1210,38 @@ def add_rank_slides(presentation: Any, breakdown: dict[str, Any] | None, scoring
                         series.format.fill.fore_color.rgb = _rgb(colors[rank - 1])
                         series.format.line.color.rgb = RGBColor.from_string('FFFFFF')
                         series.format.line.width = Pt(.5)
-                        series.data_labels.font.color.rgb = _rgb('#FFFFFF' if rank in (1, ranks['ranks']) else '#1F2937')
+                        # (Labels of its own for the colour: they must show the value again, or they hide the plot's.)
+                        series_labels = series.data_labels
+                        series_labels.show_value = True
+                        series_labels.number_format, series_labels.number_format_is_linked = '0;;;', False
+                        series_labels.position = XL_DATA_LABEL_POSITION.CENTER
+                        series_labels.font.size, series_labels.font.bold = Pt(11), True
+                        series_labels.font.color.rgb = _rgb('#FFFFFF' if rank in (1, ranks['ranks']) else '#1F2937')
                     value_axis = chart.value_axis
                     value_axis.visible = False
                     value_axis.has_major_gridlines = False
-                    value_axis.maximum_scale = max(1, max(sum(ranks['counts'].get((name, campaign), {}).values())
-                                                          for name in chosen for campaign in ranks['campaigns']))
+                    maximum = max(1, max(sum(ranks['counts'].get((name, campaign), {}).values())
+                                         for name in chosen for campaign in ranks['campaigns']))
+                    value_axis.maximum_scale = maximum
+                    # (No number on a part too low for it, so that it does not cover the next one: about 3.5 in of
+                    # columns for the maximum.)
+                    for series in chart.series:
+                        for index_value, value in enumerate(series.values):
+                            if value and value * 3.5 / maximum < .17:
+                                label = series.points[index_value].data_label._get_or_add_dLbl()
+                                for child in list(label)[1:]:
+                                    label.remove(child)
+                                label.append(label.makeelement(qn('c:delete'), {'val': '1'}))
                     chart.category_axis.tick_labels.font.size = Pt(10)
                     chart.category_axis.format.line.color.rgb = _rgb('#CBD5E1')
                     first, last = ranks['campaigns'][0], ranks['campaigns'][-1]
                     if first != last:
                         top = lambda campaign: sum(ranks['counts'].get((operator, campaign), {}).get(rank, 0) for rank in (1, 2))
                         bottom = lambda campaign: ranks['counts'].get((operator, campaign), {}).get(ranks['ranks'], 0)
-                        _box(slide, x, 6.4, .06, .4, color)
-                        text(slide, x + .12, 6.4, width - .15, .4,
-                             f"Rank (1+2): {top(first)} → {top(last)}     Rank ({ranks['ranks']}): {bottom(first)} → {bottom(last)}",
-                             11, bold=True)
+                        _box(slide, x, 6.38, .06, .5, color)
+                        text(slide, x + .12, 6.33, width - .15, .3, f"Rank (1+2): {top(first)} → {top(last)}", 11, bold=True)
+                        text(slide, x + .12, 6.58, width - .15, .3,
+                             f"Rank ({ranks['ranks']}): {bottom(first)} → {bottom(last)}", 11, bold=True)
                 text(slide, .45, 6.95, 12.4, .3,
                      f'In how many {kind_label} each operator is 1st, 2nd… by its {scoring_label} points in each campaign; '
                      'operators with the same points share the rank; only the areas measured in every campaign.', 8,
