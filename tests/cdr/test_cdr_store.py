@@ -680,6 +680,44 @@ def test_the_writers_of_an_emptied_combined_table_keep_its_rows_as_sqlite_would(
     assert rows()[0][-1] == 'NSA'
 
 
+def test_the_rows_of_a_cdr_join_and_leave_an_emptied_combined_table_a_batch_per_transaction(client, tmp_path, monkeypatch):
+    """2026-12-01: six Daily CDRs set to Active? No held the write lock of the workspace for minutes, the rows of each
+    CDR leaving and joining the combined table in one transaction. A batch per transaction releases it in between."""
+    from src.modules.core import repository as repository_module
+
+    first = add_cdr(tmp_path, 'first.csv', 'data', pd.DataFrame({'Operator': ['EE', 'O2', 'Three', 'VF', 'EE'], 'Rate': [1, 2, 3, 4, 5]}))
+    second = add_cdr(tmp_path, 'second.csv', 'data', pd.DataFrame({'Operator': ['O2'], 'Rate': [6]}))
+    for dataset_id in (first, second):
+        core.repository.copy_dataset_rows_to_reporting(dataset_id, 'data', ['Operator', 'Rate'])
+    copy_everything()
+    assert cdr_store.empty_combined_table(core.repository, 'data')
+    monkeypatch.setattr(cdr_store, 'MAPPING_BATCH', 2)
+    released = []
+    release = repository_module._CoordinatedConnection._release_workspace_lock
+
+    def counting(connection):
+        released.append(connection._workspace_lock_acquired)
+        return release(connection)
+
+    monkeypatch.setattr(repository_module._CoordinatedConnection, '_release_workspace_lock', counting)
+
+    def rows():
+        with core.repository.connection() as connection:
+            return [tuple(row) for row in connection.execute(
+                'SELECT dataset_id, source_row_id, "Operator" FROM reporting_rows_data ORDER BY rowid')]
+
+    core.repository.drop_reporting_rows(first, 'data')
+    # Five rows, two per transaction: three transactions (the last one with one row).
+    assert sum(released) >= 3
+    assert rows() == [(second, 1, 'O2')]
+    released.clear()
+    assert core.repository.copy_dataset_rows_to_reporting(first, 'data', ['Operator']) == 'rows'
+    assert sum(released) >= 4
+    # The same rows, after the others, in the order of the CDR.
+    assert rows() == [(second, 1, 'O2'), *((first, position, operator) for position, operator in
+                                           enumerate(['EE', 'O2', 'Three', 'VF', 'EE'], start=1))]
+
+
 def test_the_catalog_gives_the_views_of_the_cdrs_for_postgresql_too(client, tmp_path):
     first = add_cdr(tmp_path, 'first.csv', 'data', data_rows())
     second = add_cdr(tmp_path, 'second.csv', 'data', pd.DataFrame({'Operator': ['O2'], 'RSRP': [-95], 'NR_Mode': ['SA']}))

@@ -28,6 +28,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import date
 from pathlib import Path
+from threading import Lock
 from typing import Any, Iterator
 
 from src.modules.cdr.column_names import column_identity
@@ -186,11 +187,21 @@ def cdr_data_dates(repository: Any) -> dict[int, str]:
     return {dataset_id: str(entry.get('data_date') or '') for dataset_id, entry in _facts(repository, datasets).items()}
 
 
-def _join_ids(connection: Any, dataset_id: int) -> set[str] | None:
+def _join_ids(connection: Any, dataset_id: int, database_path: Any = None) -> set[str] | None:
+    """The calls (JOIN_IDs) of a CDR: read by DuckDB from its columnar copy when it has one (its table is empty then, and
+    reading it through SQLite would put every row of the CDR in a temporary table first: minutes for a large CDR,
+    2026-12-01), else from its table."""
     table = f'dataset_rows_{dataset_id}'
     column = _resolve(_table_columns(connection, table), 'JOIN_ID')
     if not column:
         return None
+    if database_path is not None:
+        from src.modules.cdr import cdr_store
+
+        kind = cdr_store.fresh_kind(database_path, dataset_id)
+        values = cdr_store.distinct_texts(database_path, kind, dataset_id, column) if kind else None
+        if values is not None:
+            return {value.casefold() for value in values}
     return {str(row[0]).strip().casefold() for row in connection.execute(
         f'SELECT DISTINCT {_quote(column)} FROM {_quote(table)} WHERE TRIM(COALESCE({_quote(column)}, \'\')) <> \'\'')}
 
@@ -213,19 +224,42 @@ def _contained(repository: Any, older: Any, newer: Any, memo: dict[int, set[str]
     signature = f'{_revision(older)}#{_revision(newer)}'
     cached = _stored_containment(repository) if cached is None else cached
     entry = cached.get(key)
-    # Entries without 'missing' were worked out when every call had to be in the newer CDR: work them out again.
-    if isinstance(entry, dict) and entry.get('signature') == signature and 'missing' in entry:
+    if _known(entry, signature):
         return int(entry['missing']) if entry.get('contained') else None
-    with repository.connection() as connection:
-        for dataset_id in (int(older['id']), int(newer['id'])):
-            if dataset_id not in memo:
-                memo[dataset_id] = _join_ids(connection, dataset_id)
-    older_ids, newer_ids = memo[int(older['id'])], memo[int(newer['id'])]
-    missing = len(older_ids - newer_ids) if older_ids and newer_ids is not None else None
-    contained = missing is not None and missing <= len(older_ids) * _CONTAINMENT_MISSING_SHARE
-    cached[key] = {'signature': signature, 'contained': contained, 'missing': missing if missing is not None else 0}
-    repository.set_workspace_state(_CONTAINMENT_KEY, json.dumps(cached))
+    # One thread at a time works out the pairs of a workspace; the others wait for it and take what it stored, instead of
+    # each reading the calls of the same CDRs (every request did, 2026-12-01, and none was left to answer the users).
+    with _containment_lock(repository):
+        stored = _stored_containment(repository)
+        entry = stored.get(key)
+        if _known(entry, signature):
+            cached[key] = entry
+            return int(entry['missing']) if entry.get('contained') else None
+        with repository.connection() as connection:
+            for dataset_id in (int(older['id']), int(newer['id'])):
+                if dataset_id not in memo:
+                    memo[dataset_id] = _join_ids(connection, dataset_id, getattr(repository, 'db_path', None))
+        older_ids, newer_ids = memo[int(older['id'])], memo[int(newer['id'])]
+        missing = len(older_ids - newer_ids) if older_ids and newer_ids is not None else None
+        contained = missing is not None and missing <= len(older_ids) * _CONTAINMENT_MISSING_SHARE
+        entry = {'signature': signature, 'contained': contained, 'missing': missing if missing is not None else 0}
+        stored[key] = cached[key] = entry
+        repository.set_workspace_state(_CONTAINMENT_KEY, json.dumps(stored))
     return missing if contained else None
+
+
+def _known(entry: Any, signature: str) -> bool:
+    # Entries without 'missing' were worked out when every call had to be in the newer CDR: work them out again.
+    return isinstance(entry, dict) and entry.get('signature') == signature and 'missing' in entry
+
+
+_CONTAINMENT_LOCKS: dict[str, Lock] = {}
+_CONTAINMENT_LOCKS_GUARD = Lock()
+
+
+def _containment_lock(repository: Any) -> Lock:
+    key = str(getattr(repository, 'db_path', ''))
+    with _CONTAINMENT_LOCKS_GUARD:
+        return _CONTAINMENT_LOCKS.setdefault(key, Lock())
 
 
 # Within a block of remembered_inclusion (one request that resolves the CDRs of a Design several times), the inclusion of

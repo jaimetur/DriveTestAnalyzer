@@ -528,6 +528,62 @@ def map_cdr_rows(connection: sqlite3.Connection, kind: str, dataset_id: int, sou
     return len(source_rows)
 
 
+# How many rows of a CDR one transaction puts in (or takes out of) an emptied combined table: a CDR of a million rows in
+# one transaction held the write lock of its workspace for minutes, and every user waited (2026-12-01).
+MAPPING_BATCH = 50_000
+
+
+def _in_batches(connection: sqlite3.Connection, write: Callable[[], int]) -> int:
+    """Run ``write`` (one batch, returning how many rows it changed) in transactions of its own until a batch changes
+    fewer than MAPPING_BATCH rows; the write lock of the workspace is released between them."""
+    if connection.in_transaction:
+        connection.commit()
+    total = 0
+    while True:
+        connection.execute('BEGIN IMMEDIATE')
+        try:
+            changed = write()
+            connection.commit()
+        except BaseException:
+            connection.rollback()
+            raise
+        total += changed
+        if changed < MAPPING_BATCH:
+            return total
+
+
+def map_cdr_rows_in_batches(connection: sqlite3.Connection, kind: str, dataset_id: int, source_rows: list[int]) -> int:
+    """map_cdr_rows a batch of rows at a time, each batch in a transaction of its own (see MAPPING_BATCH), so that the
+    other writers of the workspace (and so its users) wait for a batch, never for the whole CDR. Until it ends, the
+    combined table holds some rows of the CDR, which its readers read as such (see provide_combined_rows)."""
+    unmap_cdr_rows_in_batches(connection, kind, [dataset_id])
+    rows = [int(row) for row in source_rows]
+    position = 0
+
+    def write() -> int:
+        nonlocal position
+        batch = rows[position:position + MAPPING_BATCH]
+        last = int(connection.execute(f'SELECT MAX(row_id) FROM {COMBINED_ROWS_TABLE} WHERE kind = ?', (kind,)).fetchone()[0] or 0)
+        connection.executemany(f'INSERT INTO {COMBINED_ROWS_TABLE} (kind, row_id, dataset_id, source_row_id) VALUES (?, ?, ?, ?)',
+                               [(kind, last + offset, int(dataset_id), row) for offset, row in enumerate(batch, start=1)])
+        position += len(batch)
+        # (A full last batch is followed by an empty one.)
+        return len(batch)
+
+    return _in_batches(connection, write)
+
+
+def unmap_cdr_rows_in_batches(connection: sqlite3.Connection, kind: str, dataset_ids: Any) -> int:
+    """unmap_cdr_rows a batch of rows at a time, each batch in a transaction of its own (see MAPPING_BATCH)."""
+    ids = [int(item) for item in dataset_ids or ()]
+    if not ids:
+        return 0
+    marks = ', '.join('?' for _ in ids)
+    return _in_batches(connection, lambda: connection.execute(
+        f'DELETE FROM {COMBINED_ROWS_TABLE} WHERE rowid IN (SELECT rowid FROM {COMBINED_ROWS_TABLE} '
+        f'WHERE kind = ? AND dataset_id IN ({marks}) LIMIT {MAPPING_BATCH})', (kind, *ids)).rowcount)
+
+
 def unmap_cdr_rows(connection: sqlite3.Connection, kind: str, dataset_ids: Any = None, *, orphans: bool = False) -> int:
     """Take the rows of CDRs (or of the CDRs that are gone, ``orphans``) out of an emptied combined table."""
     if orphans:

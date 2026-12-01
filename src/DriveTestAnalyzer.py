@@ -7100,17 +7100,17 @@ def sync_combined_cdr_inclusion(
         # Rows of a CDR still being processed stay until it is ready.
         stale = sorted(present - included - processing)
         missing = sorted(included - present)
-        if stale:
-            with workspace_write_lock(task_repository.db_path):
-                for dataset_id in stale:
-                    task_repository.drop_reporting_rows(dataset_id, kind)
+        # Each write takes the write lock of the workspace for its own transactions only: the rows of a CDR leave or
+        # join the combined table a batch at a time, so the users never wait for the whole update (2026-12-01: six
+        # Daily CDRs set to Active? No held the lock, and the tool, for minutes).
+        for dataset_id in stale:
+            task_repository.drop_reporting_rows(dataset_id, kind)
         for dataset_id in missing:
             if dimensions is None:
                 dimensions = load_repository_calculated_dimensions(task_repository)
-            with workspace_write_lock(task_repository.db_path):
-                task_repository.copy_dataset_rows_to_reporting(
-                    dataset_id, kind, combined_reporting_required_columns(dimensions, kind, task_repository),
-                )
+            task_repository.copy_dataset_rows_to_reporting(
+                dataset_id, kind, combined_reporting_required_columns(dimensions, kind, task_repository),
+            )
         if stale or missing:
             mark_combined_reporting_updated(task_repository, kind, rows_changed=True)
         totals['added'] += len(missing)

@@ -17,7 +17,7 @@ import json
 import logging
 import unicodedata
 from pathlib import Path
-from threading import Lock, RLock
+from threading import Lock, RLock, current_thread
 from threading import local as threading_local
 from time import monotonic
 from typing import Any, Callable, Iterable, Iterator, Literal
@@ -378,7 +378,9 @@ class _CoordinatedConnection(sqlite3.Connection):
         assert self._workspace_lock is not None
         self._workspace_lock.release()
         if held >= 2.0:
-            logger.warning('Workspace database writer held lock for %.3fs: %s', held, self._workspace_key)
+            # (The thread names the job that held it: a background job, or a request's AnyIO worker.)
+            logger.warning('Workspace database writer held lock for %.3fs: %s (%s)', held, self._workspace_key,
+                           current_thread().name)
 
     def commit(self) -> None:
         try:
@@ -4741,7 +4743,8 @@ class Repository:
                     "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table_name,)
                 ).fetchone()
                 if exists and self._combined_in_copies(kind):
-                    cdr_store.unmap_cdr_rows(conn, kind, [dataset_id])
+                    # A batch of rows per transaction (see cdr_store.MAPPING_BATCH).
+                    cdr_store.unmap_cdr_rows_in_batches(conn, kind, [dataset_id])
                 elif exists:
                     conn.execute(f"DELETE FROM {self._quote_identifier(table_name)} WHERE dataset_id = ?", (dataset_id,))
 
@@ -5358,7 +5361,11 @@ class Repository:
             cdr_store.ensure_combined_tables(conn)
             if int(dataset_id) in cdr_store.mapped_cdrs(conn, dataset_kind):
                 return 'columns' if set(target_columns) != before else False
-            cdr_store.map_cdr_rows(conn, dataset_kind, dataset_id, cdr_store.cdr_rowids(conn, dataset_kind, dataset_id))
+            rowids = cdr_store.cdr_rowids(conn, dataset_kind, dataset_id)
+            # The columns are committed first; the rows follow a batch per transaction, so the other writers of the
+            # workspace never wait for the whole CDR (see cdr_store.MAPPING_BATCH).
+            conn.commit()
+            cdr_store.map_cdr_rows_in_batches(conn, dataset_kind, dataset_id, rowids)
             return 'rows'
 
     def reporting_dataset_ids(self, dataset_kind: str) -> set[int]:
