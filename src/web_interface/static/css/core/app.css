@@ -6234,9 +6234,9 @@ body { padding-top: env(safe-area-inset-top, 0px); padding-right: env(safe-area-
 .demo-tag-super-admin { background: #eee8fb; color: #5b3aa8; }
 .demo-tag-admin { background: #fde8e5; color: #b03a2e; }
 .demo-tag-user-editor { background: #e4f2f1; color: #0b6560; }
-.demo-mode-backdrop { position: fixed; inset: 0; z-index: 2147483000; display: grid; place-items: center; padding: 16px; background: rgba(11, 29, 43, .55); overflow-y: auto; }
+.demo-mode-backdrop { position: fixed; inset: 0; z-index: 2147483000; display: grid; place-items: center; padding: 16px; background: rgba(11, 29, 43, .55); overflow-y: auto; overscroll-behavior: contain; }
 .demo-mode-backdrop.demo-mode-leaving { background: rgba(11, 29, 43, .72); backdrop-filter: blur(3px); }
-.demo-mode-dialog { width: min(640px, 100%); max-height: calc(100vh - 32px); overflow: auto; border-radius: 16px; background: #fff; color: #1d2a35; box-shadow: 0 24px 60px rgba(0, 0, 0, .35); }
+.demo-mode-dialog { width: min(640px, 100%); max-height: calc(100vh - 32px); overflow: auto; overscroll-behavior: contain; border-radius: 16px; background: #fff; color: #1d2a35; box-shadow: 0 24px 60px rgba(0, 0, 0, .35); }
 .demo-mode-dialog-header { display: flex; align-items: center; gap: .8rem; padding: 16px 20px; border-bottom: 1px solid var(--demo-line); background: linear-gradient(135deg, var(--demo-soft), #ffe7c2); }
 .demo-mode-dialog-header.is-overdue { border-color: #efbcb5; background: linear-gradient(135deg, #fdecea, #f9d6d2); }
 .demo-mode-dialog-header h2 { margin: 0; font-size: 1.1rem; }
@@ -6252,7 +6252,7 @@ body { padding-top: env(safe-area-inset-top, 0px); padding-right: env(safe-area-
 .demo-mode-dialog textarea { width: 100%; box-sizing: border-box; resize: vertical; }
 .demo-mode-search { width: 100%; box-sizing: border-box; }
 .demo-mode-chip { padding: .35rem .8rem; border: 1px solid #cfd7dd; border-radius: 99px; background: #f6f8f9; font: inherit; font-size: .8rem; font-weight: 650; cursor: pointer; }
-.demo-mode-users { max-height: 250px; overflow: auto; border: 1px solid #e1e6ea; border-radius: 10px; }
+.demo-mode-users { max-height: 250px; overflow: auto; overscroll-behavior: contain; border: 1px solid #e1e6ea; border-radius: 10px; }
 .demo-mode-user { display: flex; align-items: center; gap: .6rem; padding: .5rem .75rem; border-top: 1px solid #eef1f3; cursor: pointer; }
 .demo-mode-user[hidden] { display: none; }
 .demo-mode-user:first-child { border-top: 0; }
