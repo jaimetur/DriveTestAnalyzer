@@ -713,3 +713,21 @@ def test_each_user_keeps_the_groups_of_regions_it_made(client):
     client.cookies.clear()
     assert client.post('/login', data={'username': 'admin', 'password': 'admin123'}, follow_redirects=False).status_code == 303
     assert client.get('/api/scoring/region-groups').json() == {'region_groups': []}
+
+
+def test_the_groups_of_regions_are_areas_of_the_trends_too():
+    job, result, frames, kwargs = _calculation()
+    request = normalize_area_summary_request({'breakdown': 'Region', 'cities': ['London'], 'time_split': 'All',
+                                              'region_groups': [{'name': 'Every Region', 'regions': ['Vendor A', 'VMO2 North']}]})
+    assert 'Region' in area_summary_levels(['Operator'], {'breakdown': None, 'cities': [], 'region_groups': request['region_groups']})
+    summary = calculate_area_summary(scoring_engine.calculate_scoring, frames, job['levels'], request, kwargs)
+    grouped = summary['passes'][-1]
+    assert grouped['region_groups'] == request['region_groups'] and not grouped['reuses_job']
+    assert {row['region'] for row in grouped['result']['scoring']} == {'Every Region'}
+    trends = build_area_summary(job, {**result, 'area_summary': summary})
+    assert 'Every Region' in {area['label'] for trend in trends for area in trend['areas']}
+    # The Regions of the breakdown are never read from the groups.
+    geographical = calculate_geographical(scoring_engine.calculate_scoring, frames, job['levels'], kwargs, summary=summary,
+                                          areas=request)
+    regions = next(item for item in geographical['passes'] if item['kind'] == 'Region' and 'region_groups' not in item)
+    assert regions['reuses_summary'] and 'result' not in regions

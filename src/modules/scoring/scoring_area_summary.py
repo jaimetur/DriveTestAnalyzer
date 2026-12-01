@@ -290,6 +290,8 @@ def area_summary_levels(levels: list[str], area_summary: dict[str, Any] | None) 
     extra = [area_summary['breakdown']] if area_summary.get('breakdown') else []
     if area_summary.get('cities') and 'City' not in extra:
         extra.append('City')
+    if area_summary.get(REGION_GROUPS_KEY) and 'Region' not in extra:
+        extra.append('Region')
     if normalize_time_split(area_summary.get('time_split')):
         extra.extend(START_TIME_COLUMNS)
     identities = {column_identity(level) for level in levels}
@@ -306,12 +308,16 @@ def _passes(levels: list[str], area_summary: dict[str, Any], job_filtered: bool 
         passes.append({'kind': 'City', 'field': 'city', 'levels': [*base, 'City'], 'cities': area_summary['cities']})
     if breakdown:
         passes.append(_breakdown_pass(breakdown, base, area_summary, list(area_summary.get('cities') or [])))
+    # The groups of Regions (those of Country Areas), each one more area of the trends.
+    groups = normalize_region_groups(area_summary.get(REGION_GROUPS_KEY))
+    if groups:
+        passes.append({'kind': 'Region', 'field': 'region', 'levels': [*base, 'Region'], REGION_GROUPS_KEY: groups})
     identities = {column_identity(level) for level in levels}
     # A calculation split by period is never the job's own, which splits Campaign by campaign; nor is one of a job
     # with area filters, which scores part of the country.
     for item in passes:
         item['reuses_job'] = (not job_filtered and not normalize_time_split(time_split) and 'cities' not in item
-                              and {column_identity(level) for level in item['levels']} == identities)
+                              and REGION_GROUPS_KEY not in item and {column_identity(level) for level in item['levels']} == identities)
     return passes
 
 
@@ -361,17 +367,19 @@ def calculate_area_summary(calculate: Callable[..., dict], frames: dict[str, pd.
     period = normalize_time_split(area_summary.get('time_split'))
     kwargs = {**call_kwargs, 'time_split': period} if period else call_kwargs
     for index, item in enumerate(_passes(levels, area_summary, job_filtered)):
-        saved = {key: item[key] for key in ('kind', 'field', 'levels', 'reuses_job') if key in item}
+        saved = {key: item[key] for key in ('kind', 'field', 'levels', 'reuses_job', REGION_GROUPS_KEY) if key in item}
         if 'cities' in item:
             saved['cities'] = item['cities']
         if not item['reuses_job']:
             if progress is not None:
                 progress(88 + index * 2, f"Calculating the {item['kind']} scoring of the area summary")
-            source = _city_frames(frames, item['cities']) if 'cities' in item else frames
+            source = (_city_frames(frames, item['cities']) if 'cities' in item
+                      else _region_group_frames(frames, item[REGION_GROUPS_KEY]) if REGION_GROUPS_KEY in item else frames)
             result = calculate(source, item['levels'], **kwargs) if source else {}
             rows = result.get('scoring') if isinstance(result, dict) else None
             if not rows or (item['field'] and not any(row.get(item['field']) not in (None, '') for row in rows)):
-                what = ', '.join(item['cities']) if 'cities' in item else item['kind']
+                what = (', '.join(item['cities']) if 'cities' in item
+                        else ', '.join(group['name'] for group in item[REGION_GROUPS_KEY]) if REGION_GROUPS_KEY in item else item['kind'])
                 warnings.append(f'National & Country Areas Trends: the selected CDRs have no {what} measurements.')
                 continue
             saved['result'] = {key: result[key] for key in _PASS_RESULT_KEYS if key in result}
@@ -392,16 +400,18 @@ def calculate_area_summary_from_history(calculate: Callable[..., dict], levels: 
     warnings = []
     period = normalize_time_split(area_summary.get('time_split'))
     for index, item in enumerate(_passes(levels, area_summary, job_filtered)):
-        saved = {key: item[key] for key in ('kind', 'field', 'levels', 'reuses_job') if key in item}
+        saved = {key: item[key] for key in ('kind', 'field', 'levels', 'reuses_job', REGION_GROUPS_KEY) if key in item}
         if 'cities' in item:
             saved['cities'] = item['cities']
         if not item['reuses_job']:
             if progress is not None:
                 progress(88 + index * 2, f"Calculating the {item['kind']} scoring of the area summary")
-            result = calculate(item['levels'], time_split=period, cities=item.get('cities'))
+            result = (calculate(item['levels'], time_split=period, cities=None, region_groups=item[REGION_GROUPS_KEY])
+                      if REGION_GROUPS_KEY in item else calculate(item['levels'], time_split=period, cities=item.get('cities')))
             rows = result.get('scoring') if isinstance(result, dict) else None
             if not rows or (item['field'] and not any(row.get(item['field']) not in (None, '') for row in rows)):
-                what = ', '.join(item['cities']) if 'cities' in item else item['kind']
+                what = (', '.join(item['cities']) if 'cities' in item
+                        else ', '.join(group['name'] for group in item[REGION_GROUPS_KEY]) if REGION_GROUPS_KEY in item else item['kind'])
                 warnings.append(f'National & Country Areas Trends: the selected CDRs have no {what} measurements.')
                 continue
             saved['result'] = {key: result[key] for key in _PASS_RESULT_KEYS if key in result}
@@ -460,6 +470,7 @@ def _summary_result(item: dict[str, Any], summary: dict[str, Any] | None) -> dic
     cities = [city.casefold() for city in item.get('cities') or []]
     for saved in summary.get('passes') or []:
         if (isinstance(saved, dict) and saved.get('kind') == item['kind'] and isinstance(saved.get('result'), dict)
+                and not saved.get(REGION_GROUPS_KEY)
                 and [city.casefold() for city in saved.get('cities') or []] == cities
                 and {column_identity(level) for level in saved.get('levels') or []} == identities):
             return saved['result']
@@ -473,6 +484,7 @@ def _summary_reuses_job(item: dict[str, Any], summary: dict[str, Any] | None) ->
         return False
     identities = {column_identity(level) for level in item['levels']}
     return any(isinstance(saved, dict) and saved.get('kind') == item['kind'] and saved.get('reuses_job')
+               and not saved.get(REGION_GROUPS_KEY)
                and {column_identity(level) for level in saved.get('levels') or []} == identities
                for saved in summary.get('passes') or [])
 

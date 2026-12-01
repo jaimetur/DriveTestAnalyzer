@@ -3038,9 +3038,9 @@ def _history_result(repository: Repository, saved_scoring: dict[str, Any], confi
             # The summary is scored on the whole country, whatever the job's area filters.
             summary_options = {**options, 'context_filters': whole_country_filters(context_filters)}
 
-            def calculate(levels: list[str], *, time_split: str | None = None, cities=None) -> dict[str, Any]:
+            def calculate(levels: list[str], *, time_split: str | None = None, cities=None, region_groups=None) -> dict[str, Any]:
                 return calculate_scoring_from_history(repository, dataset_ids, levels, time_split=time_split,
-                                                      cities=cities, **summary_options)
+                                                      cities=cities, region_groups=region_groups, **summary_options)
             summary = calculate_area_summary_from_history(calculate, saved_scoring['levels'], saved_scoring['area_summary'],
                                                           update_progress, job_filtered=job_filtered)
             result['warnings'] = [*(result.get('warnings') or []), *summary.pop('warnings')]
