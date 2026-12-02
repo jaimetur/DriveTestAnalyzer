@@ -2037,6 +2037,8 @@ def test_campaign_comparison_compares_the_chosen_baseline_and_campaign():
     assert "insightOperatorPicker('campaign-comparison-operator'" in render
     assert "'Baseline campaign'" in render and "'Compared campaign'" in render
     assert "String(campaigns.length - 2)" in render and "String(campaigns.length - 1)" in render
+    # Ticket #221: the Category tells apart KPIs of the same name (a Call Success Ratio of WhatsApp or Classic Calls).
+    assert "['Service', 'Category', 'KPI'," in render and "row.service.toUpperCase(), row.category || ''," in render
     program = _function_source(script, 'campaignComparisonRows') + r'''
 const comparison = {campaigns: ['25-Q4', '26-Q1', '26-Q2'], kpis: [
   {kpi_code: 'a', kpi: 'A', service: 'data', values: [{value: 1, points: 10}, {value: 2, points: 12}, {value: 3, points: 9}]},

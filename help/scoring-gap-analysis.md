@@ -505,7 +505,7 @@ Shown below the tables when Campaign is a Break down by level with at least two 
 1. Choose the **Operator** (Focus and Other operators buttons; the first Focus operator by default) and, with several combinations of the other levels, its **Group**.
 2. Choose the **Baseline campaign** and **Compared campaign** (by default the previous and the latest).
 
-- **The table** lists every KPI with its value and points in both campaigns and **Δ Points** (compared − baseline), from the largest loss to the largest gain on a red–green scale, closed by the **Scoring Points Gap** (their sum: the change of the operator's score when every KPI is measured in both). A KPI measured in only one keeps **N/A** and stays out of the sum.
+- **The table** lists every KPI with its service, its **Category** (such as WhatsApp or Classic Calls, which tells apart KPIs of the same name), its value and points in both campaigns and **Δ Points** (compared − baseline), from the largest loss to the largest gain on a red–green scale, closed by the **Scoring Points Gap** (their sum: the change of the operator's score when every KPI is measured in both). A KPI measured in only one keeps **N/A** and stays out of the sum.
 - **Different methodologies** (see [Methodologies by campaign](#methodologies-by-campaign)): a category whose KPIs changed (a KPI added or removed, or other maximum points, such as VIDEO STREAM when 2026-Q3 shares the YouTube points with TikTok) is compared as a whole, as **<category> · methodology changed** with its KPIs below without a Δ of their own (**—**); a note names those categories and the methodology of each campaign.
 - The documents compare the two latest campaigns the same way.
 

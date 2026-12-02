@@ -239,10 +239,13 @@ def test_campaign_comparison_slides_show_a_category_whose_methodology_changed():
     add_campaign_comparison_slides(presentation, [comparison], scoring_label='Best Network', subtitle='', new_slide=new_slide)
     table = next(shape.table for shape in presentation.slides[-1].shapes if shape.name == 'Scoring Campaign Comparison Table')
     lines = [[cell.text for cell in row.cells] for row in table.rows]
-    video = next(line for line in lines if line[1] == 'VIDEO STREAM · methodology changed')
+    assert lines[0][:3] == ['Service', 'Category', 'KPI']
+    video = next(line for line in lines if line[2] == 'VIDEO STREAM · methodology changed')
     delta = next(row['delta'] for row in comparison['rows'] if row['kind'] == 'category')
-    assert video[2].strip() == video[4].strip() == '' and video[6] == f'{delta:,.2f}'
-    assert next(line for line in lines if line[1] == 'TIK TOK SUCCESS RATIO')[6] == '—'
+    assert video[1] == 'VIDEO STREAM'
+    assert video[3].strip() == video[5].strip() == '' and video[7] == f'{delta:,.2f}'
+    tiktok = next(line for line in lines if line[2] == 'TIK TOK SUCCESS RATIO')
+    assert tiktok[1] == 'VIDEO STREAM' and tiktok[7] == '—'
     assert lines[-2][-1] == f"{comparison['total_delta']:+,.2f}"
     assert lines[-1][0].startswith('VIDEO STREAM: the methodology changed between 26-Q2 (NetCheck 2026) and 26-Q3')
 

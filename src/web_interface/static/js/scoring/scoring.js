@@ -11633,12 +11633,13 @@
       if (row.kind === 'category') {
         const group = 'scoring-insight-number scoring-insight-group';
         return [{text: row.service.toUpperCase(), className: 'scoring-insight-group'},
+          {text: row.category || '', className: 'scoring-insight-group'},
           {text: `${row.kpi} · methodology changed`, className: 'scoring-insight-group',
             title: 'The methodology of this category changed between the two campaigns: its KPIs are compared together.'},
           {text: '', className: group}, {text: insightNumber(row.previous_points, 2), className: group},
           {text: '', className: group}, {text: insightNumber(row.latest_points, 2), className: group}, deltaCell(row.delta)];
       }
-      return [row.service.toUpperCase(), row.in_category ? {text: row.kpi, className: 'scoring-insight-kpi'} : row.kpi,
+      return [row.service.toUpperCase(), row.category || '', row.in_category ? {text: row.kpi, className: 'scoring-insight-kpi'} : row.kpi,
         {text: insightNumber(row.previous_value, 2), className: 'scoring-insight-number'},
         {text: insightNumber(row.previous_points, 2), className: 'scoring-insight-number'},
         {text: insightNumber(row.latest_value, 2), className: 'scoring-insight-number'},
@@ -11646,7 +11647,7 @@
         row.in_category ? {text: '—', className: 'scoring-insight-number is-muted'} : deltaCell(row.delta)];
     };
     const table = insightTable(
-      ['Service', 'KPI', `${comparison.previous_campaign} KPI value`, `${comparison.previous_campaign} Points`,
+      ['Service', 'Category', 'KPI', `${comparison.previous_campaign} KPI value`, `${comparison.previous_campaign} Points`,
         `${comparison.latest_campaign} KPI value`, `${comparison.latest_campaign} Points`, 'Δ Points'],
       comparison.rows.map(comparisonRow),
     );
