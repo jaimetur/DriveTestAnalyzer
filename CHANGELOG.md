@@ -3,6 +3,20 @@
 
 ---
 
+## Release: v0.12.9
+### Release Date: 2026-12-03
+#### ⚠️ Breaking Changes:
+
+#### 🌟 New Features:
+
+#### 🚀 Enhancements:
+
+#### 🐛 Bug fixes:
+
+#### 📚 Documentation:
+
+---
+
 ## Release: v0.12.8
 ### Release Date: 2026-11-19
 #### ⚠️ Breaking Changes:
