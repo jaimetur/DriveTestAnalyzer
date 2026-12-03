@@ -6737,6 +6737,7 @@ function setupNativeSelectMenus() {
     }
     for (const child of select.children) {
       if (child instanceof HTMLOptGroupElement) {
+        if (child.hidden) continue;
         const heading = document.createElement('div');
         heading.className = 'native-select-group';
         // A group with data-divider-before starts below a line (such as the operators after the Focus ones).

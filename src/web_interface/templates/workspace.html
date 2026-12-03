@@ -236,47 +236,6 @@
       </div>
     </summary>
     <div class="queue-filter-row">
-      <label class="queue-type-filter-control">Dataset Type
-        <select data-queue-type-filter>
-          <option value="">All Types</option>
-          {% set has_other_datasets = datasets | rejectattr('dataset_kind', 'in', ['data', 'voice', 'speech', 'multivendor_mapping', 'mapping_vodafone', 'mapping_three', 'network_inventory', 'regions', 'clusters', 'vendors', 'l3_dt_logs', 'ca_appendix', 'tma_logs', 'smart_orchestrator', 'master_grid']) | list | length > 0 %}
-          {# The types grouped by the tab of their datasets and, inside it, by their card. The CDRs go by stage: each
-             type of a stage (data@cdr-weekly) keeps the CDRs of that type in the card of that stage. #}
-          {% set filter_cdrs = datasets | selectattr('dataset_kind', 'in', ['data', 'voice', 'speech']) | list %}
-          {% for stage, stage_label in [('final', 'Final'), ('weekly', 'Weekly'), ('daily', 'Daily')] %}
-          {% if stage == 'final' %}{% set stage_cdrs = filter_cdrs | rejectattr('cdr_stage', 'in', ['weekly', 'daily']) | list %}{% else %}{% set stage_cdrs = filter_cdrs | selectattr('cdr_stage', 'equalto', stage) | list %}{% endif %}
-          {% set stage_kinds = stage_cdrs | map(attribute='dataset_kind') | list %}
-          <optgroup label="CDRs › {{ stage_label }} CDRs">
-            {% for kind, label in [('data', 'CDR-Data'), ('speech', 'CDR-Speech'), ('voice', 'CDR-Voice')] %}
-            <option value="{{ kind }}@cdr-{{ stage }}" {% if kind not in stage_kinds %}disabled{% endif %}>{{ stage_label }} · {{ label }}</option>
-            {% endfor %}
-          </optgroup>
-          {% endfor %}
-          {% for group_label, group_options in [
-            ('Test Enrichment › Test Details', [('ca_appendix', 'CA Appendix')]),
-            ('Test Enrichment › Core Network', [('tma_logs', 'TMA Logs')]),
-            ('Test Enrichment › Radio Logs', [('smart_orchestrator', 'Smart Orchestrator Logs')]),
-            ('Test Enrichment › Drivetest Logs', [('l3_dt_logs', 'Layer3 Logs')]),
-            ('Network & Reference › Network Plan', [('master_grid', 'Master Grid')]),
-            ('Network & Reference › Reference Data', [
-              ('multivendor_mapping', 'Multivendor Mapping'),
-              ('network_inventory', 'Network Inventory'),
-              ('mapping_three', 'Network Inventory — Three UK (3UK)'),
-              ('mapping_vodafone', 'Network Inventory — Vodafone UK (VFUK)'),
-              ('regions', 'Regions — Geospatial'),
-              ('clusters', 'Clusters — Geospatial'),
-              ('vendors', 'Vendors — Geospatial'),
-            ]),
-          ] %}
-          <optgroup label="{{ group_label }}">
-            {% for kind, label in group_options %}
-            <option value="{{ kind }}" {% if kind not in input_kind_options %}disabled{% endif %}>{{ label }}</option>
-            {% endfor %}
-            {% if loop.last and has_other_datasets %}<option value="__other__">Other Datasets</option>{% endif %}
-          </optgroup>
-          {% endfor %}
-        </select>
-      </label>
       {% set stoppable_datasets = (datasets | selectattr('status', 'equalto', 'queued') | list) + (datasets | selectattr('status', 'equalto', 'processing') | list) %}
       <div class="queue-bulk-actions" role="group" aria-label="Bulk dataset actions">
         <button type="button" class="queue-map-all" data-mapping-map-all-open title="Map Vendor, Region & Cluster" aria-label="Map Vendor, Region & Cluster"{% if not mappable_cdr_datasets %} disabled{% endif %}>Map Vendor, Region & Cluster</button>
@@ -622,6 +581,50 @@
           {% if tab_failed %}<span class="workspace-dataset-tab-dot is-failed" title="{{ tab_failed }} failed dataset{{ '' if tab_failed == 1 else 's' }}"></span>{% elif tab_running %}<span class="workspace-dataset-tab-dot is-running" title="{{ tab_running }} dataset{{ '' if tab_running == 1 else 's' }} queued or processing"></span>{% endif %}
         </button>
         {% endfor %}
+      </div>
+      {# The Dataset Type filter of the open tab. #}
+      <div class="workspace-dataset-tab-tools">
+      <label class="queue-type-filter-control">Dataset Type
+        <select data-queue-type-filter>
+          <option value="">All Types</option>
+          {% set has_other_datasets = datasets | rejectattr('dataset_kind', 'in', ['data', 'voice', 'speech', 'multivendor_mapping', 'mapping_vodafone', 'mapping_three', 'network_inventory', 'regions', 'clusters', 'vendors', 'l3_dt_logs', 'ca_appendix', 'tma_logs', 'smart_orchestrator', 'master_grid']) | list | length > 0 %}
+          {# The types of the open tab (the others are hidden), grouped by their card. The CDRs go by stage: each type of
+             a stage (data@cdr-weekly) keeps the CDRs of that type in the card of that stage. #}
+          {% set filter_cdrs = datasets | selectattr('dataset_kind', 'in', ['data', 'voice', 'speech']) | list %}
+          {% for stage, stage_label in [('final', 'Final'), ('weekly', 'Weekly'), ('daily', 'Daily')] %}
+          {% if stage == 'final' %}{% set stage_cdrs = filter_cdrs | rejectattr('cdr_stage', 'in', ['weekly', 'daily']) | list %}{% else %}{% set stage_cdrs = filter_cdrs | selectattr('cdr_stage', 'equalto', stage) | list %}{% endif %}
+          {% set stage_kinds = stage_cdrs | map(attribute='dataset_kind') | list %}
+          <optgroup label="{{ stage_label }} CDRs" data-workspace-tab-kind="cdrs">
+            {% for kind, label in [('data', 'CDR-Data'), ('speech', 'CDR-Speech'), ('voice', 'CDR-Voice')] %}
+            <option value="{{ kind }}@cdr-{{ stage }}" {% if kind not in stage_kinds %}disabled{% endif %}>{{ stage_label }} · {{ label }}</option>
+            {% endfor %}
+          </optgroup>
+          {% endfor %}
+          {% for group_label, group_tab, group_options in [
+            ('Test Details', 'test-enrichment', [('ca_appendix', 'CA Appendix')]),
+            ('Core Network', 'test-enrichment', [('tma_logs', 'TMA Logs')]),
+            ('Radio Logs', 'test-enrichment', [('smart_orchestrator', 'Smart Orchestrator Logs')]),
+            ('Drivetest Logs', 'test-enrichment', [('l3_dt_logs', 'Layer3 Logs')]),
+            ('Network Plan', 'network-reference', [('master_grid', 'Master Grid')]),
+            ('Reference Data', 'network-reference', [
+              ('multivendor_mapping', 'Multivendor Mapping'),
+              ('network_inventory', 'Network Inventory'),
+              ('mapping_three', 'Network Inventory — Three UK (3UK)'),
+              ('mapping_vodafone', 'Network Inventory — Vodafone UK (VFUK)'),
+              ('regions', 'Regions — Geospatial'),
+              ('clusters', 'Clusters — Geospatial'),
+              ('vendors', 'Vendors — Geospatial'),
+            ]),
+          ] %}
+          <optgroup label="{{ group_label }}" data-workspace-tab-kind="{{ group_tab }}">
+            {% for kind, label in group_options %}
+            <option value="{{ kind }}" {% if kind not in input_kind_options %}disabled{% endif %}>{{ label }}</option>
+            {% endfor %}
+            {% if loop.last and has_other_datasets %}<option value="__other__">Other Datasets</option>{% endif %}
+          </optgroup>
+          {% endfor %}
+        </select>
+      </label>
       </div>
       <div class="workspace-dataset-tab-panel" id="workspace-tab-cdrs" role="tabpanel" aria-labelledby="workspace-tab-button-cdrs" data-workspace-tab-panel="cdrs">
       <section class="dataset-card dataset-card-cdr dataset-card-final" data-dataset-card="cdr-final">
@@ -1351,6 +1354,18 @@
       tab.tabIndex = selected ? 0 : -1;
     });
     panels.forEach((panel) => { panel.hidden = panel.dataset.workspaceTabPanel !== key; });
+    // The Dataset Type filter offers only the types of this tab; a type of another tab goes back to All Types.
+    const typeFilter = document.querySelector('[data-queue-type-filter]');
+    if (typeFilter) {
+      typeFilter.querySelectorAll('optgroup[data-workspace-tab-kind]').forEach((group) => {
+        group.hidden = group.dataset.workspaceTabKind !== key;
+        [...group.children].forEach((option) => { option.hidden = group.hidden; });
+      });
+      if (typeFilter.selectedOptions[0]?.hidden) {
+        typeFilter.value = '';
+        typeFilter.dispatchEvent(new Event('change', {bubbles: true}));
+      }
+    }
     if (remember) {
       try { localStorage.setItem(storageKey, key); } catch (error) { /* Private mode: the tab is not kept. */ }
     }
@@ -1401,13 +1416,6 @@
       next.click();
     });
   });
-  // A Dataset Type chosen in the filter opens the tab of its datasets when the open one has none.
-  document.querySelector('[data-queue-type-filter]')?.addEventListener('change', () => setTimeout(() => {
-    const open = panels.find((panel) => !panel.hidden);
-    if (open?.querySelector('[data-dataset-row]:not([hidden])')) return;
-    const holder = panels.find((panel) => panel.querySelector('[data-dataset-row]:not([hidden])'));
-    if (holder) activate(holder.dataset.workspaceTabPanel);
-  }));
 })();
 (() => {
   // Reprocess and Clear Mappings: each panel selects all its enabled datasets, or clears them when all are selected.

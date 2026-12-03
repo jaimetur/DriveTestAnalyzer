@@ -2695,6 +2695,7 @@ th { color: var(--muted); font-weight: 600; position: sticky; top: 0; background
 .workspace-dataset-tab-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; margin-left: auto; box-shadow: 0 0 0 3px #fff; }
 .workspace-dataset-tab-dot.is-failed { background: var(--danger); }
 .workspace-dataset-tab-dot.is-running { background: var(--warning); }
+.workspace-dataset-tab-tools { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; margin: -.35rem 0 .9rem; }
 .workspace-dataset-tab-panel { display: grid; gap: 1rem; }
 .workspace-dataset-tab-panel[hidden] { display: none; }
 .enrichment-coverage { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .6rem; }

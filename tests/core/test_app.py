@@ -9008,18 +9008,18 @@ def test_workspace_queue_type_filter_lists_all_supported_types_in_order(client) 
     response = client.get("/workspace")
     assert response.status_code == 200
     filter_html = response.text.split('<select data-queue-type-filter>', 1)[1].split('</select>', 1)[0]
-    # Grouped as the tabs of the datasets and their cards; the CDRs by stage.
+    # Grouped by the cards of each tab (the page offers those of the open tab); the CDRs by stage.
     labels = [
         'All Types',
-        'label="CDRs › Final CDRs"',
+        'label="Final CDRs" data-workspace-tab-kind="cdrs"',
         'Final · CDR-Data',
         'Final · CDR-Speech',
         'Final · CDR-Voice',
-        'label="CDRs › Weekly CDRs"',
-        'label="CDRs › Daily CDRs"',
-        'label="Test Enrichment › Test Details"',
+        'label="Weekly CDRs"',
+        'label="Daily CDRs"',
+        'label="Test Details" data-workspace-tab-kind="test-enrichment"',
         'Layer3 Logs',
-        'label="Network &amp; Reference › Network Plan"',
+        'label="Network Plan" data-workspace-tab-kind="network-reference"',
         'Network Inventory — Three UK (3UK)',
         'Network Inventory — Vodafone UK (VFUK)',
         'Regions — Geospatial',
