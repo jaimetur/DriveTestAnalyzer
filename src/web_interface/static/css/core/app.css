@@ -2695,7 +2695,8 @@ th { color: var(--muted); font-weight: 600; position: sticky; top: 0; background
 .workspace-dataset-tab-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; margin-left: auto; box-shadow: 0 0 0 3px #fff; }
 .workspace-dataset-tab-dot.is-failed { background: var(--danger); }
 .workspace-dataset-tab-dot.is-running { background: var(--warning); }
-.workspace-dataset-tab-tools { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; margin: -.35rem 0 .9rem; }
+.workspace-dataset-tab-tools { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: .75rem; margin: -.35rem 0 .9rem; }
+.dataset-reprocess-dialog [hidden] { display: none !important; }
 .workspace-dataset-tab-panel { display: grid; gap: 1rem; }
 /* Dataset Type of each tab: the card names as coloured serif headings, apart from the types listed (indented) under them. */
 .workspace-dataset-tab-tools .multiselect-group-label { margin: .4rem 0 .05rem; padding: .3rem .55rem .2rem; border-top: 1px solid rgba(15, 124, 140, .18); color: #0f7c8c; font-family: Georgia, "Times New Roman", serif; font-size: .85rem; font-style: italic; font-weight: 700; }

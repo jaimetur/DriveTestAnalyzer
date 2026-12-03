@@ -12942,16 +12942,18 @@ if (queueNode) {
       const payload = await response.json();
       const datasets = Array.isArray(payload.datasets) ? payload.datasets : [];
       datasets.forEach(updateQueueRow);
-      const mapAll = document.querySelector('[data-mapping-map-all-open]');
-      const clearAll = document.querySelector('[data-mapping-clear-all-open]');
-      const reprocessAll = document.querySelector('[data-reprocess-all-open]');
-      const stopAll = document.querySelector('.queue-stop-all');
-      const removeAll = document.querySelector('.queue-remove-all');
-      if (mapAll instanceof HTMLButtonElement) mapAll.disabled = !datasets.some((dataset) => dataset.can_map_mappings);
-      if (clearAll instanceof HTMLButtonElement) clearAll.disabled = !datasets.some((dataset) => dataset.can_clear_mappings);
-      if (reprocessAll instanceof HTMLButtonElement) reprocessAll.disabled = !datasets.some((dataset) => dataset.can_reprocess);
-      if (stopAll instanceof HTMLButtonElement) stopAll.disabled = !datasets.some((dataset) => ['queued', 'processing'].includes(dataset.status));
-      if (removeAll instanceof HTMLButtonElement) removeAll.disabled = datasets.length === 0 || datasets.some((dataset) => dataset.status === 'processing');
+      // The actions of each tab of datasets (or of the whole page) follow the datasets they act on.
+      document.querySelectorAll('.queue-bulk-actions').forEach((actions) => {
+        const panel = actions.closest('[data-workspace-tab-panel]');
+        const ids = panel ? new Set([...panel.querySelectorAll('[data-dataset-row][data-dataset-id]')].map((row) => String(row.dataset.datasetId))) : null;
+        const own = ids ? datasets.filter((dataset) => ids.has(String(dataset.id))) : datasets;
+        const toggle = (selector, disabled) => { const button = actions.querySelector(selector); if (button instanceof HTMLButtonElement) button.disabled = disabled; };
+        toggle('[data-mapping-map-all-open]', !own.some((dataset) => dataset.can_map_mappings));
+        toggle('[data-mapping-clear-all-open]', !own.some((dataset) => dataset.can_clear_mappings));
+        toggle('[data-reprocess-all-open]', !own.some((dataset) => dataset.can_reprocess));
+        toggle('.queue-stop-all', !own.some((dataset) => ['queued', 'processing'].includes(dataset.status)));
+        toggle('.queue-remove-all', own.length === 0 || own.some((dataset) => dataset.status === 'processing'));
+      });
       document.dispatchEvent(new CustomEvent('workspace-dataset-status-updated', {detail: {datasets}}));
       const combinedTables = Array.isArray(payload.combined_tables) ? payload.combined_tables : [];
       combinedTables.forEach(updateCombinedQueueRow);

@@ -25211,13 +25211,17 @@ def stop_dataset(
 def stop_workspace_datasets(
     return_to: str = Form(''),
     dataset_ids: Annotated[list[int] | None, Form()] = None,
+    scoped: str = Form(''),
     user: SessionUser = Depends(workspace_editor_user),
 ) -> Response:
-    """Stop every queued or processing dataset or, with ``dataset_ids``, those of the datasets selected in the Workspace."""
+    """Stop every queued or processing dataset or, with ``dataset_ids``, those of the datasets selected in the Workspace
+    (or of a tab of it: ``scoped`` never takes an empty list for every dataset)."""
     if not active_workspace:
         raise HTTPException(status_code=400, detail='Open a workspace before stopping datasets')
     require_workspace_access(user, active_workspace.id)
     selected_ids = set(dataset_ids or [])
+    if scoped and not selected_ids:
+        raise HTTPException(status_code=409, detail='No datasets of this tab are queued or processing')
     active_datasets = [
         serialize_dataset_row(row)
         for row in repository.list_datasets()
@@ -25261,13 +25265,17 @@ def stop_workspace_datasets(
 def delete_workspace_datasets(
     return_to: str = Form(''),
     dataset_ids: Annotated[list[int] | None, Form()] = None,
+    scoped: str = Form(''),
     user: SessionUser = Depends(workspace_editor_user),
 ) -> Response:
-    """Remove every dataset of the workspace or, with ``dataset_ids``, the datasets selected in the Workspace."""
+    """Remove every dataset of the workspace or, with ``dataset_ids``, the datasets selected in the Workspace (or of a
+    tab of it: ``scoped`` never takes an empty list for every dataset)."""
     if not active_workspace:
         raise HTTPException(status_code=400, detail='Open a workspace before removing datasets')
     require_workspace_access(user, active_workspace.id)
     selected_ids = set(dataset_ids or [])
+    if scoped and not selected_ids:
+        raise HTTPException(status_code=409, detail='This tab has no datasets to remove')
     datasets = [serialize_dataset_row(row) for row in repository.list_datasets()
                 if not selected_ids or int(row['id']) in selected_ids]
     if not datasets:

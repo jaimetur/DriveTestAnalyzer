@@ -268,11 +268,12 @@ Ready CDRs queue default Operator scoring when compatible companion CDRs are ava
 
 ### Datasets cards
 
-The **Datasets** panel header, before Collapse, counts the campaigns (of the Final, Weekly and Daily CDRs together), CDRs, Multivendor Mappings, Network Inventories and Geographic Datasets, and the size of every source file (in MB, or GB from 1 GB). The datasets are grouped in cards, each with its icon, count and sortable table; times of dates are shown in blue. The bulk actions above them apply to every card; the **Dataset Type** filter hides the cards without datasets of the type chosen.
+The **Datasets** panel header, before Collapse, counts the campaigns (of the Final, Weekly and Daily CDRs together), CDRs, Multivendor Mappings, Network Inventories and Geographic Datasets, and the size of every source file (in MB, or GB from 1 GB). The datasets are grouped in cards, each with its icon, count and sortable table; times of dates are shown in blue. The **Dataset Type** filter of each tab hides its cards without datasets of the types chosen.
 
 The cards are in three tabs. Each tab counts its datasets; a red dot says one of them failed, an amber dot that one is queued or processing:
 
 - **Tab kept:** the open tab is kept for the next visit and in the address (`/workspace#test-enrichment`). A link to a card (`/workspace#tma-logs`) opens its tab.
+- **Actions of each tab:** beside its filter, each tab acts on its own datasets: **Map Vendor, Region & Cluster** and **Clear Vendor, Region & Cluster Mapping** in **CDRs** only, and **Reprocess All** (the dialog lists the datasets of the tab), **Stop All** and **Remove All** in every tab.
 - **Dataset Type:** each tab has its own filter, with the types of its datasets grouped by card (for example **Weekly CDRs**, **Core Network**) and several at once (none: every type; **Select All** / **Select None** in each group). The CDRs go by stage: **Weekly · CDR-Data** keeps the Data CDRs of the Weekly CDRs card.
 - **Errors:** the error of a failed or stopped dataset is shown under its name, in two lines at most; the whole text shows on hover or focus.
 

@@ -4830,7 +4830,12 @@ def test_workspace_stop_all_stops_queued_and_processing_datasets(client) -> None
     app_module.repository.update_dataset_profile(1, status='processing', progress=40)
     app_module.repository.update_dataset_profile(2, status='queued', progress=0)
     workspace = client.get('/workspace')
-    assert 'title="Stop all queued and processing datasets" aria-label="Stop all queued and processing datasets">Stop All</button>' in workspace.text
+    # Each tab stops its own datasets (the page sends them), and a tab without any never stops those of the others.
+    assert 'title="Stop the queued and processing datasets of this tab" aria-label="Stop the queued and processing datasets of this tab">Stop All</button>' in workspace.text
+    assert workspace.text.count('data-tab-scoped-form="stop"') == 3 and workspace.text.count('data-tab-scoped-form="remove"') == 3
+    assert client.post('/workspace/stop-datasets', data={'scoped': '1'}, follow_redirects=False).status_code == 409
+    assert client.post('/workspace/delete-datasets', data={'scoped': '1'}, follow_redirects=False).status_code == 409
+    assert app_module.repository.get_dataset(1)['status'] == 'processing'
     response = client.post('/workspace/stop-datasets', follow_redirects=False)
 
     assert response.status_code == 303

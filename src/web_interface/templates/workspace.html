@@ -235,19 +235,6 @@
         <span class="collapse-chip">Collapse</span>
       </div>
     </summary>
-    <div class="queue-filter-row">
-      {% set stoppable_datasets = (datasets | selectattr('status', 'equalto', 'queued') | list) + (datasets | selectattr('status', 'equalto', 'processing') | list) %}
-      <div class="queue-bulk-actions" role="group" aria-label="Bulk dataset actions">
-        <button type="button" class="queue-map-all" data-mapping-map-all-open title="Map Vendor, Region & Cluster" aria-label="Map Vendor, Region & Cluster"{% if not mappable_cdr_datasets %} disabled{% endif %}>Map Vendor, Region & Cluster</button>
-        <button type="button" class="queue-clear-all" data-mapping-clear-all-open title="Clear Vendor, Region & Cluster Mapping" aria-label="Clear Vendor, Region & Cluster Mapping"{% if not clearable_cdr_datasets %} disabled{% endif %}>Clear Vendor, Region & Cluster Mapping</button>
-        <button type="button" class="queue-reprocess-all" data-reprocess-all-open title="Reprocess all available datasets from their original source files" aria-label="Reprocess all available datasets from their original source files"{% if not datasets | selectattr('can_reprocess') | list %} disabled{% endif %}>Reprocess All</button>
-        <form method="post" action="/workspace/stop-datasets" data-confirm="Stop every dataset that is currently queued or processing?" data-confirm-title="Stop all queued and processing datasets" data-confirm-label="Stop All">
-          <button type="submit" class="queue-stop-all" title="Stop all queued and processing datasets" aria-label="Stop all queued and processing datasets"{% if not stoppable_datasets %} disabled{% endif %}>Stop All</button>
-        </form>
-        <form method="post" action="/workspace/delete-datasets" data-confirm="Permanently delete every dataset and its original source file from this workspace? This cannot be undone." data-confirm-title="Remove all datasets" data-confirm-label="Remove All">
-          <button type="submit" class="queue-remove-all" title="Remove all datasets" aria-label="Remove all datasets"{% if not datasets or datasets | selectattr('status', 'equalto', 'processing') | list %} disabled{% endif %}>Remove All</button>
-        </form>
-      </div>
     </div>
     {% macro queue_timestamp(value) %}{% set parts = (value or '').replace('T', ' ').split(' ', 1) %}<span class="queue-date">{{ parts[0] }}</span>{% if parts | length > 1 %} <span class="queue-time">{{ parts[1] }}</span>{% endif %}{% endmacro %}
     {% macro dataset_error(dataset) %}{% if dataset.last_error and dataset.status in ['failed', 'stopped'] %}<p class="dataset-error" data-queue-error title="{{ dataset.last_error }}" tabindex="0">{{ dataset.last_error }}</p>{% endif %}{% endmacro %}
@@ -586,6 +573,27 @@
             {% endif %}
           </select>
         </label>
+        {# The actions on every dataset of the tab: Map and Clear Mapping for the CDRs, Reprocess, Stop and Remove for each tab. #}
+        {% set enrichment_kinds = ['ca_appendix', 'tma_logs', 'smart_orchestrator', 'l3_dt_logs'] %}
+        {% if tab_key == 'cdrs' %}{% set tab_datasets = datasets | selectattr('dataset_kind', 'in', ['data', 'voice', 'speech']) | list %}
+        {% elif tab_key == 'test-enrichment' %}{% set tab_datasets = datasets | selectattr('dataset_kind', 'in', enrichment_kinds) | list %}
+        {% else %}{% set tab_datasets = datasets | rejectattr('dataset_kind', 'in', ['data', 'voice', 'speech'] + enrichment_kinds) | list %}{% endif %}
+        {% set tab_stoppable = tab_datasets | selectattr('status', 'in', ['queued', 'processing']) | list %}
+        <div class="queue-bulk-actions" role="group" aria-label="Actions on the datasets of this tab" data-tab-bulk-actions="{{ tab_key }}">
+          {% if tab_key == 'cdrs' %}
+          <button type="button" class="queue-map-all" data-mapping-map-all-open title="Map Vendor, Region & Cluster" aria-label="Map Vendor, Region & Cluster"{% if not mappable_cdr_datasets %} disabled{% endif %}>Map Vendor, Region & Cluster</button>
+          <button type="button" class="queue-clear-all" data-mapping-clear-all-open title="Clear Vendor, Region & Cluster Mapping" aria-label="Clear Vendor, Region & Cluster Mapping"{% if not clearable_cdr_datasets %} disabled{% endif %}>Clear Vendor, Region & Cluster Mapping</button>
+          {% endif %}
+          <button type="button" class="queue-reprocess-all" data-reprocess-all-open data-reprocess-tab title="Reprocess the datasets of this tab from their original source files" aria-label="Reprocess the datasets of this tab from their original source files"{% if not tab_datasets | selectattr('can_reprocess') | list %} disabled{% endif %}>Reprocess All</button>
+          <form method="post" action="/workspace/stop-datasets" data-tab-scoped-form="stop" data-confirm="Stop every dataset of this tab that is queued or processing?" data-confirm-title="Stop the queued and processing datasets of this tab" data-confirm-label="Stop All">
+            <input type="hidden" name="scoped" value="1">
+            <button type="submit" class="queue-stop-all" title="Stop the queued and processing datasets of this tab" aria-label="Stop the queued and processing datasets of this tab"{% if not tab_stoppable %} disabled{% endif %}>Stop All</button>
+          </form>
+          <form method="post" action="/workspace/delete-datasets" data-tab-scoped-form="remove" data-confirm="Permanently delete every dataset of this tab and its original source file? This cannot be undone." data-confirm-title="Remove the datasets of this tab" data-confirm-label="Remove All">
+            <input type="hidden" name="scoped" value="1">
+            <button type="submit" class="queue-remove-all" title="Remove every dataset of this tab" aria-label="Remove every dataset of this tab"{% if not tab_datasets or tab_datasets | selectattr('status', 'equalto', 'processing') | list %} disabled{% endif %}>Remove All</button>
+          </form>
+        </div>
       </div>
     {% endmacro %}
     {% set cdr_kinds = ['data', 'voice', 'speech'] %}
@@ -1396,6 +1404,16 @@
     activate(panel.dataset.workspaceTabPanel);
   });
   window.addEventListener('hashchange', openHash);
+  // Stop All and Remove All of a tab send the datasets of the tab (those queued or processing for Stop All) when pressed.
+  document.querySelectorAll('[data-tab-scoped-form]').forEach((form) => {
+    form.querySelector('button[type="submit"]')?.addEventListener('click', () => {
+      form.querySelectorAll('input[name="dataset_ids"]').forEach((input) => input.remove());
+      const panel = form.closest('[data-workspace-tab-panel]');
+      [...(panel?.querySelectorAll('[data-dataset-row][data-dataset-id]') || [])]
+        .filter((row) => form.dataset.tabScopedForm !== 'stop' || ['queued', 'processing'].includes(row.dataset.queueStatus))
+        .forEach((row) => form.append(Object.assign(document.createElement('input'), {type: 'hidden', name: 'dataset_ids', value: row.dataset.datasetId})));
+    }, true);
+  });
   tabs.forEach((tab, index) => {
     tab.addEventListener('click', () => {
       activate(tab.dataset.workspaceTab);
@@ -2167,7 +2185,7 @@
   // are processed: the boxes and the actions follow.
   document.addEventListener('queue-groups-rebuilt', () => { addGroupBoxes(); sync(); });
   document.addEventListener('workspace-dataset-status-updated', () => window.requestAnimationFrame(sync));
-  document.querySelector('[data-queue-type-filter]')?.addEventListener('change', () => window.requestAnimationFrame(sync));
+  document.querySelectorAll('[data-queue-type-filter]').forEach((filter) => filter.addEventListener('change', () => window.requestAnimationFrame(sync)));
   addGroupBoxes();
   sync();
 })();
@@ -2183,7 +2201,7 @@
   if (!dialog || !form) return;
 
   const updateSelection = () => {
-    const availableChoices = choices.filter((choice) => !choice.disabled);
+    const availableChoices = choices.filter((choice) => !choice.disabled && !choice.closest('label')?.hidden);
     const selected = availableChoices.filter((choice) => choice.checked).length;
     if (toggle) {
       toggle.disabled = availableChoices.length === 0;
@@ -2196,14 +2214,24 @@
   document.addEventListener('click', (event) => {
     const button = event.target.closest?.('[data-reprocess-all-open]');
     if (!button) return;
-    // Every available dataset, or those selected in the tables (data-dataset-ids).
-    const selectedIds = button.dataset.datasetIds ? new Set(button.dataset.datasetIds.split(',')) : null;
-    choices.forEach((choice) => { choice.checked = !choice.disabled && (!selectedIds || selectedIds.has(choice.value)); });
+    // Every available dataset, those selected in the tables (data-dataset-ids) or those of a tab (data-reprocess-tab), the
+    // others then left out of the list.
+    const panel = 'reprocessTab' in button.dataset ? button.closest('[data-workspace-tab-panel]') : null;
+    const tabIds = panel ? new Set([...panel.querySelectorAll('[data-dataset-row][data-dataset-id]')].map((row) => String(row.dataset.datasetId))) : null;
+    const selectedIds = button.dataset.datasetIds ? new Set(button.dataset.datasetIds.split(',')) : tabIds;
+    choices.forEach((choice) => {
+      const label = choice.closest('label');
+      if (label) label.hidden = Boolean(tabIds) && !tabIds.has(choice.value);
+      choice.checked = !choice.disabled && !label?.hidden && (!selectedIds || selectedIds.has(choice.value));
+    });
+    dialog.querySelectorAll('[data-cdr-group]').forEach((group) => {
+      group.hidden = Boolean(tabIds) && ![...group.querySelectorAll('[data-reprocess-dataset-choice]')].some((choice) => !choice.closest('label')?.hidden);
+    });
     updateSelection();
     dialog.showModal();
   });
   toggle?.addEventListener('change', () => {
-    choices.filter((choice) => !choice.disabled).forEach((choice) => { choice.checked = toggle.checked; });
+    choices.filter((choice) => !choice.disabled && !choice.closest('label')?.hidden).forEach((choice) => { choice.checked = toggle.checked; });
     updateSelection();
   });
   choices.forEach((choice) => choice.addEventListener('change', updateSelection));
