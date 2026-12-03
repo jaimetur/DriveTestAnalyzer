@@ -12629,13 +12629,13 @@ if (queueNode) {
   const queueTypeFilters = Array.from(document.querySelectorAll('[data-queue-type-filter]'));
   const typeFilterOf = (node) => node.closest('[data-workspace-tab-panel]')?.querySelector('[data-queue-type-filter]') || queueTypeFilters[0];
   const chosenTypes = (node) => Array.from(typeFilterOf(node)?.selectedOptions || []).map((option) => option.value).filter(Boolean);
-  // A type of a CDR stage (data@cdr-weekly) keeps the CDRs of that type in the card of that stage (and its Flex card),
-  // and the combined table of that type; "Other Datasets" keeps the rows of the Other Datasets card, whatever their type.
+  // A type of a CDR stage (data@cdr-weekly) keeps the CDRs of that type in the card of that stage, without its Flex card
+  // (data@cdr-weekly-flex), and the combined table of that type; "Other Datasets" keeps the rows of the Other Datasets card, whatever their type.
   const rowMatches = (row, value) => {
     if (value === '__other__') return Boolean(row.closest('[data-dataset-card="other"]'));
     const [kind, card] = value.split('@');
     if (row.dataset.datasetKind !== kind) return false;
-    return !card || row.hasAttribute('data-combined-dataset-row') || Boolean(row.closest(`[data-dataset-card^="${card}"]`));
+    return !card || row.hasAttribute('data-combined-dataset-row') || row.closest('[data-dataset-card^="cdr-"]')?.dataset.datasetCard === card;
   };
   const applyQueueTypeFilter = () => {
     const combinedRows = Array.from(document.querySelectorAll('[data-combined-dataset-row]'));

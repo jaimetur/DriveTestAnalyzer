@@ -537,12 +537,18 @@
             {% set filter_cdrs = datasets | selectattr('dataset_kind', 'in', ['data', 'voice', 'speech']) | list %}
             {% for stage, stage_label in [('final', 'Final'), ('weekly', 'Weekly'), ('daily', 'Daily')] %}
             {% if stage == 'final' %}{% set stage_cdrs = filter_cdrs | rejectattr('cdr_stage', 'in', ['weekly', 'daily']) | list %}{% else %}{% set stage_cdrs = filter_cdrs | selectattr('cdr_stage', 'equalto', stage) | list %}{% endif %}
-            {% set stage_kinds = stage_cdrs | map(attribute='dataset_kind') | list %}
-            <optgroup label="{{ stage_label }} CDRs">
+            {# The CDRs of the Flex campaigns of the stage, in the Flex card of the stage, go apart (only when it has any). #}
+            {% for flex, card in [(False, 'cdr-' ~ stage), (True, 'cdr-' ~ stage ~ '-flex')] %}
+            {% set group_cdrs = stage_cdrs | selectattr('flex_campaign') | list if flex else stage_cdrs | rejectattr('flex_campaign') | list %}
+            {% if not flex or group_cdrs %}
+            {% set group_kinds = group_cdrs | map(attribute='dataset_kind') | list %}
+            <optgroup label="{{ stage_label }}{{ ' Flex' if flex else '' }} CDRs">
               {% for kind, label in [('data', 'CDR-Data'), ('speech', 'CDR-Speech'), ('voice', 'CDR-Voice')] %}
-              <option value="{{ kind }}@cdr-{{ stage }}" {% if kind not in stage_kinds %}disabled{% endif %}>{{ stage_label }} · {{ label }}</option>
+              <option value="{{ kind }}@{{ card }}" {% if kind not in group_kinds %}disabled{% endif %}>{{ stage_label }}{{ ' Flex' if flex else '' }} · {{ label }}</option>
               {% endfor %}
             </optgroup>
+            {% endif %}
+            {% endfor %}
             {% endfor %}
             {% else %}
             {% set has_other_datasets = datasets | rejectattr('dataset_kind', 'in', ['data', 'voice', 'speech', 'multivendor_mapping', 'mapping_vodafone', 'mapping_three', 'network_inventory', 'regions', 'clusters', 'vendors', 'l3_dt_logs', 'ca_appendix', 'tma_logs', 'smart_orchestrator', 'master_grid']) | list | length > 0 %}

@@ -274,7 +274,7 @@ The cards are in three tabs. Each tab counts its datasets; a red dot says one of
 
 - **Tab kept:** the open tab is kept for the next visit and in the address (`/workspace#test-enrichment`). A link to a card (`/workspace#tma-logs`) opens its tab.
 - **Actions of each tab:** beside its filter, each tab acts on its own datasets: **Map Vendor, Region & Cluster** and **Clear Vendor, Region & Cluster Mapping** in **CDRs** only, and **Reprocess All** (the dialog lists the datasets of the tab), **Stop All** and **Remove All** in every tab.
-- **Dataset Type:** each tab has its own filter, with the types of its datasets grouped by card (for example **Weekly CDRs**, **Core Network**) and several at once (none: every type; **Select All** / **Select None** in each group). The CDRs go by stage: **Weekly · CDR-Data** keeps the Data CDRs of the Weekly CDRs card.
+- **Dataset Type:** each tab has its own filter, with the types of its datasets grouped by card (for example **Weekly CDRs**, **Core Network**) and several at once (none: every type; **Select All** / **Select None** in each group). The CDRs go by stage: **Weekly · CDR-Data** keeps the Data CDRs of the Weekly CDRs card, and the CDRs of the Flex campaigns have groups of their own (**Weekly Flex CDRs**) when the stage has any.
 - **Errors:** the error of a failed or stopped dataset is shown under its name, in two lines at most; the whole text shows on hover or focus.
 
 **CDRs:**
