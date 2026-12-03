@@ -458,7 +458,7 @@ EXTRA_FILTERS = ('nr_mode', 'call_type', 'period', 'age', 'root_pair', 'effectiv
                  'state', 'rca_state', 'place', 'hotspot', 'consecutive_issue', 'clustered_issue')
 KEY_FILTERS = ('effective_domain', 'effective_cause', 'node', 'rca_state', 'netcheck_domain', 'netcheck_category',
                'netcheck_cause', 'script_domain', 'script_category', 'script_cause', 'dta_domain', 'dta_category', 'dta_cause',
-               'netcheck_raw', 'script_raw', 'dta_raw')
+               'netcheck_raw', 'script_raw', 'dta_raw', 'rca_match')
 # The sources the Root Cause Analysis counts the calls with: the decision of the analysts, the NetCheck RCA of the CDR or
 # the Ericsson RCA mapped onto the Root Cause Catalog, or the DT Analyzer RCA.
 ROOT_SOURCES = ('analysts', 'netcheck', 'script', 'dta')
@@ -6378,7 +6378,7 @@ def _call_key_filters(task_repository: Any, filters: dict[str, Any]) -> dict[str
         cached = _key_filters_cache.get(cache_key)
     if cached is not None:
         return {**filters, '_call_keys': list(cached)}
-    columns = ', '.join(dict.fromkeys(('call_key', 'root_domain', 'root_cause', 'cell_id', 'operator', *RULE_FIELDS,
+    columns = ', '.join(dict.fromkeys(('call_key', 'root_domain', 'root_category', 'root_cause', 'cell_id', 'operator', *RULE_FIELDS,
                                        'failure_classification', 'failure_category', 'failure_subcategory', 'rca_json', 'dta_json')))
     with task_repository.connection() as connection:
         calls = connection.execute(f'WITH calls AS ({base}) SELECT {columns} FROM calls', base_params).fetchall()
@@ -6407,6 +6407,8 @@ def _call_key_filters(task_repository: Any, filters: dict[str, Any]) -> dict[str
         if any(wanted[f'{source}_raw'] and not _raw_matches(rca_raw_pair(call, source, taxonomy), wanted[f'{source}_raw'])
                for source in RCA_FILTER_SOURCES):
             continue
+        if wanted['rca_match'] and not _rca_match(call, taxonomy, wanted['rca_match']):
+            continue
         if wanted['node']:
             node = serving_node(call['cell_id'])
             if node is None or f"{call['operator'] or ''}||{node[0]} {node[1]}" not in wanted['node']:
@@ -6434,6 +6436,24 @@ def rca_raw_pair(call: Any, source: str, taxonomy: dict[str, Any]) -> tuple[str,
                 str(rca.get('rca_cause') or rca.get('auto_rca_subcategory_a') or ''))
     found = source_root(call, 'dta', taxonomy)
     return str(found['category'] or ''), str(found['cause'] or '')
+
+
+def _rca_match(call: Any, taxonomy: dict[str, Any], wanted: set[str]) -> bool:
+    """Whether a call counts in one of the cells of the RCA → Selected Root Category table wanted
+    ("source||category of the source||selected category", '—' for none), counted as ``rca_insights`` counts them: the
+    calls with a selected category or cause whose source gives a catalog category or cause."""
+    selected = (str(call['root_category'] or ''), str(call['root_cause'] or ''))
+    if not any(selected):
+        return False
+    for value in wanted:
+        source, _sep, rest = value.partition('||')
+        category, _sep, column = rest.partition('||')
+        if source not in RCA_FILTER_SOURCES or column != (selected[0] or '—'):
+            continue
+        mapped = source_root(call, source, taxonomy)
+        if (mapped['category'] or mapped['cause']) and (mapped['category'] or '—') == category:
+            return True
+    return False
 
 
 def _raw_matches(pair: tuple[str, str], wanted: set[str]) -> bool:

@@ -27,7 +27,7 @@ FILTER_LABELS = (
     ('age', 'Age of Open Calls'), ('root_pair', 'Root Domain · Cause'),
     ('effective_domain', 'Root Domain (with suggestions)'), ('effective_cause', 'Root Domain · Cause (with suggestions)'),
     ('node', 'eNB / gNB'), ('place', 'Repetition Place'), ('hotspot', 'Hotspot'), ('consecutive_issue', 'Time-Window Issue'), ('clustered_issue', 'Clustered Issue'), ('state', 'Follow-up'), ('rca_state', 'Root Cause'),
-    ('version', 'CDR Version'),
+    ('rca_match', 'RCA → Selected Root Category'), ('version', 'CDR Version'),
 )
 STATE_LABELS = {
     'closed': 'Closed', 'attended': 'Attended', 'not_attended': 'Not attended', 'with_team': 'With team',
@@ -35,6 +35,8 @@ STATE_LABELS = {
 }
 FLAG_LABELS = {'open_only': 'Open calls only', 'without_comments': 'Without comments'}
 GRANULARITY_LABELS = {'week': 'Week', 'month': 'Month', 'quarter': 'Quarter', 'year': 'Year'}
+# The RCA sources of the cells of the RCA → Selected Root Category table (the NetCheck RCA by its CDR name).
+RCA_MATCH_SOURCES = {'dta': 'DT Analyzer RCA', 'netcheck': 'NetCheck RCA', 'script': 'Ericsson RCA'}
 RASPBERRY = RGBColor(0xB0, 0x23, 0x4F)
 
 
@@ -44,6 +46,13 @@ VERSION_LABELS = {
     # (The state of before, in the filters saved with it.)
     'not_in_final': 'Removed in a newer CDR',
 }
+
+
+def _rca_match_label(value: str) -> str:
+    parts = value.split('||')
+    if len(parts) != 3:
+        return value
+    return f"{RCA_MATCH_SOURCES.get(parts[0], parts[0])} {parts[1]} → Selected {parts[2]}"
 
 
 def selection_lines(filters: dict[str, Any], dataset_names: dict[str, str], granularity: str,
@@ -60,6 +69,10 @@ def selection_lines(filters: dict[str, Any], dataset_names: dict[str, str], gran
         empty = 'No cause' if key == 'root_cause' else 'Not classified' if key in {'root_domain', 'root_category', 'effective_domain', 'root_pair'} \
             else 'Unassigned'
         values = [empty if value == '__unassigned__' else value for value in values]
+        # A cell of the RCA → Selected Root Category table ("dta||Coverage||Interference") reads
+        # "DT Analyzer RCA Coverage → Selected Interference".
+        if key == 'rca_match':
+            values = [_rca_match_label(value) for value in values]
         # "RF||Coverage" and "month:2026-07" read "RF · Coverage" and "2026-07".
         values = [value.partition(':')[2] if key == 'period' else value.strip('|').replace('||', ' · ') for value in values]
         values = [STATE_LABELS.get(value, value) if key in {'state', 'rca_state'} else value for value in values]

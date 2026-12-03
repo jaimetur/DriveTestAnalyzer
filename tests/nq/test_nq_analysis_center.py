@@ -1143,6 +1143,30 @@ def test_root_cause_analysis_counts_each_source_apart_and_filters_by_it(client, 
     assert joins({'netcheck_cause': [f"RF||{cause['value']}"]}) == ['0xA1']
 
 
+def test_each_cell_of_the_rca_to_selected_table_filters_the_calls_it_counts(client, tmp_path):
+    calls = setup_calls(client, tmp_path)
+    csv = 'JOIN_ID,RCA_Suggested_Category,RCA_Suggested_Cause\n0xA1,Poor Coverage LTE,LOS but weak signal\n0xB2,E2E,Potential E2E Issue\n'
+    client.post('/api/non-qualified-calls/rca/import', files={'file': ('rca.csv', io.BytesIO(csv.encode()), 'text/csv')})
+    patch(client, calls['0xA1'], {'root_category': 'Coverage', 'root_cause': 'LOS but weak signal'})
+    patch(client, calls['0xB2'], {'root_category': 'Interference'})
+    insights = client.post('/api/non-qualified-calls/rca/insights', json={'filters': {}}).json()
+    assert 'rca_match' in nq.KEY_FILTERS
+    checked = 0
+    for source, matrix in insights['confusion'].items():
+        for row, counts in zip(matrix['rows'], matrix['cells']):
+            for column, count in zip(matrix['columns'], counts):
+                found = query(client, filters={'rca_match': [f'{source}||{row}||{column}']})
+                assert found['total'] == count, (source, row, column)
+                if count:
+                    checked += 1
+                    # The table of the filtered calls counts them in that cell alone.
+                    only = client.post('/api/non-qualified-calls/rca/insights',
+                                       json={'filters': {'rca_match': [f'{source}||{row}||{column}']}}).json()['confusion'][source]
+                    assert only['rows'] == [row] and sum(map(sum, only['cells'])) == count
+    assert checked
+    assert query(client, filters={'rca_match': ['script||Coverage||Nothing']})['total'] == 0
+
+
 def test_lifecycle_counts_the_rca_identification(client, tmp_path):
     calls = setup_calls(client, tmp_path)
     patch(client, calls['0xA1'], {'root_category': 'Coverage'})

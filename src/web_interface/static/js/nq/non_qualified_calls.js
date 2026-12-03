@@ -45,7 +45,7 @@
     dta_domain: 'Root Domain (DT Analyzer RCA)', dta_category: 'Root Domain · Category (DT Analyzer RCA)',
     dta_cause: 'Root Domain · Cause (DT Analyzer RCA)',
     dta_raw: 'Category · Cause (DT Analyzer RCA)', netcheck_raw: `Category · Cause (${PROVIDER_RCA})`,
-    script_raw: 'Category · Cause (Ericsson RCA)',
+    script_raw: 'Category · Cause (Ericsson RCA)', rca_match: 'RCA → Selected Root Category',
     version: 'CDR Version',
   };
   // How the CDRs see a call; "current" is the latest version with nothing to tell.
@@ -62,7 +62,7 @@
   // NR Mode has its own filter, the first of the General Filters.
   const EXTRA_FILTERS = ['call_type', 'period', 'age', 'root_pair', 'effective_domain', 'effective_cause', 'node',
     'netcheck_domain', 'netcheck_category', 'netcheck_cause', 'script_domain', 'script_category', 'script_cause',
-    'dta_domain', 'dta_category', 'dta_cause', 'dta_raw', 'netcheck_raw', 'script_raw', 'rca_state', 'place', 'hotspot', 'consecutive_issue', 'clustered_issue'];
+    'dta_domain', 'dta_category', 'dta_cause', 'dta_raw', 'netcheck_raw', 'script_raw', 'rca_state', 'place', 'hotspot', 'consecutive_issue', 'clustered_issue', 'rca_match'];
   // The filters of the groups of the NQ Prioritization: one at a time, the group chosen replaces the one filtered before.
   const GROUP_FILTERS = ['hotspot', 'consecutive_issue', 'clustered_issue'];
   // What each group of a call is, as the map of the call names the one that filters the list.
@@ -784,6 +784,11 @@
     if (field === 'hotspot') return state.hotspotLabels[value] || 'Hotspot of the NQ Prioritization';
     if (field === 'consecutive_issue') return state.hotspotLabels[value] || 'Time-window issue of the NQ Prioritization';
     if (field === 'clustered_issue') return state.hotspotLabels[value] || 'Clustered issue of the NQ Prioritization';
+    // A cell of the RCA → Selected Root Category table: "dta||Coverage||Interference".
+    if (field === 'rca_match') {
+      const [source, category, selected] = value.split('||');
+      return `${MATRIX_SOURCES[source] || source} ${category} → Selected ${selected}`;
+    }
     return value.replace(/\|\|$/, '').replace('||', ' · ');
   };
   const clearFilter = (field) => {
@@ -3327,6 +3332,7 @@
     head.append(headRow);
     const body = node('tbody');
     const highest = Math.max(1, ...matrix.cells.flat());
+    const source = MATRIX_SOURCES[state.matrixSource] ? state.matrixSource : 'dta';
     matrix.rows.forEach((name, rowIndex) => {
       const row = node('tr');
       row.append(node('th', name));
@@ -3334,7 +3340,10 @@
         const count = matrix.cells[rowIndex][columnIndex];
         const cell = node('td', count ? number(count) : '·', `nq-number nq-matrix-cell${name === column ? ' is-match' : ''}`);
         if (count) cell.style.background = heat(count, highest)[0];
-        cell.title = `${name} → ${column}: ${number(count)} calls${name === column ? ' (the analysts agree)' : ''}`;
+        const title = `${name} → ${column}: ${number(count)} calls${name === column ? ' (the analysts agree)' : ''}`;
+        // A cell with calls filters the calls it counts (one cell at a time); clicking it again removes the filter.
+        if (count) drillable(cell, [['rca_match', `${source}||${name}||${column}`]], title);
+        else cell.title = title;
         row.append(cell);
       });
       body.append(row);
@@ -3347,6 +3356,18 @@
       body.append(row);
     }
     table.replaceChildren(head, body);
+    // The cell filtering the calls, told above the table with the way to remove the filter.
+    const chosen = state.extraFilters.rca_match || [];
+    const note = $('nq-sources-matrix-filter');
+    if (note) {
+      note.hidden = !chosen.length;
+      if (chosen.length) {
+        const clear = node('button', 'Clear filter', 'nq-matrix-filter-clear');
+        clear.type = 'button';
+        clear.addEventListener('click', () => clearFilter('rca_match'));
+        note.replaceChildren(node('span', `Showing only the calls of ${chosen.map((value) => extraLabel('rca_match', value)).join(', ')}`), clear);
+      }
+    }
   };
   const renderSources = (insights) => {
     const {coverage, agreement} = insights;
