@@ -25926,6 +25926,21 @@ def enrich_with_smart_orchestrator(
     return back(workspace_notice=f'Enrich with Smart Orchestrator started: {name}.')
 
 
+@app.post('/application-config/smart-orchestrator/duplicate')
+def duplicate_smart_orchestrator_connection(profile_id: str | None = Form(None), user: SessionUser = Depends(admin_user)) -> RedirectResponse:
+    from src.modules.smart_orchestrator import settings as smart_orchestrator_settings
+
+    try:
+        copy = smart_orchestrator_settings.duplicate_profile(repository, application_config_dir, profile_id or '', username=user.username, updated_at=now_iso())
+    except ValueError as exc:
+        return RedirectResponse('/application-config?' + urlencode({'error': str(exc), 'panel': 'smart-orchestrator', 'profile': profile_id or 'new'}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
+    repository.try_add_log(user.username, 'smart_orchestrator_connection_duplicated', json.dumps({
+        'source_profile_id': profile_id, 'profile_id': copy.get('id'), 'name': copy.get('name'),
+        **{field: copy.get(field) for field in smart_orchestrator_settings.LOGGED_FIELDS if field != 'name'},
+    }))
+    return RedirectResponse('/application-config?' + urlencode({'notice': f'Smart Orchestrator connection duplicated as {copy["name"]}: change its database and save it.', 'panel': 'smart-orchestrator', 'profile': copy['id']}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
+
+
 @app.post('/application-config/smart-orchestrator/delete')
 def delete_smart_orchestrator_connection(profile_id: str | None = Form(None), user: SessionUser = Depends(admin_user)) -> RedirectResponse:
     from src.modules.smart_orchestrator import settings as smart_orchestrator_settings

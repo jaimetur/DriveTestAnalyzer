@@ -112,7 +112,15 @@ The **Smart Orchestrator** panel keeps the connections of the tool to the SQL Se
 - **Trust Server Certificate:** accepts the certificate of SQL Server without checking it, needed with its usual self-signed certificate (as the same option of SQL Server Management Studio). Off, the certificate must be issued by a known authority for the host name entered.
 - **Login Timeout**, **Query Timeout (seconds):** how long the tool waits for the sign-in (15 by default) and for each query (600 by default) before it stops.
 
-Select **Add Connection** or **Save Connection** to save it, **Test Connection** to check the values of the form (saved or not) and **Delete** to remove the connection and its password. App Events records every connection saved, deleted and tested, with the result of each step (never the password).
+The buttons of each connection:
+
+- **Add Connection** / **Save Connection:** saves it. **Cancel** discards a new connection not saved yet and folds its form.
+- **Test Connection:** checks the values of the form, saved or not.
+- **Duplicate:** makes a copy of the connection, its password included, named "(copy)" and never the Default one: change its database and save it to reach another campaign.
+- **Delete:** removes the connection and its password, the Default one too (the first one left becomes the Default).
+- **In the header:** Duplicate and Delete also sit in the header of each connection, without opening it.
+
+App Events records every connection saved, duplicated, deleted and tested, with the result of each step (never the password).
 
 ### When Test Connection fails
 

@@ -93,6 +93,23 @@ def test_a_profile_with_a_wrong_value_is_refused_with_what_to_correct(tmp_path, 
         settings.save_profile(Repository(), tmp_path, {**FORM, **change})
 
 
+def test_a_duplicated_profile_keeps_every_value_and_the_password_under_a_new_name_and_is_not_the_default(tmp_path):
+    repository = Repository()
+    saved = settings.save_profile(repository, tmp_path, FORM)
+    copy = settings.duplicate_profile(repository, tmp_path, saved['id'], username='EUSER01', updated_at='2026-12-03T21:00')
+    assert copy['id'] != saved['id'] and copy['name'] == 'VF3 UK (copy)' and not copy['is_default']
+    assert {key: copy[key] for key in ('host', 'port', 'database', 'username', 'encrypt', 'query_timeout')} == {
+        key: saved[key] for key in ('host', 'port', 'database', 'username', 'encrypt', 'query_timeout')}
+    assert settings.connection_settings(repository, tmp_path, copy['id']).password == SECRET
+    # A second copy takes the next free name; the default stays the first one, and any of them can be deleted.
+    again = settings.duplicate_profile(repository, tmp_path, saved['id'])
+    assert again['name'] == 'VF3 UK (copy 2)'
+    assert settings.delete_profile(repository, saved['id']) == 'VF3 UK'
+    assert [view['name'] for view in settings.profiles(repository, tmp_path)][0] in {'VF3 UK (copy)', 'VF3 UK (copy 2)'}
+    with pytest.raises(ValueError, match='no longer exists'):
+        settings.duplicate_profile(repository, tmp_path, saved['id'])
+
+
 def test_two_profiles_cannot_share_a_name(tmp_path):
     repository = Repository()
     settings.save_profile(repository, tmp_path, FORM)
@@ -302,6 +319,15 @@ def test_admins_save_and_test_connections_without_the_password_ever_leaving_the_
         assert 'config/application.db' in names and f'config/{secret_store.KEY_FILE}' not in names
         assert not any(SECRET.encode() in package.read(name) for name in names)
 
+    # Duplicate makes a copy and opens it; each connection has Duplicate and Delete in its header too.
+    duplicated = client.post('/application-config/smart-orchestrator/duplicate', data={'profile_id': profile['id']}, follow_redirects=False)
+    copy = next(view for view in settings.profiles(core.repository, core.application_config_dir) if view['id'] != profile['id'])
+    assert copy['name'] == 'VF3 UK (copy)' and f"profile={copy['id']}" in duplicated.headers['location']
+    assert logged('smart_orchestrator_connection_duplicated')[0]['source_profile_id'] == profile['id']
+    page = client.get('/application-config').text
+    assert f'form="so-duplicate-{copy["id"]}"' in page and f'form="so-delete-{copy["id"]}"' in page
+    assert client.post('/application-config/smart-orchestrator/delete', data={'profile_id': copy['id']}, follow_redirects=False).status_code == 303
+
     deleted = client.post('/application-config/smart-orchestrator/delete', data={'profile_id': profile['id']}, follow_redirects=False)
     assert 'notice=' in deleted.headers['location'] and settings.profiles(core.repository, core.application_config_dir) == []
     assert logged('smart_orchestrator_connection_deleted')[0]['name'] == 'VF3 UK'
@@ -314,6 +340,7 @@ def test_only_admins_change_or_test_the_connections(client):
     assert 'id="smart-orchestrator"' in page and 'action="/application-config/smart-orchestrator"' not in page
     assert client.post('/application-config/smart-orchestrator', data=FORM, follow_redirects=False).status_code == 403
     assert client.post('/application-config/smart-orchestrator/test', data=FORM).status_code == 403
+    assert client.post('/application-config/smart-orchestrator/duplicate', data={'profile_id': 'x'}, follow_redirects=False).status_code == 403
 
 
 def test_a_workspace_is_measured_by_one_thread_and_its_last_size_survives_a_restart(tmp_path, monkeypatch):

@@ -680,6 +680,11 @@ _DESCRIBERS: dict[str, Callable[[Any], str]] = {
     'smart_orchestrator_connection_saved': _smart_orchestrator_saved,
     'smart_orchestrator_connection_save_failed': lambda details: (
         f"{_named('Smart Orchestrator connection', details, 'profile_id')} not saved: {details.get('error')}"),
+    'smart_orchestrator_connection_duplicated': lambda details: (
+        f"{_named('Smart Orchestrator connection', details, 'profile_id')} created as a copy of connection "
+        f"{details.get('source_profile_id') or '?'} ({details.get('host') or '?'}:{details.get('port') or '?'} · "
+        f"{details.get('database') or '?'} · {details.get('username') or '?'})."
+    ),
     'smart_orchestrator_connection_deleted': lambda details: f"{_named('Smart Orchestrator connection', details, 'profile_id')} deleted.",
     'smart_orchestrator_connection_tested': _smart_orchestrator_tested,
     'tma_logs_processed': lambda details: (

@@ -150,6 +150,28 @@ def save_profile(repository: Any, config_dir: Path, values: dict[str, Any], *, p
     return profile(repository, config_dir, record['id']) or {}
 
 
+def duplicate_profile(repository: Any, config_dir: Path, profile_id: str, *, username: str = '',
+                      updated_at: str = '') -> dict[str, Any]:
+    """A copy of a profile, its password included, named "<name> (copy)" (or copy 2, 3…); it is never the default."""
+    stored = _stored(repository)
+    existing = next((item for item in stored['profiles'] if str(item['id']) == str(profile_id)), None)
+    if existing is None:
+        raise ValueError('That connection no longer exists.')
+    if len(stored['profiles']) >= MAX_PROFILES:
+        raise ValueError(f'There can be up to {MAX_PROFILES} connections.')
+    names = {str(item.get('name') or '').casefold() for item in stored['profiles']}
+    base = f"{existing.get('name') or 'Connection'} (copy"
+    name = f'{base})'
+    number = 2
+    while name.casefold() in names:
+        name = f'{base} {number})'
+        number += 1
+    record = {**existing, 'id': uuid4().hex[:12], 'name': name, 'updated_at': updated_at, 'updated_by': username}
+    stored['profiles'].append(record)
+    _write(repository, stored)
+    return profile(repository, config_dir, record['id']) or {}
+
+
 def delete_profile(repository: Any, profile_id: str) -> str:
     """Remove a profile; the name it had (the first one left becomes the default if it was)."""
     stored = _stored(repository)

@@ -231,7 +231,7 @@
     <details class="so-connection" {% if opened %}open{% endif %}>
       <summary>
         {% if is_new %}<strong>Add Connection</strong>
-        {% else %}<strong>{{ profile.name }}</strong><span>{{ profile.host }}:{{ profile.port }} · {{ profile.database }} · {{ profile.username }}</span>{% if profile.is_default %}<span class="pill">Default</span>{% endif %}{% if profile.password_configured and not profile.password_readable %}<span class="pill so-pill-alert">Enter the password again</span>{% endif %}{% endif %}
+        {% else %}<strong>{{ profile.name }}</strong><span>{{ profile.host }}:{{ profile.port }} · {{ profile.database }} · {{ profile.username }}</span>{% if profile.is_default %}<span class="pill">Default</span>{% endif %}{% if profile.password_configured and not profile.password_readable %}<span class="pill so-pill-alert">Enter the password again</span>{% endif %}<span class="so-connection-actions"><button type="submit" class="so-summary-button" form="so-duplicate-{{ key }}" title="Duplicate this connection, its password included">Duplicate</button><button type="submit" class="so-summary-button is-danger" form="so-delete-{{ key }}" title="Delete this connection">Delete</button></span>{% endif %}
       </summary>
       <form method="post" action="/application-config/smart-orchestrator" class="configuration-form" autocomplete="off" data-so-form>
         {% if not is_new %}<input type="hidden" name="profile_id" value="{{ profile.id }}">{% endif %}
@@ -286,10 +286,13 @@
         <div class="form-actions configuration-field-wide">
           <button type="submit">{{ 'Add Connection' if is_new else 'Save Connection' }}</button>
           <button type="button" class="so-test-button" data-so-test>Test Connection</button>
-          {% if not is_new %}<button type="submit" class="danger-button" form="so-delete-{{ key }}">Delete</button>{% endif %}
+          {% if is_new %}<button type="button" class="so-test-button" data-so-cancel title="Discard this connection without saving it">Cancel</button>{% endif %}
+          {% if not is_new %}<button type="submit" class="so-test-button" form="so-duplicate-{{ key }}" title="A copy of this connection, its password included, to change its database">Duplicate</button>
+          <button type="submit" class="danger-button" form="so-delete-{{ key }}">Delete</button>{% endif %}
         </div>
         <div class="configuration-field-wide so-test-result" data-so-test-result hidden aria-live="polite"></div>
       </form>
+      {% if not is_new %}<form id="so-duplicate-{{ key }}" method="post" action="/application-config/smart-orchestrator/duplicate"><input type="hidden" name="profile_id" value="{{ profile.id }}"></form>{% endif %}
       {% if not is_new %}<form id="so-delete-{{ key }}" method="post" action="/application-config/smart-orchestrator/delete" data-confirm="Delete the connection {{ profile.name }}? Its saved password is deleted with it."><input type="hidden" name="profile_id" value="{{ profile.id }}"></form>{% endif %}
     </details>
     {% endfor %}
@@ -298,6 +301,16 @@
 
 </section>
 <script>
+  // Cancel of a new connection: its form is emptied and folded, nothing is saved.
+  document.querySelectorAll('[data-so-cancel]').forEach((button) => button.addEventListener('click', () => {
+    const form = button.closest('form');
+    form?.reset();
+    const result = form?.querySelector('[data-so-test-result]');
+    if (result) { result.hidden = true; result.innerHTML = ''; }
+    const panel = button.closest('details');
+    if (panel) panel.open = false;
+  }));
+
 // Email Delivery shows the fields of the way of sending chosen: the SMTP server or the Power Automate flow.
 (() => {
   const panel = document.querySelector('[data-email-delivery]');
