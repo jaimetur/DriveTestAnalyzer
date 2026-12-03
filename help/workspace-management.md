@@ -489,7 +489,7 @@ The radio logs of Smart Orchestrator, read from its database: each second of the
   - It runs in the background, with its progress and **Stop** as any dataset; only the log files of those CDRs are read from Smart Orchestrator, read only.
 - **How each second is made:**
   - The samples (about 5 a second) of each car, carrier and second give its mean of every measure and the most frequent cell, PCI and channel (on a tie, that of the latest sample).
-  - Each carrier has columns of its own: `LTE_RSRP_01` … `LTE_RSRP_06` for LTE carriers 0–5, `NR_RSRP_01` … `NR_RSRP_03` for NR carriers 0–2 (PCC first).
+  - Each carrier has columns of its own: `SO_LTE_RSRP_01` … `SO_LTE_RSRP_06` for LTE carriers 0–5, `SO_NR_RSRP_01` … `SO_NR_RSRP_03` for NR carriers 0–2 (PCC first). Every field of Smart Orchestrator starts with `SO_`, as those of TMA with `TMA_` and of a CA Appendix with `CA_`.
   - Each test of Smart Orchestrator is the CDR test of the same operator and log file ending in the same second (one second apart when none does); its seconds take the `JOIN_ID` of that test.
 - **What it keeps:** `JOIN_ID`, `SO_Direction` (DL or UL), `SO_Time`, `SO_Device` (the car), `SO_File_Name`, `SO_Latitude`, `SO_Longitude`, `SO_Session_Id`, `SO_Test_Id`, `SO_Model` and the carrier columns. Campaign, Operator, Region and every other field of the test are those of the CDR with its `JOIN_ID`.
 - **Where it is used:** the **Smart Orchestrator Logs** source of [PPT Designer](ppt-designer.md), with its fields in a section of their own.

@@ -8,7 +8,8 @@ flow) with one pipeline, in memory:
    the second; the mean of every measure, the most frequent value of every identity such as the cell, its PCI or
    channel; on a tie the value of the latest sample, where ubin chose one without a fixed rule).
 3. ``carriers_to_columns``: one row per car and second, each carrier in columns of its own (``LTE_RSRP_01`` …
-   ``LTE_RSRP_06`` for LTE carriers 0–5, ``NR_RSRP_01`` … ``NR_RSRP_03`` for NR carriers 0–2), as the Pentaho job did.
+   ``LTE_RSRP_06`` for LTE carriers 0–5, ``NR_RSRP_01`` … ``NR_RSRP_03`` for NR carriers 0–2), as the Pentaho job did;
+   the datasets name them with the prefix of every field of Smart Orchestrator (``SO_LTE_RSRP_01``…).
    The pathloss, a measure of the uplink, is named ``LTE_UL_Pathloss`` and ``NR_UL_Pathloss`` (Pentaho named it DL).
 4. ``join_ids``: the JOIN_ID of the CDR test of each second. The CDR test and the test of Smart Orchestrator are the
    same when their operator, log file and end time (to the second) are (as the Join 1 of the Tableau Prep flow; one
@@ -70,6 +71,7 @@ _NAMES: dict[str, tuple[str, dict[str, str]]] = {
 SOURCE_PRIORITY = ('LTE_Radio', 'LTE_DL', 'LTE_UL', 'NR_Radio', 'NR_DL', 'NR_UL')
 # The columns of a dataset of Smart Orchestrator Logs before those of the carriers.
 JOIN_COLUMN = 'JOIN_ID'
+FIELD_PREFIX = 'SO_'
 BASE_COLUMNS = (JOIN_COLUMN, 'SO_Direction', 'SO_Time', 'SO_Device', 'SO_File_Name', 'SO_Latitude', 'SO_Longitude',
                 'SO_Session_Id', 'SO_Test_Id', 'SO_Model')
 
@@ -321,7 +323,9 @@ def join_ids(wide: pd.DataFrame, test_ids: pd.DataFrame) -> pd.DataFrame:
         'SO_Model': merged['Model'].astype('string'),
     })
     carriers = [name for name in wide.columns if re.search(r'_\d\d$', name)]
-    result = pd.concat([result, merged[carriers].reset_index(drop=True)], axis=1)
+    # (Every field of Smart Orchestrator starts with SO_, as those of TMA with TMA_ and of a CA Appendix with CA_.)
+    result = pd.concat([result, merged[carriers].reset_index(drop=True).rename(columns=lambda name: f'{FIELD_PREFIX}{name}')],
+                       axis=1)
     return result.sort_values(['SO_Device', 'SO_Time'], kind='stable').reset_index(drop=True)
 
 

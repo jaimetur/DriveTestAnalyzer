@@ -98,7 +98,9 @@ def test_the_seconds_take_the_join_id_of_the_test_of_their_own_log_file_since_id
                          'Model': 'S24', 'JOIN_ID': 'J2'}])
     result = pipeline.join_ids(wide, ids)
     assert list(result.columns[:len(pipeline.BASE_COLUMNS)]) == list(pipeline.BASE_COLUMNS)
-    assert result[['JOIN_ID', 'SO_Direction', 'LTE_RSRP_01']].values.tolist() == [['J1', 'DL', -90.0], ['J2', 'UL', -100.0]]
+    # Every field of Smart Orchestrator starts with SO_.
+    assert result[['JOIN_ID', 'SO_Direction', 'SO_LTE_RSRP_01']].values.tolist() == [['J1', 'DL', -90.0], ['J2', 'UL', -100.0]]
+    assert all(name.startswith('SO_') for name in result.columns if name != 'JOIN_ID')
 
 
 class Cursor:

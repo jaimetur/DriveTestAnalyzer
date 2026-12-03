@@ -31,14 +31,16 @@ def test_a_design_charts_the_seconds_of_smart_orchestrator_with_the_selection_an
     cdr_id = max(int(row['id']) for row in core.repository.list_datasets())
     second = pd.Timestamp('2026-01-01 10:00:00')
     seconds = [{'JOIN_ID': 'J1', 'SO_Direction': 'DL', 'SO_Time': second + pd.Timedelta(seconds=index),
-                'LTE_RSRP_01': float(-80 - index)} for index in range(4)]
-    seconds += [{'JOIN_ID': 'J2', 'SO_Direction': 'DL', 'SO_Time': second, 'LTE_RSRP_01': -120.0}]
-    so_dataset(tmp_path, 'older', [{**row, 'LTE_RSRP_01': -10.0} for row in seconds])
+                'SO_LTE_RSRP_01': float(-80 - index)} for index in range(4)]
+    seconds += [{'JOIN_ID': 'J2', 'SO_Direction': 'DL', 'SO_Time': second, 'SO_LTE_RSRP_01': -120.0}]
+    # (One made before the fields took the SO_ prefix: its LTE_RSRP_01 is read as SO_LTE_RSRP_01.)
+    so_dataset(tmp_path, 'older', [{**{key: value for key, value in row.items() if key != 'SO_LTE_RSRP_01'}, 'LTE_RSRP_01': -10.0}
+                                   for row in seconds])
     # A test in two datasets takes its seconds from the newest one.
     so_dataset(tmp_path, 'newest', seconds)
     core.repository.add_report_template('SO test', (
         'Slide,Slide tittle,Slide Subtittle,Layout,Chart Tittle,CDR source,KPI,Chart type,Filters,Rows Split,Columns Split,Legend,Legend Position\n'
-        '1,Radio,,Title and 1 column + Comments,RSRP,CDR-SO,LTE_RSRP_01,Histogram Line,Bin Size = 5,Operator,Campaign,Operator,Right\n'
+        '1,Radio,,Title and 1 column + Comments,RSRP,CDR-SO,SO_LTE_RSRP_01,Histogram Line,Bin Size = 5,Operator,Campaign,Operator,Right\n'
     ).encode(), is_default=False)
     payload = DesignDefinition(name='SO Design', template='SO test', datasets={'data': [cdr_id]},
                                filters={'City': ['London']}).model_dump(mode='json')
@@ -54,12 +56,13 @@ def test_a_design_charts_the_seconds_of_smart_orchestrator_with_the_selection_an
     # The 4 seconds of the London test (the Design's City filter), from the newest dataset.
     assert series['samples'] == 4 and sum(series['counts']) == 4
     context = client.get(f'/api/ppt-designer/chart/{token}/0/filter-context').json()
-    assert 'LTE_RSRP_01' in context['columns_by_source']['cdr-so'] and 'City' in context['columns_by_source']['cdr-so']
+    assert 'SO_LTE_RSRP_01' in context['columns_by_source']['cdr-so'] and 'City' in context['columns_by_source']['cdr-so']
+    assert 'LTE_RSRP_01' not in context['columns_by_source']['cdr-so']
     fields = client.get('/api/ppt-designer/slides/fields', params={'token': token}).json()['fields']['cdr-so']
     by_name = {field['name']: field for field in fields}
-    assert by_name['LTE_RSRP_01'] == {'name': 'LTE_RSRP_01', 'type': 'number', 'category': 'Smart Orchestrator Logs'}
+    assert by_name['SO_LTE_RSRP_01'] == {'name': 'SO_LTE_RSRP_01', 'type': 'number', 'category': 'Smart Orchestrator Logs'}
     assert by_name['City']['category'] != 'Smart Orchestrator Logs' and 'JOIN_ID' in by_name
     # A chart filter on a field of Smart Orchestrator runs on its seconds.
     preview = client.post(f'/api/ppt-designer/chart/{token}/0/filter-preview', json={
-        'filters': 'Bin Size = 5; LTE_RSRP_01 >= -81'})
+        'filters': 'Bin Size = 5; SO_LTE_RSRP_01 >= -81'})
     assert preview.status_code == 200, preview.text

@@ -39,8 +39,7 @@ def is_kind(kind: Any) -> bool:
 
 def is_field(name: Any) -> bool:
     """A field of the datasets of Smart Orchestrator Logs (not one of the CDR test it is joined to)."""
-    text = str(name or '')
-    return text in pipeline.BASE_COLUMNS[1:] or bool(re.match(r'^(LTE|NR|PCI_LTE|PCI_NR|DL_EARFCN|NRARFCN|RSSI_LTE)\w*_\d\d$', text))
+    return str(name or '').startswith(pipeline.FIELD_PREFIX)
 
 
 def sql_text(value: Any) -> str:

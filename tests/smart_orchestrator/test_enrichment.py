@@ -79,13 +79,13 @@ def test_enrich_with_smart_orchestrator_keeps_each_second_of_the_cdr_tests_with_
     assert rows['JOIN_ID'].tolist() == ['J1', 'J1', 'J1'] and set(rows['SO_Direction']) == {'DL'}
     assert rows['SO_Model'].iloc[0] == 'SM-S928B' and 'Operator' not in rows.columns
     # Carrier 0 of each second: samples 1, 3 and 5 of 5 (1000, 3000 and 5000 kbps).
-    assert rows['LTE_NetPDSCHThroughputKbps_01'].tolist() == [3000.0] * 3
+    assert rows['SO_LTE_NetPDSCHThroughputKbps_01'].tolist() == [3000.0] * 3
     summary = core.serialize_dataset_row(core.repository.get_dataset(int(dataset['id'])))
     assert summary['input_kind_label'] == 'Smart Orchestrator Logs' and not summary['can_reprocess']
     assert summary['so']['cdr_tests'] == 2 and summary['so']['cdr_tests_enriched'] == 1 and summary['so']['connection'] == 'VF3 UK'
     # Its rows are shown from its Parquet source, and the App Events say what was made.
     preview = client.get(f"/workspace/preview/{dataset['id']}")
-    assert preview.status_code == 200 and 'LTE_NetPDSCHThroughputKbps_01' in preview.text
+    assert preview.status_code == 200 and 'SO_LTE_NetPDSCHThroughputKbps_01' in preview.text
     event = next(row for row in core.repository.list_logs() if row['action'] == 'smart_orchestrator_logs_processed')
     assert 'made from VF3 UK · VFUK_DB_5: 3 seconds of 1 of 2 CDR tests' in describe_app_event(event['action'], json.loads(event['details']))
     assert logged('smart_orchestrator_logs_requested')[0]['cdrs'] == ['cdr-data.csv']
