@@ -12628,11 +12628,14 @@ if (queueNode) {
   const applyQueueTypeFilter = () => {
     const selectedKind = queueTypeFilter?.value || '';
     const combinedRows = Array.from(document.querySelectorAll('[data-combined-dataset-row]'));
+    // A type of a CDR stage (data@cdr-weekly) keeps the CDRs of that type in the card of that stage (and its Flex card).
+    const [wantedKind, wantedCard] = selectedKind.split('@');
     document.querySelectorAll('[data-dataset-row]').forEach((row) => {
       // "Other Datasets" keeps the rows of the Other Datasets card, whatever their type.
       row.hidden = selectedKind === '__other__'
         ? !row.closest('[data-dataset-card="other"]')
-        : Boolean(selectedKind && row.dataset.datasetKind !== selectedKind);
+        : Boolean(selectedKind && (row.dataset.datasetKind !== wantedKind
+          || (wantedCard && !row.closest(`[data-dataset-card^="${wantedCard}"]`))));
     });
     const hideCombinedStructure = !combinedRows.some((row) => !row.hidden);
     document.querySelectorAll('[data-combined-dataset-structure-row]').forEach((row) => {
