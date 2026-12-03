@@ -21915,10 +21915,22 @@ FAVOURITE_SCORINGS_IDLE_SECONDS = 3 * 60
 FAVOURITE_RESULTS_KEPT_PER_ROUND = 6
 
 
+# Checking that every Favourite Scoring is up to date works out the identity of each one (its CDRs, areas and trends): it
+# is done again after this long, not every half minute while the application is idle (it kept the server busy). A round
+# that queued a calculation, or kept results, checks again at the next idle moment, to go on with the next one.
+FAVOURITE_SCORINGS_RECHECK_SECONDS = 10 * 60
+_favourite_scorings_check: dict[str, Any] = {'workspace': '', 'at': None, 'busy': False}
+
+
 def _calculate_favourite_scorings_when_idle() -> None:
     workspace = active_workspace
     if not workspace:
         return
+    check = _favourite_scorings_check
+    if (check['workspace'] == str(workspace.database_path) and check['at'] is not None and not check['busy']
+            and monotonic() - check['at'] < FAVOURITE_SCORINGS_RECHECK_SECONDS):
+        return
+    check.update(workspace=str(workspace.database_path), at=monotonic(), busy=False)
     task_repository = Repository(workspace.database_path, global_db_path=repository.global_db_path,
                                  workspace_registry_db_path=workspace_registry.registry_path)
     not_kept: list[int] = []
@@ -21933,6 +21945,7 @@ def _calculate_favourite_scorings_when_idle() -> None:
                 'datasets': len(saved_scoring['dataset_ids']), 'nr_mode': saved_scoring['nr_mode'], 'idle': True,
             }))
             # One at a time: the next one is queued once the application is idle again.
+            check['busy'] = True
             return
         if len(not_kept) < FAVOURITE_RESULTS_KEPT_PER_ROUND and saved_scoring['status'] == 'completed' \
                 and not saved_scoring_result_kept(task_repository, saved_scoring, unavailable):
@@ -21941,6 +21954,7 @@ def _calculate_favourite_scorings_when_idle() -> None:
     # cache deleted) are built and kept, a few each time the application is idle.
     for filter_id in not_kept:
         _submit_workspace_job(task_repository, _keep_saved_scoring_result, task_repository, filter_id, phase=5)
+    check['busy'] = bool(not_kept)
 
 
 register_idle_task(_calculate_favourite_scorings_when_idle, FAVOURITE_SCORINGS_IDLE_SECONDS)

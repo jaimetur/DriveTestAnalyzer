@@ -12,6 +12,7 @@ from pptx.enum.chart import XL_CHART_TYPE
 from pptx.util import Inches
 
 import src.DriveTestAnalyzer as core
+from src.modules.core import code_signature
 from src.modules.reporting import bundle_report_templates, pptx_compose
 from src.modules.network_insights import network_insights_export as ni
 from src.modules.nq import non_qualified_calls_export as nq_export
@@ -1212,27 +1213,37 @@ def test_the_scoring_section_is_kept_while_its_inputs_stay_and_generated_again_w
     assert first != bundle_report_templates.section_fingerprint(core, core.repository, definition, scoring, None)
 
 
-def test_an_update_of_the_application_generates_the_sections_again(client, monkeypatch):
+def test_a_section_is_generated_again_only_when_the_code_it_ran_changes(client, monkeypatch, tmp_path):
     login(client)
     definition = bundle_report_templates.normalize_definition({})
     scoring = next(section for section in definition['sections'] if section['key'] == 'scoring')
-    # The code is read once per process: the same code keeps the identity, other code (or version) changes it.
-    assert bundle_report_templates.code_identity() == bundle_report_templates.code_identity()
+    # The identity of a section holds its inputs, not the code: a deployment keeps it.
     before = bundle_report_templates.section_fingerprint(core, core.repository, definition, scoring, None)
     assert bundle_report_templates.section_fingerprint(core, core.repository, definition, scoring, None) == before
-    monkeypatch.setattr(bundle_report_templates, '_code_identity', 'another version of the code')
-    assert bundle_report_templates.section_fingerprint(core, core.repository, definition, scoring, None) != before
+    # The section keeps the code it ran: the same code reuses it, a change of one of its functions generates it again.
+    deck = bundle_report_templates.SectionDeck('scoring', '', [], decks=[('charts', b'deck')], order=['charts'])
+    with code_signature.recording() as recorded:
+        bundle_report_templates.report_title({'title': 'Weekly'}, 'Weekly')
+    bundle_report_templates._store_section(tmp_path, 'key', deck, recorded.signature())
+    assert deck.generated_at and bundle_report_templates._cached_section(tmp_path, 'key').decks == [('charts', b'deck')]
+    monkeypatch.setattr(code_signature, 'current_digest', lambda relative, qualname: 'changed')
+    assert bundle_report_templates._cached_section(tmp_path, 'key') is None
+    monkeypatch.undo()
+    # A section kept before the code was recorded is generated again.
+    bundle_report_templates._store_section(tmp_path, 'old', deck)
+    assert bundle_report_templates._cached_section(tmp_path, 'old') is None
     # The runs of the Reporting Jobs name the sections taken from an earlier export.
     source = Path(bundle_report_templates.__file__).read_text(encoding='utf-8')
     assert "['Reused from an earlier export: ' + ', '.join(SECTION_TITLES.get(key, key) for key in result.reused)]" in source
 
 
-def test_a_generated_section_is_kept_while_it_is_used_and_an_update_of_the_interface_alone_keeps_it(tmp_path):
-    # Ticket #204: kept SECTION_CACHE_DAYS since it was last used (not a day since it was generated), and the identity of
-    # the code is that of its Python modules: an update of the pages or scripts of the interface does not change it.
+def test_a_generated_section_is_kept_while_it_is_used(tmp_path):
+    # Ticket #204: kept SECTION_CACHE_DAYS since it was last used (not a day since it was generated).
     import os
     deck = bundle_report_templates.SectionDeck('scoring', '', [], decks=[('charts', b'deck')], order=['charts'])
-    bundle_report_templates._store_section(tmp_path, 'key', deck)
+    with code_signature.recording() as recorded:
+        bundle_report_templates.report_title({'title': 'Weekly'}, 'Weekly')
+    bundle_report_templates._store_section(tmp_path, 'key', deck, recorded.signature())
     meta = tmp_path / 'key' / 'section.json'
     three_days = time.time() - 3 * 24 * 3600
     os.utime(meta, (three_days, three_days))
@@ -1243,8 +1254,6 @@ def test_a_generated_section_is_kept_while_it_is_used_and_an_update_of_the_inter
     assert bundle_report_templates._cached_section(tmp_path, 'key') is None
     bundle_report_templates.forget_old_sections(tmp_path)
     assert not (tmp_path / 'key').exists()
-    source = Path(bundle_report_templates.__file__).read_text(encoding='utf-8')
-    assert "for path in sorted(path for path in source.rglob('*.py') if '__pycache__' not in path.parts):" in source
 
 
 def test_the_reports_in_use_are_generated_in_advance_while_nobody_uses_the_application(client, monkeypatch):

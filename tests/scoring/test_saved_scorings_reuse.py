@@ -588,6 +588,7 @@ def test_favourite_scorings_out_of_date_are_calculated_while_the_application_is_
     monkeypatch.setattr(app_module, '_queue_saved_scoring_calculation', lambda _repository, filter_id: queued.append(filter_id))
     kept = []
     monkeypatch.setattr(app_module, '_submit_workspace_job', lambda _repository, callback, *args, **_kwargs: kept.append((callback, args[1])))
+    monkeypatch.setitem(app_module._favourite_scorings_check, 'at', None)
     # Up to date: nothing is calculated; its result as served, not kept yet, is (ticket #168).
     app_module._calculate_favourite_scorings_when_idle()
     assert queued == [] and kept == [(app_module._keep_saved_scoring_result, favourite['id'])]
@@ -600,6 +601,17 @@ def test_favourite_scorings_out_of_date_are_calculated_while_the_application_is_
     assert event['username'] == 'system' and '"idle": true' in event['details'] and 'Weekly view' in event['details']
     assert ('_calculate_favourite_scorings_when_idle' in
             [callback.__name__ for _seconds, callback in app_module.IDLE_TASK_CALLBACKS])
+    # A round that found nothing to do is not repeated for FAVOURITE_SCORINGS_RECHECK_SECONDS (it kept the server busy
+    # every half minute); a round that queued a calculation goes on at the next idle moment.
+    calls = []
+    monkeypatch.setattr(app_module, 'list_saved_scorings', lambda _repository: calls.append(1) or [])
+    app_module._calculate_favourite_scorings_when_idle()
+    assert calls == [1]
+    app_module._calculate_favourite_scorings_when_idle()
+    assert calls == [1]
+    monkeypatch.setitem(app_module._favourite_scorings_check, 'at', app_module.monotonic() - app_module.FAVOURITE_SCORINGS_RECHECK_SECONDS - 1)
+    app_module._calculate_favourite_scorings_when_idle()
+    assert calls == [1, 1]
 
 
 def test_operator_filters_take_patterns_and_exclusions_when_they_are_calculated(tmp_path):

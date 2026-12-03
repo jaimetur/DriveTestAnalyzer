@@ -20,7 +20,7 @@
 
 #### 🐛 Bug fixes:
 - **Workspace sizes:** each workspace is measured by one thread at a time in the background and its last size is kept in the application database, so pages show it at once after a restart; before, every page opened right after a restart walked the whole workspace (hundreds of GB) at the same time and kept the server busy for many minutes ([ticket #223](https://108.132.147.165:8443/tickets/223)).
-- **Slow server after an update or a quiet moment:** the work done while nobody uses the application (reports generated in advance, Favourite Scorings refreshed) gives way to the users: it waits at its next step while someone has used the application in the last 20 seconds, instead of keeping the server busy until it ends.
+- **Slow server after an update or a quiet moment:** the work done while nobody uses the application gives way to the users: it waits at its next step while someone has used the application in the last 20 seconds. A section of a report, and the composed document, is generated again only when its inputs change or a function of the application it ran changes: each one keeps the code it ran (before, any deployment generated every report again). The Favourite Scorings are checked at most every 10 minutes instead of every half minute.
 - **Heartbeat of a page being left:** a page closed while its heartbeat was being sent no longer leaves a ClientDisconnect traceback in the server log; the request is refused as incomplete.
 
 #### 📚 Documentation:
