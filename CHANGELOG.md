@@ -13,6 +13,7 @@
 #### 🚀 Enhancements:
 
 #### 🐛 Bug fixes:
+- **Workspace sizes:** each workspace is measured by one thread at a time in the background and its last size is kept in the application database, so pages show it at once after a restart; before, every page opened right after a restart walked the whole workspace (hundreds of GB) at the same time and kept the server busy for many minutes ([ticket #223](https://108.132.147.165:8443/tickets/223)).
 
 #### 📚 Documentation:
 

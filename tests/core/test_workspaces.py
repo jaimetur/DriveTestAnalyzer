@@ -304,7 +304,7 @@ def test_deleting_a_workspace_never_removes_a_new_one_with_the_same_name(client,
     (twin.input_dir / 'old.csv').write_text('old', encoding='utf-8')
     # A large workspace: its files are removed by a background job, which runs later here.
     pending = []
-    monkeypatch.setattr(app_module, 'workspace_disk_usage', lambda _workspace: 10 * 1024 ** 3)
+    monkeypatch.setattr(app_module, 'workspace_disk_usage', lambda _workspace, **_options: 10 * 1024 ** 3)
     monkeypatch.setattr(app_module, 'submit_background_task', lambda callback, *args: pending.append((callback, args)))
     deleted = client.post('/workspace/delete', data={'workspace_id': twin.id, 'delete_workspace_files': 'true'},
                           follow_redirects=False)

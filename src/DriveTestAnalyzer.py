@@ -3155,39 +3155,115 @@ def _directory_disk_usage(root: Path) -> int:
     return total
 
 
-def workspace_disk_usage(workspace: Workspace) -> int:
-    """Return the total bytes used by a managed workspace, including its cache."""
-    root = workspace.database_path.parent
-    cache_key = str(root.resolve())
-    now = monotonic()
+# The sizes measured last, kept in the application database so that a restart shows them at once (measured again in the
+# background) instead of walking every workspace, which takes minutes for one of hundreds of GB.
+WORKSPACE_SIZES_STATE_KEY = 'workspace_disk_usage_v1'
+# A size never measured yet: shown as "…" until its measurement, in the background, ends.
+UNKNOWN_SIZE = -1
+_workspace_size_measurements: dict[tuple[str, str], Event] = {}
+# How many times the files of each workspace changed (invalidate_workspace_size_cache): a measurement that started
+# before a change is kept as out of date.
+_workspace_size_changes: dict[str, int] = {}
+_workspace_sizes_loaded = False
+
+
+def _size_cache_key(root: Path) -> str:
+    try:
+        return str(root.resolve())
+    except OSError:
+        return str(root)
+
+
+def _size_caches() -> dict[str, dict[str, tuple[float, int]]]:
+    return {'workspace': _workspace_size_cache, 'cache': _workspace_cache_size_cache}
+
+
+def _load_saved_workspace_sizes() -> None:
+    """The sizes of the previous run, once, as out of date (each is measured again the first time it is shown)."""
+    global _workspace_sizes_loaded
+    if _workspace_sizes_loaded:
+        return
+    _workspace_sizes_loaded = True
+    try:
+        saved = json.loads(repository.get_application_state(WORKSPACE_SIZES_STATE_KEY) or '{}')
+    except (TypeError, ValueError, sqlite3.Error, OSError):
+        return
+    for kind, cache in _size_caches().items():
+        for key, size in (saved.get(kind) or {}).items() if isinstance(saved, dict) else ():
+            if isinstance(size, int) and key not in cache:
+                cache[key] = (float('-inf'), size)
+
+
+def _save_workspace_sizes() -> None:
     with _workspace_size_cache_lock:
-        cached = _workspace_size_cache.get(cache_key)
-        if cached and now - cached[0] < _WORKSPACE_SIZE_CACHE_SECONDS:
+        saved = {kind: {key: size for key, (_at, size) in cache.items()} for kind, cache in _size_caches().items()}
+    try:
+        repository.set_application_state(WORKSPACE_SIZES_STATE_KEY, json.dumps(saved, sort_keys=True))
+    except (sqlite3.Error, OSError):
+        pass
+
+
+def _measure_workspace_size(kind: str, key: str, measure: Callable[[], int], done: Event) -> None:
+    with _workspace_size_cache_lock:
+        changes = _workspace_size_changes.get(key, 0)
+    try:
+        total = measure()
+        with _workspace_size_cache_lock:
+            unchanged = _workspace_size_changes.get(key, 0) == changes
+            _size_caches()[kind][key] = (monotonic() if unchanged else float('-inf'), total)
+        _save_workspace_sizes()
+    finally:
+        with _workspace_size_cache_lock:
+            _workspace_size_measurements.pop((kind, key), None)
+        done.set()
+
+
+def _measured_size(kind: str, root: Path, measure: Callable[[], int], *, wait: bool) -> int:
+    """A size of a workspace on disk, measured by one thread at a time in the background.
+
+    The last size measured is returned at once, also when it is out of date (it is then measured again); a size never
+    measured is ``UNKNOWN_SIZE`` until its measurement ends, unless ``wait`` waits for it. However many pages ask for it at
+    once, each workspace is walked by one thread only: many walks of a large workspace at the same time took every thread
+    of the server for many minutes after a restart.
+    """
+    key = _size_cache_key(root)
+    cache = _size_caches()[kind]
+    with _workspace_size_cache_lock:
+        _load_saved_workspace_sizes()
+        cached = cache.get(key)
+        if cached and monotonic() - cached[0] < _WORKSPACE_SIZE_CACHE_SECONDS:
             return cached[1]
-
-    total = _directory_disk_usage(root)
-
+        done = _workspace_size_measurements.get((kind, key))
+        if done is None:
+            done = _workspace_size_measurements[(kind, key)] = Event()
+            Thread(target=_measure_workspace_size, args=(kind, key, measure, done), name=f'workspace-size-{kind}',
+                   daemon=True).start()
+    if cached is not None and not wait:
+        return cached[1]
+    if not wait:
+        return UNKNOWN_SIZE
+    done.wait()
     with _workspace_size_cache_lock:
-        _workspace_size_cache[cache_key] = (now, total)
-    return total
+        measured = cache.get(key)
+    if measured and measured[0] == float('-inf'):
+        # (The files changed while it was measured: measured again.)
+        return _measured_size(kind, root, measure, wait=True)
+    return measured[1] if measured else _directory_disk_usage(root)
 
 
-def workspace_cache_disk_usage(workspace: Workspace) -> int:
-    """Return the bytes in derived PPT caches for one workspace."""
+def workspace_disk_usage(workspace: Workspace, *, wait: bool = False) -> int:
+    """Return the total bytes used by a managed workspace, including its cache (see _measured_size)."""
     root = workspace.database_path.parent
-    cache_key = str(root.resolve())
-    now = monotonic()
-    with _workspace_size_cache_lock:
-        cached = _workspace_cache_size_cache.get(cache_key)
-        if cached and now - cached[0] < _WORKSPACE_SIZE_CACHE_SECONDS:
-            return cached[1]
-    total = sum(_directory_disk_usage(directory) for directory in (
+    return _measured_size('workspace', root, lambda: _directory_disk_usage(root), wait=wait)
+
+
+def workspace_cache_disk_usage(workspace: Workspace, *, wait: bool = False) -> int:
+    """Return the bytes in derived PPT caches for one workspace (see _measured_size)."""
+    root = workspace.database_path.parent
+    return _measured_size('cache', root, lambda: sum(_directory_disk_usage(directory) for directory in (
         root / '.design-data-cache', root / '.design-chart-cache', root / ppt_design_cache.CACHE_FOLDER,
         *ppt_design_cache.trash_folders(root),
-    ) if directory.exists())
-    with _workspace_size_cache_lock:
-        _workspace_cache_size_cache[cache_key] = (now, total)
-    return total
+    ) if directory.exists()), wait=wait)
 
 
 def invalidate_workspace_size_cache(workspace_root: Path | None = None) -> None:
@@ -3199,9 +3275,12 @@ def invalidate_workspace_size_cache(workspace_root: Path | None = None) -> None:
         cache_key = str(root.resolve())
     except OSError:
         cache_key = str(root)
+    # (Out of date: the last size is still shown until it is measured again.)
     with _workspace_size_cache_lock:
-        _workspace_size_cache.pop(cache_key, None)
-        _workspace_cache_size_cache.pop(cache_key, None)
+        _workspace_size_changes[cache_key] = _workspace_size_changes.get(cache_key, 0) + 1
+        for cache in _size_caches().values():
+            if cache_key in cache:
+                cache[cache_key] = (float('-inf'), cache[cache_key][1])
 
 
 # The format of the PPT Design selections a workspace database keeps (design_filter_selections), as a workspace state.
@@ -3255,6 +3334,9 @@ def clear_outdated_workspace_caches(workspace: Workspace) -> bool:
 
 
 def format_workspace_size(size_bytes: int) -> str:
+    if size_bytes < 0:
+        # (Not measured yet: see _measured_size.)
+        return '…'
     if size_bytes >= 1024 ** 3:
         value = size_bytes / (1024 ** 3)
         unit = 'GB'
@@ -17125,7 +17207,8 @@ def workspace_status(user: SessionUser = Depends(current_user)) -> JSONResponse:
     return JSONResponse({'workspaces': [
         {'id': item.id, **workspace_table_status(item, lifecycle_jobs), 'registry_status': item.status,
          'size': format_workspace_size(workspace_disk_usage(item)),
-         'cache_size': format_workspace_size(workspace_cache_disk_usage(item)),
+         # (Just cleared: its cache, small now, is measured before answering.)
+         'cache_size': format_workspace_size(workspace_cache_disk_usage(item, wait=item.id in cleared_cache_workspace_ids)),
          'accessible': bool(access.get(item.id, False))}
         for item in workspaces
         if access.get(item.id, False) or (user.role in {'admin', 'super-admin'} and item.status == 'duplicating')
@@ -18527,7 +18610,7 @@ def delete_workspace(
     # The folder is named after the workspace: it moves to the trash at once, so a new workspace with the
     # same name never has its files removed by this deletion.
     removed_root = workspace_root
-    tiny = delete_workspace_files and workspace_disk_usage(registered_workspace) <= 8 * 1024 * 1024
+    tiny = delete_workspace_files and workspace_disk_usage(registered_workspace, wait=True) <= 8 * 1024 * 1024
     if delete_workspace_files:
         removed_root = workspace_trash_root() / f'{workspace_id}-{uuid4().hex[:8]}'
         try:
@@ -25503,6 +25586,9 @@ def configuration_panel(request: Request, user: SessionUser = Depends(config_edi
         'email_transports': EMAIL_TRANSPORTS, 'email_max_link_days': MAX_LINK_DAYS,
         'notice': request.query_params.get('notice'),
         'error': request.query_params.get('error'),
+        # The panel the notice or error belongs to (shown in it), and the Smart Orchestrator connection to open.
+        'notice_panel': request.query_params.get('panel') or '',
+        'open_profile': request.query_params.get('profile') or '',
     })
 
 
@@ -25612,7 +25698,7 @@ def save_smart_orchestrator_connection(
     except ValueError as exc:
         repository.try_add_log(user.username, 'smart_orchestrator_connection_save_failed', json.dumps({
             'profile_id': profile_id or '', 'name': values['name'], 'error': str(exc)}))
-        return RedirectResponse('/application-config?' + urlencode({'error': str(exc)}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
+        return RedirectResponse('/application-config?' + urlencode({'error': str(exc), 'panel': 'smart-orchestrator', 'profile': profile_id or 'new'}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
     logged = smart_orchestrator_settings.LOGGED_FIELDS
     # (Never the password: only whether it is set and whether it changed.)
     repository.try_add_log(user.username, 'smart_orchestrator_connection_saved', json.dumps({
@@ -25620,7 +25706,7 @@ def save_smart_orchestrator_connection(
         'changes': changed_values({key: before.get(key) for key in logged} if before else {}, {key: saved[key] for key in logged}),
         'password_configured': saved['password_configured'], 'password_changed': bool(values['password']) or bool(values['clear_password']),
     }))
-    return RedirectResponse('/application-config?' + urlencode({'notice': f'Smart Orchestrator connection {saved["name"]} saved.'}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
+    return RedirectResponse('/application-config?' + urlencode({'notice': f'Smart Orchestrator connection {saved["name"]} saved.', 'panel': 'smart-orchestrator', 'profile': saved['id']}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
 
 
 @app.post('/application-config/smart-orchestrator/delete')
@@ -25630,9 +25716,9 @@ def delete_smart_orchestrator_connection(profile_id: str | None = Form(None), us
     try:
         removed = smart_orchestrator_settings.delete_profile(repository, profile_id or '')
     except ValueError as exc:
-        return RedirectResponse('/application-config?' + urlencode({'error': str(exc)}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
+        return RedirectResponse('/application-config?' + urlencode({'error': str(exc), 'panel': 'smart-orchestrator', 'profile': profile_id or 'new'}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
     repository.try_add_log(user.username, 'smart_orchestrator_connection_deleted', json.dumps({'profile_id': profile_id, 'name': removed}))
-    return RedirectResponse('/application-config?' + urlencode({'notice': f'Smart Orchestrator connection {removed} deleted.'}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
+    return RedirectResponse('/application-config?' + urlencode({'notice': f'Smart Orchestrator connection {removed} deleted.', 'panel': 'smart-orchestrator'}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
 
 
 @app.post('/application-config/smart-orchestrator/test')

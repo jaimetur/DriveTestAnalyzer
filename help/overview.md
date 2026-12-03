@@ -42,7 +42,7 @@ To present the tool to an audience, every presentation of DriveTest Analyzer is 
 
 The header is available throughout the authenticated application.
 
-- **Workspace badge** shows the active workspace and its current disk usage.
+- **Workspace badge** shows the active workspace and its disk usage, measured in the background and kept between restarts (`…` until a new workspace is first measured).
 - **Workspace selector** switches directly to another accessible workspace.
 - **Username button** opens the password-change dialog.
 - **Help Home** is the default page after login.

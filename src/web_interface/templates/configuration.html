@@ -9,8 +9,8 @@
     </div>
   </article>
 
-  {% if notice %}<p class="notice success-notice">{{ notice }}</p>{% endif %}
-  {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+  {% if notice and not notice_panel %}<p class="notice success-notice">{{ notice }}</p>{% endif %}
+  {% if error and not notice_panel %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
 
   <article class="panel configuration-panel" id="application-runtime">
     <div class="section-head">
@@ -220,10 +220,15 @@
       <li><strong>Password:</strong> stored encrypted with a key of this server and never shown. Configuration exports and backups carry it encrypted without the key: restored on another server, enter it again.</li>
       <li><strong>Test Connection:</strong> checks the values of the form, saved or not, step by step (host name, network, encryption, sign-in, database and read access) and says what to change when a step fails. See <a href="/documents/view/help/app-config.md#smart-orchestrator">Smart Orchestrator</a> in the Help.</li>
     </ul>
+    {% if notice_panel == 'smart-orchestrator' %}
+    {% if notice %}<p class="notice success-notice">{{ notice }}</p>{% endif %}
+    {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+    {% endif %}
     {% for profile in smart_orchestrator_profiles + [None] %}
     {% set is_new = profile is none %}
     {% set key = 'new' if is_new else profile.id %}
-    <details class="so-connection" {% if (is_new and not so_count) or (not is_new and so_count == 1) %}open{% endif %}>
+    {% set opened = (open_profile == key) if open_profile else ((is_new and not so_count) or (not is_new and so_count == 1)) %}
+    <details class="so-connection" {% if opened %}open{% endif %}>
       <summary>
         {% if is_new %}<strong>Add Connection</strong>
         {% else %}<strong>{{ profile.name }}</strong><span>{{ profile.host }}:{{ profile.port }} · {{ profile.database }} · {{ profile.username }}</span>{% if profile.is_default %}<span class="pill">Default</span>{% endif %}{% if profile.password_configured and not profile.password_readable %}<span class="pill so-pill-alert">Enter the password again</span>{% endif %}{% endif %}

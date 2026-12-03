@@ -227,11 +227,11 @@ def test_encryption_and_sign_in_failures_have_their_own_hints():
     assert 'Trust Server Certificate' in steps[2]['hint']
 
     def rejected(settings_, database=None):
-        raise LoginFailed("Login failed for user 'tool_reader'.")
+        raise LoginFailed("Login failed for user 'tool_reader'.", None)
 
     steps = connector.diagnose(SETTINGS, connector=rejected, resolver=resolver, opener=opener)
     assert statuses(steps)['tls'] == 'ok' and statuses(steps)['login'] == 'failed' and statuses(steps)['database'] == 'skipped'
-    assert 'user or the password' in steps[3]['hint']
+    assert 'user or the password' in steps[3]['hint'] and steps[3]['detail'] == "Login failed for user 'tool_reader'."
 
 
 def test_a_database_that_does_not_exist_or_cannot_be_read_is_reported():
@@ -261,6 +261,10 @@ def test_admins_save_and_test_connections_without_the_password_ever_leaving_the_
     saved = client.post('/application-config/smart-orchestrator', data=FORM, follow_redirects=False)
     assert saved.status_code == 303 and 'notice=' in saved.headers['location'] and saved.headers['location'].endswith('#smart-orchestrator')
     profile = settings.profiles(core.repository, core.application_config_dir)[0]
+    # The notice shows in the panel of Smart Orchestrator, with the connection saved open.
+    page = client.get(saved.headers['location'].split('#')[0]).text
+    panel = page[page.index('id="smart-orchestrator" data-smart-orchestrator'):]
+    assert 'Smart Orchestrator connection VF3 UK saved.' in panel and '<details class="so-connection" open>' in panel
     page = client.get('/application-config').text
     assert 'id="smart-orchestrator"' in page and 'VFUK_DB_5' in page and SECRET not in page
     assert 'Saved · leave empty to keep it' in page
@@ -305,3 +309,36 @@ def test_only_admins_change_or_test_the_connections(client):
     assert 'id="smart-orchestrator"' in page and 'action="/application-config/smart-orchestrator"' not in page
     assert client.post('/application-config/smart-orchestrator', data=FORM, follow_redirects=False).status_code == 403
     assert client.post('/application-config/smart-orchestrator/test', data=FORM).status_code == 403
+
+
+def test_a_workspace_is_measured_by_one_thread_and_its_last_size_survives_a_restart(tmp_path, monkeypatch):
+    root = tmp_path / 'workspace'
+    root.mkdir()
+    (root / 'data.bin').write_bytes(b'x' * 4096)
+    workspace = type('Workspace', (), {'database_path': root / 'workspace.db'})()
+    walks = []
+    original = core._directory_disk_usage
+
+    def walk(path):
+        walks.append(path)
+        return original(path)
+
+    monkeypatch.setattr(core, '_directory_disk_usage', walk)
+    monkeypatch.setattr(core, '_workspace_size_cache', {})
+    monkeypatch.setattr(core, '_workspace_cache_size_cache', {})
+    monkeypatch.setattr(core, '_workspace_sizes_loaded', True)
+    # Never measured: shown as "…" while one thread measures it, however many pages ask.
+    sizes = [core.workspace_disk_usage(workspace) for _ in range(5)]
+    assert core.workspace_disk_usage(workspace, wait=True) == 4096 and len(walks) == 1
+    assert set(sizes) <= {core.UNKNOWN_SIZE, 4096} and core.format_workspace_size(core.UNKNOWN_SIZE) == '…'
+    # Out of date (files changed): the last size is shown at once and measured again in the background.
+    (root / 'more.bin').write_bytes(b'x' * 4096)
+    core.invalidate_workspace_size_cache(root)
+    assert core.workspace_disk_usage(workspace) == 4096
+    assert core.workspace_disk_usage(workspace, wait=True) == 8192
+    # After a restart the size saved is shown without walking the workspace first.
+    monkeypatch.setattr(core, '_workspace_size_cache', {})
+    monkeypatch.setattr(core, '_workspace_sizes_loaded', False)
+    walks.clear()
+    assert core.workspace_disk_usage(workspace) == 8192
+    core.workspace_disk_usage(workspace, wait=True)

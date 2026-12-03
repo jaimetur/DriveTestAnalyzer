@@ -103,7 +103,9 @@ def _is_tls_error(exc: BaseException) -> bool:
 
 
 def _short(exc: BaseException) -> str:
-    text = ' '.join(str(exc).split()) or type(exc).__name__
+    # (The errors of SQL Server carry their message first: never shown as a tuple of the arguments.)
+    message = exc.args[0] if exc.args and isinstance(exc.args[0], str) else str(exc)
+    text = ' '.join(message.split()) or type(exc).__name__
     return text[:400]
 
 
