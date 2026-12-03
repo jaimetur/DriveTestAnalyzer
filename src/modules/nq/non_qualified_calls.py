@@ -363,6 +363,8 @@ ANALYSIS_CENTER_V51_STATE_KEY = 'nq_analysis_center_v51'
 # once, now below the Scoring Points Lost in its column.
 ANALYSIS_CENTER_V52_STATE_KEY = 'nq_analysis_center_v52'
 ANALYSIS_CENTER_V53_STATE_KEY = 'nq_analysis_center_v53'
+# Version 11 of the DT Analyzer RCA (ticket #226): its default rules moved, added and changed in the rules of a workspace.
+ANALYSIS_CENTER_V54_STATE_KEY = 'nq_analysis_center_v54'
 V53_SHOWN_COLUMNS = ('repeated_issue',)
 V50_FORMER_CLOSED_RULES = (
     {'status': 'Closed', 'conditions': [{'field': 'implementation_status', 'op': 'in', 'values': ['Implemented']}]},
@@ -387,7 +389,7 @@ DTA_ERICSSON_STATE_KEY = 'nq_dta_rca_ericsson'
 DTA_ERICSSON_MAX_PENDING = 900
 # Set once the tables and columns of this version exist, so the requests check the schema without writing.
 SCHEMA_STATE_KEY = 'nq_calls_schema'
-SCHEMA_VERSION = '2026-11-30.2'
+SCHEMA_VERSION = '2026-12-03.1'
 # Set once the calls removed in a newer CDR were worked out for the calls indexed before them (ticket #211).
 REMOVED_STATE_KEY = 'nq_removed_calls'
 # Indexed call fields that the suggestion rule can read, with their labels.
@@ -1131,6 +1133,11 @@ def ensure_nq_tables(task_repository: Any) -> None:
                 _store_fields(task_repository, nq_catalog.normalize_fields(fields, {field['key']: field for field in list_fields(task_repository)},
                                                                            CATALOG_CALL_FIELDS))
         task_repository.set_workspace_state(ANALYSIS_CENTER_V53_STATE_KEY, '1')
+    if not task_repository.get_workspace_state(ANALYSIS_CENTER_V54_STATE_KEY):
+        nq_dta_rca.move_default_rules(task_repository, 11)
+        nq_dta_rca.add_new_default_rules(task_repository, 11)
+        nq_dta_rca.renew_changed_default_rules(task_repository, 11)
+        task_repository.set_workspace_state(ANALYSIS_CENTER_V54_STATE_KEY, '1')
     task_repository.set_workspace_state(SCHEMA_STATE_KEY, SCHEMA_VERSION)
 
 

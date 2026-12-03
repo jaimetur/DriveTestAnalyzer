@@ -41,7 +41,7 @@
       "image": "slide-06.png",
       "section": "How it works",
       "title": "The first rule that holds decides",
-      "notes": "The rules are tried from top to bottom and the first one of the service of the call whose conditions hold decides. They are grouped in blocks: what the provider reports outside the radio and the lack of resources, the network around the call, the radio of the failed side and then of the other side of a voice call (from its Layer3 Log, else its Ericsson RCA), the identity, core, IMS and paging causes the provider reports, what its Layer3 Logs show, the radio, handovers and the radio link, the coverage and interference the provider reports, the service, and Not identified for the rest. The order matters: a broad rule high in the list hides those below it."
+      "notes": "The rules are tried from top to bottom and the first one of the service of the call whose conditions hold decides. They are grouped in blocks: the device, the lack of resources and a UE attached to a foreign network, the network around the call, the radio of the failed side and then of the other side of a voice call (from its Layer3 Log, else its Ericsson RCA), what its Layer3 Logs show, the radio of the call, handovers, the coverage and interference the provider reports, then the core, identity, IMS, paging, authentication and radio link causes the provider reports (a poor radio brings them about more often than they cause it), the service, and Not identified for the rest. The order matters: a broad rule high in the list hides those below it."
     },
     {
       "id": "resources",
@@ -62,14 +62,14 @@
       "image": "slide-09.png",
       "section": "Root causes",
       "title": "What the Network Inventory reveals",
-      "notes": "A coverage hole: the nearest site of the networks serving the operator is beyond one and a half times its own ISD, with weak coverage or no radio. Overshooting: the serving site is beyond twice its ISD and one kilometre, with interference or weak coverage. A PCI collision: a cell within two kilometres shares the technology, PCI and channel of a cell of the call. Cells out of service: cells of its sites are locked, halted or disabled while its radio suffered. The Failure Map of the call uses the same criteria."
+      "notes": "A coverage hole: the nearest site of the networks serving the operator is beyond one and a half times its own ISD, with weak coverage or no radio. Overshooting: the serving site is beyond twice its ISD and one kilometre: with weak coverage it is coverage served from a far site, else with interference it is overshooting. A PCI collision: a cell within two kilometres shares the technology, PCI and channel of a cell of the call. Cells out of service: cells of its sites are locked, halted or disabled while its radio suffered. The Failure Map of the call uses the same criteria."
     },
     {
       "id": "radio",
       "image": "slide-10.png",
       "section": "Root causes",
       "title": "From the air interface to the server",
-      "notes": "The radio rules use the levels of Network Insights: coverage below −110 dBm, interference below 0 dB, no dominant cell below −15 dB of RSRQ, a BLER above 10 % and the uplink at its maximum power. Ping-pong handovers are the call going back to a cell right after leaving it. The service rules come once the radio is not the cause, down to the Voice failures with good radio, a potential end-to-end issue."
+      "notes": "The radio rules use the levels of Network Insights: coverage below −110 dBm, interference below 0 dB, no dominant cell below −15 dB of RSRQ, a BLER above 20 % with a SINR below 3 dB, and the uplink at its maximum power with a SINR of 0 dB or more. Ping-pong handovers are the call going back to a cell right after leaving it. The service rules come once the radio is not the cause, down to the Voice failures with good radio, a potential end-to-end issue."
     },
     {
       "id": "evidence",

@@ -33,6 +33,72 @@ def test_every_default_rule_is_valid_and_gives_a_domain_of_the_default_catalog()
     assert rules[-1]['name'] == 'Not identified' and not rules[-1]['conditions']
 
 
+def v10_default_rules() -> list[dict]:
+    """The default rules as engine 10 had them, before ticket #226 moved, added and changed some of them."""
+    former = {key: [{'input': item, 'op': op, 'value': value} for item, op, value in conditions]
+              for key, conditions in nq_dta_rca.CHANGED_RULES[11].items()}
+    rules = [{**rule, 'conditions': former.get(rule['key'], rule['conditions'])} for rule in nq_dta_rca.default_rules()
+             if rule['key'] not in nq_dta_rca.ADDED_RULES[11]]
+
+    def move(block, after):
+        taken = sorted((rule for rule in rules if rule['key'] in block), key=lambda rule: block.index(rule['key']))
+        rules[:] = [rule for rule in rules if rule['key'] not in block]
+        place = [rule['key'] for rule in rules].index(after) + 1
+        rules[place:place] = taken
+    move(('radio-link',), 'handover')
+    move(('authentication',), 'access-rejected')
+    move(nq_dta_rca.TEXT_RULE_KEYS, nq_dta_rca.SIDE_RULE_KEYS[-1])
+    return rules
+
+
+def test_workspaces_with_the_rules_of_engine_10_take_those_of_ticket_226_and_keep_their_own_changes(client, tmp_path):
+    setup_calls(client, tmp_path)
+    former = v10_default_rules()
+    # An admin's own threshold is kept.
+    mine = next(rule for rule in former if rule['key'] == 'lte-bler')
+    mine['conditions'] = [{'input': 'lte_bler', 'op': 'gt', 'value': 15}]
+    core.repository.set_workspace_state(nq_dta_rca.RULES_STATE_KEY, json.dumps(former))
+    core.repository.set_workspace_state(nq.ANALYSIS_CENTER_V54_STATE_KEY, '')
+    core.repository.set_workspace_state(nq.SCHEMA_STATE_KEY, '')
+    nq.ensure_nq_tables(core.repository)
+    loaded = nq_dta_rca.load_rules(core.repository)
+    defaults = nq_dta_rca.default_rules()
+    assert [rule['key'] for rule in loaded] == [rule['key'] for rule in defaults]
+    assert [rule['key'] for rule in loaded if rule != next(item for item in defaults if item['key'] == rule['key'])] == ['lte-bler']
+    assert next(rule for rule in loaded if rule['key'] == 'lte-bler')['conditions'] == [{'input': 'lte_bler', 'op': 'gt', 'value': 15}]
+    messages = [json.loads(row['details'])['message'] for row in core.repository.list_logs(limit=50) if row['action'] == 'nq_dta_rca_rules']
+    assert {'Default rules of the DT Analyzer RCA moved in the rules of the workspace.',
+            'New default rules of the DT Analyzer RCA added to the rules of the workspace.',
+            'Default rules of the DT Analyzer RCA renewed in the rules of the workspace.'} <= set(messages)
+
+
+def test_the_radio_comes_before_what_the_provider_reports_outside_it():
+    # A UE attached to a foreign network near a border: interference, not authentication.
+    foreign = {'failure_classification': 'AAA Problems', 'failure_category': 'Authentication/Authorization Failure',
+               'failure_comment': 'UE accepted Attach but with MCC/MNC from Three Ireland'}
+    assert evaluate(foreign, {})['rule_key'] == 'foreign-network'
+    assert evaluate({**foreign, 'failure_comment': ''}, {})['rule_key'] == 'authentication'
+    # Paging not received in poor coverage is coverage; with good radio, paging.
+    paging = {'service': 'voice', 'failure_comment': 'Paging Not Received on MT'}
+    assert evaluate(paging, {'lte_rsrp': -118.0})['rule_key'] == 'lte-coverage'
+    assert evaluate(paging, {'lte_rsrp': -85.0, 'lte_sinr': 10.0})['rule_key'] == 'paging'
+    # A TAU reject with cause #9 is a TAU reject; a bare "RRC" is no radio link failure.
+    tau = {'failure_comment': 'Tracking area update reject Cause: UE identity cannot be derived by the network (9)'}
+    assert evaluate(tau, {})['rule_key'] == 'tracking-area-update'
+    assert evaluate({'failure_comment': 'MT is paged and initiates RRC'}, {})['rule_key'] != 'radio-link'
+    # A weak NR leg with a low SINR is interference; a high BLER with a good SINR is not the radio link.
+    assert evaluate({}, {'nr_rsrp': -117.0, 'nr_sinr': -3.6, 'lte_rsrp': -82.0, 'lte_sinr': 19.0})['rule_key'] == 'nr-interference'
+    assert evaluate({}, {'nr_rsrp': -117.0, 'nr_sinr': 2.0})['rule_key'] == 'nr-coverage'
+    assert evaluate({'service': 'data'}, {'lte_bler': 25.0, 'lte_sinr': 9.0, 'lte_rsrp': -82.0})['rule_key'] != 'lte-bler'
+    assert evaluate({'service': 'data'}, {'lte_bler': 25.0, 'lte_sinr': 1.0, 'lte_rsrp': -82.0})['rule_key'] == 'lte-bler'
+    # The UE at maximum power with a negative SINR is interference.
+    assert evaluate({}, {'lte_tx_power': 23.0, 'lte_rsrp': -104.0, 'lte_sinr': -3.0})['rule_key'] == 'lte-interference'
+    # A call that lost the service is a coverage hole, before the 2G it fell to.
+    found = evaluate({'failure_category': 'Coverage gaps (PLMN lost)', 'failure_subcategory': 'NoService (UE in PLMN CellSearch)'},
+                     {'rat': 'LTE/GSM'})
+    assert (found['rule_key'], found['category'], found['cause']) == ('no-service', 'Coverage', 'Coverage hole (no service)')
+
+
 def test_the_first_rule_that_holds_gives_the_root_cause_with_its_evidence():
     # The radio comes before the service: a DNS failure in poor coverage is a coverage problem.
     dns = {'failure_classification': 'Protocol Problems', 'failure_category': 'DNS', 'failure_subcategory': 'No response from DNS'}
@@ -43,8 +109,11 @@ def test_the_first_rule_that_holds_gives_the_root_cause_with_its_evidence():
     result = evaluate(dns, {'lte_rsrp': -85, 'lte_sinr': 12})
     assert (result['rule'], result['cause'], result['domain']) == ('DNS', 'DNS', 'Protocol')
     assert 'No response from DNS' in result['evidence']
-    # What the provider reports outside the radio comes first, also in poor coverage.
+    # What the provider reports outside the radio comes after the radio (ticket #226): no QCI1 in poor coverage is coverage,
+    # with good radio the QCI1.
     voice = evaluate({'service': 'voice', 'failure_subcategory': 'No QCI1 bearer activation'}, {'lte_rsrp': -120})
+    assert voice['cause'] == 'DL coverage'
+    voice = evaluate({'service': 'voice', 'failure_subcategory': 'No QCI1 bearer activation'}, {'lte_rsrp': -90, 'lte_sinr': 10})
     assert voice['cause'] == 'No QCI1 established'
     # A Voice failure with good radio and nothing else is a potential E2E issue; a Data one is not identified.
     assert evaluate({'service': 'voice', 'result': 'Dropped'}, {'lte_rsrp': -80, 'lte_sinr': 15})['cause'] == 'Potential E2E Issue'
@@ -73,7 +142,7 @@ def test_good_radio_needs_the_radio_measured_and_reported_radio_takes_the_catego
     # Without a Failure Technology, the technology of the call decides.
     assert evaluate({**interference, 'technology': 'NR SA'}, {})['technology'] == '5G - NR'
     coverage = evaluate({'failure_category': 'Coverage gaps (PLMN lost)', 'failure_technology': '5G SA'}, {})
-    assert (coverage['category'], coverage['cause'], coverage['technology']) == ('Coverage', 'DL coverage', '5G - NR')
+    assert (coverage['category'], coverage['cause'], coverage['technology']) == ('Coverage', 'Coverage hole (no service)', '5G - NR')
     uplink = evaluate({'failure_subcategory': 'UL interference problems', 'failure_technology': '4G'}, {})
     assert (uplink['category'], uplink['cause'], uplink['technology']) == ('Interference', 'UL interference', '4G - LTE')
 
@@ -520,9 +589,12 @@ def test_the_network_around_the_call_finds_holes_overshooting_pci_collisions_out
     assert evaluate({}, {'nearest_site_isd_ratio': 2.3})['rule_key'] == 'no-service-hole'
     # Served from beyond twice the inter-site distance of its site: overshooting, in NR alone too; not where sites are far apart.
     far = {'serving_distance': 3.0, 'serving_isd_ratio': 2.5, 'nearest_site_isd_ratio': .4}
-    found = evaluate({}, {**weak, **far})
+    # With interference and a fair signal, overshooting; with a weak signal, coverage served from a far site (ticket #226).
+    found = evaluate({}, {'lte_rsrp': -100.0, 'lte_sinr': 1.0, **far})
     assert (found['rule_key'], found['category'], found['cause'], found['technology']) == (
         'overshooting', 'Interference', 'Overshooting or excessive cell overlap', '4G - LTE')
+    found = evaluate({}, {**weak, **far})
+    assert (found['rule_key'], found['category'], found['cause']) == ('overshooting-coverage', 'Coverage', 'Served from a far site (overshooting)')
     found = evaluate({'failure_technology': '5G SA'}, {'nr_rsrp': -100.0, 'nr_sinr': -2.0, **far})
     assert (found['rule_key'], found['category'], found['technology']) == ('nr-overshooting', 'Interference', '5G - NR')
     assert evaluate({}, {**weak, **far, 'serving_isd_ratio': 1.2})['rule_key'] == 'lte-coverage'
@@ -543,7 +615,7 @@ def test_workspaces_with_rules_of_their_own_take_the_new_default_rules_and_catal
     added = nq_dta_rca.ADDED_RULES[2]
     custom = {'key': 'mine', 'name': 'My rule', 'enabled': True, 'services': [], 'match': 'all',
               'conditions': [{'input': 'failure_text', 'op': 'contains', 'value': 'my failure'}], 'category': 'End-to-End', 'cause': ''}
-    before = [custom, *(rule for rule in nq_dta_rca.default_rules() if rule['key'] not in added)]
+    before = [custom, *(rule for rule in v10_default_rules() if rule['key'] not in added)]
     core.repository.set_workspace_state(nq_dta_rca.RULES_STATE_KEY, json.dumps(before))
     # A former catalog (before ticket #139) without the category and causes V31 adds to it.
     catalog = nq_catalog.legacy_root_catalog()
@@ -557,7 +629,7 @@ def test_workspaces_with_rules_of_their_own_take_the_new_default_rules_and_catal
     keys = [rule['key'] for rule in nq_dta_rca.load_rules(core.repository)]
     # Its own rule stays first; each new rule follows the default rule before it.
     assert keys[0] == 'mine' and set(added) <= set(keys)
-    assert keys[keys.index('l3-no-measurements') + 1:keys.index('authentication')] == ['core-resources', 'access-rejected']
+    assert keys[keys.index('l3-no-measurements') + 1:keys.index('l3-no-measurements') + 3] == ['core-resources', 'access-rejected']
     assert keys[keys.index('timeout') + 1:keys.index('timeout') + 3] == ['nr-cell-load', 'cell-load']
     root = nq.list_root_causes(core.repository)
     causes = {item['name']: item for item in root['causes']}
@@ -724,7 +796,7 @@ def test_workspaces_with_rules_of_their_own_take_the_radio_of_the_sides_in_the_d
     setup_calls(client, tmp_path)
     defaults = nq_dta_rca.default_rules()
     # The rules as the default rules were before engine 8: the network after Session in GSM, the identity after the log rule.
-    former = [rule for rule in defaults if rule['key'] not in nq_dta_rca.SIDE_RULE_KEYS]
+    former = [rule for rule in v10_default_rules() if rule['key'] not in nq_dta_rca.SIDE_RULE_KEYS]
     keys = [rule['key'] for rule in former]
     network = [rule for rule in former if rule['key'] in nq_dta_rca.NETWORK_RULE_KEYS]
     former = [rule for rule in former if rule['key'] not in nq_dta_rca.NETWORK_RULE_KEYS]
@@ -736,6 +808,7 @@ def test_workspaces_with_rules_of_their_own_take_the_radio_of_the_sides_in_the_d
     core.repository.set_workspace_state(nq_dta_rca.RULES_STATE_KEY, json.dumps(former))
     core.repository.set_workspace_state(nq.ANALYSIS_CENTER_V45_STATE_KEY, '')
     core.repository.set_workspace_state(nq.ANALYSIS_CENTER_V46_STATE_KEY, '')
+    core.repository.set_workspace_state(nq.ANALYSIS_CENTER_V54_STATE_KEY, '')
     core.repository.set_workspace_state(nq.SCHEMA_STATE_KEY, '')
     nq.ensure_nq_tables(core.repository)
     assert [rule['key'] for rule in nq_dta_rca.load_rules(core.repository)] == [rule['key'] for rule in defaults]

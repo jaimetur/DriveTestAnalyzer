@@ -1083,7 +1083,7 @@ The **evidence** of each call has a line per subject, so the values of each sour
 
 In the RCA tab, the evidence of the DT Analyzer RCA and of the Ericsson RCA shows a bullet per subject and each side (**UE A**, the caller, MO; **UE B**, the called side, MT) in an indented block, the failed one marked **Failed side**.
 
-**The radio of the sides** (rules 17–38): on the failed side, then on the other side of a voice call, they tell apart weak coverage, a stronger neighbour not handed over to, a weak signal limited by noise, no dominant cell, downlink interference and the UE at high power (uplink coverage or interference). They come after the rejects of the network and the network around the call, and before the identity, core, IMS and paging causes the provider reports: a radio this poor at the failure can bring those about, and the setup of a voice call needs both sides (the QCI1 bearer of the caller waits for the answer of the called side), so a poor radio on the other side explains the failure reported on the failed side. The evidence then also gives the provider's description.
+**The radio of the sides** (rules 17–38): on the failed side, then on the other side of a voice call, they tell apart weak coverage, a stronger neighbour not handed over to, a weak signal limited by noise, no dominant cell, downlink interference and the UE at high power (uplink coverage or interference). They come after the rejects of the network, a UE attached to a foreign network and the network around the call. The core, identity, IMS, paging, authentication and radio link failure causes the provider reports come after every radio rule and the coverage and interference the provider reports: a poor radio at the failure brings those about more often than they cause it (the analysts mostly chose Coverage or Interference for them), and the setup of a voice call needs both sides (the QCI1 bearer of the caller waits for the answer of the called side), so a poor radio on the other side explains the failure reported on the failed side. The evidence then also gives the provider's description.
 
 > [!NOTE]
 > The averages of the whole call and the radio the logs measured before the failure can differ by several dB: they cover different periods, and the provider's comment may give the NR leg of an EN-DC call while the Ericsson RCA gives the LTE PCell.
@@ -1102,7 +1102,7 @@ With a Network Inventory of the networks that serve the operator of the call ([S
 
 **Inter-site distance (ISD):** a city site serves a few hundred metres, a rural or road site several kilometres, so distances are compared with the ISD of the site: the mean distance to its 3 nearest sites in service of the same network, from the positions of the newest snapshot of the Network Inventory. It needs neither neighbour lists (the inventories lack them) nor Timing Advance (the CDRs lack it). A site without other sites of its network within 40 km has no ISD, so no rule reads its distance. For example, the urban sites of a UK network are about 1 km apart and the rural ones about 3.4 km.
 
-- **Overshooting:** the serving site is at least **twice its ISD** (and 1 km) from where the call ended, with interference (SINR below 3 dB) or weak coverage (RSRP below −105 dBm). The evidence names the serving site and the nearest one, a hint of a missing neighbour.
+- **Overshooting:** the serving site is at least **twice its ISD** (and 1 km) from where the call ended: with weak coverage (RSRP below −105 dBm) it is **Coverage · Served from a far site**, else with interference (SINR below 3 dB) **Interference · Overshooting**. The evidence names the serving site and the nearest one, a hint of a missing neighbour.
 - **Coverage hole:** the nearest serving site in service is at least **1.5 times its own ISD** away, with weak coverage (RSRP below −110 dBm) or no radio measured: no cell covers the place.
 - **PCI collision:** a cell within 2 km has the technology, PCI and channel of a cell of the call, with interference.
 - **Cells out of service:** cells of the sites of the call are locked, halted or disabled in the inventory, with weak coverage or interference.
@@ -1143,20 +1143,20 @@ The default rules of the DT Analyzer RCA, in the order they are tried. *All* rul
 
 | # | Rule | Services | When | Root Category · Root Cause (Root Technology) |
 | --- | --- | --- | --- | --- |
-| | **What the provider reports outside the radio, and the lack of resources** | | | |
+| | **What the provider reports of the device and a foreign network, and the lack of resources** | | | |
 | 1 | Device or test setup | All | Failure description contains `modem`, `device`, `test setup`, `ue crash`, `at command`, `script error`, `battery` | Device & Test Setup · Device or test setup |
 | 2 | No measurements in the drivetest log | All | Records without measurements (log) ≥ 1 and LTE RSRP at the failure (log) is empty and NR RSRP at the failure (log) is empty | Device & Test Setup · No measurements in the log |
 | 3 | Insufficient resources of the core | All | Failure description contains `insufficient resources`, `service reject+congestion` | Session & Mobility Management · Insufficient resources |
 | 4 | Access rejected by the network | All | Signalling events contains `rrcconnectionreject`, `rrcreject`, `immediate assignment reject` or Failure description contains `rrc connection reject` or Signalling before the failure (log) contains `rrcconnectionreject`, `rrcreject` | Capacity · Access rejected (no resources) |
-| 5 | Authentication or registration rejected | All | Failure description contains `authentication`, `authorization`, `registration reject`, `attach reject`, `pdu session establishment reject` or Signalling before the failure (log) contains `authentication reject`, `registration reject`, `attach reject`, `pdu session establishment reject` | Registration & Authentication · Authentication/Authorization |
+| 5 | Attached to a foreign network | All | Failure description contains `wrong network`, `wrong plmn`, `foreign plmn`, `foreign network`, `mcc/mnc from` | Interference · DL interference |
 | | **The network around the call (Network Inventory)** | | | |
 | 6 | Cells out of service on its sites | All | Cells out of service on its sites ≥ 1 and RSRP at the failure < −105 dBm | Network Operations · Cell/Site Outage |
 | 7 | Cells out of service on its sites with interference | All | Cells out of service on its sites ≥ 1 and SINR at the failure < 3 dB | Network Operations · Cell/Site Outage |
 | 8 | NR coverage hole | All | Nearest site distance / its ISD ≥ 1.5 × and NR RSRP (average) < −110 dBm, in NR alone | Coverage · Large distance to the nearest site (5G - NR) |
 | 9 | Coverage hole | All | Nearest site distance / its ISD ≥ 1.5 × and LTE RSRP (average) < −110 dBm | Coverage · Large distance to the nearest site (4G - LTE) |
 | 10 | Coverage hole without service | All | Nearest site distance / its ISD ≥ 1.5 × and Radio measured is empty | Coverage · Coverage hole (no service) |
-| 11 | NR overshooting | All | Serving site distance / its ISD ≥ 2 × and Serving site distance ≥ 1 km and NR SINR (average) < 3 dB, in NR alone | Interference · Overshooting or excessive cell overlap (5G - NR) |
-| 12 | Overshooting | All | Serving site distance / its ISD ≥ 2 × and Serving site distance ≥ 1 km and LTE SINR (average) < 3 dB | Interference · Overshooting or excessive cell overlap (4G - LTE) |
+| 11 | NR overshooting | All | Serving site distance / its ISD ≥ 2 × and Serving site distance ≥ 1 km and NR SINR (average) < 3 dB and NR RSRP (average) ≥ −105 dBm, in NR alone | Interference · Overshooting or excessive cell overlap (5G - NR) |
+| 12 | Overshooting | All | Serving site distance / its ISD ≥ 2 × and Serving site distance ≥ 1 km and LTE SINR (average) < 3 dB and LTE RSRP (average) ≥ −105 dBm | Interference · Overshooting or excessive cell overlap (4G - LTE) |
 | 13 | NR overshooting with weak coverage | All | Serving site distance / its ISD ≥ 2 × and Serving site distance ≥ 1 km and NR RSRP (average) < −105 dBm, in NR alone | Coverage · Served from a far site (overshooting) (5G - NR) |
 | 14 | Overshooting with weak coverage | All | Serving site distance / its ISD ≥ 2 × and Serving site distance ≥ 1 km and LTE RSRP (average) < −105 dBm | Coverage · Served from a far site (overshooting) (4G - LTE) |
 | 15 | NR PCI collision | All | PCI collisions around ≥ 1 and NR SINR (average) < 3 dB, in NR alone | Interference · PCI Collision/PCI MOD 3 Collision (5G - NR) |
@@ -1184,74 +1184,76 @@ The default rules of the DT Analyzer RCA, in the order they are tried. *All* rul
 | 36 | Weak NR signal with a low SINR on the other side | Voice, Speech | NR RSRP of the other side < −105 dBm and NR SINR of the other side < 0 dB | Coverage · Weak signal with low SINR (5G - NR) |
 | 37 | No dominant NR cell on the other side | Voice, Speech | NR SINR of the other side < 0 dB and Strongest NR neighbour above the PCell of the other side ≥ −3 dB and NR RSRP of the other side ≥ −105 dBm | Interference · Lack of dominant cell (5G - NR) |
 | 38 | NR interference on the other side | Voice, Speech | NR SINR of the other side < 0 dB and NR RSRP of the other side ≥ −105 dBm | Interference · DL interference (5G - NR) |
-| | **The causes the provider reports that a poor radio can also bring about (identity, core, IMS, paging)** | | | |
-| 39 | Subscriber identity | All | Failure description contains `imsi`, `ue identity cannot be derived` | Registration & Authentication · Subscriber identity (IMSI) |
-| 40 | Tracking area update | All | Failure description contains `tracking area update` or Signalling before the failure (log) contains `tracking area update reject` | Session & Mobility Management · TAU reject |
-| 41 | Bearer deactivated by the network | All | Failure description contains `bearer deactivation`, `deregistered`, `detach request` | Session & Mobility Management · EPS bearer deactivation |
-| 42 | No QCI1 bearer for the call | Voice, Speech | Failure description contains `qci1`, `qci 1` | Voice Core (IMS) · No QCI1 established |
-| 43 | VoLTE or IMS core | Voice, Speech | Failure description contains `volte core`, `ims core`, `ims registration`, `sip`, `server internal error` or SIP error (log) ≥ 400 | Voice Core (IMS) · VoLTE core |
-| 44 | EPS fallback | Voice, Speech | Failure description contains `epsfb`, `eps fallback` | Fallback & Legacy · EPS fallback failure |
-| 45 | Paging | All | Failure description contains `paging` | Radio Signalling · Paging |
-| 46 | Session in GSM | All | Failure description contains `session in gsm` | Fallback & Legacy · WhatsApp session in GSM |
 | | **What its Layer3 Logs show at the failure (calls with a log only)** | | | |
-| 47 | SCG failure with weak NR coverage (drivetest log) | All | SCG failures before the failure (log) ≥ 1 and NR RSRP at the failure (log) < −110 dBm | Coverage · DL coverage (5G - NR) |
-| 48 | Re-establishment with weak LTE coverage (drivetest log) | All | RRC re-establishments before the failure (log) ≥ 1 and LTE RSRP at the failure (log) < −110 dBm | Coverage · DL coverage (4G - LTE) |
-| 49 | Stronger neighbour without a handover (drivetest log) | All | Neighbour of the serving channel above the serving cell (log) ≥ 6 dB and Seconds a neighbour was 3 dB above the serving cell (log) ≥ 3 s and Handovers before the failure (log) = 0 | Mobility · Missing or late handover (4G - LTE) |
-| 50 | Weak LTE coverage at the failure (drivetest log) | All | LTE RSRP at the failure (log) < −115 dBm | Coverage · DL coverage (4G - LTE) |
-| 51 | Weak NR coverage at the failure (drivetest log) | All | NR RSRP at the failure (log) < −115 dBm and RAN Configuration at the failure (log) contains `5g sa` | Coverage · DL coverage (5G - NR) |
-| 52 | UE at maximum power before the failure (drivetest log) | All | UE Tx Power from 22 dBm before the failure (log) ≥ 50 % and LTE RSRP at the failure (log) < −100 dBm | Coverage · UL coverage (UE at maximum power) (4G - LTE) |
-| 53 | LTE interference at the failure (drivetest log) | All | LTE SINR at the failure (log) < −3 dB and LTE RSRP at the failure (log) ≥ −105 dBm | Interference · DL interference (4G - LTE) |
-| 54 | NR interference at the failure (drivetest log) | All | NR SINR at the failure (log) < −3 dB and NR RSRP at the failure (log) ≥ −105 dBm and RAN Configuration at the failure (log) contains `5g` | Interference · DL interference (5G - NR) |
-| 55 | SCG failure before the failure (drivetest log) | All | SCG failures before the failure (log) ≥ 1 | Mobility · SCG failure (5G - NR) |
-| 56 | RRC re-establishment before the failure (drivetest log) | All | RRC re-establishments before the failure (log) ≥ 1 | Radio Signalling · Radio link failure |
-| 57 | High LTE BLER before the failure (drivetest log) | All | LTE BLER before the failure (log) > 30 % | Radio Link Quality · High DL BLER (4G - LTE) |
-| 58 | High NR BLER before the failure (drivetest log) | All | NR BLER before the failure (log) > 30 % | Radio Link Quality · High DL BLER (5G - NR) |
+| 39 | SCG failure with weak NR coverage (drivetest log) | All | SCG failures before the failure (log) ≥ 1 and NR RSRP at the failure (log) < −110 dBm | Coverage · DL coverage (5G - NR) |
+| 40 | Re-establishment with weak LTE coverage (drivetest log) | All | RRC re-establishments before the failure (log) ≥ 1 and LTE RSRP at the failure (log) < −110 dBm | Coverage · DL coverage (4G - LTE) |
+| 41 | Stronger neighbour without a handover (drivetest log) | All | Neighbour of the serving channel above the serving cell (log) ≥ 6 dB and Seconds a neighbour was 3 dB above the serving cell (log) ≥ 3 s and Handovers before the failure (log) = 0 | Mobility · Missing or late handover (4G - LTE) |
+| 42 | Weak LTE coverage at the failure (drivetest log) | All | LTE RSRP at the failure (log) < −115 dBm | Coverage · DL coverage (4G - LTE) |
+| 43 | Weak NR coverage at the failure (drivetest log) | All | NR RSRP at the failure (log) < −115 dBm and RAN Configuration at the failure (log) contains `5g sa` | Coverage · DL coverage (5G - NR) |
+| 44 | UE at maximum power before the failure (drivetest log) | All | UE Tx Power from 22 dBm before the failure (log) ≥ 50 % and LTE RSRP at the failure (log) < −100 dBm | Coverage · UL coverage (UE at maximum power) (4G - LTE) |
+| 45 | LTE interference at the failure (drivetest log) | All | LTE SINR at the failure (log) < −3 dB and LTE RSRP at the failure (log) ≥ −105 dBm | Interference · DL interference (4G - LTE) |
+| 46 | NR interference at the failure (drivetest log) | All | NR SINR at the failure (log) < −3 dB and NR RSRP at the failure (log) ≥ −105 dBm and RAN Configuration at the failure (log) contains `5g` | Interference · DL interference (5G - NR) |
+| 47 | SCG failure before the failure (drivetest log) | All | SCG failures before the failure (log) ≥ 1 | Mobility · SCG failure (5G - NR) |
+| 48 | RRC re-establishment before the failure (drivetest log) | All | RRC re-establishments before the failure (log) ≥ 1 | Radio Signalling · Radio link failure |
+| 49 | High LTE BLER before the failure (drivetest log) | All | LTE BLER before the failure (log) > 30 % | Radio Link Quality · High DL BLER (4G - LTE) |
+| 50 | High NR BLER before the failure (drivetest log) | All | NR BLER before the failure (log) > 30 % | Radio Link Quality · High DL BLER (5G - NR) |
 | | **The radio of the call** | | | |
-| 59 | Poor LTE coverage | All | LTE RSRP (average) < −110 dBm | Coverage · DL coverage (4G - LTE) |
-| 60 | Poor NR coverage | All | NR RSRP (average) < −110 dBm | Coverage · DL coverage (5G - NR) |
-| 61 | LTE uplink at maximum power | All | LTE transmit power (maximum) ≥ 23 dBm and LTE RSRP (average) < −100 dBm | Coverage · UL coverage (UE at maximum power) (4G - LTE) |
-| 62 | LTE downlink interference | All | LTE SINR (average) < 0 dB | Interference · DL interference (4G - LTE) |
-| 63 | NR downlink interference | All | NR SINR (average) < 0 dB | Interference · DL interference (5G - NR) |
-| 64 | No dominant LTE cell | All | LTE RSRQ (average) < −15 dB | Interference · Lack of dominant cell (4G - LTE) |
-| 65 | Poor LTE coverage of the B side | Voice, Speech | B side LTE RSRP (average) < −110 dBm | Coverage · DL coverage (4G - LTE) |
-| 66 | Poor NR coverage of the B side | Voice, Speech | B side NR RSRP (average) < −110 dBm | Coverage · DL coverage (5G - NR) |
-| 67 | LTE interference on the B side | Voice, Speech | B side LTE SINR (average) < 0 dB | Interference · DL interference (4G - LTE) |
-| 68 | Fallback to 2G or 3G | All | Technologies used contains `gsm`, `umts`, `wcdma`, `hspa`, `2g`, `3g` | Mobility · Inter-RAT transition |
-| 69 | High LTE BLER | All | LTE BLER > 10 % | Radio Link Quality · High DL BLER (4G - LTE) |
-| 70 | High NR BLER | All | NR BLER > 10 % | Radio Link Quality · High DL BLER (5G - NR) |
-| | **Its handovers and the radio link** | | | |
-| 71 | NR ping-pong handovers | All | Ping-pong handovers ≥ 1, in NR alone | Mobility · Ping-pong handover (5G - NR) |
-| 72 | Ping-pong handovers | All | Ping-pong handovers ≥ 1 | Mobility · Ping-pong handover (4G - LTE) |
-| 73 | NR handover failure | All | Failure description contains `handover` and Failure Technology contains `5g`, `nr` | Mobility · Handover failure (5G - NR) |
-| 74 | Handover failure | All | Failure description contains `handover` or Signalling before the failure (log) contains `handover failure` | Mobility · Handover failure (4G - LTE) |
-| 75 | Radio link failure | All | Failure description contains `radio link failure`, `t310`, `reestablishment`, `random access`, `rach`, `scg failure`, `scgfailure`, `rrc` or Signalling before the failure (log) contains `radio link failure`, `rlf` | Radio Signalling · Radio link failure |
-| 76 | Inter-RAT transition | All | Failure description contains `inter-rat`, `irat`, `redirection`, `4g -> 5g`, `5g -> 4g` or Inter-RAT moves before the failure (log) ≥ 1 | Mobility · Inter-RAT transition |
+| 51 | Poor LTE coverage | All | LTE RSRP (average) < −110 dBm | Coverage · DL coverage (4G - LTE) |
+| 52 | Poor NR coverage | All | NR RSRP (average) < −110 dBm and NR SINR (average) ≥ 0 dB | Coverage · DL coverage (5G - NR) |
+| 53 | LTE uplink at maximum power | All | LTE transmit power (maximum) ≥ 23 dBm and LTE RSRP (average) < −100 dBm and LTE SINR (average) ≥ 0 dB | Coverage · UL coverage (UE at maximum power) (4G - LTE) |
+| 54 | LTE downlink interference | All | LTE SINR (average) < 0 dB | Interference · DL interference (4G - LTE) |
+| 55 | NR downlink interference | All | NR SINR (average) < 0 dB | Interference · DL interference (5G - NR) |
+| 56 | No dominant LTE cell | All | LTE RSRQ (average) < −15 dB | Interference · Lack of dominant cell (4G - LTE) |
+| 57 | Poor LTE coverage of the B side | Voice, Speech | B side LTE RSRP (average) < −110 dBm | Coverage · DL coverage (4G - LTE) |
+| 58 | Poor NR coverage of the B side | Voice, Speech | B side NR RSRP (average) < −110 dBm | Coverage · DL coverage (5G - NR) |
+| 59 | LTE interference on the B side | Voice, Speech | B side LTE SINR (average) < 0 dB | Interference · DL interference (4G - LTE) |
+| 60 | No service (PLMN lost) | All | Failure description contains `no service`, `noservice`, `plmn lost`, `plmn cellsearch` | Coverage · Coverage hole (no service) |
+| 61 | Fallback to 2G or 3G | All | Technologies used contains `gsm`, `umts`, `wcdma`, `hspa`, `2g`, `3g` | Mobility · Inter-RAT transition |
+| 62 | High LTE BLER | All | LTE BLER > 20 % and LTE SINR (average) < 3 dB | Radio Link Quality · High DL BLER (4G - LTE) |
+| 63 | High NR BLER | All | NR BLER > 20 % and NR SINR (average) < 3 dB | Radio Link Quality · High DL BLER (5G - NR) |
+| | **Its handovers** | | | |
+| 64 | NR ping-pong handovers | All | Ping-pong handovers ≥ 1, in NR alone | Mobility · Ping-pong handover (5G - NR) |
+| 65 | Ping-pong handovers | All | Ping-pong handovers ≥ 1 | Mobility · Ping-pong handover (4G - LTE) |
+| 66 | NR handover failure | All | Failure description contains `handover` and Failure Technology contains `5g`, `nr` | Mobility · Handover failure (5G - NR) |
+| 67 | Handover failure | All | Failure description contains `handover` or Signalling before the failure (log) contains `handover failure` | Mobility · Handover failure (4G - LTE) |
+| 68 | Inter-RAT transition | All | Failure description contains `inter-rat`, `irat`, `redirection`, `4g -> 5g`, `5g -> 4g` or Inter-RAT moves before the failure (log) ≥ 1 | Mobility · Inter-RAT transition |
 | | **The coverage and interference the provider reports** | | | |
-| 77 | NR coverage reported by the provider | All | Failure description contains `coverage`, `plmn lost`, `no service`, `out of service`, in NR alone | Coverage · DL coverage |
-| 78 | 2G or 3G coverage reported by the provider | All | Failure description contains `coverage`, `plmn lost`, `no service`, `out of service`, in 2G or 3G alone | Coverage · DL coverage |
-| 79 | Coverage reported by the provider | All | Failure description contains `coverage`, `plmn lost`, `no service`, `out of service` | Coverage · DL coverage |
-| 80 | NR uplink interference reported by the provider | All | Failure description contains `ul interference`, `uplink interference`, in NR alone | Interference · UL interference |
-| 81 | Uplink interference reported by the provider | All | Failure description contains `ul interference`, `uplink interference` | Interference · UL interference |
-| 82 | NR interference reported by the provider | All | Failure description contains `interference`, in NR alone | Interference · DL interference |
-| 83 | 2G or 3G interference reported by the provider | All | Failure description contains `interference`, in 2G or 3G alone | Interference · DL interference |
-| 84 | Interference reported by the provider | All | Failure description contains `interference` | Interference · DL interference |
+| 69 | NR coverage reported by the provider | All | Failure description contains `coverage`, `plmn lost`, `no service`, `out of service`, in NR alone | Coverage · DL coverage |
+| 70 | 2G or 3G coverage reported by the provider | All | Failure description contains `coverage`, `plmn lost`, `no service`, `out of service`, in 2G or 3G alone | Coverage · DL coverage |
+| 71 | Coverage reported by the provider | All | Failure description contains `coverage`, `plmn lost`, `no service`, `out of service` | Coverage · DL coverage |
+| 72 | NR uplink interference reported by the provider | All | Failure description contains `ul interference`, `uplink interference`, in NR alone | Interference · UL interference |
+| 73 | Uplink interference reported by the provider | All | Failure description contains `ul interference`, `uplink interference` | Interference · UL interference |
+| 74 | NR interference reported by the provider | All | Failure description contains `interference`, in NR alone | Interference · DL interference |
+| 75 | 2G or 3G interference reported by the provider | All | Failure description contains `interference`, in 2G or 3G alone | Interference · DL interference |
+| 76 | Interference reported by the provider | All | Failure description contains `interference` | Interference · DL interference |
+| | **The causes the provider reports that a poor radio can also bring about (core, identity, IMS, paging, authentication, radio link)** | | | |
+| 77 | Tracking area update | All | Failure description contains `tracking area update` or Signalling before the failure (log) contains `tracking area update reject` | Session & Mobility Management · TAU reject |
+| 78 | Subscriber identity | All | Failure description contains `imsi`, `ue identity cannot be derived` | Registration & Authentication · Subscriber identity (IMSI) |
+| 79 | Bearer deactivated by the network | All | Failure description contains `bearer deactivation`, `deregistered`, `detach request` | Session & Mobility Management · EPS bearer deactivation |
+| 80 | No QCI1 bearer for the call | Voice, Speech | Failure description contains `qci1`, `qci 1` | Voice Core (IMS) · No QCI1 established |
+| 81 | VoLTE or IMS core | Voice, Speech | Failure description contains `volte core`, `ims core`, `ims registration`, `sip`, `server internal error` or SIP error (log) ≥ 400 | Voice Core (IMS) · VoLTE core |
+| 82 | EPS fallback | Voice, Speech | Failure description contains `epsfb`, `eps fallback` | Fallback & Legacy · EPS fallback failure |
+| 83 | Paging | All | Failure description contains `paging` | Radio Signalling · Paging |
+| 84 | Session in GSM | All | Failure description contains `session in gsm` | Fallback & Legacy · WhatsApp session in GSM |
+| 85 | Authentication or registration rejected | All | Failure description contains `authentication`, `authorization`, `registration reject`, `attach reject`, `pdu session establishment reject` or Signalling before the failure (log) contains `authentication reject`, `registration reject`, `attach reject`, `pdu session establishment reject` | Registration & Authentication · Authentication/Authorization |
+| 86 | Radio link failure | All | Failure description contains `radio link failure`, `t310`, `reestablishment`, `random access`, `rach`, `scg failure`, `scgfailure` or Signalling before the failure (log) contains `radio link failure`, `rlf` | Radio Signalling · Radio link failure |
 | | **The service, once the radio is not the cause** | | | |
-| 85 | DNS | Data | Failure description contains `dns` or DNS success < 100 % or DNS time > 1000 ms | Server & Protocol · DNS |
-| 86 | HTTP or server error | Data | Failure description contains `http`, `server error`, `200 ok` | Server & Protocol · HTTP |
-| 87 | TCP connection | Data | Failure description contains `tcp`, `handshake` or TCP round-trip time > 1000 ms | Server & Protocol · TCP connection errors |
-| 88 | No downlink packets | Data | Failure description contains `no dl packets` | Data Transport · No DL packets |
-| 89 | Packet loss | Data | Failure description contains `packet loss`, `no answer to ping`, `retransmission`, `no answer to hello` or Packet loss > 5 % | Data Transport · Packet loss |
-| 90 | High latency | Data | Failure description contains `latency` or Latency (round-trip time) > 150 ms | Data Transport · Latency |
-| 91 | Data transfer timeout | Data | Failure description contains `timeout` | Data Transport · Data transfer timeout |
-| 92 | NR cell short of resource blocks | Data | Result contains `cutoff` and Radio measured is not empty and NR DL resource blocks used < 25 % | Capacity · Cell overload |
-| 93 | Cell short of resource blocks | Data | Result contains `cutoff` and Radio measured is not empty and LTE DL resource blocks used < 25 % | Capacity · Cell overload |
-| 94 | Low throughput reported by the provider | Data | Failure description contains `low throughput` | Capacity · Low throughput |
-| 95 | Low throughput with good radio | Data | Result contains `cutoff` and Radio measured is not empty | Capacity · Low throughput |
-| 96 | RTP packet loss | Speech | RTP packet loss > 5 % | Data Transport · Packet loss |
-| 97 | Voice failure with good radio | Voice, Speech | Radio measured is not empty | End-to-End · Potential E2E Issue |
-| 98 | End-to-end trace required | All | Failure description contains `e2e` | End-to-End · E2E trace required |
+| 87 | DNS | Data | Failure description contains `dns` or DNS success < 100 % or DNS time > 1000 ms | Server & Protocol · DNS |
+| 88 | HTTP or server error | Data | Failure description contains `http`, `server error`, `200 ok` | Server & Protocol · HTTP |
+| 89 | TCP connection | Data | Failure description contains `tcp`, `handshake` or TCP round-trip time > 1000 ms | Server & Protocol · TCP connection errors |
+| 90 | No downlink packets | Data | Failure description contains `no dl packets` | Data Transport · No DL packets |
+| 91 | Packet loss | Data | Failure description contains `packet loss`, `no answer to ping`, `retransmission`, `no answer to hello` or Packet loss > 5 % | Data Transport · Packet loss |
+| 92 | High latency | Data | Failure description contains `latency` or Latency (round-trip time) > 150 ms | Data Transport · Latency |
+| 93 | Data transfer timeout | Data | Failure description contains `timeout` | Data Transport · Data transfer timeout |
+| 94 | NR cell short of resource blocks | Data | Result contains `cutoff` and Radio measured is not empty and NR DL resource blocks used < 25 % | Capacity · Cell overload |
+| 95 | Cell short of resource blocks | Data | Result contains `cutoff` and Radio measured is not empty and LTE DL resource blocks used < 25 % | Capacity · Cell overload |
+| 96 | Low throughput reported by the provider | Data | Failure description contains `low throughput` | Capacity · Low throughput |
+| 97 | Low throughput with good radio | Data | Result contains `cutoff` and Radio measured is not empty | Capacity · Low throughput |
+| 98 | RTP packet loss | Speech | RTP packet loss > 5 % | Data Transport · Packet loss |
+| 99 | Voice failure with good radio | Voice, Speech | Radio measured is not empty | End-to-End · Potential E2E Issue |
+| 100 | End-to-end trace required | All | Failure description contains `e2e` | End-to-End · E2E trace required |
 | | **The calls none of them explains** | | | |
-| 99 | Not identified | All | Every call that reaches it | Indeterminate · Unclear |
+| 101 | Not identified | All | Every call that reaches it | Indeterminate · Unclear |
 
 ### Map Levels
 

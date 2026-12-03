@@ -12,11 +12,13 @@ of service on its sites.
 
 Ordered rules decide: the first enabled rule of the service of the call whose conditions hold (all of them, or any of
 them) gives its Root Category and Root Cause on the Root Cause Catalog of the workspace, their root domain and the
-evidence, the values that matched. The default rules are the same in every workspace: what the provider reports outside
-the radio first (device, subscription, lack of resources, core and IMS) and cells out of service, then the radio of the
-call (coverage holes, overshooting and PCI collisions before the plain coverage and interference), its handovers, then
-the service once the radio is not the cause (a cell short of resource blocks first), and a last rule for the calls none
-of them explains. Admins edit them per workspace (order, conditions,
+evidence, the values that matched. The default rules are the same in every workspace: the device, the lack of resources
+and a UE attached to a foreign network first, then the network around the call and its radio (coverage holes,
+overshooting and PCI collisions before the plain coverage and interference), its handovers and the coverage and
+interference the provider reports, then the failures the provider reports outside the radio (identity, core, IMS,
+paging, authentication and radio link failures), which a poor radio brings about more often than it causes, then the
+service once the radio is not the cause (a cell short of resource blocks first), and a last rule for the calls none of
+them explains. Admins edit them per workspace (order, conditions,
 thresholds, category and cause); they travel with the NQ Calls configuration (export, import, transfers and backups).
 
 non_qualified_calls stores the inputs of every indexed call and calculates the results when the calls are indexed and
@@ -31,7 +33,7 @@ from typing import Any
 
 from src.modules.nq.nq_catalog import canonical_technology, keyword_found, keywords, normalized_text, technology_of
 
-ENGINE_VERSION = 10
+ENGINE_VERSION = 11
 SOURCE_LABEL = 'DT Analyzer RCA'
 RULES_STATE_KEY = 'nq_dta_rca_rules'
 FINGERPRINT_STATE_KEY = 'nq_dta_rca_fingerprint'
@@ -279,11 +281,10 @@ _DEFAULT_RULES: tuple[tuple[str, str, tuple[str, ...], str, tuple[tuple[str, str
      (('signalling_events', 'contains', 'rrcconnectionreject, rrcreject, immediate assignment reject'),
       ('failure_text', 'contains', 'rrc connection reject'), ('l3_signalling', 'contains', 'rrcconnectionreject, rrcreject')),
      'Capacity', 'Access rejected (no resources)', ''),
-    ('authentication', 'Authentication or registration rejected', (), 'any',
-     (('failure_text', 'contains', 'authentication, authorization, registration reject, attach reject, '
-                                   'pdu session establishment reject'),
-      ('l3_signalling', 'contains', 'authentication reject, registration reject, attach reject, pdu session establishment reject')),
-     'Registration & Authentication', 'Authentication/Authorization', ''),
+    # A UE attached to the network of another country or operator (near a border): the radio of that network dominates.
+    ('foreign-network', 'Attached to a foreign network', (), 'any',
+     (('failure_text', 'contains', 'wrong network, wrong plmn, foreign plmn, foreign network, mcc/mnc from'),),
+     'Interference', 'DL interference', ''),
     # Cells of its sites out of service in the Network Inventory, when its radio suffered.
     ('cell-outage', 'Cells out of service on its sites', (), 'all', (('cells_out_of_service', 'ge', 1), ('radio_rsrp', 'lt', -105)),
      'Network Operations', 'Cell/Site Outage', ''),
@@ -299,9 +300,10 @@ _DEFAULT_RULES: tuple[tuple[str, str, tuple[str, ...], str, tuple[tuple[str, str
     ('no-service-hole', 'Coverage hole without service', (), 'all', (('nearest_site_isd_ratio', 'ge', 1.5), ('radio_measured', 'empty', '')),
      'Coverage', 'Coverage hole (no service)', ''),
     ('nr-overshooting', 'NR overshooting', (), 'all',
-     (('serving_isd_ratio', 'ge', 2), ('serving_distance', 'ge', 1), ('nr_sinr', 'lt', 3), *_NR),
+     (('serving_isd_ratio', 'ge', 2), ('serving_distance', 'ge', 1), ('nr_sinr', 'lt', 3), ('nr_rsrp', 'ge', -105), *_NR),
      'Interference', 'Overshooting or excessive cell overlap', 'NR'),
-    ('overshooting', 'Overshooting', (), 'all', (('serving_isd_ratio', 'ge', 2), ('serving_distance', 'ge', 1), ('lte_sinr', 'lt', 3)),
+    ('overshooting', 'Overshooting', (), 'all',
+     (('serving_isd_ratio', 'ge', 2), ('serving_distance', 'ge', 1), ('lte_sinr', 'lt', 3), ('lte_rsrp', 'ge', -105)),
      'Interference', 'Overshooting or excessive cell overlap', 'LTE'),
     ('nr-overshooting-coverage', 'NR overshooting with weak coverage', (), 'all',
      (('serving_isd_ratio', 'ge', 2), ('serving_distance', 'ge', 1), ('nr_rsrp', 'lt', -105), *_NR),
@@ -314,20 +316,6 @@ _DEFAULT_RULES: tuple[tuple[str, str, tuple[str, ...], str, tuple[tuple[str, str
     ('pci-collision', 'PCI collision', (), 'all', (('pci_collisions', 'ge', 1), ('lte_sinr', 'lt', 3)),
      'Interference', 'PCI Collision/PCI MOD 3 Collision', 'LTE'),
     *_SIDE_RULES,
-    ('subscriber-identity', 'Subscriber identity', (), 'any',
-     (('failure_text', 'contains', 'imsi, ue identity cannot be derived'),), 'Registration & Authentication', 'Subscriber identity (IMSI)', ''),
-    ('tracking-area-update', 'Tracking area update', (), 'any',
-     (('failure_text', 'contains', 'tracking area update'), ('l3_signalling', 'contains', 'tracking area update reject')),
-     'Session & Mobility Management', 'TAU reject', ''),
-    ('bearer-deactivation', 'Bearer deactivated by the network', (), 'any',
-     (('failure_text', 'contains', 'bearer deactivation, deregistered, detach request'),), 'Session & Mobility Management', 'EPS bearer deactivation', ''),
-    ('qci1', 'No QCI1 bearer for the call', _VOICE, 'any', (('failure_text', 'contains', 'qci1, qci 1'),), 'Voice Core (IMS)', 'No QCI1 established', ''),
-    ('ims-core', 'VoLTE or IMS core', _VOICE, 'any',
-     (('failure_text', 'contains', 'volte core, ims core, ims registration, sip, server internal error'),
-      ('l3_sip_error', 'ge', 400)), 'Voice Core (IMS)', 'VoLTE core', ''),
-    ('eps-fallback', 'EPS fallback', _VOICE, 'any', (('failure_text', 'contains', 'epsfb, eps fallback'),), 'Fallback & Legacy', 'EPS fallback failure', ''),
-    ('paging', 'Paging', (), 'any', (('failure_text', 'contains', 'paging'),), 'Radio Signalling', 'Paging', ''),
-    ('session-in-gsm', 'Session in GSM', (), 'any', (('failure_text', 'contains', 'session in gsm'),), 'Fallback & Legacy', 'WhatsApp session in GSM', ''),
     # What the Layer3 Logs of the call show at its failure, more precise than the averages of the CDR: the radio of
     # its last seconds and what failed before it (a call without a log goes on to the rules of its CDR).
     ('l3-scg-failure-coverage', 'SCG failure with weak NR coverage (drivetest log)', (), 'all',
@@ -355,8 +343,9 @@ _DEFAULT_RULES: tuple[tuple[str, str, tuple[str, ...], str, tuple[tuple[str, str
     ('l3-nr-bler', 'High NR BLER before the failure (drivetest log)', (), 'all', (('l3_nr_bler', 'gt', 30),), 'Radio Link Quality', 'High DL BLER', 'NR'),
     # The radio of the call: the anchor (LTE) before NR, the A side before the B side.
     ('lte-coverage', 'Poor LTE coverage', (), 'all', (('lte_rsrp', 'lt', -110),), 'Coverage', 'DL coverage', 'LTE'),
-    ('nr-coverage', 'Poor NR coverage', (), 'all', (('nr_rsrp', 'lt', -110),), 'Coverage', 'DL coverage', 'NR'),
-    ('lte-uplink', 'LTE uplink at maximum power', (), 'all', (('lte_tx_power', 'ge', 23), ('lte_rsrp', 'lt', -100)),
+    # A weak NR leg whose SINR is low too is interference (the NR interference rule below).
+    ('nr-coverage', 'Poor NR coverage', (), 'all', (('nr_rsrp', 'lt', -110), ('nr_sinr', 'ge', 0)), 'Coverage', 'DL coverage', 'NR'),
+    ('lte-uplink', 'LTE uplink at maximum power', (), 'all', (('lte_tx_power', 'ge', 23), ('lte_rsrp', 'lt', -100), ('lte_sinr', 'ge', 0)),
      'Coverage', 'UL coverage (UE at maximum power)', 'LTE'),
     ('lte-interference', 'LTE downlink interference', (), 'all', (('lte_sinr', 'lt', 0),), 'Interference', 'DL interference', 'LTE'),
     ('nr-interference', 'NR downlink interference', (), 'all', (('nr_sinr', 'lt', 0),), 'Interference', 'DL interference', 'NR'),
@@ -365,10 +354,14 @@ _DEFAULT_RULES: tuple[tuple[str, str, tuple[str, ...], str, tuple[tuple[str, str
     ('b-nr-coverage', 'Poor NR coverage of the B side', _VOICE, 'all', (('b_nr_rsrp', 'lt', -110),), 'Coverage', 'DL coverage', 'NR'),
     ('b-lte-interference', 'LTE interference on the B side', _VOICE, 'all', (('b_lte_sinr', 'lt', 0),),
      'Interference', 'DL interference', 'LTE'),
+    # A call that lost the service: a coverage hole, before the 2G or 3G it fell to.
+    ('no-service', 'No service (PLMN lost)', (), 'any', (('failure_text', 'contains', 'no service, noservice, plmn lost, plmn cellsearch'),),
+     'Coverage', 'Coverage hole (no service)', ''),
     ('legacy-technology', 'Fallback to 2G or 3G', (), 'any',
      (('rat', 'contains', 'gsm, umts, wcdma, hspa, 2g, 3g'),), 'Mobility', 'Inter-RAT transition', ''),
-    ('lte-bler', 'High LTE BLER', (), 'all', (('lte_bler', 'gt', 10),), 'Radio Link Quality', 'High DL BLER', 'LTE'),
-    ('nr-bler', 'High NR BLER', (), 'all', (('nr_bler', 'gt', 10),), 'Radio Link Quality', 'High DL BLER', 'NR'),
+    # A high BLER with a low SINR: with a good SINR the failure is rarely the radio link (DNS, TCP and packet loss below).
+    ('lte-bler', 'High LTE BLER', (), 'all', (('lte_bler', 'gt', 20), ('lte_sinr', 'lt', 3)), 'Radio Link Quality', 'High DL BLER', 'LTE'),
+    ('nr-bler', 'High NR BLER', (), 'all', (('nr_bler', 'gt', 20), ('nr_sinr', 'lt', 3)), 'Radio Link Quality', 'High DL BLER', 'NR'),
     # Its handovers: back and forth between two cells, then the handover failures.
     ('nr-ping-pong', 'NR ping-pong handovers', (), 'all', (('ping_pong', 'ge', 1), *_NR), 'Mobility', 'Ping-pong handover', 'NR'),
     ('ping-pong', 'Ping-pong handovers', (), 'all', (('ping_pong', 'ge', 1),), 'Mobility', 'Ping-pong handover', 'LTE'),
@@ -376,9 +369,6 @@ _DEFAULT_RULES: tuple[tuple[str, str, tuple[str, ...], str, tuple[tuple[str, str
      (('failure_text', 'contains', 'handover'), ('failure_technology', 'contains', '5g, nr')), 'Mobility', 'Handover failure', 'NR'),
     ('handover', 'Handover failure', (), 'any',
      (('failure_text', 'contains', 'handover'), ('l3_signalling', 'contains', 'handover failure')), 'Mobility', 'Handover failure', 'LTE'),
-    ('radio-link', 'Radio link failure', (), 'any',
-     (('failure_text', 'contains', 'radio link failure, t310, reestablishment, random access, rach, scg failure, scgfailure, rrc'),
-      ('l3_signalling', 'contains', 'radio link failure, rlf')), 'Radio Signalling', 'Radio link failure', ''),
     ('inter-rat', 'Inter-RAT transition', (), 'any',
      (('failure_text', 'contains', 'inter-rat, irat, redirection, 4g -> 5g, 5g -> 4g'), ('l3_irat', 'ge', 1)),
      'Mobility', 'Inter-RAT transition', ''),
@@ -400,6 +390,31 @@ _DEFAULT_RULES: tuple[tuple[str, str, tuple[str, ...], str, tuple[tuple[str, str
      (('failure_text', 'contains', 'interference'), *_LEGACY), 'Interference', 'DL interference', ''),
     ('reported-interference', 'Interference reported by the provider', (), 'any',
      (('failure_text', 'contains', 'interference'),), 'Interference', 'DL interference', ''),
+    # What the provider reports outside the radio (the subscription, the core and IMS, paging) and the radio link failures,
+    # once the radio of the call and what the provider reports of it are not the cause: these failures follow a weak or
+    # interfered radio more often than they cause it.
+    ('tracking-area-update', 'Tracking area update', (), 'any',
+     (('failure_text', 'contains', 'tracking area update'), ('l3_signalling', 'contains', 'tracking area update reject')),
+     'Session & Mobility Management', 'TAU reject', ''),
+    ('subscriber-identity', 'Subscriber identity', (), 'any',
+     (('failure_text', 'contains', 'imsi, ue identity cannot be derived'),), 'Registration & Authentication', 'Subscriber identity (IMSI)', ''),
+    ('bearer-deactivation', 'Bearer deactivated by the network', (), 'any',
+     (('failure_text', 'contains', 'bearer deactivation, deregistered, detach request'),), 'Session & Mobility Management', 'EPS bearer deactivation', ''),
+    ('qci1', 'No QCI1 bearer for the call', _VOICE, 'any', (('failure_text', 'contains', 'qci1, qci 1'),), 'Voice Core (IMS)', 'No QCI1 established', ''),
+    ('ims-core', 'VoLTE or IMS core', _VOICE, 'any',
+     (('failure_text', 'contains', 'volte core, ims core, ims registration, sip, server internal error'),
+      ('l3_sip_error', 'ge', 400)), 'Voice Core (IMS)', 'VoLTE core', ''),
+    ('eps-fallback', 'EPS fallback', _VOICE, 'any', (('failure_text', 'contains', 'epsfb, eps fallback'),), 'Fallback & Legacy', 'EPS fallback failure', ''),
+    ('paging', 'Paging', (), 'any', (('failure_text', 'contains', 'paging'),), 'Radio Signalling', 'Paging', ''),
+    ('session-in-gsm', 'Session in GSM', (), 'any', (('failure_text', 'contains', 'session in gsm'),), 'Fallback & Legacy', 'WhatsApp session in GSM', ''),
+    ('authentication', 'Authentication or registration rejected', (), 'any',
+     (('failure_text', 'contains', 'authentication, authorization, registration reject, attach reject, '
+                                   'pdu session establishment reject'),
+      ('l3_signalling', 'contains', 'authentication reject, registration reject, attach reject, pdu session establishment reject')),
+     'Registration & Authentication', 'Authentication/Authorization', ''),
+    ('radio-link', 'Radio link failure', (), 'any',
+     (('failure_text', 'contains', 'radio link failure, t310, reestablishment, random access, rach, scg failure, scgfailure'),
+      ('l3_signalling', 'contains', 'radio link failure, rlf')), 'Radio Signalling', 'Radio link failure', ''),
     # The service, once the radio is not the cause.
     ('dns', 'DNS', ('data',), 'any',
      (('failure_text', 'contains', 'dns'), ('dns_success', 'lt', 100), ('dns_time', 'gt', 1000)), 'Server & Protocol', 'DNS', ''),
@@ -738,15 +753,39 @@ ADDED_RULES = {
     8: tuple(key for key in SIDE_RULE_KEYS if not key.endswith('-weak-coverage')),
     # A weak signal with a low SINR is coverage, before the lack of dominant cell and the interference.
     9: tuple(key for key in SIDE_RULE_KEYS if key.endswith('-weak-coverage')),
+    # A UE on a foreign network is interference; a call that lost the service a coverage hole.
+    11: ('foreign-network', 'no-service'),
 }
+# The rules of what the provider reports outside the radio that version 11 moved after the radio (ticket #226).
+TEXT_RULE_KEYS = ('subscriber-identity', 'tracking-area-update', 'bearer-deactivation', 'qci1', 'ims-core', 'eps-fallback', 'paging',
+                  'session-in-gsm')
 # The default rules each version of the engine moved: (rules, the rule they followed, the rule they now follow). A
 # workspace whose rules are still together right after the one they followed (as the default rules had them) takes the new
 # place, once, before the new rules of that version are added.
 MOVED_RULES = {8: ((NETWORK_RULE_KEYS, 'session-in-gsm', 'authentication'),
-                   (('subscriber-identity',), 'l3-no-measurements', SIDE_RULE_KEYS[-1]))}
+                   (('subscriber-identity',), 'l3-no-measurements', SIDE_RULE_KEYS[-1])),
+              # What the provider reports outside the radio after the radio and what the provider reports of it, the
+              # tracking area update before the subscriber identity, then the authentication and the radio link failures.
+              11: ((TEXT_RULE_KEYS, SIDE_RULE_KEYS[-1], 'reported-interference'),
+                   (('subscriber-identity',), 'reported-interference', 'tracking-area-update'),
+                   (('authentication',), 'access-rejected', 'session-in-gsm'),
+                   (('radio-link',), 'handover', 'authentication'))}
 # The default rules each version of the engine changed, with their conditions before it: a workspace whose rule is still
 # as it was takes the new conditions, a rule an admin changed is kept as it is.
 CHANGED_RULES = {
+    # Ticket #226: the radio link failures without the bare "rrc"; a weak NR leg with a low SINR, and the UE at maximum
+    # power with a low SINR, are interference; a high BLER needs a low SINR; an overshooting cell with a weak signal is
+    # coverage (the overshooting with weak coverage rules).
+    11: {
+        'radio-link': (('failure_text', 'contains', 'radio link failure, t310, reestablishment, random access, rach, scg failure, '
+                                                    'scgfailure, rrc'), ('l3_signalling', 'contains', 'radio link failure, rlf')),
+        'nr-coverage': (('nr_rsrp', 'lt', -110),),
+        'lte-uplink': (('lte_tx_power', 'ge', 23), ('lte_rsrp', 'lt', -100)),
+        'lte-bler': (('lte_bler', 'gt', 10),),
+        'nr-bler': (('nr_bler', 'gt', 10),),
+        'overshooting': (('serving_isd_ratio', 'ge', 2), ('serving_distance', 'ge', 1), ('lte_sinr', 'lt', 3)),
+        'nr-overshooting': (('serving_isd_ratio', 'ge', 2), ('serving_distance', 'ge', 1), ('nr_sinr', 'lt', 3), *_NR),
+    },
     9: {
         **{f'{prefix}-{tech}-dominance': ((f'{prefix}_{tech}_sinr', 'lt', 0), (f'{prefix}_{tech}_neighbour_delta', 'ge', -3))
            for prefix in ('side', 'peer') for tech in ('lte', 'nr')},
