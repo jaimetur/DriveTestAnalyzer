@@ -483,7 +483,7 @@ The radio logs of Smart Orchestrator, read from its database: each second of the
 
 - **Before:** an admin adds the connection to the database of Smart Orchestrator in [Application Config → Smart Orchestrator](app-config.md#smart-orchestrator).
 - **Enrich with Smart Orchestrator** (admins and super-admins), in the card **Smart Orchestrator Logs**:
-  - **Data CDRs:** the NetCheck Data CDRs whose tests are looked up (they need `JOIN_ID`, `Operator`, `File_Name` and `Test_End_Time`).
+  - **Data CDRs:** the NetCheck Data CDRs whose tests are looked up (they need `JOIN_ID`, `Operator`, `File_Name` and `Test_End_Time`), listed by campaign (newest first): the box of a campaign chooses all its CDRs, and each CDR can be checked or unchecked on its own; the filter finds a campaign or CDR.
   - **Connection:** the database of the campaign (the Default one is chosen first).
   - **Dataset Name:** optional; by default `Smart Orchestrator Logs · <campaign> · <database>`.
   - It runs in the background, with its progress and **Stop** as any dataset; only the log files of those CDRs are read from Smart Orchestrator, read only.

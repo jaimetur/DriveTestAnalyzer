@@ -67,6 +67,8 @@ def test_enrich_with_smart_orchestrator_keeps_each_second_of_the_cdr_tests_with_
     monkeypatch.setattr(pipeline, 'extract', fake_extraction)
     page = client.get('/workspace').text
     assert 'id="smart-orchestrator-logs"' in page and 'Enrich with Smart Orchestrator' in page and 'cdr-data.csv' in page
+    # The Data CDRs are offered by campaign, each campaign with a box that chooses all its CDRs.
+    assert '<strong>2026-Q2</strong><small>1 CDR</small>' in page and f'name="cdr_ids" value="{cdr_id}"' in page
     started = client.post('/workspace/smart-orchestrator/enrich', data={'cdr_ids': [str(cdr_id)]}, follow_redirects=False)
     assert started.status_code == 303 and 'workspace_notice=' in started.headers['location']
     dataset = next(row for row in core.repository.list_datasets() if row['dataset_kind'] == logs.KIND)

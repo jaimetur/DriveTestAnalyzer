@@ -722,11 +722,22 @@
         {% if user.role in ['admin', 'super-admin'] %}
         {% set so_cdrs = datasets | selectattr('dataset_kind', 'equalto', 'data') | selectattr('is_ready') | list %}
         <form class="so-enrich-form" method="post" action="/workspace/smart-orchestrator/enrich" data-so-enrich-form>
-          <label>Data CDRs
-            <select name="cdr_ids" multiple size="1" required data-multiselect-empty-label="Choose the Data CDRs" aria-label="Data CDRs to enrich">
-              {% for cdr in so_cdrs %}<option value="{{ cdr.id }}">{{ cdr.file_name }}{% if cdr.campaign %} · {{ cdr.campaign }}{% endif %}</option>{% endfor %}
-            </select>
-          </label>
+          {# The Data CDRs, by campaign (newest first): a campaign is chosen whole with one click, or its CDRs one by one. #}
+          <div class="so-cdr-picker" data-so-cdr-picker>
+            <span class="so-cdr-picker-label">Data CDRs</span>
+            <details class="so-cdr-picker-list">
+              <summary data-so-cdr-summary>Choose the Data CDRs</summary>
+              <div class="so-cdr-picker-body">
+                {% if so_cdrs %}<input type="search" placeholder="Filter campaigns and CDRs…" aria-label="Filter campaigns and CDRs" data-so-cdr-filter>{% endif %}
+                {% for group in so_cdrs | groupby('campaign', default='') | sort(attribute='grouper', reverse=True) %}
+                <fieldset class="so-cdr-campaign" data-so-campaign-group>
+                  <legend><label><input type="checkbox" data-so-campaign aria-label="Every CDR of {{ group.grouper or 'no campaign' }}"><strong>{{ group.grouper or 'No campaign' }}</strong><small>{{ group.list | length }} CDR{{ '' if group.list | length == 1 else 's' }}</small></label></legend>
+                  {% for cdr in group.list | sort(attribute='file_name') %}<label class="so-cdr-option" data-so-cdr-option><input type="checkbox" name="cdr_ids" value="{{ cdr.id }}" data-so-cdr><span>{{ cdr.file_name }}</span>{% if cdr.nr_mode %}<small>{{ cdr.nr_mode }}</small>{% endif %}</label>{% endfor %}
+                </fieldset>
+                {% else %}<p class="form-note">There is no ready Data CDR in this workspace.</p>{% endfor %}
+              </div>
+            </details>
+          </div>
           <label>Connection
             <select name="profile_id" {% if not so_connections %}disabled{% endif %}>
               {% for connection in so_connections %}<option value="{{ connection.id }}" {% if connection.is_default %}selected{% endif %}>{{ connection.name }} · {{ connection.database }}</option>{% else %}<option value="none">No connection yet</option>{% endfor %}
@@ -2396,4 +2407,51 @@
   // The Auto-calculated Fields are in Workspace Config: links to the panel they had here lead there.
   if (window.location.hash === '#calculated-dimensions') window.location.replace('/workspace-config#auto-calculated-fields');
 </script>{% endif %}
+<script>
+// Enrich with Smart Orchestrator: a campaign checks or unchecks all its CDRs; its box shows when only some are checked.
+(() => {
+  const picker = document.querySelector('[data-so-cdr-picker]');
+  if (!picker) return;
+  const form = picker.closest('form');
+  const summary = picker.querySelector('[data-so-cdr-summary]');
+  const submit = form?.querySelector('button[type="submit"]');
+  const lockedSubmit = submit?.disabled;
+  const refresh = () => {
+    let chosen = 0;
+    picker.querySelectorAll('[data-so-campaign-group]').forEach((group) => {
+      const boxes = [...group.querySelectorAll('[data-so-cdr]')];
+      const checked = boxes.filter((box) => box.checked).length;
+      chosen += checked;
+      const campaign = group.querySelector('[data-so-campaign]');
+      campaign.checked = checked > 0 && checked === boxes.length;
+      campaign.indeterminate = checked > 0 && checked < boxes.length;
+    });
+    const campaigns = [...picker.querySelectorAll('[data-so-campaign-group]')].filter((group) => group.querySelector('[data-so-cdr]:checked')).length;
+    summary.textContent = chosen ? `${chosen} CDR${chosen === 1 ? '' : 's'} chosen of ${campaigns} campaign${campaigns === 1 ? '' : 's'}` : 'Choose the Data CDRs';
+    if (submit && !lockedSubmit) submit.disabled = !chosen;
+  };
+  picker.addEventListener('change', (event) => {
+    const campaign = event.target.closest('[data-so-campaign]');
+    if (campaign) {
+      campaign.closest('[data-so-campaign-group]').querySelectorAll('[data-so-cdr]').forEach((box) => {
+        if (!box.closest('[data-so-cdr-option]').hidden) box.checked = campaign.checked;
+      });
+    }
+    refresh();
+  });
+  picker.querySelector('[data-so-cdr-filter]')?.addEventListener('input', (event) => {
+    const text = event.target.value.trim().toLowerCase();
+    picker.querySelectorAll('[data-so-campaign-group]').forEach((group) => {
+      const campaignMatches = group.querySelector('legend').textContent.toLowerCase().includes(text);
+      let shown = 0;
+      group.querySelectorAll('[data-so-cdr-option]').forEach((option) => {
+        option.hidden = Boolean(text) && !campaignMatches && !option.textContent.toLowerCase().includes(text);
+        shown += option.hidden ? 0 : 1;
+      });
+      group.hidden = !shown;
+    });
+  });
+  refresh();
+})();
+</script>
 {% endblock %}
