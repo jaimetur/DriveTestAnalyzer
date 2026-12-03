@@ -4629,9 +4629,12 @@ body:has(dialog.vendor-mapping-dialog[open]) { overflow: hidden; }
 .dataset-card-icon-geospatial { --dataset-card-colour: #2e8b57; }
 .dataset-card-icon-ca-appendix { --dataset-card-colour: #6a4fb3; }
 .dataset-card-icon-smart-orchestrator { --dataset-card-colour: #0f7c8c; }
+.dataset-card-smart-orchestrator { border-top: 5px solid #0f7c8c; }
+.dataset-card-smart-orchestrator .dataset-card-count { background: #0f7c8c; }
 .dataset-card-icon-tma-logs { --dataset-card-colour: #b4234d; }
 .dataset-card-tma-logs { border-top: 5px solid #b4234d; }
 .dataset-card-tma-logs .dataset-card-count { background: #b4234d; }
+.dataset-card-etna { border-top: 5px solid #b4234d; }
 .tma-settings { border: 1px solid var(--line); border-radius: 12px; padding: .55rem .9rem; }
 .tma-settings > summary { cursor: pointer; font-weight: 600; }
 .tma-settings-form { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto; align-items: end; gap: .75rem; margin-top: .7rem; }
