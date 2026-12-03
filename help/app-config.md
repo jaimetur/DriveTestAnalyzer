@@ -126,6 +126,6 @@ Select **Add Connection** or **Save Connection** to save it, **Test Connection**
 | **Encryption** | The encrypted connection cannot be established. | Turn on **Trust Server Certificate**, or check **Encrypt**. |
 | **Sign-in** | SQL Server rejects the user or the password. | The user, the password and that the server accepts SQL Server authentication. |
 | **Database** | The database does not exist or the user has no access to it. | The name of the database of the campaign, and that the login is a user of it. |
-| **Read access** | The user cannot read the database. | Grant `db_datareader` on the database; a warning says when its tables are not those of Smart Orchestrator. |
+| **Read access** | The user cannot read the database. | Grant `db_datareader` on the database; a warning says when its tables are not those of Smart Orchestrator. When it works, it says the dates and log files of the capacity tests of the database and the other databases the user reads, to choose that of each campaign. |
 
 See [Deployment Configuration](configuration.md) for environment variables, storage roots, Docker settings and bootstrap accounts, and [Workspace Config](workspace-config.md) for the settings of the active workspace.

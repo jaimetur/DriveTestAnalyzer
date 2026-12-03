@@ -156,6 +156,8 @@ def answers(**changes):
         'SUSER_SNAME': [('tool_reader', '16.0.4135.4', 'Standard Edition (64-bit)', 0)],
         'DB_ID': [(7, 1)], 'HAS_PERMS_BY_NAME': [(1,)],
         'WHERE name IN': [(name,) for name in connector.EXPECTED_TABLES], 'COUNT(*)': [(312,)],
+        'COUNT(DISTINCT': [('2026-05-11', '2026-06-20', 120, '2026-05-11-10-20-54-0000-0798-0041-3621-S.mf')],
+        'sys.databases': [('VFUK_DB_4',), ('VFUK_DB_5',)],
     }
     return {**base, **changes}
 
@@ -175,6 +177,9 @@ def test_a_connection_that_works_is_ok_in_every_step_and_left_closed():
     steps = connector.diagnose(SETTINGS, connector=connect, resolver=resolver, opener=opener)
     assert statuses(steps) == dict.fromkeys(('dns', 'tcp', 'tls', 'login', 'database', 'read'), 'ok')
     assert '10.1.1.45' in steps[0]['detail'] and 'tool_reader' in steps[3]['detail'] and '312 tables' in steps[5]['detail']
+    # What the database holds, to choose that of a campaign.
+    assert 'capacity tests from 2026-05-11 to 2026-06-20 in 120 log files' in steps[5]['detail']
+    assert 'Other databases the user reads: VFUK_DB_4.' in steps[5]['detail']
     assert opened[0].closed and SECRET not in json.dumps(steps)
 
 

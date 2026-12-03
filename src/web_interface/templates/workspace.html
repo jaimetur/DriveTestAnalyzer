@@ -181,7 +181,7 @@
       <p class="lede">Bring the source files that feed every product workflow into one managed workspace: {{ (upload_cdr_profile | default({})).label | default('NetCheck CDR', true) }} workbooks (Data, Voice and Speech), Layer3 Logs (the parsed drivetest logs of each campaign), and Vodafone UK (VFUK) or Three UK (3UK) Multivendor Mappings. Workspace proposes a type from each filename, lets you confirm it per file and, for CDRs, can apply an existing mapping or one uploaded in the same batch. Batch mappings are processed before their selected CDRs.</p>
       {% if user.role not in ['user-editor', 'admin', 'super-admin'] %}<p class="form-note workspace-read-only-note">The user-viewer role can explore the workspace datasets and generate jobs, but cannot delete, reprocess or map datasets.</p>{% endif %}
       {% if user.role in ['admin', 'super-admin'] %}
-      <form class="upload-dropzone" action="/datasets-analysis/upload" method="post" enctype="multipart/form-data" data-background-upload data-workspace-id="{{ active_workspace.id }}" data-workspace-name="{{ active_workspace.name }}" data-upload-type-form data-vodafone-mapping-options='{{ vodafone_mapping_datasets | default([]) | tojson }}' data-three-mapping-options='{{ three_mapping_datasets | default([]) | tojson }}' data-region-mapping-options='{{ region_mapping_datasets | default([]) | tojson }}' data-cluster-mapping-options='{{ cluster_mapping_datasets | default([]) | tojson }}' data-vendor-polygon-options='{{ vendor_polygon_datasets | default([]) | tojson }}' data-network-inventory-count="{{ network_inventory_datasets | default([]) | length }}" data-multivendor-mapping-count="{{ multivendor_mapping_datasets | default([]) | length }}" data-vendor-source-operators='{{ vendor_source_operators | default({}) | tojson }}' data-operator-options='{{ operator_options | default([]) | tojson }}' data-cdr-profile='{{ upload_cdr_profile | default({}) | tojson }}' data-flex-areas='{{ flex_area_names | default([]) | tojson }}'{% if datasets | rejectattr('dataset_kind', 'in', ['data', 'voice', 'speech', 'multivendor_mapping', 'mapping_vodafone', 'mapping_three', 'network_inventory', 'regions', 'clusters', 'vendors', 'l3_dt_logs', 'ca_appendix', 'smart_orchestrator', 'master_grid']) | list %} data-other-datasets{% endif %}>
+      <form class="upload-dropzone" action="/datasets-analysis/upload" method="post" enctype="multipart/form-data" data-background-upload data-workspace-id="{{ active_workspace.id }}" data-workspace-name="{{ active_workspace.name }}" data-upload-type-form data-vodafone-mapping-options='{{ vodafone_mapping_datasets | default([]) | tojson }}' data-three-mapping-options='{{ three_mapping_datasets | default([]) | tojson }}' data-region-mapping-options='{{ region_mapping_datasets | default([]) | tojson }}' data-cluster-mapping-options='{{ cluster_mapping_datasets | default([]) | tojson }}' data-vendor-polygon-options='{{ vendor_polygon_datasets | default([]) | tojson }}' data-network-inventory-count="{{ network_inventory_datasets | default([]) | length }}" data-multivendor-mapping-count="{{ multivendor_mapping_datasets | default([]) | length }}" data-vendor-source-operators='{{ vendor_source_operators | default({}) | tojson }}' data-operator-options='{{ operator_options | default([]) | tojson }}' data-cdr-profile='{{ upload_cdr_profile | default({}) | tojson }}' data-flex-areas='{{ flex_area_names | default([]) | tojson }}'{% if datasets | rejectattr('dataset_kind', 'in', ['data', 'voice', 'speech', 'multivendor_mapping', 'mapping_vodafone', 'mapping_three', 'network_inventory', 'regions', 'clusters', 'vendors', 'l3_dt_logs', 'ca_appendix', 'tma_logs', 'smart_orchestrator', 'master_grid']) | list %} data-other-datasets{% endif %}>
       <label class="dropzone-field" data-upload-dropzone>
         <span class="dropzone-title">Drop workbooks or browse</span>
         <span class="dropzone-copy">Accepted: CSV, XLS, XLSX, XLSM, GeoJSON, JSON, ZIP (shapefile or KMZ package), KMZ, KML</span>
@@ -239,7 +239,7 @@
       <label class="queue-type-filter-control">Dataset Type
         <select data-queue-type-filter>
           <option value="">All Types</option>
-          {% set has_other_datasets = datasets | rejectattr('dataset_kind', 'in', ['data', 'voice', 'speech', 'multivendor_mapping', 'mapping_vodafone', 'mapping_three', 'network_inventory', 'regions', 'clusters', 'vendors', 'l3_dt_logs', 'ca_appendix', 'smart_orchestrator', 'master_grid']) | list | length > 0 %}
+          {% set has_other_datasets = datasets | rejectattr('dataset_kind', 'in', ['data', 'voice', 'speech', 'multivendor_mapping', 'mapping_vodafone', 'mapping_three', 'network_inventory', 'regions', 'clusters', 'vendors', 'l3_dt_logs', 'ca_appendix', 'tma_logs', 'smart_orchestrator', 'master_grid']) | list | length > 0 %}
           {% set queue_type_options = [
             ('data', 'CDR-Data'),
             ('speech', 'CDR-Speech'),
@@ -253,6 +253,7 @@
             ('vendors', 'Vendors — Geospatial'),
             ('l3_dt_logs', 'Layer3 Logs'),
             ('ca_appendix', 'CA Appendix'),
+            ('tma_logs', 'TMA Logs'),
             ('smart_orchestrator', 'Smart Orchestrator Logs'),
             ('master_grid', 'Master Grid')
           ] %}
@@ -522,6 +523,9 @@
             <td data-label="Dataset" data-queue-sort-value="{{ dataset.file_name }}" data-queue-sort-cell="dataset">
               <div class="queue-dataset-name" data-queue-file-name>{{ dataset.file_name }}</div>
               {% if not geospatial %}<div class="queue-dataset-kind" data-queue-kind data-queue-sort-value="{{ dataset.input_kind_label }}">{{ dataset.input_kind_label }}</div>{% endif %}
+              {% if dataset.dataset_kind == 'tma_logs' and dataset.tma %}
+              <div class="queue-ca-summary"><span class="queue-vendor-source" title="Reports of the drive test SIMs (UE IP, IMSI and time) and SIMs">{{ '{:,}'.format(dataset.tma.records or 0) }} reports · {{ dataset.tma.imsis or 0 }} SIMs</span>{% if dataset.tma.first %}<span class="queue-vendor-source" title="Dates of its reports">{{ dataset.tma.first[:10] }} – {{ dataset.tma.last[:10] }}</span>{% endif %}</div>
+              {% endif %}
               {% if dataset.dataset_kind == 'smart_orchestrator' and dataset.so %}
               <div class="queue-ca-summary"><span class="queue-vendor-source" title="Seconds of radio logs and CDR tests (JOIN_IDs) they belong to">{{ '{:,}'.format(dataset.so.seconds_kept or 0) }} seconds · {{ '{:,}'.format(dataset.so.cdr_tests_enriched or 0) }} of {{ '{:,}'.format(dataset.so.cdr_tests or 0) }} tests</span><span class="queue-vendor-source" title="The connection and database of Smart Orchestrator it was read from">{{ dataset.so.connection }} · {{ dataset.so.database }}</span></div>
               {% endif %}
@@ -580,9 +584,11 @@
     {% set l3_datasets = datasets | selectattr('dataset_kind', 'equalto', 'l3_dt_logs') | list %}
     {% set ca_datasets = datasets | selectattr('dataset_kind', 'equalto', 'ca_appendix') | list %}
     {% set ca_matches = ca_appendix_matches | default({}) %}
+    {% set tma_datasets = datasets | selectattr('dataset_kind', 'equalto', 'tma_logs') | list %}
+    {% set tma_matches = tma_logs_matches | default({}) %}
     {% set grid_datasets = datasets | selectattr('dataset_kind', 'equalto', 'master_grid') | list %}
     {% set so_datasets = datasets | selectattr('dataset_kind', 'equalto', 'smart_orchestrator') | list %}
-    {% set other_datasets = datasets | rejectattr('dataset_kind', 'in', ['data', 'voice', 'speech', 'multivendor_mapping', 'mapping_vodafone', 'mapping_three', 'network_inventory', 'regions', 'clusters', 'vendors', 'l3_dt_logs', 'ca_appendix', 'smart_orchestrator', 'master_grid']) | list %}
+    {% set other_datasets = datasets | rejectattr('dataset_kind', 'in', ['data', 'voice', 'speech', 'multivendor_mapping', 'mapping_vodafone', 'mapping_three', 'network_inventory', 'regions', 'clusters', 'vendors', 'l3_dt_logs', 'ca_appendix', 'tma_logs', 'smart_orchestrator', 'master_grid']) | list %}
     <div class="dataset-cards">
       {# The campaigns of the CDRs, offered while a Campaign is written. #}
       <datalist id="cdr-campaign-options">{% for campaign in datasets | selectattr('dataset_kind', 'in', cdr_kinds) | map(attribute='campaign') | select | unique | sort %}<option value="{{ campaign }}"></option>{% endfor %}</datalist>
@@ -706,6 +712,47 @@
             <tbody data-dataset-card-body="ca-appendix">
               {% for dataset in ca_datasets %}{{ compact_dataset_row(dataset) }}{% else %}
               <tr data-dataset-card-empty><td colspan="6"><article class="empty-state-inline">No CA Appendix yet. Upload the quarterly CA Appendix of NetCheck (its XLSX, CSV or ZIP) and choose CA Appendix as its type.</article></td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      {% set tma_settings = tma_logs_settings | default({}) %}
+      <section class="dataset-card dataset-card-compact dataset-card-tma-logs" id="tma-logs" data-dataset-card="tma-logs">
+        <header class="dataset-card-head">
+          <div><p class="eyebrow">Core network</p><h3><span class="dataset-card-icon dataset-card-icon-tma-logs" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01M11 7h6M11 17h6"/></svg></span><span class="dataset-card-badges">{% if tma_matches.tests %}<span class="dataset-card-campaigns" title="CDR tests (with a UE IP and IMSI) that have TMA_ fields now">{{ '{:,}'.format(tma_matches.matched) }} of {{ '{:,}'.format(tma_matches.tests) }} tests</span>{% endif %}{% set card_mb = (tma_datasets | sum(attribute='size_bytes')) / (1024 * 1024) %}<span class="dataset-card-campaigns" title="Size of their Parquet sources">{% if card_mb >= 1024 %}{{ '{:,.2f}'.format(card_mb / 1024) }} GB{% else %}{{ '{:,.1f}'.format(card_mb) }} MB{% endif %}</span></span>TMA Logs <span class="dataset-card-count">{{ tma_datasets | length }}</span></h3></div>
+          <p class="form-note">The session reports of the Vodafone core network (the PCG exports of TMA). Each CDR test takes, as its TMA_ fields, the report of its UE IP and IMSI nearest to its end{% if tma_settings.window_seconds %} ({{ tma_settings.window_seconds }} s apart at most){% endif %}.</p>
+        </header>
+        {% if user.role in ['admin', 'super-admin'] and tma_settings %}
+        <details class="tma-settings">
+          <summary>Matching settings</summary>
+          <form method="post" action="/workspace/tma-logs/settings" class="tma-settings-form">
+            <label>APNs of the drive test SIMs
+              <input type="text" name="apns" value="{{ tma_settings.apns | join(', ') }}" placeholder="Every APN">
+              <span class="table-help">Only the reports of these APNs (separated by commas) are kept; empty keeps every APN.</span>
+            </label>
+            <label>Largest time difference (seconds)
+              <input type="number" name="window_seconds" value="{{ tma_settings.window_seconds }}" min="1" max="3600" step="1" required>
+            </label>
+            <button type="submit">Save and write again</button>
+          </form>
+        </details>
+        {% endif %}
+        <div class="table-wrap queue-table-wrap">
+          <table class="queue-table queue-table-compact" data-queue-sortable-table>
+            <thead>
+              <tr>
+            <th aria-sort="descending">{% if user.role in ['user-editor', 'admin', 'super-admin'] %}<span class="queue-select-head"><input type="checkbox" class="queue-select" data-queue-select-all aria-label="Select every dataset of this table" title="Select every dataset of this table">{% endif %}<button type="button" class="queue-sort-button" data-queue-sort-key="id" data-queue-sort-type="number">ID<span aria-hidden="true" data-queue-sort-indicator>↓</span></button>{% if user.role in ['user-editor', 'admin', 'super-admin'] %}</span>{% endif %}</th>
+            <th><button type="button" class="queue-sort-button" data-queue-sort-key="dataset" data-queue-sort-type="text">Dataset<span aria-hidden="true" data-queue-sort-indicator>↕</span></button></th>
+            <th><button type="button" class="queue-sort-button" data-queue-sort-key="rows" data-queue-sort-type="number">Rows<span aria-hidden="true" data-queue-sort-indicator>↕</span></button></th>
+            <th><button type="button" class="queue-sort-button" data-queue-sort-key="status" data-queue-sort-type="text">Status<span aria-hidden="true" data-queue-sort-indicator>↕</span></button></th>
+            <th><button type="button" class="queue-sort-button" data-queue-sort-key="updated" data-queue-sort-type="text">Updated<span aria-hidden="true" data-queue-sort-indicator>↕</span></button></th>
+            <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody data-dataset-card-body="tma-logs">
+              {% for dataset in tma_datasets %}{{ compact_dataset_row(dataset) }}{% else %}
+              <tr data-dataset-card-empty><td colspan="6"><article class="empty-state-inline">No TMA Logs yet. Upload the CSV exports of the PCG nodes (or their ZIP) and choose TMA Logs as their type.</article></td></tr>
               {% endfor %}
             </tbody>
           </table>
@@ -1311,6 +1358,7 @@
     ['speech', `${cdrLabel} — Speech`],
     ['l3_dt_logs', 'Layer3 Logs'],
     ['ca_appendix', 'CA Appendix'],
+    ['tma_logs', 'TMA Logs'],
     ['master_grid', 'Master Grid'],
     ['multivendor_mapping', 'Multivendor Mapping'],
     ['network_inventory', 'Network Inventory'],
@@ -1328,6 +1376,7 @@
     speech: '<path d="M4 12h2M8 8v8M12 5v14M16 9v6M20 11v2"/>',
     l3_dt_logs: '<path d="M4 18c3-1 3-6 6-6s3 4 6 3 2-7 4-9"/><circle cx="4" cy="18" r="1.6"/><circle cx="20" cy="6" r="1.6"/><path d="M8 21h8"/>',
     ca_appendix: '<path d="M4 20V14M8 20V10M12 20V6M16 20V9M20 20V4"/><path d="M3 20h18"/>',
+    tma_logs: '<rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01M11 7h6M11 17h6"/>',
     master_grid: '<path d="M4 4h16v16H4z"/><path d="M4 10h16M4 15h16M10 4v16M15 4v16"/>',
     mapping_vodafone: '<path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/>',
     network_inventory: '<circle cx="12" cy="9" r="1.6"/><path d="M12 10.6V21M9 21l3-9 3 9M8.6 5.6a4.8 4.8 0 0 0 0 6.8M15.4 5.6a4.8 4.8 0 0 1 0 6.8"/>',
@@ -1391,6 +1440,8 @@
     // The CA Appendix of a quarter (20261017_NET CHECK_DATA CA Appendix_Q3 2026.xlsx, 20260619_CA_Q2_apendix.xlsx),
     // before the CDR words its name also has.
     if (/\bapp?endix\b/.test(normalized) && /\.(csv|xlsx|xlsm|zip|parquet)$/.test(normalized)) return 'ca_appendix';
+    // The exports of TMA of the PCG nodes (PCG_Q3_11_14.csv, Q3_PCG_5_7_OCT.csv, Q3BM_1_4_PCG.csv, or their ZIP).
+    if (/pcg|\btma\b/.test(normalized) && /\.(csv|txt|zip)$/.test(normalized)) return 'tma_logs';
     // The Master Grid List of the sites (RED_PINK_MasterGridList V1.5 2026_Wk46 ….xlsx), before the operator words it has.
     if (/master ?grid/.test(normalized) && /\.(xlsx|xlsm)$/.test(normalized)) return 'master_grid';
     // A provider other than NetCheck names each CDR after its service (Voice_M2M_Calls, HTTP_File_DL...).

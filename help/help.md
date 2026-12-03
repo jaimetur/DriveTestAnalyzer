@@ -76,6 +76,7 @@ full-presentation
 | Uploading data | the [Data Ingestion](workspace-management.md#data-ingestion) section in Workspace Management |
 | Analysing one dataset | [CDR Analysis](datasets-analysis.md) |
 | Exploring a complete template as a live design or generating its PowerPoint | [PPT Designer](ppt-designer.md) |
+| Looking at the radio of each second or the core network of the tests | [E2E Analysis](e2e-analysis.md) |
 | Building one report from several modules, or scheduling reports and emailing them | [Reporting](reporting.md) |
 | Calculating NetCheck scores or comparing operator gaps | [Scoring & GAP Analysis](scoring-gap-analysis.md) |
 | Building ad-hoc SQL queries with guided controls | [Query Builder](query-builder.md) |
@@ -103,6 +104,7 @@ full-presentation
 - [CDR Analysis](datasets-analysis.md) — interactive single-dataset analysis and exports.
 - [PPT Designer](ppt-designer.md) — saved Designs, synchronized filters and slide layouts.
 - [Non-Qualified Calls](non-qualified-calls.md) — the NQ Analysis Center: summary, NQ rate by campaign and operator, lifecycle and phases, root cause analysis and sources, drill-down and shared follow-up (status set by rules or by hand, team, analyst, root category and cause recommended from the DT Analyzer RCA, NetCheck, the Ericsson RCA and previous decisions, fields by section and comments) of every call and test that did not complete, across Daily and Final CDRs.
+- [E2E Analysis](e2e-analysis.md) — what the external sources add to the CDR tests: the radio of each second (Smart Orchestrator), the core network reports (TMA Logs), and ETNA KPIs and TWAMP when available.
 - [Reporting](reporting.md) — reports with parts of several modules, generated on demand or on their schedule and emailed, and the History of every report generated.
 - [Chart Builder](chart-builder.md) — temporary ad-hoc chart construction.
 - [Query Builder](query-builder.md) — guided query design, SQL editing, execution and saved queries.

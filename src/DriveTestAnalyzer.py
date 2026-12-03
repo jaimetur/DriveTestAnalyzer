@@ -98,6 +98,7 @@ from src.modules.cdr.l3_dt_logs import preview_frame as l3_preview_frame, source
 from src.modules.cdr.ca_appendix import KIND as CA_APPENDIX_KIND, dataset_summary as ca_dataset_summary, forget_datasets as ca_forget_datasets
 from src.modules.cdr.ca_appendix import preview_frame as ca_preview_frame, source_columns as ca_source_columns
 from src.modules.smart_orchestrator import logs as so_logs
+from src.modules.cdr import tma_logs
 from src.modules.network import master_grid
 from src.modules.network.serving_cells import suggest_mapping_operators, vendor_mapping_signature
 from src.modules.cdr.ingestion import CDR_IGNORED_SHEET_KEYS, add_three_gcid_column, add_vfuk_gcid_column, apply_operator_mappings, ensure_fixed_cdr_fields, get_dataset_source_columns, get_excel_sheet_columns, infer_dataset_kind, load_dataset, summarise_dataset
@@ -441,10 +442,11 @@ INPUT_KIND_LABELS = {
     'l3_dt_logs': 'Layer3 Logs',
     CA_APPENDIX_KIND: 'CA Appendix',
     so_logs.KIND: so_logs.LABEL,
+    tma_logs.KIND: tma_logs.LABEL,
     master_grid.KIND: master_grid.LABEL,
     'generic': 'Other',
 }
-UPLOAD_DATASET_KINDS = frozenset({'data', 'voice', 'speech', 'mapping_vodafone', 'mapping_three', MULTIVENDOR_MAPPING_KIND, 'network_inventory', 'regions', 'clusters', 'vendors', 'l3_dt_logs', CA_APPENDIX_KIND, master_grid.KIND, 'generic'})
+UPLOAD_DATASET_KINDS = frozenset({'data', 'voice', 'speech', 'mapping_vodafone', 'mapping_three', MULTIVENDOR_MAPPING_KIND, 'network_inventory', 'regions', 'clusters', 'vendors', 'l3_dt_logs', CA_APPENDIX_KIND, tma_logs.KIND, master_grid.KIND, 'generic'})
 # The datasets chosen as a mapping of the Vendor: a Multivendor Mapping gives only that, VFUK and 3UK are Network Inventories too.
 MAPPING_DATASET_KINDS = frozenset({'mapping_vodafone', 'mapping_three', MULTIVENDOR_MAPPING_KIND})
 # The datasets that other datasets use: they are processed first.
@@ -593,6 +595,7 @@ FEATURES: tuple[dict[str, Any], ...] = (
     {'key': 'scoring', 'label': 'Scoring & GAP Analysis', 'paths': ('/scoring', '/api/scoring')},
     {'key': 'network-insights', 'label': 'Network Insights', 'paths': ('/network-insights', '/api/network-insights')},
     {'key': 'non-qualified-calls', 'label': 'Non-Qualified Calls', 'paths': ('/non-qualified-calls', '/api/non-qualified-calls')},
+    {'key': 'e2e-analysis', 'label': 'E2E Analysis', 'paths': ('/e2e-analysis', '/api/e2e-analysis')},
     {'key': 'reporting', 'label': 'Reporting', 'paths': ('/reporting', '/api/reporting')},
     {'key': 'builders', 'label': 'Builders', 'paths': ('/chart-builder', '/query-builder', '/api/chart-builder', '/api/query-builder')},
     {'key': 'assistant', 'label': 'AI Assistant', 'paths': ('/assistant', '/api/assistant')},
@@ -4205,6 +4208,9 @@ def serialize_dataset_row(row) -> dict[str, Any]:
     if item.get('dataset_kind') == CA_APPENDIX_KIND:
         # The tests, fields and operators of the CA Appendix (the CDRs that take its fields: add_ca_appendix_matches).
         item['ca'] = ca_dataset_summary(item)
+    if tma_logs.is_kind(item.get('dataset_kind')):
+        # The rows, records, SIMs and dates of the TMA Logs.
+        item['tma'] = tma_logs.dataset_summary(item)
     if so_logs.is_kind(item.get('dataset_kind')):
         # The seconds, CDR tests and connection of the radio logs of Smart Orchestrator.
         item['so'] = so_logs.dataset_summary(item)
@@ -4320,6 +4326,14 @@ def ca_appendix_matches(task_repository: Repository | None = None) -> dict[str, 
         return matched_by_appendix(task_repository or repository)
     except sqlite3.Error:
         return {'cdrs': [], 'tests': 0}
+
+
+def tma_logs_matches(task_repository: Repository | None = None) -> dict[str, Any]:
+    """The CDRs whose tests have TMA fields, and how many of their tests, for the TMA Logs card."""
+    try:
+        return tma_logs.matched_summary(task_repository or repository)
+    except sqlite3.Error:
+        return {'cdrs': [], 'tests': 0, 'matched': 0}
 
 
 def add_row_campaigns(datasets: list[dict[str, Any]], task_repository: Repository | None = None) -> None:
@@ -4605,6 +4619,15 @@ def queue_map_area_fill(task_repository: Repository) -> None:
         # Stopped at once when the application stops (its shutdown waits for the running job).
         queue_fill(task_repository, lambda run: _submit_workspace_job(task_repository, run, phase=6),
                    APP_SHUTTING_DOWN.is_set)
+    except RuntimeError:  # The scheduler is shutting down.
+        pass
+
+
+def queue_tma_logs_fill(task_repository: Repository) -> None:
+    """Write the TMA fields in the CDRs whose fields are not those of the current TMA Logs (in the background)."""
+    try:
+        tma_logs.queue_fill(task_repository, lambda run: _submit_workspace_job(task_repository, run, phase=6),
+                            APP_SHUTTING_DOWN.is_set)
     except RuntimeError:  # The scheduler is shutting down.
         pass
 
@@ -5160,6 +5183,9 @@ def enqueue_dataset_processing(
                     elif completed and str(completed['status']) == 'ready' and completed_kind == CA_APPENDIX_KIND:
                         # The CDRs whose tests it has take its fields (the worker only wrote the CA Appendix).
                         queue_ca_appendix_fill(task_repository)
+                    elif completed and str(completed['status']) == 'ready' and tma_logs.is_kind(completed_kind):
+                        # The CDRs whose tests it has take its TMA fields (the worker only wrote the TMA Logs).
+                        queue_tma_logs_fill(task_repository)
                 except Exception as exc:
                     task_repository.update_dataset_profile(
                         dataset_id, status='failed',
@@ -5546,6 +5572,20 @@ def rebuild_dataset_artifacts(
             'df': None, 'summary': None, 'analysis': None, 'filter_options': {}, 'vendor_mapping_error': None,
             'region_mapping_error': None, 'vendor_values_complete': False, 'dataset_kind': master_grid.KIND,
             'master_grid': delivery,
+        }
+    if forced_dataset_kind == tma_logs.KIND:
+        # TMA Logs never go through SQLite: written as a Parquet source with their records; the CDRs whose tests they
+        # have take their TMA fields in the background (see tma_logs).
+        task_repository.update_dataset_profile(dataset_id, processing_step='Reading the TMA Logs')
+        delivery = tma_logs.process_delivery(
+            task_repository, dataset_id, dataset_path, progress=progress_callback,
+            normalization_version=DATASET_NORMALIZATION_VERSION)
+        task_repository.add_log(str(task_repository.get_dataset(dataset_id)['uploaded_by'] or ''), 'tma_logs_processed',
+                                json.dumps({'dataset_id': dataset_id, 'source': dataset_path.name, **delivery}, ensure_ascii=False))
+        return {
+            'df': None, 'summary': None, 'analysis': None, 'filter_options': {}, 'vendor_mapping_error': None,
+            'region_mapping_error': None, 'vendor_values_complete': False, 'dataset_kind': tma_logs.KIND,
+            'tma_logs': delivery,
         }
     if forced_dataset_kind == CA_APPENDIX_KIND:
         # A CA Appendix never goes through SQLite: it is written as a Parquet source and its fields are derived from
@@ -15151,6 +15191,7 @@ def render_admin_template(
     from src.modules.scoring.scoring_exclusions import TABLE_TITLES as SCORING_EXCLUSION_TABLE_TITLES
     from src.modules.cdr.l3_dt_logs import TABLE_TITLES as L3_DT_LOGS_TABLE_TITLES
     from src.modules.cdr.ca_appendix import TABLE_TITLES as CA_APPENDIX_TABLE_TITLES
+    from src.modules.cdr.tma_logs import TABLE_TITLES as TMA_LOGS_TABLE_TITLES
     from src.modules.network.master_grid import TABLE_TITLES as MASTER_GRID_TABLE_TITLES
 
     friendly_tables = {
@@ -15207,6 +15248,7 @@ def render_admin_template(
         **CDR_STORE_TABLE_TITLES,
         **L3_DT_LOGS_TABLE_TITLES,
         **CA_APPENDIX_TABLE_TITLES,
+        **TMA_LOGS_TABLE_TITLES,
         **MASTER_GRID_TABLE_TITLES,
     }
     global_database_tables = (set(repository.list_global_database_tables()) - {'report_templates'}) if active_workspace else set()
@@ -17086,6 +17128,8 @@ def workspace(
             'network_inventory_datasets': network_inventory_datasets,
             'multivendor_mapping_datasets': multivendor_mapping_datasets,
             'ca_appendix_matches': ca_appendix_matches(),
+            'tma_logs_matches': tma_logs_matches(),
+            'tma_logs_settings': tma_logs.settings(repository) if active_workspace else {},
             'smart_orchestrator_connections': smart_orchestrator_connection_choices(),
             'vendor_source_operators': vendor_source_operators(
                 vodafone_mapping_datasets, three_mapping_datasets, network_inventory_datasets, vendor_polygon_datasets,
@@ -17591,6 +17635,28 @@ def _ca_appendix_fill_tasks(workspace: Workspace) -> list[dict[str, Any]]:
 
 
 BACKGROUND_TASK_PROVIDERS.append(_ca_appendix_fill_tasks)
+
+
+def _tma_logs_fill_tasks(workspace: Workspace) -> list[dict[str, Any]]:
+    """The writing of the TMA fields in the CDRs."""
+    return tma_logs.fill_tasks(workspace.database_path)
+
+
+BACKGROUND_TASK_PROVIDERS.append(_tma_logs_fill_tasks)
+
+
+def _fill_tma_fields_when_idle() -> None:
+    """Write the TMA fields of the active workspace's CDRs whose fields are not those of its TMA Logs (a CDR processed
+    again, or copied after it was processed, included)."""
+    if not active_workspace or APP_SHUTTING_DOWN.is_set():
+        return
+    task_repository = Repository(active_workspace.database_path, global_db_path=repository.global_db_path,
+                                 workspace_registry_db_path=workspace_registry.registry_path)
+    if tma_logs.stale_datasets(task_repository):
+        queue_tma_logs_fill(task_repository)
+
+
+register_idle_task(_fill_tma_fields_when_idle, MAP_AREA_FILL_IDLE_SECONDS)
 
 
 def _fill_ca_fields_when_idle() -> None:
@@ -19253,7 +19319,8 @@ def preview_dataset(
     dataset = ensure_mapping_gcid(dataset)
     # A Layer3 Logs dataset is read, read-only, from its Parquet source: its rows are never in SQLite.
     # So is a CA Appendix.
-    ca_preview = dataset['dataset_kind'] == CA_APPENDIX_KIND or so_logs.is_kind(dataset['dataset_kind'])
+    ca_preview = (dataset['dataset_kind'] == CA_APPENDIX_KIND or so_logs.is_kind(dataset['dataset_kind'])
+                  or tma_logs.is_kind(dataset['dataset_kind']))
     # A Master Grid shows its sites, from their own table.
     grid_preview = dataset['dataset_kind'] == master_grid.KIND
     l3_preview = dataset['dataset_kind'] == L3_DT_LOGS_KIND or ca_preview or grid_preview
@@ -21341,7 +21408,8 @@ async def chart_builder_fields(request: Request, user: SessionUser = Depends(cur
     from src.modules.cdr.ca_appendix import LABEL as CA_APPENDIX_LABEL, is_ca_field
     fields = [{'name': column, 'type': types.get(_normalise_catalogue_dimension_name(column), 'text'),
                'category': categories.get(_normalise_catalogue_dimension_name(column),
-                                          CA_APPENDIX_LABEL if is_ca_field(column) else 'Other fields')}
+                                          CA_APPENDIX_LABEL if is_ca_field(column)
+                                          else tma_logs.LABEL if tma_logs.is_field(column) else 'Other fields')}
               for column in sorted(columns, key=str.casefold) if _normalise_catalogue_dimension_name(column) not in hidden]
     dimensions = load_workspace_calculated_dimensions()
     # The fields most charts split or filter by are read while the first field is chosen.
@@ -25214,6 +25282,8 @@ def delete_workspace_datasets(
     # The derived files of deleted CA Appendices; the CDRs that had their fields lose them in the background.
     ca_forget_datasets(repository)
     queue_ca_appendix_fill(repository)
+    tma_logs.forget_datasets(repository)
+    queue_tma_logs_fill(repository)
     # The sites of deleted Master Grids.
     master_grid.forget_datasets(repository)
     queue_combined_cdr_inclusion_sync(user.username)
@@ -25259,6 +25329,8 @@ def delete_dataset(dataset_id: int, return_to: str = Form(''), user: SessionUser
     # The derived files of deleted CA Appendices; the CDRs that had their fields lose them in the background.
     ca_forget_datasets(repository)
     queue_ca_appendix_fill(repository)
+    tma_logs.forget_datasets(repository)
+    queue_tma_logs_fill(repository)
     # The sites of deleted Master Grids.
     master_grid.forget_datasets(repository)
     if str(dataset_payload.get('dataset_kind') or '').casefold() in CDR_DATASET_KINDS:
@@ -25776,6 +25848,26 @@ def _run_smart_orchestrator_enrichment(task_repository: Repository, dataset_id: 
     finally:
         clear_stop_request(dataset_id, task_repository)
         invalidate_workspace_size_cache(task_repository.db_path.parent)
+
+
+@app.post('/workspace/tma-logs/settings')
+def save_tma_logs_settings(apns: str | None = Form(None), window_seconds: str | None = Form(None),
+                           user: SessionUser = Depends(dataset_upload_user)) -> RedirectResponse:
+    """The APNs of the drive test SIMs and the largest time difference of the TMA matching of the open workspace; the
+    TMA fields of its CDRs are written again in the background."""
+    if not active_workspace:
+        raise HTTPException(status_code=400, detail='Open a workspace first')
+    require_workspace_access(user, active_workspace.id)
+    before = tma_logs.settings(repository)
+    try:
+        saved = tma_logs.save_settings(repository, re.split(r'[,;\n]+', apns or ''), window_seconds)
+    except ValueError as exc:
+        return RedirectResponse('/workspace?' + urlencode({'workspace_error': str(exc)}) + '#tma-logs', status_code=status.HTTP_303_SEE_OTHER)
+    repository.add_log(user.username, 'tma_logs_settings_saved', json.dumps({**saved, 'changes': changed_values(before, saved)}))
+    queue_tma_logs_fill(Repository(active_workspace.database_path, global_db_path=repository.global_db_path,
+                                   workspace_registry_db_path=workspace_registry.registry_path))
+    return RedirectResponse('/workspace?' + urlencode({'workspace_notice': 'TMA matching settings saved: the TMA fields of the CDRs are written again.'})
+                            + '#tma-logs', status_code=status.HTTP_303_SEE_OTHER)
 
 
 @app.post('/workspace/smart-orchestrator/enrich')
@@ -31160,6 +31252,10 @@ install_network_insights_routes(sys.modules[__name__])
 # its report to Reporting Jobs.
 from src.modules.nq.non_qualified_calls import install_non_qualified_calls_routes
 install_non_qualified_calls_routes(sys.modules[__name__])
+
+# E2E Analysis: the views of the external sources of the CDR tests (Smart Orchestrator, TMA, ETNA, TWAMP).
+from src.modules.e2e_analysis.e2e_analysis import install_e2e_analysis_routes
+install_e2e_analysis_routes(sys.modules[__name__])
 
 # The Scoring History keeps the KPI components of every CDR, indexed when the server is idle.
 from src.modules.scoring.scoring_history import install_scoring_history

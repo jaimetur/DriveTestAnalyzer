@@ -1,0 +1,149 @@
+{% extends 'base.html' %}
+{% block content %}
+<section class="dashboard-stack spacious-stack e2e-analysis" id="e2e-analysis">
+  <article class="panel hero-panel e2e-hero">
+    <p class="eyebrow">E2E Analysis</p>
+    <h2>The end-to-end view of every test</h2>
+    <p class="lede">What the external sources add to the CDR tests: the radio of each second (Smart Orchestrator), the core network (TMA), the transport (ETNA) and the active measurements (TWAMP), with the Campaign and Operator of their CDRs.</p>
+  </article>
+
+  <nav class="e2e-tabs" aria-label="E2E Analysis sub-modules">
+    {% for key, label, state in tabs %}
+    <a href="/e2e-analysis?tab={{ key }}{% for value in campaigns %}&amp;campaign={{ value | urlencode }}{% endfor %}{% for value in operators %}&amp;operator={{ value | urlencode }}{% endfor %}" class="e2e-tab{% if key == tab %} is-active{% endif %}{% if state == 'soon' %} is-soon{% endif %}"{% if key == tab %} aria-current="page"{% endif %}>{{ label }}{% if state == 'soon' %}<small>Not available yet</small>{% endif %}</a>
+    {% endfor %}
+  </nav>
+
+  {% if tab in ['smart-orchestrator', 'tma-logs'] %}
+  <form class="panel e2e-selection" method="get" action="/e2e-analysis">
+    <input type="hidden" name="tab" value="{{ tab }}">
+    <label>Campaign
+      <select name="campaign" multiple size="1" data-multiselect-empty-label="Every campaign" aria-label="Campaigns">
+        {% for value in options.campaigns %}<option value="{{ value }}" {% if value in campaigns %}selected{% endif %}>{{ value }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Operator
+      <select name="operator" multiple size="1" data-multiselect-empty-label="Every operator" aria-label="Operators">
+        {% for value in options.operators %}<option value="{{ value }}" {% if value in operators %}selected{% endif %}>{{ value }}</option>{% endfor %}
+      </select>
+    </label>
+    <button type="submit">Apply</button>
+  </form>
+  {% endif %}
+
+  {% if tab == 'smart-orchestrator' %}
+    {% if not so.available %}
+    <article class="panel e2e-empty"><h3>No Smart Orchestrator Logs yet</h3><p>Make them in <a href="/workspace#smart-orchestrator-logs">Workspace → Datasets → Smart Orchestrator Logs</a> with <strong>Enrich with Smart Orchestrator</strong>.</p></article>
+    {% else %}
+    <div class="e2e-figures">
+      <div><strong>{{ '{:,}'.format(so.enriched) }}</strong><span>of {{ '{:,}'.format(so.tests) }} CDR tests with seconds</span></div>
+      <div><strong>{{ '{:,}'.format(so.seconds) }}</strong><span>seconds of radio logs</span></div>
+      <div><strong>{{ so.datasets }}</strong><span>Smart Orchestrator Logs</span></div>
+    </div>
+    <article class="panel e2e-panel">
+      <div class="section-head"><div><p class="eyebrow">Coverage</p><h3>CDR Tests With Seconds Of Smart Orchestrator</h3></div></div>
+      <div class="table-wrap"><table class="e2e-table">
+        <thead><tr><th>Campaign</th><th>Operator</th><th>CDR tests</th><th>With seconds</th><th>Share</th><th>Seconds</th></tr></thead>
+        <tbody>{% for row in so.coverage %}<tr><td>{{ row.campaign }}</td><td>{{ row.operator }}</td><td>{{ '{:,}'.format(row.tests) }}</td><td>{{ '{:,}'.format(row.enriched) }}</td><td class="e2e-bar-cell"><span class="e2e-bar" style="width: {{ row.share or 0 }}%"></span><span>{{ row.share if row.share is not none else '—' }}%</span></td><td>{{ '{:,}'.format(row.seconds) }}</td></tr>{% else %}<tr><td colspan="6">No CDR test in this selection.</td></tr>{% endfor %}</tbody>
+      </table></div>
+    </article>
+    <article class="panel e2e-panel">
+      <div class="section-head"><div><p class="eyebrow">KPIs</p><h3>Each Second By Operator And Direction</h3></div></div>
+      <div class="table-wrap"><table class="e2e-table">
+        <thead><tr><th>Operator</th><th>Direction</th><th>Tests</th><th>Seconds</th><th>Throughput (Mbps)</th><th>P10 – P90</th><th>Carriers</th><th>Seconds with NR</th><th>LTE PCC RSRP / SINR</th><th>NR PCC RSRP / SINR</th></tr></thead>
+        <tbody>{% for row in so.kpis %}<tr><td>{{ row.operator }}</td><td>{{ row.direction }}</td><td>{{ '{:,}'.format(row.tests) }}</td><td>{{ '{:,}'.format(row.seconds) }}</td><td><strong>{{ row.throughput if row.throughput is not none else '—' }}</strong></td><td>{{ row.throughput_p10 if row.throughput_p10 is not none else '—' }} – {{ row.throughput_p90 if row.throughput_p90 is not none else '—' }}</td><td>{{ row.carriers if row.carriers is not none else '—' }}</td><td>{{ row.nr_share if row.nr_share is not none else '—' }}%</td><td>{{ row.lte_rsrp if row.lte_rsrp is not none else '—' }} / {{ row.lte_sinr if row.lte_sinr is not none else '—' }}</td><td>{{ row.nr_rsrp if row.nr_rsrp is not none else '—' }} / {{ row.nr_sinr if row.nr_sinr is not none else '—' }}</td></tr>{% else %}<tr><td colspan="10">No second in this selection.</td></tr>{% endfor %}</tbody>
+      </table></div>
+    </article>
+    <article class="panel e2e-panel">
+      <div class="section-head"><div><p class="eyebrow">Carrier aggregation</p><h3>DL Throughput Of Each Carrier (Mbps)</h3></div></div>
+      <div class="e2e-carriers">{% for row in so.carriers %}<div class="e2e-carrier-group"><h4>{{ row.operator }}</h4>{% for value in row['values'] %}<div class="e2e-carrier-row"><span>{{ value.carrier }}</span><span class="e2e-carrier-bar"><span style="width: {{ value.width }}%"></span></span><span>{{ value.mbps if value.mbps is not none else '—' }}</span></div>{% endfor %}</div>{% else %}<p class="form-note">No DL second in this selection.</p>{% endfor %}</div>
+    </article>
+    <article class="panel e2e-panel">
+      <div class="section-head"><div><p class="eyebrow">Test detail</p><h3>Every Second Of A Test</h3></div></div>
+      {% if so.detail %}
+      {% set d = so.detail %}
+      <p class="form-note"><strong>{{ d.join_id }}</strong> · {{ d.operator }} · {{ d.campaign }} · {{ d.direction }} · {{ d.seconds }} seconds ({{ d.start }} – {{ d.end }}) · mean {{ d.mean_mbps }} Mbps</p>
+      <svg class="e2e-series" viewBox="0 0 {{ d.width }} {{ d.height }}" preserveAspectRatio="none" role="img" aria-label="Throughput of each second of the test">
+        <path d="{{ d.paths.total }}" class="e2e-series-total"/><path d="{{ d.paths.lte }}" class="e2e-series-lte"/><path d="{{ d.paths.nr }}" class="e2e-series-nr"/><path d="{{ d.paths.rsrp }}" class="e2e-series-rsrp"/>
+      </svg>
+      <p class="e2e-legend"><span class="e2e-key e2e-key-total"></span>Total throughput (0 – {{ d.max_mbps }} Mbps) <span class="e2e-key e2e-key-lte"></span>LTE <span class="e2e-key e2e-key-nr"></span>NR <span class="e2e-key e2e-key-rsrp"></span>LTE PCC RSRP (−140 – −44 dBm)</p>
+      {% endif %}
+      <div class="table-wrap e2e-test-list"><table class="e2e-table">
+        <thead><tr><th>Test (JOIN_ID)</th><th>Operator</th><th>Campaign</th><th>Direction</th><th>Seconds</th><th>Throughput (Mbps)</th></tr></thead>
+        <tbody>{% for row in so.test_rows %}<tr{% if row.join_id == test %} class="is-selected"{% endif %}><td><a href="/e2e-analysis?tab=smart-orchestrator&amp;test={{ row.join_id | urlencode }}{% for value in campaigns %}&amp;campaign={{ value | urlencode }}{% endfor %}{% for value in operators %}&amp;operator={{ value | urlencode }}{% endfor %}">{{ row.join_id }}</a></td><td>{{ row.operator }}</td><td>{{ row.campaign }}</td><td>{{ row.direction }}</td><td>{{ row.seconds }}</td><td>{{ row.throughput if row.throughput is not none else '—' }}</td></tr>{% else %}<tr><td colspan="6">No test in this selection.</td></tr>{% endfor %}</tbody>
+      </table></div>
+    </article>
+    {% endif %}
+  {% elif tab == 'tma-logs' %}
+    {% if not tma.available %}
+    <article class="panel e2e-empty"><h3>No TMA Logs yet</h3><p>Upload the PCG exports of TMA in <a href="/workspace#tma-logs">Workspace → Datasets</a> with the type <strong>TMA Logs</strong>: the CDR tests take their TMA fields in the background.</p></article>
+    {% else %}
+    <div class="e2e-figures">
+      <div><strong>{{ '{:,}'.format(tma.matched) }}</strong><span>of {{ '{:,}'.format(tma.tests) }} CDR tests with a TMA report</span></div>
+      <div><strong>{{ tma.cells.share if tma.cells.share is not none else '—' }}%</strong><span>same LTE cell in TMA and in the CDR ({{ '{:,}'.format(tma.cells.compared) }} tests)</span></div>
+      <div><strong>{{ tma.datasets }}</strong><span>TMA Logs</span></div>
+    </div>
+    <article class="panel e2e-panel">
+      <div class="section-head"><div><p class="eyebrow">Matching</p><h3>Tests With A TMA Report By CDR</h3></div></div>
+      <div class="table-wrap"><table class="e2e-table">
+        <thead><tr><th>CDR</th><th>Tests with UE IP and IMSI</th><th>With a TMA report</th><th>Share</th></tr></thead>
+        <tbody>{% for row in tma.by_cdr %}<tr><td>{{ row.file_name }}</td><td>{{ '{:,}'.format(row.tests) }}</td><td>{{ '{:,}'.format(row.matched) }}</td><td class="e2e-bar-cell"><span class="e2e-bar" style="width: {{ row.share or 0 }}%"></span><span>{{ row.share if row.share is not none else '—' }}%</span></td></tr>{% else %}<tr><td colspan="4">No CDR has TMA fields yet.</td></tr>{% endfor %}</tbody>
+      </table></div>
+      <h4 class="e2e-subtitle">Time between the end of the test and its TMA report</h4>
+      <div class="e2e-buckets">{% for bucket in tma.buckets %}<div class="e2e-carrier-row"><span>{{ bucket.label }}</span><span class="e2e-carrier-bar"><span style="width: {{ bucket.width }}%"></span></span><span>{{ '{:,}'.format(bucket.tests) }}</span></div>{% endfor %}</div>
+    </article>
+    <article class="panel e2e-panel">
+      <div class="section-head"><div><p class="eyebrow">Core network</p><h3>Initial RTT And Retransmissions</h3></div></div>
+      <div class="table-wrap"><table class="e2e-table">
+        <thead><tr><th>Campaign</th><th>Operator</th><th>Tests</th><th>IRTT server (ms)</th><th>IRTT user (ms)</th><th>DL retransmitted segments</th><th>UL retransmitted segments</th><th>RAT</th></tr></thead>
+        <tbody>{% for row in tma.operators %}<tr><td>{{ row.campaign }}</td><td>{{ row.operator }}</td><td>{{ '{:,}'.format(row.tests) }}</td><td>{{ row.irtt_server if row.irtt_server is not none else '—' }}</td><td>{{ row.irtt_user if row.irtt_user is not none else '—' }}</td><td>{{ row.rtx_dl if row.rtx_dl is not none else '—' }}%</td><td>{{ row.rtx_ul if row.rtx_ul is not none else '—' }}%</td><td>{{ row.rat }}</td></tr>{% else %}<tr><td colspan="8">No test with a TMA report in this selection.</td></tr>{% endfor %}</tbody>
+      </table></div>
+      <h4 class="e2e-subtitle">PCG nodes</h4>
+      <div class="table-wrap"><table class="e2e-table">
+        <thead><tr><th>Node</th><th>Tests</th><th>IRTT server (ms)</th><th>IRTT user (ms)</th></tr></thead>
+        <tbody>{% for row in tma.nodes %}<tr><td>{{ row.node }}</td><td>{{ '{:,}'.format(row.tests) }}</td><td>{{ row.irtt_server if row.irtt_server is not none else '—' }}</td><td>{{ row.irtt_user if row.irtt_user is not none else '—' }}</td></tr>{% else %}<tr><td colspan="4">No test with a TMA report in this selection.</td></tr>{% endfor %}</tbody>
+      </table></div>
+    </article>
+    {% endif %}
+  {% elif tab == 'etna-kpis' %}
+    <article class="panel e2e-empty"><h3>ETNA KPIs: not available yet</h3><p>The transport KPIs of ETNA (TCP RTT, losses, retransmissions, jitter, DNS and handshake times of each test) will be read once their delivery is defined, as ETNA_ fields of the CDR tests.</p></article>
+  {% else %}
+    <article class="panel e2e-empty"><h3>TWAMP: not available yet</h3><p>The active measurements of TWAMP will be shown here once their source is defined.</p></article>
+  {% endif %}
+</section>
+<style>
+.e2e-tabs { display: flex; flex-wrap: wrap; gap: .5rem; }
+.e2e-tab { display: inline-flex; align-items: center; gap: .45rem; padding: .6rem 1rem; border: 1px solid var(--line); border-radius: 999px; background: var(--panel-strong); color: var(--text); font-weight: 600; text-decoration: none; }
+.e2e-tab.is-active { background: var(--brand-3); border-color: var(--brand-3); color: #fff; }
+.e2e-tab small { padding: .1rem .45rem; border-radius: 999px; background: rgba(16,49,74,.08); color: var(--muted); font-size: .72rem; font-weight: 600; }
+.e2e-tab.is-active small { background: rgba(255,255,255,.18); color: #fff; }
+.e2e-selection { display: flex; flex-wrap: wrap; align-items: end; gap: .9rem; }
+.e2e-selection label { flex: 1 1 14rem; }
+.e2e-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: .8rem; }
+.e2e-figures > div { display: grid; gap: .2rem; padding: 1rem 1.1rem; border: 1px solid var(--line); border-radius: 14px; background: var(--panel-strong); }
+.e2e-figures strong { font-size: 1.6rem; color: var(--brand-3); }
+.e2e-figures span { color: var(--muted); }
+.e2e-table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.e2e-table th, .e2e-table td { padding: .5rem .6rem; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+.e2e-table tr.is-selected td { background: rgba(11,122,117,.08); }
+.e2e-bar-cell { position: relative; min-width: 8rem; }
+.e2e-bar { position: absolute; inset: .35rem auto .35rem 0; border-radius: 6px; background: rgba(11,122,117,.18); }
+.e2e-bar-cell span:last-child { position: relative; }
+.e2e-carriers { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 1rem; }
+.e2e-carrier-group h4 { margin: 0 0 .4rem; }
+.e2e-carrier-row { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr) 4.5rem; align-items: center; gap: .6rem; padding: .15rem 0; font-size: .88rem; }
+.e2e-carrier-bar { height: .7rem; border-radius: 999px; background: rgba(16,49,74,.07); overflow: hidden; }
+.e2e-carrier-bar > span { display: block; height: 100%; border-radius: 999px; background: var(--brand); }
+.e2e-subtitle { margin: 1.1rem 0 .5rem; }
+.e2e-series { width: 100%; height: 14rem; border: 1px solid var(--line); border-radius: 12px; background: rgba(255,255,255,.7); }
+.e2e-series path { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.e2e-series-total { stroke: var(--brand-3); stroke-width: 2.5; }
+.e2e-series-lte { stroke: #1f6fbf; }
+.e2e-series-nr { stroke: #dd653e; }
+.e2e-series-rsrp { stroke: #8a8f98; stroke-dasharray: 4 3; }
+.e2e-legend { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .9rem; color: var(--muted); font-size: .85rem; }
+.e2e-key { display: inline-block; width: 1.2rem; height: .25rem; border-radius: 2px; margin-right: -.5rem; }
+.e2e-key-total { background: var(--brand-3); } .e2e-key-lte { background: #1f6fbf; } .e2e-key-nr { background: #dd653e; } .e2e-key-rsrp { background: #8a8f98; }
+.e2e-test-list { max-height: 26rem; overflow: auto; margin-top: .8rem; }
+.e2e-empty p { color: var(--muted); }
+</style>
+{% endblock %}

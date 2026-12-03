@@ -4354,6 +4354,8 @@ body:has(dialog.vendor-mapping-dialog[open]) { overflow: hidden; }
 .module-tab-ticket-center { --tab-accent: #dc2626; }
 .module-tab-ticket-center.active { background: linear-gradient(135deg, #991b1b, #ef4444); border-color: rgba(153, 27, 27, 0.7); color: #fff; box-shadow: 0 10px 24px rgba(220, 38, 38, 0.32); }
 .module-tab-assistant { --tab-accent: #0e7490; }
+.module-tab-e2e-analysis { --tab-accent: #0f7c8c; }
+.module-tab-e2e-analysis.active { background: linear-gradient(135deg, #0b5563, #14a3b8); border-color: rgba(11, 85, 99, 0.7); color: #fff; box-shadow: 0 10px 24px rgba(15, 124, 140, 0.32); }
 .module-tab-assistant.active { background: linear-gradient(135deg, #155e75, #06b6d4); border-color: rgba(21, 94, 117, 0.7); color: #fff; box-shadow: 0 10px 24px rgba(14, 116, 144, 0.32); }
 .module-tabs-primary .module-tab:not(.active) {
   background: linear-gradient(180deg, #ffffff, #f2f5f8);
@@ -4594,6 +4596,13 @@ body:has(dialog.vendor-mapping-dialog[open]) { overflow: hidden; }
 .dataset-card-icon-geospatial { --dataset-card-colour: #2e8b57; }
 .dataset-card-icon-ca-appendix { --dataset-card-colour: #6a4fb3; }
 .dataset-card-icon-smart-orchestrator { --dataset-card-colour: #0f7c8c; }
+.dataset-card-icon-tma-logs { --dataset-card-colour: #b4234d; }
+.dataset-card-tma-logs { border-top: 5px solid #b4234d; }
+.dataset-card-tma-logs .dataset-card-count { background: #b4234d; }
+.tma-settings { border: 1px solid var(--line); border-radius: 12px; padding: .55rem .9rem; }
+.tma-settings > summary { cursor: pointer; font-weight: 600; }
+.tma-settings-form { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto; align-items: end; gap: .75rem; margin-top: .7rem; }
+@media (max-width: 900px) { .tma-settings-form { grid-template-columns: 1fr; } }
 .so-enrich-form { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.2fr) minmax(0, 1.2fr) auto; align-items: end; gap: .75rem; margin: 0 0 .9rem; }
 .so-enrich-form .form-note { grid-column: 1 / -1; margin: 0; }
 .so-cdr-picker { grid-column: 1 / -1; display: grid; gap: .35rem; min-width: 0; }

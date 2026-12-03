@@ -4135,8 +4135,12 @@ def install_design_routes(core):
         # The fields the CDR tests take from a CA Appendix (see ca_appendix) have a section of their own.
         from src.modules.cdr.ca_appendix import LABEL as CA_APPENDIX_LABEL, is_ca_field
 
+        from src.modules.cdr import tma_logs
+
         def category_of(column: str) -> str:
-            return categories.get(identity(column), CA_APPENDIX_LABEL if is_ca_field(column) else 'Other fields')
+            # (The TMA fields of the tests, from TMA Logs, have a section of their own too.)
+            return categories.get(identity(column), CA_APPENDIX_LABEL if is_ca_field(column)
+                                  else tma_logs.LABEL if tma_logs.is_field(column) else 'Other fields')
 
         internal = {identity(name) for name in ('dataset_kind', 'source_file', '__rowid', '__dataset_id')}
         fields: dict[str, list[dict[str, str]]] = {}

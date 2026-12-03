@@ -11306,7 +11306,7 @@ def test_module_tabs_take_order_title_icon_and_colour_from_interface_settings(cl
     admin_page = client.get('/super-admin').text
     assert 'name="title__scoring" value="Scoring &amp; GAP Analysis"' in admin_page and 'data-module-tab-icons' in admin_page
     order = ['workspace', 'network-insights', 'datasets-analysis', 'ppt-designer', 'scoring',
-             'non-qualified-calls', 'reporting', 'builders', 'ticket-center', 'assistant']
+             'non-qualified-calls', 'e2e-analysis', 'reporting', 'builders', 'ticket-center', 'assistant']
     form = {'show_module_stage_labels': 'true', **{f'position__{module}': str(index) for index, module in enumerate(order)}}
     form.update({'title__network-insights': 'Radio Insights', 'short_title__network-insights': 'Radio',
                  'tab_icon__network-insights': 'signal', 'tab_color__network-insights': '#aa3300',
@@ -11352,7 +11352,7 @@ def test_module_tabs_take_order_title_icon_and_colour_from_interface_settings(cl
     # The module chips of every Modules Profile follow the order of the tabs.
     admin_page = client.get('/super-admin').text
     first_profile = re.search(r'form="(modules-profile-\d+)"', admin_page).group(1)
-    assert re.findall(rf'name="modules" value="([a-z-]+)" form="{first_profile}"', admin_page) == order
+    assert re.findall(rf'name="modules" value="([a-z0-9-]+)" form="{first_profile}"', admin_page) == order
 
     client.post('/admin/interface-settings', data={'show_module_stage_labels': 'true', 'reset_module_labels': '1'}, follow_redirects=False)
     settings = app_module.load_module_labels(app_module.repository)

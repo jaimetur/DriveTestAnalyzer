@@ -1,0 +1,339 @@
+"""E2E Analysis: what the external sources add to the CDR tests, one sub-module per source.
+
+- **Smart Orchestrator:** the seconds of the capacity tests (Smart Orchestrator Logs): coverage of the CDR tests, KPIs
+  by operator and direction, the throughput of each carrier, and every second of one test.
+- **TMA Logs:** the core network reports matched with the CDR tests (their ``TMA_`` fields): match rate and time
+  differences, the PCG nodes, the cell of the core against that of the CDR, and the initial RTT and retransmissions.
+- **ETNA KPIs** and **TWAMP:** prepared, not available yet.
+
+Every view reads the CDRs of the active workspace with the selection of the page (Campaign and Operator); the fields of a
+test (Campaign, Operator…) are those of its CDR.
+"""
+from __future__ import annotations
+
+import math
+import re
+from pathlib import Path
+from typing import Any, Iterable
+
+import duckdb
+import pandas as pd
+from fastapi import Depends, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse
+
+from src.modules.cdr import cdr_store, tma_logs
+from src.modules.cdr.column_names import resolve_column_name
+from src.modules.ppt_designer import so_source
+
+TABS = (
+    ('smart-orchestrator', 'Smart Orchestrator', 'available'),
+    ('tma-logs', 'TMA Logs', 'available'),
+    ('etna-kpis', 'ETNA KPIs', 'soon'),
+    ('twamp', 'TWAMP', 'soon'),
+)
+CDR_KINDS = ('data', 'voice', 'speech')
+TEST_FIELDS = ('JOIN_ID', 'Operator', 'Campaign')
+TIME_BUCKETS = ((0, 10, '0–10 s'), (10, 30, '10–30 s'), (30, 60, '30–60 s'), (60, 120, '1–2 min'), (120, 300, '2–5 min'),
+                (300, math.inf, 'Over 5 min'))
+MAX_TESTS_LISTED = 200
+
+
+def _quote(name: str) -> str:
+    return '"' + str(name).replace('"', '""') + '"'
+
+
+def ready_cdrs(repository: Any, kinds: Iterable[str] = CDR_KINDS) -> list[dict[str, Any]]:
+    wanted = set(kinds)
+    return [{'id': int(row['id']), 'kind': str(row['dataset_kind']), 'file_name': str(row['file_name'] or '')}
+            for row in repository.list_datasets()
+            if str(row['dataset_kind'] or '') in wanted and str(row['status'] or '') == 'ready']
+
+
+def cdr_fields(repository: Any, cdr: dict[str, Any], fields: Iterable[str]) -> pd.DataFrame:
+    """Some fields of the tests of a CDR (those it has), read where its rows are: its copy, or its table."""
+    root = cdr_store.store_root(repository.db_path)
+    manifest = cdr_store.read_manifest(cdr_store.manifest_file(root, cdr['kind'], cdr['id'])) or {}
+    columns = [str(item[0]) for item in manifest.get('columns') or []]
+    in_copy = bool(columns)
+    if not in_copy:
+        columns = list(repository.list_dataset_row_columns(cdr['id']))
+    resolved = {field: resolve_column_name(columns, field) for field in fields}
+    present = {field: column for field, column in resolved.items() if column}
+    if not present:
+        return pd.DataFrame(columns=list(fields))
+    physical = list(dict.fromkeys(present.values()))
+    frame = (cdr_store.read_cdr(repository.db_path, cdr['kind'], cdr['id'], physical) if in_copy
+             else repository.load_dataset_rows(cdr['id'], physical, {}))
+    result = pd.DataFrame({field: frame[column] for field, column in present.items()})
+    for field in fields:
+        if field not in result:
+            result[field] = pd.NA
+    result['CDR'] = cdr['file_name']
+    return result
+
+
+def selection_options(repository: Any) -> dict[str, list[str]]:
+    """The campaigns and operators of the Data CDRs, for the selection of the page."""
+    campaigns: set[str] = set()
+    operators: set[str] = set()
+    for cdr in ready_cdrs(repository, ('data',)):
+        frame = cdr_fields(repository, cdr, ('Campaign', 'Operator'))
+        campaigns.update(str(value) for value in frame['Campaign'].dropna().unique() if str(value).strip())
+        operators.update(str(value) for value in frame['Operator'].dropna().unique() if str(value).strip())
+    return {'campaigns': sorted(campaigns, reverse=True), 'operators': sorted(operators, key=str.casefold)}
+
+
+def _selected(frame: pd.DataFrame, campaigns: list[str], operators: list[str]) -> pd.DataFrame:
+    if campaigns:
+        frame = frame[frame['Campaign'].astype('string').isin(campaigns)]
+    if operators:
+        frame = frame[frame['Operator'].astype('string').isin(operators)]
+    return frame
+
+
+def _number(value: Any, digits: int = 1) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return None if math.isnan(number) else round(number, digits)
+
+
+# -- Smart Orchestrator ---------------------------------------------------------------------------------------------
+
+def _so_columns(repository: Any) -> list[str]:
+    return so_source.columns(repository)
+
+
+def _so_frame(repository: Any, wanted: Iterable[str]) -> pd.DataFrame:
+    """The seconds of the Smart Orchestrator Logs of the workspace (the newest dataset of each test), with the fields
+    wanted that they have."""
+    available = set(_so_columns(repository))
+    fields = [name for name in dict.fromkeys(wanted) if name in available]
+    sources = so_source.sources(repository)
+    if not sources:
+        return pd.DataFrame(columns=['JOIN_ID', *fields])
+    # (The join of so_source with every JOIN_ID: the seconds of the newest dataset of each test.)
+    branches = []
+    for dataset_id, path in sources:
+        present = {name: physical for name, _kind, physical in so_source._schema(path)}
+        if 'JOIN_ID' not in present:
+            continue
+        projection = ', '.join(f'{_quote(present[name])} AS {_quote(name)}' if name in present else f'NULL AS {_quote(name)}'
+                               for name in fields)
+        branches.append(f'SELECT "JOIN_ID", {int(dataset_id)} AS __dataset' + (f', {projection}' if projection else '')
+                        + f" FROM read_parquet('{str(path).replace(chr(39), chr(39) * 2)}')")
+    if not branches:
+        return pd.DataFrame(columns=['JOIN_ID', *fields])
+    with duckdb.connect() as duck:
+        return duck.execute(
+            f'SELECT * EXCLUDE (__dataset) FROM ({" UNION ALL BY NAME ".join(branches)}) '
+            'QUALIFY __dataset = max(__dataset) OVER (PARTITION BY "JOIN_ID")').df()
+
+
+def _carrier_columns(columns: Iterable[str], technology: str, measure: str) -> list[str]:
+    pattern = re.compile(rf'^SO_{technology}_{measure}_(\d\d)$')
+    return sorted(name for name in columns if pattern.match(name))
+
+
+def smart_orchestrator_view(repository: Any, campaigns: list[str], operators: list[str], test: str = '') -> dict[str, Any]:
+    columns = _so_columns(repository)
+    datasets = so_source.sources(repository)
+    if not datasets:
+        return {'available': False}
+    dl = {tech: _carrier_columns(columns, tech, 'NetPDSCHThroughputKbps') for tech in ('LTE', 'NR')}
+    ul = {tech: _carrier_columns(columns, tech, 'NetPUSCHThroughputKbps') for tech in ('LTE', 'NR')}
+    radio = ['SO_LTE_RSRP_01', 'SO_LTE_SINR_01', 'SO_NR_RSRP_01', 'SO_NR_SINR_01']
+    seconds = _so_frame(repository, ['SO_Direction', 'SO_Time', 'SO_Latitude', 'SO_Longitude', *radio,
+                                     *dl['LTE'], *dl['NR'], *ul['LTE'], *ul['NR']])
+    cdrs = ready_cdrs(repository, ('data',))
+    tests = pd.concat([cdr_fields(repository, cdr, TEST_FIELDS) for cdr in cdrs], ignore_index=True) if cdrs else \
+        pd.DataFrame(columns=[*TEST_FIELDS, 'CDR'])
+    tests['__key'] = tests['JOIN_ID'].astype('string').str.strip().str.lower()
+    tests = _selected(tests.drop_duplicates('__key'), campaigns, operators)
+    seconds['__key'] = seconds['JOIN_ID'].astype('string').str.strip().str.lower()
+    seconds = seconds.merge(tests[['__key', 'Operator', 'Campaign']], on='__key', how='inner')
+    for name in (*dl['LTE'], *dl['NR'], *ul['LTE'], *ul['NR'], *radio):
+        if name in seconds:
+            seconds[name] = pd.to_numeric(seconds[name], errors='coerce')
+    total = lambda frame, names: frame[names].sum(axis=1, min_count=1) / 1000 if names else pd.Series(float('nan'), index=frame.index)  # noqa: E731
+    seconds['__dl'] = total(seconds, [*dl['LTE'], *dl['NR']])
+    seconds['__ul'] = total(seconds, [*ul['LTE'], *ul['NR']])
+    seconds['__carriers'] = (seconds[[*dl['LTE'], *dl['NR']]] > 0).sum(axis=1) if dl['LTE'] or dl['NR'] else 0
+    seconds['__nr'] = (seconds[dl['NR']] > 0).any(axis=1) if dl['NR'] else False
+    # Coverage: the CDR tests (of the selection) and those with seconds of Smart Orchestrator, by campaign and operator.
+    enriched = set(seconds['__key'])
+    coverage = []
+    for (campaign, operator), group in tests.groupby(['Campaign', 'Operator'], dropna=False):
+        with_seconds = int(group['__key'].isin(enriched).sum())
+        coverage.append({'campaign': str(campaign or '—'), 'operator': str(operator or '—'), 'tests': int(len(group)),
+                         'enriched': with_seconds, 'share': _number(100 * with_seconds / len(group)) if len(group) else None,
+                         'seconds': int(seconds[(seconds['Campaign'] == campaign) & (seconds['Operator'] == operator)].shape[0])})
+    kpis = []
+    for (operator, direction), group in seconds.groupby(['Operator', 'SO_Direction'], dropna=False):
+        throughput = group['__dl'] if str(direction) == 'DL' else group['__ul']
+        kpis.append({
+            'operator': str(operator or '—'), 'direction': str(direction or '—'), 'seconds': int(len(group)),
+            'tests': int(group['__key'].nunique()), 'throughput': _number(throughput.mean()),
+            'throughput_p10': _number(throughput.quantile(.1)), 'throughput_p90': _number(throughput.quantile(.9)),
+            'carriers': _number(group['__carriers'].mean(), 2), 'nr_share': _number(100 * group['__nr'].mean()),
+            'lte_rsrp': _number(group['SO_LTE_RSRP_01'].mean()) if 'SO_LTE_RSRP_01' in group else None,
+            'lte_sinr': _number(group['SO_LTE_SINR_01'].mean()) if 'SO_LTE_SINR_01' in group else None,
+            'nr_rsrp': _number(group['SO_NR_RSRP_01'].mean()) if 'SO_NR_RSRP_01' in group else None,
+            'nr_sinr': _number(group['SO_NR_SINR_01'].mean()) if 'SO_NR_SINR_01' in group else None,
+        })
+    # The DL throughput each carrier gives, by operator (mean over the seconds of the DL tests, Mbps).
+    carriers = []
+    downlink = seconds[seconds['SO_Direction'] == 'DL']
+    slots = [*(('LTE', name) for name in dl['LTE']), *(('NR', name) for name in dl['NR'])]
+    for operator, group in downlink.groupby('Operator', dropna=False):
+        values = [{'carrier': f'{tech} {"PCC" if name.endswith("_01") else "SCC" + str(int(name[-2:]) - 1)}',
+                   'mbps': _number(group[name].fillna(0).mean() / 1000)} for tech, name in slots]
+        carriers.append({'operator': str(operator or '—'), 'values': values})
+    scale = max([value['mbps'] or 0 for row in carriers for value in row['values']] or [0]) or 1
+    for row in carriers:
+        for value in row['values']:
+            value['width'] = round(100 * (value['mbps'] or 0) / scale, 1)
+    listed = (seconds.groupby('__key', dropna=False)
+              .agg(JOIN_ID=('JOIN_ID', 'first'), operator=('Operator', 'first'), campaign=('Campaign', 'first'),
+                   direction=('SO_Direction', 'first'), seconds=('__key', 'size'), dl=('__dl', 'mean'), ul=('__ul', 'mean'))
+              .reset_index(drop=True).sort_values('seconds', ascending=False).head(MAX_TESTS_LISTED))
+    test_rows = [{'join_id': str(row.JOIN_ID), 'operator': str(row.operator), 'campaign': str(row.campaign),
+                  'direction': str(row.direction), 'seconds': int(row.seconds),
+                  'throughput': _number(row.dl if row.direction == 'DL' else row.ul)} for row in listed.itertuples()]
+    detail = test_detail(seconds, test, dl, ul) if test else None
+    return {'available': True, 'datasets': len(datasets), 'seconds': int(len(seconds)), 'tests': int(len(tests)),
+            'enriched': int(len(enriched & set(tests['__key']))), 'coverage': coverage, 'kpis': kpis,
+            'carriers': carriers, 'test_rows': test_rows, 'detail': detail}
+
+
+def _path(values: list[float | None], width: float, height: float, low: float, high: float) -> str:
+    points = []
+    span = (high - low) or 1
+    step = width / max(1, len(values) - 1)
+    for index, value in enumerate(values):
+        if value is None or (isinstance(value, float) and math.isnan(value)):
+            continue
+        x = index * step
+        y = height - (value - low) / span * height
+        points.append(f'{"M" if not points else "L"}{x:.1f},{y:.1f}')
+    return ' '.join(points)
+
+
+def test_detail(seconds: pd.DataFrame, join_id: str, dl: dict[str, list[str]], ul: dict[str, list[str]]) -> dict[str, Any] | None:
+    """Every second of one test: the throughput of LTE and NR and the PCC RSRP, as SVG paths, and its route."""
+    rows = seconds[seconds['__key'] == str(join_id).strip().lower()].sort_values('SO_Time')
+    if rows.empty:
+        return None
+    direction = str(rows['SO_Direction'].iloc[0])
+    columns = dl if direction == 'DL' else ul
+    lte = (rows[columns['LTE']].sum(axis=1, min_count=1) / 1000).tolist() if columns['LTE'] else []
+    nr = (rows[columns['NR']].sum(axis=1, min_count=1) / 1000).tolist() if columns['NR'] else []
+    total = [sum(value for value in pair if value == value and value is not None) if any(value == value for value in pair) else None
+             for pair in zip(lte or [None] * len(rows), nr or [None] * len(rows))]
+    high = max([value for value in total if value is not None] or [1])
+    rsrp = rows['SO_LTE_RSRP_01'].tolist() if 'SO_LTE_RSRP_01' in rows else []
+    width, height = 900.0, 220.0
+    return {
+        'join_id': str(rows['JOIN_ID'].iloc[0]), 'operator': str(rows['Operator'].iloc[0]),
+        'campaign': str(rows['Campaign'].iloc[0]), 'direction': direction, 'seconds': int(len(rows)),
+        'start': str(rows['SO_Time'].iloc[0])[:19], 'end': str(rows['SO_Time'].iloc[-1])[:19],
+        'width': width, 'height': height, 'max_mbps': _number(high),
+        'paths': {'total': _path(total, width, height, 0, high), 'lte': _path(lte, width, height, 0, high),
+                  'nr': _path(nr, width, height, 0, high),
+                  'rsrp': _path(rsrp, width, height, -140, -44) if rsrp else ''},
+        'mean_mbps': _number(pd.Series(total, dtype='float').mean()),
+        'route': [[_number(lat, 6), _number(lon, 6)] for lat, lon in zip(rows['SO_Latitude'], rows['SO_Longitude'])
+                  if _number(lat, 6) is not None and _number(lon, 6) is not None][:2000],
+    }
+
+
+# -- TMA Logs --------------------------------------------------------------------------------------------------------
+
+TMA_VIEW_FIELDS = ('JOIN_ID', 'Operator', 'Campaign', 'Cell_ID', 'TMA_ME', 'TMA_ECI', 'TMA_gCI', 'TMA_RAT',
+                   'TMA_Time_Difference_s', 'TMA_IRTT_Server', 'TMA_IRTT_User', 'TMA_TCP_IRTT_Server', 'TMA_TCP_IRTT_User',
+                   'TMA_DL_TCP_Segments', 'TMA_RTX_DL_TCP_Segments', 'TMA_UL_TCP_Segments', 'TMA_RTX_UL_TCP_Segments')
+
+
+def _cell_ids(value: Any) -> set[str]:
+    return set(re.findall(r'\d+', str(value or '')))
+
+
+def tma_view(repository: Any, campaigns: list[str], operators: list[str]) -> dict[str, Any]:
+    summary = tma_logs.matched_summary(repository)
+    datasets = tma_logs.ready_datasets(repository)
+    if not datasets:
+        return {'available': False, 'summary': summary}
+    frames = [cdr_fields(repository, cdr, TMA_VIEW_FIELDS) for cdr in ready_cdrs(repository)]
+    tests = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=[*TMA_VIEW_FIELDS, 'CDR'])
+    tests = _selected(tests, campaigns, operators)
+    matched = tests[tests['TMA_ME'].notna() & tests['TMA_ME'].astype('string').str.strip().ne('')].copy()
+    for name in TMA_VIEW_FIELDS[8:]:
+        matched[name] = pd.to_numeric(matched[name], errors='coerce')
+    # Match rate by CDR (of its tests with a UE IP and IMSI, as written).
+    by_cdr = [{'file_name': item['file_name'], 'tests': item['tests'], 'matched': item['matched'],
+               'share': _number(100 * item['matched'] / item['tests']) if item['tests'] else None}
+              for item in summary['cdrs']]
+    differences = matched['TMA_Time_Difference_s']
+    buckets = []
+    for low, high, label in TIME_BUCKETS:
+        count = int(((differences >= low) & (differences < high)).sum())
+        buckets.append({'label': label, 'tests': count})
+    peak = max([bucket['tests'] for bucket in buckets] or [0]) or 1
+    for bucket in buckets:
+        bucket['width'] = round(100 * bucket['tests'] / peak, 1)
+    nodes = []
+    for node, group in matched.groupby('TMA_ME', dropna=True):
+        nodes.append({'node': str(node), 'tests': int(len(group)), 'irtt_server': _number(group['TMA_IRTT_Server'].mean()),
+                      'irtt_user': _number(group['TMA_IRTT_User'].mean())})
+    nodes.sort(key=lambda item: -item['tests'])
+    # The serving cell of the core (TMA_ECI, LTE) among the cells of the test in the CDR.
+    lte = matched[matched['TMA_ECI'].notna() & matched['Cell_ID'].notna()]
+    consistent = int(sum(str(eci).split('.')[0] in _cell_ids(cells) for eci, cells in zip(lte['TMA_ECI'], lte['Cell_ID'])))
+    operators_rows = []
+    for (campaign, operator), group in matched.groupby(['Campaign', 'Operator'], dropna=False):
+        segments_dl = group['TMA_DL_TCP_Segments'].sum()
+        segments_ul = group['TMA_UL_TCP_Segments'].sum()
+        operators_rows.append({
+            'campaign': str(campaign or '—'), 'operator': str(operator or '—'), 'tests': int(len(group)),
+            'irtt_server': _number(group['TMA_IRTT_Server'].mean()), 'irtt_user': _number(group['TMA_IRTT_User'].mean()),
+            'rtx_dl': _number(100 * group['TMA_RTX_DL_TCP_Segments'].sum() / segments_dl, 2) if segments_dl else None,
+            'rtx_ul': _number(100 * group['TMA_RTX_UL_TCP_Segments'].sum() / segments_ul, 2) if segments_ul else None,
+            'rat': ', '.join(f'{name} {count}' for name, count in group['TMA_RAT'].value_counts().head(3).items()),
+        })
+    return {'available': True, 'datasets': len(datasets), 'summary': summary, 'by_cdr': by_cdr,
+            'tests': int(len(tests)), 'matched': int(len(matched)), 'buckets': buckets, 'nodes': nodes,
+            'cells': {'compared': int(len(lte)), 'consistent': consistent,
+                      'share': _number(100 * consistent / len(lte)) if len(lte) else None},
+            'operators': operators_rows}
+
+
+# -- the page --------------------------------------------------------------------------------------------------------
+
+def install_e2e_analysis_routes(core: Any) -> None:
+    """Register the E2E Analysis page."""
+    app = core.app
+
+    def e2e_user(user=Depends(core.current_user)):
+        if not core.active_workspace:
+            raise HTTPException(400, 'Open a workspace before using E2E Analysis.')
+        if user.role != 'super-admin' and not core.repository.user_has_workspace_access(user.username, core.active_workspace.id):
+            raise HTTPException(403, 'You do not have access to the active workspace.')
+        return user
+
+    @app.get('/e2e-analysis', response_class=HTMLResponse)
+    def e2e_analysis_page(request: Request, tab: str = 'smart-orchestrator', campaign: list[str] = Query(default=[]),
+                          operator: list[str] = Query(default=[]), test: str = '', user=Depends(e2e_user)):
+        task_repository = core.Repository(Path(core.repository.db_path), core.repository.global_db_path)
+        tab = tab if tab in {key for key, _label, _state in TABS} else 'smart-orchestrator'
+        campaigns = [value for value in campaign if value]
+        operators = [value for value in operator if value]
+        context = {
+            'user': user, 'tabs': TABS, 'tab': tab, 'options': selection_options(task_repository),
+            'campaigns': campaigns, 'operators': operators, 'test': test,
+        }
+        if tab == 'smart-orchestrator':
+            context['so'] = smart_orchestrator_view(task_repository, campaigns, operators, test)
+        elif tab == 'tma-logs':
+            context['tma'] = tma_view(task_repository, campaigns, operators)
+        return core.render_template(request, 'e2e_analysis.html', context)

@@ -22,7 +22,11 @@ import pandas as pd
 from src.modules.cdr import cdr_store
 from src.modules.cdr.column_names import resolve_column_name
 from src.modules.smart_orchestrator import pipeline
-from src.modules.smart_orchestrator.connector import ConnectionSettings
+from src.modules.smart_orchestrator.connector import ConnectionSettings, database_coverage
+
+
+def coverage(settings: ConnectionSettings) -> dict[str, Any]:
+    return database_coverage(settings)
 
 # (Never 'smart_orchestrator_logs': that name of an input type became Layer3 Logs, see l3_dt_logs.LEGACY_KINDS.)
 KIND = 'smart_orchestrator'
@@ -148,6 +152,15 @@ def run_enrichment(repository: Any, dataset_id: int, cdr_ids: list[int], setting
     extraction = (extractor or pipeline.extract)(settings, files, progress=progress, should_stop=should_stop)
     if should_stop():
         raise pipeline.Stopped()
+    if not any(extraction.rows.values()):
+        # Not one log file of the CDRs in the database: most likely that of another campaign.
+        try:
+            held = coverage(settings)
+            found = f" (it has {held['text']}" + (f"; the user also reads {', '.join(held['databases'])}" if held['databases'] else '') + ')'
+        except Exception:  # noqa: BLE001 - the explanation is only completed with it.
+            found = ''
+        raise ValueError(f'None of the {len(files):,} log files of the CDRs (such as {files[0]}) is in {settings.database}{found}. '
+                         'Choose the database of their campaign in the connection (Application Config → Smart Orchestrator).')
     repository.update_dataset_profile(dataset_id, progress=80, processing_step='Binning to 1 s and joining the CDR tests')
     enrichment = pipeline.enrich(extraction, tests)
     if should_stop():

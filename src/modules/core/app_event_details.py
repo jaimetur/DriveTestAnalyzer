@@ -682,6 +682,13 @@ _DESCRIBERS: dict[str, Callable[[Any], str]] = {
         f"{_named('Smart Orchestrator connection', details, 'profile_id')} not saved: {details.get('error')}"),
     'smart_orchestrator_connection_deleted': lambda details: f"{_named('Smart Orchestrator connection', details, 'profile_id')} deleted.",
     'smart_orchestrator_connection_tested': _smart_orchestrator_tested,
+    'tma_logs_processed': lambda details: (
+        f"TMA Logs {details.get('dataset_id')} read from {details.get('source')}: {details.get('rows')} rows, "
+        f"{details.get('records')} reports of {details.get('imsis')} SIMs ({details.get('first')} – {details.get('last')})."),
+    'tma_logs_fields_filled': lambda details: (
+        f"TMA fields written in {details.get('file')}: {details.get('tests_with_tma_fields')} tests with a TMA report."),
+    'tma_logs_fill_failed': lambda details: f"TMA fields of {details.get('file')} not written: {details.get('error')}",
+    'tma_logs_settings_saved': lambda details: _sentence('TMA matching settings', [changes_text(details.get('changes') or {})]),
     'smart_orchestrator_logs_requested': lambda details: (
         f"Enrich with Smart Orchestrator requested: {details.get('name')} ({len(details.get('cdr_ids') or [])} Data CDR"
         f"{'' if len(details.get('cdr_ids') or []) == 1 else 's'}, connection {details.get('connection')} · {details.get('database')})."),
@@ -805,7 +812,7 @@ _MODULE_ACTIONS = (
                 'save_email_delivery', 'email_delivery_test_', 'smart_orchestrator_connection_', 'map_areas_', 'network_serving_networks_saved',
                 'network_spectrum_holdings_saved', 'cdr_field_dictionary_')),
     ('workspace', ('upload_dataset', 'cancel_dataset_upload', 'delete_dataset', 'rename_dataset', 'reprocess_dataset', 'l3_dt_logs_', 'ca_appendix_',
-                   'smart_orchestrator_logs_',
+                   'smart_orchestrator_logs_', 'tma_logs_',
                    'retry_dataset', 'stop_dataset', 'reorder_datasets', 'update_dataset_', 'queue_dataset_mappings', 'queue_vendor_',
                    'queue_region_', 'stop_vendor_', 'stop_region_', 'create_workspace', 'open_workspace', 'close_workspace',
                    'delete_workspace', 'rename_workspace', 'duplicate_workspace', 'set_workspace_cdr_type', 'starter_content_')),

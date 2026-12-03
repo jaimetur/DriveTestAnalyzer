@@ -110,6 +110,15 @@ def test_an_enrichment_that_fails_or_is_stopped_says_why_and_a_restart_does_not_
         core.request_stop(int(next(row['id'] for row in core.repository.list_datasets() if row['file_name'] == 'Second try')))
         progress('LTE_DL', 0.1)
 
+    # None of the log files of the CDRs in the database: it fails saying what the database holds.
+    monkeypatch.setattr(pipeline, 'extract', lambda _settings, files, **_kwargs: pipeline.Extraction(rows={'LTE_DL': 0, 'sessions': 0}))
+    monkeypatch.setattr(logs, 'coverage', lambda _settings: {'text': 'capacity tests from 2026-05-11 to 2026-06-20 in 120 log files',
+                                                             'files': 120, 'databases': ['VFUK_DB_6']})
+    client.post('/workspace/smart-orchestrator/enrich', data={'cdr_ids': [str(cdr_id)], 'dataset_name': 'Other campaign'})
+    empty = next(row for row in core.repository.list_datasets() if row['file_name'] == 'Other campaign')
+    assert empty['status'] == 'failed' and 'None of the 2 log files of the CDRs (such as f1.mf) is in VFUK_DB_5' in empty['last_error']
+    assert 'from 2026-05-11 to 2026-06-20' in empty['last_error'] and 'VFUK_DB_6' in empty['last_error']
+
     monkeypatch.setattr(pipeline, 'extract', stop_at_once)
     client.post('/workspace/smart-orchestrator/enrich', data={'cdr_ids': [str(cdr_id)], 'dataset_name': 'Second try'})
     stopped = next(row for row in core.repository.list_datasets() if row['file_name'] == 'Second try')

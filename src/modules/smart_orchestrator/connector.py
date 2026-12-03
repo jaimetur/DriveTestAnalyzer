@@ -56,6 +56,42 @@ class ConnectionSettings:
     name: str = ''
 
 
+# The capacity tests of a database: their first and last dates, how many log files and one of their names. (No
+# parameter: its % is written as it is.)
+COVERAGE_SQL = ("SELECT MIN(DmnDateTime.[Date]), MAX(DmnDateTime.[Date]), COUNT(DISTINCT DmnFile.FileName), "
+                "MIN(DmnFile.FileName) FROM FactTest "
+                "JOIN DmnDateTime ON FactTest.DmnIdDateTime = DmnDateTime.DmnId "
+                "JOIN DmnFile ON FactTest.DmnIdFile = DmnFile.DmnId "
+                "JOIN DmnTest ON FactTest.DmnIdTest = DmnTest.DmnId WHERE DmnTest.Service LIKE 'Capacity%'")
+# The databases of the server the user can read (besides those of SQL Server).
+DATABASES_SQL = 'SELECT name FROM sys.databases WHERE database_id > 4 AND HAS_DBACCESS(name) = 1 ORDER BY name'
+
+
+def coverage_text(row: Any) -> str:
+    first, last, files, example = (list(row) + [None] * 4)[:4] if row else (None, None, 0, None)
+    if not files:
+        return 'no capacity test'
+    return (f'capacity tests from {str(first)[:10]} to {str(last)[:10]} in {int(files):,} log files'
+            + (f' (such as {example})' if example else ''))
+
+
+def database_coverage(settings: ConnectionSettings, *, connector: Callable[..., Any] | None = None) -> dict[str, Any]:
+    """What a database holds: the dates and log files of its capacity tests, and the other databases the user reads."""
+    connection = (connector or connect)(settings)
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(COVERAGE_SQL)
+            row = cursor.fetchone()
+            cursor.execute(DATABASES_SQL)
+            databases = [str(item[0]) for item in cursor.fetchall()]
+    finally:
+        try:
+            connection.close()
+        except Exception:
+            pass
+    return {'text': coverage_text(row), 'files': int(row[2] or 0) if row else 0, 'databases': databases}
+
+
 def connect(settings: ConnectionSettings, *, database: str | None = None) -> Any:
     """A read-only connection (autocommit, no transaction left open) to the database of the settings, or another."""
     return pytds.connect(
@@ -247,6 +283,17 @@ def diagnose(settings: ConnectionSettings, *, connector: Callable[..., Any] = co
         if missing:
             step.status = 'warning'
             step.hint = f'Tables of Smart Orchestrator not found: {", ".join(missing)}. Is it the right database?'
+            return
+        # What it holds, to choose the database of a campaign: its capacity tests, and the other databases it reads.
+        with connection[0].cursor() as cursor:
+            cursor.execute(COVERAGE_SQL)
+            covered = cursor.fetchone()
+            cursor.execute(DATABASES_SQL)
+            databases = [str(item[0]) for item in cursor.fetchall()]
+        step.detail += f' It has {coverage_text(covered)}.'
+        others = [name for name in databases if name.casefold() != settings.database.casefold()]
+        if others:
+            step.detail += f' Other databases the user reads: {", ".join(others)}.'
 
     try:
         for key, action in (('dns', resolve), ('tcp', reach)):

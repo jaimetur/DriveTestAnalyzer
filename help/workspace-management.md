@@ -31,6 +31,7 @@ guide:workspace-management.md
 | <span class="guide-sub">↳ Preview the rows of a dataset</span> | <span class="guide-sub">↳ [Dataset Preview](#dataset-preview)</span> |
 | <span class="guide-sub">↳ Add the Layer3 Logs of a campaign</span> | <span class="guide-sub">↳ [Layer3 Logs](#layer3-logs)</span> |
 | <span class="guide-sub">↳ Add the carrier aggregation appendix</span> | <span class="guide-sub">↳ [CA Appendix](#ca-appendix)</span> |
+| <span class="guide-sub">↳ Add the core network reports of TMA</span> | <span class="guide-sub">↳ [TMA Logs](#tma-logs)</span> |
 | <span class="guide-sub">↳ Add the radio logs of Smart Orchestrator</span> | <span class="guide-sub">↳ [Smart Orchestrator Logs](#smart-orchestrator-logs)</span> |
 | <span class="guide-sub">↳ Add the Master Grid of the sites</span> | <span class="guide-sub">↳ [Master Grid](#master-grid)</span> |
 | Fix a failed upload | [Troubleshooting](#troubleshooting) |
@@ -73,6 +74,7 @@ Only successfully processed datasets can be used by Design, Chart Builder or Rep
 - **Regions**, **Clusters**, **Vendors — Geospatial:** `GeoJSON`, `JSON` or a zipped shapefile (see [Cluster polygons](#cluster-polygons)).
 - **Layer3 Logs:** `CSV` files or their `ZIP`; see [Layer3 Logs](#layer3-logs).
 - **CA Appendix:** an `XLSX` workbook, `CSV` files or their `ZIP`; see [CA Appendix](#ca-appendix).
+- **TMA Logs:** the `CSV` exports of the PCG nodes or their `ZIP`; a name with `PCG` or `TMA` is proposed with that type; see [TMA Logs](#tma-logs).
 - **Master Grid:** the `XLSX` Master Grid List of the sites; see [Master Grid](#master-grid).
 - **Other supported dataset:** offered on upload, and as **Other Datasets** in the Dataset Type filter, only while the workspace has such datasets.
 
@@ -271,6 +273,7 @@ The **Datasets** panel header, before Collapse, counts the campaigns (of the Fin
 - **Final CDRs**, **Weekly CDRs** and **Daily CDRs** (the last two fold and show only when they have CDRs), full width, grouped by campaign (see [Campaign](#campaign)), with the Campaign, NR Mode, CDR Type, CDR Stage and Active? columns; Rows sit above Columns and Uploaded above Updated, each with its own sort button.
 - **Multivendor Mappings** (with **Operators** and **Snapshot**), **Network Inventories** (with **Operator** and **Snapshot**; the VFUK and 3UK files too) and **Geographic Datasets** (Region, Cluster and Vendor polygons, with their **Type**), in one row on a wide window, with compact rows: the dataset with its type and rows, its status with progress and last update, and its actions. These reference datasets have no analysis or mappings, so their actions are **Preview**, **Reprocess** and **Delete**.
 - **CA Appendix**, beside the reference cards: each with its tests, fields and operators; its note says how many tests of how many CDRs have its fields now.
+- **TMA Logs**, beside it: each with its reports, SIMs and dates; its header says how many CDR tests have TMA fields, and admins and super-admins change the matching under **Matching settings** (see [TMA Logs](#tma-logs)).
 - **Smart Orchestrator Logs**, beside it: each with its seconds, the CDR tests they belong to and the connection it was read from; admins and super-admins start a new one from its form (see [Smart Orchestrator Logs](#smart-orchestrator-logs)).
 - **Layer3 Logs**, below them, full width: one dataset per campaign and NR Mode, with its Campaign (and that of its rows), NR Mode, Operators, Sessions (over its JoinIDs and the NQ calls of the workspace with a session in it), Rows, Size, status, last update and actions, sized to fit a laptop window; the header counts their campaigns and sessions and gives their size.
 - **Master Grid**, below Layer3 Logs: the sites, Keep sites and week of the newest one.
@@ -477,6 +480,21 @@ The **CA Appendix** is the quarterly NetCheck file with the Carrier Aggregation 
 - **Actions:** **Preview** reads its Parquet source; **Reprocess** reads it again; **Delete** removes it, and the CDRs lose its fields in the background.
 - **Transfers:** like the CDRs and Layer3 Logs: full backups, full workspace packages and transfers, not light backups.
 
+### TMA Logs
+
+The **TMA Logs** are the session reports of the Vodafone core network: the CSV exports of the PCG nodes of TMA (`PCG_Q3_11_14.csv`, `Q3_PCG_5_7_OCT.csv`…).
+
+- **Upload:** the files as they come (several, or their ZIP), type **TMA Logs**; kept as Parquet in the input folder, never in the workspace database.
+- **Reports:** the rows of the APNs of the drive test SIMs (`wap.vodafone.co.uk` by default) become one report per UE IP, IMSI and time: its identity (PCG node, cells, nodes, IPs, RAT, TAC, device) and its KPIs (bytes and TCP segments of its services added, their highest throughputs and their mean initial RTTs). MSISDN and IMEISV are never kept.
+- **TMA fields of the CDRs:** each test takes the report of its UE IP (the TCP address in `Source_IP`) and IMSI nearest in time to its end (`Test_End_Time`), 300 seconds apart at most (the earlier one on a tie), as the manual process did:
+  - `TMA_ME`, `TMA_APN`, `TMA_CP_IP`, `TMA_UP_IP`, `TMA_UE_IP`, `TMA_ECI`, `TMA_eNodeB`, `TMA_eCellId`, `TMA_gCI`, `TMA_gNodeB`, `TMA_CI`, `TMA_RAT`, `TMA_TAC`, `TMA_LAC`, `TMA_Device`, `TMA_IMSI` and `TMA_Time`;
+  - `TMA_IRTT_Server`, `TMA_IRTT_User`, `TMA_TCP_IRTT_Server`, `TMA_TCP_IRTT_User`, `TMA_Max_DL_Throughput`, `TMA_Max_UL_Throughput`, `TMA_IP_DL_Burst_Throughput`, `TMA_IP_UL_Burst_Throughput`, `TMA_Service_DL_Bytes`, `TMA_Service_UL_Bytes`, `TMA_TCP_DL_Bytes`, `TMA_TCP_UL_Bytes`, the TCP segments and retransmitted segments of DL and UL, `TMA_Duration`, `TMA_Records` (the rows of the report) and `TMA_Time_Difference_s`.
+  - Written in the background (**TMA fields of the CDRs** in the background tasks card) when TMA Logs or a CDR are processed or deleted, or the settings change; a time of a UE IP and IMSI in several TMA Logs is the newest one.
+- **Matching settings** (admins and super-admins): the APNs kept (empty: every APN) and the largest time difference (1–3600 seconds); saving them writes the TMA fields again.
+- **Where it is used:** every module reads the `TMA_` fields as fields of the CDR: **PPT Designer** (section *TMA Logs* of the fields and filters), Query Builder, CDR Analysis and the AI Assistant; [E2E Analysis](e2e-analysis.md) → TMA Logs.
+- **Actions:** **Preview** reads its Parquet source; **Delete** removes it, and the CDRs lose its fields in the background.
+- **Transfers:** like the CA Appendix: full backups, full workspace packages and transfers.
+
 ### Smart Orchestrator Logs
 
 The radio logs of Smart Orchestrator, read from its database: each second of the capacity tests of the Data CDRs, with the KPIs of every LTE and NR carrier. It replaces the manual process (SQL exports, binning, Pentaho and Tableau Prep).
@@ -487,6 +505,7 @@ The radio logs of Smart Orchestrator, read from its database: each second of the
   - **Connection:** the database of the campaign (the Default one is chosen first).
   - **Dataset Name:** optional; by default `Smart Orchestrator Logs · <campaign> · <database>`.
   - It runs in the background, with its progress and **Stop** as any dataset; only the log files of those CDRs are read from Smart Orchestrator, read only.
+  - When none of their log files is in the database of the connection, it fails saying the dates and log files the database has and the other databases the user reads: choose the database of the campaign of the CDRs.
 - **How each second is made:**
   - The samples (about 5 a second) of each car, carrier and second give its mean of every measure and the most frequent cell, PCI and channel (on a tie, that of the latest sample).
   - Each carrier has columns of its own: `SO_LTE_RSRP_01` … `SO_LTE_RSRP_06` for LTE carriers 0–5, `SO_NR_RSRP_01` … `SO_NR_RSRP_03` for NR carriers 0–2 (PCC first). Every field of Smart Orchestrator starts with `SO_`, as those of TMA with `TMA_` and of a CA Appendix with `CA_`.
