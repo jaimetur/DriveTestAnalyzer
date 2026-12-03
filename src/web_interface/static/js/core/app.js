@@ -12341,7 +12341,6 @@ if (queueNode) {
   let refreshWorkspaceAfterCompletion = false;
   const selectedDatasetField = document.querySelector('input[name="dataset_id"], select[name="dataset_id"]');
   const waitingPanel = document.querySelector('.queue-waiting-copy');
-  const queueTypeFilter = document.querySelector('[data-queue-type-filter]');
   // Each dataset card (Final CDRs, Daily CDRs, mappings…) is sorted on its own.
   const sortableQueueTables = Array.from(queueNode.querySelectorAll('[data-queue-sortable-table]'));
   // The CDR tables open sorted by Campaign, then NR Mode and CDR Type; the other cards by ID.
@@ -12626,25 +12625,31 @@ if (queueNode) {
     }));
     applyQueueSort(table);
   });
+  // The Dataset Type filters: one per tab of Workspace (several types each; none: every type), or one for the page.
+  const queueTypeFilters = Array.from(document.querySelectorAll('[data-queue-type-filter]'));
+  const typeFilterOf = (node) => node.closest('[data-workspace-tab-panel]')?.querySelector('[data-queue-type-filter]') || queueTypeFilters[0];
+  const chosenTypes = (node) => Array.from(typeFilterOf(node)?.selectedOptions || []).map((option) => option.value).filter(Boolean);
+  // A type of a CDR stage (data@cdr-weekly) keeps the CDRs of that type in the card of that stage (and its Flex card),
+  // and the combined table of that type; "Other Datasets" keeps the rows of the Other Datasets card, whatever their type.
+  const rowMatches = (row, value) => {
+    if (value === '__other__') return Boolean(row.closest('[data-dataset-card="other"]'));
+    const [kind, card] = value.split('@');
+    if (row.dataset.datasetKind !== kind) return false;
+    return !card || row.hasAttribute('data-combined-dataset-row') || Boolean(row.closest(`[data-dataset-card^="${card}"]`));
+  };
   const applyQueueTypeFilter = () => {
-    const selectedKind = queueTypeFilter?.value || '';
     const combinedRows = Array.from(document.querySelectorAll('[data-combined-dataset-row]'));
-    // A type of a CDR stage (data@cdr-weekly) keeps the CDRs of that type in the card of that stage (and its Flex card).
-    const [wantedKind, wantedCard] = selectedKind.split('@');
     document.querySelectorAll('[data-dataset-row]').forEach((row) => {
-      // "Other Datasets" keeps the rows of the Other Datasets card, whatever their type.
-      row.hidden = selectedKind === '__other__'
-        ? !row.closest('[data-dataset-card="other"]')
-        : Boolean(selectedKind && (row.dataset.datasetKind !== wantedKind
-          || (wantedCard && !row.closest(`[data-dataset-card^="${wantedCard}"]`))));
+      const chosen = chosenTypes(row);
+      row.hidden = chosen.length > 0 && !chosen.some((value) => rowMatches(row, value));
     });
     const hideCombinedStructure = !combinedRows.some((row) => !row.hidden);
     document.querySelectorAll('[data-combined-dataset-structure-row]').forEach((row) => {
       row.hidden = hideCombinedStructure;
     });
-    // A type filter leaves only the cards that hold datasets of that type.
+    // A type filter leaves only the cards that hold datasets of the types chosen.
     queueNode.querySelectorAll('[data-dataset-card]').forEach((card) => {
-      card.hidden = (Boolean(selectedKind) && !card.querySelector('[data-dataset-row]:not([hidden])'))
+      card.hidden = (chosenTypes(card).length > 0 && !card.querySelector('[data-dataset-row]:not([hidden])'))
         || (card.hasAttribute('data-dataset-card-optional') && !card.querySelector('[data-dataset-row]'));
       // (Each table on its own: a CDR card with only Flex CDRs, in its Flex card, says it has none of its own.)
       card.querySelectorAll('[data-dataset-card-empty]').forEach((row) => { row.hidden = Boolean(row.closest('tbody')?.querySelector('[data-dataset-row]')); });
@@ -12652,7 +12657,7 @@ if (queueNode) {
     queueNode.querySelectorAll('.dataset-card-cdr .queue-table > tbody').forEach(syncCampaignGroupVisibility);
     queueNode.querySelectorAll('.queue-table').forEach((table) => table.dispatchEvent(new CustomEvent('mobile-card-pagination:refresh', {bubbles: true, detail: {reset: true}})));
   };
-  queueTypeFilter?.addEventListener('change', applyQueueTypeFilter);
+  queueTypeFilters.forEach((filter) => filter.addEventListener('change', applyQueueTypeFilter));
   applyQueueTypeFilter();
   // A CDR that changes Campaign or moves to another stage takes its place in the campaign groups.
   document.addEventListener('workspace-cdr-rows-changed', () => {

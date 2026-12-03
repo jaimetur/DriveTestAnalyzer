@@ -273,7 +273,7 @@ The **Datasets** panel header, before Collapse, counts the campaigns (of the Fin
 The cards are in three tabs. Each tab counts its datasets; a red dot says one of them failed, an amber dot that one is queued or processing:
 
 - **Tab kept:** the open tab is kept for the next visit and in the address (`/workspace#test-enrichment`). A link to a card (`/workspace#tma-logs`) opens its tab.
-- **Dataset Type:** the filter under the tabs offers only the types of the open tab, grouped by card (for example **Weekly CDRs**, **Core Network**); the CDRs go by stage (**Weekly · CDR-Data** keeps the Data CDRs of the Weekly CDRs card). Another tab starts again from All Types.
+- **Dataset Type:** each tab has its own filter, with the types of its datasets grouped by card (for example **Weekly CDRs**, **Core Network**) and several at once (none: every type; **Select All** / **Select None** in each group). The CDRs go by stage: **Weekly · CDR-Data** keeps the Data CDRs of the Weekly CDRs card.
 - **Errors:** the error of a failed or stopped dataset is shown under its name, in two lines at most; the whole text shows on hover or focus.
 
 **CDRs:**

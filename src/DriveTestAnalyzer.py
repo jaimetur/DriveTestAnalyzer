@@ -74,7 +74,7 @@ from src.modules.core.app_event_details import app_event_origin, app_event_origi
 from src.modules.core.background_scheduler import BackgroundTaskScheduler
 from src.modules.cdr import cdr_store
 from src.modules.ppt_designer import design_slides, ppt_design_cache
-from src.modules.core import demo_mode as demo_mode_module, notifications, workspace_cache
+from src.modules.core import demo_mode as demo_mode_module, idle_work, notifications, workspace_cache
 from src.modules.core.auth import AttemptLimiter, SessionUser, password_needs_rehash, verify_password
 from src.modules.mapping.workspace_countries import country_options
 from src.modules.mapping.operator_roles import (
@@ -3414,6 +3414,10 @@ def application_idle_seconds() -> float:
         return monotonic() - LAST_INTERACTIVE_APPLICATION_ACTIVITY
 
 
+# Idle work gives way to the users who come back (idle_work.give_way); it learns here when they last made a request.
+idle_work.configure(application_idle_seconds, APP_SHUTTING_DOWN.is_set)
+
+
 def idle_task_loop(stop_event: Event) -> None:
     """Run the idle tasks (see register_idle_task) every half minute while their quiet time has passed."""
     while not stop_event.wait(IDLE_TASK_POLL_SECONDS):
@@ -3431,7 +3435,8 @@ def idle_task_loop(stop_event: Event) -> None:
         for idle_seconds, idle_task in idle_tasks:
             if schedulers_idle and monotonic() - activity_at >= idle_seconds:
                 try:
-                    idle_task()
+                    with idle_work.idle_work():
+                        idle_task()
                 except Exception:
                     # Idle work is optional and must never stop the monitor.
                     pass

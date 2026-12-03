@@ -32,6 +32,7 @@ from pathlib import Path
 from threading import Lock, Thread
 from typing import Any, Callable
 
+from src.modules.core.idle_work import give_way, idle_work
 from src.modules.reporting import pptx_compose as compose, report_structure
 from src.modules.core import workspace_cache
 from src.modules.cdr.cdr_auto_selection import (
@@ -2595,6 +2596,7 @@ def build_report(core: Any, repository: Any, user: Any, definition: dict[str, An
             progress(int(5 + share), message)
 
         def generate(run_definition: dict[str, Any], run_section: dict[str, Any], label: str) -> tuple[SectionDeck, str | None]:
+            give_way()  # (A report generated in advance waits here while a user is using the application.)
             generator = SectionGenerator(core, repository, user, run_definition, folder, report)
             try:
                 key = section_fingerprint(core, repository, run_definition, run_section, generator) if cache_root is not None else None
@@ -3191,7 +3193,8 @@ def _register_reporting_artifact(core: Any) -> None:
 
         def work() -> None:
             try:
-                pregenerate(repository_of(None))
+                with idle_work():
+                    pregenerate(repository_of(None))
             except Exception as exc:  # noqa: BLE001 - generating in advance is optional; the report generates it when run.
                 core.repository.try_add_log('system', 'report_pregeneration_failed', json.dumps({'error': str(exc)}))
 

@@ -8,6 +8,7 @@ import re
 from functools import lru_cache
 from typing import Any
 
+from src.modules.core.idle_work import give_way
 from src.modules.cdr.column_names import campaign_sort_key
 from src.modules.mapping.mapping_order import vendor_order_key
 from src.modules.cdr.nr_mode import SAME_OPERATOR_NSA, SAME_OPERATOR_NSA_LABEL, campaign_nr_mode, campaign_pair_key
@@ -165,6 +166,8 @@ def build_scoring_views(job: dict[str, Any] | None, result: dict[str, Any] | Non
     The source ``result`` remains untouched. Combined values use every configured
     environment with a positive scoring allocation in the same aggregation context.
     """
+    # (Work done while the application is idle waits here while a user is using it.)
+    give_way()
     job = job if isinstance(job, dict) else {}
     result = normalize_scoring_vendor_result(result if isinstance(result, dict) else {}, operator_mapping_groups)
     configuration_payload = result.get('configuration')

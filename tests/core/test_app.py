@@ -9007,28 +9007,22 @@ def test_workspace_queue_type_filter_lists_all_supported_types_in_order(client) 
 
     response = client.get("/workspace")
     assert response.status_code == 200
-    filter_html = response.text.split('<select data-queue-type-filter>', 1)[1].split('</select>', 1)[0]
-    # Grouped by the cards of each tab (the page offers those of the open tab); the CDRs by stage.
-    labels = [
-        'All Types',
-        'label="Final CDRs" data-workspace-tab-kind="cdrs"',
-        'Final · CDR-Data',
-        'Final · CDR-Speech',
-        'Final · CDR-Voice',
-        'label="Weekly CDRs"',
-        'label="Daily CDRs"',
-        'label="Test Details" data-workspace-tab-kind="test-enrichment"',
-        'Layer3 Logs',
-        'label="Network Plan" data-workspace-tab-kind="network-reference"',
-        'Network Inventory — Three UK (3UK)',
-        'Network Inventory — Vodafone UK (VFUK)',
-        'Regions — Geospatial',
-        'Clusters — Geospatial',
-    ]
-    positions = [filter_html.index(label) for label in labels]
+    # One filter per tab, of several types, grouped by the cards of the tab; the CDRs by stage.
+    select = '<select multiple size="1" data-queue-type-filter data-multiselect-groups="true" data-multiselect-empty-label="All Types" data-multiselect-no-values-label="All Types" aria-label="Dataset Type">'
+    filters = [part.split('</select>', 1)[0] for part in response.text.split(select)[1:]]
+    assert len(filters) == 3
+    cdrs, enrichment, network = filters
+    labels = ['label="Final CDRs"', 'Final · CDR-Data', 'Final · CDR-Speech', 'Final · CDR-Voice', 'label="Weekly CDRs"', 'label="Daily CDRs"']
+    positions = [cdrs.index(label) for label in labels]
+    assert positions == sorted(positions) and 'Layer3 Logs' not in cdrs
+    assert 'value="data@cdr-weekly" disabled' in cdrs
+    labels = ['label="Test Details"', 'label="Core Network"', 'label="Radio Logs"', 'label="Drivetest Logs"', 'Layer3 Logs']
+    positions = [enrichment.index(label) for label in labels]
     assert positions == sorted(positions)
-    assert 'Other supported dataset' not in filter_html
-    assert 'value="data@cdr-weekly" disabled' in filter_html
+    labels = ['label="Network Plan"', 'Network Inventory — Three UK (3UK)', 'Network Inventory — Vodafone UK (VFUK)', 'Regions — Geospatial', 'Clusters — Geospatial']
+    positions = [network.index(label) for label in labels]
+    assert positions == sorted(positions)
+    assert 'Other supported dataset' not in network
     assert '<summary class="collapsible-summary">\n      <div>\n        <p class="eyebrow">Data Processing</p>' in response.text
 
 

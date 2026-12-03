@@ -21,6 +21,7 @@ from typing import Any, Callable, Iterable
 
 import pandas as pd
 
+from src.modules.core.idle_work import give_way
 from src.modules.network import postal_areas
 from src.modules.cdr.column_names import campaign_sort_key, column_identity, resolve_column_name
 from src.modules.scoring.scoring_area_summary import (
@@ -831,6 +832,7 @@ def _prepare_saved_scoring_once(
     so the Saved Scoring follows the campaigns and CDRs that arrive later. Saved Scorings prepared together share
     ``cache``, where what they read alike (methodologies, CDRs, catalogues, campaigns, Operator Maps) is read once.
     """
+    give_way()  # (Idle work waits here while a user is using the application.)
     normalized_context_filters = _normalize_context_filters(context_filters)
     campaign_choice = (campaign_presets(normalized_context_filters['Campaign']) or [''])[0]
     calculation_filters = dict(normalized_context_filters)

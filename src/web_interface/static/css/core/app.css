@@ -2697,6 +2697,12 @@ th { color: var(--muted); font-weight: 600; position: sticky; top: 0; background
 .workspace-dataset-tab-dot.is-running { background: var(--warning); }
 .workspace-dataset-tab-tools { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; margin: -.35rem 0 .9rem; }
 .workspace-dataset-tab-panel { display: grid; gap: 1rem; }
+/* Dataset Type of each tab: the card names as coloured serif headings, apart from the types listed (indented) under them. */
+.workspace-dataset-tab-tools .multiselect-group-label { margin: .4rem 0 .05rem; padding: .3rem .55rem .2rem; border-top: 1px solid rgba(15, 124, 140, .18); color: #0f7c8c; font-family: Georgia, "Times New Roman", serif; font-size: .85rem; font-style: italic; font-weight: 700; }
+.workspace-dataset-tab-tools .multiselect-menu { text-transform: none; letter-spacing: normal; font-size: .9rem; font-weight: 600; }
+.workspace-dataset-tab-tools .multiselect-option[data-multiselect-group] { padding-left: 1.3rem; }
+/* (The Datasets panel clips what overflows it: while a list of its own is open, the list shows whole below it.) */
+.queue-card:has(.multiselect-menu:not([hidden])) { overflow: visible; }
 .workspace-dataset-tab-panel[hidden] { display: none; }
 .enrichment-coverage { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .6rem; }
 .enrichment-coverage-item { display: grid; gap: .1rem; padding: .6rem .8rem; border-radius: 12px; background: rgba(15, 23, 42, .045); color: var(--text); text-decoration: none; }
