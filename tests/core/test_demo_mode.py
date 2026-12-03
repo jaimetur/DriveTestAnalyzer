@@ -354,3 +354,19 @@ def test_admins_schedule_a_demo_from_the_page(accounts):
     assert events('demo_mode_schedule_cancelled') and 'upcoming' not in core.demo_mode_page_info(None)
     assert login(client, 'EUSER01', 'Secret123').status_code == 303
     assert client.post('/api/demo-mode/schedule', json={'starts_at': in_minutes(30), 'expected_end': in_minutes(90)}).status_code == 403
+
+
+def test_a_request_closed_before_its_body_is_refused_without_an_error_of_the_server():
+    """A page left while its heartbeat was sent: the body never arrives (ClientDisconnect), which is a refused request."""
+    import asyncio
+
+    from fastapi import HTTPException
+    from starlette.requests import ClientDisconnect
+
+    class ClosedRequest:
+        async def json(self):
+            raise ClientDisconnect()
+
+    with pytest.raises(HTTPException) as refused:
+        asyncio.run(core.json_object(ClosedRequest()))
+    assert refused.value.status_code == 400

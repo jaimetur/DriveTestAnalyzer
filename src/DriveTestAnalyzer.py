@@ -6658,6 +6658,10 @@ async def json_object(request: Request) -> dict[str, Any]:
     in the route that reads its values."""
     try:
         payload = await request.json()
+    except ClientDisconnect as exc:
+        # The page closed before its body arrived (the heartbeat of a page being left or reloaded): nobody waits for
+        # the answer, and it is not an error of the server.
+        raise HTTPException(status_code=400, detail='The client closed the request before sending its body.') from exc
     except (ValueError, UnicodeDecodeError) as exc:
         raise HTTPException(status_code=400, detail='The request is not valid JSON.') from exc
     if not isinstance(payload, dict):

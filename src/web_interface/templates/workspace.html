@@ -277,11 +277,13 @@
       </div>
     </div>
     {% macro queue_timestamp(value) %}{% set parts = (value or '').replace('T', ' ').split(' ', 1) %}<span class="queue-date">{{ parts[0] }}</span>{% if parts | length > 1 %} <span class="queue-time">{{ parts[1] }}</span>{% endif %}{% endmacro %}
+    {% macro dataset_error(dataset) %}{% if dataset.last_error and dataset.status in ['failed', 'stopped'] %}<p class="dataset-error" data-queue-error title="{{ dataset.last_error }}" tabindex="0">{{ dataset.last_error }}</p>{% endif %}{% endmacro %}
     {% macro dataset_row(dataset, layout) %}
           <tr class="{% if layout == 'cdr' and dataset.is_ready %}{{ 'queue-row-in-combined' if dataset.combined_included else 'queue-row-not-combined' }}{% endif %}" data-dataset-row data-dataset-id="{{ dataset.id }}" data-dataset-kind="{{ dataset.dataset_kind or 'generic' }}" data-queue-status="{{ dataset.status }}"{% if layout == 'cdr' %} data-flex-campaign="{{ 'true' if dataset.flex_campaign else 'false' }}" data-cdr-first-date="{{ dataset.cdr_first_date or '' }}" data-cdr-last-date="{{ dataset.cdr_last_date or '' }}"{% endif %}>
             <td data-label="ID" data-queue-id data-queue-sort-value="{{ dataset.id }}" data-queue-sort-cell="id">{% if user.role in ['user-editor', 'admin', 'super-admin'] %}<label class="queue-select-cell"><input type="checkbox" class="queue-select" data-queue-select value="{{ dataset.id }}" aria-label="Select {{ dataset.file_name }}"><span>{{ dataset.id }}</span></label>{% else %}{{ dataset.id }}{% endif %}</td>
             <td data-label="Dataset" data-queue-sort-value="{{ dataset.file_name }}" data-queue-sort-cell="dataset">
               <div class="queue-dataset-name" data-queue-file-name>{{ dataset.file_name }}</div>
+              {{ dataset_error(dataset) }}
               <div class="queue-dataset-path" data-queue-file-path title="{{ dataset.stored_path }}">{{ dataset.stored_path }}</div>
             </td>
             {% if layout == 'cdr' %}
@@ -354,9 +356,6 @@
                   <span data-queue-elapsed{% if not dataset.elapsed_label %} hidden{% endif %}>{{ dataset.elapsed_label }}</span>
                 </span>
                 <span class="queue-progress-step" data-queue-progress-step{% if dataset.status != 'processing' or not dataset.processing_step %} hidden{% endif %}>{{ dataset.processing_step if dataset.status == 'processing' else '' }}</span>
-                {% if dataset.last_error and dataset.status in ['failed', 'stopped'] %}
-                <p class="dataset-error" data-queue-error>{{ dataset.last_error }}</p>
-                {% endif %}
               </div>
             </td>
             <td data-label="Uploaded / Updated" class="queue-stacked-cell">
@@ -464,9 +463,6 @@
                   <span data-queue-elapsed{% if not dataset.elapsed_label %} hidden{% endif %}>{{ dataset.elapsed_label }}</span>
                 </span>
                 <span class="queue-progress-step" data-queue-progress-step{% if dataset.status != 'processing' or not dataset.processing_step %} hidden{% endif %}>{{ dataset.processing_step if dataset.status == 'processing' else '' }}</span>
-                {% if dataset.last_error and dataset.status in ['failed', 'stopped'] %}
-                <p class="dataset-error" data-queue-error>{{ dataset.last_error }}</p>
-                {% endif %}
               </div>
             </td>
             <td data-label="Updated" data-queue-updated data-queue-sort-value="{{ dataset.updated_at or dataset.uploaded_at or '' }}" data-queue-sort-cell="updated">{{ queue_timestamp(dataset.updated_at_local or dataset.uploaded_at_local) }}</td>
@@ -500,6 +496,7 @@
             <td data-label="Dataset" data-queue-sort-value="{{ dataset.file_name }}" data-queue-sort-cell="dataset">
               <div class="queue-dataset-name" data-queue-file-name>{{ dataset.file_name }}</div>
               <div class="queue-dataset-kind" data-queue-kind>{{ dataset.input_kind_label }}{% if l3.days %} · {{ l3.days }} day{{ '' if l3.days == 1 else 's' }}, {{ l3.first_day }}{% if l3.last_day != l3.first_day %} – {{ l3.last_day }}{% endif %}{% endif %}</div>
+              {{ dataset_error(dataset) }}
             </td>
             <td data-label="Campaign" data-queue-sort-value="{{ dataset.campaign or '' }}" data-queue-sort-cell="campaign">
               {% if dataset.campaign %}<span class="l3-campaign">{{ dataset.campaign }}</span>{% if l3.campaign_label %}<span class="l3-campaign-label" title="The Campaign of its rows">{{ l3.campaign_label }}</span>{% endif %}{% else %}—{% endif %}
@@ -523,6 +520,7 @@
             <td data-label="Dataset" data-queue-sort-value="{{ dataset.file_name }}" data-queue-sort-cell="dataset">
               <div class="queue-dataset-name" data-queue-file-name>{{ dataset.file_name }}</div>
               {% if not geospatial %}<div class="queue-dataset-kind" data-queue-kind data-queue-sort-value="{{ dataset.input_kind_label }}">{{ dataset.input_kind_label }}</div>{% endif %}
+              {{ dataset_error(dataset) }}
               {% if dataset.dataset_kind == 'tma_logs' and dataset.tma %}
               <div class="queue-ca-summary"><span class="queue-vendor-source" title="Reports of the drive test SIMs (UE IP, IMSI and time) and SIMs">{{ '{:,}'.format(dataset.tma.records or 0) }} reports · {{ dataset.tma.imsis or 0 }} SIMs</span>{% if dataset.tma.first %}<span class="queue-vendor-source" title="Dates of its reports">{{ dataset.tma.first[:10] }} – {{ dataset.tma.last[:10] }}</span>{% endif %}</div>
               {% endif %}
@@ -592,6 +590,26 @@
     <div class="dataset-cards">
       {# The campaigns of the CDRs, offered while a Campaign is written. #}
       <datalist id="cdr-campaign-options">{% for campaign in datasets | selectattr('dataset_kind', 'in', cdr_kinds) | map(attribute='campaign') | select | unique | sort %}<option value="{{ campaign }}"></option>{% endfor %}</datalist>
+      {# The datasets in three tabs: the CDRs, what adds information to their tests, and the network and reference data. #}
+      {% set cdr_tab_datasets = final_all + weekly_all + daily_all %}
+      {% set enrichment_tab_datasets = ca_datasets + tma_datasets + so_datasets + l3_datasets %}
+      {% set network_tab_datasets = grid_datasets + mapping_datasets + vendor_datasets + geo_datasets + other_datasets %}
+      <div class="workspace-dataset-tabs" role="tablist" aria-label="Dataset groups" data-workspace-dataset-tabs>
+        {% for tab_key, tab_title, tab_note, tab_icon, tab_datasets in [
+          ('cdrs', 'CDRs', 'Final, Weekly and Daily CDRs', '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="m9 14 2 2 4-4"/>', cdr_tab_datasets),
+          ('test-enrichment', 'Test Enrichment', 'CA Appendix, TMA, Smart Orchestrator, Layer3', '<path d="m12 3 9 4.5-9 4.5-9-4.5z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/>', enrichment_tab_datasets),
+          ('network-reference', 'Network & Reference', 'Inventories, mappings, polygons, Master Grid', '<path d="M12 8.6 7.6 21.5M12 8.6l4.4 12.9"/><path d="M9.9 14.8h4.2M8.8 18.2h6.4"/><circle cx="12" cy="6.6" r="1.4"/><path d="M8.7 3.6a4.4 4.4 0 0 0 0 6M15.3 3.6a4.4 4.4 0 0 1 0 6"/>', network_tab_datasets),
+        ] %}
+        {% set tab_failed = tab_datasets | selectattr('status', 'equalto', 'failed') | list | length %}
+        {% set tab_running = tab_datasets | selectattr('status', 'in', ['queued', 'processing']) | list | length %}
+        <button type="button" class="workspace-dataset-tab workspace-dataset-tab-{{ tab_key }}" id="workspace-tab-button-{{ tab_key }}" role="tab" aria-controls="workspace-tab-{{ tab_key }}" aria-selected="{{ 'true' if loop.first else 'false' }}" data-workspace-tab="{{ tab_key }}">
+          <span class="workspace-dataset-tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24">{{ tab_icon | safe }}</svg></span>
+          <span class="workspace-dataset-tab-text"><span class="workspace-dataset-tab-title">{{ tab_title }}<span class="workspace-dataset-tab-count">{{ tab_datasets | length }}</span></span><span class="workspace-dataset-tab-note">{{ tab_note }}</span></span>
+          {% if tab_failed %}<span class="workspace-dataset-tab-dot is-failed" title="{{ tab_failed }} failed dataset{{ '' if tab_failed == 1 else 's' }}"></span>{% elif tab_running %}<span class="workspace-dataset-tab-dot is-running" title="{{ tab_running }} dataset{{ '' if tab_running == 1 else 's' }} queued or processing"></span>{% endif %}
+        </button>
+        {% endfor %}
+      </div>
+      <div class="workspace-dataset-tab-panel" id="workspace-tab-cdrs" role="tabpanel" aria-labelledby="workspace-tab-button-cdrs" data-workspace-tab-panel="cdrs">
       <section class="dataset-card dataset-card-cdr dataset-card-final" data-dataset-card="cdr-final">
         <header class="dataset-card-head">
           <div><p class="eyebrow">CDRs</p><h3><span class="dataset-card-icon dataset-card-icon-final" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="m9 14 2 2 4-4"/></svg></span>{% set campaign_count = final_cdrs | map(attribute='campaign') | select | unique | list | length %}<span class="dataset-card-badges"><span class="dataset-card-campaigns" data-campaign-count title="Campaigns of these CDRs">{{ campaign_count }} campaign{{ '' if campaign_count == 1 else 's' }}</span><span class="dataset-card-campaigns" data-cdr-count title="CDRs of this card">{{ final_cdrs | length }} CDR{{ '' if final_cdrs | length == 1 else 's' }}</span>{% set card_mb = (final_cdrs | sum(attribute='size_bytes')) / (1024 * 1024) %}<span class="dataset-card-campaigns" data-cdr-size title="Size of the source files of these CDRs">{% if card_mb >= 1024 %}{{ '{:,.2f}'.format(card_mb / 1024) }} GB{% else %}{{ '{:,.0f}'.format(card_mb) }} MB{% endif %}</span></span>Final CDRs <span class="dataset-card-count">{{ final_all | length }}</span></h3></div>
@@ -691,8 +709,107 @@
         </div>
         {{ flex_cdr_subcard('daily', daily_flex, 'queue-table-daily') }}
       </details>
+      {% if combined_tables %}
+      <section class="dataset-card dataset-card-combined" data-dataset-card="combined">
+        <div class="table-wrap queue-table-wrap">
+          <table class="queue-table queue-table-combined">
+            <tbody>
+          {% if combined_tables %}
+          <tr class="combined-dataset-section-row" data-combined-dataset-structure-row data-mobile-card-section-header>
+            <td colspan="8">
+              <div class="combined-dataset-section-copy">
+                <strong><span class="dataset-card-icon dataset-card-icon-combined" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m12 3 9 4.5-9 4.5-9-4.5z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg></span>Combined CDR tables</strong>
+                <p>Read-only query sources generated from all ready individual CDRs of the same type. They are created automatically during CDR processing or rebuilt with Recreate; they cannot be uploaded or imported as separate datasets.</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="combined-dataset-columns-header" data-combined-dataset-structure-row data-mobile-card-pagination-ignore>
+            <th scope="col">ID</th>
+            <th scope="col">Dataset</th>
+            <th scope="col">CDR Type</th>
+            <th scope="col" class="combined-dataset-pair-head">Rows<span>Columns</span></th>
+            <th scope="col">Status</th>
+            <th scope="col">Progress</th>
+            <th scope="col">Updated</th>
+            <th scope="col">Actions</th>
+          </tr>
+          {% endif %}
+          {% for combined in combined_tables %}
+          {% set combined_warning = combined.has_missing_rows or combined.is_recalculating or combined.needs_recalculation %}
+          <tr class="combined-dataset-row {{ 'combined-dataset-warning' if combined_warning else 'combined-dataset-ready' }}" data-combined-dataset-row data-dataset-row data-dataset-kind="{{ combined.kind }}">
+            <td data-label="ID">—</td>
+            <td data-label="Dataset">
+              <div class="queue-dataset-name">{{ combined.name }}</div>
+              <div class="queue-dataset-path">SQLite table: {{ combined.table_name }}</div>
+            </td>
+            <td data-label="CDR Type"><span class="queue-cdr-type-badge" data-kind="{{ combined.kind }}">CDR-{{ combined.kind|title }} (combined)</span></td>
+            <td data-label="Rows / Columns" class="queue-stacked-cell">
+              <span class="queue-stacked-main" data-combined-dataset-rows title="Rows">{{ '{:,}'.format(combined.row_count) }}</span>
+              <span class="queue-stacked-sub" data-combined-dataset-columns title="Columns">{{ '{:,}'.format(combined.column_count) }}</span>
+            </td>
+            <td data-label="Status"><span class="queue-status-pill queue-status-{{ 'warning' if combined_warning else 'ready' }}" data-combined-dataset-status>{% if combined.is_recalculating %}{{ 'Queued' if combined.recreation_status == 'queued' else combined.recreation_label }}{% elif combined.has_missing_rows %}Missing Rows{% elif combined.needs_recalculation %}Recalc Needed{% else %}Ready{% endif %}</span></td>
+            <td data-label="Progress">
+              <div class="queue-progress-cell">
+                <div class="progress-shell visual-progress-shell"><div class="progress-bar status-{{ 'processing' if combined.is_recalculating else 'ready' }}" data-combined-dataset-progress-bar style="width: {{ combined.recreation_progress }}%"></div></div>
+                <span data-combined-dataset-progress-percent>{{ combined.recreation_progress }}%</span>
+              </div>
+            </td>
+            <td data-label="Updated" data-combined-dataset-updated>{% if combined.updated_at_label and combined.updated_at_label != '—' %}{{ queue_timestamp(combined.updated_at_label) }}{% else %}—{% endif %}</td>
+            <td data-label="Actions">
+              <div class="queue-actions">
+                <a class="ghost-link action-link-preview" href="/workspace/combined/{{ combined.kind }}/preview" target="_blank" rel="noopener" data-preview-open-link data-combined-dataset-preview data-dataset-kind="{{ combined.kind }}" data-integrity-url="/api/workspace/combined/{{ combined.kind }}/integrity" data-loading-label="Generating dataset preview" title="Preview combined dataset" aria-label="Preview combined dataset">Preview dataset</a>
+                {% if combined.recreation_stop_task_id %}<button type="button" class="combined-dataset-stop-button" data-combined-dataset-stop data-stop-url="{{ combined.recreation_stop_url }}" data-stop-task-id="{{ combined.recreation_stop_task_id }}" data-combined-name="{{ combined.name }}" title="Stop combined table recreation" aria-label="Stop combined table recreation">Stop</button>{% endif %}
+                <button type="button" class="combined-dataset-recreate-button" data-combined-dataset-recreate data-recreate-url="/workspace/combined/{{ combined.kind }}/recreate" data-combined-name="{{ combined.name }}" title="Recreate combined table" aria-label="Recreate combined table">↻</button>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      {% endif %}
+      <section id="cdr-tables-updates" class="auto-calculated-field-progress datasets-materialization-status" data-auto-calculated-field-progress data-status-url="/api/workspace/auto-calculated-fields/materialization" aria-live="polite">
+        <div class="auto-calculated-field-progress-heading">
+          <strong data-auto-calculated-field-progress-title>CDR Tables Updates</strong>
+          <div class="auto-calculated-field-progress-actions">
+            <div class="auto-calculated-field-progress-statuses">
+              <span class="status-pill status-ready" data-auto-calculated-field-progress-status>Up to date</span>
+              <span class="status-pill status-ready" data-auto-calculated-field-queued-status hidden></span>
+            </div>
+          </div>
+        </div>
+        <div class="auto-calculated-field-job-list" data-auto-calculated-field-job-list>
+          <article class="auto-calculated-field-job" data-materialization-job-key="initial">
+            <div class="auto-calculated-field-job-heading"><strong>CDR tables</strong><span>Up to date · 100%</span></div>
+            <div class="auto-calculated-field-progress-track" role="progressbar" aria-label="CDR tables update" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
+              <span class="auto-calculated-field-progress-bar" style="width: 100%"></span>
+              <span class="auto-calculated-field-progress-percent">100%</span>
+            </div>
+            <p class="form-note auto-calculated-field-job-message">All CDR tables are up to date.</p>
+          </article>
+        </div>
+        <div class="auto-calculated-field-progress-footer">
+          <p class="form-note">Each update of the CDR tables has its own progress bar here while it runs: recalculating the Auto-calculated Fields, rebuilding the combined tables and applying Active? changes.</p>
+        </div>
+      </section>
+      </div>
+      <div class="workspace-dataset-tab-panel" id="workspace-tab-test-enrichment" role="tabpanel" aria-labelledby="workspace-tab-button-test-enrichment" data-workspace-tab-panel="test-enrichment" hidden>
+      {# How many CDR tests each source enriches. #}
+      {% set strip_so_tests = so_datasets | map(attribute='so') | select | map(attribute='cdr_tests_enriched') | select | sum %}
+      {% set strip_so_failed = so_datasets | selectattr('status', 'equalto', 'failed') | list | length %}
+      {% set strip_l3_sessions = l3_datasets | map(attribute='l3') | select | map(attribute='sessions') | select | sum %}
+      {% set strip_l3_campaigns = l3_datasets | map(attribute='campaign_key') | select | unique | list | length %}
+      <div class="enrichment-coverage" aria-label="Coverage of each enrichment">
+        <a class="enrichment-coverage-item" href="#ca-appendix"><span>CA Appendix</span><strong>{{ '{:,}'.format(ca_matches.tests or 0) }}</strong><small>tests in {{ (ca_matches.cdrs or []) | length }} CDR{{ '' if (ca_matches.cdrs or []) | length == 1 else 's' }}</small></a>
+        <a class="enrichment-coverage-item" href="#tma-logs"><span>TMA Logs</span><strong>{{ '{:,}'.format(tma_matches.matched or 0) }}</strong><small>of {{ '{:,}'.format(tma_matches.tests or 0) }} tests</small></a>
+        <span class="enrichment-coverage-item is-pending"><span>ETNA KPIs</span><strong>—</strong><small>Not available yet</small></span>
+        <a class="enrichment-coverage-item{% if strip_so_failed and not strip_so_tests %} is-failed{% endif %}" href="#smart-orchestrator-logs"><span>Smart Orchestrator</span><strong>{{ '{:,}'.format(strip_so_tests) }}</strong><small>{% if strip_so_failed and not strip_so_tests %}{{ strip_so_failed }} failed{% else %}tests with radio logs{% endif %}</small></a>
+        <a class="enrichment-coverage-item" href="#layer3-logs"><span>Layer3 Logs</span><strong>{{ '{:,}'.format(strip_l3_sessions) }}</strong><small>sessions · {{ strip_l3_campaigns }} campaign{{ '' if strip_l3_campaigns == 1 else 's' }}</small></a>
+      </div>
+      <h3 class="enrichment-group-title">Fields added to the CDR<span>Written into the CDRs: CA_, TMA_ and ETNA_ fields for PPT Designer, CDR Analysis and filters</span></h3>
       {% set ca_tests = ca_datasets | map(attribute='ca') | map(attribute='join_ids') | select | sum %}
-      <section class="dataset-card dataset-card-compact dataset-card-ca-appendix" data-dataset-card="ca-appendix">
+      <section class="dataset-card dataset-card-compact dataset-card-ca-appendix" id="ca-appendix" data-dataset-card="ca-appendix">
         <header class="dataset-card-head">
           <div><p class="eyebrow">Test details</p><h3><span class="dataset-card-icon dataset-card-icon-ca-appendix" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 20V14M8 20V10M12 20V6M16 20V9M20 20V4"/><path d="M3 20h18"/></svg></span><span class="dataset-card-badges"><span class="dataset-card-campaigns" title="Tests (JOIN_IDs) of these CA Appendices">{{ '{:,}'.format(ca_tests) }} tests</span>{% if ca_matches.tests %}<span class="dataset-card-campaigns" title="CDR tests that have CA_ fields now">{{ '{:,}'.format(ca_matches.tests) }} in {{ ca_matches.cdrs | length }} CDR{{ '' if (ca_matches.cdrs | length) == 1 else 's' }}</span>{% endif %}{% set card_mb = (ca_datasets | sum(attribute='size_bytes')) / (1024 * 1024) %}<span class="dataset-card-campaigns" title="Size of their Parquet sources">{% if card_mb >= 1024 %}{{ '{:,.2f}'.format(card_mb / 1024) }} GB{% else %}{{ '{:,.0f}'.format(card_mb) }} MB{% endif %}</span></span>CA Appendix <span class="dataset-card-count">{{ ca_datasets | length }}</span></h3></div>
           <p class="form-note">Carrier Aggregation details of each test, keyed by JOIN_ID. The matching CDR tests get them as CA_ fields for every module.</p>
@@ -758,6 +875,13 @@
           </table>
         </div>
       </section>
+      <section class="dataset-card dataset-card-compact dataset-card-etna is-pending" data-dataset-card="etna-kpis">
+        <header class="dataset-card-head">
+          <div><p class="eyebrow">Coming soon</p><h3>ETNA KPIs</h3></div>
+          <p class="form-note">ETNA_ fields of each test. Not available yet.</p>
+        </header>
+      </section>
+      <h3 class="enrichment-group-title">Logs per test<span>Datasets of their own, joined to the CDR tests: every second (Smart Orchestrator) or every Layer 3 message (Layer3 Logs)</span></h3>
       {% set so_seconds = so_datasets | map(attribute='so') | map(attribute='seconds_kept') | select | sum %}
       {% set so_tests = so_datasets | map(attribute='so') | map(attribute='cdr_tests_enriched') | select | sum %}
       {% set so_connections = smart_orchestrator_connections | default([]) %}
@@ -818,7 +942,7 @@
         </div>
       </section>
       {% set l3_campaigns = l3_datasets | map(attribute='campaign_key') | select | unique | list | length %}
-      <section class="dataset-card dataset-card-l3-dt-logs" data-dataset-card="l3-dt-logs">
+      <section class="dataset-card dataset-card-l3-dt-logs" id="layer3-logs" data-dataset-card="l3-dt-logs">
         <header class="dataset-card-head">
           <div><p class="eyebrow">Drivetest logs</p><h3><span class="dataset-card-icon dataset-card-icon-l3-dt-logs" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 18c3-1 3-6 6-6s3 4 6 3 2-7 4-9"/><circle cx="4" cy="18" r="1.6"/><circle cx="20" cy="6" r="1.6"/><path d="M8 21h8"/></svg></span>{% set l3_sessions = l3_datasets | map(attribute='l3') | map(attribute='sessions') | select | sum %}<span class="dataset-card-badges"><span class="dataset-card-campaigns" title="Campaigns (and NR Modes) of these drivetest logs">{{ l3_campaigns }} campaign{{ '' if l3_campaigns == 1 else 's' }}</span><span class="dataset-card-campaigns" title="Sessions (JoinID and UE) of these drivetest logs">{{ '{:,}'.format(l3_sessions) }} session{{ '' if l3_sessions == 1 else 's' }}</span>{% set card_mb = (l3_datasets | sum(attribute='size_bytes')) / (1024 * 1024) %}<span class="dataset-card-campaigns" title="Size of their Parquet sources">{% if card_mb >= 1024 %}{{ '{:,.2f}'.format(card_mb / 1024) }} GB{% else %}{{ '{:,.0f}'.format(card_mb) }} MB{% endif %}</span></span>Layer3 Logs <span class="dataset-card-count">{{ l3_datasets | length }}</span></h3></div>
           <p class="form-note">The parsed drivetest logs (Layer3) of the tests of each campaign: radio of the serving, secondary and neighbour cells, events and RRC, NAS and SIP messages of every session, keyed by its JoinID and UE. A delivery of several campaigns gives one dataset per campaign; the maps and the DT Analyzer RCA of Non-Qualified Calls read them.</p>
@@ -848,6 +972,8 @@
           </table>
         </div>
       </section>
+      </div>
+      <div class="workspace-dataset-tab-panel" id="workspace-tab-network-reference" role="tabpanel" aria-labelledby="workspace-tab-button-network-reference" data-workspace-tab-panel="network-reference" hidden>
       <section class="dataset-card dataset-card-compact dataset-card-master-grid" data-dataset-card="master-grid">
         <header class="dataset-card-head">
           <div><p class="eyebrow">Network plan</p><h3><span class="dataset-card-icon dataset-card-icon-master-grid" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/><path d="M4 10h16M4 15h16M10 4v16M15 4v16"/></svg></span>{% set grid_latest = grid_datasets | selectattr('master_grid') | first %}<span class="dataset-card-badges">{% if grid_latest and grid_latest.master_grid.sites %}<span class="dataset-card-campaigns" title="Sites of the newest Master Grid (its Keep sites)">{{ '{:,}'.format(grid_latest.master_grid.sites) }} sites · {{ '{:,}'.format(grid_latest.master_grid.keep or 0) }} Keep</span>{% endif %}{% if grid_latest and grid_latest.master_grid.week %}<span class="dataset-card-campaigns" title="Week of the newest Master Grid">{{ grid_latest.master_grid.week }}</span>{% endif %}</span>Master Grid <span class="dataset-card-count">{{ grid_datasets | length }}</span></h3></div>
@@ -913,91 +1039,8 @@
         {% endif %}
         {% endfor %}
       </div>
-      {% if combined_tables %}
-      <section class="dataset-card dataset-card-combined" data-dataset-card="combined">
-        <div class="table-wrap queue-table-wrap">
-          <table class="queue-table queue-table-combined">
-            <tbody>
-          {% if combined_tables %}
-          <tr class="combined-dataset-section-row" data-combined-dataset-structure-row data-mobile-card-section-header>
-            <td colspan="8">
-              <div class="combined-dataset-section-copy">
-                <strong><span class="dataset-card-icon dataset-card-icon-combined" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m12 3 9 4.5-9 4.5-9-4.5z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg></span>Combined CDR tables</strong>
-                <p>Read-only query sources generated from all ready individual CDRs of the same type. They are created automatically during CDR processing or rebuilt with Recreate; they cannot be uploaded or imported as separate datasets.</p>
-              </div>
-            </td>
-          </tr>
-          <tr class="combined-dataset-columns-header" data-combined-dataset-structure-row data-mobile-card-pagination-ignore>
-            <th scope="col">ID</th>
-            <th scope="col">Dataset</th>
-            <th scope="col">CDR Type</th>
-            <th scope="col" class="combined-dataset-pair-head">Rows<span>Columns</span></th>
-            <th scope="col">Status</th>
-            <th scope="col">Progress</th>
-            <th scope="col">Updated</th>
-            <th scope="col">Actions</th>
-          </tr>
-          {% endif %}
-          {% for combined in combined_tables %}
-          {% set combined_warning = combined.has_missing_rows or combined.is_recalculating or combined.needs_recalculation %}
-          <tr class="combined-dataset-row {{ 'combined-dataset-warning' if combined_warning else 'combined-dataset-ready' }}" data-combined-dataset-row data-dataset-row data-dataset-kind="{{ combined.kind }}">
-            <td data-label="ID">—</td>
-            <td data-label="Dataset">
-              <div class="queue-dataset-name">{{ combined.name }}</div>
-              <div class="queue-dataset-path">SQLite table: {{ combined.table_name }}</div>
-            </td>
-            <td data-label="CDR Type"><span class="queue-cdr-type-badge" data-kind="{{ combined.kind }}">CDR-{{ combined.kind|title }} (combined)</span></td>
-            <td data-label="Rows / Columns" class="queue-stacked-cell">
-              <span class="queue-stacked-main" data-combined-dataset-rows title="Rows">{{ '{:,}'.format(combined.row_count) }}</span>
-              <span class="queue-stacked-sub" data-combined-dataset-columns title="Columns">{{ '{:,}'.format(combined.column_count) }}</span>
-            </td>
-            <td data-label="Status"><span class="queue-status-pill queue-status-{{ 'warning' if combined_warning else 'ready' }}" data-combined-dataset-status>{% if combined.is_recalculating %}{{ 'Queued' if combined.recreation_status == 'queued' else combined.recreation_label }}{% elif combined.has_missing_rows %}Missing Rows{% elif combined.needs_recalculation %}Recalc Needed{% else %}Ready{% endif %}</span></td>
-            <td data-label="Progress">
-              <div class="queue-progress-cell">
-                <div class="progress-shell visual-progress-shell"><div class="progress-bar status-{{ 'processing' if combined.is_recalculating else 'ready' }}" data-combined-dataset-progress-bar style="width: {{ combined.recreation_progress }}%"></div></div>
-                <span data-combined-dataset-progress-percent>{{ combined.recreation_progress }}%</span>
-              </div>
-            </td>
-            <td data-label="Updated" data-combined-dataset-updated>{% if combined.updated_at_label and combined.updated_at_label != '—' %}{{ queue_timestamp(combined.updated_at_label) }}{% else %}—{% endif %}</td>
-            <td data-label="Actions">
-              <div class="queue-actions">
-                <a class="ghost-link action-link-preview" href="/workspace/combined/{{ combined.kind }}/preview" target="_blank" rel="noopener" data-preview-open-link data-combined-dataset-preview data-dataset-kind="{{ combined.kind }}" data-integrity-url="/api/workspace/combined/{{ combined.kind }}/integrity" data-loading-label="Generating dataset preview" title="Preview combined dataset" aria-label="Preview combined dataset">Preview dataset</a>
-                {% if combined.recreation_stop_task_id %}<button type="button" class="combined-dataset-stop-button" data-combined-dataset-stop data-stop-url="{{ combined.recreation_stop_url }}" data-stop-task-id="{{ combined.recreation_stop_task_id }}" data-combined-name="{{ combined.name }}" title="Stop combined table recreation" aria-label="Stop combined table recreation">Stop</button>{% endif %}
-                <button type="button" class="combined-dataset-recreate-button" data-combined-dataset-recreate data-recreate-url="/workspace/combined/{{ combined.kind }}/recreate" data-combined-name="{{ combined.name }}" title="Recreate combined table" aria-label="Recreate combined table">↻</button>
-              </div>
-            </td>
-          </tr>
-          {% endfor %}
-            </tbody>
-          </table>
-        </div>
-      </section>
-      {% endif %}
+      </div>
     </div>
-    <section id="cdr-tables-updates" class="auto-calculated-field-progress datasets-materialization-status" data-auto-calculated-field-progress data-status-url="/api/workspace/auto-calculated-fields/materialization" aria-live="polite">
-      <div class="auto-calculated-field-progress-heading">
-        <strong data-auto-calculated-field-progress-title>CDR Tables Updates</strong>
-        <div class="auto-calculated-field-progress-actions">
-          <div class="auto-calculated-field-progress-statuses">
-            <span class="status-pill status-ready" data-auto-calculated-field-progress-status>Up to date</span>
-            <span class="status-pill status-ready" data-auto-calculated-field-queued-status hidden></span>
-          </div>
-        </div>
-      </div>
-      <div class="auto-calculated-field-job-list" data-auto-calculated-field-job-list>
-        <article class="auto-calculated-field-job" data-materialization-job-key="initial">
-          <div class="auto-calculated-field-job-heading"><strong>CDR tables</strong><span>Up to date · 100%</span></div>
-          <div class="auto-calculated-field-progress-track" role="progressbar" aria-label="CDR tables update" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
-            <span class="auto-calculated-field-progress-bar" style="width: 100%"></span>
-            <span class="auto-calculated-field-progress-percent">100%</span>
-          </div>
-          <p class="form-note auto-calculated-field-job-message">All CDR tables are up to date.</p>
-        </article>
-      </div>
-      <div class="auto-calculated-field-progress-footer">
-        <p class="form-note">Each update of the CDR tables has its own progress bar here while it runs: recalculating the Auto-calculated Fields, rebuilding the combined tables and applying Active? changes.</p>
-      </div>
-    </section>
   </details>
 
   {# The actions of the datasets selected in the Workspace tables: each one applies to the selected datasets it is
@@ -1278,6 +1321,80 @@
 {% endblock %}
 {% block extra_scripts %}
 <script>
+(() => {
+  // The dataset tabs: CDRs, Test Enrichment and Network & Reference. The tab is kept in the address (#test-enrichment)
+  // and for the next visit; a link to a card (#tma-logs) opens the tab that holds it.
+  const tabs = [...document.querySelectorAll('[data-workspace-tab]')];
+  const panels = [...document.querySelectorAll('[data-workspace-tab-panel]')];
+  if (!tabs.length) return;
+  const storageKey = 'workspace:dataset-tab';
+  const keys = tabs.map((tab) => tab.dataset.workspaceTab);
+  const activate = (key, {remember = true} = {}) => {
+    if (!keys.includes(key)) return;
+    tabs.forEach((tab) => {
+      const selected = tab.dataset.workspaceTab === key;
+      tab.setAttribute('aria-selected', String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+    });
+    panels.forEach((panel) => { panel.hidden = panel.dataset.workspaceTabPanel !== key; });
+    if (remember) {
+      try { localStorage.setItem(storageKey, key); } catch (error) { /* Private mode: the tab is not kept. */ }
+    }
+  };
+  const panelOfHash = () => {
+    const hash = decodeURIComponent(window.location.hash.slice(1));
+    if (!hash) return '';
+    if (keys.includes(hash)) return hash;
+    const target = document.getElementById(hash);
+    return target?.closest('[data-workspace-tab-panel]')?.dataset.workspaceTabPanel || '';
+  };
+  const openHash = () => {
+    const key = panelOfHash();
+    if (!key) return false;
+    activate(key);
+    const target = document.getElementById(decodeURIComponent(window.location.hash.slice(1)));
+    if (target && !keys.includes(target.id)) target.scrollIntoView({block: 'start'});
+    return true;
+  };
+  let stored = '';
+  try { stored = localStorage.getItem(storageKey) || ''; } catch (error) { stored = ''; }
+  // A link to a card (#tma-logs) is opened by app.js, which marks the panel that holds it and takes the hash away.
+  const linked = panels.find((panel) => 'openedByLink' in panel.dataset);
+  if (linked) {
+    delete linked.dataset.openedByLink;
+    activate(linked.dataset.workspaceTabPanel);
+  } else if (!openHash()) {
+    activate(keys.includes(stored) ? stored : keys[0], {remember: false});
+  }
+  document.addEventListener('tabpanel-open', (event) => {
+    const panel = event.target.closest?.('[data-workspace-tab-panel]');
+    if (!panel) return;
+    delete panel.dataset.openedByLink;
+    activate(panel.dataset.workspaceTabPanel);
+  });
+  window.addEventListener('hashchange', openHash);
+  tabs.forEach((tab, index) => {
+    tab.addEventListener('click', () => {
+      activate(tab.dataset.workspaceTab);
+      history.replaceState(null, '', `#${tab.dataset.workspaceTab}`);
+    });
+    tab.addEventListener('keydown', (event) => {
+      const step = {ArrowRight: 1, ArrowLeft: -1}[event.key];
+      if (!step) return;
+      event.preventDefault();
+      const next = tabs[(index + step + tabs.length) % tabs.length];
+      next.focus();
+      next.click();
+    });
+  });
+  // A Dataset Type chosen in the filter opens the tab of its datasets when the open one has none.
+  document.querySelector('[data-queue-type-filter]')?.addEventListener('change', () => setTimeout(() => {
+    const open = panels.find((panel) => !panel.hidden);
+    if (open?.querySelector('[data-dataset-row]:not([hidden])')) return;
+    const holder = panels.find((panel) => panel.querySelector('[data-dataset-row]:not([hidden])'));
+    if (holder) activate(holder.dataset.workspaceTabPanel);
+  }));
+})();
 (() => {
   // Reprocess and Clear Mappings: each panel selects all its enabled datasets, or clears them when all are selected.
   const groupBoxes = (group) => [...group.querySelectorAll('input[type="checkbox"]:not(:disabled)')];

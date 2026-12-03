@@ -270,15 +270,33 @@ Ready CDRs queue default Operator scoring when compatible companion CDRs are ava
 
 The **Datasets** panel header, before Collapse, counts the campaigns (of the Final, Weekly and Daily CDRs together), CDRs, Multivendor Mappings, Network Inventories and Geographic Datasets, and the size of every source file (in MB, or GB from 1 GB). The datasets are grouped in cards, each with its icon, count and sortable table; times of dates are shown in blue. The **Dataset Type** filter and the bulk actions above them apply to every card, and a filter hides the cards without datasets of that type.
 
+The cards are in three tabs. Each tab counts its datasets; a red dot says one of them failed, an amber dot that one is queued or processing:
+
+- **Tab kept:** the open tab is kept for the next visit and in the address (`/workspace#test-enrichment`). A link to a card (`/workspace#tma-logs`) opens its tab.
+- **Filter:** choosing a **Dataset Type** opens the tab of its datasets when the open one has none.
+- **Errors:** the error of a failed or stopped dataset is shown under its name, in two lines at most; the whole text shows on hover or focus.
+
+**CDRs:**
+
 - **Final CDRs**, **Weekly CDRs** and **Daily CDRs** (the last two fold and show only when they have CDRs), full width, grouped by campaign (see [Campaign](#campaign)), with the Campaign, NR Mode, CDR Type, CDR Stage and Active? columns; Rows sit above Columns and Uploaded above Updated, each with its own sort button.
-- **Multivendor Mappings** (with **Operators** and **Snapshot**), **Network Inventories** (with **Operator** and **Snapshot**; the VFUK and 3UK files too) and **Geographic Datasets** (Region, Cluster and Vendor polygons, with their **Type**), in one row on a wide window, with compact rows: the dataset with its type and rows, its status with progress and last update, and its actions. These reference datasets have no analysis or mappings, so their actions are **Preview**, **Reprocess** and **Delete**.
-- **CA Appendix**, beside the reference cards: each with its tests, fields and operators; its note says how many tests of how many CDRs have its fields now.
-- **TMA Logs**, beside it: each with its reports, SIMs and dates; its header says how many CDR tests have TMA fields, and admins and super-admins change the matching under **Matching settings** (see [TMA Logs](#tma-logs)).
-- **Smart Orchestrator Logs**, beside it: each with its seconds, the CDR tests they belong to and the connection it was read from; admins and super-admins start a new one from its form (see [Smart Orchestrator Logs](#smart-orchestrator-logs)).
-- **Layer3 Logs**, below them, full width: one dataset per campaign and NR Mode, with its Campaign (and that of its rows), NR Mode, Operators, Sessions (over its JoinIDs and the NQ calls of the workspace with a session in it), Rows, Size, status, last update and actions, sized to fit a laptop window; the header counts their campaigns and sessions and gives their size.
-- **Master Grid**, below Layer3 Logs: the sites, Keep sites and week of the newest one.
-- **Other Datasets**, when there are any.
 - **Combined CDR tables** (see [Combined CDR Tables](#combined-cdr-tables)), with Rows over Columns, status (**Ready**, **Updating**, **Recalculating**, **Queued**, **Missing Rows** or **Recalc Needed**), progress and last update; they mix NR Modes and come from no file, so they have no NR Mode, Size or Uploaded columns.
+- **CDR Tables Updates** (see [CDR Tables Updates](#cdr-tables-updates)).
+
+**Test Enrichment:** what adds information to the tests of the CDRs. Its top row gives the coverage of each source (tests of the CDRs with its fields or logs; Layer3 Logs its sessions and campaigns) and links to its card.
+
+- **Fields added to the CDR:** their fields are written into the CDRs, for every module and filter.
+  - **CA Appendix**: each with its tests, fields and operators; its note says how many tests of how many CDRs have its `CA_` fields now.
+  - **TMA Logs**: each with its reports, SIMs and dates; its header says how many CDR tests have `TMA_` fields, and admins and super-admins change the matching under **Matching settings** (see [TMA Logs](#tma-logs)).
+  - **ETNA KPIs**: not available yet.
+- **Logs per test:** datasets of their own, joined to the CDR tests.
+  - **Smart Orchestrator Logs**: each with its seconds, the CDR tests they belong to and the connection it was read from; admins and super-admins start a new one from its form (see [Smart Orchestrator Logs](#smart-orchestrator-logs)).
+  - **Layer3 Logs**: one dataset per campaign and NR Mode, with its Campaign (and that of its rows), NR Mode, Operators, Sessions (over its JoinIDs and the NQ calls of the workspace with a session in it), Rows, Size, status, last update and actions; the header counts their campaigns and sessions and gives their size.
+
+**Network & Reference:**
+
+- **Master Grid**: the sites, Keep sites and week of the newest one.
+- **Multivendor Mappings** (with **Operators** and **Snapshot**), **Network Inventories** (with **Operator** and **Snapshot**; the VFUK and 3UK files too) and **Geographic Datasets** (Region, Cluster and Vendor polygons, with their **Type**), in one row on a wide window, with compact rows: the dataset with its type and rows, its status with progress and last update, and its actions. These reference datasets have no analysis or mappings, so their actions are **Preview**, **Reprocess** and **Delete**.
+- **Other Datasets**, when there are any.
 
 #### Selecting several datasets
 

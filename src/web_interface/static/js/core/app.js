@@ -10623,6 +10623,11 @@ function openMappingHashTarget() {
   const open = (target) => {
     for (let element = target; element; element = element.parentElement) {
       if (element.tagName === 'DETAILS') element.open = true;
+      // A hidden tab panel (the dataset tabs of Workspace) is opened by its page: marked for its script, and told.
+      if (element.getAttribute('role') === 'tabpanel' && element.hidden) {
+        element.dataset.openedByLink = '';
+        element.dispatchEvent(new CustomEvent('tabpanel-open', {bubbles: true}));
+      }
     }
     window.requestAnimationFrame(() => window.requestAnimationFrame(() => showSectionAtTop(target)));
     keepSectionInView(target, find);
@@ -12788,14 +12793,18 @@ if (queueNode) {
     const datasetKind = dataset.dataset_kind || row.dataset.datasetKind || 'generic';
     row.dataset.datasetKind = datasetKind;
     if (dataset.last_error && (dataset.status === 'failed' || dataset.status === 'stopped')) {
-      if (!errorNode && progressLabel && progressLabel.parentElement) {
+      // The error goes under the name of the dataset, where it has the width of the table, not in its Status.
+      const fileNameNode = row.querySelector('[data-queue-file-name]');
+      if (!errorNode && fileNameNode) {
         errorNode = document.createElement('p');
         errorNode.className = 'dataset-error';
+        errorNode.tabIndex = 0;
         errorNode.setAttribute('data-queue-error', '');
-        progressLabel.parentElement.appendChild(errorNode);
+        (row.querySelector('[data-queue-kind]') || fileNameNode).after(errorNode);
       }
       if (errorNode) {
         errorNode.textContent = dataset.last_error;
+        errorNode.title = dataset.last_error;
       }
     } else if (errorNode) {
       errorNode.remove();
