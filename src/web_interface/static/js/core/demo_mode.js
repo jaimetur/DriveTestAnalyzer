@@ -601,8 +601,9 @@
   }
 
   // -- a demo scheduled --------------------------------------------------------------------------------------------
-  // Every user is told from an hour before (a banner, which can be closed until its last 10 minutes); the admins and
-  // super-admins see it at any time in the app bar, to change or cancel it.
+  // Every user is told from an hour before (a banner, which can always be closed: closed earlier, it shows again 10
+  // minutes before the demo; closed in those 10 minutes, it stays closed); the admins and super-admins see it at any
+  // time in the app bar, to change or cancel it.
   let upcomingBanner = null;
   let schedulePill = null;
   const UPCOMING_CLOSED = 'drivetest-analyzer:demo-upcoming-closed';
@@ -612,7 +613,7 @@
     try { closed = window.localStorage.getItem(UPCOMING_CLOSED) || ''; } catch (_error) { closed = ''; }
     const soon = upcoming && new Date(upcoming.starts_at).getTime() - Date.now() <= 10 * 60000;
     const key = upcoming ? `${upcoming.starts_at}|${upcoming.expected_end}` : '';
-    if (!upcoming || (closed === key && !soon)) {
+    if (!upcoming || closed === `${key}|soon` || (closed === key && !soon)) {
       upcomingBanner?.remove(); upcomingBanner = null;
     } else {
       if (!upcomingBanner) {
@@ -620,14 +621,18 @@
         document.body.append(upcomingBanner);
       }
       const minutes = Math.max(0, Math.round((new Date(upcoming.starts_at).getTime() - Date.now()) / 60000));
-      upcomingBanner.replaceChildren(icon(ICONS.demo), el('div', {class: 'demo-mode-upcoming-text'},
+      upcomingBanner.replaceChildren(...[icon(ICONS.demo), el('div', {class: 'demo-mode-upcoming-text'},
         el('strong', {text: `Demo scheduled${minutes ? ` in ${formatDuration(minutes * 60)}` : ' now'}: `}),
         'DriveTest Analyzer will be unavailable from ',
         el('time', {'data-demo-mode-time': true, datetime: upcoming.starts_at, text: formatTime(upcoming.starts_at)}),
         ' to about ', el('time', {'data-demo-mode-time': true, datetime: upcoming.expected_end, text: formatTime(upcoming.expected_end)}),
         '. Save your work before then.', upcoming.message ? el('span', {class: 'demo-mode-upcoming-message', text: ` “${upcoming.message}”`}) : null),
-        soon ? null : el('button', {type: 'button', class: 'demo-mode-upcoming-close', 'aria-label': 'Close', title: 'Hide it (it shows again 10 minutes before the demo)',
-          onclick: () => { try { window.localStorage.setItem(UPCOMING_CLOSED, key); } catch (_error) { /* per viewer only */ } upcomingBanner?.remove(); upcomingBanner = null; }}, '×'));
+        el('button', {type: 'button', class: 'demo-mode-upcoming-close', 'aria-label': 'Close',
+          title: soon ? 'Hide it' : 'Hide it (it shows again 10 minutes before the demo)',
+          onclick: () => {
+            try { window.localStorage.setItem(UPCOMING_CLOSED, soon ? `${key}|soon` : key); } catch (_error) { /* per viewer only */ }
+            upcomingBanner?.remove(); upcomingBanner = null;
+          }}, '×')].filter(Boolean));
     }
     const schedule = !reply.active ? reply.schedule : null;
     if (!schedule || !topnav) { schedulePill?.remove(); schedulePill = null; return; }

@@ -113,7 +113,7 @@ Users with access see the **DEMO MODE · until …** pill, with how many users a
 
 **A scheduled demo** (Start **At**) is kept until its start, and the users are told:
 
-- **An hour before:** every user with a page open sees a banner with the time the platform will be unavailable (from its start to its expected end) and the message, and the sign-in page says it too. The banner can be closed; it shows again 10 minutes before.
+- **An hour before:** every user with a page open sees a banner with the time the platform will be unavailable (from its start to its expected end) and the message, and the sign-in page says it too. The banner can always be closed (**×**): closed earlier, it shows again 10 minutes before; closed in those 10 minutes, it stays closed.
 - **At its start** it begins by itself, as if the admin who scheduled it had started it then: the users without access are warned and signed out as above.
 - **Admins and super-admins** see a **DEMO at …** pill in the app bar from when it is scheduled: it opens the demo to change its start, end, message or users, start it **Now** or **Cancel the scheduled demo**. A demo whose whole time went by while the server was off is dropped.
 
