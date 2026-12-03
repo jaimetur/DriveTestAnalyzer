@@ -235,7 +235,6 @@
         <span class="collapse-chip">Collapse</span>
       </div>
     </summary>
-    </div>
     {% macro queue_timestamp(value) %}{% set parts = (value or '').replace('T', ' ').split(' ', 1) %}<span class="queue-date">{{ parts[0] }}</span>{% if parts | length > 1 %} <span class="queue-time">{{ parts[1] }}</span>{% endif %}{% endmacro %}
     {% macro dataset_error(dataset) %}{% if dataset.last_error and dataset.status in ['failed', 'stopped'] %}<p class="dataset-error" data-queue-error title="{{ dataset.last_error }}" tabindex="0">{{ dataset.last_error }}</p>{% endif %}{% endmacro %}
     {% macro dataset_row(dataset, layout) %}
