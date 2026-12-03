@@ -90,6 +90,7 @@ from src.modules.mapping.operator_roles import (
 )
 from src.modules.ppt_designer import comment_writers, design_comments
 from src.modules.ppt_designer import design_images, design_slides
+from src.modules.ppt_designer import so_source
 
 KINDS = ('data', 'voice', 'speech')
 
@@ -4152,6 +4153,14 @@ def install_design_routes(core):
              'category': category_of(column)}
             for column in columns_by_source.get('cdr-all', []) if identity(column) not in internal
         ]
+        # Smart Orchestrator Logs: its own fields in a section of their own, then those of the Data CDR of each test.
+        so_types = so_source.column_types(task_repository)
+        data_types = stored_column_types(snapshot, 'data', task_repository)
+        fields[so_source.SOURCE] = [
+            {'name': column, 'type': so_types.get(identity(column)) or data_types.get(identity(column), 'text'),
+             'category': so_source.CATEGORY if identity(column) in so_types else category_of(column)}
+            for column in columns_by_source.get(so_source.SOURCE, []) if identity(column) not in internal
+        ]
         return {'columns_by_source': columns_by_source, 'fields': fields,
                 'calculated_fields': [dimension.name for dimension in dimensions]}
 
@@ -5093,6 +5102,9 @@ def install_design_routes(core):
         """Return the selected CDRs of one kind that match the Design's NR Mode."""
         if kind == 'all':
             return [row for source in KINDS for row in design_datasets(definition, source, task_repository)]
+        if kind == so_source.SOURCE_KIND:
+            # (Smart Orchestrator Logs: the seconds of the tests of the Data CDRs of the Design.)
+            return design_datasets(definition, 'data', task_repository)
         datasets = definition.get('datasets', {}) if isinstance(definition, dict) else definition.datasets
         nr_mode = design_nr_mode(definition)
         return [
@@ -6107,7 +6119,11 @@ def install_design_routes(core):
                     'index': index, 'title': entry.chart_title, 'title_label': title_label, 'title_base': title_base,
                     'source': entry.source_kind,
                     'cdr_source': entry.cdr_source, 'chart_type': entry.chart_type,
-                    'available': bool(selected_by_kind) if entry.source_kind == 'all' else entry.source_kind in selected_by_kind, 'focus_row': editor_index,
+                    'available': (bool(selected_by_kind) if entry.source_kind == 'all'
+                                  # (Smart Orchestrator Logs: the seconds of the Data CDRs, once some were read from it.)
+                                  else 'data' in selected_by_kind and bool(so_source.sources(task_repository))
+                                  if entry.source_kind == so_source.SOURCE_KIND else entry.source_kind in selected_by_kind),
+                    'focus_row': editor_index,
                     'element': str(row.get('id') or ''), 'place': row.get('place'),
                 }
                 kind = next((key for key, chart_type in design_slides.KIND_CHART_TYPES.items()
@@ -6190,7 +6206,9 @@ def install_design_routes(core):
                     available = task_repository.list_dataset_row_columns(int(dataset['id']))
                     requested = [column for column in available if identity(column) in {identity(field) for field in rf_source_columns(kind)}]
                     task_repository.copy_dataset_rows_to_reporting(int(dataset['id']), kind, requested)
-        if any(any(entry_dynamic_fields(entry)) or entry_uses_nr_mode(entry) for entry in entries):
+        # (A chart of Smart Orchestrator Logs needs the JOIN_ID and its fields of the Data CDRs in their combined table.)
+        if any(any(entry_dynamic_fields(entry)) or entry_uses_nr_mode(entry) or entry.source_kind == so_source.SOURCE_KIND
+               for entry in entries):
             report(10, 'Checking the fields of the charts in the combined CDR tables')
             ensure_combined_filter_columns(definition, task_repository, dimensions, selected_by_kind, chart_entries=entries)
         report(12, 'Checking the Design fields in the combined CDR tables')
@@ -6788,6 +6806,14 @@ def install_design_routes(core):
         if kind == 'all':
             table, columns = rf_union_source(task_repository, [source for source in KINDS if design_datasets(snapshot.definition, source, task_repository)])
             return Path(snapshot.workspace), table, columns
+        if kind == so_source.SOURCE_KIND:
+            # The rows of the Data CDRs (their table) and, joined to them, the fields of Smart Orchestrator (so_join_frame).
+            if not so_source.sources(task_repository):
+                raise HTTPException(400, 'No Smart Orchestrator Logs yet: make them with Enrich with Smart Orchestrator in the Workspace.')
+            workspace, table, data_columns = reporting_source(snapshot, 'data', task_repository)
+            known = {identity(column) for column in data_columns}
+            return workspace, table, [*data_columns, *(column for column in so_source.columns(task_repository)
+                                                      if identity(column) not in known)]
         columns = task_repository.list_reporting_row_columns(kind)
         if not columns:
             raise ValueError(f'The selected {kind.title()} CDRs have no materialised reporting columns.')
@@ -6813,7 +6839,7 @@ def install_design_routes(core):
         # all radio fields lets RSRP/SINR and LTE/NR share the raw-frame cache,
         # rather than rereading millions of observations for each measure.
         radio_columns = (set(RF_CATALOG_FIELDS) if entry.source_kind == 'all'
-                         else rf_source_columns(entry.source_kind))
+                         else rf_source_columns('data' if entry.source_kind == so_source.SOURCE_KIND else entry.source_kind))
         radio_identities = {identity(column) for column in radio_columns}
         if any(identity(column) in radio_identities for column in catalog_kpi_fields(entry.kpi)):
             selected.extend(radio_columns)
@@ -6955,6 +6981,17 @@ def install_design_routes(core):
         if not match:
             return nullcontext()
         return cdr_store.combined_scope(list(parameters)[:match.group(1).count('?')])
+
+    def so_join_frame(task_repository, database_path, table_name, source_columns, requested_columns, where, parameters):
+        """The rows of a chart of Smart Orchestrator Logs: the rows of the Data CDRs of the Design (with its selection and
+        filters, ``where``) joined by JOIN_ID to the seconds of Smart Orchestrator (so_source)."""
+        so_identities = {identity(column) for column in so_source.columns(task_repository)}
+        data_columns = [column for column in source_columns if identity(column) not in so_identities]
+        data_requested = [column for column in requested_columns if identity(column) not in so_identities]
+        data_frame = load_reporting_frame(database_path, table_name, data_columns, [*data_requested, so_source.JOIN_COLUMN],
+                                          where, parameters)
+        return so_source.join_frame(task_repository, data_frame,
+                                    [column for column in requested_columns if identity(column) in so_identities])
 
     def load_reporting_frame(
         database_path, table_name, source_columns, requested_columns, where, parameters,
@@ -7325,7 +7362,7 @@ def install_design_routes(core):
     ):
         """Read one exact chart-data page without rebuilding its full DataFrame."""
         spec = _catalog_spec(entry)
-        if entry.source_kind == 'all' or spec.get('operators'):
+        if entry.source_kind in {'all', so_source.SOURCE_KIND} or spec.get('operators'):
             return None
         # This SQL-only pagination path reads physical CDR values. Chart frames
         # intentionally replace Operator aliases (and their derived Subscriber
@@ -7562,17 +7599,19 @@ def install_design_routes(core):
             template_where, template_parameters, template_filters_applied = chart_filter_sql(
                 entry, source_columns, snapshot.multivendor, task_repository,
             )
-            if entry.source_kind == 'all':
+            so_chart = entry.source_kind == so_source.SOURCE_KIND
+            if entry.source_kind == 'all' or so_chart:
                 # Every RF chart over the combined CDR types then shares one
                 # loaded frame; its own filters are applied in memory below.
+                # (So do the charts of Smart Orchestrator Logs, whose fields are not in the CDR table.)
                 template_where, template_parameters, template_filters_applied = '', [], False
             if template_where:
                 where = f'({where}) AND ({template_where})'
                 parameters.extend(template_parameters)
-            aggregation_columns = chart_aggregation_columns(
+            aggregation_columns = None if so_chart else chart_aggregation_columns(
                 entry, source_columns, snapshot.multivendor, template_filters_applied,
             )
-            compact_columns = None if complete or aggregation_columns or not DESIGN_COMPACT_READS else compact_chart_columns(
+            compact_columns = None if complete or aggregation_columns or not DESIGN_COMPACT_READS or so_chart else compact_chart_columns(
                 entry, source_columns, snapshot.multivendor,
             )
             grouped_read = bool(compact_columns) and entry.chart_type.casefold() in COMPACT_READ_CHART_TYPES
@@ -7601,7 +7640,7 @@ def install_design_routes(core):
             # in table order; the others only when the column cache reproduces
             # SQLite's plan order, so no chart's row order changes.
             cache_order = None
-            if DESIGN_COLUMN_CACHE and not aggregation_columns:
+            if DESIGN_COLUMN_CACHE and not aggregation_columns and not so_chart:
                 ordered_columns = list(dict.fromkeys(
                     source_lookup[identity(column)] for column in requested_columns if identity(column) in source_lookup
                 ))
@@ -7638,6 +7677,7 @@ def install_design_routes(core):
                 'aggregation_columns': aggregation_columns, 'compact': grouped_read and not cache_order,
                 'weighted': weighted_read,
                 'chart_mappings': task_repository.chart_mapping_settings(),
+                **({'so': so_source.revision(task_repository)} if so_chart else {}),
             }, sort_keys=True, default=str).encode()).hexdigest()
             with lock:
                 raw_frame = snapshot.frames.get(raw_key)
@@ -7647,7 +7687,10 @@ def install_design_routes(core):
                     with lock:
                         raw_frame = snapshot.frames.get(raw_key)
                     if raw_frame is None:
-                        if cache_order:
+                        if so_chart:
+                            raw_frame = so_join_frame(task_repository, database_path, table_name, source_columns,
+                                                      requested_columns, where, parameters)
+                        elif cache_order:
                             try:
                                 raw_frame = column_cache_frame(
                                     snapshot, entry.source_kind, task_repository, database_path, table_name,
@@ -7968,6 +8011,13 @@ def install_design_routes(core):
             }, key=str.casefold)
         datasets_by_source['cdr-all'] = [row for kind in KINDS for row in datasets_by_source[f'cdr-{kind}']]
         columns_by_source['cdr-all'] = [str(column) for column in all_columns if identity(column) not in hidden]
+        # Smart Orchestrator Logs: the Data CDRs (their tests) with the fields of Smart Orchestrator first.
+        so_columns = so_source.columns(task_repository)
+        if so_columns:
+            datasets_by_source[so_source.SOURCE] = list(datasets_by_source['cdr-data'])
+            known = {identity(column) for column in so_columns}
+            columns_by_source[so_source.SOURCE] = [*so_columns, *(column for column in columns_by_source['cdr-data']
+                                                                if identity(column) not in known)]
         return datasets_by_source, columns_by_source
 
     def build_interactive_chart_filter_preview(
@@ -8058,13 +8108,23 @@ def install_design_routes(core):
         if template_where:
             where = f'({where}) AND ({template_where})'
             parameters.extend(template_parameters)
-        aggregation_columns = chart_aggregation_columns(
-            preview_entry, source_columns, snapshot.multivendor, template_filters_applied,
-        )
-        raw_frame = load_reporting_frame(
-            database_path, table_name, source_columns, requested_columns, where, parameters,
-            aggregation_columns,
-        )
+        if preview_entry.source_kind == so_source.SOURCE_KIND:
+            # (Its own filters run in memory: the fields of Smart Orchestrator are not in the CDR table.)
+            where, parameters = selection_where(
+                task_repository, preview_entry.source_kind, [int(row['id']) for row in selected],
+                preview_definition, columns=source_columns,
+            )
+            template_filters_applied = False
+            raw_frame = so_join_frame(task_repository, database_path, table_name, source_columns, requested_columns,
+                                      where, parameters)
+        else:
+            aggregation_columns = chart_aggregation_columns(
+                preview_entry, source_columns, snapshot.multivendor, template_filters_applied,
+            )
+            raw_frame = load_reporting_frame(
+                database_path, table_name, source_columns, requested_columns, where, parameters,
+                aggregation_columns,
+            )
         if snapshot.multivendor:
             raw_frame = ensure_vendor_group(raw_frame)
         mapping_settings = task_repository.chart_mapping_settings()

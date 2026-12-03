@@ -8,7 +8,10 @@
 #### ⚠️ Breaking Changes:
 
 #### 🌟 New Features:
-- **Application Config — Smart Orchestrator:** connections of the tool to the SQL Server database of Smart Orchestrator (one per campaign database, one of them the Default), set by admins and super-admins with host, port, database, user, password, Encrypt, Trust Server Certificate and timeouts; the password is stored encrypted with a key of the server that never leaves it, and **Test Connection** checks the form step by step (host name, network, encryption, sign-in, database and read access) saying what to change when a step fails ([ticket #223](https://108.132.147.165:8443/tickets/223)).
+- **Smart Orchestrator Logs:** the radio logs of Smart Orchestrator are read from its SQL Server database instead of the manual process (SQL exports, binning, Pentaho and Tableau Prep) ([ticket #223](https://108.132.147.165:8443/tickets/223)):
+  - **Application Config → Smart Orchestrator** (admins and super-admins) keeps the connections, one per campaign database with one Default (host, port, database, user, password, Encrypt, Trust Server Certificate and timeouts); the password is stored encrypted with a key of the server that never leaves it, and **Test Connection** checks the form step by step (host name, network, encryption, sign-in, database and read access) saying what to change when a step fails.
+  - **Enrich with Smart Orchestrator** (Workspace → Datasets) makes, in the background, a **Smart Orchestrator Logs** dataset for the Data CDRs chosen: each second of their capacity tests with the KPIs of every LTE and NR carrier in columns of their own and the JOIN_ID of its CDR test (matched by operator, log file and end time, also by log file where the manual flow matched other days' tests).
+  - **PPT Designer** charts them with the **Smart Orchestrator Logs** source (`CDR-SO`): their fields in a section of their own, joined by JOIN_ID to the fields, selection and filters of the Data CDRs of the Design.
 
 #### 🚀 Enhancements:
 

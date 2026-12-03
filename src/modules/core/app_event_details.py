@@ -682,6 +682,18 @@ _DESCRIBERS: dict[str, Callable[[Any], str]] = {
         f"{_named('Smart Orchestrator connection', details, 'profile_id')} not saved: {details.get('error')}"),
     'smart_orchestrator_connection_deleted': lambda details: f"{_named('Smart Orchestrator connection', details, 'profile_id')} deleted.",
     'smart_orchestrator_connection_tested': _smart_orchestrator_tested,
+    'smart_orchestrator_logs_requested': lambda details: (
+        f"Enrich with Smart Orchestrator requested: {details.get('name')} ({len(details.get('cdr_ids') or [])} Data CDR"
+        f"{'' if len(details.get('cdr_ids') or []) == 1 else 's'}, connection {details.get('connection')} · {details.get('database')})."),
+    'smart_orchestrator_logs_processed': lambda details: (
+        f"Smart Orchestrator Logs {details.get('dataset_id')} made from {details.get('connection')} · {details.get('database')}: "
+        f"{details.get('seconds_kept')} seconds of {details.get('cdr_tests_enriched')} of {details.get('cdr_tests')} CDR tests "
+        f"({details.get('log_files')} log files) in {details.get('seconds_taken')} s."),
+    'smart_orchestrator_logs_failed': lambda details: (
+        f"Smart Orchestrator Logs {details.get('dataset_id')} failed ({details.get('connection') or 'connection ' + str(details.get('profile_id'))}): "
+        f"{details.get('error')}"),
+    'smart_orchestrator_logs_stopped': lambda details: f"Smart Orchestrator Logs {details.get('dataset_id')} stopped by the user.",
+    'smart_orchestrator_logs_refused': lambda details: f"Enrich with Smart Orchestrator not started: {details.get('error')}",
     'smart_orchestrator_connection_test_failed': _smart_orchestrator_tested,
     'save_scheduled_backup_settings': _settings('Scheduled backups'),
     'save_backup_selection': _settings('Backup selection'),
@@ -793,6 +805,7 @@ _MODULE_ACTIONS = (
                 'save_email_delivery', 'email_delivery_test_', 'smart_orchestrator_connection_', 'map_areas_', 'network_serving_networks_saved',
                 'network_spectrum_holdings_saved', 'cdr_field_dictionary_')),
     ('workspace', ('upload_dataset', 'cancel_dataset_upload', 'delete_dataset', 'rename_dataset', 'reprocess_dataset', 'l3_dt_logs_', 'ca_appendix_',
+                   'smart_orchestrator_logs_',
                    'retry_dataset', 'stop_dataset', 'reorder_datasets', 'update_dataset_', 'queue_dataset_mappings', 'queue_vendor_',
                    'queue_region_', 'stop_vendor_', 'stop_region_', 'create_workspace', 'open_workspace', 'close_workspace',
                    'delete_workspace', 'rename_workspace', 'duplicate_workspace', 'set_workspace_cdr_type', 'starter_content_')),

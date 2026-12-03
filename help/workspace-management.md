@@ -31,6 +31,7 @@ guide:workspace-management.md
 | <span class="guide-sub">↳ Preview the rows of a dataset</span> | <span class="guide-sub">↳ [Dataset Preview](#dataset-preview)</span> |
 | <span class="guide-sub">↳ Add the Layer3 Logs of a campaign</span> | <span class="guide-sub">↳ [Layer3 Logs](#layer3-logs)</span> |
 | <span class="guide-sub">↳ Add the carrier aggregation appendix</span> | <span class="guide-sub">↳ [CA Appendix](#ca-appendix)</span> |
+| <span class="guide-sub">↳ Add the radio logs of Smart Orchestrator</span> | <span class="guide-sub">↳ [Smart Orchestrator Logs](#smart-orchestrator-logs)</span> |
 | <span class="guide-sub">↳ Add the Master Grid of the sites</span> | <span class="guide-sub">↳ [Master Grid](#master-grid)</span> |
 | Fix a failed upload | [Troubleshooting](#troubleshooting) |
 | Learn the tips and shortcuts | [Tips & shortcuts](#tips-shortcuts) |
@@ -271,6 +272,7 @@ The **Datasets** panel header, before Collapse, counts the campaigns (of the Fin
 - **Multivendor Mappings** (with **Operators** and **Snapshot**), **Network Inventories** (with **Operator** and **Snapshot**; the VFUK and 3UK files too) and **Geographic Datasets** (Region, Cluster and Vendor polygons, with their **Type**), in one row on a wide window, with compact rows: the dataset with its type and rows, its status with progress and last update, and its actions. These reference datasets have no analysis or mappings, so their actions are **Preview**, **Reprocess** and **Delete**.
 - **Layer3 Logs**, full width: one dataset per campaign and NR Mode, with its Campaign (and that of its rows), NR Mode, Operators, Sessions (over its JoinIDs and the NQ calls of the workspace with a session in it), Rows, Size, status, last update and actions, sized to fit a laptop window; the header counts their campaigns and sessions and gives their size.
 - **CA Appendix**, beside the reference cards: each with its tests, fields and operators; its note says how many tests of how many CDRs have its fields now.
+- **Smart Orchestrator Logs**, beside it: each with its seconds, the CDR tests they belong to and the connection it was read from; admins and super-admins start a new one from its form (see [Smart Orchestrator Logs](#smart-orchestrator-logs)).
 - **Master Grid**, beside it: the sites, Keep sites and week of the newest one.
 - **Other Datasets**, when there are any.
 - **Combined CDR tables** (see [Combined CDR Tables](#combined-cdr-tables)), with Rows over Columns, status (**Ready**, **Updating**, **Recalculating**, **Queued**, **Missing Rows** or **Recalc Needed**), progress and last update; they mix NR Modes and come from no file, so they have no NR Mode, Size or Uploaded columns.
@@ -474,6 +476,25 @@ The **CA Appendix** is the quarterly NetCheck file with the Carrier Aggregation 
 - **Where it is used:** **PPT Designer** (section *CA Appendix* in Chart Builder), Query Builder, CDR Analysis and the AI Assistant, with the filters of the CDR; Network Insights → [Spectrum](network-insights.md#spectrum).
 - **Actions:** **Preview** reads its Parquet source; **Reprocess** reads it again; **Delete** removes it, and the CDRs lose its fields in the background.
 - **Transfers:** like the CDRs and Layer3 Logs: full backups, full workspace packages and transfers, not light backups.
+
+### Smart Orchestrator Logs
+
+The radio logs of Smart Orchestrator, read from its database: each second of the capacity tests of the Data CDRs, with the KPIs of every LTE and NR carrier. It replaces the manual process (SQL exports, binning, Pentaho and Tableau Prep).
+
+- **Before:** an admin adds the connection to the database of Smart Orchestrator in [Application Config → Smart Orchestrator](app-config.md#smart-orchestrator).
+- **Enrich with Smart Orchestrator** (admins and super-admins), in the card **Smart Orchestrator Logs**:
+  - **Data CDRs:** the NetCheck Data CDRs whose tests are looked up (they need `JOIN_ID`, `Operator`, `File_Name` and `Test_End_Time`).
+  - **Connection:** the database of the campaign (the Default one is chosen first).
+  - **Dataset Name:** optional; by default `Smart Orchestrator Logs · <campaign> · <database>`.
+  - It runs in the background, with its progress and **Stop** as any dataset; only the log files of those CDRs are read from Smart Orchestrator, read only.
+- **How each second is made:**
+  - The samples (about 5 a second) of each car, carrier and second give its mean of every measure and the most frequent cell, PCI and channel (on a tie, that of the latest sample).
+  - Each carrier has columns of its own: `LTE_RSRP_01` … `LTE_RSRP_06` for LTE carriers 0–5, `NR_RSRP_01` … `NR_RSRP_03` for NR carriers 0–2 (PCC first).
+  - Each test of Smart Orchestrator is the CDR test of the same operator and log file ending in the same second (one second apart when none does); its seconds take the `JOIN_ID` of that test.
+- **What it keeps:** `JOIN_ID`, `SO_Direction` (DL or UL), `SO_Time`, `SO_Device` (the car), `SO_File_Name`, `SO_Latitude`, `SO_Longitude`, `SO_Session_Id`, `SO_Test_Id`, `SO_Model` and the carrier columns. Campaign, Operator, Region and every other field of the test are those of the CDR with its `JOIN_ID`.
+- **Where it is used:** the **Smart Orchestrator Logs** source of [PPT Designer](ppt-designer.md), with its fields in a section of their own.
+- **Actions:** **Preview** reads its Parquet source; **Delete** removes it. It is not reprocessed: run Enrich with Smart Orchestrator again (a test in several of these datasets takes its seconds from the newest). One interrupted by a restart of the server fails, saying to run it again.
+- **Transfers:** its Parquet source is in the input folder, so it travels like the CA Appendix: full backups, full workspace packages and transfers.
 
 ### Master Grid
 

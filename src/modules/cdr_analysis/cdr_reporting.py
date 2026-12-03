@@ -82,7 +82,16 @@ PREVIOUS_CATALOG_HEADERS = ("Slide", "Slide tittle", "Slide Subtittle", "Layout"
 OLDER_CATALOG_HEADERS = ("Slide", "Slide tittle", "Slide Subtittle", "Layout", "Chart Tittle", "Source Dataset", "KPI", "Chart type", "Legend", "Filters", "Grouping_Rows", "Grouping_Columns")
 LEGACY_ROWS_COLUMNS_HEADERS = ("Slide", "Slide tittle", "Slide Subtittle", "Layout", "Source Dataset", "KPI", "Chart type", "Filters", "Grouping_Rows", "Grouping_Columns")
 LEGACY_CATALOG_HEADERS = ("Slide", "Slide tittle", "Slide Subtittle", "Layout", "Source Dataset", "KPI", "Chart type", "Filters", "Grouping")
-CATALOG_SOURCE_KINDS = {"cdr-data": "data", "cdr-voice": "voice", "cdr-speech": "speech", "cdr-all": "all"}
+CATALOG_SOURCE_KINDS = {"cdr-data": "data", "cdr-voice": "voice", "cdr-speech": "speech", "cdr-all": "all", "cdr-so": "so"}
+# The sources whose rows hold those of another: the seconds of Smart Orchestrator Logs carry every field of their Data CDR
+# test, so the Auto-calculated Fields of CDR-Data apply to them too.
+SOURCE_ROWS_OF = {"cdr-so": "cdr-data"}
+
+
+def calculated_field_applies(cdr_source: str, sources) -> bool:
+    """Whether an Auto-calculated Field of ``sources`` is calculated on the rows of ``cdr_source``."""
+    source = str(cdr_source or "").casefold()
+    return source in sources or SOURCE_ROWS_OF.get(source, "") in sources
 CHART_TYPES = {
     "100% stacked vertical bars", "count stacked horizontal bars", "cdf line", "multi kpi cdf lines", "scatter", "table", "dynamic table",
     "distribution stacked vertical bars", "threshold stacked vertical bars", "average vertical bars", "median vertical bars", "map", "histogram line", "histogram bars",
@@ -1192,7 +1201,8 @@ def parse_calculated_dimensions(payload: object) -> tuple[CalculatedDimension, .
         names.add(identity)
         raw_sources = item.get("sources")
         if raw_sources is None:
-            raw_sources = list(CATALOG_SOURCE_KINDS)
+            # (Every CDR source; Smart Orchestrator Logs take those of CDR-Data.)
+            raw_sources = [source for source in CATALOG_SOURCE_KINDS if source not in SOURCE_ROWS_OF]
         if not isinstance(raw_sources, list):
             raise ValueError(f"Auto-calculated field '{name}' must define its source datasets as a list.")
         sources = tuple(dict.fromkeys(str(value).strip().casefold() for value in raw_sources if str(value).strip()))
@@ -2639,7 +2649,7 @@ def materialize_calculated_dimensions(
     result.attrs["catalogue_calculated_dimensions"] = dimension_list
     result.attrs["catalogue_cdr_source"] = cdr_source
     for definition in dimension_list:
-        if cdr_source.casefold() not in definition.sources:
+        if not calculated_field_applies(cdr_source, definition.sources):
             continue
         calculated = _calculated_dimension_column(result, definition.name, dimension_list)
         if calculated:

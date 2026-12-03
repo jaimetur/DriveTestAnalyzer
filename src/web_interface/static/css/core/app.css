@@ -4593,6 +4593,10 @@ body:has(dialog.vendor-mapping-dialog[open]) { overflow: hidden; }
 .dataset-card-icon-network-inventory { --dataset-card-colour: #6941a4; }
 .dataset-card-icon-geospatial { --dataset-card-colour: #2e8b57; }
 .dataset-card-icon-ca-appendix { --dataset-card-colour: #6a4fb3; }
+.dataset-card-icon-smart-orchestrator { --dataset-card-colour: #0f7c8c; }
+.so-enrich-form { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.2fr) minmax(0, 1.2fr) auto; align-items: end; gap: .75rem; margin: 0 0 .9rem; }
+.so-enrich-form .form-note { grid-column: 1 / -1; margin: 0; }
+@media (max-width: 900px) { .so-enrich-form { grid-template-columns: 1fr; } }
 .dataset-card-icon-other { --dataset-card-colour: #7b8790; }
 .dataset-card-icon-combined { --dataset-card-colour: #3d5867; }
 .dataset-card-head .form-note { max-width: 60rem; margin: 0.35rem 0 0; text-align: left; }

@@ -181,7 +181,7 @@
       <p class="lede">Bring the source files that feed every product workflow into one managed workspace: {{ (upload_cdr_profile | default({})).label | default('NetCheck CDR', true) }} workbooks (Data, Voice and Speech), Layer3 Logs (the parsed drivetest logs of each campaign), and Vodafone UK (VFUK) or Three UK (3UK) Multivendor Mappings. Workspace proposes a type from each filename, lets you confirm it per file and, for CDRs, can apply an existing mapping or one uploaded in the same batch. Batch mappings are processed before their selected CDRs.</p>
       {% if user.role not in ['user-editor', 'admin', 'super-admin'] %}<p class="form-note workspace-read-only-note">The user-viewer role can explore the workspace datasets and generate jobs, but cannot delete, reprocess or map datasets.</p>{% endif %}
       {% if user.role in ['admin', 'super-admin'] %}
-      <form class="upload-dropzone" action="/datasets-analysis/upload" method="post" enctype="multipart/form-data" data-background-upload data-workspace-id="{{ active_workspace.id }}" data-workspace-name="{{ active_workspace.name }}" data-upload-type-form data-vodafone-mapping-options='{{ vodafone_mapping_datasets | default([]) | tojson }}' data-three-mapping-options='{{ three_mapping_datasets | default([]) | tojson }}' data-region-mapping-options='{{ region_mapping_datasets | default([]) | tojson }}' data-cluster-mapping-options='{{ cluster_mapping_datasets | default([]) | tojson }}' data-vendor-polygon-options='{{ vendor_polygon_datasets | default([]) | tojson }}' data-network-inventory-count="{{ network_inventory_datasets | default([]) | length }}" data-multivendor-mapping-count="{{ multivendor_mapping_datasets | default([]) | length }}" data-vendor-source-operators='{{ vendor_source_operators | default({}) | tojson }}' data-operator-options='{{ operator_options | default([]) | tojson }}' data-cdr-profile='{{ upload_cdr_profile | default({}) | tojson }}' data-flex-areas='{{ flex_area_names | default([]) | tojson }}'{% if datasets | rejectattr('dataset_kind', 'in', ['data', 'voice', 'speech', 'multivendor_mapping', 'mapping_vodafone', 'mapping_three', 'network_inventory', 'regions', 'clusters', 'vendors', 'l3_dt_logs', 'ca_appendix', 'master_grid']) | list %} data-other-datasets{% endif %}>
+      <form class="upload-dropzone" action="/datasets-analysis/upload" method="post" enctype="multipart/form-data" data-background-upload data-workspace-id="{{ active_workspace.id }}" data-workspace-name="{{ active_workspace.name }}" data-upload-type-form data-vodafone-mapping-options='{{ vodafone_mapping_datasets | default([]) | tojson }}' data-three-mapping-options='{{ three_mapping_datasets | default([]) | tojson }}' data-region-mapping-options='{{ region_mapping_datasets | default([]) | tojson }}' data-cluster-mapping-options='{{ cluster_mapping_datasets | default([]) | tojson }}' data-vendor-polygon-options='{{ vendor_polygon_datasets | default([]) | tojson }}' data-network-inventory-count="{{ network_inventory_datasets | default([]) | length }}" data-multivendor-mapping-count="{{ multivendor_mapping_datasets | default([]) | length }}" data-vendor-source-operators='{{ vendor_source_operators | default({}) | tojson }}' data-operator-options='{{ operator_options | default([]) | tojson }}' data-cdr-profile='{{ upload_cdr_profile | default({}) | tojson }}' data-flex-areas='{{ flex_area_names | default([]) | tojson }}'{% if datasets | rejectattr('dataset_kind', 'in', ['data', 'voice', 'speech', 'multivendor_mapping', 'mapping_vodafone', 'mapping_three', 'network_inventory', 'regions', 'clusters', 'vendors', 'l3_dt_logs', 'ca_appendix', 'smart_orchestrator', 'master_grid']) | list %} data-other-datasets{% endif %}>
       <label class="dropzone-field" data-upload-dropzone>
         <span class="dropzone-title">Drop workbooks or browse</span>
         <span class="dropzone-copy">Accepted: CSV, XLS, XLSX, XLSM, GeoJSON, JSON, ZIP (shapefile or KMZ package), KMZ, KML</span>
@@ -239,7 +239,7 @@
       <label class="queue-type-filter-control">Dataset Type
         <select data-queue-type-filter>
           <option value="">All Types</option>
-          {% set has_other_datasets = datasets | rejectattr('dataset_kind', 'in', ['data', 'voice', 'speech', 'multivendor_mapping', 'mapping_vodafone', 'mapping_three', 'network_inventory', 'regions', 'clusters', 'vendors', 'l3_dt_logs', 'ca_appendix', 'master_grid']) | list | length > 0 %}
+          {% set has_other_datasets = datasets | rejectattr('dataset_kind', 'in', ['data', 'voice', 'speech', 'multivendor_mapping', 'mapping_vodafone', 'mapping_three', 'network_inventory', 'regions', 'clusters', 'vendors', 'l3_dt_logs', 'ca_appendix', 'smart_orchestrator', 'master_grid']) | list | length > 0 %}
           {% set queue_type_options = [
             ('data', 'CDR-Data'),
             ('speech', 'CDR-Speech'),
@@ -253,6 +253,7 @@
             ('vendors', 'Vendors — Geospatial'),
             ('l3_dt_logs', 'Layer3 Logs'),
             ('ca_appendix', 'CA Appendix'),
+            ('smart_orchestrator', 'Smart Orchestrator Logs'),
             ('master_grid', 'Master Grid')
           ] %}
           {% for kind, label in queue_type_options %}
@@ -521,6 +522,9 @@
             <td data-label="Dataset" data-queue-sort-value="{{ dataset.file_name }}" data-queue-sort-cell="dataset">
               <div class="queue-dataset-name" data-queue-file-name>{{ dataset.file_name }}</div>
               {% if not geospatial %}<div class="queue-dataset-kind" data-queue-kind data-queue-sort-value="{{ dataset.input_kind_label }}">{{ dataset.input_kind_label }}</div>{% endif %}
+              {% if dataset.dataset_kind == 'smart_orchestrator' and dataset.so %}
+              <div class="queue-ca-summary"><span class="queue-vendor-source" title="Seconds of radio logs and CDR tests (JOIN_IDs) they belong to">{{ '{:,}'.format(dataset.so.seconds_kept or 0) }} seconds · {{ '{:,}'.format(dataset.so.cdr_tests_enriched or 0) }} of {{ '{:,}'.format(dataset.so.cdr_tests or 0) }} tests</span><span class="queue-vendor-source" title="The connection and database of Smart Orchestrator it was read from">{{ dataset.so.connection }} · {{ dataset.so.database }}</span></div>
+              {% endif %}
               {% if dataset.dataset_kind == 'ca_appendix' and dataset.ca %}
               <div class="queue-ca-summary"><span class="queue-vendor-source" title="Tests (JOIN_IDs) and CA_ fields of this CA Appendix">{{ '{:,}'.format(dataset.ca.join_ids or 0) }} tests · {{ dataset.ca.fields or 0 }} fields</span>{% if dataset.ca.operators %}<span class="queue-vendor-source" title="The operators of its tests">{{ dataset.ca.operators.keys() | join(', ') }}</span>{% endif %}</div>
               {% endif %}
@@ -577,7 +581,8 @@
     {% set ca_datasets = datasets | selectattr('dataset_kind', 'equalto', 'ca_appendix') | list %}
     {% set ca_matches = ca_appendix_matches | default({}) %}
     {% set grid_datasets = datasets | selectattr('dataset_kind', 'equalto', 'master_grid') | list %}
-    {% set other_datasets = datasets | rejectattr('dataset_kind', 'in', ['data', 'voice', 'speech', 'multivendor_mapping', 'mapping_vodafone', 'mapping_three', 'network_inventory', 'regions', 'clusters', 'vendors', 'l3_dt_logs', 'ca_appendix', 'master_grid']) | list %}
+    {% set so_datasets = datasets | selectattr('dataset_kind', 'equalto', 'smart_orchestrator') | list %}
+    {% set other_datasets = datasets | rejectattr('dataset_kind', 'in', ['data', 'voice', 'speech', 'multivendor_mapping', 'mapping_vodafone', 'mapping_three', 'network_inventory', 'regions', 'clusters', 'vendors', 'l3_dt_logs', 'ca_appendix', 'smart_orchestrator', 'master_grid']) | list %}
     <div class="dataset-cards">
       {# The campaigns of the CDRs, offered while a Campaign is written. #}
       <datalist id="cdr-campaign-options">{% for campaign in datasets | selectattr('dataset_kind', 'in', cdr_kinds) | map(attribute='campaign') | select | unique | sort %}<option value="{{ campaign }}"></option>{% endfor %}</datalist>
@@ -701,6 +706,54 @@
             <tbody data-dataset-card-body="ca-appendix">
               {% for dataset in ca_datasets %}{{ compact_dataset_row(dataset) }}{% else %}
               <tr data-dataset-card-empty><td colspan="6"><article class="empty-state-inline">No CA Appendix yet. Upload the quarterly CA Appendix of NetCheck (its XLSX, CSV or ZIP) and choose CA Appendix as its type.</article></td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      {% set so_seconds = so_datasets | map(attribute='so') | map(attribute='seconds_kept') | select | sum %}
+      {% set so_tests = so_datasets | map(attribute='so') | map(attribute='cdr_tests_enriched') | select | sum %}
+      {% set so_connections = smart_orchestrator_connections | default([]) %}
+      <section class="dataset-card dataset-card-compact dataset-card-smart-orchestrator" id="smart-orchestrator-logs" data-dataset-card="smart-orchestrator">
+        <header class="dataset-card-head">
+          <div><p class="eyebrow">Radio logs</p><h3><span class="dataset-card-icon dataset-card-icon-smart-orchestrator" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 12h3l2-6 4 12 2-6h7"/><circle cx="20" cy="12" r="1.4"/></svg></span><span class="dataset-card-badges"><span class="dataset-card-campaigns" title="Seconds of radio logs of these datasets">{{ '{:,}'.format(so_seconds) }} seconds</span><span class="dataset-card-campaigns" title="CDR tests (JOIN_IDs) with radio logs">{{ '{:,}'.format(so_tests) }} tests</span>{% set card_mb = (so_datasets | sum(attribute='size_bytes')) / (1024 * 1024) %}<span class="dataset-card-campaigns" title="Size of their Parquet sources">{% if card_mb >= 1024 %}{{ '{:,.2f}'.format(card_mb / 1024) }} GB{% else %}{{ '{:,.1f}'.format(card_mb) }} MB{% endif %}</span></span>Smart Orchestrator Logs <span class="dataset-card-count">{{ so_datasets | length }}</span></h3></div>
+          <p class="form-note">Each second of the capacity tests of the Data CDRs, read from Smart Orchestrator: the KPIs of every LTE and NR carrier, with the JOIN_ID of the CDR test. PPT Designer offers them as the Smart Orchestrator Logs source.</p>
+        </header>
+        {% if user.role in ['admin', 'super-admin'] %}
+        {% set so_cdrs = datasets | selectattr('dataset_kind', 'equalto', 'data') | selectattr('is_ready') | list %}
+        <form class="so-enrich-form" method="post" action="/workspace/smart-orchestrator/enrich" data-so-enrich-form>
+          <label>Data CDRs
+            <select name="cdr_ids" multiple size="1" required data-multiselect-empty-label="Choose the Data CDRs" aria-label="Data CDRs to enrich">
+              {% for cdr in so_cdrs %}<option value="{{ cdr.id }}">{{ cdr.file_name }}{% if cdr.campaign %} · {{ cdr.campaign }}{% endif %}</option>{% endfor %}
+            </select>
+          </label>
+          <label>Connection
+            <select name="profile_id" {% if not so_connections %}disabled{% endif %}>
+              {% for connection in so_connections %}<option value="{{ connection.id }}" {% if connection.is_default %}selected{% endif %}>{{ connection.name }} · {{ connection.database }}</option>{% else %}<option value="none">No connection yet</option>{% endfor %}
+            </select>
+          </label>
+          <label>Dataset Name <small>(optional)</small>
+            <input type="text" name="dataset_name" maxlength="120" placeholder="Smart Orchestrator Logs · campaign · database">
+          </label>
+          <button type="submit" {% if not so_connections or not so_cdrs %}disabled title="{{ 'Add a connection in Application Config → Smart Orchestrator first' if not so_connections else 'There is no ready Data CDR' }}"{% endif %}>Enrich with Smart Orchestrator</button>
+          {% if not so_connections %}<p class="form-note">Add the connection to the database of Smart Orchestrator in <a href="/application-config#smart-orchestrator">Application Config → Smart Orchestrator</a>.</p>{% endif %}
+        </form>
+        {% endif %}
+        <div class="table-wrap queue-table-wrap">
+          <table class="queue-table queue-table-compact" data-queue-sortable-table>
+            <thead>
+              <tr>
+            <th aria-sort="descending">{% if user.role in ['user-editor', 'admin', 'super-admin'] %}<span class="queue-select-head"><input type="checkbox" class="queue-select" data-queue-select-all aria-label="Select every dataset of this table" title="Select every dataset of this table">{% endif %}<button type="button" class="queue-sort-button" data-queue-sort-key="id" data-queue-sort-type="number">ID<span aria-hidden="true" data-queue-sort-indicator>↓</span></button>{% if user.role in ['user-editor', 'admin', 'super-admin'] %}</span>{% endif %}</th>
+            <th><button type="button" class="queue-sort-button" data-queue-sort-key="dataset" data-queue-sort-type="text">Dataset<span aria-hidden="true" data-queue-sort-indicator>↕</span></button></th>
+            <th><button type="button" class="queue-sort-button" data-queue-sort-key="rows" data-queue-sort-type="number">Rows<span aria-hidden="true" data-queue-sort-indicator>↕</span></button></th>
+            <th><button type="button" class="queue-sort-button" data-queue-sort-key="status" data-queue-sort-type="text">Status<span aria-hidden="true" data-queue-sort-indicator>↕</span></button></th>
+            <th><button type="button" class="queue-sort-button" data-queue-sort-key="updated" data-queue-sort-type="text">Updated<span aria-hidden="true" data-queue-sort-indicator>↕</span></button></th>
+            <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody data-dataset-card-body="smart-orchestrator">
+              {% for dataset in so_datasets %}{{ compact_dataset_row(dataset) }}{% else %}
+              <tr data-dataset-card-empty><td colspan="6"><article class="empty-state-inline">No Smart Orchestrator Logs yet. Choose the Data CDRs above and select Enrich with Smart Orchestrator.</article></td></tr>
               {% endfor %}
             </tbody>
           </table>

@@ -6163,7 +6163,7 @@ function createInteractiveChartPreviewControls(fieldsElement, definition, option
   const kpiDefinition = parseKpiDefinition(definition.kpi);
   const sourceKey = (source) => {
     const normalized = String(source || '').trim().toLowerCase();
-    return ({data: 'cdr-data', voice: 'cdr-voice', speech: 'cdr-speech', all: 'cdr-all'})[normalized] || (normalized.startsWith('cdr-') ? normalized : `cdr-${normalized}`);
+    return ({data: 'cdr-data', voice: 'cdr-voice', speech: 'cdr-speech', all: 'cdr-all', so: 'cdr-so'})[normalized] || (normalized.startsWith('cdr-') ? normalized : `cdr-${normalized}`);
   };
   const columnsFor = (source) => Array.from(new Set((options.columnsBySource || {})[sourceKey(source)] || [])).sort((left, right) => left.localeCompare(right));
   const valuesFor = (value, key) => new Set(String(value || '').split(key === 'legend' ? ',' : /\s*×\s*|\s+\bx\b\s+/i).map((item) => item.trim()).filter(Boolean));

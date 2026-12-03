@@ -34,7 +34,7 @@
   };
   const guarded = fn => async (...args) => { try { return await fn(...args); } catch (error) { report(error); return undefined; } };
 
-  const SOURCES = [['CDR-Data', 'Data'], ['CDR-Voice', 'Voice'], ['CDR-Speech', 'Speech'], ['CDR-All', 'RF All']];
+  const SOURCES = [['CDR-Data', 'Data'], ['CDR-Voice', 'Voice'], ['CDR-Speech', 'Speech'], ['CDR-All', 'RF All'], ['CDR-SO', 'Smart Orchestrator Logs']];
   const STRUCTURAL = {title: 'Title Slide', transition: 'Transition Slide', end: 'End Slide'};
   const STRUCTURAL_LAYOUTS = {title: 'Title Page', transition: 'Transition', end: 'Black logo end slide'};
   // The fields the titles and text boxes can name: the NR Mode and the selection of the Design (design_slides.py).

@@ -558,7 +558,7 @@ Click a chart to build it, as in Tableau. Its title is written in the head of th
 
 **Data** has three subpanels: **Chart**, **Filters** and **Fields** (the fields to drag to the other two).
 
-1. **Source:** Data, Voice, Speech or RF All.
+1. **Source:** Data, Voice, Speech, RF All or SO Logs (Smart Orchestrator Logs).
 2. **NR Mode**, one button per result: a Design of NSA or SA has its NR Mode chosen and the other greyed until NSA & SA is chosen in PPT Filters; one of NSA & SA offers **NSA & SA**, **NSA** or **SA**; in Template scope, **PPT Mode** follows each Design (a chart keeping **NSA** or **SA** has the filter `NR Mode IN (SA)`).
 3. **Drag the fields** to the shelves. They are grouped by the sections of the CDR Field Dictionary, as dimensions (blue `Abc`) and measures (green `#`), with **NR_Mode** (NSA or SA, from the CDR of each row) beside Campaign.
 
@@ -816,7 +816,7 @@ The canonical authoring reference for PPT Designer templates. The common `assets
 | `Layout` | `Title Page`, `Title Only`, or a grid named `Title + N rows + M columns`, optionally followed by `+ comments down` or `+ comments right` (see [Chart layouts](#chart-layouts)). |
 | `Dynamic Rows Field`, `Dynamic Columns Field` | Right after `Layout`: the fields that repeat the rows and columns of a [dynamic grid](#dynamic-chart-grids). |
 | `Chart Tittle` | Optional title drawn inside the chart. |
-| `Source Dataset` | `CDR-Data`, `CDR-Voice`, `CDR-Speech` or `CDR-All`; blank for structural slides. |
+| `Source Dataset` | `CDR-Data`, `CDR-Voice`, `CDR-Speech`, `CDR-All` or `CDR-SO`; blank for structural slides. |
 | `KPI` | Processed CDR field or metric expression to render. |
 | `Chart type` | Automated chart type or structural slide type (`Text Box`, `Image` and `KPI Card` for the elements of the [Designer](#designer), and `Chart in progress` for a chart still being built, which reads no CDR). |
 | `Filters` | Conditions applied before aggregation, one per line and terminated with `;`. |
@@ -890,6 +890,7 @@ The bands and carriers come from the Auto-calculated Fields **LTE_PCell_Band**, 
 **Common rules:**
 
 - Choose a KPI and at least one Rows or Columns Split dimension. `CDF Line` draws one curve per complete aggregation combination; count charts keep empty combinations where needed so comparisons stay aligned.
+- **`CDR-SO`** (Smart Orchestrator Logs) has one row per second of the capacity tests of the Data CDRs of the Design, from the [Smart Orchestrator Logs](workspace-management.md#smart-orchestrator-logs) of the workspace: the KPIs of every LTE and NR carrier (`LTE_RSRP_01`, `NR_NetPDSCHThroughputKbps_01`…, section *Smart Orchestrator Logs* of the fields) with every field of the CDR test of the same `JOIN_ID` (Campaign, Operator, Region…). The CDRs, filters, NR Mode and Operator Maps of the Design apply to it as to `CDR-Data`, and so do the Auto-calculated Fields of CDR-Data; its chart filters run on its seconds. A test in several of those datasets takes its seconds from the newest one.
 - **`CDR-All`** pools the selected Data, Voice and Speech RF observations (`LTE_RSRP`, `NR_RSRP`, `LTE_SINR`, `NR_SINR`, `Latitude`, `Longitude`) with their Operator/Campaign context. It is virtual: no duplicate CDR dataset or table. Its cell assistance offers the union of Data, Voice and Speech fields, including normalized RF fields and `CDR_Type`. Templates using it are kept by JSON/CSV import/export, transfers and backup/restore.
 - **`Histogram Line`** draws an unfilled step contour per aggregation combination; `Bin Size = 5` or `Bin Size = 1` in Filters sets the bins. The vertical axis is the percentage of valid samples per bin, per series (series models keep sample counts). Histograms reuse CDF colours, progressive campaign widths and multivendor line patterns. Four `Buckets = ...` thresholds add five red-to-green background bands; `Class Colours = Quality` gives matching distribution charts the same five colours.
 - **`Histogram Bars`** uses the same bins with side-by-side Campaign bars, older Campaigns lighter; paired LTE/NR rows can use `Dynamic Columns Field = Operator` to show every selected Operator on one slide.

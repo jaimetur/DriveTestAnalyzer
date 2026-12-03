@@ -89,7 +89,7 @@ from src.modules.cdr.column_names import DEFAULT_CAMPAIGN_MAP, MAIN_CDR_FIELDS, 
 from src.modules.mapping.mapping_order import swap_operator_vendor
 from src.modules.mapping.value_maps import ValueMapper, field_kind
 from src.modules.reporting.report_layouts import canonical_layout_name, selectable_layout_name
-from src.modules.cdr_analysis.cdr_reporting import entry_dynamic_fields, DYNAMIC_LAYOUTS, CATALOG_HEADERS, FORMAT_HEADER, CHART_TYPES, STRUCTURAL_SLIDE_TYPES, TEMPLATE_NAMES, CatalogEntry, _legend_dimensions, assign_cdr_vendors, calculated_dimensions_json, calculated_dimension_editor_json, calculated_dimension_preview, calculated_dimension_reads, CALCULATED_FIELD_OPERATORS, catalog_chart_payload, catalog_kpi_fields, catalogue_csv, convert_catalog_csv, cover_catalog_entries, ensure_vendor_group, materialize_calculated_dimensions, normalise_operator_aliases, parse_axis_range, parse_calculated_dimensions, parse_catalog_csv, parse_catalog_filters, parse_catalog_grouping, parse_label_format, parse_label_position, parse_legend_position, parse_template_boolean, prepare_catalog_chart_preview_frame, preview_catalog_chart_data, render_catalog_chart_preview, report_chart_renderer_name, reset_canvas_chart_renderer, split_calculated_dimension_aliases
+from src.modules.cdr_analysis.cdr_reporting import calculated_field_applies, entry_dynamic_fields, DYNAMIC_LAYOUTS, CATALOG_HEADERS, FORMAT_HEADER, CHART_TYPES, STRUCTURAL_SLIDE_TYPES, TEMPLATE_NAMES, CatalogEntry, _legend_dimensions, assign_cdr_vendors, calculated_dimensions_json, calculated_dimension_editor_json, calculated_dimension_preview, calculated_dimension_reads, CALCULATED_FIELD_OPERATORS, catalog_chart_payload, catalog_kpi_fields, catalogue_csv, convert_catalog_csv, cover_catalog_entries, ensure_vendor_group, materialize_calculated_dimensions, normalise_operator_aliases, parse_axis_range, parse_calculated_dimensions, parse_catalog_csv, parse_catalog_filters, parse_catalog_grouping, parse_label_format, parse_label_position, parse_legend_position, parse_template_boolean, prepare_catalog_chart_preview_frame, preview_catalog_chart_data, render_catalog_chart_preview, report_chart_renderer_name, reset_canvas_chart_renderer, split_calculated_dimension_aliases
 from src.modules.cdr_analysis.exports import POWERPOINT_EXPORT_VERSION, export_dataset_summary_powerpoint, export_powerpoint_report
 from src.modules.core.email_delivery import DEFAULT_LINK_DAYS, DEFAULT_MAX_ATTACHMENTS_MB, EMAIL_ADDRESS_PATTERN, EMAIL_SECURITY_MODES, EMAIL_TRANSPORTS, MAX_LINK_DAYS, EVERY_TICKET_KEY, EVERY_NQ_CALL_KEY, email_delivery_settings, invalid_recipients, parse_recipients, read_link, save_email_delivery_settings, send_email, sign_link, subject_line
 from src.modules.network.network_inventory import DEFAULT_NETWORK_BY_KIND, INVENTORY_DATASET_KINDS, MULTIVENDOR_MAPPING_KIND, SNAPSHOT_DATASET_KINDS, build_inventory_cells, effective_snapshot_date, list_mapping_snapshots, mapping_operators, network_family, normalise_snapshot_date
@@ -97,6 +97,7 @@ from src.modules.cdr.l3_dt_logs import KIND as L3_DT_LOGS_KIND, dataset_summary 
 from src.modules.cdr.l3_dt_logs import preview_frame as l3_preview_frame, source_columns as l3_source_columns
 from src.modules.cdr.ca_appendix import KIND as CA_APPENDIX_KIND, dataset_summary as ca_dataset_summary, forget_datasets as ca_forget_datasets
 from src.modules.cdr.ca_appendix import preview_frame as ca_preview_frame, source_columns as ca_source_columns
+from src.modules.smart_orchestrator import logs as so_logs
 from src.modules.network import master_grid
 from src.modules.network.serving_cells import suggest_mapping_operators, vendor_mapping_signature
 from src.modules.cdr.ingestion import CDR_IGNORED_SHEET_KEYS, add_three_gcid_column, add_vfuk_gcid_column, apply_operator_mappings, ensure_fixed_cdr_fields, get_dataset_source_columns, get_excel_sheet_columns, infer_dataset_kind, load_dataset, summarise_dataset
@@ -439,6 +440,7 @@ INPUT_KIND_LABELS = {
     'vendors': 'Vendors — Geospatial',
     'l3_dt_logs': 'Layer3 Logs',
     CA_APPENDIX_KIND: 'CA Appendix',
+    so_logs.KIND: so_logs.LABEL,
     master_grid.KIND: master_grid.LABEL,
     'generic': 'Other',
 }
@@ -4203,6 +4205,9 @@ def serialize_dataset_row(row) -> dict[str, Any]:
     if item.get('dataset_kind') == CA_APPENDIX_KIND:
         # The tests, fields and operators of the CA Appendix (the CDRs that take its fields: add_ca_appendix_matches).
         item['ca'] = ca_dataset_summary(item)
+    if so_logs.is_kind(item.get('dataset_kind')):
+        # The seconds, CDR tests and connection of the radio logs of Smart Orchestrator.
+        item['so'] = so_logs.dataset_summary(item)
     if item.get('dataset_kind') == master_grid.KIND:
         # The sites, Keep sites and week of the Master Grid.
         item['master_grid'] = master_grid.dataset_summary(item)
@@ -4229,7 +4234,9 @@ def serialize_dataset_row(row) -> dict[str, Any]:
     item['is_ready'] = item.get('status') == 'ready'
     dataset_path = Path(item.get('stored_path') or '')
     item['source_exists'] = dataset_path.is_file()
-    item['can_reprocess'] = item.get('status') in {'ready', 'failed', 'stopped'} and item['source_exists']
+    # (Smart Orchestrator Logs are made again with Enrich with Smart Orchestrator, never reprocessed from their rows.)
+    item['can_reprocess'] = (item.get('status') in {'ready', 'failed', 'stopped'} and item['source_exists']
+                             and not so_logs.is_kind(item.get('dataset_kind')))
     size_bytes = dataset_path.stat().st_size if item['source_exists'] else 0
     item['size_bytes'] = int(size_bytes)
     item['size_mb'] = round(size_bytes / (1024 * 1024), 2) if size_bytes else 0.0
@@ -5266,6 +5273,11 @@ def resume_interrupted_dataset_processing(workspace: Workspace) -> list[int]:
         if str(row['status'] or '').casefold() not in {'queued', 'processing'}:
             continue
         dataset_id = int(row['id'])
+        if so_logs.is_kind(row['dataset_kind']):
+            # (An enrichment with Smart Orchestrator is not resumed: it reads Smart Orchestrator again when run again.)
+            task_repository.update_dataset_profile(dataset_id, status='failed', processing_step='Failed',
+                                                   last_error=so_logs.INTERRUPTED, processed_at=now_iso())
+            continue
         if not _register_dataset_processing(dataset_id, task_repository):
             continue
         dataset_path = Path(str(row['stored_path'] or ''))
@@ -17074,6 +17086,7 @@ def workspace(
             'network_inventory_datasets': network_inventory_datasets,
             'multivendor_mapping_datasets': multivendor_mapping_datasets,
             'ca_appendix_matches': ca_appendix_matches(),
+            'smart_orchestrator_connections': smart_orchestrator_connection_choices(),
             'vendor_source_operators': vendor_source_operators(
                 vodafone_mapping_datasets, three_mapping_datasets, network_inventory_datasets, vendor_polygon_datasets,
                 multivendor_mappings=multivendor_mapping_datasets),
@@ -19240,7 +19253,7 @@ def preview_dataset(
     dataset = ensure_mapping_gcid(dataset)
     # A Layer3 Logs dataset is read, read-only, from its Parquet source: its rows are never in SQLite.
     # So is a CA Appendix.
-    ca_preview = dataset['dataset_kind'] == CA_APPENDIX_KIND
+    ca_preview = dataset['dataset_kind'] == CA_APPENDIX_KIND or so_logs.is_kind(dataset['dataset_kind'])
     # A Master Grid shows its sites, from their own table.
     grid_preview = dataset['dataset_kind'] == master_grid.KIND
     l3_preview = dataset['dataset_kind'] == L3_DT_LOGS_KIND or ca_preview or grid_preview
@@ -19837,7 +19850,11 @@ def reporting_query_columns(dataset_kind: str, catalog_entries: list[Any], multi
         if entry.source_kind == 'all' and dataset_kind in ('data', 'voice', 'speech'):
             from src.modules.ppt_designer.rf_catalog_source import rf_source_columns
             requested.update(rf_source_columns(dataset_kind))
-        if entry.source_kind not in {dataset_kind, 'all'}:
+        # (A chart of Smart Orchestrator Logs reads the Data CDRs, with their JOIN_ID.)
+        so_chart = entry.source_kind == 'so' and dataset_kind == 'data'
+        if so_chart:
+            requested.add('JOIN_ID')
+        if entry.source_kind not in {dataset_kind, 'all'} and not so_chart:
             continue
         # Scatter and Map KPIs declare their two coordinates as
         # ``latitude vs longitude``. They are physical CDR columns, not one
@@ -19849,7 +19866,7 @@ def reporting_query_columns(dataset_kind: str, catalog_entries: list[Any], multi
         requested.update(parse_catalog_grouping(entry.columns_split).dimensions)
         requested.update(condition.column for condition in parse_catalog_filters(entry.filters))
         for dimension in entry.calculated_dimensions:
-            if entry.cdr_source.casefold() not in dimension.sources:
+            if not calculated_field_applies(entry.cdr_source, dimension.sources):
                 continue
             requested.update(dimension.default_from)
             for rule in dimension.rules:
@@ -25707,6 +25724,110 @@ def save_smart_orchestrator_connection(
         'password_configured': saved['password_configured'], 'password_changed': bool(values['password']) or bool(values['clear_password']),
     }))
     return RedirectResponse('/application-config?' + urlencode({'notice': f'Smart Orchestrator connection {saved["name"]} saved.', 'panel': 'smart-orchestrator', 'profile': saved['id']}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
+
+
+def smart_orchestrator_connection_choices() -> list[dict[str, Any]]:
+    """The connections to Smart Orchestrator Enrich with Smart Orchestrator offers (never their password)."""
+    from src.modules.smart_orchestrator import settings as smart_orchestrator_settings
+
+    try:
+        profiles = smart_orchestrator_settings.profiles(repository, application_config_dir)
+    except (sqlite3.Error, OSError):
+        return []
+    return [{key: profile[key] for key in ('id', 'name', 'database', 'host', 'is_default', 'password_configured')}
+            for profile in profiles]
+
+
+def _run_smart_orchestrator_enrichment(task_repository: Repository, dataset_id: int, cdr_ids: list[int], profile_id: str,
+                                       username: str) -> None:
+    """Make a dataset of Smart Orchestrator Logs (Enrich with Smart Orchestrator), in the background."""
+    from src.modules.smart_orchestrator import pipeline as smart_orchestrator_pipeline
+    from src.modules.smart_orchestrator import settings as smart_orchestrator_settings
+
+    def stopped() -> bool:
+        return stop_requested(dataset_id, task_repository) or APP_SHUTTING_DOWN.is_set()
+
+    details = {'dataset_id': dataset_id, 'cdr_ids': cdr_ids, 'profile_id': profile_id}
+    started = monotonic()
+    try:
+        if stopped():
+            raise smart_orchestrator_pipeline.Stopped()
+        profile = smart_orchestrator_settings.profile(repository, application_config_dir, profile_id) or {}
+        settings = smart_orchestrator_settings.connection_settings(repository, application_config_dir, profile_id)
+        details.update(connection=profile.get('name') or settings.name, host=settings.host, database=settings.database)
+        summary = so_logs.run_enrichment(task_repository, dataset_id, cdr_ids, settings,
+                                         profile_name=str(profile.get('name') or settings.name), username=username,
+                                         should_stop=stopped, now=now_iso)
+    except smart_orchestrator_pipeline.Stopped:
+        task_repository.update_dataset_profile(dataset_id, status='stopped', processing_step='Stopped',
+                                               last_error='Processing stopped by user.', processed_at=now_iso())
+        task_repository.try_add_log(username, 'smart_orchestrator_logs_stopped', json.dumps(details))
+    except Exception as exc:  # The error, as it is, tells the user what to change (connection, CDRs…).
+        message = ' '.join(str(exc).split()) or type(exc).__name__
+        task_repository.update_dataset_profile(dataset_id, status='failed', processing_step='Failed',
+                                               last_error=f'Enrich with Smart Orchestrator failed: {message}'[:1000],
+                                               processed_at=now_iso())
+        task_repository.try_add_log(username, 'smart_orchestrator_logs_failed', json.dumps({**details, 'error': message[:1000]}))
+    else:
+        task_repository.try_add_log(username, 'smart_orchestrator_logs_processed', json.dumps(
+            {**details, 'seconds_taken': round(monotonic() - started, 1), **{key: summary.get(key) for key in (
+                'rows_read', 'seconds', 'seconds_kept', 'so_tests', 'tests_matched', 'cdr_tests', 'cdr_tests_enriched',
+                'log_files', 'columns', 'directions', 'carriers_beyond_columns')}}, default=str))
+    finally:
+        clear_stop_request(dataset_id, task_repository)
+        invalidate_workspace_size_cache(task_repository.db_path.parent)
+
+
+@app.post('/workspace/smart-orchestrator/enrich')
+def enrich_with_smart_orchestrator(
+    profile_id: str | None = Form(None), dataset_name: str | None = Form(None),
+    cdr_ids: Annotated[list[int] | None, Form()] = None,
+    user: SessionUser = Depends(dataset_upload_user),
+) -> RedirectResponse:
+    """Enrich with Smart Orchestrator: a dataset of Smart Orchestrator Logs for the Data CDRs chosen, made in the background
+    (admins and super-admins, who add the datasets of a workspace)."""
+    from src.modules.smart_orchestrator import settings as smart_orchestrator_settings
+
+    if not active_workspace:
+        raise HTTPException(status_code=400, detail='Open a workspace first')
+    require_workspace_access(user, active_workspace.id)
+
+    def back(**query: str) -> RedirectResponse:
+        return RedirectResponse('/workspace?' + urlencode(query) + '#smart-orchestrator-logs', status_code=status.HTTP_303_SEE_OTHER)
+
+    chosen = sorted({int(value) for value in cdr_ids or []})
+    datasets = {int(row['id']): row for row in repository.list_datasets()}
+    cdrs = [datasets[value] for value in chosen if value in datasets and str(datasets[value]['dataset_kind'] or '') == 'data'
+            and str(datasets[value]['status'] or '') == 'ready']
+    connection = smart_orchestrator_settings.profile(repository, application_config_dir, profile_id or '') if profile_id else \
+        next(iter(smart_orchestrator_settings.profiles(repository, application_config_dir)), None)
+    error = ('Choose one or more ready Data CDRs.' if not cdrs else
+             'Add a connection in Application Config → Smart Orchestrator first.' if connection is None else
+             'The connection has no password readable on this server: enter it in Application Config → Smart Orchestrator.'
+             if not connection['password_readable'] else '')
+    if error:
+        repository.try_add_log(user.username, 'smart_orchestrator_logs_refused', json.dumps({'cdr_ids': chosen, 'profile_id': profile_id or '', 'error': error}))
+        return back(workspace_error=error)
+    campaigns = sorted({str(serialize_dataset_row(row).get('campaign') or '') for row in cdrs} - {''})
+    name = ' '.join(str(dataset_name or '').split()) or ' · '.join(filter(None, (
+        so_logs.LABEL, ', '.join(campaigns) or f'{len(cdrs)} CDR{"s" if len(cdrs) != 1 else ""}', connection['database'])))
+    stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+    path = so_logs.source_path(active_workspace.input_dir, f'{stamp} {name}')
+    task_repository = Repository(active_workspace.database_path, global_db_path=repository.global_db_path,
+                                 workspace_registry_db_path=workspace_registry.registry_path)
+    dataset_id, _existing = task_repository.add_dataset(name, str(path), user.username)
+    task_repository.update_dataset_profile(dataset_id, dataset_kind=so_logs.KIND, status='queued', progress=0,
+                                           processing_step='Waiting for the other background work',
+                                           processing_queued_at=now_iso(), campaign=', '.join(campaigns) or None)
+    clear_stop_request(dataset_id, task_repository)
+    cdr_list = [int(row['id']) for row in cdrs]
+    _submit_workspace_job(task_repository, _run_smart_orchestrator_enrichment, task_repository, dataset_id, cdr_list,
+                          str(connection['id']), user.username, phase=6, dataset_id=dataset_id, dataset_kind=so_logs.KIND)
+    repository.add_log(user.username, 'smart_orchestrator_logs_requested', json.dumps({
+        'dataset_id': dataset_id, 'name': name, 'cdr_ids': cdr_list, 'cdrs': [str(row['file_name']) for row in cdrs],
+        'campaigns': campaigns, 'connection': connection['name'], 'database': connection['database'],
+    }))
+    return back(workspace_notice=f'Enrich with Smart Orchestrator started: {name}.')
 
 
 @app.post('/application-config/smart-orchestrator/delete')

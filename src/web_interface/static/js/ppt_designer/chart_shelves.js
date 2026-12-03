@@ -26,7 +26,8 @@
 
   // The CDRs a chart reads and the NR Mode of those CDRs, with what each choice means.
   const SOURCES = [['CDR-Data', 'Data', 'The CDRs of the data tests'], ['CDR-Voice', 'Voice', 'The CDRs of the voice calls'],
-    ['CDR-Speech', 'Speech', 'The CDRs of the speech quality tests'], ['CDR-All', 'RF All', 'The CDRs of every test (Data, Voice and Speech together), for their radio fields']];
+    ['CDR-Speech', 'Speech', 'The CDRs of the speech quality tests'], ['CDR-All', 'RF All', 'The CDRs of every test (Data, Voice and Speech together), for their radio fields'],
+    ['CDR-SO', 'SO Logs', 'Each second of the capacity tests of the Data CDRs, read from Smart Orchestrator: the KPIs of every LTE and NR carrier, with the fields of the test']];
   const NR_MODES = [['NSA', 'NSA', 'Only the CDRs of the NSA campaigns'], ['SA', 'SA', 'Only the CDRs of the SA campaigns']];
   // The settings a chart type keeps among its Filters, shown with Chart Type instead of as filters.
   const SETTINGS = ['threshold', 'buckets', 'binsize', 'classcolours', 'histogramoperator', 'nrmode', 'whiskers', 'target', 'datebin', 'direction', 'sort'];

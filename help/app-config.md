@@ -98,7 +98,7 @@ Each email reaches the flow as JSON: `kind` (`report`, `ticket`, `access_request
 
 ## Smart Orchestrator
 
-The **Smart Orchestrator** panel keeps the connections of the tool to the SQL Server database of Smart Orchestrator, from which it reads the radio logs of the drive tests (read only: nothing is written there).
+The **Smart Orchestrator** panel keeps the connections of the tool to the SQL Server database of Smart Orchestrator, from which it reads the radio logs of the drive tests (read only: nothing is written there) when [Enrich with Smart Orchestrator](workspace-management.md#smart-orchestrator-logs) makes the Smart Orchestrator Logs of the Data CDRs.
 
 - **One connection per database:** each campaign has its own database (for example `VFUK_DB_5`). Add a connection per database you use; the **Default** one is used unless another is chosen.
 - **Connection Name:** how the tool lists it, for example `VF3 UK · VFUK_DB_5`.
