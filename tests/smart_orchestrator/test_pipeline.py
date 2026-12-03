@@ -156,7 +156,9 @@ def test_the_extraction_reads_only_the_log_files_of_the_cdrs_in_blocks_and_can_b
 def test_every_query_reads_the_capacity_tests_of_the_files_given():
     for source in queries.SOURCES.values():
         sql = source.sql(3)
-        assert "LIKE 'Capacity%'" in sql and sql.count('%s') == 3 and '[Carrier_Index_Id]' in sql
+        assert "LIKE 'Capacity%%'" in sql and sql.count('%s') == 3 and '[Carrier_Index_Id]' in sql
+        # The driver formats the parameters in the pyformat style: the SQL is valid once formatted.
+        assert "LIKE 'Capacity%'" in sql % ("'a'", "'b'", "'c'")
     assert queries.sessions_sql(2).count('%s') == 2 and '[End_Time]' in queries.sessions_sql(2)
 
 

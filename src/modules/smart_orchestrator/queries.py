@@ -49,9 +49,10 @@ class Source:
         if self.radio_technology:
             joins.append(f'JOIN DmnRadioTechnology ON {fact}.DmnIdRadioTechnology = DmnRadioTechnology.DmnId')
         return (f'SELECT {", ".join(selected)} FROM {fact} {" ".join(joins)} '
-                f"WHERE DmnTest.Service LIKE 'Capacity%' AND DmnFile.FileName IN ({files_placeholders(file_count)})")
+                f"WHERE DmnTest.Service LIKE 'Capacity%%' AND DmnFile.FileName IN ({files_placeholders(file_count)})")
 
 
+# (The driver takes the parameters in the pyformat style: a literal % of the SQL is written %%.)
 def files_placeholders(count: int) -> str:
     return ', '.join('%s' for _ in range(count))
 
@@ -131,4 +132,4 @@ def sessions_sql(file_count: int) -> str:
             'JOIN DmnSession ON FactTest.DmnIdSession = DmnSession.DmnId '
             'JOIN DmnTest ON FactTest.DmnIdTest = DmnTest.DmnId '
             'JOIN DmnDateTime ON FactTest.DmnIdDateTime = DmnDateTime.DmnId '
-            f"WHERE DmnTest.Service LIKE 'Capacity%' AND DmnFile.FileName IN ({files_placeholders(file_count)})")
+            f"WHERE DmnTest.Service LIKE 'Capacity%%' AND DmnFile.FileName IN ({files_placeholders(file_count)})")
