@@ -25,6 +25,7 @@ DriveTest Analyzer separates application settings, storage roots and Docker depl
 | `APP_PORT` | Source launcher port and production host port in Compose. | `7278` |
 | `APP_DEV_PORT` | Development host port mapped to the container service. | `7279` |
 | `APP_SECRET_KEY` | Signs authenticated session cookies. | A long private random value |
+| `DRIVETEST_ANALYZER_SECRETS_KEY` | Key that encrypts the passwords the tool keeps for itself (the [Smart Orchestrator](app-config.md#smart-orchestrator) connections). Without it the server creates the `secrets.key` file of `APP_CONFIG_DIR`, readable only by its user; neither travels with exports, transfers or backups. | Not set (the `secrets.key` file) |
 | `DRIVETEST_ANALYZER_REPORT_CHART_RENDERER` | Renderer for reports, previews and PPT exports. | `canvas`; use `pil` only for the legacy painter |
 | `DRIVETEST_ANALYZER_CHROMIUM` | Optional explicit Chromium-family executable used by the server Canvas renderer. | Auto-detected supported browser |
 | `DRIVETEST_ANALYZER_DESIGN_FRAME_CACHE_SNAPSHOTS` | Number of recently used PPT snapshots that keep their chart data frames in memory. Lower it on servers with little RAM. | `3` |

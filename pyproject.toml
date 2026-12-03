@@ -27,7 +27,10 @@ dependencies = [
   "pillow>=11.0.0,<13.0.0",
   "certifi>=2024.2.2",
   "anthropic>=2.3.0,<3.0.0",
-  "duckdb>=2.0.0,<3.0.0"
+  "duckdb>=2.0.0,<3.0.0",
+  "python-tds>=1.17.0,<2.0.0",
+  "pyopenssl>=25.0.0,<27.0.0",
+  "cryptography>=44.0.0,<47.0.0"
 ]
 
 [project.optional-dependencies]

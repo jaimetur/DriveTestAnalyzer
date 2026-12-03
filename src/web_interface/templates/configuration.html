@@ -192,6 +192,105 @@
   </article>
   {% endif %}
 
+  {# The connections to the database of Smart Orchestrator (its user and password) are set by admins and super-admins. #}
+  {% set so_count = smart_orchestrator_profiles|length %}
+  {% if user.role not in ['admin', 'super-admin'] %}
+  <article class="panel configuration-panel" id="smart-orchestrator">
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">External Databases</p>
+        <h2>Smart Orchestrator</h2>
+      </div>
+      <span class="pill">{% if so_count %}{{ so_count }} connection{{ '' if so_count == 1 else 's' }}{% else %}Not configured{% endif %}</span>
+    </div>
+    <p class="table-help">Admins and super-admins set the connections of the tool to the SQL Server database of Smart Orchestrator.</p>
+  </article>
+  {% else %}
+  <article class="panel configuration-panel" id="smart-orchestrator" data-smart-orchestrator>
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">External Databases</p>
+        <h2>Smart Orchestrator</h2>
+      </div>
+      <span class="pill">{% if so_count %}{{ so_count }} connection{{ '' if so_count == 1 else 's' }}{% else %}Not configured{% endif %}</span>
+    </div>
+    <ul class="table-help so-help">
+      <li><strong>What for:</strong> the tool reads the radio logs of Smart Orchestrator from its SQL Server database (read only, nothing is written there).</li>
+      <li><strong>One connection per database:</strong> each campaign has its own database (for example VFUK_DB_5); the <strong>Default</strong> one is used unless another is chosen.</li>
+      <li><strong>Password:</strong> stored encrypted with a key of this server and never shown. Configuration exports and backups carry it encrypted without the key: restored on another server, enter it again.</li>
+      <li><strong>Test Connection:</strong> checks the values of the form, saved or not, step by step (host name, network, encryption, sign-in, database and read access) and says what to change when a step fails. See <a href="/documents/view/help/app-config.md#smart-orchestrator">Smart Orchestrator</a> in the Help.</li>
+    </ul>
+    {% for profile in smart_orchestrator_profiles + [None] %}
+    {% set is_new = profile is none %}
+    {% set key = 'new' if is_new else profile.id %}
+    <details class="so-connection" {% if (is_new and not so_count) or (not is_new and so_count == 1) %}open{% endif %}>
+      <summary>
+        {% if is_new %}<strong>Add Connection</strong>
+        {% else %}<strong>{{ profile.name }}</strong><span>{{ profile.host }}:{{ profile.port }} · {{ profile.database }} · {{ profile.username }}</span>{% if profile.is_default %}<span class="pill">Default</span>{% endif %}{% if profile.password_configured and not profile.password_readable %}<span class="pill so-pill-alert">Enter the password again</span>{% endif %}{% endif %}
+      </summary>
+      <form method="post" action="/application-config/smart-orchestrator" class="configuration-form" autocomplete="off" data-so-form>
+        {% if not is_new %}<input type="hidden" name="profile_id" value="{{ profile.id }}">{% endif %}
+        <section class="configuration-card" data-configuration-card>
+          <div class="configuration-card-head"><p class="eyebrow">Server</p><h3>Database Of Smart Orchestrator</h3></div>
+          <label>Connection Name
+            <input type="text" name="name" value="{{ '' if is_new else profile.name }}" placeholder="VF3 UK · VFUK_DB_5" required maxlength="80">
+          </label>
+          <label>Host Name Or IP Address
+            <input type="text" name="host" value="{{ '' if is_new else profile.host }}" placeholder="10.1.1.45 or EC2AMAZ-…" spellcheck="false" required>
+            <span class="table-help">As this server reaches it: the private IP address of the Smart Orchestrator machine, or its Windows name when the DNS of the domain resolves it.</span>
+          </label>
+          <label>Port
+            <input type="number" name="port" value="{{ smart_orchestrator_defaults.port if is_new else profile.port }}" min="1" max="65535" step="1" required>
+          </label>
+          <label>Database
+            <input type="text" name="database" value="{{ '' if is_new else profile.database }}" placeholder="VFUK_DB_5" spellcheck="false" required>
+          </label>
+          <label class="configuration-toggle">
+            <input type="checkbox" name="is_default" value="true" {% if not is_new and profile.is_default %}checked{% endif %}>
+            <span><strong>Default connection</strong><small>Used by the features that read Smart Orchestrator unless another connection is chosen.</small></span>
+          </label>
+        </section>
+        <section class="configuration-card" data-configuration-card>
+          <div class="configuration-card-head"><p class="eyebrow">Sign-In</p><h3>User And Security</h3></div>
+          <label>User
+            <input type="text" name="username" value="{{ '' if is_new else profile.username }}" autocomplete="off" spellcheck="false" required>
+            <span class="table-help">A SQL Server login (SQL Server Authentication). Best a login of its own with read access only (db_datareader).</span>
+          </label>
+          <label>Password
+            <input type="password" name="password" value="" autocomplete="new-password" placeholder="{% if not is_new and profile.password_configured %}Saved · leave empty to keep it{% else %}Not set{% endif %}">
+          </label>
+          {% if not is_new and profile.password_configured %}<label class="configuration-toggle"><input type="checkbox" name="clear_password" value="true"><span><strong>Remove the saved password</strong></span></label>{% endif %}
+          <label>Encrypt
+            <select name="encrypt">
+              <option value="mandatory" {% if is_new or profile.encrypt == 'mandatory' %}selected{% endif %}>Mandatory · the whole connection</option>
+              <option value="optional" {% if not is_new and profile.encrypt == 'optional' %}selected{% endif %}>Optional · the sign-in only</option>
+            </select>
+          </label>
+          <label class="configuration-toggle">
+            <input type="checkbox" name="trust_server_certificate" value="true" {% if is_new or profile.trust_server_certificate %}checked{% endif %}>
+            <span><strong>Trust Server Certificate</strong><small>Accept the certificate of SQL Server without checking it, as SQL Server Management Studio does with this option: needed with its usual self-signed certificate.</small></span>
+          </label>
+          <label>Login Timeout (seconds)
+            <input type="number" name="login_timeout" value="{{ smart_orchestrator_defaults.login_timeout if is_new else profile.login_timeout }}" min="1" max="120" step="1" required>
+          </label>
+          <label>Query Timeout (seconds)
+            <input type="number" name="query_timeout" value="{{ smart_orchestrator_defaults.query_timeout if is_new else profile.query_timeout }}" min="10" max="86400" step="1" required>
+            <span class="table-help">The longest a query of the tool may run on Smart Orchestrator before it is stopped.</span>
+          </label>
+        </section>
+        <div class="form-actions configuration-field-wide">
+          <button type="submit">{{ 'Add Connection' if is_new else 'Save Connection' }}</button>
+          <button type="button" class="so-test-button" data-so-test>Test Connection</button>
+          {% if not is_new %}<button type="submit" class="danger-button" form="so-delete-{{ key }}">Delete</button>{% endif %}
+        </div>
+        <div class="configuration-field-wide so-test-result" data-so-test-result hidden aria-live="polite"></div>
+      </form>
+      {% if not is_new %}<form id="so-delete-{{ key }}" method="post" action="/application-config/smart-orchestrator/delete" data-confirm="Delete the connection {{ profile.name }}? Its saved password is deleted with it."><input type="hidden" name="profile_id" value="{{ profile.id }}"></form>{% endif %}
+    </details>
+    {% endfor %}
+  </article>
+  {% endif %}
+
 </section>
 <script>
 // Email Delivery shows the fields of the way of sending chosen: the SMTP server or the Power Automate flow.
@@ -206,6 +305,46 @@
   };
   transport.addEventListener('change', show);
   show();
+})();
+
+// Test Connection of Smart Orchestrator: the values of the form (saved or not), each step with its result and hint.
+(() => {
+  const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch]));
+  const labels = {ok: 'OK', warning: 'Check', failed: 'Failed', skipped: 'Not tried'};
+  document.querySelectorAll('[data-smart-orchestrator] [data-so-form]').forEach((form) => {
+    const button = form.querySelector('[data-so-test]');
+    const result = form.querySelector('[data-so-test-result]');
+    if (!button || !result) return;
+    button.addEventListener('click', async () => {
+      const original = button.textContent;
+      button.disabled = true;
+      button.textContent = 'Testing…';
+      result.hidden = false;
+      result.innerHTML = '<p class="table-help">Connecting to Smart Orchestrator…</p>';
+      try {
+        const response = await fetch('/application-config/smart-orchestrator/test', {method: 'POST', body: new FormData(form), credentials: 'same-origin'});
+        if (!response.ok) throw new Error(`The server answered ${response.status}.`);
+        const data = await response.json();
+        if (data.error) {
+          result.innerHTML = `<p class="alert" role="alert">${escape(data.error)}</p>`;
+          return;
+        }
+        const summary = data.ok ? '<p class="notice success-notice">The tool can read this database.</p>'
+          : '<p class="alert" role="alert">The connection does not work yet: see the step that failed.</p>';
+        result.innerHTML = summary + '<ol class="so-test-steps">' + data.steps.map((step) => `
+          <li class="so-step so-step-${escape(step.status)}">
+            <span class="so-step-status">${escape(labels[step.status] || step.status)}</span>
+            <span class="so-step-body"><strong>${escape(step.label)}</strong>${step.detail ? `<small>${escape(step.detail)}</small>` : ''}${step.hint ? `<em>${escape(step.hint)}</em>` : ''}</span>
+            ${step.status === 'skipped' ? '' : `<span class="so-step-time">${escape(step.elapsed_ms)} ms</span>`}
+          </li>`).join('') + '</ol>';
+      } catch (error) {
+        result.innerHTML = `<p class="alert" role="alert">Test Connection failed: ${escape(error.message)}</p>`;
+      } finally {
+        button.disabled = false;
+        button.textContent = original;
+      }
+    });
+  });
 })();
 </script>
 {% endblock %}

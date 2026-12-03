@@ -23,13 +23,15 @@ guide:app-config.md
 | Change the runtime settings | [Runtime settings](#runtime-settings) |
 | Set up the email delivery | [Email Delivery](#email-delivery) |
 | <span class="guide-sub">↳ Create the Power Automate flow</span> | <span class="guide-sub">↳ [Create the Power Automate flow](#create-the-power-automate-flow)</span> |
+| Connect the tool to the database of Smart Orchestrator | [Smart Orchestrator](#smart-orchestrator) |
+| <span class="guide-sub">↳ When Test Connection fails</span> | <span class="guide-sub">↳ [When Test Connection fails](#when-test-connection-fails)</span> |
 
 ## Access and location
 
 Open **Config → Application Config** (`/application-config`).
 
 - **Who:** `user-editor`, `admin` and `super-admin`; `user-viewer` accounts have no access.
-- **Admins and super-admins only:** **Email Delivery** (a `user-editor` sees only whether it is configured), **Chromium Executable** and **Public address of the server** (shown, not editable, to a `user-editor`), because they decide what the server runs and where its emails lead.
+- **Admins and super-admins only:** **Email Delivery** and **Smart Orchestrator** (a `user-editor` sees only whether they are configured), **Chromium Executable** and **Public address of the server** (shown, not editable, to a `user-editor`), because they decide what the server runs and where its emails lead.
 - **Scope:** values are stored in the application database, apply to every workspace and take precedence over environment and Docker settings until changed. They do not change workspace-owned templates or mapping groups, nor replace the deployment paths and secrets of the environment variables (see [Deployment Configuration](configuration.md)).
 
 ## Runtime settings
@@ -93,5 +95,37 @@ Each email reaches the flow as JSON: `kind` (`report`, `ticket`, `access_request
 
 > [!WARNING]
 > **The SMTP password and the address of the flow are stored in the application database.** Configuration exports, transfers and backups include them. Use the `SMTP_PASSWORD` or `EMAIL_WEBHOOK_URL` deployment variables instead if they must not leave the server.
+
+## Smart Orchestrator
+
+The **Smart Orchestrator** panel keeps the connections of the tool to the SQL Server database of Smart Orchestrator, from which it reads the radio logs of the drive tests (read only: nothing is written there).
+
+- **One connection per database:** each campaign has its own database (for example `VFUK_DB_5`). Add a connection per database you use; the **Default** one is used unless another is chosen.
+- **Connection Name:** how the tool lists it, for example `VF3 UK · VFUK_DB_5`.
+- **Host Name Or IP Address**, **Port:** the SQL Server as the server of the tool reaches it, usually the private IP address of the Smart Orchestrator machine (or its Windows name when the DNS of the domain resolves it) and port `1433`.
+- **Database:** the name of the database of the campaign.
+- **User**, **Password:** a SQL Server login (SQL Server Authentication).
+  - Best a login of its own with read access only (`db_datareader` on the Smart Orchestrator databases): **Test Connection** warns when the login is a `sysadmin`.
+  - The password is stored encrypted with a key of this server and is never shown again. Empty keeps the saved one; **Remove the saved password** deletes it.
+  - Configuration exports, transfers and backups carry it encrypted without the key: restored on another server, the connection shows **Enter the password again**. The key is the `secrets.key` file of the configuration folder, or the `DRIVETEST_ANALYZER_SECRETS_KEY` deployment variable.
+- **Encrypt:** **Mandatory** encrypts the whole connection; **Optional** only the sign-in.
+- **Trust Server Certificate:** accepts the certificate of SQL Server without checking it, needed with its usual self-signed certificate (as the same option of SQL Server Management Studio). Off, the certificate must be issued by a known authority for the host name entered.
+- **Login Timeout**, **Query Timeout (seconds):** how long the tool waits for the sign-in (15 by default) and for each query (600 by default) before it stops.
+
+Select **Add Connection** or **Save Connection** to save it, **Test Connection** to check the values of the form (saved or not) and **Delete** to remove the connection and its password. App Events records every connection saved, deleted and tested, with the result of each step (never the password).
+
+### When Test Connection fails
+
+**Test Connection** checks, in order, the steps the connection needs and stops at the first one that fails, saying what to check:
+
+| Step | Fails when | What to check |
+| --- | --- | --- |
+| **Host name** | The name is not known from the server of the tool. | Use the private IP address of the Smart Orchestrator machine. |
+| **Network** | **No answer:** the traffic is dropped on the way. | Allow TCP `1433` from the server of the tool in the **Security Group** of the Smart Orchestrator machine and in its **Windows Firewall** (an inbound rule for TCP 1433). |
+| | **Refused:** nothing listens on the port. | Enable **TCP/IP** for the instance in **SQL Server Configuration Manager**, on port 1433, and restart SQL Server. |
+| **Encryption** | The encrypted connection cannot be established. | Turn on **Trust Server Certificate**, or check **Encrypt**. |
+| **Sign-in** | SQL Server rejects the user or the password. | The user, the password and that the server accepts SQL Server authentication. |
+| **Database** | The database does not exist or the user has no access to it. | The name of the database of the campaign, and that the login is a user of it. |
+| **Read access** | The user cannot read the database. | Grant `db_datareader` on the database; a warning says when its tables are not those of Smart Orchestrator. |
 
 See [Deployment Configuration](configuration.md) for environment variables, storage roots, Docker settings and bootstrap accounts, and [Workspace Config](workspace-config.md) for the settings of the active workspace.

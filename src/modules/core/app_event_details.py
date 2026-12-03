@@ -224,6 +224,32 @@ def _settings(label: str) -> Callable[[dict[str, Any]], str]:
     return describe
 
 
+def _smart_orchestrator_saved(details: dict[str, Any]) -> str:
+    label = _named('Smart Orchestrator connection', details, 'profile_id')
+    if details.get('created'):
+        return (f"{label} created: {details.get('host')}:{details.get('port')}, database {details.get('database')}, "
+                f"user {details.get('username')}.")
+    return _sentence(label, [changes_text(details.get('changes') or {}), 'password changed' if details.get('password_changed') else ''])
+
+
+_SMART_ORCHESTRATOR_STEPS = {'dns': 'host name', 'tcp': 'network', 'tls': 'encryption', 'login': 'sign-in',
+                             'database': 'database', 'read': 'read access'}
+
+
+def _smart_orchestrator_tested(details: dict[str, Any]) -> str:
+    label = _named('Smart Orchestrator connection', details, 'profile_id')
+    target = f"{details.get('host')}:{details.get('port')}, database {details.get('database')}, user {details.get('username')}"
+    if details.get('error'):
+        return f"{label} not tested ({target}): {details['error']}"
+    steps = details.get('steps') or []
+    failed = next((step for step in steps if step.get('status') == 'failed'), None)
+    if failed:
+        return (f"{label} tested ({target}): {_SMART_ORCHESTRATOR_STEPS.get(failed.get('key'), failed.get('key'))} failed: "
+                f"{failed.get('detail')}")
+    warned = [_SMART_ORCHESTRATOR_STEPS.get(step.get('key'), step.get('key')) for step in steps if step.get('status') == 'warning']
+    return f"{label} tested ({target}): it works" + (f", check {', '.join(warned)}." if warned else '.')
+
+
 def _login(details: dict[str, Any]) -> str:
     if details.get('success') is False or details.get('result') == 'failed':
         login = details.get('username') or ''
@@ -651,6 +677,12 @@ _DESCRIBERS: dict[str, Callable[[Any], str]] = {
     'save_interface_settings': _settings('Interface Settings'),
     'save_application_configuration': _settings('Application configuration'),
     'save_email_delivery': _settings('Email delivery'),
+    'smart_orchestrator_connection_saved': _smart_orchestrator_saved,
+    'smart_orchestrator_connection_save_failed': lambda details: (
+        f"{_named('Smart Orchestrator connection', details, 'profile_id')} not saved: {details.get('error')}"),
+    'smart_orchestrator_connection_deleted': lambda details: f"{_named('Smart Orchestrator connection', details, 'profile_id')} deleted.",
+    'smart_orchestrator_connection_tested': _smart_orchestrator_tested,
+    'smart_orchestrator_connection_test_failed': _smart_orchestrator_tested,
     'save_scheduled_backup_settings': _settings('Scheduled backups'),
     'save_backup_selection': _settings('Backup selection'),
     **_NQ_DESCRIBERS,
@@ -758,7 +790,7 @@ _MODULE_ACTIONS = (
                 'export_workspace_calculated_dimensions', 'import_workspace_calculated_dimensions',
                 'rematerialize_workspace_auto_calculated_fields', 'save_auto_calculated_field', 'delete_auto_calculated_field',
                 'reorder_auto_calculated_fields', 'auto_calculated_field_values_failed', 'save_application_configuration',
-                'save_email_delivery', 'email_delivery_test_', 'map_areas_', 'network_serving_networks_saved',
+                'save_email_delivery', 'email_delivery_test_', 'smart_orchestrator_connection_', 'map_areas_', 'network_serving_networks_saved',
                 'network_spectrum_holdings_saved', 'cdr_field_dictionary_')),
     ('workspace', ('upload_dataset', 'cancel_dataset_upload', 'delete_dataset', 'rename_dataset', 'reprocess_dataset', 'l3_dt_logs_', 'ca_appendix_',
                    'retry_dataset', 'stop_dataset', 'reorder_datasets', 'update_dataset_', 'queue_dataset_mappings', 'queue_vendor_',

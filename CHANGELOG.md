@@ -8,6 +8,7 @@
 #### ⚠️ Breaking Changes:
 
 #### 🌟 New Features:
+- **Application Config — Smart Orchestrator:** connections of the tool to the SQL Server database of Smart Orchestrator (one per campaign database, one of them the Default), set by admins and super-admins with host, port, database, user, password, Encrypt, Trust Server Certificate and timeouts; the password is stored encrypted with a key of the server that never leaves it, and **Test Connection** checks the form step by step (host name, network, encryption, sign-in, database and read access) saying what to change when a step fails ([ticket #223](https://108.132.147.165:8443/tickets/223)).
 
 #### 🚀 Enhancements:
 

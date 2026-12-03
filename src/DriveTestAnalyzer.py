@@ -69,6 +69,7 @@ DEFAULT_TRANSFER_PORT = 7278
 
 from src.config import PROJECT_ROOT, development_copy_of, mirror_of, settings
 from src.modules.cdr_analysis.analytics import build_analysis, shared_frame_attrs
+from src.modules.core.secret_store import KEY_FILE as SECRETS_KEY_FILE
 from src.modules.core.app_event_details import app_event_origin, app_event_origin_parts, changed_values, describe_app_event
 from src.modules.core.background_scheduler import BackgroundTaskScheduler
 from src.modules.cdr import cdr_store
@@ -10853,6 +10854,8 @@ def _build_single_export_archive_file(
                 or path == settings.slides_templates_dir
                 or not path.is_file()
                 or path.name.endswith(('-wal', '-shm'))
+                # (The key of the secrets of this server never leaves it: see secret_store.)
+                or path.name in {SECRETS_KEY_FILE, SECRETS_KEY_FILE + '.tmp'}
             ):
                 continue
             _archive_file(archive, path, f'config/{path.name}', progress_callback)
@@ -11248,7 +11251,7 @@ def estimate_export_bytes(
     if target in {'config', 'config-with-templates', 'full-environment'}:
         total = 2 * _file_size(application_config_dir / 'application.db')
         for path in application_config_dir.iterdir():
-            if path.is_file() and path.name not in {'application.db', workspace_registry.registry_path.name} and not path.name.endswith(('-wal', '-shm')):
+            if path.is_file() and path.name not in {'application.db', workspace_registry.registry_path.name, SECRETS_KEY_FILE} and not path.name.endswith(('-wal', '-shm')):
                 total += _file_size(path)
         if target == 'config-with-templates':
             total += _tree_size(settings.slides_templates_dir)
@@ -25482,7 +25485,15 @@ def email_delivery_users() -> list[dict[str, Any]]:
 
 @app.get('/application-config', response_class=HTMLResponse)
 def configuration_panel(request: Request, user: SessionUser = Depends(config_editor_user)) -> HTMLResponse:
+    from src.modules.smart_orchestrator import connector as smart_orchestrator_connector
+    from src.modules.smart_orchestrator import settings as smart_orchestrator_settings
+
     return render_template(request, 'configuration.html', {
+        'smart_orchestrator_profiles': smart_orchestrator_settings.profiles(repository, application_config_dir),
+        'smart_orchestrator_defaults': {
+            'port': smart_orchestrator_connector.DEFAULT_PORT, 'login_timeout': smart_orchestrator_connector.DEFAULT_LOGIN_TIMEOUT,
+            'query_timeout': smart_orchestrator_connector.DEFAULT_QUERY_TIMEOUT,
+        },
         'user': user,
         'configuration': runtime_configuration(),
         'timezone_options': sorted(available_timezones()),
@@ -25561,6 +25572,101 @@ def send_email_delivery_test(recipient: str = Form(''), user: SessionUser = Depe
         return RedirectResponse('/application-config?' + urlencode({'error': f'Test email failed: {exc}'}) + '#email-delivery', status_code=status.HTTP_303_SEE_OTHER)
     repository.try_add_log(user.username, 'email_delivery_test_sent', json.dumps({'recipients': recipients}))
     return RedirectResponse('/application-config?' + urlencode({'notice': f'Test email sent to {", ".join(recipients)}.'}) + '#email-delivery', status_code=status.HTTP_303_SEE_OTHER)
+
+
+def smart_orchestrator_form_values(
+    name: str | None, host: str | None, port: str | None, database: str | None, username: str | None,
+    password: str | None, clear_password: str | None, encrypt: str | None, trust_server_certificate: str | None,
+    login_timeout: str | None, query_timeout: str | None, is_default: str | None,
+) -> dict[str, Any]:
+    """The values of a Smart Orchestrator connection form (an empty field arrives as None)."""
+    return {
+        'name': name or '', 'host': host or '', 'port': port or '', 'database': database or '', 'username': username or '',
+        'password': password or '', 'clear_password': clear_password or '', 'encrypt': encrypt or 'mandatory',
+        'trust_server_certificate': trust_server_certificate or '', 'login_timeout': login_timeout or '',
+        'query_timeout': query_timeout or '', 'is_default': is_default or '',
+    }
+
+
+SMART_ORCHESTRATOR_ANCHOR = '#smart-orchestrator'
+
+
+@app.post('/application-config/smart-orchestrator')
+def save_smart_orchestrator_connection(
+    profile_id: str | None = Form(None), name: str | None = Form(None), host: str | None = Form(None),
+    port: str | None = Form(None), database: str | None = Form(None), username: str | None = Form(None),
+    password: str | None = Form(None), clear_password: str | None = Form(None), encrypt: str | None = Form(None),
+    trust_server_certificate: str | None = Form(None), login_timeout: str | None = Form(None),
+    query_timeout: str | None = Form(None), is_default: str | None = Form(None),
+    user: SessionUser = Depends(admin_user),
+) -> RedirectResponse:
+    """Create or change a connection to the database of Smart Orchestrator (admins and super-admins)."""
+    from src.modules.smart_orchestrator import settings as smart_orchestrator_settings
+
+    values = smart_orchestrator_form_values(name, host, port, database, username, password, clear_password, encrypt,
+                                            trust_server_certificate, login_timeout, query_timeout, is_default)
+    before = smart_orchestrator_settings.profile(repository, application_config_dir, profile_id or '') if profile_id else None
+    try:
+        saved = smart_orchestrator_settings.save_profile(repository, application_config_dir, values, profile_id=profile_id or '',
+                                                         username=user.username, updated_at=now_iso())
+    except ValueError as exc:
+        repository.try_add_log(user.username, 'smart_orchestrator_connection_save_failed', json.dumps({
+            'profile_id': profile_id or '', 'name': values['name'], 'error': str(exc)}))
+        return RedirectResponse('/application-config?' + urlencode({'error': str(exc)}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
+    logged = smart_orchestrator_settings.LOGGED_FIELDS
+    # (Never the password: only whether it is set and whether it changed.)
+    repository.try_add_log(user.username, 'smart_orchestrator_connection_saved', json.dumps({
+        'profile_id': saved['id'], 'created': before is None, **{key: saved[key] for key in logged},
+        'changes': changed_values({key: before.get(key) for key in logged} if before else {}, {key: saved[key] for key in logged}),
+        'password_configured': saved['password_configured'], 'password_changed': bool(values['password']) or bool(values['clear_password']),
+    }))
+    return RedirectResponse('/application-config?' + urlencode({'notice': f'Smart Orchestrator connection {saved["name"]} saved.'}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
+
+
+@app.post('/application-config/smart-orchestrator/delete')
+def delete_smart_orchestrator_connection(profile_id: str | None = Form(None), user: SessionUser = Depends(admin_user)) -> RedirectResponse:
+    from src.modules.smart_orchestrator import settings as smart_orchestrator_settings
+
+    try:
+        removed = smart_orchestrator_settings.delete_profile(repository, profile_id or '')
+    except ValueError as exc:
+        return RedirectResponse('/application-config?' + urlencode({'error': str(exc)}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
+    repository.try_add_log(user.username, 'smart_orchestrator_connection_deleted', json.dumps({'profile_id': profile_id, 'name': removed}))
+    return RedirectResponse('/application-config?' + urlencode({'notice': f'Smart Orchestrator connection {removed} deleted.'}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
+
+
+@app.post('/application-config/smart-orchestrator/test')
+def test_smart_orchestrator_connection(
+    profile_id: str | None = Form(None), name: str | None = Form(None), host: str | None = Form(None),
+    port: str | None = Form(None), database: str | None = Form(None), username: str | None = Form(None),
+    password: str | None = Form(None), clear_password: str | None = Form(None), encrypt: str | None = Form(None),
+    trust_server_certificate: str | None = Form(None), login_timeout: str | None = Form(None),
+    query_timeout: str | None = Form(None), is_default: str | None = Form(None),
+    user: SessionUser = Depends(admin_user),
+) -> JSONResponse:
+    """Test a connection with the values of its form (saved or not) and say, step by step, what works."""
+    from src.modules.core.secret_store import SecretUnreadable
+    from src.modules.smart_orchestrator import connector as smart_orchestrator_connector
+    from src.modules.smart_orchestrator import settings as smart_orchestrator_settings
+
+    values = smart_orchestrator_form_values(name, host, port, database, username, password, clear_password, encrypt,
+                                            trust_server_certificate, login_timeout, query_timeout, is_default)
+    target = {key: values[key] for key in ('name', 'host', 'port', 'database', 'username', 'encrypt', 'trust_server_certificate')}
+    try:
+        connection = smart_orchestrator_settings.connection_settings(repository, application_config_dir, profile_id or '', overrides=values)
+    except (ValueError, SecretUnreadable) as exc:
+        repository.try_add_log(user.username, 'smart_orchestrator_connection_test_failed', json.dumps({
+            'profile_id': profile_id or '', **target, 'error': str(exc)}))
+        return JSONResponse({'ok': False, 'error': str(exc), 'steps': []})
+    started = monotonic()
+    steps = smart_orchestrator_connector.diagnose(connection)
+    ok = all(step['status'] in {'ok', 'warning'} for step in steps)
+    # (The App Event keeps every step and its message, never the password, to find out later where it failed.)
+    repository.try_add_log(user.username, 'smart_orchestrator_connection_tested' if ok else 'smart_orchestrator_connection_test_failed', json.dumps({
+        'profile_id': profile_id or '', **target, 'ok': ok, 'seconds': round(monotonic() - started, 1),
+        'steps': [{key: step[key] for key in ('key', 'status', 'detail', 'elapsed_ms')} for step in steps],
+    }))
+    return JSONResponse({'ok': ok, 'steps': steps})
 
 
 @app.post('/application-config')
