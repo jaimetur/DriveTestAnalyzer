@@ -45,8 +45,11 @@ jobs:
         working-directory: src/modules/logs_rca
         run: |
           if [ -f LogsRCA_cli.exe ]; then EXE=./LogsRCA_cli.exe; else EXE=./LogsRCA; fi
-          $EXE run --check || true
-          $EXE run --check | grep -q "Pipeline packages: Python"
+          # --check also reports settings to complete on the server (passwords): only the packages must be OK here.
+          $EXE run --check > check.txt 2>&1 || true
+          cat check.txt
+          grep -q "OK .*Pipeline packages: Python" check.txt
+          rm -f check.txt
 
       - name: Package
         shell: bash
