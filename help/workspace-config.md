@@ -392,6 +392,7 @@ server).
 - **Layer3 Logs:** the `Consolidated_Dataset` of each run joins the delivery `Logs RCA - Layer3 Logs.csv` of the
   workspace, replacing the rows it had of the same campaign and day, and is processed again as the **Layer3 Logs**
   dataset of each campaign (the same datasets every time).
+- **CDRs:** when Logs RCA runs in this server, the failed calls of the CDRs of the workspaces that import it (their chosen campaigns) are what it analyses: no CDR file is given by hand.
 - **Runs:** the runs imported, with their days, rows and matching NQ calls.
 
 The settings travel with the workspace (exports, transfers and backups).

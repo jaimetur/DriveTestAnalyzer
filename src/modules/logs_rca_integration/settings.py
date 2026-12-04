@@ -43,7 +43,7 @@ DEFAULTS: dict[str, Any] = {
     },
     'download': {
         'enabled': True, 'protocol': 'ftp_then_sftp', 'host': '136.243.104.203', 'ftp_port': 21, 'sftp_port': 22,
-        'username': 'yuriy.kamlov@ep1658', 'password': '', 'remote_base': '/CDR', 'remote_cdr_dir': '',
+        'username': 'yuriy.kamlov@ep1658', 'password': '', 'remote_base': '/2026 Q4/Logs', 'remote_cdr_dir': '',
         'cdr_pattern': '*.csv', 'delete_logs_after_processing': True,
     },
     'schedule': {'mode': 'watch', 'nightly_at': '02:00', 'settle_minutes': 10, 'reprocess_on_change': True},

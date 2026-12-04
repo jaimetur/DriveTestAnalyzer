@@ -131,3 +131,48 @@ def test_a_day_imported_again_replaces_its_layer3_rows(tmp_path):
     with delivery.open(encoding='utf-8') as handle:
         rows = {(row['Campaign'], row['Log_Day'], row['JoinID']) for row in csv.DictReader(handle)}
     assert rows == {('UK', '2026-11-19', '0x2'), ('UK', '2026-11-18', '0x3'), ('DE', '2026-11-18', '0x4')}
+
+
+def add_voice_cdr(tmp_path, name, stage, rows):
+    from src.modules.core.repository import local_now_iso
+    import pandas as pd
+
+    frame = pd.DataFrame(rows)
+    source = tmp_path / name
+    source.write_text('test source', encoding='utf-8')
+    dataset_id, _created = core.repository.add_dataset(name, str(source), 'super')
+    core.repository.replace_dataset_rows(dataset_id, frame)
+    core.repository.update_dataset_profile(dataset_id, status='ready', progress=100, dataset_kind='voice', nr_mode='NSA',
+                                           cdr_stage=stage, row_count=len(frame), column_count=len(frame.columns),
+                                           processed_at=local_now_iso())
+    return dataset_id
+
+
+def voice_row(join_id, status, campaign='UK_Q4_NSA_2026', category='RF'):
+    return {'Call_Status': status, 'JOIN_ID': join_id, 'Session_Type': 'Voice', 'Operator': 'Vodafone UK',
+            'Campaign': campaign, 'File_Name_A': '2026-11-18-10-00-00-0000-0001-A.mf', 'File_Name_B': '2026-11-18-10-00-00-0000-0001-B.mf',
+            'Call_Start_Time': '2026-11-18 10:00:05', 'Call_End_Time': '2026-11-18 10:01:05', 'IMSI_A': '234150000000001',
+            'IMSI_B': '234150000000002', 'Failure_Phase': 'Setup', 'Failure_Category': category, 'Failure_Subcategory': 'x',
+            'City': 'Leeds'}
+
+
+def test_the_pipeline_of_this_server_takes_the_failed_calls_of_the_cdrs_of_the_tool(client, tmp_path):
+    from src.modules.logs_rca_integration import cdr_export
+
+    login(client)
+    add_voice_cdr(tmp_path, 'UK Daily Voice CDR 20261118.xlsx', 'daily',
+                  [voice_row('0x1', 'Failed', category='daily'), voice_row('0x2', 'Completed'), voice_row('0x3', 'Dropped')])
+    add_voice_cdr(tmp_path, 'UK Final Voice CDR 20261118.xlsx', 'final',
+                  [voice_row('0x1', 'Failed', category='final'), voice_row('0x4', 'Failed', campaign='OTHER')])
+    folder = tmp_path / 'CDR'
+    counts = cdr_export.export(folder, [(core.repository, ['UK_Q4_NSA_2026'])])
+    with (folder / cdr_export.VOICE_FILE).open(encoding='utf-8') as handle:
+        rows = {row['JOIN_ID']: row for row in csv.DictReader(handle)}
+    # Only failed or dropped calls of the chosen campaign, a JOIN_ID once, from its Final CDR; original column names.
+    assert counts['voice'] == len(rows) and '0x2' not in rows and '0x4' not in rows
+    assert rows['0x1']['Failure_Category'] == 'final' and 'File_Name_A' in rows['0x1'] and 'City' not in rows['0x1']
+    assert not (folder / cdr_export.DATA_FILE).exists()
+    # Written again only when its rows change.
+    before = (folder / cdr_export.VOICE_FILE).stat().st_mtime_ns
+    cdr_export.export(folder, [(core.repository, ['UK_Q4_NSA_2026'])])
+    assert (folder / cdr_export.VOICE_FILE).stat().st_mtime_ns == before

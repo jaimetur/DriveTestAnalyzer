@@ -26006,6 +26006,40 @@ def _import_logs_rca_runs(settings: dict[str, Any], workspace_ids: set[str] | No
     return done
 
 
+def logs_rca_download_password() -> str:
+    """The password of the download server: the one saved in Admin, else the one of the settings of the package."""
+    from src.modules.logs_rca_integration import local_runner
+    from src.modules.logs_rca_integration import settings as logs_rca_settings
+
+    saved = logs_rca_settings.password(repository, application_config_dir, 'download')
+    if saved:
+        return saved
+    try:
+        package = json.loads((local_runner.PACKAGE_DIR / 'logs_rca_settings.json').read_text(encoding='utf-8'))
+        return str(package.get('download', {}).get('password') or '')
+    except (OSError, ValueError):
+        return ''
+
+
+def logs_rca_export_cdrs(settings: dict[str, Any]) -> dict[str, int]:
+    """The failed calls of the CDRs of the workspaces that import Logs RCA, for the pipeline of this server."""
+    from src.modules.logs_rca_integration import cdr_export, local_runner
+    from src.modules.logs_rca_integration import settings as logs_rca_settings
+
+    workspaces = []
+    for workspace in workspace_registry.list():
+        if getattr(workspace, 'status', 'ready') not in {'ready', '', None} or not Path(workspace.database_path).is_file():
+            continue
+        task_repository = Repository(workspace.database_path, global_db_path=repository.global_db_path,
+                                     workspace_registry_db_path=workspace_registry.registry_path)
+        workspace_settings = logs_rca_settings.workspace_settings(task_repository)
+        if workspace_settings['enabled']:
+            workspaces.append((task_repository, workspace_settings['campaigns']))
+    counts = cdr_export.export(local_runner.folders(application_data_dir, settings)['cdr'], workspaces)
+    LOGS_RCA_STATE['cdr'] = {**counts, 'workspaces': len(workspaces), 'at': logs_rca_now()}
+    return counts
+
+
 def _logs_rca_due(settings: dict[str, Any], now: datetime) -> bool:
     """Whether the pipeline of this server runs now (watch: every check; nightly: once a day at its time)."""
     schedule = settings['schedule']
@@ -26030,9 +26064,10 @@ def logs_rca_cycle(*, run_pipeline: bool | None = None, import_runs: bool = True
     with LOGS_RCA_LOCK:
         try:
             if settings['mode'] == 'local' and (run_pipeline if run_pipeline is not None else _logs_rca_due(settings, datetime.now())):
+                LOGS_RCA_STATE['busy'] = 'Exporting the failed calls of the CDRs'
+                logs_rca_export_cdrs(settings)
                 LOGS_RCA_STATE['busy'] = 'Running the pipeline'
-                result = local_runner.run(application_config_dir, application_data_dir, settings,
-                                          logs_rca_settings.password(repository, application_config_dir, 'download'))
+                result = local_runner.run(application_config_dir, application_data_dir, settings, logs_rca_download_password())
                 LOGS_RCA_STATE['last_run'] = {**result, 'finished_at': logs_rca_now()}
             if import_runs:
                 LOGS_RCA_STATE['busy'] = 'Importing new runs'
@@ -26135,9 +26170,8 @@ def test_logs_rca(user: SessionUser = Depends(admin_user)) -> JSONResponse:
             text = sources.database_check(settings['remote'], logs_rca_settings.password(repository, application_config_dir, 'remote'))
             return JSONResponse({'ok': True, 'text': text})
         if settings['mode'] == 'local':
-            result = local_runner.run(application_config_dir, application_data_dir, settings,
-                                      logs_rca_settings.password(repository, application_config_dir, 'download'), '--check',
-                                      timeout_s=180)
+            result = local_runner.run(application_config_dir, application_data_dir, settings, logs_rca_download_password(),
+                                      '--check', timeout_s=180)
             lines = [line for line in result['output'].splitlines() if line.startswith(('OK', 'PROBLEM', 'NOTE'))]
             return JSONResponse({'ok': result['code'] == 0, 'text': '\n'.join(lines) or result['output']})
         return JSONResponse({'ok': False, 'text': 'Logs RCA is off.'})

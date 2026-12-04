@@ -279,10 +279,12 @@ CDRs and writes the **Logs RCA results** (root causes by JOIN_ID) and the **Laye
     database (`DT_RCA`, user `dt-analyzer` by default). Give its host, port, database, user and password;
     **Test Connection** reads its runs.
   - **In this server:** the tool runs the package itself with its own Python. It downloads, by FTP and SFTP when FTP
-    fails, the day folders of the logs (`<Remote Base Folder>/<YYYY-MM-DD>/`) of the days with failed or dropped calls
+    fails, the day folders of the logs (`<Remote Base Folder>/<YYYY-MM-DD>/`, for example `/2026 Q4/Logs/2026-11-19/`;
+    each holds the `.sqc` files of the day, about 30 to 40 GB) of the days with failed or dropped calls
     in the CDR that are not processed yet, processes each day (stage 1, stage 2, merge), deletes the downloaded logs of
-    a processed day (on by default) and imports the run. The CDR files go to the `CDR` folder of the **Folder of Logs
-    RCA** (or are downloaded from a **Remote CDR Folder**). **Check** runs the checks of the pipeline.
+    a processed day (on by default) and imports the run. The CDRs are not given by hand: before each run the tool exports the
+    failed and dropped calls (and the failed and cut-off data sessions) of the CDRs loaded in the workspaces that import
+    Logs RCA, of their chosen campaigns (a Final CDR replaces the Daily and Weekly ones of its days). **Check** runs the checks of the pipeline.
 - **Check For New Runs Every:** how often new runs are imported (and, in this server, how often the pipeline looks for
   new logs with the **Watch** schedule; **Nightly** runs it once a day, **Manual** only with **Run Now**).
 - **RCA Rules** (in this server): the thresholds of `logs_rca_config.json`, kept in the configuration folder of the

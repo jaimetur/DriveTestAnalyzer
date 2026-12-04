@@ -212,7 +212,7 @@
     <ul class="table-help so-help">
       <li><strong>What for:</strong> the team's RCA pipeline reads the drive test logs and the CDRs and writes the <strong>Logs RCA results</strong> and the <strong>Layer3 Logs</strong>; each finished run is imported into the workspaces that ask for it in their <a href="/workspace-config#logs-rca">Workspace Config → Logs RCA</a>.</li>
       <li><strong>Remote server:</strong> the pipeline runs on another machine (for example the Smart Orchestrator server, with the LogsRCA package) and writes its runs to SQL Server; the tool reads the complete ones.</li>
-      <li><strong>In this server:</strong> the tool runs the Logs RCA package {{ logs_rca_package_version }} itself: it downloads the day folders of the logs the failed calls of the CDR need, processes each day and imports the results.</li>
+      <li><strong>In this server:</strong> the tool runs the Logs RCA package {{ logs_rca_package_version }} itself: it takes the failed calls from the CDRs loaded in the workspaces that import Logs RCA, downloads the day folders of the logs they need, processes each day and imports the results.</li>
       <li><strong>Passwords:</strong> stored encrypted with a key of this server and never shown; leave a password empty to keep the saved one.</li>
     </ul>
     <form method="post" action="/admin/logs-rca" class="configuration-form" autocomplete="off" data-logs-rca-form>
@@ -262,8 +262,6 @@
         <label>SFTP Port<input type="number" name="download_sftp_port" value="{{ lr.download.sftp_port }}" min="1" max="65535" step="1"></label>
         <label>Remote Base Folder<input type="text" name="download_remote_base" value="{{ lr.download.remote_base }}" spellcheck="false"><span class="table-help">The folder holding one folder per day (<code>/CDR/2026-11-18/…</code>); a relative one starts at the folder the user signs in to.</span></label>
         <label class="configuration-toggle"><input type="checkbox" name="download_delete_logs" value="true" {% if lr.download.delete_logs_after_processing %}checked{% endif %}><span><strong>Delete the downloaded logs of a day once it is processed</strong><small>A day processed again (new rules, a FINAL CDR) is downloaded again.</small></span></label>
-        <label>Remote CDR Folder<input type="text" name="download_remote_cdr_dir" value="{{ lr.download.remote_cdr_dir }}" spellcheck="false"><span class="table-help">Optional: CDR files to download too. Otherwise put the CDR files in the CDR folder below.</span></label>
-        <label>CDR Pattern<input type="text" name="download_cdr_pattern" value="{{ lr.download.cdr_pattern }}" spellcheck="false"></label>
       </section>
       <section class="configuration-card" data-configuration-card data-logs-rca-show="local">
         <div class="configuration-card-head"><p class="eyebrow">Schedule And Folders</p><h3>When It Runs</h3></div>
@@ -275,7 +273,7 @@
         <label>Nightly At<input type="time" name="schedule_nightly_at" value="{{ lr.schedule.nightly_at }}"></label>
         <label>Day Ready After No New Logs For (minutes)<input type="number" name="schedule_settle_minutes" value="{{ lr.schedule.settle_minutes }}" min="0" max="1440" step="1"></label>
         <label class="configuration-toggle"><input type="checkbox" name="schedule_reprocess_on_change" value="true" {% if lr.schedule.reprocess_on_change %}checked{% endif %}><span><strong>Process a day again when its CDR rows or the RCA rules change</strong><small>A FINAL CDR replacing the DAILY one, or rules saved below.</small></span></label>
-        <label>Folder Of Logs RCA<input type="text" name="folders_root" value="{{ lr.folders.root }}" spellcheck="false" placeholder="{{ logs_rca_folders.root }}"><span class="table-help">Empty: <code>{{ logs_rca_folders.root }}</code>. CDR files go to its <code>CDR</code> folder; the results are in <code>OUTPUT</code>.</span></label>
+        <label>Folder Of Logs RCA<input type="text" name="folders_root" value="{{ lr.folders.root }}" spellcheck="false" placeholder="{{ logs_rca_folders.root }}"><span class="table-help">Empty: <code>{{ logs_rca_folders.root }}</code>. Its <code>CDR</code> folder gets, before each run, the failed calls of the CDRs of the workspaces that import Logs RCA (their chosen campaigns); the results are in <code>OUTPUT</code>.</span></label>
       </section>
       <div class="form-actions configuration-field-wide">
         <button type="submit">Save Logs RCA</button>
@@ -314,6 +312,7 @@
       <tbody>{% for day in logs_rca_local.days %}<tr><td>{{ day.day }}</td><td>{{ day.status }}</td><td>{{ day.logfiles or 0 }}</td><td>{{ day.cdr_rows or 0 }}</td><td>{{ day.calls if day.calls is not none else '' }}</td><td>{{ day.last_run_id or '' }}</td><td class="table-help">{{ day.message or '' }}</td></tr>{% endfor %}</tbody>
     </table></div>
     {% endif %}
+    {% if logs_rca_state.cdr %}<p class="table-help">CDRs for the pipeline: {{ logs_rca_state.cdr.voice }} failed calls and {{ logs_rca_state.cdr.data }} failed data sessions of {{ logs_rca_state.cdr.workspaces }} workspaces ({{ logs_rca_state.cdr.at[11:16] }}).</p>{% endif %}
     {% if logs_rca_state.last_run %}<details class="so-connection"><summary><strong>Last run of the pipeline</strong><span>{{ logs_rca_state.last_run.finished_at }} · exit code {{ logs_rca_state.last_run.code }}</span></summary><pre class="table-help">{{ logs_rca_state.last_run.output }}</pre></details>{% endif %}
     {% endif %}
     {% if lr.mode != 'off' %}
