@@ -11596,5 +11596,12 @@ def test_admin_holds_email_delivery_and_smart_orchestrator(client):
     assert 'id="email-delivery" data-email-delivery' in page and 'action="/admin/email-delivery"' in page
     assert 'id="smart-orchestrator" data-smart-orchestrator' in page and 'action="/admin/smart-orchestrator"' in page
     assert 'href="/admin#section-email-delivery"' in page and 'href="/admin#section-smart-orchestrator"' in page
+    # Below Import / Export / Transfer and before Datasets Management, in the page and in its menu.
+    order = [page.index(marker) for marker in ('data-panel-state-key="admin:import-export"', 'id="email-delivery"',
+                                                'id="smart-orchestrator"', 'id="logs-rca"', 'data-panel-state-key="admin:datasets"')]
+    assert order == sorted(order)
+    menu = [page.index(f'href="/admin#section-{anchor}"') for anchor in ('import-export-transfer', 'email-delivery',
+                                                                        'smart-orchestrator', 'logs-rca', 'datasets-management')]
+    assert menu == sorted(menu)
     assert 'id="email-delivery"' not in client.get('/application-config').text
     assert 'id="email-delivery"' not in client.get('/super-admin').text

@@ -906,6 +906,9 @@
     </div>
   </details>
 
+  {# Email Delivery, Smart Orchestrator and Logs RCA, below Import / Export / Transfer: admins and super-admins only. #}
+  {% if smart_orchestrator_profiles is defined %}{% include 'admin_services_panels.html' %}{% endif %}
+
   {% if user.role == 'super-admin' %}
   <div class="confirm-overlay full-environment-workspace-overlay" data-full-environment-workspace-overlay hidden>
     <div class="confirm-panel full-environment-workspace-dialog" role="dialog" aria-modal="true" aria-labelledby="full-environment-workspace-title">
@@ -1246,9 +1249,6 @@
     <p class="lede">Open a workspace from Workspace Management before managing its datasets.</p>
     {% endif %}
   </details>
-
-  {# Email Delivery, Smart Orchestrator and Logs RCA: admins and super-admins only. #}
-  {% if smart_orchestrator_profiles is defined %}{% include 'admin_services_panels.html' %}{% endif %}
 
   <dialog class="vendor-mapping-dialog" data-admin-vendor-mapping-dialog aria-labelledby="admin-vendor-mapping-title">
     <form method="post" action="/workspace/map-vendors">
