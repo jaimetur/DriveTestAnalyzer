@@ -260,7 +260,7 @@
         {% if lr.download.password_configured %}<label class="configuration-toggle"><input type="checkbox" name="clear_download_password" value="true"><span><strong>Remove the saved password</strong></span></label>{% endif %}
         <label>FTP Port<input type="number" name="download_ftp_port" value="{{ lr.download.ftp_port }}" min="1" max="65535" step="1"></label>
         <label>SFTP Port<input type="number" name="download_sftp_port" value="{{ lr.download.sftp_port }}" min="1" max="65535" step="1"></label>
-        <label>Remote Base Folder<input type="text" name="download_remote_base" value="{{ lr.download.remote_base }}" spellcheck="false"><span class="table-help">The folder holding one folder per day (<code>/CDR/2026-11-18/…</code>); a relative one starts at the folder the user signs in to.</span></label>
+        <label>Remote Base Folder<input type="text" name="download_remote_base" value="{{ lr.download.remote_base }}" spellcheck="false"><span class="table-help"><code>/</code>: the campaigns are found by themselves (<code>/2026 Q4/Logs/2026-11-18/…</code>, whatever the name of their folder of logs), each day downloaded from the campaign that has it into <code>LOGFILES/&lt;campaign&gt;/&lt;day&gt;</code>. A folder of day folders also works.</span></label>
         <label class="configuration-toggle"><input type="checkbox" name="download_delete_logs" value="true" {% if lr.download.delete_logs_after_processing %}checked{% endif %}><span><strong>Delete the downloaded logs of a day once it is processed</strong><small>A day processed again (new rules, a FINAL CDR) is downloaded again.</small></span></label>
       </section>
       <section class="configuration-card" data-configuration-card data-logs-rca-show="local">

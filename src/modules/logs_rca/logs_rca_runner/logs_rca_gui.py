@@ -160,8 +160,8 @@ class App(tk.Tk):
         self._entry(page, 'Runs to keep', 'output', 'keep_runs', width=8)
 
     def _tab_download(self, notebook: ttk.Notebook) -> None:
-        page = self._page(notebook, 'Download', 'The logs are downloaded from a server that keeps one folder per day under a '
-                          'base folder (/CDR/2026-11-18/...). Each cycle downloads only the days with failed calls in the CDR '
+        page = self._page(notebook, 'Download', 'The logs are downloaded from a server that keeps a folder per campaign with a folder '
+                          'per day (/2026 Q4/Logs/2026-11-18/...), found by themselves. Each cycle downloads only the days with failed calls in the CDR '
                           'that are not processed yet, by FTP first and by SFTP when FTP fails.')
         self._check(page, 'Download the logs before processing', 'download', 'enabled')
         self._combo(page, 'Protocol', 'download', 'protocol', ('ftp_then_sftp', 'sftp', 'ftp'))
@@ -171,7 +171,7 @@ class App(tk.Tk):
         self._entry(page, 'Username', 'download', 'username')
         self._password(page, 'Password', 'download')
         self._entry(page, 'SFTP private key file', 'download', 'key_file', 'file', 'Optional, instead of the password (SFTP only).')
-        self._entry(page, 'Remote base folder', 'download', 'remote_base', hint='The folder holding the day folders: /CDR/<YYYY-MM-DD>/...')
+        self._entry(page, 'Remote base folder', 'download', 'remote_base', hint='/ finds the campaigns by itself: <campaign>/<folder of logs>/<YYYY-MM-DD>/ (or a folder holding the day folders).')
         self._check(page, 'Delete the downloaded logs of a day once it is processed (downloaded again if it is processed again)',
                     'download', 'delete_logs_after_processing')
         self._entry(page, 'Remote CDR folder', 'download', 'remote_cdr_dir', hint='Optional: a folder of CDR files to download too.')

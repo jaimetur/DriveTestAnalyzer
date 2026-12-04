@@ -77,7 +77,8 @@ DEFAULTS: dict[str, Any] = {
         'password': '',
         'password_env': 'LOGS_RCA_DOWNLOAD_PASSWORD',
         'key_file': '',
-        'remote_base': '/CDR',
+        # The folder holding the campaign folders (each with its folder of day folders), or the day folders themselves.
+        'remote_base': '/',
         # Optional: a remote folder of CDR files, downloaded before each cycle into the CDR folder.
         'remote_cdr_dir': '',
         'cdr_pattern': '*.csv',

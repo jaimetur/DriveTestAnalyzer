@@ -34,6 +34,7 @@ import ftplib
 import json
 import os
 import posixpath
+import re
 import socket
 import stat
 import sys
@@ -172,6 +173,60 @@ def _sftp_day(sftp: Any, remote: str, local: Path, files: list[Path]) -> int:
 
 # --- days ------------------------------------------------------------------------------------------------------------
 
+DAY_FOLDER = re.compile(r'\d{4}-\d{2}-\d{2}')
+
+
+def safe_name(name: str) -> str:
+    """A campaign folder name usable on Windows, Linux and macOS."""
+    return re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', name).strip(' .') or 'logs'
+
+
+def _entries(kind: str, conn: Any, path: str) -> list[tuple[str, bool]]:
+    if kind == 'ftp':
+        return [(name, is_dir) for name, is_dir, _size, _mtime in _ftp_entries(conn, path)]
+    return [(entry.filename, stat.S_ISDIR(entry.st_mode or 0)) for entry in conn[1].listdir_attr(path)]
+
+
+def discover(kind: str, conn: Any, base: str) -> dict[str, list[tuple[str, str]]]:
+    """Where each day of logs is on the server: {day: [(campaign, folder of the day)]}.
+
+    The server keeps a folder per campaign (``/2026 Q4``, ``/2026 London Flex``...) and, in it, a folder of logs with a
+    folder per day whatever its name (``Logs``, ``Log Files``, ``Log Files Q3 26``), or the day folders directly. When
+    the base folder itself holds day folders, it is the folder of logs of one campaign.
+    """
+    days: dict[str, list[tuple[str, str]]] = {}
+
+    def add(campaign: str, folder: str, names: list[str]) -> None:
+        for name in names:
+            days.setdefault(name, []).append((campaign, posixpath.join(folder, name)))
+
+    top = _entries(kind, conn, base)
+    dated = [name for name, is_dir in top if is_dir and DAY_FOLDER.fullmatch(name)]
+    if dated:
+        parent = posixpath.basename(posixpath.dirname(base.rstrip('/'))) or posixpath.basename(base.rstrip('/')) or 'logs'
+        add(parent, base, dated)
+        return days
+    for campaign, is_dir in top:
+        if not is_dir:
+            continue
+        folder = posixpath.join(base, campaign)
+        try:
+            children = _entries(kind, conn, folder)
+        except Exception:  # noqa: BLE001 - a folder the user cannot read
+            continue
+        add(campaign, folder, [name for name, child_dir in children if child_dir and DAY_FOLDER.fullmatch(name)])
+        for child, child_dir in children:
+            if not child_dir or DAY_FOLDER.fullmatch(child):
+                continue
+            try:
+                grand = _entries(kind, conn, posixpath.join(folder, child))
+            except Exception:  # noqa: BLE001
+                continue
+            add(campaign, posixpath.join(folder, child),
+                [name for name, grand_dir in grand if grand_dir and DAY_FOLDER.fullmatch(name)])
+    return days
+
+
 def absolute(kind: str, conn: Any, path: str) -> str:
     """A remote folder as an absolute path: a relative one (CDR) is read from the folder the user starts in."""
     if path.startswith('/'):
@@ -214,30 +269,41 @@ def download(job: dict[str, Any], password: str) -> dict[str, Any]:
         return connections.get(kind)
 
     base = job.get('remote_base') or '/'
+    indexes: dict[str, dict[str, list[tuple[str, str]]]] = {}
     try:
         for day in job.get('days', []):
-            target = local_dir / day
-            result: dict[str, Any] = {'status': 'failed', 'remote': posixpath.join(base, day), 'error': 'no connection'}
+            result: dict[str, Any] = {'status': 'failed', 'error': 'no connection'}
             for kind in order:
                 conn = connection(kind)
                 if conn is None:
                     continue
-                remote = posixpath.join(base if base.startswith('/') else posixpath.normpath(posixpath.join(homes[kind], base)), day)
                 files: list[Path] = []
                 started = time.monotonic()
                 try:
-                    downloaded = _ftp_day(conn, remote, target, files) if kind == 'ftp' else _sftp_day(conn[1], remote, target, files)
-                    result = {'status': 'downloaded', 'protocol': kind.upper(), 'remote': remote, 'files': len(files),
-                              'bytes': downloaded, 'seconds': round(time.monotonic() - started, 1)}
-                    log(f'{day}: {len(files)} files ({downloaded / 1e6:.1f} MB new) by {kind.upper()}')
-                    break
-                except MissingFolder:
-                    result = {'status': 'missing', 'remote': remote}
-                    log(f'{day}: no folder {remote} on the server')
+                    if kind not in indexes:
+                        root = base if base.startswith('/') else posixpath.normpath(posixpath.join(homes[kind], base))
+                        indexes[kind] = discover(kind, conn, root)
+                        log(f'{kind.upper()}: {len({c for places in indexes[kind].values() for c, _ in places})} campaigns, '
+                            f'{len(indexes[kind])} days of logs found under {root}')
+                    places = indexes[kind].get(day) or []
+                    if not places:
+                        result = {'status': 'missing', 'remote': f'{base} (no campaign has a folder {day})'}
+                        log(f'{day}: no campaign of the server has a folder for this day')
+                        break
+                    downloaded = 0
+                    for campaign, remote in places:
+                        target = local_dir / safe_name(campaign) / day
+                        downloaded += _ftp_day(conn, remote, target, files) if kind == 'ftp' else _sftp_day(conn[1], remote, target, files)
+                    result = {'status': 'downloaded', 'protocol': kind.upper(), 'remote': ', '.join(remote for _c, remote in places),
+                              'campaigns': [campaign for campaign, _r in places], 'files': len(files), 'bytes': downloaded,
+                              'seconds': round(time.monotonic() - started, 1)}
+                    log(f'{day}: {len(files)} files ({downloaded / 1e6:.1f} MB new) by {kind.upper()} from '
+                        + ', '.join(campaign for campaign, _r in places))
                     break
                 except Exception as exc:  # noqa: BLE001 - the day is tried with the next protocol
-                    _remove(files, target)
-                    result = {'status': 'failed', 'remote': remote, 'error': f'{kind.upper()}: {exc}'}
+                    for path in files:
+                        path.with_name(path.name + '.part').unlink(missing_ok=True)
+                    result = {'status': 'failed', 'error': f'{kind.upper()}: {exc}'}
                     log(f'{day}: {kind.upper()} failed ({exc})' + ('; trying SFTP' if kind == 'ftp' and 'sftp' in order else ''))
                     if kind == 'ftp':
                         try:

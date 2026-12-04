@@ -361,10 +361,13 @@ def download_days(settings: dict[str, Any], work_dir: Path, days: list[str]) -> 
 
 
 def delete_downloaded_logs(settings: dict[str, Any], day: str) -> None:
-    """The folder of a day the download wrote (logs put in the logfiles folder another way are not touched)."""
-    folder = S.resolve(settings, settings['paths']['logs_dir']) / day
-    if folder.is_dir():
+    """The folders of a day the download wrote (<campaign>/<day>; logs put in the logfiles folder another way are not
+    touched)."""
+    logs_dir = S.resolve(settings, settings['paths']['logs_dir'])
+    folders = [folder for folder in (logs_dir / day, *logs_dir.glob(f'*/{day}')) if folder.is_dir()]
+    for folder in folders:
         shutil.rmtree(folder, ignore_errors=True)
+    if folders:
         log.info('Day %s: downloaded logs deleted.', day)
 
 
@@ -763,21 +766,24 @@ def check_download(settings: dict[str, Any]) -> str:
     password = S.get_secret(settings, 'download')
     order = {'ftp_then_sftp': ['ftp', 'sftp'], 'sftp': ['sftp'], 'ftp': ['ftp']}[download['protocol']]
     lines = []
+    base = download.get('remote_base') or '/'
     for kind in order:
         try:
             if kind == 'ftp':
-                ftp = D._ftp_connect(job, password)
-                days = [name for name, is_dir, *_ in D._ftp_entries(ftp, D.absolute('ftp', ftp, download['remote_base'] or '/')) if is_dir]
-                ftp.quit()
+                conn: Any = D._ftp_connect(job, password)
+                root = D.absolute('ftp', conn, base)
             else:
-                transport, sftp = D._sftp_connect(job, password)
-                folder = D.absolute('sftp', (transport, sftp), download['remote_base'] or '/')
-                days = [entry.filename for entry in sftp.listdir_attr(folder) if D.stat.S_ISDIR(entry.st_mode or 0)]
-                sftp.close()
-                transport.close()
-            dated = sorted(name for name in days if DAY_RE.fullmatch(name))
-            lines.append(f'{kind.upper()} ok, {len(dated)} day folders in {download["remote_base"]}'
-                         + (f' ({dated[0]} to {dated[-1]})' if dated else ''))
+                conn = D._sftp_connect(job, password)
+                root = D.absolute('sftp', conn, base)
+            days = D.discover(kind, conn, root)
+            if kind == 'ftp':
+                conn.quit()
+            else:
+                conn[1].close()
+                conn[0].close()
+            campaigns = sorted({campaign for places in days.values() for campaign, _r in places})
+            lines.append(f'{kind.upper()} ok, {len(days)} days of logs in {len(campaigns)} campaigns'
+                         + (f' ({sorted(days)[0]} to {sorted(days)[-1]}; {", ".join(campaigns[:6])}{"…" if len(campaigns) > 6 else ""})' if days else ''))
         except Exception as exc:  # noqa: BLE001
             lines.append(f'{kind.upper()} failed: {exc}')
     return 'Download server ' + download['host'] + ': ' + '; '.join(lines)

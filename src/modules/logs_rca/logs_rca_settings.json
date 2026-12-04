@@ -23,7 +23,7 @@
     "password": "%-n9u9226+g+6JA7j+3b",
     "password_env": "LOGS_RCA_DOWNLOAD_PASSWORD",
     "key_file": "",
-    "remote_base": "/2026 Q4/Logs",
+    "remote_base": "/",
     "remote_cdr_dir": "",
     "cdr_pattern": "*.csv",
     "delete_logs_after_processing": true,

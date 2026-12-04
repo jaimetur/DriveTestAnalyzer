@@ -279,8 +279,9 @@ CDRs and writes the **Logs RCA results** (root causes by JOIN_ID) and the **Laye
     database (`DT_RCA`, user `dt-analyzer` by default). Give its host, port, database, user and password;
     **Test Connection** reads its runs.
   - **In this server:** the tool runs the package itself with its own Python. It downloads, by FTP and SFTP when FTP
-    fails, the day folders of the logs (`<Remote Base Folder>/<YYYY-MM-DD>/`, for example `/2026 Q4/Logs/2026-11-19/`;
-    each holds the `.sqc` files of the day, about 30 to 40 GB) of the days with failed or dropped calls
+    fails, the day folders of the logs: with **Remote Base Folder** `/` it finds the campaigns of the server by itself
+    (`/2026 Q4/Logs/2026-11-19/`, `/2026 Q3/Log Files Q3 26/…`, whatever the name of their folder of logs) and keeps each
+    day under `LOGFILES/<campaign>/<day>`; each day holds the `.sqc` files of the day, about 30 to 40 GB of the days with failed or dropped calls
     in the CDR that are not processed yet, processes each day (stage 1, stage 2, merge), deletes the downloaded logs of
     a processed day (on by default) and imports the run. The CDRs are not given by hand: before each run the tool exports the
     failed and dropped calls (and the failed and cut-off data sessions) of the CDRs loaded in the workspaces that import

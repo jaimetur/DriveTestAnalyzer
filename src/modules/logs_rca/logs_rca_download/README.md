@@ -1,8 +1,13 @@
 # Log download (logs_rca_download)
 
 `logs_rca_download.py` downloads the drive test logs for the runner. It follows `sftp_download_simplev2.py` of the
-team: the server keeps **one folder per day** under a base folder (`/CDR/2026-11-18/...`), every file below the folder
-of a day is downloaded, and **FTP is tried first, SFTP when FTP fails**.
+team: every file below the folder of a day is downloaded, and **FTP is tried first, SFTP when FTP fails**.
+
+The server keeps a folder per campaign with a folder per day (`/2026 Q4/Logs/2026-11-18/...`,
+`/2026 Q3/Log Files Q3 26/...`). With the base folder `/` the campaigns are found by themselves: each campaign folder,
+its folder of logs whatever its name, and its day folders. Each day is downloaded from the campaign that has it (from
+each, when several have it) into `<logfiles>/<campaign>/<day>/`. A base folder that holds the day folders directly is
+read as the folder of logs of one campaign.
 
 The runner decides which days to download: those with failed or dropped calls in the CDR (the day is the date in
 `File_Name_A`/`File_Name_B`, as on the server) that are not processed yet, or that must be processed again. Once a day
