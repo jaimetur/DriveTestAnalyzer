@@ -236,7 +236,7 @@
         <label>Port<input type="number" name="remote_port" value="{{ lr.remote.port }}" min="1" max="65535" step="1"></label>
         <label>Database<input type="text" name="remote_database" value="{{ lr.remote.database }}" spellcheck="false"></label>
         <label>User<input type="text" name="remote_username" value="{{ lr.remote.username }}" spellcheck="false" autocomplete="off"><span class="table-help">A SQL Server login with read access to the Logs RCA database.</span></label>
-        <label>Password<input type="text" name="remote_password" value="" autocomplete="off" spellcheck="false" data-lpignore="true" data-1p-ignore placeholder="{% if lr.remote.password_configured %}Saved · leave empty to keep it{% else %}Not set{% endif %}"></label>
+        <label>Password<input type="password" name="remote_password" value="" autocomplete="new-password" spellcheck="false" data-lpignore="true" data-1p-ignore readonly onfocus="this.removeAttribute('readonly')" placeholder="{% if lr.remote.password_configured %}Saved · leave empty to keep it{% else %}Not set{% endif %}"></label>
         <label>Encrypt
           <select name="remote_encrypt">
             <option value="mandatory" {% if lr.remote.encrypt == 'mandatory' %}selected{% endif %}>Mandatory · the whole connection</option>
@@ -256,7 +256,7 @@
         </label>
         <label>Host Name Or IP Address<input type="text" name="download_host" value="{{ lr.download.host }}" spellcheck="false"></label>
         <label>User<input type="text" name="download_username" value="{{ lr.download.username }}" spellcheck="false" autocomplete="off"></label>
-        <label>Password<input type="text" name="download_password" value="" autocomplete="off" spellcheck="false" data-lpignore="true" data-1p-ignore placeholder="{% if lr.download.password_configured %}Saved · leave empty to keep it{% else %}Not set: the one of the Logs RCA package is used{% endif %}"></label>
+        <label>Password<input type="password" name="download_password" value="" autocomplete="new-password" spellcheck="false" data-lpignore="true" data-1p-ignore readonly onfocus="this.removeAttribute('readonly')" placeholder="{% if lr.download.password_configured %}Saved · leave empty to keep it{% else %}Not set: the one of the Logs RCA package is used{% endif %}"></label>
         {% if lr.download.password_configured %}<label class="configuration-toggle"><input type="checkbox" name="clear_download_password" value="true"><span><strong>Remove the saved password</strong></span></label>{% endif %}
         <label>FTP Port<input type="number" name="download_ftp_port" value="{{ lr.download.ftp_port }}" min="1" max="65535" step="1"></label>
         <label>SFTP Port<input type="number" name="download_sftp_port" value="{{ lr.download.sftp_port }}" min="1" max="65535" step="1"></label>
