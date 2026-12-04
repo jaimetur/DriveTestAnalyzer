@@ -3633,6 +3633,7 @@ async def lifespan(_: FastAPI):
     backup_scheduler_stop = Event()
     report_scheduler_stop = Event()
     nq_summary_stop = Event()
+    LOGS_RCA_STOP.clear()
     # A mirror of another installation (DRIVETEST_ANALYZER_MIRROR_OF, see tools/mirror) keeps no schedules: the
     # recurring backups and the Reporting schedules run on the installation it is synchronized from, and would be
     # made twice (the emails sent twice) if the mirror ran them on its copy of the data.
@@ -3640,6 +3641,7 @@ async def lifespan(_: FastAPI):
         Thread(target=recurring_backup_scheduler_loop, args=(backup_scheduler_stop,), name='recurring-backup-scheduler', daemon=True),
         Thread(target=report_task_scheduler_loop, args=(report_scheduler_stop,), name='reporting-jobs-scheduler', daemon=True),
         Thread(target=nq_email_summary_loop, args=(nq_summary_stop,), name='nq-email-summaries', daemon=True),
+        Thread(target=logs_rca_loop, args=(LOGS_RCA_STOP,), name='logs-rca', daemon=True),
     ]
     for scheduler_thread in SCHEDULER_THREADS:
         scheduler_thread.start()
@@ -3673,6 +3675,8 @@ async def lifespan(_: FastAPI):
     idle_task_stop.set()
     report_scheduler_stop.set()
     nq_summary_stop.set()
+    LOGS_RCA_STOP.set()
+    LOGS_RCA_WAKE.set()
     for scheduler_thread in SCHEDULER_THREADS:
         scheduler_thread.join(timeout=1)
     idle_task_thread.join(timeout=1)
@@ -15440,6 +15444,7 @@ def render_admin_template(
             **serving_networks_context(request),
             **cdr_field_dictionary_context(request),
             **(auto_calculated_fields_context(request) if workspace_config_page else {}),
+            **(workspace_logs_rca_context(request) if workspace_config_page else {}),
             'recurring_backup': recurring_backup_settings(),
             'backup_workspace_content': backup_workspace_content(load_module_labels(repository)),
             # Until a selection is saved, every workspace is offered selected.
@@ -25902,7 +25907,298 @@ def admin_services_context(request: Request) -> dict[str, Any]:
         'services_error': request.query_params.get('services_error'),
         'services_panel': request.query_params.get('panel') or '',
         'open_profile': request.query_params.get('profile') or '',
+        **logs_rca_admin_context(),
     }
+
+
+# --- Logs RCA (Admin → Logs RCA, Workspace Config → Logs RCA) ---------------------------------------------------------
+
+LOGS_RCA_STOP = Event()
+LOGS_RCA_WAKE = Event()
+# What the loop last saw (shown in Admin): the runs of the source, when they were read, the last error, the last run of
+# the pipeline of this server, and the requests of the Run Now / Import Now buttons.
+LOGS_RCA_STATE: dict[str, Any] = {'runs': [], 'checked_at': '', 'error': '', 'last_run': {}, 'requests': set(),
+                                  'next_check': 0.0, 'next_nightly': '', 'busy': ''}
+LOGS_RCA_LOCK = Lock()
+# One import at a time (the loop, Import Now of Admin and of Workspace Config), so a run is never imported twice.
+LOGS_RCA_IMPORT_LOCK = Lock()
+
+
+def logs_rca_now() -> str:
+    return datetime.now().replace(microsecond=0).isoformat()
+
+
+def logs_rca_source_runs(settings: dict[str, Any]) -> list[dict[str, Any]]:
+    """The complete runs of the source of the settings (the output folder of this server, or the SQL Server database)."""
+    from src.modules.logs_rca_integration import local_runner, sources
+    from src.modules.logs_rca_integration import settings as logs_rca_settings
+
+    if settings['mode'] == 'local':
+        return sources.folder_runs(local_runner.folders(application_data_dir, settings)['output'])
+    if settings['mode'] == 'remote':
+        return sources.database_runs(settings['remote'], logs_rca_settings.password(repository, application_config_dir, 'remote'))
+    return []
+
+
+def logs_rca_run_files(settings: dict[str, Any], run_id: str, work_dir: Path) -> dict[str, Any]:
+    from src.modules.logs_rca_integration import local_runner, sources
+    from src.modules.logs_rca_integration import settings as logs_rca_settings
+
+    if settings['mode'] == 'local':
+        return sources.folder_files(local_runner.folders(application_data_dir, settings)['output'], run_id)
+    return sources.database_files(settings['remote'], logs_rca_settings.password(repository, application_config_dir, 'remote'),
+                                  run_id, work_dir)
+
+
+def logs_rca_register_layer3(task_repository: Repository, delivery: Path) -> None:
+    """The Layer3 Logs delivery of Logs RCA registered (the same datasets each time) and processed again."""
+    selections = {key: [None] for key in ('nr_modes', 'cdr_stages', 'operators', 'flex_choices', 'snapshot_dates',
+                                          'mapping_operators', 'vodafone_mappings', 'three_mappings', 'region_mappings',
+                                          'cluster_mappings', 'vendor_polygons')}
+    selections['kinds'] = ['l3_dt_logs']
+    register_uploaded_datasets(task_repository, [(delivery.name, delivery)], selections, 'Logs RCA', BackgroundTasks())
+
+
+def import_logs_rca_runs(workspace_ids: set[str] | None = None, *, force: bool = False) -> dict[str, int]:
+    """Import into each workspace that asks for them (or those given) the complete runs it has not imported yet, oldest
+    first. Returns the runs imported per workspace."""
+    from src.modules.logs_rca_integration import importer
+    from src.modules.logs_rca_integration import settings as logs_rca_settings
+
+    settings = logs_rca_settings.stored(repository)
+    if settings['mode'] == 'off':
+        return {}
+    with LOGS_RCA_IMPORT_LOCK:
+        return _import_logs_rca_runs(settings, workspace_ids, force)
+
+
+def _import_logs_rca_runs(settings: dict[str, Any], workspace_ids: set[str] | None, force: bool) -> dict[str, int]:
+    from src.modules.logs_rca_integration import importer
+    from src.modules.logs_rca_integration import settings as logs_rca_settings
+
+    runs = logs_rca_source_runs(settings)
+    LOGS_RCA_STATE.update(runs=runs[:30], checked_at=logs_rca_now(), error='')
+    done: dict[str, int] = {}
+    for workspace in workspace_registry.list():
+        if workspace_ids is not None and workspace.id not in workspace_ids:
+            continue
+        if getattr(workspace, 'status', 'ready') not in {'ready', '', None} or not Path(workspace.database_path).is_file():
+            continue
+        task_repository = Repository(workspace.database_path, global_db_path=repository.global_db_path,
+                                     workspace_registry_db_path=workspace_registry.registry_path)
+        workspace_settings = logs_rca_settings.workspace_settings(task_repository)
+        if not workspace_settings['enabled'] and not force:
+            continue
+        imported = {item.get('run_id') for item in logs_rca_settings.imported_runs(task_repository)}
+        for run in sorted((run for run in runs if run['run_id'] not in imported), key=lambda item: item['run_id']):
+            work = Path(workspace.input_dir) / '.logs-rca' / run['run_id']
+            try:
+                files = logs_rca_run_files(settings, run['run_id'], work)
+                outcome = importer.import_run(task_repository, Path(workspace.input_dir), run, files, workspace_settings,
+                                              work, lambda delivery: logs_rca_register_layer3(task_repository, delivery))
+            except Exception as exc:  # noqa: BLE001 - recorded, tried again on the next check
+                task_repository.try_add_log('Logs RCA', 'logs_rca_import_failed', json.dumps({'run_id': run['run_id'], 'error': str(exc)}))
+                LOGS_RCA_STATE['error'] = f'{workspace.name}: run {run["run_id"]}: {exc}'
+                break
+            logs_rca_settings.record_import(task_repository, outcome)
+            task_repository.try_add_log('Logs RCA', 'logs_rca_import', json.dumps(outcome, ensure_ascii=False))
+            done[workspace.id] = done.get(workspace.id, 0) + 1
+    return done
+
+
+def _logs_rca_due(settings: dict[str, Any], now: datetime) -> bool:
+    """Whether the pipeline of this server runs now (watch: every check; nightly: once a day at its time)."""
+    schedule = settings['schedule']
+    if schedule['mode'] == 'watch':
+        return True
+    if schedule['mode'] == 'nightly':
+        today = now.strftime('%Y-%m-%d')
+        if now.strftime('%H:%M') >= schedule['nightly_at'] and LOGS_RCA_STATE.get('next_nightly') != today:
+            LOGS_RCA_STATE['next_nightly'] = today
+            return True
+    return False
+
+
+def logs_rca_cycle(*, run_pipeline: bool | None = None, import_runs: bool = True) -> None:
+    """One check of Logs RCA: the pipeline of this server when it is due (or asked for), then the import of new runs."""
+    from src.modules.logs_rca_integration import local_runner
+    from src.modules.logs_rca_integration import settings as logs_rca_settings
+
+    settings = logs_rca_settings.stored(repository)
+    if settings['mode'] == 'off':
+        return
+    with LOGS_RCA_LOCK:
+        try:
+            if settings['mode'] == 'local' and (run_pipeline if run_pipeline is not None else _logs_rca_due(settings, datetime.now())):
+                LOGS_RCA_STATE['busy'] = 'Running the pipeline'
+                result = local_runner.run(application_config_dir, application_data_dir, settings,
+                                          logs_rca_settings.password(repository, application_config_dir, 'download'))
+                LOGS_RCA_STATE['last_run'] = {**result, 'finished_at': logs_rca_now()}
+            if import_runs:
+                LOGS_RCA_STATE['busy'] = 'Importing new runs'
+                import_logs_rca_runs()
+        except Exception as exc:  # noqa: BLE001 - shown in Admin, tried again on the next check
+            LOGS_RCA_STATE['error'] = str(exc)
+            repository.try_add_log('Logs RCA', 'logs_rca_failed', json.dumps({'error': str(exc)}))
+        finally:
+            LOGS_RCA_STATE['busy'] = ''
+
+
+def logs_rca_loop(stop_event: Event) -> None:
+    """Every N minutes (Admin → Logs RCA): run the pipeline of this server when due and import the new runs; at once
+    when Run Now or Import Now is pressed."""
+    from src.modules.logs_rca_integration import settings as logs_rca_settings
+
+    while not stop_event.is_set():
+        try:
+            settings = logs_rca_settings.stored(repository)
+            requests = LOGS_RCA_STATE['requests']
+            now = time_module.time()
+            if requests:
+                run_now = 'run' in requests
+                requests.clear()
+                logs_rca_cycle(run_pipeline=run_now)
+            elif settings['mode'] != 'off' and now >= LOGS_RCA_STATE['next_check']:
+                LOGS_RCA_STATE['next_check'] = now + int(settings['poll_minutes']) * 60
+                logs_rca_cycle()
+        except Exception:  # noqa: BLE001 - the loop keeps going
+            pass
+        LOGS_RCA_WAKE.wait(30)
+        LOGS_RCA_WAKE.clear()
+
+
+def logs_rca_admin_context() -> dict[str, Any]:
+    from src.modules.logs_rca_integration import local_runner
+    from src.modules.logs_rca_integration import settings as logs_rca_settings
+
+    view = logs_rca_settings.view(repository, application_config_dir)
+    context: dict[str, Any] = {'logs_rca': view, 'logs_rca_state': LOGS_RCA_STATE,
+                               'logs_rca_folders': {key: str(value) for key, value in local_runner.folders(application_data_dir, view).items()},
+                               'logs_rca_rules': local_runner.rules(application_config_dir),
+                               'logs_rca_package_version': (local_runner.PACKAGE_DIR / 'logs_rca' / 'VERSION').read_text(encoding='utf-8').strip(),
+                               'logs_rca_local': local_runner.status(application_data_dir, view) if view['mode'] == 'local' else {}}
+    if view['mode'] == 'local':
+        try:
+            context['logs_rca_runs'] = logs_rca_source_runs(view)[:30]
+        except Exception:  # noqa: BLE001
+            context['logs_rca_runs'] = []
+    else:
+        context['logs_rca_runs'] = LOGS_RCA_STATE['runs']
+    return context
+
+
+def logs_rca_form(form: Any) -> dict[str, Any]:
+    return {key: form.get(key) for key in form.keys()}
+
+
+@app.post('/admin/logs-rca')
+async def save_logs_rca_settings(request: Request, user: SessionUser = Depends(admin_user)) -> RedirectResponse:
+    from src.modules.logs_rca_integration import settings as logs_rca_settings
+
+    form = logs_rca_form(await request.form())
+    try:
+        changes = logs_rca_settings.save(repository, application_config_dir, form)
+    except ValueError as exc:
+        return RedirectResponse('/admin?' + urlencode({'services_error': str(exc), 'panel': 'logs-rca'}) + '#logs-rca',
+                                status_code=status.HTTP_303_SEE_OTHER)
+    repository.try_add_log(user.username, 'save_logs_rca', json.dumps({'changes': changes}, ensure_ascii=False, default=str))
+    LOGS_RCA_STATE['next_check'] = 0.0
+    LOGS_RCA_WAKE.set()
+    return RedirectResponse('/admin?' + urlencode({'services_notice': 'Logs RCA saved.', 'panel': 'logs-rca'}) + '#logs-rca',
+                            status_code=status.HTTP_303_SEE_OTHER)
+
+
+@app.post('/admin/logs-rca/rules')
+async def save_logs_rca_rules(request: Request, user: SessionUser = Depends(admin_user)) -> RedirectResponse:
+    from src.modules.logs_rca_integration import local_runner
+
+    try:
+        changes = local_runner.save_rules(application_config_dir, logs_rca_form(await request.form()))
+    except ValueError as exc:
+        return RedirectResponse('/admin?' + urlencode({'services_error': str(exc), 'panel': 'logs-rca'}) + '#logs-rca',
+                                status_code=status.HTTP_303_SEE_OTHER)
+    repository.try_add_log(user.username, 'save_logs_rca_rules', json.dumps({'changes': changes}, ensure_ascii=False))
+    notice = f'{len(changes)} RCA rules changed: the days processed with them run again.' if changes else 'No RCA rule changed.'
+    return RedirectResponse('/admin?' + urlencode({'services_notice': notice, 'panel': 'logs-rca'}) + '#logs-rca',
+                            status_code=status.HTTP_303_SEE_OTHER)
+
+
+@app.post('/admin/logs-rca/test')
+def test_logs_rca(user: SessionUser = Depends(admin_user)) -> JSONResponse:
+    """The connection to the database of the runs (remote) or the checks of the pipeline of this server (local)."""
+    from src.modules.logs_rca_integration import local_runner, sources
+    from src.modules.logs_rca_integration import settings as logs_rca_settings
+
+    settings = logs_rca_settings.stored(repository)
+    try:
+        if settings['mode'] == 'remote':
+            text = sources.database_check(settings['remote'], logs_rca_settings.password(repository, application_config_dir, 'remote'))
+            return JSONResponse({'ok': True, 'text': text})
+        if settings['mode'] == 'local':
+            result = local_runner.run(application_config_dir, application_data_dir, settings,
+                                      logs_rca_settings.password(repository, application_config_dir, 'download'), '--check',
+                                      timeout_s=180)
+            lines = [line for line in result['output'].splitlines() if line.startswith(('OK', 'PROBLEM', 'NOTE'))]
+            return JSONResponse({'ok': result['code'] == 0, 'text': '\n'.join(lines) or result['output']})
+        return JSONResponse({'ok': False, 'text': 'Logs RCA is off.'})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({'ok': False, 'text': str(exc)})
+
+
+@app.post('/admin/logs-rca/run')
+def run_logs_rca_now(action: str = Form('import'), user: SessionUser = Depends(admin_user)) -> RedirectResponse:
+    """Run Now (the pipeline of this server, then the import) or Import Now: done by the Logs RCA loop in the background."""
+    LOGS_RCA_STATE['requests'].add('run' if action == 'run' else 'import')
+    LOGS_RCA_WAKE.set()
+    repository.try_add_log(user.username, 'logs_rca_requested', json.dumps({'action': action}))
+    notice = 'The pipeline runs now in the background, then its runs are imported.' if action == 'run' else 'New runs are imported now in the background.'
+    return RedirectResponse('/admin?' + urlencode({'services_notice': notice, 'panel': 'logs-rca'}) + '#logs-rca',
+                            status_code=status.HTTP_303_SEE_OTHER)
+
+
+@app.post('/workspace-config/logs-rca/save')
+async def save_workspace_logs_rca(request: Request, user: SessionUser = Depends(config_editor_user)) -> RedirectResponse:
+    from src.modules.logs_rca_integration import settings as logs_rca_settings
+
+    if not active_workspace:
+        return RedirectResponse('/workspace-config?' + urlencode({'logs_rca_error': 'Open a workspace first.'}) + '#logs-rca',
+                                status_code=status.HTTP_303_SEE_OTHER)
+    saved = logs_rca_settings.save_workspace_settings(repository, logs_rca_form(await request.form()))
+    repository.try_add_log(user.username, 'save_workspace_logs_rca', json.dumps(saved, ensure_ascii=False))
+    if saved['enabled']:
+        LOGS_RCA_STATE['requests'].add('import')
+        LOGS_RCA_WAKE.set()
+    return RedirectResponse('/workspace-config?' + urlencode({'logs_rca_notice': 'Logs RCA import saved.'}) + '#logs-rca',
+                            status_code=status.HTTP_303_SEE_OTHER)
+
+
+@app.post('/workspace-config/logs-rca/import')
+def import_workspace_logs_rca(user: SessionUser = Depends(config_editor_user)) -> RedirectResponse:
+    if not active_workspace:
+        return RedirectResponse('/workspace-config#logs-rca', status_code=status.HTTP_303_SEE_OTHER)
+    try:
+        done = import_logs_rca_runs({active_workspace.id}, force=True)
+        notice = f'{done.get(active_workspace.id, 0)} new Logs RCA runs imported.'
+        query = {'logs_rca_notice': notice}
+    except Exception as exc:  # noqa: BLE001
+        query = {'logs_rca_error': f'Import failed: {exc}'}
+    repository.try_add_log(user.username, 'logs_rca_import_now', json.dumps(query, ensure_ascii=False))
+    return RedirectResponse('/workspace-config?' + urlencode(query) + '#logs-rca', status_code=status.HTTP_303_SEE_OTHER)
+
+
+def workspace_logs_rca_context(request: Request) -> dict[str, Any]:
+    from src.modules.logs_rca_integration import settings as logs_rca_settings
+
+    if not active_workspace:
+        return {}
+    global_settings = logs_rca_settings.view(repository, application_config_dir)
+    return {'workspace_logs_rca': logs_rca_settings.workspace_settings(repository),
+            'workspace_logs_rca_runs': logs_rca_settings.imported_runs(repository)[:30],
+            'workspace_logs_rca_mode': global_settings['mode'],
+            'workspace_logs_rca_source': (f"{global_settings['remote']['host']} · {global_settings['remote']['database']}"
+                                          if global_settings['mode'] == 'remote' else 'this server'),
+            'logs_rca_notice': request.query_params.get('logs_rca_notice') or None,
+            'logs_rca_error': request.query_params.get('logs_rca_error') or None}
 
 
 @app.get('/application-config', response_class=HTMLResponse)

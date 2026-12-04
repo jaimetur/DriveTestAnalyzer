@@ -196,6 +196,137 @@
     {% endfor %}
   </details>
 
+
+  {% set lr = logs_rca %}
+  <details class="panel collapsible-panel configuration-panel admin-service-panel" open data-panel-state-key="admin:logs-rca" id="logs-rca" data-logs-rca>
+    <summary class="collapsible-summary">
+      <div>
+        <p class="eyebrow">External Pipelines</p>
+        <h2>Logs RCA</h2>
+      </div>
+      <span class="pill">{{ {'off': 'Off', 'remote': 'Remote server', 'local': 'In this server'}[lr.mode] }}{% if lr.mode != 'off' and logs_rca_state.checked_at %} · checked {{ logs_rca_state.checked_at[11:16] }}{% endif %}</span>
+      <span class="collapse-chip">Collapse</span>
+    </summary>
+    {% if services_panel == 'logs-rca' %}{% if services_notice %}<p class="notice success-notice">{{ services_notice }}</p>{% endif %}{% if services_error %}<p class="alert" role="alert">{{ services_error }}</p>{% endif %}{% endif %}
+    {% if logs_rca_state.error %}<p class="alert" role="alert">Last problem: {{ logs_rca_state.error }}</p>{% endif %}
+    <ul class="table-help so-help">
+      <li><strong>What for:</strong> the team's RCA pipeline reads the drive test logs and the CDRs and writes the <strong>Logs RCA results</strong> and the <strong>Layer3 Logs</strong>; each finished run is imported into the workspaces that ask for it in their <a href="/workspace-config#logs-rca">Workspace Config → Logs RCA</a>.</li>
+      <li><strong>Remote server:</strong> the pipeline runs on another machine (for example the Smart Orchestrator server, with the LogsRCA package) and writes its runs to SQL Server; the tool reads the complete ones.</li>
+      <li><strong>In this server:</strong> the tool runs the Logs RCA package {{ logs_rca_package_version }} itself: it downloads the day folders of the logs the failed calls of the CDR need, processes each day and imports the results.</li>
+      <li><strong>Passwords:</strong> stored encrypted with a key of this server and never shown; leave a password empty to keep the saved one.</li>
+    </ul>
+    <form method="post" action="/admin/logs-rca" class="configuration-form" autocomplete="off" data-logs-rca-form>
+      <section class="configuration-card configuration-field-wide" data-configuration-card>
+        <div class="configuration-card-head"><p class="eyebrow">Where</p><h3>Where Logs RCA Runs</h3></div>
+        <label>Mode
+          <select name="mode" data-logs-rca-mode>
+            <option value="off" {% if lr.mode == 'off' %}selected{% endif %}>Off · nothing is imported</option>
+            <option value="remote" {% if lr.mode == 'remote' %}selected{% endif %}>Remote server · read the runs from SQL Server</option>
+            <option value="local" {% if lr.mode == 'local' %}selected{% endif %}>In this server · run the pipeline here</option>
+          </select>
+        </label>
+        <label>Check For New Runs Every (minutes)
+          <input type="number" name="poll_minutes" value="{{ lr.poll_minutes }}" min="1" max="1440" step="1" required>
+          <span class="table-help">In this server, also how often the pipeline looks for new logs and CDRs when its schedule is Watch.</span>
+        </label>
+      </section>
+      <section class="configuration-card" data-configuration-card data-logs-rca-show="remote">
+        <div class="configuration-card-head"><p class="eyebrow">Server</p><h3>Database Of Logs RCA</h3></div>
+        <label>Host Name Or IP Address<input type="text" name="remote_host" value="{{ lr.remote.host }}" spellcheck="false" placeholder="10.1.1.45"></label>
+        <label>Port<input type="number" name="remote_port" value="{{ lr.remote.port }}" min="1" max="65535" step="1"></label>
+        <label>Database<input type="text" name="remote_database" value="{{ lr.remote.database }}" spellcheck="false"></label>
+        <label>User<input type="text" name="remote_username" value="{{ lr.remote.username }}" spellcheck="false" autocomplete="off"><span class="table-help">A SQL Server login with read access to the Logs RCA database.</span></label>
+        <label>Password<input type="password" name="remote_password" value="" autocomplete="new-password" placeholder="{% if lr.remote.password_configured %}Saved · leave empty to keep it{% else %}Not set{% endif %}"></label>
+        <label>Encrypt
+          <select name="remote_encrypt">
+            <option value="mandatory" {% if lr.remote.encrypt == 'mandatory' %}selected{% endif %}>Mandatory · the whole connection</option>
+            <option value="optional" {% if lr.remote.encrypt == 'optional' %}selected{% endif %}>Optional · the sign-in only</option>
+          </select>
+        </label>
+        <label class="configuration-toggle"><input type="checkbox" name="remote_trust_server_certificate" value="true" {% if lr.remote.trust_server_certificate %}checked{% endif %}><span><strong>Trust Server Certificate</strong><small>Accept the self-signed certificate of SQL Server without checking it.</small></span></label>
+        <label>Login Timeout (seconds)<input type="number" name="remote_login_timeout" value="{{ lr.remote.login_timeout_s }}" min="1" max="120" step="1"></label>
+      </section>
+      <section class="configuration-card" data-configuration-card data-logs-rca-show="local">
+        <div class="configuration-card-head"><p class="eyebrow">Download</p><h3>Drive Test Logs From The Server</h3></div>
+        <label class="configuration-toggle"><input type="checkbox" name="download_enabled" value="true" {% if lr.download.enabled %}checked{% endif %}><span><strong>Download the logs before processing</strong><small>Only the day folders of the days with failed or dropped calls in the CDR that are not processed yet.</small></span></label>
+        <label>Protocol
+          <select name="download_protocol">
+            {% for value, label in [('ftp_then_sftp', 'FTP, then SFTP if FTP fails'), ('sftp', 'SFTP only'), ('ftp', 'FTP only')] %}<option value="{{ value }}" {% if lr.download.protocol == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>Host Name Or IP Address<input type="text" name="download_host" value="{{ lr.download.host }}" spellcheck="false"></label>
+        <label>User<input type="text" name="download_username" value="{{ lr.download.username }}" spellcheck="false" autocomplete="off"></label>
+        <label>Password<input type="password" name="download_password" value="" autocomplete="new-password" placeholder="{% if lr.download.password_configured %}Saved · leave empty to keep it{% else %}Not set{% endif %}"></label>
+        {% if lr.download.password_configured %}<label class="configuration-toggle"><input type="checkbox" name="clear_download_password" value="true"><span><strong>Remove the saved password</strong></span></label>{% endif %}
+        <label>FTP Port<input type="number" name="download_ftp_port" value="{{ lr.download.ftp_port }}" min="1" max="65535" step="1"></label>
+        <label>SFTP Port<input type="number" name="download_sftp_port" value="{{ lr.download.sftp_port }}" min="1" max="65535" step="1"></label>
+        <label>Remote Base Folder<input type="text" name="download_remote_base" value="{{ lr.download.remote_base }}" spellcheck="false"><span class="table-help">The folder holding one folder per day (<code>/CDR/2026-11-18/…</code>); a relative one starts at the folder the user signs in to.</span></label>
+        <label class="configuration-toggle"><input type="checkbox" name="download_delete_logs" value="true" {% if lr.download.delete_logs_after_processing %}checked{% endif %}><span><strong>Delete the downloaded logs of a day once it is processed</strong><small>A day processed again (new rules, a FINAL CDR) is downloaded again.</small></span></label>
+        <label>Remote CDR Folder<input type="text" name="download_remote_cdr_dir" value="{{ lr.download.remote_cdr_dir }}" spellcheck="false"><span class="table-help">Optional: CDR files to download too. Otherwise put the CDR files in the CDR folder below.</span></label>
+        <label>CDR Pattern<input type="text" name="download_cdr_pattern" value="{{ lr.download.cdr_pattern }}" spellcheck="false"></label>
+      </section>
+      <section class="configuration-card" data-configuration-card data-logs-rca-show="local">
+        <div class="configuration-card-head"><p class="eyebrow">Schedule And Folders</p><h3>When It Runs</h3></div>
+        <label>Mode
+          <select name="schedule_mode">
+            {% for value, label in [('watch', 'Watch · at every check'), ('nightly', 'Nightly · once a day'), ('manual', 'Manual · only Run Now')] %}<option value="{{ value }}" {% if lr.schedule.mode == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>Nightly At<input type="time" name="schedule_nightly_at" value="{{ lr.schedule.nightly_at }}"></label>
+        <label>Day Ready After No New Logs For (minutes)<input type="number" name="schedule_settle_minutes" value="{{ lr.schedule.settle_minutes }}" min="0" max="1440" step="1"></label>
+        <label class="configuration-toggle"><input type="checkbox" name="schedule_reprocess_on_change" value="true" {% if lr.schedule.reprocess_on_change %}checked{% endif %}><span><strong>Process a day again when its CDR rows or the RCA rules change</strong><small>A FINAL CDR replacing the DAILY one, or rules saved below.</small></span></label>
+        <label>Folder Of Logs RCA<input type="text" name="folders_root" value="{{ lr.folders.root }}" spellcheck="false" placeholder="{{ logs_rca_folders.root }}"><span class="table-help">Empty: <code>{{ logs_rca_folders.root }}</code>. CDR files go to its <code>CDR</code> folder; the results are in <code>OUTPUT</code>.</span></label>
+      </section>
+      <div class="form-actions configuration-field-wide">
+        <button type="submit">Save Logs RCA</button>
+        <button type="button" class="so-test-button" data-logs-rca-test>{{ 'Test Connection' if lr.mode == 'remote' else 'Check' }}</button>
+      </div>
+      <div class="configuration-field-wide so-test-result" data-logs-rca-test-result hidden aria-live="polite"></div>
+    </form>
+    {% if lr.mode != 'off' %}
+    <div class="form-actions configuration-field-wide">
+      {% if lr.mode == 'local' %}<form method="post" action="/admin/logs-rca/run"><input type="hidden" name="action" value="run"><button type="submit" {% if logs_rca_state.busy %}disabled{% endif %}>Run Now</button></form>{% endif %}
+      <form method="post" action="/admin/logs-rca/run"><input type="hidden" name="action" value="import"><button type="submit" class="so-test-button" {% if logs_rca_state.busy %}disabled{% endif %}>Import New Runs Now</button></form>
+      {% if logs_rca_state.busy %}<span class="table-help">{{ logs_rca_state.busy }}…</span>{% endif %}
+    </div>
+    {% endif %}
+    {% if lr.mode == 'local' %}
+    <form method="post" action="/admin/logs-rca/rules" class="configuration-form" data-logs-rca-rules>
+      <section class="configuration-card configuration-field-wide" data-configuration-card>
+        <div class="configuration-card-head"><p class="eyebrow">RCA Rules</p><h3>Thresholds Of logs_rca_config.json</h3></div>
+        <div class="table-wrap"><table class="data-table">
+          <thead><tr><th>Section</th><th>Parameter</th><th>Value</th><th>Unit</th><th>Meaning</th></tr></thead>
+          <tbody>
+          {% for rule in logs_rca_rules %}
+            <tr><td>{{ rule.section }}</td><td>{{ rule.key.replace('_', ' ') }}</td>
+              <td>{% if rule.boolean %}<input type="checkbox" name="rule__{{ rule.section }}__{{ rule.key }}" value="true" {% if rule.value %}checked{% endif %} aria-label="{{ rule.section }} {{ rule.key }}">{% else %}<input type="text" inputmode="decimal" name="rule__{{ rule.section }}__{{ rule.key }}" value="{{ rule.value }}" size="6" aria-label="{{ rule.section }} {{ rule.key }}">{% endif %}</td>
+              <td>{{ rule.unit }}</td><td class="table-help">{{ rule.description }}</td></tr>
+          {% endfor %}
+          </tbody>
+        </table></div>
+      </section>
+      <div class="form-actions configuration-field-wide"><button type="submit">Save RCA Rules</button></div>
+    </form>
+    {% if logs_rca_local.days %}
+    <h3>Days</h3>
+    <div class="table-wrap"><table class="data-table">
+      <thead><tr><th>Day</th><th>Status</th><th>Logs</th><th>Failed calls (CDR)</th><th>Matched</th><th>Run</th><th>Message</th></tr></thead>
+      <tbody>{% for day in logs_rca_local.days %}<tr><td>{{ day.day }}</td><td>{{ day.status }}</td><td>{{ day.logfiles or 0 }}</td><td>{{ day.cdr_rows or 0 }}</td><td>{{ day.calls if day.calls is not none else '' }}</td><td>{{ day.last_run_id or '' }}</td><td class="table-help">{{ day.message or '' }}</td></tr>{% endfor %}</tbody>
+    </table></div>
+    {% endif %}
+    {% if logs_rca_state.last_run %}<details class="so-connection"><summary><strong>Last run of the pipeline</strong><span>{{ logs_rca_state.last_run.finished_at }} · exit code {{ logs_rca_state.last_run.code }}</span></summary><pre class="table-help">{{ logs_rca_state.last_run.output }}</pre></details>{% endif %}
+    {% endif %}
+    {% if lr.mode != 'off' %}
+    <h3>Runs</h3>
+    {% if logs_rca_runs %}
+    <div class="table-wrap"><table class="data-table">
+      <thead><tr><th>Run</th><th>Status</th><th>Days</th><th>Campaigns</th><th>Logs RCA rows</th><th>Layer3 rows</th></tr></thead>
+      <tbody>{% for run in logs_rca_runs %}<tr><td>{{ run.run_id }}</td><td>{{ run.status }}</td><td>{{ run.days|join(', ') }}</td><td>{{ run.campaigns|join(', ') }}</td><td>{{ run.summary_rows if run.summary_rows is not none else '' }}</td><td>{{ run.layer3_rows }}</td></tr>{% endfor %}</tbody>
+    </table></div>
+    {% else %}<p class="table-help">No complete run read yet{% if lr.mode == 'remote' %} (they are read at each check, or with Import New Runs Now){% endif %}.</p>{% endif %}
+    {% endif %}
+  </details>
+
 <script>
   // Cancel of a new connection: its form is emptied and folded, nothing is saved.
   document.querySelectorAll('[data-so-cancel]').forEach((button) => button.addEventListener('click', () => {
@@ -258,6 +389,33 @@
         button.textContent = original;
       }
     });
+  });
+})();
+
+// Logs RCA: the cards of the mode chosen, and its Test Connection (remote) or Check (this server).
+(() => {
+  const panel = document.querySelector('[data-logs-rca]');
+  const mode = panel?.querySelector('[data-logs-rca-mode]');
+  if (!mode) return;
+  const show = () => panel.querySelectorAll('[data-logs-rca-show]').forEach((node) => { node.hidden = node.dataset.logsRcaShow !== mode.value; });
+  mode.addEventListener('change', show);
+  show();
+  const button = panel.querySelector('[data-logs-rca-test]');
+  const result = panel.querySelector('[data-logs-rca-test-result]');
+  button?.addEventListener('click', async () => {
+    const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch]));
+    button.disabled = true;
+    result.hidden = false;
+    result.innerHTML = '<p class="table-help">Checking the saved settings…</p>';
+    try {
+      const response = await fetch('/admin/logs-rca/test', {method: 'POST', credentials: 'same-origin'});
+      const data = await response.json();
+      result.innerHTML = `<p class="${data.ok ? 'notice success-notice' : 'alert'}">${escape(data.text).replace(/\n/g, '<br>')}</p>`;
+    } catch (error) {
+      result.innerHTML = `<p class="alert" role="alert">${escape(error.message)}</p>`;
+    } finally {
+      button.disabled = false;
+    }
   });
 })();
 </script>

@@ -466,7 +466,7 @@ MODULE_SECTIONS: dict[str, list[tuple[Any, ...] | None]] = {
     'app-logs': [('App Events', 'App Events', 'activity'), ('Execution Log', 'Execution Log', 'log')],
     'admin': [('Import / Export / Transfer', 'Import / Export / Transfer', 'transfer'),
               ('Datasets Management', 'Datasets Management', 'table'), ('Email Delivery', 'Email Delivery', 'mail'),
-              ('Smart Orchestrator', 'Smart Orchestrator', 'database')],
+              ('Smart Orchestrator', 'Smart Orchestrator', 'database'), ('Logs RCA', 'Logs RCA', 'search')],
     'super-admin': [('Users', 'Users', 'users'), ('Modules Profiles', 'Modules Profiles', 'toggle'),
                     ('Workspace Groups', 'Workspace Groups', 'folder'), ('Interface Settings', 'Interface Settings', 'sliders'),
                     ('Presentations', 'Presentations', 'presentation'), ('AI Comment Writers', 'AI Comment Writers', 'sparkle'),

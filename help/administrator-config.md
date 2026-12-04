@@ -27,6 +27,7 @@ guide:administrator-config.md
 | <span class="guide-sub">↳ Create the Power Automate flow</span> | <span class="guide-sub">↳ [Create the Power Automate flow](#create-the-power-automate-flow)</span> |
 | Connect the tool to the database of Smart Orchestrator | [Smart Orchestrator](#smart-orchestrator) |
 | <span class="guide-sub">↳ When Test Connection fails</span> | <span class="guide-sub">↳ [When Test Connection fails](#when-test-connection-fails)</span> |
+| Run the team's RCA pipeline or read its runs | [Logs RCA](#logs-rca) |
 
 ## Import / Export / Transfer
 
@@ -264,3 +265,29 @@ App Events records every connection saved, duplicated, deleted and tested, with 
 | **Read access** | The user cannot read the database. | Grant `db_datareader` on the database; a warning says when its tables are not those of Smart Orchestrator. When it works, it says the dates and log files of the capacity tests of the database and the other databases the user reads, to choose that of each campaign. |
 
 See [Deployment Configuration](configuration.md) for environment variables, storage roots, Docker settings and bootstrap accounts, and [Workspace Config](workspace-config.md) for the settings of the active workspace.
+
+## Logs RCA
+
+**Admin → Logs RCA** (admins and super-admins) sets up the team's RCA pipeline, which reads the drive test logs and the
+CDRs and writes the **Logs RCA results** (root causes by JOIN_ID) and the **Layer3 Logs**. Each workspace chooses in
+[Workspace Config → Logs RCA](workspace-config.md#logs-rca) whether and which campaigns it imports.
+
+- **Mode:**
+  - **Off:** nothing is imported.
+  - **Remote server:** the pipeline runs on another machine (for example the Smart Orchestrator server, with the
+    LogsRCA package of `src/modules/logs_rca`, which has its own settings window) and writes each run to a SQL Server
+    database (`DT_RCA`, user `dt-analyzer` by default). Give its host, port, database, user and password;
+    **Test Connection** reads its runs.
+  - **In this server:** the tool runs the package itself with its own Python. It downloads, by FTP and SFTP when FTP
+    fails, the day folders of the logs (`<Remote Base Folder>/<YYYY-MM-DD>/`) of the days with failed or dropped calls
+    in the CDR that are not processed yet, processes each day (stage 1, stage 2, merge), deletes the downloaded logs of
+    a processed day (on by default) and imports the run. The CDR files go to the `CDR` folder of the **Folder of Logs
+    RCA** (or are downloaded from a **Remote CDR Folder**). **Check** runs the checks of the pipeline.
+- **Check For New Runs Every:** how often new runs are imported (and, in this server, how often the pipeline looks for
+  new logs with the **Watch** schedule; **Nightly** runs it once a day, **Manual** only with **Run Now**).
+- **RCA Rules** (in this server): the thresholds of `logs_rca_config.json`, kept in the configuration folder of the
+  server; days processed with other rules are processed again when **Process a day again** is on.
+- **Days and Runs:** the state of each day (waiting for its CDR, not on the server yet, done, failed) and the runs read.
+- **Passwords:** stored encrypted with the key of this server, never shown; an empty field keeps the saved one. The
+  settings travel with the Application Config exports and backups (passwords to enter again on another server).
+

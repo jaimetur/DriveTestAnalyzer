@@ -38,6 +38,7 @@ guide:workspace-config.md
 | <span class="guide-sub">↳ Define the KPIs, scoring and thresholds</span> | <span class="guide-sub">↳ [KPI Definitions, Scoring & Thresholds](#kpi-definitions-scoring-thresholds)</span> |
 | <span class="guide-sub">↳ Choose the panels of the scoring exports</span> | <span class="guide-sub">↳ [Scoring Export Panels](#scoring-export-panels)</span> |
 | <span class="guide-sub">↳ Teach the AI Assistant the workspace words</span> | <span class="guide-sub">↳ [AI Assistant Glossary](#ai-assistant-glossary)</span> |
+| Import the runs of Logs RCA into this workspace | [Logs RCA](#logs-rca) |
 | Learn the tips and shortcuts | [Tips & shortcuts](#tips-shortcuts) |
 
 ## Access and active workspace
@@ -375,6 +376,25 @@ Across the application (PPT filters, Network Insights, data-preview and Query Bu
 Operator-only identities show the suffix ** - All**, based on canonical Operator identities, their configured aliases and cached CDR operators; configured vendor identities take precedence, so actual vendors stay in the first group. Vendor mapping stores `Operator - All` in `Operator_Vendor` and `Vendor` for them, preserved by dataset exports, combined CDRs, transfers and backups; legacy operator-only values without the suffix remain supported. Operator Maps colours also apply to these operators in multivendor charts (Vendor labels shown as **Operator - All**); Vendor Maps colours apply to actual vendors.
 
 CDR catalogue caches keep the `Operator_Vendor`, `Vendor`, `Region`, `Cluster`, `City`, `Campaign` and `Operator` universes; CDR processing refreshes them from their source columns (catalogues of CDRs processed before Cluster existed were backfilled once), and they are part of workspace database backups and restores.
+
+## Logs RCA
+
+**Workspace Config → Logs RCA** chooses what the workspace takes from the team's RCA pipeline (Logs RCA), which an
+admin sets up in [Admin → Logs RCA](administrator-config.md#logs-rca) (another server writing to SQL Server, or this
+server).
+
+- **Import the Logs RCA runs into this workspace:** each complete run is imported once, at the next check of Admin →
+  Logs RCA (every few minutes). **Import New Runs Now** imports at once.
+- **Campaigns:** the Campaign values of the runs the workspace takes, separated by commas; empty takes every campaign.
+- **Logs RCA results:** the `RCA_Summary` of each run goes to the root cause source **Logs RCA** of
+  [Non-Qualified Calls](non-qualified-calls.md), by JOIN_ID: a call takes the result of its latest run, and the DT
+  Analyzer RCA reads it again.
+- **Layer3 Logs:** the `Consolidated_Dataset` of each run joins the delivery `Logs RCA - Layer3 Logs.csv` of the
+  workspace, replacing the rows it had of the same campaign and day, and is processed again as the **Layer3 Logs**
+  dataset of each campaign (the same datasets every time).
+- **Runs:** the runs imported, with their days, rows and matching NQ calls.
+
+The settings travel with the workspace (exports, transfers and backups).
 
 ## Tips & shortcuts
 

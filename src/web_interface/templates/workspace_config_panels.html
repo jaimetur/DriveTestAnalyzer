@@ -600,3 +600,38 @@
       {% else %}<p class="form-note">Open a workspace before editing the AI Assistant Glossary.</p>{% endif %}
     </div>
   </details>
+
+  <details id="logs-rca" class="panel collapsible-panel logs-rca-panel" open data-panel-state-key="workspace-config:logs-rca">
+    <summary class="collapsible-summary">
+      <div><p class="eyebrow">External Pipelines</p><h2>Logs RCA</h2></div>
+      <span class="collapse-chip">Collapse</span>
+    </summary>
+    <div class="collapsible-panel-body">
+      {% if active_workspace %}
+      {% set wl = workspace_logs_rca %}
+      <p class="lede">The runs of the team's RCA pipeline (Logs RCA) this workspace imports: their <strong>Logs RCA results</strong> go to Non-Qualified Calls (by JOIN_ID, the latest run of each call wins) and their <strong>Layer3 Logs</strong> to a dataset per campaign, where a day imported again replaces the one before.</p>
+      <p class="form-note">Source: {% if workspace_logs_rca_mode == 'off' %}<strong>off</strong>, an admin sets it in Admin → Logs RCA{% else %}<strong>{{ workspace_logs_rca_source }}</strong> (Admin → Logs RCA){% endif %}.</p>
+      {% if logs_rca_notice %}<div class="alert alert-success">{{ logs_rca_notice }}</div>{% endif %}
+      {% if logs_rca_error %}<div class="alert alert-error">{{ logs_rca_error }}</div>{% endif %}
+      <form method="post" action="/workspace-config/logs-rca/save" class="configuration-form">
+        <label class="configuration-toggle"><input type="checkbox" name="enabled" value="true" {% if wl.enabled %}checked{% endif %}><span><strong>Import the Logs RCA runs into this workspace</strong><small>Each complete run is imported once, at the next check of Admin → Logs RCA.</small></span></label>
+        <label>Campaigns
+          <input type="text" name="campaigns" value="{{ wl.campaigns|join(', ') }}" placeholder="All campaigns" spellcheck="false">
+          <span class="table-help">The Campaign values of the runs this workspace takes, separated by commas (for example UK_Q4_NSA_2026). Empty: every campaign.</span>
+        </label>
+        <label class="configuration-toggle"><input type="checkbox" name="rca" value="true" {% if wl.rca %}checked{% endif %}><span><strong>Logs RCA results</strong><small>Non-Qualified Calls · RCA_Summary, merged by JOIN_ID.</small></span></label>
+        <label class="configuration-toggle"><input type="checkbox" name="layer3" value="true" {% if wl.layer3 %}checked{% endif %}><span><strong>Layer3 Logs</strong><small>The Layer3 Logs datasets of the campaigns · Consolidated_Dataset, replaced by campaign and day.</small></span></label>
+        <div class="form-actions"><button type="submit">Save Logs RCA Import</button></div>
+      </form>
+      {% if workspace_logs_rca_mode != 'off' %}
+      <form method="post" action="/workspace-config/logs-rca/import"><button type="submit" class="secondary-button">Import New Runs Now</button></form>
+      {% endif %}
+      {% if workspace_logs_rca_runs %}
+      <div class="table-wrap"><table class="data-table">
+        <thead><tr><th>Run</th><th>Days</th><th>Logs RCA rows</th><th>Matching NQ calls</th><th>Layer3 rows</th><th>Imported</th></tr></thead>
+        <tbody>{% for run in workspace_logs_rca_runs %}<tr><td>{{ run.run_id }}</td><td>{{ (run.days or [])|join(', ') }}</td><td>{{ run.rca_rows }}</td><td>{{ run.rca_matched }}</td><td>{{ run.layer3_rows }}</td><td>{{ (run.imported_at or '')[:16]|replace('T', ' ') }} · {{ run.status }}</td></tr>{% endfor %}</tbody>
+      </table></div>
+      {% else %}<p class="form-note">No run imported yet.</p>{% endif %}
+      {% else %}<p class="form-note">Open a workspace before choosing what it imports from Logs RCA.</p>{% endif %}
+    </div>
+  </details>
