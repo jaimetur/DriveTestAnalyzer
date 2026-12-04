@@ -105,7 +105,9 @@ def test_the_first_rule_that_holds_gives_the_root_cause_with_its_evidence():
     result = evaluate(dns, {'lte_rsrp': -118.4, 'lte_sinr': 4})
     assert (result['rule'], result['category'], result['cause'], result['domain'], result['technology']) == (
         'Poor LTE coverage', 'Coverage', 'DL coverage', 'RF', '4G - LTE')
-    assert result['evidence'] == 'LTE RSRP (average) −118.4 dBm (< −110 dBm)\nCall average (CDR): LTE RSRP −118.4 dBm, SINR 4 dB'
+    assert result['evidence'] == ('LTE RSRP (average) −118.4 dBm (< −110 dBm)\nCall average (CDR): LTE RSRP −118.4 dBm, SINR 4 dB\n'
+                                  'Confidence: Medium, nothing in the radio of the call or around it confirms it.')
+    assert result['confidence'] == 'Medium' and result['shared_failure'] == ''
     result = evaluate(dns, {'lte_rsrp': -85, 'lte_sinr': 12})
     assert (result['rule'], result['cause'], result['domain']) == ('DNS', 'DNS', 'Protocol')
     assert 'No response from DNS' in result['evidence']
@@ -220,8 +222,8 @@ def test_every_call_gets_the_dta_rca_in_its_fields_recommendation_and_panels(cli
     # Its five fields come first in the RCA section, before those of the NetCheck RCA.
     state = client.get('/api/non-qualified-calls/state').json()
     keys = [field['key'] for field in state['fields']]
-    assert keys[keys.index('netcheck_failure_classification') - 5:keys.index('netcheck_failure_classification')] == [
-        'dta_rca_domain', 'dta_rca_category', 'dta_rca_cause', 'dta_rca_rule', 'dta_rca_evidence']
+    assert keys[keys.index('netcheck_failure_classification') - 7:keys.index('netcheck_failure_classification')] == [
+        'dta_rca_domain', 'dta_rca_category', 'dta_rca_cause', 'dta_rca_rule', 'dta_rca_confidence', 'shared_failure', 'dta_rca_evidence']
     assert state['dta_refs'] == nq_catalog.DTA_REFS and state['rca_sources']['dta'] == 'DT Analyzer RCA'
     assert (coverage['values']['dta_rca_domain'], coverage['values']['dta_rca_category'], coverage['values']['dta_rca_cause']) == (
         'RF', 'Coverage', 'DL coverage')
@@ -585,7 +587,7 @@ def test_the_network_around_the_call_finds_holes_overshooting_pci_collisions_out
     found = evaluate({}, {**weak, 'nearest_site_distance': 7.0, 'nearest_site_isd_ratio': 2.3, 'network_note': note})
     assert (found['rule_key'], found['category'], found['cause'], found['technology']) == (
         'coverage-hole', 'Coverage', 'Large distance to the nearest site', '4G - LTE')
-    assert found['evidence'].endswith(f'\n{note}')
+    assert found['evidence'].endswith(f'\n{note}\nConfidence: Medium, nothing in the radio of the call or around it confirms it.')
     assert evaluate({}, {'nearest_site_isd_ratio': 2.3})['rule_key'] == 'no-service-hole'
     # Served from beyond twice the inter-site distance of its site: overshooting, in NR alone too; not where sites are far apart.
     far = {'serving_distance': 3.0, 'serving_isd_ratio': 2.5, 'nearest_site_isd_ratio': .4}
@@ -684,7 +686,8 @@ def test_the_evidence_shows_the_radio_of_each_source_on_its_own_line():
         'Provider description: E2E Trace Required · Packet Loss · No answer to Hello Message · IPADDR=3.5.245.241',
         'Radio (Ericsson RCA, before the failure): LTE PCell RSRP −82.8 dBm, SINR 5.24 dB, UE Tx Power −13 dBm',
         'Call average (provider comment): ENDC-5G mean RSRP −71.54 dBm, mean SINR 6.77 dB (RSRP ≤ −115 dBm in 0 %, SINR ≤ 0 dB in '
-        '12 % of the samples) · ENDC-4G mean RSRP −80.2 dBm, mean SINR 4.1 dB (RSRP ≤ −115 dBm in 1 %, SINR ≤ 0 dB in 20 % of the samples)']
+        '12 % of the samples) · ENDC-4G mean RSRP −80.2 dBm, mean SINR 4.1 dB (RSRP ≤ −115 dBm in 1 %, SINR ≤ 0 dB in 20 % of the samples)',
+        'Confidence: Low, only descriptions of the failure decided it.']
     # Both sides: the worst radio of each technology, the highest power; no value of a side without measurements.
     assert nq_dta_rca.ericsson_inputs('A: NR PCell RSRP=-110.0 dBm < RSRP_Low=-107 dBm; no NCell found. | B: LTE PCell RSRP=-90.8 dBm, '
                                       'SINR=5.25, TxPower=nan; none matched. | C: Anchor Access = GSM; no radio') == {
@@ -851,3 +854,61 @@ def test_workspaces_with_rules_of_their_own_take_the_weak_coverage_of_the_sides(
     by_key = {rule['key']: rule for rule in loaded}
     assert by_key['side-lte-dominance']['conditions'] == next(rule for rule in defaults if rule['key'] == 'side-lte-dominance')['conditions']
     assert by_key['peer-nr-interference']['conditions'] == [{'input': 'peer_nr_sinr', 'op': 'lt', 'value': -2}]
+
+
+def test_the_confidence_tells_whether_the_radio_confirms_the_root_cause():
+    weak = {'lte_rsrp': -116.0, 'lte_sinr': 4.0}
+    # A coverage failure the other operators had too, or at a place always weak, is confirmed; alone it is not.
+    shared = evaluate({}, {**weak, 'around_operators': 3, 'around_failed': 2, 'shared_failure': 'Yes', 'around_note': 'Tests around: …'})
+    assert (shared['category'], shared['confidence'], shared['shared_failure']) == ('Coverage', 'High', 'Yes')
+    assert shared['evidence'].endswith('\nTests around: …\nConfidence: High, the radio confirms it: the other operators failed there too.')
+    place = evaluate({}, {**weak, 'area_tests': 12, 'area_lte_rsrp': -113.0, 'area_lte_sinr': 3.0})
+    assert place['confidence'] == 'High' and 'a weak place (LTE RSRP median −113 dBm at other times)' in place['evidence']
+    # Too few tests at the place tell nothing.
+    assert evaluate({}, {**weak, 'area_tests': 3, 'area_lte_rsrp': -113.0})['confidence'] == 'Medium'
+    # Interference is confirmed by a SINR below 0 dB at the failure or at the place.
+    assert evaluate({}, {'lte_tx_power': 23.0, 'lte_rsrp': -104.0, 'lte_sinr': -3.0})['confidence'] == 'High'
+    # Another root category: Medium when measurements decided it, Low when only descriptions did or no rule explains it.
+    dns = {'failure_classification': 'Protocol Problems', 'failure_category': 'DNS', 'failure_subcategory': 'No response from DNS'}
+    assert evaluate(dns, {'lte_rsrp': -85, 'lte_sinr': 12})['confidence'] == 'Low'
+    assert evaluate({}, {'lte_rsrp': -85, 'lte_sinr': 2, 'lte_bler': 30.0})['confidence'] == 'Medium'
+    assert evaluate({}, {})['confidence'] == 'Low'
+
+
+def shared_frame() -> pd.DataFrame:
+    """EE fails in a weak place where Vodafone and O2 fail at the same moment and Three completes; EE completed there on
+    other days; EE fails alone elsewhere."""
+    rows = [
+        ('0xS1', 'EE', 'Failed', '2026-09-01 10:00:00', 51.5000, -0.1200, -116.0, 4.0),
+        ('0xS2', 'Vodafone', 'Failed', '2026-09-01 10:01:00', 51.5010, -0.1205, -118.0, 3.0),
+        ('0xS3', 'O2', 'Dropped', '2026-09-01 10:00:30', 51.5005, -0.1195, -117.0, 2.0),
+        ('0xS4', 'Three', 'Completed', '2026-09-01 10:00:10', 51.5002, -0.1201, -100.0, 6.0),
+        ('0xS5', 'EE', 'Failed', '2026-09-02 15:00:00', 52.2000, -1.1000, -116.0, 4.0),
+        *((f'0xP{day}', 'EE', 'Completed', f'2026-09-{day:02d} 09:00:00', 51.5003, -0.1199, -114.0, 3.0) for day in range(3, 9)),
+    ]
+    return pd.DataFrame({
+        'JOIN_ID': [row[0] for row in rows], 'Session_ID_A': list(range(1, len(rows) + 1)), 'Operator': [row[1] for row in rows],
+        'Campaign': ['UK_Q3_2026'] * len(rows), 'Session_Type': ['CALL'] * len(rows), 'Call_Status': [row[2] for row in rows],
+        'status': [row[2] for row in rows], 'Call_Start_Time': [row[3] for row in rows], 'Technology': ['LTE'] * len(rows),
+        'Call_Start_Latitude_A': [row[4] for row in rows], 'Call_Start_Longitude_A': [row[5] for row in rows],
+        '4G_RSRP_Avg_A': [row[6] for row in rows], '4G_SINR_Avg_A': [row[7] for row in rows],
+    })
+
+
+def test_the_tests_around_tell_a_failure_shared_by_the_other_operators_and_how_the_place_is(client, tmp_path):
+    enable_module()
+    add_cdr(tmp_path, 'UK_Voice_Shared.xlsx', 'voice', shared_frame())
+    login(client)
+    calls = {call['join_id']: call for call in query(client)['calls']}
+    shared = detail(client, calls['0xS1'])
+    values = shared['values']
+    assert (values['dta_rca_category'], values['dta_rca_confidence'], values['shared_failure']) == ('Coverage', 'High', 'Yes')
+    assert ('Tests around: 2 of 3 other operators failed too within 2 min and 500 m (shared failure) · 6 tests of the operator '
+            'within 300 m at other times: LTE RSRP median −114 dBm, LTE SINR median 3 dB') in values['dta_rca_evidence']
+    source = next(item for item in shared['rca_recommendation']['sources'] if item['source'] == 'dta')
+    assert (source['confidence'], source['shared_failure']) == ('High', 'Yes')
+    # Alone, with no tests around: nothing confirms its coverage.
+    alone = detail(client, calls['0xS5'])['values']
+    assert (alone['dta_rca_confidence'], alone['shared_failure']) == ('Medium', '')
+    # Both are filters of the calls.
+    assert {call['join_id'] for call in query(client, filters={'fields': {'shared_failure': ['Yes']}})['calls']} == {'0xS1', '0xS2', '0xS3'}

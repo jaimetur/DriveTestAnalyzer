@@ -73,7 +73,7 @@ def test_new_workspaces_get_the_catalog_of_the_meeting_workbook(client, tmp_path
     # The 37 fields of the meeting workbook, with the Auto RCA fields, the Last Cell ID and Failure Comment of the CDR and
     # the fields of the analyses of the previous tool, of the DT Analyzer RCA and of the NQ Prioritization, each next to the
     # field it goes with in the Excel export.
-    assert len(fields) == 72
+    assert len(fields) == 74
     keys = [field['key'] for field in fields]
     # One Analyst (the user account, or the name of an analyst without account): the Asignee is gone (ticket #124).
     assert 'assignee' not in keys and next(field for field in fields if field['key'] == 'analyst')['source'] == 'tracking'
@@ -92,9 +92,9 @@ def test_new_workspaces_get_the_catalog_of_the_meeting_workbook(client, tmp_path
     assert [field['key'] for field in fields if field['section'] == 'analysis'][-3:] == ['description', 'findings', 'proposed_measure']
     assert [section['label'] for section in state['sections']][2] == 'Failure Details'
     # The DT Analyzer RCA comes first, then the NetCheck RCA before the Ericsson RCA.
-    assert [field['label'] for field in fields[:9]] == [
+    assert [field['label'] for field in fields[:11]] == [
         'DT Analyzer RCA Root Domain', 'DT Analyzer RCA Root Category', 'DT Analyzer RCA Root Cause', 'DT Analyzer RCA Rule',
-        'DT Analyzer RCA Evidence', 'NetCheck RCA Failure Classification', 'NetCheck RCA Suggested Category',
+        'DT Analyzer RCA Confidence', 'Shared Failure', 'DT Analyzer RCA Evidence', 'NetCheck RCA Failure Classification', 'NetCheck RCA Suggested Category',
         'NetCheck RCA Suggested Cause', 'Ericsson RCA Category A']
     by_key = {field['key']: field for field in fields}
     assert by_key['rca_suggested_cause']['source'] == 'rca' and by_key['rca_suggested_cause']['label'] == 'Ericsson RCA Suggested Cause'
@@ -654,7 +654,7 @@ def test_catalog_workbook_round_trip_and_the_meeting_layout(client, tmp_path):
     assert imported.status_code == 200, imported.text
     route = next(field for field in imported.json()['fields'] if field['label'] == 'Drive Route')
     assert [option['name'] for option in route['options']] == ['M25', 'A1'] and route['section'] == 'analysis' and route['in_table']
-    assert len(imported.json()['fields']) == 73
+    assert len(imported.json()['fields']) == 75
     # The workbook of the meeting: sections in the first row, fields in the second, values below.
     meeting = Workbook()
     sheet = meeting.active
@@ -758,7 +758,7 @@ def test_first_version_workspaces_move_to_the_analysis_center(client, tmp_path):
     assert [item['name'] for item in nq.list_options(repository)['statuses']][0] == 'Not Attended'
     # The workspace's field keeps its key and values and takes its place in the catalog.
     findings = next(field for field in nq.list_fields(repository) if field['label'] == 'Findings')
-    assert findings['key'] == 'findings' and findings['section'] == 'analysis' and len(nq.list_fields(repository)) == 72
+    assert findings['key'] == 'findings' and findings['section'] == 'analysis' and len(nq.list_fields(repository)) == 74
 
 
 def test_recommendation_engine_maps_each_source_onto_the_catalog():
@@ -1023,7 +1023,7 @@ def test_workspaces_before_the_ericsson_rca_name_get_netcheck_first(client, tmp_
     nq.ensure_nq_tables(repository)
     upgraded = nq.list_fields(repository)
     rca = [field['key'] for field in upgraded if field['section'] == 'rca']
-    assert rca[5:9] == ['netcheck_failure_classification', 'netcheck_suggested_category', 'netcheck_suggested_cause', 'auto_rca_category_a']
+    assert rca[7:11] == ['netcheck_failure_classification', 'netcheck_suggested_category', 'netcheck_suggested_cause', 'auto_rca_category_a']
     assert rca[-3:] == ['selected_root_category', 'selected_root_cause', 'selected_root_technology'] and len(upgraded) == len(fields)
     assert next(field for field in upgraded if field['key'] == 'auto_rca_category_a')['description'] == \
         'Root cause category of the A side found by the Ericsson RCA (imported by JOIN_ID).'
@@ -1042,8 +1042,8 @@ def test_workspaces_with_the_dt_analyzer_rca_after_the_others_get_it_first(clien
     repository.set_workspace_state(nq.ANALYSIS_CENTER_V30_STATE_KEY, '')
     nq.ensure_nq_tables(repository)
     rca = [field['key'] for field in nq.list_fields(repository) if field['section'] == 'rca']
-    assert rca[:6] == ['dta_rca_domain', 'dta_rca_category', 'dta_rca_cause', 'dta_rca_rule', 'dta_rca_evidence',
-                       'netcheck_failure_classification']
+    assert rca[:8] == ['dta_rca_domain', 'dta_rca_category', 'dta_rca_cause', 'dta_rca_rule', 'dta_rca_confidence',
+                       'shared_failure', 'dta_rca_evidence', 'netcheck_failure_classification']
     assert rca[-3:] == ['selected_root_category', 'selected_root_cause', 'selected_root_technology'] and len(nq.list_fields(repository)) == len(fields)
 
 

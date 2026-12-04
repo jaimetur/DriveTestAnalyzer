@@ -5926,6 +5926,19 @@
       if (source.source === 'dta') {
         // Its values are those of the catalog: the rule that found them (or what the analysts decided for its pattern) and why.
         if (source.learned) title.append(node('span', 'Learned from the analysts', 'nq-muted'));
+        // How far the data confirms it (its evidence tells why) and a failure the other operators had there too.
+        const confidenceField = state.fields.find((field) => field.source === 'dta' && field.source_ref === 'dta_confidence');
+        if (source.confidence && !source.learned) {
+          const level = node('span', `${source.confidence} confidence`, 'nq-pill nq-source-confidence');
+          paintPill(level, confidenceField ? optionColorOf(confidenceField, source.confidence) : '');
+          level.title = 'How far the data confirms this root cause: the last line of its evidence tells why';
+          title.append(level);
+        }
+        if (source.shared_failure === 'Yes') {
+          const shared = node('span', 'Shared failure', 'nq-pill nq-source-shared');
+          shared.title = 'At least half of the other operators tested at the same moment and place failed too';
+          title.append(shared);
+        }
         if (source.raw_category) item.append(node('p', `Rule: ${source.raw_category}`, 'nq-source-raw'));
       } else if (source.raw_category || source.raw_cause) {
         item.append(node('p', [source.raw_category, source.raw_cause].filter(Boolean).join(' → '), 'nq-source-raw'));

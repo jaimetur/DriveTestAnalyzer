@@ -925,7 +925,7 @@ The 37 fields of the meeting workbook and those of the analyses of the previous 
 
 | Section | Fields |
 | --- | --- |
-| **RCA** | DT Analyzer RCA Root Domain, Root Category, Root Cause, Rule and Evidence; NetCheck RCA Failure Classification, Suggested Category and Suggested Cause; Ericsson RCA Category A, Subcategory A, Category B, Subcategory B, Initial Category, Initial Subcategory, Suggested Category, Suggested Cause and Evidence; then Initial Root Category, Initial Root Cause, Selected Root Category, Selected Root Cause and Selected Root Technology. |
+| **RCA** | DT Analyzer RCA Root Domain, Root Category, Root Cause, Rule, Confidence, Shared Failure and Evidence; NetCheck RCA Failure Classification, Suggested Category and Suggested Cause; Ericsson RCA Category A, Subcategory A, Category B, Subcategory B, Initial Category, Initial Subcategory, Suggested Category, Suggested Cause and Evidence; then Initial Root Category, Initial Root Cause, Selected Root Category, Selected Root Cause and Selected Root Technology. |
 | **General** | NQ Call Status; Priority (P1 to P8, from red to grey as the queues and steps, filled by the [strategy](#strategies) while nobody chooses it); the [NQ Prioritization](#nq-prioritization) values (Prioritization, Prioritization Rule, Prioritization Queue, Expected Gain, Scoring Impact, Scoring Points Lost, Scoring KPIs Lost, Repeated Issue, Repetitions, Repeated Campaigns, Repetition Place, Hotspot ID, Time-Window ID, Cluster ID; Prioritization, Scoring Impact and Repeated Issue are Summary breakdowns); Team Responsible, Analyst, Reviewer, Unique ID, Date last modification, Comments. |
 | **Failure Details** | Session Type, Failed Party (MOC/MTC) (UE1/UE2), Host Network when Failure, Last Cell ID, Serving Cell when Failure (proposing the Last Cell ID), Band when Failure, Vendor 1 when Failure, Vendor 2 when Failure (the second vendor when two are involved), Failure Comment. |
 | **Analysis** | Analysis Status, Tunnel Failure, Needed Technology, Failure Latitude, Failure Longitude, Problem Location, Solution Location, Polygon Area, Description, Findings, Proposed Measure. |
@@ -1046,7 +1046,7 @@ Every call gets a recommended Root Category, Root Cause and Root Technology, mer
 | **DT Analyzer RCA** | 2 | The Root Category and Cause the [DT Analyzer RCA](#dt-analyzer-rca) finds; its card shows the rule and evidence. A call only **Not identified** explains gets no proposal from it. |
 | **Comments** | 1 | The comments of the call, when the CDR leaves the root cause unresolved. |
 
-The category with most weight wins (NetCheck first when it ties with the previous decisions), then the best cause and technology among the sources that agree on it. The confidence is **high** when two or more sources agree, **medium** when only NetCheck, the previous decisions or the DT Analyzer RCA propose it, **low** otherwise.
+The category with most weight wins (NetCheck first when it ties with the previous decisions), then the best cause and technology among the sources that agree on it. The confidence is **high** when two or more sources agree; when the DT Analyzer RCA alone proposes it, its own [confidence](#confidence-and-shared-failures); **medium** when only NetCheck or the previous decisions propose it; **low** otherwise.
 
 > [!NOTE]
 > The recommendation shows in the table, the RCA tab and the Excel export. **Accept** (one call) or **Accept recommendations** (selected calls) sets it; the analysts can also use one source or any other value, and their choices teach the next recommendations.
@@ -1068,6 +1068,7 @@ It reads every call through the field profile of the CDR type of the workspace, 
 | Layer3 Logs | For a call with a session in the [Layer3 Logs](workspace-management.md#layer3-logs) (by `JOIN_ID`, both UEs of a voice call), worked out once when the log is imported: the LTE and NR PCell RSRP and SINR in its last 5 seconds (**at the failure**) and their minimum, the RAN Configuration at the failure; in its last 10 seconds its RRC re-establishments, SCG failures, handover attempts, inter-RAT moves (IRAT, redirections) and RRC releases, LTE and NR BLER, UE Tx Power samples reaching 22 dBm, how far a neighbour of the serving channel rose above the serving cell (and for how many seconds by 3 dB or more); the rejects of its signalling, its worst **SIP error** (from 400, leaving out 401, 407, 487 and 489 of a normal call or registration), the records without measurements and the **signalling before the failure** (events and L3 messages of its last 10 seconds). The counts of the two UEs add up and the worst radio is kept; each UE's radio is also kept for the failed side and the evidence. |
 | Ericsson RCA | For a call with [Ericsson RCA results](#ericsson-rca-results) (by `JOIN_ID`): the LTE and NR PCell RSRP and SINR, the UE Tx Power and how far a stronger neighbour was above the PCell (*RSRP diff*) it measured before the failure, read from its evidence (*LTE PCell RSRP=-82.8 dBm, SINR=5.24, TxPower=-13.0*); with both sides, the worst (lowest RSRP and SINR, highest power and neighbour), each side also kept for the failed side and the evidence. |
 | KPIs | Throughput (Mbit/s), service access time (s), DNS time (ms) and success (%), TCP round-trip time (ms), packet loss (%), latency (ms), call setup time (s), duration (s), speech quality (MOS), RTP packet loss (%) and jitter (ms). |
+| Tests around | The other operators tested at the same moment and place, how many failed too and whether the failure is **shared**, and the tests of the operator at the same place at other times with their median LTE RSRP and SINR; see [Confidence and shared failures](#confidence-and-shared-failures). |
 
 The calls are calculated when indexed, and again when its rules, the [Root Cause Catalog](#root-cause-catalog), the Network Inventory or the [Serving Networks](workspace-config.md#serving-networks) change; importing or deleting Ericsson RCA results calculates their calls again, and a log imported, processed again or deleted those of its campaign.
 
@@ -1080,6 +1081,8 @@ The **evidence** of each call has a line per subject, so the values of each sour
 | Radio | The radio before the failure of each source, a line each, the most precise first: the Layer3 Log at the failure (*Radio (Layer3 Log, at the failure): LTE PCell RSRP −82.79 dBm, SINR 5.24 dB · NR PCell RSRP −74.2 dBm, SINR 6.6 dB, UE Tx Power (maximum) −10 dBm*), else the Ericsson RCA (*Radio (Ericsson RCA, before the failure): …*). With both sides measured, or a known failed side, each side apart and the failed one marked (*A (failed side): LTE PCell RSRP −108.5 dBm; neighbour 15.5 dB above the PCell \| B: NR PCell RSRP −105.8 dBm, SINR −0.8 dB*). |
 | Call average | The averages of the whole call: those of the provider's failure comment, each technology apart (*ENDC-5G mean RSRP −71.54 dBm, mean SINR 6.77 dB (RSRP ≤ −115 dBm in 0 %, SINR ≤ 0 dB in 12 % of the samples)*), else the CDR's LTE and NR averages. |
 | Network and logs | The sites around the call and what the Layer3 Logs show before the failure (*Layer3 Logs: 5G EN-DC - SCG Failure NR SCG 2.1 s before the end on PCI 997*), when the rule read them (the logs also when it read the radio of the sides). |
+| Tests around | Always, when there are tests around: *Tests around: 2 of 3 other operators failed too within 2 min and 500 m (shared failure) · 6 tests of the operator within 300 m at other times: LTE RSRP median −114 dBm, LTE SINR median 3 dB*. |
+| Confidence | Always last: the [confidence](#confidence-and-shared-failures) and why (*Confidence: High, the radio confirms it: the other operators failed there too; a weak place (LTE RSRP median −114 dBm at other times).*). |
 
 In the RCA tab, the evidence of the DT Analyzer RCA and of the Ericsson RCA shows a bullet per subject and each side (**UE A**, the caller, MO; **UE B**, the called side, MT) in an indented block, the failed one marked **Failed side**.
 
@@ -1106,6 +1109,26 @@ With a Network Inventory of the networks that serve the operator of the call ([S
 - **Coverage hole:** the nearest serving site in service is at least **1.5 times its own ISD** away, with weak coverage (RSRP below −110 dBm) or no radio measured: no cell covers the place.
 - **PCI collision:** a cell within 2 km has the technology, PCI and channel of a cell of the call, with interference.
 - **Cells out of service:** cells of the sites of the call are locked, halted or disabled in the inventory, with weak coverage or interference.
+
+#### Confidence and shared failures
+
+The DT Analyzer RCA looks at the **tests around** each call, read from the located tests of the CDRs that hold the latest version of their calls (only data of the CDRs, no third-party RCA):
+
+- **The same moment:** the tests of the other operators in the same campaign, NR Mode and CDR type within **2 minutes** and **500 m** of the call (the same car). When at least **half** of those operators failed too, the failure is **shared**: a hole every operator has, not a problem of the operator alone.
+- **The place at other times:** the tests of the same operator within **300 m**, any campaign, except those of its own campaign within 2 minutes of the call. From **5 tests**, their median LTE RSRP tells a **weak place** (below −110 dBm) and their median LTE SINR an **interfered place** (below 0 dB).
+
+Every result then has a **confidence**, how far the data confirms it:
+
+| Confidence | When |
+| --- | --- |
+| **High** | A **Coverage** root category that the other operators failed at too, at a weak place, or with a SINR below 0 dB at the failure or at the place; an **Interference** one with a SINR below 0 dB at the failure or at the place. |
+| **Medium** | A Coverage or Interference root category nothing in the radio of the call or around it confirms, or another root category that measurements of the call decided (a number condition of its rule held). |
+| **Low** | Another root category that only descriptions decided (the provider's description, the events or the technologies), or a call no rule explains (**Not identified**). |
+| **Learned** | The root cause comes from the analysts ([Learn from the decisions of the analysts](#dt-analyzer-rca-rules)). |
+
+- **Where:** **DT Analyzer RCA Confidence** and **Shared Failure** are fields of the RCA section (filters, columns, the call panel and the Excel export); the card of the DT Analyzer RCA in the RCA tab shows its confidence and a **Shared failure** label; the last lines of the evidence say why.
+- **Why it matters:** on the UK calls the analysts decided, the Coverage and Interference results the radio confirms matched their choice about 7 times in 10, those nothing confirms about 4 in 10. A shared failure does not lose ground against the other operators: it helps to [prioritize](#nq-prioritization).
+- **Rules:** the tests around are also values the [rules](#dt-analyzer-rca-rules) can read (**Tests around** group); no default rule reads them.
 
 #### Lack of resources
 

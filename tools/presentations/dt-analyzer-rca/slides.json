@@ -76,7 +76,7 @@
       "image": "slide-11.png",
       "section": "Results",
       "title": "Every call says why",
-      "notes": "Each call gets its root domain, Root Category and Root Cause on the catalog of the workspace, the rule and the evidence, a line per subject: the values that met the rule, the provider description, the radio before the failure from each source, the Layer3 Log of the call first and then the Ericsson RCA, each side (UE A, UE B) apart and the averages of the whole call, and, for the rules of the network around the call, the serving and nearest sites it read. They show in the Root Cause Sources and Root Cause Analysis panels, the RCA tab of the call and every export."
+      "notes": "Each call gets its root domain, Root Category and Root Cause on the catalog of the workspace, the rule and the evidence, a line per subject: the values that met the rule, the provider description, the radio before the failure from each source, the Layer3 Log of the call first and then the Ericsson RCA, each side (UE A, UE B) apart and the averages of the whole call, and, for the rules of the network around the call, the serving and nearest sites it read; then the tests around the call (the other operators that failed at the same moment and place, a shared failure, and the radio of the operator there at other times) and its confidence: High when the radio confirms a Coverage or Interference root cause, Medium when nothing confirms it, Low when only descriptions decided it. They show in the Root Cause Sources and Root Cause Analysis panels, the RCA tab of the call and every export."
     },
     {
       "id": "learning",

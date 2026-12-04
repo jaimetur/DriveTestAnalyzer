@@ -8,7 +8,8 @@ radio of LTE and NR on both sides (RSRP, RSRQ, SINR, BLER, transmit power and th
 (handovers, ping-pongs and the technologies it used) and its KPIs (throughput, access, DNS and TCP times, packet loss,
 latency, setup time, speech quality and RTP). The Network Inventory adds the network around it (ran_context): how far
 its serving site was against the inter-site distance (ISD) of that site, the nearest site, PCI collisions and cells out
-of service on its sites.
+of service on its sites. The tests around the call (nq_tests_around) tell whether the other operators tested at the
+same moment and place failed too (a shared failure) and how the radio of the operator is there at other times.
 
 Ordered rules decide: the first enabled rule of the service of the call whose conditions hold (all of them, or any of
 them) gives its Root Category and Root Cause on the Root Cause Catalog of the workspace, their root domain and the
@@ -18,7 +19,9 @@ overshooting and PCI collisions before the plain coverage and interference), its
 interference the provider reports, then the failures the provider reports outside the radio (identity, core, IMS,
 paging, authentication and radio link failures), which a poor radio brings about more often than it causes, then the
 service once the radio is not the cause (a cell short of resource blocks first), and a last rule for the calls none of
-them explains. Admins edit them per workspace (order, conditions,
+them explains. Each result has a confidence: High when the radio of the call or around it confirms a Coverage or
+Interference root category, Medium when nothing confirms it or measurements decided another one, Low when only
+descriptions decided it (and for the calls no rule explains). Admins edit them per workspace (order, conditions,
 thresholds, category and cause); they travel with the NQ Calls configuration (export, import, transfers and backups).
 
 non_qualified_calls stores the inputs of every indexed call and calculates the results when the calls are indexed and
@@ -33,7 +36,7 @@ from typing import Any
 
 from src.modules.nq.nq_catalog import canonical_technology, keyword_found, keywords, normalized_text, technology_of
 
-ENGINE_VERSION = 11
+ENGINE_VERSION = 12
 SOURCE_LABEL = 'DT Analyzer RCA'
 RULES_STATE_KEY = 'nq_dta_rca_rules'
 FINGERPRINT_STATE_KEY = 'nq_dta_rca_fingerprint'
@@ -160,6 +163,14 @@ INPUTS: dict[str, tuple[str, str, str, str]] = {
            ('tx_power', ('UE Tx Power', 'number', 'dBm')),
            ('lte_neighbour_delta', ('Strongest LTE neighbour above the PCell', 'number', 'dB')),
            ('nr_neighbour_delta', ('Strongest NR neighbour above the PCell', 'number', 'dB')))},
+    # The tests around the call (nq_tests_around): of the other operators at the same moment and place (the same car), and
+    # of the same operator at the same place at other times.
+    'around_operators': ('Other operators tested at the same moment and place', 'number', '', 'Tests around'),
+    'around_failed': ('Other operators that failed at the same moment and place', 'number', '', 'Tests around'),
+    'shared_failure': ('Failure shared by the other operators (Yes, No)', 'text', '', 'Tests around'),
+    'area_tests': ('Tests of the operator at the same place at other times', 'number', '', 'Tests around'),
+    'area_lte_rsrp': ('LTE RSRP of the operator at the same place (median)', 'number', 'dBm', 'Tests around'),
+    'area_lte_sinr': ('LTE SINR of the operator at the same place (median)', 'number', 'dB', 'Tests around'),
 }
 # The inputs that are indexed fields of the call, and the failure fields its description joins (with two CDR inputs).
 CALL_INPUTS = ('result', 'test_name', 'technology', 'direction', 'environment', 'failure_phase', 'failure_technology')
@@ -180,6 +191,17 @@ SIDE_INPUTS = tuple(key for key in INPUTS if key.startswith(('side_', 'peer_')))
 CONTEXT_INPUTS = ('ping_pong', 'serving_distance', 'serving_isd', 'serving_isd_ratio', 'nearest_site_distance',
                   'nearest_site_isd_ratio', 'pci_collisions', 'cells_out_of_service')
 NETWORK_NOTE = 'network_note'
+# The inputs of the tests around the call, which non_qualified_calls adds (nq_tests_around); an ``around_note`` tells what
+# they show, for the evidence of every result.
+AROUND_INPUTS = ('around_operators', 'around_failed', 'shared_failure', 'area_tests', 'area_lte_rsrp', 'area_lte_sinr')
+AROUND_NOTE = 'around_note'
+# The confidence of a result (see confidence): the radio of the call or around it confirms its Coverage or Interference
+# root category (High), nothing confirms it or measurements decided another root category (Medium), only descriptions
+# decided it (Low); a result learned from the analysts is Learned.
+CONFIDENCE_HIGH, CONFIDENCE_MEDIUM, CONFIDENCE_LOW, CONFIDENCE_LEARNED = 'High', 'Medium', 'Low', 'Learned'
+# A place is weak below this median LTE RSRP of the operator (dBm), and is read from this number of its tests on.
+WEAK_AREA_RSRP = -110.0
+AREA_MIN_TESTS = 5
 # Values read from the CDR that are no input themselves: the resource blocks and the bandwidth of the primary carriers (for
 # the share used), and the cells of the call with their PCIs and where it ended (read through the Map fields of the profile).
 RB_SOURCES = ('lte_dl_rbs', 'lte_dl_bandwidth', 'nr_dl_rbs', 'nr_dl_bandwidth', 'nr_dl_band')
@@ -203,7 +225,7 @@ _SIDE_NAMES = {'a': 'A', 'mo': 'A', 'b': 'B', 'mt': 'B'}
 # The inputs read from the CDR (the profile lists their columns).
 CDR_INPUTS = tuple(key for key in (*INPUTS, *FAILURE_TEXT_INPUTS, *RB_SOURCES)
                    if key not in CALL_INPUTS and key not in DERIVED_INPUTS and key not in CONTEXT_INPUTS and key not in L3_INPUTS
-                   and key not in ERICSSON_INPUTS and key not in SIDE_INPUTS)
+                   and key not in ERICSSON_INPUTS and key not in SIDE_INPUTS and key not in AROUND_INPUTS)
 OPERATORS = {
     'lt': '<', 'le': '≤', 'gt': '>', 'ge': '≥', 'eq': '=', 'ne': '≠',
     'contains': 'contains', 'not_contains': 'does not contain', 'empty': 'is empty', 'not_empty': 'is not empty',
@@ -1382,6 +1404,45 @@ def _evidence(condition: dict[str, Any], kind: str, expected: Any, value: Any, s
     return f"{label} “{text or '—'}” ({OPERATORS[condition['op']]} {condition['value']})"
 
 
+def radio_support(category: str, inputs: dict[str, Any], sinr: float | None) -> list[str]:
+    """What in the radio of the call or around it confirms a Coverage or Interference root category: a Coverage the other
+    operators failed at too or at a weak place, either of them with a SINR below 0 dB at the failure or at the place."""
+    name = normalized_text(category)
+    coverage, interference = 'coverage' in name, 'interference' in name
+    if not coverage and not interference:
+        return []
+    place = (_number(inputs.get('area_tests')) or 0) >= AREA_MIN_TESTS
+    rsrp = _number(inputs.get('area_lte_rsrp')) if place else None
+    place_sinr = _number(inputs.get('area_lte_sinr')) if place else None
+    found = []
+    if coverage and inputs.get('shared_failure') == 'Yes':
+        found.append('the other operators failed there too')
+    if coverage and rsrp is not None and rsrp < WEAK_AREA_RSRP:
+        found.append(f'a weak place (LTE RSRP median {_shown(rsrp)} dBm at other times)')
+    if sinr is not None and sinr < 0:
+        found.append(f'SINR {_shown(sinr)} dB at the failure')
+    if place_sinr is not None and place_sinr < 0:
+        found.append(f'an interfered place (LTE SINR median {_shown(place_sinr)} dB at other times)')
+    return found
+
+
+def confidence(rule_key: str, category: str, measured: bool, inputs: dict[str, Any], sinr: float | None) -> tuple[str, str]:
+    """The confidence of a result and why: High when the radio confirms its Coverage or Interference root category
+    (radio_support), Medium when nothing confirms it or when measurements (a number condition) decided another root
+    category, Low when only descriptions (the provider's, events, technologies) decided it or no rule explains the call."""
+    if rule_key == NOT_IDENTIFIED_KEY:
+        return CONFIDENCE_LOW, 'no rule explains the failure'
+    name = normalized_text(category)
+    if 'coverage' in name or 'interference' in name:
+        support = radio_support(category, inputs, sinr)
+        if support:
+            return CONFIDENCE_HIGH, 'the radio confirms it: ' + '; '.join(support)
+        return CONFIDENCE_MEDIUM, 'nothing in the radio of the call or around it confirms it'
+    if measured:
+        return CONFIDENCE_MEDIUM, 'measurements of the call decided it'
+    return CONFIDENCE_LOW, 'only descriptions of the failure decided it'
+
+
 def evaluate(compiled: list[dict[str, Any]], call: Any, inputs: dict[str, Any]) -> dict[str, str] | None:
     """The result of the first rule of the service of the call whose conditions hold, with the evidence; None when no
     rule takes the call."""
@@ -1459,6 +1520,7 @@ def evaluate(compiled: list[dict[str, Any]], call: Any, inputs: dict[str, Any]) 
         if entry['services'] and service not in entry['services']:
             continue
         held = []
+        measured = False
         for condition, kind, expected in entry['conditions']:
             value = value_of(condition['input'])
             if kind == 'number' and condition['op'] not in {'empty', 'not_empty'}:
@@ -1469,6 +1531,7 @@ def evaluate(compiled: list[dict[str, Any]], call: Any, inputs: dict[str, Any]) 
                 holds = _holds(condition, kind, expected, value)
             if holds:
                 held.append(_evidence(condition, kind, expected, value, sources.get(condition['input'], '')))
+                measured = measured or (kind == 'number' and condition['op'] not in _VALUELESS)
             elif entry['all']:
                 break
         else:
@@ -1488,7 +1551,12 @@ def evaluate(compiled: list[dict[str, Any]], call: Any, inputs: dict[str, Any]) 
                 lines.append(str(inputs[NETWORK_NOTE]))
             if inputs.get(L3_NOTE) and read & {*L3_INPUTS, *SIDE_INPUTS}:
                 lines.append(str(inputs[L3_NOTE]))
-            evidence = '\n'.join(line for line in lines if line)
+            # What the tests around show and the confidence of the result, for every result (kept whole: the lines
+            # before them are shortened when the evidence is too long).
+            level, reason = confidence(rule['key'], entry['result'].get('category', ''), measured, inputs, value_of('radio_sinr'))
+            tail = '\n'.join(line for line in (str(inputs.get(AROUND_NOTE) or ''), f'Confidence: {level}, {reason}.') if line)
+            body = '\n'.join(line for line in lines if line)
+            evidence = f"{body[:max(MAX_EVIDENCE - len(tail) - 1, 0)]}\n{tail}"[:MAX_EVIDENCE]
             # The technology of the rule, else that of the radio measured at the failure (the RSRP the rules read: of the
             # Layer3 Log, the Ericsson RCA or the CDR), else the most recent one the call failed in.
             technology = entry.get('technology')
@@ -1496,5 +1564,6 @@ def evaluate(compiled: list[dict[str, Any]], call: Any, inputs: dict[str, Any]) 
                 technology = canonical_technology(sources.get('radio_rsrp', '').split(',')[0])
             technology = technology or technology_of(value_of('radio_technology'))
             return {'rule': rule['name'], 'rule_key': rule['key'], **entry['result'], 'technology': technology,
-                    'evidence': evidence[:MAX_EVIDENCE]}
+                    'evidence': evidence, 'confidence': level,
+                    'shared_failure': str(inputs.get('shared_failure') or '')}
     return None

@@ -69,7 +69,8 @@ from src.modules.nq.nq_catalog import (
     normalized_text as _normalized_text,
 )
 from src.modules.nq import nq_app_events
-from src.modules.nq import nq_analyses, nq_analyses_rules, nq_call_map, nq_dta_rca, nq_map_levels, nq_prioritization, nq_rca, nq_root_migration
+from src.modules.nq import (nq_analyses, nq_analyses_rules, nq_call_map, nq_dta_rca, nq_map_levels, nq_prioritization, nq_rca,
+                            nq_root_migration, nq_tests_around)
 from src.modules.nq.non_qualified_calls_visuals import series_colours
 
 logger = logging.getLogger(__name__)
@@ -365,6 +366,10 @@ ANALYSIS_CENTER_V52_STATE_KEY = 'nq_analysis_center_v52'
 ANALYSIS_CENTER_V53_STATE_KEY = 'nq_analysis_center_v53'
 # Version 11 of the DT Analyzer RCA (ticket #226): its default rules moved, added and changed in the rules of a workspace.
 ANALYSIS_CENTER_V54_STATE_KEY = 'nq_analysis_center_v54'
+# Version 12 of the DT Analyzer RCA: the confidence of its result and whether the failure was shared by the other operators,
+# fields of every workspace.
+ANALYSIS_CENTER_V55_STATE_KEY = 'nq_analysis_center_v55'
+V55_FIELD_KEYS = {'dta_rca_confidence', 'shared_failure'}
 V53_SHOWN_COLUMNS = ('repeated_issue',)
 V50_FORMER_CLOSED_RULES = (
     {'status': 'Closed', 'conditions': [{'field': 'implementation_status', 'op': 'in', 'values': ['Implemented']}]},
@@ -389,7 +394,7 @@ DTA_ERICSSON_STATE_KEY = 'nq_dta_rca_ericsson'
 DTA_ERICSSON_MAX_PENDING = 900
 # Set once the tables and columns of this version exist, so the requests check the schema without writing.
 SCHEMA_STATE_KEY = 'nq_calls_schema'
-SCHEMA_VERSION = '2026-12-03.1'
+SCHEMA_VERSION = '2026-12-04.1'
 # Set once the calls removed in a newer CDR were worked out for the calls indexed before them (ticket #211).
 REMOVED_STATE_KEY = 'nq_removed_calls'
 # Indexed call fields that the suggestion rule can read, with their labels.
@@ -729,6 +734,8 @@ CREATE TABLE IF NOT EXISTS {NQ_DTA_RESULTS_TABLE} (
     cause TEXT NOT NULL DEFAULT '',
     evidence TEXT NOT NULL DEFAULT '',
     technology TEXT NOT NULL DEFAULT '',
+    confidence TEXT NOT NULL DEFAULT '',
+    shared_failure TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (dataset_id, source_row_id)
 );
 -- The root causes the DT Analyzer RCA learns from the decisions of the analysts (only while it learns), for the rows whose
@@ -894,6 +901,12 @@ def ensure_nq_tables(task_repository: Any) -> None:
             # The technology of the root cause (ticket #139); the rows are calculated again (engine 10).
             connection.execute(f"ALTER TABLE {NQ_DTA_RESULTS_TABLE} ADD COLUMN technology TEXT NOT NULL DEFAULT ''")
             connection.execute('DELETE FROM workspace_state WHERE key = ?', (nq_dta_rca.FINGERPRINT_STATE_KEY,))
+        for column in ('confidence', 'shared_failure'):
+            if dta_results and column not in dta_results:
+                # The confidence of the result and whether the other operators failed there too (engine 12); the rows are
+                # calculated again.
+                connection.execute(f"ALTER TABLE {NQ_DTA_RESULTS_TABLE} ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+                connection.execute('DELETE FROM workspace_state WHERE key = ?', (nq_dta_rca.FINGERPRINT_STATE_KEY,))
         # The root category each root cause is mapped to.
         catalog_columns = _columns_of(connection, NQ_ROOT_CATALOG_TABLE)
         if catalog_columns and 'category' not in catalog_columns:
@@ -1138,6 +1151,12 @@ def ensure_nq_tables(task_repository: Any) -> None:
         nq_dta_rca.add_new_default_rules(task_repository, 11)
         nq_dta_rca.renew_changed_default_rules(task_repository, 11)
         task_repository.set_workspace_state(ANALYSIS_CENTER_V54_STATE_KEY, '1')
+    if not task_repository.get_workspace_state(ANALYSIS_CENTER_V55_STATE_KEY):
+        fields = list_fields(task_repository)
+        if _add_default_fields(fields, V55_FIELD_KEYS):
+            _store_fields(task_repository, nq_catalog.normalize_fields(fields, {field['key']: field for field in list_fields(task_repository)},
+                                                                       CATALOG_CALL_FIELDS))
+        task_repository.set_workspace_state(ANALYSIS_CENTER_V55_STATE_KEY, '1')
     task_repository.set_workspace_state(SCHEMA_STATE_KEY, SCHEMA_VERSION)
 
 
@@ -4340,6 +4359,10 @@ def _read_fields(task_repository: Any) -> list[dict[str, Any]]:
         for field in priority:
             field['type'] = nq_catalog.PRIORITY_TYPES.get(field['source_ref'], field['type'])
             field['options'] = nq_catalog.priority_options(field['source_ref'], names)
+    # The lists of the DT Analyzer RCA (its confidence) take their values from it.
+    for field in fields:
+        if field['source'] == 'dta' and field['type'] == 'list':
+            field['options'] = nq_catalog.dta_options(field['source_ref'])
     return fields
 
 
@@ -5728,16 +5751,18 @@ def _latest_ready(task_repository: Any, maps: dict[str, str]) -> bool:
 # DT Analyzer RCA (see nq_dta_rca)
 # ---------------------------------------------------------------------------
 # The columns of an indexed row its rules read, besides its inputs.
-_DTA_COLUMNS = ('dataset_id', 'source_row_id', 'service', 'operator', 'latitude', 'longitude', 'cell_id', 'campaign', 'join_id',
+_DTA_COLUMNS = ('dataset_id', 'source_row_id', 'service', 'operator', 'latitude', 'longitude', 'cell_id', 'campaign', 'join_id', 'start_time',
                 *nq_dta_rca.CALL_INPUTS, *nq_dta_rca.FAILURE_TEXT_FIELDS, 'rca_inputs_json')
 # The result of the row of a call, as the calls query reads it (``s`` the call row): what it learned from the analysts,
 # else what its rule gives.
 DTA_JSON_SQL = (f"COALESCE((SELECT json_object('dta_domain', l.domain, 'dta_category', l.category, 'dta_cause', l.cause, "
-                f"'dta_rule', d.rule, 'dta_rule_key', d.rule_key, 'dta_evidence', l.evidence, 'dta_technology', d.technology, 'dta_learned', 'Yes') "
+                f"'dta_rule', d.rule, 'dta_rule_key', d.rule_key, 'dta_evidence', l.evidence, 'dta_technology', d.technology, 'dta_learned', 'Yes', "
+                f"'dta_confidence', '{nq_dta_rca.CONFIDENCE_LEARNED}', 'dta_shared_failure', d.shared_failure) "
                 f"FROM {NQ_DTA_LEARNED_TABLE} l JOIN {NQ_DTA_RESULTS_TABLE} d ON d.dataset_id = l.dataset_id AND d.source_row_id = l.source_row_id "
                 "WHERE l.dataset_id = s.dataset_id AND l.source_row_id = s.source_row_id), "
                 f"(SELECT json_object('dta_domain', d.domain, 'dta_category', d.category, 'dta_cause', d.cause, "
-                f"'dta_rule', d.rule, 'dta_rule_key', d.rule_key, 'dta_evidence', d.evidence, 'dta_technology', d.technology) "
+                f"'dta_rule', d.rule, 'dta_rule_key', d.rule_key, 'dta_evidence', d.evidence, 'dta_technology', d.technology, "
+                f"'dta_confidence', d.confidence, 'dta_shared_failure', d.shared_failure) "
                 f"FROM {NQ_DTA_RESULTS_TABLE} d "
                 "WHERE d.dataset_id = s.dataset_id AND d.source_row_id = s.source_row_id), '{}')")
 
@@ -5862,6 +5887,12 @@ def _refresh_dta_rca(task_repository: Any, *, force: bool = False) -> int:
     logged = l3_dt_logs.rca_inputs(task_repository, [row['join_id'] for row in rows if row['join_id']]) if logs else {}
     # The radio the Ericsson RCA of each call measured in its logs, by its JOIN_ID.
     measured = _ericsson_rca_inputs(task_repository, [row['join_id'] for row in rows if row['join_id']])
+    # The tests around each call: the other operators at the same moment and place, the operator there at other times.
+    try:
+        around = nq_tests_around.tests_around(task_repository, rows)
+    except Exception:  # noqa: BLE001 - without the tests around, the rules read the rest of the call.
+        logger.warning('The tests around the NQ calls could not be read for the DT Analyzer RCA', exc_info=True)
+        around = {}
     results = []
     for row in rows:
         try:
@@ -5871,10 +5902,11 @@ def _refresh_dta_rca(task_repository: Any, *, force: bool = False) -> int:
         inputs.update(context.get((int(row['dataset_id']), int(row['source_row_id'])), {}))
         inputs.update(logged.get(str(row['join_id'] or '').strip().casefold(), {}))
         inputs.update(measured.get(str(row['join_id'] or '').strip().casefold(), {}))
+        inputs.update(around.get((int(row['dataset_id']), int(row['source_row_id'])), {}))
         found = nq_dta_rca.evaluate(compiled, row, inputs) or {}
         results.append((int(row['dataset_id']), int(row['source_row_id']), found.get('rule', ''), found.get('rule_key', ''),
                         found.get('domain', ''), found.get('category', ''), found.get('cause', ''), found.get('evidence', ''),
-                        found.get('technology', '')))
+                        found.get('technology', ''), found.get('confidence', ''), found.get('shared_failure', '')))
     with task_repository.connection() as connection:
         if everything:
             connection.execute(f'DELETE FROM {NQ_DTA_RESULTS_TABLE}')
@@ -5884,8 +5916,8 @@ def _refresh_dta_rca(task_repository: Any, *, force: bool = False) -> int:
                                f'WHERE c.dataset_id = {NQ_DTA_RESULTS_TABLE}.dataset_id '
                                f'AND c.source_row_id = {NQ_DTA_RESULTS_TABLE}.source_row_id)')
         connection.executemany(f'INSERT OR REPLACE INTO {NQ_DTA_RESULTS_TABLE} '
-                               '(dataset_id, source_row_id, rule, rule_key, domain, category, cause, evidence, technology) '
-                               'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                               '(dataset_id, source_row_id, rule, rule_key, domain, category, cause, evidence, technology, '
+                               'confidence, shared_failure) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                                results)
         connection.execute('INSERT INTO workspace_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
                            (nq_dta_rca.FINGERPRINT_STATE_KEY, fingerprint))

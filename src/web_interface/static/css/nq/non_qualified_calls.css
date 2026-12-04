@@ -1024,6 +1024,11 @@ button.nq-rate-box:hover { transform: translateY(-1px); box-shadow: 0 6px 14px r
 .nq-evidence-findings li + li { margin-top: .1rem; }
 .nq-source-card header { display: flex; justify-content: space-between; gap: .4rem; font-size: .84rem; }
 .nq-source-card header strong { color: var(--nq-dark); }
+/* The confidence of the DT Analyzer RCA and a failure the other operators had there too, beside its name. */
+.nq-source-card header:has(.nq-source-confidence, .nq-source-shared) { flex-wrap: wrap; justify-content: flex-start; align-items: center; }
+.nq-source-card header strong:has(+ .nq-source-confidence, + .nq-source-shared) { margin-right: auto; }
+.nq-source-confidence, .nq-source-shared { font-size: .7rem; padding: .05rem .45rem; }
+.nq-source-shared { background: #fde8ec; color: #b0234f; border: 1px solid #f0b8c4; }
 .nq-source-raw { margin: 0; color: var(--nq-text); font-size: .8rem; font-weight: 650; }
 /* What a source proposes: its Root Category, Root Cause and Root Technology, each on a line of its own and shown whole. */
 .nq-source-mapped { display: flex; flex-direction: column; align-items: flex-start; gap: .3rem; margin: 0; font-size: .78rem; }

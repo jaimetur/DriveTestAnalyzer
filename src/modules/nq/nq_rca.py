@@ -436,7 +436,8 @@ def recommend(call: Any, rca: dict[str, str], root: dict[str, list[dict[str, Any
                         'domain': str(dta.get('dta_domain') or ''),
                         'category': dta_category if _by_name(root['categories'], dta_category) else '',
                         'cause': dta_cause if _by_name(root['causes'], dta_cause) else '',
-                        'technology': str(dta.get('dta_technology') or '')})
+                        'technology': str(dta.get('dta_technology') or ''),
+                        'confidence': str(dta.get('dta_confidence') or ''), 'shared_failure': str(dta.get('dta_shared_failure') or '')})
     if suggestion and suggestion['source'] == 'comments':
         sources.append({'source': 'comments', 'raw_category': '', 'raw_cause': '', 'domain': suggestion['domain'],
                         'category': suggestion['category'], 'cause': suggestion['cause']})
@@ -485,8 +486,13 @@ def _consensus(sources: list[dict[str, Any]], root: dict[str, list[dict[str, Any
         return None
     agreeing = [source['source'] for source in sources
                 if (best_category and source['category'] == best_category) or (not best_category and source['cause'] == best_cause)]
+    dta_level = next((str(source.get('confidence') or '').casefold() for source in sources
+                      if source['source'] == 'dta' and not source.get('learned')), '')
     if len(agreeing) >= 2:
         confidence = 'high'
+    elif agreeing == ['dta'] and dta_level in {'high', 'medium', 'low'}:
+        # The DT Analyzer RCA alone: as far as the data confirms its root cause (its own confidence).
+        confidence = dta_level
     elif agreeing and agreeing[0] in {'netcheck', 'learned', 'dta'}:
         confidence = 'medium'
     else:

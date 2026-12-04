@@ -101,6 +101,7 @@ DTA_REFS = {
     'dta_domain': 'DT Analyzer RCA Root Domain', 'dta_category': 'DT Analyzer RCA Root Category',
     'dta_cause': 'DT Analyzer RCA Root Cause', 'dta_rule': 'DT Analyzer RCA Rule',
     'dta_evidence': 'DT Analyzer RCA Evidence', 'dta_technology': 'DT Analyzer RCA Root Technology',
+    'dta_confidence': 'DT Analyzer RCA Confidence', 'dta_shared_failure': 'Shared Failure',
 }
 # Values of the NQ Prioritization (see nq_prioritization): their name and type, and the values of its lists.
 PRIORITY_REFS = {
@@ -131,6 +132,16 @@ def priority_options(ref: str, rule_names: list[str] = ()) -> list[dict[str, Any
     rules."""
     values = {'impact_level': IMPACT_LEVELS, 'prioritization': PRIORITIZATION_VALUES, 'queue': QUEUE_VALUES,
               'priority_rule': tuple((name, '') for name in rule_names)}.get(ref, ())
+    return [{'name': name, 'color': color, 'keywords': []} for name, color in values]
+
+
+# The values of the confidence of the DT Analyzer RCA (nq_dta_rca.CONFIDENCES), with their colours.
+DTA_CONFIDENCE_VALUES = (('High', '#2e8b57'), ('Medium', '#e08a1e'), ('Low', '#9aa5ad'), ('Learned', '#245a96'))
+
+
+def dta_options(ref: str) -> list[dict[str, Any]]:
+    """The values of a list of the DT Analyzer RCA: those of its confidence."""
+    values = DTA_CONFIDENCE_VALUES if ref == 'dta_confidence' else ()
     return [{'name': name, 'color': color, 'keywords': []} for name, color in values]
 
 
@@ -196,6 +207,13 @@ DEFAULT_FIELDS = (
            description='Root Cause of the catalog the DT Analyzer RCA finds from the data of the CDR.'),
     _field('dta_rca_rule', 'DT Analyzer RCA Rule', 'rca', 'text', 'dta', 'dta_rule',
            description='The rule of the DT Analyzer RCA that explains the failure (the first one whose conditions hold).'),
+    _field('dta_rca_confidence', 'DT Analyzer RCA Confidence', 'rca', 'list', 'dta', 'dta_confidence',
+           description='How far the data confirms the root cause of the DT Analyzer RCA: High when the radio of the call or '
+                       'around it confirms its Coverage or Interference, Medium when nothing confirms it or measurements decided '
+                       'another one, Low when only descriptions decided it; Learned when it comes from the analysts.'),
+    _field('shared_failure', 'Shared Failure', 'rca', 'yes_no', 'dta', 'dta_shared_failure',
+           description='Yes when at least half of the other operators tested within 2 min and 500 m of the call (the same car) '
+                       'failed too: a problem of the place, not of the operator alone. Empty without other operators there.'),
     _field('dta_rca_evidence', 'DT Analyzer RCA Evidence', 'rca', 'long_text', 'dta', 'dta_evidence',
            description='Why the DT Analyzer RCA chose its root cause: the values of the call that met the rule.'),
     _field('netcheck_failure_classification', 'NetCheck RCA Failure Classification', 'rca', 'text', 'cdr', 'failure_classification',
