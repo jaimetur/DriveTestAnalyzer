@@ -90,7 +90,7 @@
           <span class="table-help">These users get the emails of every NQ call completed, changing a key field or commented on, of every workspace, even when they are not its Analyst or Reviewer.</span>
         </label>
       </section>
-      <div class="form-actions configuration-field-wide">
+      <div class="form-actions configuration-field-wide admin-service-actions">
         <button type="submit">Save Email Delivery</button>
       </div>
     </form>
@@ -181,11 +181,11 @@
             <span class="table-help">The longest a query of the tool may run on Smart Orchestrator before it is stopped.</span>
           </label>
         </section>
-        <div class="form-actions configuration-field-wide">
+        <div class="form-actions configuration-field-wide admin-service-actions">
           <button type="submit">{{ 'Add Connection' if is_new else 'Save Connection' }}</button>
-          <button type="button" class="so-test-button" data-so-test>Test Connection</button>
-          {% if is_new %}<button type="button" class="so-test-button" data-so-cancel title="Discard this connection without saving it">Cancel</button>{% endif %}
-          {% if not is_new %}<button type="submit" class="so-test-button" form="so-duplicate-{{ key }}" title="A copy of this connection, its password included, to change its database">Duplicate</button>
+          <button type="button" class="so-test-button admin-secondary-button" data-so-test>Test Connection</button>
+          {% if is_new %}<button type="button" class="so-test-button admin-secondary-button" data-so-cancel title="Discard this connection without saving it">Cancel</button>{% endif %}
+          {% if not is_new %}<button type="submit" class="so-test-button admin-secondary-button" form="so-duplicate-{{ key }}" title="A copy of this connection, its password included, to change its database">Duplicate</button>
           <button type="submit" class="danger-button" form="so-delete-{{ key }}">Delete</button>{% endif %}
         </div>
         <div class="configuration-field-wide so-test-result" data-so-test-result hidden aria-live="polite"></div>
@@ -236,7 +236,7 @@
         <label>Port<input type="number" name="remote_port" value="{{ lr.remote.port }}" min="1" max="65535" step="1"></label>
         <label>Database<input type="text" name="remote_database" value="{{ lr.remote.database }}" spellcheck="false"></label>
         <label>User<input type="text" name="remote_username" value="{{ lr.remote.username }}" spellcheck="false" autocomplete="off"><span class="table-help">A SQL Server login with read access to the Logs RCA database.</span></label>
-        <label>Password<input type="password" name="remote_password" value="" autocomplete="new-password" placeholder="{% if lr.remote.password_configured %}Saved · leave empty to keep it{% else %}Not set{% endif %}"></label>
+        <label>Password<input type="text" name="remote_password" value="" autocomplete="off" spellcheck="false" data-lpignore="true" data-1p-ignore placeholder="{% if lr.remote.password_configured %}Saved · leave empty to keep it{% else %}Not set{% endif %}"></label>
         <label>Encrypt
           <select name="remote_encrypt">
             <option value="mandatory" {% if lr.remote.encrypt == 'mandatory' %}selected{% endif %}>Mandatory · the whole connection</option>
@@ -256,7 +256,7 @@
         </label>
         <label>Host Name Or IP Address<input type="text" name="download_host" value="{{ lr.download.host }}" spellcheck="false"></label>
         <label>User<input type="text" name="download_username" value="{{ lr.download.username }}" spellcheck="false" autocomplete="off"></label>
-        <label>Password<input type="password" name="download_password" value="" autocomplete="new-password" placeholder="{% if lr.download.password_configured %}Saved · leave empty to keep it{% else %}Not set{% endif %}"></label>
+        <label>Password<input type="text" name="download_password" value="" autocomplete="off" spellcheck="false" data-lpignore="true" data-1p-ignore placeholder="{% if lr.download.password_configured %}Saved · leave empty to keep it{% else %}Not set: the one of the Logs RCA package is used{% endif %}"></label>
         {% if lr.download.password_configured %}<label class="configuration-toggle"><input type="checkbox" name="clear_download_password" value="true"><span><strong>Remove the saved password</strong></span></label>{% endif %}
         <label>FTP Port<input type="number" name="download_ftp_port" value="{{ lr.download.ftp_port }}" min="1" max="65535" step="1"></label>
         <label>SFTP Port<input type="number" name="download_sftp_port" value="{{ lr.download.sftp_port }}" min="1" max="65535" step="1"></label>
@@ -275,19 +275,15 @@
         <label class="configuration-toggle"><input type="checkbox" name="schedule_reprocess_on_change" value="true" {% if lr.schedule.reprocess_on_change %}checked{% endif %}><span><strong>Process a day again when its CDR rows or the RCA rules change</strong><small>A FINAL CDR replacing the DAILY one, or rules saved below.</small></span></label>
         <label>Folder Of Logs RCA<input type="text" name="folders_root" value="{{ lr.folders.root }}" spellcheck="false" placeholder="{{ logs_rca_folders.root }}"><span class="table-help">Empty: <code>{{ logs_rca_folders.root }}</code>. Its <code>CDR</code> folder gets, before each run, the failed calls of the CDRs of the workspaces that import Logs RCA (their chosen campaigns); the results are in <code>OUTPUT</code>.</span></label>
       </section>
-      <div class="form-actions configuration-field-wide">
+      <div class="form-actions configuration-field-wide admin-service-actions">
         <button type="submit">Save Logs RCA</button>
-        <button type="button" class="so-test-button" data-logs-rca-test>{{ 'Test Connection' if lr.mode == 'remote' else 'Check' }}</button>
+        <button type="button" class="admin-secondary-button" data-logs-rca-test>{{ 'Test Connection' if lr.mode == 'remote' else 'Check' }}</button>
+        {% if lr.mode == 'local' %}<button type="submit" class="admin-secondary-button" formaction="/admin/logs-rca/run" formnovalidate name="action" value="run" {% if logs_rca_state.busy %}disabled{% endif %}>Run Now</button>{% endif %}
+        {% if lr.mode != 'off' %}<button type="submit" class="admin-secondary-button" formaction="/admin/logs-rca/run" formnovalidate name="action" value="import" {% if logs_rca_state.busy %}disabled{% endif %}>Import New Runs Now</button>{% endif %}
+        {% if logs_rca_state.busy %}<span class="table-help">{{ logs_rca_state.busy }}…</span>{% endif %}
       </div>
       <div class="configuration-field-wide so-test-result" data-logs-rca-test-result hidden aria-live="polite"></div>
     </form>
-    {% if lr.mode != 'off' %}
-    <div class="form-actions configuration-field-wide">
-      {% if lr.mode == 'local' %}<form method="post" action="/admin/logs-rca/run"><input type="hidden" name="action" value="run"><button type="submit" {% if logs_rca_state.busy %}disabled{% endif %}>Run Now</button></form>{% endif %}
-      <form method="post" action="/admin/logs-rca/run"><input type="hidden" name="action" value="import"><button type="submit" class="so-test-button" {% if logs_rca_state.busy %}disabled{% endif %}>Import New Runs Now</button></form>
-      {% if logs_rca_state.busy %}<span class="table-help">{{ logs_rca_state.busy }}…</span>{% endif %}
-    </div>
-    {% endif %}
     {% if lr.mode == 'local' %}
     <form method="post" action="/admin/logs-rca/rules" class="configuration-form" data-logs-rca-rules>
       <section class="configuration-card configuration-field-wide" data-configuration-card>
@@ -297,13 +293,13 @@
           <tbody>
           {% for rule in logs_rca_rules %}
             <tr><td>{{ rule.section }}</td><td>{{ rule.key.replace('_', ' ') }}</td>
-              <td>{% if rule.boolean %}<input type="checkbox" name="rule__{{ rule.section }}__{{ rule.key }}" value="true" {% if rule.value %}checked{% endif %} aria-label="{{ rule.section }} {{ rule.key }}">{% else %}<input type="text" inputmode="decimal" name="rule__{{ rule.section }}__{{ rule.key }}" value="{{ rule.value }}" size="6" aria-label="{{ rule.section }} {{ rule.key }}">{% endif %}</td>
+              <td>{% if rule.boolean %}<input type="checkbox" name="rule__{{ rule.section }}__{{ rule.key }}" value="true" {% if rule.value %}checked{% endif %} aria-label="{{ rule.section }} {{ rule.key }}">{% else %}<input type="text" inputmode="decimal" name="rule__{{ rule.section }}__{{ rule.key }}" value="{{ rule.value }}" size="6" style="width: 7em; text-align: right" aria-label="{{ rule.section }} {{ rule.key }}">{% endif %}</td>
               <td>{{ rule.unit }}</td><td class="table-help">{{ rule.description }}</td></tr>
           {% endfor %}
           </tbody>
         </table></div>
       </section>
-      <div class="form-actions configuration-field-wide"><button type="submit">Save RCA Rules</button></div>
+      <div class="form-actions configuration-field-wide admin-service-actions"><button type="submit">Save RCA Rules</button></div>
     </form>
     {% if logs_rca_local.days %}
     <h3>Days</h3>
