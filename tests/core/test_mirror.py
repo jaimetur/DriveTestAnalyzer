@@ -39,7 +39,7 @@ def test_mirror_keeps_no_schedules_and_sends_no_emails(tmp_path, monkeypatch, cl
         assert MIRROR_NOTICE in client.get('/documents/view/help').text
     with pytest.raises(RuntimeError, match='mirror of the development Mac: it sends no emails'):
         email_delivery.send_email(
-            {'configured': True, 'transport': 'webhook', 'webhook_url': 'https://flow.example/trigger'},
+            {'configured': True, 'host': 'mail.example.com', 'port': 587, 'security': 'none', 'from_address': 'tool@example.com'},
             ['someone@example.com'], 'Subject', 'text', '<p>html</p>',
         )
 

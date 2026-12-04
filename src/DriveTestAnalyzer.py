@@ -92,7 +92,7 @@ from src.modules.mapping.value_maps import ValueMapper, field_kind
 from src.modules.reporting.report_layouts import canonical_layout_name, selectable_layout_name
 from src.modules.cdr_analysis.cdr_reporting import CalculatedValueField, CalculatedValueFunction, calculated_function_value, calculated_field_applies, entry_dynamic_fields, DYNAMIC_LAYOUTS, CATALOG_HEADERS, FORMAT_HEADER, CHART_TYPES, STRUCTURAL_SLIDE_TYPES, TEMPLATE_NAMES, CatalogEntry, _legend_dimensions, assign_cdr_vendors, calculated_dimensions_json, calculated_dimension_editor_json, calculated_dimension_preview, calculated_dimension_reads, CALCULATED_FIELD_OPERATORS, CALCULATED_FIELD_FUNCTIONS, catalog_chart_payload, catalog_kpi_fields, catalogue_csv, convert_catalog_csv, cover_catalog_entries, ensure_vendor_group, materialize_calculated_dimensions, normalise_operator_aliases, parse_axis_range, parse_calculated_dimensions, parse_catalog_csv, parse_catalog_filters, parse_catalog_grouping, parse_label_format, parse_label_position, parse_legend_position, parse_template_boolean, prepare_catalog_chart_preview_frame, preview_catalog_chart_data, render_catalog_chart_preview, report_chart_renderer_name, reset_canvas_chart_renderer, split_calculated_dimension_aliases
 from src.modules.cdr_analysis.exports import POWERPOINT_EXPORT_VERSION, export_dataset_summary_powerpoint, export_powerpoint_report
-from src.modules.core.email_delivery import DEFAULT_LINK_DAYS, DEFAULT_MAX_ATTACHMENTS_MB, EMAIL_ADDRESS_PATTERN, EMAIL_SECURITY_MODES, EMAIL_TRANSPORTS, MAX_LINK_DAYS, EVERY_TICKET_KEY, EVERY_NQ_CALL_KEY, email_delivery_settings, invalid_recipients, parse_recipients, read_link, save_email_delivery_settings, send_email, sign_link, subject_line
+from src.modules.core.email_delivery import DEFAULT_LINK_DAYS, DEFAULT_MAX_ATTACHMENTS_MB, EMAIL_ADDRESS_PATTERN, EMAIL_SECURITY_MODES, MAX_LINK_DAYS, EVERY_TICKET_KEY, EVERY_NQ_CALL_KEY, email_delivery_settings, invalid_recipients, parse_recipients, read_link, save_email_delivery_settings, send_email, sign_link, subject_line
 from src.modules.network.network_inventory import DEFAULT_NETWORK_BY_KIND, INVENTORY_DATASET_KINDS, MULTIVENDOR_MAPPING_KIND, SNAPSHOT_DATASET_KINDS, build_inventory_cells, effective_snapshot_date, list_mapping_snapshots, mapping_operators, network_family, normalise_snapshot_date
 from src.modules.cdr.l3_dt_logs import KIND as L3_DT_LOGS_KIND, dataset_summary as l3_dataset_summary, forget_datasets as l3_forget_datasets
 from src.modules.cdr.l3_dt_logs import preview_frame as l3_preview_frame, source_columns as l3_source_columns
@@ -20448,10 +20448,10 @@ templates.env.globals['email_delivery_ready'] = lambda: bool(email_delivery_sett
 
 def email_junk_sender() -> str:
     """The sender of the emails of the tool when Ericsson's mailboxes may take them for junk: an SMTP server sending from
-    an address outside Ericsson (a Power Automate flow sends from an Ericsson mailbox); empty otherwise."""
+    an address outside Ericsson; empty otherwise."""
     settings = email_delivery_settings(repository)
     sender = str(settings.get('from_address') or '').strip()
-    if not settings.get('configured') or settings.get('transport') != 'smtp' or not sender or is_access_request_address(sender):
+    if not settings.get('configured') or not sender or is_access_request_address(sender):
         return ''
     return sender
 
@@ -25917,7 +25917,7 @@ def admin_services_context(request: Request) -> dict[str, Any]:
         'email_delivery': email_delivery_settings(repository),
         'email_users': email_delivery_users(),
         'email_security_modes': EMAIL_SECURITY_MODES,
-        'email_transports': EMAIL_TRANSPORTS, 'email_max_link_days': MAX_LINK_DAYS,
+        'email_max_link_days': MAX_LINK_DAYS,
         # The panel a notice or error belongs to (shown in it), and the Smart Orchestrator connection to open.
         'services_notice': request.query_params.get('services_notice'),
         'services_error': request.query_params.get('services_error'),
@@ -26265,9 +26265,6 @@ def configuration_panel(request: Request, user: SessionUser = Depends(config_edi
 
 @app.post('/admin/email-delivery')
 def save_email_delivery_configuration(
-    transport: str = Form('smtp'),
-    webhook_url: str = Form(''),
-    clear_webhook_url: bool = Form(False),
     link_days: int = Form(DEFAULT_LINK_DAYS),
     notify_access_requests: bool = Form(False),
     notify_tickets: bool = Form(False),
@@ -26286,25 +26283,25 @@ def save_email_delivery_configuration(
     # (Admins and super-admins: whoever sets the server of the emails receives what it sends, password resets among them.)
     user: SessionUser = Depends(admin_user),
 ) -> RedirectResponse:
-    logged = ('transport', 'host', 'port', 'security', 'username', 'from_address', 'from_name', 'max_attachments_mb',
-              'password_configured', 'webhook_configured', 'link_days', 'notify_access_requests', 'notify_tickets',
+    logged = ('host', 'port', 'security', 'username', 'from_address', 'from_name', 'max_attachments_mb',
+              'password_configured', 'link_days', 'notify_access_requests', 'notify_tickets',
               EVERY_TICKET_KEY, 'notify_nq_calls', EVERY_NQ_CALL_KEY)
     before = {key: email_delivery_settings(repository).get(key) for key in logged}
     try:
         saved = save_email_delivery_settings(repository, {
-            'transport': transport, 'webhook_url': webhook_url, 'link_days': link_days,
+            'link_days': link_days,
             'notify_access_requests': notify_access_requests, 'notify_tickets': notify_tickets,
             EVERY_TICKET_KEY: every_ticket_users, 'notify_nq_calls': notify_nq_calls, EVERY_NQ_CALL_KEY: every_nq_call_users,
             'host': host, 'port': port, 'security': security, 'username': username, 'password': password,
             'from_address': from_address, 'from_name': from_name, 'max_attachments_mb': max_attachments_mb,
-        }, keep_password=not password and not clear_password, keep_webhook_url=not webhook_url.strip() and not clear_webhook_url)
+        }, keep_password=not password and not clear_password)
     except ValueError as exc:
         return RedirectResponse('/admin?' + urlencode({'services_error': str(exc), 'panel': 'email-delivery'}) + '#email-delivery', status_code=status.HTTP_303_SEE_OTHER)
     after = {key: saved.get(key) for key in logged}
-    # (Never the password nor the address of the flow, which are secrets: only whether they are set and changed.)
+    # (Never the password, which is a secret: only whether it is set and changed.)
     repository.try_add_log(user.username, 'save_email_delivery', json.dumps({
         **{key: saved[key] for key in logged if key != 'from_name'},
-        'changes': changed_values(before, after), 'password_changed': bool(password), 'webhook_url_changed': bool(webhook_url.strip()),
+        'changes': changed_values(before, after), 'password_changed': bool(password),
     }))
     return RedirectResponse('/admin?services_notice=Email+delivery+saved.&panel=email-delivery#email-delivery', status_code=status.HTTP_303_SEE_OTHER)
 
@@ -26324,7 +26321,7 @@ def send_email_delivery_test(recipient: str = Form(''), user: SessionUser = Depe
                 'reports, the access requests, the password resets and the updates of Ticket Center.</p>']),
             kind='test',
         )
-    except Exception as exc:  # SMTP and flow errors are reported to the user as they are.
+    except Exception as exc:  # SMTP errors are reported to the user as they are.
         repository.try_add_log(user.username, 'email_delivery_test_failed', json.dumps({'recipients': recipients, 'error': str(exc)}))
         return RedirectResponse('/admin?' + urlencode({'services_error': f'Test email failed: {exc}', 'panel': 'email-delivery'}) + '#email-delivery', status_code=status.HTTP_303_SEE_OTHER)
     repository.try_add_log(user.username, 'email_delivery_test_sent', json.dumps({'recipients': recipients}))

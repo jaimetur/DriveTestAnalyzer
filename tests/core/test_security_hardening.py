@@ -109,7 +109,7 @@ def test_where_the_emails_lead_is_set_by_admins_and_follows_the_addresses_of_the
     configuration = core.runtime_configuration()
     assert (configuration['timezone'], configuration['max_background_tasks'], configuration['public_address']) == (
         'Europe/London', 3, 'https://dta.example.com')
-    assert client.post('/admin/email-delivery', data={'transport': 'webhook', 'webhook_url': 'https://elsewhere.example.com/hook'},
+    assert client.post('/admin/email-delivery', data={'host': 'elsewhere.example.com', 'from_address': 'tool@elsewhere.example.com'},
                        follow_redirects=False).status_code == 403
     assert client.post('/admin/email-delivery/test', data={'recipient': 'user@example.com'}, follow_redirects=False).status_code == 403
 

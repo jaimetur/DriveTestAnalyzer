@@ -1,4 +1,4 @@
-"""The emails the tool sends on its own, through Email Delivery (an SMTP server or a Power Automate flow): the access
+"""The emails the tool sends on its own, through Email Delivery (an SMTP server): the access
 requests of the login page and the activation of their users, the password resets, and the updates of Ticket Center
 for whoever reported a ticket (also of the tickets that mention it as #<number>).
 
@@ -23,7 +23,7 @@ _EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix='email-notifica
 MENTION = re.compile(r'(?<![\w&/#])#([1-9][0-9]{0,8})(?!\w)')
 # The text of a description or comment an email quotes; the ticket has the rest.
 QUOTED_CHARACTERS = 3000
-# The HTML of that text with its formats: a Power Automate flow request takes about 28 KB in all.
+# The HTML of that text with its formats, so an email stays short.
 TEXT_HTML_LIMIT = 14_000
 # What happened to a ticket, as the title of its email says it (the subject is the same for every email of a ticket),
 # each in its colour.
@@ -39,7 +39,7 @@ STATUS_ACTIONS = {'new': 'Back to New', 'in_progress': 'In Progress', 'waiting_i
 # this long, and never later than the most after the first one (0 sends each change at once).
 TICKET_EMAIL_WAIT_SECONDS = 60
 TICKET_EMAIL_MAX_WAIT_SECONDS = 600
-# Above this HTML, the changes waiting go in one email each (a Power Automate flow request takes about 28 KB).
+# Above this HTML, the changes waiting go in one email each.
 TICKET_DIGEST_HTML_LIMIT = 22_000
 ACTION_COLOURS = {
     'New Ticket': '#1E61A3', 'New Comment': '#0F766E', 'Ticket Updated': '#B45309', 'Comment Edited': '#B45309',
@@ -194,7 +194,7 @@ def deliver(repository: Any, *, kind: str, recipients: list[str], subject: str, 
     if not settings['configured'] or not recipients or (switch and not settings.get(switch)):
         return False
     copied = [address for address in dict.fromkeys(cc) if address and address not in recipients]
-    logged = {'kind': kind, 'subject': subject_line(subject), 'recipients': recipients, 'cc': copied, 'transport': settings['transport'],
+    logged = {'kind': kind, 'subject': subject_line(subject), 'recipients': recipients, 'cc': copied,
               **(details or {})}
 
     def send() -> bool:

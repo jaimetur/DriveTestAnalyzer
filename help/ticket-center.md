@@ -204,7 +204,7 @@ When [Email Delivery](administrator-config.md#email-delivery) is set up with **T
 
 How they look:
 
-- **One conversation:** every email of a ticket has the same subject, `DT Analyzer - Ticket #<number>: <title>`; through an SMTP server they all go in one conversation of the mail clients (Outlook, Gmail and the others), through a Power Automate flow Outlook shows each as a conversation of its own.
+- **One conversation:** every email of a ticket has the same subject, `DT Analyzer - Ticket #<number>: <title>`; they all go in one conversation of the mail clients (Outlook, Gmail and the others).
 - **Grouped changes:** the changes of a ticket made less than a minute apart reach each recipient in one email (sent at most 10 minutes after the first change), showing each change in turn.
 - **How often:** at once by default; each user chooses in **Email preferences** of the user badge, apart from the NQ call emails:
   - **Every hour**, **Daily at 17:00** or **Weekly on Friday at 17:00:** one summary (`DT Analyzer - Tickets - Daily summary - <n> tickets`) with each ticket changed since the previous one and its changes in turn; a summary too large for a Power Automate flow goes as one email per ticket.

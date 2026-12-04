@@ -1,4 +1,4 @@
-"""The emails of the tool through Email Delivery (an SMTP server or a Power Automate flow): access requests and the
+"""The emails of the tool through Email Delivery (an SMTP server): access requests and the
 activation of their users, password resets from the login page, the email address of each user, the updates of Ticket
 Center for the reporters of the tickets, and the download links of the Reporting emails."""
 import json
@@ -15,11 +15,12 @@ from src.modules.core.email_markdown import markdown_html
 from src.modules.reporting import report_tasks
 from src.modules.core.repository import derived_email
 
-FLOW = 'https://prod-00.westeurope.logic.azure.com/workflows/abc/triggers/manual/paths/invoke?sig=secret-signature'
+class FakeSMTP:
+    """An SMTP server that takes every email (the settings of the tests send through ``mail.example.com``)."""
+    esmtp_features: dict = {}
 
-
-class FlowResponse:
-    status = 202
+    def __init__(self, *args, **kwargs):
+        pass
 
     def __enter__(self):
         return self
@@ -27,28 +28,46 @@ class FlowResponse:
     def __exit__(self, *exc):
         return False
 
+    def ehlo(self):
+        pass
+
+    def starttls(self, **kwargs):
+        pass
+
+    def login(self, *args):
+        pass
+
+    def send_message(self, message):
+        pass
+
 
 @pytest.fixture()
-def flow(monkeypatch):
-    """The requests the Power Automate flow receives, sent at once (not in the background)."""
+def outbox(monkeypatch):
+    """The emails the tool sends through its SMTP server, sent at once (not in the background)."""
     received = []
+    real_send = email_delivery.send_email
 
-    def urlopen(request, timeout=None):
-        received.append({'url': request.full_url, **json.loads(request.data.decode())})
-        return FlowResponse()
+    def send(settings, recipients, subject, text, html, attachments=None, *, cc=None, reply_to='', kind='message', thread=''):
+        real_send(settings, recipients, subject, text, html, attachments, cc=cc, reply_to=reply_to, kind=kind, thread=thread)
+        received.append({'kind': kind, 'to': ';'.join(recipients), 'cc': ';'.join(cc or []),
+                         'reply_to': reply_to or settings.get('from_address') or '', 'subject': email_delivery.subject_line(subject),
+                         'html': html, 'attachments': [name for name, _path in attachments or []]})
 
-    monkeypatch.setattr(email_delivery.urllib.request, 'urlopen', urlopen)
+    monkeypatch.setattr(email_delivery.smtplib, 'SMTP', FakeSMTP)
+    monkeypatch.setattr(email_delivery, 'send_email', send)
+    monkeypatch.setattr(notifications, 'send_email', send)
+    monkeypatch.setattr(core, 'send_email', send)
     monkeypatch.setattr(notifications, 'submit', lambda task: task())
     # Each change of a ticket emailed at once (the changes made one after another wait for each other otherwise).
     monkeypatch.setattr(notifications, 'TICKET_EMAIL_WAIT_SECONDS', 0)
     return received
 
 
-def use_flow(**values):
+def use_smtp(**values):
     email_delivery.save_email_delivery_settings(core.repository, {
-        'transport': 'webhook', 'webhook_url': FLOW, 'port': 587, 'from_address': 'admin@example.com', 'max_attachments_mb': 20,
+        'host': 'mail.example.com', 'port': 587, 'security': 'none', 'from_address': 'admin@example.com', 'max_attachments_mb': 20,
         'link_days': 7, **values,
-    }, keep_password=False, keep_webhook_url=False)
+    }, keep_password=False)
     # The links of the emails take the Public address of the server of Application Runtime.
     core.repository.set_application_state(core.RUNTIME_CONFIGURATION_STATE_KEY, json.dumps({'public_address': 'https://tool.example:8443'}))
 
@@ -63,43 +82,37 @@ def logged(action):
     return [json.loads(row['details']) for row in core.repository.list_logs() if row['action'] == action]
 
 
-def test_email_delivery_sends_through_a_power_automate_flow(client, flow):
+def test_email_delivery_sends_through_an_smtp_server(client, outbox):
     # The download links of the report emails work 60 days unless Email Delivery says otherwise.
     assert core.email_delivery_settings(core.repository)['link_days'] == 60
+    # A outbox address saved by an earlier version is dropped once Email Delivery is saved.
+    core.repository.set_application_state(email_delivery.EMAIL_DELIVERY_STATE_KEY, json.dumps({
+        'transport': 'webhook', 'webhook_url': 'https://flow.example/secret-signature'}))
     login(client)
-    saved = client.post('/admin/email-delivery', data={
-        'transport': 'webhook', 'webhook_url': FLOW, 'link_days': '5',
-        'from_address': 'admin@example.com', 'port': '587', 'max_attachments_mb': '20', 'notify_tickets': 'true',
-    }, follow_redirects=False)
+    form = {'host': 'mail.example.com', 'port': '587', 'security': 'none', 'username': 'admin', 'password': 'secret-password',
+            'from_address': 'admin@example.com', 'max_attachments_mb': '20', 'link_days': '5', 'notify_tickets': 'true'}
+    saved = client.post('/admin/email-delivery', data=form, follow_redirects=False)
     assert saved.status_code == 303 and 'error' not in saved.headers['location']
     settings = core.email_delivery_settings(core.repository, include_password=True)
-    assert (settings['transport'], settings['configured'], settings['webhook_url'], settings['link_days']) == ('webhook', True, FLOW, 5)
-    # Unchecked switches are off; the flow address is a secret the page never shows, kept when left empty.
+    assert (settings['configured'], settings['host'], settings['password'], settings['link_days']) == (True, 'mail.example.com', 'secret-password', 5)
+    assert 'transport' not in settings and 'webhook' not in core.repository.get_application_state(email_delivery.EMAIL_DELIVERY_STATE_KEY)
+    # Unchecked switches are off; the password is a secret the page never shows, kept when left empty.
     assert (settings['notify_tickets'], settings['notify_access_requests']) == (True, False)
     page = client.get('/admin').text
-    assert 'Power Automate flow' in page and 'secret-signature' not in page
-    client.post('/admin/email-delivery', data={'transport': 'webhook', 'webhook_url': '', 'port': '587',
-                                                            'from_address': 'admin@example.com', 'max_attachments_mb': '20',
-                                                            'link_days': '5', 'notify_tickets': 'true'})
-    assert core.email_delivery_settings(core.repository, include_password=True)['webhook_url'] == FLOW
-    assert 'secret-signature' not in json.dumps(logged('save_email_delivery'))
-    invalid = client.post('/admin/email-delivery', data={'transport': 'webhook', 'webhook_url': 'http://insecure',
-                                                                      'port': '587', 'max_attachments_mb': '20'}, follow_redirects=False)
+    assert 'Configured · SMTP server' in page and 'secret-password' not in page
+    assert 'Power Automate' not in page and 'name="transport"' not in page and 'name="webhook_url"' not in page
+    client.post('/admin/email-delivery', data={**form, 'password': ''})
+    assert core.email_delivery_settings(core.repository, include_password=True)['password'] == 'secret-password'
+    assert 'secret-password' not in json.dumps(logged('save_email_delivery'))
+    invalid = client.post('/admin/email-delivery', data={**form, 'port': '0'}, follow_redirects=False)
     assert 'error=' in invalid.headers['location']
     tested = client.post('/admin/email-delivery/test', data={'recipient': 'someone@example.com'}, follow_redirects=False)
     assert 'notice=' in tested.headers['location'], tested.headers['location']
-    message = flow[-1]
-    assert message['url'] == FLOW and message['kind'] == 'test' and message['to'] == 'someone@example.com'
+    message = outbox[-1]
+    assert message['kind'] == 'test' and message['to'] == 'someone@example.com'
     # Every email of the tool starts its subject with the prefix of the tool, once.
     assert message['subject'] == 'DT Analyzer - Test email' and email_delivery.subject_line(message['subject']) == message['subject']
     assert message['reply_to'] == 'admin@example.com' and 'can deliver its emails' in message['html']
-    # A flow sends no attachments, and a request too large for it is refused before it is sent.
-    with pytest.raises(RuntimeError, match='attachments'):
-        email_delivery.send_email(core.email_delivery_settings(core.repository, include_password=True), ['a@example.com'], 'S', 'T', 'H',
-                                  [('file.pptx', Path(__file__))])
-    with pytest.raises(RuntimeError, match='KB'):
-        email_delivery.send_email(core.email_delivery_settings(core.repository, include_password=True), ['a@example.com'], 'S', 'T',
-                                  'x' * 40_000)
 
 
 def test_signed_links_expire_and_cannot_be_forged(client):
@@ -152,8 +165,8 @@ def test_users_have_an_email_derived_from_their_names_that_they_and_the_administ
     assert core.repository.get_user('EBBBBBB').email == 'kept@example.com'
 
 
-def test_access_requests_are_emailed_and_the_requester_is_told_when_activated(client, flow):
-    use_flow(notify_access_requests=True)
+def test_access_requests_are_emailed_and_the_requester_is_told_when_activated(client, outbox):
+    use_smtp(notify_access_requests=True)
     uk = core.repository.save_workspace_group(None, 'UK', '', [core.active_workspace.id])
     profile = next(item for item in core.repository.list_modules_profiles() if item['name'] == 'All Modules')
     assert 'data-password-reset-open' in client.get('/login').text
@@ -164,7 +177,7 @@ def test_access_requests_are_emailed_and_the_requester_is_told_when_activated(cl
     response = client.post('/api/access-requests', json=request)
     assert response.status_code == 201, response.text
     assert response.json()['email_sent'] is True
-    message = flow[-1]
+    message = outbox[-1]
     assert message['kind'] == 'access_request' and message['to'] == 'jaime.tur@ericsson.com'
     assert message['cc'].split(';')[-1] == 'ana.garcia@ericsson.com' and len(message['cc'].split(';')) == 5
     assert message['reply_to'] == 'ana.garcia@ericsson.com' and message['subject'] == 'DT Analyzer - Access request: EABCDEF'
@@ -180,24 +193,24 @@ def test_access_requests_are_emailed_and_the_requester_is_told_when_activated(cl
     login(client)
     user_id = next(int(row['id']) for row in core.repository.list_users() if row['username'] == 'EABCDEF')
     client.post('/admin/users/bulk', data={'user_ids': [user_id], 'action': 'activate'})
-    granted = flow[-1]
+    granted = outbox[-1]
     assert granted['kind'] == 'access_granted' and granted['to'] == 'ana.garcia@ericsson.com'
     # Copied to everyone the request went to: the administrator and the approvers.
     assert granted['cc'].split(';') == [message['to'], *message['cc'].split(';')[:-1]]
     assert granted['subject'] == 'DT Analyzer - Your access has been granted'
     assert 'https://tool.example:8443/login' in granted['html'] and 'EABCDEF' in granted['html']
     # Not again for a user that waits for nothing.
-    count = len(flow)
+    count = len(outbox)
     client.post('/admin/users/bulk', data={'user_ids': [user_id], 'action': 'activate'})
-    assert len(flow) == count
+    assert len(outbox) == count
     # Without the switch, the requester sends it from its mail client.
-    use_flow(notify_access_requests=False)
+    use_smtp(notify_access_requests=False)
     other = client.post('/api/access-requests', json={**request, 'username': 'eghijkl', 'email': 'luis@ericsson.com'})
-    assert other.json()['email_sent'] is False and len(flow) == count
+    assert other.json()['email_sent'] is False and len(outbox) == count
 
 
-def test_a_user_who_forgot_the_password_chooses_a_new_one_from_an_emailed_link(client, flow):
-    use_flow()
+def test_a_user_who_forgot_the_password_chooses_a_new_one_from_an_emailed_link(client, outbox):
+    use_smtp()
     core.repository.create_user('EPENDNG', 'old-secret', 'user-editor', active=False, email='pending@example.com')
     core.repository.create_user('ENOMAIL', 'old-secret', 'user-editor')
     assert client.post('/api/password-reset', json={'username': 'enobody'}).status_code == 404
@@ -207,7 +220,7 @@ def test_a_user_who_forgot_the_password_chooses_a_new_one_from_an_emailed_link(c
     assert response.json()['email'] == 'p******@example.com'
     # One link a minute.
     assert client.post('/api/password-reset', json={'username': 'ependng'}).status_code == 429
-    message = flow[-1]
+    message = outbox[-1]
     assert message['kind'] == 'password_reset' and message['to'] == 'pending@example.com'
     assert message['subject'] == 'DT Analyzer - Choose a new password'
     link = re.search(r'href="(https://tool\.example:8443/login\?reset_token=[^"]+)"', message['html']).group(1)
@@ -239,13 +252,13 @@ def test_the_texts_of_a_ticket_email_read_with_their_formats_as_on_the_page_of_t
     assert 'border-left:4px solid #a8590a' in markup and 'Careful</div><div>Read it.</div>' in markup
     # The text of the email keeps one line per line.
     assert notifications.html_to_text(markup).splitlines()[:4] == ['Problem', 'Category: Bug Fixes:', '• One bold code', '◦ Nested, like #7 and #8']
-    # A text whose formats would not fit a flow goes line by line as it was written.
+    # A text whose formats would make the email too long goes line by line as it was written.
     long = notifications.text_block('\n'.join(f'- **{index}**' for index in range(300)))
     assert len(long) < notifications.TEXT_HTML_LIMIT and '- **0**<br>- **1**<br>' in long
 
 
-def test_the_changes_of_a_ticket_made_one_after_another_reach_each_recipient_in_one_email(client, flow, monkeypatch):
-    use_flow(notify_tickets=True)
+def test_the_changes_of_a_ticket_made_one_after_another_reach_each_recipient_in_one_email(client, outbox, monkeypatch):
+    use_smtp(notify_tickets=True)
     monkeypatch.setattr(notifications, 'TICKET_EMAIL_WAIT_SECONDS', 60)
     user_id = core.repository.create_user('EREPORT', 'secret123', 'user-editor', first_name='Ereport', last_name='User',
                                           email='reporter@example.com')
@@ -260,26 +273,26 @@ def test_the_changes_of_a_ticket_made_one_after_another_reach_each_recipient_in_
     client.post(f'/api/tickets/{number}/comments', data={'body': 'Looking at it.'})
     client.post(f'/api/tickets/{number}/manage', data={'status': 'resolved'})
     # Nothing goes while more changes may come; then one email tells all of them, in the order they were made.
-    assert flow == []
+    assert outbox == []
     notifications.flush_ticket_emails()
-    assert [(item['to'], item['subject']) for item in flow] == [('reporter@example.com', f'DT Analyzer - Ticket #{number}: Export fails')]
-    page = flow[0]['html']
+    assert [(item['to'], item['subject']) for item in outbox] == [('reporter@example.com', f'DT Analyzer - Ticket #{number}: Export fails')]
+    page = outbox[0]['html']
     assert ('<span style="color:#1E61A3">New Ticket</span><span style="color:#9ca3af">, </span><span style="color:#2563EB">In Progress'
             '</span><span style="color:#9ca3af">, </span><span style="color:#0F766E">New Comment</span><span style="color:#9ca3af">, '
             f'</span><span style="color:#15803D">Resolved</span><span style="color:#9ca3af"> · </span>Ticket #{number}: Export fails</p>') in page
     assert page.index('It fails.') < page.index('Looking at it.') < page.rindex('Resolved')
     assert 'Status: Resolved' in page and page.count('border-left:3px solid') == 4
     assert logged('email_sent')[-1]['events'] == ['created', 'managed', 'commented', 'managed']
-    # Changes that would not fit one flow request go in one email each.
+    # Changes that would make one email too long go in one email each.
     monkeypatch.setattr(notifications, 'TICKET_DIGEST_HTML_LIMIT', 100)
     client.post(f'/api/tickets/{number}/comments', data={'body': 'One more.'})
     client.post(f'/api/tickets/{number}/comments', data={'body': 'And another.'})
     notifications.flush_ticket_emails()
-    assert ['One more.' in item['html'] for item in flow[1:]] == [True, False] and 'And another.' in flow[-1]['html']
+    assert ['One more.' in item['html'] for item in outbox[1:]] == [True, False] and 'And another.' in outbox[-1]['html']
 
 
-def test_the_reporter_of_a_ticket_is_told_of_its_changes_also_in_the_tickets_that_mention_it(client, flow):
-    use_flow(notify_tickets=True)
+def test_the_reporter_of_a_ticket_is_told_of_its_changes_also_in_the_tickets_that_mention_it(client, outbox):
+    use_smtp(notify_tickets=True)
     for username, email in (('EREPORT', 'reporter@example.com'), ('EOTHERS', 'others@example.com')):
         user_id = core.repository.create_user(username, 'secret123', 'user-editor', first_name=username.title(), last_name='User',
                                               email=email)
@@ -291,16 +304,16 @@ def test_the_reporter_of_a_ticket_is_told_of_its_changes_also_in_the_tickets_tha
                                               'ticket_type': 'bug'}).json()['id']
     # Its reporter gets the confirmation.
     # Every email of a ticket has the same subject (one conversation in the mail client); its title says what happened.
-    assert [(item['to'], item['subject']) for item in flow] == [('reporter@example.com', f'DT Analyzer - Ticket #{first}: Export fails')]
-    assert f'<span style="color:#1E61A3">New Ticket</span><span style="color:#9ca3af"> · </span>Ticket #{first}: Export fails</p>' in flow[-1]['html']
-    assert f'https://tool.example:8443/tickets/{first}' in flow[-1]['html'] and 'It fails.' in flow[-1]['html']
+    assert [(item['to'], item['subject']) for item in outbox] == [('reporter@example.com', f'DT Analyzer - Ticket #{first}: Export fails')]
+    assert f'<span style="color:#1E61A3">New Ticket</span><span style="color:#9ca3af"> · </span>Ticket #{first}: Export fails</p>' in outbox[-1]['html']
+    assert f'https://tool.example:8443/tickets/{first}' in outbox[-1]['html'] and 'It fails.' in outbox[-1]['html']
     # Its own comments are told to it too.
     client.post(f'/api/tickets/{first}/comments', data={'body': 'More details.'})
-    assert [item['to'] for item in flow] == ['reporter@example.com', 'reporter@example.com'] and 'More details.' in flow[-1]['html']
+    assert [item['to'] for item in outbox] == ['reporter@example.com', 'reporter@example.com'] and 'More details.' in outbox[-1]['html']
     login(client, 'EOTHERS', 'secret123')
     client.post(f'/api/tickets/{first}/comments', data={'body': 'I see it too.'})
     # Whoever comments it is emailed its comment as well.
-    commented = {item['to']: item for item in flow[-2:]}
+    commented = {item['to']: item for item in outbox[-2:]}
     assert set(commented) == {'reporter@example.com', 'others@example.com'}
     reported = commented['reporter@example.com']
     assert reported['subject'] == f'DT Analyzer - Ticket #{first}: Export fails'
@@ -309,26 +322,26 @@ def test_the_reporter_of_a_ticket_is_told_of_its_changes_also_in_the_tickets_tha
     # A ticket of another reporter that mentions it: its reporter is told of the new ticket and of its changes.
     second = client.post('/api/tickets', data={'title': 'Same as before', 'description': f'Like #{first}.', 'priority': 'P3',
                                                'ticket_type': 'bug'}).json()['id']
-    told = {item['to']: item for item in flow[-2:]}
+    told = {item['to']: item for item in outbox[-2:]}
     assert set(told) == {'others@example.com', 'reporter@example.com'}
     assert f'mentions your ticket <strong>#{first}</strong> (Export fails)' in told['reporter@example.com']['html']
     assert f'Like <a href="https://tool.example:8443/tickets/{first}" title="Export fails"' in told['reporter@example.com']['html']
-    count = len(flow)
+    count = len(outbox)
     login(client)
     client.post(f'/api/tickets/{second}/manage', data={'status': 'in_progress'})
-    assert {item['to'] for item in flow[count:]} == {'others@example.com', 'reporter@example.com'}
-    assert all('In Progress' in item['html'] for item in flow[count:])
-    assert all('<span style="color:#2563EB">In Progress</span>' in item['html'] for item in flow[count:])
-    assert {item['subject'] for item in flow[count:]} == {f'DT Analyzer - Ticket #{second}: Same as before'}
-    count = len(flow)
+    assert {item['to'] for item in outbox[count:]} == {'others@example.com', 'reporter@example.com'}
+    assert all('In Progress' in item['html'] for item in outbox[count:])
+    assert all('<span style="color:#2563EB">In Progress</span>' in item['html'] for item in outbox[count:])
+    assert {item['subject'] for item in outbox[count:]} == {f'DT Analyzer - Ticket #{second}: Same as before'}
+    count = len(outbox)
     client.post(f'/api/tickets/{second}/manage', data={'status': 'resolved'})
-    assert all('<span style="color:#15803D">Resolved</span>' in item['html'] for item in flow[count:]) and flow[count:]
+    assert all('<span style="color:#15803D">Resolved</span>' in item['html'] for item in outbox[count:]) and outbox[count:]
     assert logged('email_sent')[-1]['kind'] == 'ticket'
     # Without the switch, nothing is sent.
-    use_flow(notify_tickets=False)
-    count = len(flow)
+    use_smtp(notify_tickets=False)
+    count = len(outbox)
     client.post(f'/api/tickets/{first}/comments', data={'body': 'Quiet.'})
-    assert len(flow) == count
+    assert len(outbox) == count
 
 
 def test_email_delivery_has_no_list_of_users_told_of_their_own_changes_since_everybody_is(client):
@@ -338,8 +351,8 @@ def test_email_delivery_has_no_list_of_users_told_of_their_own_changes_since_eve
     assert 'own_ticket_changes_users' not in core.email_delivery_settings(core.repository)
 
 
-def test_whoever_commented_a_ticket_and_the_users_of_email_every_ticket_to_get_its_emails(client, flow):
-    use_flow(notify_tickets=True)
+def test_whoever_commented_a_ticket_and_the_users_of_email_every_ticket_to_get_its_emails(client, outbox):
+    use_smtp(notify_tickets=True)
     profile = next(item['id'] for item in core.repository.list_modules_profiles() if item['name'] == 'All Modules')
     for username in ('EREPORT', 'EWATCH', 'ECOMMENT', 'EOTHER'):
         user_id = core.repository.create_user(username, 'secret123', 'user-editor', first_name=username.title(), last_name='User',
@@ -348,7 +361,7 @@ def test_whoever_commented_a_ticket_and_the_users_of_email_every_ticket_to_get_i
     core.invalidate_module_access_cache()
     assert core.email_delivery_settings(core.repository)['every_ticket_users'] == []
     login(client)
-    form = {'transport': 'webhook', 'webhook_url': '', 'port': '587', 'from_address': 'admin@example.com', 'max_attachments_mb': '20',
+    form = {'host': 'mail.example.com', 'port': '587', 'security': 'none', 'from_address': 'admin@example.com', 'max_attachments_mb': '20',
             'link_days': '7', 'notify_tickets': 'true'}
     saved = client.post('/admin/email-delivery', data={**form, 'every_ticket_users': ['EWATCH']}, follow_redirects=False)
     assert saved.status_code == 303 and 'error' not in saved.headers['location']
@@ -358,10 +371,10 @@ def test_whoever_commented_a_ticket_and_the_users_of_email_every_ticket_to_get_i
     assert 'Email Every Ticket To' in page and 'name="every_ticket_users"' in page
 
     def told(action):
-        count = len(flow)
+        count = len(outbox)
         action()
         notifications.flush_ticket_emails()
-        return sorted(item['to'] for item in flow[count:])
+        return sorted(item['to'] for item in outbox[count:])
 
     # A new ticket: its reporter gets the confirmation and the users of Email Every Ticket To get it too.
     login(client, 'EREPORT', 'secret123')
@@ -384,7 +397,7 @@ def test_whoever_commented_a_ticket_and_the_users_of_email_every_ticket_to_get_i
     assert core.email_delivery_settings(core.repository)['every_ticket_users'] == []
 
 
-def test_reporting_emails_give_links_to_view_online_or_download_the_files_kept_on_the_server_after_signing_in(client, flow):
+def test_reporting_emails_give_links_to_view_online_or_download_the_files_kept_on_the_server_after_signing_in(client, outbox, monkeypatch):
     from tests.reporting.test_reporting_jobs import RECIPIENTS, start_run, wait_for_run
     from src.modules.reporting.report_tasks import register_report_artifact_provider, save_task
 
@@ -403,7 +416,9 @@ def test_reporting_emails_give_links_to_view_online_or_download_the_files_kept_o
 
     register_report_artifact_provider('fake', 'Fake module', 'datasets-analysis', generate)
     try:
-        use_flow()
+        use_smtp()
+        # (Larger than the Attachment Size Limit: the email gives the links of the files.)
+        monkeypatch.setattr(report_tasks, 'attachments_fit', lambda *args: False)
         login(client)
         task = save_task(core.repository, None, {
             'name': 'Weekly check', 'definition': {'modules': {'fake': {'enabled': True}}}, 'send_email': True,
@@ -411,8 +426,8 @@ def test_reporting_emails_give_links_to_view_online_or_download_the_files_kept_o
         }, 'super', **RECIPIENTS)
         run = wait_for_run(client, start_run(task))
         assert run['status'] == 'sent' and 'as links' in run['email_status'], run
-        message = flow[-1]
-        assert message['kind'] == 'report' and message['to'] == 'a@example.com;b@example.com'
+        message = outbox[-1]
+        assert message['kind'] == 'report' and message['to'] == 'a@example.com;b@example.com' and message['attachments'] == []
         assert message['subject'].startswith('DT Analyzer - Weekly check · ')
         assert 'onedrive' not in message and 'valid for 7 days' in message['html'] and 'Filter: everything' in message['html']
         assert 'Sign in to DriveTest Analyzer to view each file online or download it' in message['html']
@@ -526,14 +541,14 @@ def test_an_smtp_email_carries_the_headers_the_spam_filters_expect():
 
 def test_the_login_page_tells_to_look_in_the_junk_folder_only_for_a_sender_outside_ericsson(client):
     """Ericsson's mailboxes take the emails of an SMTP server outside Ericsson for junk: the access request and the Forgot
-    your password? dialogs say where to look once they emailed; not for an Ericsson sender nor a Power Automate flow."""
+    your password? dialogs say where to look once they emailed; not for an Ericsson sender."""
     client.cookies.clear()
 
     def smtp(sender):
         email_delivery.save_email_delivery_settings(core.repository, {
-            'transport': 'smtp', 'host': 'mail.example.com', 'port': 465, 'security': 'ssl', 'username': sender,
+            'host': 'mail.example.com', 'port': 465, 'security': 'ssl', 'username': sender,
             'password': 'secret', 'from_address': sender, 'max_attachments_mb': 20, 'link_days': 7,
-        }, keep_password=False, keep_webhook_url=False)
+        }, keep_password=False)
 
     smtp('dt-analyzer@example.com')
     page = client.get('/login').text
@@ -543,11 +558,9 @@ def test_the_login_page_tells_to_look_in_the_junk_folder_only_for_a_sender_outsi
     for sender in ('dt-analyzer@ericsson.com', 'dt-analyzer@mail.ericsson.com'):
         smtp(sender)
         assert 'data-junk-notice hidden>' not in client.get('/login').text
-    use_flow(from_address='dt-analyzer@example.com')
-    assert 'data-junk-notice hidden>' not in client.get('/login').text
 
 
-def test_every_email_of_a_ticket_goes_in_one_conversation_of_the_mail_clients(client, flow, monkeypatch):
+def test_every_email_of_a_ticket_goes_in_one_conversation_of_the_mail_clients(client, outbox, monkeypatch):
     """Through SMTP the emails of a ticket carry the same conversation headers (Outlook: Thread-Index and Thread-Topic;
     Gmail and others: References), each with a Message-ID of its own; other tickets go in other conversations."""
     settings = {'from_name': 'DriveTest Analyzer', 'from_address': 'dt-analyzer@example.com'}
@@ -560,7 +573,7 @@ def test_every_email_of_a_ticket_goes_in_one_conversation_of_the_mail_clients(cl
     assert len(__import__('base64').b64decode(first['Thread-Index'])) == 22
     assert first['Thread-Index'] != other['Thread-Index'] and first['Message-ID'] != second['Message-ID']
     # The ticket emails are sent with the conversation of their ticket.
-    use_flow(notify_tickets=True)
+    use_smtp(notify_tickets=True)
     sent = []
     monkeypatch.setattr(notifications, 'send_email', lambda *args, **kwargs: sent.append(kwargs))
     user_id = core.repository.create_user('ETHREAD', 'secret123', 'user-editor', first_name='Ethread', last_name='User',
@@ -575,10 +588,10 @@ def test_every_email_of_a_ticket_goes_in_one_conversation_of_the_mail_clients(cl
     assert sent and all(item['thread'] == f'ticket-{number}' and item['kind'] == 'ticket' for item in sent)
 
 
-def test_each_user_chooses_how_often_it_gets_the_emails_of_its_tickets(client, flow):
+def test_each_user_chooses_how_often_it_gets_the_emails_of_its_tickets(client, outbox):
     """Ticket #194: the ticket emails at once by default, or in a summary every hour, day or Friday at 17:00, or never,
     chosen apart from those of the NQ calls."""
-    use_flow(notify_tickets=True)
+    use_smtp(notify_tickets=True)
     user_id = core.repository.create_user('EREPORT', 'secret123', 'user-editor', first_name='Ereport', last_name='User',
                                           email='reporter@example.com')
     profile = next(item['id'] for item in core.repository.list_modules_profiles() if item['name'] == 'All Modules')
@@ -594,7 +607,7 @@ def test_each_user_chooses_how_often_it_gets_the_emails_of_its_tickets(client, f
     login(client)
     client.post(f'/api/tickets/{number}/comments', data={'body': 'Looking at it.'})
     notifications.flush_ticket_emails()
-    assert [item['to'] for item in flow if item['to'] == 'reporter@example.com'] == []
+    assert [item['to'] for item in outbox if item['to'] == 'reporter@example.com'] == []
     with core.repository.global_connection() as conn:
         created = conn.execute('SELECT MAX(created_at) FROM ticket_email_queue').fetchone()[0]
     made = datetime.fromisoformat(created).astimezone()
@@ -603,7 +616,7 @@ def test_each_user_chooses_how_often_it_gets_the_emails_of_its_tickets(client, f
         friday += timedelta(days=7)
     assert notifications.send_due_ticket_summaries(core.repository, 'DT Analyzer', now=friday - timedelta(minutes=1)) == 0
     assert notifications.send_due_ticket_summaries(core.repository, 'DT Analyzer', now=friday) == 1
-    summary = [item for item in flow if item['to'] == 'reporter@example.com']
+    summary = [item for item in outbox if item['to'] == 'reporter@example.com']
     assert len(summary) == 1 and summary[0]['subject'] == 'DT Analyzer - Tickets - Weekly summary - 1 ticket'
     page = summary[0]['html']
     assert f'Ticket #{number}: Export fails' in page and page.index('It fails.') < page.index('Looking at it.')
@@ -645,7 +658,7 @@ def test_attachments_count_their_size_in_the_email_against_the_limit_of_applicat
     """Ticket #203: attachments take about 37% more once encoded in the email; they must fit Max attachments MB and the
     SIZE the SMTP server announces, and a 552 answer of the server is an email too large, not a failure of the run."""
     assert email_delivery.encoded_size(57) == 78 and email_delivery.encoded_size(7_000_000) > 9_500_000
-    settings = {'configured': True, 'transport': 'smtp', 'host': 'mail.example.com', 'port': 465, 'security': 'ssl',
+    settings = {'configured': True, 'host': 'mail.example.com', 'port': 465, 'security': 'ssl',
                 'from_address': 'dt-analyzer@example.com', 'max_attachments_mb': 10}
     assert email_delivery.attachments_fit(settings, 7 * 1024 * 1024) and not email_delivery.attachments_fit(settings, 8 * 1024 * 1024)
     assert not email_delivery.attachments_fit({**settings, 'max_attachments_mb': 100}, 8 * 1024 * 1024, server_limit=10_240_000)
@@ -687,9 +700,9 @@ def test_a_report_email_too_large_for_the_smtp_server_is_sent_again_with_the_lin
     register_report_artifact_provider('fake', 'Fake module', 'datasets-analysis', generate)
     try:
         email_delivery.save_email_delivery_settings(core.repository, {
-            'transport': 'smtp', 'host': 'mail.example.com', 'port': 465, 'security': 'ssl', 'username': 'dt-analyzer@example.com',
+            'host': 'mail.example.com', 'port': 465, 'security': 'ssl', 'username': 'dt-analyzer@example.com',
             'password': 'secret', 'from_address': 'dt-analyzer@example.com', 'max_attachments_mb': 10, 'link_days': 7,
-        }, keep_password=False, keep_webhook_url=False)
+        }, keep_password=False)
         core.repository.set_application_state(core.RUNTIME_CONFIGURATION_STATE_KEY, json.dumps({'public_address': 'https://tool.example:8443'}))
         monkeypatch.setattr(core, 'send_email', send_email)
         login(client)

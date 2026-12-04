@@ -39,7 +39,7 @@ roadmap
 - Responsive layouts for compact mobile screens.
 - Network Insights, Non-Qualified Calls (Alpha) and the Ticket Center.
 - Reporting: reports with their own schedule, in PowerPoint and Word, emailed to their recipients, with a History of every run.
-- Email Delivery through an SMTP server or a Power Automate flow: reports, password resets, access requests and Ticket Center updates.
+- Email Delivery through an SMTP server: reports, password resets, access requests and Ticket Center updates.
 - Request content from another server, for a server that cannot be reached from outside.
 - Users, Modules Profiles, Workspace Groups and scheduled backups.
 - The DT Analyzer RCA of Non-Qualified Calls, in every workspace, with rules each workspace can change.

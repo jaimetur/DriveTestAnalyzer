@@ -1104,7 +1104,7 @@ async function solutionArchitecture(pres, sectionTitle = 'Platform') {
   const outputs = [
     ['TbBrowser', K.blue, 'Web app', 'Every module in the browser, by role: Super Admin, Admin, Editor, Viewer'],
     ['TbPresentation', 'E07800', 'Reports & exports', 'PowerPoint, Word and Excel, on demand or on schedule'],
-    ['TbMail', '0C9B5B', 'Emails', 'Report links, tickets and access requests, sent through a Power Automate flow or SMTP'],
+    ['TbMail', '0C9B5B', 'Emails', 'Report links, tickets and access requests, sent through an SMTP server'],
   ];
   for (const [index, [name, color, title, desc]] of outputs.entries()) await pxCard(slide, pres, 1520, 276 + index * 176, 314, 160, name, color, title, desc, { top: true });
   // The services outside the server, dashed.
@@ -1127,7 +1127,7 @@ async function solutionArchitecture(pres, sectionTitle = 'Platform') {
     + 'fields) into the store of its workspace: a SQLite database, with the rows of the CDRs in a Parquet copy that every module '
     + 'reads with DuckDB. The analysis modules, the DT Analyzer RCA of the NQ calls among them, read that store; background '
     + 'workers index the NQ calls and draw the Points Lost Maps, and Reporting composes the PowerPoint and Word reports on demand '
-    + 'or on schedule and sends their links by email through a Power Automate flow or SMTP. Outside the server, the AI engine '
+    + 'or on schedule and sends their links by email through an SMTP server. Outside the server, the AI engine '
     + 'receives the names of the customers only as codes, the maps come from map services, and other DT Analyzer servers exchange '
     + 'workspaces and configurations through transfers.');
 }

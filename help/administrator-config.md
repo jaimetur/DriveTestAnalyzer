@@ -24,7 +24,6 @@ guide:administrator-config.md
 | <span class="guide-sub">↳ Request from another server</span> | <span class="guide-sub">↳ [Request from other server](#request-from-other-server)</span> |
 | Manage the datasets | [Datasets Management](#datasets-management) |
 | Set up the email delivery | [Email Delivery](#email-delivery) |
-| <span class="guide-sub">↳ Create the Power Automate flow</span> | <span class="guide-sub">↳ [Create the Power Automate flow](#create-the-power-automate-flow)</span> |
 | Connect the tool to the database of Smart Orchestrator | [Smart Orchestrator](#smart-orchestrator) |
 | <span class="guide-sub">↳ When Test Connection fails</span> | <span class="guide-sub">↳ [When Test Connection fails](#when-test-connection-fails)</span> |
 | Run the team's RCA pipeline or read its runs | [Logs RCA](#logs-rca) |
@@ -182,22 +181,19 @@ Both servers record the request in App Events (received, accepted or rejected an
 
 The **Email Delivery** panel sets how the tool sends its emails: the reports of [Reporting](reporting.md#email-delivery), the [access requests](super-admin.md#access-requests) and the activation of their users, the links to [choose a new password](super-admin.md#forgotten-passwords) and the [Ticket Center](ticket-center.md#email-updates) updates.
 
-**Send Through** chooses one of two ways:
+The emails go through an SMTP server. The panel has two cards:
 
-- **SMTP server:** a mail server and, if it needs one, its account.
-- **Power Automate flow:** a Microsoft Power Automate flow sends each email with the Outlook of the Microsoft 365 account that owns it (yours).
-  - The emails leave from inside the company, as mail written from that mailbox, so the company's anti-spam filters treat them as internal mail; no SMTP server is needed.
-  - The flow runs in Microsoft's cloud: the server only sends it each email over HTTPS, so it works from any server that reaches the Internet, also a Docker container without Teams or Outlook.
+- **Server And Sender:** the SMTP server, the sender, the account, the attachment size limit and how long the report links work.
+- **Automatic Emails:** which emails the tool sends on its own and who gets every ticket or NQ call change.
 
 The fields:
 
-- **Power Automate Flow Address:** the **HTTP POST URL** of the trigger of the flow (see below). It is a secret: whoever has it sends emails from the mailbox of the flow. Empty keeps the saved one; **Remove the saved flow address** deletes it.
 - **SMTP Server**, **Port**, **Encryption:** for example `smtp.example.com` and `587`; STARTTLS (usually port 587), SSL/TLS (usually 465) or none.
 - **Username**, **Password:** optional SMTP authentication. An empty password keeps the saved one, or the `SMTP_PASSWORD` deployment value; **Remove the saved password** deletes it.
-- **Sender Address**, **Sender Name:** the `From` of every SMTP email. With a flow the sender is its mailbox: give its address, where the replies go when nobody else should get them.
+- **Sender Address**, **Sender Name:** the `From` of every email; replies go to the sender address when nobody else should get them.
   - An SMTP sender outside Ericsson (not `ericsson.com` nor one of its subdomains) may land in the **Junk Email** folder of Ericsson's mailboxes: the access request and **Forgot your password?** dialogs of the login page then tell, once they emailed, to look there and add the sender to **Safe senders**.
 - **Report Links Valid For (days):** how long the **View Online** and **Download** links of a report email work (60 by default, up to 90); see [Reporting](reporting.md#email-delivery).
-- **Attachment Size Limit (MB):** 20 by default. Through SMTP, the files of a report are attached while their size in the email (about 37% more than the files) fits this limit and the largest email the SMTP server takes; otherwise the report is emailed with download links instead of attachments (without the Public address of the server, it fails). Keep it at or below the limit of the server (for example 10 MB for a server that takes 10 MB emails).
+- **Attachment Size Limit (MB):** 20 by default. The files of a report are attached while their size in the email (about 37% more than the files) fits this limit and the largest email the SMTP server takes; otherwise the report is emailed with download links instead of attachments (without the Public address of the server, it fails). Keep it at or below the limit of the server (for example 10 MB for a server that takes 10 MB emails).
 - **Access requests:** emails each access request and the activation of its user (who receives them: [Access Requests](super-admin.md#access-requests)).
 - **Ticket Center:** emails the ticket updates (who receives them: [Email updates](ticket-center.md#email-updates)), at once or in the summary each user chooses in **Email preferences** of the user badge.
 - **Email Every Ticket To:** users who get an email of every new ticket and every change to any ticket, even when they did not open or comment it. Nobody by default.
@@ -211,18 +207,10 @@ The fields:
 
 Every email of the tool starts its subject with `DT Analyzer - ` (for example `DT Analyzer - Ticket #12: …`), so a mail rule can find it. Its links use the [Public address of the server](#runtime-settings).
 
-Select **Save Email Delivery**, then type an address in **Send a test email to** and select **Send Test Email** to check the settings (disabled until the SMTP server or the flow is saved). The `EMAIL_*` and `SMTP_*` deployment variables provide defaults (see [Deployment Configuration](configuration.md#runtime-settings)); saved values take precedence. App Events records every email sent or not sent (`email_sent`, `email_failed`), with its kind, subject, recipients and error.
-
-### Create the Power Automate flow
-
-1. Sign in to Power Automate (`make.powerautomate.com`) with the account that will send the emails and create an **Instant cloud flow** that starts with **When a Teams webhook request is received** (Microsoft Teams connector). In the trigger, choose **Anyone** in **Who can trigger the flow**. If the trigger is marked **Premium**, your licence does not include it.
-2. Add the action **Send an email (V2)** (Office 365 Outlook) and fill it with expressions: **To** `triggerBody()?['to']`, **Subject** `triggerBody()?['subject']` and **Body** `triggerBody()?['html']`; under the advanced parameters, **CC** `triggerBody()?['cc']` and **Reply To** `triggerBody()?['reply_to']`.
-3. Save the flow, copy the **HTTP POST URL** of its trigger to **Power Automate Flow Address**, choose **Power Automate flow** in **Send Through**, save and **Send Test Email**.
-
-Each email reaches the flow as JSON: `kind` (`report`, `ticket`, `access_request`, `access_granted`, `password_reset` or `test`), `to` and `cc` (addresses separated by semicolons), `reply_to`, `subject` and `html`. A flow request takes about 28 KB, so a flow carries no attachments: report emails give a download link of each file, the quoted text of a ticket is shortened (and goes without its formats when they would not fit), and an email that still does not fit is not sent (App Events says why).
+Select **Save Email Delivery**, then type an address in **Send a test email to** and select **Send Test Email** to check the settings (disabled until the SMTP server is saved). The `SMTP_*` and `EMAIL_LINK_DAYS` deployment variables provide defaults (see [Deployment Configuration](configuration.md#runtime-settings)); saved values take precedence. App Events records every email sent or not sent (`email_sent`, `email_failed`), with its kind, subject, recipients and error.
 
 > [!WARNING]
-> **The SMTP password and the address of the flow are stored in the application database.** Configuration exports, transfers and backups include them. Use the `SMTP_PASSWORD` or `EMAIL_WEBHOOK_URL` deployment variables instead if they must not leave the server.
+> **The SMTP password is stored in the application database.** Configuration exports, transfers and backups include it. Use the `SMTP_PASSWORD` deployment variable instead if it must not leave the server.
 
 ## Smart Orchestrator
 

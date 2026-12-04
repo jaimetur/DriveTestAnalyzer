@@ -10,16 +10,17 @@ from src.modules.nq import non_qualified_calls as nq
 from src.modules.nq import nq_call_emails, nq_catalog, nq_prioritization
 from tests.nq.test_nq_prioritization import prepare, priority_rows
 
-FLOW = 'https://prod-00.westeurope.logic.azure.com/workflows/abc/triggers/manual/paths/invoke?sig=secret-signature'
-
-
 @pytest.fixture
 def prioritized(client, tmp_path):
     return prepare(client, tmp_path, nq_prioritization.CUSTOM)
 
 
-class FlowResponse:
-    status = 202
+class FakeSMTP:
+    """An SMTP server that takes every email (the settings of the tests send through ``mail.example.com``)."""
+    esmtp_features: dict = {}
+
+    def __init__(self, *args, **kwargs):
+        pass
 
     def __enter__(self):
         return self
@@ -27,16 +28,35 @@ class FlowResponse:
     def __exit__(self, *exc):
         return False
 
+    def ehlo(self):
+        pass
+
+    def starttls(self, **kwargs):
+        pass
+
+    def login(self, *args):
+        pass
+
+    def send_message(self, message):
+        pass
+
 
 @pytest.fixture()
-def flow(monkeypatch):
+def outbox(monkeypatch):
+    """The emails the tool sends through its SMTP server, sent at once (not in the background)."""
     received = []
+    real_send = email_delivery.send_email
 
-    def urlopen(request, timeout=None):
-        received.append(json.loads(request.data.decode()))
-        return FlowResponse()
+    def send(settings, recipients, subject, text, html, attachments=None, *, cc=None, reply_to='', kind='message', thread=''):
+        real_send(settings, recipients, subject, text, html, attachments, cc=cc, reply_to=reply_to, kind=kind, thread=thread)
+        received.append({'kind': kind, 'to': ';'.join(recipients), 'cc': ';'.join(cc or []),
+                         'reply_to': reply_to or settings.get('from_address') or '', 'subject': email_delivery.subject_line(subject),
+                         'html': html, 'attachments': [name for name, _path in attachments or []]})
 
-    monkeypatch.setattr(email_delivery.urllib.request, 'urlopen', urlopen)
+    monkeypatch.setattr(email_delivery.smtplib, 'SMTP', FakeSMTP)
+    monkeypatch.setattr(email_delivery, 'send_email', send)
+    monkeypatch.setattr(notifications, 'send_email', send)
+    monkeypatch.setattr(core, 'send_email', send)
     monkeypatch.setattr(notifications, 'submit', lambda task: task())
     return received
 
@@ -94,12 +114,12 @@ def test_the_conditions_of_a_field_travel_with_the_catalog_and_follow_its_values
     assert next(field for field in without if field['key'] == 'planned_date')['applies_when'] == []
 
 
-def test_the_reviewer_is_emailed_when_a_call_changes_a_status(prioritized, flow):
+def test_the_reviewer_is_emailed_when_a_call_changes_a_status(prioritized, outbox):
     client = prioritized['client']
     email_delivery.save_email_delivery_settings(core.repository, {
-        'transport': 'webhook', 'webhook_url': FLOW, 'port': 587, 'from_address': 'admin@example.com', 'max_attachments_mb': 20,
+        'host': 'mail.example.com', 'port': 587, 'security': 'none', 'from_address': 'admin@example.com', 'max_attachments_mb': 20,
         'link_days': 7, email_delivery.EVERY_NQ_CALL_KEY: ['super'],
-    }, keep_password=False, keep_webhook_url=False)
+    }, keep_password=False)
     core.repository.set_user_email('super', 'super@example.com')
     # At once, and of its own changes too (ticket #194: a daily summary of the changes of others by default).
     core.repository.set_email_preferences('super', nq_frequency='immediate', nq_own_changes=True)
@@ -108,26 +128,26 @@ def test_the_reviewer_is_emailed_when_a_call_changes_a_status(prioritized, flow)
     # Choosing the reviewer is a key field too (ticket #199): one email.
     updated = client.patch(f'/api/non-qualified-calls/calls/{key}', json={'changes': {'reviewer': 'super'}, 'version': call['version']})
     assert updated.status_code == 200, updated.text
-    assert len(flow) == 1 and 'Reviewer' in json.dumps(flow[0])
+    assert len(outbox) == 1 and 'Reviewer' in json.dumps(outbox[0])
     # A field that is not a key one emails nobody.
-    del flow[:]
+    del outbox[:]
     updated = client.patch(f'/api/non-qualified-calls/calls/{key}', json={
         'changes': {'fields': {'analysis_status': 'Finished'}}, 'version': updated.json()['call']['version']})
     assert updated.status_code == 200, updated.text
     # One email (the reviewer is also among the users of every change), with what changed and the fields still empty.
-    assert len(flow) == 1
-    sent = json.dumps(flow[0])
+    assert len(outbox) == 1
+    sent = json.dumps(outbox[0])
     assert 'Changed' in sent and 'Analysis Status' in sent and 'Finished' in sent and 'Still empty' in sent
-    assert 'NQ Call ' in flow[0].get('subject', sent)
+    assert 'NQ Call ' in outbox[0].get('subject', sent)
     assert '/non-qualified-calls#call=' in sent
     assert any(json.loads(row['details']).get('kind') == 'nq_call' for row in core.repository.list_logs() if row['action'] == 'email_sent')
     # Switched off, nothing is sent.
     email_delivery.save_email_delivery_settings(core.repository, {
-        'transport': 'webhook', 'port': 587, 'from_address': 'admin@example.com', 'max_attachments_mb': 20, 'link_days': 7,
+        'host': 'mail.example.com', 'port': 587, 'security': 'none', 'from_address': 'admin@example.com', 'max_attachments_mb': 20, 'link_days': 7,
         'notify_nq_calls': False}, keep_password=True)
     updated = client.patch(f'/api/non-qualified-calls/calls/{key}', json={
         'changes': {'fields': {'analysis_status': 'Ongoing'}}, 'version': updated.json()['call']['version']})
-    assert updated.status_code == 200 and len(flow) == 1
+    assert updated.status_code == 200 and len(outbox) == 1
 
 
 def test_a_call_is_told_once_when_all_its_fields_are_filled():
@@ -171,14 +191,14 @@ def test_the_table_filters_by_the_day_of_the_call_and_tells_the_analyst_fields_f
     assert after['filled'] == before['filled'] + 1 and 'Header · Analyst' not in after['missing']
 
 
-def test_the_reviewers_get_a_summary_of_the_nq_calls_as_often_as_they_chose(prioritized, flow):
+def test_the_reviewers_get_a_summary_of_the_nq_calls_as_often_as_they_chose(prioritized, outbox):
     """Ticket #194: a daily summary at 17:00 by default, every hour, every Friday at 17:00, at once or never; one's own
     changes only when asked for."""
     client = prioritized['client']
     email_delivery.save_email_delivery_settings(core.repository, {
-        'transport': 'webhook', 'webhook_url': FLOW, 'port': 587, 'from_address': 'admin@example.com', 'max_attachments_mb': 20,
+        'host': 'mail.example.com', 'port': 587, 'security': 'none', 'from_address': 'admin@example.com', 'max_attachments_mb': 20,
         'link_days': 7, email_delivery.EVERY_NQ_CALL_KEY: ['super'],
-    }, keep_password=False, keep_webhook_url=False)
+    }, keep_password=False)
     core.repository.set_user_email('super', 'super@example.com')
     key = call_of('data')
     version = detail(client, key)['version']
@@ -188,7 +208,7 @@ def test_the_reviewers_get_a_summary_of_the_nq_calls_as_often_as_they_chose(prio
         assert updated.status_code == 200, updated.text
         version = updated.json()['call']['version']
     # The changes made by the user itself are not told by default.
-    assert flow == [] and nq_call_emails.send_due_summaries(core.repository, 'DT Analyzer') == 0
+    assert outbox == [] and nq_call_emails.send_due_summaries(core.repository, 'DT Analyzer') == 0
     with core.repository.global_connection() as conn:
         assert conn.execute('SELECT COUNT(*) FROM nq_email_queue').fetchone()[0] == 0
     core.repository.set_email_preferences('super', nq_frequency='daily', nq_own_changes=True)
@@ -196,7 +216,7 @@ def test_the_reviewers_get_a_summary_of_the_nq_calls_as_often_as_they_chose(prio
                                                                           'version': version})
     version = updated.json()['call']['version']
     client.patch(f'/api/non-qualified-calls/calls/{key}', json={'changes': {'fields': {'analysis_status': 'Ongoing'}}, 'version': version})
-    assert flow == []
+    assert outbox == []
     with core.repository.global_connection() as conn:
         created = conn.execute('SELECT MAX(created_at) FROM nq_email_queue').fetchone()[0]
     made = datetime.fromisoformat(created).astimezone()
@@ -206,8 +226,8 @@ def test_the_reviewers_get_a_summary_of_the_nq_calls_as_often_as_they_chose(prio
         due += timedelta(days=1)
     assert nq_call_emails.send_due_summaries(core.repository, 'DT Analyzer', now=due - timedelta(minutes=1)) == 0
     assert nq_call_emails.send_due_summaries(core.repository, 'DT Analyzer', now=due) == 1
-    assert len(flow) == 1
-    sent = json.dumps(flow[0])
+    assert len(outbox) == 1
+    sent = json.dumps(outbox[0])
     # One call, its status from before the first change to after the last one.
     assert 'Daily summary' in sent and 'Analysis Status' in sent and 'Finished' in sent and 'Ongoing' in sent
     assert any(json.loads(row['details']).get('kind') == 'nq_call_summary' for row in core.repository.list_logs() if row['action'] == 'email_sent')
@@ -255,12 +275,12 @@ def test_each_user_chooses_how_often_it_gets_the_nq_call_emails(prioritized):
     assert exported['nq_email_frequency'] == 'weekly' and exported['nq_email_own_changes'] is True
 
 
-def test_the_analyst_and_the_reviewer_are_emailed_of_a_new_comment(prioritized, flow):
+def test_the_analyst_and_the_reviewer_are_emailed_of_a_new_comment(prioritized, outbox):
     """Ticket #199: a comment emails the Analyst and the Reviewer of the call, with its text, but never its author."""
     client = prioritized['client']
     email_delivery.save_email_delivery_settings(core.repository, {
-        'transport': 'webhook', 'webhook_url': FLOW, 'port': 587, 'from_address': 'admin@example.com', 'max_attachments_mb': 20,
-        'link_days': 7}, keep_password=False, keep_webhook_url=False)
+        'host': 'mail.example.com', 'port': 587, 'security': 'none', 'from_address': 'admin@example.com', 'max_attachments_mb': 20,
+        'link_days': 7}, keep_password=False)
     core.repository.create_user('EANALYST', 'Secret123', 'user-editor')
     user_id = next(int(row['id']) for row in core.repository.list_users() if row['username'] == 'EANALYST')
     core.repository.set_user_workspace_access(user_id, [core.active_workspace.id])
@@ -272,12 +292,12 @@ def test_the_analyst_and_the_reviewer_are_emailed_of_a_new_comment(prioritized, 
     updated = client.patch(f'/api/non-qualified-calls/calls/{key}', json={'changes': {'analyst': 'EANALYST'}, 'version': call['version']})
     assert updated.status_code == 200, updated.text
     # The Analyst is told it was given the call (the author, super, is not told of its own change).
-    assert len(flow) == 1 and 'analyst@example.com' in json.dumps(flow[0])
-    del flow[:]
+    assert len(outbox) == 1 and 'analyst@example.com' in json.dumps(outbox[0])
+    del outbox[:]
     response = client.post(f'/api/non-qualified-calls/calls/{key}/comments', json={'body': 'Please check the neighbours'})
     assert response.status_code == 200, response.text
-    assert len(flow) == 1
-    sent = json.dumps(flow[0])
+    assert len(outbox) == 1
+    sent = json.dumps(outbox[0])
     assert 'analyst@example.com' in sent and 'super@example.com' not in sent
     assert 'New comment' in sent and 'Please check the neighbours' in sent and 'commented on' in sent
 

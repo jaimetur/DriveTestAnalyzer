@@ -38,7 +38,7 @@ from src.modules.cdr.nr_mode import DEFAULT_NR_MODE, NSA_VS_SA, normalize_scorin
 from src.modules.scoring.scoring_reports import NR_CHARTS, NR_CHARTS_LABELS, NR_LAYOUT_LABELS, NR_LAYOUTS
 from src.modules.core.output_layout import REPORTING_JOBS_FOLDER, module_output_dir
 from src.modules.core.repository import schema_in_place
-from src.modules.core.email_delivery import DEFAULT_LINK_DAYS, WEBHOOK_MAX_BYTES, EmailTooLarge, attachments_fit, webhook_payload
+from src.modules.core.email_delivery import DEFAULT_LINK_DAYS, EmailTooLarge, attachments_fit
 from src.modules.scoring.scoring_themes import DEFAULT_THEME, normalize_theme, themes_payload
 
 REPORT_TASKS_TABLE = 'report_tasks'
@@ -1187,29 +1187,19 @@ def install_report_task_routes(core: Any) -> None:
     def email_run(task: dict[str, Any], started: datetime, folder: Path, artifacts: list[dict[str, Any]],
                   run_id: int | None = None) -> str:
         """Email the artifacts of a run; returns its status. Through SMTP they are attached while they fit the size limit;
-        otherwise, and always through a Power Automate flow, the email gives a download link of each one, which works while
+        otherwise the email gives a download link of each one, which works while
         the run is kept and the link is valid, and the link that opens it online when its report has a preview."""
         settings = core.email_delivery_settings(core.repository, include_password=True)
         ready = [item for item in artifacts if item['status'] == 'ready']
         links, views = file_links(folder, ready, task['created_by'], settings, run_id)
-        webhook = settings['transport'] == 'webhook'
         total = sum((folder / item['file_name']).stat().st_size for item in ready)
         # (Their size in the email, about 37% more than the files.)
-        attach = not webhook and (attachments_fit(settings, total) or not links)
-        if webhook and not links:
-            raise RuntimeError('Set the Public address of the server in Application Runtime: a Power Automate flow sends links '
-                               'to the files, not attachments.')
+        attach = attachments_fit(settings, total) or not links
         subject = email_subject(task['name'], started)
 
         def send(attached: bool) -> None:
-            for details, cards in ((True, True), (False, True), (False, False)):
-                text, body = email_bodies(task['name'], started, artifacts, core.__app_name__, links=links, attached=attached,
-                                          link_days=settings['link_days'], details=details, cards=cards, views=views)
-                # (A flow request takes about 28 KB: without the filters of each file when they do not fit, then without
-                # the cards.)
-                if not webhook or not cards or len(json.dumps(webhook_payload(
-                        settings, task['recipients'], subject, body, kind='report'), ensure_ascii=False).encode()) <= WEBHOOK_MAX_BYTES:
-                    break
+            text, body = email_bodies(task['name'], started, artifacts, core.__app_name__, links=links, attached=attached,
+                                      link_days=settings['link_days'], views=views)
             core.send_email(settings, task['recipients'], subject, text, body,
                             [(item['file_name'], folder / item['file_name']) for item in ready] if attached else [],
                             kind='report')
