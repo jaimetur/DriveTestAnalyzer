@@ -19347,12 +19347,23 @@ def preview_dataset(
     # A Layer3 Logs dataset is read, read-only, from its Parquet source: its rows are never in SQLite.
     # So is a CA Appendix.
     ca_preview = (dataset['dataset_kind'] == CA_APPENDIX_KIND or so_logs.is_kind(dataset['dataset_kind'])
-                  or tma_logs.is_kind(dataset['dataset_kind']))
+                  or tma_logs.is_kind(dataset['dataset_kind']) or so_exports.is_kind(dataset['dataset_kind']))
+    # Smart Orchestrator Exports show one of their files (Sessions first), kept as Parquet beside their ZIP.
+    preview_source = dataset['stored_path']
+    export_files: list[str] = []
+    export_file: str | None = None
+    if so_exports.is_kind(dataset['dataset_kind']):
+        export_folder = so_exports.folder_of(Path(str(dataset['stored_path'])))
+        export_files = [name for name in (so_exports.SESSIONS, *so_exports.pipeline.SOURCE_NAMES)
+                        if (export_folder / f'{name}.parquet').is_file()]
+        export_file = next((name for name in export_files if name.casefold() == (source_sheet or '').casefold()),
+                           export_files[0] if export_files else None)
+        preview_source = str(export_folder / f'{export_file}.parquet') if export_file else ''
     # A Master Grid shows its sites, from their own table.
     grid_preview = dataset['dataset_kind'] == master_grid.KIND
     l3_preview = dataset['dataset_kind'] == L3_DT_LOGS_KIND or ca_preview or grid_preview
     available_columns = (master_grid.preview_columns() if grid_preview
-                         else (ca_source_columns if ca_preview else l3_source_columns)(dataset['stored_path']) if l3_preview
+                         else (ca_source_columns if ca_preview else l3_source_columns)(preview_source) if l3_preview
                          else repository.list_dataset_row_columns(dataset_id))
     if dataset['dataset_kind'] in MAPPING_DATASET_KINDS:
         available_columns = [column for column in available_columns if not str(column).casefold().startswith('unnamed')]
@@ -19422,7 +19433,7 @@ def preview_dataset(
     else:
         preview_frame = (
             master_grid.preview_frame(repository, dataset_id, preview_columns, row_limit) if grid_preview
-            else (ca_preview_frame if ca_preview else l3_preview_frame)(dataset['stored_path'], preview_columns, row_limit) if l3_preview
+            else (ca_preview_frame if ca_preview else l3_preview_frame)(preview_source, preview_columns, row_limit) if l3_preview
             else repository.load_dataset_rows(dataset_id, preview_columns, preview_filters))
         if dataset['dataset_kind'] in MAPPING_DATASET_KINDS:
             _initial_labels, initial_kinds, _initial_rules = _preview_column_metadata(
@@ -19469,8 +19480,8 @@ def preview_dataset(
             'preview_columns': preview_columns,
             'preview_rows': preview_rows,
             'preview_row_limit': row_limit,
-            'preview_sheet_options': preview_sheet_options,
-            'preview_source_sheet': preview_source_sheet,
+            'preview_sheet_options': preview_sheet_options or export_files,
+            'preview_source_sheet': preview_source_sheet or export_file,
             'vendor_preview_columns': vendor_preview_columns,
             'derived_preview_columns': derived_preview_columns,
             'main_preview_columns': main_preview_columns,

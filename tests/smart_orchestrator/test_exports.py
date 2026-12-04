@@ -78,6 +78,11 @@ def test_uploaded_exports_are_kept_as_parquet_with_their_log_files_and_days_and_
     # The Workspace offers them as the source of Enrich with Smart Orchestrator, in its card.
     page = client.get('/workspace').text
     assert f'value="exports:{dataset["id"]}"' in page and '2 log files · 2026-05-12 – 2026-06-02' in page
+    # Preview shows one file of the exports at a time, Sessions first.
+    preview = client.get(f'/workspace/preview/{dataset["id"]}').text
+    assert '<option value="Sessions" selected>' in preview and '<option value="LTE_DL">' in preview and 'f1.mf' in preview
+    preview = client.get(f'/workspace/preview/{dataset["id"]}?source_sheet=LTE_DL').text
+    assert '<option value="LTE_DL" selected>' in preview and 'NetPDSCHThroughput' in preview and 'BM2 EE UK Data' in preview
 
 
 def test_enrich_with_smart_orchestrator_from_uploaded_exports(client, tmp_path, monkeypatch):
