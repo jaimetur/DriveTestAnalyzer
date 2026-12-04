@@ -13,6 +13,8 @@ from threading import Lock
 from typing import Any
 
 from src.branding import canonical_format
+from src.modules.scoring.scoring_kpi_exclusions import KEY as EXCLUSIONS_KEY, validate_exclusions
+from src.modules.scoring.scoring_kpi_exclusions import hash_projection as exclusions_projection
 
 CONFIGURATION_FORMAT = 'drivetest-analyzer-scoring-configuration'
 CONFIGURATION_FORMAT_VERSION = 1
@@ -740,6 +742,11 @@ def _validated_scoring_configuration(payload: object) -> dict[str, Any]:
         *normalized_priority, *(code for code in codes if code not in prioritized),
     ]
     _normalize_reliable_points(validated_metrics, context_names)
+    # The Excluded KPIs of the methodology (ticket #228): tests of some KPIs left out between two days.
+    exclusions = validate_exclusions(configuration.get(EXCLUSIONS_KEY), validated_metrics)
+    validated.pop(EXCLUSIONS_KEY, None)
+    if exclusions:
+        validated[EXCLUSIONS_KEY] = exclusions
     _refresh_weight_totals(validated)
     if validated['scope']['total_max_points'] <= 0:
         raise ValueError('At least one KPI weight must be greater than zero.')
@@ -991,6 +998,7 @@ def default_scoring_configuration(path: Path | str) -> dict[str, Any]:
 def _hash_projection(configuration: dict[str, Any]) -> dict[str, Any]:
     projection = copy.deepcopy(configuration)
     projection.pop('next_kpi_number', None)
+    exclusions_projection(projection)
     for key in _PROVENANCE_KEYS:
         projection.pop(key, None)
     interpolation = projection.get('interpolation')

@@ -27018,6 +27018,14 @@ def scoring_methodology_creators(user: SessionUser = Depends(config_editor_user)
     return JSONResponse(creators(scoring_repository(user), SCORING_METHODOLOGIES), headers={'Cache-Control': 'no-store'})
 
 
+def _excluded_kpis_by_methodology(profiles: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    """The Excluded KPIs rules of each methodology, by its name, for the App Events Log."""
+    return {str(profile.get('name') or profile.get('id')): [
+        {key: rule.get(key) for key in ('kpis', 'from', 'to', 'reason', 'enabled')}
+        for rule in (profile.get('configuration') or {}).get('kpi_exclusions') or [] if isinstance(rule, dict)]
+        for profile in (profiles or {}).get('profiles') or [] if isinstance(profile, dict)}
+
+
 @app.put('/api/workspace-config/scoring-profiles')
 async def save_workspace_scoring_profiles(
     request: Request,
@@ -27027,15 +27035,21 @@ async def save_workspace_scoring_profiles(
     try:
         payload = await request.json()
         removed, added = methodology_changes(task_repository, user, payload.get('profiles') if isinstance(payload, dict) else None)
+        excluded_before = _excluded_kpis_by_methodology(task_repository.get_scoring_profiles())
         profiles = task_repository.replace_scoring_profiles(payload)
     except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc) or 'The scoring methodologies are invalid.') from exc
     record_methodology_changes(task_repository, user.username, removed, added)
+    # The Excluded KPIs rules each methodology saved changed, before and after (ticket #228).
+    excluded_after = _excluded_kpis_by_methodology(profiles)
+    excluded_changes = [{'methodology': name, 'before': excluded_before.get(name, []), 'after': rules}
+                        for name, rules in excluded_after.items() if rules != excluded_before.get(name, [])]
     task_repository.try_add_log(user.username, 'save_scoring_profiles', json.dumps({
         'active_profile_id': profiles['active_profile_id'],
         'profile_count': len(profiles['profiles']),
         'methodologies': [str(profile.get('name') or profile['id']) for profile in profiles['profiles']],
         **({'added': added} if added else {}), **({'removed': removed} if removed else {}),
+        **({'excluded_kpis_changes': excluded_changes} if excluded_changes else {}),
     }, ensure_ascii=False))
     return JSONResponse(profiles, headers={'Cache-Control': 'no-store'})
 

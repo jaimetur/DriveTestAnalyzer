@@ -4486,6 +4486,8 @@
     if (!cell || typeof cell !== 'object') return {text: 'N/A*', complete: false};
     // A KPI the methodology of the campaign does not have (By campaign).
     if (cell.not_applicable) return {text: 'N/A', complete: true};
+    // A KPI left without tests by the Excluded KPIs of the methodology: its points went to other KPIs.
+    if (cell.excluded) return {text: 'Excluded', complete: true};
     const points = firstValue(cell, ['points', 'weighted_points', 'weighted_score'], null);
     const complete = firstValue(cell, ['complete', 'complete_coverage'], false) === true;
     if (points === null || points === undefined || (typeof points === 'string' && points.trim() === '')) return {text: 'N/A*', complete: false};
@@ -4729,6 +4731,12 @@
         : `Partial score: expected KPI or environment coverage is incomplete. This is not a full score. ${bandLabel}${scoreLabel}`.trim();
     } else if (band || scoreLabel) {
       td.title = `${bandLabel}${scoreLabel}`.trim();
+    }
+    if (!isTotal && cell?.excluded) {
+      td.classList.add('scoring-excluded-kpi-cell');
+      td.title = 'Excluded KPI: the Excluded KPIs of the methodology leave out its tests of these days, so it has no points here; they go to the other KPIs of its category (or of its service).';
+    } else if (!isTotal && Number(cell?.redistributed_points) > 0) {
+      td.title = `${td.title ? `${td.title} ` : ''}Out of ${Number(cell.max_points).toFixed(2)} points, ${Number(cell.redistributed_points).toFixed(2)} of them from Excluded KPIs.`;
     }
     if (summaryColor !== null) {
       td.style.backgroundColor = summaryColor;

@@ -14,6 +14,7 @@ from src.modules.mapping.mapping_order import vendor_order_key
 from src.modules.cdr.nr_mode import SAME_OPERATOR_NSA, SAME_OPERATOR_NSA_LABEL, campaign_nr_mode, campaign_pair_key
 from src.modules.scoring.scoring_vendors import normalize_scoring_vendor_result
 from src.modules.scoring.scoring_config import validate_scoring_configuration
+from src.modules.scoring.scoring_kpi_exclusions import EXCLUDED_FLAG
 from src.modules.scoring.scoring_insights import build_scoring_insights
 from src.modules.scoring.scoring_themes import BASE_THEME, THEMES
 
@@ -880,6 +881,11 @@ def _build_score_table(
         maximum = _metric_max_points(metric, environment, combined_environments)
         if maximum is None:
             maximum = _unknown_max_points(code, source_rows, environment, combined_environments)
+        # The points the Excluded KPIs of the methodology moved: those of the reference operator (or the first one).
+        moved = [value['max_points'] for name in [baseline_operator, *operators]
+                 if 'max_points' in (value := row_values.get(name) or {})]
+        if moved:
+            maximum = moved[0]
         weight_percent = maximum * 100.0 / global_max_points if maximum is not None and global_max_points > 0 else None
         gaps = {}
         gap_partial = {}
@@ -912,9 +918,10 @@ def _build_score_table(
         known_points = [cell['points'] for cell in cells if cell['points'] is not None]
         complete = bool(cells) and all(
             cell['complete'] for row, cell in zip(rows, cells)
-            if (_number(row.get('max_points')) or 0.0) > 0
+            if (_number(cell.get('max_points', row.get('max_points'))) or 0.0) > 0
         )
-        zero_weight_only = all((_number(row.get('max_points')) or 0.0) == 0 for row in rows)
+        zero_weight_only = all((_number(cell.get('max_points', row.get('max_points'))) or 0.0) == 0
+                               for row, cell in zip(rows, cells))
         total_points = sum(known_points) if known_points else (0.0 if zero_weight_only else None)
         total_values[operator] = {
             'points': total_points,
@@ -1260,11 +1267,12 @@ def _score_category_row(
         cells = [row.get('values', {}).get(operator) or {} for row in rows]
         points = [number for cell in cells if (number := _number(cell.get('points'))) is not None]
         known_points = sum(points) if points else None
-        has_weighted_rows = any((_number(row.get('max_points')) or 0.0) > 0 for row in rows)
+        has_weighted_rows = any((_number(cell.get('max_points', row.get('max_points'))) or 0.0) > 0
+                                for row, cell in zip(rows, cells))
         complete = bool(rows) and all(
             cell.get('complete') is True and _number(cell.get('points')) is not None
             for row, cell in zip(rows, cells)
-            if (_number(row.get('max_points')) or 0.0) > 0
+            if (_number(cell.get('max_points', row.get('max_points'))) or 0.0) > 0
         )
         values[operator] = {
             'points': known_points,
@@ -1401,15 +1409,30 @@ def _attach_scalar_gap_modes(
     table['category_total'] = copy.deepcopy(table['expanded_total'])
 
 
+def _moved_max_points(record: dict[str, Any] | None) -> float | None:
+    """The maximum points of a KPI row whose points the Excluded KPIs of the methodology moved (none for the others,
+    which keep those of the methodology)."""
+    if not isinstance(record, dict) or not (record.get(EXCLUDED_FLAG) or record.get('redistributed_points')):
+        return None
+    return _number(record.get('max_points')) or 0.0
+
+
 def _metric_value(record: dict[str, Any] | None, metric: dict[str, Any], environment: str) -> dict[str, Any]:
     if record is None:
         return {
             'points': None, 'complete': False, 'value': None, 'score': None, 'sample_count': 0,
             'threshold_band': 'Unavailable', 'color': THRESHOLD_COLORS['Unavailable'],
         }
+    moved = _moved_max_points(record)
+    if record.get(EXCLUDED_FLAG):
+        # Left without tests by an Excluded KPIs rule: no points of its own (the others of its group have them).
+        return {
+            'points': None, 'complete': False, 'value': None, 'score': None, 'sample_count': 0, 'excluded': True,
+            'max_points': 0.0, 'threshold_band': 'Unavailable', 'color': THRESHOLD_COLORS['Unavailable'],
+        }
     points = _number(_field(record, 'weighted_points', 'points', 'total_points'))
     raw_score = _number(_field(record, 'score', 'score_fraction'))
-    maximum = _metric_max_points(metric, environment)
+    maximum = moved if moved is not None else _metric_max_points(metric, environment)
     if maximum is None:
         maximum = _number(_field(record, 'max_points', 'maximum_points'))
     score = raw_score if raw_score is not None else (points / maximum if points is not None and maximum else None)
@@ -1425,6 +1448,8 @@ def _metric_value(record: dict[str, Any] | None, metric: dict[str, Any], environ
         'sample_count': _integer(_field(record, 'sample_count', 'samples', 'count')),
         'threshold_band': threshold_band,
         'color': THRESHOLD_COLORS[threshold_band],
+        **({'max_points': maximum, 'redistributed_points': _number(record.get('redistributed_points'))}
+           if moved is not None else {}),
     }
 
 
@@ -1445,6 +1470,7 @@ def _combined_metric_value(
         required_environments = list(combined_environments)
     environment_values = {}
     cells = []
+    moved = False
     for environment in required_environments:
         record = (metric_records.get(environment, {}).get((code, operator)) if metric_records is not None
                   else _find_metric_record(code, operator, environment_records.get(environment, [])))
@@ -1453,15 +1479,26 @@ def _combined_metric_value(
         maximum = _number(context.get('max_points')) if isinstance(context, dict) else None
         if maximum is None and record is not None:
             maximum = _number(_field(record, 'max_points', 'maximum_points'))
+        if 'max_points' in cell:
+            # The points the Excluded KPIs of the methodology moved in this environment.
+            maximum = cell['max_points']
+            moved = True
         environment_values[environment] = {
             'points': cell['points'],
             'complete': cell['complete'],
             'max_points': maximum,
         }
         cells.append(cell)
+    if moved:
+        # (Environments without points left, those of an excluded KPI, do not count.)
+        cells = [cell for cell, value in zip(cells, environment_values.values()) if (value['max_points'] or 0.0) > 0]
     known_points = [cell['points'] for cell in cells if cell['points'] is not None]
     points = sum(known_points) if known_points else (0.0 if not required_environments else None)
     maximum = _metric_max_points(metric, 'Combined', combined_environments)
+    if moved:
+        maximum = sum(value['max_points'] or 0.0 for value in environment_values.values())
+        if not cells:
+            points = None
     score = points / maximum if points is not None and maximum else None
     complete = all(cell['complete'] for cell in cells)
     threshold_band = _threshold_band(score, metric, 'Combined', complete, combined_environments)
@@ -1474,6 +1511,7 @@ def _combined_metric_value(
         'threshold_band': threshold_band,
         'color': THRESHOLD_COLORS[threshold_band],
         'environment_values': environment_values,
+        **({'max_points': maximum, **({'excluded': True} if not maximum else {})} if moved else {}),
     }
 
 
@@ -1493,7 +1531,11 @@ def _scale_combined_value(
             contribution['points'] = contribution['points'] * factor
         if contribution.get('max_points') is not None:
             contribution['max_points'] = contribution['max_points'] * factor
-    value['score'] = value['points'] / full if value.get('points') is not None else None
+    if 'max_points' in value:
+        # (The points the Excluded KPIs moved, scaled as the methodology's.)
+        value['max_points'] = value['max_points'] * factor
+        full = value['max_points']
+    value['score'] = value['points'] / full if value.get('points') is not None and full else None
     value['threshold_band'] = _threshold_band(value['score'], metric, 'Combined', value['complete'], combined_environments)
     value['color'] = THRESHOLD_COLORS[value['threshold_band']]
     value['scaled'] = True

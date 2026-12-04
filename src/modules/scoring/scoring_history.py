@@ -32,6 +32,7 @@ from src.modules.scoring.scoring import (
 )
 from src.modules.scoring.scoring_config import validate_scoring_configuration
 from src.modules.scoring.scoring_exclusions import ExclusionScope, has_pending as exclusions_pending
+from src.modules.scoring.scoring_kpi_exclusions import EXCLUDED_FLAG, EXCLUDED_TESTS, day_excluded, exclusion_windows
 from src.modules.scoring.scoring_exclusions import load_scope as load_exclusions, match_pending as match_exclusions
 from src.modules.scoring.scoring_vendors import scoring_vendor_group, scoring_vendor_name
 
@@ -712,6 +713,8 @@ def calculate_scoring_from_history(
     sources = _sources(repository, dataset_ids, config)
     metrics = config['metrics']
     signatures = {metric['code']: metric_signature(metric) for metric in metrics}
+    # The days whose tests the Excluded KPIs of the methodology leave out, by KPI.
+    kpi_windows = exclusion_windows(config)
     baseline_aliases = list(dict.fromkeys(
         [str(baseline_operator), *(str(alias).strip() for alias in baseline_aliases if str(alias).strip())]))
     campaign_selected = 'Campaign' in dimensions
@@ -826,6 +829,21 @@ def calculate_scoring_from_history(
             warnings.append(f'{kind.title()}: missing grouping columns: {", ".join(missing_group)}; no scores calculated.')
             continue
         kind_metrics = [metric for metric in metrics if metric['source_kind'] == kind]
+        # The Excluded KPIs of the methodology: the components of their tests on those days are left out (those of a
+        # KPI whose components another KPI kept shares are kept).
+        kind_windows = {metric['code']: kpi_windows[metric['code']] for metric in kind_metrics
+                        if metric['code'] in kpi_windows}
+        shared = {signatures[metric['code']] for metric in kind_metrics if metric['code'] not in kind_windows}
+        excluded_by_day: dict[Any, dict[str, dict[str, Any]]] = {}
+        # The tests each exclusion left out, by group and KPI code.
+        left_out: dict[tuple, dict[str, int]] = {}
+
+        def excluded_on(day: Any) -> dict[str, dict[str, Any]]:
+            if day not in excluded_by_day:
+                excluded_by_day[day] = {signatures[code]: metric for metric in kind_metrics
+                                        if (code := metric['code']) in kind_windows and signatures[code] not in shared
+                                        and day_excluded(day, kind_windows[code])}
+            return excluded_by_day[day]
         # The operators named in the Vendor values (and the mapped ones) are removed from them, as in the engine.
         vendor_names = [*normalized_operator_mappings, *normalized_operator_mappings.values(),
                         *{values['operator'] for values, _group in kind_rows if values['operator'] is not None}]
@@ -864,14 +882,23 @@ def calculate_scoring_from_history(
             if not valid:
                 invalid += group['rows']
             base = tuple(dimension_values.get(field) for field in group_fields if field != 'environment')
+            skipped = excluded_on(values['day']) if kind_windows else {}
             if valid:
                 tests[(*base, environment)] = tests.get((*base, environment), 0) + int(group['rows'])
                 target = grouped.setdefault((*base, environment), {})
                 for signature, components in group['metrics'].items():
+                    if signature in skipped:
+                        count = metric_value(components, skipped[signature])[1]
+                        if count:
+                            counts = left_out.setdefault((*base, environment), {})
+                            counts[skipped[signature]['code']] = counts.get(skipped[signature]['code'], 0) + count
+                        continue
                     merge_components(target.setdefault(signature, {}), components)
             if matched and operator is not None and (campaign is not None or not campaign_selected):
                 entry = global_grouped.setdefault(base, {'all': {}, 'environments': {}})
                 for signature, components in group['metrics'].items():
+                    if signature in skipped:
+                        continue
                     merge_components(entry['all'].setdefault(signature, {}), components)
                     for name in matched:
                         merge_components(entry['environments'].setdefault(name, {}).setdefault(signature, {}), components)
@@ -892,10 +919,13 @@ def calculate_scoring_from_history(
             for metric in kind_metrics:
                 value, count = value_of(components, metric)
                 context = metric['contexts'][metadata['environment']]
+                excluded = left_out.get(group_key, {}).get(metric['code'], 0)
                 rows.append({**metadata, 'kpi_code': metric['code'], 'kpi': metric['kpi'], 'category': metric['category'],
                              'dataset_type': kind.title(), 'kpi_type': metric.get('kpi_type'),
                              'unit': metric.get('unit'), 'value': value, 'sample_count': count, 'score': None,
-                             'weighted_points': None, 'max_points': context['max_points']})
+                             'weighted_points': None, 'max_points': context['max_points'],
+                             **({EXCLUDED_TESTS: excluded, **({EXCLUDED_FLAG: True} if value is None else {})}
+                                if excluded else {})})
         global_keys = [_key_name(field) for field in group_fields if field != 'environment']
         for base, entry in global_grouped.items():
             metadata = dict(zip(global_keys, base))

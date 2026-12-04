@@ -127,6 +127,9 @@ if (typeof module !== 'undefined' && module.exports) module.exports = globalThis
   const priorityRows = root.querySelector('[data-scoring-priority-rows]');
   const priorityStatus = kpiStatus;
   const prioritySave = root.querySelector('[data-scoring-priority-save]');
+  // The Excluded KPIs of the methodology (ticket #228): tests of some KPIs left out between two days.
+  const exclusionRows = root.querySelector('[data-scoring-exclusion-rows]');
+  const exclusionAdd = root.querySelector('[data-scoring-exclusion-add]');
   if (!environmentSelect || !kpiForm || !kpiRows || !priorityForm || !priorityRows) return;
 
   const anchors = [
@@ -1295,6 +1298,106 @@ if (typeof module !== 'undefined' && module.exports) module.exports = globalThis
     refreshPriorityButtons();
   };
 
+  const exclusionRules = () => {
+    if (!configuration) return [];
+    if (!Array.isArray(configuration.kpi_exclusions)) configuration.kpi_exclusions = [];
+    return configuration.kpi_exclusions;
+  };
+
+  const markExclusionsDirty = () => {
+    kpiDirty = true;
+    setStatus(kpiStatus, 'Unsaved Excluded KPIs. Save Methodology to apply them.');
+  };
+
+  const renderExclusionRows = () => {
+    if (!exclusionRows) return;
+    exclusionRows.replaceChildren();
+    const metrics = configuration?.metrics || [];
+    const editable = Boolean(currentProfile());
+    if (exclusionAdd) exclusionAdd.disabled = !editable;
+    const rules = exclusionRules();
+    if (!rules.length) {
+      const empty = document.createElement('p');
+      empty.className = 'scoring-exclusion-empty';
+      empty.textContent = 'No Excluded KPIs: every test of every KPI is scored.';
+      exclusionRows.append(empty);
+      return;
+    }
+    const field = (rule, className, caption, control) => {
+      const wrapper = document.createElement('div');
+      wrapper.className = `scoring-exclusion-field ${className}`;
+      const title = document.createElement('span');
+      title.className = 'scoring-exclusion-caption';
+      title.textContent = caption;
+      wrapper.append(title, control);
+      rule.append(wrapper);
+      return control;
+    };
+    rules.forEach((rule, index) => {
+      const card = document.createElement('div');
+      card.className = `scoring-exclusion-rule${rule.enabled === false ? ' is-off' : ''}`;
+      card.setAttribute('role', 'listitem');
+      card.dataset.exclusionIndex = String(index);
+      const enabled = document.createElement('input');
+      enabled.type = 'checkbox';
+      enabled.checked = rule.enabled !== false;
+      enabled.dataset.exclusionField = 'enabled';
+      enabled.setAttribute('aria-label', `Rule ${index + 1} switched on`);
+      enabled.disabled = !editable;
+      field(card, 'scoring-exclusion-enabled', 'On', enabled);
+      const select = document.createElement('select');
+      select.multiple = true;
+      select.dataset.exclusionField = 'kpis';
+      select.setAttribute('aria-label', `Rule ${index + 1} KPIs`);
+      select.disabled = !editable;
+      const chosen = new Set(rule.kpis || []);
+      metrics.forEach((metric) => {
+        const option = new Option(`${metric.code} · ${metric.kpi} (${metric.category})`, metric.code);
+        option.selected = chosen.has(metric.code);
+        select.append(option);
+      });
+      field(card, 'scoring-exclusion-kpis', 'KPIs', select);
+      [['from', 'From (first day)'], ['to', 'To (last day)']].forEach(([name, caption]) => {
+        const input = document.createElement('input');
+        input.type = 'date';
+        input.value = rule[name] || '';
+        input.dataset.exclusionField = name;
+        input.setAttribute('aria-label', `Rule ${index + 1} ${caption}`);
+        input.disabled = !editable;
+        field(card, 'scoring-exclusion-date', caption, input);
+      });
+      const reason = document.createElement('input');
+      reason.type = 'text';
+      reason.maxLength = 300;
+      reason.value = rule.reason || '';
+      reason.placeholder = 'Why these tests are not scored';
+      reason.dataset.exclusionField = 'reason';
+      reason.setAttribute('aria-label', `Rule ${index + 1} reason`);
+      reason.disabled = !editable;
+      field(card, 'scoring-exclusion-reason', 'Reason', reason);
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'ghost-link';
+      remove.dataset.exclusionRemove = '';
+      remove.textContent = 'Delete';
+      remove.setAttribute('aria-label', `Delete rule ${index + 1}`);
+      remove.disabled = !editable;
+      field(card, 'scoring-exclusion-actions', '', remove);
+      exclusionRows.append(card);
+    });
+    globalThis.setupCustomMultiSelects?.();
+  };
+
+  const readExclusionRules = (codeMap = new Map()) => exclusionRules().map((rule, index) => {
+    const kpis = [...new Set((rule.kpis || []).map((code) => codeMap.get(code) || code))];
+    if (!kpis.length) throw new Error(`Excluded KPIs rule ${index + 1}: choose the KPIs it leaves out.`);
+    if (rule.from && rule.to && rule.from > rule.to) {
+      throw new Error(`Excluded KPIs rule ${index + 1}: the From date must not be after the To date.`);
+    }
+    return {...(rule.id ? {id: rule.id} : {}), kpis, from: rule.from || '', to: rule.to || '',
+      reason: String(rule.reason || '').trim(), enabled: rule.enabled !== false};
+  });
+
   const renderProfileControls = () => {
     if (profileSelect) {
       profileSelect.replaceChildren();
@@ -1334,6 +1437,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = globalThis
   const render = () => {
     renderKpiRows();
     renderPriorityRows();
+    renderExclusionRows();
   };
 
   const readNumeric = (row, selector, label) => {
@@ -1587,6 +1691,8 @@ if (typeof module !== 'undefined' && module.exports) module.exports = globalThis
     latestConfiguration.gap_priority = [...new Set(priorityCodes.map((code) => codeMap.get(code) || code))]
       .filter((code) => submittedCodes.has(code));
     latestConfiguration.metrics = submittedMetrics;
+    // The Excluded KPIs, with the codes of renamed KPIs (those of deleted KPIs are dropped when saved).
+    latestConfiguration.kpi_exclusions = readExclusionRules(codeMap);
     latestConfiguration.next_kpi_number = normalizeNextKpiNumber({
       ...latestConfiguration,
       next_kpi_number: Math.max(nextKpiNumber, Number(latestConfiguration.next_kpi_number) || 1),
@@ -2556,6 +2662,47 @@ if (typeof module !== 'undefined' && module.exports) module.exports = globalThis
     movePriorityRow(row, Number(value) - 1);
     positionButton.focus();
   };
+
+  exclusionAdd?.addEventListener('click', () => {
+    if (!configuration) return;
+    exclusionRules().push({kpis: [], from: '', to: '', reason: '', enabled: true});
+    renderExclusionRows();
+    markExclusionsDirty();
+  });
+
+  exclusionRows?.addEventListener('change', (event) => {
+    const control = event.target.closest('[data-exclusion-field]');
+    const row = event.target.closest('[data-exclusion-index]');
+    if (!control || !row) return;
+    const rule = exclusionRules()[Number(row.dataset.exclusionIndex)];
+    if (!rule) return;
+    const field = control.dataset.exclusionField;
+    if (field === 'kpis') rule.kpis = Array.from(control.selectedOptions, (option) => option.value);
+    else if (field === 'enabled') {
+      rule.enabled = control.checked;
+      row.classList.toggle('is-off', !control.checked);
+    }
+    else rule[field] = control.value;
+    markExclusionsDirty();
+  });
+
+  exclusionRows?.addEventListener('input', (event) => {
+    const control = event.target.closest('[data-exclusion-field="reason"]');
+    const row = event.target.closest('[data-exclusion-index]');
+    const rule = control && row ? exclusionRules()[Number(row.dataset.exclusionIndex)] : null;
+    if (!rule) return;
+    rule.reason = control.value;
+    markExclusionsDirty();
+  });
+
+  exclusionRows?.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-exclusion-remove]');
+    const row = button?.closest('[data-exclusion-index]');
+    if (!row) return;
+    exclusionRules().splice(Number(row.dataset.exclusionIndex), 1);
+    renderExclusionRows();
+    markExclusionsDirty();
+  });
 
   priorityForm.addEventListener('click', (event) => {
     const applyButton = event.target.closest('[data-priority-position-apply]');

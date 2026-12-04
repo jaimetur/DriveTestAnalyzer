@@ -146,7 +146,9 @@ def export_scoring_csv(job: dict[str, Any], result: dict[str, Any], kind: str,
                     'operator': column.get('operator', operator), 'reference_operator': matrix['baseline_operator'],
                     **{field: row.get(field, '') for field in ('category', 'kpi_code', 'kpi', 'kpi_type')},
                     'kpi_value': value.get('value'), 'score_points': value.get('points'),
-                    'max_points': row.get('max_points'), 'score_weight_percent': row.get('weight_percent'),
+                    # (The points of its operator when the Excluded KPIs of the methodology moved them.)
+                    'max_points': value.get('max_points', row.get('max_points')),
+                    'score_weight_percent': row.get('weight_percent'),
                     'gap_points': row.get('gaps', {}).get(operator), 'complete': value.get('complete', ''),
                     'gap_partial': row.get('gap_partial', {}).get(operator, False),
                     'gap_environments': json.dumps(row.get('gap_environments', {}).get(operator, [])),
@@ -187,6 +189,13 @@ def _number(value: Any) -> str:
         return 'N/A'
     formatted = f'{float(value):.2f}'
     return '0.00' if formatted == '-0.00' else formatted
+
+
+def _score_text(value: dict, partial: bool) -> str:
+    """The points of a score cell, or Excluded for a KPI the Excluded KPIs of the methodology left without tests."""
+    if value.get('excluded'):
+        return 'Excluded'
+    return _number(value.get('points')) + ('*' if partial else '')
 
 
 def _gap_number(row: dict, operator: str | None = None) -> str:
@@ -993,7 +1002,7 @@ def _score_tables(presentation, matrices: list[dict], legend: list[dict], *, gap
                 for row, height in zip(list(table.rows)[1:], body_heights):
                     row.height = Inches(height)
                 numeric_texts = [
-                    _number(value.get('points')) + ('*' if value.get('points') is not None and not value.get('complete') else '')
+                    _score_text(value, value.get('points') is not None and not value.get('complete'))
                     for metric in metrics + [matrix['total']] for value in metric.get('values', {}).values()
                 ] + [_gap_number(metric, operator) for metric in metrics + [matrix['total']] for operator in comparisons]
                 numeric_font = _hierarchy_content_font(
@@ -1028,7 +1037,7 @@ def _score_tables(presentation, matrices: list[dict], legend: list[dict], *, gap
                         score_color = (_SUMMARY_BEST_COLOR if operator in best else
                                        _SUMMARY_WORST_COLOR if operator in worst else
                                        row_color or value.get('color', _WHITE if value['complete'] else _NEUTRAL))
-                        _cell(table.cell(row_index, offset), _number(value['points']) + ('*' if partial else ''),
+                        _cell(table.cell(row_index, offset), _score_text(value, partial),
                               color=score_color,
                               size=numeric_font, bold=subtotal)
                     for offset, operator in enumerate(comparisons, fixed_count + len(operators)):
@@ -2044,7 +2053,7 @@ def _hierarchy_score_tables(presentation, matrices: list[dict], legend: list[dic
                 value = metric['values'][column['id']]
                 numeric_texts.append(_gap_number(metric, column['id']) if kind == 'GAP'
                                      else _kpi_value_text(metric, value) if kind == 'Value'
-                                     else _number(value['points']) + ('*' if value['points'] is not None and not value['complete'] else ''))
+                                     else _score_text(value, value['points'] is not None and not value['complete']))
         numeric_font = _hierarchy_content_font(
             numeric_texts, leaf_width, maximum=min(11, min(body_heights) * 72 * .82),
         )
@@ -2081,7 +2090,7 @@ def _hierarchy_score_tables(presentation, matrices: list[dict], legend: list[dic
                     score_color = (_SUMMARY_BEST_COLOR if leaf_id in best else
                                    _SUMMARY_WORST_COLOR if leaf_id in worst else
                                    row_color or value.get('color', _NEUTRAL))
-                    _cell(table.cell(row_offset, index), _number(value['points']) + ('*' if partial else ''),
+                    _cell(table.cell(row_offset, index), _score_text(value, partial),
                           color=score_color, size=numeric_font, bold=subtotal)
         total_index = row_count - 1
         total_color = '#D8DFE4' if is_summary else category_color

@@ -1,0 +1,140 @@
+"""Excluded KPIs of a scoring methodology (ticket #228): tests of some KPIs left out between two days, and the points of
+a KPI left without tests given to the other KPIs of its category (or of its service)."""
+from __future__ import annotations
+
+import copy
+
+import pytest
+
+from src.modules.scoring import scoring, scoring_history
+from src.modules.scoring.scoring_config import configuration_hash, validate_scoring_configuration
+from src.modules.scoring.scoring_kpi_exclusions import EXCLUDED_FLAG, EXCLUDED_TESTS
+from tests.support.scoring_cdr_synthetic import netcheck_2026_configuration
+from tests.scoring.test_scoring_history import _assert_same, _by_rows, history_repository  # noqa: F401
+
+VIDEO = ('K28', 'K29', 'K30')
+
+
+def _with_exclusions(configuration: dict, *rules: dict) -> dict:
+    configuration = copy.deepcopy(configuration)
+    configuration['kpi_exclusions'] = list(rules)
+    return validate_scoring_configuration(configuration)
+
+
+def _category(configuration: dict, code: str) -> str:
+    return next(metric['category'] for metric in configuration['metrics'] if metric['code'] == code)
+
+
+def _overall(result: dict) -> dict:
+    return {(row.get('operator'), row.get('campaign'), row['environment']): row for row in result['totals']
+            if row['category'] == 'Overall'}
+
+
+def test_rules_are_checked_and_only_rules_switched_on_change_the_methodology(history_repository):
+    _repository, _ids, configuration = history_repository
+    rule = {'kpis': ['k28', 'K999'], 'from': '2026-07-07', 'to': '', 'reason': 'Not scored yet'}
+    validated = _with_exclusions(configuration, rule)
+    assert validated['kpi_exclusions'][0] | {'id': ''} == {'id': '', 'kpis': ['K28'], 'from': '2026-07-07', 'to': '',
+                                                           'reason': 'Not scored yet', 'enabled': True}
+    assert configuration_hash(validated) != configuration_hash(configuration)
+    assert configuration_hash(_with_exclusions(configuration, {**rule, 'enabled': False})) == configuration_hash(configuration)
+    assert configuration_hash(_with_exclusions(configuration, {**rule, 'reason': 'Other'})) == configuration_hash(validated)
+    with pytest.raises(ValueError, match='From date must not be after'):
+        _with_exclusions(configuration, {'kpis': ['K28'], 'from': '2026-07-08', 'to': '2026-07-07'})
+    with pytest.raises(ValueError, match='choose the KPIs'):
+        _with_exclusions(configuration, {'kpis': [], 'from': '2026-07-08'})
+    # A rule whose KPIs the methodology no longer has is dropped with them.
+    assert 'kpi_exclusions' not in _with_exclusions(configuration, {'kpis': ['K999']})
+
+
+@pytest.mark.parametrize('levels, time_split', [(['Operator', 'Campaign'], None), (['Operator', 'Campaign'], 'Daily'),
+                                                (['Operator', 'Dataset Type'], None)])
+def test_the_history_leaves_out_the_same_tests_as_the_rows_of_the_cdrs(history_repository, levels, time_split):
+    repository, ids, configuration = history_repository
+    configuration = _with_exclusions(configuration, {'kpis': ['K28'], 'to': '2026-07-07'},
+                                     {'kpis': ['K29', 'K30'], 'from': '2026-07-15', 'to': '2026-07-15'})
+    scoring_history.sync_history(repository)
+    by_rows = _by_rows(repository, ids, levels, configuration, time_split=time_split)
+    from_history = scoring_history.calculate_scoring_from_history(repository, ids, levels, configuration=configuration,
+                                                                  time_split=time_split)
+    _assert_same(by_rows, from_history)
+    assert by_rows['notices'] == from_history['notices']
+    assert any(row.get(EXCLUDED_TESTS) for row in by_rows['scoring'])
+
+
+def test_a_kpi_without_tests_gives_its_points_to_the_other_kpis_of_its_category(history_repository):
+    repository, ids, configuration = history_repository
+    levels = ['Operator', 'Campaign']
+    before = _by_rows(repository, ids, levels, configuration, time_split='Daily')
+    excluded = _with_exclusions(configuration, {'kpis': ['K28'], 'from': '2026-07-15'})
+    after = _by_rows(repository, ids, levels, excluded, time_split='Daily')
+    maxima = {(row['operator'], row['campaign'], row['environment'], row['kpi_code']): row['max_points']
+              for row in before['scoring']}
+    for row in after['scoring']:
+        key = (row['operator'], row['campaign'], row['environment'], row['kpi_code'])
+        if row['campaign'] != '2026-07-15':
+            # Days outside the exclusion keep their tests and points.
+            assert row['max_points'] == maxima[key] and not row.get(EXCLUDED_FLAG)
+        elif row['kpi_code'] == 'K28' and maxima[key] > 0:
+            assert row[EXCLUDED_FLAG] and row['max_points'] == 0 and row['weighted_points'] is None
+            assert row['excluded_points'] == maxima[key]
+        elif row['kpi_code'] in ('K29', 'K30') and maxima[key] > 0:
+            k28 = maxima[key[:3] + ('K28',)]
+            share = k28 * maxima[key] / (maxima[key[:3] + ('K29',)] + maxima[key[:3] + ('K30',)])
+            assert row['max_points'] == pytest.approx(maxima[key] + share)
+        else:
+            assert row['max_points'] == maxima[key]
+    # The maximum of every group stays the same, and so do the KPI values of the other KPIs.
+    totals_before, totals_after = _overall(before), _overall(after)
+    assert totals_before.keys() == totals_after.keys()
+    for key, row in totals_after.items():
+        assert row['max_points'] == pytest.approx(totals_before[key]['max_points'])
+    category = _category(configuration, 'K28')
+    category_before = {(row['operator'], row['campaign'], row['environment']): row for row in before['totals']
+                       if row['category'] == category}
+    for row in after['totals']:
+        if row['category'] == category:
+            assert row['max_points'] == pytest.approx(category_before[(row['operator'], row['campaign'],
+                                                                       row['environment'])]['max_points'])
+    assert any('K28' in notice and f'the other KPIs of {category}' in notice for notice in after['notices'])
+
+
+def test_a_category_without_kpis_gives_its_points_to_the_other_kpis_of_its_service(history_repository):
+    repository, ids, configuration = history_repository
+    levels = ['Operator']
+    before = _by_rows(repository, ids, levels, configuration)
+    after = _by_rows(repository, ids, levels, _with_exclusions(configuration, {'kpis': list(VIDEO)}))
+    category = _category(configuration, 'K28')
+    data = [row for row in before['scoring'] if row['dataset_type'] == 'Data' and row['kpi_code'] not in VIDEO]
+    voice = {row['kpi_code'] for row in before['scoring'] if row['dataset_type'] != 'Data'}
+    by_key = {(row['operator'], row['environment'], row['kpi_code']): row for row in before['scoring']}
+    for row in after['scoring']:
+        was = by_key[(row['operator'], row['environment'], row['kpi_code'])]
+        if row['kpi_code'] in VIDEO:
+            assert row['max_points'] == 0 and (row[EXCLUDED_FLAG] or not was['max_points'])
+        elif row['kpi_code'] in voice:
+            assert row['max_points'] == was['max_points']
+        elif was['max_points']:
+            group = [other for other in data if (other['operator'], other['environment']) == (row['operator'], row['environment'])]
+            video = sum(by_key[(row['operator'], row['environment'], code)]['max_points'] for code in VIDEO)
+            assert row['max_points'] == pytest.approx(
+                was['max_points'] * (1 + video / sum(other['max_points'] for other in group)))
+    assert not any(row['category'] == category and row['max_points'] for row in after['totals'])
+    totals_before, totals_after = _overall(before), _overall(after)
+    for key, row in totals_after.items():
+        assert row['max_points'] == pytest.approx(totals_before[key]['max_points'])
+        assert row['complete_coverage'] == totals_before[key]['complete_coverage']
+
+
+def test_most_reliable_gives_the_reliable_points_to_the_other_reliable_kpis(history_repository):
+    repository, ids, _configuration = history_repository
+    configuration = netcheck_2026_configuration()
+    # K28 (Reliable) is the only Reliable KPI of its category: its points go to the other Reliable Data KPIs.
+    result = _by_rows(repository, ids, ['Operator'], _with_exclusions(configuration, {'kpis': ['K28']}))
+    reliable = scoring.most_reliable_result(result, 'EE')
+    plain = scoring.most_reliable_result(_by_rows(repository, ids, ['Operator'], configuration), 'EE')
+    assert all(not row['max_points'] for row in reliable['scoring'] if row['kpi_code'] == 'K28')
+    assert any(row.get('redistributed_points') for row in reliable['scoring'] if row['dataset_type'] == 'Data')
+    assert not any(row.get('redistributed_points') for row in reliable['scoring'] if row['dataset_type'] != 'Data')
+    for key, row in _overall(reliable).items():
+        assert row['max_points'] == pytest.approx(_overall(plain)[key]['max_points'])

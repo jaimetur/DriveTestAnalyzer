@@ -16,6 +16,9 @@ from src.modules.cdr.nr_mode import (
 )
 from src.modules.scoring.scoring_vendors import scoring_vendor_group
 from src.modules.scoring import scoring_points_loss as points_loss
+from src.modules.scoring.scoring_kpi_exclusions import (
+    EXCLUDED_FLAG, EXCLUDED_TESTS, days_mask, environment_points, exclusion_windows, reweight as reweight_excluded_kpis,
+)
 from src.modules.scoring.scoring_config import (
     configuration_hash,
     MOST_RELIABLE_SCORING,
@@ -42,6 +45,8 @@ _LEVEL_SOURCE_ALIASES = {
     'City': ('City', 'G_Level_4'),
     'Cluster': ('Cluster',),
 }
+# The day of each test in the prepared frames, when the methodology excludes KPIs on some days.
+DAY_COLUMN = '__day'
 _FIELDS = {
     'data': ['Test_Name', 'Test_Result', 'Mean_Data_Rate', 'Transfer_Duration', 'Type_of_Test',
              'http_Browser_Transferred_Bytes', 'http_Browser_1MB_Reached_Duration',
@@ -311,6 +316,29 @@ def _aggregate(frame: pd.DataFrame, metric: dict) -> tuple[float | None, int]:
     raise ValueError(f'Unsupported scoring formula: {formula}')
 
 
+def _kept_tests(group: pd.DataFrame, metric: dict, windows: dict) -> tuple[pd.DataFrame, int]:
+    """The rows of a group a KPI is calculated with, without the tests its exclusions leave out (on the days of the
+    Excluded KPIs of the methodology), and how many of its tests were left out."""
+    code_windows = windows.get(metric['code'])
+    if not code_windows or DAY_COLUMN not in group:
+        return group, 0
+    mask = days_mask(group[DAY_COLUMN], code_windows)
+    if not mask.any():
+        return group, 0
+    try:
+        _value, left_out = _aggregate(group[mask], metric)
+    except KeyError:
+        left_out = 0
+    return group[~mask], int(left_out)
+
+
+def _exclusion_flags(value: float | None, left_out: int) -> dict:
+    """The flags of a KPI row whose tests an exclusion left out: how many, and whether none is left."""
+    if not left_out:
+        return {}
+    return {EXCLUDED_TESTS: left_out, **({EXCLUDED_FLAG: True} if value is None else {})}
+
+
 def _key_name(value: str) -> str:
     return re.sub(r'[^a-z0-9]+', '_', value.casefold()).strip('_')
 
@@ -386,6 +414,11 @@ def _prepared_frames(frames: dict[str, pd.DataFrame], dimensions: list[str], con
                                          in zip(frame['Campaign'], source[NR_MODE_COLUMN])]
         if 'Dataset Type' in dimensions:
             frame['Dataset Type'] = kind.title()
+        if exclusion_windows(config):
+            # The day of each test, for the Excluded KPIs of the methodology (tests without a start time are kept).
+            start = next((column for name in START_TIME_COLUMNS
+                          if (column := resolve_column_name(source.columns, name)) is not None), None)
+            frame[DAY_COLUMN] = period_labels(source[start].astype(object), 'Daily') if start is not None else None
         missing_group = [field for field in _SHARED + [d for d in dimensions if d != 'Dataset Type'] if field not in frame]
         if missing_group:
             warnings.append(f'{kind.title()}: missing grouping columns: {", ".join(missing_group)}; no scores calculated.')
@@ -445,6 +478,8 @@ def calculate_scoring(
     """
     config = _required_configuration(configuration)
     metrics = config['metrics']
+    # The days whose tests the Excluded KPIs of the methodology leave out, by KPI.
+    windows = exclusion_windows(config)
     baseline_aliases = list(dict.fromkeys(
         [str(baseline_operator), *(str(alias).strip() for alias in baseline_aliases if str(alias).strip())]
     ))
@@ -500,8 +535,9 @@ def calculate_scoring(
             # The tests of each group, for how the measurements ran.
             test_counts.append({**metadata, 'kind': kind, 'tests': int(len(group))})
             for metric in (m for m in metrics if m['source_kind'] == kind):
+                metric_rows, left_out = _kept_tests(group, metric, windows)
                 try:
-                    value, count = _aggregate(group, metric)
+                    value, count = _aggregate(metric_rows, metric)
                 except KeyError as error:
                     value, count = None, 0
                     warnings.append(f'{kind.title()}: {metric["code"]} requires missing column {error.args[0]}.')
@@ -509,11 +545,12 @@ def calculate_scoring(
                 rows.append({**metadata, 'kpi_code': metric['code'], 'kpi': metric['kpi'], 'category': metric['category'],
                              'dataset_type': kind.title(), 'kpi_type': metric.get('kpi_type'),
                              'unit': metric.get('unit'), 'value': value, 'sample_count': count, 'score': None,
-                             'weighted_points': None, 'max_points': context['max_points']})
+                             'weighted_points': None, 'max_points': context['max_points'],
+                             **_exclusion_flags(value, left_out)})
         if with_points_loss:
             # Where each KPI loses its points, for every group at once.
             shares, served = _points_loss_entries(kind, frame, valid, group_fields, keys,
-                                                  [m for m in metrics if m['source_kind'] == kind])
+                                                  [m for m in metrics if m['source_kind'] == kind], windows=windows)
             loss_shares.extend(shares)
             serving_tests.extend(served)
             geometry.add(frame if bool(valid.all()) else frame[valid])
@@ -528,8 +565,9 @@ def calculate_scoring(
             metadata = dict(zip(global_keys, values if isinstance(values, tuple) else (values,)))
             metadata = {key: (None if pd.isna(value) else value) for key, value in metadata.items()}
             for metric in (m for m in metrics if m['source_kind'] == kind):
+                metric_group = _kept_tests(group, metric, windows)[0]
                 try:
-                    value, count = _aggregate(group, metric)
+                    value, count = _aggregate(metric_group, metric)
                 except KeyError as error:
                     value, count = None, 0
                     warnings.append(f'{kind.title()}: {metric["code"]} requires missing column {error.args[0]}.')
@@ -538,7 +576,8 @@ def calculate_scoring(
                 ]
                 covered_environments = []
                 for environment in expected_environments:
-                    environment_group = group[group['__matched_environments'].map(lambda names: environment in names)]
+                    environment_group = metric_group[metric_group['__matched_environments'].map(
+                        lambda names: environment in names)]
                     try:
                         environment_value, _ = _aggregate(environment_group, metric)
                     except KeyError:
@@ -690,12 +729,13 @@ def _loss_weights(frame: pd.DataFrame, selected: np.ndarray, metric: dict, envir
 
 
 def _points_loss_entries_by_group(kind: str, rows: pd.DataFrame, group_fields: list[str], keys: list[str],
-                                  metrics: list[dict]) -> tuple[list[dict], list[dict]]:
+                                  metrics: list[dict], windows: dict | None = None) -> tuple[list[dict], list[dict]]:
     """``_points_loss_entries`` group by group, for the rows without the areas of the map."""
     loss_shares, serving_tests = [], []
-    for values, group in rows.groupby(group_fields, dropna=False, sort=False):
+    for values, all_tests in rows.groupby(group_fields, dropna=False, sort=False):
         metadata = {key: (None if pd.isna(value) else value) for key, value in zip(keys, values)}
         for metric in metrics:
+            group = _kept_tests(all_tests, metric, windows or {})[0]
             try:
                 value, _count = _aggregate(group, metric)
             except KeyError:
@@ -711,14 +751,14 @@ def _points_loss_entries_by_group(kind: str, rows: pd.DataFrame, group_fields: l
             if shares:
                 loss_shares.append({**metadata, 'kpi_code': metric['code'], 'areas': shares,
                                     'weight': round(float(weights.sum()), 4), 'tests': points_loss.counts_tests(metric)})
-        served = points_loss.serving_counts(group, areas=kind != 'speech')
+        served = points_loss.serving_counts(all_tests, areas=kind != 'speech')
         if served:
             serving_tests.append({**metadata, 'counts': served})
     return loss_shares, serving_tests
 
 
 def _points_loss_entries(kind: str, frame: pd.DataFrame, valid: pd.Series, group_fields: list[str], keys: list[str],
-                         metrics: list[dict], progress=None) -> tuple[list[dict], list[dict]]:
+                         metrics: list[dict], progress=None, windows: dict | None = None) -> tuple[list[dict], list[dict]]:
     """Where each scoring group of a CDR type loses the points of each KPI (``points_loss.test_weights`` and
     ``area_shares``) and who serves its tests (``serving_counts``), for every group at once.
 
@@ -732,7 +772,7 @@ def _points_loss_entries(kind: str, frame: pd.DataFrame, valid: pd.Series, group
     if rows.empty:
         return [], []
     if not any(points_loss.SHARE_COLUMN.format(field) in rows for field in points_loss.MAP_FIELDS):
-        return _points_loss_entries_by_group(kind, rows, group_fields, keys, metrics)
+        return _points_loss_entries_by_group(kind, rows, group_fields, keys, metrics, windows)
     codes = rows.groupby(group_fields, dropna=False, sort=False).ngroup().to_numpy().astype(np.int64)
     groups = int(codes.max()) + 1
     order = np.argsort(codes, kind='stable')
@@ -781,6 +821,9 @@ def _points_loss_entries(kind: str, frame: pd.DataFrame, valid: pd.Series, group
             if mask_key not in masks:
                 masks[mask_key] = _filter_mask(rows, filters)
             selected = masks[mask_key]
+            if (windows or {}).get(metric['code']) and DAY_COLUMN in rows:
+                # Without the tests the Excluded KPIs of the methodology leave out.
+                selected = selected & ~days_mask(rows[DAY_COLUMN], windows[metric['code']])
             valued = _valued_groups(rows, selected, codes, groups, metric['calculation']['formula'])
         except KeyError:
             found.append({})
@@ -915,7 +958,8 @@ def points_loss_parts(
         step = ((lambda share, detail, kind_index=kind_index: progress_callback((kind_index + share) / kinds, detail))
                 if progress_callback else None)
         shares, served = _points_loss_entries(kind, frame, valid, group_fields, keys,
-                                              [m for m in config['metrics'] if m['source_kind'] == kind], step)
+                                              [m for m in config['metrics'] if m['source_kind'] == kind], step,
+                                              windows=exclusion_windows(config))
         loaded = map_areas.loaded() if hasattr(map_areas, 'loaded') else []
         parts.append({'kind': kind, 'shares': shares, 'serving_tests': served, 'countries': loaded[read:],
                       'places': points_loss.contributions(frame if bool(valid.all()) else frame[valid])})
@@ -975,6 +1019,8 @@ def finish_scoring(
     """Score the KPI rows (their values and sample counts at each group) and build the result: totals, GAPs and
     environment scaling. Shared by the calculation from the CDR rows and the one from the Scoring History."""
     metric_by_code = {metric['code']: metric for metric in config['metrics']}
+    # The KPIs the Excluded KPIs of the methodology left without tests give their points to the others of their group.
+    exclusion_notices = reweight_excluded_kpis(rows, keys, config)
     for row in rows:
         if row['value'] is None:
             continue
@@ -995,7 +1041,7 @@ def finish_scoring(
         row['weighted_points'] = row['score'] * row['max_points']
     totals = _totals(rows, keys, config)
     # Scaling is information, not a coverage problem: it is shown apart from the warnings.
-    notices = scaling_warnings(totals)
+    notices = [*scaling_warnings(totals), *exclusion_notices]
     if any(not row['complete_coverage'] for row in totals):
         warnings.append(_INCOMPLETE_COVERAGE_WARNING)
     gap = _gap_rows(rows, keys, baseline_operator, baseline_aliases, warnings)
@@ -1075,10 +1121,14 @@ def most_reliable_result(result: dict, baseline_operator: str = 'EE', configurat
             context = metric['contexts'].get(row.get('environment')) if metric else None
             if context is None:
                 continue
-            maximum = context['max_points']
+            reliable_rows.append({key: value for key, value in row.items()
+                                  if key not in ('excluded_points', 'redistributed_points')}
+                                 | {'max_points': context['max_points']})
+        # The KPIs left without tests by the Excluded KPIs give their Most Reliable points to the other Reliable KPIs.
+        exclusion_notices = reweight_excluded_kpis(reliable_rows, keys, config)
+        for row in reliable_rows:
             score = row.get('score')
-            reliable_rows.append({**row, 'max_points': maximum,
-                                  'weighted_points': score * maximum if score is not None else None})
+            row['weighted_points'] = score * row['max_points'] if score is not None else None
         totals = _totals(reliable_rows, keys, config)
     except (KeyError, TypeError, ValueError):
         return None
@@ -1102,7 +1152,7 @@ def most_reliable_result(result: dict, baseline_operator: str = 'EE', configurat
             'global_kpis': [row for row in result.get('global_kpis') or [] if row.get('kpi_code') in metrics],
             'totals': totals, 'charts': [dict(row) for row in totals], 'gap': gap,
             'gap_totals': _gap_totals(totals, keys, baseline_operator, aliases),
-            'warnings': warnings, 'notices': scaling_warnings(totals),
+            'warnings': warnings, 'notices': [*scaling_warnings(totals), *exclusion_notices],
             'environment_scaling': environment_scaling(totals),
             'configuration': config, 'configuration_hash': configuration_hash(config),
             'scoring_kind': MOST_RELIABLE_SCORING}
@@ -1207,6 +1257,34 @@ def _totals(rows: list[dict], keys: list[str], configuration: dict) -> list[dict
     grouped = {}
     for row in rows:
         grouped.setdefault(tuple(row.get(key) for key in keys), []).append(row)
+    # The maximum points of the KPIs of the groups whose points the Excluded KPIs moved (by group and KPI code).
+    moved = {(group, row['kpi_code']): float(row.get('max_points') or 0.0)
+             for group, members in grouped.items() if any(member.get(EXCLUDED_FLAG) for member in members)
+             for row in members}
+
+    # The KPIs left without tests in the environments with results of each group (without its environment), for the
+    # maximum of its environments without results.
+    environment_index = keys.index('environment')
+    excluded_codes: dict[tuple, set[str]] = {}
+    for group, members in grouped.items():
+        for member in members:
+            if member.get(EXCLUDED_FLAG):
+                excluded_codes.setdefault(group[:environment_index] + group[environment_index + 1:], set()).add(
+                    member['kpi_code'])
+    unmeasured: dict[tuple, dict[str, float]] = {}
+
+    def points_of(metric: dict, group: tuple, environment: str) -> float:
+        if (group, metric['code']) in moved:
+            return moved[(group, metric['code'])]
+        base = group[:environment_index] + group[environment_index + 1:]
+        if base in excluded_codes and group not in grouped:
+            if group not in unmeasured:
+                unmeasured[group] = environment_points(
+                    metrics, environment, excluded_codes[base],
+                    group[keys.index('dataset_type')] if 'dataset_type' in keys else None)
+            return unmeasured[group].get(metric['code'], 0.0)
+        return metric['contexts'][environment]['max_points']
+
     totals = []
     categories = list(dict.fromkeys(metric['category'] for metric in metrics)) + ['Overall']
     for group, members in grouped.items():
@@ -1215,7 +1293,7 @@ def _totals(rows: list[dict], keys: list[str], configuration: dict) -> list[dict
             expected = [m for m in metrics
                         if ('dataset_type' not in keys or m['source_kind'].title() == metadata['dataset_type'])
                         and (category == 'Overall' or m['category'] == category)
-                        and m['contexts'][metadata['environment']]['max_points'] > 0]
+                        and points_of(m, group, metadata['environment']) > 0]
             if not expected:
                 zero_weight_metrics = [m for m in metrics
                                        if ('dataset_type' not in keys or m['source_kind'].title() == metadata['dataset_type'])
@@ -1225,7 +1303,7 @@ def _totals(rows: list[dict], keys: list[str], configuration: dict) -> list[dict
             selected = [row for row in members if category == 'Overall' or row['category'] == category]
             active_codes = {metric['code'] for metric in expected}
             selected_active = [row for row in selected if row['kpi_code'] in active_codes]
-            maximum = sum(m['contexts'][metadata['environment']]['max_points'] for m in expected)
+            maximum = sum(points_of(m, group, metadata['environment']) for m in expected)
             totals.append(_summary({**metadata, 'category': category}, selected, maximum,
                                    len(selected_active) == len(expected) and all(row['score'] is not None for row in selected_active)))
     combined = {}
@@ -1254,7 +1332,12 @@ def _totals(rows: list[dict], keys: list[str], configuration: dict) -> list[dict
                             if name in m['contexts']) > 0]
 
         def maximum_of(names: list[str]) -> float:
-            return sum(sum(m['contexts'][name]['max_points'] for name in names if name in m['contexts']) for m in expected)
+            if not excluded_codes:
+                return sum(sum(m['contexts'][name]['max_points'] for name in names if name in m['contexts'])
+                           for m in expected)
+            # (The maximum of each environment of the group, with the points the Excluded KPIs moved.)
+            return sum(sum(points_of(m, tuple(name if key == 'environment' else metadata.get(key) for key in keys), name)
+                           for name in names if name in m['contexts']) for m in expected)
 
         maximum = maximum_of(active_environments)
         active_members = [row for row in members if row.get('environment') in included]

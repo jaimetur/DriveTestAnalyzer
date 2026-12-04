@@ -45,6 +45,10 @@
   .scoring-config-panel [data-scoring-config-export]:hover { background: #1a625f; color: #fff; }
   .scoring-config-panel [data-scoring-config-import] { background: #fff; border: 1px solid #267c79; color: #1f6967; font-weight: 700; }
   .scoring-config-panel [data-scoring-config-import]:hover { background: #e3f2f1; color: #1a625f; }
+  .scoring-config-panel [data-scoring-exclusion-add] { background: #fff; border: 1px solid #267c79; color: #1f6967; font-weight: 700; }
+  .scoring-config-panel [data-scoring-exclusion-add]:hover { background: #e3f2f1; color: #1a625f; }
+  .scoring-config-panel [data-exclusion-remove] { background: #fff; border: 1px solid #b34141; color: #9b2f2f; font-weight: 700; }
+  .scoring-config-panel [data-exclusion-remove]:hover { background: #fbeaea; color: #862828; }
   .scoring-config-panel .scoring-config-weight-help { margin-top: .65rem; color: #47685b; }
   .scoring-config-panel .scoring-config-weight-help summary { cursor: pointer; font-weight: 650; }
   .scoring-config-panel .scoring-config-weight-help p { margin: .6rem 0 0; }
@@ -237,6 +241,24 @@
     .scoring-config-panel .scoring-config-table select,
     .scoring-config-panel .scoring-config-table textarea { font-size: 1rem; }
   }
+  #scoring-excluded-kpis .scoring-exclusion-notes { margin: 0 0 .8rem; padding-left: 1.2rem; }
+  #scoring-excluded-kpis .scoring-exclusion-notes li { margin: .2rem 0; }
+  #scoring-excluded-kpis .scoring-exclusion-list { display: grid; gap: .6rem; margin-bottom: .8rem; }
+  #scoring-excluded-kpis .scoring-exclusion-rule { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .6rem .8rem; padding: .7rem .8rem; border: 1px solid #a8cdb9; border-radius: .8rem; background: #f4faf7; }
+  #scoring-excluded-kpis .scoring-exclusion-rule.is-off { opacity: .65; background: #f3f4f5; border-color: #ccd3d8; }
+  #scoring-excluded-kpis .scoring-exclusion-field { display: flex; flex-direction: column; gap: .3rem; min-width: 0; }
+  #scoring-excluded-kpis .scoring-exclusion-caption { font-size: .78rem; font-weight: 700; color: #225b45; }
+  #scoring-excluded-kpis .scoring-exclusion-enabled { flex: 0 0 auto; align-items: center; }
+  #scoring-excluded-kpis .scoring-exclusion-enabled input { width: 1.2rem; height: 1.2rem; margin: .45rem 0; }
+  #scoring-excluded-kpis .scoring-exclusion-kpis { flex: 2 1 18rem; }
+  #scoring-excluded-kpis .scoring-exclusion-date { flex: 0 1 10rem; }
+  #scoring-excluded-kpis .scoring-exclusion-reason { flex: 1 1 12rem; }
+  #scoring-excluded-kpis .scoring-exclusion-reason input { width: 100%; box-sizing: border-box; }
+  #scoring-excluded-kpis .scoring-exclusion-actions { flex: 0 0 auto; }
+  #scoring-excluded-kpis .scoring-exclusion-toolbar { margin: 0 0 .6rem; }
+  /* The setup panel clips what leaves it (overflow hidden) and this is its last panel: the KPI lists open upwards. */
+  #scoring-excluded-kpis .multiselect-menu { top: auto; bottom: calc(100% + .45rem); max-height: min(420px, calc(100vh - 10rem)); }
+  #scoring-excluded-kpis .scoring-exclusion-empty { margin: 0; color: var(--muted, #5b6770); font-style: italic; }
   @media (max-width: 960px) {
     .scoring-config-panel .scoring-config-allocation-controls { grid-template-columns: minmax(0, 1fr); }
     .scoring-config-panel .scoring-config-allocation-controls > button { justify-self: start; margin-top: 0; }
@@ -413,6 +435,26 @@
         </div>
         <div class="scoring-config-actions"><button type="submit" data-scoring-kpi-save disabled><svg class="scoring-config-button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h13l4 4v14H3V3zM7 3v6h10V3M7 21v-8h10v8" /></svg><span data-button-label>Save Methodology</span></button></div>
 
+      </div>
+    </div>
+  </details>
+  <details id="scoring-excluded-kpis" class="panel collapsible-panel scoring-config-panel scoring-config-section" open data-panel-state-key="workspace-config:scoring-excluded-kpis">
+    <summary class="collapsible-summary">
+      <div><p class="eyebrow">Methodology Excluded KPIs</p><h2>Excluded KPIs</h2></div>
+      <span class="collapse-chip">Collapse</span>
+    </summary>
+    <div class="collapsible-panel-body">
+      <ul class="scoring-config-intro scoring-exclusion-notes">
+        <li><strong>What it does:</strong> the tests of the chosen KPIs made between <strong>From</strong> and <strong>To</strong> (both days included; leave one empty for no start or no end) are left out of the scoring of this methodology.</li>
+        <li><strong>A KPI left without tests:</strong> where an exclusion leaves a KPI without any test (a campaign, operator, area and environment), its points go to the other KPIs of its category, by their own points; when it is the only KPI of its category, to the other KPIs of its service (Data, or Voice and Speech). The maximum points stay the same.</li>
+        <li><strong>Saved with the methodology:</strong> <strong>Save Methodology</strong> saves them; the Saved Scorings of this methodology are calculated again, and the rules travel with it in exports, transfers and backups. A rule switched off changes nothing.</li>
+      </ul>
+      <div class="inline-actions scoring-exclusion-toolbar">
+        <button type="button" class="ghost-link" data-scoring-exclusion-add disabled><svg class="scoring-config-button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg><span data-button-label>Add Excluded KPIs</span></button>
+      </div>
+      <div class="scoring-exclusion-list" role="list" aria-label="Excluded KPIs rules" data-scoring-exclusion-rows><p class="scoring-exclusion-empty">Loading Excluded KPIs…</p></div>
+      <div class="scoring-config-actions">
+        <button type="submit" data-scoring-kpi-save disabled><svg class="scoring-config-button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h13l4 4v14H3V3zM7 3v6h10V3M7 21v-8h10v8" /></svg><span data-button-label>Save Methodology</span></button>
       </div>
     </div>
   </details>

@@ -36,6 +36,7 @@ guide:scoring-gap-analysis.md
 | <span class="guide-sub">↳ Use named methodologies and portable JSON</span> | <span class="guide-sub">↳ [Named methodologies and portable JSON](#named-methodologies-and-portable-json)</span> |
 | <span class="guide-sub">↳ Configure the environments</span> | <span class="guide-sub">↳ [Configure environments](#configure-environments)</span> |
 | <span class="guide-sub">↳ Edit, add or remove KPIs</span> | <span class="guide-sub">↳ [Editing, replacing, adding and removing KPIs](#editing-replacing-adding-and-removing-kpis)</span> |
+| <span class="guide-sub">↳ Leave the tests of a KPI out between two days</span> | <span class="guide-sub">↳ [Excluded KPIs](#excluded-kpis)</span> |
 | Find a scoring calculated earlier | [Scoring History](#scoring-history) |
 | Save and share the results | [Persistence and exports](#persistence-and-exports) |
 | <span class="guide-sub">↳ Export to PowerPoint, Word or Excel</span> | <span class="guide-sub">↳ [Results exports](#results-exports)</span> |
@@ -806,7 +807,7 @@ A methodology contains the complete environment, KPI, weighting, threshold and p
 
 Select a methodology, or prepare another with **Create Methodology** / **Duplicate Methodology**. Its **Name** identifies it; **Methodology title** is an optional description kept in transfers.
 
-- **Save Methodology,** from the toolbar or any panel (**Methodology Environments**: environments, allocations, KPI specifications and thresholds; **Methodology KPIs Priorities for GAP analysis**: the priority order), commits every pending setting together; the status above the panels says saved or pending.
+- **Save Methodology,** from the toolbar or any panel (**Methodology Environments**: environments, allocations, KPI specifications and thresholds; **Methodology KPIs Priorities for GAP analysis**: the priority order; **Excluded KPIs**: the [tests left out](#excluded-kpis)), commits every pending setting together; the status above the panels says saved or pending.
 - **Set Default** chooses the methodology offered first for new calculations (selecting one does not); each calculation can use another. The default cannot be deleted until another is default.
 - **Deleting:** only admins, super-admins and the user who created or imported it; for others **Delete Methodology** is disabled and a save or import that would remove it is refused.
 - **Saved results** keep their captured rules: opened after an edit they are calculated with the new rules; after a deletion they are shown as they were.
@@ -933,6 +934,27 @@ NetCheck publishes two rankings: **Best Network** rates every KPI; **Most Reliab
 
 > [!NOTE]
 > **Environments without Most Reliable points contribute nothing to it.** The Most Reliable maximum of an environment is the sum of its KPIs' Most Reliable points; All Environments adds them, and [environments without results are scaled](#incomplete-coverage-and-achievable-scoring) as in Best Network.
+
+### Excluded KPIs
+
+The **Excluded KPIs** panel (last panel of **Scoring & GAP Analysis Setup**) leaves the tests of some KPIs out of the scoring between two days, such as the TikTok video tests NetCheck does not score before a given day.
+
+| Field | Meaning |
+| --- | --- |
+| **On** | Whether the rule applies; a rule switched off changes nothing |
+| **KPIs** | The KPIs of the methodology whose tests it leaves out (one or several) |
+| **From (first day)** / **To (last day)** | The days of the tests left out, both included (the day of each test's start time); leave one empty for no start or no end, both for every day |
+| **Reason** | Why, up to 300 characters (kept in the App Events Log) |
+
+- **Add Excluded KPIs** adds a rule; **Delete** removes it; **Save Methodology** saves them with the methodology.
+- **Tests left out:** each KPI is calculated without its tests of those days, in every group of the scoring (campaign, operator, area and environment); its other tests still count.
+- **A KPI left without tests:** where a rule leaves a KPI without any test, it scores nothing there and its points go to the other KPIs of the group, by their own points:
+  - to the other KPIs of its **category** (for example, the TikTok KPIs of VIDEO STREAM give their points to the YouTube ones);
+  - when it is the only KPI of its category with points, to the other KPIs of its **service** (Data, or Voice and Speech);
+  - when none of those has points, to every other KPI.
+- **The maximum stays the same:** each environment keeps its points (650 and 350 in NetCheck 2026), and so does each category unless its only KPIs are left without tests. **Most Reliable** moves the Most Reliable points the same way, among the Reliable KPIs.
+- **In the results:** the KPI shows **Excluded** in the Scoring Tables (hover for why) and the PowerPoint and Word tables; the KPIs that receive points show their new maximum and weight (hover a score for the points received). A note under the results names each rule (*Excluded KPIs: the tests of TIK TOK VIDEO STREAMING SUCCESS RATIO [%] (K33) until 2026-11-22 are left out; where none is left, its points go to the other KPIs of VIDEO STREAM.*).
+- **Part of the methodology:** a rule switched on gives it a new identity, so the Saved Scorings using it are calculated again when opened (the [Scoring History](#scoring-history) is not indexed again: it keeps every day apart). Changing only the reason, or a rule switched off, keeps the results. The rules travel with the methodology in Export Methodology (JSON), transfers and backups, and each change is recorded in App Events (**save_scoring_profiles**, with the rules before and after).
 
 ## Scoring History
 
@@ -1149,6 +1171,7 @@ The following minimal example contains one KPI. A complete benchmark must includ
 | `interpolation` | Optional default score anchors |
 | `gap_priority` | KPI code order; removed codes are dropped and new codes appended |
 | `next_kpi_number` | High-water mark for generated codes |
+| `kpi_exclusions` | Optional [Excluded KPIs](#excluded-kpis): rules with `kpis` (KPI codes), `from` and `to` (YYYY-MM-DD or empty), `reason` and `enabled`; codes the methodology no longer has are dropped |
 
 - **Derived, not exported:** environment totals and positive-point relative weights are derived from KPI maximum points, so exports do not duplicate them. Relative shares for zero-point environments are retained.
 - **`most_reliable_points`** is optional; omitted or 0 leaves the KPI out of the Most Reliable scoring of that environment. Files without it are still imported and keep their identity.
