@@ -15387,6 +15387,7 @@ def render_admin_template(
             'user': user,
             'workspace_config_page': workspace_config_page,
             'admin_page': admin_page,
+            **(admin_services_context(request) if admin_page == 'admin' and not workspace_config_page and user.role in {'admin', 'super-admin'} else {}),
             'embedded_template_editor': embedded_template_editor,
             # (The figures of the presentations of the Help, in Super Admin.)
             'presentations': presentation_settings(sys.modules[__name__]) if admin_page == 'super-admin' else None,
@@ -25880,33 +25881,43 @@ def email_delivery_users() -> list[dict[str, Any]]:
     return sorted(people, key=lambda person: person['label'].casefold())
 
 
-@app.get('/application-config', response_class=HTMLResponse)
-def configuration_panel(request: Request, user: SessionUser = Depends(config_editor_user)) -> HTMLResponse:
+def admin_services_context(request: Request) -> dict[str, Any]:
+    """Email Delivery, the Smart Orchestrator connections and Logs RCA of Admin (admins and super-admins only)."""
     from src.modules.smart_orchestrator import connector as smart_orchestrator_connector
     from src.modules.smart_orchestrator import settings as smart_orchestrator_settings
 
-    return render_template(request, 'configuration.html', {
+    return {
         'smart_orchestrator_profiles': smart_orchestrator_settings.profiles(repository, application_config_dir),
         'smart_orchestrator_defaults': {
             'port': smart_orchestrator_connector.DEFAULT_PORT, 'login_timeout': smart_orchestrator_connector.DEFAULT_LOGIN_TIMEOUT,
             'query_timeout': smart_orchestrator_connector.DEFAULT_QUERY_TIMEOUT,
         },
-        'user': user,
         'configuration': runtime_configuration(),
-        'timezone_options': sorted(available_timezones()),
         'email_delivery': email_delivery_settings(repository),
         'email_users': email_delivery_users(),
         'email_security_modes': EMAIL_SECURITY_MODES,
         'email_transports': EMAIL_TRANSPORTS, 'email_max_link_days': MAX_LINK_DAYS,
+        # The panel a notice or error belongs to (shown in it), and the Smart Orchestrator connection to open.
+        'services_notice': request.query_params.get('services_notice'),
+        'services_error': request.query_params.get('services_error'),
+        'services_panel': request.query_params.get('panel') or '',
+        'open_profile': request.query_params.get('profile') or '',
+    }
+
+
+@app.get('/application-config', response_class=HTMLResponse)
+def configuration_panel(request: Request, user: SessionUser = Depends(config_editor_user)) -> HTMLResponse:
+    return render_template(request, 'configuration.html', {
+        'user': user,
+        'configuration': runtime_configuration(),
+        'timezone_options': sorted(available_timezones()),
         'notice': request.query_params.get('notice'),
         'error': request.query_params.get('error'),
-        # The panel the notice or error belongs to (shown in it), and the Smart Orchestrator connection to open.
-        'notice_panel': request.query_params.get('panel') or '',
-        'open_profile': request.query_params.get('profile') or '',
+        'notice_panel': '',
     })
 
 
-@app.post('/application-config/email-delivery')
+@app.post('/admin/email-delivery')
 def save_email_delivery_configuration(
     transport: str = Form('smtp'),
     webhook_url: str = Form(''),
@@ -25942,21 +25953,21 @@ def save_email_delivery_configuration(
             'from_address': from_address, 'from_name': from_name, 'max_attachments_mb': max_attachments_mb,
         }, keep_password=not password and not clear_password, keep_webhook_url=not webhook_url.strip() and not clear_webhook_url)
     except ValueError as exc:
-        return RedirectResponse('/application-config?' + urlencode({'error': str(exc)}) + '#email-delivery', status_code=status.HTTP_303_SEE_OTHER)
+        return RedirectResponse('/admin?' + urlencode({'services_error': str(exc), 'panel': 'email-delivery'}) + '#email-delivery', status_code=status.HTTP_303_SEE_OTHER)
     after = {key: saved.get(key) for key in logged}
     # (Never the password nor the address of the flow, which are secrets: only whether they are set and changed.)
     repository.try_add_log(user.username, 'save_email_delivery', json.dumps({
         **{key: saved[key] for key in logged if key != 'from_name'},
         'changes': changed_values(before, after), 'password_changed': bool(password), 'webhook_url_changed': bool(webhook_url.strip()),
     }))
-    return RedirectResponse('/application-config?notice=Email+delivery+saved.#email-delivery', status_code=status.HTTP_303_SEE_OTHER)
+    return RedirectResponse('/admin?services_notice=Email+delivery+saved.&panel=email-delivery#email-delivery', status_code=status.HTTP_303_SEE_OTHER)
 
 
-@app.post('/application-config/email-delivery/test')
+@app.post('/admin/email-delivery/test')
 def send_email_delivery_test(recipient: str = Form(''), user: SessionUser = Depends(admin_user)) -> RedirectResponse:
     recipients = parse_recipients(recipient)
     if not recipients or invalid_recipients(recipients):
-        return RedirectResponse('/application-config?' + urlencode({'error': 'Enter a valid test recipient.'}) + '#email-delivery', status_code=status.HTTP_303_SEE_OTHER)
+        return RedirectResponse('/admin?' + urlencode({'services_error': 'Enter a valid test recipient.', 'panel': 'email-delivery'}) + '#email-delivery', status_code=status.HTTP_303_SEE_OTHER)
     try:
         send_email(
             email_delivery_settings(repository, include_password=True), recipients,
@@ -25969,9 +25980,9 @@ def send_email_delivery_test(recipient: str = Form(''), user: SessionUser = Depe
         )
     except Exception as exc:  # SMTP and flow errors are reported to the user as they are.
         repository.try_add_log(user.username, 'email_delivery_test_failed', json.dumps({'recipients': recipients, 'error': str(exc)}))
-        return RedirectResponse('/application-config?' + urlencode({'error': f'Test email failed: {exc}'}) + '#email-delivery', status_code=status.HTTP_303_SEE_OTHER)
+        return RedirectResponse('/admin?' + urlencode({'services_error': f'Test email failed: {exc}', 'panel': 'email-delivery'}) + '#email-delivery', status_code=status.HTTP_303_SEE_OTHER)
     repository.try_add_log(user.username, 'email_delivery_test_sent', json.dumps({'recipients': recipients}))
-    return RedirectResponse('/application-config?' + urlencode({'notice': f'Test email sent to {", ".join(recipients)}.'}) + '#email-delivery', status_code=status.HTTP_303_SEE_OTHER)
+    return RedirectResponse('/admin?' + urlencode({'services_notice': f'Test email sent to {", ".join(recipients)}.', 'panel': 'email-delivery'}) + '#email-delivery', status_code=status.HTTP_303_SEE_OTHER)
 
 
 def smart_orchestrator_form_values(
@@ -25991,7 +26002,7 @@ def smart_orchestrator_form_values(
 SMART_ORCHESTRATOR_ANCHOR = '#smart-orchestrator'
 
 
-@app.post('/application-config/smart-orchestrator')
+@app.post('/admin/smart-orchestrator')
 def save_smart_orchestrator_connection(
     profile_id: str | None = Form(None), name: str | None = Form(None), host: str | None = Form(None),
     port: str | None = Form(None), database: str | None = Form(None), username: str | None = Form(None),
@@ -26012,7 +26023,7 @@ def save_smart_orchestrator_connection(
     except ValueError as exc:
         repository.try_add_log(user.username, 'smart_orchestrator_connection_save_failed', json.dumps({
             'profile_id': profile_id or '', 'name': values['name'], 'error': str(exc)}))
-        return RedirectResponse('/application-config?' + urlencode({'error': str(exc), 'panel': 'smart-orchestrator', 'profile': profile_id or 'new'}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
+        return RedirectResponse('/admin?' + urlencode({'services_error': str(exc), 'panel': 'smart-orchestrator', 'profile': profile_id or 'new'}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
     logged = smart_orchestrator_settings.LOGGED_FIELDS
     # (Never the password: only whether it is set and whether it changed.)
     repository.try_add_log(user.username, 'smart_orchestrator_connection_saved', json.dumps({
@@ -26020,7 +26031,7 @@ def save_smart_orchestrator_connection(
         'changes': changed_values({key: before.get(key) for key in logged} if before else {}, {key: saved[key] for key in logged}),
         'password_configured': saved['password_configured'], 'password_changed': bool(values['password']) or bool(values['clear_password']),
     }))
-    return RedirectResponse('/application-config?' + urlencode({'notice': f'Smart Orchestrator connection {saved["name"]} saved.', 'panel': 'smart-orchestrator', 'profile': saved['id']}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
+    return RedirectResponse('/admin?' + urlencode({'services_notice': f'Smart Orchestrator connection {saved["name"]} saved.', 'panel': 'smart-orchestrator', 'profile': saved['id']}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
 
 
 def smart_orchestrator_connection_choices() -> list[dict[str, Any]]:
@@ -26224,8 +26235,8 @@ def enrich_with_smart_orchestrator(
              ('Choose ready Smart Orchestrator Exports of this workspace.'
               if not export_row or not so_exports.is_kind(export_row['dataset_kind']) or str(export_row['status'] or '') != 'ready'
               else '') if (profile_id or '').startswith(SO_EXPORTS_SOURCE_PREFIX) else
-             'Add a connection in Application Config → Smart Orchestrator, or upload Smart Orchestrator Exports, first.' if connection is None else
-             'The connection has no password readable on this server: enter it in Application Config → Smart Orchestrator.'
+             'Add a connection in Admin → Smart Orchestrator, or upload Smart Orchestrator Exports, first.' if connection is None else
+             'The connection has no password readable on this server: enter it in Admin → Smart Orchestrator.'
              if not connection['password_readable'] else '')
     if error:
         repository.try_add_log(user.username, 'smart_orchestrator_logs_refused', json.dumps({'cdr_ids': chosen, 'profile_id': profile_id or '', 'error': error}))
@@ -26247,34 +26258,34 @@ def enrich_with_smart_orchestrator(
     return back(workspace_notice=f'Enrich with Smart Orchestrator started: {name}.')
 
 
-@app.post('/application-config/smart-orchestrator/duplicate')
+@app.post('/admin/smart-orchestrator/duplicate')
 def duplicate_smart_orchestrator_connection(profile_id: str | None = Form(None), user: SessionUser = Depends(admin_user)) -> RedirectResponse:
     from src.modules.smart_orchestrator import settings as smart_orchestrator_settings
 
     try:
         copy = smart_orchestrator_settings.duplicate_profile(repository, application_config_dir, profile_id or '', username=user.username, updated_at=now_iso())
     except ValueError as exc:
-        return RedirectResponse('/application-config?' + urlencode({'error': str(exc), 'panel': 'smart-orchestrator', 'profile': profile_id or 'new'}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
+        return RedirectResponse('/admin?' + urlencode({'services_error': str(exc), 'panel': 'smart-orchestrator', 'profile': profile_id or 'new'}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
     repository.try_add_log(user.username, 'smart_orchestrator_connection_duplicated', json.dumps({
         'source_profile_id': profile_id, 'profile_id': copy.get('id'), 'name': copy.get('name'),
         **{field: copy.get(field) for field in smart_orchestrator_settings.LOGGED_FIELDS if field != 'name'},
     }))
-    return RedirectResponse('/application-config?' + urlencode({'notice': f'Smart Orchestrator connection duplicated as {copy["name"]}: change its database and save it.', 'panel': 'smart-orchestrator', 'profile': copy['id']}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
+    return RedirectResponse('/admin?' + urlencode({'services_notice': f'Smart Orchestrator connection duplicated as {copy["name"]}: change its database and save it.', 'panel': 'smart-orchestrator', 'profile': copy['id']}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
 
 
-@app.post('/application-config/smart-orchestrator/delete')
+@app.post('/admin/smart-orchestrator/delete')
 def delete_smart_orchestrator_connection(profile_id: str | None = Form(None), user: SessionUser = Depends(admin_user)) -> RedirectResponse:
     from src.modules.smart_orchestrator import settings as smart_orchestrator_settings
 
     try:
         removed = smart_orchestrator_settings.delete_profile(repository, profile_id or '')
     except ValueError as exc:
-        return RedirectResponse('/application-config?' + urlencode({'error': str(exc), 'panel': 'smart-orchestrator', 'profile': profile_id or 'new'}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
+        return RedirectResponse('/admin?' + urlencode({'services_error': str(exc), 'panel': 'smart-orchestrator', 'profile': profile_id or 'new'}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
     repository.try_add_log(user.username, 'smart_orchestrator_connection_deleted', json.dumps({'profile_id': profile_id, 'name': removed}))
-    return RedirectResponse('/application-config?' + urlencode({'notice': f'Smart Orchestrator connection {removed} deleted.', 'panel': 'smart-orchestrator'}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
+    return RedirectResponse('/admin?' + urlencode({'services_notice': f'Smart Orchestrator connection {removed} deleted.', 'panel': 'smart-orchestrator'}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
 
 
-@app.post('/application-config/smart-orchestrator/test')
+@app.post('/admin/smart-orchestrator/test')
 def test_smart_orchestrator_connection(
     profile_id: str | None = Form(None), name: str | None = Form(None), host: str | None = Form(None),
     port: str | None = Form(None), database: str | None = Form(None), username: str | None = Form(None),

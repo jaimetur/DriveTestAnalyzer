@@ -1,4 +1,4 @@
-"""Email delivery of the tool, configured in Application Config: through an SMTP server, or through a Power Automate flow
+"""Email delivery of the tool, configured in Admin → Email Delivery: through an SMTP server, or through a Power Automate flow
 (a webhook) that sends the message from a Microsoft 365 mailbox, so it arrives as internal mail.
 
 It sends the artifacts of Reporting Jobs, the access requests of the login page, the password resets and the updates of
@@ -62,7 +62,7 @@ def attachments_fit(settings: dict[str, Any], raw_bytes: int, server_limit: int 
         limits.append(int(server_limit) - EMAIL_BODY_ALLOWANCE_BYTES)
     return encoded_size(raw_bytes) <= min(limits)
 
-# Deployment defaults; values saved in Application Config take precedence.
+# Deployment defaults; values saved in Admin → Email Delivery take precedence.
 EMAIL_ENVIRONMENT_DEFAULTS = {
     'host': 'SMTP_HOST', 'port': 'SMTP_PORT', 'security': 'SMTP_SECURITY', 'username': 'SMTP_USERNAME',
     'password': 'SMTP_PASSWORD', 'from_address': 'SMTP_FROM', 'from_name': 'SMTP_FROM_NAME',
@@ -321,7 +321,7 @@ def send_email(settings: dict[str, Any], recipients: list[str], subject: str, te
         raise RuntimeError(f'This server is a mirror of {mirror_of()}: it sends no emails, the installation it is '
                            'synchronized from sends them.')
     if not settings.get('configured'):
-        raise RuntimeError('Email delivery is not configured. Set the SMTP server or the Power Automate flow in Application Config.')
+        raise RuntimeError('Email delivery is not configured. Set the SMTP server or the Power Automate flow in Admin → Email Delivery.')
     if not recipients:
         raise RuntimeError('The email has no recipients.')
     attachments = attachments or []
@@ -335,7 +335,7 @@ def send_email(settings: dict[str, Any], recipients: list[str], subject: str, te
     if not attachments_fit(settings, total_bytes):
         raise EmailTooLarge(
             f'The attachments take {encoded_size(total_bytes) / 1024 / 1024:.1f} MB in the email, above the '
-            f'{settings.get("max_attachments_mb")} MB limit set in Application Config.'
+            f'{settings.get("max_attachments_mb")} MB limit set in Admin → Email Delivery.'
         )
     message = build_email(settings, recipients, subject, text, html, attachments, cc=cc, reply_to=reply_to, thread=thread)
     host, port, security = settings['host'], int(settings['port']), settings['security']

@@ -911,8 +911,8 @@
           <label>Dataset Name <small>(optional)</small>
             <input type="text" name="dataset_name" maxlength="120" placeholder="Smart Orchestrator Logs · campaign · database">
           </label>
-          <button type="submit" {% if (not so_connections and not so_ready_exports) or not so_cdrs %}disabled title="{{ 'Add a connection in Application Config → Smart Orchestrator, or upload Smart Orchestrator Exports, first' if not so_connections and not so_ready_exports else 'There is no ready Data CDR' }}"{% endif %}>Enrich with Smart Orchestrator</button>
-          <p class="form-note">The source is a connection to the database of Smart Orchestrator (<a href="/application-config#smart-orchestrator">Application Config → Smart Orchestrator</a>) or <strong>Smart Orchestrator Exports</strong>: the CSV files of its queries (LTE_DL.csv … NR_Radio.csv and Sessions.csv) in a ZIP, uploaded in Data Ingestion.</p>
+          <button type="submit" {% if (not so_connections and not so_ready_exports) or not so_cdrs %}disabled title="{{ 'Add a connection in Admin → Smart Orchestrator, or upload Smart Orchestrator Exports, first' if not so_connections and not so_ready_exports else 'There is no ready Data CDR' }}"{% endif %}>Enrich with Smart Orchestrator</button>
+          <p class="form-note">The source is a connection to the database of Smart Orchestrator (<a href="/admin#smart-orchestrator">Admin → Smart Orchestrator</a>) or <strong>Smart Orchestrator Exports</strong>: the CSV files of its queries (LTE_DL.csv … NR_Radio.csv and Sessions.csv) in a ZIP, uploaded in Data Ingestion.</p>
         </form>
         {% endif %}
         <div class="table-wrap queue-table-wrap">

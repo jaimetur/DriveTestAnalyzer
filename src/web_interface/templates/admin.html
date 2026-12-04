@@ -1247,6 +1247,9 @@
     {% endif %}
   </details>
 
+  {# Email Delivery, Smart Orchestrator and Logs RCA: admins and super-admins only. #}
+  {% if smart_orchestrator_profiles is defined %}{% include 'admin_services_panels.html' %}{% endif %}
+
   <dialog class="vendor-mapping-dialog" data-admin-vendor-mapping-dialog aria-labelledby="admin-vendor-mapping-title">
     <form method="post" action="/workspace/map-vendors">
       <input type="hidden" name="return_to" value="admin">

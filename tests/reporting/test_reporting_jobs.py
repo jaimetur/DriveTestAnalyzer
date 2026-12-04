@@ -160,12 +160,12 @@ def test_help_readme_and_changelog_are_public(client):
 
 def test_email_delivery_settings_keep_the_saved_password(client):
     login(client)
-    saved = client.post('/application-config/email-delivery', data={
+    saved = client.post('/admin/email-delivery', data={
         'host': 'smtp.example.com', 'port': '587', 'security': 'starttls', 'username': 'bot', 'password': 'secret',
         'from_address': 'reports@example.com', 'from_name': 'Reports', 'max_attachments_mb': '10',
     }, follow_redirects=False)
     assert saved.status_code == 303
-    client.post('/application-config/email-delivery', data={
+    client.post('/admin/email-delivery', data={
         'host': 'smtp.example.com', 'port': '465', 'security': 'ssl', 'username': 'bot', 'password': '',
         'from_address': 'reports@example.com', 'from_name': 'Reports', 'max_attachments_mb': '10',
     })
@@ -173,7 +173,7 @@ def test_email_delivery_settings_keep_the_saved_password(client):
     assert (settings['port'], settings['security'], settings['password'], settings['configured']) == (465, 'ssl', 'secret', True)
     page = client.get('/application-config').text
     assert 'Email Delivery' in page and 'secret' not in page
-    invalid = client.post('/application-config/email-delivery', data={
+    invalid = client.post('/admin/email-delivery', data={
         'host': 'smtp.example.com', 'port': '587', 'security': 'starttls', 'from_address': 'not-an-address', 'max_attachments_mb': '10',
     }, follow_redirects=False)
     assert 'error=' in invalid.headers['location']

@@ -67,7 +67,7 @@ def test_email_delivery_sends_through_a_power_automate_flow(client, flow):
     # The download links of the report emails work 60 days unless Email Delivery says otherwise.
     assert core.email_delivery_settings(core.repository)['link_days'] == 60
     login(client)
-    saved = client.post('/application-config/email-delivery', data={
+    saved = client.post('/admin/email-delivery', data={
         'transport': 'webhook', 'webhook_url': FLOW, 'link_days': '5',
         'from_address': 'admin@example.com', 'port': '587', 'max_attachments_mb': '20', 'notify_tickets': 'true',
     }, follow_redirects=False)
@@ -76,17 +76,17 @@ def test_email_delivery_sends_through_a_power_automate_flow(client, flow):
     assert (settings['transport'], settings['configured'], settings['webhook_url'], settings['link_days']) == ('webhook', True, FLOW, 5)
     # Unchecked switches are off; the flow address is a secret the page never shows, kept when left empty.
     assert (settings['notify_tickets'], settings['notify_access_requests']) == (True, False)
-    page = client.get('/application-config').text
+    page = client.get('/admin').text
     assert 'Power Automate flow' in page and 'secret-signature' not in page
-    client.post('/application-config/email-delivery', data={'transport': 'webhook', 'webhook_url': '', 'port': '587',
+    client.post('/admin/email-delivery', data={'transport': 'webhook', 'webhook_url': '', 'port': '587',
                                                             'from_address': 'admin@example.com', 'max_attachments_mb': '20',
                                                             'link_days': '5', 'notify_tickets': 'true'})
     assert core.email_delivery_settings(core.repository, include_password=True)['webhook_url'] == FLOW
     assert 'secret-signature' not in json.dumps(logged('save_email_delivery'))
-    invalid = client.post('/application-config/email-delivery', data={'transport': 'webhook', 'webhook_url': 'http://insecure',
+    invalid = client.post('/admin/email-delivery', data={'transport': 'webhook', 'webhook_url': 'http://insecure',
                                                                       'port': '587', 'max_attachments_mb': '20'}, follow_redirects=False)
     assert 'error=' in invalid.headers['location']
-    tested = client.post('/application-config/email-delivery/test', data={'recipient': 'someone@example.com'}, follow_redirects=False)
+    tested = client.post('/admin/email-delivery/test', data={'recipient': 'someone@example.com'}, follow_redirects=False)
     assert 'notice=' in tested.headers['location'], tested.headers['location']
     message = flow[-1]
     assert message['url'] == FLOW and message['kind'] == 'test' and message['to'] == 'someone@example.com'
@@ -333,7 +333,7 @@ def test_the_reporter_of_a_ticket_is_told_of_its_changes_also_in_the_tickets_tha
 
 def test_email_delivery_has_no_list_of_users_told_of_their_own_changes_since_everybody_is(client):
     login(client)
-    page = client.get('/application-config').text
+    page = client.get('/admin').text
     assert 'own_ticket_changes_users' not in page and 'Their Own Changes' not in page
     assert 'own_ticket_changes_users' not in core.email_delivery_settings(core.repository)
 
@@ -350,11 +350,11 @@ def test_whoever_commented_a_ticket_and_the_users_of_email_every_ticket_to_get_i
     login(client)
     form = {'transport': 'webhook', 'webhook_url': '', 'port': '587', 'from_address': 'admin@example.com', 'max_attachments_mb': '20',
             'link_days': '7', 'notify_tickets': 'true'}
-    saved = client.post('/application-config/email-delivery', data={**form, 'every_ticket_users': ['EWATCH']}, follow_redirects=False)
+    saved = client.post('/admin/email-delivery', data={**form, 'every_ticket_users': ['EWATCH']}, follow_redirects=False)
     assert saved.status_code == 303 and 'error' not in saved.headers['location']
     assert core.email_delivery_settings(core.repository)['every_ticket_users'] == ['EWATCH']
     assert logged('save_email_delivery')[-1]['changes']['every_ticket_users'] == [[], ['EWATCH']]
-    page = client.get('/application-config').text
+    page = client.get('/admin').text
     assert 'Email Every Ticket To' in page and 'name="every_ticket_users"' in page
 
     def told(action):
@@ -380,7 +380,7 @@ def test_whoever_commented_a_ticket_and_the_users_of_email_every_ticket_to_get_i
         'ecomment@example.com', 'ereport@example.com', 'ewatch@example.com']
     # A form that chooses nobody takes it back.
     login(client)
-    client.post('/application-config/email-delivery', data=form)
+    client.post('/admin/email-delivery', data=form)
     assert core.email_delivery_settings(core.repository)['every_ticket_users'] == []
 
 

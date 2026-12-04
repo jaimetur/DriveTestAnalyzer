@@ -115,11 +115,11 @@ A user opens the workspaces of all their groups plus those granted to them indiv
 
 Nothing is preselected, and **Submit Request** is enabled only once every field is valid. It creates the user, inactive, as `user-editor`, in the chosen groups and profile, and says the administrator must activate it.
 
-- **The email** goes to the administrator (the author of the application), copied to the approvers of the deployment and the requester, with the user, name, email, role, workspaces, profile, time of the request and the address of the Super Admin page. With [Email Delivery](app-config.md#email-delivery) set up and **Access requests** checked, the tool sends it at once on the requester's behalf (replies go to the requester) and the dialog says so; otherwise, or if it fails, **Request Activation** opens it in the default mail application.
+- **The email** goes to the administrator (the author of the application), copied to the approvers of the deployment and the requester, with the user, name, email, role, workspaces, profile, time of the request and the address of the Super Admin page. With [Email Delivery](administrator-config.md#email-delivery) set up and **Access requests** checked, the tool sends it at once on the requester's behalf (replies go to the requester) and the dialog says so; otherwise, or if it fails, **Request Activation** opens it in the default mail application.
   - An **Approval needed** box that stands out (framed by lines, in capitals, in the mail application) asks an approver to approve by replying to all; an **After the approval** box asks the administrator to activate the user then. The tool's email lists the details in a table, each Workspace Group and the profile in bold with what they open, and ends with an **Open Super Admin** button (at the Public address of the server when set).
 - **Activation:** with the user's **Active** switch in [Users](#users) (or **Activate** in its selection bar), where its profile and workspaces can also change. With **Access requests** checked, the user is emailed its activation, profile, Workspace Groups and a sign-in link, copied to the administrator and the approvers.
 - **Existing users:** a signum that already has a user is warned of as soon as it is typed, and the dialog asks for its **Current Password** instead of a new one. The request updates the name, replaces its Workspace Groups and profile with those chosen (groups that open no workspace, individual workspaces and role stay), deactivates it and ends its sessions until reactivated; the email (**Access Changed**) also lists the previous workspaces and profile. Administrator accounts change their access in Super Admin, not with a request.
-- **App Logs** records every request (`access_request`, or `access_change_request` for an existing user) and every email (see [Email Delivery](app-config.md#email-delivery)).
+- **App Logs** records every request (`access_request`, or `access_change_request` for an existing user) and every email (see [Email Delivery](administrator-config.md#email-delivery)).
 
 **Notices to super-admins.** After signing in and on any page (checked every few seconds with the poll of incoming transfers, every 30 seconds in a hidden tab), each super-admin is told, in a dialog like that of an incoming transfer, of the requests waiting for activation (name, username, time) and of the new [tickets](ticket-center.md#who-can-do-what) still **New** that other users opened and it has not opened (with their type); the dialog takes in what arrives while open.
 
@@ -129,7 +129,7 @@ Nothing is preselected, and **Submit Request** is enabled only once every field 
 
 ### Forgotten passwords
 
-When [Email Delivery](app-config.md#email-delivery) is set up, **Forgot your password?**, below the sign-in of the login page, asks for the username and emails the user a link to choose a new password, also to a user whose access request still waits for activation.
+When [Email Delivery](administrator-config.md#email-delivery) is set up, **Forgot your password?**, below the sign-in of the login page, asks for the username and emails the user a link to choose a new password, also to a user whose access request still waits for activation.
 
 - The link works once and for 60 minutes; a new one can be asked for after a minute. It opens the login page with **Choose a new password**, and the new password ends the open sessions of the user.
 - A user without an email address is asked to contact the administrator, who can still reset the password from [Users](#users).

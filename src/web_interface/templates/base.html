@@ -9,7 +9,7 @@
 {%- macro tree_module(href, label, icon, links, active, page='') -%}{% if links | select | list %}<details class="module-tree-module"{% if active %} open{% endif %}><summary><a href="{{ href }}"{% if active %} class="is-active" aria-current="page"{% endif %}>{{ icon }}{{ label }}</a></summary>{{ tree_links(links, page) }}</details>{% else %}<a href="{{ href }}"{% if active %} class="is-active" aria-current="page"{% endif %}>{{ icon }}{{ label }}</a>{% endif %}{%- endmacro -%}
 {# The configuration pages and their sections (an anchor, its name, whether it is nested in the one before and its icon). #}
 {%- set config_pages = [
-  ('/application-config', 'Application Config', [('application-runtime', 'Application Runtime', false, 'sliders'), ('email-delivery', 'Email Delivery', false, 'mail'), ('smart-orchestrator', 'Smart Orchestrator', false, 'database')]),
+  ('/application-config', 'Application Config', [('application-runtime', 'Application Runtime', false, 'sliders')]),
   ('/workspace-config', 'Workspace Config', [
     ('main-cities', 'Main Cities', false, 'cities'),
     ('mappings-reference-data', 'Mappings & Reference Data', false, 'link'), ('operator-maps', 'Operator Maps', true, 'link'),

@@ -1,7 +1,7 @@
 """Smart Orchestrator Logs: the datasets of the radio logs of Smart Orchestrator, one row per second of the CDR tests.
 
 **Enrich with Smart Orchestrator** (Workspace → Datasets) makes one: the tests of the Data CDRs chosen are looked up in
-the database of Smart Orchestrator of a connection (Application Config → Smart Orchestrator), and each second of them
+the database of Smart Orchestrator of a connection (Admin → Smart Orchestrator), and each second of them
 (the KPIs of every LTE and NR carrier, ``pipeline``) is kept with the JOIN_ID of its test. It keeps only the fields of
 Smart Orchestrator: the fields of the test (Campaign, Operator, Region…) are those of the CDR with the same JOIN_ID.
 
@@ -185,7 +185,7 @@ def run_enrichment(repository: Any, dataset_id: int, cdr_ids: list[int], setting
         except Exception:  # noqa: BLE001 - the explanation is only completed with it.
             found = ''
         raise ValueError(f'None of the {len(files):,} log files of the CDRs (such as {files[0]}) is in {settings.database}{found}. '
-                         'Choose the database of their campaign in the connection (Application Config → Smart Orchestrator).')
+                         'Choose the database of their campaign in the connection (Admin → Smart Orchestrator).')
     repository.update_dataset_profile(dataset_id, progress=80, processing_step='Binning to 1 s and joining the CDR tests')
     enrichment = pipeline.enrich(extraction, tests)
     if should_stop():

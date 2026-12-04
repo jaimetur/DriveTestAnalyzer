@@ -25,7 +25,7 @@ DriveTest Analyzer separates application settings, storage roots and Docker depl
 | `APP_PORT` | Source launcher port and production host port in Compose. | `7278` |
 | `APP_DEV_PORT` | Development host port mapped to the container service. | `7279` |
 | `APP_SECRET_KEY` | Signs authenticated session cookies. | A long private random value |
-| `DRIVETEST_ANALYZER_SECRETS_KEY` | Key that encrypts the passwords the tool keeps for itself (the [Smart Orchestrator](app-config.md#smart-orchestrator) connections). Without it the server creates the `secrets.key` file of `APP_CONFIG_DIR`, readable only by its user; neither travels with exports, transfers or backups. | Not set (the `secrets.key` file) |
+| `DRIVETEST_ANALYZER_SECRETS_KEY` | Key that encrypts the passwords the tool keeps for itself (the [Smart Orchestrator](administrator-config.md#smart-orchestrator) connections). Without it the server creates the `secrets.key` file of `APP_CONFIG_DIR`, readable only by its user; neither travels with exports, transfers or backups. | Not set (the `secrets.key` file) |
 | `DRIVETEST_ANALYZER_REPORT_CHART_RENDERER` | Renderer for reports, previews and PPT exports. | `canvas`; use `pil` only for the legacy painter |
 | `DRIVETEST_ANALYZER_CHROMIUM` | Optional explicit Chromium-family executable used by the server Canvas renderer. | Auto-detected supported browser |
 | `DRIVETEST_ANALYZER_DESIGN_FRAME_CACHE_SNAPSHOTS` | Number of recently used PPT snapshots that keep their chart data frames in memory. Lower it on servers with little RAM. | `3` |
@@ -33,7 +33,7 @@ DriveTest Analyzer separates application settings, storage roots and Docker depl
 | `DRIVETEST_ANALYZER_DEVELOPMENT_COPY_OF` | Names the server that holds the data in use (its address, or a name) on a development copy of it. A development copy works as any server; every page says that the data in use is on the other server, with a link when it is named by its address, and that what is changed on the copy stays on its computer; `/healthz` reports it as `development_copy_of`. A server started without environment variables (the macOS launcher) takes it from a `development-copy-of` file in `APP_CONFIG_DIR`, read without a restart. | Not set |
 | `TZ` | IANA timezone used by Docker and displayed/persisted timestamps. | `Europe/Madrid` |
 | `IGNORE_EVENT_TIME_FILTERING` | When true, ignores date and template filters based on Event_Start_Time or Event_End_Time. | `false` |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURITY` | Default SMTP server, port and encryption (`starttls`, `ssl` or `none`) of the emails of the tool. Application Config → [Email Delivery](app-config.md#email-delivery) overrides these and the next email variables. | Not set; `587`; `starttls` |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURITY` | Default SMTP server, port and encryption (`starttls`, `ssl` or `none`) of the emails of the tool. Admin → [Email Delivery](administrator-config.md#email-delivery) overrides these and the next email variables. | Not set; `587`; `starttls` |
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | Default SMTP account. The password is used whenever no password is saved in Application Config. | Not set |
 | `SMTP_FROM`, `SMTP_FROM_NAME` | Default sender address and name of the emails. | Not set; `DriveTest Analyzer` |
 | `SMTP_MAX_ATTACHMENTS_MB` | Default limit for the total size of a [Reporting](reporting.md) email's attachments. | `20` |
@@ -45,7 +45,7 @@ Before version 0.6.0 the application was named Dashboard Analytic. Variables wit
 
 ## Application Config page
 
-`user-editor`, `admin` and `super-admin` accounts persist runtime settings in the application database with **Config → Application Config**: the timezone, chart renderer, Chromium executable, event time filtering, simultaneous tasks, public address of the server and [Email Delivery](app-config.md#email-delivery). Saved values take precedence over Docker and environment variables and apply to every workspace; see [Application Config](app-config.md#runtime-settings). Workspace-owned chart mappings are in [Workspace Config](workspace-config.md) and the PPT Templates in [PPT Designer](ppt-designer.md#ppt-templates); both need an active workspace.
+`user-editor`, `admin` and `super-admin` accounts persist runtime settings in the application database with **Config → Application Config**: the timezone, chart renderer, Chromium executable, event time filtering, simultaneous tasks and public address of the server ([Email Delivery](administrator-config.md#email-delivery) is set by admins in Admin). Saved values take precedence over Docker and environment variables and apply to every workspace; see [Application Config](app-config.md#runtime-settings). Workspace-owned chart mappings are in [Workspace Config](workspace-config.md) and the PPT Templates in [PPT Designer](ppt-designer.md#ppt-templates); both need an active workspace.
 
 `0.0.0.0` is a server bind address, not a browser destination. When the application binds to it locally, open `http://127.0.0.1:7278` or `http://localhost:7278`. From another computer, use the server's reachable hostname or IP address and the published host port.
 

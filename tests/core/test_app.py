@@ -11411,7 +11411,8 @@ def test_config_menu_lists_the_sections_of_each_config_page(client):
     menu = page.split('id="module-config-options"', 1)[1].split('</nav>', 1)[0]
     import re
     links = re.findall(r'href="(/(?:application|workspace)-config)#([a-z-]+)"', menu)
-    assert ('/workspace-config', 'campaign-maps') in links and ('/application-config', 'email-delivery') in links
+    assert ('/workspace-config', 'campaign-maps') in links and ('/application-config', 'application-runtime') in links
+    assert ('/application-config', 'email-delivery') not in links and ('/application-config', 'smart-orchestrator') not in links
     # The pages open at their top (#top); every section of the menu is a panel of its page.
     assert ('/workspace-config', 'top') in links
     for path in {path for path, _anchor in links}:
@@ -11587,3 +11588,14 @@ def test_the_module_tabs_stay_at_the_top_with_the_sticky_bars_below_them():
     assert ':root.has-sticky-header main > :is(.module-tabs, .mobile-menu-bar) { top: var(--module-tabs-top, 0px); }' in stylesheet
     assert '.section-bar { --section-bar-accent: #0b6664; position: sticky; top: calc(var(--module-tabs-offset, 0px) + 8px);' in stylesheet
     assert "+ moduleTabsOffset();" in script and "+ moduleTabsOffset() + 24;" in script
+
+
+def test_admin_holds_email_delivery_and_smart_orchestrator(client):
+    """Email Delivery and the Smart Orchestrator connections are in Admin (admins and super-admins), with their menu sections."""
+    login_super(client)
+    page = client.get('/admin').text
+    assert 'id="email-delivery" data-email-delivery' in page and 'action="/admin/email-delivery"' in page
+    assert 'id="smart-orchestrator" data-smart-orchestrator' in page and 'action="/admin/smart-orchestrator"' in page
+    assert 'href="/admin#section-email-delivery"' in page and 'href="/admin#section-smart-orchestrator"' in page
+    assert 'id="email-delivery"' not in client.get('/application-config').text
+    assert 'id="email-delivery"' not in client.get('/super-admin').text

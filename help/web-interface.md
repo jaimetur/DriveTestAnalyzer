@@ -53,7 +53,7 @@ The dark application bar at the top, in a darker shade of the colour of the modu
 
 - **Main modules:** their panels (for example Scoring Calculation, Scoring & GAP Analysis, with its results tabs beside it, and Favourite Scorings). On small screens these lists appear indented below their page.
 - **App Logs:** App Events and Execution Log. **Admin** and **Super Admin:** their panels.
-- **Config:** Application Config (Application Runtime and Email Delivery) and Workspace Config (Main Cities, Mappings & Reference Data with its Operator, Vendor and Campaign Maps, Map Areas and Spectrum Holdings, and Scoring & GAP Analysis Setup). **Builders:** Chart Builder and Query Builder, each with its sections. Both open their menu on hover too.
+- **Config:** Application Config (Application Runtime) and Workspace Config (Main Cities, Mappings & Reference Data with its Operator, Vendor and Campaign Maps, Map Areas and Spectrum Holdings, and Scoring & GAP Analysis Setup). **Builders:** Chart Builder and Query Builder, each with its sections. Both open their menu on hover too.
 - **Readme and Changelog:** the chapters of the Readme and the latest releases of the Changelog.
 - **Help:** Help Home and, beside each group, the chapters of General, Main Modules, Administrative Modules and Reference, ending with **About**.
 - **Choosing a section** opens the page with that section (or results tab) at its top, unfolded, and keeps it there while the page fills, until you scroll; in Non-Qualified Calls until every panel is drawn, however long it takes (a reload then returns to where you were reading, with its results tab).
@@ -85,13 +85,13 @@ A round button at the bottom left, in the colour of the current module, appears 
 - **Active-workspace badge:** switches workspace. The workspace-size badge is recalculated after dataset and report operations.
 - **Username badge:** shows the role and the Modules Profile of the account (Full Access for a super-admin without one), with a left edge in the colour of the role for admins and super-admins and in that of the profile for the other users. Hover or focus it for its menu:
   - **Change password**;
-  - **Email preferences**, where the emails of the tool go (empty: none) and how often you get the emails of your tickets and, apart, those of the NQ calls (see [Email Delivery](app-config.md#email-delivery));
+  - **Email preferences**, where the emails of the tool go (empty: none) and how often you get the emails of your tickets and, apart, those of the NQ calls (see [Email Delivery](administrator-config.md#email-delivery));
   - **API keys**, your own keys for the LLM writers that Super Admin sets to each user's key (see [AI Comment Writers](super-admin.md#ai-comment-writers));
   - **Start Demo Mode…**, for admins and super-admins (see [Demo Mode](#demo-mode)).
 - **DEMO MODE · until …** pill: shown to the users of a running demo.
 - **Logout** ends the session.
 
-**Signing in.** Help Home opens by default after login. The login page also offers **Request Access** to new users (see [Access Requests](super-admin.md#access-requests)) and, when [Email Delivery](app-config.md#email-delivery) is set up, **Forgot your password?** (see [Forgotten passwords](super-admin.md#forgotten-passwords)). Help, the Readme, the Changelog and the tickets of Ticket Center open without signing in, with a prominent **Sign in** button at the top right that returns to the page. After five wrong passwords in a row for a username, its next tries wait (30 seconds, then longer, up to five minutes), also for the password an access request asks an existing account for; a right password, or half an hour, starts over.
+**Signing in.** Help Home opens by default after login. The login page also offers **Request Access** to new users (see [Access Requests](super-admin.md#access-requests)) and, when [Email Delivery](administrator-config.md#email-delivery) is set up, **Forgot your password?** (see [Forgotten passwords](super-admin.md#forgotten-passwords)). Help, the Readme, the Changelog and the tickets of Ticket Center open without signing in, with a prominent **Sign in** button at the top right that returns to the page. After five wrong passwords in a row for a username, its next tries wait (30 seconds, then longer, up to five minutes), also for the password an access request asks an existing account for; a right password, or half an hour, starts over.
 
 ## Demo Mode
 

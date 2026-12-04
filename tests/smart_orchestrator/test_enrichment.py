@@ -61,7 +61,7 @@ def run_inline(monkeypatch):
 
 def test_enrich_with_smart_orchestrator_keeps_each_second_of_the_cdr_tests_with_its_join_id(client, tmp_path, monkeypatch):
     login(client)
-    client.post('/application-config/smart-orchestrator', data=FORM)
+    client.post('/admin/smart-orchestrator', data=FORM)
     cdr_id = data_cdr(tmp_path)
     run_inline(monkeypatch)
     monkeypatch.setattr(pipeline, 'extract', fake_extraction)
@@ -93,7 +93,7 @@ def test_enrich_with_smart_orchestrator_keeps_each_second_of_the_cdr_tests_with_
 
 def test_an_enrichment_that_fails_or_is_stopped_says_why_and_a_restart_does_not_resume_it(client, tmp_path, monkeypatch):
     login(client)
-    client.post('/application-config/smart-orchestrator', data=FORM)
+    client.post('/admin/smart-orchestrator', data=FORM)
     cdr_id = data_cdr(tmp_path)
     run_inline(monkeypatch)
 
@@ -135,7 +135,7 @@ def test_enrich_needs_ready_data_cdrs_a_usable_connection_and_an_admin(client, t
     run_inline(monkeypatch)
     refused = client.post('/workspace/smart-orchestrator/enrich', data={'cdr_ids': [str(cdr_id)]}, follow_redirects=False)
     assert 'Add+a+connection' in refused.headers['location']
-    client.post('/application-config/smart-orchestrator', data=FORM)
+    client.post('/admin/smart-orchestrator', data=FORM)
     refused = client.post('/workspace/smart-orchestrator/enrich', data={'cdr_ids': ['999']}, follow_redirects=False)
     assert 'Choose+one+or+more+ready+Data+CDRs' in refused.headers['location']
     assert not [row for row in core.repository.list_datasets() if row['dataset_kind'] == logs.KIND]

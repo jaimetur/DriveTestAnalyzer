@@ -202,7 +202,7 @@ The Reporting Jobs of earlier versions became the schedules of their reports, on
 
 ## Email delivery
 
-With **Email it** on, each generation emails its recipients; without it, a run only keeps its files in History. The tool sends through the SMTP server or Power Automate flow of [Email Delivery](app-config.md#email-delivery) in Application Config, which must be configured.
+With **Email it** on, each generation emails its recipients; without it, a run only keeps its files in History. The tool sends through the SMTP server or Power Automate flow of [Email Delivery](administrator-config.md#email-delivery) in Application Config, which must be configured.
 
 - **Subject:** `DT Analyzer - ` followed by the name of the report and the time of the run.
 - **Body:** every file on a card of its own, under a heading of its format in the colour of its application (**PowerPoint** or **Word**, so the two versions are told apart at a glance) that also holds its **View Online** and **Download** links and its size, with its title, the name of the report, its filters, its sections, those reused from an earlier generation and those that could not be generated with their reason.

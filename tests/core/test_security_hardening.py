@@ -100,7 +100,8 @@ def test_where_the_emails_lead_is_set_by_admins_and_follows_the_addresses_of_the
     assert login(client, 'EEDITOR', 'EEDITOR123').status_code == 303
     page = client.get('/application-config')
     assert page.status_code == 200 and 'name="public_address"' in page.text and 'Admins and super-admins change it' in page.text
-    assert 'action="/application-config/email-delivery"' not in page.text and 'Admins and super-admins choose how the tool sends its emails' in page.text
+    assert 'action="/admin/email-delivery"' not in page.text and 'are set in <a href="/admin">Admin</a>, by admins and super-admins only' in page.text
+    assert client.get('/admin').status_code == 403
     edited = client.post('/application-config', data={
         'timezone_name': 'Europe/London', 'report_chart_renderer': 'canvas', 'max_background_tasks': '3',
         'public_address': 'https://elsewhere.example.com'}, follow_redirects=False)
@@ -108,9 +109,9 @@ def test_where_the_emails_lead_is_set_by_admins_and_follows_the_addresses_of_the
     configuration = core.runtime_configuration()
     assert (configuration['timezone'], configuration['max_background_tasks'], configuration['public_address']) == (
         'Europe/London', 3, 'https://dta.example.com')
-    assert client.post('/application-config/email-delivery', data={'transport': 'webhook', 'webhook_url': 'https://elsewhere.example.com/hook'},
+    assert client.post('/admin/email-delivery', data={'transport': 'webhook', 'webhook_url': 'https://elsewhere.example.com/hook'},
                        follow_redirects=False).status_code == 403
-    assert client.post('/application-config/email-delivery/test', data={'recipient': 'user@example.com'}, follow_redirects=False).status_code == 403
+    assert client.post('/admin/email-delivery/test', data={'recipient': 'user@example.com'}, follow_redirects=False).status_code == 403
 
     # The links of the emails: the Public address; without one, the address of the request only where a super-admin has
     # signed in (a password reset is asked for without signing in, with whatever address its sender writes).

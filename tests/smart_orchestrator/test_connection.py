@@ -280,14 +280,14 @@ def test_the_connection_uses_tls_as_configured(monkeypatch):
 
 def test_admins_save_and_test_connections_without_the_password_ever_leaving_the_server(client, monkeypatch):
     login(client)
-    saved = client.post('/application-config/smart-orchestrator', data=FORM, follow_redirects=False)
+    saved = client.post('/admin/smart-orchestrator', data=FORM, follow_redirects=False)
     assert saved.status_code == 303 and 'notice=' in saved.headers['location'] and saved.headers['location'].endswith('#smart-orchestrator')
     profile = settings.profiles(core.repository, core.application_config_dir)[0]
     # The notice shows in the panel of Smart Orchestrator, with the connection saved open.
     page = client.get(saved.headers['location'].split('#')[0]).text
     panel = page[page.index('id="smart-orchestrator" data-smart-orchestrator'):]
     assert 'Smart Orchestrator connection VF3 UK saved.' in panel and '<details class="so-connection" open>' in panel
-    page = client.get('/application-config').text
+    page = client.get('/admin').text
     assert 'id="smart-orchestrator"' in page and 'VFUK_DB_5' in page and SECRET not in page
     assert 'Saved · leave empty to keep it' in page
 
@@ -301,7 +301,7 @@ def test_admins_save_and_test_connections_without_the_password_ever_leaving_the_
 
     monkeypatch.setattr(connector, 'diagnose', diagnose)
     # The form is tested as it is (another database, not saved), with the saved password.
-    result = client.post('/application-config/smart-orchestrator/test',
+    result = client.post('/admin/smart-orchestrator/test',
                          data={**FORM, 'profile_id': profile['id'], 'password': '', 'database': 'VFUK_DB_6'}).json()
     assert result['ok'] is False and result['steps'][1]['hint'] == 'Security Group'
     assert (tested[0].database, tested[0].password) == ('VFUK_DB_6', SECRET)
@@ -320,15 +320,15 @@ def test_admins_save_and_test_connections_without_the_password_ever_leaving_the_
         assert not any(SECRET.encode() in package.read(name) for name in names)
 
     # Duplicate makes a copy and opens it; each connection has Duplicate and Delete in its header too.
-    duplicated = client.post('/application-config/smart-orchestrator/duplicate', data={'profile_id': profile['id']}, follow_redirects=False)
+    duplicated = client.post('/admin/smart-orchestrator/duplicate', data={'profile_id': profile['id']}, follow_redirects=False)
     copy = next(view for view in settings.profiles(core.repository, core.application_config_dir) if view['id'] != profile['id'])
     assert copy['name'] == 'VF3 UK (copy)' and f"profile={copy['id']}" in duplicated.headers['location']
     assert logged('smart_orchestrator_connection_duplicated')[0]['source_profile_id'] == profile['id']
-    page = client.get('/application-config').text
+    page = client.get('/admin').text
     assert f'form="so-duplicate-{copy["id"]}"' in page and f'form="so-delete-{copy["id"]}"' in page
-    assert client.post('/application-config/smart-orchestrator/delete', data={'profile_id': copy['id']}, follow_redirects=False).status_code == 303
+    assert client.post('/admin/smart-orchestrator/delete', data={'profile_id': copy['id']}, follow_redirects=False).status_code == 303
 
-    deleted = client.post('/application-config/smart-orchestrator/delete', data={'profile_id': profile['id']}, follow_redirects=False)
+    deleted = client.post('/admin/smart-orchestrator/delete', data={'profile_id': profile['id']}, follow_redirects=False)
     assert 'notice=' in deleted.headers['location'] and settings.profiles(core.repository, core.application_config_dir) == []
     assert logged('smart_orchestrator_connection_deleted')[0]['name'] == 'VF3 UK'
 
@@ -337,10 +337,11 @@ def test_only_admins_change_or_test_the_connections(client):
     core.repository.create_user('editor', 'editor123', 'user-editor')
     login(client, 'editor', 'editor123')
     page = client.get('/application-config').text
-    assert 'id="smart-orchestrator"' in page and 'action="/application-config/smart-orchestrator"' not in page
-    assert client.post('/application-config/smart-orchestrator', data=FORM, follow_redirects=False).status_code == 403
-    assert client.post('/application-config/smart-orchestrator/test', data=FORM).status_code == 403
-    assert client.post('/application-config/smart-orchestrator/duplicate', data={'profile_id': 'x'}, follow_redirects=False).status_code == 403
+    assert 'id="smart-orchestrator"' not in page and 'action="/admin/smart-orchestrator"' not in page
+    assert client.get('/admin').status_code == 403
+    assert client.post('/admin/smart-orchestrator', data=FORM, follow_redirects=False).status_code == 403
+    assert client.post('/admin/smart-orchestrator/test', data=FORM).status_code == 403
+    assert client.post('/admin/smart-orchestrator/duplicate', data={'profile_id': 'x'}, follow_redirects=False).status_code == 403
 
 
 def test_a_workspace_is_measured_by_one_thread_and_its_last_size_survives_a_restart(tmp_path, monkeypatch):
