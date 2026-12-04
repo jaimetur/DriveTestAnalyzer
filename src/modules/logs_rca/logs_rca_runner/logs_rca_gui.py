@@ -127,11 +127,11 @@ class App(tk.Tk):
     def _password(self, page: ttk.Frame, label: str, name: str) -> None:
         row = self._row(page)
         ttk.Label(page, text=label).grid(row=row, column=0, sticky='w', pady=3)
-        variable = tk.StringVar(value=PASSWORD_KEPT if S.has_secret(self.settings, name) else '')
+        variable = tk.StringVar(value=S.get_secret(self.settings, name))
         self.passwords[name] = variable
-        ttk.Entry(page, textvariable=variable, show='•', width=30).grid(row=row, column=1, sticky='w', pady=3)
+        ttk.Entry(page, textvariable=variable, width=30).grid(row=row, column=1, sticky='w', pady=3)
         env = self.settings[name].get('password_env')
-        ttk.Label(page, text=f'Stored encrypted for this computer. The environment variable {env}, when set, wins.',
+        ttk.Label(page, text=f'Kept in plain text in logs_rca_settings.json. The environment variable {env}, when set, wins.',
                   style='Hint.TLabel').grid(row=self._row(page), column=1, sticky='w')
 
     def _browse(self, variable: tk.Variable, kind: str) -> None:
@@ -296,7 +296,7 @@ class App(tk.Tk):
                 return False
             S.save_settings(settings, self.settings_file)
             for name, variable in self.passwords.items():
-                if variable.get() != PASSWORD_KEPT:
+                if variable.get() != S.get_secret(settings, name):
                     S.set_secret(settings, name, variable.get())
             self._save_rules(settings)
             self.settings = S.load_settings(self.settings_file)
@@ -336,7 +336,7 @@ class App(tk.Tk):
             value = self.settings[section][key]
             variable.set(json.dumps(value) if kind is list else value)
         for name, variable in self.passwords.items():
-            variable.set(PASSWORD_KEPT if S.has_secret(self.settings, name) else '')
+            variable.set(S.get_secret(self.settings, name))
         self._load_rules()
         self.status_line.configure(text='Reloaded from disk.')
 

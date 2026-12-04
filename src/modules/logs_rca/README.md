@@ -11,8 +11,7 @@ used to receive by hand: the **Logs RCA** results (`RCA_Summary.csv`) and the **
 | `logs_rca/` | The RCA logic: stage 1 (`logs_rca_cdr_pipeline.py`), stage 2 (`logs_rca_aggregation.py`, rules in `logs_rca_engine.py`), L3 decoder, KMZ, merge (`logs_rca_merge_outputs.py`, `logs_rca_merged_to_kmz.py`), RCA rules (`logs_rca_config.json`) | Yuri |
 | `logs_rca_download/` | The download of the logs by FTP or SFTP, one folder per day (based on the team's `sftp_download_simplev2.py`; see its README) | DT-Analyzer, with the team |
 | `logs_rca_runner/` | The runner (schedule, state of the days, merge, database output), the settings window and the executable's entry point | DT-Analyzer |
-| `logs_rca_settings.json` | Folders, download, outputs, database and schedule (no passwords) | Settings window or by hand |
-| `logs_rca_secrets.json` | Passwords, created by the settings window (encrypted with DPAPI on Windows) | Settings window |
+| `logs_rca_settings.json` | Folders, download (server, user and password, in plain text), outputs, database and schedule | Settings window or by hand |
 | `deploy/` | Building the executable and installing the background service on Windows, Linux and macOS | DT-Analyzer |
 | `data/` | Default folders: `CDR/`, `LOGFILES/`, `work/` (state, staging, logs), `OUTPUT/` (results) | Created on first run |
 
@@ -31,8 +30,8 @@ building again; only a script needing a new package calls for a new build.
 2. Put the executable of the system next to `logs_rca/` (build it with `python deploy/build_exe.py` on that system,
    with Python 3.15, or with the GitHub workflow `.github/workflows/build_logs_rca.yml` of DT-Analyzer, which builds them all and uploads a ready zip per system).
 3. Open the settings window: double-click `LogsRCA.exe` (Windows) or run `./LogsRCA` (Linux/macOS with a desktop).
-   On a server without a desktop, edit `logs_rca_settings.json` and give the passwords through the environment
-   variables `LOGS_RCA_DOWNLOAD_PASSWORD` and `LOGS_RCA_DB_PASSWORD`.
+   On a server without a desktop, edit `logs_rca_settings.json` (`download.password`, `database.password`). The
+   environment variables `LOGS_RCA_DOWNLOAD_PASSWORD` and `LOGS_RCA_DB_PASSWORD`, when set, take precedence.
 4. Check: **Runs → Check** in the window, or `LogsRCA_cli.exe run --check` / `./LogsRCA run --check`.
 5. Install the background service: Windows `deploy\windows\install_task.ps1` (as administrator; also from the
    Schedule tab), Linux `sudo sh deploy/linux/install_service.sh`, macOS `sh deploy/macos/install_service.sh`.

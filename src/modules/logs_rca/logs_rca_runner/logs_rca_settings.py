@@ -1,13 +1,13 @@
-"""Settings of the Logs RCA runner: logs_rca_settings.json (no passwords) and logs_rca_secrets.json.
+"""Settings of the Logs RCA runner: logs_rca_settings.json, passwords included.
 
 Every relative path in the settings is relative to the folder of the package (the folder that holds
 logs_rca/, logs_rca_runner/ and logs_rca_settings.json), so the package can be copied anywhere.
 
-Passwords never go into logs_rca_settings.json. They are read, in this order, from:
-  1. the environment variable named in the settings (download.password_env, database.password_env);
-  2. logs_rca_secrets.json, where the settings window stores them encrypted with Windows DPAPI
-     (machine scope, so a scheduled task running as another user can read them). On other systems
-     they are stored only obfuscated (base64): protect the file.
+The passwords of the download server and of the database are kept in plain text in logs_rca_settings.json
+(download.password, database.password), where the settings window writes them. They are read, in this order, from:
+  1. the environment variable named in the settings (download.password_env, database.password_env), when it is set;
+  2. the password of logs_rca_settings.json;
+  3. logs_rca_secrets.json, which earlier versions of the settings window wrote (encrypted with DPAPI on Windows).
 """
 from __future__ import annotations
 
@@ -74,6 +74,7 @@ DEFAULTS: dict[str, Any] = {
         'ftp_port': 21,
         'sftp_port': 22,
         'username': '',
+        'password': '',
         'password_env': 'LOGS_RCA_DOWNLOAD_PASSWORD',
         'key_file': '',
         'remote_base': '/CDR',
@@ -98,6 +99,7 @@ DEFAULTS: dict[str, Any] = {
         'port': 1433,
         'database': 'DT_RCA',
         'username': 'dt-analyzer',
+        'password': '',
         'password_env': 'LOGS_RCA_DB_PASSWORD',
         'encrypt': 'mandatory',
         'trust_server_certificate': True,
@@ -191,10 +193,13 @@ def _secrets_file(settings: dict[str, Any]) -> Path:
 
 
 def get_secret(settings: dict[str, Any], name: str) -> str:
-    """The password of 'download' or 'database': its environment variable, else the secrets file."""
+    """The password of 'download' or 'database': its environment variable, else the settings file, else the secrets
+    file of earlier versions."""
     env = str(settings.get(name, {}).get('password_env') or '')
     if env and os.environ.get(env):
         return os.environ[env]
+    if settings.get(name, {}).get('password'):
+        return str(settings[name]['password'])
     file = _secrets_file(settings)
     if not file.is_file():
         return ''
@@ -203,6 +208,17 @@ def get_secret(settings: dict[str, Any], name: str) -> str:
 
 
 def set_secret(settings: dict[str, Any], name: str, value: str) -> None:
+    """The password in the settings file (plain text, as chosen for this deployment)."""
+    settings[name]['password'] = value
+    save_settings(settings, settings.get('_file'))
+    file = _secrets_file(settings)
+    if file.is_file():
+        data = json.loads(file.read_text(encoding='utf-8'))
+        if data.pop(name, None) is not None:
+            _write_json(file, data)
+
+
+def _set_protected_secret(settings: dict[str, Any], name: str, value: str) -> None:
     file = _secrets_file(settings)
     data = json.loads(file.read_text(encoding='utf-8')) if file.is_file() else {}
     if value:
