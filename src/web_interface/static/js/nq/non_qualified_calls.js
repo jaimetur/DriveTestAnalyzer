@@ -6182,10 +6182,9 @@
     // A failure the other operators had too at the same moment and place (DT Analyzer RCA), for the analysts to see first.
     if (call.dta?.dta_shared_failure === 'Yes') {
       const counts = String(call.dta.dta_evidence || '').match(/Tests around: (\d+) of (\d+) other operators failed too/);
-      const shared = node('span', `⚠ Shared failure${counts ? ` · ${counts[1]} of ${counts[2]} other operators failed too` : ''}`,
-        'nq-shared-failure-badge');
-      shared.title = 'At least half of the other operators tested within 2 min and 500 m of this call failed too: '
-        + 'a problem of the place, not of this operator alone (DT Analyzer RCA, Tests around).';
+      const shared = node('span', `⚠ Shared failure${counts ? ` · ${counts[1]}/${counts[2]}` : ''}`, 'nq-shared-failure-badge');
+      shared.title = `${counts ? `${counts[1]} of the ${counts[2]} other operators` : 'At least half of the other operators'} tested within `
+        + '2 min and 500 m of this call failed too: a problem of the place, not of this operator alone (DT Analyzer RCA, Tests around).';
       eyebrow.push(' ', shared);
     }
     $('nq-drawer-eyebrow').replaceChildren(...eyebrow);
