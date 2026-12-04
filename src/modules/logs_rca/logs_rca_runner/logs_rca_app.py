@@ -3,11 +3,11 @@
   LogsRCA                      the settings and runs window
   LogsRCA run --once           the runner (every option of logs_rca_run.py: --watch, --check, --status, ...)
   LogsRCA script <file.py> ... run a Python script with the Python inside the executable: this is how the runner
-                                runs the scripts of logs_rca/ and logs_rca_sftp/, which stay outside the executable so
+                                runs the scripts of logs_rca/ and logs_rca_download/, which stay outside the executable so
                                 they can be changed without building it again.
 
 The executable holds Python and every package the pipeline and the runner use; their scripts (logs_rca/,
-logs_rca_runner/, logs_rca_sftp/) are read from the folders next to it. Only a new package needed by a newer version
+logs_rca_runner/, logs_rca_download/) are read from the folders next to it. Only a new package needed by a newer version
 of the scripts calls for building it again (deploy/build_exe.py).
 """
 from __future__ import annotations

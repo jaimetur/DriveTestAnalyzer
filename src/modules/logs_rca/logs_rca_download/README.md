@@ -1,0 +1,25 @@
+# Log download (logs_rca_download)
+
+`logs_rca_download.py` downloads the drive test logs for the runner. It follows `sftp_download_simplev2.py` of the
+team: the server keeps **one folder per day** under a base folder (`/CDR/2026-11-18/...`), every file below the folder
+of a day is downloaded, and **FTP is tried first, SFTP when FTP fails**.
+
+The runner decides which days to download: those with failed or dropped calls in the CDR (the day is the date in
+`File_Name_A`/`File_Name_B`, as on the server) that are not processed yet, or that must be processed again. Once a day
+is processed its downloaded folder is deleted (**Delete the downloaded logs of a day once it is processed**, on by
+default); a day processed again later is downloaded again.
+
+## Contract
+
+| | |
+|---|---|
+| Call | `logs_rca_download.py --job <file>` (the **Download command** of the settings, placeholders `{python}`, `{package}`, `{job_file}`) |
+| Job file | `protocol` (`ftp_then_sftp`, `sftp`, `ftp`), `host`, `ftp_port`, `sftp_port`, `username`, `password_env`, `key_file`, `remote_base`, `days`, `local_dir`, `cdr` (`remote_dir`, `pattern`, `local_dir`, optional), `result_file` |
+| Password | In the environment variable named by `password_env` (`LOGS_RCA_DOWNLOAD_PASSWORD`), never in the file or on the command line |
+| Output | Each day in `<local_dir>/<day>/` (sub folders kept). Files are written as `.part` and renamed when complete and of the right size; files already there with the same size are skipped |
+| Result file | For each day: `downloaded` (protocol, files, bytes), `missing` (no folder on the server yet: tried again next cycle) or `failed` (error) |
+| Exit code | 0 all days downloaded or missing, 1 job problem, 2 no connection by any protocol, 3 some days failed |
+
+Differences with `sftp_download_simplev2.py`: the configuration comes from the settings (no values in the code), the
+password from the environment, the files are written safely (`.part`), a day is downloaded once for all its calls
+(not once per call), and the pipeline itself is run by the runner, not by this script.

@@ -74,7 +74,7 @@ class App(tk.Tk):
         notebook.pack(fill='both', expand=True, padx=10, pady=(10, 0))
         self.notebook = notebook
         self._tab_paths(notebook)
-        self._tab_sftp(notebook)
+        self._tab_download(notebook)
         self._tab_database(notebook)
         self._tab_schedule(notebook)
         self._tab_rules(notebook)
@@ -146,7 +146,7 @@ class App(tk.Tk):
         page = self._page(notebook, 'Folders', 'Where the CDR files and the SQC logfiles are read, where the runner keeps its '
                           'work and where the results are written. Relative paths are relative to the package folder.')
         self._entry(page, 'CDR folder', 'paths', 'cdr_dir', 'dir', 'Voice and Data CDR .csv files (a name containing "Data" is read as data sessions).')
-        self._entry(page, 'Logfiles folder', 'paths', 'logs_dir', 'dir', '.sqc logfiles, sub folders included (the SFTP download writes here).')
+        self._entry(page, 'Logfiles folder', 'paths', 'logs_dir', 'dir', '.sqc logfiles, sub folders included (the download writes one folder per day here).')
         self._entry(page, 'Work folder', 'paths', 'work_dir', 'dir', 'Staging of each day, state of the days and runs, runner logs.')
         self._entry(page, 'Output folder', 'paths', 'output_dir', 'dir', 'runs/<run>/ (run.json, merged/), days/<day>/ and _MERGED/ (every day).')
         ttk.Separator(page).grid(row=self._row(page), column=0, columnspan=3, sticky='we', pady=10)
@@ -159,22 +159,27 @@ class App(tk.Tk):
         self._check(page, 'Keep the results in the output folder (off: only in the database)', 'output', 'folder')
         self._entry(page, 'Runs to keep', 'output', 'keep_runs', width=8)
 
-    def _tab_sftp(self, notebook: ttk.Notebook) -> None:
-        page = self._page(notebook, 'SFTP download', 'The logfiles (and, if set, the CDR files) are downloaded before each cycle '
-                          'by the SFTP download script in logs_rca_sftp/. The runner gives it a job file with these values.')
-        self._check(page, 'Download from SFTP before processing', 'sftp', 'enabled')
-        self._entry(page, 'Host', 'sftp', 'host')
-        self._entry(page, 'Port', 'sftp', 'port', width=8)
-        self._entry(page, 'Username', 'sftp', 'username')
-        self._password(page, 'Password', 'sftp')
-        self._entry(page, 'Private key file', 'sftp', 'key_file', 'file', 'Optional, instead of the password.')
-        self._entry(page, 'Remote logfiles folder', 'sftp', 'remote_logs_dir')
-        self._entry(page, 'Logfiles pattern', 'sftp', 'logs_pattern', width=20)
-        self._entry(page, 'Remote CDR folder', 'sftp', 'remote_cdr_dir', hint='Optional: leave empty when the CDRs arrive another way.')
-        self._entry(page, 'CDR pattern', 'sftp', 'cdr_pattern', width=20)
-        self._check(page, 'Delete the files from the server after a verified download', 'sftp', 'delete_after_download')
-        self._entry(page, 'Download command', 'sftp', 'command', hint='JSON list. Placeholders: {python}, {package}, {job_file}.')
-        self._entry(page, 'Timeout (minutes)', 'sftp', 'timeout_minutes', width=8)
+    def _tab_download(self, notebook: ttk.Notebook) -> None:
+        page = self._page(notebook, 'Download', 'The logs are downloaded from a server that keeps one folder per day under a '
+                          'base folder (/CDR/2026-11-18/...). Each cycle downloads only the days with failed calls in the CDR '
+                          'that are not processed yet, by FTP first and by SFTP when FTP fails.')
+        self._check(page, 'Download the logs before processing', 'download', 'enabled')
+        self._combo(page, 'Protocol', 'download', 'protocol', ('ftp_then_sftp', 'sftp', 'ftp'))
+        self._entry(page, 'Host', 'download', 'host')
+        self._entry(page, 'FTP port', 'download', 'ftp_port', width=8)
+        self._entry(page, 'SFTP port', 'download', 'sftp_port', width=8)
+        self._entry(page, 'Username', 'download', 'username')
+        self._password(page, 'Password', 'download')
+        self._entry(page, 'SFTP private key file', 'download', 'key_file', 'file', 'Optional, instead of the password (SFTP only).')
+        self._entry(page, 'Remote base folder', 'download', 'remote_base', hint='The folder holding the day folders: /CDR/<YYYY-MM-DD>/...')
+        self._check(page, 'Delete the downloaded logs of a day once it is processed (downloaded again if it is processed again)',
+                    'download', 'delete_logs_after_processing')
+        self._entry(page, 'Remote CDR folder', 'download', 'remote_cdr_dir', hint='Optional: a folder of CDR files to download too.')
+        self._entry(page, 'CDR pattern', 'download', 'cdr_pattern', width=20)
+        self._entry(page, 'Download command', 'download', 'command', hint='JSON list. Placeholders: {python}, {package}, {job_file}.')
+        self._entry(page, 'Timeout (minutes)', 'download', 'timeout_minutes', width=8)
+        button = ttk.Button(page, text='Test download server', command=lambda: self.run_runner(['--check']))
+        button.grid(row=self._row(page), column=1, sticky='w', pady=10)
 
     def _tab_database(self, notebook: ttk.Notebook) -> None:
         page = self._page(notebook, 'Database', 'Each finished run is also written to SQL Server, where DT-Analyzer reads it '

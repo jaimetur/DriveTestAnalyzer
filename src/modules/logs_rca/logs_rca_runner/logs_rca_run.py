@@ -234,17 +234,27 @@ def logs_signature(files: list[Path]) -> tuple[str, float]:
     return digest.hexdigest(), newest
 
 
-def scan_cdrs(cdr_dir: Path) -> dict[str, dict[str, Any]]:
-    """For each day: the CDR files holding calls or sessions of that day and a signature of those rows.
+def _failed_rows(header: list[str], data: bool) -> tuple[int | None, set[str]]:
+    """The status column and the values of the calls or sessions the pipeline analyses (as stage 1 reads them)."""
+    column, values = ('Test_Result', {'failed', 'cutoff'}) if data else ('Call_Status', {'failed', 'dropped'})
+    return (header.index(column) if column in header else None), values
 
-    When several files of the same kind (Voice or Data: 'Data' in the file name, as the pipeline reads them) hold the
+
+def scan_cdrs(cdr_dir: Path) -> dict[str, dict[str, Any]]:
+    """For each day: the CDR files holding failed calls or sessions of that day and a signature of those rows.
+
+    Only the rows the pipeline analyses count (Voice: Failed or Dropped; Data, a file with 'Data' in its name: Failed or
+    Cutoff). The day of a row is the date in its log file name (File_Name_A, File_Name_B, File_Name, as the logs are
+    kept on the server by that date), else the date of its start time. When several files of the same kind hold the
     same day, only the most recently changed one is used for that day (a FINAL CDR replacing the DAILY ones).
     """
     found: dict[str, dict[str, Any]] = {}
     if not cdr_dir.is_dir():
         return found
-    per_file: list[tuple[Path, str, float, dict[str, hashlib._Hash], dict[str, int]]] = []
+    per_file: list[tuple[Path, str, float, dict[str, Any], dict[str, int]]] = []
     for path in sorted(cdr_dir.rglob('*.csv')):
+        if path.name.startswith('._'):
+            continue
         kind = 'data' if 'Data' in path.name else 'voice'
         digests: dict[str, Any] = {}
         counts: dict[str, int] = {}
@@ -253,13 +263,19 @@ def scan_cdrs(cdr_dir: Path) -> dict[str, dict[str, Any]]:
                 digests, counts = {}, {}
                 with path.open(newline='', encoding=encoding) as handle:
                     reader = csv.reader(handle)
-                    header = next(reader, [])
-                    column = next((header.index(name) for name in CDR_DATE_COLUMNS if name in header), None)
-                    if column is None:
-                        log.warning('CDR %s has no Call_Start_Time or Test_Start_Time column; it is ignored.', path.name)
+                    header = [name.strip() for name in next(reader, [])]
+                    start = next((header.index(name) for name in CDR_DATE_COLUMNS if name in header), None)
+                    names = [header.index(name) for name in ('File_Name_A', 'File_Name_B', 'File_Name') if name in header]
+                    status, failed = _failed_rows(header, kind == 'data')
+                    if start is None and not names:
+                        log.warning('CDR %s has no Call_Start_Time, Test_Start_Time or File_Name column; it is ignored.', path.name)
                         break
                     for row in reader:
-                        day = cdr_day(row[column]) if column < len(row) else None
+                        if status is not None and (status >= len(row) or row[status].strip().lower() not in failed):
+                            continue
+                        day = next((day_of(row[i]) for i in names if i < len(row) and day_of(row[i])), None)
+                        if not day and start is not None and start < len(row):
+                            day = cdr_day(row[start])
                         if day:
                             digests.setdefault(day, hashlib.sha256()).update(('\x1f'.join(row) + '\n').encode())
                             counts[day] = counts.get(day, 0) + 1
@@ -307,35 +323,49 @@ def run_step(command: list[str], log_file: Path | None, *, cwd: Path | None = No
             handle.close()
 
 
-def fetch(settings: dict[str, Any], work_dir: Path) -> None:
-    """Run the SFTP download script with a job file (connection, folders, patterns); the password goes in its
-    environment, never on its command line."""
-    sftp = settings['sftp']
-    jobs = [{'kind': 'logs', 'remote_dir': sftp['remote_logs_dir'], 'pattern': sftp['logs_pattern'],
-             'local_dir': str(S.resolve(settings, settings['paths']['logs_dir']))}]
-    if sftp.get('remote_cdr_dir'):
-        jobs.append({'kind': 'cdr', 'remote_dir': sftp['remote_cdr_dir'], 'pattern': sftp['cdr_pattern'],
-                     'local_dir': str(S.resolve(settings, settings['paths']['cdr_dir']))})
+def download_days(settings: dict[str, Any], work_dir: Path, days: list[str]) -> dict[str, Any]:
+    """Run the download script for these day folders (and the CDR folder, if set) with a job file; the password goes in
+    its environment, never on its command line. Returns its result per day (downloaded, missing or failed)."""
+    download = settings['download']
+    logs_dir = S.resolve(settings, settings['paths']['logs_dir'])
+    result_file = work_dir / 'download_result.json'
+    result_file.unlink(missing_ok=True)
     job = {
-        'host': sftp['host'], 'port': int(sftp.get('port') or 22), 'username': sftp['username'],
-        'password_env': 'LOGS_RCA_SFTP_PASSWORD', 'key_file': str(S.resolve(settings, sftp['key_file'])) if sftp.get('key_file') else '',
-        'jobs': jobs, 'delete_after_download': bool(sftp.get('delete_after_download')),
-        'state_file': str(work_dir / 'sftp_downloaded.json'),
+        'protocol': download['protocol'], 'host': download['host'], 'ftp_port': int(download.get('ftp_port') or 21),
+        'sftp_port': int(download.get('sftp_port') or 22), 'username': download['username'],
+        'password_env': 'LOGS_RCA_DOWNLOAD_PASSWORD',
+        'key_file': str(S.resolve(settings, download['key_file'])) if download.get('key_file') else '',
+        'remote_base': download.get('remote_base') or '/', 'days': days, 'local_dir': str(logs_dir),
+        'cdr': {'remote_dir': download.get('remote_cdr_dir') or '', 'pattern': download.get('cdr_pattern') or '*.csv',
+                'local_dir': str(S.resolve(settings, settings['paths']['cdr_dir']))},
+        'result_file': str(result_file),
     }
-    job_file = work_dir / 'sftp_job.json'
+    job_file = work_dir / 'download_job.json'
     job_file.write_text(json.dumps(job, indent=2), encoding='utf-8')
     values = {'package': str(S.PACKAGE_ROOT), 'job_file': str(job_file)}
     command: list[str] = []
-    for part in sftp['command']:
+    for part in download['command']:
         command += python_command(settings) if part == '{python}' else [str(part).format(**values)]
-    for item in jobs:
-        Path(item['local_dir']).mkdir(parents=True, exist_ok=True)
-    log.info('SFTP download from %s', sftp['host'])
-    code = run_step(command, work_dir / 'logs' / 'sftp_fetch.log', cwd=S.PACKAGE_ROOT,
-                    env={'LOGS_RCA_SFTP_PASSWORD': S.get_secret(settings, 'sftp')},
-                    timeout_s=float(sftp.get('timeout_minutes') or 120) * 60)
-    if code != 0:
-        raise RunnerError(f'The SFTP download failed (exit code {code}); see work/logs/sftp_fetch.log.', 3)
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    log.info('Download from %s (%s): %s', download['host'], download['protocol'], ', '.join(days) or 'CDR folder only')
+    code = run_step(command, work_dir / 'logs' / 'download.log', cwd=S.PACKAGE_ROOT,
+                    env={'LOGS_RCA_DOWNLOAD_PASSWORD': S.get_secret(settings, 'download')},
+                    timeout_s=float(download.get('timeout_minutes') or 180) * 60)
+    results = json.loads(result_file.read_text(encoding='utf-8')) if result_file.is_file() else {}
+    if code in (1, 2) or not result_file.is_file():
+        raise RunnerError(f'The download failed (exit code {code}); see work/logs/download.log.', 3)
+    for day, item in results.items():
+        if not day.startswith('_') and item.get('status') == 'failed':
+            log.warning('Download of %s failed: %s', day, item.get('error'))
+    return results
+
+
+def delete_downloaded_logs(settings: dict[str, Any], day: str) -> None:
+    """The folder of a day the download wrote (logs put in the logfiles folder another way are not touched)."""
+    folder = S.resolve(settings, settings['paths']['logs_dir']) / day
+    if folder.is_dir():
+        shutil.rmtree(folder, ignore_errors=True)
+        log.info('Day %s: downloaded logs deleted.', day)
 
 
 def stage_logs(files: list[Path], stage: Path) -> None:
@@ -453,50 +483,55 @@ def cycle(settings: dict[str, Any], *, fetch_logs: bool = True, only_days: set[s
     logs_dir, cdr_dir = S.resolve(settings, paths['logs_dir']), S.resolve(settings, paths['cdr_dir'])
     to_folder = settings['output']['folder'] if output is None else output in ('folder', 'both')
     to_db = settings['database']['enabled'] if output is None else output in ('db', 'both')
+    download_on = fetch_logs and settings['download']['enabled']
     with run_lock(work_dir):
         write_status(work_dir, state='running', step='starting')
         try:
-            if fetch_logs and settings['sftp']['enabled']:
-                write_status(work_dir, step='SFTP download')
-                fetch(settings, work_dir)
+            if download_on and settings['download'].get('remote_cdr_dir'):
+                write_status(work_dir, step='downloading the CDR files')
+                download_days(settings, work_dir, [])
             write_status(work_dir, step='reading logfiles and CDRs')
-            logs = scan_logs(logs_dir)
             cdrs = scan_cdrs(cdr_dir)
+            logs = scan_logs(logs_dir)
             config_sig = sha256_file(S.resolve(settings, settings['pipeline']['config']))
-            settle = float(settings['schedule'].get('settle_minutes') or 0) * 60
-            ready: list[tuple[str, list[Path], dict[str, Any], str]] = []
             with state_db(work_dir) as db:
                 known = {row['day']: dict(row) for row in db.execute('SELECT * FROM days')}
-                for day in sorted(logs):
-                    if only_days and day not in only_days:
-                        continue
-                    sig, newest = logs_signature(logs[day])
+            notes: dict[str, tuple[str, str]] = {}
+            pending = _pending_days(settings, cdrs, logs, known, config_sig, only_days, force, retry_failed, notes)
+            if download_on and pending:
+                write_status(work_dir, step=f'downloading {len(pending)} days')
+                results = download_days(settings, work_dir, pending)
+                for day in pending:
+                    item = results.get(day, {})
+                    if item.get('status') == 'missing':
+                        notes[day] = ('not_on_server', f"No folder {item.get('remote', day)} on the server yet.")
+                    elif item.get('status') != 'downloaded':
+                        notes[day] = ('download_failed', item.get('error') or 'Download failed.')
+                logs = scan_logs(logs_dir)
+            settle = float(settings['schedule'].get('settle_minutes') or 0) * 60
+            ready: list[tuple[str, list[Path], dict[str, Any], str]] = []
+            for day in pending:
+                if day in notes:
+                    continue
+                if not logs.get(day):
+                    notes[day] = ('no_logs', 'No logfiles for this day in the logfiles folder.')
+                    continue
+                sig, newest = logs_signature(logs[day])
+                if time.time() - newest < settle and not force:
+                    notes[day] = ('settling', 'Logfiles still arriving.')
+                    continue
+                ready.append((day, logs[day], cdrs[day], sig))
+            with state_db(work_dir) as db:
+                for day, (status, message) in notes.items():
                     cdr = cdrs.get(day)
-                    before = known.get(day, {})
-                    values = {'logs_sig': sig, 'cdr_sig': cdr['sig'] if cdr else None, 'config_sig': config_sig,
-                              'logfiles': len(logs[day]), 'cdr_rows': cdr['rows'] if cdr else 0}
-                    if time.time() - newest < settle and not force:
-                        status, message = 'settling', 'Logfiles still arriving.'
-                    elif not cdr:
-                        status, message = 'waiting_cdr', 'No CDR rows for this day yet.'
-                    else:
-                        changed = any(before.get(key) != values[key] for key in ('logs_sig', 'cdr_sig', 'config_sig'))
-                        if not settings['schedule'].get('reprocess_on_change', True) and before.get('status') == 'done':
-                            changed = False
-                        failed_again = retry_failed and before.get('status') == 'failed'
-                        if force or failed_again or before.get('status') not in ('done', 'failed') or \
-                                (changed and before.get('status') in ('done', 'failed')):
-                            ready.append((day, logs[day], cdr, sig))
-                            continue
-                        status, message = before.get('status'), before.get('message')
-                    db.execute("""INSERT INTO days (day, status, logs_sig, cdr_sig, config_sig, logfiles, cdr_rows, message, updated_at)
-                                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(day) DO UPDATE SET status = excluded.status,
+                    db.execute("""INSERT INTO days (day, status, logfiles, cdr_rows, message, updated_at)
+                                  VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(day) DO UPDATE SET status = excluded.status,
                                   logfiles = excluded.logfiles, cdr_rows = excluded.cdr_rows, message = excluded.message,
                                   updated_at = excluded.updated_at""",
-                               (day, status, None, None, None, values['logfiles'], values['cdr_rows'], message, now_iso()))
+                               (day, status, len(logs.get(day, [])), cdr['rows'] if cdr else 0, message, now_iso()))
             pending_db = _pending_db_runs(work_dir) if to_db else []
             if not ready:
-                log.info('No day to process (%d days known).', len(logs))
+                log.info('No day to process (%d days with failed calls, %d waiting).', len(cdrs), len(notes))
                 code = _republish(settings, output_dir, work_dir, pending_db)
                 write_status(work_dir, state='idle', step='', last_cycle=now_iso())
                 return code
@@ -504,6 +539,34 @@ def cycle(settings: dict[str, Any], *, fetch_logs: bool = True, only_days: set[s
         except Exception:
             write_status(work_dir, state='idle', step='', last_cycle=now_iso(), last_error=str(sys.exc_info()[1]))
             raise
+
+
+def _pending_days(settings: dict[str, Any], cdrs: dict[str, Any], logs: dict[str, list[Path]], known: dict[str, Any],
+                  config_sig: str, only_days: set[str] | None, force: bool, retry_failed: bool,
+                  notes: dict[str, tuple[str, str]]) -> list[str]:
+    """The days to process now (to download first when the download is on). A day needs failed calls in the CDR; it
+    is processed when it never was, when it failed (at the nightly retry), or, when processing again on change is on,
+    when its CDR rows, the RCA rules or its logfiles (while they are still in the logfiles folder) changed."""
+    pending = []
+    again_on_change = settings['schedule'].get('reprocess_on_change', True)
+    for day in sorted(set(cdrs) | set(logs)):
+        if only_days and day not in only_days:
+            continue
+        before = known.get(day, {})
+        cdr = cdrs.get(day)
+        if not cdr:
+            notes[day] = ('waiting_cdr', 'No failed call of this day in the CDR yet.')
+            continue
+        status = before.get('status')
+        if force or status not in ('done', 'failed') or (retry_failed and status == 'failed'):
+            pending.append(day)
+            continue
+        changed = before.get('cdr_sig') != cdr['sig'] or before.get('config_sig') != config_sig
+        if logs.get(day):
+            changed = changed or before.get('logs_sig') != logs_signature(logs[day])[0]
+        if again_on_change and changed:
+            pending.append(day)
+    return pending
 
 
 def _pending_db_runs(work_dir: Path) -> list[str]:
@@ -551,6 +614,8 @@ def _run(settings: dict[str, Any], ready: list[tuple[str, list[Path], dict[str, 
         info['warnings'] += [f'{day}: {text}' for text in result.get('warnings', [])]
         if result['status'] == 'done':
             info['days'].append(day)
+            if settings['download']['enabled'] and settings['download'].get('delete_logs_after_processing', True):
+                delete_downloaded_logs(settings, day)
         else:
             log.error('Day %s failed: %s', day, result.get('message'))
         with state_db(work_dir) as db:
@@ -665,14 +730,20 @@ def check(settings: dict[str, Any]) -> int:
     for name, key in (('Logfiles', 'logs_dir'), ('CDR', 'cdr_dir')):
         folder = S.resolve(settings, settings['paths'][key])
         print('OK      ' if folder.is_dir() else 'NOTE    ', f'{name} folder: {folder}', '' if folder.is_dir() else '(created on the first run)')
-    if settings['sftp']['enabled']:
-        script = str(settings['sftp']['command'])
-        print('OK      ' if S.has_secret(settings, 'sftp') or settings['sftp'].get('key_file') else 'NOTE    ',
-              'SFTP: password or key', 'set' if S.has_secret(settings, 'sftp') or settings['sftp'].get('key_file') else 'not set')
-        fetcher = S.PACKAGE_ROOT / 'logs_rca_sftp' / 'logs_rca_sftp_fetch.py'
-        if '{package}/logs_rca_sftp/logs_rca_sftp_fetch.py' in script and not fetcher.is_file():
-            print('PROBLEM  SFTP download script not installed: put it in logs_rca_sftp/ (see its README).')
-            problems.append('sftp script')
+    if settings['download']['enabled']:
+        download = settings['download']
+        script = S.PACKAGE_ROOT / 'logs_rca_download' / 'logs_rca_download.py'
+        if '{package}/logs_rca_download/logs_rca_download.py' in download['command'] and not script.is_file():
+            print('PROBLEM  Download script not found: logs_rca_download/logs_rca_download.py')
+            problems.append('download script')
+        elif not (S.has_secret(settings, 'download') or download.get('key_file')):
+            print('PROBLEM  Download: no password or key set.')
+            problems.append('download password')
+        else:
+            text = check_download(settings)
+            print('OK      ' if ' ok,' in text else 'PROBLEM ', text)
+            if ' ok,' not in text:
+                problems.append('download server')
     if settings['database']['enabled']:
         try:
             import logs_rca_db
@@ -681,6 +752,35 @@ def check(settings: dict[str, Any]) -> int:
             print('PROBLEM  Database:', exc)
             problems.append('database')
     return 1 if problems else 0
+
+
+def check_download(settings: dict[str, Any]) -> str:
+    """Signs in to the download server with each protocol of the settings and lists the base folder."""
+    sys.path.insert(0, str(S.PACKAGE_ROOT / 'logs_rca_download'))
+    import logs_rca_download as D
+    download = settings['download']
+    job = {**download, 'timeout_s': 20}
+    password = S.get_secret(settings, 'download')
+    order = {'ftp_then_sftp': ['ftp', 'sftp'], 'sftp': ['sftp'], 'ftp': ['ftp']}[download['protocol']]
+    lines = []
+    for kind in order:
+        try:
+            if kind == 'ftp':
+                ftp = D._ftp_connect(job, password)
+                days = [name for name, is_dir, *_ in D._ftp_entries(ftp, D.absolute('ftp', ftp, download['remote_base'] or '/')) if is_dir]
+                ftp.quit()
+            else:
+                transport, sftp = D._sftp_connect(job, password)
+                folder = D.absolute('sftp', (transport, sftp), download['remote_base'] or '/')
+                days = [entry.filename for entry in sftp.listdir_attr(folder) if D.stat.S_ISDIR(entry.st_mode or 0)]
+                sftp.close()
+                transport.close()
+            dated = sorted(name for name in days if DAY_RE.fullmatch(name))
+            lines.append(f'{kind.upper()} ok, {len(dated)} day folders in {download["remote_base"]}'
+                         + (f' ({dated[0]} to {dated[-1]})' if dated else ''))
+        except Exception as exc:  # noqa: BLE001
+            lines.append(f'{kind.upper()} failed: {exc}')
+    return 'Download server ' + download['host'] + ': ' + '; '.join(lines)
 
 
 def status(settings: dict[str, Any]) -> int:

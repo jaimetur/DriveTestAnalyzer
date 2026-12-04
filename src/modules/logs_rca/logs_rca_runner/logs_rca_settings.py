@@ -4,7 +4,7 @@ Every relative path in the settings is relative to the folder of the package (th
 logs_rca/, logs_rca_runner/ and logs_rca_settings.json), so the package can be copied anywhere.
 
 Passwords never go into logs_rca_settings.json. They are read, in this order, from:
-  1. the environment variable named in the settings (sftp.password_env, database.password_env);
+  1. the environment variable named in the settings (download.password_env, database.password_env);
   2. logs_rca_secrets.json, where the settings window stores them encrypted with Windows DPAPI
      (machine scope, so a scheduled task running as another user can read them). On other systems
      they are stored only obfuscated (base64): protect the file.
@@ -65,22 +65,27 @@ DEFAULTS: dict[str, Any] = {
         # Also rebuild OUTPUT/_MERGED (every day processed so far) after each run.
         'merge_all_days': True,
     },
-    'sftp': {
+    'download': {
+        # The drive test logs are downloaded from a server holding one folder per day under remote_base
+        # (/CDR/2026-11-18/...): only the days with failed or dropped calls in the CDR that are not processed yet.
         'enabled': False,
+        'protocol': 'ftp_then_sftp',  # ftp_then_sftp, sftp or ftp
         'host': '',
-        'port': 22,
+        'ftp_port': 21,
+        'sftp_port': 22,
         'username': '',
-        'password_env': 'LOGS_RCA_SFTP_PASSWORD',
+        'password_env': 'LOGS_RCA_DOWNLOAD_PASSWORD',
         'key_file': '',
-        'remote_logs_dir': '',
-        'logs_pattern': '*.sqc',
+        'remote_base': '/CDR',
+        # Optional: a remote folder of CDR files, downloaded before each cycle into the CDR folder.
         'remote_cdr_dir': '',
         'cdr_pattern': '*.csv',
-        'delete_after_download': False,
-        # The download script. Placeholders: {python}, {package}, {job_file}. It reads the job file (JSON with the
-        # connection, the folders and the patterns, see logs_rca_sftp/README.md) and leaves the files in local_dir.
-        'command': ['{python}', '{package}/logs_rca_sftp/logs_rca_sftp_fetch.py', '--job', '{job_file}'],
-        'timeout_minutes': 120,
+        # Delete the downloaded logs of a day once it is processed (a day processed again is downloaded again).
+        'delete_logs_after_processing': True,
+        # The download script. Placeholders: {python}, {package}, {job_file}. It reads the job file (see
+        # logs_rca_download/README.md) and leaves the day folders in the logfiles folder.
+        'command': ['{python}', '{package}/logs_rca_download/logs_rca_download.py', '--job', '{job_file}'],
+        'timeout_minutes': 180,
     },
     'output': {
         'folder': True,
@@ -159,12 +164,14 @@ def validate(settings: dict[str, Any]) -> list[str]:
             problems.append(f'The pipeline folder {pipeline_dir} has no {name}.')
     if not resolve(settings, settings['pipeline']['config']).is_file():
         problems.append(f'The RCA rules file {settings["pipeline"]["config"]} does not exist.')
-    sftp = settings['sftp']
-    if sftp['enabled']:
-        if not sftp['host'] or not sftp['remote_logs_dir']:
-            problems.append('SFTP download is on but its host or remote logs folder is empty.')
-        if not sftp.get('command'):
-            problems.append('SFTP download is on but no download command is set.')
+    download = settings['download']
+    if download['enabled']:
+        if not download['host'] or not download['username']:
+            problems.append('The download is on but its host or user is empty.')
+        if download['protocol'] not in ('ftp_then_sftp', 'sftp', 'ftp'):
+            problems.append('The download protocol must be ftp_then_sftp, sftp or ftp.')
+        if not download.get('command'):
+            problems.append('The download is on but no download command is set.')
     database = settings['database']
     if database['enabled'] and (not database['host'] or not database['database'] or not database['username']):
         problems.append('Database output is on but its host, database or user is empty.')
@@ -184,7 +191,7 @@ def _secrets_file(settings: dict[str, Any]) -> Path:
 
 
 def get_secret(settings: dict[str, Any], name: str) -> str:
-    """The password of 'sftp' or 'database': its environment variable, else the secrets file."""
+    """The password of 'download' or 'database': its environment variable, else the secrets file."""
     env = str(settings.get(name, {}).get('password_env') or '')
     if env and os.environ.get(env):
         return os.environ[env]

@@ -1,6 +1,6 @@
 # Builds the Logs RCA executable (src/modules/logs_rca) for Windows, Linux (x86_64 and ARM) and macOS, and uploads, for each
 # system, a zip with the whole package and its executable ready to deploy (unzip, open LogsRCA, configure, run).
-name: Build Logs RCA
+name: 🔎 Build Logs RCA
 
 on:
   workflow_dispatch:

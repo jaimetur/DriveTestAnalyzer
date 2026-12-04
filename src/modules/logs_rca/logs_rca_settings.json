@@ -13,25 +13,26 @@
     "rebuild_kmz": "auto",
     "merge_all_days": true
   },
-  "sftp": {
-    "enabled": false,
-    "host": "",
-    "port": 22,
-    "username": "",
-    "password_env": "LOGS_RCA_SFTP_PASSWORD",
+  "download": {
+    "enabled": true,
+    "protocol": "ftp_then_sftp",
+    "host": "136.243.104.203",
+    "ftp_port": 21,
+    "sftp_port": 22,
+    "username": "yuriy.kamlov@ep1658",
+    "password_env": "LOGS_RCA_DOWNLOAD_PASSWORD",
     "key_file": "",
-    "remote_logs_dir": "",
-    "logs_pattern": "*.sqc",
+    "remote_base": "/CDR",
     "remote_cdr_dir": "",
     "cdr_pattern": "*.csv",
-    "delete_after_download": false,
+    "delete_logs_after_processing": true,
     "command": [
       "{python}",
-      "{package}/logs_rca_sftp/logs_rca_sftp_fetch.py",
+      "{package}/logs_rca_download/logs_rca_download.py",
       "--job",
       "{job_file}"
     ],
-    "timeout_minutes": 120
+    "timeout_minutes": 180
   },
   "output": {
     "folder": true,

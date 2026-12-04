@@ -9,9 +9,9 @@ used to receive by hand: the **Logs RCA** results (`RCA_Summary.csv`) and the **
 | Folder / file | What it is | Maintained by |
 |---|---|---|
 | `logs_rca/` | The RCA logic: stage 1 (`logs_rca_cdr_pipeline.py`), stage 2 (`logs_rca_aggregation.py`, rules in `logs_rca_engine.py`), L3 decoder, KMZ, merge (`logs_rca_merge_outputs.py`, `logs_rca_merged_to_kmz.py`), RCA rules (`logs_rca_config.json`) | Yuri |
-| `logs_rca_sftp/` | The SFTP download script (a reference implementation until the team's script arrives; see its README) | SFTP script owner |
+| `logs_rca_download/` | The download of the logs by FTP or SFTP, one folder per day (based on the team's `sftp_download_simplev2.py`; see its README) | DT-Analyzer, with the team |
 | `logs_rca_runner/` | The runner (schedule, state of the days, merge, database output), the settings window and the executable's entry point | DT-Analyzer |
-| `logs_rca_settings.json` | Folders, SFTP, outputs, database and schedule (no passwords) | Settings window or by hand |
+| `logs_rca_settings.json` | Folders, download, outputs, database and schedule (no passwords) | Settings window or by hand |
 | `logs_rca_secrets.json` | Passwords, created by the settings window (encrypted with DPAPI on Windows) | Settings window |
 | `deploy/` | Building the executable and installing the background service on Windows, Linux and macOS | DT-Analyzer |
 | `data/` | Default folders: `CDR/`, `LOGFILES/`, `work/` (state, staging, logs), `OUTPUT/` (results) | Created on first run |
@@ -24,7 +24,7 @@ the parsing or the merge in place; the next run uses them.
 ### With the executable (no Python on the server)
 
 `LogsRCA` (Linux, macOS) or `LogsRCA.exe` + `LogsRCA_cli.exe` (Windows) hold Python 3.15 and every package. They read
-`logs_rca/`, `logs_rca_runner/` and `logs_rca_sftp/` from the folder they sit in, so the scripts can be changed without
+`logs_rca/`, `logs_rca_runner/` and `logs_rca_download/` from the folder they sit in, so the scripts can be changed without
 building again; only a script needing a new package calls for a new build.
 
 1. Copy the whole package folder to the server (for example `D:\LogsRCA` or `/opt/logs-rca`).
@@ -32,7 +32,7 @@ building again; only a script needing a new package calls for a new build.
    with Python 3.15, or with the GitHub workflow `.github/workflows/build_logs_rca.yml` of DT-Analyzer, which builds them all and uploads a ready zip per system).
 3. Open the settings window: double-click `LogsRCA.exe` (Windows) or run `./LogsRCA` (Linux/macOS with a desktop).
    On a server without a desktop, edit `logs_rca_settings.json` and give the passwords through the environment
-   variables `LOGS_RCA_SFTP_PASSWORD` and `LOGS_RCA_DB_PASSWORD`.
+   variables `LOGS_RCA_DOWNLOAD_PASSWORD` and `LOGS_RCA_DB_PASSWORD`.
 4. Check: **Runs → Check** in the window, or `LogsRCA_cli.exe run --check` / `./LogsRCA run --check`.
 5. Install the background service: Windows `deploy\windows\install_task.ps1` (as administrator; also from the
    Schedule tab), Linux `sudo sh deploy/linux/install_service.sh`, macOS `sh deploy/macos/install_service.sh`.
@@ -50,7 +50,7 @@ executable is present.
 LogsRCA run --once                  one cycle: download, process the days that are ready, merge, publish
 LogsRCA run --watch                 keep running with the schedule of the settings
 LogsRCA run --once --days 2026-11-18,2026-11-19 --force --no-fetch
-LogsRCA run --check                 check settings, packages, SFTP and the database
+LogsRCA run --check                 check settings, packages, the download server and the database
 LogsRCA run --status                days and runs known so far
 LogsRCA run --publish RUN_ID        write a finished run to the database again
 LogsRCA script <file.py> [args]     run any script of the package with the Python inside the executable
@@ -60,7 +60,7 @@ From source, replace `LogsRCA run` with `python logs_rca_runner/logs_rca_run.py`
 
 ## How a cycle works
 
-1. **Download** (if on): the SFTP script gets a job file and leaves the logfiles (and the CDRs, if set) in the folders.
+1. **Download** (if on): the download script gets the days that need their logs (failed calls in the CDR, not processed yet) and leaves one folder per day in the logfiles folder, by FTP or SFTP; a processed day's downloaded logs are deleted.
 2. **Ready days**: a day is the date in the name of its `.sqc` files. It is ready when its logfiles have not changed
    for `settle_minutes` and the CDR files hold calls of that day. It is processed again when its logfiles, its CDR rows
    (a FINAL CDR replacing a DAILY one) or the RCA rules change. When several CDR files of the same kind (Voice, or
