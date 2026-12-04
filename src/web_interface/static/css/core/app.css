@@ -750,6 +750,8 @@ body [data-section-bar].is-compact > a.section-bar-top { padding: .45rem .55rem;
 /* Administration: header, the user and access panels (Interface Settings below Workspace Groups), then Import / Export / Transfer above Database Management. */
 .admin-stack .module-hero-admin { order: -3; }
 .admin-stack .import-export-panel { order: 1; }
+/* Email Delivery, Smart Orchestrator and Logs RCA follow Import / Export / Transfer (same order, kept in page order). */
+.admin-stack .admin-service-panel { order: 1; }
 .admin-stack .database-management-panel { order: 2; }
 .admin-stack [data-panel-state-key="admin:datasets"] { order: 3; }
 .admin-stack [data-panel-state-key="admin:audit"] { order: 4; }
