@@ -38,7 +38,7 @@ from threading import BoundedSemaphore, Event, Lock, Thread
 from time import monotonic, sleep
 from types import SimpleNamespace
 from typing import Annotated
-from typing import Any, Iterable
+from typing import Any, Iterable, Iterator
 from typing import Callable
 from urllib.parse import quote, unquote, urlencode, urlsplit, urlunsplit
 from uuid import uuid4
@@ -61,7 +61,6 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import QueryParams
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES as GZIP_DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
@@ -19360,6 +19359,8 @@ def polygon_dataset_map(dataset: dict[str, Any]) -> dict[str, Any]:
 # A whole dataset as CSV, from its preview: its rows where they are (a Parquet source, the columnar copy of a CDR in
 # batches of rows, or SQLite), never held whole for the large ones.
 CSV_EXPORT_BATCH_ROWS = 50_000
+# The rows of a Parquet source sent at a time (DuckDB vectors of 2,048 rows).
+CSV_EXPORT_VECTORS = 16
 
 
 def _parquet_source_of(dataset: dict[str, Any], source_sheet: str | None) -> Path | None:
@@ -19377,49 +19378,61 @@ def _parquet_source_of(dataset: dict[str, Any], source_sheet: str | None) -> Pat
     return None
 
 
-def write_dataset_csv(task_repository: Repository, dataset: dict[str, Any], target: Path, source_sheet: str | None = None) -> tuple[int, int]:
-    """Write every row and column of a dataset as CSV: (rows, columns)."""
+def iter_dataset_csv(task_repository: Repository, dataset: dict[str, Any], source_sheet: str | None,
+                     counts: dict[str, int]) -> Iterator[bytes]:
+    """Every row and column of a dataset as CSV, in blocks of rows (a download that starts at once and never holds the
+    whole dataset): ``counts`` takes its rows and columns."""
     from src.modules.cdr import cdr_store
+
+    def block(frame: pd.DataFrame, header: bool) -> bytes:
+        counts['rows'] += int(len(frame))
+        return frame.to_csv(index=False, header=header).encode('utf-8')
 
     dataset_id = int(dataset['id'])
     kind = str(dataset.get('dataset_kind') or '')
     parquet = _parquet_source_of(dataset, source_sheet)
     if parquet is not None:
-        with duckdb.connect(config={'memory_limit': '2GB', 'preserve_insertion_order': True}) as duck:
-            columns = len(duck.execute(f'DESCRIBE SELECT * FROM read_parquet({so_logs.sql_text(parquet)})').fetchall())
-            duck.execute(f'COPY (SELECT * FROM read_parquet({so_logs.sql_text(parquet)})) TO {so_logs.sql_text(target)} (FORMAT csv, HEADER)')
-            rows = int(duck.execute(f'SELECT count(*) FROM read_parquet({so_logs.sql_text(parquet)})').fetchone()[0])
-        return rows, columns
+        with duckdb.connect(config={'memory_limit': '2GB', 'threads': 2}) as duck:
+            duck.execute(f'SELECT * FROM read_parquet({so_logs.sql_text(parquet)})')
+            header = True
+            while True:
+                frame = duck.fetch_df_chunk(CSV_EXPORT_VECTORS)
+                if header:
+                    counts['columns'] = int(len(frame.columns))
+                if frame.empty:
+                    if header:
+                        yield block(frame, True)
+                    break
+                yield block(frame, header)
+                header = False
+        return
     if kind == master_grid.KIND:
         frame = master_grid.preview_frame(task_repository, dataset_id, master_grid.preview_columns(), 10 ** 9)
-        frame.to_csv(target, index=False)
-        return int(len(frame)), int(len(frame.columns))
+        counts['columns'] = int(len(frame.columns))
+        yield block(frame, True)
+        return
     columns = [column for column in task_repository.list_dataset_row_columns(dataset_id)
                if column not in {'__rowid', '__dataset_id'}]
+    counts['columns'] = len(columns)
     if kind in CDR_DATASET_KINDS and dataset_id in cdr_store.shadow_ids(task_repository.db_path):
-        # The rows of a CDR are in its columnar copy: read in batches of row ids, written one after another.
+        # The rows of a CDR are in its columnar copy: read in batches of row ids, sent one after another.
         parts = cdr_store.cdr_parts(cdr_store.store_root(task_repository.db_path), kind, dataset_id)
         with duckdb.connect() as duck:
             rowids = [int(row[0]) for row in duck.execute(
                 f'SELECT {cdr_store.ROWID} FROM read_parquet({so_logs.sql_text(parts)}) ORDER BY 1').fetchall()]
-        rows = 0
-        with target.open('w', encoding='utf-8', newline='') as handle:
-            for start in range(0, max(len(rowids), 1), CSV_EXPORT_BATCH_ROWS):
-                batch = rowids[start:start + CSV_EXPORT_BATCH_ROWS]
-                frame = cdr_store.read_cdr(task_repository.db_path, kind, dataset_id, columns, rowids=batch) if batch \
-                    else pd.DataFrame(columns=columns)
-                frame.to_csv(handle, index=False, header=start == 0)
-                rows += int(len(frame))
-        return rows, len(columns)
-    frame = task_repository.load_dataset_rows(dataset_id, columns, {})
-    frame.to_csv(target, index=False)
-    return int(len(frame)), int(len(frame.columns))
+        if not rowids:
+            yield block(pd.DataFrame(columns=columns), True)
+        for start in range(0, len(rowids), CSV_EXPORT_BATCH_ROWS):
+            batch = rowids[start:start + CSV_EXPORT_BATCH_ROWS]
+            yield block(cdr_store.read_cdr(task_repository.db_path, kind, dataset_id, columns, rowids=batch), start == 0)
+        return
+    yield block(task_repository.load_dataset_rows(dataset_id, columns, {}), True)
 
 
 @app.get('/workspace/preview/{dataset_id}/export.csv')
 def export_dataset_csv(dataset_id: int, source_sheet: str | None = Query(default=None),
                        user: SessionUser = Depends(current_user)) -> Response:
-    """Every row and column of a dataset (the file chosen, for Smart Orchestrator Exports), as CSV."""
+    """Every row and column of a dataset (the file chosen, for Smart Orchestrator Exports), as CSV, sent as it is read."""
     if not active_workspace:
         raise HTTPException(status_code=400, detail='Open a workspace first')
     require_workspace_access(user, active_workspace.id)
@@ -19431,24 +19444,30 @@ def export_dataset_csv(dataset_id: int, source_sheet: str | None = Query(default
         raise HTTPException(status_code=400, detail='Only processed datasets can be exported.')
     task_repository = Repository(active_workspace.database_path, global_db_path=repository.global_db_path,
                                  workspace_registry_db_path=workspace_registry.registry_path)
-    folder = Path(tempfile.mkdtemp(prefix='dataset-csv-'))
     sheet = source_sheet if so_exports.is_kind(dataset['dataset_kind']) and source_sheet else ''
     stem = re.sub(r'[^A-Za-z0-9._ -]+', '_', Path(str(dataset['file_name'])).stem).strip() or f'dataset-{dataset_id}'
-    target = folder / f'{stem}{" - " + sheet if sheet else ""}.csv'
+    file_name = f'{stem}{" - " + sheet if sheet else ""}.csv'
+    counts = {'rows': 0, 'columns': 0}
     started = monotonic()
-    try:
-        rows, columns = write_dataset_csv(task_repository, dataset, target, source_sheet)
-    except Exception as exc:
-        shutil.rmtree(folder, ignore_errors=True)
-        repository.try_add_log(user.username, 'dataset_csv_export_failed', json.dumps(
-            {'dataset_id': dataset_id, 'file': dataset['file_name'], 'error': str(exc)[:500]}, ensure_ascii=False))
-        raise HTTPException(status_code=500, detail=f'The dataset could not be exported: {exc}') from exc
-    repository.try_add_log(user.username, 'dataset_exported_csv', json.dumps({
-        'dataset_id': dataset_id, 'file': dataset['file_name'], 'source_file': sheet or None, 'rows': rows,
-        'columns': columns, 'size_bytes': target.stat().st_size, 'seconds_taken': round(monotonic() - started, 1)},
-        ensure_ascii=False))
-    return FileResponse(target, media_type='text/csv', filename=target.name,
-                        background=BackgroundTask(shutil.rmtree, folder, ignore_errors=True))
+
+    def stream() -> Iterator[bytes]:
+        finished = False
+        try:
+            yield from iter_dataset_csv(task_repository, dataset, source_sheet, counts)
+            finished = True
+        except Exception as exc:  # noqa: BLE001 - the download stops; App Events says why.
+            repository.try_add_log(user.username, 'dataset_csv_export_failed', json.dumps(
+                {'dataset_id': dataset_id, 'file': dataset['file_name'], 'error': str(exc)[:500]}, ensure_ascii=False))
+            raise
+        finally:
+            if finished:
+                repository.try_add_log(user.username, 'dataset_exported_csv', json.dumps({
+                    'dataset_id': dataset_id, 'file': dataset['file_name'], 'source_file': sheet or None,
+                    'rows': counts['rows'], 'columns': counts['columns'],
+                    'seconds_taken': round(monotonic() - started, 1)}, ensure_ascii=False))
+
+    return StreamingResponse(stream(), media_type='text/csv', headers={
+        'Content-Disposition': f"attachment; filename*=utf-8''{quote(file_name)}", 'Cache-Control': 'no-store'})
 
 
 @app.get('/workspace/preview/{dataset_id}', response_class=HTMLResponse)

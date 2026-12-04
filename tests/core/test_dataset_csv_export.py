@@ -18,7 +18,7 @@ def test_a_cdr_in_its_copy_is_exported_whole_in_batches(client, tmp_path, monkey
     monkeypatch.setattr(core, 'CSV_EXPORT_BATCH_ROWS', 3)
     response = client.get(f'/workspace/preview/{cdr_id}/export.csv')
     assert response.status_code == 200 and response.headers['content-type'].startswith('text/csv')
-    assert 'filename="data.csv"' in response.headers['content-disposition']
+    assert "filename*=utf-8''data.csv" in response.headers['content-disposition']
     frame = pd.read_csv(io.StringIO(response.text))
     assert frame['JOIN_ID'].tolist() == ['J1', 'J1', 'J2', 'J3'] and 'Campaign' in frame.columns
     event = logged('dataset_exported_csv')[0]

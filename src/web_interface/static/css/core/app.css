@@ -2696,8 +2696,10 @@ th { color: var(--muted); font-weight: 600; position: sticky; top: 0; background
 .workspace-dataset-tab-dot.is-failed { background: var(--danger); }
 .workspace-dataset-tab-dot.is-running { background: var(--warning); }
 .preview-refresh-action { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
-.preview-export-csv { display: inline-flex; align-items: center; min-height: 2.4rem; padding: .45rem 1.1rem; border-radius: 999px; background: rgba(255, 255, 255, .92); color: #10314a; font-weight: 700; text-decoration: none; }
-.preview-export-csv:hover { background: #fff; }
+/* Export CSV beside Refresh Preview, on the dark header of the preview: white text on teal, also on hover and while it downloads. */
+.preview-refresh-action .preview-export-csv { display: inline-flex; align-items: center; gap: .4rem; min-height: 2.6rem; padding: .5rem 1.2rem; border: 1px solid rgba(255,255,255,.55); border-radius: 999px; background: linear-gradient(135deg, #0f7c8c, #2aa39a); color: #fff; font-weight: 700; text-decoration: none; box-shadow: 0 8px 18px rgba(3, 43, 54, .18); }
+.preview-refresh-action .preview-export-csv:hover, .preview-refresh-action .preview-export-csv:focus-visible { background: linear-gradient(135deg, #0b6572, #23897f); color: #fff; }
+.preview-refresh-action .preview-export-csv.is-busy { opacity: .75; pointer-events: none; }
 .workspace-dataset-tab-tools { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: .75rem; margin: -.35rem 0 .9rem; }
 .dataset-reprocess-dialog [hidden] { display: none !important; }
 .workspace-dataset-tab-panel { display: grid; gap: 1rem; }

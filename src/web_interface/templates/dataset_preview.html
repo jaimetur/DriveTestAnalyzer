@@ -54,7 +54,7 @@
       <div class="preview-refresh-action">
         <button type="submit" class="preview-refresh-button">Refresh Preview</button>
         {# Every row and column of the dataset (of the file chosen), not only those shown. #}
-        {% if not dataset.is_combined %}<a class="ghost-link preview-export-csv" href="/workspace/preview/{{ dataset.id }}/export.csv{% if preview_source_sheet and dataset.dataset_kind == 'smart_orchestrator_exports' %}?source_sheet={{ preview_source_sheet | urlencode }}{% endif %}" download title="Download every row and column of the dataset as CSV">Export CSV</a>{% endif %}
+        {% if not dataset.is_combined %}<a class="preview-export-csv" data-preview-export-csv href="/workspace/preview/{{ dataset.id }}/export.csv{% if preview_source_sheet and dataset.dataset_kind == 'smart_orchestrator_exports' %}?source_sheet={{ preview_source_sheet | urlencode }}{% endif %}" download title="Download every row and column of the dataset as CSV">Export CSV</a>{% endif %}
       </div>
     </form>
     {% endif %}
