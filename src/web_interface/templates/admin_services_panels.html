@@ -132,19 +132,32 @@
         {% if not is_new %}<input type="hidden" name="profile_id" value="{{ profile.id }}">{% endif %}
         <section class="configuration-card" data-configuration-card>
           <div class="configuration-card-head"><p class="eyebrow">Server</p><h3>Database Of Smart Orchestrator</h3></div>
-          <label>Connection Name
-            <input type="text" name="name" value="{{ '' if is_new else profile.name }}" placeholder="VF3 UK · VFUK_DB_5" required maxlength="80">
-          </label>
-          <label>Host Name Or IP Address
-            <input type="text" name="host" value="{{ '' if is_new else profile.host }}" placeholder="10.1.1.45 or EC2AMAZ-…" spellcheck="false" required>
-            <span class="table-help">As this server reaches it: the private IP address of the Smart Orchestrator machine, or its Windows name when the DNS of the domain resolves it.</span>
-          </label>
-          <label>Port
-            <input type="number" name="port" value="{{ smart_orchestrator_defaults.port if is_new else profile.port }}" min="1" max="65535" step="1" required>
-          </label>
-          <label>Database
-            <input type="text" name="database" value="{{ '' if is_new else profile.database }}" placeholder="VFUK_DB_5" spellcheck="false" required>
-          </label>
+          <div class="configuration-field-pair">
+            <label>Connection Name
+              <input type="text" name="name" value="{{ '' if is_new else profile.name }}" placeholder="VF3 UK · VFUK_DB_5" required maxlength="80">
+            </label>
+            <label>Database
+              <input type="text" name="database" value="{{ '' if is_new else profile.database }}" placeholder="VFUK_DB_5" spellcheck="false" required>
+            </label>
+          </div>
+          <div class="configuration-field-pair so-host-port">
+            <label>Host Name Or IP Address
+              <input type="text" name="host" value="{{ '' if is_new else profile.host }}" placeholder="10.1.1.45 or EC2AMAZ-…" spellcheck="false" required>
+            </label>
+            <label>Port
+              <input type="number" name="port" value="{{ smart_orchestrator_defaults.port if is_new else profile.port }}" min="1" max="65535" step="1" required>
+            </label>
+            <span class="table-help configuration-field-wide">As this server reaches it: the private IP address of the Smart Orchestrator machine, or its Windows name when the DNS of the domain resolves it.</span>
+          </div>
+          <div class="configuration-field-pair">
+            <label>Login Timeout (seconds)
+              <input type="number" name="login_timeout" value="{{ smart_orchestrator_defaults.login_timeout if is_new else profile.login_timeout }}" min="1" max="120" step="1" required>
+            </label>
+            <label>Query Timeout (seconds)
+              <input type="number" name="query_timeout" value="{{ smart_orchestrator_defaults.query_timeout if is_new else profile.query_timeout }}" min="10" max="86400" step="1" required>
+            </label>
+            <span class="table-help configuration-field-wide">Query Timeout: the longest a query of the tool may run on Smart Orchestrator before it is stopped.</span>
+          </div>
           <label class="configuration-toggle">
             <input type="checkbox" name="is_default" value="true" {% if not is_new and profile.is_default %}checked{% endif %}>
             <span><strong>Default connection</strong><small>Used by the features that read Smart Orchestrator unless another connection is chosen.</small></span>
@@ -152,13 +165,15 @@
         </section>
         <section class="configuration-card" data-configuration-card>
           <div class="configuration-card-head"><p class="eyebrow">Sign-In</p><h3>User And Security</h3></div>
-          <label>User
-            <input type="text" name="username" value="{{ '' if is_new else profile.username }}" autocomplete="off" spellcheck="false" required>
-            <span class="table-help">A SQL Server login (SQL Server Authentication). Best a login of its own with read access only (db_datareader).</span>
-          </label>
-          <label>Password
-            <input type="password" name="password" value="" autocomplete="new-password" placeholder="{% if not is_new and profile.password_configured %}Saved · leave empty to keep it{% else %}Not set{% endif %}">
-          </label>
+          <div class="configuration-field-pair">
+            <label>User
+              <input type="text" name="username" value="{{ '' if is_new else profile.username }}" autocomplete="off" spellcheck="false" required>
+            </label>
+            <label>Password
+              <input type="password" name="password" value="" autocomplete="new-password" placeholder="{% if not is_new and profile.password_configured %}Saved · leave empty to keep it{% else %}Not set{% endif %}">
+            </label>
+            <span class="table-help configuration-field-wide">A SQL Server login (SQL Server Authentication). Best a login of its own with read access only (db_datareader).</span>
+          </div>
           {% if not is_new and profile.password_configured %}<label class="configuration-toggle"><input type="checkbox" name="clear_password" value="true"><span><strong>Remove the saved password</strong></span></label>{% endif %}
           <label>Encrypt
             <select name="encrypt">
@@ -169,13 +184,6 @@
           <label class="configuration-toggle">
             <input type="checkbox" name="trust_server_certificate" value="true" {% if is_new or profile.trust_server_certificate %}checked{% endif %}>
             <span><strong>Trust Server Certificate</strong><small>Accept the certificate of SQL Server without checking it, as SQL Server Management Studio does with this option: needed with its usual self-signed certificate.</small></span>
-          </label>
-          <label>Login Timeout (seconds)
-            <input type="number" name="login_timeout" value="{{ smart_orchestrator_defaults.login_timeout if is_new else profile.login_timeout }}" min="1" max="120" step="1" required>
-          </label>
-          <label>Query Timeout (seconds)
-            <input type="number" name="query_timeout" value="{{ smart_orchestrator_defaults.query_timeout if is_new else profile.query_timeout }}" min="10" max="86400" step="1" required>
-            <span class="table-help">The longest a query of the tool may run on Smart Orchestrator before it is stopped.</span>
           </label>
         </section>
         <div class="form-actions configuration-field-wide admin-service-actions">
@@ -215,6 +223,7 @@
     <form method="post" action="/admin/logs-rca" class="configuration-form" autocomplete="off" data-logs-rca-form>
       <section class="configuration-card configuration-field-wide" data-configuration-card>
         <div class="configuration-card-head"><p class="eyebrow">Where</p><h3>Where Logs RCA Runs</h3></div>
+        <div class="configuration-field-pair">
         <label>Mode
           <select name="mode" data-logs-rca-mode>
             <option value="off" {% if lr.mode == 'off' %}selected{% endif %}>Off · nothing is imported</option>
@@ -224,15 +233,18 @@
         </label>
         <label>Check For New Runs Every (minutes)
           <input type="number" name="poll_minutes" value="{{ lr.poll_minutes }}" min="1" max="1440" step="1" required>
-          <span class="table-help">In this server, also how often the pipeline looks for new logs and CDRs when its schedule is Watch.</span>
         </label>
+        <span class="table-help configuration-field-wide">Check For New Runs Every: in this server, also how often the pipeline looks for new logs and CDRs when its schedule is Watch.</span>
+        </div>
       </section>
-      <section class="configuration-card" data-configuration-card data-logs-rca-show="remote">
+      <section class="configuration-card configuration-field-wide" data-configuration-card data-logs-rca-show="remote">
         <div class="configuration-card-head"><p class="eyebrow">Server</p><h3>Database Of Logs RCA</h3></div>
+        <div class="configuration-field-pair">
         <label>Host Name Or IP Address<input type="text" name="remote_host" value="{{ lr.remote.host }}" spellcheck="false" placeholder="10.1.1.45"></label>
         <label>Port<input type="number" name="remote_port" value="{{ lr.remote.port }}" min="1" max="65535" step="1"></label>
         <label>Database<input type="text" name="remote_database" value="{{ lr.remote.database }}" spellcheck="false"></label>
-        <label>User<input type="text" name="remote_username" value="{{ lr.remote.username }}" spellcheck="false" autocomplete="off"><span class="table-help">A SQL Server login with read access to the Logs RCA database.</span></label>
+        <label>Login Timeout (seconds)<input type="number" name="remote_login_timeout" value="{{ lr.remote.login_timeout_s }}" min="1" max="120" step="1"></label>
+        <label>User<input type="text" name="remote_username" value="{{ lr.remote.username }}" spellcheck="false" autocomplete="off"></label>
         <label>Password<input type="password" name="remote_password" value="" autocomplete="new-password" spellcheck="false" data-lpignore="true" data-1p-ignore readonly onfocus="this.removeAttribute('readonly')" placeholder="{% if lr.remote.password_configured %}Saved · leave empty to keep it{% else %}Not set{% endif %}"></label>
         <label>Encrypt
           <select name="remote_encrypt">
@@ -241,35 +253,40 @@
           </select>
         </label>
         <label class="configuration-toggle"><input type="checkbox" name="remote_trust_server_certificate" value="true" {% if lr.remote.trust_server_certificate %}checked{% endif %}><span><strong>Trust Server Certificate</strong><small>Accept the self-signed certificate of SQL Server without checking it.</small></span></label>
-        <label>Login Timeout (seconds)<input type="number" name="remote_login_timeout" value="{{ lr.remote.login_timeout_s }}" min="1" max="120" step="1"></label>
+        <span class="table-help configuration-field-wide">User: a SQL Server login with read access to the Logs RCA database.</span>
+        </div>
       </section>
       <section class="configuration-card" data-configuration-card data-logs-rca-show="local">
         <div class="configuration-card-head"><p class="eyebrow">Download</p><h3>Drive Test Logs From The Server</h3></div>
         <label class="configuration-toggle"><input type="checkbox" name="download_enabled" value="true" {% if lr.download.enabled %}checked{% endif %}><span><strong>Download the logs before processing</strong><small>Only the day folders of the days with failed or dropped calls in the CDR that are not processed yet.</small></span></label>
+        <div class="configuration-field-pair">
         <label>Protocol
           <select name="download_protocol">
             {% for value, label in [('ftp_then_sftp', 'FTP, then SFTP if FTP fails'), ('sftp', 'SFTP only'), ('ftp', 'FTP only')] %}<option value="{{ value }}" {% if lr.download.protocol == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
           </select>
         </label>
         <label>Host Name Or IP Address<input type="text" name="download_host" value="{{ lr.download.host }}" spellcheck="false"></label>
-        <label>User<input type="text" name="download_username" value="{{ lr.download.username }}" spellcheck="false" autocomplete="off"></label>
-        <label>Password<input type="password" name="download_password" value="" autocomplete="new-password" spellcheck="false" data-lpignore="true" data-1p-ignore readonly onfocus="this.removeAttribute('readonly')" placeholder="{% if lr.download.password_configured %}Saved · leave empty to keep it{% else %}Not set: the one of the Logs RCA package is used{% endif %}"></label>
-        {% if lr.download.password_configured %}<label class="configuration-toggle"><input type="checkbox" name="clear_download_password" value="true"><span><strong>Remove the saved password</strong></span></label>{% endif %}
         <label>FTP Port<input type="number" name="download_ftp_port" value="{{ lr.download.ftp_port }}" min="1" max="65535" step="1"></label>
         <label>SFTP Port<input type="number" name="download_sftp_port" value="{{ lr.download.sftp_port }}" min="1" max="65535" step="1"></label>
-        <label>Remote Base Folder<input type="text" name="download_remote_base" value="{{ lr.download.remote_base }}" spellcheck="false"><span class="table-help"><code>/</code>: the campaigns are found by themselves (<code>/2026 Q4/Logs/2026-11-18/…</code>, whatever the name of their folder of logs), each day downloaded from the campaign that has it into <code>LOGFILES/&lt;campaign&gt;/&lt;day&gt;</code>. A folder of day folders also works.</span></label>
+        <label>User<input type="text" name="download_username" value="{{ lr.download.username }}" spellcheck="false" autocomplete="off"></label>
+        <label>Password<input type="password" name="download_password" value="" autocomplete="new-password" spellcheck="false" data-lpignore="true" data-1p-ignore readonly onfocus="this.removeAttribute('readonly')" placeholder="{% if lr.download.password_configured %}Saved · leave empty to keep it{% else %}Not set: the one of the Logs RCA package is used{% endif %}"></label>
+        </div>
+        {% if lr.download.password_configured %}<label class="configuration-toggle"><input type="checkbox" name="clear_download_password" value="true"><span><strong>Remove the saved password</strong></span></label>{% endif %}
         <label class="configuration-toggle"><input type="checkbox" name="download_delete_logs" value="true" {% if lr.download.delete_logs_after_processing %}checked{% endif %}><span><strong>Delete the downloaded logs of a day once it is processed</strong><small>A day processed again (new rules, a FINAL CDR) is downloaded again.</small></span></label>
       </section>
       <section class="configuration-card" data-configuration-card data-logs-rca-show="local">
         <div class="configuration-card-head"><p class="eyebrow">Schedule And Folders</p><h3>When It Runs</h3></div>
+        <div class="configuration-field-pair">
         <label>Mode
           <select name="schedule_mode">
             {% for value, label in [('watch', 'Watch · at every check'), ('nightly', 'Nightly · once a day'), ('manual', 'Manual · only Run Now')] %}<option value="{{ value }}" {% if lr.schedule.mode == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
           </select>
         </label>
         <label>Nightly At<input type="time" name="schedule_nightly_at" value="{{ lr.schedule.nightly_at }}"></label>
+        </div>
         <label>Day Ready After No New Logs For (minutes)<input type="number" name="schedule_settle_minutes" value="{{ lr.schedule.settle_minutes }}" min="0" max="1440" step="1"></label>
         <label class="configuration-toggle"><input type="checkbox" name="schedule_reprocess_on_change" value="true" {% if lr.schedule.reprocess_on_change %}checked{% endif %}><span><strong>Process a day again when its CDR rows or the RCA rules change</strong><small>A FINAL CDR replacing the DAILY one, or rules saved below.</small></span></label>
+        <label>Remote Base Folder<input type="text" name="download_remote_base" value="{{ lr.download.remote_base }}" spellcheck="false"><span class="table-help"><code>/</code>: the campaigns are found by themselves (<code>/2026 Q4/Logs/2026-11-18/…</code>, whatever the name of their folder of logs), each day downloaded from the campaign that has it into <code>LOGFILES/&lt;campaign&gt;/&lt;day&gt;</code>. A folder of day folders also works.</span></label>
         <label>Folder Of Logs RCA<input type="text" name="folders_root" value="{{ lr.folders.root }}" spellcheck="false" placeholder="{{ logs_rca_folders.root }}"><span class="table-help">Empty: <code>{{ logs_rca_folders.root }}</code>. Its <code>CDR</code> folder gets, before each run, the failed calls of the CDRs of the workspaces that import Logs RCA (their chosen campaigns); the results are in <code>OUTPUT</code>.</span></label>
       </section>
       <div class="form-actions configuration-field-wide admin-service-actions">
