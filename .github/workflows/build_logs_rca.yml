@@ -1,4 +1,4 @@
-# Builds the Logs RCA executable (tools/logs_rca) for Windows, Linux (x86_64 and ARM) and macOS, and uploads, for each
+# Builds the Logs RCA executable (src/modules/logs_rca) for Windows, Linux (x86_64 and ARM) and macOS, and uploads, for each
 # system, a zip with the whole package and its executable ready to deploy (unzip, open LogsRCA, configure, run).
 name: Build Logs RCA
 
@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - 'tools/logs_rca/**'
+      - 'src/modules/logs_rca/**'
       - '.github/workflows/build_logs_rca.yml'
 
 jobs:
@@ -38,11 +38,11 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y python3-tk tk-dev binutils
 
       - name: Build the executable
-        run: python tools/logs_rca/deploy/build_exe.py
+        run: python src/modules/logs_rca/deploy/build_exe.py
 
       - name: Check the executable runs the pipeline packages
         shell: bash
-        working-directory: tools/logs_rca
+        working-directory: src/modules/logs_rca
         run: |
           if [ -f LogsRCA_cli.exe ]; then EXE=./LogsRCA_cli.exe; else EXE=./LogsRCA; fi
           $EXE run --check || true
@@ -51,10 +51,10 @@ jobs:
       - name: Package
         shell: bash
         run: |
-          version=$(cat tools/logs_rca/logs_rca/VERSION)
+          version=$(cat src/modules/logs_rca/logs_rca/VERSION)
           mkdir -p dist
-          rm -rf "dist/Logs_RCA_${version}" tools/logs_rca/data
-          cp -R tools/logs_rca "dist/Logs_RCA_${version}"
+          rm -rf "dist/Logs_RCA_${version}" src/modules/logs_rca/data
+          cp -R src/modules/logs_rca "dist/Logs_RCA_${version}"
           cd dist
           if [ "$RUNNER_OS" = "Windows" ]; then
             7z a -tzip "Logs_RCA_${version}_${{ matrix.name }}.zip" "Logs_RCA_${version}" > /dev/null
