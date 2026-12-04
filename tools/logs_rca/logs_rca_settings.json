@@ -1,0 +1,60 @@
+{
+  "settings_version": 1,
+  "paths": {
+    "cdr_dir": "data/CDR",
+    "logs_dir": "data/LOGFILES",
+    "work_dir": "data/work",
+    "output_dir": "data/OUTPUT"
+  },
+  "pipeline": {
+    "dir": "logs_rca",
+    "config": "logs_rca/logs_rca_config.json",
+    "python": "",
+    "rebuild_kmz": "auto",
+    "merge_all_days": true
+  },
+  "sftp": {
+    "enabled": false,
+    "host": "",
+    "port": 22,
+    "username": "",
+    "password_env": "LOGS_RCA_SFTP_PASSWORD",
+    "key_file": "",
+    "remote_logs_dir": "",
+    "logs_pattern": "*.sqc",
+    "remote_cdr_dir": "",
+    "cdr_pattern": "*.csv",
+    "delete_after_download": false,
+    "command": [
+      "{python}",
+      "{package}/logs_rca_sftp/logs_rca_sftp_fetch.py",
+      "--job",
+      "{job_file}"
+    ],
+    "timeout_minutes": 120
+  },
+  "output": {
+    "folder": true,
+    "keep_runs": 60,
+    "keep_staged_days": 7
+  },
+  "database": {
+    "enabled": false,
+    "host": "",
+    "port": 1433,
+    "database": "DT_RCA",
+    "username": "dt-analyzer",
+    "password_env": "LOGS_RCA_DB_PASSWORD",
+    "encrypt": "mandatory",
+    "trust_server_certificate": true,
+    "login_timeout_s": 15,
+    "batch_rows": 5000
+  },
+  "schedule": {
+    "mode": "watch",
+    "poll_minutes": 15,
+    "nightly_at": "02:00",
+    "settle_minutes": 10,
+    "reprocess_on_change": true
+  }
+}

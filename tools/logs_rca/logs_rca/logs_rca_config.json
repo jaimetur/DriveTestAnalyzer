@@ -1,0 +1,116 @@
+{
+    "_description": "RCA Automation - Configuration File. Edit parameter values as needed. The script reads this file for aggregation and RCA logic.",
+
+    "LTE": {
+        "_section": "Rule-based RCA Logic with LTE as the Anchor Access (Spec Section 2.1)",
+
+        "Aggregation_Window_s": {
+            "value": 5,
+            "unit": "s",
+            "description": "Metric aggregation window, in seconds, before the end of the call or data session."
+        },
+        "RSRP_Low_dBm": {
+            "value": -107,
+            "unit": "dBm",
+            "description": "Threshold below which RSRP is considered low."
+        },
+        "RSRP_High_dBm": {
+            "value": -100,
+            "unit": "dBm",
+            "description": "Threshold below which RSRP is considered high."
+        },
+        "SINR_Low_dB": {
+            "value": 0,
+            "unit": "dB",
+            "description": "Threshold below which SINR is considered low."
+        },
+        "UE_TX_Power_High_dBm": {
+            "value": 22,
+            "unit": "dBm",
+            "description": "Threshold above which UE Tx Power is considered high."
+        },
+        "Missing_Or_Late_INTRA_HO_Thr_dB": {
+            "value": 10,
+            "unit": "dB",
+            "description": "RSRP difference (NCell RSRP - PCell RSRP) threshold for intra-frequency handover. Applies when NCell and PCell have the same EARFCN."
+        },
+        "Missing_Or_Late_INTER_HO_Thr_dB": {
+            "value": 10,
+            "unit": "dB",
+            "description": "RSRP difference (SCell/NCell RSRP - PCell RSRP) threshold for inter-frequency handover. Applies when SCell/NCell and PCell have different EARFCNs."
+        },
+        "RRC_Reestablishment_Thr": {
+            "value": 0,
+            "unit": "",
+            "description": "Threshold for the number of RRC re-establishment messages. UL Interference is flagged when count exceeds this threshold."
+        }
+    },
+
+    "NR": {
+        "_section": "Rule-based RCA Logic with NR as the Anchor Access (Spec Section 2.2)",
+
+        "Aggregation_Window_s": {
+            "value": 5,
+            "unit": "s",
+            "description": "Metric aggregation window, in seconds, before the end of the call or data session."
+        },
+        "RSRP_Low_dBm": {
+            "value": -107,
+            "unit": "dBm",
+            "description": "Threshold below which RSRP is considered low."
+        },
+        "RSRP_High_dBm": {
+            "value": -100,
+            "unit": "dBm",
+            "description": "Threshold below which RSRP is considered high."
+        },
+        "SINR_Low_dB": {
+            "value": 0,
+            "unit": "dB",
+            "description": "Threshold below which SINR is considered low."
+        },
+        "UE_TX_Power_High_dBm": {
+            "value": 22,
+            "unit": "dBm",
+            "description": "Threshold above which UE Tx Power is considered high."
+        },
+        "Missing_Or_Late_INTRA_HO_Thr_dB": {
+            "value": 10,
+            "unit": "dB",
+            "description": "RSRP difference (NCell RSRP - PCell RSRP) threshold for intra-frequency handover. Applies when NCell and PCell have the same NRARFCN."
+        },
+        "Missing_Or_Late_INTER_HO_Thr_dB": {
+            "value": 10,
+            "unit": "dB",
+            "description": "RSRP difference (SCell/NCell RSRP - PCell RSRP) threshold for inter-frequency handover. Applies when SCell/NCell and PCell have different NRARFCNs."
+        },
+        "Missing_Or_Late_IRAT_HO_Thr_dB": {
+            "value": 10,
+            "unit": "dB",
+            "description": "RSRP difference (LTE NCell RSRP - NR PCell RSRP) threshold for inter-RAT handover."
+        },
+        "RRC_Reestablishment_Thr": {
+            "value": 0,
+            "unit": "",
+            "description": "Threshold for the number of NR RRC re-establishment messages. UL Interference is flagged when count exceeds this threshold."
+        }
+    },
+
+    "General": {
+        "_section": "General parameters applicable to both LTE and NR",
+
+        "NR_PREFERRED": {
+            "value": false,
+            "description": "Boolean. Defines which RCA Category is selected as the Final Category for a voice call when LTE- and NR-related categories are identified for the two UEs. FALSE = LTE-related category is selected. TRUE = NR-related category is selected."
+        },
+        "Consider_Vendor_B_Area": {
+            "value": false,
+            "description": "Boolean. If FALSE, the pipeline processes only JOIN_IDs whose CDR column 'Vendor_B_Area'='NO' (Vendor B events are excluded). If TRUE, all failed calls/data sessions are processed regardless of 'Vendor_B_Area'. If the 'Vendor_B_Area' column is absent from a CDR, the pipeline processes all JOIN_IDs for that CDR as if this parameter were TRUE."
+        },
+        "Fallback_Parse_Window_s": {
+            "value": 5,
+            "unit": "s",
+            "description": "Fallback half-window, in seconds, used ONLY when a call/session has no PCell metrics (LTE or NR serving cell RSRP) in its standard parse/aggregation window (e.g. instantaneous failures with zero duration). For such cases the parse and aggregation windows are widened to [min(Start,End)-W, End+W] so radio measurements around the event are captured. Cases where the widening was applied are flagged with Aggregation_Window_Extension=YES."
+        }
+    }
+}
