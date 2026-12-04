@@ -90,7 +90,7 @@ from src.modules.cdr.column_names import DEFAULT_CAMPAIGN_MAP, MAIN_CDR_FIELDS, 
 from src.modules.mapping.mapping_order import swap_operator_vendor
 from src.modules.mapping.value_maps import ValueMapper, field_kind
 from src.modules.reporting.report_layouts import canonical_layout_name, selectable_layout_name
-from src.modules.cdr_analysis.cdr_reporting import calculated_field_applies, entry_dynamic_fields, DYNAMIC_LAYOUTS, CATALOG_HEADERS, FORMAT_HEADER, CHART_TYPES, STRUCTURAL_SLIDE_TYPES, TEMPLATE_NAMES, CatalogEntry, _legend_dimensions, assign_cdr_vendors, calculated_dimensions_json, calculated_dimension_editor_json, calculated_dimension_preview, calculated_dimension_reads, CALCULATED_FIELD_OPERATORS, catalog_chart_payload, catalog_kpi_fields, catalogue_csv, convert_catalog_csv, cover_catalog_entries, ensure_vendor_group, materialize_calculated_dimensions, normalise_operator_aliases, parse_axis_range, parse_calculated_dimensions, parse_catalog_csv, parse_catalog_filters, parse_catalog_grouping, parse_label_format, parse_label_position, parse_legend_position, parse_template_boolean, prepare_catalog_chart_preview_frame, preview_catalog_chart_data, render_catalog_chart_preview, report_chart_renderer_name, reset_canvas_chart_renderer, split_calculated_dimension_aliases
+from src.modules.cdr_analysis.cdr_reporting import CalculatedValueField, CalculatedValueFunction, calculated_function_value, calculated_field_applies, entry_dynamic_fields, DYNAMIC_LAYOUTS, CATALOG_HEADERS, FORMAT_HEADER, CHART_TYPES, STRUCTURAL_SLIDE_TYPES, TEMPLATE_NAMES, CatalogEntry, _legend_dimensions, assign_cdr_vendors, calculated_dimensions_json, calculated_dimension_editor_json, calculated_dimension_preview, calculated_dimension_reads, CALCULATED_FIELD_OPERATORS, CALCULATED_FIELD_FUNCTIONS, catalog_chart_payload, catalog_kpi_fields, catalogue_csv, convert_catalog_csv, cover_catalog_entries, ensure_vendor_group, materialize_calculated_dimensions, normalise_operator_aliases, parse_axis_range, parse_calculated_dimensions, parse_catalog_csv, parse_catalog_filters, parse_catalog_grouping, parse_label_format, parse_label_position, parse_legend_position, parse_template_boolean, prepare_catalog_chart_preview_frame, preview_catalog_chart_data, render_catalog_chart_preview, report_chart_renderer_name, reset_canvas_chart_renderer, split_calculated_dimension_aliases
 from src.modules.cdr_analysis.exports import POWERPOINT_EXPORT_VERSION, export_dataset_summary_powerpoint, export_powerpoint_report
 from src.modules.core.email_delivery import DEFAULT_LINK_DAYS, DEFAULT_MAX_ATTACHMENTS_MB, EMAIL_ADDRESS_PATTERN, EMAIL_SECURITY_MODES, EMAIL_TRANSPORTS, MAX_LINK_DAYS, EVERY_TICKET_KEY, EVERY_NQ_CALL_KEY, email_delivery_settings, invalid_recipients, parse_recipients, read_link, save_email_delivery_settings, send_email, sign_link, subject_line
 from src.modules.network.network_inventory import DEFAULT_NETWORK_BY_KIND, INVENTORY_DATASET_KINDS, MULTIVENDOR_MAPPING_KIND, SNAPSHOT_DATASET_KINDS, build_inventory_cells, effective_snapshot_date, list_mapping_snapshots, mapping_operators, network_family, normalise_snapshot_date
@@ -1325,6 +1325,14 @@ def _auto_field_sql_expression(
     def compile_result(result: Any) -> tuple[str, list[Any]]:
         if isinstance(result, str):
             return '?', [result]
+        if isinstance(result, CalculatedValueField):
+            column = resolve(result.field)
+            return (f'CAST({quote(column)} AS TEXT)' if column else 'NULL'), []
+        if isinstance(result, CalculatedValueFunction):
+            argument_sql, parameters = compile_result(result.arguments[0])
+            constants = [str(item) for item in result.arguments[1:]]
+            placeholders = ''.join(', ?' for _item in constants)
+            return f'da_function(?, {argument_sql}{placeholders})', [result.name, *parameters, *constants]
         return compile_expression(result)
 
     def compile_expression(expression: Any) -> tuple[str, list[Any]]:
@@ -1345,6 +1353,9 @@ def _auto_field_sql_expression(
         if expression.otherwise is not None:
             otherwise_sql, otherwise_parameters = compile_result(expression.otherwise)
             parameters.extend(otherwise_parameters)
+        if not clauses:
+            # (A formula without IF, or whose conditions all read fields the table lacks: its ELSE alone.)
+            return otherwise_sql, parameters
         return f"CASE {' '.join(clauses)} ELSE {otherwise_sql} END", parameters
 
     parameters: list[Any] = []
@@ -1555,6 +1566,7 @@ def _apply_auto_field_table_update(
 
         connection.create_function('da_try_number', 1, try_number, deterministic=True)
         connection.create_function('da_matches', 2, _auto_field_matches, deterministic=True)
+        connection.create_function('da_function', -1, calculated_function_value, deterministic=True)
         if checkpoint:
             def stop_sql_when_requested() -> int:
                 try:
@@ -1676,6 +1688,8 @@ def _apply_auto_field_table_update(
             for alias in split_calculated_dimension_aliases(condition.column)
         } | {
             _normalise_catalogue_dimension_name(alias) for alias in definition.default_from
+        } | {
+            _normalise_catalogue_dimension_name(alias) for rule in definition.rules for alias in rule.reads
         })
         for _assignment, _values, definition in updates
     )
@@ -1797,6 +1811,7 @@ def combined_reporting_required_columns(
             for alias in split_calculated_dimension_aliases(condition.column)
             if alias.strip()
         )
+        requested.extend(alias.strip() for rule in definition.rules for alias in rule.reads if alias.strip())
     return list(dict.fromkeys(column for column in requested if str(column).strip()))
 
 
@@ -20135,6 +20150,7 @@ def reporting_query_columns(dataset_kind: str, catalog_entries: list[Any], multi
                 continue
             requested.update(dimension.default_from)
             for rule in dimension.rules:
+                requested.update(rule.reads)
                 for condition in rule.conditions:
                     requested.update(split_calculated_dimension_aliases(condition.column))
     try:
@@ -29637,7 +29653,7 @@ def catalogue_filter_values(
                 and (normalized_source in item.sources or (kind == 'all' and any(source in {'cdr-data', 'cdr-voice', 'cdr-speech'} for source in item.sources)))
             ), None)
     if definition:
-        values.update(rule.value for rule in definition.rules)
+        values.update(rule.value for rule in definition.rules if not rule.computed)
         if definition.default:
             values.add(definition.default)
     for dataset in repository.list_datasets():
@@ -31372,6 +31388,7 @@ def auto_field_problems(
             warnings.append(f'There are no ready {source.upper()} CDRs yet: it will be worked out when they are processed.')
             continue
         groups = [condition.column for rule in definition.rules for condition in rule.conditions]
+        groups.extend(field for rule in definition.rules for field in rule.reads)
         if definition.default_from:
             groups.append('|'.join(definition.default_from))
         lacking = [group for group in dict.fromkeys(groups)
@@ -31420,6 +31437,7 @@ def auto_calculated_fields_editor(user: SessionUser = Depends(current_user)) -> 
         'fields': [calculated_dimension_editor_json(item) for item in dimensions],
         'columns': auto_field_source_columns(dimensions),
         'operators': [{'key': key, **details} for key, details in CALCULATED_FIELD_OPERATORS.items()],
+        'functions': [{'key': key, **details} for key, details in CALCULATED_FIELD_FUNCTIONS.items()],
         'can_edit': user.role in WORKSPACE_EDITOR_ROLES,
         'workspace': active_workspace.name,
     }, headers={'Cache-Control': 'no-store'})

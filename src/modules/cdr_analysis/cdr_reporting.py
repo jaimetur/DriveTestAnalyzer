@@ -433,18 +433,36 @@ class GroupingSpec:
 class CalculatedDimensionRule:
     conditions: tuple[FilterCondition, ...]
     value: str
+    # A result worked out row by row (a field or a function of a formula): ``value`` is its formula text and ``reads``
+    # the fields it reads.
+    reads: tuple[str, ...] = ()
+    computed: bool = False
+
+
+@dataclass(frozen=True)
+class CalculatedValueField:
+    """A field given as the result of a formula, or as an argument of a function: [Field]."""
+    field: str
+
+
+@dataclass(frozen=True)
+class CalculatedValueFunction:
+    """A function of a formula (INT, REPLACE or SPLIT): its first argument is worked out row by row, the others are
+    values written in the formula."""
+    name: str
+    arguments: tuple[str | CalculatedValueField | CalculatedValueFunction, ...]
 
 
 @dataclass(frozen=True)
 class CalculatedDimensionExpressionBranch:
     conditions: tuple[tuple[FilterCondition, ...], ...]
-    result: str | CalculatedDimensionExpression
+    result: str | CalculatedValueField | CalculatedValueFunction | CalculatedDimensionExpression
 
 
 @dataclass(frozen=True)
 class CalculatedDimensionExpression:
     branches: tuple[CalculatedDimensionExpressionBranch, ...]
-    otherwise: str | CalculatedDimensionExpression | None = None
+    otherwise: str | CalculatedValueField | CalculatedValueFunction | CalculatedDimensionExpression | None = None
 
 
 @dataclass(frozen=True)
@@ -710,6 +728,75 @@ _CALCULATED_KEYWORDS = frozenset({
     'IF', 'THEN', 'ELSEIF', 'ELSE', 'END', 'AND', 'OR', 'NOT', 'IN', 'CONTAINS', 'STARTS', 'ENDS', 'WITH', 'MATCHES',
     'IS', 'EMPTY',
 })
+# The functions a formula can give as a value (a THEN or ELSE result, or the whole formula), Tableau-style. Their first
+# argument is a field, a value or another function; the others are values written in the formula.
+CALCULATED_FIELD_FUNCTIONS: dict[str, dict[str, object]] = {
+    'INT': {'arguments': 1, 'syntax': 'INT(value)',
+            'label': 'the value as a whole number, dropping its decimals (INT(-3.7) = -3); no value when it is not a number',
+            'example': 'INT([Mean_Data_Rate])'},
+    'REPLACE': {'arguments': 3, 'syntax': "REPLACE(text, 'old', 'new')",
+                'label': "the text with every 'old' replaced by 'new' ('' removes it); case-sensitive",
+                'example': "REPLACE([Cell_Name], '_old', '')"},
+    'SPLIT': {'arguments': 3, 'syntax': "SPLIT(text, 'separator', part)",
+              'label': 'the part of the text between separators, without the spaces around it: 1 is the first, -1 the last; '
+                       'no value when the text has fewer parts',
+              'example': "SPLIT([Cell_Name], '-', -1)"},
+}
+
+
+def _calculated_function_int(value: object) -> str | None:
+    if value is None or value is pd.NA or (isinstance(value, float) and math.isnan(value)):
+        return None
+    try:
+        number = float(str(value).strip())
+    except ValueError:
+        return None
+    return str(math.trunc(number)) if math.isfinite(number) else None
+
+
+def _calculated_function_replace(value: object, old: str, new: str) -> str | None:
+    if value is None or value is pd.NA or (isinstance(value, float) and math.isnan(value)):
+        return None
+    return str(value).replace(old, new) if old else str(value)
+
+
+def _calculated_function_split(value: object, separator: str, part: int) -> str | None:
+    if value is None or value is pd.NA or (isinstance(value, float) and math.isnan(value)):
+        return None
+    parts = str(value).split(separator)
+    position = part - 1 if part > 0 else part
+    if not -len(parts) <= position < len(parts):
+        return None
+    return parts[position].strip() or None
+
+
+def calculated_function_value(name: str, value: object, *arguments: object) -> str | None:
+    """One value of a formula function (shared by the CDR rows in pandas and the SQLite functions)."""
+    if name == 'INT':
+        return _calculated_function_int(value)
+    if name == 'REPLACE':
+        return _calculated_function_replace(value, str(arguments[0]), str(arguments[1]))
+    if name == 'SPLIT':
+        return _calculated_function_split(value, str(arguments[0]), int(arguments[1]))
+    raise ValueError(f"Unsupported function '{name}'.")
+
+
+def calculated_value_text(value: str | CalculatedValueField | CalculatedValueFunction) -> str:
+    """A formula value as written: a value (quoted when needed), [Field] or FUNCTION(arguments)."""
+    if isinstance(value, CalculatedValueField):
+        return f"[{value.field}]"
+    if isinstance(value, CalculatedValueFunction):
+        return f"{value.name}({', '.join(calculated_value_text(item) for item in value.arguments)})"
+    return calculated_condition_value_text(value)
+
+
+def calculated_value_reads(value: object) -> tuple[str, ...]:
+    """The fields a formula value reads (those of a function and of the functions inside it)."""
+    if isinstance(value, CalculatedValueField):
+        return (value.field,)
+    if isinstance(value, CalculatedValueFunction):
+        return tuple(dict.fromkeys(field for item in value.arguments for field in calculated_value_reads(item)))
+    return ()
 
 
 @dataclass(frozen=True)
@@ -1119,14 +1206,63 @@ class _CalculatedExpressionParser:
         self.cursor += 1
         return conditions
 
-    def result(self) -> str | CalculatedDimensionExpression:
+    def result(self) -> str | CalculatedValueField | CalculatedValueFunction | CalculatedDimensionExpression:
         if self.peek_keyword("IF"):
             return self.expression()
-        if self.cursor >= len(self.tokens) or self.tokens[self.cursor].kind not in {"VALUE", "WORD"}:
-            raise ValueError("Invalid IF expression: THEN and ELSE require a result value or nested IF block.")
-        result = self.tokens[self.cursor].value
+        if self.cursor >= len(self.tokens) or self.tokens[self.cursor].kind not in {"VALUE", "WORD", "FIELD"}:
+            raise ValueError("Invalid IF expression: THEN and ELSE require a result value, a field, a function or nested IF block.")
+        return self.value()
+
+    def value(self) -> str | CalculatedValueField | CalculatedValueFunction:
+        """A value, a [Field] or a function such as SPLIT([Cell], '-', 1)."""
+        if self.cursor >= len(self.tokens):
+            raise ValueError("Invalid formula: a value is missing at the end.")
+        token = self.tokens[self.cursor]
         self.cursor += 1
-        return result
+        if token.kind == "FIELD":
+            if not token.value:
+                raise ValueError("Invalid formula: a field in brackets has no name.")
+            return CalculatedValueField(token.value)
+        if token.kind == "WORD" and self.cursor < len(self.tokens) and self.tokens[self.cursor].kind == "LPAREN":
+            return self.function(token)
+        if token.kind not in {"VALUE", "WORD"}:
+            raise ValueError(f"Invalid formula: expected a value, a field or a function, found '{token.value}'.")
+        return token.value
+
+    def function(self, name_token: _CalculatedExpressionToken) -> CalculatedValueFunction:
+        name = name_token.value.upper()
+        definition = CALCULATED_FIELD_FUNCTIONS.get(name)
+        if definition is None:
+            raise ValueError(f"Invalid formula: unknown function '{name_token.value}'. Use one of: {', '.join(CALCULATED_FIELD_FUNCTIONS)}.")
+        self.cursor += 1  # (
+        arguments: list[str | CalculatedValueField | CalculatedValueFunction] = []
+        literal: list[bool] = []
+        while True:
+            if self.cursor < len(self.tokens) and self.tokens[self.cursor].kind == "RPAREN" and not arguments:
+                break
+            literal.append(self.cursor < len(self.tokens) and self.tokens[self.cursor].kind in {"VALUE", "WORD"}
+                           and not (self.cursor + 1 < len(self.tokens) and self.tokens[self.cursor + 1].kind == "LPAREN"))
+            arguments.append(self.value())
+            if self.cursor < len(self.tokens) and self.tokens[self.cursor].kind == "COMMA":
+                self.cursor += 1
+                continue
+            break
+        if self.cursor >= len(self.tokens) or self.tokens[self.cursor].kind != "RPAREN":
+            raise ValueError(f"Invalid formula: {name} is missing its closing ')'.")
+        self.cursor += 1
+        if len(arguments) != definition["arguments"]:
+            raise ValueError(f"Invalid formula: {name} takes {definition['arguments']} argument"
+                             f"{'s' if definition['arguments'] != 1 else ''}: {definition['syntax']}.")
+        if name in {"REPLACE", "SPLIT"}:
+            if not all(literal[1:]):
+                raise ValueError(f"Invalid formula: the last two arguments of {name} are values written in the formula: {definition['syntax']}.")
+            if name == "SPLIT":
+                if not arguments[1]:
+                    raise ValueError("Invalid formula: the separator of SPLIT cannot be empty.")
+                if not re.fullmatch(r"[+-]?\d+", str(arguments[2])) or int(str(arguments[2])) == 0:
+                    raise ValueError("Invalid formula: the part of SPLIT is a whole number other than 0 (1 is the first part, -1 the last).")
+                arguments[2] = str(int(str(arguments[2])))
+        return CalculatedValueFunction(name, tuple(arguments))
 
     def expression(self) -> CalculatedDimensionExpression:
         self.expect_keyword("IF")
@@ -1151,6 +1287,12 @@ class _CalculatedExpressionParser:
     def parse(self) -> CalculatedDimensionExpression:
         if not self.tokens:
             raise ValueError("IF expression cannot be empty.")
+        if not self.peek_keyword("IF"):
+            # A formula without IF gives every row one value: a field or a function, such as SPLIT([Cell], '-', -1).
+            expression = CalculatedDimensionExpression((), self.value())
+            if self.cursor != len(self.tokens):
+                raise ValueError(f"Invalid formula: unexpected token '{self.tokens[self.cursor].value}'.")
+            return expression
         expression = self.expression()
         if self.cursor != len(self.tokens):
             raise ValueError(f"Invalid IF expression: unexpected token '{self.tokens[self.cursor].value}' after END.")
@@ -1167,17 +1309,23 @@ def _flatten_calculated_expression(
     inherited: tuple[tuple[FilterCondition, ...], ...] = ((),),
 ) -> tuple[CalculatedDimensionRule, ...]:
     rules: list[CalculatedDimensionRule] = []
+
+    def rule(conditions: tuple[FilterCondition, ...], result: object) -> CalculatedDimensionRule:
+        if isinstance(result, str):
+            return CalculatedDimensionRule(conditions, result)
+        return CalculatedDimensionRule(conditions, calculated_value_text(result), calculated_value_reads(result), True)
+
     for branch in expression.branches:
         conditions = tuple((*parent, *child) for parent in inherited for child in branch.conditions)
         if isinstance(branch.result, CalculatedDimensionExpression):
             rules.extend(_flatten_calculated_expression(branch.result, conditions))
         else:
-            rules.extend(CalculatedDimensionRule(item, branch.result) for item in conditions)
+            rules.extend(rule(item, branch.result) for item in conditions)
     if expression.otherwise is not None:
         if isinstance(expression.otherwise, CalculatedDimensionExpression):
             rules.extend(_flatten_calculated_expression(expression.otherwise, inherited))
         else:
-            rules.extend(CalculatedDimensionRule(item, expression.otherwise) for item in inherited)
+            rules.extend(rule(item, expression.otherwise) for item in inherited)
     return tuple(rules)
 
 
@@ -1313,6 +1461,7 @@ def calculated_dimension_reads(dimension: CalculatedDimension) -> set[str]:
     for rule in dimension.rules:
         for condition in rule.conditions:
             fields.update(split_calculated_dimension_aliases(condition.column))
+        fields.update(rule.reads)
     return {item.strip() for item in fields if item.strip()}
 
 
@@ -2591,21 +2740,45 @@ def _calculated_expression_values(
         if mask is None:
             continue
         selected = remaining & mask
-        if isinstance(branch.result, CalculatedDimensionExpression):
-            nested = _calculated_expression_values(frame, branch.result)
-            output.loc[selected] = nested.loc[selected]
-        else:
+        if isinstance(branch.result, str):
             output.loc[selected] = branch.result
+        else:
+            nested = _calculated_result_values(frame, branch.result, selected)
+            output.loc[selected] = nested.loc[selected]
         # A matching outer branch consumes the row even when its nested block
         # yields no value; the following outer ELSEIF must not be evaluated.
         remaining &= ~mask
     if expression.otherwise is not None:
-        if isinstance(expression.otherwise, CalculatedDimensionExpression):
-            nested = _calculated_expression_values(frame, expression.otherwise)
-            output.loc[remaining] = nested.loc[remaining]
-        else:
+        if isinstance(expression.otherwise, str):
             output.loc[remaining] = expression.otherwise
+        else:
+            nested = _calculated_result_values(frame, expression.otherwise, remaining)
+            output.loc[remaining] = nested.loc[remaining]
     return output
+
+
+def _calculated_result_values(frame: pd.DataFrame, result: object, rows: pd.Series) -> pd.Series:
+    """The values a THEN or ELSE result gives the rows: a nested IF block, a field or a function."""
+    if isinstance(result, CalculatedDimensionExpression):
+        return _calculated_expression_values(frame, result)
+    return _calculated_value_series(frame, result, rows)
+
+
+def _calculated_value_series(frame: pd.DataFrame, value: object, rows: pd.Series) -> pd.Series:
+    """A value, a field or a function worked out on the rows chosen (the others stay empty); a function is worked out
+    once per distinct value."""
+    if isinstance(value, CalculatedValueField):
+        column = _column(frame, split_calculated_dimension_aliases(value.field))
+        if not column:
+            return pd.Series(pd.NA, index=frame.index, dtype="string")
+        return frame[column].astype("string").where(rows)
+    if isinstance(value, CalculatedValueFunction):
+        source = _calculated_value_series(frame, value.arguments[0], rows)
+        constants = tuple(str(item) for item in value.arguments[1:])
+        distinct = source.dropna().unique()
+        mapping = {item: calculated_function_value(value.name, item, *constants) for item in distinct}
+        return source.map(mapping).astype("string")
+    return pd.Series(str(value), index=frame.index, dtype="string").where(rows)
 
 
 def _calculated_dimension_column(frame: pd.DataFrame, name: str, dimensions: Iterable[CalculatedDimension]) -> str | None:
@@ -2676,6 +2849,7 @@ def calculated_dimension_preview(
     text = values.astype("string").fillna("").str.strip()
     counts = text.value_counts()
     groups = [condition.column for rule in definition.rules for condition in rule.conditions]
+    groups.extend(field for rule in definition.rules for field in rule.reads)
     if definition.default_from:
         groups.append("|".join(definition.default_from))
     missing = [

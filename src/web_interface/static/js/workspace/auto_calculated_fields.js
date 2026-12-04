@@ -481,7 +481,7 @@
 
     const operatorReference = () => {
       const details = el('details', 'acf-reference');
-      details.append(el('summary', '', 'Operators and syntax'));
+      details.append(el('summary', '', 'Operators, functions and syntax'));
       const table = el('div', 'acf-reference-grid');
       const examples = {
         '=': "[Test_Result] = Completed", '!=': "[Call_Status] != 'Dropped'", IN: "[RAT] IN (LTE, 'NR SA')",
@@ -495,10 +495,15 @@
       data.operators.forEach((item) => {
         table.append(el('code', 'acf-reference-key', item.key), el('span', '', item.label), el('code', '', examples[item.key] || ''));
       });
+      // The functions a formula can give as a value.
+      (data.functions || []).forEach((item) => {
+        table.append(el('code', 'acf-reference-key', item.syntax), el('span', '', item.label), el('code', '', item.example || ''));
+      });
       details.append(table, el('p', 'acf-note',
         "Fields go in brackets: [RAT]. [RAT] OR [RAT_A] reads the first of them the CDR has. Quote a value with spaces or symbols: 'NR SA' (\\' for a quote). " +
         'Text comparisons ignore case; > and < compare numbers. Join conditions with AND and OR, and group them with parentheses. ' +
-        'A formula is IF condition THEN value, any ELSEIF condition THEN value, an optional ELSE value and END; THEN and ELSE can hold another IF … END.'));
+        'A formula is IF condition THEN value, any ELSEIF condition THEN value, an optional ELSE value and END; THEN and ELSE can hold another IF … END. ' +
+        'A value of a formula can also be a field or a function (INT, REPLACE, SPLIT), and a formula can be just one of them, such as SPLIT([Cell_Name], \'-\', -1).'));
       return details;
     };
 
@@ -609,6 +614,18 @@
           operatorPick.value = '';
         });
         toolbar.append(operatorPick);
+        const functionPick = el('select', 'acf-insert-operator');
+        functionPick.setAttribute('aria-label', 'Insert a function');
+        functionPick.disabled = !data.can_edit;
+        functionPick.append(new Option('Insert function…', ''));
+        (data.functions || []).forEach((item) => { const option = new Option(item.syntax, item.key); option.dataset.tag = item.key; functionPick.append(option); });
+        functionPick.addEventListener('change', () => {
+          const item = (data.functions || []).find((entry) => entry.key === functionPick.value);
+          if (!item) return;
+          insertAtCaret(formula, item.syntax.replace(/^(\w+)\(\w+/, '$1([Field]'));
+          functionPick.value = '';
+        });
+        toolbar.append(functionPick);
         logic.append(toolbar, formula);
       }
       logic.append(operatorReference());

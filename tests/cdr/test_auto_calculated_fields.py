@@ -144,6 +144,59 @@ def test_sql_materialization_gives_the_values_of_the_rows_materialization(tmp_pa
     assert core._incremental_auto_field_table_update(repository, 'dataset_rows_1', 'cdr-data', dimensions, dimensions, {}) is False
 
 
+FUNCTION_FIELDS = [
+    {'name': 'First_Part', 'sources': ['cdr-data'], 'expression': "SPLIT([Cell], ',', 1)"},
+    {'name': 'Second_Part', 'sources': ['cdr-data'], 'expression': "SPLIT([Cell], ',', 2)", 'default': 'none'},
+    {'name': 'Last_Part', 'sources': ['cdr-data'], 'expression': "SPLIT([Cell], ',', -1)"},
+    {'name': 'Whole_Rate', 'sources': ['cdr-data'], 'expression': 'INT([Rate])'},
+    {'name': 'Cleaned', 'sources': ['cdr-data'],
+     'expression': "IF [Rate] > 0 THEN REPLACE([Cell], 'ciao', '') ELSE INT(SPLIT('7.9-2', '-', 1)) END"},
+    {'name': 'Reused', 'sources': ['cdr-data'], 'expression': "IF [Rate] > 0 THEN [First_Part] ELSE 'no' END"},
+]
+FUNCTION_EXPECTED = {
+    'First_Part': ['ciao', 'a-b', None],
+    'Second_Part': ['hello', 'none', 'none'],
+    'Last_Part': ['hola', 'a-b', None],
+    'Whole_Rate': ['3', '-3', None],
+    'Cleaned': [', hello, hola', '7', '7'],
+    'Reused': ['ciao', 'no', 'no'],
+}
+
+
+def test_formula_functions_give_the_same_values_in_the_rows_and_in_sql(tmp_path: Path) -> None:
+    dimensions = parse_calculated_dimensions(FUNCTION_FIELDS)
+    frame = pd.DataFrame({'Cell': ['ciao, hello, hola', 'a-b', None], 'Rate': ['3.7', '-3.7', 'abc']})
+    result = materialize_calculated_dimensions(frame, dimensions, 'cdr-data')
+    for name, expected in FUNCTION_EXPECTED.items():
+        assert [None if pd.isna(value) else value for value in result[name]] == expected, name
+    # The fields a function reads are read by the field (dependencies, columns kept, missing-field warnings).
+    assert core.calculated_dimension_reads(dimensions[5]) == {'Rate', 'First_Part'}
+    assert all(rule.computed for rule in dimensions[3].rules)
+
+    repository = Repository(tmp_path / 'auto-fields.db')
+    repository.initialize()
+    with repository.connection() as connection:
+        connection.execute('CREATE TABLE dataset_rows_1 (Cell TEXT, Rate TEXT)')
+        connection.executemany('INSERT INTO dataset_rows_1 VALUES (?, ?)', frame.astype(object).where(frame.notna(), None).values.tolist())
+    assert core._incremental_auto_field_table_update(repository, 'dataset_rows_1', 'cdr-data', (), dimensions, {}) is True
+    with repository.connection() as connection:
+        for name, expected in FUNCTION_EXPECTED.items():
+            assert [row[0] for row in connection.execute(f'SELECT {name} FROM dataset_rows_1 ORDER BY rowid')] == expected, name
+
+
+@pytest.mark.parametrize('formula, message', [
+    ("SPLIT([Cell], '', 1)", 'separator of SPLIT cannot be empty'),
+    ("SPLIT([Cell], ',', 0)", 'whole number other than 0'),
+    ("SPLIT([Cell], [Sep], 1)", 'values written in the formula'),
+    ('INT([Rate], 2)', 'INT takes 1 argument'),
+    ('ROUND([Rate])', "unknown function 'ROUND'"),
+    ('INT([Rate]', "missing its closing ')'"),
+])
+def test_formula_functions_are_checked(formula: str, message: str) -> None:
+    with pytest.raises(ValueError, match=message.replace('(', r'\(').replace(')', r'\)')):
+        parse_calculated_dimensions([{'name': 'Broken', 'sources': ['cdr-data'], 'expression': formula}])
+
+
 def test_a_field_reading_a_changed_field_is_worked_out_again(tmp_path: Path) -> None:
     repository = _cdr_table(tmp_path)
     first = {'name': 'Family', 'sources': ['cdr-data'], 'rules': [{'when': '[RAT] CONTAINS NR', 'value': '5G'}], 'default': '4G'}

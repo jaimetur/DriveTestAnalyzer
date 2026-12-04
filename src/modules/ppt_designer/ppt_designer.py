@@ -61,6 +61,7 @@ from pptx.util import Inches, Pt
 from starlette.background import BackgroundTask
 
 from src.modules.cdr_analysis.cdr_reporting import (
+    CalculatedDimensionExpression,
     BOTH_NR_MODES_ATTR, _catalog_spec, _clear_commentary, _clear_end_slide, _layout_chart_frames, _legend_dimensions, _named_slide_layout,
     _remove_all_slides, _remove_template_chart_placeholders, _render_canvas_payload,
     _set_commentary, _set_slide_header, _set_structural_slide_text, catalog_chart_payload,
@@ -942,10 +943,12 @@ def calculated_dimension_fields(dimension) -> set[str]:
         expression = expressions.pop()
         for branch in expression.branches:
             conditions.extend(condition for group in branch.conditions for condition in group)
-            if not isinstance(branch.result, str) and branch.result is not None:
+            if isinstance(branch.result, CalculatedDimensionExpression):
                 expressions.append(branch.result)
-        if not isinstance(expression.otherwise, str) and expression.otherwise is not None:
+        if isinstance(expression.otherwise, CalculatedDimensionExpression):
             expressions.append(expression.otherwise)
+    # (The fields read by the results of a formula: a field or the fields of its functions.)
+    fields.update(field for rule in dimension.rules for field in rule.reads)
     for condition in conditions:
         fields.update(split_calculated_dimension_aliases(condition.column))
     return {field.strip() for field in fields if field and field.strip()}
@@ -5754,7 +5757,7 @@ def install_design_routes(core):
             dimension = dimensions_by_name.get(identity(field_name))
             if dimension:
                 incomplete_fields.discard(field_name)
-                options[field_name].update(str(rule.value) for rule in dimension.rules if str(rule.value).strip())
+                options[field_name].update(str(rule.value) for rule in dimension.rules if str(rule.value).strip() and not rule.computed)
                 if str(dimension.default).strip():
                     options[field_name].add(str(dimension.default))
             # Saved filter values are not options by themselves: only values the
@@ -6857,6 +6860,7 @@ def install_design_routes(core):
         for dimension in entry.calculated_dimensions:
             explicit.update(dimension.default_from)
             for rule in dimension.rules:
+                explicit.update(rule.reads)
                 for condition in rule.conditions:
                     explicit.update(split_calculated_dimension_aliases(condition.column))
         selected = list(reported)
