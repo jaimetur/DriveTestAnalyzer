@@ -34,7 +34,7 @@
       "image": "slide-05.png",
       "section": "Introduction",
       "title": "Five rules of the multi-provider model",
-      "notes": "The five agreed rules: one provider per workspace, native names visible, Scoring with each provider’s own methodology, each provider’s NQ definition, and the DT Analyzer RCA as the common engine, available in every workspace and shown first, beside the provider’s RCA and the Ericsson RCA."
+      "notes": "The five agreed rules: one provider per workspace, native names visible, Scoring with each provider’s own methodology, each provider’s NQ definition, and the DT Analyzer RCA as the common engine, available in every workspace and shown first, beside the provider’s RCA and the Logs RCA."
     },
     {
       "id": "layers",
@@ -174,7 +174,7 @@
       "image": "slide-25.png",
       "section": "Next step",
       "title": "What we need to continue",
-      "notes": "To complete Umlaut, P3 and RootMetrics we need, for each of them: CDR exports of a real benchmark (for Umlaut a multi-operator one, ideally with NR SA and walk or train tests, which also validates its reader so that Umlaut CDR stops being coming soon); a description of the P3 and RootMetrics formats; the Scoring methodology documents of each provider (KPIs, thresholds, weights, categories and areas, with a published scoring to check ours against), without which Scoring & GAP Analysis cannot be built; a pre-processing script of the Layer3 logs of each provider that keeps only the NQ calls and the columns needed, by the call key of the provider, as we have for NetCheck, whose output is the Layer3 Logs we upload; the Network Inventories of each country; the failure catalogue of each provider; the Ericsson RCA keyed by the call key of each provider; and the PowerPoint reports the teams deliver today."
+      "notes": "To complete Umlaut, P3 and RootMetrics we need, for each of them: CDR exports of a real benchmark (for Umlaut a multi-operator one, ideally with NR SA and walk or train tests, which also validates its reader so that Umlaut CDR stops being coming soon); a description of the P3 and RootMetrics formats; the Scoring methodology documents of each provider (KPIs, thresholds, weights, categories and areas, with a published scoring to check ours against), without which Scoring & GAP Analysis cannot be built; a pre-processing script of the Layer3 logs of each provider that keeps only the NQ calls and the columns needed, by the call key of the provider, as we have for NetCheck, whose output is the Layer3 Logs we upload; the Network Inventories of each country; the failure catalogue of each provider; the Logs RCA keyed by the call key of each provider; and the PowerPoint reports the teams deliver today."
     },
     {
       "id": "inventories",

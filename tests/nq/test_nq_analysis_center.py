@@ -91,14 +91,14 @@ def test_new_workspaces_get_the_catalog_of_the_meeting_workbook(client, tmp_path
     assert [field['key'] for field in fields if field['section'] == 'analysis'][:3] == ['analysis_status', 'tunnel_failure', 'needed_technology']
     assert [field['key'] for field in fields if field['section'] == 'analysis'][-3:] == ['description', 'findings', 'proposed_measure']
     assert [section['label'] for section in state['sections']][2] == 'Failure Details'
-    # The DT Analyzer RCA comes first, then the NetCheck RCA before the Ericsson RCA.
+    # The DT Analyzer RCA comes first, then the NetCheck RCA before the Logs RCA.
     assert [field['label'] for field in fields[:11]] == [
         'DT Analyzer RCA Root Domain', 'DT Analyzer RCA Root Category', 'DT Analyzer RCA Root Cause', 'DT Analyzer RCA Rule',
         'DT Analyzer RCA Confidence', 'Shared Failure', 'DT Analyzer RCA Evidence', 'NetCheck RCA Failure Classification', 'NetCheck RCA Suggested Category',
-        'NetCheck RCA Suggested Cause', 'Ericsson RCA Category A']
+        'NetCheck RCA Suggested Cause', 'Logs RCA Category A']
     by_key = {field['key']: field for field in fields}
-    assert by_key['rca_suggested_cause']['source'] == 'rca' and by_key['rca_suggested_cause']['label'] == 'Ericsson RCA Suggested Cause'
-    assert [field['label'] for field in fields if field['source'] == 'rca'][-1] == 'Ericsson RCA Evidence'
+    assert by_key['rca_suggested_cause']['source'] == 'rca' and by_key['rca_suggested_cause']['label'] == 'Logs RCA Suggested Cause'
+    assert [field['label'] for field in fields if field['source'] == 'rca'][-1] == 'Logs RCA Evidence'
     assert by_key['netcheck_suggested_cause']['source_ref'] == 'failure_subcategory'
     # The suggested causes are columns only when chosen in Columns; every column shows the colour of its group,
     # the call columns that of the call, as in the Excel export.
@@ -584,7 +584,7 @@ def test_excel_export_groups_the_catalog_by_section_with_its_colours(client, tmp
     assert sections[:3] == ['CALL', 'RCA', 'GENERAL'] and sections[-4:-1] == ['ANALYSIS', 'IMPLEMENTATION', 'PLANNING']
     headers = [cell.value for cell in sheet[2]]
     # The catalog in its order, each field after its section title, with the follow-up companions.
-    assert headers.index('NetCheck RCA Suggested Cause') < headers.index('Ericsson RCA Category A') < headers.index('Selected Root Cause') \
+    assert headers.index('NetCheck RCA Suggested Cause') < headers.index('Logs RCA Category A') < headers.index('Selected Root Cause') \
         < headers.index('NQ Call Status') \
         < headers.index('Session Type') < headers.index('Findings') < headers.index('Planned Date')
     # JOIN_ID and the call key first; the root cause decision ends the RCA block; the last update last.
@@ -1026,7 +1026,7 @@ def test_workspaces_before_the_ericsson_rca_name_get_netcheck_first(client, tmp_
     assert rca[7:11] == ['netcheck_failure_classification', 'netcheck_suggested_category', 'netcheck_suggested_cause', 'auto_rca_category_a']
     assert rca[-3:] == ['selected_root_category', 'selected_root_cause', 'selected_root_technology'] and len(upgraded) == len(fields)
     assert next(field for field in upgraded if field['key'] == 'auto_rca_category_a')['description'] == \
-        'Root cause category of the A side found by the Ericsson RCA (imported by JOIN_ID).'
+        'Root cause category of the A side found by the Logs RCA (imported by JOIN_ID).'
 
 
 def test_workspaces_with_the_dt_analyzer_rca_after_the_others_get_it_first(client, tmp_path):
@@ -1035,7 +1035,7 @@ def test_workspaces_with_the_dt_analyzer_rca_after_the_others_get_it_first(clien
     fields = nq.list_fields(repository)
     dta = [field for field in fields if field['source'] == 'dta']
     rest = [field for field in fields if field not in dta]
-    # The layout of 0.8: the DT Analyzer RCA after the Ericsson RCA.
+    # The layout of 0.8: the DT Analyzer RCA after the Logs RCA.
     place = max(position for position, field in enumerate(rest) if field['section'] == 'rca' and field['source'] == 'rca')
     rest[place + 1:place + 1] = dta
     nq._store_fields(repository, rest)
@@ -1076,8 +1076,8 @@ def test_auto_rca_summary_fills_each_side_combines_rows_and_completes_the_catalo
     preview = client.post('/api/non-qualified-calls/rca/import', data={'preview': '1'},
                           files={'file': ('RCA_Summary.csv', io.BytesIO(csv), 'text/csv')}).json()
     assert (preview['rows'], preview['matched'], preview['duplicates']) == (3, 3, 3)
-    assert {'Ericsson RCA Initial Category', 'Ericsson RCA Suggested Category', 'Ericsson RCA Category B',
-            'Ericsson RCA Evidence'} <= set(preview['columns'])
+    assert {'Logs RCA Initial Category', 'Logs RCA Suggested Category', 'Logs RCA Category B',
+            'Logs RCA Evidence'} <= set(preview['columns'])
     # The initial category and subcategory have their own fields; the other columns stay with the call.
     assert {'LTE_Avg_PCell_RSRP', 'Log_Day'} <= set(preview['extra']) and 'RCA_Category' not in preview['extra']
     # Mobility Issue and the late handover map onto the catalog by keywords; the generic results do not.
@@ -1235,7 +1235,7 @@ def test_admins_import_the_analyses_of_the_previous_tool_by_join_id(client, tmp_
     center = page.split('id="nq-config-menu"', 1)[1].split('</div>\n  </div>', 1)[0]
     assert center.index('nq-menu-separator') < center.index('id="nq-rca-open"') < center.index('id="nq-analyses-open"') \
         < center.index('id="nq-link-analysts-open"')
-    assert 'Import Ericsson RCA Results</strong>' in center and 'Import Previous NQ Analyses</strong>' in center
+    assert 'Import Logs RCA Results</strong>' in center and 'Import Previous NQ Analyses</strong>' in center
     assert 'nq-import-toggle' not in page
     menu = page.split('data-module-sections-for="non-qualified-calls"', 1)[1].split('</nav>', 1)[0]
     assert menu.index('<span>NQ Calls</span>') < menu.index('module-sections-separator') < menu.index('<span>NQ Analysis Configuration</span>')
@@ -1259,7 +1259,7 @@ def test_admins_import_the_analyses_of_the_previous_tool_by_join_id(client, tmp_
         < head.index('data-sort="comments"') and '>Global Status</span>' in head
     assert page.index('nq-filters-panel') < page.index('nq-calls-panel') < page.index('nq-summary-panel')
     # The General Filters (the CDRs and the call), then the filters of the fields by their source (ticket #121): CDR, RCA
-    # (DT Analyzer RCA, NetCheck RCA, Ericsson RCA), DT Analyzer and Analyst, with those of the CDR and the follow-up (the
+    # (DT Analyzer RCA, NetCheck RCA, Logs RCA), DT Analyzer and Analyst, with those of the CDR and the follow-up (the
     # script adds the catalog fields and the CDR columns and puts all in the order of the catalog).
     general = page.split('>General Filters:</p>', 1)[1].split('data-nq-filter-card="cdr"', 1)[0]
     assert 'data-nq-filter="campaign"' in general and 'data-nq-filter="version"' in general and 'data-nq-filter="status"' not in general
@@ -1839,8 +1839,8 @@ def test_workspaces_before_name_the_rca_fields_after_their_source(client, tmp_pa
     nq.ensure_nq_tables(repository)
     labels = {field['key']: field['label'] for field in nq.list_fields(repository)}
     assert labels['netcheck_suggested_cause'] == 'NetCheck RCA Suggested Cause'
-    assert labels['auto_rca_subcategory_b'] == 'Ericsson RCA Subcategory B'
-    assert labels['rca_initial_category'] == 'Ericsson RCA Initial Category'
+    assert labels['auto_rca_subcategory_b'] == 'Logs RCA Subcategory B'
+    assert labels['rca_initial_category'] == 'Logs RCA Initial Category'
     assert labels['rca_evidence'] == 'My evidence'
 
 

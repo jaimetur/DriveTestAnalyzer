@@ -47,7 +47,7 @@ CATEGORY_MAP: dict[str, tuple[str | None, str, str, str]] = {
     'Authentication & Registration': (_SPLIT, 'Registration & Authentication', '', ''),
     'IMS / VoLTE': (_SPLIT, 'Voice Core (IMS)', '', ''),
     'E2E': (_SPLIT, 'End-to-End', '', ''),
-    # The categories a workspace made of the Ericsson RCA values without a cause and of the analyses still open.
+    # The categories a workspace made of the Logs RCA values without a cause and of the analyses still open.
     **{f'Additional Investigation {suffix}': ('Indeterminate', '', technology, 'Further investigation required')
        for suffix, technology in (('LTE', 'LTE'), ('NR', 'NR'), ('UMTS/GSM', ''))},
     **{f'Other {suffix}': ('Indeterminate', '', technology, 'Unclear') for suffix, technology in (('LTE', 'LTE'), ('NR', 'NR'), ('GSM', '2G'))},

@@ -1,7 +1,7 @@
 """DT Analyzer RCA: the root cause of every Non-Qualified Call, found from the data of its CDR.
 
 It is an RCA source of the NQ Analysis Center in every workspace, whatever its CDR type: beside the RCA the provider
-brings (the NetCheck RCA of NetCheck CDRs), the Ericsson RCA and the analysts, it always shows first.
+brings (the NetCheck RCA of NetCheck CDRs), the Logs RCA and the analysts, it always shows first.
 Every call is read through the field profile of the workspace's CDR type (cdr_field_profiles ``nq_rca_sources``):
 its result and failure (phase, technology, side and the provider's description of it, events and SCG failures), the
 radio of LTE and NR on both sides (RSRP, RSRQ, SINR, BLER, transmit power and the resource blocks used), its mobility
@@ -143,16 +143,16 @@ INPUTS: dict[str, tuple[str, str, str, str]] = {
     'l3_lte_bler': ('LTE BLER before the failure (log)', 'number', '%', 'Layer3 Logs'),
     'l3_nr_bler': ('NR BLER before the failure (log)', 'number', '%', 'Layer3 Logs'),
     'l3_no_measurements': ('Records without measurements (log)', 'number', '', 'Layer3 Logs'),
-    # What the imported Ericsson RCA of the call measured in its logs before the failure (its evidence, ericsson_inputs):
+    # What the imported Logs RCA of the call measured in its logs before the failure (its evidence, ericsson_inputs):
     # the PCell of LTE and NR and the UE transmit power, the worst of its sides.
-    'eri_lte_rsrp': ('LTE PCell RSRP before the failure (Ericsson RCA)', 'number', 'dBm', 'Ericsson RCA'),
-    'eri_lte_sinr': ('LTE PCell SINR before the failure (Ericsson RCA)', 'number', 'dB', 'Ericsson RCA'),
-    'eri_nr_rsrp': ('NR PCell RSRP before the failure (Ericsson RCA)', 'number', 'dBm', 'Ericsson RCA'),
-    'eri_nr_sinr': ('NR PCell SINR before the failure (Ericsson RCA)', 'number', 'dB', 'Ericsson RCA'),
-    'eri_tx_power': ('UE Tx Power before the failure (Ericsson RCA)', 'number', 'dBm', 'Ericsson RCA'),
-    'eri_neighbour_delta': ('Neighbour above the PCell before the failure (Ericsson RCA)', 'number', 'dB', 'Ericsson RCA'),
+    'eri_lte_rsrp': ('LTE PCell RSRP before the failure (Logs RCA)', 'number', 'dBm', 'Logs RCA'),
+    'eri_lte_sinr': ('LTE PCell SINR before the failure (Logs RCA)', 'number', 'dB', 'Logs RCA'),
+    'eri_nr_rsrp': ('NR PCell RSRP before the failure (Logs RCA)', 'number', 'dBm', 'Logs RCA'),
+    'eri_nr_sinr': ('NR PCell SINR before the failure (Logs RCA)', 'number', 'dB', 'Logs RCA'),
+    'eri_tx_power': ('UE Tx Power before the failure (Logs RCA)', 'number', 'dBm', 'Logs RCA'),
+    'eri_neighbour_delta': ('Neighbour above the PCell before the failure (Logs RCA)', 'number', 'dB', 'Logs RCA'),
     # The radio of each side of a voice call (UE A calls, MO; UE B is called, MT) at the failure, from its Layer3 Log, else
-    # its Ericsson RCA: that of the side that failed (the Failure Side, else the failure description naming MO or MT
+    # its Logs RCA: that of the side that failed (the Failure Side, else the failure description naming MO or MT
     # alone) and of the other side; the worst of both sides (or of the test) when the side that failed is unknown.
     'failed_side': ('Failed side (A = MO, B = MT)', 'text', '', 'Failed side radio'),
     **{f'{prefix}_{key}': (f'{label} of the {where}', kind, unit, group)
@@ -180,11 +180,11 @@ FAILURE_TEXT_INPUTS = ('failure_events', 'scg_failures')
 # of the CDR, without the provider's RCA), the technology at the failure (the Failure Technology, else the technology of
 # the call or the technologies it used) and its RSRP and SINR (those of NR when it failed in NR alone, else those of LTE,
 # the anchor, each one else the other; of each technology the most precise one measured: its Layer3 Log at the failure,
-# else the Ericsson RCA before the failure, else the average of the CDR), the radio measured (LTE and NR, by their RSRP or SINR) and the share of the
+# else the Logs RCA before the failure, else the average of the CDR), the radio measured (LTE and NR, by their RSRP or SINR) and the share of the
 # resource blocks of the primary carrier the call used.
 DERIVED_INPUTS = ('failure_text', 'signalling_events', 'radio_technology', 'radio_rsrp', 'radio_sinr', 'radio_measured', 'lte_dl_rb_share',
                   'nr_dl_rb_share', 'failed_side')
-# The radio of the side that failed and of the other side (from the Layer3 Logs and the Ericsson RCA of the call).
+# The radio of the side that failed and of the other side (from the Layer3 Logs and the Logs RCA of the call).
 SIDE_INPUTS = tuple(key for key in INPUTS if key.startswith(('side_', 'peer_')))
 # The inputs of the network around the call (ran_context) and its ping-pongs, which non_qualified_calls adds from the
 # Network Inventory and the cells of the call; a ``network_note`` names its serving and nearest sites for the evidence.
@@ -211,15 +211,15 @@ NUMBER_SOURCES = frozenset(('lte_dl_rbs', 'lte_dl_bandwidth', 'nr_dl_rbs', 'nr_d
 # ``l3_note`` tells what its log shows before the failure, for the evidence.
 L3_INPUTS = tuple(key for key in INPUTS if key.startswith('l3_'))
 L3_NOTE = 'l3_note'
-# The inputs of the Ericsson RCA imported for the call, which non_qualified_calls adds from its evidence.
+# The inputs of the Logs RCA imported for the call, which non_qualified_calls adds from its evidence.
 ERICSSON_INPUTS = tuple(key for key in INPUTS if key.startswith('eri_'))
 # Where the radio at the failure is read, the most precise first: (source, RSRP and SINR input of a technology).
-RADIO_SOURCES = (('Layer3 Log, at the failure', 'l3_{tech}_{measure}_end'), ('Ericsson RCA, before the failure', 'eri_{tech}_{measure}'),
+RADIO_SOURCES = (('Layer3 Log, at the failure', 'l3_{tech}_{measure}_end'), ('Logs RCA, before the failure', 'eri_{tech}_{measure}'),
                  ('CDR, call average', '{tech}_{measure}'))
-# The radio of each side of the call (A, B), which the Layer3 Logs (a session per UE) and the Ericsson RCA ("A: … | B: …")
+# The radio of each side of the call (A, B), which the Layer3 Logs (a session per UE) and the Logs RCA ("A: … | B: …")
 # give apart: {side: {lte_rsrp, lte_sinr, nr_rsrp, nr_sinr, tx_power}}. The radio at the failure is read from the side
 # that failed (Failure Side, MO = A and MT = B), and the evidence shows each side on its own.
-SIDE_SOURCES = (('Layer3 Log, at the failure', 'l3_sides'), ('Ericsson RCA, before the failure', 'eri_sides'))
+SIDE_SOURCES = (('Layer3 Log, at the failure', 'l3_sides'), ('Logs RCA, before the failure', 'eri_sides'))
 SIDES = ('A', 'B')
 _SIDE_NAMES = {'a': 'A', 'mo': 'A', 'b': 'B', 'mt': 'B'}
 # The inputs read from the CDR (the profile lists their columns).
@@ -241,7 +241,7 @@ _NR = (('radio_technology', 'contains', '5g, nr'), ('radio_technology', 'not_con
 _LEGACY = (('radio_technology', 'contains', '2g, 3g, gsm, umts, wcdma'), ('radio_technology', 'not_contains', '4g, lte, 5g, nr'))
 _MEASURED = ('radio_measured', 'not_empty', '')
 
-# What the radio of a side of the call measured at the failure (Layer3 Log, else Ericsson RCA) tells, the most specific first:
+# What the radio of a side of the call measured at the failure (Layer3 Log, else Logs RCA) tells, the most specific first:
 # weak coverage, a stronger neighbour it did not hand over to, a neighbour as strong as the PCell with a low SINR (no
 # dominant cell), a low SINR without one (interference) and the UE at high power (uplink). It comes before the causes
 # the provider names (IMSI, TAU, QCI1, SIP, paging…), which a radio this poor can bring about, after the device and the
@@ -771,7 +771,7 @@ ADDED_RULES = {
     4: ('l3-no-measurements', 'l3-scg-failure-coverage', 'l3-reestablishment-coverage', 'l3-missing-handover', 'l3-lte-coverage',
         'l3-nr-coverage', 'l3-uplink', 'l3-lte-interference', 'l3-nr-interference', 'l3-scg-failure', 'l3-reestablishment',
         'l3-lte-bler', 'l3-nr-bler'),
-    # The radio of the failed side and of the other side (Layer3 Logs and Ericsson RCA).
+    # The radio of the failed side and of the other side (Layer3 Logs and Logs RCA).
     8: tuple(key for key in SIDE_RULE_KEYS if not key.endswith('-weak-coverage')),
     # A weak signal with a low SINR is coverage, before the lack of dominant cell and the interference.
     9: tuple(key for key in SIDE_RULE_KEYS if key.endswith('-weak-coverage')),
@@ -1142,7 +1142,7 @@ _NUMBER = r'-?\d+(?:[.,]\d+)?'
 _AVERAGES = re.compile(
     rf'\(([^()]{{1,20}})\)\s*Mean RSRP,\s*Mean SINR,\s*%RSRP\s*<=\s*({_NUMBER})\s*dBm,\s*%SINR\s*<=\s*({_NUMBER})\s*dB\s*:\s*'
     rf'({_NUMBER})\s*dBm\s+({_NUMBER})\s*dB(?:\s+({_NUMBER})\s*%)?(?:\s+({_NUMBER})\s*%)?', re.IGNORECASE)
-# The radio of the PCell the Ericsson RCA writes in its evidence, by side ("A: … | B: …"):
+# The radio of the PCell the Logs RCA writes in its evidence, by side ("A: … | B: …"):
 # "LTE PCell RSRP=-82.8 dBm, SINR=5.2375, TxPower=-13.0; none of the … conditions matched."
 _ERICSSON_PCELL = re.compile(r'\b(LTE|NR) PCell RSRP\s*=\s*(-?\d+(?:\.\d+)?)', re.IGNORECASE)
 _ERICSSON_VALUE = {'sinr': re.compile(r'\bSINR\s*=\s*(-?\d+(?:\.\d+)?)'), 'tx_power': re.compile(r'\bTxPower\s*=\s*(-?\d+(?:\.\d+)?)'),
@@ -1165,7 +1165,7 @@ def provider_averages(text: Any) -> list[dict[str, Any]]:
 
 
 def ericsson_inputs(evidence: Any) -> dict[str, Any]:
-    """The radio the Ericsson RCA measured before the failure, from its evidence: the RSRP and SINR of the LTE and NR
+    """The radio the Logs RCA measured before the failure, from its evidence: the RSRP and SINR of the LTE and NR
     PCell, the UE transmit power and how far a neighbour was above the PCell, the worst of its sides (the lowest RSRP and
     SINR, the highest power and neighbour), and in ``eri_sides`` those of each side it names (A, B)."""
     found: dict[str, list[float]] = {}
@@ -1211,9 +1211,9 @@ def failed_side(call: Any, inputs: dict[str, Any]) -> str:
 
 
 # The values of the radio of a side (SIDE_INPUTS without their prefix), the inputs of the worst of the sides of the call
-# that stand for each one when the side that failed is unknown (Layer3 Log, Ericsson RCA) and whether the highest is the
+# that stand for each one when the side that failed is unknown (Layer3 Log, Logs RCA) and whether the highest is the
 # worst. The strongest neighbour is the highest the sources found (the log measures the channel of the PCell, the
-# Ericsson RCA the other frequencies too).
+# Logs RCA the other frequencies too).
 _SIDE_VALUES = {
     'lte_rsrp': (('l3_lte_rsrp_end', 'eri_lte_rsrp'), False), 'lte_sinr': (('l3_lte_sinr_end', 'eri_lte_sinr'), False),
     'nr_rsrp': (('l3_nr_rsrp_end', 'eri_nr_rsrp'), False), 'nr_sinr': (('l3_nr_sinr_end', 'eri_nr_sinr'), False),
@@ -1224,7 +1224,7 @@ _SIDE_VALUES = {
 
 def side_value(inputs: dict[str, Any], side: str, key: str) -> tuple[float | None, str]:
     """A value of the radio of one side of the call (``side`` A or B), or of the worst of its sides (``side`` empty),
-    from the Layer3 Log, else the Ericsson RCA, with where it was read."""
+    from the Layer3 Log, else the Logs RCA, with where it was read."""
     aggregated, highest = _SIDE_VALUES[key]
     pick = max if highest else min
     if key.endswith('neighbour_delta'):
@@ -1313,13 +1313,13 @@ def _side_text(values: dict[str, Any], logged: bool) -> str:
         if delta is not None:
             parts.append(f"strongest {technology.upper()} neighbour {_measure(abs(delta), 'dB')} "
                          f"{'above' if delta >= 0 else 'below'} the PCell")
-    # A finding each, as the Ericsson RCA separates them: the page shows them as bullets.
+    # A finding each, as the Logs RCA separates them: the page shows them as bullets.
     return '; '.join(parts)
 
 
 def radio_line(inputs: dict[str, Any], failed: str = '') -> str:
     """The radio before the failure from each source that measured it, a line each, the most precise first: the Layer3
-    Log of the call at the failure and the Ericsson RCA (its logs before the failure); empty when only the averages of
+    Log of the call at the failure and the Logs RCA (its logs before the failure); empty when only the averages of
     the CDR have it. With both sides of the call measured, each side on its own ("A (failed side): … | B: …")."""
     lines = []
     for (source, template), (_source, key) in zip(RADIO_SOURCES[:2], SIDE_SOURCES):
@@ -1338,7 +1338,7 @@ def radio_line(inputs: dict[str, Any], failed: str = '') -> str:
                 parts.append(f"{technology.upper()} PCell {', '.join(values)}")
         if parts:
             power = _number(inputs.get('l3_tx_max' if logged else 'eri_tx_power'))
-            # The log gives the highest UE Tx Power of its last seconds, the Ericsson RCA that of its window.
+            # The log gives the highest UE Tx Power of its last seconds, the Logs RCA that of its window.
             power_text = f", UE Tx Power{' (maximum)' if logged else ''} {_measure(power, 'dBm')}" if power is not None else ''
             lines.append(f"Radio ({source}): {' · '.join(parts)}{power_text}")
     return '\n'.join(lines)
@@ -1540,7 +1540,7 @@ def evaluate(compiled: list[dict[str, Any]], call: Any, inputs: dict[str, Any]) 
             rule = entry['rule']
             read = {condition['input'] for condition, _kind, _value in entry['conditions']}
             # A line each: what held, the provider's description when the rule read it, the radio before the failure from
-            # the most precise source (Layer3 Log, else Ericsson RCA), the averages of the call, the sites a rule of the
+            # the most precise source (Layer3 Log, else Logs RCA), the averages of the call, the sites a rule of the
             # network around the call read and what the Layer3 Logs show before the failure when the rule read them.
             lines = ['; '.join(held) if held else 'No earlier rule explains the failure.']
             # The provider's description also when the radio of a side explains the failure it reports.
@@ -1558,7 +1558,7 @@ def evaluate(compiled: list[dict[str, Any]], call: Any, inputs: dict[str, Any]) 
             body = '\n'.join(line for line in lines if line)
             evidence = f"{body[:max(MAX_EVIDENCE - len(tail) - 1, 0)]}\n{tail}"[:MAX_EVIDENCE]
             # The technology of the rule, else that of the radio measured at the failure (the RSRP the rules read: of the
-            # Layer3 Log, the Ericsson RCA or the CDR), else the most recent one the call failed in.
+            # Layer3 Log, the Logs RCA or the CDR), else the most recent one the call failed in.
             technology = entry.get('technology')
             if not technology and value_of('radio_rsrp') is not None:
                 technology = canonical_technology(sources.get('radio_rsrp', '').split(',')[0])

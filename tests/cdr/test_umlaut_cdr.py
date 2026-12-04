@@ -309,7 +309,7 @@ def test_non_qualified_calls_name_the_provider_of_the_cdrs(client):
     assert nq.source_labels(core.repository)['netcheck'] == 'Umlaut RCA'
     page = client.get('/non-qualified-calls').text
     assert 'whose Umlaut qualifier is NOT QUALIFIED' in page and '>Umlaut RCA</button>' in page
-    assert 'decided from the DT Analyzer RCA, Umlaut RCA, the Ericsson RCA' in page and 'Umlaut CDRs bring no RCA of their own' in page
+    assert 'decided from the DT Analyzer RCA, Umlaut RCA, the Logs RCA' in page and 'Umlaut CDRs bring no RCA of their own' in page
     # Umlaut calls have no JOIN_ID to find them by.
     assert '<label class="nq-join-search" data-nq-join-search hidden>' in page
     nq.ensure_nq_tables(core.repository)

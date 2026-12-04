@@ -621,7 +621,7 @@ def technology_panel(stats: dict[str, Any]) -> BytesIO:
 
 
 # The source of the root causes counted, named in the titles unless it is the decision of the analysts.
-ROOT_SOURCE_TITLES = {'netcheck': 'NetCheck RCA', 'script': 'Ericsson RCA', 'dta': 'DT Analyzer RCA', 'analysts': 'Analysts'}
+ROOT_SOURCE_TITLES = {'netcheck': 'NetCheck RCA', 'script': 'Logs RCA', 'dta': 'DT Analyzer RCA', 'analysts': 'Analysts'}
 
 
 @dataclass(frozen=True)
@@ -1286,7 +1286,7 @@ def _category_lines(groups: list[dict[str, Any]], unnamed: str) -> list[Line]:
 
 
 def rca_insight_panels(insights: dict[str, Any]) -> list[tuple[str | SlideTitle, BytesIO]]:
-    """The root cause sources compared as in the page (the DT Analyzer RCA, the NetCheck RCA, the Ericsson RCA and
+    """The root cause sources compared as in the page (the DT Analyzer RCA, the NetCheck RCA, the Logs RCA and
     the analysts): the root domains and catalog categories of each source under the calls each one covers, then its own
     categories and causes under how each RCA agrees with the analysts and with the other RCAs."""
     coverage = insights.get('coverage') or {}
@@ -1315,12 +1315,12 @@ def rca_insight_panels(insights: dict[str, Any]) -> list[tuple[str | SlideTitle,
     # analysts and with the other RCAs.
     coverage_cards = [
         ('Calls', _number(total), 'Selected Non-Qualified Calls', 'total'), covered('DT Analyzer RCA', 'dta', '#8e24aa'),
-        covered(provider_rca, 'netcheck', 'attended'), covered('Ericsson RCA', 'script', 'team'), covered('Selected Cause', 'selected', 'closed'),
+        covered(provider_rca, 'netcheck', 'attended'), covered('Logs RCA', 'script', 'team'), covered('Selected Cause', 'selected', 'closed'),
     ]
     agreement_cards = [
         rate('Selected Cause', 'DT Analyzer RCA', 'selected_dta', 'commented'), rate('Selected Cause', provider_rca, 'selected_netcheck', 'commented'),
-        rate('Selected Cause', 'Ericsson RCA', 'selected_script', 'commented'), rate('DT Analyzer RCA', provider_rca, 'netcheck_dta', 'open'),
-        rate('DT Analyzer RCA', 'Ericsson RCA', 'script_dta', 'open'), rate(provider_rca, 'Ericsson RCA', 'netcheck_script', 'open'),
+        rate('Selected Cause', 'Logs RCA', 'selected_script', 'commented'), rate('DT Analyzer RCA', provider_rca, 'netcheck_dta', 'open'),
+        rate('DT Analyzer RCA', 'Logs RCA', 'script_dta', 'open'), rate(provider_rca, 'Logs RCA', 'netcheck_script', 'open'),
     ]
 
     domains = insights.get('domains') or {}
@@ -1340,7 +1340,7 @@ def rca_insight_panels(insights: dict[str, Any]) -> list[tuple[str | SlideTitle,
              ('The root domains it finds from the data of the CDR', 'The Root Categories it finds from the data of the CDR')),
             (provider_rca, 'netcheck', 'No catalog category',
              ('Its categories translated onto the root domains of the catalog', 'Its categories translated onto the Root Cause Catalog')),
-            ('Ericsson RCA', 'script', 'No catalog category',
+            ('Logs RCA', 'script', 'No catalog category',
              ('Its categories translated onto the root domains of the catalog', 'Its categories translated onto the Root Cause Catalog')),
             ('Selected', 'selected', 'No category',
              ('The root domain of the category the analysts chose', 'The Root Category the analysts chose')))):
@@ -1357,7 +1357,7 @@ def rca_insight_panels(insights: dict[str, Any]) -> list[tuple[str | SlideTitle,
     # (Titled as the cards above them: the source → Root Cause, and Selected Root Cause.)
     for index, (title, note, source) in enumerate((('DT Analyzer RCA → Root Cause', 'Root Category → Root Cause it finds', 'dta'),
                                                    (f'{provider_rca} → Root Cause', 'Failure Category → Subcategory of the CDR', 'netcheck'),
-                                                   ('Ericsson RCA → Root Cause', 'Suggested Category → Cause of the Ericsson RCA', 'script'),
+                                                   ('Logs RCA → Root Cause', 'Suggested Category → Cause of the Logs RCA', 'script'),
                                                    ('Selected Root Cause', 'Root Category → Root Cause the analysts chose', 'selected'))):
         left = index * (width + gap)
         sources.card(left, top, width, sources.height - top)

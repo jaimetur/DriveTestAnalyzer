@@ -470,7 +470,7 @@ async function nqCalls(pres) {
   const slide = pres.addSlide({ masterName: 'CONTENT', sectionTitle: 'Modules' });
   heading(slide, 'NQ Calls — ', 'every failure, followed to closure', 'The NQ Analysis Center: one shared follow-up of every call and test that did not complete');
   const cards = [[STATS.nqExact, `NQ calls in ${plural(FIGURES.campaigns, 'campaign')}`], [STATS.tracked, 'calls with their follow-up'],
-    [STATS.rca, 'Ericsson RCA results imported'], [STATS.comments, 'analyst comments and decisions']];
+    [STATS.rca, 'Logs RCA results imported'], [STATS.comments, 'analyst comments and decisions']];
   for (const [index, [value, label]] of cards.entries()) {
     const x = 0.6 + index * 3.09;
     shape(slide, pres.shapes.ROUNDED_RECTANGLE, { x, y: 1.75, w: 2.85, h: 1.3, rectRadius: 0.12, fill: { color: K.tint }, line: { color: K.tint, width: 0 } });
@@ -478,7 +478,7 @@ async function nqCalls(pres) {
     text(slide, label, { x: x + 0.25, y: 2.52, w: 2.45, h: 0.38, fontSize: 12, color: K.grey });
   }
   // The four sources of the root cause, the DT Analyzer RCA first as in the NQ Analysis Center.
-  const sources = [['TbBrain', 'DT Analyzer RCA'], ['TbFileAnalytics', 'NetCheck RCA'], ['TbBuildingBroadcastTower', 'Ericsson RCA'],
+  const sources = [['TbBrain', 'DT Analyzer RCA'], ['TbFileAnalytics', 'NetCheck RCA'], ['TbBuildingBroadcastTower', 'Logs RCA'],
     ['TbUsersGroup', 'Analysts']];
   for (const [index, [name, label]] of sources.entries()) {
     const y = 3.3 + index * 0.53;
@@ -518,7 +518,7 @@ async function nqCalls(pres) {
   slide.addNotes(`Every Voice, Speech and Data CDR is indexed in the background: ${STATS.nqExact} Non-Qualified calls in `
     + `${plural(FIGURES.campaigns, 'campaign')} of ${STATS.where}, out of ${compact(FIGURES.nq_calls_total)} calls and tests. Each call`
     + ' keeps its follow-up by its NetCheck JOIN_ID through six sections; the root cause comes from '
-    + 'the DT Analyzer RCA, the NetCheck RCA, the Ericsson RCA and the analysts; status, team and analyst follow rules or are set by hand.');
+    + 'the DT Analyzer RCA, the NetCheck RCA, the Logs RCA and the analysts; status, team and analyst follow rules or are set by hand.');
 }
 
 async function networkInsights(pres, files) {
@@ -1066,7 +1066,7 @@ async function solutionArchitecture(pres, sectionTitle = 'Platform') {
     ['TbArrowsShuffle', 'E07800', 'Multivendor Mapping', 'The Vendor of every cell'],
     ['TbPolygon', '8C60A8', 'Geospatial', 'Regions, Clusters & Vendor areas: GeoJSON or shapefile'],
     ['TbTimeline', '0E7490', 'Layer3 Logs', 'Parsed drive-test logs of each campaign, CSV or ZIP'],
-    ['TbReportSearch', '9A7B14', 'Ericsson RCA results', 'Output of the Ericsson RCA script, by JOIN_ID'],
+    ['TbReportSearch', '9A7B14', 'Logs RCA results', 'Output of the Logs RCA script, by JOIN_ID'],
   ];
   for (const index of inputs.keys()) wire(slide, pres, 466, 324 + index * 108, 494, 324 + index * 108, { head: false });
   wire(slide, pres, 494, 324, 494, 864, { head: false });
@@ -1122,7 +1122,7 @@ async function solutionArchitecture(pres, sectionTitle = 'Platform') {
   shape(slide, pres.shapes.LINE, { x: px(1660), y: px(1016), w: px(34), h: 0, line: { color: K.grey2, width: 1.25, dashType: 'dash' } });
   pxNote(slide, 'Outside the server', 1702, 1006, 140, 22);
   slide.addNotes('The teams upload in the browser the CDRs of every campaign, the Network Inventories, the Multivendor Mapping, '
-    + 'the Geospatial polygons, the Layer3 Logs and the results of the Ericsson RCA script. On the server, a Docker container on '
+    + 'the Geospatial polygons, the Layer3 Logs and the results of the Logs RCA script. On the server, a Docker container on '
     + 'AWS, the dataset worker processes each upload (campaign, NR Mode, Operator, Vendor, Region, Cluster and the Auto-calculated '
     + 'fields) into the store of its workspace: a SQLite database, with the rows of the CDRs in a Parquet copy that every module '
     + 'reads with DuckDB. The analysis modules, the DT Analyzer RCA of the NQ calls among them, read that store; background '
@@ -1182,7 +1182,7 @@ async function rcaArchitecture(pres, sectionTitle = 'DT Analyzer RCA') {
   // The other sources and the recommendation, which the engine feeds and learns from.
   const sources = [
     [K.deep, 'Provider RCA', 'NetCheck classification, category and subcategory', false],
-    ['9A7B14', 'Ericsson RCA', 'Script outside the tool: CSV or Excel imported by JOIN_ID', true],
+    ['9A7B14', 'Logs RCA', 'Script outside the tool: CSV or Excel imported by JOIN_ID', true],
     ['0C9B5B', 'Analysts', 'Their earlier decisions and the comments of the call', false],
   ];
   for (const [index, [color, title, desc, outside]] of sources.entries()) {
@@ -1202,7 +1202,7 @@ async function rcaArchitecture(pres, sectionTitle = 'DT Analyzer RCA') {
   text(slide, 'Selected Cause', { x: px(1106), y: px(488), w: px(700), h: px(48), fontSize: 18, bold: true, color: K.black, valign: 'middle' });
   text(slide, 'The category and cause most sources agree on, by their weight; the analyst confirms or changes it.', { x: px(1106), y: px(540), w: px(700), h: px(56),
     fontSize: 9.5, color: K.grey, valign: 'top' });
-  const weights = [[['DT Analyzer RCA · 2', 192, true], ['Provider RCA · 3', 163], ['Earlier decisions · 3', 188]], [['Ericsson RCA · 2', 166], ['Comments · 1', 141]]];
+  const weights = [[['DT Analyzer RCA · 2', 192, true], ['Provider RCA · 3', 163], ['Earlier decisions · 3', 188]], [['Logs RCA · 2', 166], ['Comments · 1', 141]]];
   for (const [row, chips] of weights.entries()) {
     let x = 1108;
     for (const [label, w, own] of chips) {
@@ -1236,7 +1236,7 @@ async function rcaArchitecture(pres, sectionTitle = 'DT Analyzer RCA') {
     + '(the inter-site distance, the nearest site, PCI collisions and cells out of service) and, when its campaign has them, the '
     + 'Layer3 Logs add its session. The rules of the workspace, 77 by default, are tried in order and the first enabled rule of '
     + 'the service of the call whose conditions hold gives its root domain, Root Category and Root Cause on the Root Cause Catalog, '
-    + 'with the evidence. Its result joins the RCA of the provider, the Ericsson RCA imported by JOIN_ID and the earlier decisions '
+    + 'with the evidence. Its result joins the RCA of the provider, the Logs RCA imported by JOIN_ID and the earlier decisions '
     + 'and comments of the analysts in the recommendation of the Selected Cause, weighted, and when Learn from the decisions of '
     + 'the analysts is on it learns from them. It runs when CDRs are indexed, when the rules, the Root Cause Catalog or the Network '
     + 'Inventory change, and for the calls of a campaign whose Layer3 Logs are imported or deleted; the NQ Calls page, the exports, '
