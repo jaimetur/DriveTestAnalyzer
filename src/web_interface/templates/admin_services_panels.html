@@ -397,7 +397,7 @@
   const panel = document.querySelector('[data-logs-rca]');
   const mode = panel?.querySelector('[data-logs-rca-mode]');
   if (!mode) return;
-  const show = () => panel.querySelectorAll('[data-logs-rca-show]').forEach((node) => { node.hidden = node.dataset.logsRcaShow !== mode.value; });
+  const show = () => panel.querySelectorAll('[data-logs-rca-show]').forEach((node) => { const off = node.dataset.logsRcaShow !== mode.value; node.hidden = off; node.style.display = off ? 'none' : ''; });
   mode.addEventListener('change', show);
   show();
   const button = panel.querySelector('[data-logs-rca-test]');
