@@ -2635,34 +2635,6 @@ if (typeof module !== 'undefined' && module.exports) module.exports = globalThis
   profileSelect?.addEventListener('change', () => selectProfile(profileSelect.value));
   profileActions.forEach((button) => button.addEventListener('click', () => runProfileAction(button.dataset.scoringProfileAction)));
 
-  const movePriorityRow = (row, targetIndex) => {
-    const rows = Array.from(priorityRows.querySelectorAll('tr[data-kpi-code]'));
-    const currentIndex = rows.indexOf(row);
-    if (targetIndex === undefined || targetIndex < 0 || targetIndex >= rows.length || targetIndex === currentIndex) return;
-    priorityRows.insertBefore(row, rows[targetIndex + (targetIndex > currentIndex ? 1 : 0)] || null);
-    refreshPriorityButtons();
-    priorityDirty = true;
-    setStatus(priorityStatus, 'Unsaved GAP KPI priority changes.');
-  };
-
-  const applyPriorityPosition = (editor) => {
-    const input = editor.querySelector('[data-priority-position-input]');
-    const error = editor.querySelector('[data-priority-position-error]');
-    const count = priorityRows.querySelectorAll('tr[data-kpi-code]').length;
-    const value = input.value.trim();
-    if (!/^[1-9]\d*$/.test(value) || Number(value) > count) {
-      error.textContent = `Enter a whole number from 1 to ${count}.`;
-      input.setAttribute('aria-invalid', 'true');
-      input.focus();
-      return;
-    }
-    const row = editor.closest('tr[data-kpi-code]');
-    const positionButton = row.querySelector('[data-priority-move="position"]');
-    editor.remove();
-    movePriorityRow(row, Number(value) - 1);
-    positionButton.focus();
-  };
-
   exclusionAdd?.addEventListener('click', () => {
     if (!configuration) return;
     exclusionRules().push({kpis: [], from: '', to: '', reason: '', enabled: true});
@@ -2703,6 +2675,34 @@ if (typeof module !== 'undefined' && module.exports) module.exports = globalThis
     renderExclusionRows();
     markExclusionsDirty();
   });
+
+  const movePriorityRow = (row, targetIndex) => {
+    const rows = Array.from(priorityRows.querySelectorAll('tr[data-kpi-code]'));
+    const currentIndex = rows.indexOf(row);
+    if (targetIndex === undefined || targetIndex < 0 || targetIndex >= rows.length || targetIndex === currentIndex) return;
+    priorityRows.insertBefore(row, rows[targetIndex + (targetIndex > currentIndex ? 1 : 0)] || null);
+    refreshPriorityButtons();
+    priorityDirty = true;
+    setStatus(priorityStatus, 'Unsaved GAP KPI priority changes.');
+  };
+
+  const applyPriorityPosition = (editor) => {
+    const input = editor.querySelector('[data-priority-position-input]');
+    const error = editor.querySelector('[data-priority-position-error]');
+    const count = priorityRows.querySelectorAll('tr[data-kpi-code]').length;
+    const value = input.value.trim();
+    if (!/^[1-9]\d*$/.test(value) || Number(value) > count) {
+      error.textContent = `Enter a whole number from 1 to ${count}.`;
+      input.setAttribute('aria-invalid', 'true');
+      input.focus();
+      return;
+    }
+    const row = editor.closest('tr[data-kpi-code]');
+    const positionButton = row.querySelector('[data-priority-move="position"]');
+    editor.remove();
+    movePriorityRow(row, Number(value) - 1);
+    positionButton.focus();
+  };
 
   priorityForm.addEventListener('click', (event) => {
     const applyButton = event.target.closest('[data-priority-position-apply]');

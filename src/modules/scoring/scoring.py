@@ -1264,9 +1264,9 @@ def _totals(rows: list[dict], keys: list[str], configuration: dict) -> list[dict
 
     # The KPIs left without tests in the environments with results of each group (without its environment), for the
     # maximum of its environments without results.
-    environment_index = keys.index('environment')
+    environment_index = keys.index('environment') if 'environment' in keys else len(keys)
     excluded_codes: dict[tuple, set[str]] = {}
-    for group, members in grouped.items():
+    for group, members in (grouped.items() if moved else ()):
         for member in members:
             if member.get(EXCLUDED_FLAG):
                 excluded_codes.setdefault(group[:environment_index] + group[environment_index + 1:], set()).add(

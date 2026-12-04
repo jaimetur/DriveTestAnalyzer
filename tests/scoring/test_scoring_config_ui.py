@@ -572,8 +572,9 @@ def test_methodology_layout_uses_one_form_and_shared_save_buttons():
     assert not tree.xpath('//details[@id="scoring-kpi-configuration"]')
     assert not tree.xpath('//*[@class and contains(@class, "scoring-config-methodology-group")]')
     buttons = form.xpath('.//button[@data-scoring-kpi-save]')
-    assert len(buttons) == 3
-    assert [button.text_content().strip() for button in buttons] == ['Save Methodology'] * 3
+    # (The toolbar, Methodology Environments, GAP priority and Excluded KPIs.)
+    assert len(buttons) == 4
+    assert [button.text_content().strip() for button in buttons] == ['Save Methodology'] * 4
     assert all(button.get('type') == 'submit' and form in button.iterancestors() for button in buttons)
     assert len(form.xpath('.//*[@data-scoring-kpi-status]')) == 1
     status = form.xpath('.//*[@data-scoring-kpi-status]')[0]
