@@ -485,9 +485,9 @@
               {% endif %}
               {% if dataset.dataset_kind == 'smart_orchestrator_exports' and dataset.so_exports %}
               {% set export = dataset.so_exports %}
-              <div class="queue-ca-summary"><span class="queue-vendor-source" title="Log files and days of the sessions of these exports">{{ '{:,}'.format(export.log_files or 0) }} log files{% if export.first %} · {{ export.first }}{% if export.last and export.last != export.first %} – {{ export.last }}{% endif %}{% endif %}</span>{% if export.operators %}<span class="queue-vendor-source" title="Operators of its sessions">{{ export.operators | join(', ') }}</span>{% endif %}<span class="queue-vendor-source" title="Radio sources in the ZIP">{{ (export.sources or []) | length }} of 6 sources</span>{% if export.cdrs is defined %}{% if export.cdrs %}<span class="queue-vendor-source" title="The Data CDRs whose log files these exports have: they were enriched on their own">Enriches {% for match in export.cdrs %}{{ match.file_name }} ({{ '{:,}'.format(match.log_files) }} of {{ '{:,}'.format(match.cdr_log_files) }} log files){% if not loop.last %}, {% endif %}{% endfor %}</span>{% if export.enrichment_id %}<a class="queue-vendor-source" href="/workspace/preview/{{ export.enrichment_id }}" target="_blank" rel="noopener" title="Preview the Smart Orchestrator Logs made from these exports: every SO_ field of each second">Open its Smart Orchestrator Logs</a>{% endif %}{% else %}<span class="queue-vendor-source" title="No ready Data CDR of this workspace has their log files">No Data CDR of this workspace has their log files</span>{% endif %}{% endif %}</div>
+              <div class="queue-ca-summary"><span class="queue-vendor-source" title="Log files and days of the sessions of these exports">{{ '{:,}'.format(export.log_files or 0) }} log files{% if export.first %} · {{ export.first }}{% if export.last and export.last != export.first %} – {{ export.last }}{% endif %}{% endif %}</span>{% if export.operators %}<span class="queue-vendor-source" title="Operators of its sessions">{{ export.operators | join(', ') }}</span>{% endif %}<span class="queue-vendor-source" title="Radio sources in the ZIP">{{ (export.sources or []) | length }} of 6 sources</span>{% if export.cdrs is defined %}{% if export.cdrs %}<span class="queue-vendor-source" title="The Data CDRs whose log files these exports have: they were enriched on their own">Enriches {% for match in export.cdrs %}{{ match.file_name }} ({{ '{:,}'.format(match.log_files) }} of {{ '{:,}'.format(match.cdr_log_files) }} log files){% if not loop.last %}, {% endif %}{% endfor %}</span>{% else %}<span class="queue-vendor-source" title="No ready Data CDR of this workspace has their log files">No Data CDR of this workspace has their log files</span>{% endif %}{% endif %}</div>
               {% endif %}
-              {% if dataset.dataset_kind == 'smart_orchestrator' and dataset.so %}
+              {% if dataset.dataset_kind in ['smart_orchestrator', 'smart_orchestrator_exports'] and dataset.so %}
               <div class="queue-ca-summary"><span class="queue-vendor-source" title="Seconds of radio logs and CDR tests (JOIN_IDs) they belong to">{{ '{:,}'.format(dataset.so.seconds_kept or 0) }} seconds · {{ '{:,}'.format(dataset.so.cdr_tests_enriched or 0) }} of {{ '{:,}'.format(dataset.so.cdr_tests or 0) }} tests</span><span class="queue-vendor-source" title="The connection and database of Smart Orchestrator it was read from">{{ dataset.so.connection }} · {{ dataset.so.database }}</span></div>
               {% endif %}
               {% if dataset.dataset_kind == 'ca_appendix' and dataset.ca %}
@@ -834,8 +834,8 @@
       <div class="workspace-dataset-tab-panel" id="workspace-tab-test-enrichment" role="tabpanel" aria-labelledby="workspace-tab-button-test-enrichment" data-workspace-tab-panel="test-enrichment" hidden>
       {{ type_filter('test-enrichment') }}
       {# How many CDR tests each source enriches. #}
-      {% set strip_so_tests = so_datasets | map(attribute='so') | select | map(attribute='cdr_tests_enriched') | select | sum %}
-      {% set strip_so_failed = so_datasets | selectattr('status', 'equalto', 'failed') | list | length %}
+      {% set strip_so_tests = (so_datasets + so_exports_datasets) | map(attribute='so') | select | map(attribute='cdr_tests_enriched') | select | sum %}
+      {% set strip_so_failed = (so_datasets + so_exports_datasets) | selectattr('status', 'equalto', 'failed') | list | length %}
       {% set strip_l3_sessions = l3_datasets | map(attribute='l3') | select | map(attribute='sessions') | select | sum %}
       {% set strip_l3_campaigns = l3_datasets | map(attribute='campaign_key') | select | unique | list | length %}
       <div class="enrichment-coverage" aria-label="Coverage of each enrichment">
@@ -873,8 +873,8 @@
           </table>
         </div>
       </section>
-      {% set so_seconds = so_datasets | map(attribute='so') | map(attribute='seconds_kept') | select | sum %}
-      {% set so_tests = so_datasets | map(attribute='so') | map(attribute='cdr_tests_enriched') | select | sum %}
+      {% set so_seconds = (so_datasets + so_exports_datasets) | map(attribute='so') | map(attribute='seconds_kept') | select | sum %}
+      {% set so_tests = (so_datasets + so_exports_datasets) | map(attribute='so') | map(attribute='cdr_tests_enriched') | select | sum %}
       {% set so_connections = smart_orchestrator_connections | default([]) %}
       <section class="dataset-card dataset-card-compact dataset-card-smart-orchestrator" id="smart-orchestrator-logs" data-dataset-card="smart-orchestrator">
         <header class="dataset-card-head">

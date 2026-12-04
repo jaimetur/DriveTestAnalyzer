@@ -85,7 +85,7 @@ def test_uploaded_exports_are_kept_as_parquet_with_their_log_files_and_days_and_
     assert '<option value="LTE_DL" selected>' in preview and 'NetPDSCHThroughput' in preview and 'BM2 EE UK Data' in preview
 
 
-def test_enrich_with_smart_orchestrator_from_uploaded_exports(client, tmp_path, monkeypatch):
+def test_enrich_with_smart_orchestrator_from_uploaded_exports_keeps_the_seconds_in_the_exports(client, tmp_path, monkeypatch):
     login(client)
     export = upload(client, export_zip(tmp_path / 'Merged.zip'))
     cdr_id = data_cdr(tmp_path)
@@ -93,12 +93,18 @@ def test_enrich_with_smart_orchestrator_from_uploaded_exports(client, tmp_path, 
     started = client.post('/workspace/smart-orchestrator/enrich', data={'cdr_ids': [str(cdr_id)], 'profile_id': f'exports:{export["id"]}'},
                           follow_redirects=False)
     assert 'workspace_notice=' in started.headers['location']
-    dataset = next(row for row in core.repository.list_datasets() if row['dataset_kind'] == logs.KIND)
-    assert dataset['status'] == 'ready', dataset['last_error']
-    assert dataset['file_name'] == 'Smart Orchestrator Logs · 2026-Q2 · Merged' and dataset['row_count'] == 3
+    # One dataset: the exports, with the seconds of the CDR tests (no other row in Workspace).
+    assert not [row for row in core.repository.list_datasets() if row['dataset_kind'] == logs.KIND]
+    dataset = core.repository.get_dataset(export['id'])
+    assert dataset['status'] == 'ready' and dataset['dataset_kind'] == exports.KIND, dataset['last_error']
+    assert dataset['row_count'] == 3 and json.loads(dataset['summary_json'])['so']['cdr_ids'] == [cdr_id]
     with duckdb.connect() as duck:
-        rows = duck.execute(f"SELECT * FROM read_parquet('{dataset['stored_path']}') ORDER BY SO_Time").df()
+        rows = duck.execute(f"SELECT * FROM read_parquet('{exports.seconds_path(dataset['stored_path'])}') ORDER BY SO_Time").df()
     assert rows['JOIN_ID'].tolist() == ['J1', 'J1', 'J1'] and rows['SO_Model'].iloc[0] == 'SM-S928B'
+    assert logs.ready_sources(core.repository) == [(export['id'], exports.seconds_path(dataset['stored_path']))]
+    # Its preview shows the seconds first, with every SO_ field.
+    preview = client.get(f'/workspace/preview/{export["id"]}').text
+    assert '<option value="Seconds" selected>' in preview and 'SO_LTE_NetPDSCHThroughputKbps_01' in preview
     requested = logged('smart_orchestrator_logs_requested')[0]
     assert requested['exports'] == 'Merged.zip' and 'connection' not in requested
     event = next(row for row in core.repository.list_logs() if row['action'] == 'smart_orchestrator_logs_processed')
@@ -113,7 +119,7 @@ def test_exports_of_another_campaign_say_what_they_have_and_a_zip_without_export
     cdr_id = data_cdr(tmp_path)
     run_inline(monkeypatch)
     client.post('/workspace/smart-orchestrator/enrich', data={'cdr_ids': [str(cdr_id)], 'profile_id': f'exports:{export["id"]}'})
-    failed = next(row for row in core.repository.list_datasets() if row['dataset_kind'] == logs.KIND)
+    failed = core.repository.get_dataset(export['id'])
     assert failed['status'] == 'failed'
     assert 'None of the 2 log files of the CDRs (such as f1.mf) is in the exports Other.zip (they have 2 log files of 2026-05-12 – 2026-06-02)' in failed['last_error']
     wrong = core.repository.get_dataset(wrong['id'])
@@ -147,21 +153,18 @@ def test_uploaded_exports_enrich_on_their_own_the_data_cdrs_whose_log_files_they
     assert [(item['id'], item['log_files'], item['cdr_log_files']) for item in summary['cdrs']] == [(cdr_id, 1, 2)]
     import time
     for _ in range(300):
-        made = core.repository.get_dataset(summary['enrichment_id'])
+        made = core.repository.get_dataset(export['id'])
         if made['status'] not in ('queued', 'processing'):
             break
         time.sleep(0.1)
-    assert made['dataset_kind'] == logs.KIND and made['file_name'] == 'Smart Orchestrator Logs · 2026-Q2 · Upload'
-    assert made['status'] == 'ready', made['last_error']
+    # The seconds are kept in the exports themselves: one row in Workspace.
+    assert summary['enrichment_id'] == export['id'] and made['status'] == 'ready', made['last_error']
+    assert not [row for row in core.repository.list_datasets() if row['dataset_kind'] == logs.KIND]
     assert json.loads(made['summary_json'])['so']['cdr_ids'] == [cdr_id]
+    assert json.loads(made['summary_json'])['so_exports']['cdrs'][0]['id'] == cdr_id
     requested = logged('smart_orchestrator_logs_requested')[0]
     assert requested['automatic'] is True and requested['cdr_ids'] == [cdr_id]
     event = next(row for row in core.repository.list_logs() if row['action'] == 'smart_orchestrator_exports_matched')
     assert 'cdr-data.csv (1 log files)' in describe_app_event(event['action'], json.loads(event['details']))
-    assert 'Enriches cdr-data.csv (1 of 2 log files)' in client.get('/workspace').text
-    # Reprocessed, the exports do not make the same Smart Orchestrator Logs again.
-    from src.modules.smart_orchestrator import exports as exports_module
-    import src.DriveTestAnalyzer as app
-    app.enrich_from_uploaded_exports(core.repository, core.active_workspace.input_dir, export['id'], 'super')
-    assert sum(1 for row in core.repository.list_datasets() if row['dataset_kind'] == logs.KIND) == 1
-    _ = exports_module
+    page = client.get('/workspace').text
+    assert 'Enriches cdr-data.csv (1 of 2 log files)' in page and '3 seconds · 1 of' in page

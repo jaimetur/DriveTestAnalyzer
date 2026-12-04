@@ -700,6 +700,12 @@ _DESCRIBERS: dict[str, Callable[[Any], str]] = {
         + (f"Smart Orchestrator Exports {details.get('exports')}" if details.get('exports') else
            f"connection {details.get('connection')} · {details.get('database')}")
         + (", on their own after the upload" if details.get('automatic') else "") + ")."),
+    'dataset_exported_csv': lambda details: (
+        f"Dataset {details.get('dataset_id')} ({details.get('file')}"
+        + (f", file {details.get('source_file')}" if details.get('source_file') else '')
+        + f") exported as CSV: {details.get('rows')} rows, {details.get('columns')} columns, in {details.get('seconds_taken')} s."),
+    'dataset_csv_export_failed': lambda details: (
+        f"Dataset {details.get('dataset_id')} ({details.get('file')}) could not be exported as CSV: {details.get('error')}"),
     'smart_orchestrator_exports_matched': lambda details: (
         f"Smart Orchestrator Exports {details.get('exports')}: "
         + (f"Data CDRs with their log files: {', '.join(str(item.get('file_name')) + ' (' + str(item.get('log_files')) + ' log files)' for item in details.get('cdrs') or [])}; "

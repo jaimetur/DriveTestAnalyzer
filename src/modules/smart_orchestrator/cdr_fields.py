@@ -47,12 +47,11 @@ def store_root(database_path: Any) -> Path:
 def ready_datasets(repository: Any) -> list[dict[str, Any]]:
     """The ready datasets of Smart Orchestrator Logs with rows, newest first, with their source."""
     datasets = []
-    for row in repository.list_datasets():
-        if not logs.is_kind(row['dataset_kind']) or str(row['status'] or '') != 'ready' or not int(row['row_count'] or 0):
-            continue
-        path = Path(str(row['stored_path'] or ''))
-        if path.is_file():
-            datasets.append({'id': int(row['id']), 'path': path, 'revision': str(row['processed_at'] or '')})
+    rows = {int(row['id']): row for row in repository.list_datasets()}
+    for dataset_id, path in logs.ready_sources(repository):
+        row = rows[dataset_id]
+        if int(row['row_count'] or 0):
+            datasets.append({'id': dataset_id, 'path': path, 'revision': str(row['processed_at'] or '')})
     return sorted(datasets, key=lambda item: item['id'], reverse=True)
 
 

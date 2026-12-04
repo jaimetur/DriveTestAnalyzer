@@ -2695,6 +2695,9 @@ th { color: var(--muted); font-weight: 600; position: sticky; top: 0; background
 .workspace-dataset-tab-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; margin-left: auto; box-shadow: 0 0 0 3px #fff; }
 .workspace-dataset-tab-dot.is-failed { background: var(--danger); }
 .workspace-dataset-tab-dot.is-running { background: var(--warning); }
+.preview-refresh-action { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+.preview-export-csv { display: inline-flex; align-items: center; min-height: 2.4rem; padding: .45rem 1.1rem; border-radius: 999px; background: rgba(255, 255, 255, .92); color: #10314a; font-weight: 700; text-decoration: none; }
+.preview-export-csv:hover { background: #fff; }
 .workspace-dataset-tab-tools { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: .75rem; margin: -.35rem 0 .9rem; }
 .dataset-reprocess-dialog [hidden] { display: none !important; }
 .workspace-dataset-tab-panel { display: grid; gap: 1rem; }

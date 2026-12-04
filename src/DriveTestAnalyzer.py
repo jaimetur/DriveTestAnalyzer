@@ -45,6 +45,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo, available_timezones
 
 import httpx
+import duckdb
 import pandas as pd
 
 # PROJ (pyproj, loaded by geopandas for polygons) must first be loaded by the main thread: when a
@@ -60,6 +61,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import QueryParams
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES as GZIP_DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
@@ -4221,8 +4223,9 @@ def serialize_dataset_row(row) -> dict[str, Any]:
         # The seconds, CDR tests and connection of the radio logs of Smart Orchestrator.
         item['so'] = so_logs.dataset_summary(item)
     if so_exports.is_kind(item.get('dataset_kind')):
-        # The log files, days, operators and sources of the exports of Smart Orchestrator.
+        # The log files, days, operators and sources of the exports of Smart Orchestrator, and the seconds they gave.
         item['so_exports'] = so_exports.dataset_summary(item)
+        item['so'] = so_logs.dataset_summary(item)
     if item.get('dataset_kind') == master_grid.KIND:
         # The sites, Keep sites and week of the Master Grid.
         item['master_grid'] = master_grid.dataset_summary(item)
@@ -19354,6 +19357,100 @@ def polygon_dataset_map(dataset: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# A whole dataset as CSV, from its preview: its rows where they are (a Parquet source, the columnar copy of a CDR in
+# batches of rows, or SQLite), never held whole for the large ones.
+CSV_EXPORT_BATCH_ROWS = 50_000
+
+
+def _parquet_source_of(dataset: dict[str, Any], source_sheet: str | None) -> Path | None:
+    """The Parquet file a dataset reads its rows from (Smart Orchestrator Exports: the file chosen, their seconds first)."""
+    kind = str(dataset.get('dataset_kind') or '')
+    stored = Path(str(dataset.get('stored_path') or ''))
+    if so_exports.is_kind(kind):
+        folder = so_exports.folder_of(stored)
+        names = [name for name in (so_exports.SECONDS, so_exports.SESSIONS, *so_exports.pipeline.SOURCE_NAMES)
+                 if (folder / f'{name}.parquet').is_file()]
+        name = next((item for item in names if item.casefold() == (source_sheet or '').casefold()), names[0] if names else None)
+        return folder / f'{name}.parquet' if name else None
+    if (kind in {CA_APPENDIX_KIND, L3_DT_LOGS_KIND} or so_logs.is_kind(kind) or tma_logs.is_kind(kind)) and stored.suffix.casefold() == '.parquet':
+        return stored
+    return None
+
+
+def write_dataset_csv(task_repository: Repository, dataset: dict[str, Any], target: Path, source_sheet: str | None = None) -> tuple[int, int]:
+    """Write every row and column of a dataset as CSV: (rows, columns)."""
+    from src.modules.cdr import cdr_store
+
+    dataset_id = int(dataset['id'])
+    kind = str(dataset.get('dataset_kind') or '')
+    parquet = _parquet_source_of(dataset, source_sheet)
+    if parquet is not None:
+        with duckdb.connect(config={'memory_limit': '2GB', 'preserve_insertion_order': True}) as duck:
+            columns = len(duck.execute(f'DESCRIBE SELECT * FROM read_parquet({so_logs.sql_text(parquet)})').fetchall())
+            duck.execute(f'COPY (SELECT * FROM read_parquet({so_logs.sql_text(parquet)})) TO {so_logs.sql_text(target)} (FORMAT csv, HEADER)')
+            rows = int(duck.execute(f'SELECT count(*) FROM read_parquet({so_logs.sql_text(parquet)})').fetchone()[0])
+        return rows, columns
+    if kind == master_grid.KIND:
+        frame = master_grid.preview_frame(task_repository, dataset_id, master_grid.preview_columns(), 10 ** 9)
+        frame.to_csv(target, index=False)
+        return int(len(frame)), int(len(frame.columns))
+    columns = [column for column in task_repository.list_dataset_row_columns(dataset_id)
+               if column not in {'__rowid', '__dataset_id'}]
+    if kind in CDR_DATASET_KINDS and dataset_id in cdr_store.shadow_ids(task_repository.db_path):
+        # The rows of a CDR are in its columnar copy: read in batches of row ids, written one after another.
+        parts = cdr_store.cdr_parts(cdr_store.store_root(task_repository.db_path), kind, dataset_id)
+        with duckdb.connect() as duck:
+            rowids = [int(row[0]) for row in duck.execute(
+                f'SELECT {cdr_store.ROWID} FROM read_parquet({so_logs.sql_text(parts)}) ORDER BY 1').fetchall()]
+        rows = 0
+        with target.open('w', encoding='utf-8', newline='') as handle:
+            for start in range(0, max(len(rowids), 1), CSV_EXPORT_BATCH_ROWS):
+                batch = rowids[start:start + CSV_EXPORT_BATCH_ROWS]
+                frame = cdr_store.read_cdr(task_repository.db_path, kind, dataset_id, columns, rowids=batch) if batch \
+                    else pd.DataFrame(columns=columns)
+                frame.to_csv(handle, index=False, header=start == 0)
+                rows += int(len(frame))
+        return rows, len(columns)
+    frame = task_repository.load_dataset_rows(dataset_id, columns, {})
+    frame.to_csv(target, index=False)
+    return int(len(frame)), int(len(frame.columns))
+
+
+@app.get('/workspace/preview/{dataset_id}/export.csv')
+def export_dataset_csv(dataset_id: int, source_sheet: str | None = Query(default=None),
+                       user: SessionUser = Depends(current_user)) -> Response:
+    """Every row and column of a dataset (the file chosen, for Smart Orchestrator Exports), as CSV."""
+    if not active_workspace:
+        raise HTTPException(status_code=400, detail='Open a workspace first')
+    require_workspace_access(user, active_workspace.id)
+    dataset_row = repository.get_dataset(dataset_id)
+    if not dataset_row:
+        raise HTTPException(status_code=404, detail='Dataset not found')
+    dataset = serialize_dataset_row(dataset_row)
+    if not dataset['is_ready']:
+        raise HTTPException(status_code=400, detail='Only processed datasets can be exported.')
+    task_repository = Repository(active_workspace.database_path, global_db_path=repository.global_db_path,
+                                 workspace_registry_db_path=workspace_registry.registry_path)
+    folder = Path(tempfile.mkdtemp(prefix='dataset-csv-'))
+    sheet = source_sheet if so_exports.is_kind(dataset['dataset_kind']) and source_sheet else ''
+    stem = re.sub(r'[^A-Za-z0-9._ -]+', '_', Path(str(dataset['file_name'])).stem).strip() or f'dataset-{dataset_id}'
+    target = folder / f'{stem}{" - " + sheet if sheet else ""}.csv'
+    started = monotonic()
+    try:
+        rows, columns = write_dataset_csv(task_repository, dataset, target, source_sheet)
+    except Exception as exc:
+        shutil.rmtree(folder, ignore_errors=True)
+        repository.try_add_log(user.username, 'dataset_csv_export_failed', json.dumps(
+            {'dataset_id': dataset_id, 'file': dataset['file_name'], 'error': str(exc)[:500]}, ensure_ascii=False))
+        raise HTTPException(status_code=500, detail=f'The dataset could not be exported: {exc}') from exc
+    repository.try_add_log(user.username, 'dataset_exported_csv', json.dumps({
+        'dataset_id': dataset_id, 'file': dataset['file_name'], 'source_file': sheet or None, 'rows': rows,
+        'columns': columns, 'size_bytes': target.stat().st_size, 'seconds_taken': round(monotonic() - started, 1)},
+        ensure_ascii=False))
+    return FileResponse(target, media_type='text/csv', filename=target.name,
+                        background=BackgroundTask(shutil.rmtree, folder, ignore_errors=True))
+
+
 @app.get('/workspace/preview/{dataset_id}', response_class=HTMLResponse)
 def preview_dataset(
     dataset_id: int,
@@ -19389,20 +19486,14 @@ def preview_dataset(
     preview_source = dataset['stored_path']
     export_files: list[str] = []
     export_file: str | None = None
-    export_enrichment: dict[str, Any] | None = None
     if so_exports.is_kind(dataset['dataset_kind']):
         export_folder = so_exports.folder_of(Path(str(dataset['stored_path'])))
-        export_files = [name for name in (so_exports.SESSIONS, *so_exports.pipeline.SOURCE_NAMES)
+        # (Their seconds, every SO_ field of each second of the CDR tests, first; then the files as uploaded.)
+        export_files = [name for name in (so_exports.SECONDS, so_exports.SESSIONS, *so_exports.pipeline.SOURCE_NAMES)
                         if (export_folder / f'{name}.parquet').is_file()]
         export_file = next((name for name in export_files if name.casefold() == (source_sheet or '').casefold()),
                            export_files[0] if export_files else None)
         preview_source = str(export_folder / f'{export_file}.parquet') if export_file else ''
-        # The Smart Orchestrator Logs made from them (every SO_ field of each second), to open from here.
-        enrichment_id = so_exports.dataset_summary(dict(dataset_row)).get('enrichment_id')
-        enrichment_row = repository.get_dataset(int(enrichment_id)) if enrichment_id else None
-        if enrichment_row and so_logs.is_kind(enrichment_row['dataset_kind']):
-            export_enrichment = {'id': int(enrichment_row['id']), 'name': str(enrichment_row['file_name']),
-                                 'ready': str(enrichment_row['status']) == 'ready'}
     # A Master Grid shows its sites, from their own table.
     grid_preview = dataset['dataset_kind'] == master_grid.KIND
     l3_preview = dataset['dataset_kind'] == L3_DT_LOGS_KIND or ca_preview or grid_preview
@@ -19525,7 +19616,6 @@ def preview_dataset(
             'preview_rows': preview_rows,
             'preview_row_limit': row_limit,
             'preview_sheet_options': preview_sheet_options or export_files,
-            'export_enrichment': export_enrichment,
             'preview_source_sheet': preview_source_sheet or export_file,
             'vendor_preview_columns': vendor_preview_columns,
             'derived_preview_columns': derived_preview_columns,
@@ -25947,14 +26037,18 @@ def _run_smart_orchestrator_enrichment(task_repository: Repository, dataset_id: 
         if profile_id.startswith(SO_EXPORTS_SOURCE_PREFIX):
             # Read from Smart Orchestrator Exports uploaded, not from the database.
             export_row = task_repository.get_dataset(int(profile_id.removeprefix(SO_EXPORTS_SOURCE_PREFIX)))
-            if not export_row or not so_exports.is_kind(export_row['dataset_kind']) or str(export_row['status']) != 'ready':
+            # (The exports enriching their own seconds are queued or processing themselves.)
+            usable = {'ready', 'queued', 'processing'} if export_row and int(export_row['id']) == int(dataset_id) else {'ready'}
+            if not export_row or not so_exports.is_kind(export_row['dataset_kind']) or str(export_row['status']) not in usable:
                 raise ValueError('The Smart Orchestrator Exports chosen are no longer ready in this workspace.')
             export = {'name': str(export_row['file_name']), 'summary': so_exports.dataset_summary(dict(export_row))}
             details.update(exports_dataset_id=int(export_row['id']), exports=export['name'])
+            # (The exports keep the seconds they give in their own dataset: one row in Workspace, its preview the seconds.)
             summary = so_logs.run_enrichment(
                 task_repository, dataset_id, cdr_ids, None, profile_name=so_exports.LABEL, username=username,
                 should_stop=stopped, now=now_iso, extractor=so_exports.extractor(so_exports.folder_of(Path(str(export_row['stored_path'])))),
-                export=export)
+                export=export,
+                target=so_exports.seconds_path(Path(str(export_row['stored_path']))) if int(export_row['id']) == int(dataset_id) else None)
         else:
             profile = smart_orchestrator_settings.profile(repository, application_config_dir, profile_id) or {}
             settings = smart_orchestrator_settings.connection_settings(repository, application_config_dir, profile_id)
@@ -26029,9 +26123,28 @@ def start_smart_orchestrator_enrichment(task_repository: Repository, input_dir: 
     return dataset_id, name
 
 
+def enrich_exports_dataset(task_repository: Repository, export_row: Any, cdrs: list[Any], username: str, *,
+                           automatic: bool, matches: list[dict[str, Any]] | None = None) -> None:
+    """Make, in the background, the seconds of the Data CDRs given from Smart Orchestrator Exports, kept in the exports'
+    own dataset (one row in Workspace; its preview shows every SO_ field of each second)."""
+    export_id = int(export_row['id'])
+    cdr_list = sorted({int(row['id']) for row in cdrs})
+    task_repository.update_dataset_profile(export_id, status='queued', progress=0, processing_step='Waiting for the other background work',
+                                           processing_queued_at=now_iso())
+    clear_stop_request(export_id, task_repository)
+    _submit_workspace_job(task_repository, _run_smart_orchestrator_enrichment, task_repository, export_id, cdr_list,
+                          f'{SO_EXPORTS_SOURCE_PREFIX}{export_id}', username, phase=6, dataset_id=export_id,
+                          dataset_kind=so_exports.KIND)
+    task_repository.add_log(username, 'smart_orchestrator_logs_requested', json.dumps({
+        'dataset_id': export_id, 'name': str(export_row['file_name']), 'cdr_ids': cdr_list,
+        'cdrs': [str(row['file_name']) for row in cdrs], 'exports_dataset_id': export_id,
+        'exports': str(export_row['file_name']), 'automatic': automatic, **({'matches': matches} if matches else {}),
+    }))
+
+
 def enrich_from_uploaded_exports(task_repository: Repository, input_dir: Path, export_id: int, username: str) -> None:
     """Smart Orchestrator Exports just uploaded enrich, on their own, the ready Data CDRs whose log files they have (found
-    in the CDRs, whatever the name of the ZIP): one dataset of Smart Orchestrator Logs for all of them."""
+    in the CDRs, whatever the name of the ZIP): the seconds of their tests are kept in the exports' own dataset."""
     export_row = task_repository.get_dataset(int(export_id))
     if not export_row or not so_exports.is_kind(export_row['dataset_kind']) or str(export_row['status']) != 'ready':
         return
@@ -26046,21 +26159,12 @@ def enrich_from_uploaded_exports(task_repository: Repository, input_dir: Path, e
         return
     matched_ids = {match['id'] for match in matches}
     cdrs = [row for row in candidates if int(row['id']) in matched_ids]
-    enrichment_id = None
-    # (Reprocessed exports do not make the same Smart Orchestrator Logs again while those made from them are kept.)
-    campaigns = sorted({str(serialize_dataset_row(row).get('campaign') or '') for row in cdrs} - {''})
-    expected = ' · '.join(filter(None, (so_logs.LABEL, ', '.join(campaigns) or f'{len(cdrs)} CDR{"s" if len(cdrs) != 1 else ""}',
-                                        Path(str(export_row['file_name'])).stem)))
-    kept = next((row for row in task_repository.list_datasets() if so_logs.is_kind(row['dataset_kind'])
-                 and str(row['file_name']) == expected and str(row['status'] or '') in {'ready', 'queued', 'processing'}), None)
-    if kept is not None:
-        enrichment_id = int(kept['id'])
-    elif cdrs:
-        enrichment_id, _name = start_smart_orchestrator_enrichment(
-            task_repository, input_dir, cdrs, f'{SO_EXPORTS_SOURCE_PREFIX}{int(export_id)}',
-            Path(str(export_row['file_name'])).stem, username,
-            details={'exports_dataset_id': int(export_id), 'exports': str(export_row['file_name']), 'automatic': True,
-                     'matches': matches})
+    enrichment_id = int(export_id) if cdrs else None
+    if cdrs:
+        enrich_exports_dataset(task_repository, export_row, cdrs, username, automatic=True, matches=matches)
+    else:
+        # (No CDR has their log files: no seconds, and none left from an earlier reading.)
+        so_exports.seconds_path(Path(str(export_row['stored_path']))).unlink(missing_ok=True)
     so_exports.record_matches(task_repository, int(export_id), matches, enrichment_id)
     task_repository.try_add_log(username, 'smart_orchestrator_exports_matched', json.dumps({
         'dataset_id': int(export_id), 'exports': str(export_row['file_name']), 'cdrs': matches,
@@ -26109,8 +26213,14 @@ def enrich_with_smart_orchestrator(
         return back(workspace_error=error)
     task_repository = Repository(active_workspace.database_path, global_db_path=repository.global_db_path,
                                  workspace_registry_db_path=workspace_registry.registry_path)
-    source = str(connection['id']) if connection else f'{SO_EXPORTS_SOURCE_PREFIX}{int(export_row["id"])}'
-    source_name = connection['database'] if connection else Path(str(export_row['file_name'])).stem
+    if export_row is not None:
+        # The exports keep the seconds of their CDRs in their own dataset: the CDRs chosen join those they had.
+        previous = set((so_logs.dataset_summary(dict(export_row)) or {}).get('cdr_ids') or [])
+        cdr_rows = [row for row in datasets.values() if int(row['id']) in previous or int(row['id']) in {int(cdr['id']) for cdr in cdrs}]
+        enrich_exports_dataset(task_repository, export_row, cdr_rows, user.username, automatic=False)
+        return back(workspace_notice=f'Enrich with Smart Orchestrator started: {export_row["file_name"]}.')
+    source = str(connection['id'])
+    source_name = connection['database']
     _dataset_id, name = start_smart_orchestrator_enrichment(
         task_repository, active_workspace.input_dir, cdrs, source, source_name, user.username, dataset_name=dataset_name,
         details={'connection': connection['name'], 'database': connection['database']} if connection else

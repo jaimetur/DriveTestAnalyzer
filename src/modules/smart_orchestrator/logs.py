@@ -71,17 +71,31 @@ def source_columns(source: Any) -> list[str]:
         return [row[0] for row in duck.execute(f'DESCRIBE SELECT * FROM read_parquet({sql_text(path)})').fetchall()]
 
 
+def seconds_path(row: Any) -> Path | None:
+    """The Parquet file of the seconds of a dataset: that of Smart Orchestrator Logs, or the seconds Smart Orchestrator
+    Exports made for the Data CDRs whose log files they have (beside their ZIP, see exports)."""
+    from src.modules.smart_orchestrator import exports
+
+    stored = Path(str(row['stored_path'] or ''))
+    if is_kind(row['dataset_kind']):
+        return stored
+    if exports.is_kind(row['dataset_kind']):
+        return exports.seconds_path(stored)
+    return None
+
+
 def ready_sources(repository: Any, dataset_ids: Any = None) -> list[tuple[int, Path]]:
-    """The Parquet files of the ready datasets of Smart Orchestrator Logs of a workspace (those given, else all)."""
+    """The Parquet files of the seconds of the ready datasets of a workspace (those given, else all): Smart Orchestrator
+    Logs and Smart Orchestrator Exports with their seconds."""
     wanted = {int(value) for value in dataset_ids} if dataset_ids is not None else None
     sources = []
     for row in repository.list_datasets():
-        if not is_kind(row['dataset_kind']) or str(row['status'] or '') != 'ready':
+        if str(row['status'] or '') != 'ready':
             continue
         if wanted is not None and int(row['id']) not in wanted:
             continue
-        path = Path(str(row['stored_path'] or ''))
-        if path.is_file():
+        path = seconds_path(row)
+        if path is not None and path.is_file():
             sources.append((int(row['id']), path))
     return sources
 
@@ -128,7 +142,8 @@ def source_path(input_dir: Path, dataset_name: str) -> Path:
 def run_enrichment(repository: Any, dataset_id: int, cdr_ids: list[int], settings: ConnectionSettings | None, *,
                    profile_name: str, username: str, should_stop: Callable[[], bool],
                    now: Callable[[], str] = lambda: datetime.now().astimezone().isoformat(timespec='seconds'),
-                   extractor: Callable[..., pipeline.Extraction] | None = None, export: dict[str, Any] | None = None) -> dict[str, Any]:
+                   extractor: Callable[..., pipeline.Extraction] | None = None, export: dict[str, Any] | None = None,
+                   target: Path | None = None) -> dict[str, Any]:
     """Make the rows of a dataset of Smart Orchestrator Logs (already created, status queued): returns its summary.
 
     The rows are read from the database of the connection ``settings``, or, with ``export`` (its name and summary) and its
@@ -139,7 +154,9 @@ def run_enrichment(repository: Any, dataset_id: int, cdr_ids: list[int], setting
 
     where = f'the exports {export["name"]}' if export else 'Smart Orchestrator'
     started = now()
-    repository.update_dataset_profile(dataset_id, dataset_kind=KIND, status='processing', progress=2,
+    # (Smart Orchestrator Exports keep their own seconds: the dataset stays of their kind, its seconds beside its ZIP.)
+    kind = so_exports.KIND if target is not None else KIND
+    repository.update_dataset_profile(dataset_id, dataset_kind=kind, status='processing', progress=2,
                                       processing_step='Reading the tests of the CDRs', processing_started_at=started,
                                       last_error=None)
     tests = cdr_tests(repository, cdr_ids)
@@ -174,16 +191,20 @@ def run_enrichment(repository: Any, dataset_id: int, cdr_ids: list[int], setting
     if should_stop():
         raise pipeline.Stopped()
     dataset = repository.get_dataset(dataset_id)
-    path = Path(str(dataset['stored_path']))
+    path = Path(target) if target is not None else Path(str(dataset['stored_path']))
     repository.update_dataset_profile(dataset_id, progress=92, processing_step='Writing the rows')
     write_source(enrichment.frame, path)
     summary = {**enrichment.summary, 'cdr_ids': [int(value) for value in cdr_ids], 'cdr_tests': int(tests['JOIN_ID'].nunique()),
                'log_files': len(files), 'connection': profile_name,
                'database': settings.database if settings is not None else (export or {}).get('name', ''), 'by': username}
+    try:
+        whole = json.loads(dataset['summary_json'] or '{}') if target is not None else {}
+    except (TypeError, ValueError):
+        whole = {}
     repository.update_dataset_profile(
-        dataset_id, status='ready', progress=100, processing_step='Ready', processed_at=now(), dataset_kind=KIND,
+        dataset_id, status='ready', progress=100, processing_step='Ready', processed_at=now(), dataset_kind=kind,
         row_count=int(len(enrichment.frame)), column_count=int(len(enrichment.frame.columns)),
-        summary_json=json.dumps({'so': summary}, default=str), last_error=None,
+        summary_json=json.dumps({**whole, 'so': summary}, default=str), last_error=None,
     )
     repository.replace_dataset_source_columns(dataset_id, list(enrichment.frame.columns))
     return summary

@@ -37,6 +37,14 @@ def is_kind(kind: Any) -> bool:
     return str(kind or '') == KIND
 
 
+SECONDS = 'Seconds'
+
+
+def seconds_path(source: Path) -> Path:
+    """The seconds (every SO_ field of each second of the CDR tests) the exports made, in their folder."""
+    return folder_of(source) / f'{SECONDS}.parquet'
+
+
 def folder_of(source: Path) -> Path:
     """The folder of the Parquet files of an export, beside its ZIP."""
     source = Path(source)
