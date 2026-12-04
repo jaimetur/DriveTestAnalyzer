@@ -8,8 +8,13 @@
   </article>
 
   <nav class="e2e-tabs" aria-label="E2E Analysis sub-modules">
-    {% for key, label, state in tabs %}
-    <a href="/e2e-analysis?tab={{ key }}{% for value in campaigns %}&amp;campaign={{ value | urlencode }}{% endfor %}{% for value in operators %}&amp;operator={{ value | urlencode }}{% endfor %}" class="e2e-tab{% if key == tab %} is-active{% endif %}{% if state == 'soon' %} is-soon{% endif %}"{% if key == tab %} aria-current="page"{% endif %}>{{ label }}{% if state == 'soon' %}<small>Not available yet</small>{% endif %}</a>
+    {% for domain, keys in tab_domains %}
+    <div class="e2e-tab-group" role="group" aria-label="{{ domain }}">
+      <span class="e2e-tab-domain">{{ domain }}</span>
+      {% for key, label, state in tabs if key in keys %}
+      <a href="/e2e-analysis?tab={{ key }}{% for value in campaigns %}&amp;campaign={{ value | urlencode }}{% endfor %}{% for value in operators %}&amp;operator={{ value | urlencode }}{% endfor %}" class="e2e-tab{% if key == tab %} is-active{% endif %}{% if state == 'soon' %} is-soon{% endif %}"{% if key == tab %} aria-current="page"{% endif %}>{{ label }}{% if state == 'soon' %}<small>Not available yet</small>{% endif %}</a>
+      {% endfor %}
+    </div>
     {% endfor %}
   </nav>
 
@@ -111,7 +116,9 @@
   {% endif %}
 </section>
 <style>
-.e2e-tabs { display: flex; flex-wrap: wrap; gap: .5rem; }
+.e2e-tabs { display: flex; flex-wrap: wrap; gap: .75rem 1.25rem; }
+.e2e-tab-group { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .35rem .45rem .35rem .8rem; border: 1px solid var(--line); border-radius: 999px; background: rgba(255,255,255,.55); }
+.e2e-tab-domain { color: var(--muted); font-size: .72rem; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
 .e2e-tab { display: inline-flex; align-items: center; gap: .45rem; padding: .6rem 1rem; border: 1px solid var(--line); border-radius: 999px; background: var(--panel-strong); color: var(--text); font-weight: 600; text-decoration: none; }
 .e2e-tab.is-active { background: var(--brand-3); border-color: var(--brand-3); color: #fff; }
 .e2e-tab small { padding: .1rem .45rem; border-radius: 999px; background: rgba(16,49,74,.08); color: var(--muted); font-size: .72rem; font-weight: 600; }

@@ -9021,7 +9021,7 @@ def test_workspace_queue_type_filter_lists_all_supported_types_in_order(client) 
     positions = [cdrs.index(label) for label in labels]
     assert positions == sorted(positions) and 'Layer3 Logs' not in cdrs
     assert 'value="data@cdr-weekly" disabled' in cdrs
-    labels = ['label="Test Details"', 'label="Core Network"', 'label="Radio Logs"', 'label="Drivetest Logs"', 'Layer3 Logs']
+    labels = ['label="Radio"', 'CA Appendix', 'Smart Orchestrator Logs', 'Layer3 Logs', 'label="Core Network"', 'TMA Logs']
     positions = [enrichment.index(label) for label in labels]
     assert positions == sorted(positions)
     labels = ['label="Network Plan"', 'Network Inventory — Three UK (3UK)', 'Network Inventory — Vodafone UK (VFUK)', 'Regions — Geospatial', 'Clusters — Geospatial']

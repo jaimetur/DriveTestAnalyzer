@@ -557,10 +557,8 @@
             {% else %}
             {% set has_other_datasets = datasets | rejectattr('dataset_kind', 'in', ['data', 'voice', 'speech', 'multivendor_mapping', 'mapping_vodafone', 'mapping_three', 'network_inventory', 'regions', 'clusters', 'vendors', 'l3_dt_logs', 'ca_appendix', 'tma_logs', 'smart_orchestrator', 'smart_orchestrator_exports', 'master_grid']) | list | length > 0 %}
             {% for group_label, group_tab, group_options in [
-              ('Test Details', 'test-enrichment', [('ca_appendix', 'CA Appendix')]),
+              ('Radio', 'test-enrichment', [('ca_appendix', 'CA Appendix'), ('smart_orchestrator', 'Smart Orchestrator Logs'), ('smart_orchestrator_exports', 'Smart Orchestrator Exports'), ('l3_dt_logs', 'Layer3 Logs')]),
               ('Core Network', 'test-enrichment', [('tma_logs', 'TMA Logs')]),
-              ('Radio Logs', 'test-enrichment', [('smart_orchestrator', 'Smart Orchestrator Logs'), ('smart_orchestrator_exports', 'Smart Orchestrator Exports')]),
-              ('Drivetest Logs', 'test-enrichment', [('l3_dt_logs', 'Layer3 Logs')]),
               ('Network Plan', 'network-reference', [('master_grid', 'Master Grid')]),
               ('Reference Data', 'network-reference', [
                 ('multivendor_mapping', 'Multivendor Mapping'),
@@ -635,7 +633,7 @@
       <div class="workspace-dataset-tabs" role="tablist" aria-label="Dataset groups" data-workspace-dataset-tabs>
         {% for tab_key, tab_title, tab_note, tab_icon, tab_datasets in [
           ('cdrs', 'CDRs', 'Final, Weekly and Daily CDRs', '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="m9 14 2 2 4-4"/>', cdr_tab_datasets),
-          ('test-enrichment', 'Test Enrichment', 'CA Appendix, TMA, Smart Orchestrator, Layer3', '<path d="m12 3 9 4.5-9 4.5-9-4.5z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/>', enrichment_tab_datasets),
+          ('test-enrichment', 'Test Enrichment', 'Radio, Core Network and Transport', '<path d="m12 3 9 4.5-9 4.5-9-4.5z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/>', enrichment_tab_datasets),
           ('network-reference', 'Network & Reference', 'Inventories, mappings, polygons, Master Grid', '<path d="M12 8.6 7.6 21.5M12 8.6l4.4 12.9"/><path d="M9.9 14.8h4.2M8.8 18.2h6.4"/><circle cx="12" cy="6.6" r="1.4"/><path d="M8.7 3.6a4.4 4.4 0 0 0 0 6M15.3 3.6a4.4 4.4 0 0 1 0 6"/>', network_tab_datasets),
         ] %}
         {% set tab_failed = tab_datasets | selectattr('status', 'equalto', 'failed') | list | length %}
@@ -842,16 +840,17 @@
       {% set strip_l3_campaigns = l3_datasets | map(attribute='campaign_key') | select | unique | list | length %}
       <div class="enrichment-coverage" aria-label="Coverage of each enrichment">
         <a class="enrichment-coverage-item" href="#ca-appendix"><span>CA Appendix</span><strong>{{ '{:,}'.format(ca_matches.tests or 0) }}</strong><small>tests in {{ (ca_matches.cdrs or []) | length }} CDR{{ '' if (ca_matches.cdrs or []) | length == 1 else 's' }}</small></a>
-        <a class="enrichment-coverage-item" href="#tma-logs"><span>TMA Logs</span><strong>{{ '{:,}'.format(tma_matches.matched or 0) }}</strong><small>of {{ '{:,}'.format(tma_matches.tests or 0) }} tests</small></a>
-        <span class="enrichment-coverage-item is-pending"><span>ETNA KPIs</span><strong>—</strong><small>Not available yet</small></span>
         <a class="enrichment-coverage-item{% if strip_so_failed and not strip_so_tests %} is-failed{% endif %}" href="#smart-orchestrator-logs"><span>Smart Orchestrator</span><strong>{{ '{:,}'.format(strip_so_tests) }}</strong><small>{% if strip_so_failed and not strip_so_tests %}{{ strip_so_failed }} failed{% else %}tests with radio logs{% endif %}</small></a>
         <a class="enrichment-coverage-item" href="#layer3-logs"><span>Layer3 Logs</span><strong>{{ '{:,}'.format(strip_l3_sessions) }}</strong><small>sessions · {{ strip_l3_campaigns }} campaign{{ '' if strip_l3_campaigns == 1 else 's' }}</small></a>
+        <a class="enrichment-coverage-item" href="#tma-logs"><span>TMA Logs</span><strong>{{ '{:,}'.format(tma_matches.matched or 0) }}</strong><small>of {{ '{:,}'.format(tma_matches.tests or 0) }} tests</small></a>
+        <span class="enrichment-coverage-item is-pending"><span>ETNA KPIs</span><strong>—</strong><small>Not available yet</small></span>
+        <span class="enrichment-coverage-item is-pending"><span>TWAMP</span><strong>—</strong><small>Not available yet</small></span>
       </div>
-      <h3 class="enrichment-group-title">Fields added to the CDR<span>Written into the CDRs: CA_, TMA_ and ETNA_ fields for PPT Designer, CDR Analysis and filters</span></h3>
+      <h3 class="enrichment-group-title">Radio<span>What the radio gives each test: its carriers (CA Appendix, as CA_ fields of the CDR), every second (Smart Orchestrator) and every Layer 3 message (Layer3 Logs)</span></h3>
       {% set ca_tests = ca_datasets | map(attribute='ca') | map(attribute='join_ids') | select | sum %}
       <section class="dataset-card dataset-card-compact dataset-card-ca-appendix" id="ca-appendix" data-dataset-card="ca-appendix">
         <header class="dataset-card-head">
-          <div><p class="eyebrow">Test details</p><h3><span class="dataset-card-icon dataset-card-icon-ca-appendix" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 20V14M8 20V10M12 20V6M16 20V9M20 20V4"/><path d="M3 20h18"/></svg></span><span class="dataset-card-badges"><span class="dataset-card-campaigns" title="Tests (JOIN_IDs) of these CA Appendices">{{ '{:,}'.format(ca_tests) }} tests</span>{% if ca_matches.tests %}<span class="dataset-card-campaigns" title="CDR tests that have CA_ fields now">{{ '{:,}'.format(ca_matches.tests) }} in {{ ca_matches.cdrs | length }} CDR{{ '' if (ca_matches.cdrs | length) == 1 else 's' }}</span>{% endif %}{% set card_mb = (ca_datasets | sum(attribute='size_bytes')) / (1024 * 1024) %}<span class="dataset-card-campaigns" title="Size of their Parquet sources">{% if card_mb >= 1024 %}{{ '{:,.2f}'.format(card_mb / 1024) }} GB{% else %}{{ '{:,.0f}'.format(card_mb) }} MB{% endif %}</span></span>CA Appendix <span class="dataset-card-count">{{ ca_datasets | length }}</span></h3></div>
+          <div><p class="eyebrow">Radio</p><h3><span class="dataset-card-icon dataset-card-icon-ca-appendix" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 20V14M8 20V10M12 20V6M16 20V9M20 20V4"/><path d="M3 20h18"/></svg></span><span class="dataset-card-badges"><span class="dataset-card-campaigns" title="Tests (JOIN_IDs) of these CA Appendices">{{ '{:,}'.format(ca_tests) }} tests</span>{% if ca_matches.tests %}<span class="dataset-card-campaigns" title="CDR tests that have CA_ fields now">{{ '{:,}'.format(ca_matches.tests) }} in {{ ca_matches.cdrs | length }} CDR{{ '' if (ca_matches.cdrs | length) == 1 else 's' }}</span>{% endif %}{% set card_mb = (ca_datasets | sum(attribute='size_bytes')) / (1024 * 1024) %}<span class="dataset-card-campaigns" title="Size of their Parquet sources">{% if card_mb >= 1024 %}{{ '{:,.2f}'.format(card_mb / 1024) }} GB{% else %}{{ '{:,.0f}'.format(card_mb) }} MB{% endif %}</span></span>CA Appendix <span class="dataset-card-count">{{ ca_datasets | length }}</span></h3></div>
           <p class="form-note">Carrier Aggregation details of each test, keyed by JOIN_ID. The matching CDR tests get them as CA_ fields for every module.</p>
         </header>
         <div class="table-wrap queue-table-wrap">
@@ -874,54 +873,6 @@
           </table>
         </div>
       </section>
-      {% set tma_settings = tma_logs_settings | default({}) %}
-      <section class="dataset-card dataset-card-compact dataset-card-tma-logs" id="tma-logs" data-dataset-card="tma-logs">
-        <header class="dataset-card-head">
-          <div><p class="eyebrow">Core network</p><h3><span class="dataset-card-icon dataset-card-icon-tma-logs" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01M11 7h6M11 17h6"/></svg></span><span class="dataset-card-badges">{% if tma_matches.tests %}<span class="dataset-card-campaigns" title="CDR tests (with a UE IP and IMSI) that have TMA_ fields now">{{ '{:,}'.format(tma_matches.matched) }} of {{ '{:,}'.format(tma_matches.tests) }} tests</span>{% endif %}{% set card_mb = (tma_datasets | sum(attribute='size_bytes')) / (1024 * 1024) %}<span class="dataset-card-campaigns" title="Size of their Parquet sources">{% if card_mb >= 1024 %}{{ '{:,.2f}'.format(card_mb / 1024) }} GB{% else %}{{ '{:,.1f}'.format(card_mb) }} MB{% endif %}</span></span>TMA Logs <span class="dataset-card-count">{{ tma_datasets | length }}</span></h3></div>
-          <p class="form-note">The session reports of the Vodafone core network (the PCG exports of TMA). Each CDR test takes, as its TMA_ fields, the report of its UE IP and IMSI nearest to its end{% if tma_settings.window_seconds %} ({{ tma_settings.window_seconds }} s apart at most){% endif %}.</p>
-        </header>
-        {% if user.role in ['admin', 'super-admin'] and tma_settings %}
-        <details class="tma-settings">
-          <summary>Matching settings</summary>
-          <form method="post" action="/workspace/tma-logs/settings" class="tma-settings-form">
-            <label>APNs of the drive test SIMs
-              <input type="text" name="apns" value="{{ tma_settings.apns | join(', ') }}" placeholder="Every APN">
-              <span class="table-help">Only the reports of these APNs (separated by commas) are kept; empty keeps every APN.</span>
-            </label>
-            <label>Largest time difference (seconds)
-              <input type="number" name="window_seconds" value="{{ tma_settings.window_seconds }}" min="1" max="3600" step="1" required>
-            </label>
-            <button type="submit">Save and write again</button>
-          </form>
-        </details>
-        {% endif %}
-        <div class="table-wrap queue-table-wrap">
-          <table class="queue-table queue-table-compact" data-queue-sortable-table>
-            <thead>
-              <tr>
-            <th aria-sort="descending">{% if user.role in ['user-editor', 'admin', 'super-admin'] %}<span class="queue-select-head"><input type="checkbox" class="queue-select" data-queue-select-all aria-label="Select every dataset of this table" title="Select every dataset of this table">{% endif %}<button type="button" class="queue-sort-button" data-queue-sort-key="id" data-queue-sort-type="number">ID<span aria-hidden="true" data-queue-sort-indicator>↓</span></button>{% if user.role in ['user-editor', 'admin', 'super-admin'] %}</span>{% endif %}</th>
-            <th><button type="button" class="queue-sort-button" data-queue-sort-key="dataset" data-queue-sort-type="text">Dataset<span aria-hidden="true" data-queue-sort-indicator>↕</span></button></th>
-            <th><button type="button" class="queue-sort-button" data-queue-sort-key="rows" data-queue-sort-type="number">Rows<span aria-hidden="true" data-queue-sort-indicator>↕</span></button></th>
-            <th><button type="button" class="queue-sort-button" data-queue-sort-key="status" data-queue-sort-type="text">Status<span aria-hidden="true" data-queue-sort-indicator>↕</span></button></th>
-            <th><button type="button" class="queue-sort-button" data-queue-sort-key="updated" data-queue-sort-type="text">Updated<span aria-hidden="true" data-queue-sort-indicator>↕</span></button></th>
-            <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody data-dataset-card-body="tma-logs">
-              {% for dataset in tma_datasets %}{{ compact_dataset_row(dataset) }}{% else %}
-              <tr data-dataset-card-empty><td colspan="6"><article class="empty-state-inline">No TMA Logs yet. Upload the CSV exports of the PCG nodes (or their ZIP) and choose TMA Logs as their type.</article></td></tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        </div>
-      </section>
-      <section class="dataset-card dataset-card-compact dataset-card-etna is-pending" data-dataset-card="etna-kpis">
-        <header class="dataset-card-head">
-          <div><p class="eyebrow">Core network</p><h3>ETNA KPIs</h3></div>
-          <p class="form-note">ETNA_ fields of each test. Not available yet.</p>
-        </header>
-      </section>
-      <h3 class="enrichment-group-title">Logs per test<span>Datasets of their own, joined to the CDR tests: every second (Smart Orchestrator) or every Layer 3 message (Layer3 Logs)</span></h3>
       {% set so_seconds = so_datasets | map(attribute='so') | map(attribute='seconds_kept') | select | sum %}
       {% set so_tests = so_datasets | map(attribute='so') | map(attribute='cdr_tests_enriched') | select | sum %}
       {% set so_connections = smart_orchestrator_connections | default([]) %}
@@ -987,7 +938,7 @@
       {% set l3_campaigns = l3_datasets | map(attribute='campaign_key') | select | unique | list | length %}
       <section class="dataset-card dataset-card-l3-dt-logs" id="layer3-logs" data-dataset-card="l3-dt-logs">
         <header class="dataset-card-head">
-          <div><p class="eyebrow">Drivetest logs</p><h3><span class="dataset-card-icon dataset-card-icon-l3-dt-logs" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 18c3-1 3-6 6-6s3 4 6 3 2-7 4-9"/><circle cx="4" cy="18" r="1.6"/><circle cx="20" cy="6" r="1.6"/><path d="M8 21h8"/></svg></span>{% set l3_sessions = l3_datasets | map(attribute='l3') | map(attribute='sessions') | select | sum %}<span class="dataset-card-badges"><span class="dataset-card-campaigns" title="Campaigns (and NR Modes) of these drivetest logs">{{ l3_campaigns }} campaign{{ '' if l3_campaigns == 1 else 's' }}</span><span class="dataset-card-campaigns" title="Sessions (JoinID and UE) of these drivetest logs">{{ '{:,}'.format(l3_sessions) }} session{{ '' if l3_sessions == 1 else 's' }}</span>{% set card_mb = (l3_datasets | sum(attribute='size_bytes')) / (1024 * 1024) %}<span class="dataset-card-campaigns" title="Size of their Parquet sources">{% if card_mb >= 1024 %}{{ '{:,.2f}'.format(card_mb / 1024) }} GB{% else %}{{ '{:,.0f}'.format(card_mb) }} MB{% endif %}</span></span>Layer3 Logs <span class="dataset-card-count">{{ l3_datasets | length }}</span></h3></div>
+          <div><p class="eyebrow">Radio logs</p><h3><span class="dataset-card-icon dataset-card-icon-l3-dt-logs" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 18c3-1 3-6 6-6s3 4 6 3 2-7 4-9"/><circle cx="4" cy="18" r="1.6"/><circle cx="20" cy="6" r="1.6"/><path d="M8 21h8"/></svg></span>{% set l3_sessions = l3_datasets | map(attribute='l3') | map(attribute='sessions') | select | sum %}<span class="dataset-card-badges"><span class="dataset-card-campaigns" title="Campaigns (and NR Modes) of these drivetest logs">{{ l3_campaigns }} campaign{{ '' if l3_campaigns == 1 else 's' }}</span><span class="dataset-card-campaigns" title="Sessions (JoinID and UE) of these drivetest logs">{{ '{:,}'.format(l3_sessions) }} session{{ '' if l3_sessions == 1 else 's' }}</span>{% set card_mb = (l3_datasets | sum(attribute='size_bytes')) / (1024 * 1024) %}<span class="dataset-card-campaigns" title="Size of their Parquet sources">{% if card_mb >= 1024 %}{{ '{:,.2f}'.format(card_mb / 1024) }} GB{% else %}{{ '{:,.0f}'.format(card_mb) }} MB{% endif %}</span></span>Layer3 Logs <span class="dataset-card-count">{{ l3_datasets | length }}</span></h3></div>
           <p class="form-note">The parsed drivetest logs (Layer3) of the tests of each campaign: radio of the serving, secondary and neighbour cells, events and RRC, NAS and SIP messages of every session, keyed by its JoinID and UE. A delivery of several campaigns gives one dataset per campaign; the maps and the DT Analyzer RCA of Non-Qualified Calls read them.</p>
         </header>
         <div class="table-wrap queue-table-wrap">
@@ -1014,6 +965,61 @@
             </tbody>
           </table>
         </div>
+      </section>
+      <h3 class="enrichment-group-title">Core Network<span>What the core network gives each test: the session report of its UE IP (TMA, as TMA_ fields of the CDR) and the ETNA KPIs</span></h3>
+      {% set tma_settings = tma_logs_settings | default({}) %}
+      <section class="dataset-card dataset-card-compact dataset-card-tma-logs" id="tma-logs" data-dataset-card="tma-logs">
+        <header class="dataset-card-head">
+          <div><p class="eyebrow">Core network</p><h3><span class="dataset-card-icon dataset-card-icon-tma-logs" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01M11 7h6M11 17h6"/></svg></span><span class="dataset-card-badges">{% if tma_matches.tests %}<span class="dataset-card-campaigns" title="CDR tests (with a UE IP and IMSI) that have TMA_ fields now">{{ '{:,}'.format(tma_matches.matched) }} of {{ '{:,}'.format(tma_matches.tests) }} tests</span>{% endif %}{% set card_mb = (tma_datasets | sum(attribute='size_bytes')) / (1024 * 1024) %}<span class="dataset-card-campaigns" title="Size of their Parquet sources">{% if card_mb >= 1024 %}{{ '{:,.2f}'.format(card_mb / 1024) }} GB{% else %}{{ '{:,.1f}'.format(card_mb) }} MB{% endif %}</span></span>TMA Logs <span class="dataset-card-count">{{ tma_datasets | length }}</span></h3></div>
+          <p class="form-note">The session reports of the Vodafone core network (the PCG exports of TMA). Each CDR test takes, as its TMA_ fields, the report of its UE IP and IMSI nearest to its end{% if tma_settings.window_seconds %} ({{ tma_settings.window_seconds }} s apart at most){% endif %}.</p>
+        </header>
+        {% if user.role in ['admin', 'super-admin'] and tma_settings %}
+        <details class="tma-settings">
+          <summary>Matching settings</summary>
+          <form method="post" action="/workspace/tma-logs/settings" class="tma-settings-form">
+            <label>APNs of the drive test SIMs
+              <input type="text" name="apns" value="{{ tma_settings.apns | join(', ') }}" placeholder="Every APN">
+              <span class="table-help">Only the reports of these APNs (separated by commas) are kept; empty keeps every APN.</span>
+            </label>
+            <label>Largest time difference (seconds)
+              <input type="number" name="window_seconds" value="{{ tma_settings.window_seconds }}" min="1" max="3600" step="1" required>
+            </label>
+            <button type="submit">Save and write again</button>
+          </form>
+        </details>
+        {% endif %}
+        <div class="table-wrap queue-table-wrap">
+          <table class="queue-table queue-table-compact" data-queue-sortable-table>
+            <thead>
+              <tr>
+            <th aria-sort="descending">{% if user.role in ['user-editor', 'admin', 'super-admin'] %}<span class="queue-select-head"><input type="checkbox" class="queue-select" data-queue-select-all aria-label="Select every dataset of this table" title="Select every dataset of this table">{% endif %}<button type="button" class="queue-sort-button" data-queue-sort-key="id" data-queue-sort-type="number">ID<span aria-hidden="true" data-queue-sort-indicator>↓</span></button>{% if user.role in ['user-editor', 'admin', 'super-admin'] %}</span>{% endif %}</th>
+            <th><button type="button" class="queue-sort-button" data-queue-sort-key="dataset" data-queue-sort-type="text">Dataset<span aria-hidden="true" data-queue-sort-indicator>↕</span></button></th>
+            <th><button type="button" class="queue-sort-button" data-queue-sort-key="rows" data-queue-sort-type="number">Rows<span aria-hidden="true" data-queue-sort-indicator>↕</span></button></th>
+            <th><button type="button" class="queue-sort-button" data-queue-sort-key="status" data-queue-sort-type="text">Status<span aria-hidden="true" data-queue-sort-indicator>↕</span></button></th>
+            <th><button type="button" class="queue-sort-button" data-queue-sort-key="updated" data-queue-sort-type="text">Updated<span aria-hidden="true" data-queue-sort-indicator>↕</span></button></th>
+            <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody data-dataset-card-body="tma-logs">
+              {% for dataset in tma_datasets %}{{ compact_dataset_row(dataset) }}{% else %}
+              <tr data-dataset-card-empty><td colspan="6"><article class="empty-state-inline">No TMA Logs yet. Upload the CSV exports of the PCG nodes (or their ZIP) and choose TMA Logs as their type.</article></td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <section class="dataset-card dataset-card-compact dataset-card-etna is-pending" data-dataset-card="etna-kpis">
+        <header class="dataset-card-head">
+          <div><p class="eyebrow">Core network</p><h3>ETNA KPIs</h3></div>
+          <p class="form-note">ETNA_ fields of each test. Not available yet.</p>
+        </header>
+      </section>
+      <h3 class="enrichment-group-title">Transport<span>The active measurements of the transport network (TWAMP)</span></h3>
+      <section class="dataset-card dataset-card-compact dataset-card-twamp is-pending" data-dataset-card="twamp">
+        <header class="dataset-card-head">
+          <div><p class="eyebrow">Transport</p><h3>TWAMP</h3></div>
+          <p class="form-note">The active measurements of each test. Not available yet.</p>
+        </header>
       </section>
       </div>
       <div class="workspace-dataset-tab-panel" id="workspace-tab-network-reference" role="tabpanel" aria-labelledby="workspace-tab-button-network-reference" data-workspace-tab-panel="network-reference" hidden>

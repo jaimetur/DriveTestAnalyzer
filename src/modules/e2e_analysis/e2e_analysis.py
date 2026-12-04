@@ -31,6 +31,12 @@ TABS = (
     ('etna-kpis', 'ETNA KPIs', 'soon'),
     ('twamp', 'TWAMP', 'soon'),
 )
+# The sub-modules by the part of the network they look at, as the Test Enrichment tab of Workspace groups their datasets.
+TAB_DOMAINS = (
+    ('Radio', ('smart-orchestrator',)),
+    ('Core Network', ('tma-logs', 'etna-kpis')),
+    ('Transport', ('twamp',)),
+)
 CDR_KINDS = ('data', 'voice', 'speech')
 TEST_FIELDS = ('JOIN_ID', 'Operator', 'Campaign')
 TIME_BUCKETS = ((0, 10, '0–10 s'), (10, 30, '10–30 s'), (30, 60, '30–60 s'), (60, 120, '1–2 min'), (120, 300, '2–5 min'),
@@ -329,7 +335,7 @@ def install_e2e_analysis_routes(core: Any) -> None:
         campaigns = [value for value in campaign if value]
         operators = [value for value in operator if value]
         context = {
-            'user': user, 'tabs': TABS, 'tab': tab, 'options': selection_options(task_repository),
+            'user': user, 'tabs': TABS, 'tab_domains': TAB_DOMAINS, 'tab': tab, 'options': selection_options(task_repository),
             'campaigns': campaigns, 'operators': operators, 'test': test,
         }
         if tab == 'smart-orchestrator':

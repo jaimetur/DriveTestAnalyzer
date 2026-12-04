@@ -4648,6 +4648,8 @@ body:has(dialog.vendor-mapping-dialog[open]) { overflow: hidden; }
 .dataset-card-tma-logs { border-top: 5px solid #b4234d; }
 .dataset-card-tma-logs .dataset-card-count { background: #b4234d; }
 .dataset-card-etna { border-top: 5px solid #b4234d; }
+.dataset-card-twamp { border-top: 5px solid #2f5fa8; }
+.dataset-card-twamp.is-pending { opacity: .65; }
 .tma-settings { border: 1px solid var(--line); border-radius: 12px; padding: .55rem .9rem; }
 .tma-settings > summary { cursor: pointer; font-weight: 600; }
 .tma-settings-form { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto; align-items: end; gap: .75rem; margin-top: .7rem; }

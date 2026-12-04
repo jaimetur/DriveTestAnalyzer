@@ -16,7 +16,7 @@ E2E Analysis shows what the external sources add to the CDR tests, one sub-modul
 Open **E2E Analysis** in the main tabs (`/e2e-analysis`).
 
 - **Who:** the accounts whose Modules Profile has E2E Analysis (every super-admin without a Modules Profile); see [Super Admin](super-admin.md).
-- **Sub-modules:** **Smart Orchestrator**, **TMA Logs**, **ETNA KPIs** and **TWAMP**, as buttons at the top; the last two say **Not available yet**.
+- **Sub-modules:** buttons at the top, by the part of the network they look at: **Radio** (**Smart Orchestrator**), **Core Network** (**TMA Logs**, **ETNA KPIs**) and **Transport** (**TWAMP**); ETNA KPIs and TWAMP say **Not available yet**.
 - **Selection:** **Campaign** and **Operator** (of the Data CDRs; none chosen: every one), then **Apply**. The sub-modules keep it.
 
 ## Smart Orchestrator
@@ -39,5 +39,5 @@ The core network reports matched with the CDR tests, their `TMA_` fields (see [T
 
 ## ETNA KPIs and TWAMP
 
-- **ETNA KPIs:** the transport KPIs of each test (TCP RTT, losses, retransmissions, jitter, DNS and handshake times) will be read once their delivery is defined, as `ETNA_` fields of the CDR tests.
+- **ETNA KPIs:** the core network KPIs of each test (TCP RTT, losses, retransmissions, jitter, DNS and handshake times) will be read once their delivery is defined, as `ETNA_` fields of the CDR tests.
 - **TWAMP:** the active measurements will be shown once their source is defined.

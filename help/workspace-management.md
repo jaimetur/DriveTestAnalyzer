@@ -285,13 +285,17 @@ The cards are in three tabs. Each tab counts its datasets; a red dot says one of
 
 **Test Enrichment:** what adds information to the tests of the CDRs. Its top row gives the coverage of each source (tests of the CDRs with its fields or logs; Layer3 Logs its sessions and campaigns) and links to its card.
 
-- **Fields added to the CDR:** their fields are written into the CDRs, for every module and filter.
+By the part of the network each source looks at. The `CA_` and `TMA_` (and later `ETNA_`) fields are written into the CDRs, for every module and filter; Smart Orchestrator Logs and Layer3 Logs are datasets of their own, joined to the CDR tests.
+
+- **Radio:**
   - **CA Appendix**: each with its tests, fields and operators; its note says how many tests of how many CDRs have its `CA_` fields now.
+  - **Smart Orchestrator Logs**: each with its seconds, the CDR tests they belong to and the connection it was read from; admins and super-admins start a new one from its form (see [Smart Orchestrator Logs](#smart-orchestrator-logs)). Smart Orchestrator Exports, their source when the database cannot be read, are listed in the same card.
+  - **Layer3 Logs**: one dataset per campaign and NR Mode, with its Campaign (and that of its rows), NR Mode, Operators, Sessions (over its JoinIDs and the NQ calls of the workspace with a session in it), Rows, Size, status, last update and actions; the header counts their campaigns and sessions and gives their size.
+- **Core Network:**
   - **TMA Logs**: each with its reports, SIMs and dates; its header says how many CDR tests have `TMA_` fields, and admins and super-admins change the matching under **Matching settings** (see [TMA Logs](#tma-logs)).
   - **ETNA KPIs**: not available yet.
-- **Logs per test:** datasets of their own, joined to the CDR tests.
-  - **Smart Orchestrator Logs**: each with its seconds, the CDR tests they belong to and the connection it was read from; admins and super-admins start a new one from its form (see [Smart Orchestrator Logs](#smart-orchestrator-logs)).
-  - **Layer3 Logs**: one dataset per campaign and NR Mode, with its Campaign (and that of its rows), NR Mode, Operators, Sessions (over its JoinIDs and the NQ calls of the workspace with a session in it), Rows, Size, status, last update and actions; the header counts their campaigns and sessions and gives their size.
+- **Transport:**
+  - **TWAMP**: not available yet.
 
 **Network & Reference:**
 
