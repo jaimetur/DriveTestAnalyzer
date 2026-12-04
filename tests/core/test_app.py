@@ -7806,7 +7806,7 @@ def test_workspace_preview_and_cdr_design_action(client) -> None:
     workspace_response = client.get("/workspace")
     assert workspace_response.status_code == 200
     assert 'data-queue-type-filter' in workspace_response.text
-    assert 'value="">All Types' in workspace_response.text
+    assert 'data-multiselect-empty-label="All Types"' in workspace_response.text
     assert 'href="/workspace/preview/1" target="_blank" rel="noopener" data-preview-open-link data-loading-label="Generating dataset preview"' in workspace_response.text
     assert 'id="dataset-preview-overlay"' in workspace_response.text
     assert 'id="dataset-preview-dialog-close"' in workspace_response.text

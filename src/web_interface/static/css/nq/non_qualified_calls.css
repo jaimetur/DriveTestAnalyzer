@@ -346,6 +346,12 @@
 /* The call takes the width the tools leave (never pushing them to another row); the groups go on a row of their own. */
 .nq-drawer-head > div:first-child { flex: 1 1 0; min-width: 0; }
 .nq-drawer-head .eyebrow { display: flex; gap: .35rem; margin: 0 0 .35rem; }
+/* A failure every operator had there (DT Analyzer RCA): solid yellow with a white border, larger than the badges beside it,
+   so it stands out on the dark header of the call. */
+.nq-drawer-head .eyebrow { flex-wrap: wrap; align-items: center; }
+.nq-shared-failure-badge { display: inline-flex; align-items: center; padding: .2rem .7rem; border: 2px solid #fff; border-radius: 999px;
+  background: #ffd43b; color: #3d2800; font-size: .82rem; font-weight: 900; letter-spacing: .02em; white-space: nowrap;
+  box-shadow: 0 0 0 3px rgba(255, 212, 59, .35), 0 2px 6px rgba(0, 0, 0, .25); cursor: help; }
 .nq-drawer-head h2 { margin: 0; color: #fff; font-size: 1.25rem; }
 .nq-drawer-meta { margin: .3rem 0 0; color: #ffe6ee; font-size: .85rem; }
 /* The JOIN_ID of the call, to copy with one tap. */
