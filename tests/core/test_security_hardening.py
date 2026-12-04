@@ -100,7 +100,7 @@ def test_where_the_emails_lead_is_set_by_admins_and_follows_the_addresses_of_the
     assert login(client, 'EEDITOR', 'EEDITOR123').status_code == 303
     page = client.get('/application-config')
     assert page.status_code == 200 and 'name="public_address"' in page.text and 'Admins and super-admins change it' in page.text
-    assert 'action="/admin/email-delivery"' not in page.text and 'are set in <a href="/admin">Admin</a>, by admins and super-admins only' in page.text
+    assert 'action="/admin/email-delivery"' not in page.text and 'id="email-delivery"' not in page.text
     assert client.get('/admin').status_code == 403
     edited = client.post('/application-config', data={
         'timezone_name': 'Europe/London', 'report_chart_renderer': 'canvas', 'max_background_tasks': '3',
