@@ -5192,6 +5192,9 @@ def enqueue_dataset_processing(
                     elif completed and str(completed['status']) == 'ready' and completed_kind == CA_APPENDIX_KIND:
                         # The CDRs whose tests it has take its fields (the worker only wrote the CA Appendix).
                         queue_ca_appendix_fill(task_repository)
+                    elif completed and str(completed['status']) == 'ready' and so_exports.is_kind(completed_kind) and task_workspace:
+                        # The Data CDRs whose log files the exports have are enriched with them, on their own.
+                        enrich_from_uploaded_exports(task_repository, task_workspace.input_dir, dataset_id, username)
                     elif completed and str(completed['status']) == 'ready' and tma_logs.is_kind(completed_kind):
                         # The CDRs whose tests it has take its TMA fields (the worker only wrote the TMA Logs).
                         queue_tma_logs_fill(task_repository)
@@ -25952,6 +25955,69 @@ def save_tma_logs_settings(apns: str | None = Form(None), window_seconds: str | 
                             + '#tma-logs', status_code=status.HTTP_303_SEE_OTHER)
 
 
+def start_smart_orchestrator_enrichment(task_repository: Repository, input_dir: Path, cdrs: list[Any], source: str,
+                                         source_name: str, username: str, *, dataset_name: str | None = None,
+                                         details: dict[str, Any] | None = None) -> tuple[int, str]:
+    """Create a dataset of Smart Orchestrator Logs for the Data CDRs given and make it in the background (Enrich with
+    Smart Orchestrator, or the exports of Smart Orchestrator uploaded): its id and name."""
+    campaigns = sorted({str(serialize_dataset_row(row).get('campaign') or '') for row in cdrs} - {''})
+    name = ' '.join(str(dataset_name or '').split()) or ' · '.join(filter(None, (
+        so_logs.LABEL, ', '.join(campaigns) or f'{len(cdrs)} CDR{"s" if len(cdrs) != 1 else ""}', source_name)))
+    stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+    path = so_logs.source_path(Path(input_dir), f'{stamp} {name}')
+    dataset_id, _existing = task_repository.add_dataset(name, str(path), username)
+    task_repository.update_dataset_profile(dataset_id, dataset_kind=so_logs.KIND, status='queued', progress=0,
+                                           processing_step='Waiting for the other background work',
+                                           processing_queued_at=now_iso(), campaign=', '.join(campaigns) or None)
+    clear_stop_request(dataset_id, task_repository)
+    cdr_list = [int(row['id']) for row in cdrs]
+    _submit_workspace_job(task_repository, _run_smart_orchestrator_enrichment, task_repository, dataset_id, cdr_list,
+                          source, username, phase=6, dataset_id=dataset_id, dataset_kind=so_logs.KIND)
+    task_repository.add_log(username, 'smart_orchestrator_logs_requested', json.dumps({
+        'dataset_id': dataset_id, 'name': name, 'cdr_ids': cdr_list, 'cdrs': [str(row['file_name']) for row in cdrs],
+        'campaigns': campaigns, **(details or {}),
+    }))
+    return dataset_id, name
+
+
+def enrich_from_uploaded_exports(task_repository: Repository, input_dir: Path, export_id: int, username: str) -> None:
+    """Smart Orchestrator Exports just uploaded enrich, on their own, the ready Data CDRs whose log files they have (found
+    in the CDRs, whatever the name of the ZIP): one dataset of Smart Orchestrator Logs for all of them."""
+    export_row = task_repository.get_dataset(int(export_id))
+    if not export_row or not so_exports.is_kind(export_row['dataset_kind']) or str(export_row['status']) != 'ready':
+        return
+    folder = so_exports.folder_of(Path(str(export_row['stored_path'])))
+    candidates = [row for row in task_repository.list_datasets()
+                  if str(row['dataset_kind'] or '') == 'data' and str(row['status'] or '') == 'ready']
+    try:
+        matches = so_exports.matching_cdrs(task_repository, folder, [dict(row) for row in candidates])
+    except Exception as exc:  # noqa: BLE001 - the exports stay; the Enrich can be run by hand.
+        task_repository.try_add_log(username, 'smart_orchestrator_exports_matching_failed',
+                                    json.dumps({'dataset_id': int(export_id), 'error': str(exc)[:500]}))
+        return
+    matched_ids = {match['id'] for match in matches}
+    cdrs = [row for row in candidates if int(row['id']) in matched_ids]
+    enrichment_id = None
+    # (Reprocessed exports do not make the same Smart Orchestrator Logs again while those made from them are kept.)
+    campaigns = sorted({str(serialize_dataset_row(row).get('campaign') or '') for row in cdrs} - {''})
+    expected = ' · '.join(filter(None, (so_logs.LABEL, ', '.join(campaigns) or f'{len(cdrs)} CDR{"s" if len(cdrs) != 1 else ""}',
+                                        Path(str(export_row['file_name'])).stem)))
+    kept = next((row for row in task_repository.list_datasets() if so_logs.is_kind(row['dataset_kind'])
+                 and str(row['file_name']) == expected and str(row['status'] or '') in {'ready', 'queued', 'processing'}), None)
+    if kept is not None:
+        enrichment_id = int(kept['id'])
+    elif cdrs:
+        enrichment_id, _name = start_smart_orchestrator_enrichment(
+            task_repository, input_dir, cdrs, f'{SO_EXPORTS_SOURCE_PREFIX}{int(export_id)}',
+            Path(str(export_row['file_name'])).stem, username,
+            details={'exports_dataset_id': int(export_id), 'exports': str(export_row['file_name']), 'automatic': True,
+                     'matches': matches})
+    so_exports.record_matches(task_repository, int(export_id), matches, enrichment_id)
+    task_repository.try_add_log(username, 'smart_orchestrator_exports_matched', json.dumps({
+        'dataset_id': int(export_id), 'exports': str(export_row['file_name']), 'cdrs': matches,
+        'enrichment_dataset_id': enrichment_id}))
+
+
 @app.post('/workspace/smart-orchestrator/enrich')
 def enrich_with_smart_orchestrator(
     profile_id: str | None = Form(None), dataset_name: str | None = Form(None),
@@ -25992,29 +26058,14 @@ def enrich_with_smart_orchestrator(
     if error:
         repository.try_add_log(user.username, 'smart_orchestrator_logs_refused', json.dumps({'cdr_ids': chosen, 'profile_id': profile_id or '', 'error': error}))
         return back(workspace_error=error)
-    campaigns = sorted({str(serialize_dataset_row(row).get('campaign') or '') for row in cdrs} - {''})
-    source_name = connection['database'] if connection else Path(str(export_row['file_name'])).stem
-    name = ' '.join(str(dataset_name or '').split()) or ' · '.join(filter(None, (
-        so_logs.LABEL, ', '.join(campaigns) or f'{len(cdrs)} CDR{"s" if len(cdrs) != 1 else ""}', source_name)))
-    stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-    path = so_logs.source_path(active_workspace.input_dir, f'{stamp} {name}')
     task_repository = Repository(active_workspace.database_path, global_db_path=repository.global_db_path,
                                  workspace_registry_db_path=workspace_registry.registry_path)
-    dataset_id, _existing = task_repository.add_dataset(name, str(path), user.username)
-    task_repository.update_dataset_profile(dataset_id, dataset_kind=so_logs.KIND, status='queued', progress=0,
-                                           processing_step='Waiting for the other background work',
-                                           processing_queued_at=now_iso(), campaign=', '.join(campaigns) or None)
-    clear_stop_request(dataset_id, task_repository)
-    cdr_list = [int(row['id']) for row in cdrs]
     source = str(connection['id']) if connection else f'{SO_EXPORTS_SOURCE_PREFIX}{int(export_row["id"])}'
-    _submit_workspace_job(task_repository, _run_smart_orchestrator_enrichment, task_repository, dataset_id, cdr_list,
-                          source, user.username, phase=6, dataset_id=dataset_id, dataset_kind=so_logs.KIND)
-    repository.add_log(user.username, 'smart_orchestrator_logs_requested', json.dumps({
-        'dataset_id': dataset_id, 'name': name, 'cdr_ids': cdr_list, 'cdrs': [str(row['file_name']) for row in cdrs],
-        'campaigns': campaigns,
-        **({'connection': connection['name'], 'database': connection['database']} if connection else
-           {'exports_dataset_id': int(export_row['id']), 'exports': str(export_row['file_name'])}),
-    }))
+    source_name = connection['database'] if connection else Path(str(export_row['file_name'])).stem
+    _dataset_id, name = start_smart_orchestrator_enrichment(
+        task_repository, active_workspace.input_dir, cdrs, source, source_name, user.username, dataset_name=dataset_name,
+        details={'connection': connection['name'], 'database': connection['database']} if connection else
+        {'exports_dataset_id': int(export_row['id']), 'exports': str(export_row['file_name'])})
     return back(workspace_notice=f'Enrich with Smart Orchestrator started: {name}.')
 
 

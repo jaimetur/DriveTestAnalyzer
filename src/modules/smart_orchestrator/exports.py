@@ -191,6 +191,62 @@ def extractor(folder: Path) -> Callable[..., pipeline.Extraction]:
     return read
 
 
+def log_files(folder: Path) -> set[str]:
+    """The log files of the sessions of an export."""
+    path = Path(folder) / f'{SESSIONS}.parquet'
+    if not path.is_file():
+        return set()
+    with duckdb.connect() as duck:
+        return {str(row[0]).strip() for row in duck.execute(
+            f'SELECT DISTINCT "File_Name" FROM read_parquet({_sql_text(path)}) WHERE "File_Name" IS NOT NULL').fetchall()}
+
+
+def matching_cdrs(repository: Any, folder: Path, cdrs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The Data CDRs whose tests are in an export: those with log files (File_Name) among its sessions, with how many of
+    their log files it has. The campaign and NR Mode come from the CDRs themselves, not from the name of the ZIP."""
+    from src.modules.cdr import cdr_store
+    from src.modules.cdr.column_names import resolve_column_name
+
+    held = log_files(folder)
+    if not held:
+        return []
+    root = cdr_store.store_root(repository.db_path)
+    matches = []
+    for cdr in cdrs:
+        dataset_id = int(cdr['id'])
+        manifest = cdr_store.read_manifest(cdr_store.manifest_file(root, 'data', dataset_id)) or {}
+        columns = [str(item[0]) for item in manifest.get('columns') or []]
+        in_copy = bool(columns)
+        if not in_copy:
+            columns = list(repository.list_dataset_row_columns(dataset_id))
+        column = resolve_column_name(columns, 'File_Name')
+        if not column:
+            continue
+        frame = (cdr_store.read_cdr(repository.db_path, 'data', dataset_id, [column]) if in_copy
+                 else repository.load_dataset_rows(dataset_id, [column], {}))
+        files = {str(value).strip() for value in frame[column].dropna() if str(value).strip()}
+        shared = files & held
+        if shared:
+            matches.append({'id': dataset_id, 'file_name': str(cdr.get('file_name') or ''), 'log_files': len(shared),
+                            'cdr_log_files': len(files)})
+    return sorted(matches, key=lambda match: (-match['log_files'], match['id']))
+
+
+def record_matches(repository: Any, dataset_id: int, matches: list[dict[str, Any]], enrichment_id: int | None) -> None:
+    """Keep, in the summary of an export, the CDRs found in it and the Smart Orchestrator Logs made for them."""
+    row = repository.get_dataset(int(dataset_id))
+    if not row:
+        return
+    try:
+        whole = json.loads(row['summary_json'] or '{}')
+    except (TypeError, ValueError):
+        whole = {}
+    summary = whole.setdefault('so_exports', {})
+    summary['cdrs'] = matches
+    summary['enrichment_id'] = enrichment_id
+    repository.update_dataset_profile(int(dataset_id), summary_json=json.dumps(whole, ensure_ascii=False))
+
+
 def forget_datasets(repository: Any, input_dir: Path) -> None:
     """Remove the Parquet folders of the exports whose ZIP is no longer a dataset (they are beside it, in the input folder)."""
     folder = Path(input_dir)

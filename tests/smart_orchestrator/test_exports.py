@@ -131,3 +131,37 @@ def test_the_parquet_files_of_deleted_exports_are_removed(client, tmp_path, monk
 
 
 _ = pytest
+
+
+def test_uploaded_exports_enrich_on_their_own_the_data_cdrs_whose_log_files_they_have(client, tmp_path):
+    login(client)
+    cdr_id = data_cdr(tmp_path)
+    other = data_cdr(tmp_path, 'cdr-other.csv')
+    core.repository.replace_dataset_rows(other, pd.DataFrame({
+        'JOIN_ID': ['K1'], 'Operator': ['EE'], 'File_Name': ['elsewhere.mf'], 'Test_Name': ['FDTT http DL MT'],
+        'Test_End_Time': ['1.1.2026 10:00:00.000']}))
+    export = upload(client, export_zip(tmp_path / 'Upload.zip'))
+    wait_for_background_dataset_work()
+    # Found in the CDRs themselves (not in the name of the ZIP): only the CDR with its log files, enriched on its own.
+    summary = exports.dataset_summary(dict(core.repository.get_dataset(export['id'])))
+    assert [(item['id'], item['log_files'], item['cdr_log_files']) for item in summary['cdrs']] == [(cdr_id, 1, 2)]
+    import time
+    for _ in range(300):
+        made = core.repository.get_dataset(summary['enrichment_id'])
+        if made['status'] not in ('queued', 'processing'):
+            break
+        time.sleep(0.1)
+    assert made['dataset_kind'] == logs.KIND and made['file_name'] == 'Smart Orchestrator Logs · 2026-Q2 · Upload'
+    assert made['status'] == 'ready', made['last_error']
+    assert json.loads(made['summary_json'])['so']['cdr_ids'] == [cdr_id]
+    requested = logged('smart_orchestrator_logs_requested')[0]
+    assert requested['automatic'] is True and requested['cdr_ids'] == [cdr_id]
+    event = next(row for row in core.repository.list_logs() if row['action'] == 'smart_orchestrator_exports_matched')
+    assert 'cdr-data.csv (1 log files)' in describe_app_event(event['action'], json.loads(event['details']))
+    assert 'Enriches cdr-data.csv (1 of 2 log files)' in client.get('/workspace').text
+    # Reprocessed, the exports do not make the same Smart Orchestrator Logs again.
+    from src.modules.smart_orchestrator import exports as exports_module
+    import src.DriveTestAnalyzer as app
+    app.enrich_from_uploaded_exports(core.repository, core.active_workspace.input_dir, export['id'], 'super')
+    assert sum(1 for row in core.repository.list_datasets() if row['dataset_kind'] == logs.KIND) == 1
+    _ = exports_module

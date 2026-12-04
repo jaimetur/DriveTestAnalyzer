@@ -698,7 +698,15 @@ _DESCRIBERS: dict[str, Callable[[Any], str]] = {
         f"Enrich with Smart Orchestrator requested: {details.get('name')} ({len(details.get('cdr_ids') or [])} Data CDR"
         f"{'' if len(details.get('cdr_ids') or []) == 1 else 's'}, "
         + (f"Smart Orchestrator Exports {details.get('exports')}" if details.get('exports') else
-           f"connection {details.get('connection')} · {details.get('database')}") + ")."),
+           f"connection {details.get('connection')} · {details.get('database')}")
+        + (", on their own after the upload" if details.get('automatic') else "") + ")."),
+    'smart_orchestrator_exports_matched': lambda details: (
+        f"Smart Orchestrator Exports {details.get('exports')}: "
+        + (f"Data CDRs with their log files: {', '.join(str(item.get('file_name')) + ' (' + str(item.get('log_files')) + ' log files)' for item in details.get('cdrs') or [])}; "
+           f"Smart Orchestrator Logs {details.get('enrichment_dataset_id')} made for them."
+           if details.get('cdrs') else "no ready Data CDR of the workspace has their log files.")),
+    'smart_orchestrator_exports_matching_failed': lambda details: (
+        f"Smart Orchestrator Exports {details.get('dataset_id')}: the Data CDRs with their log files could not be found: {details.get('error')}"),
     'smart_orchestrator_exports_processed': lambda details: (
         f"Smart Orchestrator Exports {details.get('dataset_id')} ({details.get('source')}) read: {details.get('log_files')} log files "
         f"of {details.get('first')} – {details.get('last')}, sources {', '.join(details.get('sources') or []) or 'none'}, "
