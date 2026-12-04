@@ -1365,9 +1365,8 @@ def test_config_page_persists_runtime_overrides(client, monkeypatch) -> None:
     assert 'href="/application-config"' in page.text
     assert 'data-configuration-timezone-picker' in page.text
     assert 'data-timezone="Europe/Madrid"' in page.text
-    # Runtime cards, the three of Email Delivery (how emails are sent, SMTP server, sender and automatic emails) and the two
-    # of the Add Connection form of Smart Orchestrator (server, user and security).
-    assert page.text.count('data-configuration-card') == 10
+    # The runtime cards only: Email Delivery and Smart Orchestrator are in Admin.
+    assert page.text.count('data-configuration-card') == 5
     assert 'name="public_address" value="" placeholder="https://dta.example.com:8443"' in page.text
     assert 'name="max_background_tasks" value="1" min="1" max="32"' in page.text
     assert '<section class="configuration-card configuration-field-wide" data-configuration-card>' not in page.text
