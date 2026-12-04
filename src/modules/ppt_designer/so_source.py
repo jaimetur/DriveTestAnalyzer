@@ -91,7 +91,9 @@ def join_frame(repository: Any, data_frame: pd.DataFrame, requested: list[str]) 
                         + (f', {projection}' if projection else '') + f' FROM read_parquet({so_logs.sql_text(path)})')
     if not branches:
         return pd.DataFrame(columns=[*wanted, *data_frame.columns])
-    tests = data_frame.copy()
+    # (The Data CDRs keep the summary per test of the same fields: in this source each one is that of its second.)
+    shadowed = {column_identity(name) for name in wanted}
+    tests = data_frame.drop(columns=[name for name in data_frame.columns if column_identity(name) in shadowed]).copy()
     tests['__join'] = tests[data_join].astype('string').str.strip()
     tests = tests[tests['__join'].notna() & tests['__join'].ne('')].drop_duplicates('__join')
     with duckdb.connect() as duck:

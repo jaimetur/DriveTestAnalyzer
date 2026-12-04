@@ -97,7 +97,7 @@ from src.modules.cdr.l3_dt_logs import KIND as L3_DT_LOGS_KIND, dataset_summary 
 from src.modules.cdr.l3_dt_logs import preview_frame as l3_preview_frame, source_columns as l3_source_columns
 from src.modules.cdr.ca_appendix import KIND as CA_APPENDIX_KIND, dataset_summary as ca_dataset_summary, forget_datasets as ca_forget_datasets
 from src.modules.cdr.ca_appendix import preview_frame as ca_preview_frame, source_columns as ca_source_columns
-from src.modules.smart_orchestrator import exports as so_exports, logs as so_logs
+from src.modules.smart_orchestrator import cdr_fields as so_fields, exports as so_exports, logs as so_logs
 from src.modules.cdr import tma_logs
 from src.modules.network import master_grid
 from src.modules.network.serving_cells import suggest_mapping_operators, vendor_mapping_signature
@@ -4637,6 +4637,16 @@ def queue_tma_logs_fill(task_repository: Repository) -> None:
     try:
         tma_logs.queue_fill(task_repository, lambda run: _submit_workspace_job(task_repository, run, phase=6),
                             APP_SHUTTING_DOWN.is_set)
+    except RuntimeError:  # The scheduler is shutting down.
+        pass
+
+
+def queue_so_fields_fill(task_repository: Repository) -> None:
+    """Write the Smart Orchestrator fields (per test) of the Data CDRs whose fields are not those of the current Smart
+    Orchestrator Logs (in the background)."""
+    try:
+        so_fields.queue_fill(task_repository, lambda run: _submit_workspace_job(task_repository, run, phase=6),
+                             APP_SHUTTING_DOWN.is_set)
     except RuntimeError:  # The scheduler is shutting down.
         pass
 
@@ -15222,6 +15232,7 @@ def render_admin_template(
     from src.modules.cdr.l3_dt_logs import TABLE_TITLES as L3_DT_LOGS_TABLE_TITLES
     from src.modules.cdr.ca_appendix import TABLE_TITLES as CA_APPENDIX_TABLE_TITLES
     from src.modules.cdr.tma_logs import TABLE_TITLES as TMA_LOGS_TABLE_TITLES
+    from src.modules.smart_orchestrator.cdr_fields import TABLE_TITLES as SO_FIELDS_TABLE_TITLES
     from src.modules.network.master_grid import TABLE_TITLES as MASTER_GRID_TABLE_TITLES
 
     friendly_tables = {
@@ -15279,6 +15290,7 @@ def render_admin_template(
         **L3_DT_LOGS_TABLE_TITLES,
         **CA_APPENDIX_TABLE_TITLES,
         **TMA_LOGS_TABLE_TITLES,
+        **SO_FIELDS_TABLE_TITLES,
         **MASTER_GRID_TABLE_TITLES,
     }
     global_database_tables = (set(repository.list_global_database_tables()) - {'report_templates'}) if active_workspace else set()
@@ -17675,6 +17687,14 @@ def _tma_logs_fill_tasks(workspace: Workspace) -> list[dict[str, Any]]:
 BACKGROUND_TASK_PROVIDERS.append(_tma_logs_fill_tasks)
 
 
+def _so_fields_fill_tasks(workspace: Workspace) -> list[dict[str, Any]]:
+    """The writing of the Smart Orchestrator fields in the Data CDRs."""
+    return so_fields.fill_tasks(workspace.database_path)
+
+
+BACKGROUND_TASK_PROVIDERS.append(_so_fields_fill_tasks)
+
+
 def _fill_tma_fields_when_idle() -> None:
     """Write the TMA fields of the active workspace's CDRs whose fields are not those of its TMA Logs (a CDR processed
     again, or copied after it was processed, included)."""
@@ -17687,6 +17707,20 @@ def _fill_tma_fields_when_idle() -> None:
 
 
 register_idle_task(_fill_tma_fields_when_idle, MAP_AREA_FILL_IDLE_SECONDS)
+
+
+def _fill_so_fields_when_idle() -> None:
+    """Write the Smart Orchestrator fields of the active workspace's Data CDRs whose fields are not those of its Smart
+    Orchestrator Logs (a CDR processed again, or copied after it was enriched, included)."""
+    if not active_workspace or APP_SHUTTING_DOWN.is_set():
+        return
+    task_repository = Repository(active_workspace.database_path, global_db_path=repository.global_db_path,
+                                 workspace_registry_db_path=workspace_registry.registry_path)
+    if so_fields.stale_datasets(task_repository):
+        queue_so_fields_fill(task_repository)
+
+
+register_idle_task(_fill_so_fields_when_idle, MAP_AREA_FILL_IDLE_SECONDS)
 
 
 def _fill_ca_fields_when_idle() -> None:
@@ -19355,6 +19389,7 @@ def preview_dataset(
     preview_source = dataset['stored_path']
     export_files: list[str] = []
     export_file: str | None = None
+    export_enrichment: dict[str, Any] | None = None
     if so_exports.is_kind(dataset['dataset_kind']):
         export_folder = so_exports.folder_of(Path(str(dataset['stored_path'])))
         export_files = [name for name in (so_exports.SESSIONS, *so_exports.pipeline.SOURCE_NAMES)
@@ -19362,6 +19397,12 @@ def preview_dataset(
         export_file = next((name for name in export_files if name.casefold() == (source_sheet or '').casefold()),
                            export_files[0] if export_files else None)
         preview_source = str(export_folder / f'{export_file}.parquet') if export_file else ''
+        # The Smart Orchestrator Logs made from them (every SO_ field of each second), to open from here.
+        enrichment_id = so_exports.dataset_summary(dict(dataset_row)).get('enrichment_id')
+        enrichment_row = repository.get_dataset(int(enrichment_id)) if enrichment_id else None
+        if enrichment_row and so_logs.is_kind(enrichment_row['dataset_kind']):
+            export_enrichment = {'id': int(enrichment_row['id']), 'name': str(enrichment_row['file_name']),
+                                 'ready': str(enrichment_row['status']) == 'ready'}
     # A Master Grid shows its sites, from their own table.
     grid_preview = dataset['dataset_kind'] == master_grid.KIND
     l3_preview = dataset['dataset_kind'] == L3_DT_LOGS_KIND or ca_preview or grid_preview
@@ -19484,6 +19525,7 @@ def preview_dataset(
             'preview_rows': preview_rows,
             'preview_row_limit': row_limit,
             'preview_sheet_options': preview_sheet_options or export_files,
+            'export_enrichment': export_enrichment,
             'preview_source_sheet': preview_source_sheet or export_file,
             'vendor_preview_columns': vendor_preview_columns,
             'derived_preview_columns': derived_preview_columns,
@@ -21450,7 +21492,8 @@ async def chart_builder_fields(request: Request, user: SessionUser = Depends(cur
     fields = [{'name': column, 'type': types.get(_normalise_catalogue_dimension_name(column), 'text'),
                'category': categories.get(_normalise_catalogue_dimension_name(column),
                                           CA_APPENDIX_LABEL if is_ca_field(column)
-                                          else tma_logs.LABEL if tma_logs.is_field(column) else 'Other fields')}
+                                          else tma_logs.LABEL if tma_logs.is_field(column)
+                                          else so_logs.LABEL if so_logs.is_field(column) else 'Other fields')}
               for column in sorted(columns, key=str.casefold) if _normalise_catalogue_dimension_name(column) not in hidden]
     dimensions = load_workspace_calculated_dimensions()
     # The fields most charts split or filter by are read while the first field is chosen.
@@ -25349,6 +25392,8 @@ def delete_workspace_datasets(
     # (The Parquet files of deleted Smart Orchestrator Exports, beside their ZIP.)
     if active_workspace:
         so_exports.forget_datasets(repository, active_workspace.input_dir)
+    so_fields.forget_datasets(repository)
+    queue_so_fields_fill(repository)
     queue_tma_logs_fill(repository)
     # The sites of deleted Master Grids.
     master_grid.forget_datasets(repository)
@@ -25399,6 +25444,8 @@ def delete_dataset(dataset_id: int, return_to: str = Form(''), user: SessionUser
     # (The Parquet files of deleted Smart Orchestrator Exports, beside their ZIP.)
     if active_workspace:
         so_exports.forget_datasets(repository, active_workspace.input_dir)
+    so_fields.forget_datasets(repository)
+    queue_so_fields_fill(repository)
     queue_tma_logs_fill(repository)
     # The sites of deleted Master Grids.
     master_grid.forget_datasets(repository)
@@ -25926,6 +25973,8 @@ def _run_smart_orchestrator_enrichment(task_repository: Repository, dataset_id: 
                                                processed_at=now_iso())
         task_repository.try_add_log(username, 'smart_orchestrator_logs_failed', json.dumps({**details, 'error': message[:1000]}))
     else:
+        # The Data CDRs take the summary per test of the seconds (the Smart Orchestrator fields of the Data source).
+        queue_so_fields_fill(task_repository)
         task_repository.try_add_log(username, 'smart_orchestrator_logs_processed', json.dumps(
             {**details, 'seconds_taken': round(monotonic() - started, 1), **{key: summary.get(key) for key in (
                 'rows_read', 'seconds', 'seconds_kept', 'so_tests', 'tests_matched', 'cdr_tests', 'cdr_tests_enriched',
