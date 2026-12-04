@@ -4271,11 +4271,18 @@ def install_design_routes(core):
         payload = {**snapshot.payload, 'slides': slides}
         payload.pop('grid_layouts', None)
         add_dynamic_grid_metadata(payload, expanded, deck)
+        # The fields of the edited charts the combined tables lack are added to them, as when a Design is prepared, and
+        # a combined table with columns the open preview did not read is read again (a field chosen now is charted).
+        ensure_combined_filter_columns(
+            definition, task_repository, core.load_repository_calculated_dimensions(task_repository),
+            selected_sources(definition, task_repository), chart_entries=expanded,
+        )
+        sources = current_sources(snapshot, task_repository)
         token = uuid4().hex
         with lock:
             snapshots[token] = replace(
                 snapshot, owner=user.username, entries=expanded, frames={}, definition=definition, payload=payload, options=options,
-                chart_frames={}, filtered_frames={}, chart_payloads={}, frame_locks={}, sources=dict(snapshot.sources),
+                chart_frames={}, filtered_frames={}, chart_payloads={}, frame_locks={}, sources=sources,
                 cancelled=None, viewed_at=0.0,
             )
             while len(snapshots) > 128:
@@ -5414,6 +5421,19 @@ def install_design_routes(core):
         # Only the latest revisions matter.
         stored = dict(list(stored.items())[-24:])
         task_repository.set_workspace_state(UNAVAILABLE_COMBINED_COLUMNS_STATE_KEY, json.dumps(stored))
+
+    def current_sources(snapshot, task_repository):
+        """The sources of a preview (see snapshot_chart) still valid: without those of a combined table that has
+        columns they do not have (added after they were read), which its charts read again."""
+        kept = {}
+        for kind, source in snapshot.sources.items():
+            physical = 'data' if kind == so_source.SOURCE_KIND else kind
+            if physical in KINDS:
+                cached = {identity(column) for column in source[3]}
+                if not {identity(column) for column in task_repository.list_reporting_row_columns(physical)} <= cached:
+                    continue
+            kept[kind] = source
+        return kept
 
     def ensure_combined_filter_columns(
         definition, task_repository, dimensions, selected_by_kind, chart_entries=None,

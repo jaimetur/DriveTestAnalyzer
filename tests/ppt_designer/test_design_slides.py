@@ -922,3 +922,36 @@ def test_only_slides_whose_layout_has_comments_show_or_write_comments():
     assert "if (!layoutHasComments(slide)) throw new Error('The layout of this slide has no comments" in script
     assert script.count('!slide.structural_type && layoutHasComments(slide)') == 2
     assert '.ds-slide-comments[hidden] { display: none !important; }' in (root / 'css/ppt_designer/ppt_designer.css').read_text(encoding='utf-8')
+
+
+def test_a_chart_edited_with_a_field_new_to_the_combined_table_charts_its_values(client):
+    """Ticket #229: a field the combined table did not have when the Design was prepared (a CA Appendix field) is
+    added to it by the live edit, and the charts of the edited preview read it."""
+    login(client)
+    response = client.post('/datasets-analysis/upload', data={'dataset_kinds': 'data'}, files={
+        'dataset_files': ('sample.csv', BytesIO(
+            b'Operator,City,Mean_Data_Rate,Test_Name,Test_Start_Time,CA_LTE_PCC_Main_Band\n'
+            b'A,London,10,HTTP DL,2026-09-01,LTE E-UTRA 7\nB,Leeds,20,HTTP DL,2026-09-02,LTE E-UTRA 3\n'
+            b'A,London,30,HTTP DL,2026-09-03,LTE E-UTRA 3\n'), 'text/csv'),
+    })
+    assert response.status_code == 200
+    core.repository.add_report_template('Design test', TEMPLATE.encode(), updated_by='super')
+    definition = {'name': 'Design one', 'template': 'Design test', 'nr_mode': 'NSA', 'datasets': {'data': [1]}}
+    assert client.put('/api/ppt-designer/design-a', json=definition).status_code == 200
+    token = client.post('/api/ppt-designer/prepare', json=definition).json()['token']
+    # A chart of the prepared Design read: the preview keeps the combined columns it read.
+    assert client.get(f'/api/ppt-designer/chart/{token}/0').status_code == 200
+    assert 'CA_LTE_PCC_Main_Band' not in core.repository.list_reporting_row_columns('data')
+
+    edited = copy.deepcopy(client.get('/api/ppt-designer/design-a/slides?edit=1').json()['slide_set'])
+    chart = edited['slides'][0]['elements'][0]
+    chart.update(chart_type='Pie', kpi='attempt_count', rows_split='Operator', columns_split='CA_LTE_PCC_Main_Band')
+    preview = client.post('/api/ppt-designer/slides/preview', json={'token': token, 'design_id': 'design-a', 'slide_set': edited})
+    assert preview.status_code == 200, preview.text
+    assert 'CA_LTE_PCC_Main_Band' in core.repository.list_reporting_row_columns('data')
+    index = next(item['index'] for item in preview.json()['slides'][0]['charts'] if item.get('element') == chart['id'])
+    model = client.get(f"/api/ppt-designer/chart/{preview.json()['token']}/{index}").json()
+    assert model['type'] == 'pie', model.get('message')
+    shares = {pie['label']: {item['name']: item['value'] for item in pie['slices']} for pie in model['pies']}
+    assert shares == {'A': {'LTE E-UTRA 7': 1, 'LTE E-UTRA 3': 1}, 'B': {'LTE E-UTRA 3': 1}}
+
