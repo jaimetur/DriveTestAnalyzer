@@ -161,8 +161,10 @@ def bin_seconds(frame: pd.DataFrame) -> pd.DataFrame:
     data = frame.copy()
     data['Time'] = pd.to_datetime(data['Time'], errors='coerce', format='mixed')
     data = data[data['Time'].notna()]
-    keys = ['Device_Name', 'Service', 'Carrier_Index_Id']
-    identity = [name for name in data.columns if name in IDENTITY_FIELDS or name in TEST_FIELDS]
+    # (By log file too, as the Pentaho job of the manual process joins them: a car never records two at once, but a second
+    # it switched files in keeps the samples of each apart.)
+    keys = ['Device_Name', *(['File_Name'] if 'File_Name' in data.columns else []), 'Service', 'Carrier_Index_Id']
+    identity = [name for name in data.columns if (name in IDENTITY_FIELDS or name in TEST_FIELDS) and name not in keys]
     measures = [name for name in data.columns if name not in {*keys, *identity, 'Time', 'Date'}]
     for name in measures:
         data[name] = pd.to_numeric(data[name], errors='coerce')
@@ -195,7 +197,9 @@ def carriers_to_columns(binned: dict[str, pd.DataFrame]) -> tuple[pd.DataFrame, 
     pieces: dict[str, pd.DataFrame] = {}
     identities: list[pd.DataFrame] = []
     dropped: dict[str, int] = {}
-    keys = ['Device_Name', 'Second']
+    # One row per car, log file and second (the key of the Pentaho job: File_Name + device + second).
+    with_file = all('File_Name' in frame.columns for frame in binned.values() if frame is not None and not frame.empty)
+    keys = ['Device_Name', *(['File_Name'] if with_file else []), 'Second']
     for source in SOURCE_PRIORITY:
         frame = binned.get(source)
         if frame is None or frame.empty:
@@ -209,7 +213,7 @@ def carriers_to_columns(binned: dict[str, pd.DataFrame]) -> tuple[pd.DataFrame, 
         frame = frame[~beyond]
         if frame.empty:
             continue
-        test = [name for name in (*TEST_FIELDS, 'Latitude', 'Longitude') if name in frame.columns]
+        test = [name for name in (*TEST_FIELDS, 'Latitude', 'Longitude') if name in frame.columns and name not in keys]
         ordered = frame.sort_values('Carrier_Index_Id', kind='stable')
         identities.append(ordered.groupby(keys, as_index=False)[test].first().assign(__source=SOURCE_PRIORITY.index(source)))
         values = [name for name in frame.columns if name not in {*keys, 'Carrier_Index_Id', 'Service', *TEST_FIELDS,

@@ -97,7 +97,7 @@ from src.modules.cdr.l3_dt_logs import KIND as L3_DT_LOGS_KIND, dataset_summary 
 from src.modules.cdr.l3_dt_logs import preview_frame as l3_preview_frame, source_columns as l3_source_columns
 from src.modules.cdr.ca_appendix import KIND as CA_APPENDIX_KIND, dataset_summary as ca_dataset_summary, forget_datasets as ca_forget_datasets
 from src.modules.cdr.ca_appendix import preview_frame as ca_preview_frame, source_columns as ca_source_columns
-from src.modules.smart_orchestrator import logs as so_logs
+from src.modules.smart_orchestrator import exports as so_exports, logs as so_logs
 from src.modules.cdr import tma_logs
 from src.modules.network import master_grid
 from src.modules.network.serving_cells import suggest_mapping_operators, vendor_mapping_signature
@@ -442,11 +442,12 @@ INPUT_KIND_LABELS = {
     'l3_dt_logs': 'Layer3 Logs',
     CA_APPENDIX_KIND: 'CA Appendix',
     so_logs.KIND: so_logs.LABEL,
+    so_exports.KIND: so_exports.LABEL,
     tma_logs.KIND: tma_logs.LABEL,
     master_grid.KIND: master_grid.LABEL,
     'generic': 'Other',
 }
-UPLOAD_DATASET_KINDS = frozenset({'data', 'voice', 'speech', 'mapping_vodafone', 'mapping_three', MULTIVENDOR_MAPPING_KIND, 'network_inventory', 'regions', 'clusters', 'vendors', 'l3_dt_logs', CA_APPENDIX_KIND, tma_logs.KIND, master_grid.KIND, 'generic'})
+UPLOAD_DATASET_KINDS = frozenset({'data', 'voice', 'speech', 'mapping_vodafone', 'mapping_three', MULTIVENDOR_MAPPING_KIND, 'network_inventory', 'regions', 'clusters', 'vendors', 'l3_dt_logs', CA_APPENDIX_KIND, tma_logs.KIND, so_exports.KIND, master_grid.KIND, 'generic'})
 # The datasets chosen as a mapping of the Vendor: a Multivendor Mapping gives only that, VFUK and 3UK are Network Inventories too.
 MAPPING_DATASET_KINDS = frozenset({'mapping_vodafone', 'mapping_three', MULTIVENDOR_MAPPING_KIND})
 # The datasets that other datasets use: they are processed first.
@@ -4219,6 +4220,9 @@ def serialize_dataset_row(row) -> dict[str, Any]:
     if so_logs.is_kind(item.get('dataset_kind')):
         # The seconds, CDR tests and connection of the radio logs of Smart Orchestrator.
         item['so'] = so_logs.dataset_summary(item)
+    if so_exports.is_kind(item.get('dataset_kind')):
+        # The log files, days, operators and sources of the exports of Smart Orchestrator.
+        item['so_exports'] = so_exports.dataset_summary(item)
     if item.get('dataset_kind') == master_grid.KIND:
         # The sites, Keep sites and week of the Master Grid.
         item['master_grid'] = master_grid.dataset_summary(item)
@@ -5577,6 +5581,20 @@ def rebuild_dataset_artifacts(
             'df': None, 'summary': None, 'analysis': None, 'filter_options': {}, 'vendor_mapping_error': None,
             'region_mapping_error': None, 'vendor_values_complete': False, 'dataset_kind': master_grid.KIND,
             'master_grid': delivery,
+        }
+    if forced_dataset_kind == so_exports.KIND:
+        # Exports of Smart Orchestrator never go through SQLite: each CSV of the ZIP is kept as Parquet beside it, read by
+        # Enrich with Smart Orchestrator when it takes them as its source (see exports).
+        task_repository.update_dataset_profile(dataset_id, processing_step='Reading the Smart Orchestrator Exports')
+        delivery = so_exports.process_delivery(task_repository, dataset_id, dataset_path, progress=progress_callback,
+                                               normalization_version=DATASET_NORMALIZATION_VERSION)
+        task_repository.add_log(str(task_repository.get_dataset(dataset_id)['uploaded_by'] or ''), 'smart_orchestrator_exports_processed',
+                                json.dumps({'dataset_id': dataset_id, 'source': dataset_path.name, **{key: delivery.get(key) for key in (
+                                    'log_files', 'first', 'last', 'operators', 'sources', 'rows', 'seconds_taken')}}, ensure_ascii=False))
+        return {
+            'df': None, 'summary': None, 'analysis': None, 'filter_options': {}, 'vendor_mapping_error': None,
+            'region_mapping_error': None, 'vendor_values_complete': False, 'dataset_kind': so_exports.KIND,
+            'so_exports': delivery,
         }
     if forced_dataset_kind == tma_logs.KIND:
         # TMA Logs never go through SQLite: written as a Parquet source with their records; the CDRs whose tests they
@@ -25314,6 +25332,9 @@ def delete_workspace_datasets(
     ca_forget_datasets(repository)
     queue_ca_appendix_fill(repository)
     tma_logs.forget_datasets(repository)
+    # (The Parquet files of deleted Smart Orchestrator Exports, beside their ZIP.)
+    if active_workspace:
+        so_exports.forget_datasets(repository, active_workspace.input_dir)
     queue_tma_logs_fill(repository)
     # The sites of deleted Master Grids.
     master_grid.forget_datasets(repository)
@@ -25361,6 +25382,9 @@ def delete_dataset(dataset_id: int, return_to: str = Form(''), user: SessionUser
     ca_forget_datasets(repository)
     queue_ca_appendix_fill(repository)
     tma_logs.forget_datasets(repository)
+    # (The Parquet files of deleted Smart Orchestrator Exports, beside their ZIP.)
+    if active_workspace:
+        so_exports.forget_datasets(repository, active_workspace.input_dir)
     queue_tma_logs_fill(repository)
     # The sites of deleted Master Grids.
     master_grid.forget_datasets(repository)
@@ -25841,6 +25865,10 @@ def smart_orchestrator_connection_choices() -> list[dict[str, Any]]:
             for profile in profiles]
 
 
+# The source of an Enrich with Smart Orchestrator that reads uploaded Smart Orchestrator Exports: exports:<dataset id>.
+SO_EXPORTS_SOURCE_PREFIX = 'exports:'
+
+
 def _run_smart_orchestrator_enrichment(task_repository: Repository, dataset_id: int, cdr_ids: list[int], profile_id: str,
                                        username: str) -> None:
     """Make a dataset of Smart Orchestrator Logs (Enrich with Smart Orchestrator), in the background."""
@@ -25855,12 +25883,24 @@ def _run_smart_orchestrator_enrichment(task_repository: Repository, dataset_id: 
     try:
         if stopped():
             raise smart_orchestrator_pipeline.Stopped()
-        profile = smart_orchestrator_settings.profile(repository, application_config_dir, profile_id) or {}
-        settings = smart_orchestrator_settings.connection_settings(repository, application_config_dir, profile_id)
-        details.update(connection=profile.get('name') or settings.name, host=settings.host, database=settings.database)
-        summary = so_logs.run_enrichment(task_repository, dataset_id, cdr_ids, settings,
-                                         profile_name=str(profile.get('name') or settings.name), username=username,
-                                         should_stop=stopped, now=now_iso)
+        if profile_id.startswith(SO_EXPORTS_SOURCE_PREFIX):
+            # Read from Smart Orchestrator Exports uploaded, not from the database.
+            export_row = task_repository.get_dataset(int(profile_id.removeprefix(SO_EXPORTS_SOURCE_PREFIX)))
+            if not export_row or not so_exports.is_kind(export_row['dataset_kind']) or str(export_row['status']) != 'ready':
+                raise ValueError('The Smart Orchestrator Exports chosen are no longer ready in this workspace.')
+            export = {'name': str(export_row['file_name']), 'summary': so_exports.dataset_summary(dict(export_row))}
+            details.update(exports_dataset_id=int(export_row['id']), exports=export['name'])
+            summary = so_logs.run_enrichment(
+                task_repository, dataset_id, cdr_ids, None, profile_name=so_exports.LABEL, username=username,
+                should_stop=stopped, now=now_iso, extractor=so_exports.extractor(so_exports.folder_of(Path(str(export_row['stored_path'])))),
+                export=export)
+        else:
+            profile = smart_orchestrator_settings.profile(repository, application_config_dir, profile_id) or {}
+            settings = smart_orchestrator_settings.connection_settings(repository, application_config_dir, profile_id)
+            details.update(connection=profile.get('name') or settings.name, host=settings.host, database=settings.database)
+            summary = so_logs.run_enrichment(task_repository, dataset_id, cdr_ids, settings,
+                                             profile_name=str(profile.get('name') or settings.name), username=username,
+                                             should_stop=stopped, now=now_iso)
     except smart_orchestrator_pipeline.Stopped:
         task_repository.update_dataset_profile(dataset_id, status='stopped', processing_step='Stopped',
                                                last_error='Processing stopped by user.', processed_at=now_iso())
@@ -25922,18 +25962,29 @@ def enrich_with_smart_orchestrator(
     datasets = {int(row['id']): row for row in repository.list_datasets()}
     cdrs = [datasets[value] for value in chosen if value in datasets and str(datasets[value]['dataset_kind'] or '') == 'data'
             and str(datasets[value]['status'] or '') == 'ready']
-    connection = smart_orchestrator_settings.profile(repository, application_config_dir, profile_id or '') if profile_id else \
-        next(iter(smart_orchestrator_settings.profiles(repository, application_config_dir)), None)
+    export_row = None
+    if (profile_id or '').startswith(SO_EXPORTS_SOURCE_PREFIX):
+        # The source can be Smart Orchestrator Exports uploaded to the workspace instead of a connection.
+        export_id = (profile_id or '').removeprefix(SO_EXPORTS_SOURCE_PREFIX)
+        export_row = datasets.get(int(export_id)) if export_id.isdigit() else None
+        connection = None
+    else:
+        connection = smart_orchestrator_settings.profile(repository, application_config_dir, profile_id or '') if profile_id else \
+            next(iter(smart_orchestrator_settings.profiles(repository, application_config_dir)), None)
     error = ('Choose one or more ready Data CDRs.' if not cdrs else
-             'Add a connection in Application Config → Smart Orchestrator first.' if connection is None else
+             ('Choose ready Smart Orchestrator Exports of this workspace.'
+              if not export_row or not so_exports.is_kind(export_row['dataset_kind']) or str(export_row['status'] or '') != 'ready'
+              else '') if (profile_id or '').startswith(SO_EXPORTS_SOURCE_PREFIX) else
+             'Add a connection in Application Config → Smart Orchestrator, or upload Smart Orchestrator Exports, first.' if connection is None else
              'The connection has no password readable on this server: enter it in Application Config → Smart Orchestrator.'
              if not connection['password_readable'] else '')
     if error:
         repository.try_add_log(user.username, 'smart_orchestrator_logs_refused', json.dumps({'cdr_ids': chosen, 'profile_id': profile_id or '', 'error': error}))
         return back(workspace_error=error)
     campaigns = sorted({str(serialize_dataset_row(row).get('campaign') or '') for row in cdrs} - {''})
+    source_name = connection['database'] if connection else Path(str(export_row['file_name'])).stem
     name = ' '.join(str(dataset_name or '').split()) or ' · '.join(filter(None, (
-        so_logs.LABEL, ', '.join(campaigns) or f'{len(cdrs)} CDR{"s" if len(cdrs) != 1 else ""}', connection['database'])))
+        so_logs.LABEL, ', '.join(campaigns) or f'{len(cdrs)} CDR{"s" if len(cdrs) != 1 else ""}', source_name)))
     stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
     path = so_logs.source_path(active_workspace.input_dir, f'{stamp} {name}')
     task_repository = Repository(active_workspace.database_path, global_db_path=repository.global_db_path,
@@ -25944,11 +25995,14 @@ def enrich_with_smart_orchestrator(
                                            processing_queued_at=now_iso(), campaign=', '.join(campaigns) or None)
     clear_stop_request(dataset_id, task_repository)
     cdr_list = [int(row['id']) for row in cdrs]
+    source = str(connection['id']) if connection else f'{SO_EXPORTS_SOURCE_PREFIX}{int(export_row["id"])}'
     _submit_workspace_job(task_repository, _run_smart_orchestrator_enrichment, task_repository, dataset_id, cdr_list,
-                          str(connection['id']), user.username, phase=6, dataset_id=dataset_id, dataset_kind=so_logs.KIND)
+                          source, user.username, phase=6, dataset_id=dataset_id, dataset_kind=so_logs.KIND)
     repository.add_log(user.username, 'smart_orchestrator_logs_requested', json.dumps({
         'dataset_id': dataset_id, 'name': name, 'cdr_ids': cdr_list, 'cdrs': [str(row['file_name']) for row in cdrs],
-        'campaigns': campaigns, 'connection': connection['name'], 'database': connection['database'],
+        'campaigns': campaigns,
+        **({'connection': connection['name'], 'database': connection['database']} if connection else
+           {'exports_dataset_id': int(export_row['id']), 'exports': str(export_row['file_name'])}),
     }))
     return back(workspace_notice=f'Enrich with Smart Orchestrator started: {name}.')
 

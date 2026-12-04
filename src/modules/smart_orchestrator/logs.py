@@ -125,14 +125,19 @@ def source_path(input_dir: Path, dataset_name: str) -> Path:
     return Path(input_dir) / 'smart-orchestrator' / f'{stem}{SOURCE_SUFFIX}'
 
 
-def run_enrichment(repository: Any, dataset_id: int, cdr_ids: list[int], settings: ConnectionSettings, *,
+def run_enrichment(repository: Any, dataset_id: int, cdr_ids: list[int], settings: ConnectionSettings | None, *,
                    profile_name: str, username: str, should_stop: Callable[[], bool],
                    now: Callable[[], str] = lambda: datetime.now().astimezone().isoformat(timespec='seconds'),
-                   extractor: Callable[..., pipeline.Extraction] | None = None) -> dict[str, Any]:
+                   extractor: Callable[..., pipeline.Extraction] | None = None, export: dict[str, Any] | None = None) -> dict[str, Any]:
     """Make the rows of a dataset of Smart Orchestrator Logs (already created, status queued): returns its summary.
 
-    Raises ``pipeline.Stopped`` when the user stops it; any other error leaves it failed with its message.
+    The rows are read from the database of the connection ``settings``, or, with ``export`` (its name and summary) and its
+    ``extractor``, from Smart Orchestrator Exports uploaded (see exports). Raises ``pipeline.Stopped`` when the user stops
+    it; any other error leaves it failed with its message.
     """
+    from src.modules.smart_orchestrator import exports as so_exports
+
+    where = f'the exports {export["name"]}' if export else 'Smart Orchestrator'
     started = now()
     repository.update_dataset_profile(dataset_id, dataset_kind=KIND, status='processing', progress=2,
                                       processing_step='Reading the tests of the CDRs', processing_started_at=started,
@@ -147,11 +152,14 @@ def run_enrichment(repository: Any, dataset_id: int, cdr_ids: list[int], setting
             raise pipeline.Stopped()
         label = 'Reading the sessions' if step == 'sessions' else f'Reading {step.replace("_", " ")}' if step != 'done' else 'Read'
         repository.update_dataset_profile(dataset_id, progress=5 + int(fraction * 70),
-                                          processing_step=f'{label} of {len(files):,} log files from Smart Orchestrator')
+                                          processing_step=f'{label} of {len(files):,} log files from {where}')
 
     extraction = (extractor or pipeline.extract)(settings, files, progress=progress, should_stop=should_stop)
     if should_stop():
         raise pipeline.Stopped()
+    if not any(extraction.rows.values()) and export:
+        raise ValueError(f'None of the {len(files):,} log files of the CDRs (such as {files[0]}) is in {where} (they have '
+                         f'{so_exports.summary_text(export.get("summary") or {})}). Choose the exports of their campaign.')
     if not any(extraction.rows.values()):
         # Not one log file of the CDRs in the database: most likely that of another campaign.
         try:
@@ -170,7 +178,8 @@ def run_enrichment(repository: Any, dataset_id: int, cdr_ids: list[int], setting
     repository.update_dataset_profile(dataset_id, progress=92, processing_step='Writing the rows')
     write_source(enrichment.frame, path)
     summary = {**enrichment.summary, 'cdr_ids': [int(value) for value in cdr_ids], 'cdr_tests': int(tests['JOIN_ID'].nunique()),
-               'log_files': len(files), 'connection': profile_name, 'database': settings.database, 'by': username}
+               'log_files': len(files), 'connection': profile_name,
+               'database': settings.database if settings is not None else (export or {}).get('name', ''), 'by': username}
     repository.update_dataset_profile(
         dataset_id, status='ready', progress=100, processing_step='Ready', processed_at=now(), dataset_kind=KIND,
         row_count=int(len(enrichment.frame)), column_count=int(len(enrichment.frame.columns)),

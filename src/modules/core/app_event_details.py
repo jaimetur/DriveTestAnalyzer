@@ -696,9 +696,17 @@ _DESCRIBERS: dict[str, Callable[[Any], str]] = {
     'tma_logs_settings_saved': lambda details: _sentence('TMA matching settings', [changes_text(details.get('changes') or {})]),
     'smart_orchestrator_logs_requested': lambda details: (
         f"Enrich with Smart Orchestrator requested: {details.get('name')} ({len(details.get('cdr_ids') or [])} Data CDR"
-        f"{'' if len(details.get('cdr_ids') or []) == 1 else 's'}, connection {details.get('connection')} · {details.get('database')})."),
+        f"{'' if len(details.get('cdr_ids') or []) == 1 else 's'}, "
+        + (f"Smart Orchestrator Exports {details.get('exports')}" if details.get('exports') else
+           f"connection {details.get('connection')} · {details.get('database')}") + ")."),
+    'smart_orchestrator_exports_processed': lambda details: (
+        f"Smart Orchestrator Exports {details.get('dataset_id')} ({details.get('source')}) read: {details.get('log_files')} log files "
+        f"of {details.get('first')} – {details.get('last')}, sources {', '.join(details.get('sources') or []) or 'none'}, "
+        f"in {details.get('seconds_taken')} s."),
     'smart_orchestrator_logs_processed': lambda details: (
-        f"Smart Orchestrator Logs {details.get('dataset_id')} made from {details.get('connection')} · {details.get('database')}: "
+        f"Smart Orchestrator Logs {details.get('dataset_id')} made from "
+        + (f"Smart Orchestrator Exports {details.get('exports')}" if details.get('exports') else
+           f"{details.get('connection')} · {details.get('database')}") + ": "
         f"{details.get('seconds_kept')} seconds of {details.get('cdr_tests_enriched')} of {details.get('cdr_tests')} CDR tests "
         f"({details.get('log_files')} log files) in {details.get('seconds_taken')} s."),
     'smart_orchestrator_logs_failed': lambda details: (

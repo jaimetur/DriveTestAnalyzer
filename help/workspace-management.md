@@ -518,13 +518,16 @@ The **TMA Logs** are the session reports of the Vodafone core network: the CSV e
 
 The radio logs of Smart Orchestrator, read from its database: each second of the capacity tests of the Data CDRs, with the KPIs of every LTE and NR carrier. It replaces the manual process (SQL exports, binning, Pentaho and Tableau Prep).
 
-- **Before:** an admin adds the connection to the database of Smart Orchestrator in [Application Config → Smart Orchestrator](app-config.md#smart-orchestrator).
+- **Before:** an admin adds the connection to the database of Smart Orchestrator in [Application Config → Smart Orchestrator](app-config.md#smart-orchestrator), or uploads **Smart Orchestrator Exports** (below).
 - **Enrich with Smart Orchestrator** (admins and super-admins), in the card **Smart Orchestrator Logs**:
   - **Data CDRs:** the NetCheck Data CDRs whose tests are looked up (they need `JOIN_ID`, `Operator`, `File_Name` and `Test_End_Time`), listed by campaign (newest first): the box of a campaign chooses all its CDRs, and each CDR can be checked or unchecked on its own; the filter finds a campaign or CDR.
-  - **Connection:** the database of the campaign (the Default one is chosen first).
-  - **Dataset Name:** optional; by default `Smart Orchestrator Logs · <campaign> · <database>`.
+  - **Source:** a connection to the database of the campaign (the Default one is chosen first) or uploaded **Smart Orchestrator Exports**.
+  - **Dataset Name:** optional; by default `Smart Orchestrator Logs · <campaign> · <database or exports>`.
   - It runs in the background, with its progress and **Stop** as any dataset; only the log files of those CDRs are read from Smart Orchestrator, read only.
-  - When none of their log files is in the database of the connection, it fails saying the dates and log files the database has and the other databases the user reads: choose the database of the campaign of the CDRs.
+  - When none of their log files is in the database of the connection (or in the exports), it fails saying the dates and log files it has (and the other databases the user reads): choose the database or exports of the campaign of the CDRs.
+- **Smart Orchestrator Exports:** when the tool cannot read the database, upload in **Data Ingestion** a ZIP with the CSV files of the queries of Smart Orchestrator (the `Merged` folder: `LTE_DL.csv`, `LTE_UL.csv`, `LTE_Radio.csv`, `NR_DL.csv`, `NR_UL.csv`, `NR_Radio.csv` and `Sessions.csv`, in any folder of the ZIP), with the type **Smart Orchestrator Exports (ZIP)** (a ZIP named Merged or Smart Orchestrator is proposed as such).
+  - Each CSV is kept as Parquet beside the ZIP, so an Enrich reads only the rows of the log files of its CDRs; the row shows its log files, days, operators and sources. A ZIP without `Sessions.csv` and at least one radio source fails, saying so.
+  - It is listed in the card **Smart Orchestrator Logs** and offered as a **Source** of Enrich with Smart Orchestrator; the result is the same as from the database (checked on the whole 2026 Q2 against the manual process). **Reprocess** reads the ZIP again; **Delete** removes it with its Parquet files.
 - **How each second is made:**
   - The samples (about 5 a second) of each car, carrier and second give its mean of every measure and the most frequent cell, PCI and channel (on a tie, that of the latest sample).
   - Each carrier has columns of its own: `SO_LTE_RSRP_01` … `SO_LTE_RSRP_06` for LTE carriers 0–5, `SO_NR_RSRP_01` … `SO_NR_RSRP_03` for NR carriers 0–2 (PCC first). Every field of Smart Orchestrator starts with `SO_`, as those of TMA with `TMA_` and of a CA Appendix with `CA_`.
