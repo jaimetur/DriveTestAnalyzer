@@ -84,6 +84,8 @@ DEFAULTS: dict[str, Any] = {
         'cdr_pattern': '*.csv',
         # Delete the downloaded logs of a day once it is processed (a day processed again is downloaded again).
         'delete_logs_after_processing': True,
+        # Download only the logfiles (.sqc) holding the failed calls of the CDR, not every logfile of the day.
+        'only_failed_call_logs': True,
         # The download script. Placeholders: {python}, {package}, {job_file}. It reads the job file (see
         # logs_rca_download/README.md) and leaves the day folders in the logfiles folder.
         'command': ['{python}', '{package}/logs_rca_download/logs_rca_download.py', '--job', '{job_file}'],
@@ -116,6 +118,8 @@ DEFAULTS: dict[str, Any] = {
         'settle_minutes': 10,
         # Process a day again when its logfiles, the CDR files or the RCA rules change.
         'reprocess_on_change': True,
+        # Only the days of the last max_days_back days are processed (0: every day of the CDR files).
+        'max_days_back': 30,
     },
 }
 

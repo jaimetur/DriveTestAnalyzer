@@ -59,11 +59,15 @@ From source, replace `LogsRCA run` with `python logs_rca_runner/logs_rca_run.py`
 
 ## How a cycle works
 
-1. **Download** (if on): the download script gets the days that need their logs (failed calls in the CDR, not processed yet) and leaves one folder per day in the logfiles folder, by FTP or SFTP; a processed day's downloaded logs are deleted.
-2. **Ready days**: a day is the date in the name of its `.sqc` files. It is ready when its logfiles have not changed
-   for `settle_minutes` and the CDR files hold calls of that day. It is processed again when its logfiles, its CDR rows
-   (a FINAL CDR replacing a DAILY one) or the RCA rules change. When several CDR files of the same kind (Voice, or
-   Data: "Data" in the name) hold a day, the most recently changed one is used for it.
+1. **Days to process**: a day is the date in the name of its `.sqc` files (and of the log files of its calls in the
+   CDR). A day with failed calls in the CDR files, of the last `max_days_back` days (30; 0: every day), is processed
+   when it never was, and again when its logfiles, its CDR rows (a FINAL CDR replacing a DAILY one) or the RCA rules
+   change. When several CDR files of the same kind (Voice, or Data: "Data" in the name) hold a day, the most recently
+   changed one is used for it.
+2. **Download** (if on), one day at a time, the newest first: only the `.sqc` logfiles holding its failed calls
+   (`only_failed_call_logs`: for each log file of the CDR, the `.sqc` of the same box started last before it) are
+   downloaded by FTP or SFTP, the day is processed in a run of its own and its logs are deleted before the next day.
+   Without the download, a day is ready when its logfiles have not changed for `settle_minutes`.
 3. **Stage 1 and stage 2** for each ready day, with its logfiles alone in `work/stage/<day>`, into
    `OUTPUT/runs/<run>/days/<day>/`.
 4. **Merge** of the days of the run into `OUTPUT/runs/<run>/merged/` (with `Log_Day` and `Run_Folder`); the KMZ files

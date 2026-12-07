@@ -31,7 +31,8 @@ ENCRYPT_MODES = ('mandatory', 'optional')
 # Fields the App Events may show (never a password).
 LOGGED_FIELDS = ('mode', 'poll_minutes', 'remote.host', 'remote.port', 'remote.database', 'remote.username',
                  'remote.encrypt', 'download.enabled', 'download.protocol', 'download.host', 'download.username',
-                 'download.remote_base', 'download.delete_logs_after_processing', 'schedule.mode')
+                 'download.remote_base', 'download.delete_logs_after_processing', 'download.only_failed_call_logs',
+                 'schedule.mode', 'schedule.max_days_back')
 IMPORTED_KEEP = 200
 
 DEFAULTS: dict[str, Any] = {
@@ -44,9 +45,10 @@ DEFAULTS: dict[str, Any] = {
     'download': {
         'enabled': True, 'protocol': 'ftp_then_sftp', 'host': '136.243.104.203', 'ftp_port': 21, 'sftp_port': 22,
         'username': 'yuriy.kamlov@ep1658', 'password': '', 'remote_base': '/', 'remote_cdr_dir': '',
-        'cdr_pattern': '*.csv', 'delete_logs_after_processing': True,
+        'cdr_pattern': '*.csv', 'delete_logs_after_processing': True, 'only_failed_call_logs': True,
     },
-    'schedule': {'mode': 'watch', 'nightly_at': '02:00', 'settle_minutes': 10, 'reprocess_on_change': True},
+    'schedule': {'mode': 'watch', 'nightly_at': '02:00', 'settle_minutes': 10, 'reprocess_on_change': True,
+                 'max_days_back': 30},
     'folders': {'root': ''},
 }
 WORKSPACE_DEFAULTS: dict[str, Any] = {'enabled': False, 'campaigns': [], 'rca': True, 'layer3': True}
@@ -125,7 +127,8 @@ def save(repository: Any, config_dir: Path, form: dict[str, Any]) -> dict[str, A
                     remote_base=str(form.get('download_remote_base') or '').strip() or '/',
                     remote_cdr_dir=str(form.get('download_remote_cdr_dir') or '').strip(),
                     cdr_pattern=str(form.get('download_cdr_pattern') or '*.csv').strip() or '*.csv',
-                    delete_logs_after_processing=bool(form.get('download_delete_logs')))
+                    delete_logs_after_processing=bool(form.get('download_delete_logs')),
+                    only_failed_call_logs=bool(form.get('download_only_failed')))
     schedule = settings['schedule']
     schedule_mode = str(form.get('schedule_mode') or 'watch')
     if schedule_mode not in SCHEDULES:
@@ -135,7 +138,8 @@ def save(repository: Any, config_dir: Path, form: dict[str, Any]) -> dict[str, A
         raise ValueError('Nightly at must be a time as HH:MM.')
     schedule.update(mode=schedule_mode, nightly_at=nightly,
                     settle_minutes=_int(form.get('schedule_settle_minutes'), 10, 0, 1440, 'Day ready after'),
-                    reprocess_on_change=bool(form.get('schedule_reprocess_on_change')))
+                    reprocess_on_change=bool(form.get('schedule_reprocess_on_change')),
+                    max_days_back=_int(form.get('schedule_max_days_back'), 30, 0, 3650, 'Days back to process'))
     settings['folders']['root'] = str(form.get('folders_root') or '').strip()
     for section, field in (('remote', 'remote_password'), ('download', 'download_password')):
         if form.get(f'clear_{field}'):

@@ -11,9 +11,11 @@ command line, with the settings of logs_rca_settings.json.
   python logs_rca_run.py --publish RUN_ID            write a finished run to the database again
 
 A cycle, day by day (a day = the date in the names of the .sqc logfiles):
-  1. SFTP download (optional) with the external download script.
-  2. A day is ready when its logfiles did not change for settle_minutes and the CDR files hold calls of that day.
-     It is processed again when its logfiles, its CDR rows or the RCA rules change.
+  1. The days to process: those with failed calls in the CDR files (of the last max_days_back days), never processed or
+     whose CDR rows, logfiles or RCA rules changed.
+  2. With the download on, one day at a time (newest first): only the logfiles holding its failed calls are downloaded
+     (FTP/SFTP, external download script), the day is processed in a run of its own and its logfiles deleted.
+     Without it, a day is ready when its logfiles did not change for settle_minutes.
   3. For each ready day: its logfiles are staged in work/stage/<day>, then stage 1 and stage 2 of the pipeline write
      OUTPUT/runs/<run_id>/days/<day>.
   4. The merge script joins the days of the run in OUTPUT/runs/<run_id>/merged (Log_Day and Run_Folder added); the KMZ
@@ -251,16 +253,17 @@ def scan_cdrs(cdr_dir: Path) -> dict[str, dict[str, Any]]:
     found: dict[str, dict[str, Any]] = {}
     if not cdr_dir.is_dir():
         return found
-    per_file: list[tuple[Path, str, float, dict[str, Any], dict[str, int]]] = []
+    per_file: list[tuple[Path, str, float, dict[str, Any], dict[str, int], dict[str, set[str]]]] = []
     for path in sorted(cdr_dir.rglob('*.csv')):
         if path.name.startswith('._'):
             continue
         kind = 'data' if 'Data' in path.name else 'voice'
         digests: dict[str, Any] = {}
         counts: dict[str, int] = {}
+        logfiles: dict[str, set[str]] = {}
         for encoding in ('utf-8-sig', 'cp1252'):
             try:
-                digests, counts = {}, {}
+                digests, counts, logfiles = {}, {}, {}
                 with path.open(newline='', encoding=encoding) as handle:
                     reader = csv.reader(handle)
                     header = [name.strip() for name in next(reader, [])]
@@ -279,21 +282,25 @@ def scan_cdrs(cdr_dir: Path) -> dict[str, dict[str, Any]]:
                         if day:
                             digests.setdefault(day, hashlib.sha256()).update(('\x1f'.join(row) + '\n').encode())
                             counts[day] = counts.get(day, 0) + 1
+                            logfiles.setdefault(day, set()).update(
+                                Path(row[i].strip().replace('\\', '/')).name for i in names if i < len(row) and row[i].strip())
                 break
             except UnicodeDecodeError:
                 continue
-        per_file.append((path, kind, path.stat().st_mtime, digests, counts))
-    for path, kind, mtime, digests, counts in per_file:
+        per_file.append((path, kind, path.stat().st_mtime, digests, counts, logfiles))
+    for path, kind, mtime, digests, counts, logfiles in per_file:
         for day, digest in digests.items():
             entry = found.setdefault(day, {'files': {}, 'rows': 0})
             current = entry['files'].get(kind)
             if current is None or mtime > current[1]:
-                entry['files'][kind] = (path, mtime, digest.hexdigest(), counts[day])
+                entry['files'][kind] = (path, mtime, digest.hexdigest(), counts[day], sorted(logfiles.get(day, ())))
     for day, entry in found.items():
         entry['rows'] = sum(item[3] for item in entry['files'].values())
         entry['sig'] = hashlib.sha256('|'.join(f'{kind}:{item[2]}' for kind, item in sorted(entry['files'].items()))
                                       .encode()).hexdigest()
         entry['paths'] = [item[0] for _kind, item in sorted(entry['files'].items())]
+        # The log file names (.mf) of the failed calls: the download fetches only the logfiles holding them.
+        entry['logfiles'] = sorted({name for item in entry['files'].values() for name in item[4]})
     return found
 
 
@@ -323,9 +330,12 @@ def run_step(command: list[str], log_file: Path | None, *, cwd: Path | None = No
             handle.close()
 
 
-def download_days(settings: dict[str, Any], work_dir: Path, days: list[str]) -> dict[str, Any]:
+def download_days(settings: dict[str, Any], work_dir: Path, days: list[str],
+                  wanted: dict[str, list[str]] | None = None) -> dict[str, Any]:
     """Run the download script for these day folders (and the CDR folder, if set) with a job file; the password goes in
-    its environment, never on its command line. Returns its result per day (downloaded, missing or failed)."""
+    its environment, never on its command line. ``wanted`` gives, per day, the log file names (.mf) of its failed calls:
+    only the logfiles holding them are downloaded (every logfile of the day when off or when they cannot be told).
+    Returns its result per day (downloaded, missing or failed)."""
     download = settings['download']
     logs_dir = S.resolve(settings, settings['paths']['logs_dir'])
     result_file = work_dir / 'download_result.json'
@@ -336,6 +346,7 @@ def download_days(settings: dict[str, Any], work_dir: Path, days: list[str]) -> 
         'password_env': 'LOGS_RCA_DOWNLOAD_PASSWORD',
         'key_file': str(S.resolve(settings, download['key_file'])) if download.get('key_file') else '',
         'remote_base': download.get('remote_base') or '/', 'days': days, 'local_dir': str(logs_dir),
+        'wanted': (wanted or {}) if download.get('only_failed_call_logs', True) else {},
         'cdr': {'remote_dir': download.get('remote_cdr_dir') or '', 'pattern': download.get('cdr_pattern') or '*.csv',
                 'local_dir': str(S.resolve(settings, settings['paths']['cdr_dir']))},
         'result_file': str(result_file),
@@ -501,16 +512,10 @@ def cycle(settings: dict[str, Any], *, fetch_logs: bool = True, only_days: set[s
                 known = {row['day']: dict(row) for row in db.execute('SELECT * FROM days')}
             notes: dict[str, tuple[str, str]] = {}
             pending = _pending_days(settings, cdrs, logs, known, config_sig, only_days, force, retry_failed, notes)
-            if download_on and pending:
-                write_status(work_dir, step=f'downloading {len(pending)} days')
-                results = download_days(settings, work_dir, pending)
-                for day in pending:
-                    item = results.get(day, {})
-                    if item.get('status') == 'missing':
-                        notes[day] = ('not_on_server', f"No folder {item.get('remote', day)} on the server yet.")
-                    elif item.get('status') != 'downloaded':
-                        notes[day] = ('download_failed', item.get('error') or 'Download failed.')
-                logs = scan_logs(logs_dir)
+            pending_db = _pending_db_runs(work_dir) if to_db else []
+            if download_on:
+                return _download_and_run(settings, pending, cdrs, notes, config_sig, work_dir, output_dir, to_folder,
+                                         to_db, pending_db)
             settle = float(settings['schedule'].get('settle_minutes') or 0) * 60
             ready: list[tuple[str, list[Path], dict[str, Any], str]] = []
             for day in pending:
@@ -524,15 +529,7 @@ def cycle(settings: dict[str, Any], *, fetch_logs: bool = True, only_days: set[s
                     notes[day] = ('settling', 'Logfiles still arriving.')
                     continue
                 ready.append((day, logs[day], cdrs[day], sig))
-            with state_db(work_dir) as db:
-                for day, (status, message) in notes.items():
-                    cdr = cdrs.get(day)
-                    db.execute("""INSERT INTO days (day, status, logfiles, cdr_rows, message, updated_at)
-                                  VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(day) DO UPDATE SET status = excluded.status,
-                                  logfiles = excluded.logfiles, cdr_rows = excluded.cdr_rows, message = excluded.message,
-                                  updated_at = excluded.updated_at""",
-                               (day, status, len(logs.get(day, [])), cdr['rows'] if cdr else 0, message, now_iso()))
-            pending_db = _pending_db_runs(work_dir) if to_db else []
+            _write_notes(work_dir, notes, cdrs, logs)
             if not ready:
                 log.info('No day to process (%d days with failed calls, %d waiting).', len(cdrs), len(notes))
                 code = _republish(settings, output_dir, work_dir, pending_db)
@@ -544,16 +541,72 @@ def cycle(settings: dict[str, Any], *, fetch_logs: bool = True, only_days: set[s
             raise
 
 
+def _write_notes(work_dir: Path, notes: dict[str, tuple[str, str]], cdrs: dict[str, Any],
+                 logs: dict[str, list[Path]]) -> None:
+    with state_db(work_dir) as db:
+        for day, (status, message) in notes.items():
+            cdr = cdrs.get(day)
+            db.execute("""INSERT INTO days (day, status, logfiles, cdr_rows, message, updated_at)
+                          VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(day) DO UPDATE SET status = excluded.status,
+                          logfiles = excluded.logfiles, cdr_rows = excluded.cdr_rows, message = excluded.message,
+                          updated_at = excluded.updated_at""",
+                       (day, status, len(logs.get(day, [])), cdr['rows'] if cdr else 0, message, now_iso()))
+
+
+def _download_and_run(settings: dict[str, Any], pending: list[str], cdrs: dict[str, Any],
+                      notes: dict[str, tuple[str, str]], config_sig: str, work_dir: Path, output_dir: Path,
+                      to_folder: bool, to_db: bool, pending_db: list[str]) -> int:
+    """With the download on, one day at a time, the newest first: download the logfiles of its failed calls, process
+    it (a run of its own, imported as soon as it ends), delete its logfiles and go on with the next day. The disk only
+    ever holds the logfiles of one day. When the server cannot be reached, the other days wait for the next cycle."""
+    logs_dir = S.resolve(settings, settings['paths']['logs_dir'])
+    code, runs = 0, 0
+    days = sorted((day for day in pending if day not in notes), reverse=True)
+    for index, day in enumerate(days):
+        write_status(work_dir, step=f'downloading {day} ({index + 1} of {len(days)})')
+        try:
+            item = download_days(settings, work_dir, [day], {day: cdrs[day].get('logfiles', [])}).get(day, {})
+        except RunnerError as exc:
+            notes[day] = ('download_failed', str(exc))
+            code = max(code, exc.code)
+            break
+        if item.get('status') == 'missing':
+            notes[day] = ('not_on_server', f"No folder {item.get('remote', day)} on the server yet.")
+            continue
+        if item.get('status') != 'downloaded':
+            notes[day] = ('download_failed', item.get('error') or 'Download failed.')
+            continue
+        files = scan_logs(logs_dir).get(day, [])
+        if not files:
+            notes[day] = ('no_logs', 'No logfile of its failed calls on the server.')
+            continue
+        code = max(code, _run(settings, [(day, files, cdrs[day], logs_signature(files)[0])], config_sig, work_dir,
+                              output_dir, to_folder, to_db, pending_db if runs == 0 else []))
+        runs += 1
+    _write_notes(work_dir, notes, cdrs, {})
+    if not runs:
+        log.info('No day processed (%d days with failed calls, %d waiting).', len(cdrs), len(notes))
+        code = max(code, _republish(settings, output_dir, work_dir, pending_db))
+    write_status(work_dir, state='idle', step='', last_cycle=now_iso())
+    return code
+
+
 def _pending_days(settings: dict[str, Any], cdrs: dict[str, Any], logs: dict[str, list[Path]], known: dict[str, Any],
                   config_sig: str, only_days: set[str] | None, force: bool, retry_failed: bool,
                   notes: dict[str, tuple[str, str]]) -> list[str]:
-    """The days to process now (to download first when the download is on). A day needs failed calls in the CDR; it
+    """The days to process now (to download first when the download is on), of the last max_days_back days. A day
+    needs failed calls in the CDR; it
     is processed when it never was, when it failed (at the nightly retry), or, when processing again on change is on,
     when its CDR rows, the RCA rules or its logfiles (while they are still in the logfiles folder) changed."""
     pending = []
     again_on_change = settings['schedule'].get('reprocess_on_change', True)
+    # Days older than max_days_back (0: no limit) are left out, unless asked for by name.
+    days_back = int(settings['schedule'].get('max_days_back') or 0)
+    oldest = (date.today() - timedelta(days=days_back)).isoformat() if days_back else ''
     for day in sorted(set(cdrs) | set(logs)):
         if only_days and day not in only_days:
+            continue
+        if oldest and day < oldest and not only_days:
             continue
         before = known.get(day, {})
         cdr = cdrs.get(day)
@@ -596,6 +649,9 @@ def _republish(settings: dict[str, Any], output_dir: Path, work_dir: Path, run_i
 def _run(settings: dict[str, Any], ready: list[tuple[str, list[Path], dict[str, Any], str]], config_sig: str,
          work_dir: Path, output_dir: Path, to_folder: bool, to_db: bool, pending_db: list[str]) -> int:
     run_id = datetime.now().strftime('%Y%m%d-%H%M%S')
+    while (output_dir / 'runs' / run_id).exists():  # runs of one day each can start within a second
+        time.sleep(1)
+        run_id = datetime.now().strftime('%Y%m%d-%H%M%S')
     run_dir = output_dir / 'runs' / run_id
     days_dir = run_dir / 'days'
     info: dict[str, Any] = {

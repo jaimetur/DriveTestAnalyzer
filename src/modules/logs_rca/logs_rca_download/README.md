@@ -14,12 +14,18 @@ The runner decides which days to download: those with failed or dropped calls in
 is processed its downloaded folder is deleted (**Delete the downloaded logs of a day once it is processed**, on by
 default); a day processed again later is downloaded again.
 
+With `wanted` (the log file names of the failed calls of each day, **only_failed_call_logs**, on by default), only the
+`.sqc` holding them are downloaded: the name of a `.sqc` (`BM06-2026-11-19-09-01-04-0000-0006-0000-0000.sqc`) carries
+its box (`0000-0006`) and start time, as does the log file of a call (`2026-11-19-09-01-14-0000-0006-0595-9511-A.mf`);
+for each log file the `.sqc` of the same box started last before it is taken. A `.sqc` whose name cannot be read is
+always downloaded, and so is the whole day when no wanted name can be read.
+
 ## Contract
 
 | | |
 |---|---|
 | Call | `logs_rca_download.py --job <file>` (the **Download command** of the settings, placeholders `{python}`, `{package}`, `{job_file}`) |
-| Job file | `protocol` (`ftp_then_sftp`, `sftp`, `ftp`), `host`, `ftp_port`, `sftp_port`, `username`, `password_env`, `key_file`, `remote_base`, `days`, `local_dir`, `cdr` (`remote_dir`, `pattern`, `local_dir`, optional), `result_file` |
+| Job file | `protocol` (`ftp_then_sftp`, `sftp`, `ftp`), `host`, `ftp_port`, `sftp_port`, `username`, `password_env`, `key_file`, `remote_base`, `days`, `wanted` (optional), `local_dir`, `cdr` (`remote_dir`, `pattern`, `local_dir`, optional), `result_file` |
 | Password | In the environment variable named by `password_env` (`LOGS_RCA_DOWNLOAD_PASSWORD`), never in the file or on the command line |
 | Output | Each day in `<local_dir>/<day>/` (sub folders kept). Files are written as `.part` and renamed when complete and of the right size; files already there with the same size are skipped |
 | Result file | For each day: `downloaded` (protocol, files, bytes), `missing` (no folder on the server yet: tried again next cycle) or `failed` (error) |

@@ -273,6 +273,7 @@
         </div>
         {% if lr.download.password_configured %}<label class="configuration-toggle"><input type="checkbox" name="clear_download_password" value="true"><span><strong>Remove the saved password</strong></span></label>{% endif %}
         <label class="configuration-toggle"><input type="checkbox" name="download_delete_logs" value="true" {% if lr.download.delete_logs_after_processing %}checked{% endif %}><span><strong>Delete the downloaded logs of a day once it is processed</strong><small>A day processed again (new rules, a FINAL CDR) is downloaded again.</small></span></label>
+        <label class="configuration-toggle"><input type="checkbox" name="download_only_failed" value="true" {% if lr.download.only_failed_call_logs %}checked{% endif %}><span><strong>Download only the logfiles of the failed calls</strong><small>For each failed call of the CDRs, the .sqc of its box started last before it, instead of the whole day (30-40 GB). One day at a time: downloaded, processed and deleted before the next.</small></span></label>
       </section>
       <section class="configuration-card" data-configuration-card data-logs-rca-show="local">
         <div class="configuration-card-head"><p class="eyebrow">Schedule And Folders</p><h3>When It Runs</h3></div>
@@ -284,6 +285,7 @@
         </label>
         <label>Nightly At<input type="time" name="schedule_nightly_at" value="{{ lr.schedule.nightly_at }}"></label>
         </div>
+        <label>Days Back To Process<input type="number" name="schedule_max_days_back" value="{{ lr.schedule.max_days_back }}" min="0" max="3650" step="1"><span class="table-help">Only the failed calls of the last days are analysed; 0: every day of the CDRs.</span></label>
         <label>Day Ready After No New Logs For (minutes)<input type="number" name="schedule_settle_minutes" value="{{ lr.schedule.settle_minutes }}" min="0" max="1440" step="1"></label>
         <label class="configuration-toggle"><input type="checkbox" name="schedule_reprocess_on_change" value="true" {% if lr.schedule.reprocess_on_change %}checked{% endif %}><span><strong>Process a day again when its CDR rows or the RCA rules change</strong><small>A FINAL CDR replacing the DAILY one, or rules saved below.</small></span></label>
         <label>Remote Base Folder<input type="text" name="download_remote_base" value="{{ lr.download.remote_base }}" spellcheck="false"><span class="table-help"><code>/</code>: the campaigns are found by themselves (<code>/2026 Q4/Logs/2026-11-18/…</code>, whatever the name of their folder of logs), each day downloaded from the campaign that has it into <code>LOGFILES/&lt;campaign&gt;/&lt;day&gt;</code>. A folder of day folders also works.</span></label>

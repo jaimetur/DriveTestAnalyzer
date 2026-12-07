@@ -92,7 +92,8 @@ def write_runner_settings(config_dir: Path, data_dir: Path, settings: dict[str, 
                      'rebuild_kmz': 'auto', 'merge_all_days': True},
         # The CDRs come from the CDR datasets of the tool (cdr_export), never from the download server.
         'download': {**{key: download[key] for key in ('enabled', 'protocol', 'host', 'ftp_port', 'sftp_port', 'username',
-                                                       'remote_base', 'delete_logs_after_processing')},
+                                                       'remote_base', 'delete_logs_after_processing',
+                                                       'only_failed_call_logs')},
                      'remote_cdr_dir': '', 'cdr_pattern': '*.csv',
                      'password': '', 'password_env': 'LOGS_RCA_DOWNLOAD_PASSWORD', 'key_file': '',
                      'command': ['{python}', '{package}/logs_rca_download/logs_rca_download.py', '--job', '{job_file}'],
@@ -100,7 +101,8 @@ def write_runner_settings(config_dir: Path, data_dir: Path, settings: dict[str, 
         'output': {'folder': True, 'keep_runs': 60, 'keep_staged_days': 7},
         'database': {'enabled': False},
         'schedule': {'mode': schedule['mode'], 'poll_minutes': settings['poll_minutes'], 'nightly_at': schedule['nightly_at'],
-                     'settle_minutes': schedule['settle_minutes'], 'reprocess_on_change': schedule['reprocess_on_change']},
+                     'settle_minutes': schedule['settle_minutes'], 'reprocess_on_change': schedule['reprocess_on_change'],
+                     'max_days_back': schedule['max_days_back']},
     }
     path = Path(config_dir) / 'logs-rca' / 'logs_rca_settings.json'
     path.parent.mkdir(parents=True, exist_ok=True)

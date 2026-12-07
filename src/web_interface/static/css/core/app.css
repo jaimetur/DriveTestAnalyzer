@@ -4756,6 +4756,9 @@ body:has(dialog.vendor-mapping-dialog[open]) { overflow: hidden; }
 .queue-table-l3 .queue-dataset-kind { color: var(--muted); font-size: 0.74rem; font-weight: 700; }
 .queue-table-l3 th:nth-child(1), .queue-table-l3 td:nth-child(1) { width: 62px; }
 .queue-table-l3 th:nth-child(2), .queue-table-l3 td:nth-child(2) { width: auto; min-width: 0; max-width: none; }
+/* Narrow screens (phone, tablet): the table scrolls sideways and the Dataset column keeps room for its name, instead of
+   the few pixels the fixed columns leave it in 1100px (its name one letter per line). */
+@media (max-width: 1100px) { .queue-table-l3 { min-width: calc(1051px + 15rem); } }
 .queue-table-l3 th:nth-child(3), .queue-table-l3 td:nth-child(3) { width: 7.4rem; }
 .queue-table-l3 th:nth-child(4), .queue-table-l3 td:nth-child(4) { width: 4.8rem; }
 .queue-table-l3 th:nth-child(5), .queue-table-l3 td:nth-child(5) { width: 8rem; }

@@ -174,6 +174,7 @@ class App(tk.Tk):
         self._entry(page, 'Remote base folder', 'download', 'remote_base', hint='/ finds the campaigns by itself: <campaign>/<folder of logs>/<YYYY-MM-DD>/ (or a folder holding the day folders).')
         self._check(page, 'Delete the downloaded logs of a day once it is processed (downloaded again if it is processed again)',
                     'download', 'delete_logs_after_processing')
+        self._check(page, 'Download only the logfiles holding the failed calls of the CDR', 'download', 'only_failed_call_logs')
         self._entry(page, 'Remote CDR folder', 'download', 'remote_cdr_dir', hint='Optional: a folder of CDR files to download too.')
         self._entry(page, 'CDR pattern', 'download', 'cdr_pattern', width=20)
         self._entry(page, 'Download command', 'download', 'command', hint='JSON list. Placeholders: {python}, {package}, {job_file}.')
@@ -204,6 +205,7 @@ class App(tk.Tk):
         self._entry(page, 'Nightly at (HH:MM)', 'schedule', 'nightly_at', width=8)
         self._entry(page, 'Day ready after no change for (minutes)', 'schedule', 'settle_minutes', width=8)
         self._check(page, 'Process a day again when its logfiles, CDR rows or the RCA rules change', 'schedule', 'reprocess_on_change')
+        self._entry(page, 'Days back to process (0: all)', 'schedule', 'max_days_back', width=8)
         if os.name == 'nt':
             ttk.Separator(page).grid(row=self._row(page), column=0, columnspan=3, sticky='we', pady=10)
             row = self._row(page)

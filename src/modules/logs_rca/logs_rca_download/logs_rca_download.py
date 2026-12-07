@@ -13,6 +13,8 @@ fails. The runner calls it with a job file:
     "key_file": "",                          optional private key for SFTP
     "remote_base": "/CDR",                   the folder holding the day folders
     "days": ["2026-11-18", "2026-11-19"],    the day folders to download
+    "wanted": {"2026-11-19": ["2026-11-19-09-01-14-0000-0006-0595-9511-A.mf"]},   optional, per day: the log files of
+                                             its failed calls; only the .sqc logfiles holding them are downloaded
     "local_dir": "D:/LogsRCA/data/LOGFILES", each day goes to <local_dir>/<day>/ (sub folders kept)
     "cdr": {"remote_dir": "", "pattern": "*.csv", "local_dir": "..."},   optional: CDR files of a folder
     "result_file": "D:/LogsRCA/data/work/download_result.json",
@@ -112,16 +114,20 @@ def _ftp_entries(ftp: ftplib.FTP, folder: str) -> list[tuple[str, bool, int | No
     return entries
 
 
-def _ftp_day(ftp: ftplib.FTP, remote: str, local: Path, files: list[Path]) -> int:
+def _ftp_day(ftp: ftplib.FTP, remote: str, local: Path, files: list[Path], wanted: set[str] | None = None) -> int:
     try:
         ftp.cwd(remote)
     except ftplib.error_perm:
         raise MissingFolder(remote)
     total = 0
-    for name, is_dir, size, mtime in _ftp_entries(ftp, remote):
+    entries = _ftp_entries(ftp, remote)
+    chosen = pick([name for name, is_dir, _s, _m in entries if not is_dir], wanted)
+    for name, is_dir, size, mtime in entries:
         path = posixpath.join(remote, name)
         if is_dir:
-            total += _ftp_day(ftp, path, local / name, files)
+            total += _ftp_day(ftp, path, local / name, files, wanted)
+            continue
+        if name not in chosen:
             continue
         target = local / name
         files.append(target)
@@ -152,16 +158,19 @@ def _sftp_connect(job: dict[str, Any], password: str) -> tuple[Any, Any]:
     return transport, paramiko.SFTPClient.from_transport(transport)
 
 
-def _sftp_day(sftp: Any, remote: str, local: Path, files: list[Path]) -> int:
+def _sftp_day(sftp: Any, remote: str, local: Path, files: list[Path], wanted: set[str] | None = None) -> int:
     try:
         entries = sftp.listdir_attr(remote)
     except FileNotFoundError:
         raise MissingFolder(remote)
     total = 0
+    chosen = pick([entry.filename for entry in entries if not stat.S_ISDIR(entry.st_mode or 0)], wanted)
     for entry in entries:
         path = posixpath.join(remote, entry.filename)
         if stat.S_ISDIR(entry.st_mode or 0):
-            total += _sftp_day(sftp, path, local / entry.filename, files)
+            total += _sftp_day(sftp, path, local / entry.filename, files, wanted)
+            continue
+        if entry.filename not in chosen:
             continue
         target = local / entry.filename
         files.append(target)
@@ -169,6 +178,48 @@ def _sftp_day(sftp: Any, remote: str, local: Path, files: list[Path]) -> int:
             total += target.stat().st_size
             log(f'  [SFTP] {path}')
     return total
+
+
+# --- the logfiles of the failed calls ---------------------------------------------------------------------------------
+
+# BM06-2026-11-19-09-01-04-0000-0006-0000-0000.sqc: the archive of a measurement box from its start time; the log file of
+# a call in it, 2026-11-19-09-01-14-0000-0006-0595-9511-A.mf, carries the same box (0000-0006) and its own start time.
+SQC_NAME = re.compile(r'(\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2})-(\d{4}-\d{4})-\d{4}-\d{4}\.sqc$', re.IGNORECASE)
+MF_NAME = re.compile(r'(\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2})-(\d{4}-\d{4})-')
+
+
+def pick(names: list[str], wanted: set[str] | None) -> set[str]:
+    """The files of a folder to download: every file without ``wanted``; else only the .sqc holding those log files
+    (of the same box, the last one started at or before each log file), every .sqc whose name cannot be read, and
+    every file when none of the wanted names can be read."""
+    if not wanted:
+        return set(names)
+    calls: dict[str, list[str]] = {}
+    for name in wanted:
+        match = MF_NAME.search(name)
+        if match:
+            calls.setdefault(match[2], []).append(match[1])
+    if not calls:
+        return set(names)
+    keep: set[str] = set()
+    archives: dict[str, list[tuple[str, str]]] = {}
+    for name in names:
+        if not name.lower().endswith('.sqc'):
+            continue
+        match = SQC_NAME.search(name)
+        if match:
+            archives.setdefault(match[2], []).append((match[1], name))
+        else:
+            keep.add(name)
+    for box, starts in calls.items():
+        found = sorted(archives.get(box, []))
+        for start in starts:
+            before = [name for began, name in found if began <= start]
+            if before:
+                keep.add(before[-1])
+            elif found:
+                keep.add(found[0][1])
+    return keep
 
 
 # --- days ------------------------------------------------------------------------------------------------------------
@@ -291,13 +342,17 @@ def download(job: dict[str, Any], password: str) -> dict[str, Any]:
                         log(f'{day}: no campaign of the server has a folder for this day')
                         break
                     downloaded = 0
+                    wanted = set((job.get('wanted') or {}).get(day) or ()) or None
                     for campaign, remote in places:
                         target = local_dir / safe_name(campaign) / day
-                        downloaded += _ftp_day(conn, remote, target, files) if kind == 'ftp' else _sftp_day(conn[1], remote, target, files)
+                        downloaded += (_ftp_day(conn, remote, target, files, wanted) if kind == 'ftp'
+                                       else _sftp_day(conn[1], remote, target, files, wanted))
                     result = {'status': 'downloaded', 'protocol': kind.upper(), 'remote': ', '.join(remote for _c, remote in places),
                               'campaigns': [campaign for campaign, _r in places], 'files': len(files), 'bytes': downloaded,
+                              'selected': bool(wanted),
                               'seconds': round(time.monotonic() - started, 1)}
-                    log(f'{day}: {len(files)} files ({downloaded / 1e6:.1f} MB new) by {kind.upper()} from '
+                    log(f'{day}: {len(files)} files' + (' (those of its failed calls)' if wanted else '')
+                        + f' ({downloaded / 1e6:.1f} MB new) by {kind.upper()} from '
                         + ', '.join(campaign for campaign, _r in places))
                     break
                 except Exception as exc:  # noqa: BLE001 - the day is tried with the next protocol

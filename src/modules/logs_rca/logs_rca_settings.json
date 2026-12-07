@@ -27,6 +27,7 @@
     "remote_cdr_dir": "",
     "cdr_pattern": "*.csv",
     "delete_logs_after_processing": true,
+    "only_failed_call_logs": true,
     "command": [
       "{python}",
       "{package}/logs_rca_download/logs_rca_download.py",
@@ -58,6 +59,7 @@
     "poll_minutes": 15,
     "nightly_at": "02:00",
     "settle_minutes": 10,
-    "reprocess_on_change": true
+    "reprocess_on_change": true,
+    "max_days_back": 30
   }
 }

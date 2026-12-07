@@ -24,7 +24,7 @@ def admin_form(**values):
             'remote_username': 'dt-analyzer', 'remote_encrypt': 'mandatory', 'remote_login_timeout': '15',
             'download_enabled': 'true', 'download_protocol': 'ftp_then_sftp', 'download_host': 'logs.example.net',
             'download_username': 'rca', 'download_ftp_port': '21', 'download_sftp_port': '22', 'download_remote_base': '/CDR',
-            'download_delete_logs': 'true', 'schedule_mode': 'manual', 'schedule_nightly_at': '02:00',
+            'download_delete_logs': 'true', 'download_only_failed': 'true', 'schedule_max_days_back': '30', 'schedule_mode': 'manual', 'schedule_nightly_at': '02:00',
             'schedule_settle_minutes': '10', 'schedule_reprocess_on_change': 'true', 'folders_root': ''}
     form.update(values)
     return form
