@@ -26083,8 +26083,22 @@ def logs_rca_cycle(*, run_pipeline: bool | None = None, import_runs: bool = True
                 LOGS_RCA_STATE['busy'] = 'Exporting the failed calls of the CDRs'
                 logs_rca_export_cdrs(settings)
                 LOGS_RCA_STATE['busy'] = 'Running the pipeline'
-                result = local_runner.run(application_config_dir, application_data_dir, settings, logs_rca_download_password())
-                LOGS_RCA_STATE['last_run'] = {**result, 'finished_at': logs_rca_now()}
+                # The pipeline goes one day at a time (a run each) and can take hours: the runs it finishes are
+                # imported while it goes on, at every check.
+                outcome: dict[str, Any] = {}
+                worker = Thread(target=lambda: outcome.update(local_runner.run(
+                    application_config_dir, application_data_dir, settings, logs_rca_download_password())),
+                    name='logs-rca-pipeline', daemon=True)
+                worker.start()
+                while worker.is_alive():
+                    worker.join(max(int(settings.get('poll_minutes') or 15), 1) * 60)
+                    if worker.is_alive() and import_runs:
+                        try:
+                            import_logs_rca_runs()
+                        except Exception as exc:  # noqa: BLE001 - tried again at the next check
+                            LOGS_RCA_STATE['error'] = str(exc)
+                        LOGS_RCA_STATE['busy'] = 'Running the pipeline'
+                LOGS_RCA_STATE['last_run'] = {**outcome, 'finished_at': logs_rca_now()}
             if import_runs:
                 LOGS_RCA_STATE['busy'] = 'Importing new runs'
                 import_logs_rca_runs()
