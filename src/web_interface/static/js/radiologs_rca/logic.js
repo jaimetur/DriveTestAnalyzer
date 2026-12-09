@@ -257,8 +257,7 @@
   });
 
   // --- results compared -----------------------------------------------------------------------------------------------
-  const days = [...page.querySelectorAll('[data-rlogic-day]')];
-  page.querySelector('[data-rlogic-days-all]')?.addEventListener('change', (event) => days.forEach((box) => { box.checked = event.target.checked; }));
+  const compareDays = page.querySelector('[data-rlogic-compare-days]');
   const compareState = page.querySelector('[data-rlogic-compare-state]');
   const compareResult = page.querySelector('[data-rlogic-compare-result]');
   const renderResults = (result, target = compareResult) => {
@@ -287,7 +286,7 @@
     if (job.state === 'done' && job.result) renderResults(job.result);
   };
   page.querySelector('[data-rlogic-compare]')?.addEventListener('click', async () => {
-    const chosen = days.filter((box) => box.checked).map((box) => box.value);
+    const chosen = [...(compareDays?.selectedOptions || [])].map((option) => option.value);
     compareResult.innerHTML = '';
     try {
       await json(await fetch('/radiologs-rca/logic/compare', {method: 'POST', headers: {'Content-Type': 'application/json'}, credentials: 'same-origin',

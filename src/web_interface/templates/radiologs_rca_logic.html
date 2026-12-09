@@ -146,11 +146,15 @@
       <div data-rlogic-pane="results" hidden>
         {% if compare_days %}
         <p class="table-help">How each version classifies the failed calls of days this workspace ({{ active_workspace.name if active_workspace else '' }}) already processed: stage 2 of both versions runs again on what stage 1 kept of each day, with the RCA rules of the workspace. A change in stage 1 (how the logs are read) needs the days processed again with that version.</p>
-        <div class="rlogic-days">
-          <label class="rlogic-day-all"><input type="checkbox" data-rlogic-days-all> Every day ({{ compare_days|length }})</label>
-          {% for day in compare_days %}<label class="rlogic-day"><input type="checkbox" value="{{ day }}" data-rlogic-day {% if loop.index <= 3 %}checked{% endif %}>{{ day }}</label>{% endfor %}
+        <div class="rlogic-dry-run-controls">
+          <label>Days
+            <select multiple size="1" data-rlogic-compare-days data-multiselect-empty-label="Choose days" aria-label="Days compared">
+              {% for day in compare_days %}<option value="{{ day }}" {% if loop.first %}selected{% endif %}>{{ day }}</option>{% endfor %}
+            </select>
+          </label>
+          <button type="button" class="rlogic-publish-button" data-rlogic-compare>Compare On These Days</button>
+          <span class="table-help" data-rlogic-compare-state></span>
         </div>
-        <div class="form-actions admin-service-actions"><button type="button" data-rlogic-compare>Compare Results</button><span class="table-help" data-rlogic-compare-state></span></div>
         <div data-rlogic-compare-result></div>
         {% else %}<p class="form-note">No day of this workspace has its results kept yet: its pipeline must run on this server (Workspace Config → RadioLogs RCA, In this server) and process days first.</p>{% endif %}
       </div>
