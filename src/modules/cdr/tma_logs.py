@@ -403,6 +403,14 @@ def _delivery_files(source: Path, work: Path) -> tuple[list[tuple[Path, str]], l
     return found, skipped
 
 
+def _content_digest(path: Path) -> str:
+    digest = hashlib.sha1()
+    with path.open('rb') as handle:
+        for block in iter(lambda: handle.read(8 * 1024 ** 2), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def _first_text(path: Path, size: int = 65536) -> str:
     with path.open('rb') as handle:
         return handle.read(size).decode('utf-8-sig', errors='replace')
@@ -712,7 +720,14 @@ def process_delivery(repository: Any, dataset_id: int, source: Path, *, progress
         else:
             found, skipped = _delivery_files(source, work / 'files')
             by_source: dict[str, list[tuple[Path, str]]] = {}
+            seen: dict[str, str] = {}
             for path, name in found:
+                # (A file twice in a delivery, as a CSV and as its ZIP, is read once: its rows would count twice.)
+                digest = _content_digest(path)
+                if digest in seen:
+                    skipped.append({'file': name, 'reason': f'same content as {seen[digest]}'})
+                    continue
+                seen[digest] = name
                 kind = classify(path)
                 if kind is None:
                     skipped.append({'file': name, 'reason': 'not an export of TMA (no IMSI and TIME columns)'})

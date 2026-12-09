@@ -208,6 +208,11 @@ def delivery_zip(tmp_path, name='TMA Logs_0901_0902.zip'):
         archive.writestr('TMA Logs_0901_0902/PCG_Q3_1_4.csv.zip', pcg.getvalue())
         archive.writestr('TMA Logs_0901_0902/AMF - SMF Q3/Q3_BM_1_2_Sep.csv', semicolon_csv(AMF_HEADER, amf_rows))
         archive.writestr('TMA Logs_0901_0902/AMF - SMF Q3/SMF_Q3_1_2.csv', semicolon_csv(SMF_HEADER, smf_rows))
+        # The same export again, zipped: read once.
+        smf = io.BytesIO()
+        with zipfile.ZipFile(smf, 'w') as inner:
+            inner.writestr('SMF_Q3_1_2.csv', semicolon_csv(SMF_HEADER, smf_rows))
+        archive.writestr('TMA Logs_0901_0902/AMF - SMF Q3/SMF_Q3_1_2.csv.zip', smf.getvalue())
         archive.writestr('TMA Logs_0901_0902/DRABE01_config.log', DRA_LOG)
         archive.writestr('TMA Logs_0901_0902/notes.pdf', b'%PDF')
         archive.writestr('__MACOSX/TMA Logs_0901_0902/._DRABE01_config.log', b'mac')
@@ -218,13 +223,14 @@ def delivery_zip(tmp_path, name='TMA Logs_0901_0902.zip'):
 
 def test_a_whole_delivery_is_read_at_once_each_file_by_its_columns(client, tmp_path):
     dataset_id, result = delivery_zip(tmp_path)
-    assert set(result['sources']) == {'PCG', 'AMF', 'SMF', 'DRA'} and result['files'] == 4 and result['skipped'] == 1
+    assert set(result['sources']) == {'PCG', 'AMF', 'SMF', 'DRA'} and result['files'] == 4 and result['skipped'] == 2
     row = core.repository.get_dataset(dataset_id)
     files = tma_logs.source_files(row['stored_path'])
     assert set(files) == {'PCG', 'AMF', 'SMF', 'DRA'} and Path(row['stored_path']) == files['PCG']
     summary = tma_logs.dataset_summary(row)
     assert summary['sources']['AMF']['events'] == 3 and summary['sources']['AMF']['failed'] == 2
     assert summary['sources']['SMF']['events'] == 2 and summary['skipped'][0]['file'].endswith('notes.pdf')
+    assert summary['skipped'][1]['reason'].startswith('same content as ')
     with duckdb.connect() as duck:
         # Every column of each source is kept, its values whole (commas and quotes inside).
         amf = duck.execute(f"SELECT * FROM read_parquet('{files['AMF']}') ORDER BY TIME").df()

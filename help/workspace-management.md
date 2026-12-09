@@ -516,7 +516,7 @@ The **TMA Logs** are the exports of TMA from the Vodafone core network. A delive
 | **DRA** | Configuration logs of the Diameter Routing Agents (`show-config`) | Nothing: shown in [E2E Analysis](e2e-analysis.md#tma-logs) |
 
 - **Upload:** the whole delivery at once, type **TMA Logs**: its CSV exports and logs, or a ZIP of them.
-  - ZIP and 7-Zip archives inside it are opened too; other files (PDF, images…) are left out and listed on its row.
+  - ZIP and 7-Zip archives inside it are opened too; other files (PDF, images…) and files with the same content as another (a CSV and its ZIP) are left out and listed on its row.
   - Each source is kept as a Parquet file with every column it has, in a `<name>.tma` folder of the input folder, never in the workspace database.
   - A name with `TMA`, `PCG`, `AMF` or `SMF` is proposed with that type.
 - **Its row:** by source, the reports or events (and the failed ones), SIMs and dates, the DRA nodes, and the files left out.
