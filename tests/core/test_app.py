@@ -11589,22 +11589,23 @@ def test_the_module_tabs_stay_at_the_top_with_the_sticky_bars_below_them():
     assert "+ moduleTabsOffset();" in script and "+ moduleTabsOffset() + 24;" in script
 
 
-def test_admin_holds_email_delivery_and_the_logs_rca_engine(client):
-    """Email Delivery and the Logs RCA engine are in Admin (admins and super-admins), with their menu sections; the
-    Smart Orchestrator connections are in Workspace Config (per workspace)."""
+def test_admin_holds_email_delivery(client):
+    """Email Delivery is in Admin (admins and super-admins), with its menu section; the Smart Orchestrator connections
+    and Logs RCA are in Workspace Config (per workspace)."""
     login_super(client)
     page = client.get('/admin').text
     assert 'id="email-delivery" data-email-delivery' in page and 'action="/admin/email-delivery"' in page
-    assert 'id="smart-orchestrator"' not in page and 'href="/admin#section-smart-orchestrator"' not in page
     assert 'href="/admin#section-email-delivery"' in page
+    for gone in ('smart-orchestrator', 'logs-rca'):
+        assert f'id="{gone}"' not in page and f'href="/admin#section-{gone}"' not in page
     # Below Import / Export / Transfer and before Datasets Management, in the page and in its menu.
     order = [page.index(marker) for marker in ('data-panel-state-key="admin:import-export"', 'id="email-delivery"',
-                                                'id="logs-rca"', 'data-panel-state-key="admin:datasets"')]
+                                                'data-panel-state-key="admin:datasets"')]
     assert order == sorted(order)
     menu = [page.index(f'href="/admin#section-{anchor}"') for anchor in ('import-export-transfer', 'email-delivery',
-                                                                        'logs-rca', 'datasets-management')]
+                                                                        'datasets-management')]
     assert menu == sorted(menu)
     config = client.get('/workspace-config').text
-    assert 'id="smart-orchestrator" data-smart-orchestrator' in config and 'action="/admin/smart-orchestrator"' in config
+    assert 'id="smart-orchestrator" data-smart-orchestrator' in config and 'id="logs-rca"' in config
     assert 'id="email-delivery"' not in client.get('/application-config').text
     assert 'id="email-delivery"' not in client.get('/super-admin').text

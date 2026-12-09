@@ -1,4 +1,4 @@
-"""The CDRs the pipeline of this server reads, exported from the CDR datasets of the tool (Admin → Logs RCA, In this
+"""The CDRs the pipeline of this server reads, exported from the CDR datasets of the tool (Workspace Config → Logs RCA, In this
 server): nobody puts CDR files in by hand.
 
 From each workspace that imports the Logs RCA runs (Workspace Config → Logs RCA), of its chosen campaigns, the failed

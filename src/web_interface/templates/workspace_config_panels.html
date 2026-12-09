@@ -768,16 +768,16 @@
       <p class="lede">The team's RCA pipeline (Logs RCA) for this workspace: where its runs come from, the server of its drive test logs and what it imports. Their <strong>Logs RCA results</strong> go to Non-Qualified Calls (by JOIN_ID, the latest run of each call wins) and their <strong>Layer3 Logs</strong> to a dataset per campaign, where a day imported again replaces the one before. Only admins and super-admins see this card.</p>
       <ul class="table-help so-help">
         <li><strong>Remote server:</strong> the pipeline runs on another machine (for example the Smart Orchestrator server of the country, with the LogsRCA package) and writes its runs to SQL Server; the complete ones are imported.</li>
-        <li><strong>In this server:</strong> the tool runs the Logs RCA package {{ logs_rca_package_version }} for this workspace: it takes the failed calls from the CDRs of this workspace (its chosen campaigns), downloads the logs they need from the server below, processes each day and imports the results. The pipelines of the workspaces run one at a time, one day each in turn.</li>
+        <li><strong>In this server:</strong> the tool runs the Logs RCA package {{ logs_rca_package_version }} for this workspace: it takes the failed calls from the CDRs of this workspace (its chosen campaigns), downloads the logs they need from the server below, processes each day (the oldest first) and imports the results. The pipelines of the workspaces run one at a time, one day each in turn, and only one day of logs is on the disk at a time.</li>
         <li><strong>Passwords:</strong> stored encrypted with a key of this server and never shown; leave a password empty to keep the saved one. A workspace moved to another server needs its passwords again there.</li>
       </ul>
-      {% if not logs_rca_engine.enabled %}<p class="alert" role="alert">Logs RCA is off in Admin → Logs RCA: nothing runs or is imported until it is turned on.</p>{% endif %}
       {% if workspace_logs_rca_state.error %}<p class="alert" role="alert">Last problem: {{ workspace_logs_rca_state.error }}</p>{% endif %}
       {% if logs_rca_notice %}<div class="alert alert-success">{{ logs_rca_notice }}</div>{% endif %}
       {% if logs_rca_error %}<div class="alert alert-error">{{ logs_rca_error }}</div>{% endif %}
       <form method="post" action="/workspace-config/logs-rca/save" class="configuration-form" autocomplete="off" data-logs-rca-form>
         <section class="configuration-card configuration-field-wide" data-configuration-card>
           <div class="configuration-card-head"><p class="eyebrow">Source</p><h3>Where The Runs Come From</h3></div>
+          <div class="configuration-field-pair">
           <label>Mode
             <select name="mode" data-logs-rca-mode>
               <option value="off" {% if wl.mode == 'off' %}selected{% endif %}>Off · nothing is imported</option>
@@ -785,6 +785,11 @@
               <option value="local" {% if wl.mode == 'local' %}selected{% endif %}>In this server · run the pipeline here</option>
             </select>
           </label>
+          <label>Check For New Runs Every (minutes)
+            <input type="number" name="poll_minutes" value="{{ wl.poll_minutes }}" min="1" max="1440" step="1" required>
+          </label>
+          <span class="table-help configuration-field-wide">Check For New Runs Every: how often the new runs are imported and, with the Watch schedule, how often the pipeline of this server looks for new logs and CDRs.</span>
+          </div>
         </section>
         <section class="configuration-card configuration-field-wide" data-configuration-card data-logs-rca-show="remote">
           <div class="configuration-card-head"><p class="eyebrow">Server</p><h3>Database Of Logs RCA</h3></div>

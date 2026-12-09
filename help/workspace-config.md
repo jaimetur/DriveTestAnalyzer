@@ -430,8 +430,8 @@ See [Deployment Configuration](configuration.md) for environment variables, stor
 
 **Workspace Config → Logs RCA** (admins and super-admins only; other roles do not see it) sets up the team's RCA
 pipeline for this workspace: it reads the drive test logs and the CDRs and writes the **Logs RCA results** (root causes
-by JOIN_ID) and the **Layer3 Logs**. Each workspace has its own settings, so each country can use its own servers;
-[Admin → Logs RCA](administrator-config.md#logs-rca) only holds the engine shared by every workspace.
+by JOIN_ID) and the **Layer3 Logs**. Each workspace has its own settings, so each country can use its own servers, and
+every setting of Logs RCA is here.
 
 - **Mode:**
   - **Off:** nothing is imported.
@@ -451,7 +451,9 @@ by JOIN_ID) and the **Layer3 Logs**. Each workspace has its own settings, so eac
     Final CDR replaces the Daily and Weekly ones of its days). The pipelines of all the workspaces run one at a time,
     one day each in turn, so a workspace with many days does not hold back the others. **Check** runs the checks of the
     pipeline, **Run Now** runs it at once.
-- **Schedule** (in this server): **Watch** looks for new logs and CDRs at every check of Admin → Logs RCA, **Nightly**
+- **Check For New Runs Every (minutes):** how often the new runs are imported (15 by default) and, with the **Watch**
+  schedule, how often the pipeline of this server looks for new logs and CDRs.
+- **Schedule** (in this server): **Watch** looks for new logs and CDRs at every check, **Nightly**
   once a day at its time, **Manual** only with **Run Now**. A day that failed is tried again once a day; with
   **Process a day again** on, a day is processed again when its CDR rows or the RCA rules change.
 - **Campaigns:** the Campaign values the workspace takes (and, in this server, whose failed calls it analyses),
@@ -466,8 +468,8 @@ by JOIN_ID) and the **Layer3 Logs**. Each workspace has its own settings, so eac
   from the rules of the package.
 - **Days, Runs Of The Source and Runs Imported:** the state of each day (waiting for its CDR, not on the server yet,
   done, failed), the complete runs read and the runs imported, with their days, rows and matching NQ calls.
-- **Folders:** each workspace has its own folder under the Logs RCA folder of Admin (`<workspace id>/CDR, LOGFILES,
-  work, OUTPUT`).
+- **Folders:** each workspace has its own folder, `logs-rca/<workspace id>/{CDR, LOGFILES, work, OUTPUT}` in the data
+  folder of the server; only the logs of the day being processed are on the disk.
 - **Passwords:** each workspace keeps its own passwords (the download server and the database), stored encrypted with the key of this server, never shown; an empty field keeps the saved one, and a workspace without one does not sign in. A workspace using the download server of the Logs RCA package got the password of the package saved in it once.
 
 The settings and RCA rules are kept in the workspace, so they travel with its Full Workspace exports, transfers and

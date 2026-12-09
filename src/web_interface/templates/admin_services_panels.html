@@ -1,4 +1,4 @@
-{# Email Delivery and the Logs RCA engine, in Admin: only admins and super-admins change them. #}
+{# Email Delivery, in Admin: only admins and super-admins change it. #}
   <details class="panel collapsible-panel configuration-panel admin-service-panel" open data-panel-state-key="admin:email-delivery" id="email-delivery" data-email-delivery>
     <summary class="collapsible-summary">
         <div>
@@ -97,56 +97,6 @@
       <button type="submit" {% if not email_delivery.configured %}disabled title="Save the SMTP server first"{% endif %}>Send Test Email</button>
     </form>
 
-  </details>
-
-  {% set engine = logs_rca_engine %}
-  <details class="panel collapsible-panel configuration-panel admin-service-panel" open data-panel-state-key="admin:logs-rca" id="logs-rca" data-logs-rca>
-    <summary class="collapsible-summary">
-      <div>
-        <p class="eyebrow">External Pipelines</p>
-        <h2>Logs RCA</h2>
-      </div>
-      <span class="pill">{{ 'On' if engine.enabled else 'Off' }} · {{ logs_rca_workspaces|selectattr('mode', 'ne', 'off')|list|length }} workspaces{% if engine.enabled and logs_rca_state.checked_at %} · checked {{ logs_rca_state.checked_at[11:16] }}{% endif %}</span>
-      <span class="collapse-chip">Collapse</span>
-    </summary>
-    {% if services_panel == 'logs-rca' %}{% if services_notice %}<p class="notice success-notice">{{ services_notice }}</p>{% endif %}{% if services_error %}<p class="alert" role="alert">{{ services_error }}</p>{% endif %}{% endif %}
-    <ul class="table-help so-help">
-      <li><strong>What for:</strong> the team's RCA pipeline reads the drive test logs and the CDRs and writes the <strong>Logs RCA results</strong> and the <strong>Layer3 Logs</strong> imported into the workspaces.</li>
-      <li><strong>Per workspace:</strong> each workspace sets in its <a href="/workspace-config#logs-rca">Workspace Config → Logs RCA</a> (admins and super-admins) where its runs come from (another server writing to SQL Server, or the Logs RCA package {{ logs_rca_package_version }} run by this server), the server of its drive test logs, its schedule, its campaigns and its RCA rules: each country can use its own servers.</li>
-      <li><strong>Here:</strong> only the engine shared by every workspace. The pipelines of this server run one at a time, one day each in turn, so a workspace with many days to process does not hold back the others.</li>
-    </ul>
-    <form method="post" action="/admin/logs-rca" class="configuration-form" autocomplete="off">
-      <section class="configuration-card configuration-field-wide" data-configuration-card>
-        <div class="configuration-card-head"><p class="eyebrow">Engine</p><h3>Logs RCA Of This Server</h3></div>
-        <label class="configuration-toggle"><input type="checkbox" name="enabled" value="true" {% if engine.enabled %}checked{% endif %}><span><strong>Run Logs RCA</strong><small>Off: no workspace runs its pipeline or imports runs, whatever its settings.</small></span></label>
-        <div class="configuration-field-pair">
-        <label>Check For New Runs Every (minutes)
-          <input type="number" name="poll_minutes" value="{{ engine.poll_minutes }}" min="1" max="1440" step="1" required>
-        </label>
-        <label>Folder Of Logs RCA<input type="text" name="folders_root" value="{{ engine.folders.root }}" spellcheck="false" placeholder="{{ logs_rca_root }}"></label>
-        <span class="table-help configuration-field-wide">Check For New Runs Every: how often the runs are imported and, with the Watch schedule of a workspace, how often its pipeline looks for new logs and CDRs. Folder Of Logs RCA: empty = <code>{{ logs_rca_root }}</code>; each workspace gets its own folder in it (<code>&lt;workspace id&gt;/CDR, LOGFILES, work, OUTPUT</code>).</span>
-        </div>
-      </section>
-      <div class="form-actions configuration-field-wide admin-service-actions">
-        <button type="submit">Save Logs RCA</button>
-        {% if logs_rca_state.busy %}<span class="table-help">{{ logs_rca_state.busy }}…</span>{% endif %}
-      </div>
-    </form>
-    <h3>Workspaces</h3>
-    <div class="table-wrap"><table class="data-table">
-      <thead><tr><th>Workspace</th><th>Source</th><th>Schedule</th><th>Days back</th><th>Campaigns</th><th>Days done</th><th>Days failed</th><th>Last import</th><th>Checked</th><th>Last problem</th></tr></thead>
-      <tbody>{% for row in logs_rca_workspaces %}<tr>
-        <td>{{ row.name }}{% if row.active %} <span class="pill">Active</span>{% endif %}</td>
-        <td>{% if row.mode == 'off' %}Off{% else %}{{ row.source }}{% endif %}</td>
-        <td>{{ row.schedule }}</td><td>{{ row.days_back }}</td>
-        <td>{{ row.campaigns|join(', ') if row.campaigns else ('All' if row.mode != 'off' else '') }}</td>
-        <td>{{ row.days_done if row.mode == 'local' else '' }}</td><td>{{ row.days_failed if row.mode == 'local' else '' }}</td>
-        <td>{% if row.last_import %}{{ row.last_import.run_id }} · {{ (row.last_import.imported_at or '')[:16]|replace('T', ' ') }}{% endif %}</td>
-        <td>{{ row.checked_at[11:16] if row.checked_at else '' }}</td>
-        <td class="table-help">{{ row.error }}</td>
-      </tr>{% endfor %}</tbody>
-    </table></div>
-    <p class="table-help">Change the Logs RCA of a workspace in its Workspace Config → Logs RCA (open the workspace first).</p>
   </details>
 
 <script>

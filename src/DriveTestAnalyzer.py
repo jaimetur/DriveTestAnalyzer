@@ -25905,7 +25905,7 @@ def email_delivery_users() -> list[dict[str, Any]]:
 
 
 def admin_services_context(request: Request) -> dict[str, Any]:
-    """Email Delivery and the Logs RCA engine of Admin (admins and super-admins only)."""
+    """Email Delivery of Admin (admins and super-admins only)."""
     return {
         'configuration': runtime_configuration(),
         'email_delivery': email_delivery_settings(repository),
@@ -25916,11 +25916,10 @@ def admin_services_context(request: Request) -> dict[str, Any]:
         'services_notice': request.query_params.get('services_notice'),
         'services_error': request.query_params.get('services_error'),
         'services_panel': request.query_params.get('panel') or '',
-        **logs_rca_admin_context(),
     }
 
 
-# --- Logs RCA (Workspace Config → Logs RCA per workspace, Admin → Logs RCA engine) -----------------------------------
+# --- Logs RCA (Workspace Config → Logs RCA, each workspace) ------------------------------------------------------------
 
 LOGS_RCA_STOP = Event()
 LOGS_RCA_WAKE = Event()
@@ -26119,7 +26118,7 @@ def logs_rca_run_day(engine: dict[str, Any], workspace: Any, task_repository: Re
     rules_file = local_runner.write_rules_file(task_repository, application_config_dir, paths['work'])
     before = local_runner.status(paths)['state'].get('last_run')
     LOGS_RCA_STATE['busy'] = f'{workspace.name}: running the pipeline (one day)'
-    outcome = local_runner.run(paths, settings, int(engine['poll_minutes']), rules_file,
+    outcome = local_runner.run(paths, settings, int(settings['poll_minutes']), rules_file,
                                logs_rca_download_password(task_repository, settings),
                                '--once', '--max-days', '1', '--retry-failed-before', state['retry'][1])
     state['last_run'] = {**outcome, 'finished_at': logs_rca_now()}
@@ -26128,22 +26127,23 @@ def logs_rca_run_day(engine: dict[str, Any], workspace: Any, task_repository: Re
     return local_runner.status(paths)['state'].get('last_run') != before
 
 
-def logs_rca_cycle(requested: dict[str, str] | None = None) -> None:
+def logs_rca_cycle(requested: dict[str, str] | None = None, due_ids: set[str] | None = None) -> None:
     """One check of Logs RCA. The workspaces whose pipeline runs on this server and is due (or asked for with Run Now)
     take turns, one day each, until none has a day left, each importing its runs after its turn; then the new runs of
-    every workspace that is not off are imported. ``requested``: only these workspaces (id → 'run' or 'import')."""
+    every workspace that is not off are imported. ``requested``: only these workspaces (id → 'run' or 'import');
+    ``due_ids``: only these workspaces, as their schedule says (those whose check interval has passed)."""
     from src.modules.logs_rca_integration import local_runner
     from src.modules.logs_rca_integration import settings as logs_rca_settings
 
     logs_rca_migrate()
     engine = logs_rca_settings.stored(repository)
-    if not engine['enabled']:
-        return
     with LOGS_RCA_LOCK:
         try:
             entries = []
             for workspace, task_repository in logs_rca_workspaces():
                 if requested is not None and workspace.id not in requested:
+                    continue
+                if due_ids is not None and workspace.id not in due_ids:
                     continue
                 settings = logs_rca_settings.workspace_settings(task_repository)
                 if settings['mode'] != 'off':
@@ -26188,13 +26188,12 @@ def logs_rca_cycle(requested: dict[str, str] | None = None) -> None:
 
 
 def logs_rca_loop(stop_event: Event) -> None:
-    """Every N minutes (Admin → Logs RCA): the pipelines of this server when due and the import of the new runs; at once
-    for a workspace when its Run Now or Import Now is pressed."""
+    """For each workspace whose Logs RCA is not off, every N minutes of its own (Workspace Config → Logs RCA): its
+    pipeline on this server when due and the import of its new runs; at once when its Run Now or Import Now is pressed."""
     from src.modules.logs_rca_integration import settings as logs_rca_settings
 
     while not stop_event.is_set():
         try:
-            engine = logs_rca_settings.stored(repository)
             requests = LOGS_RCA_STATE['requests']
             now = time_module.time()
             if requests:
@@ -26204,9 +26203,16 @@ def logs_rca_loop(stop_event: Event) -> None:
                         asked[workspace_id] = action
                 requests.clear()
                 logs_rca_cycle(asked)
-            elif engine['enabled'] and now >= LOGS_RCA_STATE['next_check']:
-                LOGS_RCA_STATE['next_check'] = now + int(engine['poll_minutes']) * 60
-                logs_rca_cycle()
+            else:
+                due = set()
+                for workspace, task_repository in logs_rca_workspaces():
+                    settings = logs_rca_settings.workspace_settings(task_repository)
+                    state = logs_rca_workspace_state(workspace.id)
+                    if settings['mode'] != 'off' and now >= float(state.get('next_check') or 0):
+                        state['next_check'] = now + int(settings['poll_minutes']) * 60
+                        due.add(workspace.id)
+                if due:
+                    logs_rca_cycle(due_ids=due)
         except Exception:  # noqa: BLE001 - the loop keeps going
             pass
         LOGS_RCA_WAKE.wait(30)
@@ -26221,54 +26227,8 @@ def logs_rca_package_version() -> str:
         return ''
 
 
-def logs_rca_admin_context() -> dict[str, Any]:
-    """Admin → Logs RCA: the engine and, read only, the Logs RCA of every workspace."""
-    from src.modules.logs_rca_integration import local_runner
-    from src.modules.logs_rca_integration import settings as logs_rca_settings
-
-    logs_rca_migrate()
-    engine = logs_rca_settings.stored(repository)
-    rows = []
-    for workspace, task_repository in logs_rca_workspaces():
-        settings = logs_rca_settings.workspace_settings(task_repository)
-        state = LOGS_RCA_STATE['workspaces'].get(workspace.id, {})
-        days: Counter[str] = Counter()
-        if settings['mode'] == 'local':
-            days = Counter(str(day.get('status') or '') for day in
-                           local_runner.status(local_runner.folders(application_data_dir, engine, workspace.id))['days'])
-        imported = logs_rca_settings.imported_runs(task_repository)
-        rows.append({'name': workspace.name, 'active': bool(active_workspace and active_workspace.id == workspace.id),
-                     'mode': settings['mode'], 'source': logs_rca_source_label(settings),
-                     'schedule': settings['schedule']['mode'] if settings['mode'] == 'local' else '',
-                     'days_back': settings['schedule']['max_days_back'] if settings['mode'] == 'local' else '',
-                     'campaigns': settings['campaigns'], 'days_done': days.get('done', 0), 'days_failed': days.get('failed', 0),
-                     'last_import': imported[0] if imported else None, 'checked_at': state.get('checked_at', ''),
-                     'error': state.get('error', '')})
-    return {'logs_rca_engine': engine, 'logs_rca_state': LOGS_RCA_STATE, 'logs_rca_workspaces': rows,
-            'logs_rca_root': str(local_runner.root(application_data_dir, engine)),
-            'logs_rca_package_version': logs_rca_package_version()}
-
-
 def logs_rca_form(form: Any) -> dict[str, Any]:
     return {key: form.get(key) for key in form.keys()}
-
-
-@app.post('/admin/logs-rca')
-async def save_logs_rca_settings(request: Request, user: SessionUser = Depends(admin_user)) -> RedirectResponse:
-    """The engine of Logs RCA shared by every workspace (whether it runs, how often, its folder)."""
-    from src.modules.logs_rca_integration import settings as logs_rca_settings
-
-    form = logs_rca_form(await request.form())
-    try:
-        changes = logs_rca_settings.save(repository, form)
-    except ValueError as exc:
-        return RedirectResponse('/admin?' + urlencode({'services_error': str(exc), 'panel': 'logs-rca'}) + '#logs-rca',
-                                status_code=status.HTTP_303_SEE_OTHER)
-    repository.try_add_log(user.username, 'save_logs_rca', json.dumps({'changes': changes}, ensure_ascii=False, default=str))
-    LOGS_RCA_STATE['next_check'] = 0.0
-    LOGS_RCA_WAKE.set()
-    return RedirectResponse('/admin?' + urlencode({'services_notice': 'Logs RCA saved.', 'panel': 'logs-rca'}) + '#logs-rca',
-                            status_code=status.HTTP_303_SEE_OTHER)
 
 
 def workspace_logs_rca_redirect(query: dict[str, str]) -> RedirectResponse:
@@ -26332,7 +26292,7 @@ def test_workspace_logs_rca(user: SessionUser = Depends(admin_user)) -> JSONResp
             engine = logs_rca_settings.stored(repository)
             paths = local_runner.folders(application_data_dir, engine, active_workspace.id)
             rules_file = local_runner.write_rules_file(repository, application_config_dir, paths['work'])
-            result = local_runner.run(paths, settings, int(engine['poll_minutes']), rules_file,
+            result = local_runner.run(paths, settings, int(settings['poll_minutes']), rules_file,
                                       logs_rca_download_password(repository, settings), '--check', timeout_s=180)
             lines = [line for line in result['output'].splitlines() if line.startswith(('OK', 'PROBLEM', 'NOTE'))]
             return JSONResponse({'ok': result['code'] == 0, 'text': '\n'.join(lines) or result['output']})
@@ -26391,7 +26351,7 @@ def workspace_logs_rca_context(request: Request) -> dict[str, Any]:
             'workspace_logs_rca_local': local_runner.status(paths) if view['mode'] == 'local' else {},
             'workspace_logs_rca_rules': local_runner.rules(local_runner.rules_config(repository, application_config_dir)),
             'workspace_logs_rca_folder': str(paths['root']),
-            'logs_rca_engine': engine, 'logs_rca_busy': LOGS_RCA_STATE['busy'],
+            'logs_rca_busy': LOGS_RCA_STATE['busy'],
             'logs_rca_package_version': logs_rca_package_version(),
             'logs_rca_notice': request.query_params.get('logs_rca_notice') or None,
             'logs_rca_error': request.query_params.get('logs_rca_error') or None}

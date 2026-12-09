@@ -7,8 +7,8 @@ server of its drive test logs (FTP/SFTP), its schedule, its campaigns and the in
 Non-Qualified Calls, Layer3 Logs). Each workspace may use another server: a country's logs are on its own server.
 The runs a workspace imported are kept in ``logs_rca_imported_runs``.
 
-Global (Admin → Logs RCA), in the application state ``logs_rca_v1``: only the engine shared by every workspace, whether
-it runs, how often it checks and the folder under which each workspace gets its own folders.
+Global, in the application state ``logs_rca_v1`` (no page): only the folder under which each workspace gets its own
+folders (empty: ``logs-rca`` in the data folder); the settings of earlier builds were moved to the workspaces.
 
 The passwords are stored encrypted with the key of this server (``secret_store``) and never returned by the views; an
 empty field keeps the saved one. A workspace moved to another server keeps its settings but its passwords must be given
@@ -35,17 +35,16 @@ SCHEDULES = ('watch', 'nightly', 'manual')
 ENCRYPT_MODES = ('mandatory', 'optional')
 DEFAULT_DAYS_BACK = 60
 # Fields the App Events may show (never a password).
-LOGGED_FIELDS = ('mode', 'campaigns', 'rca', 'layer3', 'remote.host', 'remote.port', 'remote.database', 'remote.username',
+LOGGED_FIELDS = ('mode', 'poll_minutes', 'campaigns', 'rca', 'layer3', 'remote.host', 'remote.port', 'remote.database', 'remote.username',
                  'remote.encrypt', 'download.enabled', 'download.protocol', 'download.host', 'download.ftp_port',
                  'download.sftp_port', 'download.username', 'download.remote_base',
                  'download.delete_logs_after_processing', 'download.only_failed_call_logs', 'schedule.mode',
                  'schedule.nightly_at', 'schedule.settle_minutes', 'schedule.reprocess_on_change', 'schedule.max_days_back')
-GLOBAL_LOGGED_FIELDS = ('enabled', 'poll_minutes', 'folders.root')
 IMPORTED_KEEP = 200
 
 DEFAULTS: dict[str, Any] = {'version': STATE_VERSION, 'enabled': True, 'poll_minutes': 15, 'folders': {'root': ''}}
 WORKSPACE_DEFAULTS: dict[str, Any] = {
-    'mode': 'off', 'campaigns': [], 'rca': True, 'layer3': True,
+    'mode': 'off', 'poll_minutes': 15, 'campaigns': [], 'rca': True, 'layer3': True,
     'remote': {
         'host': '', 'port': 1433, 'database': 'DT_RCA', 'username': 'dt-analyzer', 'password': '',
         'encrypt': 'mandatory', 'trust_server_certificate': True, 'login_timeout_s': 15,
@@ -112,21 +111,10 @@ def changes(before: dict[str, Any], after: dict[str, Any], fields: tuple[str, ..
 # --- global: the engine ----------------------------------------------------------------------------------------------
 
 def stored(repository: Any) -> dict[str, Any]:
-    """The engine settings (Admin → Logs RCA)."""
+    """The settings of the server: the folder of Logs RCA."""
     data = _load(repository.get_application_state(STATE_KEY), {})
     return _merge(DEFAULTS, data if data.get('version') == STATE_VERSION else
                   {'poll_minutes': data.get('poll_minutes', 15), 'folders': data.get('folders') or {}})
-
-
-def save(repository: Any, form: dict[str, Any]) -> dict[str, Any]:
-    """Validate and store the engine settings of Admin. Returns the changes for the App Events."""
-    before = stored(repository)
-    settings = copy.deepcopy(before)
-    settings['enabled'] = bool(form.get('enabled'))
-    settings['poll_minutes'] = _int(form.get('poll_minutes'), 15, 1, 1440, 'Check for new runs every (minutes)')
-    settings['folders']['root'] = str(form.get('folders_root') or '').strip()
-    repository.set_application_state(STATE_KEY, json.dumps(settings))
-    return changes(before, settings, GLOBAL_LOGGED_FIELDS)
 
 
 def migrate(repository: Any, workspaces: list[tuple[Any, Any]]) -> list[tuple[Any, str]]:
@@ -147,7 +135,8 @@ def migrate(repository: Any, workspaces: list[tuple[Any, Any]]) -> list[tuple[An
             schedule = dict(old['schedule'])
             if int(schedule.get('max_days_back') or 0) == 30:
                 schedule['max_days_back'] = DEFAULT_DAYS_BACK
-            new.update(mode=old['mode'], remote=old['remote'], download=old['download'], schedule=schedule)
+            new.update(mode=old['mode'], poll_minutes=old['poll_minutes'], remote=old['remote'], download=old['download'],
+                       schedule=schedule)
             moved.append((workspace, old['mode']))
         else:
             new['mode'] = 'off'
@@ -215,6 +204,7 @@ def save_workspace_settings(task_repository: Any, config_dir: Path, form: dict[s
     if mode not in MODES:
         raise ValueError('Choose where the Logs RCA runs of this workspace come from.')
     settings['mode'] = mode
+    settings['poll_minutes'] = _int(form.get('poll_minutes'), 15, 1, 1440, 'Check for new runs every (minutes)')
     campaigns = [item.strip() for item in re.split(r'[,;\n]', str(form.get('campaigns') or '')) if item.strip()]
     settings.update(campaigns=sorted(set(campaigns), key=str.casefold), rca=bool(form.get('rca')),
                     layer3=bool(form.get('layer3')))

@@ -21,14 +21,14 @@ guide:app-config.md
 | --- | --- |
 | Open Application Config | [Access and location](#access-and-location) |
 | Change the runtime settings | [Runtime settings](#runtime-settings) |
-| Set up the emails or the Logs RCA engine | [Administrator Config](administrator-config.md#email-delivery) |
+| Set up the emails | [Administrator Config](administrator-config.md#email-delivery) |
 
 ## Access and location
 
 Open **Config → Application Config** (`/application-config`).
 
 - **Who:** `user-editor`, `admin` and `super-admin`; `user-viewer` accounts have no access.
-- **In Admin:** **Email Delivery** and the **Logs RCA** engine moved to [Administrator Config](administrator-config.md#email-delivery) (admins and super-admins only); the **Smart Orchestrator** connections and the Logs RCA of each workspace are in [Workspace Config](workspace-config.md) (admins and super-admins only).
+- **In Admin:** **Email Delivery** moved to [Administrator Config](administrator-config.md#email-delivery) (admins and super-admins only); the **Smart Orchestrator** connections and the Logs RCA of each workspace are in [Workspace Config](workspace-config.md) (admins and super-admins only).
 - **Admins and super-admins only:** **Chromium Executable** and **Public address of the server** (shown, not editable, to a `user-editor`), because they decide what the server runs and where its emails lead.
 - **Scope:** values are stored in the application database, apply to every workspace and take precedence over environment and Docker settings until changed. They do not change workspace-owned templates or mapping groups, nor replace the deployment paths and secrets of the environment variables (see [Deployment Configuration](configuration.md)).
 

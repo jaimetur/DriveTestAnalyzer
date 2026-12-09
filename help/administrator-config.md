@@ -1,6 +1,6 @@
 # Administrator Config
 
-Administrator Config, the **Admin** tab, centralises portability, dataset administration and the external services of the tool: Import / Export / Transfer, Datasets Management, Email Delivery and the Logs RCA engine (the Smart Orchestrator connections and the Logs RCA of each workspace are in [Workspace Config](workspace-config.md)), for the `admin` and `super-admin` roles (only super-admins import packages). The users and their access, Interface Settings and the databases and backups of the application are in [Super Admin](super-admin.md), for super-admins only. Application-wide runtime settings are in Application Config; workspace-owned templates and chart mappings are on the separate Workspace Config page.
+Administrator Config, the **Admin** tab, centralises portability, dataset administration and the external services of the tool: Import / Export / Transfer, Datasets Management and Email Delivery (the Smart Orchestrator connections and the Logs RCA of each workspace are in [Workspace Config](workspace-config.md)), for the `admin` and `super-admin` roles (only super-admins import packages). The users and their access, Interface Settings and the databases and backups of the application are in [Super Admin](super-admin.md), for super-admins only. Application-wide runtime settings are in Application Config; workspace-owned templates and chart mappings are on the separate Workspace Config page.
 
 
 > [!TIP]
@@ -25,7 +25,7 @@ guide:administrator-config.md
 | Manage the datasets | [Datasets Management](#datasets-management) |
 | Set up the email delivery | [Email Delivery](#email-delivery) |
 | Connect a workspace to the database of Smart Orchestrator | [Workspace Config → Smart Orchestrator](workspace-config.md#smart-orchestrator) |
-| Turn the Logs RCA engine on or off, see every workspace | [Logs RCA](#logs-rca) |
+| Set up the Logs RCA of a workspace | [Workspace Config → Logs RCA](workspace-config.md#logs-rca) |
 
 ## Import / Export / Transfer
 
@@ -211,17 +211,3 @@ Select **Save Email Delivery**, then type an address in **Send a test email to**
 > [!WARNING]
 > **The SMTP password is stored in the application database.** Configuration exports, transfers and backups include it. Use the `SMTP_PASSWORD` deployment variable instead if it must not leave the server.
 
-## Logs RCA
-
-**Admin → Logs RCA** (admins and super-admins) holds the engine of the team's RCA pipeline shared by every workspace.
-Where the runs of each workspace come from (another server writing to SQL Server, or this server), the server of its
-drive test logs, its schedule, its campaigns and its RCA rules are set in its
-[Workspace Config → Logs RCA](workspace-config.md#logs-rca), so each country can use its own servers.
-
-- **Run Logs RCA:** off, no workspace runs its pipeline or imports runs, whatever its settings.
-- **Check For New Runs Every:** how often the runs are imported and, with the **Watch** schedule of a workspace, how
-  often its pipeline looks for new logs and CDRs. The pipelines of this server run one at a time, one day of each
-  workspace in turn.
-- **Folder Of Logs RCA:** empty, `logs-rca` in the data folder; each workspace gets its own folder in it.
-- **Workspaces:** read only, the Logs RCA of every workspace: its source, schedule, days back, campaigns, days done and
-  failed, last import, last check and last problem.

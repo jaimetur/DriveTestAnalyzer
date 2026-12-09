@@ -920,8 +920,8 @@
     </div>
   </details>
 
-  {# Email Delivery, Smart Orchestrator and Logs RCA, below Import / Export / Transfer: admins and super-admins only. #}
-  {% if logs_rca_engine is defined %}{% include 'admin_services_panels.html' %}{% endif %}
+  {# Email Delivery, below Import / Export / Transfer: admins and super-admins only. #}
+  {% if email_delivery is defined %}{% include 'admin_services_panels.html' %}{% endif %}
 
   {% if user.role == 'super-admin' %}
   <div class="confirm-overlay full-environment-workspace-overlay" data-full-environment-workspace-overlay hidden>

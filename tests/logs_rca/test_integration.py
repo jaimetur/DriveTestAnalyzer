@@ -79,12 +79,11 @@ def test_logs_rca_is_set_per_workspace_by_admins_only_and_keeps_its_passwords(cl
     assert rules.status_code == 303
     from src.modules.logs_rca_integration import local_runner
     assert local_runner.rules_config(core.repository, core.application_config_dir)['LTE']['RSRP_Low_dBm']['value'] == -108
-    # Admin: only the engine and the workspaces, read only.
+    # The check interval is the workspace's too; Admin has no Logs RCA panel.
+    client.post('/workspace-config/logs-rca/save', data=workspace_form(poll_minutes='20'))
+    assert settings.workspace_settings(core.repository)['poll_minutes'] == 20
     page = client.get('/admin').text
-    assert 'id="logs-rca" data-logs-rca' in page and 'action="/admin/logs-rca"' in page and 'other.example.net' in page
-    assert client.post('/admin/logs-rca', data={'enabled': 'true', 'poll_minutes': '20', 'folders_root': ''},
-                       follow_redirects=False).status_code == 303
-    assert settings.stored(core.repository)['poll_minutes'] == 20
+    assert 'id="logs-rca"' not in page and '/admin/logs-rca' not in page and 'section-logs-rca' not in page
     # Not for other roles: no card and no menu entry.
     core.repository.create_user('editor', 'editor123', 'user-editor')
     user_id = next(int(row['id']) for row in core.repository.list_users() if row['username'] == 'editor')
@@ -134,7 +133,8 @@ def test_the_settings_of_the_server_move_to_the_workspace_that_imported_its_runs
 def test_a_run_of_this_server_is_imported_into_its_workspace(client, tmp_path):
     login(client)
     root = tmp_path / 'logs-rca'
-    client.post('/admin/logs-rca', data={'enabled': 'true', 'poll_minutes': '15', 'folders_root': str(root)})
+    # The folder of Logs RCA of the server (no page: the data folder by default).
+    core.repository.set_application_state(settings.STATE_KEY, json.dumps({'version': settings.STATE_VERSION, 'folders': {'root': str(root)}}))
     workspace = core.active_workspace
     output = root / workspace.id / 'OUTPUT'
     make_run(output, '20261119-021400', '2026-11-18', 'UK_Q4_NSA_2026', ['0xAA01', '0xAA02'])
