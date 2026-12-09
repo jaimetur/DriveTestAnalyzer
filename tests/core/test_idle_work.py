@@ -36,3 +36,25 @@ def test_only_the_marked_thread_gives_way(monkeypatch):
         thread.start()
         thread.join(2)
     assert results == [0.0]
+
+
+def test_work_that_must_not_wait_for_the_users_to_go_gives_way_for_a_while_at_most(monkeypatch):
+    monkeypatch.setattr(idle_work, '_POLL_SECONDS', 0.01)
+    monkeypatch.setattr(idle_work, '_idle_seconds', lambda: 0.0)
+    monkeypatch.setattr(idle_work, '_stopping', lambda: False)
+    with idle_work.idle_work():
+        # (The fields of the CDRs: a user always active makes them wait 3 checks, then they go on.)
+        assert round(idle_work.give_way(0.03), 2) == 0.03
+
+
+def test_background_threads_run_below_the_requests_of_the_users_on_linux(monkeypatch):
+    import os
+    import sys
+    calls = []
+    monkeypatch.setattr(sys, 'platform', 'linux')
+    monkeypatch.setattr(os, 'getpriority', lambda _which, _who: 0, raising=False)
+    monkeypatch.setattr(os, 'setpriority', lambda which, who, value: calls.append(value), raising=False)
+    monkeypatch.setattr(os, 'PRIO_PROCESS', 0, raising=False)
+    assert idle_work.lower_thread_priority() and calls == [idle_work.BACKGROUND_NICE]
+    monkeypatch.setattr(sys, 'platform', 'darwin')
+    assert not idle_work.lower_thread_priority()

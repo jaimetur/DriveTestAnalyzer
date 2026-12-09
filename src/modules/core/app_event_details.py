@@ -711,6 +711,16 @@ _DESCRIBERS: dict[str, Callable[[Any], str]] = {
     'tma_logs_fields_filled': lambda details: (
         f"TMA fields written in {details.get('file')}: {details.get('tests_with_tma_fields')} tests with a TMA report."),
     'tma_logs_fill_failed': lambda details: f"TMA fields of {details.get('file')} not written: {details.get('error')}",
+    'scoring_core_nodes_requested': lambda details: (
+        f"GAP by core node of Saved Scoring {details.get('saved_scoring_id')} asked to be calculated again ({details.get('state')})."),
+    'scoring_core_nodes_calculated': lambda details: (
+        f"GAP by core node of Saved Scoring {details.get('saved_scoring_id')} calculated again in {details.get('seconds_taken')} s."),
+    'scoring_core_nodes_failed': lambda details: (
+        f"GAP by core node of Saved Scoring {details.get('saved_scoring_id')} not calculated: {details.get('error')}"),
+    'saved_scorings_rekeyed_without_enrichment': lambda details: (
+        f"{details.get('saved_scorings')} Saved Scorings kept up to date: the fields other sources add to their CDRs "
+        "(TMA_, SO_, CA_) are no longer part of their identity."),
+    'saved_scorings_rekey_failed': lambda details: f"Saved Scorings not re-identified without the enrichment fields: {details.get('error')}",
     'tma_logs_settings_saved': lambda details: _sentence('TMA matching settings', [changes_text(details.get('changes') or {})]),
     'smart_orchestrator_logs_requested': lambda details: (
         f"Enrich with Smart Orchestrator requested: {details.get('name')} ({len(details.get('cdr_ids') or [])} Data CDR"

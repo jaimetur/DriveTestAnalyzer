@@ -3439,6 +3439,8 @@ idle_work.configure(application_idle_seconds, APP_SHUTTING_DOWN.is_set)
 
 def idle_task_loop(stop_event: Event) -> None:
     """Run the idle tasks (see register_idle_task) every half minute while their quiet time has passed."""
+    from src.modules.core.idle_work import lower_thread_priority
+    lower_thread_priority()
     while not stop_event.wait(IDLE_TASK_POLL_SECONDS):
         with APPLICATION_ACTIVITY_LOCK:
             activity_at = LAST_INTERACTIVE_APPLICATION_ACTIVITY
@@ -4662,7 +4664,16 @@ def queue_map_area_fill(task_repository: Repository) -> None:
 
 
 def _resume_tma_logs_fill(task_repository: Repository) -> None:
-    """Queue the writing of the TMA fields when some CDR has not the fields of the current TMA Logs (after a restart)."""
+    """Queue the writing of the TMA fields when some CDR has not the fields of the current TMA Logs (after a restart);
+    first, once, the Saved Scorings saved with the enrichment fields in their identity take the identity without them."""
+    try:
+        from src.modules.scoring.saved_scorings import rekey_without_enrichment
+        rekeyed = rekey_without_enrichment(task_repository)
+        if rekeyed:
+            task_repository.try_add_log('system', 'saved_scorings_rekeyed_without_enrichment', json.dumps(
+                {'saved_scorings': rekeyed}, ensure_ascii=False))
+    except Exception as exc:  # noqa: BLE001 - they are calculated again when opened instead
+        task_repository.try_add_log('system', 'saved_scorings_rekey_failed', json.dumps({'error': str(exc)}, ensure_ascii=False))
     try:
         if tma_logs.stale_datasets(task_repository):
             queue_tma_logs_fill(task_repository)
@@ -4685,7 +4696,8 @@ def queue_so_fields_fill(task_repository: Repository) -> None:
     """Write the Smart Orchestrator fields (per test) of the Data CDRs whose fields are not those of the current Smart
     Orchestrator Logs (in the background)."""
     try:
-        so_fields.queue_fill(task_repository, lambda run: _submit_workspace_job(task_repository, run, phase=6),
+        # (Before the Saved Scorings calculated again, as the TMA fields: every CDR is written first.)
+        so_fields.queue_fill(task_repository, lambda run: _submit_workspace_job(task_repository, run, phase=3),
                              APP_SHUTTING_DOWN.is_set)
     except RuntimeError:  # The scheduler is shutting down.
         pass
@@ -4693,10 +4705,10 @@ def queue_so_fields_fill(task_repository: Repository) -> None:
 
 def queue_ca_appendix_fill(task_repository: Repository) -> None:
     """Write the CA Appendix fields in the CDRs whose fields are not those of the current CA Appendices (in the
-    background, after the calculations waiting)."""
+    background, before the Saved Scorings calculated again, as the TMA fields: every CDR is written first)."""
     from src.modules.cdr.ca_appendix import queue_fill
     try:
-        queue_fill(task_repository, lambda run: _submit_workspace_job(task_repository, run, phase=6),
+        queue_fill(task_repository, lambda run: _submit_workspace_job(task_repository, run, phase=3),
                    APP_SHUTTING_DOWN.is_set)
     except RuntimeError:  # The scheduler is shutting down.
         pass
@@ -22627,6 +22639,74 @@ def saved_scorings_result(filter_id: int, request: Request, user: SessionUser = 
     return Response(gzip.decompress(packed), media_type='application/json')
 
 
+# The background work a restart takes up again on its own (Scoring calculated again, fields and indexes written again,
+# maps drawn again): a deployment does not wait for it. Everything else (Logs RCA days, backups, transfers, datasets
+# being processed, reports...) is waited for.
+DEPLOY_RESUMABLE_TASKS = ('saved-scoring', 'scoring-history', 'map-area-fill', 'tma-logs-fill', 'smart-orchestrator-fill',
+                          'ca-appendix-fill', 'nq-index', 'nq-prioritization', 'auto-fields-state', 'release-v')
+
+
+@app.api_route('/api/deploy-readiness', methods=['GET', 'POST'])
+def deploy_readiness(request: Request, drain_minutes: int = Query(0, ge=0, le=180)) -> JSONResponse:
+    """What a restart would cut now, for a deployment that waits until nothing it would lose runs: ``blocking`` (Logs RCA
+    days, backups, transfers, datasets being processed, reports...) and ``resumable`` (what a restart takes up again).
+    ``drain_minutes`` (POST): for that long the Logs RCA starts no new day, so the one running ends and the deployment
+    can go. Answers only on the server itself (the deployment asks from inside the container)."""
+    client = request.client.host if request.client else ''
+    if client not in {'127.0.0.1', '::1', 'localhost'}:
+        raise HTTPException(status_code=404, detail='Not found')
+    if request.method == 'POST' and drain_minutes:
+        LOGS_RCA_STATE['drain_until'] = time_module.time() + drain_minutes * 60
+    blocking: list[str] = []
+    resumable: list[str] = []
+    for workspace in workspace_registry.list():
+        try:
+            tasks = _workspace_background_tasks(workspace)
+        except Exception:  # noqa: BLE001 - a workspace that cannot be read has nothing running
+            continue
+        for task in tasks:
+            if str(task.get('status') or '') not in {'queued', 'processing'}:
+                continue
+            line = f"{workspace.name}: {task.get('label') or task.get('id')} — {task.get('detail') or task.get('status')}"
+            (resumable if str(task.get('id') or '').startswith(DEPLOY_RESUMABLE_TASKS) else blocking).append(line)
+    if LOGS_RCA_STATE.get('busy'):
+        blocking.append(f"Logs RCA: {LOGS_RCA_STATE['busy']}")
+    return JSONResponse({'idle': not blocking, 'busy': blocking, 'resumable': resumable,
+                         'draining': float(LOGS_RCA_STATE.get('drain_until') or 0) > time_module.time(),
+                         'checked_at': datetime.now().isoformat(timespec='seconds')})
+
+
+@app.get('/api/scoring/saved-scorings/{filter_id}/core-nodes')
+def saved_scoring_core_nodes_state(filter_id: int, user: SessionUser = Depends(current_user)) -> JSONResponse:
+    """Whether the GAP by core node of a Saved Scoring is that of the TMA fields its CDRs have now."""
+    from src.modules.scoring.saved_scorings import core_nodes_state
+    return JSONResponse(core_nodes_state(scoring_repository(user), filter_id))
+
+
+@app.post('/api/scoring/saved-scorings/{filter_id}/core-nodes')
+def calculate_saved_scoring_core_nodes(filter_id: int, user: SessionUser = Depends(current_user)) -> JSONResponse:
+    """Calculate again, in the background, the GAP by core node of a Saved Scoring alone (its scores stay as they are)."""
+    from src.modules.scoring.saved_scorings import core_nodes_state, refresh_core_nodes
+    task_repository = scoring_repository(user)
+    state = core_nodes_state(task_repository, filter_id)
+    if state['state'] in {'none', 'calculating'}:
+        return JSONResponse(state)
+    started = monotonic()
+
+    def run() -> None:
+        try:
+            done = refresh_core_nodes(task_repository, filter_id)
+            task_repository.try_add_log(user.username, 'scoring_core_nodes_calculated', json.dumps({
+                'saved_scoring_id': filter_id, 'done': done, 'seconds_taken': round(monotonic() - started, 1)}, ensure_ascii=False))
+        except Exception as exc:  # noqa: BLE001 - shown as not calculated, App Events says why
+            task_repository.try_add_log(user.username, 'scoring_core_nodes_failed', json.dumps({
+                'saved_scoring_id': filter_id, 'error': str(exc)[:500]}, ensure_ascii=False))
+    _submit_workspace_job(task_repository, run, phase=5)
+    task_repository.try_add_log(user.username, 'scoring_core_nodes_requested', json.dumps(
+        {'saved_scoring_id': filter_id, 'state': state['state']}, ensure_ascii=False))
+    return JSONResponse({'state': 'calculating'})
+
+
 def _scoring_impact_saved_scoring(user: SessionUser, filter_id: int) -> tuple[Repository, dict[str, Any]]:
     task_repository = scoring_repository(user)
     saved_scoring = get_saved_scoring(task_repository, filter_id, include_internal_snapshot=True)
@@ -26198,6 +26278,9 @@ def logs_rca_cycle(requested: dict[str, str] | None = None, due_ids: set[str] | 
                     continue
                 if due_ids is not None and workspace.id not in due_ids:
                     continue
+                # (A deployment waiting for the day running to end: no new day starts meanwhile.)
+                if float(LOGS_RCA_STATE.get('drain_until') or 0) > time_module.time():
+                    continue
                 settings = logs_rca_settings.workspace_settings(task_repository)
                 if settings['mode'] != 'off':
                     entries.append((workspace, task_repository, settings))
@@ -26219,7 +26302,8 @@ def logs_rca_cycle(requested: dict[str, str] | None = None, due_ids: set[str] | 
                     task_repository.try_add_log('Logs RCA', 'logs_rca_failed', json.dumps({'error': state['error']}))
                     continue
                 turns.append((workspace, task_repository, settings))
-            while turns and not LOGS_RCA_STOP.is_set():
+            # (A deployment waiting for the day running to end: no next day starts.)
+            while turns and not LOGS_RCA_STOP.is_set() and float(LOGS_RCA_STATE.get('drain_until') or 0) <= time_module.time():
                 again = []
                 for workspace, task_repository, settings in turns:
                     try:
@@ -26243,8 +26327,11 @@ def logs_rca_cycle(requested: dict[str, str] | None = None, due_ids: set[str] | 
 def logs_rca_loop(stop_event: Event) -> None:
     """For each workspace whose Logs RCA is not off, every N minutes of its own (Workspace Config → Logs RCA): its
     pipeline on this server when due and the import of its new runs; at once when its Run Now or Import Now is pressed."""
+    from src.modules.core.idle_work import lower_thread_priority
     from src.modules.logs_rca_integration import settings as logs_rca_settings
 
+    # (The pipeline it starts runs below the requests of the users, as every background work.)
+    lower_thread_priority()
     while not stop_event.is_set():
         try:
             requests = LOGS_RCA_STATE['requests']

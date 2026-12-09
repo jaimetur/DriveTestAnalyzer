@@ -1332,6 +1332,23 @@ def fill_dataset(repository: Any, dataset_id: int, kind: str, should_stop: Calla
     return matched
 
 
+def fields_signature(repository: Any, dataset_ids: Iterable[int]) -> str | None:
+    """What the TMA fields of some CDRs are now (the TMA Logs they were written from and the CDRs as processed): None
+    when none of them has TMA fields."""
+    ensure_table(repository)
+    ids = sorted({int(value) for value in dataset_ids})
+    if not ids:
+        return None
+    with repository.connection() as connection:
+        rows = connection.execute(
+            f'SELECT dataset_id, version, cdr_revision, matched FROM {FILLS_TABLE} WHERE dataset_id IN '
+            f'({", ".join("?" for _ in ids)}) ORDER BY dataset_id', ids).fetchall()
+    if not any(int(row['matched'] or 0) for row in rows):
+        return None
+    return hashlib.sha1(json.dumps([[int(row['dataset_id']), row['version'], row['cdr_revision'], int(row['matched'] or 0)]
+                                    for row in rows]).encode()).hexdigest()[:16]
+
+
 def matched_summary(repository: Any) -> dict[str, Any]:
     """The CDRs with TMA fields: how many of their tests (with an IMSI) have them, for the TMA Logs card."""
     ensure_table(repository)
@@ -1385,6 +1402,10 @@ def queue_fill(repository: Any, submit: Callable[[Callable[[], None]], Any],
                 with _jobs_guard:
                     _jobs[key]['name'] = name
                 try:
+                    # (Each CDR waits, a minute at most, while the users are making requests: they come first.)
+                    from src.modules.core.idle_work import give_way, idle_work
+                    with idle_work():
+                        give_way(60)
                     matched = fill_dataset(repository, dataset_id, kind, should_stop)
                     if matched < 0:
                         return

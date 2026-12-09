@@ -98,3 +98,73 @@ def test_a_saved_scoring_of_cdrs_with_nodes_has_its_gap_by_core_node(client, tmp
     # The card is one of the panels of the exports.
     gap_panels = dict((key, panels) for key, _label, panels in EXPORT_PANELS)['gap']
     assert any(panel[0] == 'core_nodes' for panel in gap_panels)
+
+
+def test_enrichment_fields_never_outdate_a_saved_scoring_and_its_gap_by_core_node_is_updated_alone(client, tmp_path, monkeypatch):
+    assert client.post('/login', data={'username': 'admin', 'password': 'admin123'}, follow_redirects=False).status_code == 303
+    active = app_module.active_workspace
+    repository = Repository(active.database_path, global_db_path=app_module.repository.db_path,
+                            workspace_registry_db_path=app_module.workspace_registry.registry_path)
+    repository.initialize()
+    methodology = _methodology('NetCheck_2026-Q3')
+    repository.replace_scoring_profiles({'active_profile_id': methodology['id'], 'profiles': [methodology]})
+    data = with_core_nodes(synthetic_cdr_frames(campaigns=('2026-Q3',), repeats=1))
+    ids = _add_cdrs(repository, tmp_path, data, '2026-Q3')
+    saved, _created = saved_scorings.save_saved_scoring(repository, ids, ['Operator', 'Campaign'], 'NSA', username='admin',
+                                                        baseline_operator='EE')
+    saved_scorings.calculate_saved_scoring(repository, saved['id'])
+    # Its fingerprint leaves the fields other sources add (TMA_, SO_, CA_) out: new ones never make it outdated.
+    _sources, _campaigns, before = saved_scorings._source_snapshot(repository, ids, expected_nr_mode='NSA')
+    original = repository.list_dataset_row_columns
+    monkeypatch.setattr(repository, 'list_dataset_row_columns', lambda dataset_id: [*original(dataset_id), 'SO_Seconds', 'CA_PCC_Band'])
+    _sources, _campaigns, after = saved_scorings._source_snapshot(repository, ids, expected_nr_mode='NSA')
+    assert after == before
+    monkeypatch.setattr(repository, 'list_dataset_row_columns', original)
+    # A result saved while they were part of its identity takes the identity without them, once.
+    legacy = saved_scorings._prepare_saved_scoring(repository, ids, ['Operator', 'Campaign'], 'NSA', baseline_operator='EE',
+                                                   with_enrichment=True)
+    with repository.connection() as connection:
+        connection.execute(f'UPDATE {saved_scorings.SAVED_SCORINGS_TABLE} SET result_key = ? WHERE id = ?',
+                           (legacy['result_key'], saved['id']))
+    # (Run once per workspace, when the application starts: run again here.)
+    repository.set_workspace_state(saved_scorings.ENRICHMENT_REKEY_STATE_KEY, '')
+    assert saved_scorings.rekey_without_enrichment(repository) == 1
+    found = saved_scorings.find_saved_scoring(repository, ids, ['Operator', 'Campaign'], 'NSA', baseline_operator='EE')
+    assert found['up_to_date'] and saved_scorings.rekey_without_enrichment(repository) == 0
+    # Its GAP by core node follows the TMA fields its CDRs have: without any, there is nothing to show.
+    assert saved_scorings.core_nodes_state(repository, saved['id'])['state'] == 'none'
+    from src.modules.cdr import tma_logs
+    tma_logs.ensure_table(repository)
+    with repository.connection() as connection:
+        for dataset_id in ids:
+            connection.execute(f"INSERT INTO {tma_logs.FILLS_TABLE} (dataset_id, version, cdr_revision, tests, matched, filled_at) "
+                               "VALUES (?, 'v1', 'r', 10, 5, 'now')", (dataset_id,))
+    assert saved_scorings.core_nodes_state(repository, saved['id'])['state'] == 'stale'
+    assert saved_scorings.refresh_core_nodes(repository, saved['id'])
+    assert saved_scorings.core_nodes_state(repository, saved['id'])['state'] == 'fresh'
+    with repository.connection() as connection:
+        connection.execute(f"UPDATE {tma_logs.FILLS_TABLE} SET version = 'v2'")
+    assert saved_scorings.core_nodes_state(repository, saved['id'])['state'] == 'stale'
+    page = client.get(f"/api/scoring/saved-scorings/{saved['id']}/core-nodes")
+    assert page.status_code == 200 and page.json()['state'] == 'stale'
+
+
+def test_the_deployment_waits_only_for_what_a_restart_would_lose(client, monkeypatch):
+    class Asked:
+        def __init__(self, host, method='GET'):
+            self.client = type('Client', (), {'host': host})()
+            self.method = method
+    monkeypatch.setattr(app_module, '_workspace_background_tasks', lambda workspace: [
+        {'id': 'saved-scoring:w:1', 'label': 'Saved Scoring', 'status': 'processing'},
+        {'id': 'manual-backup:3', 'label': 'Backup', 'status': 'processing'}])
+    monkeypatch.setitem(app_module.LOGS_RCA_STATE, 'busy', '')
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException):
+        app_module.deploy_readiness(Asked('10.0.0.5'))
+    import json as json_module
+    state = json_module.loads(app_module.deploy_readiness(Asked('127.0.0.1'), 0).body)
+    assert not state['idle'] and any('Backup' in line for line in state['busy']) and any('Saved Scoring' in line for line in state['resumable'])
+    # Asked to drain, the Logs RCA starts no new day meanwhile.
+    state = json_module.loads(app_module.deploy_readiness(Asked('127.0.0.1', 'POST'), 5).body)
+    assert state['draining']
+    monkeypatch.setitem(app_module.LOGS_RCA_STATE, 'drain_until', 0)

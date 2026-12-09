@@ -44,12 +44,34 @@ def is_idle_work() -> bool:
     return bool(getattr(_local, 'active', False))
 
 
-def give_way() -> float:
-    """Wait while users are active, in idle work only; the seconds waited."""
+def give_way(max_seconds: float | None = None) -> float:
+    """Wait while users are active, in idle work only (``max_seconds`` at most: work that must not wait for the users
+    to go, such as the fields of the CDRs); the seconds waited."""
     if not is_idle_work() or _idle_seconds is None:
         return 0.0
     waited = 0.0
-    while _idle_seconds() < QUIET_SECONDS and not (_stopping is not None and _stopping()):
+    while (_idle_seconds() < QUIET_SECONDS and not (_stopping is not None and _stopping())
+           and (max_seconds is None or waited < max_seconds)):
         time.sleep(_POLL_SECONDS)
         waited += _POLL_SECONDS
     return waited
+
+
+# How much lower the background work runs than the requests of the users (``nice``: 0 normal, 19 lowest).
+BACKGROUND_NICE = 5
+
+
+def lower_thread_priority(step: int = BACKGROUND_NICE) -> bool:
+    """Run this thread (and the processes it starts, which inherit it) below the requests of the users, so a page keeps
+    answering while background work uses every core. Linux only (each thread has its own priority); elsewhere, nothing.
+    Returns whether it did."""
+    import os
+    import sys
+    if not sys.platform.startswith('linux') or not hasattr(os, 'setpriority'):
+        return False
+    try:
+        thread_id = threading.get_native_id()
+        os.setpriority(os.PRIO_PROCESS, thread_id, min(19, os.getpriority(os.PRIO_PROCESS, thread_id) + int(step)))
+        return True
+    except OSError:
+        return False

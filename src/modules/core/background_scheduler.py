@@ -158,6 +158,9 @@ class BackgroundTaskScheduler:
             worker.start()
 
     def _run(self) -> None:
+        # (Background work runs below the requests of the users: a page answers while it uses every core.)
+        from src.modules.core.idle_work import lower_thread_priority
+        lower_thread_priority()
         while True:
             with self._condition:
                 while True:

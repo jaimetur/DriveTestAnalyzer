@@ -10020,10 +10020,63 @@
   // node that served them, against the reference: the nodes from the worst GAP, the flags of a node with a problem,
   // where each node loses points (KPIs, signalling) and how the tests are spread among the nodes week by week.
   const CORE_NODE_SOURCES = {PCG: 'PCG', AMF: 'MME / AMF', SMF: 'SMF / PGW'};
+  // Whether the GAP by core node is that of the TMA fields the CDRs have now: a note with a button calculates it again
+  // alone (the scores stay), and the result is opened again once it is done.
+  function coreNodesState(pane, holder) {
+    const id = currentResultsSavedScoringId || selectedSavedScoringId;
+    if (!id) return;
+    const url = `${savedScoringsUrl}/${encodeURIComponent(id)}/core-nodes`;
+    const show = (data) => {
+      if (!holder.isConnected || String(currentResultsSavedScoringId || selectedSavedScoringId) !== String(id)) return;
+      holder.replaceChildren();
+      const state = data?.state;
+      if (!['missing', 'stale', 'calculating'].includes(state)) {
+        if (!holder.closest('.scoring-core-nodes-card')?.querySelector('table')) holder.closest('.scoring-core-nodes-card')?.remove();
+        return;
+      }
+      const card = holder.closest('.scoring-core-nodes-card');
+      if (card) card.hidden = false;
+      const note = document.createElement('p');
+      note.className = 'scoring-insight-note scoring-core-nodes-state';
+      note.textContent = state === 'calculating' ? 'Calculating the GAP by core node with the TMA fields its CDRs have now…'
+        : state === 'stale' ? 'The TMA fields of its CDRs changed after this GAP by core node was calculated.'
+          : 'Its CDRs have TMA fields now: the GAP by core node of this Saved Scoring is not calculated yet.';
+      holder.append(note);
+      if (state === 'calculating') {
+        window.setTimeout(async () => {
+          try {
+            const next = await requestJson(url);
+            if (next?.state === 'fresh' && selectedSavedScoring) { await loadSavedScoring(selectedSavedScoring, true, false); return; }
+            show(next);
+          } catch (_error) { show(data); }
+        }, 5000);
+        return;
+      }
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'secondary-button';
+      button.textContent = state === 'stale' ? 'Update GAP by core node' : 'Calculate GAP by core node';
+      button.addEventListener('click', async () => {
+        button.disabled = true;
+        try { show(await requestJson(url, {method: 'POST'})); } catch (_error) { button.disabled = false; }
+      });
+      note.append(' ', button);
+    };
+    requestJson(url).then(show).catch(() => {});
+  }
+
   function renderCoreNodes(pane, payload, environment) {
     const section = payload?.core_nodes;
     const items = Array.isArray(section?.items) ? section.items : [];
-    if (!items.length) return;
+    if (!items.length) {
+      // (Calculated without it, while its CDRs have TMA fields now: the card offers to calculate it.)
+      const card = insightSection(pane, 'GAP by core node', 'scoring-core-nodes-card');
+      card.hidden = true;
+      const holder = document.createElement('div');
+      card.append(holder);
+      coreNodesState(pane, holder);
+      return;
+    }
     const environmentKey = !environment || ['all', 'Combined'].includes(environment) ? 'Combined' : environment;
     const sources = Object.keys(CORE_NODE_SOURCES).filter(key => items.some(item => item.source === key));
     const sourceSelect = insightSelect('core-node-source', sources.map(key => [key, CORE_NODE_SOURCES[key]]), 'Core node');
@@ -10036,7 +10089,9 @@
     const item = ofSource.find(entry => entry.operator === operator && entry.campaign === campaignSelect.value);
     const sortSelect = insightSelect('core-node-sort', [['gap', 'GAP to the reference'], ['score', 'Own scoring'], ['lost', 'Share of points lost'], ['tests', 'Tests']], 'Order by');
     const card = insightSection(pane, 'GAP by core node', 'scoring-core-nodes-card');
-    card.append(insightControls(sourceSelect.wrapper, operatorSelect?.wrapper, campaignSelect.wrapper, sortSelect.wrapper));
+    const stateHolder = document.createElement('div');
+    card.append(stateHolder, insightControls(sourceSelect.wrapper, operatorSelect?.wrapper, campaignSelect.wrapper, sortSelect.wrapper));
+    coreNodesState(pane, stateHolder);
     const view = item?.environments?.[environmentKey];
     if (!item || !view) {
       card.append(insightParagraph('scoring-insight-note', 'No test of this campaign and environment has a node of the core network.'));

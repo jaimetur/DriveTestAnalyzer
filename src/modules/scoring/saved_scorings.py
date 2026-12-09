@@ -24,6 +24,7 @@ import pandas as pd
 from src.modules.core.idle_work import give_way
 from src.modules.network import postal_areas
 from src.modules.cdr.column_names import campaign_sort_key, column_identity, resolve_column_name
+from src.modules.cdr.enrichment_fields import is_enrichment_field
 from src.modules.scoring.scoring_area_summary import (
     COUNTRY_CAMPAIGNS_KEY, OPTIONAL_PAGES, VIEW_OPTIONS, WARNING_PREFIXES, area_summary_levels, area_summary_part_enabled, country_area_summary, trend_area_summary, calculate_area_summary, calculate_area_summary_from_history,
     calculate_geographical, calculate_geographical_from_history, geographical_levels, has_area_filters,
@@ -298,7 +299,11 @@ def _source_snapshot(
     dataset_ids: list[int],
     *,
     expected_nr_mode: str | None = None,
+    with_enrichment: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[int, list[str]], str]:
+    """The CDRs of a selection, how the scoring reads them and their fingerprint. The fields other sources add to the
+    tests (TMA_, SO_, CA_: see enrichment_fields) are not part of it (``with_enrichment``: as before they were left out,
+    to recognise the results saved then)."""
     requested_ids = list(dict.fromkeys(int(dataset_id) for dataset_id in dataset_ids))
     if not requested_ids:
         raise ValueError('Select at least one processed CDR dataset.')
@@ -361,8 +366,10 @@ def _source_snapshot(
             'vendor_mapping_applied': int(row['vendor_mapping_applied'] or 0),
             'region_mapping_applied': int(row['region_mapping_applied'] or 0),
             'row_count': row_count,
-            # The map areas of the tests, kept in the rows in the background, do not change the scores.
-            'columns': [column for column in columns if column not in DERIVED_ROW_COLUMNS],
+            # The map areas of the tests, kept in the rows in the background, do not change the scores; nor do the fields
+            # other sources add to its tests.
+            'columns': [column for column in columns if column not in DERIVED_ROW_COLUMNS
+                        and (with_enrichment or not is_enrichment_field(column))],
             'campaigns': campaigns,
         }
         # The Excluded Calls lists that leave calls of it out (a CDR they do not touch keeps its scorings).
@@ -825,6 +832,7 @@ def _prepare_saved_scoring_once(
     scoring_profile_id: str | None = None,
     area_summary: dict[str, Any] | None = None,
     cache: dict[Any, Any] | None = None,
+    with_enrichment: bool = False,
 ) -> dict[str, Any]:
     """The identity of a selection and of its result today, with the snapshot its calculation uses.
 
@@ -860,8 +868,8 @@ def _prepare_saved_scoring_once(
     from src.modules.scoring.scoring_methodologies import (
         BY_CAMPAIGN, display_configuration, methodology_groups, methodology_label,
     )
-    sources, _campaigns, source_fingerprint = _shared(cache, ('sources', tuple(normalized_ids), nr_mode), lambda: _source_snapshot(
-        repository, normalized_ids, expected_nr_mode=nr_mode,
+    sources, _campaigns, source_fingerprint = _shared(cache, ('sources', tuple(normalized_ids), nr_mode, with_enrichment), lambda: _source_snapshot(
+        repository, normalized_ids, expected_nr_mode=nr_mode, with_enrichment=with_enrichment,
     ))
     aggregation_hierarchy = _shared(cache, ('aggregation hierarchy',), lambda: load_aggregation_hierarchy(repository))
     both_modes = normalize_scoring_nr_mode(nr_mode) == NSA_VS_SA
@@ -1088,6 +1096,45 @@ def _queue_calculation(connection: Any, filter_id: int, prepared: dict[str, Any]
          json.dumps(prepared['dataset_ids']), json.dumps(prepared['levels'], ensure_ascii=False), prepared['nr_mode'],
          prepared['baseline_operator'], int(filter_id)),
     )
+
+
+ENRICHMENT_REKEY_STATE_KEY = 'saved_scorings_enrichment_rekey_v1'
+
+
+def rekey_without_enrichment(repository: Repository) -> int:
+    """Once per workspace: the results saved while the enrichment fields of their CDRs (TMA_, SO_, CA_) were part of
+    their identity take the identity they have without them, so they stay up to date instead of being calculated again.
+    Returns how many."""
+    if repository.get_workspace_state(ENRICHMENT_REKEY_STATE_KEY) == '1':
+        return 0
+    with repository.connection() as connection:
+        rows = connection.execute(f"SELECT * FROM {SAVED_SCORINGS_TABLE} WHERE status = 'completed' "
+                                  "AND result_json IS NOT NULL AND result_json <> ''").fetchall()
+    changed = 0
+    current_cache: dict[Any, Any] = {}
+    legacy_cache: dict[Any, Any] = {}
+    for row in rows:
+        saved_scoring = _row_to_saved_scoring(row, include_snapshot=False)
+        options = {'baseline_operator': saved_scoring['baseline_operator'], 'context_filters': saved_scoring['context_filters'],
+                   'scoring_profile_id': saved_scoring['scoring_profile_id'] or None,
+                   'area_summary': saved_scoring['area_summary']}
+        try:
+            current = _prepare_saved_scoring(repository, saved_scoring['dataset_ids'], saved_scoring['levels'],
+                                             saved_scoring['nr_mode'], cache=current_cache, **options)
+            if current['result_key'] == row['result_key']:
+                continue
+            legacy = _prepare_saved_scoring(repository, saved_scoring['dataset_ids'], saved_scoring['levels'],
+                                            saved_scoring['nr_mode'], cache=legacy_cache, with_enrichment=True, **options)
+        except (ValueError, LookupError):
+            continue
+        if legacy['result_key'] == row['result_key'] and current['selection_key'] == row['selection_key']:
+            with repository.connection() as connection:
+                connection.execute(f'UPDATE {SAVED_SCORINGS_TABLE} SET result_key = ?, source_fingerprint = ? '
+                                   'WHERE id = ? AND result_key = ?',
+                                   (current['result_key'], current['source_fingerprint'], row['id'], row['result_key']))
+            changed += 1
+    repository.set_workspace_state(ENRICHMENT_REKEY_STATE_KEY, '1')
+    return changed
 
 
 def _is_up_to_date(row: Any, result_key: str) -> bool:
@@ -2762,10 +2809,72 @@ def _core_nodes(repository: Repository, saved_scoring: dict[str, Any], sources: 
         if part:
             items.extend(part['items'])
             warnings.extend(part['warnings'])
-    if not items:
-        return None
     return {'version': core_nodes_module.VERSION, 'reference': saved_scoring['baseline_operator'], 'items': items,
-            'warnings': warnings}
+            'warnings': warnings, 'signature': _core_nodes_signature(repository, saved_scoring)}
+
+
+def _core_nodes_signature(repository: Repository, saved_scoring: dict[str, Any]) -> str | None:
+    from src.modules.cdr import tma_logs
+    return tma_logs.fields_signature(repository, saved_scoring.get('dataset_ids') or [])
+
+
+# The GAP by core node being calculated again, by workspace and Saved Scoring.
+_CORE_NODE_JOBS: set[tuple[str, int]] = set()
+_CORE_NODE_JOBS_GUARD = threading.Lock()
+
+
+def core_nodes_state(repository: Repository, filter_id: int) -> dict[str, Any]:
+    """Whether the GAP by core node of a Saved Scoring is that of the TMA fields its CDRs have now: ``none`` (its CDRs
+    have none), ``missing`` (calculated without it), ``stale`` (its CDRs have other TMA fields now), ``fresh``, or
+    ``calculating``."""
+    key = (str(Path(repository.db_path).resolve()), int(filter_id))
+    with _CORE_NODE_JOBS_GUARD:
+        if key in _CORE_NODE_JOBS:
+            return {'state': 'calculating'}
+    saved_scoring = get_saved_scoring(repository, filter_id, include_result=True)
+    if not saved_scoring or saved_scoring.get('status') != 'completed':
+        return {'state': 'none'}
+    current = _core_nodes_signature(repository, saved_scoring)
+    section = (saved_scoring.get('result') or {}).get(core_nodes_module.KEY)
+    if current is None:
+        return {'state': 'none'}
+    if not isinstance(section, dict) or 'signature' not in section:
+        return {'state': 'missing'}
+    return {'state': 'fresh' if section.get('signature') == current else 'stale'}
+
+
+def refresh_core_nodes(repository: Repository, filter_id: int) -> bool:
+    """Calculate again the GAP by core node of a Saved Scoring alone, with the TMA fields its CDRs have now (its scores
+    stay as they are), and keep it in its result. Returns whether it did."""
+    key = (str(Path(repository.db_path).resolve()), int(filter_id))
+    with _CORE_NODE_JOBS_GUARD:
+        _CORE_NODE_JOBS.add(key)
+    try:
+        saved_scoring = get_saved_scoring(repository, filter_id, include_internal_snapshot=True)
+        if not saved_scoring or saved_scoring.get('status') != 'completed' or saved_scoring.get('configuration') is None:
+            return False
+        configuration = validate_scoring_configuration(saved_scoring['configuration'])
+        sources, _campaigns, _fingerprint = _source_snapshot(repository, [int(value) for value in saved_scoring['dataset_ids']],
+                                                             expected_nr_mode=saved_scoring['nr_mode'])
+        context_filters = saved_scoring.get('resolved_context_filters', saved_scoring.get('context_filters', {}))
+        section = _core_nodes(repository, saved_scoring, sources, saved_scoring.get('methodology_groups') or [], configuration,
+                              context_filters, _scoring_engine(), lambda _value, _message: None)
+        with repository.connection() as connection:
+            row = connection.execute(f'SELECT result_json FROM {SAVED_SCORINGS_TABLE} WHERE id = ?', (int(filter_id),)).fetchone()
+            if row is None or not row['result_json']:
+                return False
+            result = json.loads(row['result_json'])
+            if section:
+                result[core_nodes_module.KEY] = section
+            else:
+                result.pop(core_nodes_module.KEY, None)
+            # (Its updated time changes: the result as served is built again with it.)
+            connection.execute(f'UPDATE {SAVED_SCORINGS_TABLE} SET result_json = ?, updated_at = ? WHERE id = ?',
+                               (json.dumps(result, ensure_ascii=False, separators=(',', ':')), local_now_iso(), int(filter_id)))
+        return True
+    finally:
+        with _CORE_NODE_JOBS_GUARD:
+            _CORE_NODE_JOBS.discard(key)
 
 
 def _nns_breakdown(repository: Repository, saved_scoring: dict[str, Any], request: dict[str, Any], nns: dict[str, Any],

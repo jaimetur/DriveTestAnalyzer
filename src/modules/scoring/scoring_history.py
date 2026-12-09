@@ -24,6 +24,7 @@ import pandas as pd
 
 from src.modules.cdr.cdr_stage import dataset_cdr_stage
 from src.modules.cdr.column_names import column_identity, resolve_column_name, vendor_match_values
+from src.modules.cdr.enrichment_fields import is_enrichment_field
 from src.modules.cdr.nr_mode import NR_MODE_COLUMN, NR_MODES, campaign_with_nr_mode, dataset_nr_mode
 from src.modules.mapping.operator_roles import out_of_scope_operators
 from src.modules.scoring.scoring import (
@@ -389,7 +390,7 @@ def file_sha256(repository: Any, row: Any) -> str:
 
 
 def source_key(repository: Any, row: Any, datasets: dict[int, Any] | None = None,
-               exclusions: ExclusionScope | None = None) -> tuple[str, str]:
+               exclusions: ExclusionScope | None = None, *, with_enrichment: bool = False) -> tuple[str, str]:
     """The key of a CDR as processed (the SHA-256 of its file and the signature of its processing) and the file hash.
 
     Without its source file (an input removed to save space), the CDR is identified by its name and processing. The
@@ -412,9 +413,11 @@ def source_key(repository: Any, row: Any, datasets: dict[int, Any] | None = None
         'region_mapping': (int(row['region_mapping_applied'] or 0), mapping_file('region_mapping_dataset_id')),
         'cluster_mapping': (int(row['cluster_mapping_applied'] or 0), mapping_file('cluster_mapping_dataset_id')),
         'row_count': int(repository.profile_row_count(row)),
-        # The map areas of the tests, kept in the rows in the background, do not change the components.
+        # The map areas of the tests, kept in the rows in the background, do not change the components; nor do the
+        # fields other sources add to its tests (``with_enrichment``: the key as it was before they were left out).
         'columns': sorted(str(column) for column in repository.list_dataset_row_columns(dataset_id)
-                          if column not in {'Map_Area', 'Map_Area_Country'}),
+                          if column not in {'Map_Area', 'Map_Area_Country'}
+                          and (with_enrichment or not is_enrichment_field(column))),
     }
     if excluded_calls := exclusions.signature(dataset_id):
         fields['excluded_calls'] = excluded_calls
@@ -432,6 +435,14 @@ def _ready_cdrs(repository: Any) -> dict[int, Any]:
         if str(row['dataset_kind'] or '').casefold() in CDR_KINDS and str(row['status'] or '').casefold() == 'ready'
         and repository.dataset_rows_table_name(int(row['id'])) in tables
     }
+
+
+def _rename_source(repository: Any, old: str, new: str) -> None:
+    with repository.connection() as connection:
+        if connection.execute(f'SELECT 1 FROM {HISTORY_SOURCES_TABLE} WHERE source_key = ?', (new,)).fetchone():
+            return
+        connection.execute(f'UPDATE {HISTORY_SOURCES_TABLE} SET source_key = ? WHERE source_key = ?', (new, old))
+        connection.execute(f'UPDATE {HISTORY_TABLE} SET source_key = ? WHERE source_key = ?', (new, old))
 
 
 def history_changes(repository: Any) -> tuple[list[tuple[Any, str, str]], dict[str, dict[str, Any]]]:
@@ -452,6 +463,12 @@ def history_changes(repository: Any) -> tuple[list[tuple[Any, str, str]], dict[s
         key, sha = source_key(repository, row, all_datasets, exclusions)
         kind = str(row['dataset_kind']).casefold()
         wanted = {signature for signature, metric in metrics.items() if metric['source_kind'] == kind}
+        if key not in indexed:
+            # Indexed before the enrichment fields were left out of its key: the same components, under the new key.
+            legacy, _sha = source_key(repository, row, all_datasets, exclusions, with_enrichment=True)
+            if legacy != key and legacy in indexed:
+                _rename_source(repository, legacy, key)
+                indexed[key] = indexed.pop(legacy)
         if key not in indexed or not wanted <= indexed[key]:
             changed.append((row, key, sha))
     return changed, metrics
@@ -659,6 +676,14 @@ def _sources(repository: Any, dataset_ids: list[int], config: dict[str, Any], *,
         if row is None:
             raise HistoryUnavailable(f'CDR {dataset_id} is not ready.')
         keys[int(dataset_id)] = source_key(repository, row, all_datasets, exclusions)[0]
+        # (Indexed before the enrichment fields were left out of its key: renamed to the key it has now.)
+        with repository.connection() as connection:
+            known = connection.execute(f'SELECT 1 FROM {HISTORY_SOURCES_TABLE} WHERE source_key = ?',
+                                       (keys[int(dataset_id)],)).fetchone()
+        if known is None:
+            legacy = source_key(repository, row, all_datasets, exclusions, with_enrichment=True)[0]
+            if legacy != keys[int(dataset_id)]:
+                _rename_source(repository, legacy, keys[int(dataset_id)])
     with repository.connection() as connection:
         indexed = {str(row['source_key']): row for row in connection.execute(
             f'SELECT * FROM {HISTORY_SOURCES_TABLE} WHERE source_key IN ({", ".join("?" for _ in keys) or "NULL"})',

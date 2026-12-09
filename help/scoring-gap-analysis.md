@@ -236,6 +236,7 @@ Every selection you calculate becomes a **Saved Scoring**: its CDRs, NR Mode, fi
 - **At once:** it becomes the scoring shown, its configuration fills the blocks and its saved result loads (*Opening…* and a **Loading Scoring Results…** bar meanwhile).
 - **Results kept ready** on disk in the workspace's Scoring cache (the idle server prepares those Favourite Scorings lack), so they open at once, also after a restart. They are prepared in a process of their own, so the other users working at the same time are not slowed down.
 - **Out of date** (CDRs reprocessed, methodology or Operator Maps changed): calculated again on its own, usually in a moment from the [Scoring History](#scoring-history).
+- **Fields other sources add to the CDRs** (TMA Logs `TMA_`, Smart Orchestrator `SO_`, CA Appendix `CA_`) never make it out of date nor index its CDRs again in the Scoring History: only its [GAP by core node](#gap-by-core-node) follows the TMA fields.
 - **Missing CDRs or methodology:** the saved result is shown as it was and the yellow notice says why.
 - **Automatic campaign choices** (Latest campaign…, All available campaigns) are kept: the card shows the campaigns it stood for last time, and each opening takes the campaigns and CDRs it stands for then, calculating again when they changed.
 
@@ -540,7 +541,7 @@ Shown below the tables when Campaign is a Break down by level with at least two 
 - **Where it loses points** (one panel per node, open for those to review): its KPIs, the furthest below the operator first, with the score of the node, of the operator and of the reference, the points lost and the GAP; the signalling of its tests against the other nodes; and its most frequent failures.
 - **Tests per node, week by week:** the share of the tests each node carried each week and the share of failed AMF and SMF events of its tests, red when higher: when a node carried the tests and when it failed.
 - **Exports:** the panel **GAP by core node** of [Scoring Export Panels](workspace-config.md#scoring-export-panels) adds, per source, a slide of the ranking and one per node to review (up to 3) with where it loses points; Best Network scoring only.
-- **Older results:** calculated before the TMA fields were in the CDRs, they have no GAP by core node; a CDR given its TMA fields is calculated again.
+- **Kept apart from the scores:** when the TMA fields of its CDRs change (or arrive after it was calculated), the card says so with **Update GAP by core node** (or **Calculate GAP by core node**): only this card is calculated again, in the background, and the results open again once it is done; its scores stay as they are (recorded in App Events).
 
 #### KPI GAP Profile
 
