@@ -131,7 +131,7 @@ def translate_catalog(catalog: dict[str, Any]) -> dict[str, Any]:
     current_causes = {item['name'].casefold(): item for item in defaults['causes']}
     own_domains = [dict(item) for item in catalog.get('domains') or [] if isinstance(item, dict)
                    and str(item.get('name') or '').casefold() not in current_domains
-                   and str(item.get('name') or '').casefold() not in {'core epsfb', 'aaa'}]
+                   and str(item.get('name') or '').casefold() not in {'core epsfb', 'aaa', 'core', 'ims/e2e'}]
     own_categories = [dict(item) for item in catalog.get('categories') or [] if isinstance(item, dict)
                       and str(item.get('name') or '').casefold() not in current_categories and not is_former_category(item.get('name'))]
     own_causes = []
@@ -147,11 +147,13 @@ def translate_catalog(catalog: dict[str, Any]) -> dict[str, Any]:
             entry = dict(item)
             entry['category'] = translate(entry.get('category'), '')['category'] if entry.get('category') else ''
             if str(entry.get('domain') or '').casefold() in {'core epsfb', 'aaa'}:
-                entry['domain'] = 'Core'
+                entry['domain'] = nq_catalog.CORE_E2E_DOMAIN
             own_causes.append(entry)
     for item in own_categories:
         if str(item.get('domain') or '').casefold() in {'core epsfb', 'aaa'}:
-            item['domain'] = 'Core'
+            item['domain'] = nq_catalog.CORE_E2E_DOMAIN
+    for item in (*own_categories, *own_causes):
+        item['domain'] = nq_catalog.core_e2e_domain(item.get('domain'))
     # A domain of its own is kept while a category or cause of its own is in it (the former ones made of the analyses,
     # such as Additional Investigation, leave with them).
     used = {str(item.get('domain') or '').casefold() for item in (*own_categories, *own_causes)}

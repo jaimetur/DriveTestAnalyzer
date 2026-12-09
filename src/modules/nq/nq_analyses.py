@@ -74,7 +74,7 @@ BUILTIN_VALUES: dict[str, dict[str, str]] = {
     'priority': {str(number): f'P{number}' for number in range(1, 6)},
     'implementation_team': {'e2e stream': 'E2E Team', 'successful call-excluded': 'No Team'},
     'team': {'e2e stream': 'E2E Team', 'successful call-excluded': 'No Team'},
-    'domain': {'core 2g/4g/5g': 'Core'},
+    'domain': {'core 2g/4g/5g': 'CORE/E2E', 'core': 'CORE/E2E', 'ims/e2e': 'CORE/E2E'},
 }
 # Values the built-in translation gives a broader name: the import note keeps them as they are written.
 KEPT_IN_NOTE = {'analysis_status': {'no_vendor_b', 'no_joinid missing'}}

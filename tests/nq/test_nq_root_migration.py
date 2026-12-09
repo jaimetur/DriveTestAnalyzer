@@ -70,8 +70,8 @@ def test_former_catalogs_are_recognised_and_replaced_keeping_the_values_of_the_w
     assert {item['name'] for item in translated['domains']} == {name for name, _color, _keywords in nq_catalog.DEFAULT_DOMAINS}
     causes = {item['name']: item for item in translated['causes']}
     assert 'Coverage' not in causes and 'RRC layer' not in causes
-    assert (causes['Backhaul']['category'], causes['Backhaul']['domain']) == ('Session & Mobility Management', 'Core')
-    assert next(item for item in translated['categories'] if item['name'] == 'My category')['domain'] == 'Core'
+    assert (causes['Backhaul']['category'], causes['Backhaul']['domain']) == ('Session & Mobility Management', 'CORE/E2E')
+    assert next(item for item in translated['categories'] if item['name'] == 'My category')['domain'] == 'CORE/E2E'
 
 
 def tracking_of(call_keys):
@@ -123,7 +123,7 @@ def test_a_workspace_with_the_former_catalog_moves_to_the_current_one_once(clien
     nq.ensure_nq_tables(repository)
     # The decisions, with their technology and the domain of the current catalog.
     assert tracking_of(keys) == {'0xA1': ('RF', 'Coverage', 'DL coverage', '4G - LTE'),
-                                 '0xB2': ('IMS/E2E', 'Voice Core (IMS)', 'No QCI1 established', ''),
+                                 '0xB2': ('CORE/E2E', 'Voice Core (IMS)', 'No QCI1 established', ''),
                                  '0xC3': ('RF', 'Interference', 'DL interference', '5G - NR')}
     assert initial_values(keys['0xA1']) == {'initial_root_category': 'Radio Link Quality', 'initial_root_cause': 'High DL BLER'}
     # The catalog, the status rule and the DT Analyzer RCA rules.
@@ -221,12 +221,91 @@ def test_every_default_domain_has_a_colour_of_its_own_and_former_defaults_take_i
     setup_calls(client, tmp_path)
     repository = core.repository
     with repository.connection() as connection:
-        connection.execute(f"UPDATE {nq.NQ_ROOT_CATALOG_TABLE} SET color = '#b85b20' WHERE kind = 'domain' AND name = 'IMS/E2E'")
+        connection.execute(f"UPDATE {nq.NQ_ROOT_CATALOG_TABLE} SET color = '#b08a3e' WHERE kind = 'domain' AND name = 'Indeterminate'")
         connection.execute(f"UPDATE {nq.NQ_ROOT_CATALOG_TABLE} SET color = '#123456' WHERE kind = 'domain' AND name = 'Invalid'")
     repository.set_workspace_state(nq.ANALYSIS_CENTER_V49_STATE_KEY, '')
     repository.set_workspace_state(nq.SCHEMA_STATE_KEY, '')
     nq.ensure_nq_tables(repository)
     domains = {item['name']: item['color'] for item in nq.list_root_causes(repository)['domains']}
     # The former default colour takes the new one; a colour chosen by hand stays.
-    assert domains['IMS/E2E'] == dict((name, color) for name, color, _keywords in nq_catalog.DEFAULT_DOMAINS)['IMS/E2E']
+    assert domains['Indeterminate'] == dict((name, color) for name, color, _keywords in nq_catalog.DEFAULT_DOMAINS)['Indeterminate']
     assert domains['Invalid'] == '#123456'
+
+
+def catalog_before_core_e2e():
+    """The default catalog as v0.12.9 had it before ticket #238: the domains Core and IMS/E2E apart."""
+    catalog = nq_catalog.stored_root_catalog(nq_catalog.default_root_catalog())
+    domains = []
+    for item in catalog['domains']:
+        if item['name'] == 'CORE/E2E':
+            domains += [{'name': 'Core', 'color': '#6941a4', 'keywords': ['core', 'gsm']},
+                        {'name': 'IMS/E2E', 'color': '#d6409f', 'keywords': ['volte', 'ims']}]
+        else:
+            domains.append(item)
+    ims = {'Voice Core (IMS)', 'End-to-End'}
+    catalog['domains'] = domains
+    catalog['categories'] = [dict(item, domain=('IMS/E2E' if item['name'] in ims else 'Core')) if item['domain'] == 'CORE/E2E' else item
+                             for item in catalog['categories']]
+    return catalog
+
+
+def test_the_domains_core_and_ims_e2e_become_core_e2e_once(client, tmp_path):
+    calls = setup_calls(client, tmp_path)
+    keys = {join_id: call['call_key'] for join_id, call in calls.items()}
+    repository = core.repository
+    with repository.connection() as connection:
+        nq._write_root_catalog(connection, nq_catalog.normalize_root_catalog(catalog_before_core_e2e()))
+        for join_id, (domain, category, cause) in {'0xA1': ('Core', 'Session & Mobility Management', 'Tunnel Issue'),
+                                                   '0xB2': ('IMS/E2E', 'Voice Core (IMS)', 'No QCI1 established'),
+                                                   '0xC3': ('RF', 'Coverage', 'DL coverage')}.items():
+            connection.execute(
+                f"INSERT INTO {nq.NQ_CALL_TRACKING_TABLE} (call_key, status, status_mode, root_domain, root_category, root_cause, version, "
+                "updated_by, updated_at) VALUES (?, 'Not Attended', 'auto', ?, ?, ?, 1, 'super', '2026-12-01T10:00:00') "
+                "ON CONFLICT(call_key) DO UPDATE SET root_domain = excluded.root_domain, root_category = excluded.root_category, "
+                "root_cause = excluded.root_cause", (keys[join_id], domain, category, cause))
+    repository.set_workspace_state(nq.SAVED_FILTERS_STATE_KEY, json.dumps(
+        {'root_domain': ['IMS/E2E', 'Core', 'RF'], 'root_pair': ['IMS/E2E||No QCI1 established']}))
+    repository.set_workspace_state(nq.ANALYSES_EQUIVALENCES_STATE_KEY, json.dumps(
+        {'tracking:root_cause': {'ims issue': {'to': 'MME/PCRF/IMS issue', 'domain': 'IMS/E2E'}}}))
+    repository.set_workspace_state(nq.ANALYSIS_CENTER_V57_STATE_KEY, '')
+    repository.set_workspace_state(nq.SCHEMA_STATE_KEY, '')
+    nq.ensure_nq_tables(repository)
+    root = nq.list_root_causes(repository)
+    domains = {item['name']: item for item in root['domains']}
+    assert 'CORE/E2E' in domains and not {'Core', 'IMS/E2E'} & set(domains)
+    # In the place and colour of Core, with the keywords of both.
+    assert [item['name'] for item in root['domains']].index('CORE/E2E') == 2 and domains['CORE/E2E']['color'] == '#6941a4'
+    assert {'core', 'gsm', 'volte', 'ims'} <= set(domains['CORE/E2E']['keywords'])
+    # Every Root Category and Root Cause kept, those of both domains in CORE/E2E.
+    categories = {item['name']: item['domain'] for item in root['categories']}
+    assert list(categories) == [name for name, _domain, _keywords in nq_catalog.DEFAULT_CATEGORIES]
+    assert {categories[name] for name in ('Registration & Authentication', 'Session & Mobility Management', 'Fallback & Legacy',
+                                          'Voice Core (IMS)', 'End-to-End')} == {'CORE/E2E'}
+    assert {item['name'] for item in root['causes']} == {name for name, _category, _keywords in nq_catalog.DEFAULT_CAUSE_ENTRIES}
+    assert tracking_of(keys) == {'0xA1': ('CORE/E2E', 'Session & Mobility Management', 'Tunnel Issue', ''),
+                                 '0xB2': ('CORE/E2E', 'Voice Core (IMS)', 'No QCI1 established', ''),
+                                 '0xC3': ('RF', 'Coverage', 'DL coverage', '')}
+    assert json.loads(repository.get_workspace_state(nq.SAVED_FILTERS_STATE_KEY)) == {
+        'root_domain': ['CORE/E2E', 'RF'], 'root_pair': ['CORE/E2E||No QCI1 established']}
+    equivalences = json.loads(repository.get_workspace_state(nq.ANALYSES_EQUIVALENCES_STATE_KEY))
+    assert equivalences['tracking:root_cause']['ims issue']['domain'] == 'CORE/E2E'
+    log = next(row for row in repository.list_logs(limit=50) if row['action'] == 'nq_root_catalog_migrated')
+    details = json.loads(log['details'])
+    assert details['catalog_replaced'] is True and details['calls_moved'] == 2
+    # Once: a later start changes nothing.
+    with repository.connection() as connection:
+        backups = connection.execute(f'SELECT COUNT(*) FROM {nq.NQ_ROOT_MIGRATION_TABLE}').fetchone()[0]
+    nq.ensure_nq_tables(repository)
+    with repository.connection() as connection:
+        assert connection.execute(f'SELECT COUNT(*) FROM {nq.NQ_ROOT_MIGRATION_TABLE}').fetchone()[0] == backups
+
+
+def test_a_configuration_of_before_core_e2e_imports_with_the_merged_domain(client, tmp_path):
+    setup_calls(client, tmp_path)
+    document = json.loads(nq.export_tracking_document(core.repository))
+    document['root_causes'] = {**document['root_causes'], **catalog_before_core_e2e()}
+    nq.import_tracking_document(core.repository, json.dumps(document))
+    root = nq.list_root_causes(core.repository)
+    names = [item['name'] for item in root['domains']]
+    assert 'CORE/E2E' in names and not {'Core', 'IMS/E2E'} & set(names)
+    assert {item['domain'] for item in root['categories'] if item['name'] in {'Voice Core (IMS)', 'End-to-End', 'Fallback & Legacy'}} == {'CORE/E2E'}

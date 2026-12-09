@@ -240,13 +240,13 @@ def test_every_call_gets_the_dta_rca_in_its_fields_recommendation_and_panels(cli
     assert response.status_code == 200, response.text
     stats = response.json()
     assert stats['source'] == 'dta' and stats['summary']['labelled'] == 3
-    assert {item['value']: item['count'] for item in stats['domains']} == {'RF': 1, 'IMS/E2E': 2}
+    assert {item['value']: item['count'] for item in stats['domains']} == {'RF': 1, 'CORE/E2E': 2}
     filtered = query(client, filters={'dta_domain': ['RF']})['calls']
     assert [call['join_id'] for call in filtered] == ['0xA1']
     # RCA Insights compares it with the other sources.
     insights = client.post('/api/non-qualified-calls/rca/insights', json={'filters': {}}).json()
     assert insights['coverage']['dta'] == 3
-    assert {item['domain'] for item in insights['domains']['dta']} == {'RF', 'IMS/E2E'}
+    assert {item['domain'] for item in insights['domains']['dta']} == {'RF', 'CORE/E2E'}
     assert {'selected_dta', 'netcheck_dta', 'script_dta'} <= set(insights['agreement']) and 'dta' in insights['confusion']
     # The table column of a field of the RCA reads it in the query, and the Excel export has it.
     columns = nq.field_sql({'source': 'dta', 'source_ref': 'dta_cause', 'key': 'dta_rca_cause'})
@@ -455,7 +455,7 @@ def test_the_netcheck_values_find_their_root_category_in_the_catalog(client, tmp
     # A cause of the catalog gives its Root Category (ticket #139: the category of the cause found).
     assert suggest('Protocol_Problems', 'DNS', 'No response from DNS')['category'] == 'Server & Protocol'
     found = suggest('AAA Problems', 'Registration reject')
-    assert (found['domain'], found['category'], found['cause']) == ('Core', 'Registration & Authentication', 'Registration or attach reject')
+    assert (found['domain'], found['category'], found['cause']) == ('CORE/E2E', 'Registration & Authentication', 'Registration or attach reject')
     assert suggest('AAA Problems', 'Tracking Area Update', 'No response')['category'] == 'Session & Mobility Management'
     assert suggest('VoLTE Problems', 'VoLTE Core', 'VoLTE Core Failure')['category'] == 'Voice Core (IMS)'
     # The Failure Comment counts only when the Failure Category and Subcategory give nothing.

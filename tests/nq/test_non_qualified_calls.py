@@ -665,7 +665,7 @@ def test_root_causes_are_suggested_labelled_required_and_analysed(client, tmp_pa
     assert calls['data', 'Cutoff']['suggested_root_cause'] == {'domain': 'RF', 'category': 'Interference', 'cause': 'DL interference',
                                                                'technology': '', 'source': 'netcheck'}
     # "VoLTE Problems / IMS" finds the Voice Core (IMS) category by its keywords.
-    assert calls['voice', 'Dropped']['suggested_root_cause'] == {'domain': 'IMS/E2E', 'category': 'Voice Core (IMS)', 'cause': '',
+    assert calls['voice', 'Dropped']['suggested_root_cause'] == {'domain': 'CORE/E2E', 'category': 'Voice Core (IMS)', 'cause': '',
                                                                  'technology': '', 'source': 'netcheck'}
     assert calls['data', 'Failed']['suggested_root_cause'] is None
 
@@ -673,10 +673,10 @@ def test_root_causes_are_suggested_labelled_required_and_analysed(client, tmp_pa
     response = client.patch(f'/api/non-qualified-calls/calls/{key}', json={'changes': {'root_cause': 'Not a cause'}})
     assert response.status_code == 400 and 'Root Causes of the root cause catalog' in response.text
     detail = client.patch(f'/api/non-qualified-calls/calls/{key}', json={'changes': {'root_category': 'Voice Core (IMS)', 'root_cause': 'No QCI1 established'}}).json()
-    assert (detail['call']['root_domain'], detail['call']['root_category'], detail['call']['root_cause']) == ('IMS/E2E', 'Voice Core (IMS)', 'No QCI1 established')
+    assert (detail['call']['root_domain'], detail['call']['root_category'], detail['call']['root_cause']) == ('CORE/E2E', 'Voice Core (IMS)', 'No QCI1 established')
     # The domain follows the category; the first change attends the call, which opens it.
     assert {entry['field'] for entry in detail['history']} == {'root_category', 'root_cause', 'status_auto'}
-    assert query(client, filters={'root_domain': ['IMS/E2E']})['total'] == 1
+    assert query(client, filters={'root_domain': ['CORE/E2E']})['total'] == 1
     assert query(client, filters={'root_category': ['Voice Core (IMS)']})['total'] == 1
     assert query(client, filters={'root_domain': [nq.UNASSIGNED]})['total'] == 3
 
@@ -687,7 +687,7 @@ def test_root_causes_are_suggested_labelled_required_and_analysed(client, tmp_pa
     changed = client.post('/api/non-qualified-calls/calls/bulk', json={'call_keys': keys, 'changes': {'apply_recommendation': True}})
     assert changed.json()['changed'] == 2
     labelled = labelled_calls(client)
-    assert labelled['voice', 'Dropped'] == ('IMS/E2E', 'Voice Core (IMS)', 'No QCI1 established')
+    assert labelled['voice', 'Dropped'] == ('CORE/E2E', 'Voice Core (IMS)', 'No QCI1 established')
     assert labelled['voice', 'Failed'] == ('RF', 'Coverage', 'DL coverage')
     assert labelled['data', 'Cutoff'] == ('RF', 'Interference', 'DL interference') and labelled['data', 'Failed'] == ('', '', '')
 
@@ -856,7 +856,7 @@ def test_root_cause_suggestions_fall_back_to_comments_and_match_whole_words(clie
     assert client.get(f'/api/non-qualified-calls/calls/{failed}').json()['call']['suggested_root_cause'] is None
     client.post(f'/api/non-qualified-calls/calls/{failed}/comments', json={'body': 'Looks like an AAA rejection.'})
     assert client.get(f'/api/non-qualified-calls/calls/{failed}').json()['call']['suggested_root_cause'] == {
-        'domain': 'Core', 'category': 'Registration & Authentication', 'cause': '', 'source': 'comments'}
+        'domain': 'CORE/E2E', 'category': 'Registration & Authentication', 'cause': '', 'source': 'comments'}
     stats = client.post('/api/non-qualified-calls/root-causes/stats', json={'filters': {}}).json()
     assert {(item['domain'], item['cause']) for item in stats['causes']} >= {('RF', 'UL interference')}
     defaults = client.get('/api/non-qualified-calls/state').json()['root_cause_defaults']
@@ -981,7 +981,7 @@ def test_progress_and_root_cause_values_filter_the_calls(client, tmp_path):
     assert total(period=['month:2026-02']) == 4 and total(period=['week:2026-W09']) == 4 and total(period=['month:2026-03']) == 0
     assert total(age=['Over 90 days']) == 4 and total(age=['Under 7 days']) == 0
     # The root domain counting the suggestions, as the Root Cause Analysis does; the labelled pair.
-    assert total(effective_domain=['RF']) == 2 and total(effective_domain=['IMS/E2E']) == 1
+    assert total(effective_domain=['RF']) == 2 and total(effective_domain=['CORE/E2E']) == 1
     assert total(effective_domain=[nq.UNASSIGNED]) == 1
     assert total(effective_cause=['RF||DL coverage']) == 1 and total(root_pair=['RF||DL coverage']) == 0
     key = next(call['call_key'] for call in query(client)['calls'] if call['result'] == 'Failed' and call['service'] == 'voice')

@@ -377,6 +377,10 @@ V55_FIELD_KEYS = {'dta_rca_confidence', 'shared_failure'}
 ANALYSIS_CENTER_V56_STATE_KEY = 'nq_analysis_center_v56'
 V56_FORMER_NAME = 'Ericsson RCA'
 V56_NAME = 'Logs RCA'
+# The domains Core and IMS/E2E merged into CORE/E2E (ticket #238): the catalog, the domain of the calls and of the DT Analyzer
+# RCA results, the saved filters and the reviewed equivalences go over once; the catalog it had is kept in
+# NQ_ROOT_MIGRATION_TABLE.
+ANALYSIS_CENTER_V57_STATE_KEY = 'nq_analysis_center_v57'
 V53_SHOWN_COLUMNS = ('repeated_issue',)
 V50_FORMER_CLOSED_RULES = (
     {'status': 'Closed', 'conditions': [{'field': 'implementation_status', 'op': 'in', 'values': ['Implemented']}]},
@@ -401,7 +405,7 @@ DTA_ERICSSON_STATE_KEY = 'nq_dta_rca_ericsson'
 DTA_ERICSSON_MAX_PENDING = 900
 # Set once the tables and columns of this version exist, so the requests check the schema without writing.
 SCHEMA_STATE_KEY = 'nq_calls_schema'
-SCHEMA_VERSION = '2026-12-04.2'
+SCHEMA_VERSION = '2026-12-09.1'
 # Set once the calls removed in a newer CDR were worked out for the calls indexed before them (ticket #211).
 REMOVED_STATE_KEY = 'nq_removed_calls'
 # Indexed call fields that the suggestion rule can read, with their labels.
@@ -1134,6 +1138,8 @@ def ensure_nq_tables(task_repository: Any) -> None:
         colors = {name: color for name, color, _keywords in nq_catalog.DEFAULT_DOMAINS}
         with task_repository.connection() as connection:
             for name, former in V49_FORMER_COLORS:
+                if name not in colors:
+                    continue
                 connection.execute(f"UPDATE {NQ_ROOT_CATALOG_TABLE} SET color = ? WHERE kind = 'domain' AND name = ? COLLATE NOCASE "
                                    'AND lower(color) = ?', (colors[name], name, former))
         task_repository.set_workspace_state(ANALYSIS_CENTER_V49_STATE_KEY, '1')
@@ -1167,6 +1173,9 @@ def ensure_nq_tables(task_repository: Any) -> None:
     if not task_repository.get_workspace_state(ANALYSIS_CENTER_V56_STATE_KEY):
         _upgrade_analysis_center_v56(task_repository)
         task_repository.set_workspace_state(ANALYSIS_CENTER_V56_STATE_KEY, '1')
+    if not task_repository.get_workspace_state(ANALYSIS_CENTER_V57_STATE_KEY):
+        _upgrade_root_catalog_v57(task_repository)
+        task_repository.set_workspace_state(ANALYSIS_CENTER_V57_STATE_KEY, '1')
     task_repository.set_workspace_state(SCHEMA_STATE_KEY, SCHEMA_VERSION)
 
 
@@ -5273,10 +5282,10 @@ def _translated_filters(filters: Any) -> Any:
     """Saved filters whose root domain, category and cause values (and their "domain||value" pairs) are the current ones."""
     if not isinstance(filters, dict):
         return filters
-    domains = {'core epsfb': 'Core', 'aaa': 'Core'}
+    domains = {'core epsfb': nq_catalog.CORE_E2E_DOMAIN, 'aaa': nq_catalog.CORE_E2E_DOMAIN}
 
     def domain(value: str) -> str:
-        return domains.get(value.casefold(), value)
+        return nq_catalog.core_e2e_domain(domains.get(value.casefold(), value))
 
     def category(value: str) -> str:
         return nq_root_migration.translate(value, '')['category'] if nq_root_migration.is_former_category(value) else value
@@ -5396,6 +5405,70 @@ def _upgrade_root_catalog_v47(task_repository: Any) -> dict[str, int]:
             'initial_values_translated': counts['field_values'], 'dta_rules_translated': bool(counts['rules']),
             'backup_table': NQ_ROOT_MIGRATION_TABLE}, ensure_ascii=False))
     return counts
+
+
+def _upgrade_root_catalog_v57(task_repository: Any) -> dict[str, int]:
+    """Once (ticket #238): the domains Core and IMS/E2E become one, CORE/E2E, with all their Root Categories and Root Causes
+    unchanged; the domain of the calls, of their DT Analyzer RCA results, the saved filters and the reviewed equivalences
+    follow. The catalog it had is kept in NQ_ROOT_MIGRATION_TABLE; the history stays as it was written."""
+    when = now_iso()
+    formers = [name.casefold() for name in nq_catalog.CORE_E2E_FORMER_DOMAINS]
+    marks = ', '.join('?' for _ in formers)
+    counts = {'catalog': 0, 'calls': 0, 'dta_results': 0, 'states': 0}
+    with task_repository.connection() as connection:
+        connection.execute(f"""CREATE TABLE IF NOT EXISTS {NQ_ROOT_MIGRATION_TABLE} (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, item_key TEXT NOT NULL DEFAULT '',
+            value_json TEXT NOT NULL DEFAULT '', saved_at TEXT NOT NULL DEFAULT '')""")
+        backup: list[tuple[str, str, str, str]] = []
+        stored = nq_catalog.stored_root_catalog(_read_root_catalog(connection))
+        consolidated = nq_catalog.consolidate_core_e2e(stored)
+        if consolidated is not stored:
+            backup.append(('catalog', 'v57', json.dumps(stored, ensure_ascii=False), when))
+            _write_root_catalog(connection, nq_catalog.normalize_root_catalog(consolidated))
+            counts['catalog'] = 1
+        counts['calls'] = connection.execute(
+            f'UPDATE {NQ_CALL_TRACKING_TABLE} SET root_domain = ? WHERE lower(root_domain) IN ({marks})',
+            (nq_catalog.CORE_E2E_DOMAIN, *formers)).rowcount
+        for table in (NQ_DTA_RESULTS_TABLE, NQ_DTA_LEARNED_TABLE):
+            counts['dta_results'] += connection.execute(
+                f'UPDATE {table} SET domain = ? WHERE lower(domain) IN ({marks})', (nq_catalog.CORE_E2E_DOMAIN, *formers)).rowcount
+        filter_keys = [str(row[0]) for row in connection.execute(
+            'SELECT key FROM workspace_state WHERE key = ? OR key LIKE ?', (SAVED_FILTERS_STATE_KEY, f'{SAVED_FILTERS_STATE_KEY}:%'))]
+        for key, translate in (*((key, _translated_filters) for key in filter_keys),
+                               (ANALYSES_EQUIVALENCES_STATE_KEY, _core_e2e_equivalences)):
+            found = connection.execute('SELECT value FROM workspace_state WHERE key = ?', (key,)).fetchone()
+            try:
+                value = json.loads(found[0]) if found and found[0] else None
+            except (TypeError, ValueError):
+                value = None
+            if value is None:
+                continue
+            translated = translate(value)
+            if translated != value:
+                backup.append(('state', key, found[0], when))
+                connection.execute('UPDATE workspace_state SET value = ? WHERE key = ?', (json.dumps(translated, ensure_ascii=False), key))
+                counts['states'] += 1
+        connection.executemany(f'INSERT INTO {NQ_ROOT_MIGRATION_TABLE} (kind, item_key, value_json, saved_at) VALUES (?, ?, ?, ?)', backup)
+        _refresh_root_domains(connection, _read_root_catalog(connection))
+    _key_filters_cache.clear()
+    if any(counts.values()) and hasattr(task_repository, 'try_add_log'):
+        task_repository.try_add_log('system', 'nq_root_catalog_migrated', json.dumps({
+            'message': 'Root cause domains Core and IMS/E2E merged into CORE/E2E (ticket #238).',
+            'catalog_replaced': bool(counts['catalog']), 'calls_moved': counts['calls'], 'dta_results_moved': counts['dta_results'],
+            'saved_filters_and_equivalences_changed': counts['states'], 'backup_table': NQ_ROOT_MIGRATION_TABLE}, ensure_ascii=False))
+    return counts
+
+
+def _core_e2e_equivalences(equivalences: Any) -> Any:
+    """Reviewed equivalences whose domains Core and IMS/E2E are CORE/E2E (ticket #238)."""
+    if not isinstance(equivalences, dict):
+        return equivalences
+    result = json.loads(json.dumps(equivalences))
+    for values in result.values():
+        for item in (values.values() if isinstance(values, dict) else []):
+            if isinstance(item, dict) and isinstance(item.get('domain'), str):
+                item['domain'] = nq_catalog.core_e2e_domain(item['domain'])
+    return result
 
 
 def suggest_root_cause(call: Any, taxonomy: dict[str, Any], comments: str = '') -> dict[str, str] | None:
@@ -11088,8 +11161,9 @@ def _incoming_root_catalog(document: dict[str, Any]) -> dict[str, list[dict[str,
     for plural in ('categories', 'causes'):
         catalog[plural] += [item for item in root.get(plural) or [] if isinstance(item, dict) and item.get('name')]
     # The domains chosen by hand travel, not those the categories or keywords give.
-    stored = nq_catalog.stored_root_catalog(catalog)
-    return {'domains': catalog['domains'], 'categories': stored['categories'], 'causes': stored['causes']}
+    # A catalog of a version before ticket #238 comes in with Core and IMS/E2E merged into CORE/E2E.
+    stored = nq_catalog.consolidate_core_e2e(nq_catalog.stored_root_catalog(catalog))
+    return {'domains': stored['domains'], 'categories': stored['categories'], 'causes': stored['causes']}
 
 
 def _merged_fields(current_fields: list[dict[str, Any]], incoming_fields: list[dict[str, Any]]) -> list[dict[str, Any]]:

@@ -15,7 +15,7 @@ value from one source:
   repetitions and the prioritization rule of the call (read only).
 
 The root cause catalog groups the Root Categories and the Root Causes of the analysts under the
-technical Domains (RF, RAN, Core, IMS/E2E…): categories and causes are chosen independently, and
+technical Domains (RF, RAN, CORE/E2E…): categories and causes are chosen independently, and
 the domain of each one gives the colour, the grouping of the lists and the domain statistics.
 
 The NQ Call Status follows ordered rules on the phase fields (Analysis, Implementation and
@@ -429,8 +429,8 @@ DEFAULT_STATUS_RULES = (
 DEFAULT_DOMAINS = (
     ('RF', '#3a7fc1', ('rf',)),
     ('RAN', '#e08a1e', ('ran', 'paging')),
-    ('Core', '#6941a4', ('core', 'gsm', 'aaa', 'epsfb', 'eps fallback', 'cs problems')),
-    ('IMS/E2E', '#d6409f', ('volte', 'vonr', 'ims')),
+    # Core and IMS/E2E are one domain since ticket #238.
+    ('CORE/E2E', '#6941a4', ('core', 'gsm', 'aaa', 'epsfb', 'eps fallback', 'cs problems', 'volte', 'vonr', 'ims')),
     ('Protocol', '#0f6f7d', ('protocol',)),
     ('Device', '#7b8790', ('device',)),
     ('Operational', '#5b6b2e', ()),
@@ -448,13 +448,13 @@ DEFAULT_CATEGORIES = (
     ('Radio Signalling', 'RAN', ('rrc', 'rab', 'paging', 'radio link failure')),
     ('Capacity', 'RAN', ('capacity', 'prb', 'congestion', 'overload', 'low throughput')),
     ('Configuration & Planning', 'RAN', ('configuration', 'planning', 'procedure overlap', 'mocn')),
-    ('Registration & Authentication', 'Core', ('aaa', 'authentication', 'authorization', 'registration', 'attach', 'imsi',
+    ('Registration & Authentication', 'CORE/E2E', ('aaa', 'authentication', 'authorization', 'registration', 'attach', 'imsi',
                                                 'security', 'service reject')),
-    ('Session & Mobility Management', 'Core', ('area update', 'tau', 'deregistered', 'bearer deactivation', 'pdu session', 'nas',
+    ('Session & Mobility Management', 'CORE/E2E', ('area update', 'tau', 'deregistered', 'bearer deactivation', 'pdu session', 'nas',
                                                 'mme', 'pcrf', 'tunnel', 'core network', 'insufficient resources')),
-    ('Fallback & Legacy', 'Core', ('epsfb', 'eps fallback', 'csfb', 'srvcc', 'session in gsm', 'legacy core')),
-    ('Voice Core (IMS)', 'IMS/E2E', ('volte', 'vonr', 'ims', 'sip', 'qci1', 'qci 1')),
-    ('End-to-End', 'IMS/E2E', ('e2e', 'end to end', 'whatsapp')),
+    ('Fallback & Legacy', 'CORE/E2E', ('epsfb', 'eps fallback', 'csfb', 'srvcc', 'session in gsm', 'legacy core')),
+    ('Voice Core (IMS)', 'CORE/E2E', ('volte', 'vonr', 'ims', 'sip', 'qci1', 'qci 1')),
+    ('End-to-End', 'CORE/E2E', ('e2e', 'end to end', 'whatsapp')),
     ('Server & Protocol', 'Protocol', ('protocol', 'dns', 'http', 'tcp', 'server', 'service unavailable')),
     ('Data Transport', 'Protocol', ('packet loss', 'latency', 'timeout', 'no dl packets', 'tcp stream', 'ping', 'retransmission')),
     ('Device & Test Setup', 'Device', ('device', 'modem', 'test setup', 'not initiated')),
@@ -548,6 +548,44 @@ DEFAULT_CAUSE_ENTRIES = (
     ('Invalid', 'Invalid', ('invalidated', 'invalid')),
     ('Normal release', 'Invalid', ('normal release', 'no failure')),
 )
+# The domains Core and IMS/E2E, merged into CORE/E2E with their Root Categories and Root Causes (ticket #238): a workspace
+# goes over once, and a catalog of an earlier version (an import, a transfer) comes in with the merged domain.
+CORE_E2E_DOMAIN = 'CORE/E2E'
+CORE_E2E_FORMER_DOMAINS = ('Core', 'IMS/E2E')
+
+
+def core_e2e_domain(name: Any) -> str:
+    """The domain a name stands for since ticket #238: CORE/E2E for Core and IMS/E2E, else the name itself."""
+    text = str(name or '')
+    return CORE_E2E_DOMAIN if text.strip().casefold() in {former.casefold() for former in CORE_E2E_FORMER_DOMAINS} else text
+
+
+def consolidate_core_e2e(catalog: dict[str, Any]) -> dict[str, Any]:
+    """A stored catalog with its domains Core and IMS/E2E merged into CORE/E2E (ticket #238): the merged domain takes the
+    place, colour and keywords of the first of them (and the keywords of the others), and their Root Categories and Root
+    Causes follow it unchanged. A catalog without them is returned as it is."""
+    formers = {former.casefold() for former in CORE_E2E_FORMER_DOMAINS}
+
+    def former(value: Any) -> bool:
+        return str(value or '').strip().casefold() in formers
+
+    domains = [dict(item) for item in catalog.get('domains') or [] if isinstance(item, dict)]
+    if not any(former(item.get('name')) for item in domains) and not any(
+            isinstance(item, dict) and former(item.get('domain')) for plural in ('categories', 'causes') for item in catalog.get(plural) or []):
+        return catalog
+    merged = [index for index, item in enumerate(domains) if core_e2e_domain(item.get('name')) == CORE_E2E_DOMAIN]
+    result_domains = [item for index, item in enumerate(domains) if index not in merged[1:]]
+    if merged:
+        first = dict(domains[merged[0]], name=CORE_E2E_DOMAIN)
+        first['keywords'] = list(dict.fromkeys(keyword for index in merged for keyword in domains[index].get('keywords') or []))
+        result_domains[merged[0]] = first
+    result: dict[str, Any] = {**catalog, 'domains': result_domains}
+    for plural in ('categories', 'causes'):
+        result[plural] = [dict(item, domain=core_e2e_domain(item.get('domain'))) if isinstance(item, dict) else item
+                          for item in catalog.get(plural) or []]
+    return result
+
+
 _CATEGORY_DOMAINS = {name: domain for name, domain, _keywords in DEFAULT_CATEGORIES}
 DEFAULT_CAUSES = tuple((name, _CATEGORY_DOMAINS[category], keywords) for name, category, keywords in DEFAULT_CAUSE_ENTRIES)
 DEFAULT_CAUSE_CATEGORIES = {name: category for name, category, _keywords in DEFAULT_CAUSE_ENTRIES}
