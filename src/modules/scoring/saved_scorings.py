@@ -2524,15 +2524,18 @@ def calculate_saved_scoring(repository: Repository, filter_id: int,
                                        context_filters, engine, update_progress)
             result['warnings'] = [*(result.get('warnings') or []), *breakdown.get('warnings', [])]
             result[NNS_KEY] = breakdown
-        # The GAP by core node, when its CDRs have the nodes of the core network of TMA (see scoring_core_nodes).
-        try:
-            core_nodes = _core_nodes(repository, saved_scoring, sources, groups, configuration, context_filters, engine,
-                                     update_progress)
-        except _SavedScoringDeleted:
-            raise
-        except Exception as exc:  # noqa: BLE001 - the scoring is kept without it; the warning says why.
-            core_nodes = None
-            result['warnings'] = [*(result.get('warnings') or []), f'GAP by core node not calculated: {exc}']
+        # The GAP by core node, when its CDRs have the nodes of the core network of TMA (see scoring_core_nodes): in the
+        # background once the scoring is ready, where the application queues it (CORE_NODES_QUEUE), so the scoring
+        # never waits for it.
+        core_nodes = None
+        if CORE_NODES_QUEUE is None:
+            try:
+                core_nodes = _core_nodes(repository, saved_scoring, sources, groups, configuration, context_filters, engine,
+                                         update_progress)
+            except _SavedScoringDeleted:
+                raise
+            except Exception as exc:  # noqa: BLE001 - the scoring is kept without it; the warning says why.
+                result['warnings'] = [*(result.get('warnings') or []), f'GAP by core node not calculated: {exc}']
         if core_nodes:
             result[core_nodes_module.KEY] = core_nodes
         if given:
@@ -2821,6 +2824,35 @@ def _core_nodes_signature(repository: Repository, saved_scoring: dict[str, Any])
 # The GAP by core node being calculated again, by workspace and Saved Scoring.
 _CORE_NODE_JOBS: set[tuple[str, int]] = set()
 _CORE_NODE_JOBS_GUARD = threading.Lock()
+# Where the application queues the GAP by core node of a Saved Scoring once its scoring is ready (``queue(repository,
+# id)``, with queue_core_nodes, below the users' work): None calculates it with the scoring.
+CORE_NODES_QUEUE: Callable[[Repository, int], None] | None = None
+
+
+def queue_core_nodes(repository: Repository, filter_id: int, submit: Callable[[Repository, Callable[[], None]], Any],
+                     done: Callable[[bool, float, str], None] = lambda _done, _seconds, _error: None) -> None:
+    """Calculate the GAP by core node of a Saved Scoring in the background (refresh_core_nodes): its card says it is
+    being calculated from now on. ``done(done, seconds, error)`` follows it."""
+    key = (str(Path(repository.db_path).resolve()), int(filter_id))
+    with _CORE_NODE_JOBS_GUARD:
+        if key in _CORE_NODE_JOBS:
+            return
+        _CORE_NODE_JOBS.add(key)
+    started = time.monotonic()
+
+    def run() -> None:
+        with _CORE_NODE_JOBS_GUARD:
+            _CORE_NODE_JOBS.discard(key)
+        try:
+            done(refresh_core_nodes(repository, filter_id), round(time.monotonic() - started, 1), '')
+        except Exception as exc:  # noqa: BLE001 - shown as not calculated, the caller logs why
+            done(False, round(time.monotonic() - started, 1), str(exc)[:500])
+    try:
+        submit(repository, run)
+    except BaseException:
+        with _CORE_NODE_JOBS_GUARD:
+            _CORE_NODE_JOBS.discard(key)
+        raise
 
 
 def core_nodes_state(repository: Repository, filter_id: int) -> dict[str, Any]:
@@ -3903,6 +3935,15 @@ def _save_scoring_result(repository: Repository, saved_scoring: dict[str, Any], 
     with repository.connection() as connection:
         connection.execute(f'UPDATE {SAVED_SCORINGS_TABLE} SET calculation_count = calculation_count + 1 WHERE id = ?',
                            (int(filter_id),))
+    # Its GAP by core node, in the background (see CORE_NODES_QUEUE).
+    if CORE_NODES_QUEUE is not None and core_nodes_module.KEY not in result:
+        try:
+            node_fields = {field.casefold() for _key, field, _label in core_nodes_module.SOURCES}
+            if any(str(column).casefold() in node_fields for dataset_id in dataset_ids
+                   for column in repository.list_dataset_row_columns(int(dataset_id))):
+                CORE_NODES_QUEUE(repository, filter_id)
+        except Exception:  # noqa: BLE001 - the card offers to calculate it
+            pass
 
 
 def _fail_calculation(repository: Repository, saved_scoring: dict[str, Any], filter_id: int, exc: Exception) -> None:

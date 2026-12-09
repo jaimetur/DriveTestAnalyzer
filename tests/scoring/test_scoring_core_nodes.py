@@ -2,6 +2,9 @@
 node that served them, against the reference, with where each node loses points and its signalling."""
 from __future__ import annotations
 
+import json
+import time
+
 import numpy as np
 import pytest
 
@@ -64,6 +67,10 @@ def test_each_node_is_scored_apart_against_the_reference_and_a_problem_is_flagge
     # Without TMA nodes there is nothing.
     assert core_nodes.build(synthetic_cdr_frames(campaigns=('2026-Q3',), repeats=1), scoring_engine.calculate_scoring,
                             kwargs, 'EE') is None
+    # The other operators calculated once and given to each node give what their rows repeated for each node give.
+    repeated = core_nodes.build(frames, lambda frames, levels, **options: scoring_engine.calculate_scoring(frames, levels, **options),
+                                kwargs, 'EE')
+    assert json.dumps(built, sort_keys=True, default=str) == json.dumps(repeated, sort_keys=True, default=str)
 
 
 def test_a_saved_scoring_of_cdrs_with_nodes_has_its_gap_by_core_node(client, tmp_path):
@@ -81,7 +88,14 @@ def test_a_saved_scoring_of_cdrs_with_nodes_has_its_gap_by_core_node(client, tmp
     saved_scorings.calculate_saved_scoring(repository, saved['id'])
     result = saved_scorings.get_saved_scoring(repository, saved['id'], include_result=True)
     assert result['status'] == 'completed', result.get('last_error')
+    # Its scoring is ready at once; its GAP by core node follows in the background.
+    deadline = time.monotonic() + 60
+    while saved_scorings.core_nodes_state(repository, saved['id'])['state'] == 'calculating' and time.monotonic() < deadline:
+        time.sleep(.2)
+    result = saved_scorings.get_saved_scoring(repository, saved['id'], include_result=True)
     assert core_nodes.KEY in result['result'], result['result'].get('warnings')
+    assert any(json.loads(row['details']).get('saved_scoring_id') == saved['id']
+               for row in repository.list_logs() if row['action'] == 'scoring_core_nodes_calculated')
     section = result['result'][core_nodes.KEY]
     assert section['reference'] == 'EE' and {item['source'] for item in section['items']} >= {'PCG', 'AMF'}
     assert section['items'][0]['environments']['Combined']['nodes'][0]['node'] in {'cPCGGL01', 'cPCCGL01-MM'}
@@ -112,6 +126,8 @@ def test_enrichment_fields_never_outdate_a_saved_scoring_and_its_gap_by_core_nod
     ids = _add_cdrs(repository, tmp_path, data, '2026-Q3')
     saved, _created = saved_scorings.save_saved_scoring(repository, ids, ['Operator', 'Campaign'], 'NSA', username='admin',
                                                         baseline_operator='EE')
+    # (Its GAP by core node calculated with its scoring.)
+    monkeypatch.setattr(saved_scorings, 'CORE_NODES_QUEUE', None)
     saved_scorings.calculate_saved_scoring(repository, saved['id'])
     # Its fingerprint leaves the fields other sources add (TMA_, SO_, CA_) out: new ones never make it outdated.
     _sources, _campaigns, before = saved_scorings._source_snapshot(repository, ids, expected_nr_mode='NSA')

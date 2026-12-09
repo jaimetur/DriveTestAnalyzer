@@ -5,7 +5,7 @@ import json
 import math
 import re
 from functools import lru_cache
-from typing import Iterable
+from typing import Any, Iterable
 
 import numpy as np
 import pandas as pd
@@ -466,6 +466,7 @@ def calculate_scoring(
     time_split: str | None = None,
     with_points_loss: bool = True,
     with_global_kpis: bool = True,
+    spread_level: str | None = None,
 ) -> dict:
     """Calculate KPI scores at the selected dimensions without reallocating missing weights.
 
@@ -475,6 +476,9 @@ def calculate_scoring(
     Without ``with_points_loss`` only the scores are calculated (the same ones), not where the points are lost on the map.
     Without ``with_global_kpis`` the KPIs of all the environments of each group (and their coverage) are not calculated:
     the scores, totals and GAPs are the same.
+    With ``spread_level`` (one of ``levels``), the rows whose value of that level is SPREAD_VALUE are calculated once
+    and their groups given to every other value of the level of their CDR type, as if their rows were repeated for each
+    (the same results, without calculating the same groups again; not with ``with_points_loss``).
     """
     config = _required_configuration(configuration)
     metrics = config['metrics']
@@ -591,6 +595,13 @@ def calculate_scoring(
                                     'unit': metric.get('unit'), 'value': value, 'sample_count': count,
                                     'complete_coverage': value is not None and not missing_environments,
                                     'missing_environments': missing_environments})
+    if spread_level is not None:
+        if with_points_loss:
+            raise ValueError('A spread level is not calculated with its Points Lost Map.')
+        spread_key = _key_name(next(level for level in dimensions if column_identity(level) == column_identity(spread_level)))
+        rows = _spread_rows(rows, spread_key, 'dataset_type')
+        global_kpis = _spread_rows(global_kpis, spread_key, 'dataset_type')
+        test_counts = _spread_rows(test_counts, spread_key, 'kind')
     result = finish_scoring(
         rows, global_kpis, keys=keys, dimensions=dimensions, config=config, baseline_operator=baseline_operator,
         baseline_aliases=baseline_aliases, warnings=warnings, campaigns=campaign_values.values(),
@@ -602,6 +613,28 @@ def calculate_scoring(
         result['test_window'] = window
     result['test_counts'] = test_counts
     return result
+
+
+# The value of a spread level whose groups are given to every other value of the level (see calculate_scoring).
+SPREAD_VALUE = '__spread__'
+
+
+def _spread_rows(rows: list[dict], key: str, kind_key: str) -> list[dict]:
+    """The rows with each row whose ``key`` is SPREAD_VALUE given to every other value of ``key`` of its CDR type, in
+    their order of first appearance."""
+    targets: dict[Any, list[Any]] = {}
+    for row in rows:
+        if row.get(key) != SPREAD_VALUE:
+            values = targets.setdefault(row.get(kind_key), [])
+            if row.get(key) not in values:
+                values.append(row.get(key))
+    spread = []
+    for row in rows:
+        if row.get(key) != SPREAD_VALUE:
+            spread.append(row)
+            continue
+        spread.extend({**row, key: value} for value in targets.get(row.get(kind_key), ()))
+    return spread
 
 
 _RATIO_FORMULA = re.compile(r'(100 \* )?(SUM|COUNT)\((.+)\) / (SUM|COUNT)\((\w+)\)')

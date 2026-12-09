@@ -22688,6 +22688,27 @@ def deploy_readiness(request: Request, drain_minutes: int = Query(0, ge=0, le=18
                          'checked_at': datetime.now().isoformat(timespec='seconds')})
 
 
+def _queue_core_nodes(task_repository: Repository, filter_id: int, username: str = 'system') -> None:
+    """Calculate the GAP by core node of a Saved Scoring in the background, after the Saved Scorings waiting (its
+    scoring is ready without it), and say in App Events how it went."""
+    from src.modules.scoring.saved_scorings import queue_core_nodes
+
+    def done(finished: bool, seconds: float, error: str) -> None:
+        if error:
+            task_repository.try_add_log(username, 'scoring_core_nodes_failed', json.dumps(
+                {'saved_scoring_id': filter_id, 'error': error, 'seconds_taken': seconds}, ensure_ascii=False))
+        else:
+            task_repository.try_add_log(username, 'scoring_core_nodes_calculated', json.dumps(
+                {'saved_scoring_id': filter_id, 'done': finished, 'seconds_taken': seconds}, ensure_ascii=False))
+    queue_core_nodes(task_repository, filter_id, lambda repository, run: _submit_workspace_job(repository, run, phase=5), done)
+
+
+# The GAP by core node of a Saved Scoring is calculated in the background once its scoring is ready.
+import src.modules.scoring.saved_scorings as _saved_scorings_module  # noqa: E402
+
+_saved_scorings_module.CORE_NODES_QUEUE = _queue_core_nodes
+
+
 @app.get('/api/scoring/saved-scorings/{filter_id}/core-nodes')
 def saved_scoring_core_nodes_state(filter_id: int, user: SessionUser = Depends(current_user)) -> JSONResponse:
     """Whether the GAP by core node of a Saved Scoring is that of the TMA fields its CDRs have now."""
@@ -22698,22 +22719,12 @@ def saved_scoring_core_nodes_state(filter_id: int, user: SessionUser = Depends(c
 @app.post('/api/scoring/saved-scorings/{filter_id}/core-nodes')
 def calculate_saved_scoring_core_nodes(filter_id: int, user: SessionUser = Depends(current_user)) -> JSONResponse:
     """Calculate again, in the background, the GAP by core node of a Saved Scoring alone (its scores stay as they are)."""
-    from src.modules.scoring.saved_scorings import core_nodes_state, refresh_core_nodes
+    from src.modules.scoring.saved_scorings import core_nodes_state
     task_repository = scoring_repository(user)
     state = core_nodes_state(task_repository, filter_id)
     if state['state'] in {'none', 'calculating'}:
         return JSONResponse(state)
-    started = monotonic()
-
-    def run() -> None:
-        try:
-            done = refresh_core_nodes(task_repository, filter_id)
-            task_repository.try_add_log(user.username, 'scoring_core_nodes_calculated', json.dumps({
-                'saved_scoring_id': filter_id, 'done': done, 'seconds_taken': round(monotonic() - started, 1)}, ensure_ascii=False))
-        except Exception as exc:  # noqa: BLE001 - shown as not calculated, App Events says why
-            task_repository.try_add_log(user.username, 'scoring_core_nodes_failed', json.dumps({
-                'saved_scoring_id': filter_id, 'error': str(exc)[:500]}, ensure_ascii=False))
-    _submit_workspace_job(task_repository, run, phase=5)
+    _queue_core_nodes(task_repository, filter_id, user.username)
     task_repository.try_add_log(user.username, 'scoring_core_nodes_requested', json.dumps(
         {'saved_scoring_id': filter_id, 'state': state['state']}, ensure_ascii=False))
     return JSONResponse({'state': 'calculating'})
@@ -26568,12 +26579,50 @@ def radiologs_rca_logic_discard(user: SessionUser = Depends(radiologs_rca_logic_
 
 @app.post('/radiologs-rca/logic/draft/validate')
 def radiologs_rca_logic_validate(user: SessionUser = Depends(radiologs_rca_logic_editor)) -> JSONResponse:
+    """The quick checks of the new version: its scripts compile, every name they use is defined, the pipeline starts."""
     from src.modules.radiologs_rca_integration import logic
 
     if not logic.draft(application_data_dir):
-        return JSONResponse({'checks': [], 'error': 'There is no draft.'}, status_code=400)
+        return JSONResponse({'checks': [], 'error': 'There is no new version being edited.'}, status_code=400)
     checks = logic.validate(logic.draft_dir(application_data_dir))
     return JSONResponse({'checks': checks, 'ok': all(item['ok'] for item in checks)})
+
+
+@app.post('/radiologs-rca/logic/draft/dry-run')
+async def radiologs_rca_logic_dry_run(request: Request, user: SessionUser = Depends(radiologs_rca_logic_editor)) -> JSONResponse:
+    """A dry run of the new version on days of the workspace already processed: stage 2 of it and of the version it is
+    made from, their RCA of each call compared (nothing is imported)."""
+    from src.modules.radiologs_rca_integration import local_runner, logic
+
+    current = logic.draft(application_data_dir)
+    if not current:
+        return JSONResponse({'error': 'There is no new version being edited.'}, status_code=400)
+    body = await request.json()
+    compare = radiologs_rca_compare_paths()
+    days = [day for day in body.get('days') or [] if day in compare.get('days', [])]
+    if not days:
+        return JSONResponse({'error': 'Choose one or more days processed in this workspace.'}, status_code=400)
+    checks = logic.validate(logic.draft_dir(application_data_dir))
+    failed = [item for item in checks if not item['ok']]
+    if failed:
+        return JSONResponse({'error': 'Fix the checks first: ' + '; '.join(item['check'] for item in failed), 'checks': checks},
+                            status_code=400)
+    paths = compare['paths']
+    rules_file = local_runner.write_rules_file(repository, application_config_dir, paths['work'])
+    job = logic.start_compare(f'dry-run:{active_workspace.id}', data_dir=application_data_dir, output_dir=paths['output'],
+                              rules_file=rules_file, days=days[:31], old=current['meta']['base'], new='draft',
+                              new_label=current['meta']['name'],
+                              work_dir=logic.root(application_data_dir) / 'dry-run' / str(active_workspace.id))
+    repository.try_add_log(user.username, 'radiologs_rca_logic_dry_run', json.dumps(
+        {'version': current['meta']['name'], 'base': current['meta']['base'], 'days': days[:31]}))
+    return JSONResponse({key: value for key, value in job.items() if key != 'result'})
+
+
+@app.get('/radiologs-rca/logic/draft/dry-run')
+def radiologs_rca_logic_dry_run_status(user: SessionUser = Depends(radiologs_rca_logic_editor)) -> JSONResponse:
+    from src.modules.radiologs_rca_integration import logic
+
+    return JSONResponse(logic.COMPARE_JOBS.get(f"dry-run:{active_workspace.id if active_workspace else ''}") or {'state': 'none'})
 
 
 @app.post('/radiologs-rca/logic/publish')

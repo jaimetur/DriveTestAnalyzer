@@ -19,9 +19,12 @@ operator has.
 """
 from __future__ import annotations
 
+import inspect
 from typing import Any, Callable, Iterable
 
 import pandas as pd
+
+from src.modules.scoring.scoring import SPREAD_VALUE
 
 KEY = 'core_nodes'
 VERSION = 1
@@ -108,10 +111,12 @@ def _campaigns_with_nodes(frames: dict[str, pd.DataFrame], field: str, operators
 
 
 def node_frames(frames: dict[str, pd.DataFrame], field: str, operator: str, campaigns: list[str],
-                reference: str) -> tuple[dict[str, pd.DataFrame], list[str], dict[str, int]]:
+                reference: str, spread: str | None = None) -> tuple[dict[str, pd.DataFrame], list[str], dict[str, int]]:
     """The rows scored for the nodes of ``operator`` in ``field``: its rows by node (``Not identified`` without one) and
     all of them as ``All``; the rows of every other operator repeated for each of them, so each node is scored beside
-    them. Nodes with fewer than MIN_TESTS rows are left out. Returns the frames, the nodes and the rows of each."""
+    them, or once with ``spread`` as their node when the engine gives their groups to every node (see
+    scoring.calculate_scoring). Nodes with fewer than MIN_TESTS rows are left out. Returns the frames, the nodes and the
+    rows of each."""
     wanted = {value.casefold() for value in campaigns}
     labelled: dict[str, tuple[pd.DataFrame, pd.DataFrame]] = {}
     sizes: dict[str, int] = {}
@@ -139,8 +144,11 @@ def node_frames(frames: dict[str, pd.DataFrame], field: str, operator: str, camp
                 continue
             parts.append(mine.drop(columns='__node').assign(**{LEVEL: label}))
             # (Every other operator beside each node; the reference is its operator as a whole when it is the operator.)
-            if len(others):
+            if len(others) and not spread:
                 parts.append(others.assign(**{LEVEL: label}))
+        if parts and len(others) and spread:
+            # (Once, given by the engine to each node: the same groups, calculated once.)
+            parts.append(others.assign(**{LEVEL: spread}))
         if parts:
             result[kind] = pd.concat(parts, ignore_index=True)
     return result, kept, sizes
@@ -408,16 +416,23 @@ def build(frames: dict[str, pd.DataFrame], calculate: Callable[..., dict[str, An
 
     def mapped(name: str) -> str:
         return mappings.get(str(name).strip().casefold(), str(name).strip())
+    # The other operators are calculated once, not for each node, when the engine gives their groups to every node.
+    try:
+        takes_spread = 'spread_level' in inspect.signature(calculate).parameters
+    except (TypeError, ValueError):
+        takes_spread = False
+    spread = SPREAD_VALUE if takes_spread and kwargs.get('with_points_loss') is False else None
     for index, source in enumerate(SOURCES):
         key, field, label = source
         operators = core_operators(frames, field)
         for operator in operators:
             for campaign in _campaigns_with_nodes(frames, field, [operator]):
                 progress(index, f'GAP by core node: {label} of {operator} in {campaign}')
-                scored, nodes, _sizes = node_frames(frames, field, operator, [campaign], reference)
+                scored, nodes, _sizes = node_frames(frames, field, operator, [campaign], reference, spread)
                 if not scored or not nodes:
                     continue
-                result = calculate(scored, ['Operator', LEVEL, 'Campaign'], **kwargs)
+                result = calculate(scored, ['Operator', LEVEL, 'Campaign'], **kwargs,
+                                   **({'spread_level': LEVEL} if spread else {}))
                 # (The operators of the result carry the names of the Operator Maps, such as VF.)
                 item = summarize(result, frames, source, operator, reference, campaign, nodes,
                                  scored_operator=mapped(operator), scored_reference=_reference_in(result, reference, mapped))
