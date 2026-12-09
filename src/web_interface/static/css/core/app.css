@@ -6500,3 +6500,10 @@ body { padding-top: env(safe-area-inset-top, 0px); padding-right: env(safe-area-
 .lrca-table tr.lrca-row-failed td:first-child { box-shadow: inset 4px 0 0 var(--lrca-failed); }
 .lrca-table tr.lrca-row-running td:first-child { box-shadow: inset 4px 0 0 var(--lrca-running); }
 .lrca-table td:first-child, .lrca-table th { white-space: nowrap; }
+/* Logs RCA sub panels (Workspace Config): an arrow that shows whether each one is open, and the Settings body. */
+.so-connection.logs-rca-results > summary { list-style: none; }
+.so-connection.logs-rca-results > summary::-webkit-details-marker { display: none; }
+.so-connection.logs-rca-results > summary::before { content: ''; flex: 0 0 auto; width: 0.55rem; height: 0.55rem; margin-right: 0.15rem;
+  border-right: 2px solid #10314a; border-bottom: 2px solid #10314a; transform: rotate(-45deg); transition: transform 0.15s ease; }
+.so-connection.logs-rca-results[open] > summary::before { transform: rotate(45deg) translate(-2px, -2px); }
+.logs-rca-settings-body { padding: 1.1rem; }

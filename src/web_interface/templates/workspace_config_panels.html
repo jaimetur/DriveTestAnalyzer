@@ -774,6 +774,61 @@
       {% if workspace_logs_rca_state.error %}<p class="alert" role="alert">Last problem: {{ workspace_logs_rca_state.error }}</p>{% endif %}
       {% if logs_rca_notice %}<div class="alert alert-success">{{ logs_rca_notice }}</div>{% endif %}
       {% if logs_rca_error %}<div class="alert alert-error">{{ logs_rca_error }}</div>{% endif %}
+      {% set ov = workspace_logs_rca_overview %}
+      {% if ov and ov.days %}
+      <section class="lrca-overview" aria-label="Logs RCA days">
+        <div class="lrca-tiles">
+          {% for state in ['imported', 'processed', 'running', 'failed', 'waiting'] %}{% if ov.counts[state] or state in ('imported', 'failed') %}
+          <div class="lrca-tile lrca-{{ state }}" title="{{ ov.states[state][1] }}"><strong>{{ ov.counts[state] }}</strong><span>{{ ov.states[state][0] }}</span></div>
+          {% endif %}{% endfor %}
+        </div>
+        {% if ov.step %}<p class="lrca-now"><span class="lrca-dot"></span>{{ ov.step[:1]|upper }}{{ ov.step[1:] }}</p>{% endif %}
+        <div class="lrca-strip" aria-hidden="true">
+          {% for d in ov.days|reverse %}<span class="lrca-chip lrca-{{ d.state }}" title="{{ d.day }} · {{ d.label }}{% if d.note %} · {{ d.note }}{% endif %}"><b>{{ d.day[8:10] }}</b><i>{{ ['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.day[5:7]|int] }}</i></span>{% endfor %}
+        </div>
+        <div class="lrca-legend">{% for state in ['imported', 'processed', 'running', 'failed', 'waiting'] %}<span class="lrca-{{ state }}"><span class="lrca-swatch"></span>{{ ov.states[state][0] }}</span>{% endfor %}</div>
+        <div class="table-wrap"><table class="data-table lrca-table">
+          <thead><tr><th>Day</th><th>Result</th><th>Failed calls</th><th>Matched calls</th><th>Logs RCA rows</th><th>Layer3 rows</th><th>Note</th></tr></thead>
+          <tbody>{% for d in ov.days %}<tr class="lrca-row-{{ d.state }}">
+            <td><strong>{{ d.day }}</strong></td>
+            <td><span class="lrca-badge lrca-{{ d.state }}">{{ d.label }}</span></td>
+            <td>{{ d.failed_calls if d.failed_calls is not none else '–' }}</td>
+            <td>{{ d.matched if d.matched is not none else '–' }}</td>
+            <td>{{ d.rca_rows if d.rca_rows is not none else '–' }}</td>
+            <td>{{ d.layer3_rows if d.layer3_rows is not none else '–' }}</td>
+            <td class="table-help" {% if d.raw %}title="{{ d.raw }}"{% endif %}>{{ d.note }}{% if d.imported_at and d.state == 'imported' %}Imported {{ d.imported_at }}{% endif %}</td>
+          </tr>{% endfor %}</tbody>
+        </table></div>
+      </section>
+      {% endif %}
+      <details class="so-connection logs-rca-results" data-logs-rca-results="technical">
+      <summary><strong>Technical Details</strong><span>CDRs sent to the pipeline, its last run and the runs read and imported</span></summary>
+      {% if workspace_logs_rca_state.cdr %}<p class="table-help">CDRs for the pipeline: {{ workspace_logs_rca_state.cdr.voice }} failed calls and {{ workspace_logs_rca_state.cdr.data }} failed data sessions ({{ workspace_logs_rca_state.cdr.at[11:16] }}).</p>{% endif %}
+      {% if workspace_logs_rca_state.last_run %}<details class="so-connection"><summary><strong>Last run of the pipeline</strong><span>{{ workspace_logs_rca_state.last_run.finished_at }} · exit code {{ workspace_logs_rca_state.last_run.code }}</span></summary><pre class="table-help">{{ workspace_logs_rca_state.last_run.output }}</pre></details>{% endif %}
+      {% if wl.mode != 'off' %}
+      <details class="so-connection logs-rca-results" data-logs-rca-results="source-runs">
+      <summary><strong>Runs Of The Source</strong><span>{{ workspace_logs_rca_source_runs|length }} complete run{{ '' if workspace_logs_rca_source_runs|length == 1 else 's' }}</span></summary>
+      {% if workspace_logs_rca_source_runs %}
+      <div class="table-wrap"><table class="data-table">
+        <thead><tr><th>Run</th><th>Status</th><th>Days</th><th>Campaigns</th><th>Logs RCA rows</th><th>Layer3 rows</th></tr></thead>
+        <tbody>{% for run in workspace_logs_rca_source_runs %}<tr><td>{{ run.run_id }}</td><td>{{ run.status }}</td><td>{{ run.days|join(', ') }}</td><td>{{ run.campaigns|join(', ') }}</td><td>{{ run.summary_rows if run.summary_rows is not none else '' }}</td><td>{{ run.layer3_rows }}</td></tr>{% endfor %}</tbody>
+      </table></div>
+      {% else %}<p class="table-help">No complete run read yet{% if wl.mode == 'remote' %} (they are read at each check, or with Import New Runs Now){% endif %}.</p>{% endif %}
+      </details>
+      {% endif %}
+      <details class="so-connection logs-rca-results" data-logs-rca-results="imported-runs">
+      <summary><strong>Runs Imported</strong><span>{{ workspace_logs_rca_runs|length }} run{{ '' if workspace_logs_rca_runs|length == 1 else 's' }}{% if workspace_logs_rca_runs %} · {{ workspace_logs_rca_runs|sum(attribute='rca_matched') }} matching NQ calls · last {{ (workspace_logs_rca_runs[0].imported_at or '')[:16]|replace('T', ' ') }}{% endif %}</span></summary>
+      {% if workspace_logs_rca_runs %}
+      <div class="table-wrap"><table class="data-table">
+        <thead><tr><th>Run</th><th>Days</th><th>Logs RCA rows</th><th>Matching NQ calls</th><th>Layer3 rows</th><th>Imported</th></tr></thead>
+        <tbody>{% for run in workspace_logs_rca_runs %}<tr><td>{{ run.run_id }}</td><td>{{ (run.days or [])|join(', ') }}</td><td>{{ run.rca_rows }}</td><td>{{ run.rca_matched }}</td><td>{{ run.layer3_rows }}</td><td>{{ (run.imported_at or '')[:16]|replace('T', ' ') }} · {{ run.status }}</td></tr>{% endfor %}</tbody>
+      </table></div>
+      {% else %}<p class="form-note">No run imported yet.</p>{% endif %}
+      </details>
+      </details>
+      <details class="so-connection logs-rca-results logs-rca-settings" data-logs-rca-results="settings" {% if wl.mode == 'off' or logs_rca_error %}open{% endif %}>
+      <summary><strong>Settings</strong><span>Source, download server, schedule, what this workspace imports{% if wl.mode == 'local' %} and the RCA rules{% endif %}</span></summary>
+      <div class="logs-rca-settings-body">
       <form method="post" action="/workspace-config/logs-rca/save" class="configuration-form" autocomplete="off" data-logs-rca-form>
         <section class="configuration-card configuration-field-wide" data-configuration-card>
           <div class="configuration-card-head"><p class="eyebrow">Source</p><h3>Where The Runs Come From</h3></div>
@@ -883,57 +938,7 @@
         <div class="form-actions configuration-field-wide admin-service-actions"><button type="submit">Save RCA Rules</button></div>
       </form>
       {% endif %}
-      {% set ov = workspace_logs_rca_overview %}
-      {% if ov and ov.days %}
-      <section class="lrca-overview" aria-label="Logs RCA days">
-        <div class="lrca-tiles">
-          {% for state in ['imported', 'processed', 'running', 'failed', 'waiting'] %}{% if ov.counts[state] or state in ('imported', 'failed') %}
-          <div class="lrca-tile lrca-{{ state }}" title="{{ ov.states[state][1] }}"><strong>{{ ov.counts[state] }}</strong><span>{{ ov.states[state][0] }}</span></div>
-          {% endif %}{% endfor %}
-        </div>
-        {% if ov.step %}<p class="lrca-now"><span class="lrca-dot"></span>{{ ov.step[:1]|upper }}{{ ov.step[1:] }}</p>{% endif %}
-        <div class="lrca-strip" aria-hidden="true">
-          {% for d in ov.days|reverse %}<span class="lrca-chip lrca-{{ d.state }}" title="{{ d.day }} · {{ d.label }}{% if d.note %} · {{ d.note }}{% endif %}"><b>{{ d.day[8:10] }}</b><i>{{ ['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.day[5:7]|int] }}</i></span>{% endfor %}
-        </div>
-        <div class="lrca-legend">{% for state in ['imported', 'processed', 'running', 'failed', 'waiting'] %}<span class="lrca-{{ state }}"><span class="lrca-swatch"></span>{{ ov.states[state][0] }}</span>{% endfor %}</div>
-        <div class="table-wrap"><table class="data-table lrca-table">
-          <thead><tr><th>Day</th><th>Result</th><th>Failed calls</th><th>Matched calls</th><th>Logs RCA rows</th><th>Layer3 rows</th><th>Note</th></tr></thead>
-          <tbody>{% for d in ov.days %}<tr class="lrca-row-{{ d.state }}">
-            <td><strong>{{ d.day }}</strong></td>
-            <td><span class="lrca-badge lrca-{{ d.state }}">{{ d.label }}</span></td>
-            <td>{{ d.failed_calls if d.failed_calls is not none else '–' }}</td>
-            <td>{{ d.matched if d.matched is not none else '–' }}</td>
-            <td>{{ d.rca_rows if d.rca_rows is not none else '–' }}</td>
-            <td>{{ d.layer3_rows if d.layer3_rows is not none else '–' }}</td>
-            <td class="table-help" {% if d.raw %}title="{{ d.raw }}"{% endif %}>{{ d.note }}{% if d.imported_at and d.state == 'imported' %}Imported {{ d.imported_at }}{% endif %}</td>
-          </tr>{% endfor %}</tbody>
-        </table></div>
-      </section>
-      {% endif %}
-      <details class="so-connection logs-rca-results" data-logs-rca-results="technical">
-      <summary><strong>Technical Details</strong><span>CDRs sent to the pipeline, its last run and the runs read and imported</span></summary>
-      {% if workspace_logs_rca_state.cdr %}<p class="table-help">CDRs for the pipeline: {{ workspace_logs_rca_state.cdr.voice }} failed calls and {{ workspace_logs_rca_state.cdr.data }} failed data sessions ({{ workspace_logs_rca_state.cdr.at[11:16] }}).</p>{% endif %}
-      {% if workspace_logs_rca_state.last_run %}<details class="so-connection"><summary><strong>Last run of the pipeline</strong><span>{{ workspace_logs_rca_state.last_run.finished_at }} · exit code {{ workspace_logs_rca_state.last_run.code }}</span></summary><pre class="table-help">{{ workspace_logs_rca_state.last_run.output }}</pre></details>{% endif %}
-      {% if wl.mode != 'off' %}
-      <details class="so-connection logs-rca-results" data-logs-rca-results="source-runs">
-      <summary><strong>Runs Of The Source</strong><span>{{ workspace_logs_rca_source_runs|length }} complete run{{ '' if workspace_logs_rca_source_runs|length == 1 else 's' }}</span></summary>
-      {% if workspace_logs_rca_source_runs %}
-      <div class="table-wrap"><table class="data-table">
-        <thead><tr><th>Run</th><th>Status</th><th>Days</th><th>Campaigns</th><th>Logs RCA rows</th><th>Layer3 rows</th></tr></thead>
-        <tbody>{% for run in workspace_logs_rca_source_runs %}<tr><td>{{ run.run_id }}</td><td>{{ run.status }}</td><td>{{ run.days|join(', ') }}</td><td>{{ run.campaigns|join(', ') }}</td><td>{{ run.summary_rows if run.summary_rows is not none else '' }}</td><td>{{ run.layer3_rows }}</td></tr>{% endfor %}</tbody>
-      </table></div>
-      {% else %}<p class="table-help">No complete run read yet{% if wl.mode == 'remote' %} (they are read at each check, or with Import New Runs Now){% endif %}.</p>{% endif %}
-      </details>
-      {% endif %}
-      <details class="so-connection logs-rca-results" data-logs-rca-results="imported-runs">
-      <summary><strong>Runs Imported</strong><span>{{ workspace_logs_rca_runs|length }} run{{ '' if workspace_logs_rca_runs|length == 1 else 's' }}{% if workspace_logs_rca_runs %} · {{ workspace_logs_rca_runs|sum(attribute='rca_matched') }} matching NQ calls · last {{ (workspace_logs_rca_runs[0].imported_at or '')[:16]|replace('T', ' ') }}{% endif %}</span></summary>
-      {% if workspace_logs_rca_runs %}
-      <div class="table-wrap"><table class="data-table">
-        <thead><tr><th>Run</th><th>Days</th><th>Logs RCA rows</th><th>Matching NQ calls</th><th>Layer3 rows</th><th>Imported</th></tr></thead>
-        <tbody>{% for run in workspace_logs_rca_runs %}<tr><td>{{ run.run_id }}</td><td>{{ (run.days or [])|join(', ') }}</td><td>{{ run.rca_rows }}</td><td>{{ run.rca_matched }}</td><td>{{ run.layer3_rows }}</td><td>{{ (run.imported_at or '')[:16]|replace('T', ' ') }} · {{ run.status }}</td></tr>{% endfor %}</tbody>
-      </table></div>
-      {% else %}<p class="form-note">No run imported yet.</p>{% endif %}
-      </details>
+      </div>
       </details>
       <script>
       // Logs RCA: the cards of the mode chosen, and its Test Connection (remote) or Check (this server).
