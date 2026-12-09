@@ -6546,7 +6546,7 @@ body { padding-top: env(safe-area-inset-top, 0px); padding-right: env(safe-area-
 .rlogic-page .admin-service-actions form { display: contents; }
 .rlogic-page .rlogic-danger { background: #f8e5e3; border-color: rgba(158, 41, 51, 0.3); color: #7d2731; }
 .rlogic-compare-head { display: flex; flex-wrap: wrap; align-items: end; gap: 0.8rem; margin-bottom: 0.8rem; }
-.rlogic-compare-head label { display: grid; gap: 0.25rem; font-weight: 700; min-width: 10rem; }
+.rlogic-compare-head > label { display: grid; gap: 0.25rem; font-weight: 700; min-width: 10rem; }
 .rlogic-arrow { font-size: 1.4rem; padding-bottom: 0.4rem; }
 .rlogic-tabs { display: flex; gap: 0.4rem; margin-bottom: 0.8rem; border-bottom: 1px solid rgba(16, 49, 74, 0.12); }
 .rlogic-tabs button { background: none; color: #4b5d6e; border: 0; border-bottom: 3px solid transparent; border-radius: 0; box-shadow: none; padding: 0.5rem 0.9rem; font-weight: 700; }
@@ -6570,7 +6570,7 @@ body { padding-top: env(safe-area-inset-top, 0px); padding-right: env(safe-area-
 .rlogic-summary span { font-size: 0.8rem; font-weight: 700; color: #4b5d6e; text-transform: uppercase; letter-spacing: 0.04em; }
 .rlogic-draft-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.6rem; }
 .rlogic-start { display: flex; flex-wrap: wrap; align-items: end; gap: 0.7rem; margin-bottom: 0.8rem; }
-.rlogic-start label { display: grid; gap: 0.25rem; font-weight: 700; }
+.rlogic-start > label { display: grid; gap: 0.25rem; font-weight: 700; }
 .rlogic-checks { list-style: none; padding: 0; margin: 0.5rem 0; }
 .rlogic-checks li { padding: 0.2rem 0; }
 .rlogic-checks li.is-ok { color: #1f6f45; }
@@ -6579,7 +6579,7 @@ body { padding-top: env(safe-area-inset-top, 0px); padding-right: env(safe-area-
 .rlogic-browser { display: grid; grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr); gap: 0.8rem; margin-top: 0.8rem; }
 @media (max-width: 900px) { .rlogic-browser { grid-template-columns: minmax(0, 1fr); } }
 .rlogic-files { display: grid; align-content: start; gap: 0.5rem; }
-.rlogic-files label { display: grid; gap: 0.25rem; font-weight: 700; }
+.rlogic-files > label { display: grid; gap: 0.25rem; font-weight: 700; }
 .rlogic-files ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.15rem; max-height: 34rem; overflow: auto; }
 .rlogic-files li button { width: 100%; text-align: left; background: none; color: #10314a; border: 0; box-shadow: none; border-radius: 6px;
   padding: 0.3rem 0.5rem; font: 0.82rem ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
@@ -6624,7 +6624,7 @@ body { padding-top: env(safe-area-inset-top, 0px); padding-right: env(safe-area-
 .rlogic-page [data-rlogic-pane] .form-actions { margin-top: 0.9rem; }
 .rlogic-button-link { display: inline-flex; align-items: center; border-radius: 999px; font-weight: 600; text-decoration: none; font-size: 0.9rem; }
 .rlogic-import { display: flex; flex-wrap: wrap; align-items: end; gap: 0.7rem; margin-top: 1rem; padding-top: 0.9rem; border-top: 1px solid rgba(16, 49, 74, 0.1); }
-.rlogic-import label { display: grid; gap: 0.25rem; font-weight: 700; }
+.rlogic-import > label { display: grid; gap: 0.25rem; font-weight: 700; }
 .rlogic-start input { width: 7.5rem; font-weight: 700; }
 .rlogic-release { display: flex; flex-wrap: wrap; align-items: stretch; justify-content: space-between; gap: 1rem; padding: 1rem 1.2rem;
   border-radius: 16px; border: 1px solid rgba(31, 111, 92, 0.3); border-left: 6px solid #1f6f5c; background: #f2f9f6; }
@@ -6643,4 +6643,4 @@ body { padding-top: env(safe-area-inset-top, 0px); padding-right: env(safe-area-
 .rlogic-dry-run { margin-top: 1rem; padding: 0.9rem 1.1rem; border-radius: 14px; border: 1px solid rgba(47, 111, 179, 0.28); background: #f5f9fd; }
 .rlogic-dry-run-head { display: grid; gap: 0.2rem; }
 .rlogic-dry-run-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 0.8rem; margin-top: 0.7rem; }
-.rlogic-dry-run-controls label { display: grid; gap: 0.25rem; font-weight: 700; min-width: 14rem; }
+.rlogic-dry-run-controls > label { display: grid; gap: 0.25rem; font-weight: 700; min-width: 14rem; }
