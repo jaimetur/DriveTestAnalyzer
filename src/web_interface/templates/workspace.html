@@ -417,7 +417,7 @@
     {% macro compact_dataset_tail(dataset) %}
             <td data-label="Status" data-queue-sort-value="{{ dataset.status_label }}" data-queue-sort-cell="status">
               <div class="queue-progress-cell">
-                <span class="queue-status-pill queue-status-{{ dataset.status }}" data-queue-status-pill>{{ dataset.status_label }}</span>
+                <span class="queue-status-pill queue-status-{{ dataset.status_class or dataset.status }}" data-queue-status-pill{% if dataset.tma_writing %} title="{{ dataset.tma_writing }}"{% endif %}>{{ dataset.status_label }}</span>
                 <div class="progress-shell visual-progress-shell">
                   <div class="progress-bar status-{{ dataset.status }}" data-queue-progress-bar style="width: {{ dataset.progress }}%"></div>
                 </div>

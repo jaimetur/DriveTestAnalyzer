@@ -85,6 +85,16 @@ UE_IP_PATTERN = re.compile(r'([0-9a-fA-F:.]+)\s*\(TCP\)')
 # The CDR columns a test is matched with: those it must have, and those it may have.
 CDR_FIELDS = ('JOIN_ID', 'IMSI', 'Test_End_Time')
 OPTIONAL_CDR_FIELDS = ('Source_IP', 'Test_Start_Time')
+# The columns of each kind of CDR read as those fields: a call is matched by the SIM of its side A and its own times.
+CDR_COLUMNS = {
+    'data': {'JOIN_ID': 'JOIN_ID', 'IMSI': 'IMSI', 'Test_End_Time': 'Test_End_Time', 'Source_IP': 'Source_IP',
+             'Test_Start_Time': 'Test_Start_Time'},
+    'voice': {'JOIN_ID': 'JOIN_ID', 'IMSI': 'IMSI_A', 'Test_End_Time': 'Call_End_Time', 'Test_Start_Time': 'Call_Start_Time'},
+    'speech': {'JOIN_ID': 'JOIN_ID', 'IMSI': 'IMSI_A', 'Test_End_Time': 'Call_End_Time', 'Test_Start_Time': 'Call_Start_Time'},
+}
+# The sources whose fields each kind of CDR takes: the calls (IMS, no UE IP of their own) no PCG report, and every APN
+# of their events (their IMS sessions are theirs).
+KIND_SOURCES = {'data': ('PCG', 'AMF', 'SMF'), 'voice': ('AMF', 'SMF'), 'speech': ('AMF', 'SMF')}
 # The files read in a delivery, and the archives opened in it (at most this deep).
 TEXT_SUFFIXES = {'.csv', '.txt', '.log'}
 ARCHIVE_SUFFIXES = {'.zip', '.7z'}
@@ -906,7 +916,7 @@ def forget_datasets(repository: Any, input_dir: Any = None) -> None:
         for folder in root.iterdir():
             if folder.is_dir() and folder.name.isdigit() and int(folder.name) not in alive:
                 shutil.rmtree(folder, ignore_errors=True)
-        for path in (root / FILLS_FOLDER).glob('*.parquet') if (root / FILLS_FOLDER).is_dir() else ():
+        for path in (root / FILLS_FOLDER).glob('*.*') if (root / FILLS_FOLDER).is_dir() else ():
             if path.stem.isdigit() and int(path.stem) not in alive:
                 path.unlink(missing_ok=True)
     # (The folders of the sources of the TMA Logs deleted; a folder written in the last hour may be of a delivery being
@@ -994,26 +1004,42 @@ def match_tests(tests: pd.DataFrame, records: str, window_seconds: int) -> pd.Da
         return duck.execute(match_sql(records, window_seconds)).df()
 
 
-def records_relation(datasets: list[dict[str, Any]]) -> str:
+def records_relation(datasets: list[dict[str, Any]], where: str = '') -> str:
     """The PCG records of the TMA Logs given (newest first): a time of a UE IP and IMSI in several of them is the newest
-    one."""
+    one. ``where``: only those records (read with the statistics of the files, see tests_filter)."""
     files = [str(item['records_path']) for item in datasets if item.get('records_path')]
     order = 'CASE filename ' + ' '.join(f'WHEN {sql_text(path)} THEN {index}' for index, path in enumerate(files)) + ' END'
     names = ', '.join(sql_text(path) for path in files)
     return (f'SELECT * EXCLUDE (filename) FROM read_parquet([{names}], union_by_name = true, filename = true) '
+            f'{"WHERE " + where if where else ""} '
             f'QUALIFY row_number() OVER (PARTITION BY __ip, __imsi, __time ORDER BY {order}) = 1')
 
 
-def events_relation(datasets: list[dict[str, Any]], source: str) -> str | None:
-    """The AMF or SMF events of the TMA Logs given (an event in several of them counts once)."""
+def events_relation(datasets: list[dict[str, Any]], source: str, where: str = '') -> str | None:
+    """The AMF or SMF events of the TMA Logs given (an event in several of them counts once). ``where``: only those
+    events (read with the statistics of the files, see tests_filter)."""
     files = [str(item['events_paths'][source]) for item in datasets if source in (item.get('events_paths') or {})]
     if not files:
         return None
     names = ', '.join(sql_text(path) for path in files)
+    condition = f' WHERE {where}' if where else ''
     if len(files) == 1:
-        return f'SELECT * FROM read_parquet({names})'
+        return f'SELECT * FROM read_parquet({names}){condition}'
     return (f'SELECT DISTINCT ON (__imsi, __time, __event, __result, node) * FROM read_parquet([{names}], '
-            'union_by_name = true)')
+            f'union_by_name = true){condition}')
+
+
+def tests_filter(tests: pd.DataFrame, before_seconds: int, after_seconds: int) -> str:
+    """The records or events that can be those of the tests (``test_keys``): of their IMSIs, from ``before_seconds``
+    before the first start to ``after_seconds`` after the last end. Written with constants, so DuckDB reads only the
+    row groups of the files (sorted by IMSI and time) that can hold them."""
+    imsis = sorted({str(value) for value in tests['__imsi'] if str(value)})
+    if not imsis or tests['__t'].isna().all():
+        return 'FALSE'
+    first = pd.Timestamp(tests['__start'].min()) - pd.Timedelta(seconds=before_seconds)
+    last = pd.Timestamp(tests['__t'].max()) + pd.Timedelta(seconds=after_seconds)
+    return (f"__imsi IN ({', '.join(sql_text(value) for value in imsis)}) AND __time BETWEEN "
+            f"TIMESTAMP {sql_text(first.strftime('%Y-%m-%d %H:%M:%S'))} AND TIMESTAMP {sql_text(last.strftime('%Y-%m-%d %H:%M:%S'))}")
 
 
 def event_fields_sql(source: str, events: str, apns: Iterable[str] = ()) -> str:
@@ -1039,24 +1065,34 @@ def event_fields_sql(source: str, events: str, apns: Iterable[str] = ()) -> str:
     return (
         f'WITH ev AS (SELECT e.* FROM ({events}) e SEMI JOIN (SELECT DISTINCT __imsi FROM tests) i ON e.__imsi = i.__imsi'
         f'{apn_filter}), '
-        f'inside AS (SELECT t.{key} AS k, e.* FROM tests t JOIN ev e ON e.__imsi = t.__imsi AND '
+        # (Each test in the minutes it lasts and each event in its minute, joined by SIM and minute: an event meets only
+        # the tests of its minute, never every test of its SIM.)
+        f'spans AS (SELECT {key}, __imsi, __start, __t, unnest(range(CAST(floor(epoch(__start - INTERVAL {margin} SECOND) / 60) AS BIGINT), '
+        f'CAST(floor(epoch(__t + INTERVAL {margin} SECOND) / 60) AS BIGINT) + 1)) AS __minute FROM tests), '
+        f'inside AS (SELECT t.{key} AS k, e.* FROM spans t JOIN (SELECT *, CAST(floor(epoch(__time) / 60) AS BIGINT) AS __minute '
+        f'FROM ev) e ON e.__imsi = t.__imsi AND e.__minute = t.__minute AND '
         f'e.__time BETWEEN t.__start - INTERVAL {margin} SECOND AND t.__t + INTERVAL {margin} SECOND), '
-        f'counted AS (SELECT k, {counts}, '
-        f'array_to_string(list_slice(list_distinct(list({failure} ORDER BY __time) FILTER (WHERE __failed)), 1, {FAILURES_LISTED}), '
-        f"' | ') AS {quote(prefix + 'Failures')} FROM inside GROUP BY k), "
+        f'counted AS (SELECT k, {counts} FROM inside GROUP BY k), '
+        # (The failures of a test once each, by the time each first happened, then by name: the same list every time.)
+        f'failed AS (SELECT k, string_agg(failure, \' | \' ORDER BY first_time, failure) AS {quote(prefix + "Failures")} FROM ('
+        f'SELECT k, failure, first_time, row_number() OVER (PARTITION BY k ORDER BY first_time, failure) AS r FROM ('
+        f'SELECT k, {failure} AS failure, min(__time) AS first_time FROM inside WHERE __failed GROUP BY k, failure)) '
+        f'WHERE r <= {FAILURES_LISTED} GROUP BY k), '
         f'kinds AS (SELECT k, string_agg(__event || \' ×\' || n, \' · \' ORDER BY n DESC, __event) AS {quote(prefix + "Event_Types")} '
         f'FROM (SELECT k, __event, COUNT(*) AS n, row_number() OVER (PARTITION BY k ORDER BY COUNT(*) DESC, __event) AS r '
         f'FROM inside GROUP BY k, __event) WHERE r <= {EVENT_TYPES_LISTED} GROUP BY k), '
-        f'state AS (SELECT __imsi, __time, {carried} FROM ev WINDOW w AS (PARTITION BY __imsi ORDER BY __time '
+        f'state AS (SELECT __imsi, __time, {carried} FROM ev WINDOW w AS (PARTITION BY __imsi ORDER BY __time, __event, '
+        f'__result NULLS FIRST, node NULLS FIRST '
         'ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)), '
         f'ended AS (SELECT t.{key} AS k, epoch(t.__t) - epoch(s.__time) AS age, s.* FROM tests t ASOF JOIN state s '
         f'ON t.__imsi = s.__imsi AND t.__t + INTERVAL {margin} SECOND >= s.__time), '
         f'kept AS (SELECT * FROM ended WHERE age <= {int(STATE_WINDOW_SECONDS)}) '
-        f'SELECT COALESCE(c.k, s.k) AS {key}, {totals}, c.{quote(prefix + "Failures")}, '
+        f'SELECT COALESCE(c.k, s.k) AS {key}, {totals}, failed.{quote(prefix + "Failures")}, '
         f'kinds.{quote(prefix + "Event_Types")}, {state_out}, '
         f"strftime(s.__time, '%Y-%m-%d %H:%M:%S.%g') AS {quote(prefix + 'State_Time')}, "
         f'round(GREATEST(s.age, 0), 3) AS {quote(prefix + "State_Age_s")} '
-        'FROM counted c FULL JOIN kept s ON c.k = s.k LEFT JOIN kinds ON kinds.k = COALESCE(c.k, s.k)')
+        'FROM counted c FULL JOIN kept s ON c.k = s.k LEFT JOIN kinds ON kinds.k = COALESCE(c.k, s.k) '
+        'LEFT JOIN failed ON failed.k = COALESCE(c.k, s.k)')
 
 
 def match_events(tests: pd.DataFrame, events: str, source: str, apns: Iterable[str] = ()) -> pd.DataFrame:
@@ -1185,10 +1221,12 @@ def cdr_tests(repository: Any, dataset_id: int, kind: str) -> pd.DataFrame | Non
     from src.modules.cdr.column_names import resolve_column_name
 
     columns = repository.list_dataset_row_columns(int(dataset_id))
-    resolved = {field: resolve_column_name(columns, field) for field in CDR_FIELDS}
+    names = CDR_COLUMNS.get(str(kind).casefold(), CDR_COLUMNS['data'])
+    resolved = {field: resolve_column_name(columns, names[field]) for field in CDR_FIELDS}
     if not all(resolved.values()):
         return None
-    resolved.update({field: column for field in OPTIONAL_CDR_FIELDS if (column := resolve_column_name(columns, field))})
+    resolved.update({field: column for field in OPTIONAL_CDR_FIELDS
+                     if field in names and (column := resolve_column_name(columns, names[field]))})
     frame = cdr_store.read_cdr(repository.db_path, kind, int(dataset_id), list(dict.fromkeys(resolved.values())))
     return pd.DataFrame({field: frame[column] for field, column in resolved.items()})
 
@@ -1203,17 +1241,20 @@ def _sources_of(datasets: list[dict[str, Any]]) -> list[str]:
 
 
 def match_all(tests: pd.DataFrame, datasets: list[dict[str, Any]], window_seconds: int,
-              apns: Iterable[str] = DEFAULT_APNS) -> pd.DataFrame:
-    """Every TMA field of the tests (``test_keys``): PCG, AMF and SMF, of the sources the TMA Logs have."""
-    sources = _sources_of(datasets)
+              apns: Iterable[str] = DEFAULT_APNS, only: Iterable[str] | None = None) -> pd.DataFrame:
+    """Every TMA field of the tests (``test_keys``): PCG, AMF and SMF, of the sources the TMA Logs have (``only``: of
+    those). Only the records and events of the IMSIs and days of the tests are read."""
+    sources = [source for source in _sources_of(datasets) if only is None or source in set(only)]
     result = pd.DataFrame({KEY_COLUMN: pd.Series(dtype='string')})
     if tests.empty or not sources:
         return result
     frames = []
     if 'PCG' in sources:
-        frames.append(match_tests(tests, records_relation(datasets), window_seconds))
+        window = max(int(window_seconds), 0) + 1
+        frames.append(match_tests(tests, records_relation(datasets, tests_filter(tests, window, window)), window_seconds))
     for source in EVENT_SOURCES:
-        relation = events_relation(datasets, source)
+        relation = events_relation(datasets, source, tests_filter(
+            tests, int(STATE_WINDOW_SECONDS) + EVENT_MARGIN_SECONDS + 1, EVENT_MARGIN_SECONDS + 1))
         if source in sources and relation:
             frames.append(match_events(tests, relation, source, apns))
     for frame in frames:
@@ -1247,11 +1288,14 @@ def fill_dataset(repository: Any, dataset_id: int, kind: str, should_stop: Calla
     version = fields_version(datasets, current)
     columns = repository.list_dataset_row_columns(dataset_id)
     existing = [column for column in columns if is_field(column)]
-    sources = _sources_of(datasets)
+    # (The calls take the AMF and SMF fields of their SIM, of every APN; the Data tests, every source.)
+    kind = str(kind).casefold()
+    wanted = KIND_SOURCES.get(kind, KIND_SOURCES['data'])
+    sources = [source for source in _sources_of(datasets) if source in wanted]
     tests = cdr_tests(repository, dataset_id, kind) if sources else None
     keys = test_keys(tests) if tests is not None else pd.DataFrame()
-    matched_frame = (match_all(keys, datasets, current['window_seconds'], current['apns']) if not keys.empty
-                     else pd.DataFrame())
+    matched_frame = (match_all(keys, datasets, current['window_seconds'], current['apns'] if kind == 'data' else (),
+                               only=sources) if not keys.empty else pd.DataFrame())
     if should_stop():
         return -1
     matched = int(len(matched_frame))
@@ -1259,22 +1303,31 @@ def fill_dataset(repository: Any, dataset_id: int, kind: str, should_stop: Calla
         if existing and not cdr_store.change_copy_columns(repository, dataset_id, drop=existing, should_stop=should_stop):
             return -1
     else:
-        path = fill_path(repository.db_path, dataset_id)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with duckdb.connect() as duck:
-            duck.register('fields', matched_frame)
-            duck.execute(f'COPY (SELECT * FROM fields) TO {sql_text(path)} (FORMAT parquet, COMPRESSION zstd)')
         fields = all_fields(sources)
         numeric = numeric_fields(sources)
-        selected = ', '.join([quote(KEY_COLUMN)] + [
-            f'TRY_CAST({quote(name)} AS DOUBLE) AS {quote(name)}' if name in numeric else f'CAST({quote(name)} AS VARCHAR) AS {quote(name)}'
-            for name in fields])
-        sql = f'SELECT {selected} FROM read_parquet({sql_text(path)}) WHERE {quote(KEY_COLUMN)} IN {KEYS_TOKEN}'
-        join_id = resolve_column_name(columns, JOIN_COLUMN)
-        drop = [column for column in existing if column not in set(fields)]
-        if not cdr_store.change_copy_columns(repository, dataset_id, drop=drop, should_stop=should_stop,
-                                             keyed=(sql, join_id, KEY_COLUMN, fields), numeric=numeric):
-            return -1
+        path = fill_path(repository.db_path, dataset_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # The same fields as those its copy has (the same TMA Logs read again…): its copy is not written again.
+        ordered = matched_frame.sort_values(KEY_COLUMN).reset_index(drop=True)
+        digest = hashlib.sha1(json.dumps([fields, str(int(pd.util.hash_pandas_object(ordered.astype('string'), index=False).sum()))])
+                              .encode()).hexdigest()
+        digest_path = path.with_suffix('.digest')
+        unchanged = (set(existing) == set(fields) and digest_path.is_file()
+                     and digest_path.read_text(encoding='utf-8').strip() == digest)
+        if not unchanged:
+            with duckdb.connect() as duck:
+                duck.register('fields', matched_frame)
+                duck.execute(f'COPY (SELECT * FROM fields) TO {sql_text(path)} (FORMAT parquet, COMPRESSION zstd)')
+            selected = ', '.join([quote(KEY_COLUMN)] + [
+                f'TRY_CAST({quote(name)} AS DOUBLE) AS {quote(name)}' if name in numeric else f'CAST({quote(name)} AS VARCHAR) AS {quote(name)}'
+                for name in fields])
+            sql = f'SELECT {selected} FROM read_parquet({sql_text(path)}) WHERE {quote(KEY_COLUMN)} IN {KEYS_TOKEN}'
+            join_id = resolve_column_name(columns, JOIN_COLUMN)
+            drop = [column for column in existing if column not in set(fields)]
+            if not cdr_store.change_copy_columns(repository, dataset_id, drop=drop, should_stop=should_stop,
+                                                 keyed=(sql, join_id, KEY_COLUMN, fields), numeric=numeric):
+                return -1
+            digest_path.write_text(digest, encoding='utf-8')
     _record_fill(repository, dataset_id, version, cdr['revision'], len(keys), matched, [item['id'] for item in datasets])
     return matched
 

@@ -4237,6 +4237,12 @@ def serialize_dataset_row(row) -> dict[str, Any]:
     if tma_logs.is_kind(item.get('dataset_kind')):
         # The rows, records, SIMs and dates of the TMA Logs.
         item['tma'] = tma_logs.dataset_summary(item)
+        # Read, but its fields still being written in the CDRs: not Processed until the last CDR has them.
+        writing = tma_logs.fill_tasks(repository.db_path) if item.get('status') == 'ready' and repository is not None else []
+        if writing:
+            item['status_label'] = 'Read · writing TMA fields'
+            item['status_class'] = 'processing'
+            item['tma_writing'] = writing[0]['detail']
     if so_logs.is_kind(item.get('dataset_kind')):
         # The seconds, CDR tests and connection of the radio logs of Smart Orchestrator.
         item['so'] = so_logs.dataset_summary(item)
@@ -4654,9 +4660,11 @@ def queue_map_area_fill(task_repository: Repository) -> None:
 
 
 def queue_tma_logs_fill(task_repository: Repository) -> None:
-    """Write the TMA fields in the CDRs whose fields are not those of the current TMA Logs (in the background)."""
+    """Write the TMA fields in the CDRs whose fields are not those of the current TMA Logs (in the background). Before
+    the Saved Scorings calculated again (phases 4 and 5): each CDR written makes those of its Saved Scorings outdated, so
+    every CDR is written first and each Saved Scoring is calculated once, after the last."""
     try:
-        tma_logs.queue_fill(task_repository, lambda run: _submit_workspace_job(task_repository, run, phase=6),
+        tma_logs.queue_fill(task_repository, lambda run: _submit_workspace_job(task_repository, run, phase=3),
                             APP_SHUTTING_DOWN.is_set)
     except RuntimeError:  # The scheduler is shutting down.
         pass

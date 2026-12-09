@@ -12774,7 +12774,9 @@ if (queueNode) {
     if (size) { size.textContent = dataset.size_mb_label || '0.00 MB'; size.dataset.queueSortValue = String(dataset.size_bytes || 0); }
     if (statusPill) {
       statusPill.textContent = dataset.status_label || dataset.status || 'Queued';
-      statusPill.className = `queue-status-pill queue-status-${dataset.status}`;
+      // (A dataset read whose work goes on, such as TMA Logs writing its fields in the CDRs, looks in progress.)
+      statusPill.className = `queue-status-pill queue-status-${dataset.status_class || dataset.status}`;
+      statusPill.title = dataset.tma_writing || '';
     }
     row.dataset.queueStatus = dataset.status || '';
     const statusCell = row.querySelector('[data-queue-sort-cell="status"]');

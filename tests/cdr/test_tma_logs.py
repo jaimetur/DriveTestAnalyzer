@@ -279,6 +279,33 @@ def test_each_cdr_test_takes_the_amf_and_smf_events_of_its_sim_and_its_state_at_
     assert events['in_test'].tolist() == [False, True, True, True, True, False] and events['failed'].sum() == 3
 
 
+def test_a_voice_cdr_takes_the_amf_and_smf_events_of_its_calls_and_unchanged_fields_are_not_written_again(client, tmp_path, monkeypatch):
+    delivery_zip(tmp_path)
+    source = tmp_path / 'voice.csv'
+    source.write_text('test source', encoding='utf-8')
+    rows = pd.DataFrame({
+        'JOIN_ID': ['0xCC01'], 'Operator': ['Vodafone UK'], 'IMSI_A': [float(SIM)], 'Call_Status': ['Completed'],
+        'Call_Start_Time': ['1.9.2026 15:19:00.000'], 'Call_End_Time': ['1.9.2026 15:19:30.000'], 'Campaign': ['UK_Q3_2026'],
+    })
+    cdr, _created = core.repository.add_dataset('voice.csv', str(source), 'super')
+    core.repository.replace_dataset_rows(cdr, rows)
+    core.repository.update_dataset_profile(cdr, status='ready', progress=100, dataset_kind='voice', nr_mode='NSA',
+                                           row_count=len(rows), column_count=len(rows.columns), processed_at=local_now_iso())
+    core.repository.set_workspace_state(cdr_store.ONLY_COPIES_STATE_KEY, '1')
+    repository = core.Repository(core.active_workspace.database_path, global_db_path=core.repository.global_db_path)
+    cdr_store.start_store_sync(repository, lambda run: run(), lambda: cdr_store.included_cdrs(repository))
+    assert tma_logs.fill_dataset(core.repository, cdr, 'voice') == 1
+    columns = core.repository.list_dataset_row_columns(cdr)
+    # The calls take the AMF and SMF fields (every APN: the IMS bearer is theirs), never those of the PCG.
+    assert 'TMA_AMF_Events' in columns and not any(column.startswith('TMA_PCG_') for column in columns)
+    call = cdr_store.read_cdr(core.repository.db_path, 'voice', cdr, ['TMA_AMF_Events', 'TMA_AMF_Failed_Events']).iloc[0]
+    assert (call['TMA_AMF_Events'], call['TMA_AMF_Failed_Events']) == (3, 2)
+    # Written again with the same fields, its copy is left as it is.
+    writes = []
+    monkeypatch.setattr(cdr_store, 'change_copy_columns', lambda *args, **kwargs: writes.append(args) or True)
+    assert tma_logs.fill_dataset(core.repository, cdr, 'voice') == 1 and writes == []
+
+
 def test_e2e_analysis_shows_the_sources_of_tma(client, tmp_path):
     delivery_zip(tmp_path)
     cdr = add_data_cdr(tmp_path)
