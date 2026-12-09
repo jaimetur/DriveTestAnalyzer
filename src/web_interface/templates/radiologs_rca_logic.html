@@ -30,11 +30,11 @@
             <td>{{ (item.published_at or '')[:16]|replace('T', ' ') or '–' }}</td>
             <td class="table-help">{{ item.note or ('Version of the package' if item.in_image else '') }}</td>
             <td class="table-help">{{ (used_by.get(item.name) or [])|join(', ') or '–' }}</td>
-            <td class="rlogic-actions">
+            <td><div class="rlogic-actions">
               <button type="button" class="admin-secondary-button" data-rlogic-browse="{{ item.name }}">Browse</button>
               {% if not loop.last %}<button type="button" class="admin-secondary-button" data-rlogic-diff-old="{{ versions[loop.index].name }}" data-rlogic-diff-new="{{ item.name }}">Changes From {{ versions[loop.index].name }}</button>{% endif %}
               <a class="admin-secondary-button rlogic-button-link" href="/radiologs-rca/logic/version/{{ item.name }}.zip" download>Download</a>
-            </td>
+            </div></td>
           </tr>
         {% endfor %}
         </tbody>

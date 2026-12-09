@@ -23,7 +23,8 @@
 {#- The page of the RCA logic of RadioLogs RCA: for the admins and the editors of the RCA logic (whatever their role). The
     configuration pages each user sees: those of the configuration roles, and that one. -#}
 {%- set rca_logic_page = ('/radiologs-rca/logic', 'RadioLogs RCA Logic', [('versions', 'Versions', false, 'book'),
-    ('compare', 'Compare Two Versions', false, 'search'), ('editor', 'Edit The RCA Logic', false, 'function')]) -%}
+    ('editor', 'Edit The RCA Logic', false, 'function'), ('compare', 'Compare Two Versions', false, 'search')]
+    + ([('settings', 'Editors', false, 'sliders')] if user is defined and user and user.role == 'super-admin' else [])) -%}
 {%- set shown_config_pages = (config_pages if user is defined and user and user.role in ['user-editor', 'admin', 'super-admin'] else [])
     + ([rca_logic_page] if user is defined and user and (user.role in ['admin', 'super-admin'] or radiologs_rca_logic_editor) else []) -%}
 {#- Every module of the application with its sections and their parts, the module of the page open: the Modules & Sections
