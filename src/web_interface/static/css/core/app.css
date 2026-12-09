@@ -6608,3 +6608,15 @@ body { padding-top: env(safe-area-inset-top, 0px); padding-right: env(safe-area-
 .tok-decorator { color: #2f6fb3; }
 .tok-name { color: #24538a; font-weight: 700; }
 .rlogic-publish { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid rgba(16, 49, 74, 0.12); }
+/* The card of the RCA logic in the RadioLogs RCA panel: its version and a button to its editor, always in sight. */
+.rlogic-card { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.9rem 1.4rem; margin: 1rem 0;
+  padding: 1rem 1.2rem; border-radius: 16px; border: 1px solid rgba(31, 111, 92, 0.3); border-left: 6px solid #1f6f5c;
+  background: linear-gradient(135deg, #eef7f3, #f7fbf9); }
+.rlogic-card-text { display: grid; gap: 0.2rem; min-width: 16rem; flex: 1; }
+.rlogic-card-text .eyebrow { margin: 0; }
+.rlogic-card-text strong { font-size: 1.05rem; color: #10314a; }
+.rlogic-card-text span { color: #4b5d6e; font-size: 0.9rem; }
+.rlogic-card-button { display: inline-flex; align-items: center; gap: 0.55rem; padding: 0.75rem 1.3rem; border-radius: 999px; background: #1f6f5c;
+  color: #fff; font-weight: 800; text-decoration: none; box-shadow: 0 6px 16px rgba(31, 111, 92, 0.28); white-space: nowrap; }
+.rlogic-card-button:hover { background: #175847; color: #fff; }
+.rlogic-card-button svg { width: 1.2rem; height: 1.2rem; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }

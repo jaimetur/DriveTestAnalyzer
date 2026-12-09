@@ -771,7 +771,15 @@
         <li><strong>In this server:</strong> the tool runs the RadioLogs RCA package {{ radiologs_rca_package_version }} for this workspace: it takes the failed calls from the CDRs of this workspace (its chosen campaigns), downloads the logs they need from the server below, processes each day (the oldest first) and imports the results. The pipelines of the workspaces run one at a time, one day each in turn, and only one day of logs is on the disk at a time.</li>
         <li><strong>Passwords:</strong> stored encrypted with a key of this server and never shown; leave a password empty to keep the saved one. A workspace moved to another server needs its passwords again there.</li>
       </ul>
-      <p class="rlogic-link"><a href="/radiologs-rca/logic">RCA Logic →</a> <span class="table-help">the versions of the RCA logic (V1.1, V1.2…): see their code, compare their results{% if user and user.role == 'super-admin' %} and edit them{% endif %}.</span></p>
+      {# The RCA logic of RadioLogs RCA: its versions, compared and edited (a card of its own, always in sight). #}
+      <div class="rlogic-card">
+        <div class="rlogic-card-text">
+          <p class="eyebrow">RCA Logic</p>
+          <strong>Version run by this workspace: {{ (wl.logic_version or 'latest')|replace('latest', 'Latest') }}{% if (wl.logic_version or 'latest') == 'latest' and radiologs_rca_logic_versions %} ({{ radiologs_rca_logic_versions[0].name }}){% endif %}</strong>
+          <span>{{ radiologs_rca_logic_versions|length }} versions ({{ radiologs_rca_logic_versions|map(attribute='name')|join(', ') }}): see their code, compare their results on the days processed and edit them.</span>
+        </div>
+        <a class="rlogic-card-button" href="/radiologs-rca/logic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6 2 12l6 6M16 6l6 6-6 6M14 4l-4 16"/></svg>Open RCA Logic Editor</a>
+      </div>
       {% if workspace_radiologs_rca_state.error %}<p class="alert" role="alert">Last problem: {{ workspace_radiologs_rca_state.error }}</p>{% endif %}
       {% if radiologs_rca_notice %}<div class="alert alert-success">{{ radiologs_rca_notice }}</div>{% endif %}
       {% if radiologs_rca_error %}<div class="alert alert-error">{{ radiologs_rca_error }}</div>{% endif %}
