@@ -12439,6 +12439,18 @@ if (queueNode) {
     sunday.setUTCDate(monday.getUTCDate() + 6);
     return {key: isoWeek(day), label: isoWeek(day), detail: `${shortDay(monday)} – ${shortDay(sunday)}`};
   };
+  // The campaigns of the Final CDRs (and their Flex CDRs), which have no weeks or days, show the days of their calls:
+  // from the first call of their CDRs to the last one (the year too when the range spans two years).
+  const campaignDateRange = (rows) => {
+    const firsts = rows.map((row) => row.dataset.cdrFirstDate || row.dataset.cdrLastDate || '').filter((day) => DAY_PATTERN.test(day));
+    const lasts = rows.map((row) => row.dataset.cdrLastDate || '').filter((day) => DAY_PATTERN.test(day));
+    if (!firsts.length || !lasts.length) return '';
+    const first = utcDay(firsts.sort()[0]);
+    const last = utcDay(lasts.sort().at(-1));
+    const withYear = first.getUTCFullYear() !== last.getUTCFullYear();
+    const format = (day) => (withYear ? `${shortDay(day)} ${day.getUTCFullYear()}` : shortDay(day));
+    return `${format(first)} – ${format(last)}`;
+  };
   // Each group folds: the latest campaign of each table (Final, Weekly, Daily and their Flex CDRs) opens unfolded,
   // the older ones and the CDRs without a campaign folded, and within it only its latest week or day unfolded; a group
   // the user folds or unfolds stays so in this tab (sessionStorage, per table), also after a sort, a filter or a reload.
@@ -12546,6 +12558,7 @@ if (queueNode) {
     keys.forEach((key) => {
       body.append(buildGroupHeader(body, {
         level: 1, foldKey: key, label: key || 'No campaign', empty: !key, columns, folds, collapsed: key !== latest,
+        detail: periodKind ? '' : campaignDateRange(groups.get(key)),
         title: 'Fold or unfold the CDRs of this campaign',
       }));
       if (!periodKind) {

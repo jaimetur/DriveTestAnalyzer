@@ -163,7 +163,7 @@ Every CDR shows its **Campaign** right after its name in the CDR tables, as `YYY
 
 The Final, Weekly and Daily CDR cards show beside their icon their number of campaigns, CDRs and size. Their tables are grouped by campaign (newest first, CDRs without a campaign last under **No campaign**), each group with its number of CDRs and the MB of their source files; a CDR whose campaign changes moves to its group at once.
 
-- **Weeks and days:** within each campaign, Weekly CDRs are grouped by the ISO week of their last call (`2026-W37`, with its Monday to Sunday dates) and Daily CDRs by the day of their last call (`2026-09-09`, with its weekday), newest first; a CDR without calls read yet goes under **No week** or **No day**.
+- **Weeks and days:** within each campaign, Weekly CDRs are grouped by the ISO week of their last call (`2026-W37`, with its Monday to Sunday dates) and Daily CDRs by the day of their last call (`2026-09-09`, with its weekday), newest first; a CDR without calls read yet goes under **No week** or **No day**. The Final CDRs and the Flex CDRs, without weeks or days, show beside each campaign the dates of its calls, from the first call of its CDRs to the last one (`11 Nov – 05 Dec`).
 - **Folding:** each group folds from its header; every table (Flex CDRs included) opens with only its latest campaign unfolded and, within it, its latest week or day, and a group you fold or unfold stays so while the browser tab is open.
 - **Sorting:** by Campaign, then NR Mode, then CDR Type; any column header sorts the CDRs within each group instead.
 
