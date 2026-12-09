@@ -37,7 +37,7 @@ EXPORT_PANELS: tuple[tuple[str, str, tuple[tuple[str, str, str], ...]], ...] = (
     ('tables', 'Scoring Tables', (
         ('summary', 'Category table', ALL_OPERATORS),
         ('breakdown', 'Breakdown table', ALL_OPERATORS),
-        ('campaign_comparison', 'Campaign comparison (two latest campaigns)', FOCUS_OPERATORS))),
+        ('campaign_comparison', 'Campaign comparison (two latest campaigns, one Δ or split by environment)', FOCUS_OPERATORS))),
     ('geographical_areas', 'Country Areas', (
         ('chart', 'Scoring of each operator in each area (one chart, the latest campaign)', ALL_OPERATORS),
         ('cards', 'Scoring Nationwide and per City / Cluster / Region cards', ALL_OPERATORS),

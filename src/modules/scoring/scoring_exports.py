@@ -3033,8 +3033,11 @@ def _add_insight_slides(presentation, views: dict, environment: str, scoring: st
         comparison_base = panel_operators('tables', 'campaign_comparison')
         comparisons = [item for item in items.get('campaign_comparisons', [])
                        if comparison_base(item['operator'], item.get('label'))]
+        # Split by environment (All Environments only) when the page or the content options ask for it (ticket #236).
+        split = bool(views.get('_comparison_split')) or _option(options, 'tables', 'campaign_comparison_split', default=False)
         add_campaign_comparison_slides(presentation, comparisons, scoring_label=label,
-                                       subtitle=subtitle, new_slide=_slide, scope=scope)
+                                       subtitle=subtitle, new_slide=_slide, scope=scope, split_by_environment=split,
+                                       environment_labels=environment_labels)
 
 
 def _add_scoring_block(presentation, job: dict[str, Any], result: dict[str, Any],
@@ -3101,6 +3104,8 @@ def _add_scoring_block(presentation, job: dict[str, Any], result: dict[str, Any]
     views['_campaigns'] = [str(value) for value in result.get('campaigns') or [] if str(value).strip()]
     # The KPI order of the GAP tables and the KPI GAP Profile chosen on the page (see order_gap_kpi_rows).
     views['_gap_kpi_order'] = job.get('_gap_kpi_order') or 'category'
+    # The Campaign Comparison of All Environments split by environment, as the page showed it (ticket #236).
+    views['_comparison_split'] = bool(job.get('_comparison_split'))
     views['_panel_operators'] = panel_operators
     boundary_cache: dict[str, dict] = {}
 
@@ -3437,7 +3442,7 @@ def _every_option(show_gap_values: bool) -> dict:
     from src.modules.scoring.scoring_reports import _OPTION_DEFAULTS
     options = {'enabled': True, 'environments': 'split',
                **{group: {name: True for name in _OPTION_DEFAULTS[group]} for group in _OPTION_GROUPS}}
-    options['tables'].update({'kpi_values': False, 'gap_values': show_gap_values})
+    options['tables'].update({'kpi_values': False, 'gap_values': show_gap_values, 'campaign_comparison_split': False})
     return options
 
 

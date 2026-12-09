@@ -22425,8 +22425,9 @@ def _saved_scoring_result_key(task_repository: Repository, saved_scoring: dict[s
             *([json.dumps(shown, sort_keys=True)] if shown else []))
 
 
-# The version of the results kept as served: another one builds them again (2: Saved Filters renamed Saved Scorings).
-SCORING_RESULTS_VERSION = 2
+# The version of the results kept as served: another one builds them again (2: Saved Filters renamed Saved Scorings;
+# 3: the Campaign Comparison of All Environments with the points of each environment, ticket #236).
+SCORING_RESULTS_VERSION = 3
 
 
 def _saved_scoring_result_file(task_repository: Repository, key: tuple) -> Path:
@@ -23061,6 +23062,7 @@ def scoring_saved_scoring_export(
     nr_layout: str | None = None,
     nr_charts: str | None = None,
     gap_kpi_order: str | None = None,
+    comparison_split: str | None = None,
     user: SessionUser = Depends(current_user),
 ) -> Response:
     if table_mode is not None and table_mode not in {'expanded', 'summary'}:
@@ -23069,6 +23071,9 @@ def scoring_saved_scoring_export(
     from src.modules.scoring.scoring_views import GAP_KPI_ORDERS
     if gap_kpi_order is not None and gap_kpi_order not in GAP_KPI_ORDERS:
         raise HTTPException(status_code=400, detail='The KPI order must be category or all.')
+    # The Campaign Comparison of All Environments as the page shows it: one Δ or split by environment (ticket #236).
+    if comparison_split is not None and comparison_split not in {'none', 'environment'}:
+        raise HTTPException(status_code=400, detail='The Campaign Comparison split must be none or environment.')
     # NSA vs SA: each NR Mode on its own, as the results of the page show it (see scoring_exports.export_scoring_report).
     from src.modules.scoring.scoring_reports import NR_CHARTS, NR_LAYOUTS
     if (nr_layout is not None and nr_layout not in NR_LAYOUTS) or (nr_charts is not None and nr_charts not in NR_CHARTS):
@@ -23119,6 +23124,7 @@ def scoring_saved_scoring_export(
             **({'all_operators': True} if export_kind in {'ppt', 'word'} and all_operators else {}),
             **({'nr_layout': nr_layout, 'nr_charts': nr_charts or 'same'} if export_kind in {'ppt', 'word'} and nr_layout else {}),
             **({'gap_kpi_order': gap_kpi_order} if export_kind in {'ppt', 'word'} and gap_kpi_order else {}),
+            **({'comparison_split': comparison_split} if export_kind in {'ppt', 'word'} and comparison_split else {}),
         }))
         return response
     from src.modules.scoring.scoring_views import normalize_result_gaps
@@ -23217,6 +23223,7 @@ def scoring_saved_scoring_export(
             export_job = _scoring_export_job_with_catalogue_defaults(task_repository, saved_scoring)
             export_job['_operator_choices'] = operator_choices
             export_job['_gap_kpi_order'] = gap_kpi_order or 'category'
+            export_job['_comparison_split'] = comparison_split == 'environment'
             # The panels the workspace exports and their operators; every operator in the Focus Operators panels when
             # the export dialog asks for it.
             export_job['_export_panels'] = load_export_panels(task_repository)

@@ -4032,7 +4032,9 @@
       link.setAttribute('aria-disabled', String(!enabled));
       link.tabIndex = enabled ? 0 : -1;
       const query = `table_mode=${encodeURIComponent(selectedTableMode())}&gap_layout=${encodeURIComponent(selectedGapLayout())}&environment=${encodeURIComponent(selectedEnvironment || 'all')}`
-        + (kind === 'ppt' ? `&gap_kpi_order=${encodeURIComponent(gapKpiOrder)}` : '');
+        + (kind === 'ppt' ? `&gap_kpi_order=${encodeURIComponent(gapKpiOrder)}` : '')
+        // The Campaign Comparison split by environment as the page shows it (ticket #236).
+        + (kind === 'ppt' && insightSelections.get('campaign-comparison-split') === 'environment' ? '&comparison_split=environment' : '');
       const gapOption = kind === 'ppt' ? `&show_gap_values=${showGapValues() ? 'true' : 'false'}&theme=${encodeURIComponent(activeTheme?.id || 'netcheck')}` : '';
       // CSV files carry the selected scoring; PowerPoint and Word carry both scorings.
       const scoringOption = kind !== 'ppt' && typeof effectiveScoring === 'function'
@@ -11759,6 +11761,23 @@
     const comparison = {previous_campaign: campaigns[baseline], latest_campaign: campaigns[target],
       previous_methodology: chosen.methodologies?.[baseline], latest_methodology: chosen.methodologies?.[target],
       ...campaignComparisonRows(chosen, baseline, target)};
+    // All Environments can be split by environment (ticket #236): the Δ Points of each environment beside the total.
+    const environments = Array.isArray(chosen.environments) && comparison.environment_deltas
+      ? chosen.environments.filter(name => name in comparison.environment_deltas) : [];
+    let splitWrapper = null;
+    let splitByEnvironment = false;
+    if (environments.length > 1) {
+      const {wrapper, value} = insightSelect('campaign-comparison-split', [['none', 'None'], ['environment', 'Environment']],
+        'Split by', 'none');
+      splitWrapper = wrapper;
+      splitByEnvironment = value === 'environment';
+    }
+    if (splitByEnvironment) {
+      renderCampaignComparisonSplit(section, heading, [operatorControl, groupWrapper, baselineWrapper, targetWrapper, splitWrapper],
+        comparison, environments);
+      pane.append(section);
+      return;
+    }
     const scale = Math.max(0, ...comparison.rows.map(row => Math.abs(Number(row.delta) || 0)));
     const deltaCell = delta => {
       const cell = {text: insightNumber(delta, 2), className: 'scoring-insight-number scoring-insight-delta'};
@@ -11803,9 +11822,67 @@
     if (note) body.append(insightParagraph('scoring-insight-note', note));
     const controls = document.createElement('div');
     controls.className = 'scoring-loss-controls';
-    controls.append(...[operatorControl, groupWrapper, baselineWrapper, targetWrapper].filter(Boolean));
+    controls.append(...[operatorControl, groupWrapper, baselineWrapper, targetWrapper, splitWrapper].filter(Boolean));
     section.append(heading, controls, body);
     pane.append(section);
+  }
+
+  // The Campaign Comparison split by environment: per KPI, the Δ Points of each environment (as it counts in All
+  // Environments, so they add up) and the total Δ, each on the red–green scale of the Δ Points; the points of both
+  // campaigns in each environment show on hover. The total row gives the Scoring Points Gap of each environment and of All Environments.
+  function renderCampaignComparisonSplit(section, heading, controlWrappers, comparison, environments) {
+    const scale = Math.max(0, ...comparison.rows.flatMap(row => [row.delta,
+      ...environments.map(name => row.environments?.[name]?.delta)]).map(value => Math.abs(Number(value) || 0)));
+    const points = value => (value === null || value === undefined ? '—' : insightNumber(value, 2));
+    const deltaCell = (delta, total = false) => {
+      const cell = {text: insightNumber(delta, 2), className: `scoring-insight-number${total ? ' scoring-insight-delta' : ''}`};
+      if (delta === null || delta === undefined || !scale || !delta) return cell;
+      cell.style = {background: rgbaOf(delta < 0 ? insightLossColor : insightGainColor, Math.min(1, Math.abs(delta) / scale) * .75)};
+      return cell;
+    };
+    const environmentCell = (row, name) => {
+      const part = row.environments?.[name] || {};
+      if (row.in_category) {
+        return {text: '—', className: 'scoring-insight-number is-muted',
+          title: `${comparison.previous_campaign}: ${points(part.previous_points)} · ${comparison.latest_campaign}: ${points(part.latest_points)} points`};
+      }
+      const cell = deltaCell(part.delta ?? null);
+      cell.title = `${environmentLabel(name)} · ${comparison.previous_campaign}: ${points(part.previous_points)} points · `
+        + `${comparison.latest_campaign}: ${points(part.latest_points)} points`;
+      return cell;
+    };
+    const totalCell = row => {
+      if (row.in_category) return {text: '—', className: 'scoring-insight-number is-muted'};
+      const cell = deltaCell(row.delta, true);
+      cell.title = `${comparison.previous_campaign}: ${points(row.previous_points)} points · ${comparison.latest_campaign}: ${points(row.latest_points)} points`;
+      return cell;
+    };
+    const tableRows = comparison.rows.map(row => {
+      if (row.kind === 'category') {
+        return [{text: row.service.toUpperCase(), className: 'scoring-insight-group'},
+          {text: row.category || '', className: 'scoring-insight-group'},
+          {text: `${row.kpi} · methodology changed`, className: 'scoring-insight-group',
+            title: 'The methodology of this category changed between the two campaigns: its KPIs are compared together.'},
+          ...environments.map(name => environmentCell(row, name)), totalCell(row)];
+      }
+      return [row.service.toUpperCase(), row.category || '',
+        row.in_category ? {text: row.kpi, className: 'scoring-insight-kpi'} : row.kpi,
+        ...environments.map(name => environmentCell(row, name)), totalCell(row)];
+    });
+    const total = [insightTotalLabel('Scoring Points Gap', 3),
+      ...environments.map(name => insightTotalCell(comparison.environment_deltas?.[name], {signed: true})),
+      insightTotalCell(comparison.total_delta, {signed: true})];
+    const table = insightTable(['Service', 'Category', 'KPI', ...environments.map(name => `Δ ${environmentLabel(name)}`), 'Δ Points'],
+      tableRows, {total});
+    const body = document.createElement('div');
+    body.className = 'scoring-insight-compare';
+    body.append(table);
+    const note = campaignComparisonNote(comparison);
+    if (note) body.append(insightParagraph('scoring-insight-note', note));
+    const controls = document.createElement('div');
+    controls.className = 'scoring-loss-controls';
+    controls.append(...controlWrappers.filter(Boolean));
+    section.append(heading, controls, body);
   }
 
   // The rows of a Campaign Comparison between two of its campaigns (by position), as comparison_rows builds them
@@ -11813,7 +11890,8 @@
   // those of the baseline. A category whose methodology changed between them (a KPI added, removed or with other
   // maximum points) is compared as a whole: a category row with the points of all its KPIs and their Δ, followed by
   // its KPIs without a Δ of their own. From the largest loss (those without a Δ last); the Scoring Points Gap adds
-  // up the Δ shown.
+  // up the Δ shown. All Environments also gives each row its points and Δ per environment (environments) and the
+  // Scoring Points Gap of each environment (environment_deltas), which add up to those of All Environments.
   function campaignComparisonRows(comparison, baseline, target) {
     if (!Array.isArray(comparison.kpis) || !Array.isArray(comparison.campaigns)) {
       return {rows: comparison.rows || [], total_delta: comparison.total_delta,
@@ -11821,6 +11899,13 @@
     }
     const sameMaximum = 1e-6;
     const maximum = (kpi, index) => (Array.isArray(kpi.max_points) ? Number(kpi.max_points[index]) || 0 : 0);
+    const environmentCell = (kpi, index) => (Array.isArray(kpi.environment_values) ? kpi.environment_values[index] : null) || {};
+    const names = [...new Set(comparison.kpis.flatMap(kpi => [baseline, target].flatMap(index => Object.keys(environmentCell(kpi, index)))))];
+    const split = (before, after) => Object.fromEntries(names.map(name => {
+      const previous = before[name]?.points ?? null, latest = after[name]?.points ?? null;
+      return [name, {previous_points: previous, latest_points: latest,
+        delta: previous !== null && latest !== null ? latest - previous : null}];
+    }));
     const keyOf = kpi => JSON.stringify([kpi.service || '', kpi.category || '']);
     const categories = new Map();
     for (const kpi of comparison.kpis) {
@@ -11842,6 +11927,7 @@
         latest_value: after.value ?? null, latest_points: afterPoints,
         delta: beforePoints !== null && afterPoints !== null ? afterPoints - beforePoints : null,
       };
+      if (names.length) row.environments = split(environmentCell(kpi, baseline), environmentCell(kpi, target));
       if (grouped.has(keyOf(kpi))) grouped.get(keyOf(kpi)).push({...row, delta: null, in_category: true});
       else items.push({delta: row.delta, rows: [row]});
     }
@@ -11857,16 +11943,32 @@
       const before = categoryPoints(members, 'previous_points', baseline, key);
       const after = categoryPoints(members, 'latest_points', target, key);
       const delta = before !== null && after !== null ? after - before : null;
-      items.push({delta, rows: [{
+      const row = {
         kind: 'category', kpi_code: null, kpi: category, category, service, previous_value: null,
         previous_points: before, latest_value: null, latest_points: after, delta,
-      }, ...members]});
+      };
+      // Each environment as the category: the points of all its KPIs in each campaign.
+      if (names.length) {
+        row.environments = Object.fromEntries(names.map(name => {
+          const [previous, latest] = ['previous_points', 'latest_points'].map(field => {
+            const points = members.map(member => member.environments[name][field]).filter(value => value !== null);
+            return points.length ? points.reduce((sum, value) => sum + value, 0) : null;
+          });
+          return [name, {previous_points: previous, latest_points: latest,
+            delta: previous !== null && latest !== null ? latest - previous : null}];
+        }));
+      }
+      items.push({delta, rows: [row, ...members]});
     }
     items.sort((left, right) => (left.delta === null) - (right.delta === null) || (left.delta ?? 0) - (right.delta ?? 0));
+    const rows = items.flatMap(item => item.rows);
     return {
-      rows: items.flatMap(item => item.rows),
+      rows,
       total_delta: items.reduce((sum, item) => sum + (item.delta ?? 0), 0),
       changed_categories: [...grouped].filter(([, members]) => members.length).map(([key]) => JSON.parse(key)[1]),
+      ...(names.length ? {environment_deltas: Object.fromEntries(names.map(name => [name, rows
+        .filter(row => !row.in_category && row.delta !== null && row.environments[name].delta !== null)
+        .reduce((sum, row) => sum + row.environments[name].delta, 0)]))} : {}),
     };
   }
 

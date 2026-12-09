@@ -51,7 +51,9 @@ _OPTION_DEFAULTS = {
                 'scope': True},
     'charts': {'service': True, 'category': True, 'breakdown': True},
     'tables': {'summary': True, 'breakdown': True, 'kpi_values': False, 'gap_values': False,
-               'campaign_comparison': True},
+               'campaign_comparison': True,
+               # The Campaign Comparison of All Environments split by environment (ticket #236): off by default.
+               'campaign_comparison_split': False},
     'geographical_areas': {'chart': True, 'cards': True, 'ranking': True, 'versus': True},
     # The Scoring Trends: the scoring trend and the National & Geographical Areas Trends.
     'trends': {'trend': True, 'areas': True},

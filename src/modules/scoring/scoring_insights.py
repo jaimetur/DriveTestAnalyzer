@@ -47,7 +47,10 @@ def build_scoring_insights(score_tables: list[dict[str, Any]], configuration: di
         insights['location_cards'].extend(_national_cards(summaries, levels, environment) if national_cards
                                           else _location_cards(summaries, levels, environment, location_minimum))
         insights['campaign_trends'].extend(_campaign_trends(summaries, levels, environment))
-        insights['campaign_comparisons'].extend(_campaign_comparisons(scopes, levels, environment, methodology_names))
+        insights['campaign_comparisons'].extend(_campaign_comparisons(
+            scopes, levels, environment, methodology_names,
+            environment_order=list(dict.fromkeys([*(((configuration.get('scope') or {}).get('environments')) or {}),
+                                                  *environments]))))
         insights['kpi_gap_profiles'].extend(_kpi_gap_profiles(scopes, environment))
         insights['standings'].extend(_standings(scopes, levels, environment))
         insights['position_matrices'].extend(_position_matrices(scopes, levels, environment))
@@ -456,10 +459,15 @@ def _methodology_names(result: dict[str, Any] | None) -> dict[str, str]:
 
 
 def _campaign_comparisons(scopes: dict[tuple, dict[str, dict[str, Any]]], levels: list[str],
-                          environment: str, methodology_names: dict[str, str] | None = None) -> list[dict[str, Any]]:
+                          environment: str, methodology_names: dict[str, str] | None = None, *,
+                          environment_order: list[str] | None = None) -> list[dict[str, Any]]:
     """Each operator's KPI points in the two latest campaigns of every group, latest minus previous (see
     comparison_rows), plus the KPI values, points and maximum points of every campaign of the group (campaigns and
-    kpis) and the methodology of each campaign, so any two of them can be compared."""
+    kpis) and the methodology of each campaign, so any two of them can be compared.
+
+    All Environments also gives, per KPI and campaign, the value and points of each environment (``environment_values``,
+    the points in All Environments points, so the environments add up to the KPI) and the environments in their order
+    (``environments``): the comparison can be split by environment (ticket #236)."""
     if 'Campaign' not in levels:
         return []
     groups: dict[tuple, list[dict[str, Any]]] = {}
@@ -468,10 +476,19 @@ def _campaign_comparisons(scopes: dict[tuple, dict[str, dict[str, Any]]], levels
         if table is None or table['context'].get('campaign') in (None, ''):
             continue
         key = tuple((name, table['context'].get(name)) for name in _CONTEXT_FIELDS if name != 'campaign')
-        groups.setdefault(key, []).append(table)
+        groups.setdefault(key, []).append((table, tables))
     comparisons = []
-    for tables in groups.values():
-        tables = sorted(tables, key=lambda table: campaign_sort_key(table['context'].get('campaign')))
+    for members in groups.values():
+        members = sorted(members, key=lambda member: campaign_sort_key(member[0]['context'].get('campaign')))
+        tables = [table for table, _scope in members]
+        # All Environments: the KPI rows of each environment of each campaign, by KPI code.
+        environment_tables = [{name: {row['kpi_code']: row for row in _kpi_rows(source)}
+                               for name, source in scope.items() if name != COMBINED}
+                              for _table, scope in members] if environment == COMBINED else []
+        # (In the order of the environments of the methodology, as the Environment selector of the page.)
+        configured = list(environment_order or [])
+        environments = sorted(dict.fromkeys(name for scope in reversed(environment_tables) for name in scope),
+                              key=lambda name: configured.index(name) if name in configured else len(configured))
         if len(tables) < MIN_COMPARISON_CAMPAIGNS:
             continue
         previous, latest = tables[-2], tables[-1]
@@ -492,8 +509,13 @@ def _campaign_comparisons(scopes: dict[tuple, dict[str, dict[str, Any]]], levels
                     values.append({'value': _number(value.get('value')), 'points': points} if points is not None else None)
                 # The maximum points of the methodology each campaign was scored with (none where it has no such KPI).
                 maxima = [_number((rows_by_code.get(code) or {}).get('max_points')) for rows_by_code in campaign_rows]
-                kpis.append({'kpi_code': code, 'kpi': row.get('kpi'), 'category': row.get('category'),
-                             'service': _service(row), 'values': values, 'max_points': maxima})
+                kpi = {'kpi_code': code, 'kpi': row.get('kpi'), 'category': row.get('category'),
+                       'service': _service(row), 'values': values, 'max_points': maxima}
+                if environments:
+                    kpi['environment_values'] = [
+                        _comparison_environment_values(rows_by_code.get(code), sources, code, operator, environments)
+                        for rows_by_code, sources in zip(campaign_rows, environment_tables)]
+                kpis.append(kpi)
             compared = comparison_rows(kpis, len(tables) - 2, len(tables) - 1)
             if not any(row['delta'] is not None for row in compared['rows']):
                 continue
@@ -505,8 +527,26 @@ def _campaign_comparisons(scopes: dict[tuple, dict[str, dict[str, Any]]], levels
                 'previous_campaign': campaigns[-2], 'latest_campaign': campaigns[-1],
                 'previous_methodology': methodologies[-2], 'latest_methodology': methodologies[-1],
                 **compared, 'campaigns': campaigns, 'methodologies': methodologies, 'kpis': kpis,
+                **({'environments': environments} if environments and any(kpi.get('environment_values') for kpi in kpis)
+                   else {}),
             })
     return comparisons
+
+
+def _comparison_environment_values(row: dict[str, Any] | None, sources: dict[str, dict[str, dict[str, Any]]], code: str,
+                                   operator: str, environments: list[str]) -> dict[str, dict[str, Any]] | None:
+    """The value and points of each environment of an All Environments KPI row in one campaign: the points as they
+    count in All Environments (scaled with it), the value as the environment's own table gives it."""
+    contributions = ((((row or {}).get('values') or {}).get(operator) or {}).get('environment_values')) or {}
+    values = {}
+    for name in environments:
+        points = _number((contributions.get(name) or {}).get('points'))
+        if points is None:
+            continue
+        source = (sources.get(name) or {}).get(code)
+        values[name] = {'value': _number((((source or {}).get('values') or {}).get(operator) or {}).get('value')),
+                        'points': points}
+    return values or None
 
 
 # Maximum points that differ by less than this are the same.
@@ -520,10 +560,31 @@ def comparison_rows(kpis: list[dict[str, Any]], baseline: int, target: int) -> d
     category whose methodology changed between the two campaigns (a KPI added, removed or with other maximum points)
     is compared as a whole: a category row with the points of all its KPIs in each campaign and their Δ, followed by
     its KPIs without a Δ of their own. The rows go from the largest loss to the largest gain (those without a Δ last),
-    and the Scoring Points Gap (total_delta) adds up the Δ shown."""
+    and the Scoring Points Gap (total_delta) adds up the Δ shown.
+
+    KPIs of All Environments with the points of each environment (``environment_values``) also give each row its
+    points per environment in both campaigns and their Δ (``environments``: {environment: {previous_points,
+    latest_points, delta}}) and the Scoring Points Gap of each environment (``environment_deltas``), which add up to
+    the Δ and the Scoring Points Gap of All Environments."""
     def cell(kpi: dict[str, Any], index: int) -> dict[str, Any]:
         values = kpi.get('values') or []
         return (values[index] if 0 <= index < len(values) else None) or {}
+
+    def environment_cell(kpi: dict[str, Any], index: int) -> dict[str, Any]:
+        values = kpi.get('environment_values') if isinstance(kpi.get('environment_values'), list) else []
+        return (values[index] if 0 <= index < len(values) else None) or {}
+
+    names = list(dict.fromkeys(name for kpi in kpis for index in (baseline, target)
+                               for name in environment_cell(kpi, index)))
+
+    def split(before: dict[str, Any], after: dict[str, Any]) -> dict[str, dict[str, float | None]]:
+        parts = {}
+        for name in names:
+            previous = _number((before.get(name) or {}).get('points'))
+            latest = _number((after.get(name) or {}).get('points'))
+            parts[name] = {'previous_points': previous, 'latest_points': latest,
+                           'delta': latest - previous if None not in (latest, previous) else None}
+        return parts
 
     def maximum(kpi: dict[str, Any], index: int) -> float:
         maxima = kpi.get('max_points') if isinstance(kpi.get('max_points'), list) else []
@@ -552,6 +613,8 @@ def comparison_rows(kpis: list[dict[str, Any]], baseline: int, target: int) -> d
             'previous_points': before_points, 'latest_value': _number(after.get('value')), 'latest_points': after_points,
             'delta': after_points - before_points if None not in (after_points, before_points) else None,
         }
+        if names:
+            row['environments'] = split(environment_cell(kpi, baseline), environment_cell(kpi, target))
         if key(kpi) in grouped:
             grouped[key(kpi)].append({**row, 'delta': None, 'in_category': True})
         else:
@@ -570,16 +633,34 @@ def comparison_rows(kpis: list[dict[str, Any]], baseline: int, target: int) -> d
         before = category_points(members, 'previous_points', baseline, name)
         after = category_points(members, 'latest_points', target, name)
         delta = after - before if None not in (after, before) else None
-        items.append((delta, [{
+        category = {
             'kind': 'category', 'kpi_code': None, 'kpi': name[1], 'category': name[1], 'service': name[0],
             'previous_value': None, 'previous_points': before, 'latest_value': None, 'latest_points': after,
             'delta': delta,
-        }, *members]))
+        }
+        if names:
+            # Each environment as the category: the points of all its KPIs in each campaign.
+            category['environments'] = {}
+            for environment in names:
+                sums = []
+                for field in ('previous_points', 'latest_points'):
+                    points = [row['environments'][environment][field] for row in members
+                              if row['environments'][environment][field] is not None]
+                    sums.append(sum(points) if points else None)
+                category['environments'][environment] = {
+                    'previous_points': sums[0], 'latest_points': sums[1],
+                    'delta': sums[1] - sums[0] if None not in sums else None}
+        items.append((delta, [category, *members]))
     items.sort(key=lambda item: (item[0] is None, item[0] if item[0] is not None else 0))
+    rows = [row for _delta, rows in items for row in rows]
     return {
-        'rows': [row for _delta, rows in items for row in rows],
+        'rows': rows,
         'total_delta': sum(delta for delta, _rows in items if delta is not None),
         'changed_categories': [name[1] for name, members in grouped.items() if members],
+        **({'environment_deltas': {name: sum(
+            row['environments'][name]['delta'] for row in rows
+            if not row.get('in_category') and row['delta'] is not None and row['environments'][name]['delta'] is not None)
+            for name in names}} if names else {}),
     }
 
 

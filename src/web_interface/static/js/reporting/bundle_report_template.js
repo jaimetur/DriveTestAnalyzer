@@ -382,7 +382,9 @@
     tables.append(node('legend', 'Scoring tables'));
     const kpiValues = check('Show KPI values', saved.kpi_values);
     const gapValues = check('Show GAP values', saved.gap_values);
-    tables.append(kpiValues, gapValues);
+    // The Campaign Comparison of All Environments with the Δ Points of each environment (ticket #236).
+    const comparisonSplit = check('Split the campaign comparison by environment', saved.comparison_split);
+    tables.append(kpiValues, gapValues, comparisonSplit);
     // Every operator in the panels that export the Focus operators (Workspace Config > Scoring Export Panels).
     const operatorChoices = node('fieldset', undefined, 'brt-choice-group');
     operatorChoices.append(node('legend', 'Operators'));
@@ -469,7 +471,8 @@
       nsa_vs_sa: nsaVsSa.box.checked, nr_layout: nrLayout.input.value, nr_charts: nrCharts.input.value,
       scorings: scoringBoxes.filter((item) => item.checked).map((item) => item.value),
       environments: environmentBoxes.filter((item) => item.checked).map((item) => item.value),
-      kpi_values: kpiValues.box.checked, gap_values: gapValues.box.checked, all_operators: allOperators.box.checked,
+      kpi_values: kpiValues.box.checked, gap_values: gapValues.box.checked, comparison_split: comparisonSplit.box.checked,
+      all_operators: allOperators.box.checked,
       baseline_operator: reference.input.value, methodology: methodology.input.value,
       area_summary: {enabled: true, breakdown: breakdown.input.value, time_split: timeSplit.input.value,
         cities: cities.getValue?.() || [], main_cities: Boolean(cities.getPreset?.()), campaigns: trendCampaigns?.getValue?.() || []},

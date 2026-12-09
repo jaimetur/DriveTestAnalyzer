@@ -115,6 +115,42 @@ def test_campaign_comparison_keeps_every_campaign_to_compare_any_two():
     assert {row['kind'] for row in comparison['rows']} == {'kpi'}
 
 
+
+def test_campaign_comparison_of_all_environments_splits_by_environment():
+    # Ticket #236: the Δ Points of each environment, in All Environments points, add up to the Δ of the KPI.
+    _job, _result, insights = _insights()
+    comparison = next(item for item in _combined(insights['campaign_comparisons'])
+                      if item['operator'] == 'EE' and 'London' in item['title'])
+    assert comparison['environments'] == ['DriveCity', 'DriveConnectionroad']
+    for row in comparison['rows']:
+        assert set(row['environments']) == set(comparison['environments'])
+        parts = [part['delta'] for part in row['environments'].values()]
+        if row['delta'] is not None and None not in parts:
+            assert sum(parts) == pytest.approx(row['delta'])
+    assert set(comparison['environment_deltas']) == set(comparison['environments'])
+    assert sum(comparison['environment_deltas'].values()) == pytest.approx(comparison['total_delta'])
+    # Each environment alone is not split.
+    assert all('environments' not in item and 'environment_deltas' not in item
+               for item in insights['campaign_comparisons'] if item['environment'] != 'Combined')
+
+
+def test_campaign_comparison_split_sums_a_category_whose_methodology_changed():
+    from src.modules.scoring.scoring_insights import comparison_rows
+    kpis = _video_kpis()
+    for kpi in kpis:
+        # Two thirds of the points in the cities, one third on the roads.
+        kpi['environment_values'] = [None if value is None else {
+            'City': {'value': value['value'], 'points': value['points'] * 2 / 3},
+            'Roads': {'value': value['value'], 'points': value['points'] / 3}} for value in kpi['values']]
+    compared = comparison_rows(kpis, 0, 1)
+    video = next(row for row in compared['rows'] if row['kind'] == 'category')
+    assert video['environments']['City']['delta'] == pytest.approx(video['delta'] * 2 / 3)
+    assert video['environments']['Roads']['delta'] == pytest.approx(video['delta'] / 3)
+    assert compared['environment_deltas']['City'] + compared['environment_deltas']['Roads'] == pytest.approx(
+        compared['total_delta'])
+    # Without the points per environment, the rows are those of before.
+    assert 'environment_deltas' not in comparison_rows(_video_kpis(), 0, 1)
+
 def _video_kpis():
     """The KPIs of ticket #5: 26-Q3 splits the Video Stream points of YouTube with the new TikTok KPIs."""
     def kpi(code, name, category, service, before, after, maxima):
@@ -407,3 +443,27 @@ def test_where_the_points_go_says_what_each_kind_counts():
     assert every and len(every) == len(set(every)) and not any(name.endswith(']') for name in every)
     for row in stake['operators']:
         assert sum(row['parts'].values()) == pytest.approx(row['lost'])
+
+
+def test_campaign_comparison_slides_split_by_environment():
+    from pptx.util import Inches
+
+    from src.modules.scoring.scoring_insight_slides import add_campaign_comparison_slides
+    _job, _result, insights = _insights()
+    comparison = next(item for item in _combined(insights['campaign_comparisons'])
+                      if item['operator'] == 'EE' and 'London' in item['title'])
+    presentation = Presentation(TEMPLATE)
+
+    def new_slide(presentation, _title, _subtitle):
+        slide = presentation.slides.add_slide(presentation.slide_layouts[-1])
+        slide.shapes.add_textbox(Inches(0), Inches(0), Inches(1), Inches(1))
+        return slide
+    add_campaign_comparison_slides(presentation, [comparison], scoring_label='Best Network', subtitle='',
+                                   new_slide=new_slide, split_by_environment=True,
+                                   environment_labels={'DriveCity': 'Drive City', 'DriveConnectionroad': 'Drive Connection Road'})
+    table = next(shape.table for shape in presentation.slides[-1].shapes if shape.name == 'Scoring Campaign Comparison Table')
+    lines = [[cell.text for cell in row.cells] for row in table.rows]
+    assert lines[0] == ['Service', 'Category', 'KPI', 'Δ Drive City', 'Δ Drive Connection Road', 'Δ Points']
+    totals = comparison['environment_deltas']
+    assert lines[-1][3:] == [f"{totals['DriveCity']:+,.2f}", f"{totals['DriveConnectionroad']:+,.2f}",
+                             f"{comparison['total_delta']:+,.2f}"]

@@ -39,6 +39,7 @@
   const TABLE_OPTIONS = [
     ['summary', 'Category table'], ['breakdown', 'Breakdown table'], ['kpi_values', 'Show KPI values'],
     ['gap_values', 'Show GAP values'], ['campaign_comparison', 'Campaign comparison (two latest campaigns)'],
+    ['campaign_comparison_split', 'Split the campaign comparison by environment'],
   ];
   const AREA_BREAKDOWNS = ['None', 'Region', 'Cluster', 'City'];
   // The time split of the National & Geographical Areas Trends: every selected CDR in one value, per campaign or per period.
@@ -60,7 +61,9 @@
 
   // The panels the workspace exports ({group: {panel: {exportable, operators}}}), once loaded; every panel until then.
   let exportPanels = null;
-  const exportable = (group, option) => exportPanels?.[group]?.[option]?.exportable !== false;
+  // (An option of a panel, as the split of the Campaign Comparison, is shown when its panel is exported.)
+  const OPTION_PANELS = {campaign_comparison_split: 'campaign_comparison'};
+  const exportable = (group, option) => exportPanels?.[group]?.[OPTION_PANELS[option] || option]?.exportable !== false;
   const focusPanel = (group, option) => exportPanels?.[group]?.[option]?.operators === 'focus';
 
   const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -76,7 +79,8 @@
       enabled: true, environments: 'all',
       summary: {standings: true, position: true, levers: true, act: true, owners: true, places: true, route: true, scope: true},
       charts: {service: true, category: true, breakdown: true},
-      tables: {summary: true, breakdown: true, kpi_values: false, gap_values: false, campaign_comparison: true},
+      tables: {summary: true, breakdown: true, kpi_values: false, gap_values: false, campaign_comparison: true,
+        campaign_comparison_split: false},
       geographical_areas: {chart: true, cards: true, ranking: true, versus: true},
       trends: {trend: true, areas: true},
       gap: {all_operators: true, individual: true, parts: true, profile: true, core_nodes: true},

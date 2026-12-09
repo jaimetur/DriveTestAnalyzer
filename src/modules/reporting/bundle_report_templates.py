@@ -209,6 +209,8 @@ def _module_options(section: str) -> dict[str, Any]:
     if section == 'scoring':
         # all_operators: every operator in the Focus Operators panels (see scoring_export_panels).
         return {'scorings': ['best_network'], 'environments': [COMBINED_ENVIRONMENT], 'kpi_values': False, 'gap_values': False,
+                # The Campaign Comparison of All Environments split by environment (ticket #236).
+                'comparison_split': False,
                 'all_operators': False, 'nsa_vs_sa': False,
                 # NSA vs SA: each panel of NSA then the same panel of SA, and NSA and SA in the same charts, as the page.
                 'nr_layout': NR_LAYOUTS[0], 'nr_charts': NR_CHARTS[0],
@@ -253,6 +255,7 @@ def _normalize_options(section: str, raw: Any, legacy_campaigns: Any = None) -> 
             'scorings': scorings or ['best_network'],
             'environments': environments or [COMBINED_ENVIRONMENT],
             'kpi_values': bool(raw.get('kpi_values')), 'gap_values': bool(raw.get('gap_values')),
+            'comparison_split': bool(raw.get('comparison_split')),
             'all_operators': bool(raw.get('all_operators')),
             # Scored NSA vs SA (the NSA and SA CDRs of its campaigns side by side), whatever the NR Mode of the report.
             'nsa_vs_sa': bool(raw.get('nsa_vs_sa')),
@@ -847,6 +850,7 @@ def report_summary(definition: Any) -> str:
 DEFINITION_LABELS = {
     **FILTER_LABELS, 'nr_mode': 'NR Mode', 'main_cities': 'Main Cities', 'chart_pictures': 'Chart Pictures',
     'scorings': 'Scorings', 'kpi_values': 'Show KPI values', 'gap_values': 'Show GAP values',
+    'comparison_split': 'Split the campaign comparison by environment',
     'all_operators': 'Export All Operators in Focus panels', 'nsa_vs_sa': 'Compare NSA vs SA', 'nr_layout': 'NSA vs SA',
     'nr_charts': 'NSA & SA charts', 'baseline_operator': 'GAP reference', 'geographical_areas': 'Country Areas',
     'trends': 'Scoring Trends', 'breakdown': 'Breakdown', 'time_split': 'Time split', 'group': 'Split by',
@@ -1985,7 +1989,8 @@ class SectionGenerator:
                     continue
                 item = chosen.get(key)
                 groups[key] = {name: bool(item and item['components'].get(name)) for name, _label in components}
-            groups['tables'].update({'kpi_values': options['kpi_values'], 'gap_values': options['gap_values']})
+            groups['tables'].update({'kpi_values': options['kpi_values'], 'gap_values': options['gap_values'],
+                                     'campaign_comparison_split': bool(options.get('comparison_split'))})
             scenario_options = {'enabled': kind in options['scorings'], 'environments': 'split' if environments else 'all', **groups}
             if environments:
                 scenario_options['environment_names'] = names

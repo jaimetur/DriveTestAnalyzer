@@ -852,6 +852,75 @@ def _delta_color(value: float | None, scale: float) -> str:
     return '#{:02X}{:02X}{:02X}'.format(*(round(a + (b - a) * ratio) for a, b in zip(start, end)))
 
 
+def _comparison_environments(comparison: dict[str, Any]) -> list[str]:
+    """The environments an All Environments Campaign Comparison can be split by (none when it has one or none)."""
+    deltas = comparison.get('environment_deltas') or {}
+    names = [name for name in comparison.get('environments') or [] if name in deltas]
+    return names if len(names) > 1 else []
+
+
+def _comparison_split_table(slide, comparison: dict[str, Any], environments: list[str], labels: dict[str, str], *,
+                            left: float, width: float) -> None:
+    """The Campaign Comparison split by environment (ticket #236): per KPI, the Δ Points of each environment (as they
+    count in All Environments, so they add up) and the total Δ; the total row gives the Scoring Points Gap of each."""
+    rows = comparison['rows']
+    note = comparison_note(comparison)
+    top = 2.2
+    row_height = min(.2, (7.05 - top) / (len(rows) + 2.6 + (1.6 if note else 0)))
+    size = 7 if row_height >= .17 else 6
+    delta_width = .62
+    widths = [.58, .8, width - .58 - .8 - (len(environments) + 1) * delta_width] + [delta_width] * (len(environments) + 1)
+    heading = slide.shapes.add_textbox(Inches(left), Inches(1.84), Inches(width), Inches(.3))
+    color = comparison.get('color') if str(comparison.get('color') or '').startswith('#') else '#17232D'
+    runs = [(comparison['label'], True, color)] + ([(f" · {comparison['title']}", False, '#17232D')] if comparison['title'] else [])
+    _write_runs(heading.text_frame, runs, size=12, color='#17232D')
+    heading.text_frame.paragraphs[0].alignment = PP_ALIGN.CENTER
+    rule = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(left), Inches(2.14), Inches(width), Inches(.045))
+    rule.fill.solid()
+    rule.fill.fore_color.rgb = _rgb(color)
+    rule.line.fill.background()
+    rule.name = 'Scoring Campaign Comparison Rule'
+    shape, table = _table(slide, len(rows) + 2 + bool(note), len(widths), left, top, width, row_height, widths)
+    shape.name = 'Scoring Campaign Comparison Table'
+    headers = ['Service', 'Category', 'KPI', *(f'Δ {_environment_label(name, labels)}' for name in environments), 'Δ Points']
+    table.rows[0].height = Inches(row_height * 1.6)
+    for column, text in enumerate(headers):
+        _cell(table.cell(0, column), text, size=size, bold=True, fill='#E9ECEF',
+              align=PP_ALIGN.LEFT if column < 3 else PP_ALIGN.RIGHT)
+        table.cell(0, column).text_frame.word_wrap = True
+    scale = max((abs(value) for row in rows for value in [row['delta'], *(
+        ((row.get('environments') or {}).get(name) or {}).get('delta') for name in environments)] if value is not None),
+        default=0)
+    for index, row in enumerate(rows, start=1):
+        category = row.get('kind') == 'category'
+        fill = '#F1F4F7' if category else '#FFFFFF'
+        _cell(table.cell(index, 0), row['service'].upper(), size=size, bold=category, fill=fill)
+        _cell(table.cell(index, 1), str(row.get('category') or ' '), size=size, bold=category, fill=fill)
+        kpi = f"{row.get('kpi') or ''} · methodology changed" if category else str(row.get('kpi') or '')
+        _cell(table.cell(index, 2), kpi, size=size, bold=category, fill=fill)
+        if row.get('in_category'):
+            table.cell(index, 2).margin_left = Inches(.14)
+        values = [((row.get('environments') or {}).get(name) or {}).get('delta') for name in environments] + [row['delta']]
+        for column, value in enumerate(values, start=3):
+            if row.get('in_category'):
+                _cell(table.cell(index, column), '—', size=size, color='#7A8A96', fill=fill, align=PP_ALIGN.RIGHT)
+            else:
+                _cell(table.cell(index, column), _points(value, 2), size=size, bold=column == len(values) + 2,
+                      fill=_delta_color(value, scale), align=PP_ALIGN.RIGHT)
+    last = len(rows) + 1
+    table.cell(last, 0).merge(table.cell(last, 2))
+    _cell(table.cell(last, 0), 'Scoring Points Gap:', size=size + 2, bold=True, fill='#FFFFFF', align=PP_ALIGN.RIGHT)
+    totals = [(comparison.get('environment_deltas') or {}).get(name) or 0.0 for name in environments] + [comparison['total_delta']]
+    for column, total in enumerate(totals, start=3):
+        _cell(table.cell(last, column), f'{total:+,.2f}', size=size + (2 if column == len(totals) + 2 else 0), bold=True,
+              color=LOSS_COLOR if total < 0 else WIN_COLOR, fill='#FFFFFF', align=PP_ALIGN.RIGHT)
+    if note:
+        table.cell(last + 1, 0).merge(table.cell(last + 1, len(widths) - 1))
+        table.rows[last + 1].height = Inches(row_height * 1.6)
+        _cell(table.cell(last + 1, 0), note, size=size, color='#4A5B65', fill='#FFFFFF')
+        table.cell(last + 1, 0).text_frame.word_wrap = True
+
+
 def _comparison_table(slide, comparison: dict[str, Any], *, left: float, width: float) -> None:
     rows = comparison['rows']
     # Under the total, what the comparison says when categories changed methodology between its campaigns.
@@ -916,23 +985,33 @@ def _comparison_table(slide, comparison: dict[str, Any], *, left: float, width: 
 
 
 def add_campaign_comparison_slides(presentation, comparisons: list[dict[str, Any]], *, scoring_label: str,
-                                   subtitle: str, new_slide: Callable, scope: ScopeLabels | None = None) -> None:
-    """Each operator's KPI points in the two latest campaigns, two comparisons per slide."""
+                                   subtitle: str, new_slide: Callable, scope: ScopeLabels | None = None,
+                                   split_by_environment: bool = False,
+                                   environment_labels: dict[str, str] | None = None) -> None:
+    """Each operator's KPI points in the two latest campaigns, two comparisons per slide; ``split_by_environment``:
+    those of All Environments with the Δ Points of each environment instead of the values and points (ticket #236)."""
     selected = comparisons[:MAX_COMPARISONS]
     for start in range(0, len(selected), 2):
         pair = selected[start:start + 2]
         first = pair[0]
         slide = new_slide(presentation, f'{scoring_label} Campaign Comparison',
                           f"{_with_scope(subtitle, scope)} · {first['previous_campaign']} → {first['latest_campaign']}")
+        split = split_by_environment and any(_comparison_environments(comparison) for comparison in pair)
         intro = slide.shapes.add_textbox(Inches(.45), Inches(1.52), Inches(12.4), Inches(.3))
         _write(intro.text_frame, [(
+            'Δ Points of each environment and in total (latest minus previous campaign, the environments adding up to '
+            'All Environments), from the largest loss to the largest gain.' if split else
             'KPI values and scoring points of the two latest campaigns; Δ Points is the latest minus the previous '
             'campaign, from the largest loss to the largest gain.', 9, False, '#4A5B65')])
         intro.text_frame.margin_left = 0
         width = 6.15 if len(pair) == 2 else 8.0
         lefts = [.45, 6.78] if len(pair) == 2 else [2.65]
         for comparison, left in zip(pair, lefts):
-            _comparison_table(slide, comparison, left=left, width=width)
+            environments = _comparison_environments(comparison) if split_by_environment else []
+            if environments:
+                _comparison_split_table(slide, comparison, environments, environment_labels or {}, left=left, width=width)
+            else:
+                _comparison_table(slide, comparison, left=left, width=width)
 
 
 MAX_SUMMARY_AREAS = 6

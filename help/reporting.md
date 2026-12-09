@@ -106,7 +106,7 @@ Each module has its own, at the top of its card and in amber so they stand out (
 
 - Best Network and/or Most Reliable Network; All Environments (combined) and/or each environment.
 - Beside its Campaigns, the **GAP reference** and the **Methodology** (**By campaign** by default). Its recommendations, individual GAP comparisons and Points Lost views focus on the Focus operators of the [Operator Maps](workspace-config.md#operator-maps).
-- **Show KPI values** and **Show GAP values** in the scoring tables.
+- **Show KPI values** and **Show GAP values** in the scoring tables, and **Split the campaign comparison by environment** (the Δ Points of each environment in the All Environments Campaign Comparison).
 - **Export All Operators in Focus panels:** every operator in the panels that show the Focus operators. The components list the exportable panels of [Scoring Export Panels](workspace-config.md#scoring-export-panels), those of the Focus operators tagged **Focus**.
 - **Compare NSA vs SA**, offered when the workspace has NSA and SA CDRs: the module scores the NSA and SA CDRs of its campaigns side by side whatever the NR Mode of the report, its Campaigns list those of both NR Modes, and its GAP reference can be **Same operator in NSA** (see [NSA vs SA](scoring-gap-analysis.md#nsa-vs-sa)). Below it, as on the page:
   - **NSA vs SA:** **Each panel: NSA then SA** (default) or **All NSA, then all SA**, the slides of each NR Mode tagged **NSA** or **SA**;
