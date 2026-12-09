@@ -26443,10 +26443,6 @@ def radiologs_rca_logic_page(request: Request, user: SessionUser = Depends(radio
     from src.modules.radiologs_rca_integration import settings as radiologs_rca_settings
 
     state = logic.stored(repository)
-    try:
-        logic.refresh_pull_requests(application_data_dir, repository, application_config_dir)
-    except Exception:  # noqa: BLE001 - GitHub out of reach: the states stay as they were
-        pass
     items = logic.versions(application_data_dir)
     used: dict[str, list[str]] = {}
     for workspace, task_repository in radiologs_rca_workspaces():
@@ -26459,8 +26455,8 @@ def radiologs_rca_logic_page(request: Request, user: SessionUser = Depends(radio
     return render_template(request, 'radiologs_rca_logic.html', {
         'user': user, 'versions': items, 'used_by': used, 'can_edit': logic.can_edit(user, repository),
         'draft': current, 'draft_files': sorted(current['files'], key=str.casefold) if current else [],
-        'editors': state['editors'], 'github': {key: value for key, value in state['github'].items() if key != 'token'},
-        'github_token_set': bool(state['github'].get('token')), 'compare_days': compare.get('days', []),
+        'editors': state['editors'], 'editor_choices': user_choices() if user.role == 'super-admin' else [],
+        'compare_days': compare.get('days', []),
         'next_name': logic.next_name(application_data_dir),
         'notice': request.query_params.get('notice') or None, 'error': request.query_params.get('error') or None})
 
@@ -26504,15 +26500,28 @@ def radiologs_rca_logic_diff(old: str, new: str, user: SessionUser = Depends(rad
 
 
 @app.post('/radiologs-rca/logic/draft/start')
-def radiologs_rca_logic_start(base: str = Form(...), user: SessionUser = Depends(radiologs_rca_logic_editor)) -> RedirectResponse:
+def radiologs_rca_logic_start(base: str = Form(...), name: str = Form(''),
+                              user: SessionUser = Depends(radiologs_rca_logic_editor)) -> RedirectResponse:
     from src.modules.radiologs_rca_integration import logic
 
     try:
-        meta = logic.start_draft(application_data_dir, base, user.username)
+        meta = logic.start_draft(application_data_dir, base, user.username, name)
     except ValueError as exc:
         return radiologs_rca_logic_redirect({'error': str(exc)}, 'editor')
-    repository.try_add_log(user.username, 'radiologs_rca_logic_draft', json.dumps({'base': base}))
-    return radiologs_rca_logic_redirect({'notice': f"Draft made from {base}: edit its files, then publish it as {meta['name']}."}, 'editor')
+    repository.try_add_log(user.username, 'radiologs_rca_logic_draft', json.dumps({'base': base, 'version': meta['name']}))
+    return radiologs_rca_logic_redirect({'notice': f"New version {meta['name']} made from {base}: edit its files, then publish it."}, 'editor')
+
+
+@app.post('/radiologs-rca/logic/draft/name')
+def radiologs_rca_logic_rename(name: str = Form(...), user: SessionUser = Depends(radiologs_rca_logic_editor)) -> JSONResponse:
+    """The version number the draft is published as."""
+    from src.modules.radiologs_rca_integration import logic
+
+    try:
+        meta = logic.rename_draft(application_data_dir, name, user.username)
+    except ValueError as exc:
+        return JSONResponse({'ok': False, 'error': str(exc)}, status_code=400)
+    return JSONResponse({'ok': True, 'name': meta['name']})
 
 
 @app.post('/radiologs-rca/logic/draft/file')
@@ -26558,31 +26567,37 @@ def radiologs_rca_logic_publish(name: str = Form(''), note: str = Form(''),
     except ValueError as exc:
         return radiologs_rca_logic_redirect({'error': str(exc)}, 'editor')
     detail: dict[str, Any] = {'version': manifest['name'], 'base': manifest['base'], 'changed': manifest['changed']}
-    notice = f"{manifest['name']} published on this server: the workspaces on Latest run it from their next day."
-    try:
-        if logic.stored(repository)['github'].get('token'):
-            pull = logic.open_pull_request(application_data_dir, repository, application_config_dir, manifest['name'])
-            detail['pull_request'] = pull['url']
-            notice += f" Pull request #{pull['number']} opened for approval."
-        else:
-            notice += ' GitHub is not set: no pull request (RCA Logic → Settings).'
-    except Exception as exc:  # noqa: BLE001 - the version stays published; the pull request can be opened again
-        detail['pull_request_error'] = str(exc)
-        notice += f' The pull request could not be opened ({exc}); open it again from its version.'
+    notice = (f"{manifest['name']} published: the workspaces on Latest run it from their next day. It is kept on this server "
+              '(and its backups); Download gives it as a ZIP.')
     repository.try_add_log(user.username, 'radiologs_rca_logic_published', json.dumps(detail, ensure_ascii=False))
     return radiologs_rca_logic_redirect({'notice': notice}, 'versions')
 
 
-@app.post('/radiologs-rca/logic/pull-request')
-def radiologs_rca_logic_pull_request(name: str = Form(...), user: SessionUser = Depends(radiologs_rca_logic_editor)) -> RedirectResponse:
+@app.get('/radiologs-rca/logic/version/{name}.zip')
+def radiologs_rca_logic_download(name: str, user: SessionUser = Depends(radiologs_rca_logic_viewer)) -> Response:
+    """A version of the RCA logic as a ZIP (to keep apart, or import on another server)."""
     from src.modules.radiologs_rca_integration import logic
 
     try:
-        pull = logic.open_pull_request(application_data_dir, repository, application_config_dir, name)
-    except Exception as exc:  # noqa: BLE001 - shown on the page
-        return radiologs_rca_logic_redirect({'error': f'Pull request of {name} not opened: {exc}'}, 'versions')
-    repository.try_add_log(user.username, 'radiologs_rca_logic_pull_request', json.dumps({'version': name, 'url': pull['url']}))
-    return radiologs_rca_logic_redirect({'notice': f"Pull request #{pull['number']} of {name} opened."}, 'versions')
+        content = logic.export_zip(application_data_dir, name)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    repository.try_add_log(user.username, 'radiologs_rca_logic_download', json.dumps({'version': name}))
+    return Response(content, media_type='application/zip',
+                    headers={'Content-Disposition': f'attachment; filename="RadioLogs_RCA_logic_{name}.zip"'})
+
+
+@app.post('/radiologs-rca/logic/import')
+async def radiologs_rca_logic_import(file: UploadFile = File(...), user: SessionUser = Depends(radiologs_rca_logic_editor)) -> RedirectResponse:
+    """A version of the RCA logic from a ZIP (made by Download on this or another server)."""
+    from src.modules.radiologs_rca_integration import logic
+
+    try:
+        manifest = logic.import_zip(application_data_dir, await file.read(), user.username)
+    except ValueError as exc:
+        return radiologs_rca_logic_redirect({'error': str(exc)}, 'versions')
+    repository.try_add_log(user.username, 'radiologs_rca_logic_imported', json.dumps({'version': manifest['name'], 'file': file.filename}))
+    return radiologs_rca_logic_redirect({'notice': f"Version {manifest['name']} imported."}, 'versions')
 
 
 @app.post('/radiologs-rca/logic/compare')
@@ -26619,14 +26634,14 @@ def radiologs_rca_logic_compare_status(user: SessionUser = Depends(radiologs_rca
 
 @app.post('/radiologs-rca/logic/settings')
 async def radiologs_rca_logic_settings(request: Request, user: SessionUser = Depends(super_admin_user)) -> RedirectResponse:
+    """The users who edit the RCA logic, chosen among the users of the application (super-admins)."""
     from src.modules.radiologs_rca_integration import logic
 
-    try:
-        saved = logic.save_settings(repository, application_config_dir, dict(await request.form()))
-    except ValueError as exc:
-        return radiologs_rca_logic_redirect({'error': str(exc)}, 'settings')
-    repository.try_add_log(user.username, 'radiologs_rca_logic_settings', json.dumps(saved, ensure_ascii=False))
-    return radiologs_rca_logic_redirect({'notice': 'RCA Logic settings saved.'}, 'settings')
+    form = await request.form()
+    known = {str(row['username']).casefold(): str(row['username']) for row in repository.list_users()}
+    editors = logic.save_editors(repository, [known[name.casefold()] for name in form.getlist('editors') if name.casefold() in known])
+    repository.try_add_log(user.username, 'radiologs_rca_logic_editors', json.dumps({'editors': editors}, ensure_ascii=False))
+    return radiologs_rca_logic_redirect({'notice': 'Editors of the RCA logic saved.'}, 'settings')
 
 
 def workspace_radiologs_rca_redirect(query: dict[str, str]) -> RedirectResponse:

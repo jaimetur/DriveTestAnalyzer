@@ -212,8 +212,37 @@
       renderDiff(data.files || [], checkResult, 'Changes of the draft');
     } catch (error) { checkResult.innerHTML = `<p class="alert alert-error">${escape(error.message)}</p>`; }
   });
+  // The version number of the new version: saved when it changes (Enter or leaving the field), shown on Publish.
+  const nameInput = page.querySelector('[data-rlogic-name]');
+  const nameState = page.querySelector('[data-rlogic-name-state]');
+  let savedName = nameInput?.value || '';
+  const saveName = async () => {
+    const name = nameInput.value.trim();
+    if (!name || name === savedName) return true;
+    nameState.textContent = 'Saving…';
+    try {
+      const body = new URLSearchParams({name});
+      await json(await fetch('/radiologs-rca/logic/draft/name', {method: 'POST', body, credentials: 'same-origin'}));
+      savedName = name;
+      page.querySelector('[data-rlogic-publish-name]').value = name;
+      page.querySelector('[data-rlogic-publish-label]').textContent = name;
+      const option = sourceSelect?.querySelector('option[value="draft"]');
+      if (option) option.textContent = `${name} (being edited)`;
+      nameState.textContent = '✓';
+      return true;
+    } catch (error) {
+      nameState.textContent = error.message;
+      nameInput.value = savedName;
+      return false;
+    }
+  };
+  nameInput?.addEventListener('change', saveName);
+  nameInput?.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); nameInput.blur(); } });
   page.querySelector('[data-rlogic-publish]')?.addEventListener('submit', async (event) => {
-    if (dirty()) { event.preventDefault(); if (await save()) event.target.submit(); }
+    event.preventDefault();
+    if (dirty() && !(await save())) return;
+    if (!(await saveName())) return;
+    event.target.submit();
   });
   page.querySelector('[data-rlogic-discard]')?.addEventListener('submit', async (event) => {
     event.preventDefault();

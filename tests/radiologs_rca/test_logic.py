@@ -60,10 +60,20 @@ def test_v1_2_says_why_a_call_has_no_radio_root_cause():
 
 def test_a_draft_is_published_as_a_new_version_and_compared(tmp_path):
     meta = logic.start_draft(tmp_path, 'V1.2', 'yuri')
-    assert meta['name'] == 'V1.3' and logic.draft(tmp_path)['changed'] == []
+    assert meta['name'] == 'V1.3' and logic.draft(tmp_path)['changed'] == ['VERSION']
+    # Its number is changed at any time (never one that exists).
+    for taken in ('V1.1', 'x'):
+        try:
+            logic.rename_draft(tmp_path, taken, 'yuri')
+            raise AssertionError(taken)
+        except ValueError:
+            pass
+    assert logic.rename_draft(tmp_path, 'V1.5', 'yuri')['name'] == 'V1.5'
+    assert logic.draft(tmp_path)['files']['VERSION'].strip() == 'V1.5'
+    logic.rename_draft(tmp_path, 'V1.3', 'yuri')
     engine = logic.draft(tmp_path)['files']['radiologs_rca_engine.py']
     logic.save_file(tmp_path, 'radiologs_rca_engine.py', engine.replace("'Other GSM': 1,", "'Other GSM': 1,  # reviewed"), 'yuri')
-    assert logic.draft(tmp_path)['changed'] == ['radiologs_rca_engine.py']
+    assert logic.draft(tmp_path)['changed'] == ['VERSION', 'radiologs_rca_engine.py']
     for name, text in (('requirements.txt', 'x'), ('../run.py', 'x')):
         try:
             logic.save_file(tmp_path, name, text, 'yuri')
@@ -118,14 +128,15 @@ with open(os.path.join(a.output_dir, 'RCA_Summary.csv'), 'w', newline='') as h:
 def test_the_page_shows_the_versions_and_only_editors_edit(client):
     login(client)
     page = client.get('/radiologs-rca/logic')
-    assert page.status_code == 200 and 'V1.1' in page.text and 'V1.2' in page.text and 'Start Draft' in page.text
+    assert page.status_code == 200 and 'V1.1' in page.text and 'V1.2' in page.text and 'Create New Version' in page.text
     assert 'radiologs_rca_engine.py' in client.get('/radiologs-rca/logic/files?version=V1.1').json()['files']
     changes = client.get('/radiologs-rca/logic/diff?old=V1.1&new=V1.2').json()['files']
     assert {item['file'] for item in changes} >= {'radiologs_rca_engine.py', 'VERSION'}
-    saved = client.post('/radiologs-rca/logic/settings', data={'editors': 'yuri, admin', 'github_repository': 'owner/repo',
-                                                               'github_base': '', 'github_token': ''}, follow_redirects=False)
-    assert saved.status_code == 303 and logic.stored(core.repository)['editors'] == ['admin', 'yuri']
-    client.post('/radiologs-rca/logic/settings', data={'editors': '', 'github_repository': 'owner/repo'}, follow_redirects=False)
+    # The editors are chosen among the users (an unknown name is left out).
+    saved = client.post('/radiologs-rca/logic/settings', data={'editors': ['admin', 'nobody']}, follow_redirects=False)
+    assert saved.status_code == 303 and logic.stored(core.repository)['editors'] == ['admin']
+    client.post('/radiologs-rca/logic/settings', data={}, follow_redirects=False)
+    assert logic.stored(core.repository)['editors'] == []
     login(client, 'admin', 'admin123')
     shown = client.get('/radiologs-rca/logic')
     assert shown.status_code == 200 and 'href="/radiologs-rca/logic#top"' in shown.text and 'href="/workspace-config#top"' in shown.text
@@ -138,7 +149,7 @@ def test_an_editor_who_is_no_admin_opens_and_edits_the_rca_logic(client, tmp_pat
     assert client.get('/radiologs-rca/logic').status_code == 403
     logic.save_state(core.repository, {**logic.stored(core.repository), 'editors': ['Yuri']})
     page = client.get('/radiologs-rca/logic')
-    assert page.status_code == 200 and 'Start Draft' in page.text
+    assert page.status_code == 200 and 'Create New Version' in page.text
     # The Config menu shows its page (and only it: Workspace Config is for the configuration roles).
     assert 'href="/radiologs-rca/logic#top"' in page.text and 'href="/workspace-config#top"' not in page.text
     started = client.post('/radiologs-rca/logic/draft/start', data={'base': 'V1.2'}, follow_redirects=False)
@@ -146,3 +157,23 @@ def test_an_editor_who_is_no_admin_opens_and_edits_the_rca_logic(client, tmp_pat
     client.post('/radiologs-rca/logic/draft/discard', follow_redirects=False)
     # Not the settings: super-admins only.
     assert client.post('/radiologs-rca/logic/settings', data={'editors': ''}, follow_redirects=False).status_code == 403
+
+
+def test_a_version_travels_as_a_zip_to_another_server(tmp_path):
+    first, second = tmp_path / 'one', tmp_path / 'two'
+    logic.start_draft(first, 'V1.2', 'yuri', 'V1.4')
+    engine = logic.draft(first)['files']['radiologs_rca_engine.py']
+    logic.save_file(first, 'radiologs_rca_engine.py', engine + '\n# V1.4\n', 'yuri')
+    logic.publish(first, 'yuri', 'V1.4', 'A note')
+    content = logic.export_zip(first, 'V1.4')
+    manifest = logic.import_zip(second, content, 'admin')
+    assert manifest['name'] == 'V1.4' and manifest['author'] == 'yuri' and manifest['note'] == 'A note'
+    assert logic.version_files(second, 'V1.4')['radiologs_rca_engine.py'].endswith('# V1.4\n')
+    # Not twice, and not a ZIP that is no version.
+    for data in (content, b'not a zip'):
+        try:
+            logic.import_zip(second, data, 'admin')
+            raise AssertionError('imported')
+        except ValueError:
+            pass
+    assert logic.export_zip(second, 'V1.1')

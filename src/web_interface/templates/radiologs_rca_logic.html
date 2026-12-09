@@ -10,7 +10,7 @@
       </div>
       <a class="rlogic-back" href="/workspace-config#radiologs-rca">← RadioLogs RCA</a>
     </div>
-    <p class="lede">The scripts that find the root cause of each failed call in the radio logs (stage 1 reads the logs, stage 2 classifies), one folder per version. Each workspace runs the version it chose in <a href="/workspace-config#radiologs-rca">Workspace Config → RadioLogs RCA → Settings</a> (Latest by default). Versions are never changed: an edit is published as a new version, on this server at once and as a pull request on GitHub, which once approved travels with every deployment.</p>
+    <p class="lede">The scripts that find the root cause of each failed call in the radio logs (stage 1 reads the logs, stage 2 classifies), one folder per version. Each workspace runs the version it chose in <a href="/workspace-config#radiologs-rca">Workspace Config → RadioLogs RCA → Settings</a> (Latest by default). Versions are never changed: an edit is published as a new version, which runs at once and is kept on this server (with its backups); Download and Import Version take a version to another server.</p>
     {% if notice %}<div class="alert alert-success">{{ notice }}</div>{% endif %}
     {% if error %}<div class="alert alert-error" role="alert">{{ error }}</div>{% endif %}
   </article>
@@ -24,8 +24,7 @@
         {% for item in versions %}
           <tr>
             <td><strong>{{ item.name }}</strong>{% if loop.first %} <span class="rlogic-badge rlogic-latest">Latest</span>{% endif %}</td>
-            <td>{% if item.in_image %}<span class="rlogic-badge rlogic-image" title="In the repository: every deployment and new server has it">Repository</span>{% else %}<span class="rlogic-badge rlogic-server" title="Published on this server, not in the repository yet">This server only</span>{% endif %}
-              {% if item.pull_request %}<a class="rlogic-badge rlogic-pr-{{ item.pull_request.state }}" href="{{ item.pull_request.url }}" target="_blank" rel="noopener">PR #{{ item.pull_request.number }} · {{ item.pull_request.state }}</a>{% endif %}</td>
+            <td>{% if item.in_image %}<span class="rlogic-badge rlogic-image" title="In the package of the application: every deployment and new server has it">Package</span>{% else %}<span class="rlogic-badge rlogic-server" title="Published or imported on this server: kept in its data and backups">This server</span>{% endif %}</td>
             <td>{{ item.base or '–' }}</td>
             <td>{{ item.author or '–' }}</td>
             <td>{{ (item.published_at or '')[:16]|replace('T', ' ') or '–' }}</td>
@@ -34,12 +33,77 @@
             <td class="rlogic-actions">
               <button type="button" class="admin-secondary-button" data-rlogic-browse="{{ item.name }}">Browse</button>
               {% if not loop.last %}<button type="button" class="admin-secondary-button" data-rlogic-diff-old="{{ versions[loop.index].name }}" data-rlogic-diff-new="{{ item.name }}">Changes From {{ versions[loop.index].name }}</button>{% endif %}
-              {% if can_edit and not item.in_image and not item.pull_request %}<form method="post" action="/radiologs-rca/logic/pull-request"><input type="hidden" name="name" value="{{ item.name }}"><button type="submit" class="admin-secondary-button">Open Pull Request</button></form>{% endif %}
+              <a class="admin-secondary-button rlogic-button-link" href="/radiologs-rca/logic/version/{{ item.name }}.zip" download>Download</a>
             </td>
           </tr>
         {% endfor %}
         </tbody>
       </table></div>
+      {% if can_edit %}
+      <form method="post" action="/radiologs-rca/logic/import" enctype="multipart/form-data" class="rlogic-import">
+        <label>Import A Version (ZIP)<input type="file" name="file" accept=".zip" required></label>
+        <button type="submit" class="admin-secondary-button">Import Version</button>
+        <span class="table-help">A version downloaded from this or another server (its VERSION file gives its name).</span>
+      </form>
+      {% endif %}
+    </div>
+  </details>
+
+  
+  <details id="editor" class="panel collapsible-panel" open data-panel-state-key="radiologs-rca-logic:editor">
+    <summary class="collapsible-summary"><div><p class="eyebrow">Files</p><h2>{{ 'Edit The RCA Logic' if can_edit else 'Browse The RCA Logic' }}</h2></div><span class="collapse-chip">Collapse</span></summary>
+    <div class="collapsible-panel-body">
+      {% if can_edit %}
+        {% if draft %}
+        {# The new version being edited: its number (editable at any time), what it is made from, and its actions. #}
+        <div class="rlogic-release">
+          <div class="rlogic-release-name">
+            <span class="eyebrow">New Version</span>
+            <input type="text" value="{{ draft.meta.name }}" data-rlogic-name pattern="V\d+(\.\d+){1,3}" spellcheck="false" aria-label="Version number">
+            <span class="table-help">made from <strong>{{ draft.meta.base }}</strong> by {{ draft.meta.created_by }} · <span data-rlogic-changed-count>{{ draft.changed|length }}</span> file(s) changed{% if draft.meta.updated_by %} · saved by {{ draft.meta.updated_by }} {{ draft.meta.updated_at[11:16] }}{% endif %} <span data-rlogic-name-state></span></span>
+          </div>
+          <form method="post" action="/radiologs-rca/logic/publish" class="rlogic-release-publish" data-rlogic-publish>
+            <input type="hidden" name="name" value="{{ draft.meta.name }}" data-rlogic-publish-name>
+            <textarea name="note" rows="2" required placeholder="What changed in this version (its note)"></textarea>
+            <button type="submit" class="rlogic-publish-button">Publish <span data-rlogic-publish-label>{{ draft.meta.name }}</span></button>
+          </form>
+        </div>
+        <div class="form-actions admin-service-actions rlogic-release-actions">
+          <button type="button" class="admin-secondary-button" data-rlogic-validate>Validate</button>
+          <button type="button" class="admin-secondary-button" data-rlogic-draft-diff>Show Changes</button>
+          <form method="post" action="/radiologs-rca/logic/draft/discard" data-rlogic-discard><button type="submit" class="admin-secondary-button rlogic-danger">Discard This Version</button></form>
+          <span class="table-help">Publishing validates it first; it runs at once for the workspaces on Latest. The versions before stay as they are.</span>
+        </div>
+        <div data-rlogic-check-result></div>
+        {% else %}
+        <form method="post" action="/radiologs-rca/logic/draft/start" class="rlogic-start">
+          <label>New Version<input type="text" name="name" value="{{ next_name }}" pattern="V\d+(\.\d+){1,3}" required spellcheck="false"></label>
+          <label>Made From<select name="base">{% for item in versions %}<option value="{{ item.name }}">{{ item.name }}</option>{% endfor %}</select></label>
+          <button type="submit" class="rlogic-publish-button">Create New Version</button>
+          <span class="table-help">A copy of that version to edit here; it is published under its new number and the versions before stay as they are.</span>
+        </form>
+        {% endif %}
+      {% else %}
+        <p class="table-help">Read only: the editors of the RCA logic (named by the super-admins in Settings) edit it.</p>
+      {% endif %}
+      <div class="rlogic-browser" data-rlogic-browser data-source="{{ 'draft' if (can_edit and draft) else (versions[0].name if versions else '') }}"
+           data-draft-files='{{ draft_files|tojson }}' data-changed='{{ (draft.changed if draft else [])|tojson }}'>
+        <aside class="rlogic-files">
+          <label>Files Of<select data-rlogic-source>
+            {% if can_edit and draft %}<option value="draft" selected>{{ draft.meta.name }} (being edited)</option>{% endif %}
+            {% for item in versions %}<option value="{{ item.name }}" {% if not (can_edit and draft) and loop.first %}selected{% endif %}>{{ item.name }}</option>{% endfor %}
+          </select></label>
+          <ul data-rlogic-file-list></ul>
+        </aside>
+        <div class="rlogic-editor-wrap">
+          <div class="rlogic-toolbar"><strong data-rlogic-file-name>Choose a file</strong><span class="table-help" data-rlogic-status></span>
+            <button type="button" data-rlogic-save hidden>Save</button></div>
+          <div class="rlogic-editor" data-rlogic-editor>
+            <pre class="rlogic-gutter" aria-hidden="true" data-rlogic-gutter>1</pre>
+            <div class="rlogic-code"><pre class="rlogic-highlight" aria-hidden="true" data-rlogic-highlight></pre><textarea data-rlogic-text spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off" readonly aria-label="File text"></textarea></div>
+          </div>
+        </div>
+      </div>
     </div>
   </details>
 
@@ -74,74 +138,18 @@
     </div>
   </details>
 
-  <details id="editor" class="panel collapsible-panel" open data-panel-state-key="radiologs-rca-logic:editor">
-    <summary class="collapsible-summary"><div><p class="eyebrow">Files</p><h2>{{ 'Edit The RCA Logic' if can_edit else 'Browse The RCA Logic' }}</h2></div><span class="collapse-chip">Collapse</span></summary>
-    <div class="collapsible-panel-body">
-      {% if can_edit %}
-        {% if draft %}
-        <div class="rlogic-draft-head">
-          <p><strong>Draft</strong> made from <strong>{{ draft.meta.base }}</strong> by {{ draft.meta.created_by }} ({{ draft.meta.created_at[:16]|replace('T', ' ') }}){% if draft.meta.updated_by %} · last saved by {{ draft.meta.updated_by }} ({{ draft.meta.updated_at[:16]|replace('T', ' ') }}){% endif %} · <span data-rlogic-changed-count>{{ draft.changed|length }}</span> file(s) changed.</p>
-          <div class="form-actions admin-service-actions">
-            <button type="button" class="admin-secondary-button" data-rlogic-validate>Validate</button>
-            <button type="button" class="admin-secondary-button" data-rlogic-draft-diff>Show Changes</button>
-            <form method="post" action="/radiologs-rca/logic/draft/discard" data-rlogic-discard><button type="submit" class="admin-secondary-button rlogic-danger">Discard Draft</button></form>
-          </div>
-        </div>
-        <div data-rlogic-check-result></div>
-        {% else %}
-        <form method="post" action="/radiologs-rca/logic/draft/start" class="rlogic-start">
-          <label>Start A Draft From<select name="base">{% for item in versions %}<option value="{{ item.name }}">{{ item.name }}</option>{% endfor %}</select></label>
-          <button type="submit">Start Draft</button>
-          <span class="table-help">A copy of that version to edit here; it is published as a new version ({{ next_name }}) and the versions before stay as they are.</span>
-        </form>
-        {% endif %}
-      {% else %}
-        <p class="table-help">Read only: the editors of the RCA logic (named by the super-admins in Settings) edit it.</p>
-      {% endif %}
-      <div class="rlogic-browser" data-rlogic-browser data-source="{{ 'draft' if (can_edit and draft) else (versions[0].name if versions else '') }}"
-           data-draft-files='{{ draft_files|tojson }}' data-changed='{{ (draft.changed if draft else [])|tojson }}'>
-        <aside class="rlogic-files">
-          <label>Files Of<select data-rlogic-source>
-            {% if can_edit and draft %}<option value="draft" selected>Draft (from {{ draft.meta.base }})</option>{% endif %}
-            {% for item in versions %}<option value="{{ item.name }}" {% if not (can_edit and draft) and loop.first %}selected{% endif %}>{{ item.name }}</option>{% endfor %}
-          </select></label>
-          <ul data-rlogic-file-list></ul>
-        </aside>
-        <div class="rlogic-editor-wrap">
-          <div class="rlogic-toolbar"><strong data-rlogic-file-name>Choose a file</strong><span class="table-help" data-rlogic-status></span>
-            <button type="button" data-rlogic-save hidden>Save</button></div>
-          <div class="rlogic-editor" data-rlogic-editor>
-            <pre class="rlogic-gutter" aria-hidden="true" data-rlogic-gutter>1</pre>
-            <div class="rlogic-code"><pre class="rlogic-highlight" aria-hidden="true" data-rlogic-highlight></pre><textarea data-rlogic-text spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off" readonly aria-label="File text"></textarea></div>
-          </div>
-        </div>
-      </div>
-      {% if can_edit and draft %}
-      <form method="post" action="/radiologs-rca/logic/publish" class="rlogic-publish" data-rlogic-publish>
-        <div class="configuration-field-pair">
-          <label>New Version<input type="text" name="name" value="{{ draft.meta.name }}" pattern="V\d+(\.\d+){1,3}" required spellcheck="false"></label>
-          <label>What Changed<textarea name="note" rows="2" required placeholder="The note of the version and of its pull request"></textarea></label>
-        </div>
-        <div class="form-actions admin-service-actions"><button type="submit">Publish</button>
-          <span class="table-help">Validated first. It runs at once for the workspaces on Latest{% if github_token_set %}, and a pull request is opened on {{ github.repository }} for approval{% else %}; GitHub is not set, so no pull request is opened (Settings){% endif %}.</span></div>
-      </form>
-      {% endif %}
-    </div>
-  </details>
-
   {% if user.role == 'super-admin' %}
   <details id="settings" class="panel collapsible-panel" data-panel-state-key="radiologs-rca-logic:settings">
-    <summary class="collapsible-summary"><div><p class="eyebrow">Settings</p><h2>Editors And GitHub</h2></div><span class="collapse-chip">Collapse</span></summary>
+    <summary class="collapsible-summary"><div><p class="eyebrow">Settings</p><h2>Editors Of The RCA Logic</h2></div><span class="collapse-chip">Collapse</span></summary>
     <div class="collapsible-panel-body">
-      <form method="post" action="/radiologs-rca/logic/settings" class="configuration-form" autocomplete="off">
-        <label>Editors Of The RCA Logic<input type="text" name="editors" value="{{ editors|join(', ') }}" spellcheck="false" placeholder="user names, separated by commas"><span class="table-help">Besides the super-admins. Editing the logic runs its code on this server: name only people you trust with it.</span></label>
-        <div class="configuration-field-pair">
-          <label>GitHub Repository<input type="text" name="github_repository" value="{{ github.repository }}" spellcheck="false" placeholder="owner/name"></label>
-          <label>Base Branch<input type="text" name="github_base" value="{{ github.base }}" spellcheck="false" placeholder="the default branch of the repository"></label>
-        </div>
-        <label>GitHub Token<input type="password" name="github_token" value="" autocomplete="new-password" spellcheck="false" readonly onfocus="this.removeAttribute('readonly')" placeholder="{% if github_token_set %}Saved · leave empty to keep it{% else %}A fine-grained token: Contents and Pull requests, read and write, on this repository only{% endif %}"><span class="table-help">Stored encrypted with the key of this server and never shown.</span></label>
-        {% if github_token_set %}<label class="configuration-toggle"><input type="checkbox" name="clear_github_token" value="true"><span><strong>Remove the saved token</strong></span></label>{% endif %}
-        <div class="form-actions admin-service-actions"><button type="submit">Save Settings</button></div>
+      <form method="post" action="/radiologs-rca/logic/settings" class="configuration-form rlogic-editors" autocomplete="off">
+        <label>Editors
+          <select name="editors" multiple size="1" data-multiselect-empty-label="Only the super-admins" aria-label="Editors of the RCA logic">
+            {% for person in editor_choices %}{% if not person.is_system %}<option value="{{ person.username }}" {% if person.username|lower in editors|map('lower')|list %}selected{% endif %}>{{ person.name }}{% if person.name|lower != person.username|lower %} ({{ person.username }}){% endif %}</option>{% endif %}{% endfor %}
+          </select>
+          <span class="table-help">Besides the super-admins, whatever their role: they find RadioLogs RCA Logic in their Config menu. Editing the logic runs its code on this server: choose only people you trust with it.</span>
+        </label>
+        <div class="form-actions admin-service-actions"><button type="submit">Save Editors</button></div>
       </form>
     </div>
   </details>

@@ -9,14 +9,15 @@ integration are not part of it.
   chose in its settings (``latest`` by default: the highest version).
 - **Editing** (its editors only: the super-admins and the users named in RCA Logic → Settings): one draft of the server,
   made from a version, edited file by file in the browser; **Validate** (the scripts compile and the pipeline starts);
-  **Publish** as a new version (a new name: the versions are never changed), on this server at once and, with GitHub
-  set, as a pull request adding its folder to the repository for approval: once merged, every deployment brings it.
+  **Publish** as a new version (a new name: the versions are never changed), on this server at once. The versions of the
+  server are kept in its data (with its backups); **Download** gives a version as a ZIP and **Import Version** adds one
+  (to another server); ``tools/sync_radiologs_rca_versions.sh`` brings those of a server into the repository, so every
+  deployment has them (the server itself never writes to GitHub).
 - **Compare** two versions: their code (the differences file by file) and their results on days already processed
   (stage 2 of each version run again on the saved Consolidated_Dataset of those days, with the rules of the workspace).
 """
 from __future__ import annotations
 
-import base64
 import csv
 import difflib
 import hashlib
@@ -26,9 +27,6 @@ import shutil
 import subprocess
 import sys
 import threading
-import urllib.error
-import urllib.parse
-import urllib.request
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
@@ -47,7 +45,8 @@ NOT_EDITABLE = ('requirements.txt',)
 VERSION_NAME = re.compile(r'V\d+(\.\d+){1,3}')
 MAX_FILE_BYTES = 2 * 1024 * 1024
 LATEST = 'latest'
-DEFAULTS: dict[str, Any] = {'editors': [], 'github': {'repository': 'jaimetur/DriveTestAnalyzer', 'base': '', 'token': ''}}
+DEFAULTS: dict[str, Any] = {'editors': []}
+MAX_ZIP_BYTES = 20 * 1024 * 1024
 COMPARE_JOBS: dict[str, dict[str, Any]] = {}
 COMPARE_LOCK = threading.Lock()
 
@@ -76,10 +75,7 @@ def stored(repository: Any) -> dict[str, Any]:
         data = json.loads(repository.get_application_state(STATE_KEY) or '{}')
     except ValueError:
         data = {}
-    out = json.loads(json.dumps(DEFAULTS))
-    out['editors'] = list(data.get('editors') or [])
-    out['github'].update(data.get('github') or {})
-    return out
+    return {'editors': list(data.get('editors') or [])}
 
 
 def save_state(repository: Any, state: dict[str, Any]) -> None:
@@ -94,24 +90,11 @@ def can_edit(user: Any, repository: Any) -> bool:
     return str(getattr(user, 'username', '')).casefold() in names
 
 
-def save_settings(repository: Any, config_dir: Path, form: dict[str, Any]) -> dict[str, Any]:
-    """The editors and the GitHub repository of the pull requests (super-admins). An empty token keeps the saved one."""
-    from src.modules.core import secret_store
-
-    state = stored(repository)
-    state['editors'] = sorted({item.strip() for item in re.split(r'[,;\n]', str(form.get('editors') or '')) if item.strip()},
-                              key=str.casefold)
-    repository_name = str(form.get('github_repository') or '').strip()
-    if repository_name and repository_name.count('/') != 1:
-        raise ValueError('The GitHub repository is owner/name, for example jaimetur/DriveTestAnalyzer.')
-    state['github'].update(repository=repository_name, base=str(form.get('github_base') or '').strip())
-    if form.get('clear_github_token'):
-        state['github']['token'] = ''
-    elif str(form.get('github_token') or '').strip():
-        state['github']['token'] = secret_store.encrypt(config_dir, str(form['github_token']).strip())
-    save_state(repository, state)
-    return {'editors': state['editors'], 'github': {key: value for key, value in state['github'].items() if key != 'token'},
-            'token_set': bool(state['github']['token'])}
+def save_editors(repository: Any, usernames: list[str]) -> list[str]:
+    """The users who edit the RCA logic besides the super-admins (super-admins only)."""
+    editors = sorted({str(name).strip() for name in usernames if str(name).strip()}, key=str.casefold)
+    save_state(repository, {**stored(repository), 'editors': editors})
+    return editors
 
 
 # --- versions ------------------------------------------------------------------------------------------------------
@@ -137,7 +120,7 @@ def versions(data_dir: Path) -> list[dict[str, Any]]:
         for path in PACKAGE_VERSIONS.iterdir():
             if (path / PIPELINE_SCRIPT).is_file():
                 found[path.name] = {'name': path.name, 'in_image': True, 'on_server': False, 'author': '', 'note': '',
-                                    'published_at': '', 'pull_request': None, 'changed': []}
+                                    'published_at': '', 'changed': []}
     folder = root(data_dir) / 'versions'
     if folder.is_dir():
         for path in folder.iterdir():
@@ -149,7 +132,7 @@ def versions(data_dir: Path) -> list[dict[str, Any]]:
             except ValueError:
                 continue
             entry = found.setdefault(path.name, {'name': path.name, 'in_image': False})
-            entry.update({key: info.get(key) for key in ('author', 'note', 'published_at', 'pull_request', 'changed', 'base')},
+            entry.update({key: info.get(key) for key in ('author', 'note', 'published_at', 'changed', 'base')},
                          on_server=True)
     return sorted(found.values(), key=lambda item: version_key(item['name']), reverse=True)
 
@@ -222,14 +205,21 @@ def next_name(data_dir: Path) -> str:
     return name
 
 
-def start_draft(data_dir: Path, base: str, username: str) -> dict[str, Any]:
-    """A new draft from a version (the draft there before is replaced)."""
+def start_draft(data_dir: Path, base: str, username: str, name: str = '') -> dict[str, Any]:
+    """A new draft from a version, to publish as the version ``name`` (the next one by default); the draft there before
+    is replaced."""
+    name = (name or '').strip() or next_name(data_dir)
+    if not VERSION_NAME.fullmatch(name):
+        raise ValueError('The name of a version is V followed by its numbers, for example V1.3.')
+    if name in {item['name'] for item in versions(data_dir)}:
+        raise ValueError(f'Version {name} already exists: give the new one another name.')
     source = version_dir(data_dir, base)
     if not (source / PIPELINE_SCRIPT).is_file():
         raise ValueError(f'Version {base} not found.')
     discard_draft(data_dir)
     shutil.copytree(source, draft_dir(data_dir), ignore=shutil.ignore_patterns('__pycache__', '*.pyc', '._*', '*.docx'))
-    meta = {'base': base, 'name': next_name(data_dir), 'created_at': now(), 'created_by': username}
+    meta = {'base': base, 'name': name, 'created_at': now(), 'created_by': username}
+    (draft_dir(data_dir) / 'VERSION').write_text(name + '\n', encoding='utf-8')
     (root(data_dir) / 'draft.json').write_text(json.dumps(meta), encoding='utf-8')
     return meta
 
@@ -260,6 +250,22 @@ def save_file(data_dir: Path, name: str, text: str, username: str) -> None:
     (draft_dir(data_dir) / name).write_text(text.replace('\r\n', '\n'), encoding='utf-8')
     meta.update(updated_at=now(), updated_by=username)
     (root(data_dir) / 'draft.json').write_text(json.dumps(meta), encoding='utf-8')
+
+
+def rename_draft(data_dir: Path, name: str, username: str) -> dict[str, Any]:
+    """The version number the draft will be published as (its VERSION file too)."""
+    name = name.strip()
+    meta = _draft_meta(data_dir)
+    if not meta:
+        raise ValueError('There is no draft.')
+    if not VERSION_NAME.fullmatch(name):
+        raise ValueError('The name of a version is V followed by its numbers, for example V1.3.')
+    if name in {item['name'] for item in versions(data_dir)}:
+        raise ValueError(f'Version {name} already exists: give the new one another name.')
+    meta.update(name=name, updated_at=now(), updated_by=username)
+    (draft_dir(data_dir) / 'VERSION').write_text(name + '\n', encoding='utf-8')
+    (root(data_dir) / 'draft.json').write_text(json.dumps(meta), encoding='utf-8')
+    return meta
 
 
 def discard_draft(data_dir: Path) -> None:
@@ -338,7 +344,7 @@ def publish(data_dir: Path, username: str, name: str, note: str) -> dict[str, An
         if path.is_file() and not editable(path.name) and path.suffix.lower() != '.docx' and not (target / 'files' / path.name).exists():
             shutil.copy2(path, target / 'files' / path.name)
     manifest = {'name': name, 'base': base, 'author': username, 'note': note.strip(), 'published_at': now(),
-                'changed': sorted(set(current['changed']) | {'VERSION'}), 'pull_request': None}
+                'changed': sorted(set(current['changed']) | {'VERSION'})}
     (target / 'manifest.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
     discard_draft(data_dir)
     return manifest
@@ -352,70 +358,75 @@ def update_manifest(data_dir: Path, name: str, **values: Any) -> dict[str, Any]:
     return manifest
 
 
-# --- GitHub --------------------------------------------------------------------------------------------------------
+# --- versions as ZIP files ------------------------------------------------------------------------------------------
 
-def _github(token: str, method: str, path: str, body: dict[str, Any] | None = None) -> Any:
-    request = urllib.request.Request(
-        'https://api.github.com' + path, method=method, data=json.dumps(body).encode() if body is not None else None,
-        headers={'Authorization': f'Bearer {token}', 'Accept': 'application/vnd.github+json',
-                 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'DriveTestAnalyzer-RadioLogsRCA'})
+def export_zip(data_dir: Path, name: str) -> bytes:
+    """A version as a ZIP (its folder, every file), to keep apart or import on another server."""
+    import io
+    import zipfile
+
+    folder = version_dir(data_dir, name)
+    if not (folder / PIPELINE_SCRIPT).is_file():
+        raise ValueError(f'Version {name} not found.')
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
+        for path in sorted(folder.iterdir()):
+            if path.is_file() and not path.name.startswith(('.', '_')) and path.suffix != '.pyc':
+                archive.write(path, f'{name}/{path.name}')
+        manifest = _server_dir(data_dir, name) / 'manifest.json'
+        if manifest.is_file():
+            archive.write(manifest, f'{name}/.manifest.json')
+    return buffer.getvalue()
+
+
+def import_zip(data_dir: Path, content: bytes, username: str) -> dict[str, Any]:
+    """A version from a ZIP made by Download (or any ZIP of a version folder): added to this server under its name."""
+    import io
+    import zipfile
+
+    if len(content) > MAX_ZIP_BYTES:
+        raise ValueError('The ZIP is too large for a version of the RCA logic.')
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            return json.loads(response.read() or b'null')
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode('utf-8', 'replace')[:400]
-        raise RuntimeError(f'GitHub {method} {path.split("?")[0]}: {exc.code} {detail}') from None
-
-
-def open_pull_request(data_dir: Path, repository: Any, config_dir: Path, name: str) -> dict[str, Any]:
-    """A branch adding the folder of the version (every file) to the repository and its pull request, for approval."""
-    from src.modules.core import secret_store
-
-    github = stored(repository)['github']
-    if not github.get('repository') or not github.get('token'):
-        raise ValueError('GitHub is not set (repository and token, in RCA Logic → Settings).')
-    token = secret_store.decrypt(config_dir, github['token'])
-    owner_repo = github['repository']
-    folder = _server_dir(data_dir, name)
-    manifest = json.loads((folder / 'manifest.json').read_text(encoding='utf-8'))
-    base = github.get('base') or _github(token, 'GET', f'/repos/{owner_repo}')['default_branch']
-    base_sha = _github(token, 'GET', f'/repos/{owner_repo}/git/ref/heads/{urllib.parse.quote(base)}')['object']['sha']
-    branch = f'radiologs-rca-logic/{name}-{datetime.now().strftime("%Y%m%d%H%M%S")}'
-    _github(token, 'POST', f'/repos/{owner_repo}/git/refs', {'ref': f'refs/heads/{branch}', 'sha': base_sha})
-    for path in sorted((folder / 'files').iterdir()):
-        if not path.is_file():
+        archive = zipfile.ZipFile(io.BytesIO(content))
+    except zipfile.BadZipFile:
+        raise ValueError('The file is not a ZIP.')
+    members = [item for item in archive.infolist() if not item.is_dir() and '__MACOSX' not in item.filename
+               and not Path(item.filename).name.startswith('._')]
+    script = next((item for item in members if Path(item.filename).name == PIPELINE_SCRIPT), None)
+    if script is None:
+        raise ValueError(f'The ZIP has no {PIPELINE_SCRIPT}: it is not a version of the RCA logic.')
+    prefix = str(Path(script.filename).parent)
+    files = {Path(item.filename).name: item for item in members
+             if str(Path(item.filename).parent) == prefix and '..' not in Path(item.filename).parts}
+    name = (archive.read(files['VERSION']).decode('utf-8', 'replace').strip() if 'VERSION' in files else '') or Path(prefix).name
+    if not VERSION_NAME.fullmatch(name):
+        raise ValueError(f'The version of the ZIP ({name or "none"}) is not a name like V1.3 (its VERSION file).')
+    if name in {item['name'] for item in versions(data_dir)}:
+        raise ValueError(f'Version {name} is already on this server.')
+    target = _server_dir(data_dir, name)
+    staging = target.with_name(f'.{name}.importing')
+    shutil.rmtree(staging, ignore_errors=True)
+    (staging / 'files').mkdir(parents=True)
+    manifest: dict[str, Any] = {}
+    for file_name, item in files.items():
+        if file_name == '.manifest.json':
+            try:
+                manifest = json.loads(archive.read(item))
+            except ValueError:
+                manifest = {}
             continue
-        target = urllib.parse.quote(f'{REPO_VERSIONS_PATH}/{name}/{path.name}')
-        _github(token, 'PUT', f'/repos/{owner_repo}/contents/{target}', {
-            'message': f'RadioLogs RCA {name}: {path.name}', 'branch': branch,
-            'content': base64.b64encode(path.read_bytes()).decode()})
-    body = (f"RadioLogs RCA logic **{name}**, made from {manifest['base']} and published in DT-Analyzer by "
-            f"**{manifest['author']}** on {manifest['published_at']}.\n\n{manifest['note']}\n\n"
-            f"Changed from {manifest['base']}: " + ', '.join(f'`{item}`' for item in manifest['changed'])
-            + f"\n\nIt adds the folder `{REPO_VERSIONS_PATH}/{name}` (the versions before stay as they are). It already "
-              'runs on the server it was published on; merge it so every deployment and new server brings it.')
-    pull = _github(token, 'POST', f'/repos/{owner_repo}/pulls', {
-        'title': f"RadioLogs RCA {name}: {manifest['note'].splitlines()[0][:80]}", 'head': branch, 'base': base, 'body': body})
-    info = {'number': pull['number'], 'url': pull['html_url'], 'branch': branch, 'base': base, 'state': 'open'}
-    update_manifest(data_dir, name, pull_request=info)
-    return info
-
-
-def refresh_pull_requests(data_dir: Path, repository: Any, config_dir: Path) -> None:
-    """The state of the open pull requests (open, merged, closed)."""
-    from src.modules.core import secret_store
-
-    github = stored(repository)['github']
-    if not github.get('repository') or not github.get('token'):
-        return
-    token = secret_store.decrypt(config_dir, github['token'])
-    for item in versions(data_dir):
-        pull = item.get('pull_request') or {}
-        if item.get('on_server') and pull.get('number') and pull.get('state') == 'open':
-            data = _github(token, 'GET', f"/repos/{github['repository']}/pulls/{pull['number']}")
-            state = 'merged' if data.get('merged') else data.get('state', 'open')
-            if state != 'open':
-                update_manifest(data_dir, item['name'], pull_request={**pull, 'state': state})
+        (staging / 'files' / file_name).write_bytes(archive.read(item))
+    checks = validate(staging / 'files')
+    failed = [item for item in checks if not item['ok']]
+    if failed:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise ValueError('Not imported: ' + '; '.join(f"{item['check']}: {item['detail'][:300]}" for item in failed))
+    manifest = {'name': name, 'base': manifest.get('base', ''), 'author': manifest.get('author') or username,
+                'note': manifest.get('note') or 'Imported from a ZIP', 'published_at': manifest.get('published_at') or now(),
+                'changed': manifest.get('changed') or [], 'imported_by': username, 'imported_at': now()}
+    (staging / 'manifest.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
+    staging.rename(target)
+    return manifest
 
 
 # --- results compared ----------------------------------------------------------------------------------------------
