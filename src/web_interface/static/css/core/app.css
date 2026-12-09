@@ -6499,3 +6499,4 @@ body { padding-top: env(safe-area-inset-top, 0px); padding-right: env(safe-area-
 .lrca-table td { vertical-align: middle; }
 .lrca-table tr.lrca-row-failed td:first-child { box-shadow: inset 4px 0 0 var(--lrca-failed); }
 .lrca-table tr.lrca-row-running td:first-child { box-shadow: inset 4px 0 0 var(--lrca-running); }
+.lrca-table td:first-child, .lrca-table th { white-space: nowrap; }
