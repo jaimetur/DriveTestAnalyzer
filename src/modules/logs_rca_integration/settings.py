@@ -256,6 +256,19 @@ def imported_runs(task_repository: Any) -> list[dict[str, Any]]:
     return _load(task_repository.get_workspace_state(IMPORTED_STATE_KEY), [])
 
 
+def set_runs(task_repository: Any, run_ids: set[str], status: str | None) -> None:
+    """Mark imported runs (``deleted``: their data taken out, not imported again by itself) or, with None, forget them
+    so that the next import takes them again."""
+    runs = []
+    for item in imported_runs(task_repository):
+        if item.get('run_id') in run_ids:
+            if status is None:
+                continue
+            item = {**item, 'status': status, 'deleted_at': datetime.now().replace(microsecond=0).isoformat()}
+        runs.append(item)
+    task_repository.set_workspace_state(IMPORTED_STATE_KEY, json.dumps(runs[:IMPORTED_KEEP]))
+
+
 def record_import(task_repository: Any, entry: dict[str, Any]) -> None:
     runs = [item for item in imported_runs(task_repository) if item.get('run_id') != entry.get('run_id')]
     runs.insert(0, {**entry, 'imported_at': datetime.now().replace(microsecond=0).isoformat()})

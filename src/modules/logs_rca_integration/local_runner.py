@@ -175,6 +175,24 @@ def run(paths: dict[str, Path], settings: dict[str, Any], poll_minutes: int, rul
         RUN_LOCK.release()
 
 
+def request_days(paths: dict[str, Path], days: list[str]) -> int:
+    """Ask the pipeline to process these days again (their logs downloaded again) at its next turns."""
+    import sqlite3
+    state = paths['work'] / 'logs_rca_state.sqlite'
+    if not state.is_file() or not days:
+        return 0
+    conn = sqlite3.connect(state, timeout=30)
+    try:
+        count = 0
+        for day in days:
+            count += conn.execute("UPDATE days SET status = 'requested', message = 'Asked to be processed again.', "
+                                  "logs_sig = NULL WHERE day = ?", (day,)).rowcount
+        conn.commit()
+        return count
+    finally:
+        conn.close()
+
+
 def status(paths: dict[str, Path]) -> dict[str, Any]:
     """The state the runner of a workspace keeps (logs_rca_status.json) and its days."""
     import sqlite3

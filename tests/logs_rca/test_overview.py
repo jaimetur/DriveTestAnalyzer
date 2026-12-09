@@ -21,4 +21,7 @@ def test_the_days_at_a_glance():
     assert 'earlier result' in by_day['2026-12-03']['note']
     assert by_day['2026-11-12']['state'] == 'running'
     assert by_day['2026-12-06']['state'] == 'waiting' and 'server' in by_day['2026-12-06']['note']
-    assert result['counts'] == {'imported': 1, 'processed': 1, 'running': 1, 'failed': 1, 'waiting': 1}
+    assert result['counts'] == {'imported': 1, 'processed': 1, 'running': 1, 'failed': 1, 'waiting': 1, 'deleted': 0}
+    deleted = overview.days({'days': [{'day': '2026-12-05', 'status': 'done', 'last_run_id': 'r5'}]},
+                            [{'run_id': 'r5', 'days': ['2026-12-05'], 'status': 'deleted', 'rca_rows': 83}])
+    assert deleted['days'][0]['state'] == 'deleted' and deleted['days'][0]['rca_rows'] is None

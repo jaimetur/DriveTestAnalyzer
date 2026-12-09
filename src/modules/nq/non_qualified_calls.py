@@ -9028,6 +9028,24 @@ def _read_rca_results_summary(task_repository: Any) -> dict[str, Any]:
     return {'total': int(total or 0), 'matched': int(matched or 0), 'files': files, 'format': nq_rca.RCA_FILE_FORMAT_HELP}
 
 
+def delete_rca_results_of_files(task_repository: Any, file_names: Iterable[str], username: str) -> int:
+    """Forget the RCA results imported from these files (Logs RCA: the runs of the days deleted)."""
+    names = sorted({str(name) for name in file_names if name})
+    if not names:
+        return 0
+    ensure_nq_tables(task_repository)
+    marks = ', '.join('?' for _ in names)
+    with task_repository.connection() as connection:
+        join_ids = [str(row[0]) for row in connection.execute(
+            f'SELECT original_join_id FROM {NQ_RCA_RESULTS_TABLE} WHERE source_file IN ({marks})', names)]
+        deleted = connection.execute(f'DELETE FROM {NQ_RCA_RESULTS_TABLE} WHERE source_file IN ({marks})', names).rowcount
+        if deleted:
+            _mark_ericsson_changed(connection, join_ids)
+    if hasattr(task_repository, 'try_add_log'):
+        task_repository.try_add_log(username, 'nq_rca_delete', json.dumps({'files': names, 'deleted': int(deleted or 0)}))
+    return int(deleted or 0)
+
+
 def clear_rca_results(task_repository: Any, username: str) -> int:
     with task_repository.connection() as connection:
         deleted = connection.execute(f'DELETE FROM {NQ_RCA_RESULTS_TABLE}').rowcount

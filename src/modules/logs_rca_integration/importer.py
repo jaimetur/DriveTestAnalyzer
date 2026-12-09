@@ -72,6 +72,42 @@ def merge_layer3_delivery(delivery: Path, new_rows: Path) -> int:
     return _rows(delivery)
 
 
+def run_file_name(run_id: str) -> str:
+    """The name the Logs RCA results of a run are imported under in Non-Qualified Calls."""
+    return f'Logs RCA run {run_id}.csv'
+
+
+def delete_days(task_repository: Any, input_dir: Path, days: list[str], runs: list[dict[str, Any]],
+                register_layer3: Callable[[Path], Any], username: str) -> dict[str, int]:
+    """Take the imported data of these days out of a workspace: the Logs RCA results of their runs (a run of several days
+    only when all of them are deleted) and their rows of the Layer3 Logs delivery (by Log_Day)."""
+    import duckdb
+    from src.modules.nq import non_qualified_calls as nq
+
+    chosen = set(days)
+    files = [run_file_name(run['run_id']) for run in runs if run.get('days') and set(run['days']) <= chosen]
+    out = {'rca_rows': nq.delete_rca_results_of_files(task_repository, files, username), 'layer3_rows': 0}
+    delivery = Path(input_dir) / LAYER3_DELIVERY
+    if delivery.is_file() and chosen:
+        before = _rows(delivery)
+        tmp = delivery.with_name(delivery.name + '.tmp')
+        con = duckdb.connect()
+        try:
+            con.execute(f"CREATE VIEW old AS SELECT * FROM read_csv('{_sql_path(delivery)}', header=true, all_varchar=true)")
+            if 'Log_Day' in [row[0] for row in con.execute('DESCRIBE old').fetchall()]:
+                listed = ', '.join("'" + day.replace("'", "''") + "'" for day in sorted(chosen))
+                con.execute(f"COPY (SELECT * FROM old WHERE COALESCE(Log_Day, '') NOT IN ({listed})) "
+                            f"TO '{_sql_path(tmp)}' (HEADER, DELIMITER ',')")
+        finally:
+            con.close()
+        if tmp.is_file():
+            tmp.replace(delivery)
+            out['layer3_rows'] = before - _rows(delivery)
+            if out['layer3_rows']:
+                register_layer3(delivery)
+    return out
+
+
 def _sql_path(path: Path) -> str:
     return str(path).replace("'", "''")
 
@@ -94,7 +130,7 @@ def import_run(task_repository: Any, input_dir: Path, run: dict[str, Any], files
     if workspace_settings.get('rca', True) and files.get('summary'):
         summary = work_dir / 'RCA_Summary.csv'
         if filter_campaigns([files['summary']], summary, campaigns):
-            outcome = nq.import_rca_results(task_repository, summary.read_bytes(), f'Logs RCA run {run["run_id"]}.csv',
+            outcome = nq.import_rca_results(task_repository, summary.read_bytes(), run_file_name(run['run_id']),
                                             IMPORTED_BY, replace=False)
             result['rca_rows'] = int(outcome.get('imported') or outcome.get('rows') or 0)
             result['rca_matched'] = int(outcome.get('matched') or 0)

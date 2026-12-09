@@ -6507,3 +6507,14 @@ body { padding-top: env(safe-area-inset-top, 0px); padding-right: env(safe-area-
   border-right: 2px solid #10314a; border-bottom: 2px solid #10314a; transform: rotate(-45deg); transition: transform 0.15s ease; }
 .so-connection.logs-rca-results[open] > summary::before { transform: rotate(45deg) translate(-2px, -2px); }
 .logs-rca-settings-body { padding: 1.1rem; }
+.lrca-overview { --lrca-deleted: #5b6470; }
+.lrca-overview .lrca-deleted { --lrca: var(--lrca-deleted); }
+.lrca-chip.lrca-deleted { background: repeating-linear-gradient(135deg, #5b6470 0 5px, #6f7984 5px 10px); }
+.lrca-chip { cursor: pointer; border: 2px solid transparent; }
+.lrca-chip.is-chosen { border-color: #10314a; box-shadow: 0 0 0 2px #fff inset; transform: translateY(-2px); }
+.lrca-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; margin-bottom: 0.6rem; }
+.lrca-actions .admin-secondary-button:disabled { opacity: 0.5; cursor: not-allowed; }
+.lrca-actions .lrca-danger { background: #b3261e; border-color: #b3261e; color: #fff; }
+.lrca-actions .lrca-danger:hover:not(:disabled) { background: #8f1d17; color: #fff; }
+.lrca-table td:first-child, .lrca-table th:first-child { width: 2.2rem; }
+.lrca-table td:nth-child(2) { white-space: nowrap; }

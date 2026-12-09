@@ -504,6 +504,7 @@ def cycle(settings: dict[str, Any], *, fetch_logs: bool = True, only_days: set[s
     with run_lock(work_dir):
         write_status(work_dir, state='running', step='starting')
         try:
+            _recover_interrupted(work_dir)
             if download_on and settings['download'].get('remote_cdr_dir'):
                 write_status(work_dir, step='downloading the CDR files')
                 download_days(settings, work_dir, [])
@@ -544,6 +545,17 @@ def cycle(settings: dict[str, Any], *, fetch_logs: bool = True, only_days: set[s
         except Exception:
             write_status(work_dir, state='idle', step='', last_cycle=now_iso(), last_error=str(sys.exc_info()[1]))
             raise
+
+
+def _recover_interrupted(work_dir: Path) -> None:
+    """A run still 'running' while this cycle holds the lock was cut off (the machine or the tool restarted before its
+    run.json was written): it is never imported, so its days are processed again."""
+    with state_db(work_dir) as db:
+        for row in db.execute("SELECT run_id FROM runs WHERE status = 'running'").fetchall():
+            db.execute("UPDATE days SET status = 'interrupted', message = ? WHERE last_run_id = ? AND status = 'done'",
+                       ('Its run was interrupted before it ended; processed again.', row['run_id']))
+            db.execute("UPDATE runs SET status = 'interrupted' WHERE run_id = ?", (row['run_id'],))
+            log.warning('Run %s was interrupted; its days are processed again.', row['run_id'])
 
 
 def _write_notes(work_dir: Path, notes: dict[str, tuple[str, str]], cdrs: dict[str, Any],

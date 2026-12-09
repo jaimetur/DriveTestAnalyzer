@@ -26313,6 +26313,61 @@ def run_workspace_logs_rca(action: str = Form('run'), user: SessionUser = Depend
                                                            'taking turns with the other workspaces); each run is imported when it ends.'})
 
 
+@app.post('/workspace-config/logs-rca/days')
+async def workspace_logs_rca_days(request: Request, user: SessionUser = Depends(admin_user)) -> RedirectResponse:
+    """Days chosen in the table of Logs RCA of the active workspace: Delete Imported Data (their Logs RCA results and
+    Layer3 Logs taken out, not imported again by themselves), Import Again (their latest runs imported again) or Process
+    Again (the pipeline of this server downloads and processes them again, then they are imported)."""
+    from src.modules.logs_rca_integration import importer, local_runner
+    from src.modules.logs_rca_integration import settings as logs_rca_settings
+
+    if not active_workspace:
+        return workspace_logs_rca_redirect({'logs_rca_error': 'Open a workspace first.'})
+    form = await request.form()
+    action = str(form.get('action') or '')
+    days = sorted({str(day) for day in form.getlist('days') if re.fullmatch(r'\d{4}-\d{2}-\d{2}', str(day))})
+    if not days or action not in ('delete', 'import', 'process'):
+        return workspace_logs_rca_redirect({'logs_rca_error': 'Choose one or more days first.'})
+    workspace = active_workspace
+    settings = logs_rca_settings.workspace_settings(repository)
+    runs = logs_rca_settings.imported_runs(repository)
+    chosen = set(days)
+    try:
+        if action == 'delete':
+            with LOGS_RCA_IMPORT_LOCK:
+                touched = [run for run in runs if set(run.get('days') or []) & chosen and run.get('status') != 'deleted']
+                outcome = importer.delete_days(repository, Path(workspace.input_dir), days, touched,
+                                               lambda delivery: logs_rca_register_layer3(repository, delivery), user.username)
+                logs_rca_settings.set_runs(repository, {run['run_id'] for run in touched if set(run.get('days') or []) <= chosen}, 'deleted')
+            notice = (f'Imported data of {len(days)} day(s) deleted: {outcome["rca_rows"]} Logs RCA results and '
+                      f'{outcome["layer3_rows"]} Layer3 Logs rows.')
+        elif action == 'import':
+            latest: dict[str, str] = {}
+            for run in reversed(runs):  # oldest first: the latest run of each day wins
+                for day in run.get('days') or []:
+                    latest[day] = run['run_id']
+            logs_rca_settings.set_runs(repository, {latest[day] for day in days if day in latest}, None)
+            done = import_logs_rca_runs({workspace.id})
+            error = logs_rca_workspace_state(workspace.id).get('error')
+            if error:
+                raise RuntimeError(error)
+            notice = f'{done.get(workspace.id, 0)} run(s) imported again for {len(days)} day(s).'
+        else:
+            if settings['mode'] != 'local':
+                return workspace_logs_rca_redirect({'logs_rca_error': 'Process Again needs the pipeline in this server.'})
+            engine = logs_rca_settings.stored(repository)
+            count = local_runner.request_days(local_runner.folders(application_data_dir, engine, workspace.id), days)
+            LOGS_RCA_STATE['requests'].add(('run', workspace.id))
+            LOGS_RCA_WAKE.set()
+            notice = (f'{count} day(s) will be downloaded and processed again now, one at a time, and imported when each '
+                      'ends.')
+    except Exception as exc:  # noqa: BLE001 - shown on the page
+        repository.try_add_log(user.username, 'logs_rca_days_failed', json.dumps({'action': action, 'days': days, 'error': str(exc)}))
+        return workspace_logs_rca_redirect({'logs_rca_error': f'{action.title()} failed: {exc}'})
+    repository.try_add_log(user.username, f'logs_rca_days_{action}', json.dumps({'workspace': workspace.name, 'days': days}))
+    return workspace_logs_rca_redirect({'logs_rca_notice': notice})
+
+
 @app.post('/workspace-config/logs-rca/import')
 def import_workspace_logs_rca(user: SessionUser = Depends(admin_user)) -> RedirectResponse:
     """Import New Runs Now: the complete runs of the source of the active workspace not imported yet."""

@@ -238,3 +238,39 @@ def test_the_failed_days_are_tried_again_once_a_day():
     # Failed before the first turn of the day: tried again; failed again after it: waits for the next day.
     assert pending('2026-12-09T11:00:00') == [day]
     assert pending('2026-12-09T09:00:00') == []
+
+
+def test_the_imported_data_of_chosen_days_is_deleted_and_imported_again(client, tmp_path):
+    login(client)
+    root = tmp_path / 'logs-rca'
+    core.repository.set_application_state(settings.STATE_KEY, json.dumps({'version': settings.STATE_VERSION, 'folders': {'root': str(root)}}))
+    workspace = core.active_workspace
+    output = root / workspace.id / 'OUTPUT'
+    make_run(output, '20261119-021400', '2026-11-18', 'UK_Q4_NSA_2026', ['0xAA01', '0xAA02'])
+    make_run(output, '20261120-021400', '2026-11-19', 'UK_Q4_NSA_2026', ['0xCC01'])
+    client.post('/workspace-config/logs-rca/save', data=workspace_form(), follow_redirects=False)
+    core.import_logs_rca_runs({workspace.id})
+    delivery = Path(workspace.input_dir) / importer.LAYER3_DELIVERY
+
+    def state():
+        with core.repository.connection() as connection:
+            results = {row[0] for row in connection.execute('SELECT original_join_id FROM nq_rca_results')}
+        with delivery.open(encoding='utf-8') as handle:
+            layer3 = {row['JoinID'] for row in csv.DictReader(handle)}
+        return results, layer3
+
+    assert state() == ({'0xAA01', '0xAA02', '0xCC01'}, {'0xAA01', '0xAA02', '0xCC01'})
+    # Nothing chosen: nothing done.
+    assert 'logs_rca_error' in client.post('/workspace-config/logs-rca/days', data={'action': 'delete'}, follow_redirects=False).headers['location']
+    deleted = client.post('/workspace-config/logs-rca/days', data={'action': 'delete', 'days': ['2026-11-18']}, follow_redirects=False)
+    assert 'logs_rca_notice' in deleted.headers['location']
+    assert state() == ({'0xCC01'}, {'0xCC01'})
+    runs = {run['run_id']: run for run in settings.imported_runs(core.repository)}
+    assert runs['20261119-021400']['status'] == 'deleted'
+    # Not imported again by itself.
+    assert core.import_logs_rca_runs({workspace.id}) == {}
+    assert state() == ({'0xCC01'}, {'0xCC01'})
+    again = client.post('/workspace-config/logs-rca/days', data={'action': 'import', 'days': ['2026-11-18']}, follow_redirects=False)
+    assert 'logs_rca_notice' in again.headers['location']
+    assert state() == ({'0xAA01', '0xAA02', '0xCC01'}, {'0xAA01', '0xAA02', '0xCC01'})
+    assert {run['run_id']: run['status'] for run in settings.imported_runs(core.repository)}['20261119-021400'] == 'imported'

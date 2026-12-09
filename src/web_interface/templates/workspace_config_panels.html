@@ -778,18 +778,26 @@
       {% if ov and ov.days %}
       <section class="lrca-overview" aria-label="Logs RCA days">
         <div class="lrca-tiles">
-          {% for state in ['imported', 'processed', 'running', 'failed', 'waiting'] %}{% if ov.counts[state] or state in ('imported', 'failed') %}
+          {% for state in ['imported', 'processed', 'running', 'failed', 'waiting', 'deleted'] %}{% if ov.counts[state] or state in ('imported', 'failed') %}
           <div class="lrca-tile lrca-{{ state }}" title="{{ ov.states[state][1] }}"><strong>{{ ov.counts[state] }}</strong><span>{{ ov.states[state][0] }}</span></div>
           {% endif %}{% endfor %}
         </div>
         {% if ov.step %}<p class="lrca-now"><span class="lrca-dot"></span>{{ ov.step[:1]|upper }}{{ ov.step[1:] }}</p>{% endif %}
-        <div class="lrca-strip" aria-hidden="true">
-          {% for d in ov.days|reverse %}<span class="lrca-chip lrca-{{ d.state }}" title="{{ d.day }} · {{ d.label }}{% if d.note %} · {{ d.note }}{% endif %}"><b>{{ d.day[8:10] }}</b><i>{{ ['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.day[5:7]|int] }}</i></span>{% endfor %}
+        <div class="lrca-strip">
+          {% for d in ov.days|reverse %}<span class="lrca-chip lrca-{{ d.state }}" data-lrca-chip="{{ d.day }}" title="{{ d.day }} · {{ d.label }}{% if d.note %} · {{ d.note }}{% endif %}"><b>{{ d.day[8:10] }}</b><i>{{ ['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.day[5:7]|int] }}</i></span>{% endfor %}
         </div>
-        <div class="lrca-legend">{% for state in ['imported', 'processed', 'running', 'failed', 'waiting'] %}<span class="lrca-{{ state }}"><span class="lrca-swatch"></span>{{ ov.states[state][0] }}</span>{% endfor %}</div>
+        <div class="lrca-legend">{% for state in ['imported', 'processed', 'running', 'failed', 'waiting', 'deleted'] %}<span class="lrca-{{ state }}"><span class="lrca-swatch"></span>{{ ov.states[state][0] }}</span>{% endfor %}</div>
+        <form method="post" action="/workspace-config/logs-rca/days" data-lrca-days-form>
+        <div class="lrca-actions">
+          <span class="table-help" data-lrca-selected>Choose days in the table (or click them above) to:</span>
+          <button type="submit" name="action" value="import" class="admin-secondary-button" disabled data-lrca-action title="Import the latest run of these days again (their Logs RCA results and Layer3 Logs replaced).">Import Again</button>
+          {% if wl.mode == 'local' %}<button type="submit" name="action" value="process" class="admin-secondary-button" disabled data-lrca-action title="Download their logs and process them again with the pipeline of this server, then import them.">Process Again</button>{% endif %}
+          <button type="submit" name="action" value="delete" class="admin-secondary-button lrca-danger" disabled data-lrca-action data-lrca-confirm="Delete the Logs RCA results and the Layer3 Logs imported for the chosen days? They are not imported again by themselves (Import Again or Process Again bring them back)." title="Take their Logs RCA results and Layer3 Logs out of this workspace.">Delete Imported Data</button>
+        </div>
         <div class="table-wrap"><table class="data-table lrca-table">
-          <thead><tr><th>Day</th><th>Result</th><th>Failed calls</th><th>Matched calls</th><th>Logs RCA rows</th><th>Layer3 rows</th><th>Note</th></tr></thead>
+          <thead><tr><th><input type="checkbox" data-lrca-all aria-label="Choose every day"></th><th>Day</th><th>Result</th><th>Failed calls</th><th>Matched calls</th><th>Logs RCA rows</th><th>Layer3 rows</th><th>Note</th></tr></thead>
           <tbody>{% for d in ov.days %}<tr class="lrca-row-{{ d.state }}">
+            <td><input type="checkbox" name="days" value="{{ d.day }}" data-lrca-day aria-label="Choose {{ d.day }}"></td>
             <td><strong>{{ d.day }}</strong></td>
             <td><span class="lrca-badge lrca-{{ d.state }}">{{ d.label }}</span></td>
             <td>{{ d.failed_calls if d.failed_calls is not none else '–' }}</td>
@@ -799,6 +807,34 @@
             <td class="table-help" {% if d.raw %}title="{{ d.raw }}"{% endif %}>{{ d.note }}{% if d.imported_at and d.state == 'imported' %}Imported {{ d.imported_at }}{% endif %}</td>
           </tr>{% endfor %}</tbody>
         </table></div>
+        </form>
+        <script>
+        // Days of Logs RCA: choose days (row boxes, every day, or a click on a day of the strip), then an action.
+        (() => {
+          const form = document.querySelector('[data-lrca-days-form]');
+          if (!form) return;
+          const boxes = [...form.querySelectorAll('[data-lrca-day]')];
+          const all = form.querySelector('[data-lrca-all]');
+          const label = form.querySelector('[data-lrca-selected]');
+          const refresh = () => {
+            const chosen = boxes.filter((box) => box.checked);
+            form.querySelectorAll('[data-lrca-action]').forEach((button) => { button.disabled = !chosen.length; });
+            label.textContent = chosen.length ? `${chosen.length} day${chosen.length === 1 ? '' : 's'} chosen:` : 'Choose days in the table (or click them above) to:';
+            all.checked = chosen.length === boxes.length; all.indeterminate = chosen.length > 0 && chosen.length < boxes.length;
+            document.querySelectorAll('[data-lrca-chip]').forEach((chip) => chip.classList.toggle('is-chosen', chosen.some((box) => box.value === chip.dataset.lrcaChip)));
+          };
+          boxes.forEach((box) => box.addEventListener('change', refresh));
+          all.addEventListener('change', () => { boxes.forEach((box) => { box.checked = all.checked; }); refresh(); });
+          document.querySelectorAll('[data-lrca-chip]').forEach((chip) => chip.addEventListener('click', () => {
+            const box = boxes.find((item) => item.value === chip.dataset.lrcaChip);
+            if (box) { box.checked = !box.checked; refresh(); }
+          }));
+          form.addEventListener('submit', (event) => {
+            const button = event.submitter;
+            if (button?.dataset.lrcaConfirm && !window.confirm(button.dataset.lrcaConfirm)) event.preventDefault();
+          });
+        })();
+        </script>
       </section>
       {% endif %}
       <details class="so-connection logs-rca-results" data-logs-rca-results="technical">
