@@ -491,7 +491,10 @@ def prune(settings: dict[str, Any], output_dir: Path) -> None:
 # --- the cycle -------------------------------------------------------------------------------------------------------
 
 def cycle(settings: dict[str, Any], *, fetch_logs: bool = True, only_days: set[str] | None = None, force: bool = False,
-          retry_failed: bool = False, output: str | None = None) -> int:
+          retry_failed: bool | str = False, output: str | None = None, max_days: int = 0) -> int:
+    """One cycle. ``retry_failed``: True processes again every failed day, a time (ISO) only those that failed before
+    it (so a day retried and failed again waits for the next retry). ``max_days``: at most that many days processed
+    (0: every pending day), so several workspaces can take turns on one server."""
     paths = settings['paths']
     work_dir, output_dir = S.resolve(settings, paths['work_dir']), S.resolve(settings, paths['output_dir'])
     logs_dir, cdr_dir = S.resolve(settings, paths['logs_dir']), S.resolve(settings, paths['cdr_dir'])
@@ -515,7 +518,7 @@ def cycle(settings: dict[str, Any], *, fetch_logs: bool = True, only_days: set[s
             pending_db = _pending_db_runs(work_dir) if to_db else []
             if download_on:
                 return _download_and_run(settings, pending, cdrs, notes, config_sig, work_dir, output_dir, to_folder,
-                                         to_db, pending_db)
+                                         to_db, pending_db, max_days)
             settle = float(settings['schedule'].get('settle_minutes') or 0) * 60
             ready: list[tuple[str, list[Path], dict[str, Any], str]] = []
             for day in pending:
@@ -529,6 +532,8 @@ def cycle(settings: dict[str, Any], *, fetch_logs: bool = True, only_days: set[s
                     notes[day] = ('settling', 'Logfiles still arriving.')
                     continue
                 ready.append((day, logs[day], cdrs[day], sig))
+            if max_days:
+                ready = ready[-max_days:]
             _write_notes(work_dir, notes, cdrs, logs)
             if not ready:
                 log.info('No day to process (%d days with failed calls, %d waiting).', len(cdrs), len(notes))
@@ -555,7 +560,7 @@ def _write_notes(work_dir: Path, notes: dict[str, tuple[str, str]], cdrs: dict[s
 
 def _download_and_run(settings: dict[str, Any], pending: list[str], cdrs: dict[str, Any],
                       notes: dict[str, tuple[str, str]], config_sig: str, work_dir: Path, output_dir: Path,
-                      to_folder: bool, to_db: bool, pending_db: list[str]) -> int:
+                      to_folder: bool, to_db: bool, pending_db: list[str], max_days: int = 0) -> int:
     """With the download on, one day at a time, the newest first: download the logfiles of its failed calls, process
     it (a run of its own, imported as soon as it ends), delete its logfiles and go on with the next day. The disk only
     ever holds the logfiles of one day. When the server cannot be reached, the other days wait for the next cycle."""
@@ -563,6 +568,8 @@ def _download_and_run(settings: dict[str, Any], pending: list[str], cdrs: dict[s
     code, runs = 0, 0
     days = sorted((day for day in pending if day not in notes), reverse=True)
     for index, day in enumerate(days):
+        if max_days and runs >= max_days:
+            break
         write_status(work_dir, step=f'downloading {day} ({index + 1} of {len(days)})')
         try:
             item = download_days(settings, work_dir, [day], {day: cdrs[day].get('logfiles', [])}).get(day, {})
@@ -592,7 +599,7 @@ def _download_and_run(settings: dict[str, Any], pending: list[str], cdrs: dict[s
 
 
 def _pending_days(settings: dict[str, Any], cdrs: dict[str, Any], logs: dict[str, list[Path]], known: dict[str, Any],
-                  config_sig: str, only_days: set[str] | None, force: bool, retry_failed: bool,
+                  config_sig: str, only_days: set[str] | None, force: bool, retry_failed: bool | str,
                   notes: dict[str, tuple[str, str]]) -> list[str]:
     """The days to process now (to download first when the download is on), of the last max_days_back days. A day
     needs failed calls in the CDR; it
@@ -614,7 +621,8 @@ def _pending_days(settings: dict[str, Any], cdrs: dict[str, Any], logs: dict[str
             notes[day] = ('waiting_cdr', 'No failed call of this day in the CDR yet.')
             continue
         status = before.get('status')
-        if force or status not in ('done', 'failed') or (retry_failed and status == 'failed'):
+        retry = retry_failed is True or (bool(retry_failed) and str(before.get('updated_at') or '') < str(retry_failed))
+        if force or status not in ('done', 'failed') or (retry and status == 'failed'):
             pending.append(day)
             continue
         changed = before.get('cdr_sig') != cdr['sig'] or before.get('config_sig') != config_sig
@@ -870,6 +878,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--days', help='only these days, comma separated (YYYY-MM-DD)')
     parser.add_argument('--force', action='store_true', help='process the days even if nothing changed')
     parser.add_argument('--retry-failed', action='store_true', help='process again the days that failed')
+    parser.add_argument('--retry-failed-before', metavar='TIME',
+                        help='process again the days that failed before this time (ISO, YYYY-MM-DDTHH:MM:SS)')
+    parser.add_argument('--max-days', type=int, default=0, help='process at most this many days in this cycle')
     parser.add_argument('--no-fetch', action='store_true', help='do not download from SFTP')
     parser.add_argument('--output', choices=('folder', 'db', 'both'), help='override the outputs of the settings')
     parser.add_argument('--version', action='version', version=f'Logs RCA runner {RUNNER_VERSION}')
@@ -895,7 +906,8 @@ def main(argv: list[str] | None = None) -> int:
             return watch(args.settings, args)
         days = {item.strip() for item in args.days.split(',')} if args.days else None
         return cycle(settings, fetch_logs=not args.no_fetch, only_days=days, force=args.force,
-                     retry_failed=args.retry_failed, output=args.output)
+                     retry_failed=args.retry_failed_before or args.retry_failed, output=args.output,
+                     max_days=max(args.max_days, 0))
     except RunnerError as exc:
         log.error('%s', exc)
         return exc.code

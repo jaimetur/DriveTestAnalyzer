@@ -21,7 +21,7 @@ guide:app-config.md
 | --- | --- |
 | Open Application Config | [Access and location](#access-and-location) |
 | Change the runtime settings | [Runtime settings](#runtime-settings) |
-| Set up the emails, Smart Orchestrator or Logs RCA | [Administrator Config](administrator-config.md#email-delivery) |
+| Set up the emails, Smart Orchestrator or the Logs RCA engine | [Administrator Config](administrator-config.md#email-delivery) |
 
 ## Access and location
 

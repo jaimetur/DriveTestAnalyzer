@@ -11,7 +11,7 @@ MAX_LISTED_VALUES = 8
 MAX_TEXT_LENGTH = 160
 MAX_SENTENCE_LENGTH = 600
 # Settings named as Admin names them, and words that read better in capitals in the names of the details.
-_FIELD_NAMES = {'modules_profile': 'Modules Profile', 'workspace_groups': 'Workspace Groups', 'workspaces': 'Workspaces'}
+_FIELD_NAMES = {'modules_profile': 'Modules Profile', 'extra_modules': 'Extra Modules', 'workspace_groups': 'Workspace Groups', 'workspaces': 'Workspaces'}
 # What an event of a version that recorded only the final state says about it.
 _NOT_RECORDED = 'earlier versions did not record which {} changed'
 _UPPER_WORDS = {'id': 'ID', 'ids': 'IDs', 'mb': 'MB', 'cdr': 'CDR', 'cdrs': 'CDRs', 'nq': 'NQ', 'rca': 'RCA', 'ppt': 'PPT',
@@ -140,7 +140,7 @@ def _account(details: dict[str, Any]) -> str:
     parts = [f'name {name}' if name else '', f"email {details['email']}" if details.get('email') else '',
              f"role {details['role']}" if details.get('role') else '',
              ('active' if details['active'] else 'inactive') if 'active' in details else '']
-    parts += [f'{field_label(key)} {value_text(details[key])}' for key in ('modules_profile', 'workspace_groups', 'workspaces')
+    parts += [f'{field_label(key)} {value_text(details[key])}' for key in ('modules_profile', 'extra_modules', 'workspace_groups', 'workspaces')
               if not _empty(details.get(key))]
     return ', '.join(part for part in parts if part)
 

@@ -19,13 +19,14 @@ def login(client, username='super', password='super123'):
     assert client.post('/login', data={'username': username, 'password': password}, follow_redirects=False).status_code == 303
 
 
-def admin_form(**values):
-    form = {'mode': 'local', 'poll_minutes': '15', 'remote_host': '', 'remote_port': '1433', 'remote_database': 'DT_RCA',
-            'remote_username': 'dt-analyzer', 'remote_encrypt': 'mandatory', 'remote_login_timeout': '15',
-            'download_enabled': 'true', 'download_protocol': 'ftp_then_sftp', 'download_host': 'logs.example.net',
-            'download_username': 'rca', 'download_ftp_port': '21', 'download_sftp_port': '22', 'download_remote_base': '/CDR',
-            'download_delete_logs': 'true', 'download_only_failed': 'true', 'schedule_max_days_back': '30', 'schedule_mode': 'manual', 'schedule_nightly_at': '02:00',
-            'schedule_settle_minutes': '10', 'schedule_reprocess_on_change': 'true', 'folders_root': ''}
+def workspace_form(**values):
+    form = {'mode': 'local', 'campaigns': 'UK_Q4_NSA_2026', 'rca': 'true', 'layer3': 'true', 'remote_host': '',
+            'remote_port': '1433', 'remote_database': 'DT_RCA', 'remote_username': 'dt-analyzer', 'remote_encrypt': 'mandatory',
+            'remote_login_timeout': '15', 'download_enabled': 'true', 'download_protocol': 'ftp_then_sftp',
+            'download_host': 'logs.example.net', 'download_username': 'rca', 'download_ftp_port': '21',
+            'download_sftp_port': '22', 'download_remote_base': '/CDR', 'download_delete_logs': 'true',
+            'download_only_failed': 'true', 'schedule_max_days_back': '60', 'schedule_mode': 'manual',
+            'schedule_nightly_at': '02:00', 'schedule_settle_minutes': '10', 'schedule_reprocess_on_change': 'true'}
     form.update(values)
     return form
 
@@ -51,54 +52,87 @@ def make_run(output: Path, run_id: str, day: str, campaign: str, join_ids: list[
         'files': {'RCA_Summary.csv': 2 * len(join_ids), 'Consolidated_Dataset.csv': len(join_ids)}}), encoding='utf-8')
 
 
-def test_logs_rca_is_set_in_admin_by_admins_only_and_keeps_its_passwords(client):
+def test_logs_rca_is_set_per_workspace_by_admins_only_and_keeps_its_passwords(client):
     login(client)
-    page = client.get('/admin').text
-    assert 'id="logs-rca" data-logs-rca' in page and 'action="/admin/logs-rca"' in page and 'href="/admin#section-logs-rca"' in page
-    # Preconfigured download server and user; no password.
-    assert 'value="136.243.104.203"' in page and 'value="yuriy.kamlov@ep1658"' in page
-    saved = client.post('/admin/logs-rca', data=admin_form(download_password='secret-pass-1'), follow_redirects=False)
+    page = client.get('/workspace-config').text
+    assert 'id="logs-rca"' in page and 'action="/workspace-config/logs-rca/save"' in page
+    # A new workspace: off, nothing preconfigured, 60 days back.
+    assert settings.workspace_settings(core.repository)['mode'] == 'off'
+    assert settings.workspace_settings(core.repository)['schedule']['max_days_back'] == 60
+    saved = client.post('/workspace-config/logs-rca/save', data=workspace_form(download_password='secret-pass-1'),
+                        follow_redirects=False)
     assert saved.status_code == 303 and saved.headers['location'].endswith('#logs-rca')
-    stored = settings.stored(core.repository)
+    stored = settings.workspace_stored(core.repository)
     assert stored['mode'] == 'local' and stored['download']['host'] == 'logs.example.net'
     assert 'secret-pass-1' not in json.dumps(stored)
-    assert settings.password(core.repository, core.application_config_dir, 'download') == 'secret-pass-1'
-    page = client.get('/admin').text
+    assert settings.workspace_password(core.repository, core.application_config_dir, 'download') == 'secret-pass-1'
+    page = client.get('/workspace-config').text
     assert 'secret-pass-1' not in page and 'Saved · leave empty to keep it' in page
     # An empty password keeps the saved one.
-    client.post('/admin/logs-rca', data=admin_form(download_host='other.example.net'))
-    assert settings.password(core.repository, core.application_config_dir, 'download') == 'secret-pass-1'
-    assert client.post('/admin/logs-rca', data=admin_form(mode='remote'), follow_redirects=False).headers['location'].count('services_error')
-    # The RCA rules of this server.
-    rules = client.post('/admin/logs-rca/rules', data={'rule__LTE__RSRP_Low_dBm': '-108', 'rule__LTE__Aggregation_Window_s': '5'},
-                        follow_redirects=False)
+    client.post('/workspace-config/logs-rca/save', data=workspace_form(download_host='other.example.net'))
+    assert settings.workspace_password(core.repository, core.application_config_dir, 'download') == 'secret-pass-1'
+    assert 'logs_rca_error' in client.post('/workspace-config/logs-rca/save', data=workspace_form(mode='remote'),
+                                           follow_redirects=False).headers['location']
+    # The RCA rules of the workspace.
+    rules = client.post('/workspace-config/logs-rca/rules',
+                        data={'rule__LTE__RSRP_Low_dBm': '-108', 'rule__LTE__Aggregation_Window_s': '5'}, follow_redirects=False)
     assert rules.status_code == 303
-    config = json.loads((core.application_config_dir / 'logs-rca' / 'logs_rca_config.json').read_text(encoding='utf-8'))
-    assert config['LTE']['RSRP_Low_dBm']['value'] == -108
-    # Not for other roles.
+    from src.modules.logs_rca_integration import local_runner
+    assert local_runner.rules_config(core.repository, core.application_config_dir)['LTE']['RSRP_Low_dBm']['value'] == -108
+    # Admin: only the engine and the workspaces, read only.
+    page = client.get('/admin').text
+    assert 'id="logs-rca" data-logs-rca' in page and 'action="/admin/logs-rca"' in page and 'other.example.net' in page
+    assert client.post('/admin/logs-rca', data={'enabled': 'true', 'poll_minutes': '20', 'folders_root': ''},
+                       follow_redirects=False).status_code == 303
+    assert settings.stored(core.repository)['poll_minutes'] == 20
+    # Not for other roles: no card and no menu entry.
     core.repository.create_user('editor', 'editor123', 'user-editor')
     user_id = next(int(row['id']) for row in core.repository.list_users() if row['username'] == 'editor')
     core.repository.set_user_workspace_access(user_id, [core.active_workspace.id])
     login(client, 'editor', 'editor123')
     assert client.get('/admin').status_code == 403
-    assert client.post('/admin/logs-rca', data=admin_form(), follow_redirects=False).status_code == 403
-    assert client.post('/admin/logs-rca/run', data={'action': 'run'}, follow_redirects=False).status_code == 403
-    assert 'id="logs-rca"' in client.get('/workspace-config').text
+    assert client.post('/workspace-config/logs-rca/save', data=workspace_form(), follow_redirects=False).status_code == 403
+    assert client.post('/workspace-config/logs-rca/run', follow_redirects=False).status_code == 403
+    page = client.get('/workspace-config').text
+    assert 'id="logs-rca"' not in page and "'Logs RCA'" not in page
 
 
-def test_a_run_of_this_server_is_imported_into_the_workspaces_that_ask_for_it(client, tmp_path):
+def test_the_settings_of_the_server_move_to_the_workspace_that_imported_its_runs(client, tmp_path):
     login(client)
     root = tmp_path / 'logs-rca'
-    client.post('/admin/logs-rca', data=admin_form(folders_root=str(root)))
-    output = root / 'OUTPUT'
+    (root / 'work').mkdir(parents=True)
+    (root / 'work' / 'logs_rca_state.sqlite').write_text('', encoding='utf-8')
+    core.repository.set_application_state(settings.STATE_KEY, json.dumps({
+        'mode': 'local', 'poll_minutes': 15, 'folders': {'root': str(root)},
+        'download': {'host': 'logs.example.net', 'username': 'rca', 'password': 'token'},
+        'schedule': {'mode': 'watch', 'max_days_back': 30}}))
+    core.repository.set_workspace_state(settings.WORKSPACE_STATE_KEY, json.dumps(
+        {'enabled': True, 'campaigns': ['UK_Q4_NSA_2026'], 'rca': True, 'layer3': True}))
+    core.LOGS_RCA_MIGRATION['done'] = False
+    core.logs_rca_migrate()
+    moved = settings.workspace_stored(core.repository)
+    assert moved['mode'] == 'local' and moved['download']['host'] == 'logs.example.net'
+    assert moved['schedule']['max_days_back'] == 60 and moved['campaigns'] == ['UK_Q4_NSA_2026']
+    assert settings.stored(core.repository)['version'] == settings.STATE_VERSION
+    assert (root / core.active_workspace.id / 'work' / 'logs_rca_state.sqlite').is_file() and not (root / 'work').exists()
+    # Once only.
+    core.LOGS_RCA_MIGRATION['done'] = False
+    core.logs_rca_migrate()
+    assert settings.workspace_stored(core.repository)['mode'] == 'local'
+
+
+def test_a_run_of_this_server_is_imported_into_its_workspace(client, tmp_path):
+    login(client)
+    root = tmp_path / 'logs-rca'
+    client.post('/admin/logs-rca', data={'enabled': 'true', 'poll_minutes': '15', 'folders_root': str(root)})
+    workspace = core.active_workspace
+    output = root / workspace.id / 'OUTPUT'
     make_run(output, '20261119-021400', '2026-11-18', 'UK_Q4_NSA_2026', ['0xAA01', '0xAA02'])
     make_run(output, '20261119-031400', '2026-11-18', 'DE_Q4_2026', ['0xBB01'])
-    # Not enabled: nothing imported.
+    # Off: nothing imported.
     assert core.import_logs_rca_runs() == {}
-    saved = client.post('/workspace-config/logs-rca/save', data={'enabled': 'true', 'campaigns': 'UK_Q4_NSA_2026', 'rca': 'true',
-                                                                 'layer3': 'true'}, follow_redirects=False)
+    saved = client.post('/workspace-config/logs-rca/save', data=workspace_form(), follow_redirects=False)
     assert saved.status_code == 303
-    workspace = core.active_workspace
     # Saving asks the Logs RCA loop to import too: whichever imports first, each run is imported once.
     assert core.import_logs_rca_runs({workspace.id}) in ({workspace.id: 2}, {})
     with core.repository.connection() as connection:
@@ -176,3 +210,21 @@ def test_the_pipeline_of_this_server_takes_the_failed_calls_of_the_cdrs_of_the_t
     before = (folder / cdr_export.VOICE_FILE).stat().st_mtime_ns
     cdr_export.export(folder, [(core.repository, ['UK_Q4_NSA_2026'])])
     assert (folder / cdr_export.VOICE_FILE).stat().st_mtime_ns == before
+
+
+def test_the_failed_days_are_tried_again_once_a_day():
+    import sys
+    from datetime import date, timedelta
+    sys.path.insert(0, str(Path(core.__file__).resolve().parent / 'modules' / 'logs_rca' / 'logs_rca_runner'))
+    import logs_rca_run
+
+    day = (date.today() - timedelta(days=1)).isoformat()
+    settings_ = {'schedule': {'max_days_back': 60, 'reprocess_on_change': True}}
+    cdrs = {day: {'sig': 'a'}}
+    known = {day: {'status': 'failed', 'cdr_sig': 'a', 'config_sig': 'c', 'updated_at': '2026-12-09T10:00:00'}}
+    pending = lambda retry: logs_rca_run._pending_days(settings_, cdrs, {}, known, 'c', None, False, retry, {})
+    assert pending(False) == []
+    assert pending(True) == [day]
+    # Failed before the first turn of the day: tried again; failed again after it: waits for the next day.
+    assert pending('2026-12-09T11:00:00') == [day]
+    assert pending('2026-12-09T09:00:00') == []

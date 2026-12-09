@@ -5241,6 +5241,11 @@ body:has(.confirm-overlay:not([hidden]), .ds-overlay:not([hidden]), .dataset-pre
 .admin-stack .users-table .user-workspaces-picker[open] > summary { border-color: #0b7a75; background: #fff; }
 .admin-stack .users-table .user-workspaces-picker .workspace-user-picker-chevron { border-color: #607585; }
 .user-workspaces-picker .workspace-user-picker-menu small, .workspace-user-picker-menu-portal small { color: #8a5a60; font-weight: 500; }
+/* The extra modules of a user, below its Modules Profile. */
+.admin-stack .users-table .user-extra-modules-picker { min-width: 0; margin-top: .3rem; }
+.admin-stack .users-table .user-extra-modules-picker > summary { white-space: nowrap; min-height: 0; padding: .2rem .6rem; border: 1px dashed rgba(16, 49, 74, .22); border-radius: 999px; background: #fff; color: #34495a; font-size: .74rem; font-weight: 600; }
+.admin-stack .users-table .user-extra-modules-picker.has-extra-modules > summary { border-style: solid; border-color: #0b7a75; color: #0b5e5a; background: #eef8f7; }
+.admin-stack .users-table .user-extra-modules-picker .workspace-user-picker-chevron { border-color: #607585; }
 .admin-stack .users-table .user-row-actions { justify-content: flex-end; gap: .15rem; }
 .admin-stack .users-table .user-row-action { display: grid; place-items: center; width: 2rem; height: 2rem; min-height: 0; padding: 0; border: 0; border-radius: 9px; background: transparent; box-shadow: none; color: #8a97a3; cursor: pointer; }
 .admin-stack .users-table .user-row-action svg { width: 1.05rem; height: 1.05rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }

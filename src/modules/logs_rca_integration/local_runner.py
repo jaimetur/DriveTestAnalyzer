@@ -1,9 +1,10 @@
-"""The Logs RCA pipeline run by this server (Admin → Logs RCA, In this server).
+"""The Logs RCA pipeline run by this server for a workspace (Workspace Config → Logs RCA, In this server).
 
-The package of src/modules/logs_rca runs with the Python of the tool: its runner gets a settings file written from the
-Admin settings (folders under the data folder, the download server, the schedule; the password in its environment)
-and the RCA rules of this server (a copy of logs_rca_config.json in the configuration folder, edited in Admin, which
-travels with the configuration exports and backups).
+The package of src/modules/logs_rca runs with the Python of the tool, one workspace and one day at a time (one run at a
+time on the server). Each workspace has its own folders under the Logs RCA folder of Admin
+(``<root>/<workspace id>/{CDR, LOGFILES, work, OUTPUT}``), its own runner settings file written from its settings (the
+password of its download server in the environment) and its own RCA rules (a copy of logs_rca_config.json kept in the
+workspace, so it travels with the workspace exports and backups).
 """
 from __future__ import annotations
 
@@ -19,26 +20,56 @@ from typing import Any
 
 PACKAGE_DIR = Path(__file__).resolve().parent.parent / 'logs_rca'
 RUNNER = PACKAGE_DIR / 'logs_rca_runner' / 'logs_rca_run.py'
+PACKAGE_RULES = PACKAGE_DIR / 'logs_rca' / 'logs_rca_config.json'
+RULES_STATE_KEY = 'logs_rca_rules_v1'
+FOLDERS = ('CDR', 'LOGFILES', 'work', 'OUTPUT')
 RUN_LOCK = threading.Lock()
 
 
-def folders(data_dir: Path, settings: dict[str, Any]) -> dict[str, Path]:
-    root = Path(settings['folders'].get('root') or (Path(data_dir) / 'logs-rca'))
-    return {'root': root, 'cdr': root / 'CDR', 'logs': root / 'LOGFILES', 'work': root / 'work', 'output': root / 'OUTPUT'}
+def root(data_dir: Path, engine: dict[str, Any]) -> Path:
+    return Path(engine['folders'].get('root') or (Path(data_dir) / 'logs-rca'))
 
 
-def rules_path(config_dir: Path) -> Path:
-    """The RCA rules of this server, first copied from the package."""
-    path = Path(config_dir) / 'logs-rca' / 'logs_rca_config.json'
-    if not path.is_file():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(PACKAGE_DIR / 'logs_rca' / 'logs_rca_config.json', path)
-    return path
+def folders(data_dir: Path, engine: dict[str, Any], workspace_id: str) -> dict[str, Path]:
+    base = root(data_dir, engine) / str(workspace_id)
+    return {'root': base, 'cdr': base / 'CDR', 'logs': base / 'LOGFILES', 'work': base / 'work', 'output': base / 'OUTPUT'}
 
 
-def rules(config_dir: Path) -> list[dict[str, Any]]:
-    """The rules for the Admin table: section, key, value, unit and description."""
-    config = json.loads(rules_path(config_dir).read_text(encoding='utf-8'))
+def adopt_legacy_folders(data_dir: Path, engine: dict[str, Any], workspace_id: str) -> list[str]:
+    """The folders of the pipeline of the whole server (before Logs RCA was set per workspace) moved to the workspace
+    that took its settings, so its days, downloads and runs are kept. Returns the folders moved."""
+    base = root(data_dir, engine)
+    target = folders(data_dir, engine, workspace_id)['root']
+    moved = []
+    for name in FOLDERS:
+        source = base / name
+        if source.is_dir() and not (target / name).exists():
+            target.mkdir(parents=True, exist_ok=True)
+            source.rename(target / name)
+            moved.append(name)
+    return moved
+
+
+# --- RCA rules of a workspace ----------------------------------------------------------------------------------------
+
+def rules_config(task_repository: Any, config_dir: Path) -> dict[str, Any]:
+    """The RCA rules of the workspace: those saved in it, else the rules of this server (edited in Admin before Logs RCA
+    was set per workspace), else those of the package."""
+    raw = task_repository.get_workspace_state(RULES_STATE_KEY)
+    if raw:
+        try:
+            config = json.loads(raw)
+            if isinstance(config, dict):
+                return config
+        except ValueError:
+            pass
+    server = Path(config_dir) / 'logs-rca' / 'logs_rca_config.json'
+    source = server if server.is_file() else PACKAGE_RULES
+    return json.loads(source.read_text(encoding='utf-8'))
+
+
+def rules(config: dict[str, Any]) -> list[dict[str, Any]]:
+    """The rules for the table: section, key, value, unit and description."""
     out = []
     for section, items in config.items():
         if not isinstance(items, dict):
@@ -50,10 +81,9 @@ def rules(config_dir: Path) -> list[dict[str, Any]]:
     return out
 
 
-def save_rules(config_dir: Path, form: dict[str, Any]) -> dict[str, Any]:
-    """Store the values of the rules form (``rule__<section>__<key>``). Returns the changes."""
-    path = rules_path(config_dir)
-    config = json.loads(path.read_text(encoding='utf-8'))
+def save_rules(task_repository: Any, config_dir: Path, form: dict[str, Any]) -> dict[str, Any]:
+    """Store in the workspace the values of the rules form (``rule__<section>__<key>``). Returns the changes."""
+    config = rules_config(task_repository, config_dir)
     changed: dict[str, Any] = {}
     for section, items in config.items():
         if not isinstance(items, dict):
@@ -75,22 +105,34 @@ def save_rules(config_dir: Path, form: dict[str, Any]) -> dict[str, Any]:
             if new != old:
                 item['value'] = new
                 changed[f'{section}.{key}'] = [old, new]
-    if changed:
-        path.write_text(json.dumps(config, indent=4, ensure_ascii=False) + '\n', encoding='utf-8')
+    if changed or not task_repository.get_workspace_state(RULES_STATE_KEY):
+        task_repository.set_workspace_state(RULES_STATE_KEY, json.dumps(config, ensure_ascii=False))
     return changed
 
 
-def write_runner_settings(config_dir: Path, data_dir: Path, settings: dict[str, Any]) -> Path:
-    paths = folders(data_dir, settings)
+def write_rules_file(task_repository: Any, config_dir: Path, work_dir: Path) -> Path:
+    """The rules of the workspace in the file the pipeline reads (written again only when they change, as the runner
+    processes a day again when the signature of its rules changes)."""
+    path = Path(work_dir) / 'logs_rca_config.json'
+    text = json.dumps(rules_config(task_repository, config_dir), indent=4, ensure_ascii=False) + '\n'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.is_file() or path.read_text(encoding='utf-8') != text:
+        path.write_text(text, encoding='utf-8')
+    return path
+
+
+# --- the runner ------------------------------------------------------------------------------------------------------
+
+def write_runner_settings(paths: dict[str, Path], settings: dict[str, Any], poll_minutes: int, rules_file: Path) -> Path:
     download = settings['download']
     schedule = settings['schedule']
     runner_settings = {
         'settings_version': 1,
         'paths': {'cdr_dir': str(paths['cdr']), 'logs_dir': str(paths['logs']), 'work_dir': str(paths['work']),
                   'output_dir': str(paths['output'])},
-        'pipeline': {'dir': str(PACKAGE_DIR / 'logs_rca'), 'config': str(rules_path(config_dir)), 'python': sys.executable,
+        'pipeline': {'dir': str(PACKAGE_DIR / 'logs_rca'), 'config': str(rules_file), 'python': sys.executable,
                      'rebuild_kmz': 'auto', 'merge_all_days': True},
-        # The CDRs come from the CDR datasets of the tool (cdr_export), never from the download server.
+        # The CDRs come from the CDR datasets of the workspace (cdr_export), never from the download server.
         'download': {**{key: download[key] for key in ('enabled', 'protocol', 'host', 'ftp_port', 'sftp_port', 'username',
                                                        'remote_base', 'delete_logs_after_processing',
                                                        'only_failed_call_logs')},
@@ -100,27 +142,26 @@ def write_runner_settings(config_dir: Path, data_dir: Path, settings: dict[str, 
                      'timeout_minutes': 180},
         'output': {'folder': True, 'keep_runs': 60, 'keep_staged_days': 7},
         'database': {'enabled': False},
-        'schedule': {'mode': schedule['mode'], 'poll_minutes': settings['poll_minutes'], 'nightly_at': schedule['nightly_at'],
+        'schedule': {'mode': schedule['mode'], 'poll_minutes': poll_minutes, 'nightly_at': schedule['nightly_at'],
                      'settle_minutes': schedule['settle_minutes'], 'reprocess_on_change': schedule['reprocess_on_change'],
                      'max_days_back': schedule['max_days_back']},
     }
-    path = Path(config_dir) / 'logs-rca' / 'logs_rca_settings.json'
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(runner_settings, indent=2) + '\n', encoding='utf-8')
     for folder in paths.values():
         folder.mkdir(parents=True, exist_ok=True)
+    path = paths['work'] / 'logs_rca_settings.json'
+    path.write_text(json.dumps(runner_settings, indent=2) + '\n', encoding='utf-8')
     return path
 
 
-def run(config_dir: Path, data_dir: Path, settings: dict[str, Any], download_password: str, *args: str,
-        timeout_s: float = 24 * 3600) -> dict[str, Any]:
-    """Run the runner once (``--once`` by default, or ``--check``) and return its exit code and the end of its output.
-    One run at a time: a second call while one is going on returns at once."""
+def run(paths: dict[str, Path], settings: dict[str, Any], poll_minutes: int, rules_file: Path, download_password: str,
+        *args: str, timeout_s: float = 24 * 3600) -> dict[str, Any]:
+    """Run the runner of a workspace once (``--once`` by default, or ``--check``) and return its exit code and the end
+    of its output. One run at a time on the server: a second call while one is going on returns at once."""
     if not RUN_LOCK.acquire(blocking=False):
         return {'code': None, 'output': 'A Logs RCA run is already going on.', 'busy': True}
     try:
-        settings_file = write_runner_settings(config_dir, data_dir, settings)
-        log_dir = folders(data_dir, settings)['work'] / 'logs'
+        settings_file = write_runner_settings(paths, settings, poll_minutes, rules_file)
+        log_dir = paths['work'] / 'logs'
         log_dir.mkdir(parents=True, exist_ok=True)
         env = dict(os.environ, LOGS_RCA_DOWNLOAD_PASSWORD=download_password, PYTHONUTF8='1', PYTHONIOENCODING='utf-8')
         started = datetime.now().replace(microsecond=0).isoformat()
@@ -134,10 +175,10 @@ def run(config_dir: Path, data_dir: Path, settings: dict[str, Any], download_pas
         RUN_LOCK.release()
 
 
-def status(data_dir: Path, settings: dict[str, Any]) -> dict[str, Any]:
-    """The state the runner keeps (logs_rca_status.json) and its days."""
+def status(paths: dict[str, Path]) -> dict[str, Any]:
+    """The state the runner of a workspace keeps (logs_rca_status.json) and its days."""
     import sqlite3
-    work = folders(data_dir, settings)['work']
+    work = paths['work']
     out: dict[str, Any] = {'state': {}, 'days': []}
     status_file = work / 'logs_rca_status.json'
     if status_file.is_file():
@@ -151,7 +192,7 @@ def status(data_dir: Path, settings: dict[str, Any]) -> dict[str, Any]:
             conn = sqlite3.connect(f'file:{state}?mode=ro', uri=True, timeout=2)
             conn.row_factory = sqlite3.Row
             out['days'] = [dict(row) for row in conn.execute(
-                'SELECT day, status, logfiles, cdr_rows, calls, last_run_id, message FROM days ORDER BY day DESC LIMIT 60')]
+                'SELECT day, status, logfiles, cdr_rows, calls, last_run_id, message FROM days ORDER BY day DESC LIMIT 90')]
             conn.close()
         except sqlite3.Error:
             pass

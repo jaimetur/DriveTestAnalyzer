@@ -26,7 +26,7 @@ guide:administrator-config.md
 | Set up the email delivery | [Email Delivery](#email-delivery) |
 | Connect the tool to the database of Smart Orchestrator | [Smart Orchestrator](#smart-orchestrator) |
 | <span class="guide-sub">↳ When Test Connection fails</span> | <span class="guide-sub">↳ [When Test Connection fails](#when-test-connection-fails)</span> |
-| Run the team's RCA pipeline or read its runs | [Logs RCA](#logs-rca) |
+| Turn the Logs RCA engine on or off, see every workspace | [Logs RCA](#logs-rca) |
 
 ## Import / Export / Transfer
 
@@ -256,31 +256,15 @@ See [Deployment Configuration](configuration.md) for environment variables, stor
 
 ## Logs RCA
 
-**Admin → Logs RCA** (admins and super-admins) sets up the team's RCA pipeline, which reads the drive test logs and the
-CDRs and writes the **Logs RCA results** (root causes by JOIN_ID) and the **Layer3 Logs**. Each workspace chooses in
-[Workspace Config → Logs RCA](workspace-config.md#logs-rca) whether and which campaigns it imports.
+**Admin → Logs RCA** (admins and super-admins) holds the engine of the team's RCA pipeline shared by every workspace.
+Where the runs of each workspace come from (another server writing to SQL Server, or this server), the server of its
+drive test logs, its schedule, its campaigns and its RCA rules are set in its
+[Workspace Config → Logs RCA](workspace-config.md#logs-rca), so each country can use its own servers.
 
-- **Mode:**
-  - **Off:** nothing is imported.
-  - **Remote server:** the pipeline runs on another machine (for example the Smart Orchestrator server, with the
-    LogsRCA package of `src/modules/logs_rca`, which has its own settings window) and writes each run to a SQL Server
-    database (`DT_RCA`, user `dt-analyzer` by default). Give its host, port, database, user and password;
-    **Test Connection** reads its runs.
-  - **In this server:** the tool runs the package itself with its own Python. It downloads, by FTP and SFTP when FTP
-    fails, the day folders of the logs: with **Remote Base Folder** `/` it finds the campaigns of the server by itself
-    (`/2026 Q4/Logs/2026-11-19/`, `/2026 Q3/Log Files Q3 26/…`, whatever the name of their folder of logs) and keeps each
-    day under `LOGFILES/<campaign>/<day>`. It goes one day at a time, the newest first, through the days with failed or
-    dropped calls in the CDR of the last **Days Back To Process** days (30 by default) that are not processed yet:
-    it downloads only the `.sqc` holding their failed calls (**Download only the logfiles of the failed calls**, on by
-    default; a whole day is 30 to 40 GB), processes the day (stage 1, stage 2, merge), imports its run and deletes its
-    downloaded logs (on by default) before the next day. The CDRs are not given by hand: before each run the tool exports the
-    failed and dropped calls (and the failed and cut-off data sessions) of the CDRs loaded in the workspaces that import
-    Logs RCA, of their chosen campaigns (a Final CDR replaces the Daily and Weekly ones of its days). **Check** runs the checks of the pipeline.
-- **Check For New Runs Every:** how often new runs are imported (and, in this server, how often the pipeline looks for
-  new logs with the **Watch** schedule; **Nightly** runs it once a day, **Manual** only with **Run Now**).
-- **RCA Rules** (in this server): the thresholds of `logs_rca_config.json`, kept in the configuration folder of the
-  server; days processed with other rules are processed again when **Process a day again** is on.
-- **Days and Runs:** the state of each day (waiting for its CDR, not on the server yet, done, failed) and the runs read.
-- **Passwords:** stored encrypted with the key of this server, never shown; an empty field keeps the saved one. The
-  settings travel with the Application Config exports and backups (passwords to enter again on another server).
-
+- **Run Logs RCA:** off, no workspace runs its pipeline or imports runs, whatever its settings.
+- **Check For New Runs Every:** how often the runs are imported and, with the **Watch** schedule of a workspace, how
+  often its pipeline looks for new logs and CDRs. The pipelines of this server run one at a time, one day of each
+  workspace in turn.
+- **Folder Of Logs RCA:** empty, `logs-rca` in the data folder; each workspace gets its own folder in it.
+- **Workspaces:** read only, the Logs RCA of every workspace: its source, schedule, days back, campaigns, days done and
+  failed, last import, last check and last problem.

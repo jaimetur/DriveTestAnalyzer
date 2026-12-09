@@ -601,37 +601,186 @@
     </div>
   </details>
 
-  <details id="logs-rca" class="panel collapsible-panel logs-rca-panel" open data-panel-state-key="workspace-config:logs-rca">
+  {% if user and user.role in ['admin', 'super-admin'] %}
+  <details id="logs-rca" class="panel collapsible-panel logs-rca-panel" open data-panel-state-key="workspace-config:logs-rca" data-logs-rca>
     <summary class="collapsible-summary">
       <div><p class="eyebrow">External Pipelines</p><h2>Logs RCA</h2></div>
+      {% if active_workspace %}<span class="pill">{{ {'off': 'Off', 'remote': 'Remote server', 'local': 'In this server'}[workspace_logs_rca.mode] }}{% if workspace_logs_rca.mode != 'off' and workspace_logs_rca_state.checked_at %} · checked {{ workspace_logs_rca_state.checked_at[11:16] }}{% endif %}</span>{% endif %}
       <span class="collapse-chip">Collapse</span>
     </summary>
     <div class="collapsible-panel-body">
       {% if active_workspace %}
       {% set wl = workspace_logs_rca %}
-      <p class="lede">The runs of the team's RCA pipeline (Logs RCA) this workspace imports: their <strong>Logs RCA results</strong> go to Non-Qualified Calls (by JOIN_ID, the latest run of each call wins) and their <strong>Layer3 Logs</strong> to a dataset per campaign, where a day imported again replaces the one before.</p>
-      <p class="form-note">Source: {% if workspace_logs_rca_mode == 'off' %}<strong>off</strong>, an admin sets it in Admin → Logs RCA{% else %}<strong>{{ workspace_logs_rca_source }}</strong> (Admin → Logs RCA){% endif %}.</p>
+      <p class="lede">The team's RCA pipeline (Logs RCA) for this workspace: where its runs come from, the server of its drive test logs and what it imports. Their <strong>Logs RCA results</strong> go to Non-Qualified Calls (by JOIN_ID, the latest run of each call wins) and their <strong>Layer3 Logs</strong> to a dataset per campaign, where a day imported again replaces the one before. Only admins and super-admins see this card.</p>
+      <ul class="table-help so-help">
+        <li><strong>Remote server:</strong> the pipeline runs on another machine (for example the Smart Orchestrator server of the country, with the LogsRCA package) and writes its runs to SQL Server; the complete ones are imported.</li>
+        <li><strong>In this server:</strong> the tool runs the Logs RCA package {{ logs_rca_package_version }} for this workspace: it takes the failed calls from the CDRs of this workspace (its chosen campaigns), downloads the logs they need from the server below, processes each day and imports the results. The pipelines of the workspaces run one at a time, one day each in turn.</li>
+        <li><strong>Passwords:</strong> stored encrypted with a key of this server and never shown; leave a password empty to keep the saved one. A workspace moved to another server needs its passwords again there.</li>
+      </ul>
+      {% if not logs_rca_engine.enabled %}<p class="alert" role="alert">Logs RCA is off in Admin → Logs RCA: nothing runs or is imported until it is turned on.</p>{% endif %}
+      {% if workspace_logs_rca_state.error %}<p class="alert" role="alert">Last problem: {{ workspace_logs_rca_state.error }}</p>{% endif %}
       {% if logs_rca_notice %}<div class="alert alert-success">{{ logs_rca_notice }}</div>{% endif %}
       {% if logs_rca_error %}<div class="alert alert-error">{{ logs_rca_error }}</div>{% endif %}
-      <form method="post" action="/workspace-config/logs-rca/save" class="configuration-form">
-        <label class="configuration-toggle"><input type="checkbox" name="enabled" value="true" {% if wl.enabled %}checked{% endif %}><span><strong>Import the Logs RCA runs into this workspace</strong><small>Each complete run is imported once, at the next check of Admin → Logs RCA.</small></span></label>
-        <label>Campaigns
-          <input type="text" name="campaigns" value="{{ wl.campaigns|join(', ') }}" placeholder="All campaigns" spellcheck="false">
-          <span class="table-help">The Campaign values of the runs this workspace takes, separated by commas (for example UK_Q4_NSA_2026). Empty: every campaign.</span>
-        </label>
-        <label class="configuration-toggle"><input type="checkbox" name="rca" value="true" {% if wl.rca %}checked{% endif %}><span><strong>Logs RCA results</strong><small>Non-Qualified Calls · RCA_Summary, merged by JOIN_ID.</small></span></label>
-        <label class="configuration-toggle"><input type="checkbox" name="layer3" value="true" {% if wl.layer3 %}checked{% endif %}><span><strong>Layer3 Logs</strong><small>The Layer3 Logs datasets of the campaigns · Consolidated_Dataset, replaced by campaign and day.</small></span></label>
-        <div class="form-actions admin-service-actions">
-          <button type="submit">Save Logs RCA Import</button>
-          {% if workspace_logs_rca_mode != 'off' %}<button type="submit" class="admin-secondary-button" formaction="/workspace-config/logs-rca/import" formnovalidate>Import New Runs Now</button>{% endif %}
+      <form method="post" action="/workspace-config/logs-rca/save" class="configuration-form" autocomplete="off" data-logs-rca-form>
+        <section class="configuration-card configuration-field-wide" data-configuration-card>
+          <div class="configuration-card-head"><p class="eyebrow">Source</p><h3>Where The Runs Come From</h3></div>
+          <label>Mode
+            <select name="mode" data-logs-rca-mode>
+              <option value="off" {% if wl.mode == 'off' %}selected{% endif %}>Off · nothing is imported</option>
+              <option value="remote" {% if wl.mode == 'remote' %}selected{% endif %}>Remote server · read the runs from SQL Server</option>
+              <option value="local" {% if wl.mode == 'local' %}selected{% endif %}>In this server · run the pipeline here</option>
+            </select>
+          </label>
+        </section>
+        <section class="configuration-card configuration-field-wide" data-configuration-card data-logs-rca-show="remote">
+          <div class="configuration-card-head"><p class="eyebrow">Server</p><h3>Database Of Logs RCA</h3></div>
+          <div class="configuration-field-pair">
+          <label>Host Name Or IP Address<input type="text" name="remote_host" value="{{ wl.remote.host }}" spellcheck="false" placeholder="10.1.1.45"></label>
+          <label>Port<input type="number" name="remote_port" value="{{ wl.remote.port }}" min="1" max="65535" step="1"></label>
+          <label>Database<input type="text" name="remote_database" value="{{ wl.remote.database }}" spellcheck="false"></label>
+          <label>Login Timeout (seconds)<input type="number" name="remote_login_timeout" value="{{ wl.remote.login_timeout_s }}" min="1" max="120" step="1"></label>
+          <label>User<input type="text" name="remote_username" value="{{ wl.remote.username }}" spellcheck="false" autocomplete="off"></label>
+          <label>Password<input type="password" name="remote_password" value="" autocomplete="new-password" spellcheck="false" data-lpignore="true" data-1p-ignore readonly onfocus="this.removeAttribute('readonly')" placeholder="{% if wl.remote.password_configured and not wl.remote.password_readable %}Saved on another server · enter it again{% elif wl.remote.password_configured %}Saved · leave empty to keep it{% else %}Not set{% endif %}"></label>
+          <label>Encrypt
+            <select name="remote_encrypt">
+              <option value="mandatory" {% if wl.remote.encrypt == 'mandatory' %}selected{% endif %}>Mandatory · the whole connection</option>
+              <option value="optional" {% if wl.remote.encrypt == 'optional' %}selected{% endif %}>Optional · the sign-in only</option>
+            </select>
+          </label>
+          <label class="configuration-toggle"><input type="checkbox" name="remote_trust_server_certificate" value="true" {% if wl.remote.trust_server_certificate %}checked{% endif %}><span><strong>Trust Server Certificate</strong><small>Accept the self-signed certificate of SQL Server without checking it.</small></span></label>
+          <span class="table-help configuration-field-wide">User: a SQL Server login with read access to the Logs RCA database.</span>
+          </div>
+          {% if wl.remote.password_configured %}<label class="configuration-toggle"><input type="checkbox" name="clear_remote_password" value="true"><span><strong>Remove the saved password</strong></span></label>{% endif %}
+        </section>
+        <section class="configuration-card" data-configuration-card data-logs-rca-show="local">
+          <div class="configuration-card-head"><p class="eyebrow">Download</p><h3>Drive Test Logs From The Server</h3></div>
+          <label class="configuration-toggle"><input type="checkbox" name="download_enabled" value="true" {% if wl.download.enabled %}checked{% endif %}><span><strong>Download the logs before processing</strong><small>Only the day folders of the days with failed or dropped calls in the CDR that are not processed yet.</small></span></label>
+          <div class="configuration-field-pair">
+          <label>Protocol
+            <select name="download_protocol">
+              {% for value, label in [('ftp_then_sftp', 'FTP, then SFTP if FTP fails'), ('sftp', 'SFTP only'), ('ftp', 'FTP only')] %}<option value="{{ value }}" {% if wl.download.protocol == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+          </label>
+          <label>Host Name Or IP Address<input type="text" name="download_host" value="{{ wl.download.host }}" spellcheck="false"></label>
+          <label>FTP Port<input type="number" name="download_ftp_port" value="{{ wl.download.ftp_port }}" min="1" max="65535" step="1"></label>
+          <label>SFTP Port<input type="number" name="download_sftp_port" value="{{ wl.download.sftp_port }}" min="1" max="65535" step="1"></label>
+          <label>User<input type="text" name="download_username" value="{{ wl.download.username }}" spellcheck="false" autocomplete="off"></label>
+          <label>Password<input type="password" name="download_password" value="" autocomplete="new-password" spellcheck="false" data-lpignore="true" data-1p-ignore readonly onfocus="this.removeAttribute('readonly')" placeholder="{% if wl.download.password_configured and not wl.download.password_readable %}Saved on another server · enter it again{% elif wl.download.password_configured %}Saved · leave empty to keep it{% else %}Not set{% endif %}"></label>
+          </div>
+          {% if wl.download.password_configured %}<label class="configuration-toggle"><input type="checkbox" name="clear_download_password" value="true"><span><strong>Remove the saved password</strong></span></label>{% endif %}
+          <label>Remote Base Folder<input type="text" name="download_remote_base" value="{{ wl.download.remote_base }}" spellcheck="false"><span class="table-help"><code>/</code>: the campaigns are found by themselves (<code>/2026 Q4/Logs/2026-11-18/…</code>, whatever the name of their folder of logs), each day downloaded from the campaign that has it into <code>LOGFILES/&lt;campaign&gt;/&lt;day&gt;</code>. A folder of day folders also works.</span></label>
+          <label class="configuration-toggle"><input type="checkbox" name="download_delete_logs" value="true" {% if wl.download.delete_logs_after_processing %}checked{% endif %}><span><strong>Delete the downloaded logs of a day once it is processed</strong><small>A day processed again (new rules, a FINAL CDR) is downloaded again.</small></span></label>
+          <label class="configuration-toggle"><input type="checkbox" name="download_only_failed" value="true" {% if wl.download.only_failed_call_logs %}checked{% endif %}><span><strong>Download only the logfiles of the failed calls</strong><small>For each failed call of the CDRs, the .sqc of its box started last before it, instead of the whole day (30-40 GB). One day at a time: downloaded, processed and deleted before the next.</small></span></label>
+        </section>
+        <section class="configuration-card" data-configuration-card data-logs-rca-show="local">
+          <div class="configuration-card-head"><p class="eyebrow">Schedule</p><h3>When It Runs</h3></div>
+          <div class="configuration-field-pair">
+          <label>Mode
+            <select name="schedule_mode">
+              {% for value, label in [('watch', 'Watch · at every check'), ('nightly', 'Nightly · once a day'), ('manual', 'Manual · only Run Now')] %}<option value="{{ value }}" {% if wl.schedule.mode == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+          </label>
+          <label>Nightly At<input type="time" name="schedule_nightly_at" value="{{ wl.schedule.nightly_at }}"></label>
+          </div>
+          <label>Days Back To Process<input type="number" name="schedule_max_days_back" value="{{ wl.schedule.max_days_back }}" min="0" max="3650" step="1"><span class="table-help">Only the failed calls of the last days are analysed (60 by default); 0: every day of the CDRs.</span></label>
+          <label>Day Ready After No New Logs For (minutes)<input type="number" name="schedule_settle_minutes" value="{{ wl.schedule.settle_minutes }}" min="0" max="1440" step="1"></label>
+          <label class="configuration-toggle"><input type="checkbox" name="schedule_reprocess_on_change" value="true" {% if wl.schedule.reprocess_on_change %}checked{% endif %}><span><strong>Process a day again when its CDR rows or the RCA rules change</strong><small>A FINAL CDR replacing the DAILY one, or rules saved below. The days that failed are tried again once a day.</small></span></label>
+          <p class="table-help">Folder of this workspace: <code>{{ workspace_logs_rca_folder }}</code> (<code>CDR</code> gets, before each run, the failed calls of the CDRs of this workspace; the results are in <code>OUTPUT</code>).</p>
+        </section>
+        <section class="configuration-card configuration-field-wide" data-configuration-card data-logs-rca-hide="off">
+          <div class="configuration-card-head"><p class="eyebrow">Import</p><h3>What This Workspace Takes</h3></div>
+          <label>Campaigns
+            <input type="text" name="campaigns" value="{{ wl.campaigns|join(', ') }}" placeholder="All campaigns" spellcheck="false">
+            <span class="table-help">The Campaign values this workspace takes (and, in this server, whose failed calls its pipeline analyses), separated by commas (for example UK_Q4_NSA_2026). Empty: every campaign.</span>
+          </label>
+          <label class="configuration-toggle"><input type="checkbox" name="rca" value="true" {% if wl.rca %}checked{% endif %}><span><strong>Logs RCA results</strong><small>Non-Qualified Calls · RCA_Summary, merged by JOIN_ID.</small></span></label>
+          <label class="configuration-toggle"><input type="checkbox" name="layer3" value="true" {% if wl.layer3 %}checked{% endif %}><span><strong>Layer3 Logs</strong><small>The Layer3 Logs datasets of the campaigns · Consolidated_Dataset, replaced by campaign and day.</small></span></label>
+        </section>
+        <div class="form-actions configuration-field-wide admin-service-actions">
+          <button type="submit">Save Logs RCA</button>
+          {% if wl.mode != 'off' %}<button type="button" class="admin-secondary-button" data-logs-rca-test>{{ 'Test Connection' if wl.mode == 'remote' else 'Check' }}</button>{% endif %}
+          {% if wl.mode == 'local' %}<button type="submit" class="admin-secondary-button" formaction="/workspace-config/logs-rca/run" formnovalidate {% if logs_rca_busy %}disabled{% endif %}>Run Now</button>{% endif %}
+          {% if wl.mode != 'off' %}<button type="submit" class="admin-secondary-button" formaction="/workspace-config/logs-rca/import" formnovalidate>Import New Runs Now</button>{% endif %}
+          {% if logs_rca_busy %}<span class="table-help">{{ logs_rca_busy }}…</span>{% endif %}
         </div>
+        <div class="configuration-field-wide so-test-result" data-logs-rca-test-result hidden aria-live="polite"></div>
       </form>
+      {% if wl.mode == 'local' %}
+      <form method="post" action="/workspace-config/logs-rca/rules" class="configuration-form">
+        <section class="configuration-card configuration-field-wide" data-configuration-card>
+          <div class="configuration-card-head"><p class="eyebrow">RCA Rules</p><h3>Thresholds Of logs_rca_config.json</h3></div>
+          <p class="table-help">The rules of this workspace (they travel with its exports and backups).</p>
+          <div class="table-wrap"><table class="data-table">
+            <thead><tr><th>Section</th><th>Parameter</th><th>Value</th><th>Unit</th><th>Meaning</th></tr></thead>
+            <tbody>
+            {% for rule in workspace_logs_rca_rules %}
+              <tr><td>{{ rule.section }}</td><td>{{ rule.key.replace('_', ' ') }}</td>
+                <td>{% if rule.boolean %}<input type="checkbox" name="rule__{{ rule.section }}__{{ rule.key }}" value="true" {% if rule.value %}checked{% endif %} aria-label="{{ rule.section }} {{ rule.key }}">{% else %}<input type="text" inputmode="decimal" name="rule__{{ rule.section }}__{{ rule.key }}" value="{{ rule.value }}" size="6" style="width: 7em; text-align: right" aria-label="{{ rule.section }} {{ rule.key }}">{% endif %}</td>
+                <td>{{ rule.unit }}</td><td class="table-help">{{ rule.description }}</td></tr>
+            {% endfor %}
+            </tbody>
+          </table></div>
+        </section>
+        <div class="form-actions configuration-field-wide admin-service-actions"><button type="submit">Save RCA Rules</button></div>
+      </form>
+      {% if workspace_logs_rca_local.days %}
+      <h3>Days</h3>
+      <div class="table-wrap"><table class="data-table">
+        <thead><tr><th>Day</th><th>Status</th><th>Logs</th><th>Failed calls (CDR)</th><th>Matched</th><th>Run</th><th>Message</th></tr></thead>
+        <tbody>{% for day in workspace_logs_rca_local.days %}<tr><td>{{ day.day }}</td><td>{{ day.status }}</td><td>{{ day.logfiles or 0 }}</td><td>{{ day.cdr_rows or 0 }}</td><td>{{ day.calls if day.calls is not none else '' }}</td><td>{{ day.last_run_id or '' }}</td><td class="table-help">{{ day.message or '' }}</td></tr>{% endfor %}</tbody>
+      </table></div>
+      {% endif %}
+      {% if workspace_logs_rca_state.cdr %}<p class="table-help">CDRs for the pipeline: {{ workspace_logs_rca_state.cdr.voice }} failed calls and {{ workspace_logs_rca_state.cdr.data }} failed data sessions ({{ workspace_logs_rca_state.cdr.at[11:16] }}).</p>{% endif %}
+      {% if workspace_logs_rca_state.last_run %}<details class="so-connection"><summary><strong>Last run of the pipeline</strong><span>{{ workspace_logs_rca_state.last_run.finished_at }} · exit code {{ workspace_logs_rca_state.last_run.code }}</span></summary><pre class="table-help">{{ workspace_logs_rca_state.last_run.output }}</pre></details>{% endif %}
+      {% endif %}
+      {% if wl.mode != 'off' %}
+      <h3>Runs Of The Source</h3>
+      {% if workspace_logs_rca_source_runs %}
+      <div class="table-wrap"><table class="data-table">
+        <thead><tr><th>Run</th><th>Status</th><th>Days</th><th>Campaigns</th><th>Logs RCA rows</th><th>Layer3 rows</th></tr></thead>
+        <tbody>{% for run in workspace_logs_rca_source_runs %}<tr><td>{{ run.run_id }}</td><td>{{ run.status }}</td><td>{{ run.days|join(', ') }}</td><td>{{ run.campaigns|join(', ') }}</td><td>{{ run.summary_rows if run.summary_rows is not none else '' }}</td><td>{{ run.layer3_rows }}</td></tr>{% endfor %}</tbody>
+      </table></div>
+      {% else %}<p class="table-help">No complete run read yet{% if wl.mode == 'remote' %} (they are read at each check, or with Import New Runs Now){% endif %}.</p>{% endif %}
+      {% endif %}
+      <h3>Runs Imported</h3>
       {% if workspace_logs_rca_runs %}
       <div class="table-wrap"><table class="data-table">
         <thead><tr><th>Run</th><th>Days</th><th>Logs RCA rows</th><th>Matching NQ calls</th><th>Layer3 rows</th><th>Imported</th></tr></thead>
         <tbody>{% for run in workspace_logs_rca_runs %}<tr><td>{{ run.run_id }}</td><td>{{ (run.days or [])|join(', ') }}</td><td>{{ run.rca_rows }}</td><td>{{ run.rca_matched }}</td><td>{{ run.layer3_rows }}</td><td>{{ (run.imported_at or '')[:16]|replace('T', ' ') }} · {{ run.status }}</td></tr>{% endfor %}</tbody>
       </table></div>
       {% else %}<p class="form-note">No run imported yet.</p>{% endif %}
-      {% else %}<p class="form-note">Open a workspace before choosing what it imports from Logs RCA.</p>{% endif %}
+      <script>
+      // Logs RCA: the cards of the mode chosen, and its Test Connection (remote) or Check (this server).
+      (() => {
+        const panel = document.querySelector('[data-logs-rca]');
+        const mode = panel?.querySelector('[data-logs-rca-mode]');
+        if (!mode) return;
+        const show = () => {
+          panel.querySelectorAll('[data-logs-rca-show]').forEach((node) => { const off = node.dataset.logsRcaShow !== mode.value; node.hidden = off; node.style.display = off ? 'none' : ''; });
+          panel.querySelectorAll('[data-logs-rca-hide]').forEach((node) => { const off = node.dataset.logsRcaHide === mode.value; node.hidden = off; node.style.display = off ? 'none' : ''; });
+        };
+        mode.addEventListener('change', show);
+        show();
+        const button = panel.querySelector('[data-logs-rca-test]');
+        const result = panel.querySelector('[data-logs-rca-test-result]');
+        button?.addEventListener('click', async () => {
+          const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch]));
+          button.disabled = true;
+          result.hidden = false;
+          result.innerHTML = '<p class="table-help">Checking the saved settings…</p>';
+          try {
+            const response = await fetch('/workspace-config/logs-rca/test', {method: 'POST', credentials: 'same-origin'});
+            const data = await response.json();
+            result.innerHTML = `<p class="${data.ok ? 'notice success-notice' : 'alert'}">${escape(data.text).replace(/\n/g, '<br>')}</p>`;
+          } catch (error) {
+            result.innerHTML = `<p class="alert" role="alert">${escape(error.message)}</p>`;
+          } finally {
+            button.disabled = false;
+          }
+        });
+      })();
+      </script>
+      {% else %}<p class="form-note">Open a workspace before setting up its Logs RCA.</p>{% endif %}
     </div>
   </details>
+  {% endif %}

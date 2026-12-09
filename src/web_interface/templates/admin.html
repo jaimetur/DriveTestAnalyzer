@@ -91,6 +91,18 @@
   </details>
   {%- endmacro %}
 
+  {# The modules an account sees besides those of its Modules Profile. #}
+  {% macro extra_modules_picker(form_id, chosen, label) -%}
+  <input type="hidden" name="extra_modules_submitted" value="1" form="{{ form_id }}">
+  <details class="workspace-user-picker user-extra-modules-picker" data-workspace-user-picker data-user-extra-modules>
+    <summary title="Modules {{ label }} sees besides those of its Modules Profile"><span data-user-extra-modules-summary>No extra modules</span><span class="workspace-user-picker-chevron" aria-hidden="true"></span></summary>
+    <div class="workspace-user-picker-menu user-extra-modules-menu">
+      <p class="workspace-user-picker-heading">Extra modules, besides the profile</p>
+      {% for module in profile_modules %}<label><input type="checkbox" name="extra_modules" value="{{ module.key }}" form="{{ form_id }}" data-module-title="{{ module.title }}" {% if module.key in chosen %}checked{% endif %}><span>{{ module.title }}</span></label>{% endfor %}
+    </div>
+  </details>
+  {%- endmacro %}
+
   {# Users, Modules Profiles, Workspace Groups, Interface Settings and Database Management are in Super Admin. #}
   {% if admin_page == 'super-admin' %}
   <details class="panel collapsible-panel" id="users" open data-panel-state-key="admin:identity">
@@ -178,7 +190,9 @@
             <td data-users-sort-cell="profile">
               {% set row_profile = (modules_profiles | selectattr('id', 'equalto', row['modules_profile_id']) | list | first) %}
               {% if locked %}<span class="user-access-all" {% if row_profile %}style="--profile-color: {{ row_profile.color }}"{% endif %} title="Only super-admins change super-admin accounts">{% if row_profile %}{{ row_profile.name }}{% else %}<strong>Full Access</strong>{% endif %}</span>
-              {% else %}<select class="table-select user-profile-select" name="modules_profile_id" form="user-update-{{ row['id'] }}" aria-label="Modules Profile of {{ row['username'] }}" {% if row_profile %}style="--profile-color: {{ row_profile.color }}"{% endif %} data-profile-select>{% if row['role'] == 'super-admin' %}<option value="all" class="user-profile-full-access" {% if not row['modules_profile_id'] %}selected{% endif %}>Full Access</option><hr>{% endif %}{% for profile in modules_profiles %}<option value="{{ profile.id }}" data-color="{{ profile.color }}" {% if profile.id == row['modules_profile_id'] %}selected{% endif %}>{{ profile.name }}</option>{% endfor %}</select>{% endif %}
+              {% else %}<select class="table-select user-profile-select" name="modules_profile_id" form="user-update-{{ row['id'] }}" aria-label="Modules Profile of {{ row['username'] }}" {% if row_profile %}style="--profile-color: {{ row_profile.color }}"{% endif %} data-profile-select>{% if row['role'] == 'super-admin' %}<option value="all" class="user-profile-full-access" {% if not row['modules_profile_id'] %}selected{% endif %}>Full Access</option><hr>{% endif %}{% for profile in modules_profiles %}<option value="{{ profile.id }}" data-color="{{ profile.color }}" {% if profile.id == row['modules_profile_id'] %}selected{% endif %}>{{ profile.name }}</option>{% endfor %}</select>
+              {{ extra_modules_picker('user-update-' ~ row['id'], row['extra_modules'], row['username']) }}{% endif %}
+              {% if locked and row['extra_modules'] %}<small class="table-help">+ {{ profile_modules | selectattr('key', 'in', row['extra_modules']) | map(attribute='title') | join(', ') }}</small>{% endif %}
             </td>
             <td>
               <label class="toggle-switch" aria-label="Toggle active state for {{ row['username'] }}">
@@ -2255,11 +2269,22 @@
         Array.from(select.options).forEach((option) => { option.selected = option.defaultSelected; });
       });
       if (active instanceof HTMLInputElement) active.checked = active.defaultChecked;
-      document.querySelectorAll(`[form="${form.id}"]:is([name="workspace_ids"], [name="workspace_group_ids"])`).forEach((box) => {
+      document.querySelectorAll(`[form="${form.id}"]:is([name="workspace_ids"], [name="workspace_group_ids"], [name="extra_modules"])`).forEach((box) => {
         if (box instanceof HTMLInputElement) box.checked = box.defaultChecked;
       });
     });
     document.querySelectorAll('[data-user-workspaces]').forEach(summariseWorkspaces);
+    document.querySelectorAll('[data-user-extra-modules]').forEach(summariseExtraModules);
+  };
+
+  // The extra modules of a user in one line.
+  const summariseExtraModules = (picker) => {
+    const menu = picker.querySelector('.workspace-user-picker-menu') || picker.extraModulesMenu;
+    if (!menu) return;
+    picker.extraModulesMenu = menu;
+    const titles = [...menu.querySelectorAll('input[name="extra_modules"]:checked')].map((box) => box.dataset.moduleTitle);
+    picker.querySelector('[data-user-extra-modules-summary]').textContent = titles.length ? `+ ${titles.join(', ')}` : 'No extra modules';
+    picker.classList.toggle('has-extra-modules', titles.length > 0);
   };
 
   // The workspaces of a user in one line: its Workspace Groups, then how many individual workspaces.
@@ -2285,6 +2310,10 @@
   document.querySelectorAll('[data-user-workspaces]').forEach((picker) => {
     summariseWorkspaces(picker);
     picker.querySelector('.workspace-user-picker-menu')?.addEventListener('change', () => summariseWorkspaces(picker));
+  });
+  document.querySelectorAll('[data-user-extra-modules]').forEach((picker) => {
+    summariseExtraModules(picker);
+    picker.querySelector('.workspace-user-picker-menu')?.addEventListener('change', () => summariseExtraModules(picker));
   });
 
   restoreUsersFromServerMarkup();
@@ -2416,6 +2445,9 @@
     document.querySelectorAll(`[form="${form.id}"][name="workspace_group_ids"]`).forEach((box) => {
       if (box instanceof HTMLInputElement) box.checked = (user.workspace_group_ids || []).map(String).includes(box.value);
     });
+    document.querySelectorAll(`[form="${form.id}"][name="extra_modules"]`).forEach((box) => {
+      if (box instanceof HTMLInputElement) box.checked = (user.extra_modules || []).includes(box.value);
+    });
     window.syncAccessCardsForUser?.(user);
     if (row) {
       renderIdentity(row);
@@ -2425,6 +2457,8 @@
       });
       const picker = row.querySelector('[data-user-workspaces]');
       if (picker) summariseWorkspaces(picker);
+      const extraPicker = row.querySelector('[data-user-extra-modules]');
+      if (extraPicker) summariseExtraModules(extraPicker);
     }
   };
 

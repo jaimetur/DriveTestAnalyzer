@@ -66,6 +66,7 @@ The **Users** table edits every account in place and saves each change at once:
   - The email receives the account's [Ticket Center](ticket-center.md#email-updates) updates, the activation of its access request and the links to choose a new password; each user also changes it with **Email preferences** in the user badge menu. Accounts of before v0.12.0 were given `first.last@ericsson.com` from their names (none when two accounts would share it): correct it where the real address differs.
 - **Last Log-in:** date and time of its last sign-in, in the timezone of Application Runtime, above how long ago it was (*Never* before the first). Sign-ins recorded in App Events before v0.9.1 fill it in once.
 - **Password**, **Role**, **Modules Profile** and **Active**. An empty password field keeps the current password.
+- **Extra modules** (below its Modules Profile): main modules this user sees besides those of its profile, for example Scoring & GAP Analysis for one user of the Non-Qualified Calls profile. The summary lists them (*No extra modules* when none); the profile and its other users do not change. They travel with Users & Access and are recorded in App Events.
 - **Workspaces:** its **Workspace Groups**, each listed with its workspaces, and its **Individual workspaces**; the summary names the groups and counts the individual workspaces. Super-admins grant any workspace individually.
 - **Reset password** restores `super123`, `admin123` or `demo123` for the three bootstrap names and `Ericsson123` for any other account; the dialog shows the resulting password so it can be changed or communicated securely. **Delete** deletes the account.
 
@@ -78,7 +79,7 @@ Above the table:
 
 ## Modules Profiles
 
-A profile is a set of main modules. Every user has exactly one and sees its modules; a super-admin sees every module until given one (**Full Access** returns it to every module). **Modules Profiles** shows one card per profile, and every change on a card is saved at once for all its users:
+A profile is a set of main modules. Every user has exactly one and sees its modules, plus the **Extra modules** given to it in [Users](#users); a super-admin sees every module until given one (**Full Access** returns it to every module). **Modules Profiles** shows one card per profile, and every change on a card is saved at once for all its users:
 
 - **Name** and **description**, edited in place.
 - **Modules:** every main module as a chip with the icon, colour and title of its tab, in tab order (renaming or moving a tab in [Interface Settings](#interface-settings) changes the chips; profiles keep their modules). Click a chip to add or remove it; the counter shows how many the profile has.
@@ -89,7 +90,7 @@ A profile is a set of main modules. Every user has exactly one and sees its modu
 
 A module that is in no profile is seen only by the super-admins without a profile, as a module added by a later version until it is added to the profiles that should have it. A module not shown to a user disappears from the main tabs and the Modules menu, and its pages and API answer 403; workspace switching, dataset uploads and processing remain available everywhere.
 
-A new deployment starts with five profiles, in pink, blue, teal, green and purple: **Non-Qualified Calls** (**Workspace**, Non-Qualified Calls, **Reporting**, **Builders**, AI Assistant and Ticket Center), **Benchmarking** (every main module except Non-Qualified Calls), **All Modules** (every main module, the default one), **Reporting** (**Reporting**, AI Assistant and Ticket Center) and **Executive Reporting** (Scoring & GAP Analysis, **Reporting**, AI Assistant and Ticket Center). A deployment older than the last two gets them once, unless it already has a profile of that name; deleted or changed afterwards, they stay as they were left. Profiles are stored in the application database (`Modules Profiles` table, and each user's profile in `Users`).
+A new deployment starts with five profiles, in pink, blue, teal, green and purple: **Non-Qualified Calls** (**Workspace**, Non-Qualified Calls, **Reporting**, **Builders**, AI Assistant and Ticket Center), **Benchmarking** (every main module except Non-Qualified Calls), **All Modules** (every main module, the default one), **Reporting** (**Reporting**, AI Assistant and Ticket Center) and **Executive Reporting** (Scoring & GAP Analysis, **Reporting**, AI Assistant and Ticket Center). A deployment older than the last two gets them once, unless it already has a profile of that name; deleted or changed afterwards, they stay as they were left. Profiles are stored in the application database (`Modules Profiles` table, and each user's profile and extra modules in `Users`).
 
 ## Workspace Groups
 

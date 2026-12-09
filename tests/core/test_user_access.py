@@ -448,3 +448,46 @@ def test_relative_age_tells_how_long_ago():
     assert [core.relative_age((now - age).isoformat()) for age in ages] == [
         'just now', '5 min ago', '3 h ago', '4 d ago', '3 wk ago', '5 mo ago', '2 yr ago']
     assert core.relative_age('') == ''
+
+
+def test_a_user_sees_its_extra_modules_besides_those_of_its_profile(client):
+    login(client)
+    core.repository.create_user('nq', 'secret123', 'user-editor')
+    profile_id = core.repository.save_modules_profile(None, 'Only Workspace', '', ['workspace'])
+    profile = next(profile for profile in core.repository.list_modules_profiles() if profile['id'] == profile_id)
+    missing = [key for key, _name in core.MAIN_MODULES if key not in profile['modules']]
+    first, second = missing[0], missing[1]
+    nq = core.SessionUser(username='nq', role='user-editor')
+    update = {'username': 'nq', 'role': 'user-editor', 'active': '1', 'modules_profile_id': str(profile['id'])}
+    client.post(f"/admin/users/{user_id('nq')}/update", data=update, headers={'X-Requested-With': 'XMLHttpRequest'})
+    core.invalidate_module_access_cache()
+    assert not core.user_has_feature(nq, first)
+    response = client.post(f"/admin/users/{user_id('nq')}/update",
+                           data={**update, 'extra_modules_submitted': '1', 'extra_modules': [first, 'unknown']},
+                           headers={'X-Requested-With': 'XMLHttpRequest'})
+    assert response.json()['user']['extra_modules'] == [first]
+    core.invalidate_module_access_cache()
+    assert core.user_has_feature(nq, first) and not core.user_has_feature(nq, second)
+    # The profile keeps its members and modules; the extra module is the user's only.
+    profile = next(item for item in core.repository.list_modules_profiles() if item['id'] == profile['id'])
+    assert first not in profile['modules'] and user_id('nq') in profile['member_ids']
+    page = client.get('/super-admin').text
+    assert 'data-user-extra-modules' in page and f'name="extra_modules" value="{first}"' in page
+    # Recorded in the App Events.
+    with core.repository.connection() as connection:
+        details = [row[0] for row in connection.execute("SELECT details FROM audit_logs WHERE action = 'update_user'")]
+    assert any('extra_modules' in item for item in details)
+    # Users & Access: exported, and imported (packages without the field keep the local value).
+    expected = [key for key, _name in core.MAIN_MODULES if key in {first, second}]
+    payload = core.repository.users_access_payload({}, {})
+    account = next(item for item in payload['users'] if item['username'] == 'nq')
+    assert account['extra_modules'] == [first]
+    account['extra_modules'] = [second, first]
+    core.repository.merge_users_access(payload, {})
+    assert core.user_extra_modules(user_id('nq')) == expected
+    del account['extra_modules']
+    core.repository.merge_users_access(payload, {})
+    assert core.user_extra_modules(user_id('nq')) == expected
+    # Saved without the picker (another field edited): kept.
+    client.post(f"/admin/users/{user_id('nq')}/update", data=update, headers={'X-Requested-With': 'XMLHttpRequest'})
+    assert core.user_extra_modules(user_id('nq')) == expected

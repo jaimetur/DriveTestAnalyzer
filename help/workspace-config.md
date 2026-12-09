@@ -38,7 +38,7 @@ guide:workspace-config.md
 | <span class="guide-sub">↳ Define the KPIs, scoring and thresholds</span> | <span class="guide-sub">↳ [KPI Definitions, Scoring & Thresholds](#kpi-definitions-scoring-thresholds)</span> |
 | <span class="guide-sub">↳ Choose the panels of the scoring exports</span> | <span class="guide-sub">↳ [Scoring Export Panels](#scoring-export-panels)</span> |
 | <span class="guide-sub">↳ Teach the AI Assistant the workspace words</span> | <span class="guide-sub">↳ [AI Assistant Glossary](#ai-assistant-glossary)</span> |
-| Import the runs of Logs RCA into this workspace | [Logs RCA](#logs-rca) |
+| Set up the Logs RCA of this workspace (admins) | [Logs RCA](#logs-rca) |
 | Learn the tips and shortcuts | [Tips & shortcuts](#tips-shortcuts) |
 
 ## Access and active workspace
@@ -384,23 +384,52 @@ CDR catalogue caches keep the `Operator_Vendor`, `Vendor`, `Region`, `Cluster`, 
 
 ## Logs RCA
 
-**Workspace Config → Logs RCA** chooses what the workspace takes from the team's RCA pipeline (Logs RCA), which an
-admin sets up in [Admin → Logs RCA](administrator-config.md#logs-rca) (another server writing to SQL Server, or this
-server).
+**Workspace Config → Logs RCA** (admins and super-admins only; other roles do not see it) sets up the team's RCA
+pipeline for this workspace: it reads the drive test logs and the CDRs and writes the **Logs RCA results** (root causes
+by JOIN_ID) and the **Layer3 Logs**. Each workspace has its own settings, so each country can use its own servers;
+[Admin → Logs RCA](administrator-config.md#logs-rca) only holds the engine shared by every workspace.
 
-- **Import the Logs RCA runs into this workspace:** each complete run is imported once, at the next check of Admin →
-  Logs RCA (every few minutes). **Import New Runs Now** imports at once.
-- **Campaigns:** the Campaign values of the runs the workspace takes, separated by commas; empty takes every campaign.
+- **Mode:**
+  - **Off:** nothing is imported.
+  - **Remote server:** the pipeline runs on another machine (for example the Smart Orchestrator server of the country,
+    with the LogsRCA package of `src/modules/logs_rca`, which has its own settings window) and writes each run to a SQL
+    Server database (`DT_RCA`, user `dt-analyzer` by default). Give its host, port, database, user and password;
+    **Test Connection** reads its runs.
+  - **In this server:** the tool runs the package for this workspace with its own Python. It downloads from the server
+    of the workspace, by FTP and SFTP when FTP fails, the day folders of the logs: with **Remote Base Folder** `/` it
+    finds the campaigns of the server by itself (`/2026 Q4/Logs/2026-11-19/`, whatever the name of their folder of logs)
+    and keeps each day under `LOGFILES/<campaign>/<day>`. It goes through the days with failed or dropped calls in the
+    CDRs of the last **Days Back To Process** days (60 by default) that are not processed yet, the newest first,
+    downloading only the `.sqc` holding their failed calls (**Download only the logfiles of the failed calls**, on by
+    default; a whole day is 30 to 40 GB), processing the day (stage 1, stage 2, merge), importing its run and deleting
+    its downloaded logs (on by default). The CDRs are not given by hand: before each run the tool exports the failed and
+    dropped calls (and the failed and cut-off data sessions) of the CDRs of this workspace, of its chosen campaigns (a
+    Final CDR replaces the Daily and Weekly ones of its days). The pipelines of all the workspaces run one at a time,
+    one day each in turn, so a workspace with many days does not hold back the others. **Check** runs the checks of the
+    pipeline, **Run Now** runs it at once.
+- **Schedule** (in this server): **Watch** looks for new logs and CDRs at every check of Admin → Logs RCA, **Nightly**
+  once a day at its time, **Manual** only with **Run Now**. A day that failed is tried again once a day; with
+  **Process a day again** on, a day is processed again when its CDR rows or the RCA rules change.
+- **Campaigns:** the Campaign values the workspace takes (and, in this server, whose failed calls it analyses),
+  separated by commas; empty takes every campaign.
 - **Logs RCA results:** the `RCA_Summary` of each run goes to the root cause source **Logs RCA** of
   [Non-Qualified Calls](non-qualified-calls.md), by JOIN_ID: a call takes the result of its latest run, and the DT
   Analyzer RCA reads it again.
 - **Layer3 Logs:** the `Consolidated_Dataset` of each run joins the delivery `Logs RCA - Layer3 Logs.csv` of the
   workspace, replacing the rows it had of the same campaign and day, and is processed again as the **Layer3 Logs**
   dataset of each campaign (the same datasets every time).
-- **CDRs:** when Logs RCA runs in this server, the failed calls of the CDRs of the workspaces that import it (their chosen campaigns) are what it analyses: no CDR file is given by hand.
-- **Runs:** the runs imported, with their days, rows and matching NQ calls.
+- **RCA Rules** (in this server): the thresholds of `logs_rca_config.json` for this workspace; a new workspace starts
+  from the rules of the package.
+- **Days, Runs Of The Source and Runs Imported:** the state of each day (waiting for its CDR, not on the server yet,
+  done, failed), the complete runs read and the runs imported, with their days, rows and matching NQ calls.
+- **Folders:** each workspace has its own folder under the Logs RCA folder of Admin (`<workspace id>/CDR, LOGFILES,
+  work, OUTPUT`).
+- **Passwords:** stored encrypted with the key of this server, never shown; an empty field keeps the saved one.
 
-The settings travel with the workspace (exports, transfers and backups).
+The settings and RCA rules are kept in the workspace, so they travel with its Full Workspace exports, transfers and
+backups; its passwords must be given again on another server. The first start of v0.12.9 with these settings gave the
+Logs RCA settings of the whole server to the workspaces that imported its runs (60 days back instead of 30), and the
+folders of its pipeline to the first of them.
 
 ## Tips & shortcuts
 

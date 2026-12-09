@@ -686,7 +686,8 @@ CREATE TABLE IF NOT EXISTS users (
     email TEXT NOT NULL DEFAULT '',
     nq_email_frequency TEXT NOT NULL DEFAULT '',
     nq_email_own_changes INTEGER NOT NULL DEFAULT 0,
-    ticket_email_frequency TEXT NOT NULL DEFAULT ''
+    ticket_email_frequency TEXT NOT NULL DEFAULT '',
+    extra_modules_json TEXT NOT NULL DEFAULT '[]'
 );
 
 CREATE TABLE IF NOT EXISTS user_login_sessions (
@@ -1591,6 +1592,9 @@ class Repository:
         # And of its tickets: empty is the default (at once).
         if 'ticket_email_frequency' not in user_columns:
             conn.execute("ALTER TABLE users ADD COLUMN ticket_email_frequency TEXT NOT NULL DEFAULT ''")
+        # The modules an account sees besides those of its Modules Profile.
+        if 'extra_modules_json' not in user_columns:
+            conn.execute("ALTER TABLE users ADD COLUMN extra_modules_json TEXT NOT NULL DEFAULT '[]'")
         # The identity of each account, Modules Profile and Workspace Group, which never changes: a Users & Access import
         # finds them again by it after a rename.
         for table in ('users', 'modules_profiles', 'workspace_groups'):
@@ -1919,9 +1923,20 @@ class Repository:
             conn.executemany('UPDATE users SET modules_profile_id = ? WHERE id = ?',
                              [(profile_id, int(user_id)) for user_id in dict.fromkeys(user_ids)])
 
+    def set_user_extra_modules(self, user_id: int, modules: Iterable[str]) -> list[str]:
+        """The modules an account sees besides those of its Modules Profile (in tab order). Returns them."""
+        chosen = {str(module) for module in modules}
+        selected = [key for key, _name in MAIN_MODULES if key in chosen]
+        with self.global_connection() as conn:
+            self._ensure_user_access_schema(conn)
+            if conn.execute('UPDATE users SET extra_modules_json = ? WHERE id = ?', (json.dumps(selected), int(user_id))).rowcount == 0:
+                raise ValueError('User not found.')
+        return selected
+
     def user_modules(self) -> dict[str, Any]:
         """The modules of every account by username: those of the other accounts, those of the super-admins with a
-        profile (the others see every module), and those of the default profile."""
+        profile (the others see every module), and those of the default profile. The extra modules of an account are
+        added to those of its profile."""
         profiles = self.list_modules_profiles()
         default = next((set(profile['modules']) for profile in profiles if profile['is_default']), set())
         modules_by_user = {user_id: set(profile['modules']) for profile in profiles for user_id in profile['member_ids']}
@@ -1934,10 +1949,12 @@ class Repository:
             # The name and colour of the profile of every account but the super-admins without one.
             'profiles': {str(row['username']).casefold(): {'name': profile_by_user[int(row['id'])]['name'], 'color': profile_by_user[int(row['id'])]['color']}
                          for row in users if int(row['id']) in profile_by_user},
-            'users': {str(row['username']).casefold(): modules_by_user.get(int(row['id']), default)
+            'users': {str(row['username']).casefold(): set(modules_by_user.get(int(row['id']), default)) | set(self._profile_modules(row['extra_modules_json']))
                       for row in users if str(row['role']) != 'super-admin'},
-            'super_admins': {str(row['username']).casefold(): modules_by_user[int(row['id'])]
+            'super_admins': {str(row['username']).casefold(): set(modules_by_user[int(row['id'])]) | set(self._profile_modules(row['extra_modules_json']))
                              for row in users if str(row['role']) == 'super-admin' and int(row['id']) in modules_by_user},
+            # The extra modules of each account, for the Users table and the header.
+            'extra': {str(row['username']).casefold(): self._profile_modules(row['extra_modules_json']) for row in users},
         }
 
     def list_workspace_groups(self) -> list[dict[str, Any]]:
@@ -3533,8 +3550,8 @@ class Repository:
         with self.global_connection() as conn:
             self._ensure_user_access_schema(conn)
             return list(conn.execute(
-                "SELECT id, username, role, active, created_at, first_name, last_name, access_requested_at, last_login_at, email "
-                "FROM users ORDER BY id ASC"
+                "SELECT id, username, role, active, created_at, first_name, last_name, access_requested_at, last_login_at, email, "
+                "extra_modules_json FROM users ORDER BY id ASC"
             ).fetchall())
 
     def record_user_login(self, username: str) -> None:
@@ -3646,7 +3663,7 @@ class Repository:
             self._ensure_user_access_schema(conn)
             users = conn.execute(
                 'SELECT id, uid, username, password_hash, role, active, created_at, workspace_ids_json, first_name, last_name, access_requested_at, '
-                'email, last_login_at, nq_email_frequency, nq_email_own_changes, ticket_email_frequency FROM users ORDER BY id'
+                'email, last_login_at, nq_email_frequency, nq_email_own_changes, ticket_email_frequency, extra_modules_json FROM users ORDER BY id'
             ).fetchall()
             profile_uids = {int(row['id']): str(row['uid']) for row in conn.execute('SELECT id, uid FROM modules_profiles').fetchall()}
             group_uids = {int(row['id']): str(row['uid']) for row in conn.execute('SELECT id, uid FROM workspace_groups').fetchall()}
@@ -3668,6 +3685,7 @@ class Repository:
                        'nq_email_own_changes': bool(row['nq_email_own_changes']),
                        'ticket_email_frequency': str(row['ticket_email_frequency'] or ''),
                        'modules_profile': profile_by_user.get(int(row['id'])),
+                       'extra_modules': self._profile_modules(row['extra_modules_json']),
                        'workspace_groups': sorted(groups_by_user.get(int(row['id']), []), key=str.casefold),
                        'workspaces': names(self._workspace_ids_from_json(row['workspace_ids_json']))} for row in users],
         }
@@ -3774,7 +3792,7 @@ class Repository:
             summary['renamed'] += [f'Workspace Group {line}' for line in group_matcher.summary()]
             user_rows = {int(row['id']): row for row in conn.execute(
                 'SELECT id, uid, username, role, active, password_hash, workspace_ids_json, access_requested_at, email, last_login_at, '
-                'nq_email_frequency, nq_email_own_changes, ticket_email_frequency FROM users').fetchall()}
+                'nq_email_frequency, nq_email_own_changes, ticket_email_frequency, extra_modules_json FROM users').fetchall()}
             user_matcher = ItemMatcher([(user_id, str(row['username']), str(row['uid'])) for user_id, row in user_rows.items()])
             for account in payload['users']:
                 if not isinstance(account, dict):
@@ -3813,6 +3831,10 @@ class Repository:
                     int(row['nq_email_own_changes'] or 0) if row else 0)
                 ticket_frequency = str(account.get('ticket_email_frequency') or '') if 'ticket_email_frequency' in account else (
                     str(row['ticket_email_frequency'] or '') if row else '')
+                # The modules it sees besides those of its profile (packages of earlier versions keep the local ones).
+                extra_modules = json.dumps(self._profile_modules(json.dumps(account.get('extra_modules'))
+                                                                 if isinstance(account.get('extra_modules'), list) else '[]')) \
+                    if 'extra_modules' in account else (str(row['extra_modules_json'] or '[]') if row else '[]')
                 if row:
                     user_id = int(row['id'])
                     new_username = final
@@ -3827,23 +3849,23 @@ class Repository:
                     conn.execute(
                         'UPDATE users SET username = ?, role = ?, active = ?, password_hash = ?, workspace_ids_json = ?, modules_profile_id = ?, '
                         "first_name = ?, last_name = ?, access_requested_at = ?, email = ?, last_login_at = ?, "
-                        "nq_email_frequency = ?, nq_email_own_changes = ?, ticket_email_frequency = ?, "
+                        "nq_email_frequency = ?, nq_email_own_changes = ?, ticket_email_frequency = ?, extra_modules_json = ?, "
                         "uid = CASE WHEN ? <> '' THEN ? ELSE uid END WHERE id = ?",
                         (new_username, role, int(active), password_hash,
                          self._workspace_ids_json(resolve(account.get('workspaces'), self._workspace_ids_from_json(row['workspace_ids_json']))),
                          profile_id, first_name, last_name, '' if active else requested_at, email, last_login, nq_frequency, nq_own,
-                         ticket_frequency, uid, uid, user_id),
+                         ticket_frequency, extra_modules, uid, uid, user_id),
                     )
                     summary['users_updated'] += 1
                 else:
                     user_id = int(conn.execute(
                         'INSERT INTO users (username, password_hash, role, active, created_at, workspace_ids_json, modules_profile_id, '
                         "first_name, last_name, access_requested_at, email, last_login_at, nq_email_frequency, nq_email_own_changes, "
-                        "ticket_email_frequency, uid) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? <> '' THEN ? ELSE lower(hex(randomblob(16))) END)",
+                        "ticket_email_frequency, extra_modules_json, uid) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? <> '' THEN ? ELSE lower(hex(randomblob(16))) END)",
                         (username, password_hash, role, int(active), str(account.get('created_at') or '') or local_now_iso(),
                          self._workspace_ids_json(resolve(account.get('workspaces'))), profile_id, first_name, last_name,
-                         '' if active else requested_at, email, last_login, nq_frequency, nq_own, ticket_frequency, uid, uid),
+                         '' if active else requested_at, email, last_login, nq_frequency, nq_own, ticket_frequency, extra_modules, uid, uid),
                     ).lastrowid)
                     summary['users_created'] += 1
                 conn.executemany('DELETE FROM workspace_group_members WHERE group_id = ? AND user_id = ?',
