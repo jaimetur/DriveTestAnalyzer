@@ -26344,11 +26344,16 @@ def workspace_logs_rca_context(request: Request) -> dict[str, Any]:
             source_runs = sources.folder_runs(paths['output'])[:30]
         except Exception:  # noqa: BLE001
             source_runs = []
+    from src.modules.logs_rca_integration import overview as logs_rca_overview
+
+    local_status = local_runner.status(paths) if view['mode'] == 'local' else {}
+    imported_runs = logs_rca_settings.imported_runs(repository)
     return {'workspace_logs_rca': view,
-            'workspace_logs_rca_runs': logs_rca_settings.imported_runs(repository)[:30],
+            'workspace_logs_rca_runs': imported_runs[:30],
+            'workspace_logs_rca_overview': logs_rca_overview.days(local_status, imported_runs),
             'workspace_logs_rca_state': state,
             'workspace_logs_rca_source_runs': source_runs,
-            'workspace_logs_rca_local': local_runner.status(paths) if view['mode'] == 'local' else {},
+            'workspace_logs_rca_local': local_status,
             'workspace_logs_rca_rules': local_runner.rules(local_runner.rules_config(repository, application_config_dir)),
             'workspace_logs_rca_folder': str(paths['root']),
             'logs_rca_busy': LOGS_RCA_STATE['busy'],
