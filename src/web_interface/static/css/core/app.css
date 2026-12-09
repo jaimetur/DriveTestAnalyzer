@@ -1795,6 +1795,9 @@ body[data-embedded-template-editor] .slides-templates-editor-table-wrap .form-ac
 .dropzone-field { display: grid; gap: 0.45rem; padding: 1.2rem; border-radius: 20px; border: 1px dashed rgba(11, 122, 117, 0.42); background: linear-gradient(135deg, rgba(220, 246, 242, 0.68), rgba(235, 247, 250, 0.82)); color: var(--ink); }
 .dropzone-field.is-dragging { border-color: var(--brand); background: rgba(104, 215, 197, 0.22); box-shadow: inset 0 0 0 2px rgba(11, 122, 117, 0.16); }
 .dropzone-field input[data-file-picker-input] { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+/* The folder picker of the upload: a folder (its files and subfolders) is sent as one ZIP. */
+.dropzone-field input[data-folder-picker-input] { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.file-picker-folder .file-picker-button { background: white; color: #08736d; border-color: rgba(8, 115, 109, 0.45); box-shadow: none; }
 .dropzone-title { font-family: "Space Grotesk", "Segoe UI", sans-serif; font-size: 1.2rem; }
 .dropzone-copy { color: var(--muted); font-size: 0.95rem; }
 .file-picker-shell { position: relative; display: inline-flex; align-items: center; gap: 0.85rem; flex-wrap: wrap; min-height: 52px; align-self: start; }

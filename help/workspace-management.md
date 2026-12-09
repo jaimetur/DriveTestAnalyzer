@@ -82,6 +82,7 @@ Only successfully processed datasets can be used by Design, Chart Builder or Rep
 
 1. Open the target workspace (as an admin or super-admin).
 2. Select one or more files in **Data Ingestion**, or drop them on its **Drop workbooks or browse** zone.
+   - **Folders:** **Select folder**, or drop a folder on the zone: each folder (its files and subfolders) is sent as one ZIP named after it, and becomes one dataset; its type is proposed from the names of its files (a folder of PCG, AMF and SMF exports → TMA Logs). A folder holds 4 GB at most; hidden files (`.DS_Store`…) are left out.
 3. Review the proposed type of every file, proposed from its name (for example `NetCheck_CDR_Data_2026_Q2.xlsx` → CDR-Data, `NetCheck_CDR_Voice_2026_Q2.xlsx` → CDR-Voice, `VF3_All_Vendor_Week41.xlsx` → Multivendor Mapping) and editable.
    - The CDR types carry the CDR type of the workspace (*NetCheck CDR — Data*, *Umlaut CDR — Voice*...).
    - In an Umlaut workspace each service workbook is proposed its type from its service (SQ_Samples workbooks are Speech, Calls workbooks Voice, data services Data); the All_Data and All_Voice workbooks, which summarise the others, ask for a type and offer **Leave out**, which removes them from the batch.
@@ -515,7 +516,7 @@ The **TMA Logs** are the exports of TMA from the Vodafone core network. A delive
 | **SMF** | Session events of the SMF and PGW: sessions and bearers, downlink data notifications, policy and charging | `TMA_SMF_` fields: its events and the state of its SIM at its end |
 | **DRA** | Configuration logs of the Diameter Routing Agents (`show-config`) | Nothing: shown in [E2E Analysis](e2e-analysis.md#tma-logs) |
 
-- **Upload:** the whole delivery at once, type **TMA Logs**: its CSV exports and logs, or a ZIP of them.
+- **Upload:** the whole delivery at once, type **TMA Logs**: its CSV exports and logs, a ZIP of them, or its folder (**Select folder**, sent as one ZIP).
   - ZIP and 7-Zip archives inside it are opened too; other files (PDF, images…) and files with the same content as another (a CSV and its ZIP) are left out and listed on its row.
   - Each source is kept as a Parquet file with every column it has, in a `<name>.tma` folder of the input folder, never in the workspace database.
   - A name with `TMA`, `PCG`, `AMF` or `SMF` is proposed with that type.
@@ -592,6 +593,7 @@ These gestures save clicks while loading and inspecting data. The shortcuts that
 | To… | Do this |
 | --- | --- |
 | Add files to upload | Drop them on the **Drop workbooks or browse** zone of Data Ingestion, or click it to choose them |
+| Upload a folder as one dataset | **Select folder**, or drop the folder on the zone: it is sent as one ZIP |
 | Select every CDR of a campaign, week or day | Tick the box of its group in the CDR tables (folded or not) |
 | Select every dataset of a table | Tick the box in its ID header |
 

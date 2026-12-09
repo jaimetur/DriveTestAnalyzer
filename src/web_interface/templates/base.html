@@ -528,6 +528,8 @@
   {# Dataset uploads go on in the background on every page (see background_uploads.js). #}
   <script id="background-uploads-config" type="application/json">{{ {'username': user.username, 'workspace_id': active_workspace.id if active_workspace else ''} | tojson }}</script>
   <script src="{{ static_path('js/workspace/background_uploads.js') }}?v={{ asset_version('js/workspace/background_uploads.js') }}"></script>
+  {# A folder chosen or dropped in the upload is sent as one ZIP (see folder_zip.js). #}
+  <script src="{{ static_path('js/workspace/folder_zip.js') }}?v={{ asset_version('js/workspace/folder_zip.js') }}"></script>
   {% endif %}
   <script id="demo-mode-info" type="application/json">{{ demo_mode_info | default({}) | tojson }}</script>
   {#- The code this page was loaded with: the poll of demo_mode.js tells the user when the server runs other code. -#}
