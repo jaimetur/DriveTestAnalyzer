@@ -19,7 +19,7 @@
           <button type="submit" name="action" value="delete" class="admin-secondary-button lrca-danger" disabled data-lrca-action data-lrca-confirm="Delete the Logs RCA results and the Layer3 Logs imported for the chosen days? They are not imported again by themselves (Process & Import Again brings them back)." title="Take their Logs RCA results and Layer3 Logs out of this workspace.">Delete Imported Data</button>
         </div>
         <div class="table-wrap"><table class="data-table lrca-table">
-          <thead><tr><th><input type="checkbox" data-lrca-all aria-label="Choose every day"></th><th>Day</th><th>Result</th><th>Failed calls</th><th>Matched calls</th><th>Logs RCA rows</th><th>Layer3 rows</th><th>Note</th></tr></thead>
+          <thead><tr><th><input type="checkbox" data-lrca-all aria-label="Choose every day"></th><th>Day</th><th>Result</th><th title="Calls and tests of the CDRs of the day that are not Completed (Voice: Failed, Dropped; Data: Failed, Cutoff), which the pipeline analyses.">NQ Calls</th><th title="NQ calls of the day found in the downloaded logs (.sqc): those with an analysis of their radio.">Found In Logs</th><th title="Logs RCA results imported into Non-Qualified Calls (by JOIN_ID).">Logs RCA Results</th><th title="Rows of the day imported into the Layer3 Logs datasets.">Layer3 Rows</th><th>Note</th></tr></thead>
           <tbody>{% for d in ov.days %}<tr class="lrca-row-{{ d.state }}">
             <td><input type="checkbox" name="days" value="{{ d.day }}" data-lrca-day aria-label="Choose {{ d.day }}"></td>
             <td><strong>{{ d.day }}</strong></td>
