@@ -481,7 +481,7 @@ every setting of RadioLogs RCA is here.
 ### RCA Logic
 
 **Config → RadioLogs RCA Logic** (also the link at the top of the RadioLogs RCA panel; admins, super-admins and the editors of the RCA logic, who see it in their Config menu whatever their role)
-keeps every version of the RCA logic (the panels: Versions, Edit, Compare and Editors) (Yuri's scripts: stage 1 reads the logs, stage 2 classifies), one folder per
+keeps every version of the RCA logic (the panels: Versions, Edit, Compare and Access) (Yuri's scripts: stage 1 reads the logs, stage 2 classifies), one folder per
 version (`src/modules/radiologs_rca/radiologs_rca/V1.1`, `V1.2`…). Versions are never changed: an edit is a new version.
 
 - **Versions:** each one with where it is (**Package**: every deployment and new server has it; **This server**:
@@ -491,7 +491,7 @@ version (`src/modules/radiologs_rca/radiologs_rca/V1.1`, `V1.2`…). Versions ar
   (the classification) of both versions again on days this workspace already processed (on what stage 1 kept of each
   day, with the RCA rules of the workspace) and shows how many calls each version classifies differently, from what
   to what, and the calls one by one. A change of stage 1 (how the logs are read) needs the days processed again.
-- **Edit** (the super-admins and the editors chosen in **Editors Of The RCA Logic**): **Create New Version** gives its
+- **Edit** (the super-admins and the users given Edit in **Access To RCA Logic**): **Create New Version** gives its
   number (the next one by default, changed at any time in its card) and the version it is made from; its files are
   edited in the browser (line numbers, Python colours, Tab, Ctrl+S to save); **Validate** checks that every script
   compiles and the pipeline starts; **Show Changes** compares it with its version; **Publish** (with a note of what
@@ -500,9 +500,11 @@ version (`src/modules/radiologs_rca/radiologs_rca/V1.1`, `V1.2`…). Versions ar
   the server, in its data (with its backups). **Download** gives a version as a ZIP and **Import A Version** adds one,
   to take it to another server; `tools/sync_radiologs_rca_versions.sh` (run by the developers) brings the versions of
   the server into the repository, so the next deployments have them in the package. The server never writes to GitHub.
-- **Editors Of The RCA Logic** (super-admins): the users who edit it besides the super-admins, chosen in the list of
-  users, whatever their role (they find **RadioLogs RCA Logic** in their Config menu). Editing the logic runs its code
-  on the server: choose only people trusted with it.
+- **Access To RCA Logic** (super-admins): each user with access and theirs, changed or taken away in place: **Edit**
+  (create, validate, dry-run and publish versions) or **View** (see the versions and compare them); **Add A User** gives
+  it to another user, whatever their role (they find **RadioLogs RCA Logic** in their Config menu). The super-admins
+  always edit; the admins view unless given another access. Editing the logic runs its code on the server: give it
+  only to people trusted with it.
 
 The settings and RCA rules are kept in the workspace, so they travel with its Full Workspace exports, transfers and
 backups; its passwords must be given again on another server. The first start of v0.12.9 with these settings gave the

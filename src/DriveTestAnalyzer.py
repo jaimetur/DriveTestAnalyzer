@@ -6988,11 +6988,12 @@ def user_api_key_writers() -> list[str]:
 
 
 def radiologs_rca_logic_menu(user: Any) -> bool:
-    if not isinstance(user, SessionUser) or user.role in {'admin', 'super-admin'}:
+    """Whether a user finds RadioLogs RCA Logic in the Config menu (its access: edit or view)."""
+    if not isinstance(user, SessionUser):
         return False
     try:
         from src.modules.radiologs_rca_integration import logic
-        return logic.can_edit(user, repository)
+        return logic.can_view(user, repository)
     except Exception:  # noqa: BLE001 - the menu never stops a page
         return False
 
@@ -26417,8 +26418,8 @@ def radiologs_rca_logic_viewer(user: SessionUser = Depends(current_user)) -> Ses
     """The admins see the versions and compare them; the editors of the RCA logic (and super-admins) also edit them."""
     from src.modules.radiologs_rca_integration import logic
 
-    if user.role not in {'admin', 'super-admin'} and not logic.can_edit(user, repository):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='RadioLogs RCA access required')
+    if not logic.can_view(user, repository):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='RadioLogs RCA Logic access required')
     return user
 
 
@@ -26448,23 +26449,26 @@ def radiologs_rca_compare_paths() -> dict[str, Any]:
     return {'paths': paths, 'days': logic.comparable_days(paths['output'])}
 
 
-def radiologs_rca_logic_access(editors: list[str]) -> list[dict[str, Any]]:
-    """Who opens the RCA Logic page and what they may do: the super-admins and the editors edit, the admins see and compare."""
+def radiologs_rca_logic_access() -> dict[str, list[dict[str, Any]]]:
+    """The users with access to the RCA Logic page (their level, and whether it can be changed: not for super-admins), and
+    the users without one, who can be given one."""
+    from src.modules.radiologs_rca_integration import logic
+
     names = {entry['username'].casefold(): entry['name'] for entry in user_choices()}
-    chosen = {name.casefold() for name in editors}
-    out = []
+    chosen = {name.casefold() for name in logic.stored(repository)['access']}
+    rows, others = [], []
     for row in repository.list_users():
-        username, role = str(row['username']), str(row['role'])
         if not row['active']:
             continue
-        if role == 'super-admin' or username.casefold() in chosen:
-            access, why = 'Edit', 'Super-admin' if role == 'super-admin' else 'Chosen editor'
-        elif role == 'admin':
-            access, why = 'View and compare', 'Admin'
-        else:
-            continue
-        out.append({'username': username, 'name': names.get(username.casefold(), username), 'role': role, 'access': access, 'why': why})
-    return sorted(out, key=lambda item: (item['access'] != 'Edit', item['name'].casefold()))
+        username, role = str(row['username']), str(row['role'])
+        level = logic.access_level(SimpleNamespace(username=username, role=role), repository)
+        entry = {'username': username, 'name': names.get(username.casefold(), username), 'role': role, 'level': level,
+                 'fixed': role == 'super-admin',
+                 'why': 'Super-admin' if role == 'super-admin' else 'Given' if username.casefold() in chosen else 'Admin'}
+        (rows if level != 'none' else others).append(entry)
+    order = {'edit': 0, 'view': 1}
+    return {'rows': sorted(rows, key=lambda item: (order.get(item['level'], 2), item['name'].casefold())),
+            'others': sorted(others, key=lambda item: item['name'].casefold())}
 
 
 @app.get('/radiologs-rca/logic', response_class=HTMLResponse)
@@ -26486,7 +26490,7 @@ def radiologs_rca_logic_page(request: Request, user: SessionUser = Depends(radio
         'user': user, 'versions': items, 'used_by': used, 'can_edit': logic.can_edit(user, repository),
         'draft': current, 'draft_files': sorted(current['files'], key=str.casefold) if current else [],
         'editors': state['editors'], 'editor_choices': user_choices() if user.role == 'super-admin' else [],
-        'logic_access': radiologs_rca_logic_access(state['editors']) if user.role == 'super-admin' else [],
+        'logic_access': radiologs_rca_logic_access() if user.role == 'super-admin' else {'rows': [], 'others': []},
         'compare_days': compare.get('days', []),
         'next_name': logic.next_name(application_data_dir),
         'notice': request.query_params.get('notice') or None, 'error': request.query_params.get('error') or None})
@@ -26703,14 +26707,28 @@ def radiologs_rca_logic_compare_status(user: SessionUser = Depends(radiologs_rca
 
 @app.post('/radiologs-rca/logic/settings')
 async def radiologs_rca_logic_settings(request: Request, user: SessionUser = Depends(super_admin_user)) -> RedirectResponse:
-    """The users who edit the RCA logic, chosen among the users of the application (super-admins)."""
+    """The access of each user to the RCA Logic page (edit, view or none) and a user added (super-admins)."""
     from src.modules.radiologs_rca_integration import logic
 
     form = await request.form()
-    known = {str(row['username']).casefold(): str(row['username']) for row in repository.list_users()}
-    editors = logic.save_editors(repository, [known[name.casefold()] for name in form.getlist('editors') if name.casefold() in known])
-    repository.try_add_log(user.username, 'radiologs_rca_logic_editors', json.dumps({'editors': editors}, ensure_ascii=False))
-    return radiologs_rca_logic_redirect({'notice': 'Editors of the RCA logic saved.'}, 'settings')
+    users = {str(row['username']).casefold(): row for row in repository.list_users()}
+    access = dict(logic.stored(repository)['access'])
+    for key, value in form.items():
+        if key.startswith('access__') and str(value) in logic.ACCESS_LEVELS:
+            name = key[len('access__'):]
+            row = users.get(name.casefold())
+            if row is None or str(row['role']) == 'super-admin':
+                continue
+            default = 'view' if str(row['role']) == 'admin' else 'none'
+            access.pop(next((item for item in access if item.casefold() == name.casefold()), name), None)
+            if str(value) != default:
+                access[str(row['username'])] = str(value)
+    added = str(form.get('add_user') or '')
+    if added and added.casefold() in users and str(form.get('add_level') or '') in ('edit', 'view'):
+        access[str(users[added.casefold()]['username'])] = str(form['add_level'])
+    saved = logic.save_access(repository, access)
+    repository.try_add_log(user.username, 'radiologs_rca_logic_access', json.dumps(saved, ensure_ascii=False))
+    return radiologs_rca_logic_redirect({'notice': 'Access to RCA Logic saved.'}, 'settings')
 
 
 def workspace_radiologs_rca_redirect(query: dict[str, str]) -> RedirectResponse:

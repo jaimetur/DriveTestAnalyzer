@@ -163,24 +163,41 @@
 
   {% if user.role == 'super-admin' %}
   <details id="settings" class="panel collapsible-panel" data-panel-state-key="radiologs-rca-logic:settings">
-    <summary class="collapsible-summary"><div><p class="eyebrow">Settings</p><h2>Editors Of The RCA Logic</h2></div><span class="collapse-chip">Collapse</span></summary>
+    <summary class="collapsible-summary"><div><p class="eyebrow">Settings</p><h2>Access To RCA Logic</h2></div><span class="collapse-chip">Collapse</span></summary>
     <div class="collapsible-panel-body">
-      <form method="post" action="/radiologs-rca/logic/settings" class="configuration-form rlogic-editors" autocomplete="off">
-        <label>Editors
-          <select name="editors" multiple size="1" data-multiselect-empty-label="Only the super-admins" aria-label="Editors of the RCA logic">
-            {% for person in editor_choices %}{% if not person.is_system %}<option value="{{ person.username }}" {% if person.username|lower in editors|map('lower')|list %}selected{% endif %}>{{ person.name }}{% if person.name|lower != person.username|lower %} ({{ person.username }}){% endif %}</option>{% endif %}{% endfor %}
-          </select>
-          <span class="table-help">Besides the super-admins, whatever their role: they find RadioLogs RCA Logic in their Config menu. Editing the logic runs its code on this server: choose only people you trust with it.</span>
-        </label>
-        <div class="form-actions admin-service-actions"><button type="submit">Save Editors</button></div>
+      <p class="table-help"><strong>Edit</strong>: create, validate, dry-run and publish versions. <strong>View</strong>: see the versions and compare them. Who has access finds RadioLogs RCA Logic in the Config menu, whatever their role. The super-admins always edit; the admins view unless you change it. Editing the logic runs its code on this server: give it only to people you trust.</p>
+      <form method="post" action="/radiologs-rca/logic/settings" class="rlogic-access" autocomplete="off">
+        <div class="table-wrap"><table class="data-table">
+          <thead><tr><th>User</th><th>Role</th><th>Access</th><th>Why</th></tr></thead>
+          <tbody>
+          {% for person in logic_access.rows %}
+            <tr>
+              <td><strong>{{ person.name }}</strong>{% if person.name|lower != person.username|lower %} <span class="table-help">({{ person.username }})</span>{% endif %}</td>
+              <td>{{ person.role }}</td>
+              <td>{% if person.fixed %}<span class="rlogic-badge rlogic-latest">Edit</span>{% else %}
+                <select name="access__{{ person.username }}" class="rlogic-level" aria-label="Access of {{ person.name }}">
+                  <option value="edit" {% if person.level == 'edit' %}selected{% endif %}>Edit</option>
+                  <option value="view" {% if person.level == 'view' %}selected{% endif %}>View</option>
+                  <option value="none">No access</option>
+                </select>{% endif %}</td>
+              <td class="table-help">{{ person.why }}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table></div>
+        <div class="rlogic-access-add">
+          <label>Add A User
+            <select name="add_user">
+              <option value="">Choose a user…</option>
+              {% for person in logic_access.others %}{% if person.username|lower != 'system' %}<option value="{{ person.username }}">{{ person.name }}{% if person.name|lower != person.username|lower %} ({{ person.username }}){% endif %} · {{ person.role }}</option>{% endif %}{% endfor %}
+            </select>
+          </label>
+          <label>With
+            <select name="add_level"><option value="edit">Edit</option><option value="view">View</option></select>
+          </label>
+          <button type="submit" class="rlogic-publish-button">Save Access</button>
+        </div>
       </form>
-      <h3 class="rlogic-access-title">Who Opens RCA Logic</h3>
-      <div class="table-wrap"><table class="data-table">
-        <thead><tr><th>User</th><th>Role</th><th>Access</th><th>Why</th></tr></thead>
-        <tbody>{% for person in logic_access %}<tr><td><strong>{{ person.name }}</strong>{% if person.name|lower != person.username|lower %} <span class="table-help">({{ person.username }})</span>{% endif %}</td><td>{{ person.role }}</td>
-          <td><span class="rlogic-badge {{ 'rlogic-latest' if person.access == 'Edit' else 'rlogic-image' }}">{{ person.access }}</span></td><td class="table-help">{{ person.why }}</td></tr>{% endfor %}</tbody>
-      </table></div>
-      <p class="table-help">Nobody else opens the page: the other users get Access denied.</p>
     </div>
   </details>
   {% endif %}

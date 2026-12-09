@@ -132,13 +132,18 @@ def test_the_page_shows_the_versions_and_only_editors_edit(client):
     assert 'radiologs_rca_engine.py' in client.get('/radiologs-rca/logic/files?version=V1.1').json()['files']
     changes = client.get('/radiologs-rca/logic/diff?old=V1.1&new=V1.2').json()['files']
     assert {item['file'] for item in changes} >= {'radiologs_rca_engine.py', 'VERSION'}
-    # The editors are chosen among the users (an unknown name is left out).
-    saved = client.post('/radiologs-rca/logic/settings', data={'editors': ['admin', 'nobody']}, follow_redirects=False)
-    assert saved.status_code == 303 and logic.stored(core.repository)['editors'] == ['admin']
-    access = {item['username']: item['access'] for item in core.radiologs_rca_logic_access(['admin'])}
-    assert access['super'] == 'Edit' and access['admin'] == 'Edit' and 'demo' not in access
-    assert {item['username']: item['access'] for item in core.radiologs_rca_logic_access([])}['admin'] == 'View and compare'
-    assert 'Who Opens RCA Logic' in client.get('/radiologs-rca/logic').text
+    # The access of each user: a user given Edit, the admin taken away, an unknown user left out, a super-admin unchanged.
+    core.repository.create_user('yuri2', 'secret123', 'user-viewer')
+    saved = client.post('/radiologs-rca/logic/settings', data={'access__admin': 'none', 'access__super': 'none',
+                                                               'add_user': 'yuri2', 'add_level': 'edit'}, follow_redirects=False)
+    assert saved.status_code == 303 and logic.stored(core.repository)['access'] == {'admin': 'none', 'yuri2': 'edit'}
+    rows = {item['username']: item for item in core.radiologs_rca_logic_access()['rows']}
+    assert rows['super']['level'] == 'edit' and rows['super']['fixed'] and rows['yuri2']['level'] == 'edit' and 'admin' not in rows
+    assert 'admin' in {item['username'] for item in core.radiologs_rca_logic_access()['others']}
+    assert 'Access To RCA Logic' in client.get('/radiologs-rca/logic').text
+    # Back to the access of their roles.
+    client.post('/radiologs-rca/logic/settings', data={'access__admin': 'view', 'access__yuri2': 'none'}, follow_redirects=False)
+    assert logic.stored(core.repository)['access'] == {}
     client.post('/radiologs-rca/logic/settings', data={}, follow_redirects=False)
     assert logic.stored(core.repository)['editors'] == []
     login(client, 'admin', 'admin123')

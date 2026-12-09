@@ -45,7 +45,10 @@ NOT_EDITABLE = ('requirements.txt',)
 VERSION_NAME = re.compile(r'V\d+(\.\d+){1,3}')
 MAX_FILE_BYTES = 2 * 1024 * 1024
 LATEST = 'latest'
-DEFAULTS: dict[str, Any] = {'editors': []}
+DEFAULTS: dict[str, Any] = {'access': {}}
+# The access of a user to the RCA Logic page: edit (and view), view (and compare), or none. The super-admins always edit;
+# the admins view unless given another access; the other users have none unless given one.
+ACCESS_LEVELS = ('edit', 'view', 'none')
 MAX_ZIP_BYTES = 20 * 1024 * 1024
 COMPARE_JOBS: dict[str, dict[str, Any]] = {}
 COMPARE_LOCK = threading.Lock()
@@ -75,26 +78,48 @@ def stored(repository: Any) -> dict[str, Any]:
         data = json.loads(repository.get_application_state(STATE_KEY) or '{}')
     except ValueError:
         data = {}
-    return {'editors': list(data.get('editors') or [])}
+    access = {str(name): str(level) for name, level in (data.get('access') or {}).items() if level in ACCESS_LEVELS}
+    for name in data.get('editors') or []:  # the editors chosen before the access of each user
+        access.setdefault(str(name), 'edit')
+    return {'access': access, 'editors': sorted((name for name, level in access.items() if level == 'edit'), key=str.casefold)}
 
 
 def save_state(repository: Any, state: dict[str, Any]) -> None:
     repository.set_application_state(STATE_KEY, json.dumps(state))
 
 
+def access_level(user: Any, repository: Any) -> str:
+    """edit, view or none for a user (an account with its username and role)."""
+    role = str(getattr(user, 'role', '') or '')
+    if role == 'super-admin':
+        return 'edit'
+    chosen = {name.casefold(): level for name, level in stored(repository)['access'].items()}
+    level = chosen.get(str(getattr(user, 'username', '')).casefold())
+    if level:
+        return level
+    return 'view' if role == 'admin' else 'none'
+
+
 def can_edit(user: Any, repository: Any) -> bool:
-    """Super-admins and the users named editors of the RCA logic."""
-    if getattr(user, 'role', '') == 'super-admin':
-        return True
-    names = {str(name).casefold() for name in stored(repository)['editors']}
-    return str(getattr(user, 'username', '')).casefold() in names
+    return access_level(user, repository) == 'edit'
+
+
+def can_view(user: Any, repository: Any) -> bool:
+    return access_level(user, repository) in ('edit', 'view')
+
+
+def save_access(repository: Any, access: dict[str, str]) -> dict[str, str]:
+    """The access given to users (super-admins only); a level equal to the one of their role is not kept."""
+    kept = {str(name): str(level) for name, level in access.items() if str(level) in ACCESS_LEVELS and str(name).strip()}
+    save_state(repository, {'access': kept})
+    return kept
 
 
 def save_editors(repository: Any, usernames: list[str]) -> list[str]:
-    """The users who edit the RCA logic besides the super-admins (super-admins only)."""
-    editors = sorted({str(name).strip() for name in usernames if str(name).strip()}, key=str.casefold)
-    save_state(repository, {**stored(repository), 'editors': editors})
-    return editors
+    """The users who edit the RCA logic besides the super-admins (kept for the scripts and tests of before)."""
+    access = {name: level for name, level in stored(repository)['access'].items() if level != 'edit'}
+    access.update({str(name).strip(): 'edit' for name in usernames if str(name).strip()})
+    return sorted(name for name, level in save_access(repository, access).items() if level == 'edit')
 
 
 # --- versions ------------------------------------------------------------------------------------------------------
