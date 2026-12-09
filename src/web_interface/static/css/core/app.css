@@ -2023,6 +2023,8 @@ body[data-embedded-template-editor] .slides-templates-editor-table-wrap .form-ac
 .so-connection > summary span:not(.pill) { color: var(--muted); font-size: .88rem; }
 .so-connection[open] > summary { border-bottom: 1px solid rgba(16,49,74,.12); }
 .so-connection > form { padding: 1.1rem; }
+/* The results of Logs RCA (Days, Runs Of The Source, Runs Imported): sub-panels folded by default. */
+.so-connection.logs-rca-results > .table-wrap, .so-connection.logs-rca-results > p { margin: 0; padding: .9rem 1.1rem 1.1rem; }
 .so-connection > summary .so-connection-actions { display: inline-flex; gap: .4rem; margin-left: auto; }
 .so-connection > summary .so-summary-button { min-height: 0; padding: .3rem .8rem; border-radius: 999px; border: 1px solid rgba(16,49,74,.22); background: #fff; color: #10314a; font-size: .82rem; font-weight: 600; box-shadow: none; }
 .so-connection > summary .so-summary-button:hover { background: rgba(16,49,74,.06); }

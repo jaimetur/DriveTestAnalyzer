@@ -883,31 +883,38 @@
         <div class="form-actions configuration-field-wide admin-service-actions"><button type="submit">Save RCA Rules</button></div>
       </form>
       {% if workspace_logs_rca_local.days %}
-      <h3>Days</h3>
+      {% set lr_days = workspace_logs_rca_local.days %}
+      <details class="so-connection logs-rca-results" data-logs-rca-results="days">
+      <summary><strong>Days</strong><span>{{ lr_days|length }} days · {{ lr_days|selectattr('status', 'equalto', 'done')|list|length }} done · {{ lr_days|selectattr('status', 'equalto', 'failed')|list|length }} failed</span></summary>
       <div class="table-wrap"><table class="data-table">
         <thead><tr><th>Day</th><th>Status</th><th>Logs</th><th>Failed calls (CDR)</th><th>Matched</th><th>Run</th><th>Message</th></tr></thead>
         <tbody>{% for day in workspace_logs_rca_local.days %}<tr><td>{{ day.day }}</td><td>{{ day.status }}</td><td>{{ day.logfiles or 0 }}</td><td>{{ day.cdr_rows or 0 }}</td><td>{{ day.calls if day.calls is not none else '' }}</td><td>{{ day.last_run_id or '' }}</td><td class="table-help">{{ day.message or '' }}</td></tr>{% endfor %}</tbody>
       </table></div>
+      </details>
       {% endif %}
       {% if workspace_logs_rca_state.cdr %}<p class="table-help">CDRs for the pipeline: {{ workspace_logs_rca_state.cdr.voice }} failed calls and {{ workspace_logs_rca_state.cdr.data }} failed data sessions ({{ workspace_logs_rca_state.cdr.at[11:16] }}).</p>{% endif %}
       {% if workspace_logs_rca_state.last_run %}<details class="so-connection"><summary><strong>Last run of the pipeline</strong><span>{{ workspace_logs_rca_state.last_run.finished_at }} · exit code {{ workspace_logs_rca_state.last_run.code }}</span></summary><pre class="table-help">{{ workspace_logs_rca_state.last_run.output }}</pre></details>{% endif %}
       {% endif %}
       {% if wl.mode != 'off' %}
-      <h3>Runs Of The Source</h3>
+      <details class="so-connection logs-rca-results" data-logs-rca-results="source-runs">
+      <summary><strong>Runs Of The Source</strong><span>{{ workspace_logs_rca_source_runs|length }} complete run{{ '' if workspace_logs_rca_source_runs|length == 1 else 's' }}</span></summary>
       {% if workspace_logs_rca_source_runs %}
       <div class="table-wrap"><table class="data-table">
         <thead><tr><th>Run</th><th>Status</th><th>Days</th><th>Campaigns</th><th>Logs RCA rows</th><th>Layer3 rows</th></tr></thead>
         <tbody>{% for run in workspace_logs_rca_source_runs %}<tr><td>{{ run.run_id }}</td><td>{{ run.status }}</td><td>{{ run.days|join(', ') }}</td><td>{{ run.campaigns|join(', ') }}</td><td>{{ run.summary_rows if run.summary_rows is not none else '' }}</td><td>{{ run.layer3_rows }}</td></tr>{% endfor %}</tbody>
       </table></div>
       {% else %}<p class="table-help">No complete run read yet{% if wl.mode == 'remote' %} (they are read at each check, or with Import New Runs Now){% endif %}.</p>{% endif %}
+      </details>
       {% endif %}
-      <h3>Runs Imported</h3>
+      <details class="so-connection logs-rca-results" data-logs-rca-results="imported-runs">
+      <summary><strong>Runs Imported</strong><span>{{ workspace_logs_rca_runs|length }} run{{ '' if workspace_logs_rca_runs|length == 1 else 's' }}{% if workspace_logs_rca_runs %} · {{ workspace_logs_rca_runs|sum(attribute='rca_matched') }} matching NQ calls · last {{ (workspace_logs_rca_runs[0].imported_at or '')[:16]|replace('T', ' ') }}{% endif %}</span></summary>
       {% if workspace_logs_rca_runs %}
       <div class="table-wrap"><table class="data-table">
         <thead><tr><th>Run</th><th>Days</th><th>Logs RCA rows</th><th>Matching NQ calls</th><th>Layer3 rows</th><th>Imported</th></tr></thead>
         <tbody>{% for run in workspace_logs_rca_runs %}<tr><td>{{ run.run_id }}</td><td>{{ (run.days or [])|join(', ') }}</td><td>{{ run.rca_rows }}</td><td>{{ run.rca_matched }}</td><td>{{ run.layer3_rows }}</td><td>{{ (run.imported_at or '')[:16]|replace('T', ' ') }} · {{ run.status }}</td></tr>{% endfor %}</tbody>
       </table></div>
       {% else %}<p class="form-note">No run imported yet.</p>{% endif %}
+      </details>
       <script>
       // Logs RCA: the cards of the mode chosen, and its Test Connection (remote) or Check (this server).
       (() => {
