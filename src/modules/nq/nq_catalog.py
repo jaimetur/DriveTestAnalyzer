@@ -440,6 +440,15 @@ DEFAULT_DOMAINS = (
 )
 # Root Categories: (name, domain, keywords). "a+b" needs both words. A source value that names a cause takes the
 # category of that cause; the keywords of a category only count when no cause matches.
+# The categories of the RadioLogs RCA that name no root cause, and their subcategories (from its V1.2), as Root Causes of
+# Indeterminate: the call had no radio logs, its radio shows no cause (look at the core, IMS or the device), or its access
+# (GSM, UMTS) is not analysed.
+RADIOLOGS_RCA_INDETERMINATE_KEYWORDS = ('unknown', 'other lte', 'other nr', 'other gsm', 'other umts')
+RADIOLOGS_RCA_INDETERMINATE_CAUSES = (
+    ('No radio logs for the call', 'Indeterminate', ('no logfile matched', 'no radio measurements', 'rsrp not available')),
+    ('Radio OK: no radio cause found', 'Indeterminate', ('no radio rule matched',)),
+    ('Not analysed (GSM/UMTS)', 'Indeterminate', ('gsm not analysed', 'umts not analysed')),
+)
 DEFAULT_CATEGORIES = (
     ('Coverage', 'RF', ('coverage', 'plmn lost', 'no service', 'out of service', 'ul max power')),
     ('Interference', 'RF', ('interference',)),
@@ -459,7 +468,9 @@ DEFAULT_CATEGORIES = (
     ('Data Transport', 'Protocol', ('packet loss', 'latency', 'timeout', 'no dl packets', 'tcp stream', 'ping', 'retransmission')),
     ('Device & Test Setup', 'Device', ('device', 'modem', 'test setup', 'not initiated')),
     ('Network Operations', 'Operational', ('outage', 'alarm', 'incident', 'crq', 'kpi degradation')),
-    ('Indeterminate', 'Indeterminate', ('unclear', 'further investigation', 'additional investigation', 'indeterminate')),
+    # The generic categories of the RadioLogs RCA (UNKNOWN, Other LTE…) are no root cause: their subcategory says why.
+    ('Indeterminate', 'Indeterminate', ('unclear', 'further investigation', 'additional investigation', 'indeterminate',
+                                        *RADIOLOGS_RCA_INDETERMINATE_KEYWORDS)),
     ('Invalid', 'Invalid', ('invalidated', 'invalid', 'no failure', 'normal release')),
 )
 # Root Causes: (name, Root Category, keywords), the most specific first within a category (the first one whose keywords
@@ -545,6 +556,7 @@ DEFAULT_CAUSE_ENTRIES = (
     ('Performance ticket (KPI degradation)', 'Network Operations', ('kpi degradation',)),
     ('Further investigation required', 'Indeterminate', ('further investigation', 'additional investigation')),
     ('Unclear', 'Indeterminate', ('unclear',)),
+    *RADIOLOGS_RCA_INDETERMINATE_CAUSES,
     ('Invalid', 'Invalid', ('invalidated', 'invalid')),
     ('Normal release', 'Invalid', ('normal release', 'no failure')),
 )

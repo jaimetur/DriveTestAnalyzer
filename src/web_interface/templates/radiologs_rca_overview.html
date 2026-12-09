@@ -19,7 +19,7 @@
           <button type="submit" name="action" value="delete" class="admin-secondary-button rlrca-danger" disabled data-rlrca-action data-rlrca-confirm="Delete the RadioLogs RCA results and the Layer3 Logs imported for the chosen days? They are not imported again by themselves (Process & Import Again brings them back)." title="Take their RadioLogs RCA results and Layer3 Logs out of this workspace.">Delete Imported Data</button>
         </div>
         <div class="table-wrap"><table class="data-table rlrca-table">
-          <thead><tr><th><input type="checkbox" data-rlrca-all aria-label="Choose every day"></th><th>Day</th><th>Result</th><th title="Calls and tests of the CDRs of the day that are not Completed (Voice: Failed, Dropped; Data: Failed, Cutoff), which the pipeline analyses.">NQ Calls</th><th title="NQ calls of the day found in the downloaded logs (.sqc): those with an analysis of their radio.">Found In Logs</th><th title="RadioLogs RCA results imported into Non-Qualified Calls (by JOIN_ID).">RadioLogs RCA Results</th><th title="Rows of the day imported into the Layer3 Logs datasets.">Layer3 Rows</th><th>Note</th></tr></thead>
+          <thead><tr><th><input type="checkbox" data-rlrca-all aria-label="Choose every day"></th><th>Day</th><th>Result</th><th title="Calls and tests of the CDRs of the day that are not Completed (Voice: Failed, Dropped; Data: Failed, Cutoff), which the pipeline analyses.">NQ Calls</th><th title="NQ calls of the day found in the downloaded logs (.sqc): those with an analysis of their radio.">Found In Logs</th><th title="RadioLogs RCA results imported into Non-Qualified Calls (by JOIN_ID).">RadioLogs RCA Results</th><th title="Rows of the day imported into the Layer3 Logs datasets.">Layer3 Rows</th><th title="The version of the RCA logic that processed the day (imported).">Version</th><th>Note</th></tr></thead>
           <tbody>{% for d in ov.days %}<tr class="rlrca-row-{{ d.state }}">
             <td><input type="checkbox" name="days" value="{{ d.day }}" data-rlrca-day aria-label="Choose {{ d.day }}"></td>
             <td><strong>{{ d.day }}</strong></td>
@@ -28,6 +28,7 @@
             <td>{{ d.matched if d.matched is not none else '–' }}</td>
             <td>{{ d.rca_rows if d.rca_rows is not none else '–' }}</td>
             <td>{{ d.layer3_rows if d.layer3_rows is not none else '–' }}</td>
+            <td>{{ d.version or '–' }}</td>
             <td class="table-help" {% if d.raw %}title="{{ d.raw }}"{% endif %}>{{ d.note }}{% if d.imported_at and d.state == 'imported' %}Imported {{ d.imported_at }}{% endif %}</td>
           </tr>{% endfor %}</tbody>
         </table></div>

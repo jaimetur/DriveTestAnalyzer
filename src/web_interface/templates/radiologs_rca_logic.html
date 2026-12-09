@@ -1,0 +1,151 @@
+{% extends 'base.html' %}
+{% block content %}
+{# RadioLogs RCA → RCA Logic: the versions of the RCA logic (Yuri's scripts), compared and edited in the tool. #}
+<section class="dashboard-stack spacious-stack rlogic-page" data-rlogic data-can-edit="{{ 'true' if can_edit else 'false' }}">
+  <article class="panel hero-panel">
+    <div class="section-head tight-head">
+      <div>
+        <p class="eyebrow">RadioLogs RCA</p>
+        <h2>RCA Logic</h2>
+      </div>
+      <a class="rlogic-back" href="/workspace-config#radiologs-rca">← RadioLogs RCA</a>
+    </div>
+    <p class="lede">The scripts that find the root cause of each failed call in the radio logs (stage 1 reads the logs, stage 2 classifies), one folder per version. Each workspace runs the version it chose in <a href="/workspace-config#radiologs-rca">Workspace Config → RadioLogs RCA → Settings</a> (Latest by default). Versions are never changed: an edit is published as a new version, on this server at once and as a pull request on GitHub, which once approved travels with every deployment.</p>
+    {% if notice %}<div class="alert alert-success">{{ notice }}</div>{% endif %}
+    {% if error %}<div class="alert alert-error" role="alert">{{ error }}</div>{% endif %}
+  </article>
+
+  <details id="versions" class="panel collapsible-panel" open data-panel-state-key="radiologs-rca-logic:versions">
+    <summary class="collapsible-summary"><div><p class="eyebrow">Versions</p><h2>Versions Of The RCA Logic</h2></div><span class="collapse-chip">Collapse</span></summary>
+    <div class="collapsible-panel-body">
+      <div class="table-wrap"><table class="data-table rlogic-versions">
+        <thead><tr><th>Version</th><th>Where</th><th>Made From</th><th>Author</th><th>Published</th><th>Note</th><th>Run By</th><th>Actions</th></tr></thead>
+        <tbody>
+        {% for item in versions %}
+          <tr>
+            <td><strong>{{ item.name }}</strong>{% if loop.first %} <span class="rlogic-badge rlogic-latest">Latest</span>{% endif %}</td>
+            <td>{% if item.in_image %}<span class="rlogic-badge rlogic-image" title="In the repository: every deployment and new server has it">Repository</span>{% else %}<span class="rlogic-badge rlogic-server" title="Published on this server, not in the repository yet">This server only</span>{% endif %}
+              {% if item.pull_request %}<a class="rlogic-badge rlogic-pr-{{ item.pull_request.state }}" href="{{ item.pull_request.url }}" target="_blank" rel="noopener">PR #{{ item.pull_request.number }} · {{ item.pull_request.state }}</a>{% endif %}</td>
+            <td>{{ item.base or '–' }}</td>
+            <td>{{ item.author or '–' }}</td>
+            <td>{{ (item.published_at or '')[:16]|replace('T', ' ') or '–' }}</td>
+            <td class="table-help">{{ item.note or ('Version of the package' if item.in_image else '') }}</td>
+            <td class="table-help">{{ (used_by.get(item.name) or [])|join(', ') or '–' }}</td>
+            <td class="rlogic-actions">
+              <button type="button" class="admin-secondary-button" data-rlogic-browse="{{ item.name }}">Browse</button>
+              {% if not loop.last %}<button type="button" class="admin-secondary-button" data-rlogic-diff-old="{{ versions[loop.index].name }}" data-rlogic-diff-new="{{ item.name }}">Changes From {{ versions[loop.index].name }}</button>{% endif %}
+              {% if can_edit and not item.in_image and not item.pull_request %}<form method="post" action="/radiologs-rca/logic/pull-request"><input type="hidden" name="name" value="{{ item.name }}"><button type="submit" class="admin-secondary-button">Open Pull Request</button></form>{% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table></div>
+    </div>
+  </details>
+
+  <details id="compare" class="panel collapsible-panel" open data-panel-state-key="radiologs-rca-logic:compare">
+    <summary class="collapsible-summary"><div><p class="eyebrow">Compare</p><h2>Compare Two Versions</h2></div><span class="collapse-chip">Collapse</span></summary>
+    <div class="collapsible-panel-body">
+      <div class="rlogic-compare-head">
+        <label>From<select data-rlogic-old>{% for item in versions %}<option value="{{ item.name }}" {% if loop.index == 2 %}selected{% endif %}>{{ item.name }}</option>{% endfor %}</select></label>
+        <span class="rlogic-arrow" aria-hidden="true">→</span>
+        <label>To<select data-rlogic-new>{% for item in versions %}<option value="{{ item.name }}" {% if loop.first %}selected{% endif %}>{{ item.name }}</option>{% endfor %}</select></label>
+      </div>
+      <div class="rlogic-tabs" role="tablist">
+        <button type="button" role="tab" class="is-active" data-rlogic-tab="code">Code</button>
+        <button type="button" role="tab" data-rlogic-tab="results">Results On Days</button>
+      </div>
+      <div data-rlogic-pane="code">
+        <p class="table-help">What changed in the scripts, file by file (green: added, red: removed).</p>
+        <div class="form-actions admin-service-actions"><button type="button" data-rlogic-show-diff>Show Changes</button></div>
+        <div data-rlogic-diff-result></div>
+      </div>
+      <div data-rlogic-pane="results" hidden>
+        {% if compare_days %}
+        <p class="table-help">How each version classifies the failed calls of days this workspace ({{ active_workspace.name if active_workspace else '' }}) already processed: stage 2 of both versions runs again on what stage 1 kept of each day, with the RCA rules of the workspace. A change in stage 1 (how the logs are read) needs the days processed again with that version.</p>
+        <div class="rlogic-days">
+          <label class="rlogic-day-all"><input type="checkbox" data-rlogic-days-all> Every day ({{ compare_days|length }})</label>
+          {% for day in compare_days %}<label class="rlogic-day"><input type="checkbox" value="{{ day }}" data-rlogic-day {% if loop.index <= 3 %}checked{% endif %}>{{ day }}</label>{% endfor %}
+        </div>
+        <div class="form-actions admin-service-actions"><button type="button" data-rlogic-compare>Compare Results</button><span class="table-help" data-rlogic-compare-state></span></div>
+        <div data-rlogic-compare-result></div>
+        {% else %}<p class="form-note">No day of this workspace has its results kept yet: its pipeline must run on this server (Workspace Config → RadioLogs RCA, In this server) and process days first.</p>{% endif %}
+      </div>
+    </div>
+  </details>
+
+  <details id="editor" class="panel collapsible-panel" open data-panel-state-key="radiologs-rca-logic:editor">
+    <summary class="collapsible-summary"><div><p class="eyebrow">Files</p><h2>{{ 'Edit The RCA Logic' if can_edit else 'Browse The RCA Logic' }}</h2></div><span class="collapse-chip">Collapse</span></summary>
+    <div class="collapsible-panel-body">
+      {% if can_edit %}
+        {% if draft %}
+        <div class="rlogic-draft-head">
+          <p><strong>Draft</strong> made from <strong>{{ draft.meta.base }}</strong> by {{ draft.meta.created_by }} ({{ draft.meta.created_at[:16]|replace('T', ' ') }}){% if draft.meta.updated_by %} · last saved by {{ draft.meta.updated_by }} ({{ draft.meta.updated_at[:16]|replace('T', ' ') }}){% endif %} · <span data-rlogic-changed-count>{{ draft.changed|length }}</span> file(s) changed.</p>
+          <div class="form-actions admin-service-actions">
+            <button type="button" class="admin-secondary-button" data-rlogic-validate>Validate</button>
+            <button type="button" class="admin-secondary-button" data-rlogic-draft-diff>Show Changes</button>
+            <form method="post" action="/radiologs-rca/logic/draft/discard" data-rlogic-discard><button type="submit" class="admin-secondary-button rlogic-danger">Discard Draft</button></form>
+          </div>
+        </div>
+        <div data-rlogic-check-result></div>
+        {% else %}
+        <form method="post" action="/radiologs-rca/logic/draft/start" class="rlogic-start">
+          <label>Start A Draft From<select name="base">{% for item in versions %}<option value="{{ item.name }}">{{ item.name }}</option>{% endfor %}</select></label>
+          <button type="submit">Start Draft</button>
+          <span class="table-help">A copy of that version to edit here; it is published as a new version ({{ next_name }}) and the versions before stay as they are.</span>
+        </form>
+        {% endif %}
+      {% else %}
+        <p class="table-help">Read only: the editors of the RCA logic (named by the super-admins in Settings) edit it.</p>
+      {% endif %}
+      <div class="rlogic-browser" data-rlogic-browser data-source="{{ 'draft' if (can_edit and draft) else (versions[0].name if versions else '') }}"
+           data-draft-files='{{ draft_files|tojson }}' data-changed='{{ (draft.changed if draft else [])|tojson }}'>
+        <aside class="rlogic-files">
+          <label>Files Of<select data-rlogic-source>
+            {% if can_edit and draft %}<option value="draft" selected>Draft (from {{ draft.meta.base }})</option>{% endif %}
+            {% for item in versions %}<option value="{{ item.name }}" {% if not (can_edit and draft) and loop.first %}selected{% endif %}>{{ item.name }}</option>{% endfor %}
+          </select></label>
+          <ul data-rlogic-file-list></ul>
+        </aside>
+        <div class="rlogic-editor-wrap">
+          <div class="rlogic-toolbar"><strong data-rlogic-file-name>Choose a file</strong><span class="table-help" data-rlogic-status></span>
+            <button type="button" data-rlogic-save hidden>Save</button></div>
+          <div class="rlogic-editor" data-rlogic-editor>
+            <pre class="rlogic-gutter" aria-hidden="true" data-rlogic-gutter>1</pre>
+            <div class="rlogic-code"><pre class="rlogic-highlight" aria-hidden="true" data-rlogic-highlight></pre><textarea data-rlogic-text spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off" readonly aria-label="File text"></textarea></div>
+          </div>
+        </div>
+      </div>
+      {% if can_edit and draft %}
+      <form method="post" action="/radiologs-rca/logic/publish" class="rlogic-publish" data-rlogic-publish>
+        <div class="configuration-field-pair">
+          <label>New Version<input type="text" name="name" value="{{ draft.meta.name }}" pattern="V\d+(\.\d+){1,3}" required spellcheck="false"></label>
+          <label>What Changed<textarea name="note" rows="2" required placeholder="The note of the version and of its pull request"></textarea></label>
+        </div>
+        <div class="form-actions admin-service-actions"><button type="submit">Publish</button>
+          <span class="table-help">Validated first. It runs at once for the workspaces on Latest{% if github_token_set %}, and a pull request is opened on {{ github.repository }} for approval{% else %}; GitHub is not set, so no pull request is opened (Settings){% endif %}.</span></div>
+      </form>
+      {% endif %}
+    </div>
+  </details>
+
+  {% if user.role == 'super-admin' %}
+  <details id="settings" class="panel collapsible-panel" data-panel-state-key="radiologs-rca-logic:settings">
+    <summary class="collapsible-summary"><div><p class="eyebrow">Settings</p><h2>Editors And GitHub</h2></div><span class="collapse-chip">Collapse</span></summary>
+    <div class="collapsible-panel-body">
+      <form method="post" action="/radiologs-rca/logic/settings" class="configuration-form" autocomplete="off">
+        <label>Editors Of The RCA Logic<input type="text" name="editors" value="{{ editors|join(', ') }}" spellcheck="false" placeholder="user names, separated by commas"><span class="table-help">Besides the super-admins. Editing the logic runs its code on this server: name only people you trust with it.</span></label>
+        <div class="configuration-field-pair">
+          <label>GitHub Repository<input type="text" name="github_repository" value="{{ github.repository }}" spellcheck="false" placeholder="owner/name"></label>
+          <label>Base Branch<input type="text" name="github_base" value="{{ github.base }}" spellcheck="false" placeholder="the default branch of the repository"></label>
+        </div>
+        <label>GitHub Token<input type="password" name="github_token" value="" autocomplete="new-password" spellcheck="false" readonly onfocus="this.removeAttribute('readonly')" placeholder="{% if github_token_set %}Saved · leave empty to keep it{% else %}A fine-grained token: Contents and Pull requests, read and write, on this repository only{% endif %}"><span class="table-help">Stored encrypted with the key of this server and never shown.</span></label>
+        {% if github_token_set %}<label class="configuration-toggle"><input type="checkbox" name="clear_github_token" value="true"><span><strong>Remove the saved token</strong></span></label>{% endif %}
+        <div class="form-actions admin-service-actions"><button type="submit">Save Settings</button></div>
+      </form>
+    </div>
+  </details>
+  {% endif %}
+</section>
+<script src="{{ static_path('js/radiologs_rca/logic.js') }}?v={{ asset_version('js/radiologs_rca/logic.js') }}"></script>
+{% endblock %}

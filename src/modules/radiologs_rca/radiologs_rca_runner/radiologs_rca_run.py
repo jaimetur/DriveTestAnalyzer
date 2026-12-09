@@ -106,7 +106,7 @@ def cdr_day(value: str) -> str | None:
 
 
 def package_version(settings: dict[str, Any]) -> str:
-    file = S.resolve(settings, settings['pipeline']['dir']) / 'VERSION'
+    file = S.logic_dir(settings) / 'VERSION'
     return file.read_text(encoding='utf-8').strip() if file.is_file() else ''
 
 
@@ -403,8 +403,8 @@ def csv_rows(path: Path) -> int:
 
 def process_day(settings: dict[str, Any], day: str, files: list[Path], cdrs: list[Path], work_dir: Path,
                 day_out: Path) -> dict[str, Any]:
-    pipeline_dir = S.resolve(settings, settings['pipeline']['dir'])
-    config = S.resolve(settings, settings['pipeline']['config'])
+    pipeline_dir = S.logic_dir(settings)
+    config = S.rules_path(settings)
     python = python_command(settings)
     stage = work_dir / 'stage' / day
     stage_logs(files, stage)
@@ -436,7 +436,7 @@ def process_day(settings: dict[str, Any], day: str, files: list[Path], cdrs: lis
 
 
 def merge(settings: dict[str, Any], days_dir: Path, merged: Path, log_file: Path) -> None:
-    pipeline_dir = S.resolve(settings, settings['pipeline']['dir'])
+    pipeline_dir = S.logic_dir(settings)
     code = run_step([*python_command(settings), str(pipeline_dir / 'radiologs_rca_merge_outputs.py'), '--input', str(days_dir),
                      '--output', str(merged)], log_file, cwd=pipeline_dir)
     if code != 0:
@@ -449,9 +449,9 @@ def rebuild_kmz(settings: dict[str, Any], merged: Path, log_file: Path) -> bool:
     has_data = any(merged.glob('Consolidated_Dataset*.csv'))
     if mode == 'never' or not has_data or (mode == 'auto' and has_kmz):
         return False
-    pipeline_dir = S.resolve(settings, settings['pipeline']['dir'])
+    pipeline_dir = S.logic_dir(settings)
     code = run_step([*python_command(settings), str(pipeline_dir / 'radiologs_rca_merged_to_kmz.py'), '--input', str(merged),
-                     '--pipeline-dir', str(pipeline_dir), '--config', str(S.resolve(settings, settings['pipeline']['config'])),
+                     '--pipeline-dir', str(pipeline_dir), '--config', str(S.rules_path(settings)),
                      '--clean'], log_file, cwd=pipeline_dir)
     if code != 0:
         log.warning('KMZ rebuild ended with exit code %s; see %s.', code, log_file)
@@ -511,7 +511,7 @@ def cycle(settings: dict[str, Any], *, fetch_logs: bool = True, only_days: set[s
             write_status(work_dir, step='reading logfiles and CDRs')
             cdrs = scan_cdrs(cdr_dir)
             logs = scan_logs(logs_dir)
-            config_sig = sha256_file(S.resolve(settings, settings['pipeline']['config']))
+            config_sig = sha256_file(S.rules_path(settings))
             with state_db(work_dir) as db:
                 known = {row['day']: dict(row) for row in db.execute('SELECT * FROM days')}
             notes: dict[str, tuple[str, str]] = {}

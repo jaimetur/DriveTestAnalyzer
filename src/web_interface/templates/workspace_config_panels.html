@@ -771,6 +771,7 @@
         <li><strong>In this server:</strong> the tool runs the RadioLogs RCA package {{ radiologs_rca_package_version }} for this workspace: it takes the failed calls from the CDRs of this workspace (its chosen campaigns), downloads the logs they need from the server below, processes each day (the oldest first) and imports the results. The pipelines of the workspaces run one at a time, one day each in turn, and only one day of logs is on the disk at a time.</li>
         <li><strong>Passwords:</strong> stored encrypted with a key of this server and never shown; leave a password empty to keep the saved one. A workspace moved to another server needs its passwords again there.</li>
       </ul>
+      <p class="rlogic-link"><a href="/radiologs-rca/logic">RCA Logic →</a> <span class="table-help">the versions of the RCA logic (V1.1, V1.2…): see their code, compare their results{% if user and user.role == 'super-admin' %} and edit them{% endif %}.</span></p>
       {% if workspace_radiologs_rca_state.error %}<p class="alert" role="alert">Last problem: {{ workspace_radiologs_rca_state.error }}</p>{% endif %}
       {% if radiologs_rca_notice %}<div class="alert alert-success">{{ radiologs_rca_notice }}</div>{% endif %}
       {% if radiologs_rca_error %}<div class="alert alert-error">{{ radiologs_rca_error }}</div>{% endif %}
@@ -933,6 +934,13 @@
           </label>
           <label>Nightly At<input type="time" name="schedule_nightly_at" value="{{ wl.schedule.nightly_at }}"></label>
           </div>
+          <label>RCA Logic Version
+            <select name="logic_version">
+              <option value="latest" {% if (wl.logic_version or 'latest') == 'latest' %}selected{% endif %}>Latest{% if radiologs_rca_logic_versions %} · {{ radiologs_rca_logic_versions[0].name }}{% endif %}</option>
+              {% for item in radiologs_rca_logic_versions %}<option value="{{ item.name }}" {% if wl.logic_version == item.name %}selected{% endif %}>{{ item.name }}{% if not item.in_image %} · this server only{% endif %}{% if item.note %} · {{ item.note[:60] }}{% endif %}</option>{% endfor %}
+            </select>
+            <span class="table-help">The version of the RCA logic its pipeline runs for the days processed from now on (the days already processed keep theirs until processed again). <a href="/radiologs-rca/logic">See, compare and edit the versions</a>.</span>
+          </label>
           <label>Days Back To Process<input type="number" name="schedule_max_days_back" value="{{ wl.schedule.max_days_back }}" min="0" max="3650" step="1"><span class="table-help">Only the failed calls of the last days are analysed (60 by default); 0: every day of the CDRs.</span></label>
           <label>Day Ready After No New Logs For (minutes)<input type="number" name="schedule_settle_minutes" value="{{ wl.schedule.settle_minutes }}" min="0" max="1440" step="1"></label>
           <label class="configuration-toggle"><input type="checkbox" name="schedule_reprocess_on_change" value="true" {% if wl.schedule.reprocess_on_change %}checked{% endif %}><span><strong>Process a day again when its CDR rows or the RCA rules change</strong><small>A FINAL CDR replacing the DAILY one, or rules saved below. The days that failed are tried again once a day.</small></span></label>

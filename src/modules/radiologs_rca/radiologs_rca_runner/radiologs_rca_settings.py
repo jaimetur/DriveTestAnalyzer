@@ -15,6 +15,7 @@ import base64
 import copy
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -56,8 +57,12 @@ DEFAULTS: dict[str, Any] = {
         'output_dir': 'data/OUTPUT',
     },
     'pipeline': {
+        # The folder of the versions of the RCA logic (radiologs_rca/V1.1, radiologs_rca/V1.2…), or one version folder.
         'dir': 'radiologs_rca',
-        'config': 'radiologs_rca/radiologs_rca_config.json',
+        # The version run: latest (the highest one) or its name (V1.1, V1.2…).
+        'version': 'latest',
+        # The RCA rules; empty = the radiologs_rca_config.json of the version run.
+        'config': '',
         # Python that runs the pipeline; empty = the Python running this runner.
         'python': '',
         # Build the KMZ files again from the merged data when the pipeline left none: auto, always or never.
@@ -162,14 +167,46 @@ def resolve(settings: dict[str, Any], value: str) -> Path:
     return path if path.is_absolute() else (PACKAGE_ROOT / path).resolve()
 
 
+LOGIC_SCRIPT = 'radiologs_rca_cdr_pipeline.py'
+
+
+def _version_key(name: str) -> tuple:
+    return tuple(int(part) if part.isdigit() else part for part in re.findall(r'\d+|[A-Za-z]+', name))
+
+
+def logic_versions(folder: Path) -> list[str]:
+    """The versions of the RCA logic in a folder (its sub folders holding the pipeline), oldest first."""
+    if not folder.is_dir():
+        return []
+    return sorted((path.name for path in folder.iterdir() if (path / LOGIC_SCRIPT).is_file()), key=_version_key)
+
+
+def logic_dir(settings: dict[str, Any]) -> Path:
+    """The folder of the version of the RCA logic run (the folder itself when it holds the pipeline)."""
+    base = resolve(settings, settings['pipeline']['dir'])
+    if (base / LOGIC_SCRIPT).is_file():
+        return base
+    versions = logic_versions(base)
+    wanted = str(settings['pipeline'].get('version') or 'latest')
+    if wanted == 'latest':
+        return base / versions[-1] if versions else base
+    return base / wanted
+
+
+def rules_path(settings: dict[str, Any]) -> Path:
+    """The RCA rules: the file of the settings, else the one of the version run."""
+    config = settings['pipeline'].get('config')
+    return resolve(settings, config) if config else logic_dir(settings) / 'radiologs_rca_config.json'
+
+
 def validate(settings: dict[str, Any]) -> list[str]:
     """Problems that stop a run, in plain words (empty when the settings can run)."""
     problems = []
-    pipeline_dir = resolve(settings, settings['pipeline']['dir'])
+    pipeline_dir = logic_dir(settings)
     for name in ('radiologs_rca_cdr_pipeline.py', 'radiologs_rca_aggregation.py'):
         if not (pipeline_dir / name).is_file():
             problems.append(f'The pipeline folder {pipeline_dir} has no {name}.')
-    if not resolve(settings, settings['pipeline']['config']).is_file():
+    if not rules_path(settings).is_file():
         problems.append(f'The RCA rules file {settings["pipeline"]["config"]} does not exist.')
     download = settings['download']
     if download['enabled']:

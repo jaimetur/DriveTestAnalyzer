@@ -385,6 +385,9 @@ ANALYSIS_CENTER_V57_STATE_KEY = 'nq_analysis_center_v57'
 # and the files its results were imported from take the new name, once (fields renamed by hand keep their name).
 ANALYSIS_CENTER_V58_STATE_KEY = 'nq_analysis_center_v58'
 V58_FORMER_NAME = 'Logs RCA'
+# The categories of the RadioLogs RCA that name no root cause (UNKNOWN, Other LTE…) and their subcategories (V1.2) map to
+# Indeterminate: its keywords and three Root Causes are added to the catalog of each workspace, once (nothing it has changes).
+ANALYSIS_CENTER_V59_STATE_KEY = 'nq_analysis_center_v59'
 V53_SHOWN_COLUMNS = ('repeated_issue',)
 V50_FORMER_CLOSED_RULES = (
     {'status': 'Closed', 'conditions': [{'field': 'implementation_status', 'op': 'in', 'values': ['Implemented']}]},
@@ -409,7 +412,7 @@ DTA_ERICSSON_STATE_KEY = 'nq_dta_rca_ericsson'
 DTA_ERICSSON_MAX_PENDING = 900
 # Set once the tables and columns of this version exist, so the requests check the schema without writing.
 SCHEMA_STATE_KEY = 'nq_calls_schema'
-SCHEMA_VERSION = '2026-12-09.2'
+SCHEMA_VERSION = '2026-12-09.3'
 # Set once the calls removed in a newer CDR were worked out for the calls indexed before them (ticket #211).
 REMOVED_STATE_KEY = 'nq_removed_calls'
 # Indexed call fields that the suggestion rule can read, with their labels.
@@ -1183,6 +1186,9 @@ def ensure_nq_tables(task_repository: Any) -> None:
     if not task_repository.get_workspace_state(ANALYSIS_CENTER_V58_STATE_KEY):
         _upgrade_analysis_center_v58(task_repository)
         task_repository.set_workspace_state(ANALYSIS_CENTER_V58_STATE_KEY, '1')
+    if not task_repository.get_workspace_state(ANALYSIS_CENTER_V59_STATE_KEY):
+        _upgrade_root_catalog_v59(task_repository)
+        task_repository.set_workspace_state(ANALYSIS_CENTER_V59_STATE_KEY, '1')
     task_repository.set_workspace_state(SCHEMA_STATE_KEY, SCHEMA_VERSION)
 
 
@@ -1203,6 +1209,32 @@ def _upgrade_analysis_center_v56(task_repository: Any) -> None:
     with task_repository.connection() as connection:
         connection.execute(f'UPDATE {NQ_DTA_RESULTS_TABLE} SET evidence = REPLACE(evidence, ?, ?) WHERE evidence LIKE ?',
                            (V56_FORMER_NAME, V56_NAME, f'%{V56_FORMER_NAME}%'))
+
+
+def _upgrade_root_catalog_v59(task_repository: Any) -> None:
+    """Once: the Indeterminate Root Category of the catalog takes the keywords of the RadioLogs RCA categories that name
+    no root cause, and the catalog the Root Causes of their subcategories (those it lacks; nothing it has changes)."""
+    with task_repository.connection() as connection:
+        current = nq_catalog.stored_root_catalog(_read_root_catalog(connection))
+        if not nq_catalog.is_current_catalog(current):
+            return
+        category = next((item for item in current['categories'] if str(item.get('name') or '').casefold() == 'indeterminate'), None)
+        if category is None:
+            return
+        keywords = [word for word in nq_catalog.RADIOLOGS_RCA_INDETERMINATE_KEYWORDS
+                    if word.casefold() not in {str(item).casefold() for item in category.get('keywords') or []}]
+        category['keywords'] = list(category.get('keywords') or []) + keywords
+        names = {str(item.get('name') or '').casefold() for item in current['causes']}
+        causes = [{'name': name, 'domain': category.get('domain') or 'Indeterminate', 'keywords': list(words),
+                   'category': category['name']}
+                  for name, _category, words in nq_catalog.RADIOLOGS_RCA_INDETERMINATE_CAUSES if name.casefold() not in names]
+        current['causes'] += causes
+        if keywords or causes:
+            _write_root_catalog(connection, nq_catalog.normalize_root_catalog(current))
+    if (keywords or causes) and hasattr(task_repository, 'try_add_log'):
+        task_repository.try_add_log('system', 'nq_root_causes', json.dumps(
+            {'message': 'RadioLogs RCA categories without a root cause (UNKNOWN, Other LTE…) mapped to Indeterminate.',
+             'keywords': keywords, 'causes': [item['name'] for item in causes]}, ensure_ascii=False))
 
 
 def _former_v58(text: str) -> str:

@@ -20,7 +20,19 @@ from typing import Any
 
 PACKAGE_DIR = Path(__file__).resolve().parent.parent / 'radiologs_rca'
 RUNNER = PACKAGE_DIR / 'radiologs_rca_runner' / 'radiologs_rca_run.py'
-PACKAGE_RULES = PACKAGE_DIR / 'radiologs_rca' / 'radiologs_rca_config.json'
+LOGIC_DIR = PACKAGE_DIR / 'radiologs_rca'  # one folder per version of the RCA logic (V1.1, V1.2…)
+
+
+def package_logic(version: str | None = None) -> Path:
+    """A version of the RCA logic of the package (the highest one by default)."""
+    import re
+    versions = sorted((path for path in LOGIC_DIR.iterdir() if (path / 'radiologs_rca_cdr_pipeline.py').is_file()),
+                      key=lambda path: tuple(int(part) for part in re.findall(r'\d+', path.name)))
+    chosen = [path for path in versions if path.name == version]
+    return chosen[0] if chosen else versions[-1]
+
+
+PACKAGE_RULES = package_logic() / 'radiologs_rca_config.json'
 RULES_STATE_KEY = 'radiologs_rca_rules_v1'
 FOLDERS = ('CDR', 'LOGFILES', 'work', 'OUTPUT')
 RUN_LOCK = threading.Lock()
@@ -123,14 +135,16 @@ def write_rules_file(task_repository: Any, config_dir: Path, work_dir: Path) -> 
 
 # --- the runner ------------------------------------------------------------------------------------------------------
 
-def write_runner_settings(paths: dict[str, Path], settings: dict[str, Any], poll_minutes: int, rules_file: Path) -> Path:
+def write_runner_settings(paths: dict[str, Path], settings: dict[str, Any], poll_minutes: int, rules_file: Path,
+                          logic_dir: Path | None = None) -> Path:
     download = settings['download']
     schedule = settings['schedule']
     runner_settings = {
         'settings_version': 1,
         'paths': {'cdr_dir': str(paths['cdr']), 'logs_dir': str(paths['logs']), 'work_dir': str(paths['work']),
                   'output_dir': str(paths['output'])},
-        'pipeline': {'dir': str(PACKAGE_DIR / 'radiologs_rca'), 'config': str(rules_file), 'python': sys.executable,
+        # The version of the RCA logic the workspace runs (its folder), the highest of the package by default.
+        'pipeline': {'dir': str(logic_dir or package_logic()), 'config': str(rules_file), 'python': sys.executable,
                      'rebuild_kmz': 'auto', 'merge_all_days': True},
         # The CDRs come from the CDR datasets of the workspace (cdr_export), never from the download server.
         'download': {**{key: download[key] for key in ('enabled', 'protocol', 'host', 'ftp_port', 'sftp_port', 'username',
@@ -154,13 +168,13 @@ def write_runner_settings(paths: dict[str, Path], settings: dict[str, Any], poll
 
 
 def run(paths: dict[str, Path], settings: dict[str, Any], poll_minutes: int, rules_file: Path, download_password: str,
-        *args: str, timeout_s: float = 24 * 3600) -> dict[str, Any]:
+        *args: str, timeout_s: float = 24 * 3600, logic_dir: Path | None = None) -> dict[str, Any]:
     """Run the runner of a workspace once (``--once`` by default, or ``--check``) and return its exit code and the end
     of its output. One run at a time on the server: a second call while one is going on returns at once."""
     if not RUN_LOCK.acquire(blocking=False):
         return {'code': None, 'output': 'A RadioLogs RCA run is already going on.', 'busy': True}
     try:
-        settings_file = write_runner_settings(paths, settings, poll_minutes, rules_file)
+        settings_file = write_runner_settings(paths, settings, poll_minutes, rules_file, logic_dir)
         log_dir = paths['work'] / 'logs'
         log_dir.mkdir(parents=True, exist_ok=True)
         env = dict(os.environ, RADIOLOGS_RCA_DOWNLOAD_PASSWORD=download_password, PYTHONUTF8='1', PYTHONIOENCODING='utf-8')

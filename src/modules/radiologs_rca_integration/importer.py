@@ -205,6 +205,7 @@ def import_run(task_repository: Any, input_dir: Path, run: dict[str, Any], files
     work_dir.mkdir(parents=True, exist_ok=True)
     campaigns = list(workspace_settings.get('campaigns') or [])
     result: dict[str, Any] = {'run_id': run['run_id'], 'days': run.get('days') or [], 'status': 'imported',
+                              'logic_version': run.get('package_version') or '',
                               'rca_rows': 0, 'rca_matched': 0, 'layer3_rows': 0}
     if workspace_settings.get('rca', True) and files.get('summary'):
         summary = work_dir / 'RCA_Summary.csv'

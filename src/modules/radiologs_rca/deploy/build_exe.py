@@ -34,11 +34,18 @@ COLLECT = ('pycrate_asn1dir', 'pycrate_asn1rt', 'pycrate_core', 'pycrate_mobile'
            'pytds', 'paramiko', 'certifi', 'openpyxl', 'PIL')
 
 
+def latest_logic() -> Path:
+    """The highest version of the RCA logic (radiologs_rca/V1.2…): its requirements are those of the executable."""
+    import re
+    versions = [path for path in (ROOT / 'radiologs_rca').iterdir() if (path / 'radiologs_rca_cdr_pipeline.py').is_file()]
+    return max(versions, key=lambda path: tuple(int(part) for part in re.findall(r'\d+', path.name)))
+
+
 def imported_modules() -> set[str]:
-    local = {path.stem for folder in ('radiologs_rca', 'radiologs_rca_download', 'radiologs_rca_runner') for path in (ROOT / folder).glob('*.py')}
+    local = {path.stem for folder in ('radiologs_rca', 'radiologs_rca_download', 'radiologs_rca_runner') for path in (ROOT / folder).rglob('*.py')}
     found: set[str] = set()
     for folder in ('radiologs_rca', 'radiologs_rca_download', 'radiologs_rca_runner'):
-        for path in (ROOT / folder).glob('*.py'):
+        for path in (ROOT / folder).rglob('*.py'):
             if path.name.startswith('._'):
                 continue
             for node in ast.walk(ast.parse(path.read_text(encoding='utf-8', errors='replace'))):
@@ -51,7 +58,7 @@ def imported_modules() -> set[str]:
 
 def main() -> int:
     pip = [sys.executable, '-m', 'pip', 'install', '--upgrade']
-    subprocess.check_call([*pip, '-r', str(ROOT / 'radiologs_rca' / 'requirements.txt'),
+    subprocess.check_call([*pip, '-r', str(latest_logic() / 'requirements.txt'),
                            '-r', str(ROOT / 'radiologs_rca_runner' / 'requirements.txt'), 'pyinstaller'])
     work = ROOT / 'data' / 'work' / 'pyinstaller'
     shutil.rmtree(work, ignore_errors=True)

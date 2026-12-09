@@ -670,7 +670,7 @@ PAGE_TITLE_NAME = 'DT Analyzer'
 PAGE_TITLES = {'/login': 'Sign in', '/chart-builder': 'Chart Builder', '/query-builder': 'Query Builder',
                '/workspace-config': 'Workspace Config', '/application-config': 'Application Config',
                '/documents/view/readme': 'Readme', '/documents/view/changelog': 'Changelog',
-               '/documents/view/help/presentations.md': 'Presentations'}
+               '/documents/view/help/presentations.md': 'Presentations', '/radiologs-rca/logic': 'RadioLogs RCA Logic'}
 # The main modules whose short title says too little in a browser tab: they show their title.
 PAGE_TITLE_FULL_MODULES = {'datasets-analysis', 'ppt-designer', 'network-insights', 'assistant'}
 
@@ -26247,6 +26247,13 @@ def _radiologs_rca_due(state: dict[str, Any], settings: dict[str, Any], now: dat
     return False
 
 
+def radiologs_rca_logic_dir(settings: dict[str, Any]) -> Path:
+    """The folder of the version of the RCA logic a workspace runs (its choice; latest: the highest version)."""
+    from src.modules.radiologs_rca_integration import logic
+
+    return logic.version_dir(application_data_dir, logic.resolve(application_data_dir, settings.get('logic_version')))
+
+
 def radiologs_rca_run_day(engine: dict[str, Any], workspace: Any, task_repository: Repository, settings: dict[str, Any]) -> bool:
     """One turn of a workspace: its pipeline processes at most one day. The days that failed are processed again once
     a day (those that failed before the first turn of the day). Returns whether a day was processed."""
@@ -26262,7 +26269,8 @@ def radiologs_rca_run_day(engine: dict[str, Any], workspace: Any, task_repositor
     RADIOLOGS_RCA_STATE['busy'] = f'{workspace.name}: running the pipeline (one day)'
     outcome = local_runner.run(paths, settings, int(settings['poll_minutes']), rules_file,
                                radiologs_rca_download_password(task_repository, settings),
-                               '--once', '--max-days', '1', '--retry-failed-before', state['retry'][1])
+                               '--once', '--max-days', '1', '--retry-failed-before', state['retry'][1],
+                               logic_dir=radiologs_rca_logic_dir(settings))
     state['last_run'] = {**outcome, 'finished_at': radiologs_rca_now()}
     if outcome.get('busy'):
         return False
@@ -26371,13 +26379,242 @@ def radiologs_rca_loop(stop_event: Event) -> None:
 def radiologs_rca_package_version() -> str:
     from src.modules.radiologs_rca_integration import local_runner
     try:
-        return (local_runner.PACKAGE_DIR / 'radiologs_rca' / 'VERSION').read_text(encoding='utf-8').strip()
+        return local_runner.package_logic().name
     except OSError:
         return ''
 
 
 def radiologs_rca_form(form: Any) -> dict[str, Any]:
     return {key: form.get(key) for key in form.keys()}
+
+
+# --- RadioLogs RCA → RCA Logic: the versions of the RCA logic, chosen, compared and edited (its editors only) -------------
+
+def radiologs_rca_logic_viewer(user: SessionUser = Depends(current_user)) -> SessionUser:
+    """The admins see the versions and compare them; the editors of the RCA logic (and super-admins) also edit them."""
+    from src.modules.radiologs_rca_integration import logic
+
+    if user.role not in {'admin', 'super-admin'} and not logic.can_edit(user, repository):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='RadioLogs RCA access required')
+    return user
+
+
+def radiologs_rca_logic_editor(user: SessionUser = Depends(current_user)) -> SessionUser:
+    from src.modules.radiologs_rca_integration import logic
+
+    if not logic.can_edit(user, repository):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='Only the editors of the RCA logic can edit it')
+    return user
+
+
+def radiologs_rca_logic_redirect(query: dict[str, str], anchor: str = '') -> RedirectResponse:
+    return RedirectResponse('/radiologs-rca/logic?' + urlencode(query) + (f'#{anchor}' if anchor else ''),
+                            status_code=status.HTTP_303_SEE_OTHER)
+
+
+def radiologs_rca_compare_paths() -> dict[str, Any]:
+    """The output folder and the rules of the active workspace, for comparing the results of two versions."""
+    from src.modules.radiologs_rca_integration import local_runner
+    from src.modules.radiologs_rca_integration import settings as radiologs_rca_settings
+
+    if not active_workspace:
+        return {}
+    paths = local_runner.folders(application_data_dir, radiologs_rca_settings.stored(repository), active_workspace.id)
+    from src.modules.radiologs_rca_integration import logic
+
+    return {'paths': paths, 'days': logic.comparable_days(paths['output'])}
+
+
+@app.get('/radiologs-rca/logic', response_class=HTMLResponse)
+def radiologs_rca_logic_page(request: Request, user: SessionUser = Depends(radiologs_rca_logic_viewer)) -> HTMLResponse:
+    from src.modules.radiologs_rca_integration import logic
+    from src.modules.radiologs_rca_integration import settings as radiologs_rca_settings
+
+    state = logic.stored(repository)
+    try:
+        logic.refresh_pull_requests(application_data_dir, repository, application_config_dir)
+    except Exception:  # noqa: BLE001 - GitHub out of reach: the states stay as they were
+        pass
+    items = logic.versions(application_data_dir)
+    used: dict[str, list[str]] = {}
+    for workspace, task_repository in radiologs_rca_workspaces():
+        chosen = radiologs_rca_settings.workspace_settings(task_repository)
+        if chosen['mode'] == 'local':
+            used.setdefault(logic.resolve(application_data_dir, chosen.get('logic_version')), []).append(
+                workspace.name + ('' if (chosen.get('logic_version') or 'latest') != 'latest' else ' (latest)'))
+    compare = radiologs_rca_compare_paths()
+    current = logic.draft(application_data_dir)
+    return render_template(request, 'radiologs_rca_logic.html', {
+        'user': user, 'versions': items, 'used_by': used, 'can_edit': logic.can_edit(user, repository),
+        'draft': current, 'draft_files': sorted(current['files'], key=str.casefold) if current else [],
+        'editors': state['editors'], 'github': {key: value for key, value in state['github'].items() if key != 'token'},
+        'github_token_set': bool(state['github'].get('token')), 'compare_days': compare.get('days', []),
+        'next_name': logic.next_name(application_data_dir),
+        'notice': request.query_params.get('notice') or None, 'error': request.query_params.get('error') or None})
+
+
+@app.get('/radiologs-rca/logic/file')
+def radiologs_rca_logic_file(version: str, name: str, user: SessionUser = Depends(radiologs_rca_logic_viewer)) -> JSONResponse:
+    """A file of a version, or of the draft (version ``draft``)."""
+    from src.modules.radiologs_rca_integration import logic
+
+    if version == 'draft':
+        current = logic.draft(application_data_dir)
+        files = current['files'] if current else {}
+    else:
+        files = logic.version_files(application_data_dir, version)
+    if name not in files:
+        raise HTTPException(status_code=404, detail='File not found.')
+    return JSONResponse({'name': name, 'text': files[name], 'editable': logic.editable(name)})
+
+
+@app.get('/radiologs-rca/logic/files')
+def radiologs_rca_logic_files(version: str, user: SessionUser = Depends(radiologs_rca_logic_viewer)) -> JSONResponse:
+    """The files of a version, or of the draft (version ``draft``)."""
+    from src.modules.radiologs_rca_integration import logic
+
+    if version == 'draft':
+        current = logic.draft(application_data_dir)
+        files = current['files'] if current else {}
+    else:
+        files = logic.version_files(application_data_dir, version)
+    return JSONResponse({'files': sorted(files, key=lambda name: (not name.endswith('.py'), name.casefold()))})
+
+
+@app.get('/radiologs-rca/logic/diff')
+def radiologs_rca_logic_diff(old: str, new: str, user: SessionUser = Depends(radiologs_rca_logic_viewer)) -> JSONResponse:
+    """The differences of the code of two versions (or of the draft and its version: ``new=draft``)."""
+    from src.modules.radiologs_rca_integration import logic
+
+    if new == 'draft':
+        return JSONResponse({'files': logic.draft_diff(application_data_dir)})
+    return JSONResponse({'files': logic.code_diff(application_data_dir, old, new)})
+
+
+@app.post('/radiologs-rca/logic/draft/start')
+def radiologs_rca_logic_start(base: str = Form(...), user: SessionUser = Depends(radiologs_rca_logic_editor)) -> RedirectResponse:
+    from src.modules.radiologs_rca_integration import logic
+
+    try:
+        meta = logic.start_draft(application_data_dir, base, user.username)
+    except ValueError as exc:
+        return radiologs_rca_logic_redirect({'error': str(exc)}, 'editor')
+    repository.try_add_log(user.username, 'radiologs_rca_logic_draft', json.dumps({'base': base}))
+    return radiologs_rca_logic_redirect({'notice': f"Draft made from {base}: edit its files, then publish it as {meta['name']}."}, 'editor')
+
+
+@app.post('/radiologs-rca/logic/draft/file')
+async def radiologs_rca_logic_save(request: Request, user: SessionUser = Depends(radiologs_rca_logic_editor)) -> JSONResponse:
+    from src.modules.radiologs_rca_integration import logic
+
+    body = await request.json()
+    try:
+        logic.save_file(application_data_dir, str(body.get('name') or ''), str(body.get('text') or ''), user.username)
+    except ValueError as exc:
+        return JSONResponse({'ok': False, 'error': str(exc)}, status_code=400)
+    current = logic.draft(application_data_dir) or {'changed': []}
+    return JSONResponse({'ok': True, 'changed': current['changed']})
+
+
+@app.post('/radiologs-rca/logic/draft/discard')
+def radiologs_rca_logic_discard(user: SessionUser = Depends(radiologs_rca_logic_editor)) -> RedirectResponse:
+    from src.modules.radiologs_rca_integration import logic
+
+    logic.discard_draft(application_data_dir)
+    repository.try_add_log(user.username, 'radiologs_rca_logic_draft_discarded', '{}')
+    return radiologs_rca_logic_redirect({'notice': 'Draft discarded.'}, 'editor')
+
+
+@app.post('/radiologs-rca/logic/draft/validate')
+def radiologs_rca_logic_validate(user: SessionUser = Depends(radiologs_rca_logic_editor)) -> JSONResponse:
+    from src.modules.radiologs_rca_integration import logic
+
+    if not logic.draft(application_data_dir):
+        return JSONResponse({'checks': [], 'error': 'There is no draft.'}, status_code=400)
+    checks = logic.validate(logic.draft_dir(application_data_dir))
+    return JSONResponse({'checks': checks, 'ok': all(item['ok'] for item in checks)})
+
+
+@app.post('/radiologs-rca/logic/publish')
+def radiologs_rca_logic_publish(name: str = Form(''), note: str = Form(''),
+                                user: SessionUser = Depends(radiologs_rca_logic_editor)) -> RedirectResponse:
+    """The draft as a new version of this server, then its pull request on GitHub (when GitHub is set)."""
+    from src.modules.radiologs_rca_integration import logic
+
+    try:
+        manifest = logic.publish(application_data_dir, user.username, name, note)
+    except ValueError as exc:
+        return radiologs_rca_logic_redirect({'error': str(exc)}, 'editor')
+    detail: dict[str, Any] = {'version': manifest['name'], 'base': manifest['base'], 'changed': manifest['changed']}
+    notice = f"{manifest['name']} published on this server: the workspaces on Latest run it from their next day."
+    try:
+        if logic.stored(repository)['github'].get('token'):
+            pull = logic.open_pull_request(application_data_dir, repository, application_config_dir, manifest['name'])
+            detail['pull_request'] = pull['url']
+            notice += f" Pull request #{pull['number']} opened for approval."
+        else:
+            notice += ' GitHub is not set: no pull request (RCA Logic → Settings).'
+    except Exception as exc:  # noqa: BLE001 - the version stays published; the pull request can be opened again
+        detail['pull_request_error'] = str(exc)
+        notice += f' The pull request could not be opened ({exc}); open it again from its version.'
+    repository.try_add_log(user.username, 'radiologs_rca_logic_published', json.dumps(detail, ensure_ascii=False))
+    return radiologs_rca_logic_redirect({'notice': notice}, 'versions')
+
+
+@app.post('/radiologs-rca/logic/pull-request')
+def radiologs_rca_logic_pull_request(name: str = Form(...), user: SessionUser = Depends(radiologs_rca_logic_editor)) -> RedirectResponse:
+    from src.modules.radiologs_rca_integration import logic
+
+    try:
+        pull = logic.open_pull_request(application_data_dir, repository, application_config_dir, name)
+    except Exception as exc:  # noqa: BLE001 - shown on the page
+        return radiologs_rca_logic_redirect({'error': f'Pull request of {name} not opened: {exc}'}, 'versions')
+    repository.try_add_log(user.username, 'radiologs_rca_logic_pull_request', json.dumps({'version': name, 'url': pull['url']}))
+    return radiologs_rca_logic_redirect({'notice': f"Pull request #{pull['number']} of {name} opened."}, 'versions')
+
+
+@app.post('/radiologs-rca/logic/compare')
+async def radiologs_rca_logic_compare(request: Request, user: SessionUser = Depends(radiologs_rca_logic_viewer)) -> JSONResponse:
+    """The results of two versions on days of the active workspace already processed (stage 2 run again), in the
+    background."""
+    from src.modules.radiologs_rca_integration import local_runner, logic
+
+    body = await request.json()
+    old, new = str(body.get('old') or ''), str(body.get('new') or '')
+    names = {item['name'] for item in logic.versions(application_data_dir)}
+    compare = radiologs_rca_compare_paths()
+    days = [day for day in body.get('days') or [] if day in compare.get('days', [])]
+    if old not in names or new not in names or old == new:
+        return JSONResponse({'error': 'Choose two different versions.'}, status_code=400)
+    if not days:
+        return JSONResponse({'error': 'Choose one or more days processed in this workspace.'}, status_code=400)
+    paths = compare['paths']
+    rules_file = local_runner.write_rules_file(repository, application_config_dir, paths['work'])
+    job = logic.start_compare(active_workspace.id, data_dir=application_data_dir, output_dir=paths['output'],
+                              rules_file=rules_file, days=days[:31], old=old, new=new,
+                              work_dir=logic.root(application_data_dir) / 'compare' / str(active_workspace.id))
+    repository.try_add_log(user.username, 'radiologs_rca_logic_compare', json.dumps({'old': old, 'new': new, 'days': days[:31]}))
+    return JSONResponse({key: value for key, value in job.items() if key != 'result'})
+
+
+@app.get('/radiologs-rca/logic/compare')
+def radiologs_rca_logic_compare_status(user: SessionUser = Depends(radiologs_rca_logic_viewer)) -> JSONResponse:
+    from src.modules.radiologs_rca_integration import logic
+
+    job = logic.COMPARE_JOBS.get(active_workspace.id if active_workspace else '') or {'state': 'none'}
+    return JSONResponse(job)
+
+
+@app.post('/radiologs-rca/logic/settings')
+async def radiologs_rca_logic_settings(request: Request, user: SessionUser = Depends(super_admin_user)) -> RedirectResponse:
+    from src.modules.radiologs_rca_integration import logic
+
+    try:
+        saved = logic.save_settings(repository, application_config_dir, dict(await request.form()))
+    except ValueError as exc:
+        return radiologs_rca_logic_redirect({'error': str(exc)}, 'settings')
+    repository.try_add_log(user.username, 'radiologs_rca_logic_settings', json.dumps(saved, ensure_ascii=False))
+    return radiologs_rca_logic_redirect({'notice': 'RCA Logic settings saved.'}, 'settings')
 
 
 def workspace_radiologs_rca_redirect(query: dict[str, str]) -> RedirectResponse:
@@ -26442,7 +26679,8 @@ def test_workspace_radiologs_rca(user: SessionUser = Depends(admin_user)) -> JSO
             paths = local_runner.folders(application_data_dir, engine, active_workspace.id)
             rules_file = local_runner.write_rules_file(repository, application_config_dir, paths['work'])
             result = local_runner.run(paths, settings, int(settings['poll_minutes']), rules_file,
-                                      radiologs_rca_download_password(repository, settings), '--check', timeout_s=180)
+                                      radiologs_rca_download_password(repository, settings), '--check', timeout_s=180,
+                                      logic_dir=radiologs_rca_logic_dir(settings))
             lines = [line for line in result['output'].splitlines() if line.startswith(('OK', 'PROBLEM', 'NOTE'))]
             return JSONResponse({'ok': result['code'] == 0, 'text': '\n'.join(lines) or result['output']})
         return JSONResponse({'ok': False, 'text': 'RadioLogs RCA is off in this workspace.'})
@@ -26584,7 +26822,10 @@ def workspace_radiologs_rca_context(request: Request) -> dict[str, Any]:
 
     local_status = local_runner.status(paths) if view['mode'] == 'local' else {}
     imported_runs = radiologs_rca_settings.imported_runs(repository)
+    from src.modules.radiologs_rca_integration import logic as radiologs_rca_logic
+
     return {'workspace_radiologs_rca': view,
+            'radiologs_rca_logic_versions': radiologs_rca_logic.versions(application_data_dir),
             'workspace_radiologs_rca_runs': imported_runs[:30],
             'workspace_radiologs_rca_overview': radiologs_rca_overview.days(local_status, imported_runs),
             'workspace_radiologs_rca_state': state,

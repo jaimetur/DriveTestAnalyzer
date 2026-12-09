@@ -54,7 +54,8 @@ jobs:
       - name: Package
         shell: bash
         run: |
-          version=$(cat src/modules/radiologs_rca/radiologs_rca/VERSION)
+          # The package is named after the highest version of the RCA logic it holds (radiologs_rca/V1.1, V1.2…).
+          version=$(ls src/modules/radiologs_rca/radiologs_rca | grep -E '^V[0-9]' | sort -V | tail -1)
           mkdir -p dist
           rm -rf "dist/RadioLogs_RCA_${version}" src/modules/radiologs_rca/data
           cp -R src/modules/radiologs_rca "dist/RadioLogs_RCA_${version}"

@@ -1,0 +1,131 @@
+"""RadioLogs RCA → RCA Logic: versions of the RCA logic, chosen per workspace, compared and edited by its editors."""
+from __future__ import annotations
+
+import csv
+import importlib.util
+import sys
+from pathlib import Path
+
+import pandas as pd
+
+import src.DriveTestAnalyzer as core
+from src.modules.radiologs_rca_integration import logic
+from tests.radiologs_rca.test_integration import login
+
+PACKAGE = Path(__file__).resolve().parents[2] / 'src' / 'modules' / 'radiologs_rca'
+
+
+def test_the_package_keeps_each_version_and_runs_the_one_chosen():
+    names = [item['name'] for item in logic.versions(Path('/nonexistent'))]
+    assert names[:2] == ['V1.2', 'V1.1'] and logic.resolve(Path('/nonexistent'), 'latest') == 'V1.2'
+    assert logic.resolve(Path('/nonexistent'), 'V1.1') == 'V1.1'
+    # Yuri's version stays as he sent it.
+    assert (logic.PACKAGE_VERSIONS / 'V1.1' / 'VERSION').read_text().strip() == 'V1.1'
+    sys.path.insert(0, str(PACKAGE / 'radiologs_rca_runner'))
+    try:
+        import radiologs_rca_settings as S
+        settings = S.load_settings(None)
+        assert S.logic_dir(settings).name == 'V1.2' and S.rules_path(settings).parent.name == 'V1.2'
+        settings['pipeline']['version'] = 'V1.1'
+        assert S.logic_dir(settings).name == 'V1.1'
+    finally:
+        sys.path.remove(str(PACKAGE / 'radiologs_rca_runner'))
+
+
+def _engine(version: str):
+    folder = logic.PACKAGE_VERSIONS / version
+    sys.path.insert(0, str(folder))
+    try:
+        spec = importlib.util.spec_from_file_location(f'engine_{version.replace(".", "_")}', folder / 'radiologs_rca_engine.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    finally:
+        sys.path.remove(str(folder))
+
+
+def test_v1_2_says_why_a_call_has_no_radio_root_cause():
+    empty = pd.DataFrame(columns=['JoinID', 'UE'])
+    v11, v12 = _engine('V1.1'), _engine('V1.2')
+    config = {'LTE': {}, 'NR': {}}
+    no_log = pd.Series({'JoinID': '0x1', 'UE': 'A', 'Anchor_Access': None, 'Source_File_Name': None})
+    with_log = pd.Series({'JoinID': '0x1', 'UE': 'A', 'Anchor_Access': None, 'Source_File_Name': 'a.mf'})
+    gsm = pd.Series({'JoinID': '0x1', 'UE': 'A', 'Anchor_Access': 'GSM'})
+    assert v11.classify_ue(no_log, empty, empty, empty, empty, config)['RCA_Subcategory'] is None
+    assert v12.classify_ue(no_log, empty, empty, empty, empty, config)['RCA_Subcategory'] == 'No logfile matched'
+    assert v12.classify_ue(with_log, empty, empty, empty, empty, config)['RCA_Subcategory'] == 'No radio measurements'
+    assert v12.classify_ue(gsm, empty, empty, empty, empty, config) == {**v11.classify_ue(gsm, empty, empty, empty, empty, config),
+                                                                       'RCA_Subcategory': 'GSM not analysed'}
+
+
+def test_a_draft_is_published_as_a_new_version_and_compared(tmp_path):
+    meta = logic.start_draft(tmp_path, 'V1.2', 'yuri')
+    assert meta['name'] == 'V1.3' and logic.draft(tmp_path)['changed'] == []
+    engine = logic.draft(tmp_path)['files']['radiologs_rca_engine.py']
+    logic.save_file(tmp_path, 'radiologs_rca_engine.py', engine.replace("'Other GSM': 1,", "'Other GSM': 1,  # reviewed"), 'yuri')
+    assert logic.draft(tmp_path)['changed'] == ['radiologs_rca_engine.py']
+    for name, text in (('requirements.txt', 'x'), ('../run.py', 'x')):
+        try:
+            logic.save_file(tmp_path, name, text, 'yuri')
+            raise AssertionError(f'{name} saved')
+        except ValueError:
+            pass
+    for name, note in (('V1.2', 'x'), ('1.3', 'x'), ('V1.3', '')):
+        try:
+            logic.publish(tmp_path, 'yuri', name, note)
+            raise AssertionError(f'published as {name!r}')
+        except ValueError:
+            pass
+    manifest = logic.publish(tmp_path, 'yuri', 'V1.3', 'Comment on the GSM priority')
+    assert manifest['base'] == 'V1.2' and 'radiologs_rca_engine.py' in manifest['changed'] and logic.draft(tmp_path) is None
+    items = {item['name']: item for item in logic.versions(tmp_path)}
+    assert items['V1.3']['on_server'] and not items['V1.3']['in_image'] and logic.latest(tmp_path) == 'V1.3'
+    assert (logic.version_dir(tmp_path, 'V1.3') / 'requirements.txt').is_file()
+    assert logic.version_files(tmp_path, 'V1.3')['VERSION'].strip() == 'V1.3'
+    files = {item['file']: item for item in logic.code_diff(tmp_path, 'V1.2', 'V1.3')}
+    assert set(files) == {'radiologs_rca_engine.py', 'VERSION'} and files['radiologs_rca_engine.py']['added'] == 1
+    assert any('# reviewed' in line for line in files['radiologs_rca_engine.py']['lines'])
+
+
+def test_the_results_of_two_versions_are_compared_on_the_days_processed(tmp_path):
+    stage2 = '''import argparse, csv, os
+p = argparse.ArgumentParser(); p.add_argument('--input'); p.add_argument('--config'); p.add_argument('--output-dir')
+a = p.parse_args()
+rows = list(csv.DictReader(open(a.input)))
+with open(os.path.join(a.output_dir, 'RCA_Summary.csv'), 'w', newline='') as h:
+    w = csv.writer(h); w.writerow(['JoinID', 'UE', 'Campaign', 'Final_RCA_Category', 'Final_RCA_Subcategory', 'RCA_Evidence'])
+    for r in rows: w.writerow([r['JoinID'], r['UE'], 'UK', 'UNKNOWN', SUB, 'x'])
+'''
+    for name, sub in (('V9.1', "''"), ('V9.2', "'No logfile matched' if ROW else ''")):
+        folder = logic.root(tmp_path) / 'versions' / name
+        (folder / 'files').mkdir(parents=True)
+        for script in logic.PIPELINE_SCRIPTS:
+            (folder / 'files' / script).write_text('print(1)\n')
+        (folder / 'files' / logic.STAGE2_SCRIPT).write_text(stage2.replace('SUB', sub.replace('ROW', "r['JoinID'] == '0x1'")))
+        (folder / 'manifest.json').write_text('{}')
+    day = tmp_path / 'OUTPUT' / 'days' / '2026-11-18'
+    day.mkdir(parents=True)
+    with (day / 'Consolidated_Dataset.csv').open('w', newline='') as handle:
+        csv.writer(handle).writerows([['JoinID', 'UE'], ['0x1', 'A'], ['0x2', 'A']])
+    assert logic.comparable_days(tmp_path / 'OUTPUT') == ['2026-11-18']
+    result = logic.compare_results(tmp_path, tmp_path / 'OUTPUT', tmp_path / 'rules.json', ['2026-11-18'], 'V9.1', 'V9.2', tmp_path / 'work')
+    assert (result['calls'], result['changed']) == (2, 1)
+    assert result['changes'][0]['join_id'] == '0x1' and result['changes'][0]['new'] == 'UNKNOWN · No logfile matched'
+    assert {(item['old'], item['new'], item['count']) for item in result['transitions']} == {
+        ('UNKNOWN', 'UNKNOWN · No logfile matched', 1), ('UNKNOWN', 'UNKNOWN', 1)}
+
+
+def test_the_page_shows_the_versions_and_only_editors_edit(client):
+    login(client)
+    page = client.get('/radiologs-rca/logic')
+    assert page.status_code == 200 and 'V1.1' in page.text and 'V1.2' in page.text and 'Start Draft' in page.text
+    assert 'radiologs_rca_engine.py' in client.get('/radiologs-rca/logic/files?version=V1.1').json()['files']
+    changes = client.get('/radiologs-rca/logic/diff?old=V1.1&new=V1.2').json()['files']
+    assert {item['file'] for item in changes} >= {'radiologs_rca_engine.py', 'VERSION'}
+    saved = client.post('/radiologs-rca/logic/settings', data={'editors': 'yuri, admin', 'github_repository': 'owner/repo',
+                                                               'github_base': '', 'github_token': ''}, follow_redirects=False)
+    assert saved.status_code == 303 and logic.stored(core.repository)['editors'] == ['admin', 'yuri']
+    client.post('/radiologs-rca/logic/settings', data={'editors': '', 'github_repository': 'owner/repo'}, follow_redirects=False)
+    login(client, 'admin', 'admin123')
+    assert client.get('/radiologs-rca/logic').status_code == 200
+    assert client.post('/radiologs-rca/logic/draft/start', data={'base': 'V1.2'}, follow_redirects=False).status_code == 403

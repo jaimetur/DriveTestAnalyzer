@@ -8,7 +8,8 @@
   },
   "pipeline": {
     "dir": "radiologs_rca",
-    "config": "radiologs_rca/radiologs_rca_config.json",
+    "version": "latest",
+    "config": "",
     "python": "",
     "rebuild_kmz": "auto",
     "merge_all_days": true

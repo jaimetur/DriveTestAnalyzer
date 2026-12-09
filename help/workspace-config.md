@@ -466,11 +466,39 @@ every setting of RadioLogs RCA is here.
   dataset of each campaign (the same datasets every time).
 - **RCA Rules** (in this server): the thresholds of `radiologs_rca_config.json` for this workspace; a new workspace starts
   from the rules of the package.
+- **RCA Logic Version** (in this server, in Settings): the version of the RCA logic the pipeline of the workspace runs
+  for the days processed from then on: **Latest** (the highest version, by default) or one of them (`V1.1`, Yuri's
+  version as he sent it; `V1.2`, which says why a call has no radio root cause, as its subcategory: *No logfile
+  matched*, *No radio measurements*, *RSRP not available*, *No radio rule matched*, *GSM not analysed*). The days
+  already processed keep theirs until processed again (**Process & Import Again**); the table of the days shows the
+  version of each.
 - **Days, Runs Of The Source and Runs Imported:** the state of each day (waiting for its CDR, not on the server yet,
   done, failed), the complete runs read and the runs imported, with their days, rows and matching NQ calls.
 - **Folders:** each workspace has its own folder, `radiologs-rca/<workspace id>/{CDR, LOGFILES, work, OUTPUT}` in the data
   folder of the server; only the logs of the day being processed are on the disk.
 - **Passwords:** each workspace keeps its own passwords (the download server and the database), stored encrypted with the key of this server, never shown; an empty field keeps the saved one, and a workspace without one does not sign in. A workspace using the download server of the RadioLogs RCA package got the password of the package saved in it once.
+
+### RCA Logic
+
+**RadioLogs RCA → RCA Logic** (the link at the top of the panel; admins, super-admins and the editors of the RCA logic)
+keeps every version of the RCA logic (Yuri's scripts: stage 1 reads the logs, stage 2 classifies), one folder per
+version (`src/modules/radiologs_rca/radiologs_rca/V1.1`, `V1.2`…). Versions are never changed: an edit is a new version.
+
+- **Versions:** each one with where it is (**Repository**: every deployment and new server has it; **This server only**:
+  published here, its pull request not merged yet), the version it was made from, its author, note and the workspaces
+  that run it. **Browse** shows its files, **Changes From …** its differences with the version before.
+- **Compare Two Versions:** **Code** shows what changed in the scripts, file by file; **Results On Days** runs stage 2
+  (the classification) of both versions again on days this workspace already processed (on what stage 1 kept of each
+  day, with the RCA rules of the workspace) and shows how many calls each version classifies differently, from what
+  to what, and the calls one by one. A change of stage 1 (how the logs are read) needs the days processed again.
+- **Edit** (the super-admins and the editors named in **Settings**): **Start Draft** copies a version; its files are
+  edited in the browser (line numbers, Python colours, Tab, Ctrl+S to save); **Validate** checks that every script
+  compiles and the pipeline starts; **Show Changes** compares it with its version; **Publish** makes it a new version
+  (`V1.3`…, with a note): it runs at once for the workspaces on **Latest**, and a pull request adding its folder is opened
+  on GitHub for approval; once merged, every deployment and new server brings it. **Discard Draft** drops it.
+- **Settings** (super-admins): the editors of the RCA logic, and the GitHub repository, base branch and token (a
+  fine-grained token with Contents and Pull requests, read and write, on that repository only; stored encrypted) of the
+  pull requests. Editing the logic runs its code on the server: name only people trusted with it.
 
 The settings and RCA rules are kept in the workspace, so they travel with its Full Workspace exports, transfers and
 backups; its passwords must be given again on another server. The first start of v0.12.9 with these settings gave the

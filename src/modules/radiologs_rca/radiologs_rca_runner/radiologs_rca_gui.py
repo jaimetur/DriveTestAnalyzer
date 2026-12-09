@@ -152,7 +152,9 @@ class App(tk.Tk):
         ttk.Separator(page).grid(row=self._row(page), column=0, columnspan=3, sticky='we', pady=10)
         ttk.Label(page, text='Pipeline', style='Head.TLabel').grid(row=self._row(page), column=0, sticky='w')
         self._entry(page, 'Pipeline folder', 'pipeline', 'dir', 'dir', 'The radiologs_rca folder (the RCA logic, maintained apart).')
-        self._entry(page, 'RCA rules file', 'pipeline', 'config', 'file')
+        self._entry(page, 'Logic version', 'pipeline', 'version', width=12,
+                    hint='latest (the highest), or a version of the pipeline folder: ' + ', '.join(S.logic_versions(S.resolve(self.settings, self.settings['pipeline']['dir']))) + '.')
+        self._entry(page, 'RCA rules file', 'pipeline', 'config', 'file', 'Empty: the radiologs_rca_config.json of the version run.')
         self._entry(page, 'Python of the pipeline', 'pipeline', 'python', 'file', 'Empty: the Python running this window.')
         self._combo(page, 'Rebuild KMZ from merged data', 'pipeline', 'rebuild_kmz', ('auto', 'always', 'never'))
         self._check(page, 'Keep OUTPUT/_MERGED with every day processed so far', 'pipeline', 'merge_all_days')
@@ -233,7 +235,7 @@ class App(tk.Tk):
         for child in self.rules_holder.winfo_children():
             child.destroy()
         self.rules.clear()
-        file = S.resolve(self.settings, self.settings['pipeline']['config'])
+        file = S.rules_path(self.settings)
         if not file.is_file():
             ttk.Label(self.rules_holder, text=f'Rules file not found: {file}').grid(row=0, column=0)
             return
@@ -326,7 +328,7 @@ class App(tk.Tk):
                 self.rules_config[section][key]['value'] = value
                 changed = True
         if changed:
-            file = S.resolve(settings, settings['pipeline']['config'])
+            file = S.rules_path(settings)
             tmp = file.with_suffix('.tmp')
             tmp.write_text(json.dumps(self.rules_config, indent=4, ensure_ascii=False) + '\n', encoding='utf-8')
             os.replace(tmp, file)

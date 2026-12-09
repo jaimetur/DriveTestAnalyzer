@@ -72,12 +72,14 @@ def days(local: dict[str, Any], imported: list[dict[str, Any]]) -> dict[str, Any
         out.append({'day': day, 'state': state, 'label': STATES[state][0], 'note': note, 'raw': row.get('message') or '',
                     'failed_calls': row.get('cdr_rows') or 0, 'matched': row.get('calls'), 'logs': row.get('logfiles') or 0,
                     'rca_rows': run.get('rca_rows') if run else None, 'layer3_rows': run.get('layer3_rows') if run else None,
+                    'version': (run.get('logic_version') or '') if run else '',
                     'imported_at': (run.get('imported_at') or '')[:16].replace('T', ' ') if run else ''})
     for day, run in imported_days.items():  # imported runs of days the pipeline of this server does not know (remote)
         if day not in seen:
             state = 'deleted' if run.get('status') == 'deleted' else 'imported'
             out.append({'day': day, 'state': state, 'label': STATES[state][0], 'note': '', 'raw': '',
                         'failed_calls': None, 'matched': None, 'logs': None, 'rca_rows': run.get('rca_rows'),
+                        'version': run.get('logic_version') or '',
                         'layer3_rows': run.get('layer3_rows'),
                         'imported_at': (run.get('imported_at') or '')[:16].replace('T', ' ')})
     out.sort(key=lambda item: item['day'], reverse=True)

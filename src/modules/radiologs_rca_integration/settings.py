@@ -35,7 +35,7 @@ SCHEDULES = ('watch', 'nightly', 'manual')
 ENCRYPT_MODES = ('mandatory', 'optional')
 DEFAULT_DAYS_BACK = 60
 # Fields the App Events may show (never a password).
-LOGGED_FIELDS = ('mode', 'poll_minutes', 'campaigns', 'rca', 'layer3', 'remote.host', 'remote.port', 'remote.database', 'remote.username',
+LOGGED_FIELDS = ('mode', 'poll_minutes', 'logic_version', 'campaigns', 'rca', 'layer3', 'remote.host', 'remote.port', 'remote.database', 'remote.username',
                  'remote.encrypt', 'download.enabled', 'download.protocol', 'download.host', 'download.ftp_port',
                  'download.sftp_port', 'download.username', 'download.remote_base',
                  'download.delete_logs_after_processing', 'download.only_failed_call_logs', 'schedule.mode',
@@ -45,6 +45,8 @@ IMPORTED_KEEP = 200
 DEFAULTS: dict[str, Any] = {'version': STATE_VERSION, 'enabled': True, 'poll_minutes': 15, 'folders': {'root': ''}}
 WORKSPACE_DEFAULTS: dict[str, Any] = {
     'mode': 'off', 'poll_minutes': 15, 'campaigns': [], 'rca': True, 'layer3': True,
+    # The version of the RCA logic its pipeline runs: latest (the highest one) or a version (V1.1, V1.2…).
+    'logic_version': 'latest',
     'remote': {
         'host': '', 'port': 1433, 'database': 'DT_RCA', 'username': 'dt-analyzer', 'password': '',
         'encrypt': 'mandatory', 'trust_server_certificate': True, 'login_timeout_s': 15,
@@ -208,6 +210,10 @@ def save_workspace_settings(task_repository: Any, config_dir: Path, form: dict[s
     campaigns = [item.strip() for item in re.split(r'[,;\n]', str(form.get('campaigns') or '')) if item.strip()]
     settings.update(campaigns=sorted(set(campaigns), key=str.casefold), rca=bool(form.get('rca')),
                     layer3=bool(form.get('layer3')))
+    logic_version = str(form.get('logic_version') or 'latest').strip()
+    if logic_version != 'latest' and not re.fullmatch(r'V\d+(\.\d+){1,3}', logic_version):
+        raise ValueError('Choose the version of the RCA logic (latest, V1.1, V1.2…).')
+    settings['logic_version'] = logic_version
     remote = settings['remote']
     remote.update(host=str(form.get('remote_host') or '').strip(), database=str(form.get('remote_database') or '').strip(),
                   username=str(form.get('remote_username') or '').strip(),

@@ -434,6 +434,35 @@ def test_workspaces_with_the_logs_rca_name_take_the_radiologs_rca_name(client, t
     assert source == 'RadioLogs RCA run 20261209-111844.csv'
 
 
+def test_radiologs_rca_categories_without_a_root_cause_map_to_indeterminate(client, tmp_path):
+    setup_calls(client, tmp_path)
+    # A workspace catalog from before: Indeterminate without the RadioLogs RCA keywords nor its three causes.
+    with core.repository.connection() as connection:
+        current = nq_catalog.stored_root_catalog(nq._read_root_catalog(connection))
+        for item in current['categories']:
+            if item['name'] == 'Indeterminate':
+                item['keywords'] = ['unclear', 'my word']
+        current['causes'] = [item for item in current['causes']
+                             if item['name'] not in {name for name, _category, _words in nq_catalog.RADIOLOGS_RCA_INDETERMINATE_CAUSES}]
+        nq._write_root_catalog(connection, nq_catalog.normalize_root_catalog(current))
+    core.repository.set_workspace_state(nq.ANALYSIS_CENTER_V59_STATE_KEY, '')
+    core.repository.set_workspace_state(nq.SCHEMA_STATE_KEY, '')
+    nq.ensure_nq_tables(core.repository)
+    with core.repository.connection() as connection:
+        catalog = nq_catalog.stored_root_catalog(nq._read_root_catalog(connection))
+    category = next(item for item in catalog['categories'] if item['name'] == 'Indeterminate')
+    assert category['keywords'][:2] == ['unclear', 'my word'] and 'other lte' in category['keywords'] and 'unknown' in category['keywords']
+    causes = {item['name']: item for item in catalog['causes']}
+    assert causes['No radio logs for the call']['category'] == 'Indeterminate'
+    # The values of the RadioLogs RCA map: V1.2 (with the reason) to a cause, V1.1 (no subcategory) to the category.
+    mapped = nq_rca.map_to_catalog('UNKNOWN', 'No logfile matched', catalog)
+    assert (mapped['category'], mapped['cause']) == ('Indeterminate', 'No radio logs for the call')
+    assert nq_rca.map_to_catalog('Other LTE', 'No radio rule matched', catalog)['cause'] == 'Radio OK: no radio cause found'
+    assert nq_rca.map_to_catalog('Other GSM', 'GSM not analysed', catalog)['cause'] == 'Not analysed (GSM/UMTS)'
+    assert nq_rca.map_to_catalog('Other NR', '', catalog)['category'] == 'Indeterminate'
+    assert nq_rca.map_to_catalog('DL Interference LTE', '', catalog)['category'] == 'Interference'
+
+
 def test_every_rule_gives_a_root_category_and_workspaces_get_its_categories(client, tmp_path):
     compiled = nq_dta_rca.compile_rules(nq_dta_rca.default_rules(), nq_catalog.normalize_root_catalog(nq_catalog.default_root_catalog()))
     assert all(entry['result']['category'] for entry in compiled), [entry['rule']['name'] for entry in compiled if not entry['result']['category']]

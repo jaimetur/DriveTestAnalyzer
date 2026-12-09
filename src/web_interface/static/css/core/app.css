@@ -6526,3 +6526,85 @@ body { padding-top: env(safe-area-inset-top, 0px); padding-right: env(safe-area-
 .rlrca-actions .rlrca-primary { background: #1f6f5c; border: 1px solid #1f6f5c; color: #fff; }
 .rlrca-actions .rlrca-primary:hover:not(:disabled) { background: #175847; }
 .rlrca-actions .rlrca-primary:disabled, .rlrca-actions .rlrca-danger:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* RadioLogs RCA → RCA Logic: versions, comparison and the editor of the files (a textarea over its highlighted text). */
+.rlogic-page .hero-panel .section-head { align-items: center; }
+.rlogic-back { font-weight: 700; text-decoration: none; }
+.rlogic-badge { display: inline-block; margin: 0.1rem 0.15rem; padding: 0.1rem 0.55rem; border-radius: 999px; font-size: 0.75rem; font-weight: 700;
+  background: #eef2f6; color: #33475b; border: 1px solid rgba(16, 49, 74, 0.15); text-decoration: none; white-space: nowrap; }
+.rlogic-latest { background: #e3f3ea; color: #1f6f45; border-color: rgba(31, 111, 69, 0.3); }
+.rlogic-image { background: #e8f0fa; color: #24538a; border-color: rgba(36, 83, 138, 0.3); }
+.rlogic-server { background: #fff4e0; color: #8a5a07; border-color: rgba(138, 90, 7, 0.3); }
+.rlogic-pr-open { background: #e3f3ea; color: #1f6f45; }
+.rlogic-pr-merged { background: #efe7fb; color: #5b2f9b; }
+.rlogic-pr-closed { background: #f6e3e1; color: #8f1d17; }
+.rlogic-actions { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.rlogic-actions form { display: contents; }
+.rlogic-page .admin-secondary-button { background: #eef2f6; border: 1px solid rgba(16, 49, 74, 0.22); color: #10314a; box-shadow: none; padding: 0.35rem 0.8rem; }
+.rlogic-page .admin-secondary-button:hover:not(:disabled) { background: #e1e8ef; }
+.rlogic-page .admin-service-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
+.rlogic-page .admin-service-actions form { display: contents; }
+.rlogic-page .rlogic-danger { background: #f8e5e3; border-color: rgba(158, 41, 51, 0.3); color: #7d2731; }
+.rlogic-compare-head { display: flex; flex-wrap: wrap; align-items: end; gap: 0.8rem; margin-bottom: 0.8rem; }
+.rlogic-compare-head label { display: grid; gap: 0.25rem; font-weight: 700; min-width: 10rem; }
+.rlogic-arrow { font-size: 1.4rem; padding-bottom: 0.4rem; }
+.rlogic-tabs { display: flex; gap: 0.4rem; margin-bottom: 0.8rem; border-bottom: 1px solid rgba(16, 49, 74, 0.12); }
+.rlogic-tabs button { background: none; color: #4b5d6e; border: 0; border-bottom: 3px solid transparent; border-radius: 0; box-shadow: none; padding: 0.5rem 0.9rem; font-weight: 700; }
+.rlogic-tabs button.is-active { color: #10314a; border-bottom-color: #1f6f5c; }
+.rlogic-diff-file { margin: 0.5rem 0; border: 1px solid rgba(16, 49, 74, 0.14); border-radius: 10px; background: #fff; }
+.rlogic-diff-file > summary { padding: 0.5rem 0.8rem; cursor: pointer; display: flex; align-items: center; gap: 0.5rem; }
+.rlogic-plus { color: #1f6f45; font-weight: 700; }
+.rlogic-minus { color: #9e2933; font-weight: 700; }
+.rlogic-diff { margin: 0; padding: 0.5rem 0; max-height: 32rem; overflow: auto; font: 0.8rem/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: #fbfcfd; }
+.rlogic-diff span { display: inline-block; min-width: 100%; padding: 0 0.8rem; white-space: pre; }
+.rlogic-line-add { background: #e6f6ec; color: #155d36; }
+.rlogic-line-del { background: #fbe9e7; color: #8f1d17; }
+.rlogic-line-hunk { background: #eef2f6; color: #4b5d6e; }
+.rlogic-days { display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0.6rem 0; max-height: 9rem; overflow: auto; }
+.rlogic-day, .rlogic-day-all { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.2rem 0.55rem; border: 1px solid rgba(16, 49, 74, 0.16); border-radius: 8px; background: #fff; font-size: 0.85rem; }
+.rlogic-day-all { font-weight: 700; }
+.rlogic-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: 0.6rem; margin: 0.8rem 0; }
+.rlogic-summary > div { display: grid; padding: 0.7rem 0.9rem; border-radius: 12px; border: 1px solid rgba(16, 49, 74, 0.14); border-left: 5px solid #2f6fb3; background: #f5f9fd; }
+.rlogic-summary > div.is-changed { border-left-color: #c98a12; background: #fdf8ee; }
+.rlogic-summary strong { font-size: 1.6rem; color: #10314a; }
+.rlogic-summary span { font-size: 0.8rem; font-weight: 700; color: #4b5d6e; text-transform: uppercase; letter-spacing: 0.04em; }
+.rlogic-draft-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.6rem; }
+.rlogic-start { display: flex; flex-wrap: wrap; align-items: end; gap: 0.7rem; margin-bottom: 0.8rem; }
+.rlogic-start label { display: grid; gap: 0.25rem; font-weight: 700; }
+.rlogic-checks { list-style: none; padding: 0; margin: 0.5rem 0; }
+.rlogic-checks li { padding: 0.2rem 0; }
+.rlogic-checks li.is-ok { color: #1f6f45; }
+.rlogic-checks li.is-bad { color: #8f1d17; font-weight: 700; }
+.rlogic-checks pre { white-space: pre-wrap; font-size: 0.78rem; color: #5b2a2a; background: #fbf2f1; padding: 0.4rem 0.6rem; border-radius: 6px; }
+.rlogic-browser { display: grid; grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr); gap: 0.8rem; margin-top: 0.8rem; }
+@media (max-width: 900px) { .rlogic-browser { grid-template-columns: minmax(0, 1fr); } }
+.rlogic-files { display: grid; align-content: start; gap: 0.5rem; }
+.rlogic-files label { display: grid; gap: 0.25rem; font-weight: 700; }
+.rlogic-files ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.15rem; max-height: 34rem; overflow: auto; }
+.rlogic-files li button { width: 100%; text-align: left; background: none; color: #10314a; border: 0; box-shadow: none; border-radius: 6px;
+  padding: 0.3rem 0.5rem; font: 0.82rem ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+.rlogic-files li button:hover { background: #eef2f6; }
+.rlogic-files li button.is-open { background: #10314a; color: #fff; }
+.rlogic-files li button.is-changed { font-weight: 700; }
+.rlogic-dot { color: #c98a12; }
+.rlogic-editor-wrap { min-width: 0; display: grid; gap: 0.4rem; }
+.rlogic-toolbar { display: flex; align-items: center; gap: 0.8rem; flex-wrap: wrap; }
+.rlogic-toolbar button { margin-left: auto; padding: 0.3rem 0.9rem; }
+.rlogic-editor { display: grid; grid-template-columns: auto minmax(0, 1fr); max-height: 70vh; overflow: auto; border: 1px solid rgba(16, 49, 74, 0.2);
+  border-radius: 10px; background: #fbfcfd; --rlogic-font: 0.82rem/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.rlogic-gutter { margin: 0; padding: 0.6rem 0.6rem 0.6rem 0.8rem; text-align: right; color: #9aa7b4; background: #f1f4f7; font: var(--rlogic-font);
+  user-select: none; border-right: 1px solid rgba(16, 49, 74, 0.1); position: sticky; left: 0; z-index: 1; }
+.rlogic-code { position: relative; min-width: 0; }
+.rlogic-highlight, .rlogic-code textarea { margin: 0; padding: 0.6rem 0.8rem; font: var(--rlogic-font); white-space: pre; tab-size: 4; letter-spacing: normal; word-spacing: normal; }
+.rlogic-highlight { color: #1d2b38; min-height: 20rem; }
+.rlogic-code textarea { position: absolute; inset: 0; width: 100%; height: 100%; resize: none; overflow: hidden; border: 0; outline: none;
+  background: transparent; color: transparent; caret-color: #10314a; box-shadow: none; border-radius: 0; }
+.rlogic-code textarea::selection { background: rgba(47, 111, 179, 0.25); color: transparent; }
+.rlogic-code textarea[readonly] { cursor: default; }
+.tok-keyword { color: #7a2fa0; font-weight: 600; }
+.tok-string { color: #1f6f45; }
+.tok-comment { color: #8a96a3; font-style: italic; }
+.tok-number { color: #b05a00; }
+.tok-decorator { color: #2f6fb3; }
+.tok-name { color: #24538a; font-weight: 700; }
+.rlogic-publish { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid rgba(16, 49, 74, 0.12); }
