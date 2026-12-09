@@ -207,7 +207,7 @@ The **NQ Prioritization & Queues** panel, below the NQ Hotspots, Clustered & Tim
 **Who takes each call**, above the queues: four views with their waiting calls per queue (*All · 342 (Voice 117 · Data 225)*), remembered on this browser: **All**, **Unassigned** (no team and no analyst), **My team** (calls without an analyst of your teams: their team, or that of their queue when they have none) and **Assigned to me**.
 
 - **Owner:** the analyst (bold), the team, or the team of its queue (italics) while it has none.
-- **Take** (editors, green) asks, then makes you the analyst of a call without one (of every waiting call of a hotspot without one); the calls take your team (your only team, or the one you choose; a user of no team leaves each call its team). A call another analyst took a moment before is left as it is, and a message names them.
+- **Take** (editors that are Analysts in [Analysts & Reviewers](#analysts-and-reviewers), green) asks, then makes you the analyst of a call without one (of every waiting call of a hotspot without one); the calls take your team (your only team, or the one you choose; a user of no team leaves each call its team). A call another analyst took a moment before is left as it is, and a message names them.
 - **Assign** (admins, purple) gives a call, or the waiting calls of a hotspot, a team and / or an analyst (a team with members offers only them; *Keep* leaves what each has, *No team* / *No analyst* removes it). For several, tick them in **Select** (**All** in its header ticks the rows listed; its tooltip tells how many) and **Assign** them from the bar above the queues. An assigned call keeps waiting, **Assigned**, until somebody attends it.
 
 **Scoring Impact** subpanel: the calls of each level, and the points lost in each KPI and environment.
@@ -971,6 +971,7 @@ Choosing only the analyst brings the call to their team (the first in the list w
 
 - **Default:** every user is both until it is changed here, also a user added later.
 - **Analyst lists:** the call, the bulk bar, the queues (Assign), the Analyst filter, the Status Rules and the Reporting filters offer only the analysts; a team with members offers only its members that are analysts.
+- **Take:** only analysts take calls of the queues; a user that is only Reviewer sees no Take button.
 - **Reviewer lists:** the call, the Reviewer filter, the Status Rules and the Reporting filters offer only the reviewers.
 - **People already in the calls** keep showing as their Analyst or Reviewer, and in the filters while they have calls.
 - **Table:** the users by first and last name (else username), a filter that finds either, and a check of each role; the check of a column header changes every user shown. **Save** applies it (App Events records the changes).

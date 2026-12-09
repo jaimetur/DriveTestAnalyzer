@@ -12223,6 +12223,7 @@ def install_non_qualified_calls_routes(core: Any) -> None:
                 'people_roles': nq_people_roles.load_roles(repository), 'user_names': user_names(),
                 'default_users': list(DEFAULT_USERS),
                 'user': {'username': user.username, 'can_edit': can_edit(user), 'can_moderate': can_moderate(user),
+                         'is_analyst': nq_people_roles.user_roles(nq_people_roles.load_roles(repository), user.username)['analyst'],
                          'can_configure_rule': can_configure_rule(user), 'can_configure': can_configure(user)},
                 'unassigned': UNASSIGNED, 'page_sizes': list(PAGE_SIZES),
                 'main_cities': list(repository.list_main_cities()),
@@ -12342,8 +12343,10 @@ def install_non_qualified_calls_routes(core: Any) -> None:
 
     @core.app.post('/api/non-qualified-calls/queues/take')
     def nq_queue_take(payload: QueueCallsPayload, user=Depends(editor_user)) -> JSONResponse:
-        """The user takes waiting calls of the queues as their analyst (ticket #122)."""
+        """The user takes waiting calls of the queues as their analyst (ticket #122): only an Analyst of Analysts & Reviewers."""
         repository = workspace_repository(user)
+        if not nq_people_roles.user_roles(nq_people_roles.load_roles(repository), user.username)['analyst']:
+            raise HTTPException(403, 'Only the users that are Analysts (NQ Analysis Configuration → Analysts & Reviewers) take calls.')
         result = translate(lambda: nq_prioritization.take_calls(repository, queue_call_keys(payload), user.username,
                                                                  set(workspace_users()), payload.team or None))
         log_action(repository, user, 'nq_queue_take', {

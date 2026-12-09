@@ -174,8 +174,15 @@ def test_analysts_and_reviewers_choose_who_each_list_offers(client):
     nq._merge_configuration(core.repository, {key: value for key, value in document.items() if key != 'people_roles'})
     assert nq.nq_people_roles.load_roles(core.repository) == {'both': {'analyst': False, 'reviewer': True}}
 
+    nq.nq_people_roles.store_roles(core.repository, roles)
     login(client, 'analyst', 'analyst123')
     assert client.put('/api/non-qualified-calls/people-roles', json={'roles': {}}).status_code == 403
+    assert client.get('/api/non-qualified-calls/state').json()['user']['is_analyst'] is True
+    # Only the analysts take calls of the queues.
+    login(client, 'reviewer', 'reviewer123')
+    assert client.get('/api/non-qualified-calls/state').json()['user']['is_analyst'] is False
+    taken = client.post('/api/non-qualified-calls/queues/take', json={'call_keys': ['any']})
+    assert taken.status_code == 403 and 'Analysts & Reviewers' in taken.json()['detail']
 
 
 def test_nq_calls_are_indexed_tracked_and_commented(client, tmp_path):

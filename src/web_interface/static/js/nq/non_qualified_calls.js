@@ -4379,7 +4379,8 @@
     const withClass = (element, className) => { element.classList.add(className); return element; };
     // Who has a waiting call (its analyst, else its team, else the team of its queue) and what the user can do with it:
     // Take it (editors, when it has no analyst) and select it to assign it (admins) — ticket #122.
-    const canTake = Boolean(state.user.can_edit);
+    // Take: editors that are Analysts (NQ Analysis Configuration → Analysts & Reviewers).
+    const canTake = Boolean(state.user.can_edit) && state.user.is_analyst !== false;
     const canAssign = Boolean(state.user.can_moderate);
     const statusColor = (name) => (state.options?.statuses || []).find((item) => item.name === name)?.color || '';
     // A call under analysis (tickets #172, #173) shows its NQ Call Status before its owner, in the colour of the status.
