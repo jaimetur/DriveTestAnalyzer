@@ -681,10 +681,14 @@ def _run(settings: dict[str, Any], ready: list[tuple[str, list[Path], dict[str, 
         info['warnings'] += [f'{day}: {text}' for text in result.get('warnings', [])]
         if result['status'] == 'done':
             info['days'].append(day)
-            if settings['download']['enabled'] and settings['download'].get('delete_logs_after_processing', True):
-                delete_downloaded_logs(settings, day)
         else:
             log.error('Day %s failed: %s', day, result.get('message'))
+            # The links of the day staged for the pipeline (the stage of a day processed well is removed by it).
+            shutil.rmtree(work_dir / 'stage' / day, ignore_errors=True)
+        # Done or failed, the downloaded logs of the day are deleted: a failed day is downloaded again when it is tried
+        # again, so the logs of failed days never fill the disk (a whole day is many GB).
+        if settings['download']['enabled'] and settings['download'].get('delete_logs_after_processing', True):
+            delete_downloaded_logs(settings, day)
         with state_db(work_dir) as db:
             db.execute("""INSERT INTO days (day, status, logs_sig, cdr_sig, config_sig, logfiles, cdr_rows, calls, last_run_id, message, updated_at)
                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(day) DO UPDATE SET status = excluded.status,
