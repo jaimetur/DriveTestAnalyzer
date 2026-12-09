@@ -2250,6 +2250,8 @@ SECTION_CACHE_DAYS = 7
 SECTION_CACHE_SECONDS = SECTION_CACHE_DAYS * 24 * 3600
 # Reports generated in advance (see install_bundle_report_template_routes): after this many seconds without users, those generated in the last
 # PREGENERATION_RECENT_DAYS days or on a schedule, each checked again at most every PREGENERATION_RECHECK_SECONDS.
+# The datasets left out of the identity of the sections: logs written in the background (see section_fingerprint).
+BACKGROUND_LOG_KINDS = frozenset({'l3_dt_logs', 'tma_logs'})
 PREGENERATION_IDLE_SECONDS = 120
 PREGENERATION_RECENT_DAYS = 45
 PREGENERATION_RECHECK_SECONDS = 600
@@ -2316,7 +2318,10 @@ def section_fingerprint(core: Any, repository: Any, definition: dict[str, Any], 
         'area': definition.get('area') or '',
         # The theme of the report colours every section that supports themes.
         'theme': definition.get('theme'),
-        'datasets': [dict(row) for row in repository.list_datasets()],
+        # (Not the logs written in the background, which no section reads as such: the Layer3 Logs of the RadioLogs RCA
+        # change every few minutes and the TMA Logs only add fields to the CDRs, which never make a report outdated.)
+        'datasets': [dict(row) for row in repository.list_datasets()
+                     if str(row['dataset_kind'] or '').casefold() not in BACKGROUND_LOG_KINDS],
         'operators': repository.list_operator_mapping_groups(), 'vendors': repository.list_vendor_mapping_groups(),
         'main_cities': list(repository.list_main_cities()),
     }
@@ -2329,6 +2334,7 @@ def section_fingerprint(core: Any, repository: Any, definition: dict[str, Any], 
     elif section['key'] == 'network_insights':
         inputs['analysis'] = core.network_insights_summary_key(generator.network_selection(section))
     elif section['key'] == 'non_qualified_calls':
+        # (With the RCA results the Layer3 Logs give its calls.)
         inputs['calls'] = _calls_signature(repository)
     elif section['key'] == 'dataset_analysis':
         # The CDRs its campaigns choose now (a newer campaign, or another Campaign Map, chooses others), and the Route

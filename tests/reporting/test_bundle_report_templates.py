@@ -1213,6 +1213,23 @@ def test_the_scoring_section_is_kept_while_its_inputs_stay_and_generated_again_w
     assert first != bundle_report_templates.section_fingerprint(core, core.repository, definition, scoring, None)
 
 
+def test_the_logs_written_in_the_background_never_make_a_section_outdated(client, monkeypatch):
+    # The Layer3 Logs of the RadioLogs RCA change every few minutes and the TMA Logs only add fields to the CDRs: a change
+    # of theirs keeps every section (they generated the reports again and again while nobody used the application);
+    # a change of a CDR does not.
+    login(client)
+    definition = bundle_report_templates.normalize_definition({})
+    scoring = next(section for section in definition['sections'] if section['key'] == 'scoring')
+    rows = [{'id': 1, 'dataset_kind': 'data', 'processed_at': 'a'}, {'id': 2, 'dataset_kind': 'l3_dt_logs', 'processed_at': 'a'},
+            {'id': 3, 'dataset_kind': 'tma_logs', 'processed_at': 'a'}]
+    monkeypatch.setattr(core.repository, 'list_datasets', lambda: [dict(row) for row in rows])
+    before = bundle_report_templates.section_fingerprint(core, core.repository, definition, scoring, None)
+    rows[1]['processed_at'] = rows[2]['processed_at'] = 'b'
+    assert bundle_report_templates.section_fingerprint(core, core.repository, definition, scoring, None) == before
+    rows[0]['processed_at'] = 'b'
+    assert bundle_report_templates.section_fingerprint(core, core.repository, definition, scoring, None) != before
+
+
 def test_a_section_is_generated_again_only_when_the_code_it_ran_changes(client, monkeypatch, tmp_path):
     login(client)
     definition = bundle_report_templates.normalize_definition({})
