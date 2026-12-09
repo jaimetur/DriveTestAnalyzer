@@ -58,8 +58,8 @@ SOURCE_LABELS = {
 EVENT_SOURCES = ('AMF', 'SMF')
 RECORDS_VERSION = 2
 EVENTS_VERSION = 1
-# The version of the TMA fields written in the CDRs (their names and how they are made).
-FIELDS_VERSION = 2
+# The version of the TMA fields written in the CDRs (their names and how they are made; 3: the Voice and Speech calls).
+FIELDS_VERSION = 3
 COLUMN_PREFIX = 'TMA_'
 JOIN_COLUMN = 'JOIN_ID'
 KEY_COLUMN = '__join_key'

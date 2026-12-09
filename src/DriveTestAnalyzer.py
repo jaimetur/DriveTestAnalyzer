@@ -3038,6 +3038,8 @@ def activate_workspace(workspace_id: str, *, initialize: bool = True) -> Workspa
                 # columnar store.
                 queue_scoring_history(repository)
                 queue_cdr_store(repository)
+                # The TMA fields a restart left unwritten in its CDRs go on at once, not only once the users are gone.
+                Thread(target=_resume_tma_logs_fill, args=(repository,), daemon=True, name='tma-logs-fill-resume').start()
                 try:
                     initialized_inode = database_path.stat().st_ino
                 except OSError:
@@ -4657,6 +4659,15 @@ def queue_map_area_fill(task_repository: Repository) -> None:
                    APP_SHUTTING_DOWN.is_set)
     except RuntimeError:  # The scheduler is shutting down.
         pass
+
+
+def _resume_tma_logs_fill(task_repository: Repository) -> None:
+    """Queue the writing of the TMA fields when some CDR has not the fields of the current TMA Logs (after a restart)."""
+    try:
+        if tma_logs.stale_datasets(task_repository):
+            queue_tma_logs_fill(task_repository)
+    except Exception as exc:  # noqa: BLE001 - the idle task tries again
+        task_repository.try_add_log('system', 'tma_logs_fill_failed', json.dumps({'file': '', 'error': str(exc)}, ensure_ascii=False))
 
 
 def queue_tma_logs_fill(task_repository: Repository) -> None:
