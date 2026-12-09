@@ -161,11 +161,11 @@
     </div>
   </details>
 
-  {% if user.role == 'super-admin' %}
+  {% if user.role in ['admin', 'super-admin'] %}
   <details id="settings" class="panel collapsible-panel" data-panel-state-key="radiologs-rca-logic:settings">
     <summary class="collapsible-summary"><div><p class="eyebrow">Settings</p><h2>Access To RCA Logic</h2></div><span class="collapse-chip">Collapse</span></summary>
     <div class="collapsible-panel-body">
-      <p class="table-help"><strong>Edit</strong>: create, validate, dry-run and publish versions. <strong>View</strong>: see the versions and compare them. Who has access finds RadioLogs RCA Logic in the Config menu, whatever their role. The super-admins always edit; the admins view unless you change it. Editing the logic runs its code on this server: give it only to people you trust.</p>
+      <p class="table-help"><strong>Edit</strong>: create, validate, dry-run and publish versions. <strong>View</strong>: see the versions and compare them. Who has access finds RadioLogs RCA Logic in the Config menu, whatever their role. The super-admins always edit; the admins view unless a super-admin changes it. You change the access of the users of a lower role than yours only. Editing the logic runs its code on this server: give it only to people you trust.</p>
       <form method="post" action="/radiologs-rca/logic/settings" class="rlogic-access" autocomplete="off">
         <div class="table-wrap"><table class="data-table">
           <thead><tr><th>User</th><th>Role</th><th>Access</th><th>Why</th></tr></thead>
@@ -174,7 +174,7 @@
             <tr>
               <td><strong>{{ person.name }}</strong>{% if person.name|lower != person.username|lower %} <span class="table-help">({{ person.username }})</span>{% endif %}</td>
               <td>{{ person.role }}</td>
-              <td>{% if person.fixed %}<span class="rlogic-badge rlogic-latest">Edit</span>{% else %}
+              <td>{% if person.fixed %}<span class="rlogic-badge {{ 'rlogic-latest' if person.level == 'edit' else 'rlogic-image' }}" title="Only a user of a higher role changes it">{{ 'Edit' if person.level == 'edit' else 'View' }}</span>{% else %}
                 <select name="access__{{ person.username }}" class="rlogic-level" aria-label="Access of {{ person.name }}">
                   <option value="edit" {% if person.level == 'edit' %}selected{% endif %}>Edit</option>
                   <option value="view" {% if person.level == 'view' %}selected{% endif %}>View</option>

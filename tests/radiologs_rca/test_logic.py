@@ -199,3 +199,43 @@ def test_validate_finds_a_name_nothing_defines_and_the_dry_run_compares_the_new_
     # The dry run reads the new version being edited as "draft".
     assert logic.version_dir(tmp_path, 'draft') == logic.draft_dir(tmp_path)
     assert logic.version_files(tmp_path, 'draft')['VERSION'].strip() == 'V1.3'
+
+
+def test_a_user_with_access_to_the_rca_logic_sees_the_radiologs_rca_panel_but_not_its_settings(client):
+    core.repository.create_user('yuri3', 'secret123', 'user-editor')
+    user_id = next(int(row['id']) for row in core.repository.list_users() if row['username'] == 'yuri3')
+    core.repository.set_user_workspace_access(user_id, [core.active_workspace.id])
+    login(client, 'yuri3', 'secret123')
+    page = client.get('/workspace-config').text
+    assert 'id="radiologs-rca"' not in page
+    logic.save_access(core.repository, {'yuri3': 'edit'})
+    page = client.get('/workspace-config').text
+    assert 'id="radiologs-rca"' in page and 'Open RCA Logic Editor' in page and 'href="/workspace-config#radiologs-rca"' in page
+    assert 'action="/workspace-config/radiologs-rca/save"' not in page and 'data-radiologs-rca-results="technical"' not in page
+    assert client.get('/workspace-config/radiologs-rca/overview').status_code == 200
+    assert client.post('/workspace-config/radiologs-rca/days', data={'action': 'delete', 'days': ['2026-11-18']},
+                       follow_redirects=False).status_code == 403
+
+
+def test_nobody_changes_the_access_of_a_user_of_their_role_or_a_higher_one(client):
+    core.repository.create_user('admin2', 'secret123', 'admin')
+    core.repository.create_user('editor2', 'secret123', 'user-editor')
+    assert logic.can_manage('super-admin', 'admin') and logic.can_manage('admin', 'user-editor')
+    assert not logic.can_manage('admin', 'admin') and not logic.can_manage('admin', 'super-admin')
+    assert not logic.can_manage('super-admin', 'super-admin') and not logic.can_manage('user-editor', 'user-viewer')
+    login(client, 'admin', 'admin123')
+    # An admin takes away another admin, gives a super-admin nothing, and gives a user-editor Edit: only the last counts.
+    client.post('/radiologs-rca/logic/settings', data={'access__admin2': 'none', 'access__super': 'none',
+                                                       'add_user': 'editor2', 'add_level': 'edit'}, follow_redirects=False)
+    assert logic.stored(core.repository)['access'] == {'editor2': 'edit'}
+    client.post('/radiologs-rca/logic/settings', data={'add_user': 'admin2', 'add_level': 'edit'}, follow_redirects=False)
+    assert logic.stored(core.repository)['access'] == {'editor2': 'edit'}
+    rows = {item['username']: item for item in core.radiologs_rca_logic_access('admin')['rows']}
+    assert rows['admin2']['fixed'] and rows['super']['fixed'] and not rows['editor2']['fixed']
+    assert all(item['role'] in ('user-editor', 'user-viewer') for item in core.radiologs_rca_logic_access('admin')['others'])
+    # A user-editor, even an editor of the RCA logic, changes no access.
+    login(client, 'editor2', 'secret123')
+    assert client.post('/radiologs-rca/logic/settings', data={'access__admin': 'none'}, follow_redirects=False).status_code == 403
+    login(client)
+    client.post('/radiologs-rca/logic/settings', data={'access__admin2': 'edit', 'access__editor2': 'none'}, follow_redirects=False)
+    assert logic.stored(core.repository)['access'] == {'admin2': 'edit'}

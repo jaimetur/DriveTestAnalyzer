@@ -500,7 +500,7 @@ version (`src/modules/radiologs_rca/radiologs_rca/V1.1`, `V1.2`…). Versions ar
   the server, in its data (with its backups). **Download** gives a version as a ZIP and **Import A Version** adds one,
   to take it to another server; `tools/sync_radiologs_rca_versions.sh` (run by the developers) brings the versions of
   the server into the repository, so the next deployments have them in the package. The server never writes to GitHub.
-- **Access To RCA Logic** (super-admins): each user with access and theirs, changed or taken away in place: **Edit**
+- **Access To RCA Logic** (admins and super-admins, each only for the users of a lower role than theirs: an admin for the user-editors and user-viewers, a super-admin also for the admins; nobody for the super-admins, who always edit): each user with access and theirs, changed or taken away in place: **Edit**
   (create, validate, dry-run and publish versions) or **View** (see the versions and compare them); **Add A User** gives
   it to another user, whatever their role (they find **RadioLogs RCA Logic** in their Config menu). The super-admins
   always edit; the admins view unless given another access. Editing the logic runs its code on the server: give it

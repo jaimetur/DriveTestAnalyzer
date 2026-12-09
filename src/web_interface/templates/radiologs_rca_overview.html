@@ -1,5 +1,7 @@
 {# RadioLogs RCA of the active workspace: its days at a glance (rendered in Workspace Config and again by /workspace-config/radiologs-rca/overview). #}
 {% set ov = workspace_radiologs_rca_overview %}
+{# The admins choose days to process or delete again; the others only see them. #}
+{% set rl_manage = user is defined and user and user.role in ['admin', 'super-admin'] %}
       {% if ov and ov.days %}
       <section class="rlrca-overview" aria-label="RadioLogs RCA days">
         <div class="rlrca-tiles">
@@ -13,15 +15,17 @@
         </div>
         <div class="rlrca-legend">{% for state in ['imported', 'processed', 'running', 'failed', 'waiting', 'deleted'] %}<span class="rlrca-{{ state }}"><span class="rlrca-swatch"></span>{{ ov.states[state][0] }}</span>{% endfor %}</div>
         <form method="post" action="/workspace-config/radiologs-rca/days" data-rlrca-days-form>
+        {% if rl_manage %}
         <div class="rlrca-actions">
           <span class="table-help" data-rlrca-selected>Choose days in the table (or click them above) to:</span>
           <button type="submit" name="action" value="again" class="rlrca-primary" disabled data-rlrca-action title="A day with a result of the pipeline gets it imported again now; a day without one (failed, waiting) is downloaded, processed and imported again.">Process &amp; Import Again</button>
           <button type="submit" name="action" value="delete" class="admin-secondary-button rlrca-danger" disabled data-rlrca-action data-rlrca-confirm="Delete the RadioLogs RCA results and the Layer3 Logs imported for the chosen days? They are not imported again by themselves (Process & Import Again brings them back)." title="Take their RadioLogs RCA results and Layer3 Logs out of this workspace.">Delete Imported Data</button>
         </div>
+        {% endif %}
         <div class="table-wrap"><table class="data-table rlrca-table">
-          <thead><tr><th><input type="checkbox" data-rlrca-all aria-label="Choose every day"></th><th>Day</th><th>Result</th><th title="Calls and tests of the CDRs of the day that are not Completed (Voice: Failed, Dropped; Data: Failed, Cutoff), which the pipeline analyses.">NQ Calls</th><th title="NQ calls of the day found in the downloaded logs (.sqc): those with an analysis of their radio.">Found In Logs</th><th title="RadioLogs RCA results imported into Non-Qualified Calls (by JOIN_ID).">RadioLogs RCA Results</th><th title="Rows of the day imported into the Layer3 Logs datasets.">Layer3 Rows</th><th title="The version of the RCA logic that processed the day (imported).">Version</th><th>Note</th></tr></thead>
+          <thead><tr>{% if rl_manage %}<th><input type="checkbox" data-rlrca-all aria-label="Choose every day"></th>{% endif %}<th>Day</th><th>Result</th><th title="Calls and tests of the CDRs of the day that are not Completed (Voice: Failed, Dropped; Data: Failed, Cutoff), which the pipeline analyses.">NQ Calls</th><th title="NQ calls of the day found in the downloaded logs (.sqc): those with an analysis of their radio.">Found In Logs</th><th title="RadioLogs RCA results imported into Non-Qualified Calls (by JOIN_ID).">RadioLogs RCA Results</th><th title="Rows of the day imported into the Layer3 Logs datasets.">Layer3 Rows</th><th title="The version of the RCA logic that processed the day (imported).">Version</th><th>Note</th></tr></thead>
           <tbody>{% for d in ov.days %}<tr class="rlrca-row-{{ d.state }}">
-            <td><input type="checkbox" name="days" value="{{ d.day }}" data-rlrca-day aria-label="Choose {{ d.day }}"></td>
+            {% if rl_manage %}<td><input type="checkbox" name="days" value="{{ d.day }}" data-rlrca-day aria-label="Choose {{ d.day }}"></td>{% endif %}
             <td><strong>{{ d.day }}</strong></td>
             <td><span class="rlrca-badge rlrca-{{ d.state }}">{{ d.label }}</span></td>
             <td>{{ d.failed_calls if d.failed_calls is not none else '–' }}</td>

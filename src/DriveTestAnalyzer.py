@@ -26449,9 +26449,9 @@ def radiologs_rca_compare_paths() -> dict[str, Any]:
     return {'paths': paths, 'days': logic.comparable_days(paths['output'])}
 
 
-def radiologs_rca_logic_access() -> dict[str, list[dict[str, Any]]]:
-    """The users with access to the RCA Logic page (their level, and whether it can be changed: not for super-admins), and
-    the users without one, who can be given one."""
+def radiologs_rca_logic_access(manager_role: str = 'super-admin') -> dict[str, list[dict[str, Any]]]:
+    """The users with access to the RCA Logic page (their level, and whether the manager can change it: only for users of a
+    lower role than the manager's), and the users without one the manager can give one to."""
     from src.modules.radiologs_rca_integration import logic
 
     names = {entry['username'].casefold(): entry['name'] for entry in user_choices()}
@@ -26463,9 +26463,12 @@ def radiologs_rca_logic_access() -> dict[str, list[dict[str, Any]]]:
         username, role = str(row['username']), str(row['role'])
         level = logic.access_level(SimpleNamespace(username=username, role=role), repository)
         entry = {'username': username, 'name': names.get(username.casefold(), username), 'role': role, 'level': level,
-                 'fixed': role == 'super-admin',
+                 'fixed': not logic.can_manage(manager_role, role),
                  'why': 'Super-admin' if role == 'super-admin' else 'Given' if username.casefold() in chosen else 'Admin'}
-        (rows if level != 'none' else others).append(entry)
+        if level != 'none':
+            rows.append(entry)
+        elif not entry['fixed']:
+            others.append(entry)
     order = {'edit': 0, 'view': 1}
     return {'rows': sorted(rows, key=lambda item: (order.get(item['level'], 2), item['name'].casefold())),
             'others': sorted(others, key=lambda item: item['name'].casefold())}
@@ -26490,7 +26493,7 @@ def radiologs_rca_logic_page(request: Request, user: SessionUser = Depends(radio
         'user': user, 'versions': items, 'used_by': used, 'can_edit': logic.can_edit(user, repository),
         'draft': current, 'draft_files': sorted(current['files'], key=str.casefold) if current else [],
         'editors': state['editors'], 'editor_choices': user_choices() if user.role == 'super-admin' else [],
-        'logic_access': radiologs_rca_logic_access() if user.role == 'super-admin' else {'rows': [], 'others': []},
+        'logic_access': radiologs_rca_logic_access(user.role) if user.role in {'admin', 'super-admin'} else {'rows': [], 'others': []},
         'compare_days': compare.get('days', []),
         'next_name': logic.next_name(application_data_dir),
         'notice': request.query_params.get('notice') or None, 'error': request.query_params.get('error') or None})
@@ -26706,8 +26709,9 @@ def radiologs_rca_logic_compare_status(user: SessionUser = Depends(radiologs_rca
 
 
 @app.post('/radiologs-rca/logic/settings')
-async def radiologs_rca_logic_settings(request: Request, user: SessionUser = Depends(super_admin_user)) -> RedirectResponse:
-    """The access of each user to the RCA Logic page (edit, view or none) and a user added (super-admins)."""
+async def radiologs_rca_logic_settings(request: Request, user: SessionUser = Depends(admin_user)) -> RedirectResponse:
+    """The access of each user to the RCA Logic page (edit, view or none) and a user added: admins and super-admins, each
+    only for users of a lower role than theirs (an admin never changes an admin or a super-admin)."""
     from src.modules.radiologs_rca_integration import logic
 
     form = await request.form()
@@ -26717,14 +26721,15 @@ async def radiologs_rca_logic_settings(request: Request, user: SessionUser = Dep
         if key.startswith('access__') and str(value) in logic.ACCESS_LEVELS:
             name = key[len('access__'):]
             row = users.get(name.casefold())
-            if row is None or str(row['role']) == 'super-admin':
+            if row is None or not logic.can_manage(user.role, str(row['role'])):
                 continue
             default = 'view' if str(row['role']) == 'admin' else 'none'
             access.pop(next((item for item in access if item.casefold() == name.casefold()), name), None)
             if str(value) != default:
                 access[str(row['username'])] = str(value)
     added = str(form.get('add_user') or '')
-    if added and added.casefold() in users and str(form.get('add_level') or '') in ('edit', 'view'):
+    if added and added.casefold() in users and str(form.get('add_level') or '') in ('edit', 'view') \
+            and logic.can_manage(user.role, str(users[added.casefold()]['role'])):
         access[str(users[added.casefold()]['username'])] = str(form['add_level'])
     saved = logic.save_access(repository, access)
     repository.try_add_log(user.username, 'radiologs_rca_logic_access', json.dumps(saved, ensure_ascii=False))
@@ -26898,7 +26903,7 @@ def import_workspace_radiologs_rca(user: SessionUser = Depends(admin_user)) -> R
 
 
 @app.get('/workspace-config/radiologs-rca/overview', response_class=HTMLResponse)
-def workspace_radiologs_rca_overview(request: Request, user: SessionUser = Depends(admin_user)) -> HTMLResponse:
+def workspace_radiologs_rca_overview(request: Request, user: SessionUser = Depends(radiologs_rca_logic_viewer)) -> HTMLResponse:
     """The days of RadioLogs RCA of the active workspace at a glance, fetched again by Workspace Config every few seconds."""
     from src.modules.radiologs_rca_integration import local_runner, overview
     from src.modules.radiologs_rca_integration import settings as radiologs_rca_settings
@@ -26909,7 +26914,7 @@ def workspace_radiologs_rca_overview(request: Request, user: SessionUser = Depen
     paths = local_runner.folders(application_data_dir, radiologs_rca_settings.stored(repository), active_workspace.id)
     local_status = local_runner.status(paths) if view['mode'] == 'local' else {}
     data = overview.days(local_status, radiologs_rca_settings.imported_runs(repository))
-    response = templates.TemplateResponse(request, 'radiologs_rca_overview.html', {'workspace_radiologs_rca_overview': data})
+    response = templates.TemplateResponse(request, 'radiologs_rca_overview.html', {'workspace_radiologs_rca_overview': data, 'user': user})
     response.headers['Cache-Control'] = 'no-store'
     return response
 

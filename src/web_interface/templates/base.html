@@ -18,13 +18,14 @@
     ('auto-calculated-fields', 'Auto-calculated Fields', false, 'function'),
     ('scoring-gap-analysis-setup', 'Scoring & GAP Analysis Setup', false, 'sliders'),
     ('scoring-export-panels', 'Scoring Export Panels', false, 'presentation'),
-    ('assistant-glossary', 'AI Assistant Glossary', false, 'sparkle')] + ([('smart-orchestrator', 'Smart Orchestrator', false, 'link'), ('radiologs-rca', 'RadioLogs RCA', false, 'search')] if user is defined and user and user.role in ['admin', 'super-admin'] else [])),
+    ('assistant-glossary', 'AI Assistant Glossary', false, 'sparkle')] + ([('smart-orchestrator', 'Smart Orchestrator', false, 'link')] if user is defined and user and user.role in ['admin', 'super-admin'] else [])
+    + ([('radiologs-rca', 'RadioLogs RCA', false, 'search')] if user is defined and user and (user.role in ['admin', 'super-admin'] or radiologs_rca_logic_editor) else [])),
 ] -%}
 {#- The page of the RCA logic of RadioLogs RCA: for the admins and the editors of the RCA logic (whatever their role). The
     configuration pages each user sees: those of the configuration roles, and that one. -#}
 {%- set rca_logic_page = ('/radiologs-rca/logic', 'RadioLogs RCA Logic', [('versions', 'Versions', false, 'book'),
     ('editor', 'Edit The RCA Logic', false, 'function'), ('compare', 'Compare Two Versions', false, 'search')]
-    + ([('settings', 'Access', false, 'sliders')] if user is defined and user and user.role == 'super-admin' else [])) -%}
+    + ([('settings', 'Access', false, 'sliders')] if user is defined and user and user.role in ['admin', 'super-admin'] else [])) -%}
 {%- set shown_config_pages = (config_pages if user is defined and user and user.role in ['user-editor', 'admin', 'super-admin'] else [])
     + ([rca_logic_page] if user is defined and user and (user.role in ['admin', 'super-admin'] or radiologs_rca_logic_editor) else []) -%}
 {#- Every module of the application with its sections and their parts, the module of the page open: the Modules & Sections

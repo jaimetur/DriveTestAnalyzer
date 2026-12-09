@@ -88,6 +88,17 @@ def save_state(repository: Any, state: dict[str, Any]) -> None:
     repository.set_application_state(STATE_KEY, json.dumps(state))
 
 
+ROLE_RANK = {'user-viewer': 0, 'user-editor': 1, 'admin': 2, 'super-admin': 3}
+
+
+def can_manage(manager_role: str, target_role: str) -> bool:
+    """Whether a user of a role may give, change or take away the access of a user of another role: only of a lower role
+    (an admin manages the user-editors and user-viewers, a super-admin also the admins; nobody the super-admins, who always
+    edit)."""
+    return ROLE_RANK.get(manager_role, -1) >= ROLE_RANK['admin'] and \
+        ROLE_RANK.get(target_role, 0) < ROLE_RANK.get(manager_role, -1) and target_role != 'super-admin'
+
+
 def access_level(user: Any, repository: Any) -> str:
     """edit, view or none for a user (an account with its username and role)."""
     role = str(getattr(user, 'role', '') or '')
