@@ -1206,7 +1206,8 @@ def stale_datasets(repository: Any) -> list[tuple[int, str]]:
         fill = fills.get(dataset_id)
         if fill is None and not any_ready:
             continue
-        if fill is None or fill['version'] != version or fill['cdr_revision'] != cdr['revision']:
+        if (fill is None or fill['version'] != version or fill['cdr_revision'] != cdr['revision']
+                or cdr_store.enrichment_in_copy_only(repository.db_path, cdr['kind'], dataset_id, SIDE_SOURCE, COLUMN_PREFIX)):
             stale.append((dataset_id, cdr['kind']))
     return sorted(stale, reverse=True)
 
@@ -1325,7 +1326,8 @@ def fill_dataset(repository: Any, dataset_id: int, kind: str, should_stop: Calla
                               .encode()).hexdigest()
         digest_path = path.with_suffix('.digest')
         unchanged = (set(existing) == set(fields) and digest_path.is_file()
-                     and digest_path.read_text(encoding='utf-8').strip() == digest)
+                     and digest_path.read_text(encoding='utf-8').strip() == digest
+                     and SIDE_SOURCE in cdr_store.side_sources(repository.db_path, cdr['kind'], dataset_id))
         if not unchanged:
             with duckdb.connect() as duck:
                 duck.register('fields', matched_frame)

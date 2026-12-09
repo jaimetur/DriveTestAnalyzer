@@ -620,6 +620,7 @@ def stale_datasets(repository: Any) -> list[tuple[int, str]]:
             # No CA Appendix and never filled: nothing to write or remove.
             continue
         if (fill is None or fill['version'] != version or fill['cdr_revision'] != cdr['revision']
+                or cdr_store.enrichment_in_copy_only(repository.db_path, cdr['kind'], dataset_id, 'ca', COLUMN_PREFIX)
                 or (int(fill['matched'] or 0) > 0 and not any(is_ca_field(column) for column in
                                                               repository.list_dataset_row_columns(dataset_id)))):
             stale.append((dataset_id, cdr['kind']))

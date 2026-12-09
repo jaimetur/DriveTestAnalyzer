@@ -1144,8 +1144,11 @@ def test_enrichment_fields_go_in_side_files_and_read_as_columns_without_rewritin
     revision = cdr_store.read_raw_manifest(manifest_path)['revision']
     parts = sorted(path.stat().st_mtime_ns for path in cdr_store.cdr_folder(root, 'data', data).glob('*.parquet'))
 
+    # (Its source writes them again, in its side file.)
+    assert cdr_store.enrichment_in_copy_only(core.repository.db_path, 'data', data, 'tma', 'TMA_')
     existing = [column for column in core.repository.list_dataset_row_columns(data) if column.startswith('TMA_')]
     assert cdr_store.write_enrichment(core.repository, data, 'tma', existing, keyed(['TMA_Node']))
+    assert not cdr_store.enrichment_in_copy_only(core.repository.db_path, 'data', data, 'tma', 'TMA_')
     # Only the field that no longer exists left the copy; the other stays in it, read from the side file.
     raw = {item[0] for item in cdr_store.read_raw_manifest(manifest_path)['columns']}
     assert 'TMA_Count' not in raw and 'TMA_Node' in raw

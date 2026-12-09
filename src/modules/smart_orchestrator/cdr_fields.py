@@ -168,7 +168,8 @@ def stale_datasets(repository: Any) -> list[int]:
         fill = fills.get(dataset_id)
         if fill is None and not datasets:
             continue
-        if fill is None or fill['version'] != version or fill['cdr_revision'] != cdr['revision']:
+        if (fill is None or fill['version'] != version or fill['cdr_revision'] != cdr['revision']
+                or cdr_store.enrichment_in_copy_only(repository.db_path, 'data', dataset_id, 'so', PREFIX)):
             stale.append(dataset_id)
     return sorted(stale, reverse=True)
 

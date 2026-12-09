@@ -1487,6 +1487,16 @@ def write_enrichment(repository: Any, dataset_id: int, source: str, existing: An
     return not legacy or change_copy_columns(repository, dataset_id, drop=legacy, should_stop=should_stop)
 
 
+def enrichment_in_copy_only(database_path: Any, kind: str, dataset_id: int, source: str, prefix: str) -> bool:
+    """Whether the copy of a CDR still holds fields of an enrichment source written in it before the side files, without
+    their side file: its source writes them again (in the side file, never rewriting the copy)."""
+    root = store_root(database_path)
+    raw = read_raw_manifest(manifest_file(root, kind, int(dataset_id))) or {}
+    if not any(str(item[0]).startswith(prefix) for item in raw.get('columns') or []):
+        return False
+    return source not in side_sources(database_path, kind, int(dataset_id))
+
+
 def _ready_cdrs_of(database_path: Any) -> dict[int, dict[str, Any]]:
     with closing(sqlite3.connect(database_path, timeout=30)) as connection, connection:
         return _ready_cdrs(connection, ready_only=False)
