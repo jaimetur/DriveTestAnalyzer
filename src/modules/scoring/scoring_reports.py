@@ -57,16 +57,19 @@ _OPTION_DEFAULTS = {
     'geographical_areas': {'chart': True, 'cards': True, 'ranking': True, 'versus': True},
     # The Scoring Trends: the scoring trend and the National & Geographical Areas Trends.
     'trends': {'trend': True, 'areas': True},
-    'gap': {'all_operators': True, 'individual': True, 'parts': True, 'profile': True, 'core_nodes': True},
+    'gap': {'all_operators': True, 'individual': True, 'parts': True, 'profile': True},
     'points': {'stake': True, 'kpis': True, 'map': True, 'postal_map': True, 'vendors': True, 'site_types': True,
                'ran_vendors': True, 'site_classes': True, 'sites': True, 'stretches': True},
     # The NNS Break-down ranks (an optional step: only for a Saved Scoring with it).
     'nns': {'ranks': True},
+    # The GAP by Core Node (an optional step: only for a Saved Scoring with it on).
+    'core_nodes': {'nodes': True},
 }
 # Options of configurations saved before that are now in another group: the location cards and the scoring trend were
 # Scoring Charts and the Points Lost Map was GAP Analysis.
 _MOVED_OPTIONS = {('geographical_areas', 'cards'): ('charts', 'location_cards'), ('points', 'map'): ('gap', 'points_loss_map'),
-                  ('points', 'kpis'): ('gap', 'profile'), ('trends', 'trend'): ('charts', 'trend')}
+                  ('points', 'kpis'): ('gap', 'profile'), ('trends', 'trend'): ('charts', 'trend'),
+                  ('core_nodes', 'nodes'): ('gap', 'core_nodes')}
 # Groups of configurations saved before with another name: Geographical Areas was Locations.
 _RENAMED_GROUPS = {'geographical_areas': 'locations'}
 
@@ -93,7 +96,7 @@ def _normalize_options(raw: Any) -> dict[str, Any]:
     names = _strings(raw.get('environment_names'))
     if names:
         options['environment_names'] = names
-    for group in ('summary', 'charts', 'tables', 'geographical_areas', 'trends', 'gap', 'points'):
+    for group in ('summary', 'charts', 'tables', 'geographical_areas', 'trends', 'gap', 'points', 'core_nodes'):
         supplied = raw.get(group) if isinstance(raw.get(group), dict) else {}
         if not supplied and isinstance(raw.get(_RENAMED_GROUPS.get(group, '')), dict):
             supplied = raw[_RENAMED_GROUPS[group]]

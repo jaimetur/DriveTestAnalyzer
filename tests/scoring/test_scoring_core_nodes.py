@@ -83,12 +83,21 @@ def test_a_saved_scoring_of_cdrs_with_nodes_has_its_gap_by_core_node(client, tmp
     repository.replace_scoring_profiles({'active_profile_id': methodology['id'], 'profiles': [methodology]})
     data = with_core_nodes(synthetic_cdr_frames(campaigns=('2026-Q3',), repeats=1))
     ids = _add_cdrs(repository, tmp_path, data, '2026-Q3')
+    # The GAP by Core Node is an optional step, off by default: the scoring is calculated without it.
     saved, _created = saved_scorings.save_saved_scoring(repository, ids, ['Operator', 'Campaign'], 'NSA', username='admin',
                                                         baseline_operator='EE')
     saved_scorings.calculate_saved_scoring(repository, saved['id'])
     result = saved_scorings.get_saved_scoring(repository, saved['id'], include_result=True)
     assert result['status'] == 'completed', result.get('last_error')
-    # Its scoring is ready at once; its GAP by core node follows in the background.
+    assert core_nodes.KEY not in result['result'] and saved_scorings.core_nodes_state(repository, saved['id'])['state'] == 'off'
+    assert client.get(f"/api/scoring/saved-scorings/{saved['id']}/core-nodes").json()['state'] == 'off'
+    # Switched on, the same Saved Scoring keeps its scores (the step is not part of its identity) and its GAP by core
+    # node follows in the background.
+    again, ready = saved_scorings.save_saved_scoring(repository, ids, ['Operator', 'Campaign'], 'NSA', username='admin',
+                                                     baseline_operator='EE', area_summary={'core_nodes': True})
+    assert again['id'] == saved['id'] and ready
+    assert again['area_summary']['core_nodes'] == core_nodes.normalize_request(True)
+    assert client.get(f"/api/scoring/saved-scorings/{saved['id']}/core-nodes").json()['state'] == 'calculating'
     deadline = time.monotonic() + 60
     while saved_scorings.core_nodes_state(repository, saved['id'])['state'] == 'calculating' and time.monotonic() < deadline:
         time.sleep(.2)
@@ -104,14 +113,20 @@ def test_a_saved_scoring_of_cdrs_with_nodes_has_its_gap_by_core_node(client, tmp
     from pptx import Presentation
     from src.modules.scoring.scoring_exports import export_scoring_powerpoint
     from tests.support.scoring_fixtures import export_panels_only
-    job = {**saved_scorings.get_saved_scoring(repository, saved['id']), '_export_panels': export_panels_only('gap.core_nodes')}
+    job = {**saved_scorings.get_saved_scoring(repository, saved['id']), '_export_panels': export_panels_only('core_nodes.nodes')}
     deck = Presentation(BytesIO(export_scoring_powerpoint(job, result['result'], TEMPLATE, environments=['Combined'])))
     titles = [slide.shapes.title.text_frame.text.replace('\n', ' ') for slide in deck.slides if slide.shapes.title is not None]
     assert any(title.startswith('GAP by core node — PCG of ') and ' vs EE' in title for title in titles)
     assert any(title.startswith('Where cPCGGL01 loses points — PCG of ') for title in titles)
     # The card is one of the panels of the exports.
-    gap_panels = dict((key, panels) for key, _label, panels in EXPORT_PANELS)['gap']
-    assert any(panel[0] == 'core_nodes' for panel in gap_panels)
+    # The card is the panel of its own tab in the exports; a setting saved when it was a panel of GAP Analysis is kept.
+    node_panels = dict((key, panels) for key, _label, panels in EXPORT_PANELS)['core_nodes']
+    assert [panel[0] for panel in node_panels] == ['nodes']
+    from src.modules.scoring.scoring_export_panels import normalize_export_panels
+    assert normalize_export_panels({'gap': {'core_nodes': {'exportable': False, 'operators': 'all'}}})['core_nodes']['nodes'] \
+        == {'exportable': False, 'operators': 'all'}
+    from src.modules.scoring.scoring_reports import _normalize_options
+    assert _normalize_options({'gap': {'core_nodes': False}})['core_nodes'] == {'nodes': False}
 
 
 def test_enrichment_fields_never_outdate_a_saved_scoring_and_its_gap_by_core_node_is_updated_alone(client, tmp_path, monkeypatch):
@@ -125,7 +140,7 @@ def test_enrichment_fields_never_outdate_a_saved_scoring_and_its_gap_by_core_nod
     data = with_core_nodes(synthetic_cdr_frames(campaigns=('2026-Q3',), repeats=1))
     ids = _add_cdrs(repository, tmp_path, data, '2026-Q3')
     saved, _created = saved_scorings.save_saved_scoring(repository, ids, ['Operator', 'Campaign'], 'NSA', username='admin',
-                                                        baseline_operator='EE')
+                                                        baseline_operator='EE', area_summary={'core_nodes': True})
     # (Its GAP by core node calculated with its scoring.)
     monkeypatch.setattr(saved_scorings, 'CORE_NODES_QUEUE', None)
     saved_scorings.calculate_saved_scoring(repository, saved['id'])
@@ -147,8 +162,8 @@ def test_enrichment_fields_never_outdate_a_saved_scoring_and_its_gap_by_core_nod
     assert saved_scorings.rekey_without_enrichment(repository) == 1
     found = saved_scorings.find_saved_scoring(repository, ids, ['Operator', 'Campaign'], 'NSA', baseline_operator='EE')
     assert found['up_to_date'] and saved_scorings.rekey_without_enrichment(repository) == 0
-    # Its GAP by core node follows the TMA fields its CDRs have: without any, there is nothing to show.
-    assert saved_scorings.core_nodes_state(repository, saved['id'])['state'] == 'none'
+    # Its GAP by core node follows the TMA fields its CDRs have (here their node fields, without TMA Logs written).
+    assert saved_scorings.core_nodes_state(repository, saved['id'])['state'] == 'fresh'
     from src.modules.cdr import tma_logs
     tma_logs.ensure_table(repository)
     with repository.connection() as connection:
@@ -161,8 +176,46 @@ def test_enrichment_fields_never_outdate_a_saved_scoring_and_its_gap_by_core_nod
     with repository.connection() as connection:
         connection.execute(f"UPDATE {tma_logs.FILLS_TABLE} SET version = 'v2'")
     assert saved_scorings.core_nodes_state(repository, saved['id'])['state'] == 'stale'
+    # Opened, its step switched on, it is calculated again in the background at once.
     page = client.get(f"/api/scoring/saved-scorings/{saved['id']}/core-nodes")
-    assert page.status_code == 200 and page.json()['state'] == 'stale'
+    assert page.status_code == 200 and page.json()['state'] == 'calculating'
+    assert any(json.loads(row['details']).get('automatic') for row in repository.list_logs()
+               if row['action'] == 'scoring_core_nodes_requested')
+    # Other settings of its step calculate it again too; switched off, it is neither shown nor calculated.
+    deadline = time.monotonic() + 60
+    while saved_scorings.core_nodes_state(repository, saved['id'])['state'] == 'calculating' and time.monotonic() < deadline:
+        time.sleep(.2)
+    assert saved_scorings.core_nodes_state(repository, saved['id'])['state'] == 'fresh'
+    saved_scorings.save_saved_scoring(repository, ids, ['Operator', 'Campaign'], 'NSA', username='admin', baseline_operator='EE',
+                                      area_summary={'core_nodes': {'sources': ['PCG'], 'min_tests': 10}})
+    assert saved_scorings.core_nodes_state(repository, saved['id'])['state'] == 'stale'
+    saved_scorings.save_saved_scoring(repository, ids, ['Operator', 'Campaign'], 'NSA', username='admin', baseline_operator='EE')
+    assert saved_scorings.core_nodes_state(repository, saved['id'])['state'] == 'off'
+    assert core_nodes.KEY not in saved_scorings.get_saved_scoring(repository, saved['id'], include_result=True)['result']
+    assert not saved_scorings.refresh_core_nodes(repository, saved['id'])
+
+
+def test_the_settings_of_the_gap_by_core_node_step():
+    defaults = core_nodes.normalize_request(True)
+    assert defaults == {'sources': ['PCG', 'AMF', 'SMF'], 'min_tests': 30, 'score_flag_points': 2.0, 'kpi_flag_points': 15.0,
+                        'signalling_flag_ratio': 1.5}
+    assert core_nodes.normalize_request(None) is None and core_nodes.normalize_request(False) is None
+    assert core_nodes.normalize_request({'enabled': False}) is None
+    chosen = core_nodes.normalize_request({'sources': ['smf', 'pcg', 'other'], 'min_tests': '50', 'kpi_flag_points': -3,
+                                           'signalling_flag_ratio': 2})
+    assert chosen['sources'] == ['PCG', 'SMF'] and chosen['min_tests'] == 50
+    assert chosen['kpi_flag_points'] == 15.0 and chosen['signalling_flag_ratio'] == 2.0
+    # Only its sources are scored, and nodes with fewer tests than its minimum are left out.
+    frames = with_core_nodes(synthetic_cdr_frames(campaigns=('2026-Q3',), repeats=2))
+    kwargs = {'baseline_operator': 'EE', 'configuration': netcheck_2026_configuration(), 'with_points_loss': False,
+              'with_global_kpis': False}
+    calculate = scoring_engine.calculate_scoring
+    only_pcg = core_nodes.build(frames, calculate, kwargs, 'EE', settings={**defaults, 'sources': ['PCG']})
+    assert only_pcg and {item['source'] for item in only_pcg['items']} == {'PCG'}
+    assert core_nodes.build(frames, calculate, kwargs, 'EE', settings={**defaults, 'min_tests': 100000}) is None
+    # The defaults give what the step gave before it had settings.
+    assert json.dumps(core_nodes.build(frames, calculate, kwargs, 'EE', settings=defaults), sort_keys=True, default=str) \
+        == json.dumps(core_nodes.build(frames, calculate, kwargs, 'EE'), sort_keys=True, default=str)
 
 
 def test_the_deployment_waits_only_for_what_a_restart_would_lose(client, monkeypatch):

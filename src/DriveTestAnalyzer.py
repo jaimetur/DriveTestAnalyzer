@@ -22145,15 +22145,33 @@ def saved_scorings_save(payload: SavedScoringRequest, user: SessionUser = Depend
 SAVED_SCORING_PRIORITY_ORDER = itertools.count(1)
 
 
-def _queue_saved_scoring_calculation(task_repository: Repository, filter_id: int) -> None:
+def _queue_saved_scoring_calculation(task_repository: Repository, filter_id: int, defer_points_loss: bool = False) -> None:
     """Queue the calculation of a Saved Scoring; its Points Lost Map follows as a job of its own, after the calculations
     waiting, and gives way to the work of the workspace queued before it while it is drawn (such as the calculation of
-    another Saved Scoring), so they do not wait for it."""
+    another Saved Scoring), so they do not wait for it. With ``defer_points_loss`` (the Favourite Scorings calculated
+    while the application is idle) its map and its result as served are left for later: the scores of every Favourite
+    Scoring are calculated first (ticket #241)."""
     submit_points_loss, work_waiting = _points_loss_submitters(task_repository, filter_id)
+    if defer_points_loss:
+        _submit_workspace_job(task_repository, calculate_saved_scoring, task_repository, filter_id, submit_points_loss,
+                              work_waiting, True, phase=4)
+        return
     _submit_workspace_job(task_repository, calculate_saved_scoring, task_repository, filter_id, submit_points_loss,
                           work_waiting, phase=4)
     # Its result as served is then built and kept, so it opens at once (ticket #168).
     _submit_workspace_job(task_repository, _keep_saved_scoring_result, task_repository, filter_id, phase=5)
+
+
+def _queue_deferred_points_loss(task_repository: Repository, filter_id: int, username: str = 'system') -> bool:
+    """Queue the Points Lost Map of a Saved Scoring left for later (see _queue_saved_scoring_calculation); whether it
+    was left for later."""
+    from src.modules.scoring.saved_scorings import queue_points_loss, resume_deferred_points_loss
+    if not resume_deferred_points_loss(task_repository, filter_id):
+        return False
+    queue_points_loss(task_repository, filter_id, *_points_loss_submitters(task_repository, filter_id))
+    task_repository.try_add_log(username, 'points_loss_map_deferred_queued', json.dumps(
+        {'saved_scoring_id': int(filter_id), 'opened': username != 'system'}, ensure_ascii=False))
+    return True
 
 
 def _points_loss_submitters(task_repository: Repository, filter_id: int):
@@ -22204,7 +22222,8 @@ def _calculate_favourite_scorings_when_idle() -> None:
             continue
         queued, unavailable = refresh_saved_scoring(task_repository, saved_scoring['id'], 'system')
         if queued:
-            _queue_saved_scoring_calculation(task_repository, saved_scoring['id'])
+            # Its Points Lost Map waits until the scores of every Favourite Scoring are calculated (ticket #241).
+            _queue_saved_scoring_calculation(task_repository, saved_scoring['id'], defer_points_loss=True)
             task_repository.try_add_log('system', 'scoring_calculation_requested', json.dumps({
                 'saved_scoring_id': saved_scoring['id'], 'starred': True, 'name': saved_scoring['name'],
                 'datasets': len(saved_scoring['dataset_ids']), 'nr_mode': saved_scoring['nr_mode'], 'idle': True,
@@ -22215,6 +22234,12 @@ def _calculate_favourite_scorings_when_idle() -> None:
         if len(not_kept) < FAVOURITE_RESULTS_KEPT_PER_ROUND and saved_scoring['status'] == 'completed' \
                 and not saved_scoring_result_kept(task_repository, saved_scoring, unavailable):
             not_kept.append(saved_scoring['id'])
+    # Every Favourite Scoring has its scores: their Points Lost Maps left for later are drawn, one at a time.
+    from src.modules.scoring.saved_scorings import deferred_points_loss_ids
+    for filter_id in deferred_points_loss_ids(task_repository):
+        if _queue_deferred_points_loss(task_repository, filter_id):
+            check['busy'] = True
+            return
     # Every Favourite Scoring up to date: the results not kept as served yet (calculated before ticket #168, or their
     # cache deleted) are built and kept, a few each time the application is idle.
     for filter_id in not_kept:
@@ -22464,9 +22489,12 @@ def _saved_scoring_result_key(task_repository: Repository, saved_scoring: dict[s
     from src.modules.scoring.scoring_area_summary import VIEW_OPTIONS
     shown = {key: (saved_scoring.get('area_summary') or {}).get(key) for key in VIEW_OPTIONS
              if isinstance(saved_scoring.get('area_summary'), dict) and (saved_scoring.get('area_summary') or {}).get(key)}
+    # (And whether its GAP by Core Node step is switched on: off, the result is served without it.)
+    core_nodes = (saved_scoring.get('area_summary') or {}).get('core_nodes') if isinstance(saved_scoring.get('area_summary'), dict) else None
     return (str(task_repository.db_path), int(saved_scoring['id']), saved_scoring.get('updated_at'),
             saved_scoring.get('finished_at'), fingerprint, json.dumps(saved_scoring.get('unavailable') or '', default=str),
-            *([json.dumps(shown, sort_keys=True)] if shown else []))
+            *([json.dumps(shown, sort_keys=True)] if shown else []),
+            *([json.dumps(core_nodes, sort_keys=True, default=str)] if core_nodes else []))
 
 
 # The version of the results kept as served: another one builds them again (2: Saved Filters renamed Saved Scorings;
@@ -22639,6 +22667,9 @@ def saved_scorings_result(filter_id: int, request: Request, user: SessionUser = 
     queued, unavailable = refresh_saved_scoring(task_repository, filter_id, user.username)
     if queued:
         _queue_saved_scoring_calculation(task_repository, filter_id)
+    else:
+        # (Opened while its Points Lost Map waits for the other Favourite Scorings: it is drawn now.)
+        _queue_deferred_points_loss(task_repository, filter_id, user.username)
     _prioritize_saved_scoring(task_repository, filter_id)
     saved_scoring = get_saved_scoring(task_repository, filter_id, include_result=True)
     if not saved_scoring:
@@ -22712,9 +22743,18 @@ _saved_scorings_module.CORE_NODES_QUEUE = _queue_core_nodes
 
 @app.get('/api/scoring/saved-scorings/{filter_id}/core-nodes')
 def saved_scoring_core_nodes_state(filter_id: int, user: SessionUser = Depends(current_user)) -> JSONResponse:
-    """Whether the GAP by core node of a Saved Scoring is that of the TMA fields its CDRs have now."""
+    """Whether the GAP by core node of a Saved Scoring is that of the TMA fields its CDRs have now and the settings of its
+    step. With its step switched on and not calculated yet (just switched on, other settings or other TMA fields), it is
+    calculated in the background at once."""
     from src.modules.scoring.saved_scorings import core_nodes_state
-    return JSONResponse(core_nodes_state(scoring_repository(user), filter_id))
+    task_repository = scoring_repository(user)
+    state = core_nodes_state(task_repository, filter_id)
+    if state['state'] in {'missing', 'stale'}:
+        _queue_core_nodes(task_repository, filter_id, user.username)
+        task_repository.try_add_log(user.username, 'scoring_core_nodes_requested', json.dumps(
+            {'saved_scoring_id': filter_id, 'state': state['state'], 'automatic': True}, ensure_ascii=False))
+        return JSONResponse({'state': 'calculating'})
+    return JSONResponse(state)
 
 
 @app.post('/api/scoring/saved-scorings/{filter_id}/core-nodes')
@@ -22723,7 +22763,7 @@ def calculate_saved_scoring_core_nodes(filter_id: int, user: SessionUser = Depen
     from src.modules.scoring.saved_scorings import core_nodes_state
     task_repository = scoring_repository(user)
     state = core_nodes_state(task_repository, filter_id)
-    if state['state'] in {'none', 'calculating'}:
+    if state['state'] in {'none', 'calculating', 'off'}:
         return JSONResponse(state)
     _queue_core_nodes(task_repository, filter_id, user.username)
     task_repository.try_add_log(user.username, 'scoring_core_nodes_requested', json.dumps(

@@ -711,8 +711,14 @@ _DESCRIBERS: dict[str, Callable[[Any], str]] = {
     'tma_logs_fields_filled': lambda details: (
         f"TMA fields written in {details.get('file')}: {details.get('tests_with_tma_fields')} tests with a TMA report."),
     'tma_logs_fill_failed': lambda details: f"TMA fields of {details.get('file')} not written: {details.get('error')}",
+    'points_loss_map_deferred_queued': lambda details: (
+        f"Points Lost Map of Saved Scoring {details.get('saved_scoring_id')} queued "
+        f"{'as it was opened' if details.get('opened') else 'once every Favourite Scoring had its scores'} (it waited for "
+        "the other Favourite Scorings)."),
     'scoring_core_nodes_requested': lambda details: (
-        f"GAP by core node of Saved Scoring {details.get('saved_scoring_id')} asked to be calculated again ({details.get('state')})."),
+        f"GAP by core node of Saved Scoring {details.get('saved_scoring_id')} "
+        f"{'queued on its own (its step switched on and not calculated yet' if details.get('automatic') else 'asked to be calculated again ('}"
+        f"{', ' if details.get('automatic') else ''}{details.get('state')})."),
     'scoring_core_nodes_calculated': lambda details: (
         f"GAP by core node of Saved Scoring {details.get('saved_scoring_id')} calculated again in {details.get('seconds_taken')} s."),
     'scoring_core_nodes_failed': lambda details: (

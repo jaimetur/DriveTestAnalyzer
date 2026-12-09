@@ -2518,7 +2518,7 @@ def _option(options: dict | None, group: str, key: str, default: bool = True) ->
     if options is None:
         return default
     moved = {('geographical_areas', 'cards'): ('charts', 'location_cards'), ('points', 'map'): ('gap', 'points_loss_map'),
-             ('points', 'kpis'): ('gap', 'profile')}
+             ('points', 'kpis'): ('gap', 'profile'), ('core_nodes', 'nodes'): ('gap', 'core_nodes')}
     supplied = options.get(group) or (options.get('locations') if group == 'geographical_areas' else None) or {}
     if key not in supplied and (group, key) in moved:
         old_group, old_key = moved[(group, key)]
@@ -2902,6 +2902,14 @@ def _add_insight_slides(presentation, views: dict, environment: str, scoring: st
                                              operator_styles(views.get('score_tables', [])).items() if style.get('color')},
                             new_slide=_slide, scoring_label=label, focus=lambda name: bool(compared(name, name)) and compared is not _all_operators)
         return
+    if stage == 'core_nodes':
+        # The GAP by Core Node (an optional step, in its own tab before the Methodology Impact): with the Best Network.
+        if _option(options, 'core_nodes', 'nodes') and views.get('_core_nodes') and scoring in (None, BEST_NETWORK_SCORING):
+            from src.modules.scoring.scoring_summary_slides import add_core_node_slides
+            wanted = chosen('core-node-operators', panel_operators('core_nodes', 'nodes'))
+            add_core_node_slides(presentation, views['_core_nodes'], key, subtitle=subtitle, new_slide=_slide,
+                                 operators=lambda name: bool(wanted(name, name)))
+        return
     if stage == 'geographical_areas':
         # Calculated on the whole country: their area is never the City, Cluster or Region filters of the scoring.
         scope = (lambda context=None: views['_scope'](context, whole_country=True)) if views.get('_scope') else scope
@@ -2942,11 +2950,6 @@ def _add_insight_slides(presentation, views: dict, environment: str, scoring: st
             add_gap_parts_slides(presentation, compared_items('gap-parts-operators', items.get('gap_parts', []), parts_base),
                                  subtitle=subtitle, new_slide=_slide, scope=scope,
                                  compared=chosen('gap-parts-operators', parts_base))
-        if _option(options, 'gap', 'core_nodes') and views.get('_core_nodes') and scoring in (None, BEST_NETWORK_SCORING):
-            from src.modules.scoring.scoring_summary_slides import add_core_node_slides
-            wanted = chosen('core-node-operators', panel_operators('gap', 'core_nodes'))
-            add_core_node_slides(presentation, views['_core_nodes'], key, subtitle=subtitle, new_slide=_slide,
-                                 operators=lambda name: bool(wanted(name, name)))
         if _option(options, 'gap', 'profile'):
             # The slides of one campaign show its latest one (of each operator and place).
             wanted = chosen('gap-insight-operators', panel_operators('gap', 'profile'))
@@ -3099,7 +3102,7 @@ def _add_scoring_block(presentation, job: dict[str, Any], result: dict[str, Any]
     # The NNS Break-down (an optional step) of the Saved Scoring, when it has one: its ranks per operator.
     views['_nns_breakdown'] = result.get('nns_breakdown') if isinstance(result.get('nns_breakdown'), dict) else None
     # The GAP by core node of the Saved Scoring, when its CDRs have the nodes of the core network of TMA.
-    views['_core_nodes'] = result.get('core_nodes') if isinstance(result.get('core_nodes'), dict) else None
+    views['_core_nodes'] = result.get('core_nodes') if isinstance(result.get('core_nodes'), dict) and result['core_nodes'].get('items') else None
     # The campaigns of the result: those of the views of one campaign that do not name it (Split by without Campaign).
     views['_campaigns'] = [str(value) for value in result.get('campaigns') or [] if str(value).strip()]
     # The KPI order of the GAP tables and the KPI GAP Profile chosen on the page (see order_gap_kpi_rows).
@@ -3224,6 +3227,9 @@ def _add_scoring_block(presentation, job: dict[str, Any], result: dict[str, Any]
         _add_insight_slides(presentation, views, environment_name, scoring, configuration, stage='nns',
                             options=options, focus=focus)
         section('nns')
+        _add_insight_slides(presentation, views, environment_name, scoring, configuration, stage='core_nodes',
+                            options=options, focus=focus)
+        section('core_nodes')
 
     def score_tables(matrix: dict, render, environment_name: str) -> None:
         for mode, title, key in (('summary', 'Scoring Tables — Summary', 'summary'),
@@ -3331,8 +3337,9 @@ def _add_scoring_block(presentation, job: dict[str, Any], result: dict[str, Any]
 # NSA vs SA (see the results of the Scoring & GAP Analysis page): each NR Mode on its own, in the colour of its tag.
 NR_MODE_COLORS = {'NSA': '#1D4ED8', 'SA': '#BE185D'}
 # The results tabs in the order of a scoring block (see _add_scoring_block) and the content groups of a report scenario.
-_SECTION_ORDER = ('summary', 'charts', 'tables', 'comparison', 'geographical_areas', 'trends', 'gap', 'points', 'nns')
-_OPTION_GROUPS = ('summary', 'charts', 'tables', 'geographical_areas', 'trends', 'gap', 'points', 'nns')
+_SECTION_ORDER = ('summary', 'charts', 'tables', 'comparison', 'geographical_areas', 'trends', 'gap', 'points', 'nns',
+                  'core_nodes')
+_OPTION_GROUPS = ('summary', 'charts', 'tables', 'geographical_areas', 'trends', 'gap', 'points', 'nns', 'core_nodes')
 _NR_MODE_TOKEN = re.compile(r'(^|[_\- ])(NSA|SA)(?=$|[_\- ])', re.IGNORECASE)
 
 

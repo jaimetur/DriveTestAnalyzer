@@ -41,7 +41,9 @@ AREA_SUMMARY_PARTS = ('country_areas', 'trends')
 # The optional steps calculated apart from the scoring, each in its own tab (off by default): switching one on or off never
 # calculates the scoring again (they are not part of its identity nor of its result).
 # (The Route Comparison was one of them; now in CDR Analysis, its key is still left out of the identity of a scoring saved with it.)
-OPTIONAL_PAGES = ('methodology_impact', 'route_comparison')
+# The GAP by Core Node holds its settings (see scoring_core_nodes.normalize_request), calculated in the background once the
+# scoring is ready.
+OPTIONAL_PAGES = ('methodology_impact', 'route_comparison', 'core_nodes')
 # The Areas and Cities on their own of the National & Country Areas Trends, when they are not those of Country Areas.
 TREND_AREA_KEYS = ('trend_breakdown', 'trend_cities', 'trend_main_cities', 'trend_region_groups')
 # The prefix of the warnings of the summary (summaries calculated before name it National & Areas Trends or National
@@ -221,8 +223,13 @@ def normalize_area_summary_request(area_summary: Any, context_filters: dict[str,
     # Methodology Impact: only said when switched on. (The Route Comparison, once a step of the scoring, is in CDR
     # Analysis: a request of before that has it keeps nothing of it.)
     for page in OPTIONAL_PAGES:
-        if area_summary.get(page) is True and page != 'route_comparison':
+        if area_summary.get(page) is True and page not in ('route_comparison', 'core_nodes'):
             normalized[page] = True
+    # The GAP by Core Node, with its settings, only when switched on.
+    from src.modules.scoring.scoring_core_nodes import normalize_request as normalize_core_nodes_request
+    core_nodes = normalize_core_nodes_request(area_summary.get('core_nodes'))
+    if core_nodes:
+        normalized['core_nodes'] = core_nodes
     return normalized
 
 
@@ -268,8 +275,9 @@ def trend_area_summary(area_summary: Any) -> Any:
 
 
 def optional_page_enabled(area_summary: Any, page: str) -> bool:
-    """Whether an optional step (Methodology Impact, Route Comparison) of a Saved Scoring is switched on."""
-    return isinstance(area_summary, dict) and area_summary.get(page) is True
+    """Whether an optional step (Methodology Impact, Route Comparison, GAP by Core Node) of a Saved Scoring is switched on."""
+    return isinstance(area_summary, dict) and (area_summary.get(page) is True or (
+        page == 'core_nodes' and isinstance(area_summary.get(page), dict)))
 
 
 def without_optional_pages(area_summary: Any) -> Any:

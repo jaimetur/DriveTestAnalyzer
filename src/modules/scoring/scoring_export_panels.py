@@ -50,8 +50,7 @@ EXPORT_PANELS: tuple[tuple[str, str, tuple[tuple[str, str, str], ...]], ...] = (
         ('all_operators', 'Table comparing all the chosen operators', ALL_OPERATORS),
         ('individual', 'Individual tables against the reference', FOCUS_OPERATORS),
         ('parts', 'GAP by part over the campaigns', FOCUS_OPERATORS),
-        ('profile', 'KPI GAP Profile', FOCUS_OPERATORS),
-        ('core_nodes', 'GAP by core node (PCG, MME / AMF, SMF / PGW; Saved Scorings with TMA Logs)', FOCUS_OPERATORS))),
+        ('profile', 'KPI GAP Profile', FOCUS_OPERATORS))),
     ('points', 'Points Lost', (
         ('stake', 'Where the points go', ALL_OPERATORS),
         ('kpis', 'Points lost per KPI', FOCUS_OPERATORS),
@@ -66,6 +65,10 @@ EXPORT_PANELS: tuple[tuple[str, str, tuple[tuple[str, str, str], ...]], ...] = (
     # The NNS Break-down tab (an optional step): its ranks per operator, exported when the Saved Scoring has it.
     ('nns', 'NNS Break-down', (
         ('ranks', 'Rank of each operator in the cities and in the connecting roads, campaign by campaign', FOCUS_OPERATORS),)),
+    # The GAP by Core Node tab (an optional step, ticket #241), exported when the Saved Scoring has it on (it was a panel of
+    # GAP Analysis: see LEGACY_PANELS).
+    ('core_nodes', 'GAP by Core Node', (
+        ('nodes', 'GAP by core node (PCG, MME / AMF, SMF / PGW; Saved Scorings with the step on and TMA Logs)', FOCUS_OPERATORS),)),
     # The documents of the Methodology Impact tab (see scoring_impact_exports).
     ('impact', 'Methodology Impact', (
         ('changes', 'What changed in the methodology', ALL_OPERATORS),
@@ -77,6 +80,10 @@ EXPORT_PANELS: tuple[tuple[str, str, tuple[tuple[str, str, str], ...]], ...] = (
         ('gap', 'Impact on the GAP Analysis', ALL_OPERATORS),
         ('points', 'Impact on the Points Lost', ALL_OPERATORS))),
 )
+
+
+# Panels saved before in another group: (group, panel) -> (group, panel) where they were.
+LEGACY_PANELS = {('core_nodes', 'nodes'): ('gap', 'core_nodes')}
 
 
 def default_export_panels() -> dict[str, dict[str, dict[str, Any]]]:
@@ -93,6 +100,10 @@ def normalize_export_panels(raw: Any) -> dict[str, dict[str, dict[str, Any]]]:
         supplied = raw.get(group) if isinstance(raw.get(group), dict) else {}
         for key, setting in values.items():
             item = supplied.get(key) if isinstance(supplied.get(key), dict) else {}
+            if not item and (group, key) in LEGACY_PANELS:
+                old_group, old_key = LEGACY_PANELS[(group, key)]
+                earlier = raw.get(old_group) if isinstance(raw.get(old_group), dict) else {}
+                item = earlier.get(old_key) if isinstance(earlier.get(old_key), dict) else {}
             if 'exportable' in item:
                 setting['exportable'] = bool(item['exportable'])
             if item.get('operators') in {ALL_OPERATORS, FOCUS_OPERATORS}:

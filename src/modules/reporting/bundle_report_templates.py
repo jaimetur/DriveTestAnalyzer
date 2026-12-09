@@ -109,7 +109,7 @@ LATER_SECTIONS = frozenset({'dataset_analysis'})
 SCORING_SUBMODULES: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] = tuple(
     (group, title, tuple((key, label) for key, label, _operators in panels)) for group, title, panels in EXPORT_PANELS)
 # Sub-modules added after reports were saved: those reports keep them unchecked, so they generate what they did.
-LATER_SCORING_SUBMODULES = frozenset({'impact', 'nns'})
+LATER_SCORING_SUBMODULES = frozenset({'impact', 'nns', 'core_nodes'})
 # Sub-modules of the optional steps of the Scoring: unchecked in a new report too.
 OPTIONAL_SCORING_SUBMODULES: frozenset[str] = frozenset()
 # The Route Comparison, a sub-module of CDR Analysis (it was one of Scoring & GAP Analysis): unchecked unless a report
@@ -118,7 +118,7 @@ ROUTE_SUBMODULE = 'route'
 # The section each Scoring slide is named after (see scoring_exports) and its results tab.
 SCORING_TAGS = {'summary': 'summary', 'charts': 'charts', 'tables': 'tables', 'comparison': 'tables',
                 'geographical_areas': 'geographical_areas', 'locations': 'geographical_areas',
-                'trends': 'trends', 'gap': 'gap', 'points': 'points', 'nns': 'nns'}
+                'trends': 'trends', 'gap': 'gap', 'points': 'points', 'nns': 'nns', 'core_nodes': 'core_nodes'}
 # Sub-modules of reports saved before with another name: Geographical Areas was Locations.
 RENAMED_SCORING_SUBMODULES = {'locations': 'geographical_areas'}
 SCORINGS = (('best_network', 'Best Network'), ('most_reliable', 'Most Reliable Network'))

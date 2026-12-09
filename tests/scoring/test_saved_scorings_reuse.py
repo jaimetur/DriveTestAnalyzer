@@ -2,6 +2,7 @@
 another workspace, tell when newer CDRs replace theirs, and keep their result when their CDRs are gone."""
 from __future__ import annotations
 
+import gzip
 import json
 from pathlib import Path
 from typing import Any
@@ -585,7 +586,9 @@ def test_favourite_scorings_out_of_date_are_calculated_while_the_application_is_
     for item in (favourite, other):
         saved_scorings.calculate_saved_scoring(repository, item['id'])
     queued = []
-    monkeypatch.setattr(app_module, '_queue_saved_scoring_calculation', lambda _repository, filter_id: queued.append(filter_id))
+    deferred = []
+    monkeypatch.setattr(app_module, '_queue_saved_scoring_calculation',
+                        lambda _repository, filter_id, defer_points_loss=False: queued.append(filter_id) or deferred.append(defer_points_loss))
     kept = []
     monkeypatch.setattr(app_module, '_submit_workspace_job', lambda _repository, callback, *args, **_kwargs: kept.append((callback, args[1])))
     monkeypatch.setitem(app_module._favourite_scorings_check, 'at', None)
@@ -596,7 +599,8 @@ def test_favourite_scorings_out_of_date_are_calculated_while_the_application_is_
     with repository.connection() as connection:
         connection.execute("UPDATE saved_scorings SET result_key = 'older' WHERE id IN (?, ?)", (favourite['id'], other['id']))
     app_module._calculate_favourite_scorings_when_idle()
-    assert queued == [favourite['id']]
+    # (Its Points Lost Map left for later: the scores of every Favourite Scoring first, ticket #241.)
+    assert queued == [favourite['id']] and deferred == [True]
     [event] = [row for row in repository.list_logs(limit=20) if row['action'] == 'scoring_calculation_requested']
     assert event['username'] == 'system' and '"idle": true' in event['details'] and 'Weekly view' in event['details']
     assert ('_calculate_favourite_scorings_when_idle' in
@@ -612,6 +616,49 @@ def test_favourite_scorings_out_of_date_are_calculated_while_the_application_is_
     monkeypatch.setitem(app_module._favourite_scorings_check, 'at', app_module.monotonic() - app_module.FAVOURITE_SCORINGS_RECHECK_SECONDS - 1)
     app_module._calculate_favourite_scorings_when_idle()
     assert calls == [1, 1]
+
+
+def test_the_favourite_scorings_calculated_while_idle_draw_their_maps_after_every_score(client, tmp_path: Path, monkeypatch) -> None:
+    response = client.post('/login', data={'username': 'admin', 'password': 'admin123'}, follow_redirects=False)
+    assert response.status_code == 303
+    workspace = app_module.active_workspace
+    repository = Repository(workspace.database_path, global_db_path=app_module.repository.db_path,
+                            workspace_registry_db_path=app_module.workspace_registry.registry_path)
+    repository.initialize()
+    repository.replace_scoring_configuration(load_initial_scoring_configuration())
+    folder = tmp_path / 'cdrs'
+    folder.mkdir()
+    ids = _three_cdrs(repository, folder)
+    first, _ = saved_scorings.save_saved_scoring(repository, ids, ['Operator'], 'NSA')
+    second, _ = saved_scorings.save_saved_scoring(repository, ids, ['Operator', 'Campaign'], 'NSA')
+    for item in (first, second):
+        saved_scorings.update_saved_scoring(repository, item['id'], pinned=True)
+    submitted = []
+    monkeypatch.setattr(saved_scorings, '_complete_points_loss', lambda *_args, **kwargs: False)
+    # (A map drawn apart from the scores, as those of the Scoring History and with Postal Codes are.)
+    monkeypatch.setattr(saved_scorings.postal_areas, 'wanted', lambda _saved_scoring: True)
+    # Calculated while idle, the scores are saved and the map waits.
+    for item in (first, second):
+        saved_scorings.calculate_saved_scoring(repository, item['id'], submitted.append, lambda: False, True)
+    assert submitted == []
+    assert saved_scorings.deferred_points_loss_ids(repository) == [first['id'], second['id']]
+    saved = saved_scorings.get_saved_scoring(repository, first['id'], include_result=True)
+    assert saved['status'] == 'completed' and saved['result']['points_loss'] == {'version': 2, 'pending': True}
+    assert saved['message'] == saved_scorings.POINTS_LOSS_DEFERRED_MESSAGE
+    # Once no Favourite Scoring needs its scores, the maps left for later are queued, one each idle moment.
+    queued_maps = []
+    monkeypatch.setattr(saved_scorings, 'queue_points_loss', lambda _repository, filter_id, *_args: queued_maps.append(filter_id))
+    monkeypatch.setattr(app_module, 'refresh_saved_scoring', lambda *_args: (False, ''))
+    monkeypatch.setattr(app_module, 'saved_scoring_result_kept', lambda *_args: True)
+    monkeypatch.setitem(app_module._favourite_scorings_check, 'at', None)
+    app_module._calculate_favourite_scorings_when_idle()
+    assert queued_maps == [first['id']] and app_module._favourite_scorings_check['busy']
+    # Opened meanwhile, the map of another one is queued at once.
+    monkeypatch.setattr(app_module, '_packed_saved_scoring_result', lambda *_args: gzip.compress(b'{}'))
+    assert client.get(f"/api/scoring/saved-scorings/{second['id']}").status_code == 200
+    assert queued_maps == [first['id'], second['id']] and saved_scorings.deferred_points_loss_ids(repository) == []
+    assert any('"opened": true' in row['details'] for row in repository.list_logs(limit=20)
+               if row['action'] == 'points_loss_map_deferred_queued')
 
 
 def test_operator_filters_take_patterns_and_exclusions_when_they_are_calculated(tmp_path):

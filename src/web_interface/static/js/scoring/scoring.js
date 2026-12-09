@@ -169,7 +169,7 @@
     encodeURIComponent(document.body.dataset.authenticatedUser || 'anonymous'),
     encodeURIComponent(root.dataset.scoringWorkspaceId || 'unknown'),
   ].join(':');
-  const resultTabNames = new Set(['summary', 'charts', 'scoring', 'geographical-areas', 'trends', 'nns', 'gap', 'points', 'impact']);
+  const resultTabNames = new Set(['summary', 'charts', 'scoring', 'geographical-areas', 'trends', 'nns', 'gap', 'points', 'nodes', 'impact']);
   function readScoringViewState() {
     try {
       const stored = JSON.parse(window.sessionStorage.getItem(scoringViewStorageKey) || 'null');
@@ -465,6 +465,10 @@
   const nnsEnabled = root.querySelector('[data-scoring-nns-enabled]');
   // The optional steps calculated apart from the scoring, each in its own tab (off by default).
   const impactEnabled = root.querySelector('[data-scoring-impact-enabled]');
+  // The GAP by Core Node (ticket #241): off by default, with its nodes and the thresholds of its flags.
+  const coreNodesEnabled = root.querySelector('[data-scoring-core-nodes-enabled]');
+  const coreNodesSources = [...root.querySelectorAll('[data-scoring-core-nodes-source]')];
+  const coreNodesSettings = [...root.querySelectorAll('[data-scoring-core-nodes-setting]')];
   const nnsCampaigns = root.querySelector('[data-scoring-nns-campaigns]');
   const nnsRegions = root.querySelector('[data-scoring-nns-regions]');
   // The Regions of the CDRs of each NR Mode and campaigns of the NNS Break-down (see nnsCampaignRegions).
@@ -971,6 +975,39 @@
       ...(nnsGrowthValue() !== NNS_DEFAULT_GROWTH ? {reference_growth: nnsGrowthValue()} : {})};
   }
 
+  // The GAP by Core Node of the configuration when it is switched on (its settings), else null.
+  function selectedCoreNodes() {
+    if (!coreNodesEnabled?.checked) return null;
+    const settings = {sources: coreNodesSources.filter(input => input.checked).map(input => input.value)};
+    for (const input of coreNodesSettings) {
+      const value = Number(input.value);
+      settings[input.dataset.scoringCoreNodesSetting] = Number.isFinite(value) && input.value !== '' ? value : Number(input.defaultValue);
+    }
+    if (!settings.sources.length) settings.sources = coreNodesSources.map(input => input.value);
+    return settings;
+  }
+
+  // The fields of the GAP by Core Node as a selection has them (its defaults when it has none).
+  function applyCoreNodes(value) {
+    const settings = value === true ? {} : value && typeof value === 'object' ? value : null;
+    if (coreNodesEnabled) coreNodesEnabled.checked = Boolean(settings);
+    const sources = Array.isArray(settings?.sources) ? new Set(settings.sources.map(String)) : null;
+    for (const input of coreNodesSources) input.checked = sources ? sources.has(input.value) : true;
+    for (const input of coreNodesSettings) {
+      const wanted = Number(settings?.[input.dataset.scoringCoreNodesSetting]);
+      input.value = Number.isFinite(wanted) ? String(wanted) : input.defaultValue;
+    }
+  }
+
+  // The settings of a GAP by Core Node, to compare two selections (null when off).
+  function coreNodesSignature(value) {
+    if (!value) return null;
+    const settings = value === true ? {} : value;
+    const defaults = Object.fromEntries(coreNodesSettings.map(input => [input.dataset.scoringCoreNodesSetting, Number(input.defaultValue)]));
+    return JSON.stringify([(settings.sources || coreNodesSources.map(input => input.value)).slice().sort(),
+      ...Object.keys(defaults).sort().map(key => Number.isFinite(Number(settings[key])) ? Number(settings[key]) : defaults[key])]);
+  }
+
   // The fields of the NNS Break-down as a selection has them (its defaults when it has none).
   function applyNnsBreakdown(value) {
     const nns = value && typeof value === 'object' ? value : null;
@@ -1362,6 +1399,7 @@
       ...(typeof selectedTrendAreas === 'function' ? selectedTrendAreas() : {}),
       ...(typeof selectedNnsBreakdown === 'function' && selectedNnsBreakdown() ? {nns_breakdown: selectedNnsBreakdown()} : {}),
       ...(typeof impactEnabled !== 'undefined' && impactEnabled?.checked ? {methodology_impact: true} : {}),
+      ...(typeof selectedCoreNodes === 'function' && selectedCoreNodes() ? {core_nodes: selectedCoreNodes()} : {}),
     };
   }
 
@@ -2340,6 +2378,7 @@
       if (typeof trendsEnabled !== 'undefined' && trendsEnabled) trendsEnabled.checked = summary.trends !== false;
       if (typeof applyNnsBreakdown === 'function') applyNnsBreakdown(summary.nns_breakdown);
       if (typeof impactEnabled !== 'undefined' && impactEnabled) impactEnabled.checked = summary.methodology_impact === true;
+      if (typeof applyCoreNodes === 'function') applyCoreNodes(summary.core_nodes);
       if (areaSummaryPostalMap) areaSummaryPostalMap.value = summary.postal_map || 'full';
       if (typeof applyRegionGroups === 'function') applyRegionGroups(summary.region_groups);
       if (typeof applyCountryCampaigns === 'function') applyCountryCampaigns(summary.country_campaigns);
@@ -2429,6 +2468,7 @@
           country_areas: savedScoring.area_summary?.country_areas, trends: savedScoring.area_summary?.trends,
           ...(savedScoring.area_summary?.nns_breakdown ? {nns_breakdown: savedScoring.area_summary.nns_breakdown} : {}),
           ...(savedScoring.area_summary?.methodology_impact ? {methodology_impact: true} : {}),
+          ...(savedScoring.area_summary?.core_nodes ? {core_nodes: savedScoring.area_summary.core_nodes} : {}),
           ...(Array.isArray(savedScoring.area_summary?.trend_cities) ? {trend_breakdown: savedScoring.area_summary.trend_breakdown,
             trend_cities: savedScoring.area_summary.trend_cities, trend_main_cities: savedScoring.area_summary.trend_main_cities} : {}),
           campaigns: savedScoring.area_summary?.campaigns || [], ...(savedScoring.area_summary?.postal_codes ? {postal_codes: true, postal_map: savedScoring.area_summary.postal_map} : {})},
@@ -2710,6 +2750,7 @@
       ...(summary.country_areas === false ? {country_areas: false} : {}), ...(summary.trends === false ? {trends: false} : {}),
       ...(summary.nns_breakdown ? {nns_breakdown: summary.nns_breakdown} : {}),
       ...(summary.methodology_impact ? {methodology_impact: true} : {}),
+      ...(summary.core_nodes ? {core_nodes: summary.core_nodes} : {}),
       ...('trend_cities' in summary ? {trend_breakdown: summary.trend_breakdown, trend_cities: summary.trend_cities,
         ...(summary.trend_main_cities ? {trend_main_cities: true} : {}),
         ...(summary.trend_region_groups?.length ? {trend_region_groups: summary.trend_region_groups} : {})} : {})};
@@ -10031,16 +10072,24 @@
       holder.replaceChildren();
       const state = data?.state;
       if (!['missing', 'stale', 'calculating'].includes(state)) {
-        if (!holder.closest('.scoring-core-nodes-card')?.querySelector('table')) holder.closest('.scoring-core-nodes-card')?.remove();
+        // (Nothing to calculate: the tab says why it has no nodes.)
+        const card = holder.closest('.scoring-core-nodes-card');
+        if (card && !card.querySelector('table')) {
+          card.hidden = false;
+          holder.append(insightParagraph('scoring-insight-note', state === 'off'
+            ? 'The GAP by Core Node is switched off for this scoring (step 7).'
+            : state === 'none' ? 'Its CDRs have no node of the core network: the GAP by Core Node needs CDRs with TMA Logs.'
+              : 'No test of its CDRs has a node of the core network with enough tests.'));
+        }
         return;
       }
       const card = holder.closest('.scoring-core-nodes-card');
       if (card) card.hidden = false;
       const note = document.createElement('p');
       note.className = 'scoring-insight-note scoring-core-nodes-state';
-      note.textContent = state === 'calculating' ? 'Calculating the GAP by core node with the TMA fields its CDRs have now…'
-        : state === 'stale' ? 'The TMA fields of its CDRs changed after this GAP by core node was calculated.'
-          : 'Its CDRs have TMA fields now: the GAP by core node of this Saved Scoring is not calculated yet.';
+      note.textContent = state === 'calculating' ? 'Calculating the GAP by Core Node in the background (the scoring is ready)…'
+        : state === 'stale' ? 'The TMA fields of its CDRs or the settings of its step changed after this GAP by Core Node was calculated.'
+          : 'The GAP by Core Node of this Saved Scoring is not calculated yet.';
       holder.append(note);
       if (state === 'calculating') {
         window.setTimeout(async () => {
@@ -12346,7 +12395,9 @@
     // Scoring Trends with the NSA and SA lines on one axis of quarters.
     const together = selectedNrCharts === 'same';
     // (The Methodology Impact and the Route Comparison compare one NR Mode at a time, chosen in their tab.)
-    const whole = panesToRender.filter(name => (sameOperator && name === 'gap') || (together && name === 'charts') || name === 'impact');
+    // (The GAP by Core Node lists the campaigns of both NR Modes: drawn once.)
+    const whole = panesToRender.filter(name => (sameOperator && name === 'gap') || (together && name === 'charts') || name === 'impact'
+      || name === 'nodes');
     const merged = together ? panesToRender.filter(name => name === 'trends') : [];
     const split = panesToRender.filter(name => !whole.includes(name) && !merged.includes(name));
     const bodies = new Map(parts.map(part => [part.nr_mode, new Map()]));
@@ -12662,6 +12713,12 @@
       renderPointsLost(paneOf('points'), payload, effectiveEnvironment,
         savedScoringIdOf(savedScoring || payload.saved_scoring || {}));
     }
+    // The GAP by Core Node (an optional step) in its own tab.
+    if (shouldRenderPane('nodes')) {
+      const nodesPane = paneOf('nodes');
+      nodesPane.replaceChildren();
+      renderCoreNodes(nodesPane, savedPayload?.core_nodes ? savedPayload : payload, effectiveEnvironment);
+    }
     if (shouldRenderPane('impact')) {
       window.ScoringImpact?.render(paneOf('impact'), {
         savedScoringId: savedScoringIdOf(savedScoring || savedPayload.saved_scoring || {}), environment: effectiveEnvironment,
@@ -12698,7 +12755,6 @@
       gapTablesCard.append(...gapPane.childNodes);
       if (gapTablesCard.childNodes.length) gapPane.append(gapTablesCard);
       renderGapParts(gapPane, payload, effectiveEnvironment);
-      renderCoreNodes(gapPane, payload, effectiveEnvironment);
       renderKpiGapProfiles(gapPane, payload, effectiveEnvironment);
       if (tableExports.gap && ownExports) gapPane.prepend(tableExports.gap);
     }
@@ -13214,14 +13270,14 @@
     const partSwitch = event.target.closest?.('[data-scoring-part-switch]');
     if (partSwitch) {
       const input = {country_areas: countryAreasEnabled, trends: trendsEnabled, nns_breakdown: nnsEnabled,
-        methodology_impact: impactEnabled}[partSwitch.dataset.scoringPartSwitch];
+        methodology_impact: impactEnabled, core_nodes: coreNodesEnabled}[partSwitch.dataset.scoringPartSwitch];
       if (input) input.checked = partSwitch.checked;
       syncAreaSummary();
       updateSelection();
       scheduleSelectionSave();
       return;
     }
-    if (event.target.matches?.('[data-scoring-area-summary] select, [data-scoring-area-summary] input[data-region-group-name], [data-scoring-area-postal-codes], [data-scoring-area-time-split], [data-scoring-trend-campaigns], [data-scoring-country-areas-enabled], [data-scoring-trends-enabled], [data-scoring-nns-enabled], [data-scoring-impact-enabled], [data-scoring-route-enabled], [data-scoring-route-option], [data-scoring-nns-campaigns], [data-scoring-nns-regions], [data-scoring-nns-roads], [data-scoring-nns-growth], [data-scoring-trend-areas-same], [data-scoring-trend-breakdown], [data-scoring-trend-cities], [data-scoring-trend-shown-areas]')) {
+    if (event.target.matches?.('[data-scoring-area-summary] select, [data-scoring-area-summary] input[data-region-group-name], [data-scoring-area-postal-codes], [data-scoring-area-time-split], [data-scoring-trend-campaigns], [data-scoring-country-areas-enabled], [data-scoring-trends-enabled], [data-scoring-nns-enabled], [data-scoring-impact-enabled], [data-scoring-core-nodes-enabled], [data-scoring-core-nodes-source], [data-scoring-core-nodes-setting], [data-scoring-route-enabled], [data-scoring-route-option], [data-scoring-nns-campaigns], [data-scoring-nns-regions], [data-scoring-nns-roads], [data-scoring-nns-growth], [data-scoring-trend-areas-same], [data-scoring-trend-breakdown], [data-scoring-trend-cities], [data-scoring-trend-shown-areas]')) {
       if (typeof refreshShownAreaChoices === 'function') refreshShownAreaChoices();
       syncAreaSummary();
       updateSelection();
@@ -14147,7 +14203,7 @@
     const name = {'scoring-results-summary': 'summary', 'scoring-results-charts': 'charts', 'scoring-results-tables': 'scoring',
       'scoring-results-geographical-areas': 'geographical-areas', 'scoring-results-locations': 'geographical-areas',
       'scoring-results-trends': 'trends', 'scoring-results-nns': 'nns', 'scoring-results-gap': 'gap',
-      'scoring-results-points-lost': 'points', 'scoring-results-methodology-impact': 'impact'}[
+      'scoring-results-points-lost': 'points', 'scoring-results-core-nodes': 'nodes', 'scoring-results-methodology-impact': 'impact'}[
       decodeURIComponent(window.location.hash.slice(1))];
     if (!name) return;
     // A tab hidden for the scoring shown (Country Areas or Scoring Trends switched off) opens Summary instead.
@@ -14287,7 +14343,8 @@
     areas: {step: 4, title: 'Country Areas', eyebrow: 'Country Areas tab only', color: 'areas', scope: true},
     trends: {step: 5, title: 'Scoring Trends', eyebrow: 'Scoring Trends tab only', color: 'trends'},
     nns: {step: 6, title: 'NNS Break-down', eyebrow: 'NNS Break-down tab only', color: 'nns'},
-    impact: {step: 7, title: 'Methodology Impact', eyebrow: 'Methodology Impact tab only', color: 'impact'},
+    nodes: {step: 7, title: 'GAP by Core Node', eyebrow: 'GAP by Core Node tab only', color: 'nodes'},
+    impact: {step: 8, title: 'Methodology Impact', eyebrow: 'Methodology Impact tab only', color: 'impact'},
   };
   let configOpenBlock = null;
   let configBefore = null;
@@ -14312,6 +14369,7 @@
         areas: Array.isArray(summary.trend_cities) ? [summary.trend_breakdown, summary.trend_cities, Boolean(summary.trend_main_cities),
           summary.trend_region_groups || []] : null},
       nns: {nns_breakdown: nnsSignature(summary.nns_breakdown)},
+      nodes: {core_nodes: coreNodesSignature(summary.core_nodes)},
       impact: {methodology_impact: summary.methodology_impact === true},
     };
   }
@@ -14330,6 +14388,13 @@
     if (key === 'trend_same') return !Array.isArray(summary.trend_cities);
     if (key === 'nns_breakdown') return Boolean(summary.nns_breakdown);
     if (key === 'methodology_impact') return summary[key] === true;
+    if (key === 'core_nodes') return Boolean(summary.core_nodes);
+    if (key.startsWith('core_nodes_')) {
+      const settings = summary.core_nodes === true ? {} : summary.core_nodes;
+      if (!settings) return null;
+      const name = key.slice('core_nodes_'.length);
+      return name === 'sources' ? (settings.sources || []).slice().sort() : settings[name] ?? null;
+    }
     if (['nns_campaigns', 'nns_regions', 'nns_roads', 'nns_growth'].includes(key)) {
       const signature = nnsSignature(summary.nns_breakdown);
       return signature ? signature[['nns_campaigns', 'nns_regions', 'nns_roads', 'nns_growth'].indexOf(key)] : null;
@@ -14408,6 +14473,13 @@
       areas: countryAreasEnabled && !countryAreasEnabled.checked ? [['Country Areas', 'Off: not calculated']] : areasLines,
       trends: trendsEnabled && !trendsEnabled.checked ? [['Scoring Trends', 'Off: not calculated']] : trends,
       nns: nnsEnabled && !nnsEnabled.checked ? [['NNS Break-down', 'Off: not calculated']] : nns,
+      nodes: coreNodesEnabled && !coreNodesEnabled.checked ? [['GAP by Core Node', 'Off: not calculated']] : (() => {
+        const settings = selectedCoreNodes() || {};
+        const labels = {PCG: 'PCG', AMF: 'MME / AMF', SMF: 'SMF / PGW'};
+        return [['Nodes', (settings.sources || []).map(key => labels[key] || key).join(', ')],
+          ['Minimum tests', String(settings.min_tests ?? '')],
+          ['Flags', `score ${settings.score_flag_points} · KPI ${settings.kpi_flag_points} · signalling ×${settings.signalling_flag_ratio}`]];
+      })(),
       impact: [['Methodology Impact', impactEnabled?.checked ? 'On' : 'Off: tab hidden']]};
     return Object.fromEntries(Object.entries(blocks).map(([key, lines]) => [key, lines.filter(([, value]) => value)]));
   }
@@ -14478,7 +14550,7 @@
     renderShowing(pending);
     // The fields of Country Areas and of the Scoring Trends fade while they are switched off.
     for (const [input, part] of [[countryAreasEnabled, 'country_areas'], [trendsEnabled, 'trends'], [nnsEnabled, 'nns_breakdown'],
-      [impactEnabled, 'methodology_impact']]) {
+      [coreNodesEnabled, 'core_nodes'], [impactEnabled, 'methodology_impact']]) {
       // (Country Areas switched off: the trends keep areas of their own, so its fields fade too.)
       const off = Boolean(input) && !input.checked;
       for (const fields of root.querySelectorAll(`[data-scoring-part-fields="${part}"]`)) fields.classList.toggle('is-part-off', off);
@@ -14489,11 +14561,11 @@
     // The tabs of Country Areas and of the Scoring Trends hide when the scoring shown has them switched off.
     const shownSummary = shownSavedScoringId() && selectedSavedScoring?.area_summary ? selectedSavedScoring.area_summary : {};
     for (const [tab, part] of [['geographical-areas', 'country_areas'], ['trends', 'trends'], ['nns', 'nns_breakdown'],
-      ['impact', 'methodology_impact']]) {
+      ['nodes', 'core_nodes'], ['impact', 'methodology_impact']]) {
       const button = root.querySelector(`[data-result-tab="${tab}"]`);
       if (!button) continue;
-      // (The NNS Break-down and the Methodology Impact are off unless the scoring shown has them.)
-      const hide = ['nns_breakdown', 'methodology_impact'].includes(part) ? !shownSummary[part]
+      // (The NNS Break-down, the GAP by Core Node and the Methodology Impact are off unless the scoring shown has them.)
+      const hide = ['nns_breakdown', 'core_nodes', 'methodology_impact'].includes(part) ? !shownSummary[part]
         : shownSummary[part] === false;
       button.hidden = hide;
       // Their entries in the sections menus (the tab menu, Modules & Sections, the sections bar) hide with them.

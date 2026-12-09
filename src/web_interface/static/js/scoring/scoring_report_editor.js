@@ -27,6 +27,8 @@
   // The Route Comparison, an optional step: off unless chosen.
   // The NNS Break-down ranks, an optional step: for a Saved Scoring with it.
   const NNS_OPTIONS = [['ranks', 'Rank of each operator in the cities and in the connecting roads']];
+  // The GAP by Core Node, an optional step: for a Saved Scoring with it on (it was a panel of GAP Analysis).
+  const CORE_NODES_OPTIONS = [['nodes', 'GAP by core node (Saved Scorings with the step on and TMA Logs)']];
   const POINTS_OPTIONS = [
     ['stake', 'Where the points go'], ['kpis', 'Points lost per KPI'], ['map', 'Points lost per City / Region map, by points and per 1,000 tests'],
     ['postal_map', 'Points lost per Postal Code map (Saved Scorings with Postal Codes)'], ['vendors', 'Points lost per Vendor'],
@@ -35,7 +37,7 @@
   ];
   // Options of configurations saved before that are now in another group.
   const MOVED_OPTIONS = {'geographical_areas:cards': ['charts', 'location_cards'], 'points:map': ['gap', 'points_loss_map'],
-    'points:kpis': ['gap', 'profile'], 'trends:trend': ['charts', 'trend']};
+    'points:kpis': ['gap', 'profile'], 'trends:trend': ['charts', 'trend'], 'core_nodes:nodes': ['gap', 'core_nodes']};
   const TABLE_OPTIONS = [
     ['summary', 'Category table'], ['breakdown', 'Breakdown table'], ['kpi_values', 'Show KPI values'],
     ['gap_values', 'Show GAP values'], ['campaign_comparison', 'Campaign comparison (two latest campaigns)'],
@@ -56,7 +58,6 @@
   const GAP_OPTIONS = [
     ['all_operators', 'Table comparing all the chosen operators'], ['individual', 'Individual tables against the reference'],
     ['parts', 'GAP by part over the campaigns'], ['profile', 'KPI GAP Profile'],
-    ['core_nodes', 'GAP by core node (Saved Scorings with TMA Logs)'],
   ];
 
   // The panels the workspace exports ({group: {panel: {exportable, operators}}}), once loaded; every panel until then.
@@ -83,10 +84,11 @@
         campaign_comparison_split: false},
       geographical_areas: {chart: true, cards: true, ranking: true, versus: true},
       trends: {trend: true, areas: true},
-      gap: {all_operators: true, individual: true, parts: true, profile: true, core_nodes: true},
+      gap: {all_operators: true, individual: true, parts: true, profile: true},
       points: {stake: true, kpis: true, map: true, postal_map: true, vendors: true, site_types: true, ran_vendors: true, site_classes: true, sites: true,
         stretches: true},
       nns: {ranks: true},
+      core_nodes: {nodes: true},
     };
   }
 
@@ -430,7 +432,8 @@
     );
     // (The individual GAP comparisons of the PowerPoint and Word are those of the Focus operators of the Operator Maps.)
     const gap = group('GAP Analysis', GAP_OPTIONS, 'gap');
-    body.append(gap, group('Points Lost', POINTS_OPTIONS, 'points'), group('NNS Break-down', NNS_OPTIONS, 'nns'));
+    body.append(gap, group('Points Lost', POINTS_OPTIONS, 'points'), group('NNS Break-down', NNS_OPTIONS, 'nns'),
+      group('GAP by Core Node', CORE_NODES_OPTIONS, 'core_nodes'));
     panel.append(body);
     return panel;
   }

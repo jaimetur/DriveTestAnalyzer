@@ -688,6 +688,10 @@ def _row_to_saved_scoring(
     aggregation_contract_version = source_metadata_payload.get('aggregation_contract_version', 1)
     operator_mappings = source_metadata_payload.get('operator_mappings', {})
     area_summary = source_metadata_payload.get('area_summary')
+    # The GAP by Core Node of a result is shown only while its step is switched on (calculated before it was optional,
+    # or kept after it was switched off).
+    if isinstance(result, dict) and core_nodes_module.KEY in result and not core_nodes_settings(area_summary):
+        result.pop(core_nodes_module.KEY, None)
     if not isinstance(context_filters, dict):
         context_filters = {}
     if not isinstance(resolved_context_filters, dict):
@@ -1390,15 +1394,15 @@ def save_saved_scoring(
 
 
 def _keep_optional_pages(connection: Any, row: Any, prepared: dict[str, Any]) -> None:
-    """Switch the optional steps (Methodology Impact, Route Comparison) of a Saved Scoring as the selection asks, without
-    touching its result: they are not part of its identity (see saved_scoring_key)."""
+    """Switch the optional steps (Methodology Impact, Route Comparison, GAP by Core Node with its settings) of a Saved
+    Scoring as the selection asks, without touching its result: they are not part of its identity (see saved_scoring_key)."""
     requested = prepared['snapshot'].get('area_summary') or {}
-    asked = {page: True for page in OPTIONAL_PAGES if requested.get(page) is True}
+    asked = {page: requested[page] for page in OPTIONAL_PAGES if requested.get(page)}
     # (And the areas shown in Country Areas and Scoring Trends: what is shown, never what is calculated.)
     asked.update({key: requested[key] for key in VIEW_OPTIONS if requested.get(key)})
     snapshot = _decode_json(row['source_metadata_json'], {}) or {}
     summary = snapshot.get('area_summary') if isinstance(snapshot.get('area_summary'), dict) else {}
-    kept = {**{page: True for page in OPTIONAL_PAGES if summary.get(page) is True},
+    kept = {**{page: summary[page] for page in OPTIONAL_PAGES if summary.get(page)},
             **{key: summary[key] for key in VIEW_OPTIONS if summary.get(key)}}
     if kept == asked:
         return
@@ -2411,12 +2415,15 @@ def _attach_mapping_boundaries(repository: Repository, dataset_ids: list[int], r
 
 def calculate_saved_scoring(repository: Repository, filter_id: int,
                            submit_points_loss: Callable[[Callable[[], None]], Any] | None = None,
-                           work_waiting: Callable[[], bool] | None = None) -> dict[str, Any] | None:
+                           work_waiting: Callable[[], bool] | None = None,
+                           defer_points_loss: bool = False) -> dict[str, Any] | None:
     """Calculate the queued result of a Saved Scoring, save it, and keep a failure with its reason.
 
     A result from the Scoring History gets its Points Lost Map from the rows of the tests afterwards: with
     ``submit_points_loss`` as a job of its own (so the calculations waiting do not wait for it, and with
-    ``work_waiting`` it gives way to those queued while it is drawn; see queue_points_loss), else at once.
+    ``work_waiting`` it gives way to those queued while it is drawn; see queue_points_loss), else at once. With
+    ``defer_points_loss`` (the Favourite Scorings calculated while the application is idle) it is left for later
+    (see deferred_points_loss_ids): the scores of every Favourite Scoring first, then their maps.
     """
     saved_scoring = get_saved_scoring(repository, filter_id, include_internal_snapshot=True)
     if saved_scoring is None:
@@ -2528,7 +2535,7 @@ def calculate_saved_scoring(repository: Repository, filter_id: int,
         # background once the scoring is ready, where the application queues it (CORE_NODES_QUEUE), so the scoring
         # never waits for it.
         core_nodes = None
-        if CORE_NODES_QUEUE is None:
+        if CORE_NODES_QUEUE is None and core_nodes_settings(saved_scoring.get('area_summary')):
             try:
                 core_nodes = _core_nodes(repository, saved_scoring, sources, groups, configuration, context_filters, engine,
                                          update_progress)
@@ -2567,7 +2574,9 @@ def calculate_saved_scoring(repository: Repository, filter_id: int,
                 context_filters, engine, groups, cached_only=True):
             # The maps of its CDRs and methodologies were drawn before: it is complete at once.
             map_pending = False
-        if map_pending:
+        if map_pending and defer_points_loss:
+            _update_saved_scoring(repository, filter_id, message=POINTS_LOSS_DEFERRED_MESSAGE)
+        elif map_pending:
             # The Points Lost Map needs the rows of the tests: it is added once they are read.
             if submit_points_loss is None:
                 complete_saved_scoring_points_loss(repository, filter_id)
@@ -2808,7 +2817,8 @@ def _core_nodes(repository: Repository, saved_scoring: dict[str, Any], sources: 
                     if mask.any():
                         chosen[kind] = frame[mask]
         part = core_nodes_module.build(chosen, calculate, kwargs, saved_scoring['baseline_operator'],
-                                       lambda _index, message: update_progress(97, message))
+                                       lambda _index, message: update_progress(97, message),
+                                       settings=core_nodes_settings(saved_scoring.get('area_summary')))
         if part:
             items.extend(part['items'])
             warnings.extend(part['warnings'])
@@ -2816,9 +2826,27 @@ def _core_nodes(repository: Repository, saved_scoring: dict[str, Any], sources: 
             'warnings': warnings, 'signature': _core_nodes_signature(repository, saved_scoring)}
 
 
+def _cdrs_have_node_fields(repository: Repository, dataset_ids: Iterable[int]) -> bool:
+    """Whether a CDR of a Saved Scoring has a node of the core network of TMA (see scoring_core_nodes.SOURCES)."""
+    node_fields = {field.casefold() for _key, field, _label in core_nodes_module.SOURCES}
+    return any(str(column).casefold() in node_fields for dataset_id in dataset_ids
+               for column in repository.list_dataset_row_columns(int(dataset_id)))
+
+
+def core_nodes_settings(area_summary: Any) -> dict[str, Any] | None:
+    """The settings of the GAP by Core Node step of a Saved Scoring (None while it is switched off, the default)."""
+    return core_nodes_module.normalize_request(area_summary.get(core_nodes_module.KEY)) if isinstance(area_summary, dict) else None
+
+
 def _core_nodes_signature(repository: Repository, saved_scoring: dict[str, Any]) -> str | None:
+    """The TMA fields of its CDRs and the settings of its step: another one calculates its GAP by Core Node again."""
     from src.modules.cdr import tma_logs
-    return tma_logs.fields_signature(repository, saved_scoring.get('dataset_ids') or [])
+    fields = tma_logs.fields_signature(repository, saved_scoring.get('dataset_ids') or [])
+    settings = core_nodes_settings(saved_scoring.get('area_summary'))
+    # (Calculated with the default settings: the signature it had before the step had settings.)
+    if settings is None or settings == core_nodes_module.normalize_request(True):
+        return fields
+    return f'{fields or ""}|{json.dumps(settings, sort_keys=True)}'
 
 
 # The GAP by core node being calculated again, by workspace and Saved Scoring.
@@ -2856,9 +2884,9 @@ def queue_core_nodes(repository: Repository, filter_id: int, submit: Callable[[R
 
 
 def core_nodes_state(repository: Repository, filter_id: int) -> dict[str, Any]:
-    """Whether the GAP by core node of a Saved Scoring is that of the TMA fields its CDRs have now: ``none`` (its CDRs
-    have none), ``missing`` (calculated without it), ``stale`` (its CDRs have other TMA fields now), ``fresh``, or
-    ``calculating``."""
+    """Whether the GAP by core node of a Saved Scoring is that of the TMA fields its CDRs have now and the settings of its
+    step: ``off`` (its step is switched off), ``none`` (its CDRs have none), ``missing`` (not calculated yet), ``stale``
+    (its CDRs have other TMA fields now, or its settings changed), ``fresh``, or ``calculating``."""
     key = (str(Path(repository.db_path).resolve()), int(filter_id))
     with _CORE_NODE_JOBS_GUARD:
         if key in _CORE_NODE_JOBS:
@@ -2866,10 +2894,12 @@ def core_nodes_state(repository: Repository, filter_id: int) -> dict[str, Any]:
     saved_scoring = get_saved_scoring(repository, filter_id, include_result=True)
     if not saved_scoring or saved_scoring.get('status') != 'completed':
         return {'state': 'none'}
+    if not core_nodes_settings(saved_scoring.get('area_summary')):
+        return {'state': 'off'}
+    if not _cdrs_have_node_fields(repository, saved_scoring.get('dataset_ids') or []):
+        return {'state': 'none'}
     current = _core_nodes_signature(repository, saved_scoring)
     section = (saved_scoring.get('result') or {}).get(core_nodes_module.KEY)
-    if current is None:
-        return {'state': 'none'}
     if not isinstance(section, dict) or 'signature' not in section:
         return {'state': 'missing'}
     return {'state': 'fresh' if section.get('signature') == current else 'stale'}
@@ -2885,6 +2915,8 @@ def refresh_core_nodes(repository: Repository, filter_id: int) -> bool:
         saved_scoring = get_saved_scoring(repository, filter_id, include_internal_snapshot=True)
         if not saved_scoring or saved_scoring.get('status') != 'completed' or saved_scoring.get('configuration') is None:
             return False
+        if not core_nodes_settings(saved_scoring.get('area_summary')):
+            return False
         configuration = validate_scoring_configuration(saved_scoring['configuration'])
         sources, _campaigns, _fingerprint = _source_snapshot(repository, [int(value) for value in saved_scoring['dataset_ids']],
                                                              expected_nr_mode=saved_scoring['nr_mode'])
@@ -2896,10 +2928,11 @@ def refresh_core_nodes(repository: Repository, filter_id: int) -> bool:
             if row is None or not row['result_json']:
                 return False
             result = json.loads(row['result_json'])
-            if section:
-                result[core_nodes_module.KEY] = section
-            else:
-                result.pop(core_nodes_module.KEY, None)
+            # (Without a node with enough tests, an empty one with its signature: it is not calculated again each time
+            # its tab opens.)
+            result[core_nodes_module.KEY] = section or {
+                'version': core_nodes_module.VERSION, 'reference': saved_scoring['baseline_operator'], 'items': [],
+                'warnings': [], 'signature': _core_nodes_signature(repository, saved_scoring)}
             # (Its updated time changes: the result as served is built again with it.)
             connection.execute(f'UPDATE {SAVED_SCORINGS_TABLE} SET result_json = ?, updated_at = ? WHERE id = ?',
                                (json.dumps(result, ensure_ascii=False, separators=(',', ':')), local_now_iso(), int(filter_id)))
@@ -3375,6 +3408,31 @@ def _points_loss_stopped(repository: Repository, filter_id: int) -> None:
     _update_saved_scoring(repository, filter_id, result_json=json.dumps(result, ensure_ascii=False, separators=(',', ':'),
                                                                    allow_nan=False),
                         message=POINTS_LOSS_STOPPED_MESSAGE)
+
+
+# The message of a Favourite Scoring calculated while the application was idle whose Points Lost Map waits until the
+# scores of the other Favourite Scorings are calculated (see calculate_saved_scoring), or until it is opened.
+POINTS_LOSS_DEFERRED_MESSAGE = 'Scoring tables and GAP analysis are ready; the Points Lost Map follows the other Favourite Scorings'
+
+
+def deferred_points_loss_ids(repository: Repository) -> list[int]:
+    """The Saved Scorings whose Points Lost Map was left for later (see POINTS_LOSS_DEFERRED_MESSAGE), the oldest first."""
+    with repository.connection() as connection:
+        return [int(row['id']) for row in connection.execute(
+            f"SELECT id FROM {SAVED_SCORINGS_TABLE} WHERE status = 'completed' AND message = ? ORDER BY updated_at, id",
+            (POINTS_LOSS_DEFERRED_MESSAGE,)).fetchall()]
+
+
+def resume_deferred_points_loss(repository: Repository, filter_id: int) -> bool:
+    """Make the Points Lost Map left for later of a Saved Scoring due now (to be queued, see queue_points_loss); whether
+    it was left for later."""
+    with repository.connection() as connection:
+        connection.execute('BEGIN IMMEDIATE')
+        changed = connection.execute(
+            f"UPDATE {SAVED_SCORINGS_TABLE} SET message = ? WHERE id = ? AND status = 'completed' AND message = ?",
+            ('Scoring tables and GAP analysis are ready; preparing the Points Lost Map', int(filter_id),
+             POINTS_LOSS_DEFERRED_MESSAGE)).rowcount
+    return bool(changed)
 
 
 def stopped_points_loss_ids(repository: Repository) -> list[int]:
@@ -3935,12 +3993,11 @@ def _save_scoring_result(repository: Repository, saved_scoring: dict[str, Any], 
     with repository.connection() as connection:
         connection.execute(f'UPDATE {SAVED_SCORINGS_TABLE} SET calculation_count = calculation_count + 1 WHERE id = ?',
                            (int(filter_id),))
-    # Its GAP by core node, in the background (see CORE_NODES_QUEUE).
-    if CORE_NODES_QUEUE is not None and core_nodes_module.KEY not in result:
+    # Its GAP by core node, in the background (see CORE_NODES_QUEUE), when its step is switched on.
+    if CORE_NODES_QUEUE is not None and core_nodes_module.KEY not in result \
+            and core_nodes_settings((saved_scoring or {}).get('area_summary')):
         try:
-            node_fields = {field.casefold() for _key, field, _label in core_nodes_module.SOURCES}
-            if any(str(column).casefold() in node_fields for dataset_id in dataset_ids
-                   for column in repository.list_dataset_row_columns(int(dataset_id))):
+            if _cdrs_have_node_fields(repository, dataset_ids):
                 CORE_NODES_QUEUE(repository, filter_id)
         except Exception:  # noqa: BLE001 - the card offers to calculate it
             pass

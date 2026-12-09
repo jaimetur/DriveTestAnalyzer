@@ -30,6 +30,7 @@ guide:scoring-gap-analysis.md
 | <span class="guide-sub">↳ Find where and why points are lost</span> | <span class="guide-sub">↳ [Points Lost](#points-lost)</span> |
 | <span class="guide-sub">↳ Follow the scoring across campaigns</span> | <span class="guide-sub">↳ [Scoring Trends](#scoring-trends)</span> |
 | <span class="guide-sub">↳ Score each city and road with its NNS sites</span> | <span class="guide-sub">↳ [NNS Break-down](#nns-break-down)</span> |
+| <span class="guide-sub">↳ Score the tests of the core network node by node</span> | <span class="guide-sub">↳ [GAP by Core Node](#gap-by-core-node)</span> |
 | <span class="guide-sub">↳ Compare two methodologies on the same tests</span> | <span class="guide-sub">↳ [Methodology Impact](#methodology-impact)</span> |
 | Leave calls out of the scoring | [Excluded Calls](#excluded-calls) |
 | Change the methodology and its KPIs | [Methodology](#methodology) |
@@ -82,14 +83,16 @@ Everything happens in the **Scoring & GAP Analysis** panel, with the results bel
 | **4 Country Areas** | The areas of the Country Areas tab, always scored on the whole country |
 | **5 Trends** | Campaigns, Time split and areas of the Scoring Trends tab |
 | **6 NNS Break-down** | Campaigns, Regions and connecting roads of the NNS Break-down tab (off by default) |
-| **7 Methodology Impact** | Whether the Methodology Impact tab shows (off by default) |
+| **7 GAP by Core Node** | Nodes and flag thresholds of the GAP by Core Node tab (off by default) |
+| **8 Methodology Impact** | Whether the Methodology Impact tab shows (off by default) |
 
 - **Environment** is not a block: it is a view option beside **Scoring** above the results, applied without calculating.
 - **Switching Country Areas or Trends off:** each card has a switch in its top right corner (on by default), and its block the same one. Off, it is not calculated (with both off, the rows of the whole country are not read either), its card says *Off* and its tab hides from that scoring. When the same scoring with them on is already calculated and up to date, its result is used at once (without the tabs switched off), nothing is calculated again; switched on again, a part already calculated for the same scoring (the Favourite Scoring with the other part off, up to date) is taken from it and only the other part is calculated. See [Country Areas & Scoring Trends](#country-areas-scoring-trends).
 - **NNS Break-down:** off by default; switched on with the switch of its card, it is calculated with the scoring and its tab shows (see [NNS Break-down](#nns-break-down)).
+- **GAP by Core Node:** off by default; switched on with the switch of its card, it is calculated in the background once the scoring is ready and its tab shows. Switching it on or off, or changing its settings, keeps the same Saved Scoring and its scores: only the GAP by Core Node is calculated again (see [GAP by Core Node](#gap-by-core-node)).
 - **Methodology Impact:** off by default; switched on with the switch of its card (or inside its block), its tab shows and calculates in the background when it opens. It is calculated apart from the scoring: switching it on or off keeps the same Saved Scoring and its result, nothing is calculated again (see [Methodology Impact](#methodology-impact)).
 - **Route Comparison:** where two campaigns drove is a mode of [CDR Analysis](datasets-analysis.md#route-comparison) (it was step 7 of the scoring).
-- **Switch inside each block:** the blocks of the optional steps (4 to 7) have the same switch as their card at their top, in the colour of the step; both follow each other, and **Cancel** puts the switch back as it was.
+- **Switch inside each block:** the blocks of the optional steps (4 to 8) have the same switch as their card at their top, in the colour of the step; both follow each other, and **Cancel** puts the switch back as it was.
 - **What each block does:** the **i** of every card (beside its switch on the optional ones) opens a panel with what it sets or what its tab shows, its settings and what to know.
 - **Layout:** two sub-panels, **Core** (steps 1–3, how every scoring is calculated, on one row on large screens) and **Optional** (steps 4–8, each with its switch, two per row, all the same width); one-line pills on phones and narrow windows.
 - **View:** Best Network or Most Reliable, NSA vs SA, NSA & SA charts and the KPI and GAP values, then **Report (PPT/Word)** with **Export this scoring** and **Custom report…** (see [Results exports](#results-exports)).
@@ -419,14 +422,15 @@ The title of every chart and table of the results tabs ends with three pills, so
 | [**Summary**](#summary) | Where each operator stands, its position in every environment and service, the biggest levers and how the measurements ran |
 | [**Scoring Charts**](#scoring-charts) | The scoring per Service, per Category and its Breakdown, and the maximum score allocation |
 | [**Scoring Tables**](#scoring-tables) | The Summary and Breakdown tables and the Campaign Comparison |
-| [**GAP Analysis**](#gap-analysis) | The GAP tables, the GAP by part, the GAP by core node (with TMA Logs) and the KPI GAP Profile |
+| [**GAP Analysis**](#gap-analysis) | The GAP tables, the GAP by part and the KPI GAP Profile |
 | [**Points Lost**](#points-lost) | Where the points go, per KPI, on the map, per Vendor, kind of site, RAN Vendor, site type (Legacy, eMOCN, NNS), site and along the Connecting Roads |
 | [**Country Areas**](#country-areas) | The scoring Nationwide and per City, Cluster or Region, the locations ranked and each operator against the reference per location |
 | [**Scoring Trends**](#scoring-trends) | The Scoring Trend and the National & Country Areas Trends |
 | [**NNS Break-down**](#nns-break-down) | Each city and the connecting roads campaign by campaign with their NNS and eMOCN sites, and the latest campaign by city size and scenario (when switched on) |
+| [**GAP by Core Node**](#gap-by-core-node) | The tests of the operator of the core network of TMA scored node by node, with the nodes to review (when switched on) |
 | [**Methodology Impact**](#methodology-impact) | What two methodologies change in the scoring, categories, KPIs, areas, GAPs and points lost of each operator (when switched on) |
 
-- **Order:** the tabs always shown come first, then the optional ones (Country Areas, Scoring Trends, NNS Break-down, Methodology Impact) in the order of their blocks: Methodology Impact is the last tab; an optional tab switched off hides.
+- **Order:** the tabs always shown come first, then the optional ones (Country Areas, Scoring Trends, NNS Break-down, GAP by Core Node, Methodology Impact) in the order of their blocks: Methodology Impact is the last tab; an optional tab switched off hides.
 
 **Moving between tabs:**
 
@@ -527,21 +531,6 @@ Shown below the tables when Campaign is a Break down by level with at least two 
 #### GAP by part
 
 **GAP by part of the scoring over the campaigns**, below the GAP tables, gives per chosen operator its GAP to the reference in every part of the scoring, for the latest campaigns (up to six) with the total and, with several, a bar of the latest; red behind, green ahead. With NetCheck methodologies the parts are the **reliability** of Voice and Data (calls and tests that complete, POLQA below 1.6, the lowest throughputs) and their **quality** (speeds, times, speech quality and higher thresholds); otherwise each category.
-
-#### GAP by core node
-
-**GAP by core node**, below the GAP by part, is shown when the CDRs of the Saved Scoring have the nodes of the core network of the [TMA Logs](workspace-management.md#tma-logs) (`TMA_PCG_ME`, `TMA_AMF_Node`, `TMA_SMF_Node`; only the SIMs of that core, Vodafone in the UK). The tests of the operator are scored apart by the node that served them, with the methodology of the Saved Scoring, beside the tests of every other operator.
-
-- **Choices:** **Core node** (**PCG**, **MME / AMF**, **SMF / PGW**), the operator when several have nodes, the **Campaign** (the latest by default) and **Order by** (**GAP to the reference** by default, **Own scoring**, **Share of points lost**, **Tests**). It follows the environment chosen.
-- **Table:** per node, its tests and share of the operator's tests, its **Own scoring** (its points over their maximum in the categories its tests are in), its **GAP to** the reference and **Against** the operator as a whole (points, in the same categories), and its **Share of points lost** (red when well above its share of the tests). **Not identified** gathers the tests without a node. Nodes with fewer than 30 tests are left out.
-- **To review:** the nodes with a problem, in red, with why:
-  - its own scoring 2 points or more below the operator;
-  - a KPI (30 samples or more) 15 points or more below the operator;
-  - signalling of its tests failing far more than in the other nodes (handovers, service requests, AMF and SMF events, sessions created and updated, downlink data notifications: 1.5 times the rate of the other nodes and 0.5 points more), with its most frequent failure (such as `L_HANDOVER REJECT: #747(DNS LOOKUP FAILED)`).
-- **Where it loses points** (one panel per node, open for those to review): its KPIs, the furthest below the operator first, with the score of the node, of the operator and of the reference, the points lost and the GAP; the signalling of its tests against the other nodes; and its most frequent failures.
-- **Tests per node, week by week:** the share of the tests each node carried each week and the share of failed AMF and SMF events of its tests, red when higher: when a node carried the tests and when it failed.
-- **Exports:** the panel **GAP by core node** of [Scoring Export Panels](workspace-config.md#scoring-export-panels) adds, per source, a slide of the ranking and one per node to review (up to 3) with where it loses points; Best Network scoring only.
-- **Kept apart from the scores:** it is calculated in the background once the scoring is ready (the scoring never waits for it; the card says it is being calculated meanwhile, a minute or so for a UK campaign), and the tests of the other operators are calculated once for every node. When the TMA fields of its CDRs change (or arrive after it was calculated), the card says so with **Update GAP by core node** (or **Calculate GAP by core node**): only this card is calculated again, in the background, and the results open again once it is done; its scores stay as they are (recorded in App Events).
 
 #### KPI GAP Profile
 
@@ -746,6 +735,22 @@ The NNS Break-down tab scores each city and the connecting roads over several ca
 ### Route Comparison
 
 Where two campaigns drove, operator by operator, is a mode of [CDR Analysis](datasets-analysis.md#route-comparison): **Analysis: One CDR | Route Comparison**, with its own campaigns and options, its PowerPoint and Word and its sub-module of the CDR Analysis section of the Bundle Report Templates.
+
+### GAP by Core Node
+
+**GAP by Core Node** (step 7, off by default) has its own tab, before Methodology Impact. Switched on, it is calculated when the CDRs of the Saved Scoring have the nodes of the core network of the [TMA Logs](workspace-management.md#tma-logs) (`TMA_PCG_ME`, `TMA_AMF_Node`, `TMA_SMF_Node`; only the SIMs of that core, Vodafone in the UK). The tests of the operator are scored apart by the node that served them, with the methodology of the Saved Scoring, beside the tests of every other operator.
+
+- **Choices:** **Core node** (**PCG**, **MME / AMF**, **SMF / PGW**), the operator when several have nodes, the **Campaign** (the latest by default) and **Order by** (**GAP to the reference** by default, **Own scoring**, **Share of points lost**, **Tests**). It follows the environment chosen.
+- **Table:** per node, its tests and share of the operator's tests, its **Own scoring** (its points over their maximum in the categories its tests are in), its **GAP to** the reference and **Against** the operator as a whole (points, in the same categories), and its **Share of points lost** (red when well above its share of the tests). **Not identified** gathers the tests without a node. Nodes with fewer tests than the minimum of its settings (30 by default) are left out.
+- **To review:** the nodes with a problem, in red, with why (thresholds of its settings, defaults shown):
+  - its own scoring 2 points or more below the operator;
+  - a KPI (30 samples or more) 15 points or more below the operator;
+  - signalling of its tests failing far more than in the other nodes (handovers, service requests, AMF and SMF events, sessions created and updated, downlink data notifications: 1.5 times the rate of the other nodes and 0.5 points more), with its most frequent failure (such as `L_HANDOVER REJECT: #747(DNS LOOKUP FAILED)`).
+- **Where it loses points** (one panel per node, open for those to review): its KPIs, the furthest below the operator first, with the score of the node, of the operator and of the reference, the points lost and the GAP; the signalling of its tests against the other nodes; and its most frequent failures.
+- **Tests per node, week by week:** the share of the tests each node carried each week and the share of failed AMF and SMF events of its tests, red when higher: when a node carried the tests and when it failed.
+- **Settings (step 7):** **Nodes** (PCG, MME / AMF, SMF / PGW; all by default), **Minimum tests per node** (30) and the thresholds of the flags: **score below the operator** (2 points), **KPI below the operator** (15 points) and **signalling failing** (1.5 times the other nodes).
+- **Exports:** the panel **GAP by core node** of the **GAP by Core Node** tab in [Scoring Export Panels](workspace-config.md#scoring-export-panels) (a panel of GAP Analysis before; its setting is kept) adds, after the Points Lost and the NNS Break-down, per source, a slide of the ranking and one per node to review (up to 3) with where it loses points; Best Network scoring only.
+- **Kept apart from the scores:** it is calculated in the background once the scoring is ready (the scoring never waits for it; the tab says it is being calculated meanwhile, a minute or so for a UK campaign), and the tests of the other operators are calculated once for every node. Switched on later, with other settings, or when the TMA fields of its CDRs change, it is calculated again on its own as soon as the scoring is opened: only the GAP by Core Node, in the background, and the results open again once it is done; its scores stay as they are (recorded in App Events). Switched off, it is neither calculated nor shown nor exported.
 
 ### Methodology Impact
 
@@ -995,7 +1000,7 @@ The **Scoring History** keeps, in the workspace database, the components of ever
 **Shared calculations:**
 
 - The National & Country Areas Trends and the Points Lost Map of each methodology are cached in `.cache/scoring` of the workspace (most recently used, up to 1 GB). Any Saved Scoring with the same CDRs and processing, methodology, options, Operator Maps and Map Areas reuses them; those sharing their Scoring Trends (*All available campaigns*) calculate them once; with a methodology per campaign each campaign keeps its map (*Latest 2 campaigns* takes those of *Latest campaign* and *Previous campaign*), and each methodology reads only the CDRs of its campaigns. A map drawn before is added as soon as the scores are saved.
-- **Idle calculation:** after three minutes without use, the Favourite Scorings of the open workspace whose result no longer matches their CDRs, methodology or Operator Maps (such as *Latest campaign* after a new campaign), or that have none, are calculated one after another with their maps (App Events: calculations of `system`).
+- **Idle calculation:** after three minutes without use, the Favourite Scorings of the open workspace whose result no longer matches their CDRs, methodology or Operator Maps (such as *Latest campaign* after a new campaign), or that have none, are calculated one after another (App Events: calculations of `system`): first the scores of every one of them, then their Points Lost Maps, one at a time, and last their results kept ready, so after a new campaign every Favourite Scoring has its scores soon. One opened while its map waits has it drawn at once.
 - **What makes them recalculate:** a change of CDR, methodology, Operator Maps, Map Areas or application version.
 
 **Where it is:** the **Scoring History**, **Scoring History Sources** and **Scoring History Files** tables of Database Management, in the workspace database, so it travels with workspace exports, transfers and database backups. It has no export of its own: the application rebuilds it from the CDRs.

@@ -62,6 +62,48 @@ SIGNALLING = (
 )
 FAILURE_FIELDS = ('TMA_AMF_Failures', 'TMA_SMF_Failures')
 
+# The GAP by Core Node is an optional step of a scoring (off by default): its request, in the area summary of a Saved
+# Scoring under KEY, holds its settings (the defaults when it is switched on). It is calculated in the background once
+# the scoring is ready and is not part of the identity of the scoring (see scoring_area_summary.OPTIONAL_PAGES).
+SETTINGS = {
+    # The sources whose node splits the tests (keys of SOURCES).
+    'sources': [key for key, _field, _label in SOURCES],
+    'min_tests': MIN_TESTS,
+    'score_flag_points': SCORE_FLAG_POINTS,
+    'kpi_flag_points': KPI_FLAG_POINTS,
+    'signalling_flag_ratio': SIGNALLING_FLAG_RATIO,
+}
+# The range of each number setting.
+SETTING_LIMITS = {
+    'min_tests': (1, 100000),
+    'score_flag_points': (0.0, 100.0),
+    'kpi_flag_points': (0.0, 100.0),
+    'signalling_flag_ratio': (1.0, 100.0),
+}
+
+
+def normalize_request(raw: Any) -> dict[str, Any] | None:
+    """The settings of the GAP by Core Node of a request (None when it is switched off): ``True`` or a dict of settings,
+    each outside its range or missing taken from SETTINGS."""
+    if raw is True:
+        raw = {}
+    if not isinstance(raw, dict) or raw.get('enabled') is False:
+        return None
+    known = [key for key, _field, _label in SOURCES]
+    chosen = raw.get('sources')
+    sources = ([key for key in known if key in {str(value).strip().upper() for value in chosen}]
+               if isinstance(chosen, (list, tuple)) else list(SETTINGS['sources']))
+    settings: dict[str, Any] = {'sources': sources or list(SETTINGS['sources'])}
+    for name, (low, high) in SETTING_LIMITS.items():
+        try:
+            value = float(raw.get(name, SETTINGS[name]))
+        except (TypeError, ValueError):
+            value = float(SETTINGS[name])
+        if value != value or not low <= value <= high:
+            value = float(SETTINGS[name])
+        settings[name] = int(value) if isinstance(SETTINGS[name], int) else round(value, 2)
+    return settings
+
 
 def fields() -> list[str]:
     """The CDR fields read for the GAP by core node."""
@@ -111,7 +153,8 @@ def _campaigns_with_nodes(frames: dict[str, pd.DataFrame], field: str, operators
 
 
 def node_frames(frames: dict[str, pd.DataFrame], field: str, operator: str, campaigns: list[str],
-                reference: str, spread: str | None = None) -> tuple[dict[str, pd.DataFrame], list[str], dict[str, int]]:
+                reference: str, spread: str | None = None,
+                min_tests: int = MIN_TESTS) -> tuple[dict[str, pd.DataFrame], list[str], dict[str, int]]:
     """The rows scored for the nodes of ``operator`` in ``field``: its rows by node (``Not identified`` without one) and
     all of them as ``All``; the rows of every other operator repeated for each of them, so each node is scored beside
     them, or once with ``spread`` as their node when the engine gives their groups to every node (see
@@ -132,8 +175,8 @@ def node_frames(frames: dict[str, pd.DataFrame], field: str, operator: str, camp
         for node, count in nodes.value_counts().items():
             sizes[str(node)] = sizes.get(str(node), 0) + int(count)
         labelled[kind] = (own, others)
-    kept = sorted(node for node, count in sizes.items() if count >= MIN_TESTS and node != NOT_IDENTIFIED)
-    if sizes.get(NOT_IDENTIFIED, 0) >= MIN_TESTS:
+    kept = sorted(node for node, count in sizes.items() if count >= min_tests and node != NOT_IDENTIFIED)
+    if sizes.get(NOT_IDENTIFIED, 0) >= min_tests:
         kept.append(NOT_IDENTIFIED)
     result: dict[str, pd.DataFrame] = {}
     for kind, (own, others) in labelled.items():
@@ -239,7 +282,8 @@ def _weeks(frames: dict[str, pd.DataFrame], field: str, operator: str, campaign:
     return output
 
 
-def _signalling_rows(stats: dict[str, dict[str, Any]], node: str) -> tuple[list[dict[str, Any]], list[str]]:
+def _signalling_rows(stats: dict[str, dict[str, Any]], node: str,
+                     ratio: float = SIGNALLING_FLAG_RATIO) -> tuple[list[dict[str, Any]], list[str]]:
     """The signalling rates of a node against its other nodes, and the flags they raise."""
     rows, flags = [], []
     own = stats.get(node) or {'counts': {}}
@@ -252,7 +296,7 @@ def _signalling_rows(stats: dict[str, dict[str, Any]], node: str) -> tuple[list[
         rate = 100 * failed_count / events
         others = 100 * other_failed / other_events if other_events else None
         flagged = bool(others is not None and events >= SIGNALLING_FLAG_EVENTS and rate - others >= SIGNALLING_FLAG_POINTS
-                       and rate >= others * SIGNALLING_FLAG_RATIO)
+                       and rate >= others * ratio)
         rows.append({'label': label, 'failed': int(failed_count), 'events': int(events), 'rate': round(rate, 2),
                      'others': round(others, 2) if others is not None else None, 'flagged': flagged})
         if flagged:
@@ -276,7 +320,7 @@ def _points(rows: list[dict[str, Any]], categories: set[str] | None) -> tuple[fl
 
 
 def _kpis(scoring: list[dict[str, Any]], campaign: str, operator: str, reference: str, node: str, environment: str,
-          reference_level: str) -> tuple[list[dict[str, Any]], list[str]]:
+          reference_level: str, flag_points: float = KPI_FLAG_POINTS) -> tuple[list[dict[str, Any]], list[str]]:
     """The KPIs of a node in an environment (Combined: all of them together), the furthest below the operator first."""
     def collect(who: str, level: str) -> dict[str, dict[str, Any]]:
         found: dict[str, dict[str, Any]] = {}
@@ -307,7 +351,7 @@ def _kpis(scoring: list[dict[str, Any]], campaign: str, operator: str, reference
                'lost': round(entry['max'] - entry['points'], 2),
                'gap': round(entry['points'] - reference_entry['points'], 2) if reference_entry.get('max') else None}
         row['flagged'] = bool(operator_score is not None and entry['samples'] >= KPI_FLAG_SAMPLES
-                              and operator_score - score >= KPI_FLAG_POINTS)
+                              and operator_score - score >= flag_points)
         rows.append(row)
     rows.sort(key=lambda row: (-((row['operator_score'] or row['score']) - row['score']), -row['lost']))
     for row in rows:
@@ -318,10 +362,11 @@ def _kpis(scoring: list[dict[str, Any]], campaign: str, operator: str, reference
 
 def summarize(result: dict[str, Any], frames: dict[str, pd.DataFrame], source: tuple[str, str, str], operator: str,
               reference: str, campaign: str, nodes: list[str], *, scored_operator: str | None = None,
-              scored_reference: str | None = None) -> dict[str, Any] | None:
+              scored_reference: str | None = None, settings: dict[str, Any] | None = None) -> dict[str, Any] | None:
     """The nodes of ``operator`` in ``campaign`` of one source: per environment their tests, score, GAP to the reference
     and to the operator, KPIs, signalling and flags."""
     key, field, label = source
+    settings = {**SETTINGS, **(settings or {})}
     totals = _by_key((row for row in result.get('totals') or [] if str(row.get('campaign')) == campaign
                       and str(row.get('category')) != 'Overall'), ('operator', 'vendor', 'environment'))
     tests: dict[tuple, int] = {}
@@ -359,10 +404,11 @@ def summarize(result: dict[str, Any], frames: dict[str, pd.DataFrame], source: t
             whole_score = 100 * whole_points / whole_maximum if whole_maximum else None
             node_tests = tests.get((operator, node, environment), 0)
             kpis, kpi_flags = _kpis(result.get('scoring') or [], campaign, operator, operator if own_reference else reference,
-                                    node, environment, ALL if own_reference else node)
-            signalling, signalling_flags = _signalling_rows(stats, node) if node != NOT_IDENTIFIED else ([], [])
+                                    node, environment, ALL if own_reference else node, settings['kpi_flag_points'])
+            signalling, signalling_flags = (_signalling_rows(stats, node, settings['signalling_flag_ratio'])
+                                            if node != NOT_IDENTIFIED else ([], []))
             flags = []
-            if whole_score is not None and node != NOT_IDENTIFIED and whole_score - score >= SCORE_FLAG_POINTS:
+            if whole_score is not None and node != NOT_IDENTIFIED and whole_score - score >= settings['score_flag_points']:
                 flags.append(f'Score {whole_score - score:.1f} points below {operator} as a whole')
             flags.extend(kpi_flags)
             flags.extend(signalling_flags)
@@ -405,8 +451,11 @@ def _reference_in(result: dict[str, Any], reference: str, mapped: Callable[[str]
 
 
 def build(frames: dict[str, pd.DataFrame], calculate: Callable[..., dict[str, Any]], kwargs: dict[str, Any],
-          reference: str, progress: Callable[[int, str], None] = lambda _value, _message: None) -> dict[str, Any] | None:
-    """The GAP by core node of the CDR rows of a Saved Scoring (None without TMA nodes)."""
+          reference: str, progress: Callable[[int, str], None] = lambda _value, _message: None,
+          settings: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """The GAP by core node of the CDR rows of a Saved Scoring (None without TMA nodes), with the settings of its step
+    (SETTINGS by default)."""
+    settings = {**SETTINGS, **(settings or {})}
     if not has_nodes(frames):
         return None
     items: list[dict[str, Any]] = []
@@ -424,18 +473,22 @@ def build(frames: dict[str, pd.DataFrame], calculate: Callable[..., dict[str, An
     spread = SPREAD_VALUE if takes_spread and kwargs.get('with_points_loss') is False else None
     for index, source in enumerate(SOURCES):
         key, field, label = source
+        if key not in settings['sources']:
+            continue
         operators = core_operators(frames, field)
         for operator in operators:
             for campaign in _campaigns_with_nodes(frames, field, [operator]):
                 progress(index, f'GAP by core node: {label} of {operator} in {campaign}')
-                scored, nodes, _sizes = node_frames(frames, field, operator, [campaign], reference, spread)
+                scored, nodes, _sizes = node_frames(frames, field, operator, [campaign], reference, spread,
+                                                    int(settings['min_tests']))
                 if not scored or not nodes:
                     continue
                 result = calculate(scored, ['Operator', LEVEL, 'Campaign'], **kwargs,
                                    **({'spread_level': LEVEL} if spread else {}))
                 # (The operators of the result carry the names of the Operator Maps, such as VF.)
                 item = summarize(result, frames, source, operator, reference, campaign, nodes,
-                                 scored_operator=mapped(operator), scored_reference=_reference_in(result, reference, mapped))
+                                 scored_operator=mapped(operator), scored_reference=_reference_in(result, reference, mapped),
+                                 settings=settings)
                 if item:
                     items.append(item)
     if not items:
