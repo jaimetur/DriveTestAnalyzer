@@ -25,3 +25,8 @@ def test_the_days_at_a_glance():
     deleted = overview.days({'days': [{'day': '2026-12-05', 'status': 'done', 'last_run_id': 'r5'}]},
                             [{'run_id': 'r5', 'days': ['2026-12-05'], 'status': 'deleted', 'rca_rows': 83}])
     assert deleted['days'][0]['state'] == 'deleted' and deleted['days'][0]['rca_rows'] is None
+
+
+def test_a_failed_day_deleted_by_hand_shows_deleted():
+    result = overview.days({'days': [{'day': '2026-11-14', 'status': 'deleted'}]}, [])
+    assert result['days'][0]['state'] == 'deleted' and result['counts']['deleted'] == 1

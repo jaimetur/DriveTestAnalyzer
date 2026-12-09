@@ -633,6 +633,8 @@ def _pending_days(settings: dict[str, Any], cdrs: dict[str, Any], logs: dict[str
             notes[day] = ('waiting_cdr', 'No failed call of this day in the CDR yet.')
             continue
         status = before.get('status')
+        if status == 'deleted' and not force:  # deleted by hand: processed again only when asked (requested)
+            continue
         retry = retry_failed is True or (bool(retry_failed) and str(before.get('updated_at') or '') < str(retry_failed))
         if force or status not in ('done', 'failed') or (retry and status == 'failed'):
             pending.append(day)

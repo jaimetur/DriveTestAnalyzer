@@ -26339,6 +26339,10 @@ async def workspace_logs_rca_days(request: Request, user: SessionUser = Depends(
                 outcome = importer.delete_days(repository, Path(workspace.input_dir), days, touched,
                                                lambda delivery: logs_rca_register_layer3(repository, delivery), user.username)
                 logs_rca_settings.set_runs(repository, {run['run_id'] for run in touched if set(run.get('days') or []) <= chosen}, 'deleted')
+            if settings['mode'] == 'local':
+                # The pipeline leaves them alone (no retry of a failed day, no new run) until Process Again.
+                local_runner.set_days(local_runner.folders(application_data_dir, logs_rca_settings.stored(repository), workspace.id),
+                                      days, 'deleted', 'Deleted by hand.')
             notice = (f'Imported data of {len(days)} day(s) deleted: {outcome["rca_rows"]} Logs RCA results and '
                       f'{outcome["layer3_rows"]} Layer3 Logs rows.')
         elif action == 'import':

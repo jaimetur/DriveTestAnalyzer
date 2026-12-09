@@ -175,8 +175,9 @@ def run(paths: dict[str, Path], settings: dict[str, Any], poll_minutes: int, rul
         RUN_LOCK.release()
 
 
-def request_days(paths: dict[str, Path], days: list[str]) -> int:
-    """Ask the pipeline to process these days again (their logs downloaded again) at its next turns."""
+def set_days(paths: dict[str, Path], days: list[str], status: str, message: str) -> int:
+    """Set the state of days of the pipeline: ``requested`` (processed again, their logs downloaded again, at its next
+    turns) or ``deleted`` (deleted by hand: left alone until processed again on request)."""
     import sqlite3
     state = paths['work'] / 'logs_rca_state.sqlite'
     if not state.is_file() or not days:
@@ -185,12 +186,17 @@ def request_days(paths: dict[str, Path], days: list[str]) -> int:
     try:
         count = 0
         for day in days:
-            count += conn.execute("UPDATE days SET status = 'requested', message = 'Asked to be processed again.', "
-                                  "logs_sig = NULL WHERE day = ?", (day,)).rowcount
+            count += conn.execute('UPDATE days SET status = ?, message = ?, logs_sig = NULL WHERE day = ?',
+                                  (status, message, day)).rowcount
         conn.commit()
         return count
     finally:
         conn.close()
+
+
+def request_days(paths: dict[str, Path], days: list[str]) -> int:
+    """Ask the pipeline to process these days again (their logs downloaded again) at its next turns."""
+    return set_days(paths, days, 'requested', 'Asked to be processed again.')
 
 
 def status(paths: dict[str, Path]) -> dict[str, Any]:

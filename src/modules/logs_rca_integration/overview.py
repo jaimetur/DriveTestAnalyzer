@@ -50,7 +50,8 @@ def days(local: dict[str, Any], imported: list[dict[str, Any]]) -> dict[str, Any
         run = imported_days.get(day)
         if day and day in step:
             state = 'running'
-        elif status == 'done' and run and run.get('status') == 'deleted' and run.get('run_id') == row.get('last_run_id'):
+        elif status == 'deleted' or (status == 'done' and run and run.get('status') == 'deleted'
+                                     and run.get('run_id') == row.get('last_run_id')):
             state = 'deleted'
         elif status == 'done':
             # Imported when its latest run is (a day processed again stays Processed until its new run is imported).
@@ -65,7 +66,8 @@ def days(local: dict[str, Any], imported: list[dict[str, Any]]) -> dict[str, Any
         elif state == 'failed' and run and run.get('status') != 'deleted':
             note += ' An earlier result of this day stays imported.'
         elif state == 'deleted':
-            note = f"Deleted {(run.get('deleted_at') or '')[:16].replace('T', ' ')}"
+            note = (f"Deleted {(run.get('deleted_at') or '')[:16].replace('T', ' ')}" if run and run.get('status') == 'deleted'
+                    else 'Deleted; processed again only with Process Again.')
             run = None
         out.append({'day': day, 'state': state, 'label': STATES[state][0], 'note': note, 'raw': row.get('message') or '',
                     'failed_calls': row.get('cdr_rows') or 0, 'matched': row.get('calls'), 'logs': row.get('logfiles') or 0,
