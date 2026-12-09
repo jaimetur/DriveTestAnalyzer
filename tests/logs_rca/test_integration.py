@@ -115,6 +115,16 @@ def test_the_settings_of_the_server_move_to_the_workspace_that_imported_its_runs
     assert moved['schedule']['max_days_back'] == 60 and moved['campaigns'] == ['UK_Q4_NSA_2026']
     assert settings.stored(core.repository)['version'] == settings.STATE_VERSION
     assert (root / core.active_workspace.id / 'work' / 'logs_rca_state.sqlite').is_file() and not (root / 'work').exists()
+    # Each workspace keeps its own passwords: the download password of the package is saved in it, not read at each run.
+    assert settings.adopt_package_password(core.repository, core.application_config_dir, {'host': 'logs.example.net', 'password': 'pkg-secret'}) is False  # had one
+    stored = json.loads(core.repository.get_workspace_state(settings.WORKSPACE_STATE_KEY))
+    stored['download']['password'] = ''
+    core.repository.set_workspace_state(settings.WORKSPACE_STATE_KEY, json.dumps(stored))
+    assert settings.adopt_package_password(core.repository, core.application_config_dir, {'host': 'other.example.net', 'password': 'pkg-secret'}) is False
+    assert settings.adopt_package_password(core.repository, core.application_config_dir, {'host': 'logs.example.net', 'password': 'pkg-secret'}) is True
+    assert settings.workspace_password(core.repository, core.application_config_dir, 'download') == 'pkg-secret'
+    assert 'pkg-secret' not in core.repository.get_workspace_state(settings.WORKSPACE_STATE_KEY)
+    assert core.logs_rca_download_password(core.repository, settings.workspace_settings(core.repository)) == 'pkg-secret'
     # Once only.
     core.LOGS_RCA_MIGRATION['done'] = False
     core.logs_rca_migrate()

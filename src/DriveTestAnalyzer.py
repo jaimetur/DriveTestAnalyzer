@@ -25979,6 +25979,15 @@ def logs_rca_migrate() -> None:
             detail['folders_moved'] = local_runner.adopt_legacy_folders(application_data_dir, engine, workspace.id)
         task_repository = next(item for item_workspace, item in workspaces if item_workspace.id == workspace.id)
         task_repository.try_add_log('system', 'logs_rca_settings_moved_to_workspace', json.dumps(detail, ensure_ascii=False))
+    # Each workspace keeps its own passwords: one using the download server of the package gets its password once.
+    try:
+        package = json.loads((local_runner.PACKAGE_DIR / 'logs_rca_settings.json').read_text(encoding='utf-8')).get('download', {})
+    except (OSError, ValueError):
+        package = {}
+    for workspace, task_repository in workspaces:
+        if logs_rca_settings.adopt_package_password(task_repository, application_config_dir, package):
+            task_repository.try_add_log('system', 'logs_rca_download_password_saved', json.dumps(
+                {'workspace': workspace.name, 'host': package.get('host')}, ensure_ascii=False))
     LOGS_RCA_MIGRATION['done'] = True
 
 
@@ -26076,20 +26085,10 @@ def import_logs_rca_runs(workspace_ids: set[str] | None = None) -> dict[str, int
 
 
 def logs_rca_download_password(task_repository: Repository, settings: dict[str, Any]) -> str:
-    """The password of the download server of a workspace: the one saved in it, else that of the settings of the
-    package, only when the workspace uses the server of the package."""
-    from src.modules.logs_rca_integration import local_runner
+    """The password of the download server saved in the workspace (each workspace keeps its own)."""
     from src.modules.logs_rca_integration import settings as logs_rca_settings
 
-    saved = logs_rca_settings.workspace_password(task_repository, application_config_dir, 'download')
-    if saved:
-        return saved
-    try:
-        package = json.loads((local_runner.PACKAGE_DIR / 'logs_rca_settings.json').read_text(encoding='utf-8')).get('download', {})
-    except (OSError, ValueError):
-        return ''
-    same_server = str(package.get('host') or '').strip() and str(package.get('host')).strip() == settings['download']['host']
-    return str(package.get('password') or '') if same_server else ''
+    return logs_rca_settings.workspace_password(task_repository, application_config_dir, 'download')
 
 
 def logs_rca_export_cdrs(workspace: Any, task_repository: Repository, settings: dict[str, Any],

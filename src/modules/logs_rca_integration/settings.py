@@ -191,6 +191,22 @@ def workspace_password(task_repository: Any, config_dir: Path, section: str) -> 
     return secret_store.decrypt(config_dir, token)
 
 
+def adopt_package_password(task_repository: Any, config_dir: Path, package_download: dict[str, Any]) -> bool:
+    """The password of the download server in the settings of the Logs RCA package saved, encrypted, in a workspace
+    that uses that server and has none of its own (each workspace keeps its own passwords). Returns whether it was."""
+    host = str(package_download.get('host') or '').strip()
+    secret = str(package_download.get('password') or '')
+    data = _load(task_repository.get_workspace_state(WORKSPACE_STATE_KEY), {})
+    download = data.get('download') if isinstance(data.get('download'), dict) else None
+    if not host or not secret or 'mode' not in data or download is None:
+        return False
+    if download.get('password') or str(download.get('host') or '').strip() != host:
+        return False
+    download['password'] = secret_store.encrypt(config_dir, secret)
+    task_repository.set_workspace_state(WORKSPACE_STATE_KEY, json.dumps(data))
+    return True
+
+
 def save_workspace_settings(task_repository: Any, config_dir: Path, form: dict[str, Any]) -> dict[str, Any]:
     """Validate and store the Logs RCA settings of a workspace. Returns the changes for the App Events (no passwords)."""
     before = workspace_stored(task_repository)

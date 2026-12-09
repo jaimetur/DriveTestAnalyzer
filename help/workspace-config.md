@@ -424,7 +424,7 @@ by JOIN_ID) and the **Layer3 Logs**. Each workspace has its own settings, so eac
   done, failed), the complete runs read and the runs imported, with their days, rows and matching NQ calls.
 - **Folders:** each workspace has its own folder under the Logs RCA folder of Admin (`<workspace id>/CDR, LOGFILES,
   work, OUTPUT`).
-- **Passwords:** stored encrypted with the key of this server, never shown; an empty field keeps the saved one.
+- **Passwords:** each workspace keeps its own passwords (the download server and the database), stored encrypted with the key of this server, never shown; an empty field keeps the saved one, and a workspace without one does not sign in. A workspace using the download server of the Logs RCA package got the password of the package saved in it once.
 
 The settings and RCA rules are kept in the workspace, so they travel with its Full Workspace exports, transfers and
 backups; its passwords must be given again on another server. The first start of v0.12.9 with these settings gave the
