@@ -102,7 +102,7 @@
   // The default order of the table: by Priority (P1 first), then by Scoring Points Lost (most first), then the most recent.
   const DEFAULT_SORT = 'priority_order';
   const state = {
-    options: {statuses: [], teams: []}, rootCauses: {domains: [], categories: [], causes: [], require_to_close: false}, users: [], userNames: {},
+    options: {statuses: [], teams: []}, rootCauses: {domains: [], categories: [], causes: [], require_to_close: false}, users: [], accounts: [], userNames: {},
     defaultUsers: [], cdrFilterColumns: [],
     user: {username: '', can_edit: false, can_moderate: false},
     unassigned: '__unassigned__', datasets: [], mainCities: [], sort: DEFAULT_SORT, direction: 'desc', page: 1, pageSize: 10,
@@ -249,11 +249,11 @@
   const personColor = (name) => {
     const key = String(name || '').trim().toLowerCase();
     if (!key) return '';
-    if (personColors.users !== state.users) {
-      personColors.users = state.users;
+    if (personColors.users !== state.accounts) {
+      personColors.users = state.accounts;
       personColors.colors = new Map();
       const taken = new Set();
-      [...new Set((state.users || []).map((user) => String(user).trim().toLowerCase()))].sort().forEach((user) => {
+      [...new Set((state.accounts || []).map((user) => String(user).trim().toLowerCase()))].sort().forEach((user) => {
         let slot = personSlot(user);
         for (let step = 0; step < PERSON_COLORS.length && taken.has(slot); step += 1) slot = (slot + 1) % PERSON_COLORS.length;
         taken.add(slot);
@@ -284,7 +284,7 @@
   const NO_ACCOUNT_TAG = 'No account';
   const PEOPLE_KINDS = ['analyst', 'reviewer'];
   const withoutAccount = (name) => Boolean(name) && name !== state.unassigned
-    && !state.users.some((user) => user.toLowerCase() === String(name).toLowerCase());
+    && !state.accounts.some((user) => user.toLowerCase() === String(name).toLowerCase());
   // The labels of a list of users ([element, username]): the tag of the default users and the line after them.
   const tagUsers = (entries) => {
     let afterDefault = false;
@@ -1532,10 +1532,11 @@
     if (chip) wrapper.append(chip);
     return wrapper;
   };
-  // A team with members is assigned to its members only.
+  // A team with members is assigned to those of its members that open the module.
+  const opensModule = (username) => state.users.some((user) => user.toLowerCase() === String(username).toLowerCase());
   const assignableUsers = (team) => {
     const members = state.options.teams.find((item) => item.name === team)?.members || [];
-    return members.length ? members : state.users;
+    return members.length ? members.filter(opensModule) : state.users;
   };
   // -- optional columns: built-in call columns, CDR columns and analysis fields ---------------
   const optionalColumns = () => [
@@ -3478,7 +3479,9 @@
       state.rootCauseDefaults = payload.root_cause_defaults || {domains: [], categories: [], causes: []};
       state.ruleFields = payload.root_cause_rule_fields || {};
       state.defaultRule = payload.default_root_cause_rule || null;
+      // The users that open the module (those the lists offer) and every account of the workspace (who has one).
       state.users = payload.users || [];
+      state.accounts = payload.accounts || state.users;
       state.userNames = payload.user_names || {};
       state.defaultUsers = payload.default_users || [];
       state.user = payload.user;
@@ -3980,7 +3983,7 @@
   };
   const fillQueueAnalysts = (chosen) => {
     const team = (state.options.teams || []).find((item) => item.name === $('nq-queue-assign-team').value);
-    const users = team?.members?.length ? team.members : [...state.users];
+    const users = team?.members?.length ? team.members.filter(opensModule) : [...state.users];
     fillQueueAssign($('nq-queue-assign-analyst'), 'Analyst', [...users].sort(byUserName).map((name) => [name, userName(name)]), chosen);
   };
   const openQueueAssign = ({title, note, callKeys, team = '', analyst = ''}) => {

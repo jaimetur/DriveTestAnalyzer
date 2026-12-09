@@ -127,6 +127,24 @@ def test_module_is_active_by_default_and_marks_tabs_in_development(client):
     assert 'id="nq-table"' in page.text and 'non_qualified_calls.js' in page.text
 
 
+def test_the_lists_of_users_offer_only_those_that_open_the_module(client):
+    enable_module()
+    for username in ('analyst', 'scorer', 'granted'):
+        workspace_user(username, 'user-editor')
+    ids = {str(row['username']): int(row['id']) for row in core.repository.list_users()}
+    profile_id = core.repository.save_modules_profile(None, 'Scoring only', '', ['scoring'])
+    core.repository.set_users_modules_profile([ids['scorer'], ids['granted']], profile_id)
+    core.repository.set_user_extra_modules(ids['granted'], ['non-qualified-calls'])
+    core.invalidate_module_access_cache()
+    login(client)
+
+    state = client.get('/api/non-qualified-calls/state').json()
+    assert {'super', 'analyst', 'granted'} <= set(state['users']) and 'scorer' not in state['users']
+    assert {'analyst', 'scorer', 'granted'} <= set(state['accounts'])
+    analysts = client.get('/api/non-qualified-calls/analysts').json()
+    assert 'granted' in analysts['users'] and 'scorer' not in analysts['users']
+
+
 def test_nq_calls_are_indexed_tracked_and_commented(client, tmp_path):
     enable_module()
     workspace_user('editor', 'user-editor')

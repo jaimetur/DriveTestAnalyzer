@@ -135,6 +135,8 @@ CONFIGURATION_FORMAT = 'nq-calls-configuration'
 # documents are upgraded on import.
 CONFIGURATION_FORMAT_VERSION = 3
 UNASSIGNED = '__unassigned__'
+# The main module whose users the lists of Analysts and Reviewers offer.
+NQ_FEATURE = 'non-qualified-calls'
 MAX_COMMENT_LENGTH = 5000
 # The rows of a page of the calls table, the first one by default (also with All panels).
 PAGE_SIZES = (10, 25, 50, 100)
@@ -11930,6 +11932,13 @@ def install_non_qualified_calls_routes(core: Any) -> None:
                 names.append(username)
         return sorted(names, key=str.casefold)
 
+    def nq_users() -> list[str]:
+        """The workspace users that open Non-Qualified Calls (by their Modules Profile or the module given to them): the
+        users the lists of the module offer."""
+        roles = {str(row['username']): str(row['role']) for row in core.repository.list_users()}
+        return [username for username in workspace_users()
+                if core.user_has_feature(core.SessionUser(username=username, role=roles.get(username, '')), NQ_FEATURE)]
+
     def user_names() -> dict[str, str]:
         """The first and last name of every account that has them, by username: how the page shows the users."""
         names = {}
@@ -11976,8 +11985,9 @@ def install_non_qualified_calls_routes(core: Any) -> None:
         values['datasets'] = [[str(item['id']), item['name']] for item in indexed_datasets(repository)]
         values['status'] = [item['name'] for item in options['statuses']]
         values['team'] = [[UNASSIGNED, 'Unassigned'], *[item['name'] for item in options['teams']]]
-        values['analyst'] = [[UNASSIGNED, 'Unassigned'], *workspace_users()]
-        values['reviewer'] = [[UNASSIGNED, 'Unassigned'], *workspace_users()]
+        users = nq_users()
+        values['analyst'] = [[UNASSIGNED, 'Unassigned'], *users]
+        values['reviewer'] = [[UNASSIGNED, 'Unassigned'], *users]
         taxonomy = list_root_causes(repository)
         values['root_domain'] = [[UNASSIGNED, NOT_CLASSIFIED], *[domain['name'] for domain in taxonomy['domains']]]
         values['root_category'] = [[UNASSIGNED, NOT_CLASSIFIED], *[item['name'] for item in taxonomy['categories']]]
@@ -12197,7 +12207,8 @@ def install_non_qualified_calls_routes(core: Any) -> None:
             prioritization = nq_prioritization.load_settings(repository)
             return JSONResponse({
                 'sync': sync, 'options': list_options(repository), 'filter_options': filter_options(repository, layouts['effective']),
-                'datasets': indexed_datasets(repository), 'users': workspace_users(), 'user_names': user_names(),
+                'datasets': indexed_datasets(repository), 'users': nq_users(), 'accounts': workspace_users(),
+                'user_names': user_names(),
                 'default_users': list(DEFAULT_USERS),
                 'user': {'username': user.username, 'can_edit': can_edit(user), 'can_moderate': can_moderate(user),
                          'can_configure_rule': can_configure_rule(user), 'can_configure': can_configure(user)},
@@ -13001,7 +13012,7 @@ def install_non_qualified_calls_routes(core: Any) -> None:
         repository = workspace_repository(user)
         users, names = workspace_users(), user_names()
         return JSONResponse({**analysts_without_account(repository, {user: names.get(user, '') for user in users}),
-                             'users': users, 'user_names': names})
+                             'users': nq_users(), 'user_names': names})
 
     @core.app.post('/api/non-qualified-calls/analysts/link')
     def nq_link_analysts(payload: AnalystLinksPayload, user=Depends(core.current_user)) -> JSONResponse:
