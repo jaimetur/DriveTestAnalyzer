@@ -55,6 +55,7 @@
   const GAP_OPTIONS = [
     ['all_operators', 'Table comparing all the chosen operators'], ['individual', 'Individual tables against the reference'],
     ['parts', 'GAP by part over the campaigns'], ['profile', 'KPI GAP Profile'],
+    ['core_nodes', 'GAP by core node (Saved Scorings with TMA Logs)'],
   ];
 
   // The panels the workspace exports ({group: {panel: {exportable, operators}}}), once loaded; every panel until then.
@@ -78,7 +79,7 @@
       tables: {summary: true, breakdown: true, kpi_values: false, gap_values: false, campaign_comparison: true},
       geographical_areas: {chart: true, cards: true, ranking: true, versus: true},
       trends: {trend: true, areas: true},
-      gap: {all_operators: true, individual: true, parts: true, profile: true},
+      gap: {all_operators: true, individual: true, parts: true, profile: true, core_nodes: true},
       points: {stake: true, kpis: true, map: true, postal_map: true, vendors: true, site_types: true, ran_vendors: true, site_classes: true, sites: true,
         stretches: true},
       nns: {ranks: true},

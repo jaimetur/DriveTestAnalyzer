@@ -2942,6 +2942,11 @@ def _add_insight_slides(presentation, views: dict, environment: str, scoring: st
             add_gap_parts_slides(presentation, compared_items('gap-parts-operators', items.get('gap_parts', []), parts_base),
                                  subtitle=subtitle, new_slide=_slide, scope=scope,
                                  compared=chosen('gap-parts-operators', parts_base))
+        if _option(options, 'gap', 'core_nodes') and views.get('_core_nodes') and scoring in (None, BEST_NETWORK_SCORING):
+            from src.modules.scoring.scoring_summary_slides import add_core_node_slides
+            wanted = chosen('core-node-operators', panel_operators('gap', 'core_nodes'))
+            add_core_node_slides(presentation, views['_core_nodes'], key, subtitle=subtitle, new_slide=_slide,
+                                 operators=lambda name: bool(wanted(name, name)))
         if _option(options, 'gap', 'profile'):
             # The slides of one campaign show its latest one (of each operator and place).
             wanted = chosen('gap-insight-operators', panel_operators('gap', 'profile'))
@@ -3090,6 +3095,8 @@ def _add_scoring_block(presentation, job: dict[str, Any], result: dict[str, Any]
     views['_operator_choices'] = job.get('_operator_choices') or {}
     # The NNS Break-down (an optional step) of the Saved Scoring, when it has one: its ranks per operator.
     views['_nns_breakdown'] = result.get('nns_breakdown') if isinstance(result.get('nns_breakdown'), dict) else None
+    # The GAP by core node of the Saved Scoring, when its CDRs have the nodes of the core network of TMA.
+    views['_core_nodes'] = result.get('core_nodes') if isinstance(result.get('core_nodes'), dict) else None
     # The campaigns of the result: those of the views of one campaign that do not name it (Split by without Campaign).
     views['_campaigns'] = [str(value) for value in result.get('campaigns') or [] if str(value).strip()]
     # The KPI order of the GAP tables and the KPI GAP Profile chosen on the page (see order_gap_kpi_rows).

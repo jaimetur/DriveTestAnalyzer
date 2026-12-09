@@ -418,7 +418,7 @@ The title of every chart and table of the results tabs ends with three pills, so
 | [**Summary**](#summary) | Where each operator stands, its position in every environment and service, the biggest levers and how the measurements ran |
 | [**Scoring Charts**](#scoring-charts) | The scoring per Service, per Category and its Breakdown, and the maximum score allocation |
 | [**Scoring Tables**](#scoring-tables) | The Summary and Breakdown tables and the Campaign Comparison |
-| [**GAP Analysis**](#gap-analysis) | The GAP tables, the GAP by part and the KPI GAP Profile |
+| [**GAP Analysis**](#gap-analysis) | The GAP tables, the GAP by part, the GAP by core node (with TMA Logs) and the KPI GAP Profile |
 | [**Points Lost**](#points-lost) | Where the points go, per KPI, on the map, per Vendor, kind of site, RAN Vendor, site type (Legacy, eMOCN, NNS), site and along the Connecting Roads |
 | [**Country Areas**](#country-areas) | The scoring Nationwide and per City, Cluster or Region, the locations ranked and each operator against the reference per location |
 | [**Scoring Trends**](#scoring-trends) | The Scoring Trend and the National & Country Areas Trends |
@@ -524,6 +524,21 @@ Shown below the tables when Campaign is a Break down by level with at least two 
 #### GAP by part
 
 **GAP by part of the scoring over the campaigns**, below the GAP tables, gives per chosen operator its GAP to the reference in every part of the scoring, for the latest campaigns (up to six) with the total and, with several, a bar of the latest; red behind, green ahead. With NetCheck methodologies the parts are the **reliability** of Voice and Data (calls and tests that complete, POLQA below 1.6, the lowest throughputs) and their **quality** (speeds, times, speech quality and higher thresholds); otherwise each category.
+
+#### GAP by core node
+
+**GAP by core node**, below the GAP by part, is shown when the CDRs of the Saved Scoring have the nodes of the core network of the [TMA Logs](workspace-management.md#tma-logs) (`TMA_PCG_ME`, `TMA_AMF_Node`, `TMA_SMF_Node`; only the SIMs of that core, Vodafone in the UK). The tests of the operator are scored apart by the node that served them, with the methodology of the Saved Scoring, beside the tests of every other operator.
+
+- **Choices:** **Core node** (**PCG**, **MME / AMF**, **SMF / PGW**), the operator when several have nodes, the **Campaign** (the latest by default) and **Order by** (**GAP to the reference** by default, **Own scoring**, **Share of points lost**, **Tests**). It follows the environment chosen.
+- **Table:** per node, its tests and share of the operator's tests, its **Own scoring** (its points over their maximum in the categories its tests are in), its **GAP to** the reference and **Against** the operator as a whole (points, in the same categories), and its **Share of points lost** (red when well above its share of the tests). **Not identified** gathers the tests without a node. Nodes with fewer than 30 tests are left out.
+- **To review:** the nodes with a problem, in red, with why:
+  - its own scoring 2 points or more below the operator;
+  - a KPI (30 samples or more) 15 points or more below the operator;
+  - signalling of its tests failing far more than in the other nodes (handovers, service requests, AMF and SMF events, sessions created and updated, downlink data notifications: 1.5 times the rate of the other nodes and 0.5 points more), with its most frequent failure (such as `L_HANDOVER REJECT: #747(DNS LOOKUP FAILED)`).
+- **Where it loses points** (one panel per node, open for those to review): its KPIs, the furthest below the operator first, with the score of the node, of the operator and of the reference, the points lost and the GAP; the signalling of its tests against the other nodes; and its most frequent failures.
+- **Tests per node, week by week:** the share of the tests each node carried each week and the share of failed AMF and SMF events of its tests, red when higher: when a node carried the tests and when it failed.
+- **Exports:** the panel **GAP by core node** of [Scoring Export Panels](workspace-config.md#scoring-export-panels) adds, per source, a slide of the ranking and one per node to review (up to 3) with where it loses points; Best Network scoring only.
+- **Older results:** calculated before the TMA fields were in the CDRs, they have no GAP by core node; a CDR given its TMA fields is calculated again.
 
 #### KPI GAP Profile
 

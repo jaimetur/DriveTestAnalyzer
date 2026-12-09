@@ -580,6 +580,104 @@ def add_gap_parts_slides(presentation, items: list[dict[str, Any]], *, subtitle:
                   + 'Red: behind the reference; green: ahead.', .45, CONTENT_BOTTOM - .25, 12.4, .25, size=8, color=MUTED)
 
 
+# ---- GAP by core node -------------------------------------------------------------------------------------------------
+CORE_NODE_LABELS = {'PCG': 'PCG', 'AMF': 'MME / AMF', 'SMF': 'SMF / PGW'}
+FLAG_FILL = '#FCE4E6'
+
+
+def add_core_node_slides(presentation, section: dict[str, Any] | None, environment: str, *, subtitle: str,
+                         new_slide: Callable, operators: Callable[[str], bool] = lambda _name: True,
+                         max_detail: int = 3) -> None:
+    """The GAP by core node (see scoring_core_nodes): for the latest campaign of each source and operator, its nodes from
+    the worst GAP to the reference with their flags, and where each flagged node loses points (KPIs and signalling)."""
+    latest: dict[tuple[str, str], dict[str, Any]] = {}
+    for item in (section or {}).get('items') or []:
+        if operators(item['operator']):
+            latest[(item['source'], item['operator'])] = item
+    for (source, operator), item in sorted(latest.items(), key=lambda entry: list(CORE_NODE_LABELS).index(entry[0][0])
+                                           if entry[0][0] in CORE_NODE_LABELS else 9):
+        view = (item.get('environments') or {}).get(environment)
+        if not view or not view.get('nodes'):
+            continue
+        label = CORE_NODE_LABELS.get(source, source)
+        reference = f"{operator} as a whole" if item.get('reference_is_operator') else item['reference']
+        rows = view['nodes']
+        slide = new_slide(presentation, f'GAP by core node — {label} of {operator} vs {reference}',
+                          ' · '.join(part for part in (subtitle, item['campaign']) if part))
+        headers = ['Node', 'Tests', 'Share of tests', 'Own scoring', f'GAP to {reference}', f'Against {operator}',
+                   'Share of points lost']
+        flagged = [row for row in rows if row.get('flags')]
+        table_height = 3.4 if flagged else 5.6
+        row_height = _fitted_rows(table_height, len(rows) + 1, largest=.36)
+        size = _font(row_height, 9, .36)
+        widths = [2.2, 1.1, 1.4, 1.4, 2.4, 2.4, 1.5]
+        shape, table = _table(slide, len(rows) + 1, len(widths), .45, 1.35, sum(widths), row_height, widths)
+        shape.name = 'Scoring Core Nodes Table'
+        _header(table, headers, size=size)
+        scale = max((abs(row.get('gap') or 0) for row in rows), default=1) or 1
+        whole = max((abs(row.get('gap_operator') or 0) for row in rows), default=1) or 1
+        for index, row in enumerate(rows, start=1):
+            fill = FLAG_FILL if row.get('flags') else '#FFFFFF'
+            percent = lambda value: '—' if value is None else f'{value:.1f}%'  # noqa: E731
+            _cell(table.cell(index, 0), row['node'], size=size, bold=True, fill=fill)
+            _cell(table.cell(index, 1), f"{row['tests']:,}", size=size, fill=fill, align=PP_ALIGN.RIGHT)
+            _cell(table.cell(index, 2), percent(row.get('share')), size=size, fill=fill, align=PP_ALIGN.RIGHT)
+            _cell(table.cell(index, 3), percent(row.get('score')), size=size, fill=fill, align=PP_ALIGN.RIGHT)
+            for column, value, top in ((4, row.get('gap'), scale), (5, row.get('gap_operator'), whole)):
+                _cell(table.cell(index, column), _signed(value), size=size, fill=_blend(LOSS_COLOR if (value or 0) < 0 else GAIN_COLOR,
+                                                                                         min(1, abs(value or 0) / top) * .5) if value is not None else fill,
+                      align=PP_ALIGN.RIGHT)
+            _cell(table.cell(index, 6), percent(row.get('lost_share')), size=size, fill=fill, align=PP_ALIGN.RIGHT)
+        if flagged:
+            # One line per node to review, its reasons after its name.
+            top = 1.5 + row_height * (len(rows) + 1)
+            _text(slide, 'To review', .45, top, 12.4, .28, size=10, bold=True, color='#A51C30')
+            line_height = min(.5, (CONTENT_BOTTOM - .45 - top - .3) / max(1, min(6, len(flagged))))
+            for position, row in enumerate(flagged[:6]):
+                _text(slide, f"{row['node']}: {'; '.join(row['flags'])}", .45, top + .3 + position * line_height, 12.4,
+                      line_height, size=8.5, color='#8C1A24')
+        _text(slide, 'Each node scored on its own tests, against the reference in the same categories (Best Network). '
+                     'Red: behind; green: ahead. Only the SIMs of the core network of the TMA Logs have nodes.',
+              .45, CONTENT_BOTTOM - .25, 12.4, .25, size=8, color=MUTED)
+        # Where each flagged node loses points.
+        for row in flagged[:max_detail]:
+            slide = new_slide(presentation, f"Where {row['node']} loses points — {label} of {operator}",
+                              ' · '.join(part for part in (subtitle, item['campaign']) if part))
+            kpis = row.get('kpis') or []
+            headers = ['KPI', 'Samples', 'Own scoring', operator, reference, 'Points lost', 'GAP']
+            widths = [4.6, 1.0, 1.2, 1.3, 1.3, 1.2, 1.2]
+            row_height = _fitted_rows(3.6, len(kpis) + 1, largest=.32)
+            size = _font(row_height, 8.5, .32)
+            shape, table = _table(slide, len(kpis) + 1, len(widths), .45, 1.35, sum(widths), row_height, widths)
+            shape.name = 'Scoring Core Node KPIs'
+            _header(table, headers, size=size)
+            for index, kpi in enumerate(kpis, start=1):
+                fill = FLAG_FILL if kpi.get('flagged') else '#FFFFFF'
+                values = [kpi.get('kpi') or kpi.get('code'), f"{kpi.get('samples') or 0:,}",
+                          *('—' if kpi.get(key) is None else f"{kpi[key]:.1f}%" for key in ('score', 'operator_score', 'reference_score')),
+                          f"{kpi.get('lost') or 0:.1f}", _signed(kpi.get('gap'))]
+                for column, value in enumerate(values):
+                    _cell(table.cell(index, column), str(value), size=size, fill=fill, bold=column == 0 and kpi.get('flagged'),
+                          align=PP_ALIGN.LEFT if column == 0 else PP_ALIGN.RIGHT)
+            signalling = row.get('signalling') or []
+            if signalling:
+                top = 1.55 + row_height * (len(kpis) + 1)
+                widths = [3.4, 1.3, 1.3, 1.2, 1.4]
+                small = _fitted_rows(CONTENT_BOTTOM - top - .4, len(signalling) + 1, largest=.3)
+                size = _font(small, 8.5, .3)
+                shape, table = _table(slide, len(signalling) + 1, len(widths), .45, top, sum(widths), small, widths)
+                shape.name = 'Scoring Core Node Signalling'
+                _header(table, ['Signalling of its tests', 'Failed', 'Events', 'Rate', 'Other nodes'], size=size)
+                for index, entry in enumerate(signalling, start=1):
+                    fill = FLAG_FILL if entry.get('flagged') else '#FFFFFF'
+                    for column, value in enumerate([entry['label'], f"{entry['failed']:,}", f"{entry['events']:,}",
+                                                    f"{entry['rate']:.1f}%", '—' if entry.get('others') is None else f"{entry['others']:.1f}%"]):
+                        _cell(table.cell(index, column), value, size=size, fill=fill, align=PP_ALIGN.LEFT if column == 0 else PP_ALIGN.RIGHT)
+            if row.get('failures'):
+                _text(slide, 'Most frequent failures: ' + '; '.join(f"{entry['failure']} ({entry['tests']})" for entry in row['failures'][:3]),
+                      .45, CONTENT_BOTTOM - .55, 12.4, .3, size=8.5, color='#8C1A24')
+
+
 # ---- Points Lost ------------------------------------------------------------------------------------------------------
 def shown_loss_kinds(item: dict[str, Any]) -> list[dict[str, Any]]:
     """The kinds of loss of a Where the points go item that hold KPIs or points (Most Reliable scores only the Reliable

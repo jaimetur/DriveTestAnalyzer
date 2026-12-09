@@ -55,7 +55,7 @@ def test_default_scenario_follows_the_requested_defaults():
                                      'ran_vendors': True, 'site_classes': True, 'sites': True, 'stretches': True}
         assert options['tables']['kpi_values'] is False and options['tables']['gap_values'] is False
         # The operators of the GAP Analysis are the Focus operators of the Operator Maps.
-        assert options['gap'] == {'all_operators': True, 'individual': True, 'parts': True, 'profile': True}
+        assert options['gap'] == {'all_operators': True, 'individual': True, 'parts': True, 'profile': True, 'core_nodes': True}
 
 
 def test_report_configuration_is_normalized():

@@ -33,6 +33,7 @@ from src.modules.scoring.scoring_area_summary import (
 from src.modules.scoring.scoring_test_filters import TEST_FILTER_FIELDS, TEST_FILTERS, filters_kind, row_filter
 from src.modules.scoring.scoring_vendors import scoring_vendor_name, scoring_vendor_operators
 from src.modules.scoring.scoring_nns_breakdown import KEY as NNS_KEY, VERSION as NNS_VERSION, requested as requested_nns_breakdown
+from src.modules.scoring import scoring_core_nodes as core_nodes_module
 from src.modules.cdr.cdr_auto_selection import CAMPAIGN_PRESET_LABELS, campaign_identity, campaign_presets
 from src.modules.cdr.value_patterns import ValueSet
 from src.modules.mapping.operator_roles import EXCLUDE, normalize_mapping_role, out_of_scope_operators
@@ -2476,6 +2477,17 @@ def calculate_saved_scoring(repository: Repository, filter_id: int,
                                        context_filters, engine, update_progress)
             result['warnings'] = [*(result.get('warnings') or []), *breakdown.get('warnings', [])]
             result[NNS_KEY] = breakdown
+        # The GAP by core node, when its CDRs have the nodes of the core network of TMA (see scoring_core_nodes).
+        try:
+            core_nodes = _core_nodes(repository, saved_scoring, sources, groups, configuration, context_filters, engine,
+                                     update_progress)
+        except _SavedScoringDeleted:
+            raise
+        except Exception as exc:  # noqa: BLE001 - the scoring is kept without it; the warning says why.
+            core_nodes = None
+            result['warnings'] = [*(result.get('warnings') or []), f'GAP by core node not calculated: {exc}']
+        if core_nodes:
+            result[core_nodes_module.KEY] = core_nodes
         if given:
             parts, source = given
             for part in parts:
@@ -2706,6 +2718,54 @@ def _nns_scenarios(repository: Repository, inventory: dict[str, Any] | None) -> 
             f'SELECT network, site_id, emocn, COUNT(*) FROM {MAPPING_CELLS_TABLE} WHERE dataset_id = ? '
             'GROUP BY network, site_id, emocn', (inventory['id'],)).fetchall()
     return nb.scenario_lookup(tuple(row) for row in rows)
+
+
+def _core_nodes(repository: Repository, saved_scoring: dict[str, Any], sources: list[dict[str, Any]],
+                groups: list[dict[str, Any]], configuration: dict[str, Any], context_filters: dict[str, list[str]],
+                engine: Any, update_progress: Callable[[int, str], None]) -> dict[str, Any] | None:
+    """The GAP by core node of a job: the tests of the operators with nodes of the core network of TMA, scored apart by
+    node (see scoring_core_nodes), with its filters and methodology (that of each campaign, By campaign)."""
+    calculate = getattr(engine, 'calculate_scoring', None)
+    required_columns = getattr(engine, 'load_input_columns', None) or getattr(engine, 'required_input_columns', None)
+    if calculate is None or required_columns is None:
+        return None
+    sources = [dict(source) for source in sources]
+    node_fields = {field.casefold() for _key, field, _label in core_nodes_module.SOURCES}
+    if not any(str(column).casefold() in node_fields for source in sources
+               for column in repository.list_dataset_row_columns(int(source['metadata']['dataset_id']))):
+        return None
+    for source in sources:
+        source['levels'] = ['Operator', 'Campaign', *core_nodes_module.fields()]
+    frames = _load_source_frames(repository, sources, lambda value, message: update_progress(96, f'GAP by core node: {message}'),
+                                 required_columns, context_filters)
+    if not core_nodes_module.has_nodes(frames):
+        return None
+    parameters = inspect.signature(calculate).parameters
+    by_campaign = [(set(group['campaigns']), validate_scoring_configuration(group['configuration'])) for group in groups] or [(None, configuration)]
+    items, warnings = [], []
+    for campaigns, group_configuration in by_campaign:
+        kwargs = _engine_kwargs(repository, saved_scoring, group_configuration, calculate)
+        for name in ('with_points_loss', 'with_global_kpis'):
+            if name in parameters:
+                kwargs[name] = False
+        chosen = frames
+        if campaigns is not None:
+            chosen = {}
+            for kind, frame in frames.items():
+                column = resolve_column_name(frame.columns, 'Campaign')
+                if column is not None:
+                    mask = frame[column].astype(object).astype(str).str.strip().isin(campaigns).to_numpy(dtype=bool)
+                    if mask.any():
+                        chosen[kind] = frame[mask]
+        part = core_nodes_module.build(chosen, calculate, kwargs, saved_scoring['baseline_operator'],
+                                       lambda _index, message: update_progress(97, message))
+        if part:
+            items.extend(part['items'])
+            warnings.extend(part['warnings'])
+    if not items:
+        return None
+    return {'version': core_nodes_module.VERSION, 'reference': saved_scoring['baseline_operator'], 'items': items,
+            'warnings': warnings}
 
 
 def _nns_breakdown(repository: Repository, saved_scoring: dict[str, Any], request: dict[str, Any], nns: dict[str, Any],

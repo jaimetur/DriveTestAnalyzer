@@ -10013,6 +10013,137 @@
       : 'Each part is a category of KPIs. ', 'The total is the GAP of the whole scoring; red: behind the reference, green: ahead.'));
   }
 
+  // ---- GAP by core node ---------------------------------------------------------------------------------------------
+  // The tests of the operator of the core network of TMA (Vodafone) scored apart by the PCG, MME / AMF or SMF / PGW
+  // node that served them, against the reference: the nodes from the worst GAP, the flags of a node with a problem,
+  // where each node loses points (KPIs, signalling) and how the tests are spread among the nodes week by week.
+  const CORE_NODE_SOURCES = {PCG: 'PCG', AMF: 'MME / AMF', SMF: 'SMF / PGW'};
+  function renderCoreNodes(pane, payload, environment) {
+    const section = payload?.core_nodes;
+    const items = Array.isArray(section?.items) ? section.items : [];
+    if (!items.length) return;
+    const environmentKey = !environment || ['all', 'Combined'].includes(environment) ? 'Combined' : environment;
+    const sources = Object.keys(CORE_NODE_SOURCES).filter(key => items.some(item => item.source === key));
+    const sourceSelect = insightSelect('core-node-source', sources.map(key => [key, CORE_NODE_SOURCES[key]]), 'Core node');
+    const ofSource = items.filter(item => item.source === sourceSelect.value);
+    const operators = [...new Set(ofSource.map(item => item.operator))];
+    const operatorSelect = operators.length > 1 ? insightSelect('core-node-operator', operators.map(name => [name, name]), 'Operator') : null;
+    const operator = operatorSelect ? operatorSelect.value : operators[0];
+    const campaigns = ofSource.filter(item => item.operator === operator).map(item => item.campaign);
+    const campaignSelect = insightSelect('core-node-campaign', campaigns.map(name => [name, name]), 'Campaign', campaigns[campaigns.length - 1]);
+    const item = ofSource.find(entry => entry.operator === operator && entry.campaign === campaignSelect.value);
+    const sortSelect = insightSelect('core-node-sort', [['gap', 'GAP to the reference'], ['score', 'Own scoring'], ['lost', 'Share of points lost'], ['tests', 'Tests']], 'Order by');
+    const card = insightSection(pane, 'GAP by core node', 'scoring-core-nodes-card');
+    card.append(insightControls(sourceSelect.wrapper, operatorSelect?.wrapper, campaignSelect.wrapper, sortSelect.wrapper));
+    const view = item?.environments?.[environmentKey];
+    if (!item || !view) {
+      card.append(insightParagraph('scoring-insight-note', 'No test of this campaign and environment has a node of the core network.'));
+      return;
+    }
+    const reference = item.reference_is_operator ? `${item.operator} as a whole` : item.reference;
+    card.append(insightParagraph('scoring-insight-note',
+      `Each ${CORE_NODE_SOURCES[item.source]} node of `, insightStrong(item.operator), ` scored on its own tests (`,
+      `${insightNumber(view.tests)} tests in ${item.campaign}), against `, insightStrong(reference),
+      ' in the same categories. Best Network scoring; red: behind, green: ahead. Only the SIMs of the core network of the TMA Logs have nodes.'));
+    const order = sortSelect.value;
+    const rows = [...view.nodes].sort((a, b) => (a.node === 'Not identified') - (b.node === 'Not identified') || (
+      order === 'score' ? a.score - b.score : order === 'lost' ? (b.lost_share ?? -1) - (a.lost_share ?? -1)
+        : order === 'tests' ? b.tests - a.tests : (a.gap ?? a.score) - (b.gap ?? b.score)));
+    // The nodes with a problem, at a glance.
+    const flagged = rows.filter(row => row.flags?.length);
+    if (flagged.length) {
+      const box = document.createElement('div');
+      box.className = 'scoring-core-nodes-alerts';
+      box.append(insightStrong('To review'));
+      const list = document.createElement('ul');
+      for (const row of flagged) {
+        const entry = document.createElement('li');
+        entry.append(insightStrong(row.node), ` — ${row.flags.join('; ')}`);
+        list.append(entry);
+      }
+      box.append(list);
+      card.append(box);
+    }
+    const gapScale = Math.max(...rows.map(row => Math.abs(row.gap ?? 0)), 1);
+    const operatorScale = Math.max(...rows.map(row => Math.abs(row.gap_operator ?? 0)), 1);
+    const percent = value => (value === null || value === undefined ? '—' : `${insightNumber(value, 1)}%`);
+    const table = insightTable(
+      ['Node', 'Tests', 'Share of tests', 'Own scoring', `GAP to ${item.reference_is_operator ? 'the operator' : item.reference}`,
+        `Against ${item.operator}`, 'Share of points lost', 'Flags'],
+      rows.map(row => [
+        insightStrong(row.node), insightNumber(row.tests), percent(row.share),
+        {text: `${insightNumber(row.score, 1)}%`, className: 'scoring-insight-number'},
+        row.gap === null || row.gap === undefined ? '—' : divergingBar(row.gap, gapScale),
+        row.gap_operator === null || row.gap_operator === undefined ? '—' : divergingBar(row.gap_operator, operatorScale),
+        {text: percent(row.lost_share), className: `scoring-insight-number${row.lost_share !== null && row.share !== null
+          && row.lost_share - row.share >= 3 ? ' is-loss' : ''}`},
+        row.flags?.length ? insightStrong(`⚠ ${row.flags.length}`) : '']),
+      {className: 'scoring-core-nodes-table', rowClasses: rows.map(row => (row.flags?.length ? 'is-flagged' : ''))});
+    const wrap = document.createElement('div');
+    wrap.className = 'scoring-insight-table-wrap';
+    wrap.append(table);
+    card.append(wrap);
+    // Where each node loses points: its KPIs, its signalling and its most frequent failures.
+    const details = document.createElement('div');
+    details.className = 'scoring-core-nodes-details';
+    for (const row of rows) {
+      const box = document.createElement('details');
+      box.className = `scoring-core-node${row.flags?.length ? ' is-flagged' : ''}`;
+      box.open = Boolean(row.flags?.length);
+      const summary = document.createElement('summary');
+      summary.append(insightStrong(row.node), ` · own scoring ${insightNumber(row.score, 1)}% · GAP ${signedPoints(row.gap)} · where it loses points`);
+      box.append(summary);
+      const kpiTable = insightTable(['KPI', 'Samples', 'Own scoring', item.operator, reference, 'Points lost', 'GAP'],
+        (row.kpis || []).map(kpi => [{text: kpi.kpi, kpiType: null}, insightNumber(kpi.samples), percent(kpi.score),
+          percent(kpi.operator_score), percent(kpi.reference_score), insightNumber(kpi.lost, 1),
+          kpi.gap === null || kpi.gap === undefined ? '—' : {text: signedPoints(kpi.gap), className: `scoring-insight-number ${toneClass(kpi.gap)}`}]),
+        {className: 'scoring-core-nodes-kpis', rowClasses: (row.kpis || []).map(kpi => (kpi.flagged ? 'is-flagged' : ''))});
+      const parts = [kpiTable];
+      if (row.signalling?.length) {
+        parts.push(insightTable(['Signalling of its tests', 'Failed', 'Events', 'Rate', 'Other nodes'],
+          row.signalling.map(entry => [entry.label, insightNumber(entry.failed), insightNumber(entry.events), percent(entry.rate), percent(entry.others)]),
+          {className: 'scoring-core-nodes-signalling', rowClasses: row.signalling.map(entry => (entry.flagged ? 'is-flagged' : ''))}));
+      }
+      if (row.failures?.length) {
+        parts.push(insightTable(['Most frequent failures', 'Tests'], row.failures.map(entry => [entry.failure, insightNumber(entry.tests)]),
+          {className: 'scoring-core-nodes-failures'}));
+      }
+      const grid = document.createElement('div');
+      grid.className = 'scoring-core-nodes-grid';
+      for (const part of parts) {
+        const holder = document.createElement('div');
+        holder.className = 'scoring-insight-table-wrap';
+        holder.append(part);
+        grid.append(holder);
+      }
+      box.append(grid);
+      details.append(box);
+    }
+    card.append(details);
+    // How the tests are spread among the nodes week by week, and when each failed.
+    const weeks = item.weeks || [];
+    if (weeks.length) {
+      const nodes = rows.map(row => row.node);
+      const heading = document.createElement('h5');
+      heading.className = 'scoring-core-nodes-subtitle';
+      heading.textContent = 'Tests per node, week by week (share of the tests · failed AMF and SMF events)';
+      const failedPeak = Math.max(...weeks.flatMap(week => nodes.map(node => week.nodes?.[node]?.failed_rate ?? 0)), 1);
+      const weekTable = insightTable(['Week', 'Tests', ...nodes], weeks.map(week => [week.week, insightNumber(week.tests),
+        ...nodes.map(node => {
+          const entry = week.nodes?.[node];
+          if (!entry) return {text: '—', className: 'scoring-insight-number'};
+          const rate = entry.failed_rate;
+          return {text: `${percent(entry.share)}${rate === null || rate === undefined ? '' : ` · ${insightNumber(rate, 1)}%`}`,
+            className: 'scoring-insight-number',
+            style: rate ? {background: rgbaOf(insightLossColor, Math.min(1, rate / failedPeak) * .5)} : undefined};
+        })]), {className: 'scoring-core-nodes-weeks'});
+      const holder = document.createElement('div');
+      holder.className = 'scoring-insight-table-wrap';
+      holder.append(weekTable);
+      card.append(heading, holder);
+    }
+  }
+
   // ---- Points Lost --------------------------------------------------------------------------------------------------
   function renderPointsLost(pane, payload, environment, savedScoringId) {
     pane.replaceChildren();
@@ -12410,6 +12541,7 @@
       gapTablesCard.append(...gapPane.childNodes);
       if (gapTablesCard.childNodes.length) gapPane.append(gapTablesCard);
       renderGapParts(gapPane, payload, effectiveEnvironment);
+      renderCoreNodes(gapPane, payload, effectiveEnvironment);
       renderKpiGapProfiles(gapPane, payload, effectiveEnvironment);
       if (tableExports.gap && ownExports) gapPane.prepend(tableExports.gap);
     }

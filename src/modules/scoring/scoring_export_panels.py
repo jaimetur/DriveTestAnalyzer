@@ -50,7 +50,8 @@ EXPORT_PANELS: tuple[tuple[str, str, tuple[tuple[str, str, str], ...]], ...] = (
         ('all_operators', 'Table comparing all the chosen operators', ALL_OPERATORS),
         ('individual', 'Individual tables against the reference', FOCUS_OPERATORS),
         ('parts', 'GAP by part over the campaigns', FOCUS_OPERATORS),
-        ('profile', 'KPI GAP Profile', FOCUS_OPERATORS))),
+        ('profile', 'KPI GAP Profile', FOCUS_OPERATORS),
+        ('core_nodes', 'GAP by core node (PCG, MME / AMF, SMF / PGW; Saved Scorings with TMA Logs)', FOCUS_OPERATORS))),
     ('points', 'Points Lost', (
         ('stake', 'Where the points go', ALL_OPERATORS),
         ('kpis', 'Points lost per KPI', FOCUS_OPERATORS),

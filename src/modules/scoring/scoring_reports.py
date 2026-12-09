@@ -55,7 +55,7 @@ _OPTION_DEFAULTS = {
     'geographical_areas': {'chart': True, 'cards': True, 'ranking': True, 'versus': True},
     # The Scoring Trends: the scoring trend and the National & Geographical Areas Trends.
     'trends': {'trend': True, 'areas': True},
-    'gap': {'all_operators': True, 'individual': True, 'parts': True, 'profile': True},
+    'gap': {'all_operators': True, 'individual': True, 'parts': True, 'profile': True, 'core_nodes': True},
     'points': {'stake': True, 'kpis': True, 'map': True, 'postal_map': True, 'vendors': True, 'site_types': True,
                'ran_vendors': True, 'site_classes': True, 'sites': True, 'stretches': True},
     # The NNS Break-down ranks (an optional step: only for a Saved Scoring with it).

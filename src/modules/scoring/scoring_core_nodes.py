@@ -1,0 +1,428 @@
+"""GAP by core node: the tests of an operator scored apart by the node of its core network that served them.
+
+The CDR tests of the SIMs of a core network with TMA Logs (Vodafone) have, as TMA fields, the PCG node of their session
+report (``TMA_PCG_ME``), the MME or AMF of their mobility (``TMA_AMF_Node``) and the SMF or PGW of their sessions
+(``TMA_SMF_Node``; see tma_logs). For each of those sources and campaign, the tests of each node are scored on their own
+with the methodology of the Saved Scoring, against the reference operator, and against the operator as a whole:
+
+- **Its score:** the points of the node in the categories its tests are in, over their maximum.
+- **Its GAP to the reference:** those points minus the reference's in the same categories (and environment).
+- **Where it loses points:** its KPIs, the furthest below the operator first, with the GAP of each to the reference.
+- **Its signalling:** the share of failed AMF and SMF events of its tests (handovers, service requests, sessions…)
+  against the other nodes, and their most frequent failures.
+- **Flags:** a node clearly below the operator, a KPI far below the operator, or signalling failing far more than in
+  the other nodes is flagged with the reason, so a problem of a node is seen at once.
+
+Each node is scored with every other operator's tests beside it (its rows repeated for each node), as the national
+scoring is: the KPIs whose top score follows the best operator (Dynamic Ultra) give each node the same top as the
+operator has.
+"""
+from __future__ import annotations
+
+from typing import Any, Callable, Iterable
+
+import pandas as pd
+
+KEY = 'core_nodes'
+VERSION = 1
+# The sources of TMA whose node splits the tests: key, CDR field and label.
+SOURCES = (
+    ('PCG', 'TMA_PCG_ME', 'PCG'),
+    ('AMF', 'TMA_AMF_Node', 'MME / AMF'),
+    ('SMF', 'TMA_SMF_Node', 'SMF / PGW'),
+)
+# The engine level that carries the node (its groups are compared with the same level of the reference).
+LEVEL = 'Vendor'
+ALL = 'All'
+NOT_IDENTIFIED = 'Not identified'
+# A node with fewer tests (of the operator, in the campaign) is not scored on its own.
+MIN_TESTS = 30
+# An operator is a core operator of a source when at least this share of its rows has a node.
+MIN_COVERAGE = 0.05
+# The KPIs listed per node, and the flags.
+KPIS_LISTED = 10
+SCORE_FLAG_POINTS = 2.0
+KPI_FLAG_POINTS = 15.0
+KPI_FLAG_SAMPLES = 30
+SIGNALLING_FLAG_RATIO = 1.5
+SIGNALLING_FLAG_POINTS = 0.5
+SIGNALLING_FLAG_EVENTS = 30
+# The signalling rates of a node: label, failed field, total field.
+SIGNALLING = (
+    ('AMF events failed', 'TMA_AMF_Failed_Events', 'TMA_AMF_Events'),
+    ('Handovers failed', 'TMA_AMF_Failed_Handovers', 'TMA_AMF_Handovers'),
+    ('Service requests failed', 'TMA_AMF_Failed_Service_Requests', 'TMA_AMF_Service_Requests'),
+    ('SMF events failed', 'TMA_SMF_Failed_Events', 'TMA_SMF_Events'),
+    ('Sessions created failed', 'TMA_SMF_Failed_Session_Creations', 'TMA_SMF_Session_Creations'),
+    ('Session updates failed', 'TMA_SMF_Failed_Session_Updates', 'TMA_SMF_Session_Updates'),
+    ('DL data notifications failed', 'TMA_SMF_Failed_DL_Data_Notifications', 'TMA_SMF_DL_Data_Notifications'),
+)
+FAILURE_FIELDS = ('TMA_AMF_Failures', 'TMA_SMF_Failures')
+
+
+def fields() -> list[str]:
+    """The CDR fields read for the GAP by core node."""
+    return list(dict.fromkeys([*(field for _key, field, _label in SOURCES),
+                               *(name for _label, failed, total in SIGNALLING for name in (failed, total)),
+                               *FAILURE_FIELDS]))
+
+
+def _text(series: pd.Series) -> pd.Series:
+    return series.astype(object).where(series.notna(), '').astype(str).str.strip().replace('nan', '')
+
+
+def _column(frame: pd.DataFrame, name: str) -> str | None:
+    wanted = name.casefold()
+    return next((column for column in frame.columns if str(column).casefold() == wanted), None)
+
+
+def has_nodes(frames: dict[str, pd.DataFrame]) -> bool:
+    return any(_column(frame, field) is not None for frame in frames.values() for _key, field, _label in SOURCES)
+
+
+def core_operators(frames: dict[str, pd.DataFrame], field: str) -> list[str]:
+    """The operators with a node in ``field`` (the SIMs of the core network of TMA)."""
+    counts: dict[str, list[int]] = {}
+    for frame in frames.values():
+        column, operator_column = _column(frame, field), _column(frame, 'Operator')
+        if column is None or operator_column is None:
+            continue
+        operators = _text(frame[operator_column])
+        with_node = _text(frame[column]).ne('')
+        for operator, group in with_node.groupby(operators):
+            entry = counts.setdefault(str(operator), [0, 0])
+            entry[0] += int(group.sum())
+            entry[1] += int(len(group))
+    return sorted(operator for operator, (nodes, rows) in counts.items() if operator and rows and nodes / rows >= MIN_COVERAGE)
+
+
+def _campaigns_with_nodes(frames: dict[str, pd.DataFrame], field: str, operators: list[str]) -> list[str]:
+    found: set[str] = set()
+    for frame in frames.values():
+        column, operator_column, campaign_column = _column(frame, field), _column(frame, 'Operator'), _column(frame, 'Campaign')
+        if column is None or operator_column is None or campaign_column is None:
+            continue
+        mask = _text(frame[column]).ne('') & _text(frame[operator_column]).isin(operators)
+        found.update(value for value in _text(frame.loc[mask, campaign_column]).unique() if value)
+    return sorted(found)
+
+
+def node_frames(frames: dict[str, pd.DataFrame], field: str, operator: str, campaigns: list[str],
+                reference: str) -> tuple[dict[str, pd.DataFrame], list[str], dict[str, int]]:
+    """The rows scored for the nodes of ``operator`` in ``field``: its rows by node (``Not identified`` without one) and
+    all of them as ``All``; the rows of every other operator repeated for each of them, so each node is scored beside
+    them. Nodes with fewer than MIN_TESTS rows are left out. Returns the frames, the nodes and the rows of each."""
+    wanted = {value.casefold() for value in campaigns}
+    labelled: dict[str, tuple[pd.DataFrame, pd.DataFrame]] = {}
+    sizes: dict[str, int] = {}
+    for kind, frame in frames.items():
+        column, operator_column, campaign_column = _column(frame, field), _column(frame, 'Operator'), _column(frame, 'Campaign')
+        if column is None or operator_column is None or campaign_column is None:
+            continue
+        frame = frame[_text(frame[campaign_column]).str.casefold().isin(wanted).to_numpy(dtype=bool)]
+        own_mask = _text(frame[operator_column]).eq(operator).to_numpy(dtype=bool)
+        own, others = frame[own_mask].copy(), frame[~own_mask]
+        nodes = _text(own[column]).replace('', NOT_IDENTIFIED)
+        own['__node'] = nodes.to_numpy()
+        for node, count in nodes.value_counts().items():
+            sizes[str(node)] = sizes.get(str(node), 0) + int(count)
+        labelled[kind] = (own, others)
+    kept = sorted(node for node, count in sizes.items() if count >= MIN_TESTS and node != NOT_IDENTIFIED)
+    if sizes.get(NOT_IDENTIFIED, 0) >= MIN_TESTS:
+        kept.append(NOT_IDENTIFIED)
+    result: dict[str, pd.DataFrame] = {}
+    for kind, (own, others) in labelled.items():
+        parts = []
+        for label in [*kept, ALL]:
+            mine = own if label == ALL else own[own['__node'].eq(label).to_numpy(dtype=bool)]
+            if mine.empty:
+                continue
+            parts.append(mine.drop(columns='__node').assign(**{LEVEL: label}))
+            # (Every other operator beside each node; the reference is its operator as a whole when it is the operator.)
+            if len(others):
+                parts.append(others.assign(**{LEVEL: label}))
+        if parts:
+            result[kind] = pd.concat(parts, ignore_index=True)
+    return result, kept, sizes
+
+
+def _signalling(frames: dict[str, pd.DataFrame], field: str, operator: str, campaign: str) -> dict[str, dict[str, Any]]:
+    """The failed and total AMF and SMF events of the tests of each node of ``operator`` in ``campaign``, and their most
+    frequent failures."""
+    totals: dict[str, dict[str, Any]] = {}
+    for frame in frames.values():
+        column, operator_column, campaign_column = _column(frame, field), _column(frame, 'Operator'), _column(frame, 'Campaign')
+        if column is None or operator_column is None or campaign_column is None:
+            continue
+        mask = (_text(frame[operator_column]).eq(operator) & _text(frame[campaign_column]).eq(campaign)
+                & _text(frame[column]).ne('')).to_numpy(dtype=bool)
+        rows = frame[mask]
+        if rows.empty:
+            continue
+        nodes = _text(rows[column])
+        for _label, failed, total in SIGNALLING:
+            failed_column, total_column = _column(rows, failed), _column(rows, total)
+            if failed_column is None or total_column is None:
+                continue
+            for node, values in pd.DataFrame({
+                    'failed': pd.to_numeric(rows[failed_column], errors='coerce'),
+                    'total': pd.to_numeric(rows[total_column], errors='coerce')}).groupby(nodes.to_numpy()):
+                entry = totals.setdefault(str(node), {'counts': {}, 'failures': {}})
+                counts = entry['counts'].setdefault(total, [0.0, 0.0])
+                counts[0] += float(values['failed'].sum())
+                counts[1] += float(values['total'].sum())
+        for name in FAILURE_FIELDS:
+            failure_column = _column(rows, name)
+            if failure_column is None:
+                continue
+            for node, texts in _text(rows[failure_column]).groupby(nodes.to_numpy()):
+                entry = totals.setdefault(str(node), {'counts': {}, 'failures': {}})
+                for text in texts:
+                    for failure in {item.strip() for item in text.split(' | ') if item.strip()}:
+                        entry['failures'][failure] = entry['failures'].get(failure, 0) + 1
+    return totals
+
+
+TIME_COLUMNS = ('Event_Start_Time', 'Call_Start_Time', 'Test_Start_Time')
+
+
+def _weeks(frames: dict[str, pd.DataFrame], field: str, operator: str, campaign: str, nodes: list[str]) -> list[dict[str, Any]]:
+    """How the tests of ``operator`` in ``campaign`` are spread among its nodes week by week (Monday first), with the
+    share of failed AMF and SMF events of each node in each week: when a node carried the tests and when it failed."""
+    from src.modules.cdr.tma_logs import _end_times
+
+    counts: dict[tuple[str, str], list[float]] = {}
+    for frame in frames.values():
+        column, operator_column, campaign_column = _column(frame, field), _column(frame, 'Operator'), _column(frame, 'Campaign')
+        time_column = next((found for name in TIME_COLUMNS if (found := _column(frame, name)) is not None), None)
+        if column is None or operator_column is None or campaign_column is None or time_column is None:
+            continue
+        mask = (_text(frame[operator_column]).eq(operator) & _text(frame[campaign_column]).eq(campaign)).to_numpy(dtype=bool)
+        rows = frame[mask]
+        if rows.empty:
+            continue
+        times = _end_times(rows[time_column])
+        weeks = (times - pd.to_timedelta(times.dt.day_of_week, unit='D')).dt.strftime('%Y-%m-%d')
+        node = _text(rows[column]).replace('', NOT_IDENTIFIED)
+        node = node.where(node.isin(nodes), NOT_IDENTIFIED if NOT_IDENTIFIED in nodes else '')
+        failed = pd.Series(0.0, index=rows.index)
+        events = pd.Series(0.0, index=rows.index)
+        for name in ('TMA_AMF_Failed_Events', 'TMA_SMF_Failed_Events'):
+            if (found := _column(rows, name)) is not None:
+                failed = failed + pd.to_numeric(rows[found], errors='coerce').fillna(0)
+        for name in ('TMA_AMF_Events', 'TMA_SMF_Events'):
+            if (found := _column(rows, name)) is not None:
+                events = events + pd.to_numeric(rows[found], errors='coerce').fillna(0)
+        table = pd.DataFrame({'week': weeks.to_numpy(), 'node': node.to_numpy(), 'failed': failed.to_numpy(),
+                              'events': events.to_numpy()})
+        table = table[table['week'].notna() & table['node'].ne('')]
+        for (week, name), group in table.groupby(['week', 'node']):
+            entry = counts.setdefault((str(week), str(name)), [0.0, 0.0, 0.0])
+            entry[0] += len(group)
+            entry[1] += float(group['failed'].sum())
+            entry[2] += float(group['events'].sum())
+    output = []
+    for week in sorted({week for week, _node in counts}):
+        total = sum(values[0] for (other, _node), values in counts.items() if other == week)
+        output.append({'week': week, 'tests': int(total), 'nodes': {
+            name: {'tests': int(values[0]), 'share': round(100 * values[0] / total, 1) if total else None,
+                   'failed_rate': round(100 * values[1] / values[2], 2) if values[2] else None}
+            for (other, name), values in counts.items() if other == week}})
+    return output
+
+
+def _signalling_rows(stats: dict[str, dict[str, Any]], node: str) -> tuple[list[dict[str, Any]], list[str]]:
+    """The signalling rates of a node against its other nodes, and the flags they raise."""
+    rows, flags = [], []
+    own = stats.get(node) or {'counts': {}}
+    for label, _failed, total in SIGNALLING:
+        failed_count, events = (own['counts'].get(total) or [0.0, 0.0])
+        if not events:
+            continue
+        other_failed = sum((item['counts'].get(total) or [0.0, 0.0])[0] for key, item in stats.items() if key != node)
+        other_events = sum((item['counts'].get(total) or [0.0, 0.0])[1] for key, item in stats.items() if key != node)
+        rate = 100 * failed_count / events
+        others = 100 * other_failed / other_events if other_events else None
+        flagged = bool(others is not None and events >= SIGNALLING_FLAG_EVENTS and rate - others >= SIGNALLING_FLAG_POINTS
+                       and rate >= others * SIGNALLING_FLAG_RATIO)
+        rows.append({'label': label, 'failed': int(failed_count), 'events': int(events), 'rate': round(rate, 2),
+                     'others': round(others, 2) if others is not None else None, 'flagged': flagged})
+        if flagged:
+            flags.append(f'{label} {rate:.1f}% vs {others:.1f}% in the other nodes')
+    failures = sorted((own.get('failures') or {}).items(), key=lambda item: (-item[1], item[0]))[:5]
+    if flags and failures:
+        flags[-1] += f' (most: {failures[0][0]})'
+    return rows, flags
+
+
+def _by_key(rows: Iterable[dict[str, Any]], keys: tuple[str, ...]) -> dict[tuple, list[dict[str, Any]]]:
+    grouped: dict[tuple, list[dict[str, Any]]] = {}
+    for row in rows:
+        grouped.setdefault(tuple(str(row.get(key) or '') for key in keys), []).append(row)
+    return grouped
+
+
+def _points(rows: list[dict[str, Any]], categories: set[str] | None) -> tuple[float, float]:
+    chosen = [row for row in rows if categories is None or str(row.get('category')) in categories]
+    return (sum(float(row.get('total_points') or 0) for row in chosen), sum(float(row.get('max_points') or 0) for row in chosen))
+
+
+def _kpis(scoring: list[dict[str, Any]], campaign: str, operator: str, reference: str, node: str, environment: str,
+          reference_level: str) -> tuple[list[dict[str, Any]], list[str]]:
+    """The KPIs of a node in an environment (Combined: all of them together), the furthest below the operator first."""
+    def collect(who: str, level: str) -> dict[str, dict[str, Any]]:
+        found: dict[str, dict[str, Any]] = {}
+        for row in scoring:
+            if (str(row.get('campaign')) != campaign or str(row.get('operator')) != who or str(row.get('vendor')) != level
+                    or (environment != 'Combined' and str(row.get('environment')) != environment)):
+                continue
+            entry = found.setdefault(str(row['kpi_code']), {'kpi': row.get('kpi'), 'category': row.get('category'),
+                                                            'points': 0.0, 'max': 0.0, 'samples': 0})
+            if row.get('value') is None:
+                continue
+            entry['points'] += float(row.get('weighted_points') or 0)
+            entry['max'] += float(row.get('max_points') or 0)
+            entry['samples'] += int(row.get('sample_count') or 0)
+        return found
+    mine, whole, theirs = collect(operator, node), collect(operator, ALL), collect(reference, reference_level)
+    rows, flags = [], []
+    for code, entry in mine.items():
+        if not entry['max']:
+            continue
+        score = 100 * entry['points'] / entry['max']
+        operator_entry, reference_entry = whole.get(code) or {}, theirs.get(code) or {}
+        operator_score = 100 * operator_entry['points'] / operator_entry['max'] if operator_entry.get('max') else None
+        reference_score = 100 * reference_entry['points'] / reference_entry['max'] if reference_entry.get('max') else None
+        row = {'code': code, 'kpi': entry['kpi'], 'category': entry['category'], 'samples': entry['samples'],
+               'score': round(score, 1), 'operator_score': round(operator_score, 1) if operator_score is not None else None,
+               'reference_score': round(reference_score, 1) if reference_score is not None else None,
+               'lost': round(entry['max'] - entry['points'], 2),
+               'gap': round(entry['points'] - reference_entry['points'], 2) if reference_entry.get('max') else None}
+        row['flagged'] = bool(operator_score is not None and entry['samples'] >= KPI_FLAG_SAMPLES
+                              and operator_score - score >= KPI_FLAG_POINTS)
+        rows.append(row)
+    rows.sort(key=lambda row: (-((row['operator_score'] or row['score']) - row['score']), -row['lost']))
+    for row in rows:
+        if row['flagged'] and len(flags) < 2:
+            flags.append(f"{row['kpi']}: score {row['score']:.0f}% of its points vs {row['operator_score']:.0f}% in {operator}")
+    return rows[:KPIS_LISTED], flags
+
+
+def summarize(result: dict[str, Any], frames: dict[str, pd.DataFrame], source: tuple[str, str, str], operator: str,
+              reference: str, campaign: str, nodes: list[str], *, scored_operator: str | None = None,
+              scored_reference: str | None = None) -> dict[str, Any] | None:
+    """The nodes of ``operator`` in ``campaign`` of one source: per environment their tests, score, GAP to the reference
+    and to the operator, KPIs, signalling and flags."""
+    key, field, label = source
+    totals = _by_key((row for row in result.get('totals') or [] if str(row.get('campaign')) == campaign
+                      and str(row.get('category')) != 'Overall'), ('operator', 'vendor', 'environment'))
+    tests: dict[tuple, int] = {}
+    for row in result.get('test_counts') or []:
+        if str(row.get('campaign')) != campaign:
+            continue
+        for environment in (str(row.get('environment') or ''), 'Combined'):
+            group = (str(row.get('operator') or ''), str(row.get('vendor') or ''), environment)
+            tests[group] = tests.get(group, 0) + int(row.get('tests') or 0)
+    # The rows of the CDRs carry the operator's own name; those of the result, that of the Operator Maps.
+    source_operator, operator = operator, scored_operator or operator
+    reference = scored_reference or reference
+    # The reference beside each node; the operator as a whole when the reference is the operator itself.
+    own_reference = reference.casefold() == operator.casefold()
+    stats = _signalling(frames, field, source_operator, campaign)
+    environments = sorted({group[2] for group in totals if group[0] == operator and group[1] == ALL},
+                          key=lambda value: (value == 'Combined', value))
+    output: dict[str, Any] = {}
+    for environment in environments:
+        whole_tests = tests.get((operator, ALL, environment), 0)
+        rows = []
+        for node in nodes:
+            node_rows = totals.get((operator, node, environment)) or []
+            categories = {str(row.get('category')) for row in node_rows if int(row.get('sample_count') or 0) > 0}
+            if not categories:
+                continue
+            points, maximum = _points(node_rows, categories)
+            if not maximum:
+                continue
+            whole_points, whole_maximum = _points(totals.get((operator, ALL, environment)) or [], categories)
+            reference_rows = (totals.get((operator, ALL, environment)) if own_reference
+                              else totals.get((reference, node, environment))) or []
+            reference_points, reference_maximum = _points(reference_rows, categories)
+            score = 100 * points / maximum
+            whole_score = 100 * whole_points / whole_maximum if whole_maximum else None
+            node_tests = tests.get((operator, node, environment), 0)
+            kpis, kpi_flags = _kpis(result.get('scoring') or [], campaign, operator, operator if own_reference else reference,
+                                    node, environment, ALL if own_reference else node)
+            signalling, signalling_flags = _signalling_rows(stats, node) if node != NOT_IDENTIFIED else ([], [])
+            flags = []
+            if whole_score is not None and node != NOT_IDENTIFIED and whole_score - score >= SCORE_FLAG_POINTS:
+                flags.append(f'Score {whole_score - score:.1f} points below {operator} as a whole')
+            flags.extend(kpi_flags)
+            flags.extend(signalling_flags)
+            rows.append({
+                'node': node, 'tests': node_tests, 'share': round(100 * node_tests / whole_tests, 1) if whole_tests else None,
+                'score': round(score, 2), 'points': round(points, 2), 'max_points': round(maximum, 2),
+                'operator_score': round(whole_score, 2) if whole_score is not None else None,
+                'gap_operator': round(points - whole_points, 2) if whole_maximum else None,
+                'reference_score': round(100 * reference_points / reference_maximum, 2) if reference_maximum else None,
+                'gap': round(points - reference_points, 2) if reference_maximum else None,
+                'lost': round(maximum - points, 2), 'categories': sorted(categories),
+                'kpis': kpis, 'signalling': signalling, 'flags': flags,
+                'failures': [{'failure': name, 'tests': count} for name, count in sorted(
+                    ((stats.get(node) or {}).get('failures') or {}).items(), key=lambda item: (-item[1], item[0]))[:5]],
+            })
+        if not rows:
+            continue
+        lost_total = sum(row['lost'] * row['tests'] for row in rows if row['node'] != NOT_IDENTIFIED) or 0
+        for row in rows:
+            row['lost_share'] = (round(100 * row['lost'] * row['tests'] / lost_total, 1)
+                                 if lost_total and row['node'] != NOT_IDENTIFIED else None)
+        rows.sort(key=lambda row: (row['node'] == NOT_IDENTIFIED, row['gap'] if row['gap'] is not None else row['score']))
+        output[environment] = {'tests': whole_tests, 'nodes': rows}
+    if not output:
+        return None
+    return {'campaign': campaign, 'source': key, 'label': label, 'field': field, 'operator': operator,
+            'weeks': _weeks(frames, field, source_operator, campaign, nodes),
+            'reference': operator if own_reference else reference, 'reference_is_operator': own_reference,
+            'environments': output}
+
+
+def _reference_in(result: dict[str, Any], reference: str, mapped: Callable[[str], str]) -> str:
+    """The name the reference operator has in a result (that of the Operator Maps, or one of its aliases)."""
+    names = {str(row.get('operator')) for row in result.get('totals') or []}
+    for candidate in (mapped(reference), reference, *(str(row.get('baseline_actual_operator') or '')
+                                                      for row in (result.get('gap_totals') or [])[:1])):
+        if candidate in names:
+            return candidate
+    return mapped(reference)
+
+
+def build(frames: dict[str, pd.DataFrame], calculate: Callable[..., dict[str, Any]], kwargs: dict[str, Any],
+          reference: str, progress: Callable[[int, str], None] = lambda _value, _message: None) -> dict[str, Any] | None:
+    """The GAP by core node of the CDR rows of a Saved Scoring (None without TMA nodes)."""
+    if not has_nodes(frames):
+        return None
+    items: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    mappings = {str(alias).strip().casefold(): str(canonical).strip()
+                for alias, canonical in (kwargs.get('operator_mappings') or {}).items() if str(alias).strip() and str(canonical).strip()}
+
+    def mapped(name: str) -> str:
+        return mappings.get(str(name).strip().casefold(), str(name).strip())
+    for index, source in enumerate(SOURCES):
+        key, field, label = source
+        operators = core_operators(frames, field)
+        for operator in operators:
+            for campaign in _campaigns_with_nodes(frames, field, [operator]):
+                progress(index, f'GAP by core node: {label} of {operator} in {campaign}')
+                scored, nodes, _sizes = node_frames(frames, field, operator, [campaign], reference)
+                if not scored or not nodes:
+                    continue
+                result = calculate(scored, ['Operator', LEVEL, 'Campaign'], **kwargs)
+                # (The operators of the result carry the names of the Operator Maps, such as VF.)
+                item = summarize(result, frames, source, operator, reference, campaign, nodes,
+                                 scored_operator=mapped(operator), scored_reference=_reference_in(result, reference, mapped))
+                if item:
+                    items.append(item)
+    if not items:
+        return None
+    return {'version': VERSION, 'reference': reference, 'items': items, 'warnings': warnings}
