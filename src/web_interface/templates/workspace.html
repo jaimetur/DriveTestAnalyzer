@@ -983,9 +983,13 @@
         <details class="tma-settings">
           <summary>Matching settings</summary>
           <form method="post" action="/workspace/tma-logs/settings" class="tma-settings-form">
-            <label>APNs of the drive test SIMs
+            <label>APNs of the drive test SIMs (Data)
               <input type="text" name="apns" value="{{ tma_settings.apns | join(', ') }}" placeholder="Every APN">
-              <span class="table-help">Only the PCG reports and the AMF and SMF events of these APNs (separated by commas) are kept, with the events of no APN (handovers, pagings…); empty keeps every APN.</span>
+              <span class="table-help">The PCG reports and the AMF and SMF events of the Data tests: only those of these APNs (separated by commas), with the events of no APN (handovers, pagings…); empty keeps every APN.</span>
+            </label>
+            <label>APNs of the voice calls (Voice and Speech)
+              <input type="text" name="voice_apns" value="{{ (tma_settings.voice_apns or []) | join(', ') }}" placeholder="Every APN">
+              <span class="table-help">The AMF and SMF events of the Voice and Speech calls (the SIM of their side A): only those of these APNs, usually the IMS ones, with the events of no APN; empty keeps every APN.</span>
             </label>
             <label>Largest time difference (seconds)
               <input type="number" name="window_seconds" value="{{ tma_settings.window_seconds }}" min="1" max="3600" step="1" required>

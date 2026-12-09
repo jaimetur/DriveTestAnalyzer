@@ -4244,7 +4244,7 @@ def serialize_dataset_row(row) -> dict[str, Any]:
         # Read, but its fields still being written in the CDRs: not Processed until the last CDR has them.
         writing = tma_logs.fill_tasks(repository.db_path) if item.get('status') == 'ready' and repository is not None else []
         if writing:
-            item['status_label'] = 'Read · writing TMA fields'
+            item['status_label'] = 'Writing fields'
             item['status_class'] = 'processing'
             item['tma_writing'] = writing[0]['detail']
     if so_logs.is_kind(item.get('dataset_kind')):
@@ -26838,6 +26838,7 @@ def _run_smart_orchestrator_enrichment(task_repository: Repository, dataset_id: 
 
 @app.post('/workspace/tma-logs/settings')
 def save_tma_logs_settings(apns: str | None = Form(None), window_seconds: str | None = Form(None),
+                           voice_apns: str | None = Form(None),
                            user: SessionUser = Depends(dataset_upload_user)) -> RedirectResponse:
     """The APNs of the drive test SIMs and the largest time difference of the TMA matching of the open workspace; the
     TMA fields of its CDRs are written again in the background."""
@@ -26846,7 +26847,8 @@ def save_tma_logs_settings(apns: str | None = Form(None), window_seconds: str | 
     require_workspace_access(user, active_workspace.id)
     before = tma_logs.settings(repository)
     try:
-        saved = tma_logs.save_settings(repository, re.split(r'[,;\n]+', apns or ''), window_seconds)
+        saved = tma_logs.save_settings(repository, re.split(r'[,;\n]+', apns or ''), window_seconds,
+                                       re.split(r'[,;\n]+', voice_apns) if voice_apns is not None else None)
     except ValueError as exc:
         return RedirectResponse('/workspace?' + urlencode({'workspace_error': str(exc)}) + '#tma-logs', status_code=status.HTTP_303_SEE_OTHER)
     repository.add_log(user.username, 'tma_logs_settings_saved', json.dumps({**saved, 'changes': changed_values(before, saved)}))

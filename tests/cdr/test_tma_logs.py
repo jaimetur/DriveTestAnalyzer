@@ -141,7 +141,12 @@ def test_admins_change_the_apns_and_window_from_the_workspace(client, tmp_path, 
     saved = client.post('/workspace/tma-logs/settings', data={'apns': 'wap.vodafone.co.uk, pp.vodafone.co.uk',
                                                               'window_seconds': '120'}, follow_redirects=False)
     assert 'workspace_notice=' in saved.headers['location']
-    assert tma_logs.settings(core.repository) == {'apns': ['wap.vodafone.co.uk', 'pp.vodafone.co.uk'], 'window_seconds': 120}
+    assert tma_logs.settings(core.repository) == {'apns': ['wap.vodafone.co.uk', 'pp.vodafone.co.uk'],
+                                                  'voice_apns': list(tma_logs.DEFAULT_VOICE_APNS), 'window_seconds': 120}
+    # The APNs of the voice calls, apart.
+    client.post('/workspace/tma-logs/settings', data={'apns': 'wap.vodafone.co.uk', 'voice_apns': 'ims; ims.5g',
+                                                      'window_seconds': '300'}, follow_redirects=False)
+    assert tma_logs.settings(core.repository)['voice_apns'] == ['ims', 'ims.5g']
     refused = client.post('/workspace/tma-logs/settings', data={'apns': '', 'window_seconds': '0'}, follow_redirects=False)
     assert 'workspace_error=' in refused.headers['location']
 
@@ -296,10 +301,18 @@ def test_a_voice_cdr_takes_the_amf_and_smf_events_of_its_calls_and_unchanged_fie
     cdr_store.start_store_sync(repository, lambda run: run(), lambda: cdr_store.included_cdrs(repository))
     assert tma_logs.fill_dataset(core.repository, cdr, 'voice') == 1
     columns = core.repository.list_dataset_row_columns(cdr)
-    # The calls take the AMF and SMF fields (every APN: the IMS bearer is theirs), never those of the PCG.
+    # The calls take the AMF and SMF fields (those of the APNs of the voice calls: the IMS bearer is theirs), never
+    # those of the PCG.
     assert 'TMA_AMF_Events' in columns and not any(column.startswith('TMA_PCG_') for column in columns)
     call = cdr_store.read_cdr(core.repository.db_path, 'voice', cdr, ['TMA_AMF_Events', 'TMA_AMF_Failed_Events']).iloc[0]
     assert (call['TMA_AMF_Events'], call['TMA_AMF_Failed_Events']) == (3, 2)
+    # Without IMS among the APNs of the voice calls, its IMS bearer is not its own.
+    tma_logs.save_settings(core.repository, ['wap.vodafone.co.uk'], 300, ['internet'])
+    assert tma_logs.fill_dataset(core.repository, cdr, 'voice') == 1
+    call = cdr_store.read_cdr(core.repository.db_path, 'voice', cdr, ['TMA_AMF_Events']).iloc[0]
+    assert call['TMA_AMF_Events'] == 2
+    tma_logs.save_settings(core.repository, ['wap.vodafone.co.uk'], 300, list(tma_logs.DEFAULT_VOICE_APNS))
+    assert tma_logs.fill_dataset(core.repository, cdr, 'voice') == 1
     # Written again with the same fields, its copy is left as it is.
     writes = []
     monkeypatch.setattr(cdr_store, 'change_copy_columns', lambda *args, **kwargs: writes.append(args) or True)

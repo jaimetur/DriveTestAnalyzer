@@ -68,6 +68,8 @@ TABLE_TITLES = {FILLS_TABLE: 'TMA Logs Fills'}
 CDR_KINDS = ('data', 'voice', 'speech')
 SETTINGS_STATE_KEY = 'tma_logs_settings_v1'
 DEFAULT_APNS = ('wap.vodafone.co.uk',)
+# The APNs of the voice calls (IMS): the events of the SIM of a Voice or Speech call kept, with those of no APN.
+DEFAULT_VOICE_APNS = ('ims', 'ims.5g', 'ims5g.virtual')
 DEFAULT_WINDOW_SECONDS = 300
 # The events of a test: those of its IMSI from its start to its end, these seconds before and after (clocks apart).
 EVENT_MARGIN_SECONDS = 2
@@ -92,8 +94,8 @@ CDR_COLUMNS = {
     'voice': {'JOIN_ID': 'JOIN_ID', 'IMSI': 'IMSI_A', 'Test_End_Time': 'Call_End_Time', 'Test_Start_Time': 'Call_Start_Time'},
     'speech': {'JOIN_ID': 'JOIN_ID', 'IMSI': 'IMSI_A', 'Test_End_Time': 'Call_End_Time', 'Test_Start_Time': 'Call_Start_Time'},
 }
-# The sources whose fields each kind of CDR takes: the calls (IMS, no UE IP of their own) no PCG report, and every APN
-# of their events (their IMS sessions are theirs).
+# The sources whose fields each kind of CDR takes: the calls (IMS, no UE IP of their own) no PCG report, and the events
+# of the APNs of the voice calls (their IMS sessions, see settings).
 KIND_SOURCES = {'data': ('PCG', 'AMF', 'SMF'), 'voice': ('AMF', 'SMF'), 'speech': ('AMF', 'SMF')}
 # The files read in a delivery, and the archives opened in it (at most this deep).
 TEXT_SUFFIXES = {'.csv', '.txt', '.log'}
@@ -311,20 +313,26 @@ def settings(repository: Any) -> dict[str, Any]:
     except (TypeError, ValueError):
         stored = {}
     apns = stored.get('apns') if isinstance(stored, dict) else None
+    voice_apns = stored.get('voice_apns') if isinstance(stored, dict) else None
     window = stored.get('window_seconds') if isinstance(stored, dict) else None
     return {'apns': [str(value) for value in apns] if isinstance(apns, list) else list(DEFAULT_APNS),
+            'voice_apns': [str(value) for value in voice_apns] if isinstance(voice_apns, list) else list(DEFAULT_VOICE_APNS),
             'window_seconds': int(window) if isinstance(window, int) else DEFAULT_WINDOW_SECONDS}
 
 
-def save_settings(repository: Any, apns: Iterable[str], window_seconds: Any) -> dict[str, Any]:
+def save_settings(repository: Any, apns: Iterable[str], window_seconds: Any,
+                  voice_apns: Iterable[str] | None = None) -> dict[str, Any]:
     names = list(dict.fromkeys(value.strip() for value in apns if str(value).strip()))
+    voice_names = (list(dict.fromkeys(value.strip() for value in voice_apns if str(value).strip()))
+                   if voice_apns is not None else settings(repository)['voice_apns'])
     try:
         window = int(window_seconds)
     except (TypeError, ValueError) as exc:
         raise ValueError('The largest time difference must be a number of seconds.') from exc
     if not 1 <= window <= 3600:
         raise ValueError('The largest time difference must be between 1 and 3600 seconds.')
-    repository.set_workspace_state(SETTINGS_STATE_KEY, json.dumps({'apns': names, 'window_seconds': window}))
+    repository.set_workspace_state(SETTINGS_STATE_KEY, json.dumps({'apns': names, 'voice_apns': voice_names,
+                                                                   'window_seconds': window}))
     return settings(repository)
 
 
@@ -1158,6 +1166,7 @@ def ensure_table(repository: Any) -> None:
 
 def fields_version(datasets: list[dict[str, Any]], current: dict[str, Any]) -> str:
     payload = json.dumps([FIELDS_VERSION, EVENTS_VERSION, records_version(current), current['window_seconds'],
+                          sorted(name.casefold() for name in current.get('voice_apns') or []),
                           [(item['id'], str(item.get('processed_at') or ''), item.get('version'),
                             sorted(item.get('events_paths') or {})) for item in datasets]])
     return hashlib.sha1(payload.encode('utf-8')).hexdigest()[:16]
@@ -1294,7 +1303,8 @@ def fill_dataset(repository: Any, dataset_id: int, kind: str, should_stop: Calla
     sources = [source for source in _sources_of(datasets) if source in wanted]
     tests = cdr_tests(repository, dataset_id, kind) if sources else None
     keys = test_keys(tests) if tests is not None else pd.DataFrame()
-    matched_frame = (match_all(keys, datasets, current['window_seconds'], current['apns'] if kind == 'data' else (),
+    matched_frame = (match_all(keys, datasets, current['window_seconds'],
+                               current['apns'] if kind == 'data' else current.get('voice_apns') or (),
                                only=sources) if not keys.empty else pd.DataFrame())
     if should_stop():
         return -1
