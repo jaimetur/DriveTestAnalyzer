@@ -6987,6 +6987,16 @@ def user_api_key_writers() -> list[str]:
         return []
 
 
+def radiologs_rca_logic_menu(user: Any) -> bool:
+    if not isinstance(user, SessionUser) or user.role in {'admin', 'super-admin'}:
+        return False
+    try:
+        from src.modules.radiologs_rca_integration import logic
+        return logic.can_edit(user, repository)
+    except Exception:  # noqa: BLE001 - the menu never stops a page
+        return False
+
+
 def render_template(request: Request, template_name: str, context: dict[str, Any], status_code: int = 200) -> HTMLResponse:
     template_user = context.get('user')
     embedded_template_editor = bool(context.get('embedded_template_editor'))
@@ -7000,6 +7010,8 @@ def render_template(request: Request, template_name: str, context: dict[str, Any
         'app_version': __version__,
         'app_release_date': __release_date__,
         'app_build': CODE_BUILD,
+        # The editors of the RCA logic of RadioLogs RCA see its page in the Config menu, whatever their role.
+        'radiologs_rca_logic_editor': radiologs_rca_logic_menu(template_user),
         'app_author': __author__,
         'app_author_email': __author_email__,
         'nr_modes': NR_MODES,

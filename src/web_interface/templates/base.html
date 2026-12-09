@@ -20,6 +20,12 @@
     ('scoring-export-panels', 'Scoring Export Panels', false, 'presentation'),
     ('assistant-glossary', 'AI Assistant Glossary', false, 'sparkle')] + ([('smart-orchestrator', 'Smart Orchestrator', false, 'link'), ('radiologs-rca', 'RadioLogs RCA', false, 'search')] if user is defined and user and user.role in ['admin', 'super-admin'] else [])),
 ] -%}
+{#- The page of the RCA logic of RadioLogs RCA: for the admins and the editors of the RCA logic (whatever their role). The
+    configuration pages each user sees: those of the configuration roles, and that one. -#}
+{%- set rca_logic_page = ('/radiologs-rca/logic', 'RadioLogs RCA Logic', [('versions', 'Versions', false, 'book'),
+    ('compare', 'Compare Two Versions', false, 'search'), ('editor', 'Edit The RCA Logic', false, 'function')]) -%}
+{%- set shown_config_pages = (config_pages if user is defined and user and user.role in ['user-editor', 'admin', 'super-admin'] else [])
+    + ([rca_logic_page] if user is defined and user and (user.role in ['admin', 'super-admin'] or radiologs_rca_logic_editor) else []) -%}
 {#- Every module of the application with its sections and their parts, the module of the page open: the Modules & Sections
     drawer and the menu of small screens (prefix: of the ids of each copy; about: with the About entry of the Help menu). -#}
 {%- macro modules_tree(prefix, about=false) -%}
@@ -39,7 +45,7 @@
     <h4 id="{{ prefix }}-administration-title">Administrative Modules</h4>
     <nav aria-label="Administrative modules">
       {{ tree_module('/app-logs', 'Application Logs', tab_icon('app-logs', 'module-navigator-icon', administrative_icons['app-logs'].color), tab_sections['app-logs'], request.url.path == '/app-logs') }}
-      {% if user.role in ['user-editor', 'admin', 'super-admin'] %}{% for page_href, page_title, sections in config_pages %}
+      {% if shown_config_pages %}{% for page_href, page_title, sections in shown_config_pages %}
       {{ tree_module(page_href, page_title, tab_icon('config', 'module-navigator-icon', administrative_icons['config'].color), sections, request.url.path == page_href, page_href) }}{% endfor %}{% endif %}
       {% if user.role in ['admin', 'super-admin'] %}{{ tree_module('/admin', 'Administrator Config', tab_icon('admin', 'module-navigator-icon', administrative_icons['admin'].color), tab_sections.admin, request.url.path == '/admin') }}{% endif %}
       {% if user.role == 'super-admin' %}{{ tree_module('/super-admin', 'Super Admin', tab_icon('super-admin', 'module-navigator-icon', administrative_icons['super-admin'].color), tab_sections['super-admin'], request.url.path == '/super-admin') }}{% endif %}
@@ -238,11 +244,11 @@
           </nav>{% endif %}
           <a class="module-tab module-tab-app-logs{% if request.url.path == '/app-logs' %} active{% endif %}" href="/app-logs" title="Open App Logs" data-module-sections="app-logs">{{ tab_icon('app-logs') }}<span>App Logs</span></a>
           {{ sections_menu('app-logs', 'App Logs', tab_sections['app-logs'], administrative_icons['app-logs'].color) }}
-          {% if user.role in ['user-editor', 'admin', 'super-admin'] %}
-          <button type="button" class="module-tab module-tab-config{% if request.url.path in ['/application-config', '/workspace-config'] %} active{% endif %}" popovertarget="module-config-options" aria-haspopup="true" aria-expanded="false" aria-label="Choose configuration page" data-module-config-trigger>{{ tab_icon('config') }}<span>Config</span> <span aria-hidden="true">▾</span></button>
+          {% if shown_config_pages %}
+          <button type="button" class="module-tab module-tab-config{% if request.url.path in ['/application-config', '/workspace-config', '/radiologs-rca/logic'] %} active{% endif %}" popovertarget="module-config-options" aria-haspopup="true" aria-expanded="false" aria-label="Choose configuration page" data-module-config-trigger>{{ tab_icon('config') }}<span>Config</span> <span aria-hidden="true">▾</span></button>
           <nav id="module-config-options" class="module-config-options" aria-label="Configuration pages" popover data-module-config-options style="--menu-accent: {{ administrative_icons['config'].color }}">
             {# Each page opens, on hover or focus, the list of its sections: a click goes straight to one. #}
-            {% for page_href, page_title, sections in config_pages %}
+            {% for page_href, page_title, sections in shown_config_pages %}
             <div class="module-config-group">
               {# #top opens the page at its top, also when it is the page being shown (otherwise a reload keeps its scroll). #}
               <a href="{{ page_href }}#top"{% if request.url.path == page_href %} class="is-active" aria-current="page"{% endif %}>{{ tab_icon('config', 'menu-item-icon') }}<span>{{ page_title }}</span><span class="module-config-chevron" aria-hidden="true">›</span></a>

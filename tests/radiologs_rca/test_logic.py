@@ -127,5 +127,22 @@ def test_the_page_shows_the_versions_and_only_editors_edit(client):
     assert saved.status_code == 303 and logic.stored(core.repository)['editors'] == ['admin', 'yuri']
     client.post('/radiologs-rca/logic/settings', data={'editors': '', 'github_repository': 'owner/repo'}, follow_redirects=False)
     login(client, 'admin', 'admin123')
-    assert client.get('/radiologs-rca/logic').status_code == 200
+    shown = client.get('/radiologs-rca/logic')
+    assert shown.status_code == 200 and 'href="/radiologs-rca/logic#top"' in shown.text and 'href="/workspace-config#top"' in shown.text
     assert client.post('/radiologs-rca/logic/draft/start', data={'base': 'V1.2'}, follow_redirects=False).status_code == 403
+
+
+def test_an_editor_who_is_no_admin_opens_and_edits_the_rca_logic(client, tmp_path):
+    core.repository.create_user('yuri', 'secret123', 'user-viewer')
+    login(client, 'yuri', 'secret123')
+    assert client.get('/radiologs-rca/logic').status_code == 403
+    logic.save_state(core.repository, {**logic.stored(core.repository), 'editors': ['Yuri']})
+    page = client.get('/radiologs-rca/logic')
+    assert page.status_code == 200 and 'Start Draft' in page.text
+    # The Config menu shows its page (and only it: Workspace Config is for the configuration roles).
+    assert 'href="/radiologs-rca/logic#top"' in page.text and 'href="/workspace-config#top"' not in page.text
+    started = client.post('/radiologs-rca/logic/draft/start', data={'base': 'V1.2'}, follow_redirects=False)
+    assert started.status_code == 303 and 'error' not in started.headers['location']
+    client.post('/radiologs-rca/logic/draft/discard', follow_redirects=False)
+    # Not the settings: super-admins only.
+    assert client.post('/radiologs-rca/logic/settings', data={'editors': ''}, follow_redirects=False).status_code == 403

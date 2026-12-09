@@ -480,7 +480,7 @@ every setting of RadioLogs RCA is here.
 
 ### RCA Logic
 
-**RadioLogs RCA → RCA Logic** (the link at the top of the panel; admins, super-admins and the editors of the RCA logic)
+**Config → RadioLogs RCA Logic** (also the link at the top of the RadioLogs RCA panel; admins, super-admins and the editors of the RCA logic, who see it in their Config menu whatever their role)
 keeps every version of the RCA logic (Yuri's scripts: stage 1 reads the logs, stage 2 classifies), one folder per
 version (`src/modules/radiologs_rca/radiologs_rca/V1.1`, `V1.2`…). Versions are never changed: an edit is a new version.
 
