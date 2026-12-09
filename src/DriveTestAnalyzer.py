@@ -26449,6 +26449,23 @@ def import_workspace_logs_rca(user: SessionUser = Depends(admin_user)) -> Redire
     return workspace_logs_rca_redirect(query)
 
 
+@app.get('/workspace-config/logs-rca/overview', response_class=HTMLResponse)
+def workspace_logs_rca_overview(request: Request, user: SessionUser = Depends(admin_user)) -> HTMLResponse:
+    """The days of Logs RCA of the active workspace at a glance, fetched again by Workspace Config every few seconds."""
+    from src.modules.logs_rca_integration import local_runner, overview
+    from src.modules.logs_rca_integration import settings as logs_rca_settings
+
+    if not active_workspace:
+        return HTMLResponse('')
+    view = logs_rca_settings.workspace_settings(repository)
+    paths = local_runner.folders(application_data_dir, logs_rca_settings.stored(repository), active_workspace.id)
+    local_status = local_runner.status(paths) if view['mode'] == 'local' else {}
+    data = overview.days(local_status, logs_rca_settings.imported_runs(repository))
+    response = templates.TemplateResponse(request, 'logs_rca_overview.html', {'workspace_logs_rca_overview': data})
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
 def workspace_logs_rca_context(request: Request) -> dict[str, Any]:
     """Workspace Config → Logs RCA of the active workspace (shown to admins and super-admins only)."""
     from src.modules.logs_rca_integration import local_runner, sources

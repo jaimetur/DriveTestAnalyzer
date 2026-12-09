@@ -774,81 +774,70 @@
       {% if workspace_logs_rca_state.error %}<p class="alert" role="alert">Last problem: {{ workspace_logs_rca_state.error }}</p>{% endif %}
       {% if logs_rca_notice %}<div class="alert alert-success">{{ logs_rca_notice }}</div>{% endif %}
       {% if logs_rca_error %}<div class="alert alert-error">{{ logs_rca_error }}</div>{% endif %}
-      {% set ov = workspace_logs_rca_overview %}
-      {% if ov and ov.days %}
-      <section class="lrca-overview" aria-label="Logs RCA days">
-        <div class="lrca-tiles">
-          {% for state in ['imported', 'processed', 'running', 'failed', 'waiting', 'deleted'] %}{% if ov.counts[state] or state in ('imported', 'failed') %}
-          <div class="lrca-tile lrca-{{ state }}" title="{{ ov.states[state][1] }}"><strong>{{ ov.counts[state] }}</strong><span>{{ ov.states[state][0] }}</span></div>
-          {% endif %}{% endfor %}
-        </div>
-        {% if ov.step %}<p class="lrca-now"><span class="lrca-dot"></span>{{ ov.step[:1]|upper }}{{ ov.step[1:] }}</p>{% endif %}
-        <div class="lrca-strip">
-          {% for d in ov.days|reverse %}<span class="lrca-chip lrca-{{ d.state }}" data-lrca-chip="{{ d.day }}" title="{{ d.day }} · {{ d.label }}{% if d.note %} · {{ d.note }}{% endif %}"><b>{{ d.day[8:10] }}</b><i>{{ ['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.day[5:7]|int] }}</i></span>{% endfor %}
-        </div>
-        <div class="lrca-legend">{% for state in ['imported', 'processed', 'running', 'failed', 'waiting', 'deleted'] %}<span class="lrca-{{ state }}"><span class="lrca-swatch"></span>{{ ov.states[state][0] }}</span>{% endfor %}</div>
-        <form method="post" action="/workspace-config/logs-rca/days" data-lrca-days-form>
-        <div class="lrca-actions">
-          <span class="table-help" data-lrca-selected>Choose days in the table (or click them above) to:</span>
-          <button type="submit" name="action" value="again" class="lrca-primary" disabled data-lrca-action title="A day with a result of the pipeline gets it imported again now; a day without one (failed, waiting) is downloaded, processed and imported again.">Process &amp; Import Again</button>
-          <button type="submit" name="action" value="delete" class="admin-secondary-button lrca-danger" disabled data-lrca-action data-lrca-confirm="Delete the Logs RCA results and the Layer3 Logs imported for the chosen days? They are not imported again by themselves (Process & Import Again brings them back)." title="Take their Logs RCA results and Layer3 Logs out of this workspace.">Delete Imported Data</button>
-        </div>
-        <div class="table-wrap"><table class="data-table lrca-table">
-          <thead><tr><th><input type="checkbox" data-lrca-all aria-label="Choose every day"></th><th>Day</th><th>Result</th><th>Failed calls</th><th>Matched calls</th><th>Logs RCA rows</th><th>Layer3 rows</th><th>Note</th></tr></thead>
-          <tbody>{% for d in ov.days %}<tr class="lrca-row-{{ d.state }}">
-            <td><input type="checkbox" name="days" value="{{ d.day }}" data-lrca-day aria-label="Choose {{ d.day }}"></td>
-            <td><strong>{{ d.day }}</strong></td>
-            <td><span class="lrca-badge lrca-{{ d.state }}">{{ d.label }}</span></td>
-            <td>{{ d.failed_calls if d.failed_calls is not none else '–' }}</td>
-            <td>{{ d.matched if d.matched is not none else '–' }}</td>
-            <td>{{ d.rca_rows if d.rca_rows is not none else '–' }}</td>
-            <td>{{ d.layer3_rows if d.layer3_rows is not none else '–' }}</td>
-            <td class="table-help" {% if d.raw %}title="{{ d.raw }}"{% endif %}>{{ d.note }}{% if d.imported_at and d.state == 'imported' %}Imported {{ d.imported_at }}{% endif %}</td>
-          </tr>{% endfor %}</tbody>
-        </table></div>
-        </form>
-        <script>
-        // Days of Logs RCA: choose days (row boxes, every day, or a click on a day of the strip), then an action.
-        (() => {
-          const form = document.querySelector('[data-lrca-days-form]');
+      <div data-lrca-overview-host>{% include 'logs_rca_overview.html' %}</div>
+      <script>
+      // Days of Logs RCA: choose days (row boxes, every day, or a click on a day of the strip), then an action. The block
+      // is fetched again every 20 seconds (the days chosen kept), so the days processed and imported show by themselves.
+      (() => {
+        const host = document.querySelector('[data-lrca-overview-host]');
+        if (!host) return;
+        const boxes = () => [...host.querySelectorAll('[data-lrca-day]')];
+        const chosenDays = () => boxes().filter((box) => box.checked).map((box) => box.value);
+        const refresh = () => {
+          const form = host.querySelector('[data-lrca-days-form]');
           if (!form) return;
-          const boxes = [...form.querySelectorAll('[data-lrca-day]')];
           const all = form.querySelector('[data-lrca-all]');
           const label = form.querySelector('[data-lrca-selected]');
-          const refresh = () => {
-            const chosen = boxes.filter((box) => box.checked);
-            form.querySelectorAll('[data-lrca-action]').forEach((button) => { button.disabled = !chosen.length; });
-            label.textContent = chosen.length ? `${chosen.length} day${chosen.length === 1 ? '' : 's'} chosen:` : 'Choose days in the table (or click them above) to:';
-            all.checked = chosen.length === boxes.length; all.indeterminate = chosen.length > 0 && chosen.length < boxes.length;
-            document.querySelectorAll('[data-lrca-chip]').forEach((chip) => chip.classList.toggle('is-chosen', chosen.some((box) => box.value === chip.dataset.lrcaChip)));
-          };
-          boxes.forEach((box) => box.addEventListener('change', refresh));
-          all.addEventListener('change', () => { boxes.forEach((box) => { box.checked = all.checked; }); refresh(); });
-          document.querySelectorAll('[data-lrca-chip]').forEach((chip) => chip.addEventListener('click', () => {
-            const box = boxes.find((item) => item.value === chip.dataset.lrcaChip);
-            if (box) { box.checked = !box.checked; refresh(); }
-          }));
-          // Delete asks first in the dialog of the tool, listing the days chosen.
-          let confirmed = false;
-          form.addEventListener('submit', async (event) => {
-            const button = event.submitter;
-            if (!button?.dataset.lrcaConfirm || confirmed) return;
-            event.preventDefault();
-            const days = boxes.filter((box) => box.checked).map((box) => box.value).sort();
-            const listed = days.map((day) => `<li>${day}</li>`).join('');
-            const copy = `<p>The <strong>Logs RCA results</strong> and the <strong>Layer3 Logs</strong> imported for ${days.length === 1 ? 'this day' : `these ${days.length} days`} are taken out of this workspace:</p>`
-              + `<ul class="lrca-confirm-days">${listed}</ul><p>They are not imported again by themselves: <strong>Process &amp; Import Again</strong> brings them back.</p>`;
-            const ok = typeof window.showConfirmDialog === 'function'
-              ? Boolean(await window.showConfirmDialog('', {title: 'Delete Imported Data', copyHtml: copy, confirmLabel: 'Delete', cancelLabel: 'Cancel'}))
-              : window.confirm(button.dataset.lrcaConfirm);
-            if (!ok) return;
-            confirmed = true;
-            form.requestSubmit(button);
-          });
-        })();
-        </script>
-      </section>
-      {% endif %}
+          const chosen = chosenDays();
+          form.querySelectorAll('[data-lrca-action]').forEach((button) => { button.disabled = !chosen.length; });
+          label.textContent = chosen.length ? `${chosen.length} day${chosen.length === 1 ? '' : 's'} chosen:` : 'Choose days in the table (or click them above) to:';
+          all.checked = chosen.length > 0 && chosen.length === boxes().length; all.indeterminate = chosen.length > 0 && chosen.length < boxes().length;
+          host.querySelectorAll('[data-lrca-chip]').forEach((chip) => chip.classList.toggle('is-chosen', chosen.includes(chip.dataset.lrcaChip)));
+        };
+        host.addEventListener('change', (event) => {
+          if (event.target.matches('[data-lrca-all]')) boxes().forEach((box) => { box.checked = event.target.checked; });
+          if (event.target.matches('[data-lrca-all], [data-lrca-day]')) refresh();
+        });
+        host.addEventListener('click', (event) => {
+          const chip = event.target.closest('[data-lrca-chip]');
+          const box = chip && boxes().find((item) => item.value === chip.dataset.lrcaChip);
+          if (box) { box.checked = !box.checked; refresh(); }
+        });
+        // Delete asks first in the dialog of the tool, listing the days chosen.
+        let confirmed = false;
+        let busy = false;
+        host.addEventListener('submit', async (event) => {
+          const button = event.submitter;
+          busy = true;
+          if (!button?.dataset.lrcaConfirm || confirmed) return;
+          event.preventDefault();
+          const days = chosenDays().sort();
+          const listed = days.map((day) => `<li>${day}</li>`).join('');
+          const copy = `<p>The <strong>Logs RCA results</strong> and the <strong>Layer3 Logs</strong> imported for ${days.length === 1 ? 'this day' : `these ${days.length} days`} are taken out of this workspace:</p>`
+            + `<ul class="lrca-confirm-days">${listed}</ul><p>They are not imported again by themselves: <strong>Process &amp; Import Again</strong> brings them back.</p>`;
+          const ok = typeof window.showConfirmDialog === 'function'
+            ? Boolean(await window.showConfirmDialog('', {title: 'Delete Imported Data', copyHtml: copy, confirmLabel: 'Delete', cancelLabel: 'Cancel'}))
+            : window.confirm(button.dataset.lrcaConfirm);
+          if (!ok) { busy = false; return; }
+          confirmed = true;
+          event.target.requestSubmit(button);
+        });
+        const reload = async () => {
+          if (busy || document.hidden) return;
+          try {
+            const response = await fetch('/workspace-config/logs-rca/overview', {headers: {Accept: 'text/html'}, credentials: 'same-origin'});
+            if (!response.ok || busy) return;
+            const html = await response.text();
+            const kept = chosenDays();
+            host.innerHTML = html;
+            boxes().forEach((box) => { box.checked = kept.includes(box.value); });
+            refresh();
+          } catch (error) { /* tried again at the next turn */ }
+        };
+        refresh();
+        window.setInterval(reload, 20000);
+      })();
+      </script>
       <details class="so-connection logs-rca-results" data-logs-rca-results="technical">
       <summary><strong>Technical Details</strong><span>CDRs sent to the pipeline, its last run and the runs read and imported</span></summary>
       {% if workspace_logs_rca_state.cdr %}<p class="table-help">CDRs for the pipeline: {{ workspace_logs_rca_state.cdr.voice }} failed calls and {{ workspace_logs_rca_state.cdr.data }} failed data sessions ({{ workspace_logs_rca_state.cdr.at[11:16] }}).</p>{% endif %}

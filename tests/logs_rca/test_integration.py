@@ -274,6 +274,10 @@ def test_the_imported_data_of_chosen_days_is_deleted_and_imported_again(client, 
     assert 'logs_rca_notice' in again.headers['location']
     assert state() == ({'0xAA01', '0xAA02', '0xCC01'}, {'0xAA01', '0xAA02', '0xCC01'})
     assert {run['run_id']: run['status'] for run in settings.imported_runs(core.repository)}['20261119-021400'] == 'imported'
+    # The block of the days, fetched again by the page to show the days processed and imported by themselves.
+    block = client.get('/workspace-config/logs-rca/overview')
+    assert block.status_code == 200 and 'data-lrca-days-form' in block.text and '2026-11-18' in block.text
+    assert 'data-lrca-overview-host' in client.get('/workspace-config').text
 
 
 def test_every_day_imported_stays_in_the_layer3_logs_although_their_processing_removes_the_delivery(tmp_path):
