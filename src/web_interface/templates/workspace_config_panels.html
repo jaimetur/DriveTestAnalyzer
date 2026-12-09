@@ -829,9 +829,22 @@
             const box = boxes.find((item) => item.value === chip.dataset.lrcaChip);
             if (box) { box.checked = !box.checked; refresh(); }
           }));
-          form.addEventListener('submit', (event) => {
+          // Delete asks first in the dialog of the tool, listing the days chosen.
+          let confirmed = false;
+          form.addEventListener('submit', async (event) => {
             const button = event.submitter;
-            if (button?.dataset.lrcaConfirm && !window.confirm(button.dataset.lrcaConfirm)) event.preventDefault();
+            if (!button?.dataset.lrcaConfirm || confirmed) return;
+            event.preventDefault();
+            const days = boxes.filter((box) => box.checked).map((box) => box.value).sort();
+            const listed = days.map((day) => `<li>${day}</li>`).join('');
+            const copy = `<p>The <strong>Logs RCA results</strong> and the <strong>Layer3 Logs</strong> imported for ${days.length === 1 ? 'this day' : `these ${days.length} days`} are taken out of this workspace:</p>`
+              + `<ul class="lrca-confirm-days">${listed}</ul><p>They are not imported again by themselves: <strong>Import Again</strong> or <strong>Process Again</strong> bring them back.</p>`;
+            const ok = typeof window.showConfirmDialog === 'function'
+              ? Boolean(await window.showConfirmDialog('', {title: 'Delete Imported Data', copyHtml: copy, confirmLabel: 'Delete', cancelLabel: 'Cancel'}))
+              : window.confirm(button.dataset.lrcaConfirm);
+            if (!ok) return;
+            confirmed = true;
+            form.requestSubmit(button);
           });
         })();
         </script>
