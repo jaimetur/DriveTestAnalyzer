@@ -18,7 +18,7 @@
     ('auto-calculated-fields', 'Auto-calculated Fields', false, 'function'),
     ('scoring-gap-analysis-setup', 'Scoring & GAP Analysis Setup', false, 'sliders'),
     ('scoring-export-panels', 'Scoring Export Panels', false, 'presentation'),
-    ('assistant-glossary', 'AI Assistant Glossary', false, 'sparkle')] + ([('logs-rca', 'Logs RCA', false, 'search')] if user is defined and user and user.role in ['admin', 'super-admin'] else [])),
+    ('assistant-glossary', 'AI Assistant Glossary', false, 'sparkle')] + ([('smart-orchestrator', 'Smart Orchestrator', false, 'link'), ('logs-rca', 'Logs RCA', false, 'search')] if user is defined and user and user.role in ['admin', 'super-admin'] else [])),
 ] -%}
 {#- Every module of the application with its sections and their parts, the module of the page open: the Modules & Sections
     drawer and the menu of small screens (prefix: of the ids of each copy; about: with the About entry of the Help menu). -#}

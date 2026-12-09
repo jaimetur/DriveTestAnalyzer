@@ -523,7 +523,7 @@ The **TMA Logs** are the session reports of the Vodafone core network: the CSV e
 
 The radio logs of Smart Orchestrator, read from its database: each second of the capacity tests of the Data CDRs, with the KPIs of every LTE and NR carrier. It replaces the manual process (SQL exports, binning, Pentaho and Tableau Prep).
 
-- **Before:** an admin adds the connection to the database of Smart Orchestrator in [Admin → Smart Orchestrator](administrator-config.md#smart-orchestrator), or uploads **Smart Orchestrator Exports** (below).
+- **Before:** an admin adds the connection to the database of Smart Orchestrator in [Workspace Config → Smart Orchestrator](workspace-config.md#smart-orchestrator), or uploads **Smart Orchestrator Exports** (below).
 - **Enrich with Smart Orchestrator** (admins and super-admins), in the card **Smart Orchestrator Logs**:
   - **Data CDRs:** the NetCheck Data CDRs whose tests are looked up (they need `JOIN_ID`, `Operator`, `File_Name` and `Test_End_Time`), listed by campaign (newest first): the box of a campaign chooses all its CDRs, and each CDR can be checked or unchecked on its own; the filter finds a campaign or CDR.
   - **Source:** a connection to the database of the campaign (the Default one is chosen first) or uploaded **Smart Orchestrator Exports**.

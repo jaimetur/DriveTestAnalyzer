@@ -38,6 +38,8 @@ guide:workspace-config.md
 | <span class="guide-sub">↳ Define the KPIs, scoring and thresholds</span> | <span class="guide-sub">↳ [KPI Definitions, Scoring & Thresholds](#kpi-definitions-scoring-thresholds)</span> |
 | <span class="guide-sub">↳ Choose the panels of the scoring exports</span> | <span class="guide-sub">↳ [Scoring Export Panels](#scoring-export-panels)</span> |
 | <span class="guide-sub">↳ Teach the AI Assistant the workspace words</span> | <span class="guide-sub">↳ [AI Assistant Glossary](#ai-assistant-glossary)</span> |
+| Connect this workspace to Smart Orchestrator (admins) | [Smart Orchestrator](#smart-orchestrator) |
+| <span class="guide-sub">↳ When Test Connection fails</span> | <span class="guide-sub">↳ [When Test Connection fails](#when-test-connection-fails)</span> |
 | Set up the Logs RCA of this workspace (admins) | [Logs RCA](#logs-rca) |
 | Learn the tips and shortcuts | [Tips & shortcuts](#tips-shortcuts) |
 
@@ -381,6 +383,48 @@ Across the application (PPT filters, Network Insights, data-preview and Query Bu
 Operator-only identities show the suffix ** - All**, based on canonical Operator identities, their configured aliases and cached CDR operators; configured vendor identities take precedence, so actual vendors stay in the first group. Vendor mapping stores `Operator - All` in `Operator_Vendor` and `Vendor` for them, preserved by dataset exports, combined CDRs, transfers and backups; legacy operator-only values without the suffix remain supported. Operator Maps colours also apply to these operators in multivendor charts (Vendor labels shown as **Operator - All**); Vendor Maps colours apply to actual vendors.
 
 CDR catalogue caches keep the `Operator_Vendor`, `Vendor`, `Region`, `Cluster`, `City`, `Campaign` and `Operator` universes; CDR processing refreshes them from their source columns (catalogues of CDRs processed before Cluster existed were backfilled once), and they are part of workspace database backups and restores.
+
+## Smart Orchestrator
+
+**Workspace Config → Smart Orchestrator** (admins and super-admins only; other roles do not see it) keeps the connections of the workspace to the SQL Server database of Smart Orchestrator, from which it reads the radio logs of the drive tests (read only: nothing is written there) when [Enrich with Smart Orchestrator](workspace-management.md#smart-orchestrator-logs) makes the Smart Orchestrator Logs of the Data CDRs. Each workspace has its own connections, as each market has its own Smart Orchestrator databases; the connections kept for the whole server by earlier builds went once to the workspaces that had Smart Orchestrator datasets.
+
+- **One connection per database:** each campaign has its own database (for example `VFUK_DB_5`). Add a connection per database you use; the **Default** one is used unless another is chosen.
+- **Connection Name:** how the tool lists it, for example `VF3 UK · VFUK_DB_5`.
+- **Host Name Or IP Address**, **Port:** the SQL Server as the server of the tool reaches it, usually the private IP address of the Smart Orchestrator machine (or its Windows name when the DNS of the domain resolves it) and port `1433`.
+- **Database:** the name of the database of the campaign.
+- **User**, **Password:** a SQL Server login (SQL Server Authentication).
+  - Best a login of its own with read access only (`db_datareader` on the Smart Orchestrator databases): **Test Connection** warns when the login is a `sysadmin`.
+  - The password is stored encrypted with a key of this server and is never shown again. Empty keeps the saved one; **Remove the saved password** deletes it.
+  - The connections are kept in the workspace: its Full Workspace exports, transfers and backups carry the password encrypted without the key: restored on another server, the connection shows **Enter the password again**. The key is the `secrets.key` file of the configuration folder, or the `DRIVETEST_ANALYZER_SECRETS_KEY` deployment variable.
+- **Encrypt:** **Mandatory** encrypts the whole connection; **Optional** only the sign-in.
+- **Trust Server Certificate:** accepts the certificate of SQL Server without checking it, needed with its usual self-signed certificate (as the same option of SQL Server Management Studio). Off, the certificate must be issued by a known authority for the host name entered.
+- **Login Timeout**, **Query Timeout (seconds):** how long the tool waits for the sign-in (15 by default) and for each query (600 by default) before it stops.
+
+The buttons of each connection:
+
+- **Add Connection** / **Save Connection:** saves it. **Cancel** discards a new connection not saved yet and folds its form.
+- **Test Connection:** checks the values of the form, saved or not.
+- **Duplicate:** makes a copy of the connection, its password included, named "(copy)" and never the Default one: change its database and save it to reach another campaign.
+- **Delete:** removes the connection and its password, the Default one too (the first one left becomes the Default).
+- **In the header:** Duplicate and Delete also sit in the header of each connection, without opening it.
+
+App Events records every connection saved, duplicated, deleted and tested, with the result of each step (never the password).
+
+### When Test Connection fails
+
+**Test Connection** checks, in order, the steps the connection needs and stops at the first one that fails, saying what to check:
+
+| Step | Fails when | What to check |
+| --- | --- | --- |
+| **Host name** | The name is not known from the server of the tool. | Use the private IP address of the Smart Orchestrator machine. |
+| **Network** | **No answer:** the traffic is dropped on the way. | Allow TCP `1433` from the server of the tool in the **Security Group** of the Smart Orchestrator machine and in its **Windows Firewall** (an inbound rule for TCP 1433). |
+| | **Refused:** nothing listens on the port. | Enable **TCP/IP** for the instance in **SQL Server Configuration Manager**, on port 1433, and restart SQL Server. |
+| **Encryption** | The encrypted connection cannot be established. | Turn on **Trust Server Certificate**, or check **Encrypt**. |
+| **Sign-in** | SQL Server rejects the user or the password. | The user, the password and that the server accepts SQL Server authentication. |
+| **Database** | The database does not exist or the user has no access to it. | The name of the database of the campaign, and that the login is a user of it. |
+| **Read access** | The user cannot read the database. | Grant `db_datareader` on the database; a warning says when its tables are not those of Smart Orchestrator. When it works, it says the dates and log files of the capacity tests of the database and the other databases the user reads, to choose that of each campaign. |
+
+See [Deployment Configuration](configuration.md) for environment variables, storage roots, Docker settings and bootstrap accounts, and [Workspace Config](workspace-config.md) for the settings of the active workspace.
 
 ## Logs RCA
 

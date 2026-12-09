@@ -1,6 +1,6 @@
 # Administrator Config
 
-Administrator Config, the **Admin** tab, centralises portability, dataset administration and the external services of the tool: Import / Export / Transfer, Datasets Management, Email Delivery, Smart Orchestrator and Logs RCA, for the `admin` and `super-admin` roles (only super-admins import packages). The users and their access, Interface Settings and the databases and backups of the application are in [Super Admin](super-admin.md), for super-admins only. Application-wide runtime settings are in Application Config; workspace-owned templates and chart mappings are on the separate Workspace Config page.
+Administrator Config, the **Admin** tab, centralises portability, dataset administration and the external services of the tool: Import / Export / Transfer, Datasets Management, Email Delivery and the Logs RCA engine (the Smart Orchestrator connections and the Logs RCA of each workspace are in [Workspace Config](workspace-config.md)), for the `admin` and `super-admin` roles (only super-admins import packages). The users and their access, Interface Settings and the databases and backups of the application are in [Super Admin](super-admin.md), for super-admins only. Application-wide runtime settings are in Application Config; workspace-owned templates and chart mappings are on the separate Workspace Config page.
 
 
 > [!TIP]
@@ -24,8 +24,7 @@ guide:administrator-config.md
 | <span class="guide-sub">↳ Request from another server</span> | <span class="guide-sub">↳ [Request from other server](#request-from-other-server)</span> |
 | Manage the datasets | [Datasets Management](#datasets-management) |
 | Set up the email delivery | [Email Delivery](#email-delivery) |
-| Connect the tool to the database of Smart Orchestrator | [Smart Orchestrator](#smart-orchestrator) |
-| <span class="guide-sub">↳ When Test Connection fails</span> | <span class="guide-sub">↳ [When Test Connection fails](#when-test-connection-fails)</span> |
+| Connect a workspace to the database of Smart Orchestrator | [Workspace Config → Smart Orchestrator](workspace-config.md#smart-orchestrator) |
 | Turn the Logs RCA engine on or off, see every workspace | [Logs RCA](#logs-rca) |
 
 ## Import / Export / Transfer
@@ -211,48 +210,6 @@ Select **Save Email Delivery**, then type an address in **Send a test email to**
 
 > [!WARNING]
 > **The SMTP password is stored in the application database.** Configuration exports, transfers and backups include it. Use the `SMTP_PASSWORD` deployment variable instead if it must not leave the server.
-
-## Smart Orchestrator
-
-The **Smart Orchestrator** panel keeps the connections of the tool to the SQL Server database of Smart Orchestrator, from which it reads the radio logs of the drive tests (read only: nothing is written there) when [Enrich with Smart Orchestrator](workspace-management.md#smart-orchestrator-logs) makes the Smart Orchestrator Logs of the Data CDRs.
-
-- **One connection per database:** each campaign has its own database (for example `VFUK_DB_5`). Add a connection per database you use; the **Default** one is used unless another is chosen.
-- **Connection Name:** how the tool lists it, for example `VF3 UK · VFUK_DB_5`.
-- **Host Name Or IP Address**, **Port:** the SQL Server as the server of the tool reaches it, usually the private IP address of the Smart Orchestrator machine (or its Windows name when the DNS of the domain resolves it) and port `1433`.
-- **Database:** the name of the database of the campaign.
-- **User**, **Password:** a SQL Server login (SQL Server Authentication).
-  - Best a login of its own with read access only (`db_datareader` on the Smart Orchestrator databases): **Test Connection** warns when the login is a `sysadmin`.
-  - The password is stored encrypted with a key of this server and is never shown again. Empty keeps the saved one; **Remove the saved password** deletes it.
-  - Configuration exports, transfers and backups carry it encrypted without the key: restored on another server, the connection shows **Enter the password again**. The key is the `secrets.key` file of the configuration folder, or the `DRIVETEST_ANALYZER_SECRETS_KEY` deployment variable.
-- **Encrypt:** **Mandatory** encrypts the whole connection; **Optional** only the sign-in.
-- **Trust Server Certificate:** accepts the certificate of SQL Server without checking it, needed with its usual self-signed certificate (as the same option of SQL Server Management Studio). Off, the certificate must be issued by a known authority for the host name entered.
-- **Login Timeout**, **Query Timeout (seconds):** how long the tool waits for the sign-in (15 by default) and for each query (600 by default) before it stops.
-
-The buttons of each connection:
-
-- **Add Connection** / **Save Connection:** saves it. **Cancel** discards a new connection not saved yet and folds its form.
-- **Test Connection:** checks the values of the form, saved or not.
-- **Duplicate:** makes a copy of the connection, its password included, named "(copy)" and never the Default one: change its database and save it to reach another campaign.
-- **Delete:** removes the connection and its password, the Default one too (the first one left becomes the Default).
-- **In the header:** Duplicate and Delete also sit in the header of each connection, without opening it.
-
-App Events records every connection saved, duplicated, deleted and tested, with the result of each step (never the password).
-
-### When Test Connection fails
-
-**Test Connection** checks, in order, the steps the connection needs and stops at the first one that fails, saying what to check:
-
-| Step | Fails when | What to check |
-| --- | --- | --- |
-| **Host name** | The name is not known from the server of the tool. | Use the private IP address of the Smart Orchestrator machine. |
-| **Network** | **No answer:** the traffic is dropped on the way. | Allow TCP `1433` from the server of the tool in the **Security Group** of the Smart Orchestrator machine and in its **Windows Firewall** (an inbound rule for TCP 1433). |
-| | **Refused:** nothing listens on the port. | Enable **TCP/IP** for the instance in **SQL Server Configuration Manager**, on port 1433, and restart SQL Server. |
-| **Encryption** | The encrypted connection cannot be established. | Turn on **Trust Server Certificate**, or check **Encrypt**. |
-| **Sign-in** | SQL Server rejects the user or the password. | The user, the password and that the server accepts SQL Server authentication. |
-| **Database** | The database does not exist or the user has no access to it. | The name of the database of the campaign, and that the login is a user of it. |
-| **Read access** | The user cannot read the database. | Grant `db_datareader` on the database; a warning says when its tables are not those of Smart Orchestrator. When it works, it says the dates and log files of the capacity tests of the database and the other databases the user reads, to choose that of each campaign. |
-
-See [Deployment Configuration](configuration.md) for environment variables, storage roots, Docker settings and bootstrap accounts, and [Workspace Config](workspace-config.md) for the settings of the active workspace.
 
 ## Logs RCA
 

@@ -1,4 +1,5 @@
-"""The connection profiles of Smart Orchestrator, kept in the application database (Application Config).
+"""The connection profiles of Smart Orchestrator of a workspace (Workspace Config → Smart Orchestrator, admins and
+super-admins), kept in the workspace database: each workspace (market) reads its own Smart Orchestrator databases.
 
 Each profile names a SQL Server database of Smart Orchestrator (one per campaign, for example VFUK_DB_5) and how to
 reach it. The password is stored encrypted (``secret_store``) and never returned: the views say only whether it is set
@@ -27,7 +28,7 @@ _HOST_PATTERN = re.compile(r'^[A-Za-z0-9._:\-\[\]]+$')
 
 def _stored(repository: Any) -> dict[str, Any]:
     try:
-        stored = json.loads(repository.get_application_state(STATE_KEY) or '{}')
+        stored = json.loads(repository.get_workspace_state(STATE_KEY) or '{}')
     except (TypeError, ValueError):
         stored = {}
     if not isinstance(stored, dict):
@@ -37,7 +38,29 @@ def _stored(repository: Any) -> dict[str, Any]:
 
 
 def _write(repository: Any, stored: dict[str, Any]) -> None:
-    repository.set_application_state(STATE_KEY, json.dumps(stored, sort_keys=True))
+    repository.set_workspace_state(STATE_KEY, json.dumps(stored, sort_keys=True))
+
+
+def migrate(app_repository: Any, workspaces: list[tuple[Any, Any, bool]]) -> list[str]:
+    """Once: the connections kept for the whole server (application database, before they were set per workspace) go
+    to the workspaces that use Smart Orchestrator (``workspaces``: workspace, repository, whether it has Smart
+    Orchestrator datasets), or to every workspace when none does; a workspace that has connections of its own keeps
+    them. The connections of the server are then removed. Returns the names of the workspaces that took them."""
+    try:
+        stored = json.loads(app_repository.get_application_state(STATE_KEY) or '{}')
+    except (TypeError, ValueError):
+        stored = {}
+    if not isinstance(stored, dict) or not stored.get('profiles'):
+        return []
+    users = [item for item in workspaces if item[2]] or list(workspaces)
+    taken = []
+    for workspace, task_repository, _uses in users:
+        if task_repository.get_workspace_state(STATE_KEY):
+            continue
+        task_repository.set_workspace_state(STATE_KEY, json.dumps(stored, sort_keys=True))
+        taken.append(str(getattr(workspace, 'name', '')))
+    app_repository.set_application_state(STATE_KEY, '')
+    return taken
 
 
 def _int(value: Any, default: int) -> int:
@@ -197,7 +220,7 @@ def connection_settings(repository: Any, config_dir: Path, profile_id: str = '',
     existing = next((item for item in stored['profiles'] if str(item['id']) == wanted), None)
     if overrides is None:
         if existing is None:
-            raise ValueError('There is no Smart Orchestrator connection: add one in Application Config.')
+            raise ValueError('There is no Smart Orchestrator connection in this workspace: add one in Workspace Config → Smart Orchestrator.')
         values = {**existing, 'name': existing.get('name')}
         password = secret_store.decrypt(config_dir, str(existing.get('password') or ''))
     else:

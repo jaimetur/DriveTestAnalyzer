@@ -45,6 +45,10 @@ class Repository:
     def set_application_state(self, key, value):
         self.state[key] = value
 
+    # The connections are kept in the workspace.
+    get_workspace_state = get_application_state
+    set_workspace_state = set_application_state
+
 
 def test_a_secret_is_stored_encrypted_with_a_key_of_the_server_readable_only_by_it(tmp_path, monkeypatch):
     monkeypatch.delenv(secret_store.KEY_ENVIRONMENT_VARIABLE, raising=False)
@@ -287,8 +291,9 @@ def test_admins_save_and_test_connections_without_the_password_ever_leaving_the_
     page = client.get(saved.headers['location'].split('#')[0]).text
     panel = page[page.index('id="smart-orchestrator" data-smart-orchestrator'):]
     assert 'Smart Orchestrator connection VF3 UK saved.' in panel and '<details class="so-connection" open>' in panel
-    page = client.get('/admin').text
+    page = client.get('/workspace-config').text
     assert 'id="smart-orchestrator"' in page and 'VFUK_DB_5' in page and SECRET not in page
+    assert 'id="smart-orchestrator"' not in client.get('/admin').text
     assert 'Saved · leave empty to keep it' in page
 
     tested = []
@@ -324,7 +329,7 @@ def test_admins_save_and_test_connections_without_the_password_ever_leaving_the_
     copy = next(view for view in settings.profiles(core.repository, core.application_config_dir) if view['id'] != profile['id'])
     assert copy['name'] == 'VF3 UK (copy)' and f"profile={copy['id']}" in duplicated.headers['location']
     assert logged('smart_orchestrator_connection_duplicated')[0]['source_profile_id'] == profile['id']
-    page = client.get('/admin').text
+    page = client.get('/workspace-config').text
     assert f'form="so-duplicate-{copy["id"]}"' in page and f'form="so-delete-{copy["id"]}"' in page
     assert client.post('/admin/smart-orchestrator/delete', data={'profile_id': copy['id']}, follow_redirects=False).status_code == 303
 
@@ -337,6 +342,10 @@ def test_only_admins_change_or_test_the_connections(client):
     core.repository.create_user('editor', 'editor123', 'user-editor')
     login(client, 'editor', 'editor123')
     page = client.get('/application-config').text
+    assert 'id="smart-orchestrator"' not in page and 'action="/admin/smart-orchestrator"' not in page
+    core.repository.set_user_workspace_access(
+        next(int(row['id']) for row in core.repository.list_users() if row['username'] == 'editor'), [core.active_workspace.id])
+    page = client.get('/workspace-config').text
     assert 'id="smart-orchestrator"' not in page and 'action="/admin/smart-orchestrator"' not in page
     assert client.get('/admin').status_code == 403
     assert client.post('/admin/smart-orchestrator', data=FORM, follow_redirects=False).status_code == 403
@@ -375,3 +384,14 @@ def test_a_workspace_is_measured_by_one_thread_and_its_last_size_survives_a_rest
     walks.clear()
     assert core.workspace_disk_usage(workspace) == 8192
     core.workspace_disk_usage(workspace, wait=True)
+
+
+def test_the_connections_of_the_server_move_to_the_workspaces_that_use_smart_orchestrator():
+    server, uses, other = Repository(), Repository(), Repository()
+    server.state[settings.STATE_KEY] = json.dumps({'profiles': [{'id': 'a1', 'name': 'VF3 UK'}], 'default': 'a1'})
+    workspace = type('Workspace', (), {'name': 'UK'})()
+    taken = settings.migrate(server, [(workspace, uses, True), (type('Workspace', (), {'name': 'GE'})(), other, False)])
+    assert taken == ['UK'] and json.loads(uses.state[settings.STATE_KEY])['default'] == 'a1'
+    assert settings.STATE_KEY not in other.state and server.state[settings.STATE_KEY] == ''
+    # Once: nothing left on the server.
+    assert settings.migrate(server, [(workspace, other, True)]) == []

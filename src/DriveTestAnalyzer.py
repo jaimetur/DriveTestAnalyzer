@@ -15459,6 +15459,7 @@ def render_admin_template(
             **serving_networks_context(request),
             **cdr_field_dictionary_context(request),
             **(auto_calculated_fields_context(request) if workspace_config_page else {}),
+            **(workspace_smart_orchestrator_context(request) if workspace_config_page else {}),
             **(workspace_logs_rca_context(request) if workspace_config_page else {}),
             'recurring_backup': recurring_backup_settings(),
             'backup_workspace_content': backup_workspace_content(load_module_labels(repository)),
@@ -25904,26 +25905,17 @@ def email_delivery_users() -> list[dict[str, Any]]:
 
 
 def admin_services_context(request: Request) -> dict[str, Any]:
-    """Email Delivery, the Smart Orchestrator connections and Logs RCA of Admin (admins and super-admins only)."""
-    from src.modules.smart_orchestrator import connector as smart_orchestrator_connector
-    from src.modules.smart_orchestrator import settings as smart_orchestrator_settings
-
+    """Email Delivery and the Logs RCA engine of Admin (admins and super-admins only)."""
     return {
-        'smart_orchestrator_profiles': smart_orchestrator_settings.profiles(repository, application_config_dir),
-        'smart_orchestrator_defaults': {
-            'port': smart_orchestrator_connector.DEFAULT_PORT, 'login_timeout': smart_orchestrator_connector.DEFAULT_LOGIN_TIMEOUT,
-            'query_timeout': smart_orchestrator_connector.DEFAULT_QUERY_TIMEOUT,
-        },
         'configuration': runtime_configuration(),
         'email_delivery': email_delivery_settings(repository),
         'email_users': email_delivery_users(),
         'email_security_modes': EMAIL_SECURITY_MODES,
         'email_max_link_days': MAX_LINK_DAYS,
-        # The panel a notice or error belongs to (shown in it), and the Smart Orchestrator connection to open.
+        # The panel a notice or error belongs to (shown in it).
         'services_notice': request.query_params.get('services_notice'),
         'services_error': request.query_params.get('services_error'),
         'services_panel': request.query_params.get('panel') or '',
-        'open_profile': request.query_params.get('profile') or '',
         **logs_rca_admin_context(),
     }
 
@@ -26520,7 +26512,7 @@ def save_smart_orchestrator_connection(
     except ValueError as exc:
         repository.try_add_log(user.username, 'smart_orchestrator_connection_save_failed', json.dumps({
             'profile_id': profile_id or '', 'name': values['name'], 'error': str(exc)}))
-        return RedirectResponse('/admin?' + urlencode({'services_error': str(exc), 'panel': 'smart-orchestrator', 'profile': profile_id or 'new'}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
+        return RedirectResponse('/workspace-config?' + urlencode({'so_error': str(exc), 'profile': profile_id or 'new'}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
     logged = smart_orchestrator_settings.LOGGED_FIELDS
     # (Never the password: only whether it is set and whether it changed.)
     repository.try_add_log(user.username, 'smart_orchestrator_connection_saved', json.dumps({
@@ -26528,7 +26520,53 @@ def save_smart_orchestrator_connection(
         'changes': changed_values({key: before.get(key) for key in logged} if before else {}, {key: saved[key] for key in logged}),
         'password_configured': saved['password_configured'], 'password_changed': bool(values['password']) or bool(values['clear_password']),
     }))
-    return RedirectResponse('/admin?' + urlencode({'services_notice': f'Smart Orchestrator connection {saved["name"]} saved.', 'panel': 'smart-orchestrator', 'profile': saved['id']}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
+    return RedirectResponse('/workspace-config?' + urlencode({'so_notice': f'Smart Orchestrator connection {saved["name"]} saved.', 'profile': saved['id']}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
+
+
+SMART_ORCHESTRATOR_MIGRATION = {'done': False}
+
+
+def smart_orchestrator_migrate() -> None:
+    """Once: the Smart Orchestrator connections of the whole server go to the workspaces that use Smart Orchestrator."""
+    from src.modules.smart_orchestrator import exports as so_exports
+    from src.modules.smart_orchestrator import logs as so_logs
+    from src.modules.smart_orchestrator import settings as smart_orchestrator_settings
+
+    if SMART_ORCHESTRATOR_MIGRATION['done']:
+        return
+    SMART_ORCHESTRATOR_MIGRATION['done'] = True
+    workspaces = []
+    for workspace, task_repository in logs_rca_workspaces():
+        try:
+            uses = any(str(row['dataset_kind'] or '') in {so_logs.KIND, so_exports.KIND} for row in task_repository.list_datasets())
+        except sqlite3.Error:
+            uses = False
+        workspaces.append((workspace, task_repository, uses))
+    taken = smart_orchestrator_settings.migrate(repository, workspaces)
+    for workspace, task_repository, _uses in workspaces:
+        if workspace.name in taken:
+            task_repository.try_add_log('system', 'smart_orchestrator_connections_moved_to_workspace',
+                                        json.dumps({'workspace': workspace.name}, ensure_ascii=False))
+
+
+def workspace_smart_orchestrator_context(request: Request) -> dict[str, Any]:
+    """Workspace Config → Smart Orchestrator of the active workspace (shown to admins and super-admins only)."""
+    from src.modules.smart_orchestrator import connector as smart_orchestrator_connector
+    from src.modules.smart_orchestrator import settings as smart_orchestrator_settings
+
+    if not active_workspace:
+        return {}
+    smart_orchestrator_migrate()
+    return {
+        'smart_orchestrator_profiles': smart_orchestrator_settings.profiles(repository, application_config_dir),
+        'smart_orchestrator_defaults': {
+            'port': smart_orchestrator_connector.DEFAULT_PORT, 'login_timeout': smart_orchestrator_connector.DEFAULT_LOGIN_TIMEOUT,
+            'query_timeout': smart_orchestrator_connector.DEFAULT_QUERY_TIMEOUT,
+        },
+        'so_notice': request.query_params.get('so_notice') or None,
+        'so_error': request.query_params.get('so_error') or None,
+        'open_profile': request.query_params.get('profile') or '',
+    }
 
 
 def smart_orchestrator_connection_choices() -> list[dict[str, Any]]:
@@ -26536,6 +26574,7 @@ def smart_orchestrator_connection_choices() -> list[dict[str, Any]]:
     from src.modules.smart_orchestrator import settings as smart_orchestrator_settings
 
     try:
+        smart_orchestrator_migrate()
         profiles = smart_orchestrator_settings.profiles(repository, application_config_dir)
     except (sqlite3.Error, OSError):
         return []
@@ -26577,8 +26616,8 @@ def _run_smart_orchestrator_enrichment(task_repository: Repository, dataset_id: 
                 export=export,
                 target=so_exports.seconds_path(Path(str(export_row['stored_path']))) if int(export_row['id']) == int(dataset_id) else None)
         else:
-            profile = smart_orchestrator_settings.profile(repository, application_config_dir, profile_id) or {}
-            settings = smart_orchestrator_settings.connection_settings(repository, application_config_dir, profile_id)
+            profile = smart_orchestrator_settings.profile(task_repository, application_config_dir, profile_id) or {}
+            settings = smart_orchestrator_settings.connection_settings(task_repository, application_config_dir, profile_id)
             details.update(connection=profile.get('name') or settings.name, host=settings.host, database=settings.database)
             summary = so_logs.run_enrichment(task_repository, dataset_id, cdr_ids, settings,
                                              profile_name=str(profile.get('name') or settings.name), username=username,
@@ -26732,8 +26771,8 @@ def enrich_with_smart_orchestrator(
              ('Choose ready Smart Orchestrator Exports of this workspace.'
               if not export_row or not so_exports.is_kind(export_row['dataset_kind']) or str(export_row['status'] or '') != 'ready'
               else '') if (profile_id or '').startswith(SO_EXPORTS_SOURCE_PREFIX) else
-             'Add a connection in Admin → Smart Orchestrator, or upload Smart Orchestrator Exports, first.' if connection is None else
-             'The connection has no password readable on this server: enter it in Admin → Smart Orchestrator.'
+             'Add a connection in Workspace Config → Smart Orchestrator, or upload Smart Orchestrator Exports, first.' if connection is None else
+             'The connection has no password readable on this server: enter it in Workspace Config → Smart Orchestrator.'
              if not connection['password_readable'] else '')
     if error:
         repository.try_add_log(user.username, 'smart_orchestrator_logs_refused', json.dumps({'cdr_ids': chosen, 'profile_id': profile_id or '', 'error': error}))
@@ -26762,12 +26801,12 @@ def duplicate_smart_orchestrator_connection(profile_id: str | None = Form(None),
     try:
         copy = smart_orchestrator_settings.duplicate_profile(repository, application_config_dir, profile_id or '', username=user.username, updated_at=now_iso())
     except ValueError as exc:
-        return RedirectResponse('/admin?' + urlencode({'services_error': str(exc), 'panel': 'smart-orchestrator', 'profile': profile_id or 'new'}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
+        return RedirectResponse('/workspace-config?' + urlencode({'so_error': str(exc), 'profile': profile_id or 'new'}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
     repository.try_add_log(user.username, 'smart_orchestrator_connection_duplicated', json.dumps({
         'source_profile_id': profile_id, 'profile_id': copy.get('id'), 'name': copy.get('name'),
         **{field: copy.get(field) for field in smart_orchestrator_settings.LOGGED_FIELDS if field != 'name'},
     }))
-    return RedirectResponse('/admin?' + urlencode({'services_notice': f'Smart Orchestrator connection duplicated as {copy["name"]}: change its database and save it.', 'panel': 'smart-orchestrator', 'profile': copy['id']}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
+    return RedirectResponse('/workspace-config?' + urlencode({'so_notice': f'Smart Orchestrator connection duplicated as {copy["name"]}: change its database and save it.', 'profile': copy['id']}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
 
 
 @app.post('/admin/smart-orchestrator/delete')
@@ -26777,9 +26816,9 @@ def delete_smart_orchestrator_connection(profile_id: str | None = Form(None), us
     try:
         removed = smart_orchestrator_settings.delete_profile(repository, profile_id or '')
     except ValueError as exc:
-        return RedirectResponse('/admin?' + urlencode({'services_error': str(exc), 'panel': 'smart-orchestrator', 'profile': profile_id or 'new'}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
+        return RedirectResponse('/workspace-config?' + urlencode({'so_error': str(exc), 'profile': profile_id or 'new'}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
     repository.try_add_log(user.username, 'smart_orchestrator_connection_deleted', json.dumps({'profile_id': profile_id, 'name': removed}))
-    return RedirectResponse('/admin?' + urlencode({'services_notice': f'Smart Orchestrator connection {removed} deleted.', 'panel': 'smart-orchestrator'}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
+    return RedirectResponse('/workspace-config?' + urlencode({'so_notice': f'Smart Orchestrator connection {removed} deleted.'}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
 
 
 @app.post('/admin/smart-orchestrator/test')
