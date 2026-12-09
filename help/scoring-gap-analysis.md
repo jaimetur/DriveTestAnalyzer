@@ -231,7 +231,7 @@ Every selection you calculate becomes a **Saved Scoring**: its CDRs, NR Mode, fi
 
 ### Reuse Saved Scorings
 
-**Open a Favourite Scoring** from the [Filter Navigator](#filter-navigator), with **Use Filter** on its card in **Manage Favourite Scorings** (the page then goes to its results; recorded in App Events), or by setting a selection in the blocks that is a Saved Scoring with its result up to date.
+**Open a Favourite Scoring** from the [Filter Navigator](#filter-navigator), with **Use Filter** on its card in **Manage Favourites** (the page then goes to its results; recorded in App Events), or by setting a selection in the blocks that is a Saved Scoring with its result up to date.
 
 - **At once:** it becomes the scoring shown, its configuration fills the blocks and its saved result loads (*Opening…* and a **Loading Scoring Results…** bar meanwhile).
 - **Results kept ready** on disk in the workspace's Scoring cache (the idle server prepares those Favourite Scorings lack), so they open at once, also after a restart. They are prepared in a process of their own, so the other users working at the same time are not slowed down.
@@ -240,9 +240,9 @@ Every selection you calculate becomes a **Saved Scoring**: its CDRs, NR Mode, fi
 - **Missing CDRs or methodology:** the saved result is shown as it was and the yellow notice says why.
 - **Automatic campaign choices** (Latest campaign…, All available campaigns) are kept: the card shows the campaigns it stood for last time, and each opening takes the campaigns and CDRs it stands for then, calculating again when they changed.
 
-#### Manage Favourite Scorings
+#### Manage Favourites
 
-The **Manage Favourite Scorings** panel, below the results, lists every Favourite Scoring as a card. It starts folded and stays as you leave it; **Manage Favourite Scorings** at the foot of the Filter Navigator opens it.
+The **Manage Favourites** panel, below the results, lists every Favourite Scoring as a card. It always starts folded, for every user; **Manage Favourites** at the foot of the Filter Navigator opens it.
 
 - **Order:** fixed and the same for every user; a newly starred one goes first, opening one does not move it.
 - **Reorder:** drag a card by the tab on its left (the cursor becomes a hand; a line shows where it goes). The order travels with exports and transfers, and each move is recorded in App Events.
@@ -292,7 +292,7 @@ The **Manage Favourite Scorings** panel, below the results, lists every Favourit
 
 #### Filter Navigator
 
-Find a Favourite Scoring without reading every card. Open it with **Favourite Scorings** at the top, a click on the Showing card or its **Navigator** button (icon only on a phone), or the button beside the title of **Manage Favourite Scorings**.
+Find a Favourite Scoring without reading every card. Open it with **Favourite Scorings** at the top, a click on the Showing card or its **Navigator** button (icon only on a phone), or the button beside the title of **Manage Favourites**.
 
 **The tree** is built from the filters, not the names:
 
@@ -801,7 +801,7 @@ The pale yellow **Calculation notes** card lists the affected combinations, miss
 
 Keep lists of calls that every scoring of the workspace leaves out, such as the calls of a faulty test phone.
 
-- **Where:** the **Excluded Calls** panel, between the Scoring & GAP Analysis panel and Manage Favourite Scorings (and after it in the section bar and menus). Its header counts the lists switched on and their calls.
+- **Where:** the **Excluded Calls** panel, between the Scoring & GAP Analysis panel and Manage Favourites (and after it in the section bar and menus). Its header counts the lists switched on and their calls.
 - **What it leaves out:** the calls of the lists from every scoring of the workspace (Saved Scorings with their Country Areas, Scoring Trends and Points Lost, the scoring reports and the reports of [Reporting](reporting.md)).
 - **How a call is identified:** by its NetCheck **JOIN_ID**; its rows are left out of the CDRs of the list (the Voice call with its Speech samples, or the Data test).
 
@@ -1462,7 +1462,7 @@ Gestures and keys that save time in the module, gathered here from the sections 
 | Move in the tree | <kbd>↑</kbd> <kbd>↓</kbd> <kbd>Home</kbd> <kbd>End</kbd>; <kbd>→</kbd>/<kbd>←</kbd> open and close a branch, or go into it and back to its parent; <kbd>Enter</kbd> or <kbd>Space</kbd> use the focused item |
 | Use the only match of a search | <kbd>Enter</kbd> in the search |
 | Close the list of Favourite Scorings | <kbd>Esc</kbd> (it clears the search first) or a click outside it, as **Close** |
-| Reorder Favourite Scorings | Drag a card by the tab on its left in **Manage Favourite Scorings** (not for readers) |
+| Reorder Favourite Scorings | Drag a card by the tab on its left in **Manage Favourites** (not for readers) |
 | See the CDR files of a scoring | Hover or click its **CDRs** button |
 | Close a dialog of the configuration | <kbd>Esc</kbd> closes an open list first, then cancels the dialog |
 | Open the methodology editor in its own tab | <kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+click (or <kbd>Shift</kbd>+click) **Scoring Methodologies** |

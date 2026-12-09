@@ -11433,7 +11433,7 @@ def test_every_tab_lists_its_sections_with_icons_in_the_colour_of_its_module(cli
     assert menus['scoring'].count('class="menu-item-icon"') == 12
     # Excluded Calls, after Scoring & GAP Analysis and before the Favourite Scorings as on the page.
     assert menus['scoring'].index('href="/scoring#section-scoring-gap-analysis"') \
-        < menus['scoring'].index('href="/scoring#section-excluded-calls"') < menus['scoring'].index('href="/scoring#section-manage-favourite-scorings"')
+        < menus['scoring'].index('href="/scoring#section-excluded-calls"') < menus['scoring'].index('href="/scoring#section-manage-favourites"')
     assert 'data-module-sections-for="scoring" aria-label="Scoring &amp; GAP Analysis sections" style="--menu-accent: ' in page
     # Scoring Results lists its result tabs beside it.
     for tab in ('summary', 'charts', 'tables', 'geographical-areas', 'trends', 'gap', 'points-lost'):

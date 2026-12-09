@@ -422,7 +422,7 @@ MODULE_SECTIONS: dict[str, list[tuple[Any, ...] | None]] = {
                     ('scoring-results-trends', 'Scoring Trends', 'activity'), ('scoring-results-nns', 'NNS Break-down', 'table'),
                     ('scoring-results-methodology-impact', 'Methodology Impact', 'sliders')]),
                 ('Excluded Calls', 'Excluded Calls', 'ban'),
-                ('Manage Favourite Scorings', 'Favourite Scorings', 'filter')],
+                ('Manage Favourites', 'Favourite Scorings', 'filter')],
     # In the order of the page (templates/network_insights.html): its category panels, each with its panels as parts.
     'network-insights': [('Launch Analysis', 'Launch Analysis', 'select'),
                          ('Summary', 'Summary', 'summary', [

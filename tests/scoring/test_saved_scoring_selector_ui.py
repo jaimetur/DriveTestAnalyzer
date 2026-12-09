@@ -464,7 +464,7 @@ def test_filter_navigator_opens_from_the_favourites_panel_and_both_selectors():
     for selector in template.split('<details class="saved-scoring-selector" data-saved-scoring-selector>')[1:]:
         summary = selector.split('</summary>', 1)[0]
         assert 'data-selected-saved-scoring-card' in summary and 'data-saved-scoring-navigator-open' in summary
-    panel = template.split('<details class="panel collapsible-panel saved-scorings-panel" data-panel-state-key="scoring:favourite-scorings" data-saved-scorings-panel>', 1)[1].split('data-saved-scorings-bulk', 1)[0]
+    panel = template.split('<details class="panel collapsible-panel saved-scorings-panel" data-saved-scorings-panel>', 1)[1].split('data-saved-scorings-bulk', 1)[0]
     assert 'data-saved-scoring-navigator-open' in panel and 'Filter Navigator' in panel
     # The selector, the panel, the Favourite Scorings main button, the step of the start guide and the name of the
     # scoring shown.
