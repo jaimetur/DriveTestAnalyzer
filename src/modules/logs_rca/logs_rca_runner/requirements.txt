@@ -1,6 +1,0 @@
-# Logs RCA runner (orchestration, database output, SFTP reference download).
-# The pipeline's own packages are in logs_rca/requirements.lock.
-python-tds>=1.17
-pyOpenSSL>=24.0
-certifi
-paramiko>=3.4

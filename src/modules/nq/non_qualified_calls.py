@@ -158,10 +158,10 @@ STATUS_RULES_STATE_KEY = 'nq_calls_status_rules'
 ANALYSIS_CENTER_STATE_KEY = 'nq_analysis_center_v1'
 # The second layout of the Analysis Center (section colours and the order of the Analysis fields), applied once.
 ANALYSIS_CENTER_V2_STATE_KEY = 'nq_analysis_center_v2'
-# The fields of the Auto RCA output of the Logs RCA (its initial category and subcategory and its evidence),
+# The fields of the Auto RCA output of the RadioLogs RCA (its initial category and subcategory and its evidence),
 # added once to the workspaces created before them.
 ANALYSIS_CENTER_V4_STATE_KEY = 'nq_analysis_center_v4'
-# The NetCheck RCA fields before those of the Logs RCA, and the descriptions that named the RCA script, once.
+# The NetCheck RCA fields before those of the RadioLogs RCA, and the descriptions that named the RCA script, once.
 ANALYSIS_CENTER_V5_STATE_KEY = 'nq_analysis_center_v5'
 # The fields the analyses of the previous tool bring (initial root category and cause, priority, analyst, reviewer,
 # description, implementation team and planned fiscal year), added once to the workspaces created before them.
@@ -182,7 +182,7 @@ ANALYSIS_CENTER_V12_STATE_KEY = 'nq_analysis_center_v12'
 # The Planned FY writes its years as fiscal years (2030 is FY30), in order, once.
 ANALYSIS_CENTER_V13_STATE_KEY = 'nq_analysis_center_v13'
 V13_FORMER_DESCRIPTION = 'The fiscal year (or year) the measure is planned for, when there is no exact date.'
-# The suggested causes of the NetCheck RCA and the Logs RCA leave the table (shown from Columns), once.
+# The suggested causes of the NetCheck RCA and the RadioLogs RCA leave the table (shown from Columns), once.
 ANALYSIS_CENTER_V14_STATE_KEY = 'nq_analysis_center_v14'
 V14_HIDDEN_COLUMNS = ('netcheck_suggested_cause', 'rca_suggested_cause')
 # The Implementation Status joins the table after the Analysis Status, once.
@@ -215,7 +215,7 @@ V20_FORMER_RULES = (
 # RF, the most frequent root domain, is blue instead of red, once (unless its colour was changed): (domain, former colour).
 ANALYSIS_CENTER_V21_STATE_KEY = 'nq_analysis_center_v21'
 V21_FORMER_RF_COLOR = ('RF', '#c8102e')
-# The fields of the NetCheck RCA and of the Logs RCA named after their source, once: (key, former label).
+# The fields of the NetCheck RCA and of the RadioLogs RCA named after their source, once: (key, former label).
 ANALYSIS_CENTER_V15_STATE_KEY = 'nq_analysis_center_v15'
 V15_FORMER_LABELS = (
     ('netcheck_failure_classification', 'Netcheck Failure Classification'),
@@ -246,7 +246,7 @@ ANALYSIS_CENTER_V25_STATE_KEY = 'nq_analysis_center_v25'
 # The Priority is a column of the table in the workspace layout, once.
 ANALYSIS_CENTER_V26_STATE_KEY = 'nq_analysis_center_v26'
 V26_SHOWN_COLUMNS = ('priority',)
-# The fields of the DT Analyzer RCA, once, after those of the Logs RCA.
+# The fields of the DT Analyzer RCA, once, after those of the RadioLogs RCA.
 ANALYSIS_CENTER_V27_STATE_KEY = 'nq_analysis_center_v27'
 V27_FIELD_KEYS = {'dta_rca_domain', 'dta_rca_category', 'dta_rca_cause', 'dta_rca_rule', 'dta_rca_evidence'}
 # The fields of the DT Analyzer RCA named after its short name (formerly DriveTest Analyzer RCA), once.
@@ -372,15 +372,19 @@ ANALYSIS_CENTER_V54_STATE_KEY = 'nq_analysis_center_v54'
 # fields of every workspace.
 ANALYSIS_CENTER_V55_STATE_KEY = 'nq_analysis_center_v55'
 V55_FIELD_KEYS = {'dta_rca_confidence', 'shared_failure'}
-# The RCA of the team's Logs RCA pipeline (formerly the Ericsson RCA): its default fields, their descriptions and the evidence
+# The RCA of the team's RadioLogs RCA pipeline (formerly the Ericsson RCA): its default fields, their descriptions and the evidence
 # the DT Analyzer RCA wrote from it take the new name, once (fields renamed by hand keep their name).
 ANALYSIS_CENTER_V56_STATE_KEY = 'nq_analysis_center_v56'
 V56_FORMER_NAME = 'Ericsson RCA'
-V56_NAME = 'Logs RCA'
+V56_NAME = 'RadioLogs RCA'
 # The domains Core and IMS/E2E merged into CORE/E2E (ticket #238): the catalog, the domain of the calls and of the DT Analyzer
 # RCA results, the saved filters and the reviewed equivalences go over once; the catalog it had is kept in
 # NQ_ROOT_MIGRATION_TABLE.
 ANALYSIS_CENTER_V57_STATE_KEY = 'nq_analysis_center_v57'
+# The Logs RCA renamed RadioLogs RCA: its default fields, their descriptions, the evidence the DT Analyzer RCA wrote from it
+# and the files its results were imported from take the new name, once (fields renamed by hand keep their name).
+ANALYSIS_CENTER_V58_STATE_KEY = 'nq_analysis_center_v58'
+V58_FORMER_NAME = 'Logs RCA'
 V53_SHOWN_COLUMNS = ('repeated_issue',)
 V50_FORMER_CLOSED_RULES = (
     {'status': 'Closed', 'conditions': [{'field': 'implementation_status', 'op': 'in', 'values': ['Implemented']}]},
@@ -399,13 +403,13 @@ ASSIGNMENT_HISTORY_FIELDS = frozenset({*ASSIGNMENT_FIELDS, *(f'field:{field}' fo
 # The Layer3 Logs the DT Analyzer RCA read last (l3_dt_logs.rca_signature): when one is imported, processed again or
 # deleted, the calls of its campaign are calculated again.
 DTA_L3_STATE_KEY = 'nq_dta_rca_l3_logs'
-# The JOIN_IDs (lowercase) whose Logs RCA was imported or deleted since the DT Analyzer RCA read it, which it
+# The JOIN_IDs (lowercase) whose RadioLogs RCA was imported or deleted since the DT Analyzer RCA read it, which it
 # calculates again (it reads the radio of its evidence); ``*`` stands for every call with a JOIN_ID.
 DTA_ERICSSON_STATE_KEY = 'nq_dta_rca_ericsson'
 DTA_ERICSSON_MAX_PENDING = 900
 # Set once the tables and columns of this version exist, so the requests check the schema without writing.
 SCHEMA_STATE_KEY = 'nq_calls_schema'
-SCHEMA_VERSION = '2026-12-09.1'
+SCHEMA_VERSION = '2026-12-09.2'
 # Set once the calls removed in a newer CDR were worked out for the calls indexed before them (ticket #211).
 REMOVED_STATE_KEY = 'nq_removed_calls'
 # Indexed call fields that the suggestion rule can read, with their labels.
@@ -478,7 +482,7 @@ KEY_FILTERS = ('effective_domain', 'effective_cause', 'node', 'rca_state', 'netc
                'netcheck_cause', 'script_domain', 'script_category', 'script_cause', 'dta_domain', 'dta_category', 'dta_cause',
                'netcheck_raw', 'script_raw', 'dta_raw', 'rca_match')
 # The sources the Root Cause Analysis counts the calls with: the decision of the analysts, the NetCheck RCA of the CDR or
-# the Logs RCA mapped onto the Root Cause Catalog, or the DT Analyzer RCA.
+# the RadioLogs RCA mapped onto the Root Cause Catalog, or the DT Analyzer RCA.
 ROOT_SOURCES = ('analysts', 'netcheck', 'script', 'dta')
 # The RCA sources whose root domain, category and cause filter the calls (computed per call).
 RCA_FILTER_SOURCES = ('netcheck', 'script', 'dta')
@@ -1176,12 +1180,15 @@ def ensure_nq_tables(task_repository: Any) -> None:
     if not task_repository.get_workspace_state(ANALYSIS_CENTER_V57_STATE_KEY):
         _upgrade_root_catalog_v57(task_repository)
         task_repository.set_workspace_state(ANALYSIS_CENTER_V57_STATE_KEY, '1')
+    if not task_repository.get_workspace_state(ANALYSIS_CENTER_V58_STATE_KEY):
+        _upgrade_analysis_center_v58(task_repository)
+        task_repository.set_workspace_state(ANALYSIS_CENTER_V58_STATE_KEY, '1')
     task_repository.set_workspace_state(SCHEMA_STATE_KEY, SCHEMA_VERSION)
 
 
 def _upgrade_analysis_center_v56(task_repository: Any) -> None:
-    """Once: the default fields of the Ericsson RCA, now the Logs RCA, take the new name and description (those renamed or
-    described by hand keep theirs), and the evidence the DT Analyzer RCA wrote from it names the Logs RCA."""
+    """Once: the default fields of the Ericsson RCA, now the RadioLogs RCA, take the new name and description (those renamed or
+    described by hand keep theirs), and the evidence the DT Analyzer RCA wrote from it names the RadioLogs RCA."""
     defaults = {field['key']: field for field in nq_catalog.DEFAULT_FIELDS if V56_NAME in field['label']}
     _rename_default_labels(task_repository, tuple(
         (key, field['label'].replace(V56_NAME, V56_FORMER_NAME)) for key, field in defaults.items()))
@@ -1196,6 +1203,33 @@ def _upgrade_analysis_center_v56(task_repository: Any) -> None:
     with task_repository.connection() as connection:
         connection.execute(f'UPDATE {NQ_DTA_RESULTS_TABLE} SET evidence = REPLACE(evidence, ?, ?) WHERE evidence LIKE ?',
                            (V56_FORMER_NAME, V56_NAME, f'%{V56_FORMER_NAME}%'))
+
+
+def _former_v58(text: str) -> str:
+    """A text of the new name as it was before (RadioLogs RCA → Logs RCA)."""
+    return text.replace(V56_NAME, V58_FORMER_NAME)
+
+
+def _upgrade_analysis_center_v58(task_repository: Any) -> None:
+    """Once: the default fields of the Logs RCA, now the RadioLogs RCA, take the new name and description (those renamed
+    or described by hand keep theirs), the evidence the DT Analyzer RCA wrote from it and the files its results were
+    imported from name the RadioLogs RCA."""
+    defaults = {field['key']: field for field in nq_catalog.DEFAULT_FIELDS if V56_NAME in field['label']}
+    _rename_default_labels(task_repository, tuple((key, _former_v58(field['label'])) for key, field in defaults.items()))
+    fields = list_fields(task_repository)
+    described = [field for field in fields if field['key'] in defaults and defaults[field['key']]['description']
+                 and field['description'] == _former_v58(defaults[field['key']]['description'])]
+    for field in described:
+        field['description'] = defaults[field['key']]['description']
+    if described:
+        _store_fields(task_repository, nq_catalog.normalize_fields(fields, {field['key']: field for field in list_fields(task_repository)},
+                                                                   CATALOG_CALL_FIELDS))
+    keep = '\x01'  # the new name already there (written since) is kept as it is
+    with task_repository.connection() as connection:
+        connection.execute(f'UPDATE {NQ_DTA_RESULTS_TABLE} SET evidence = REPLACE(REPLACE(REPLACE(evidence, ?, ?), ?, ?), ?, ?) '
+                           'WHERE evidence LIKE ?', (V56_NAME, keep, V58_FORMER_NAME, V56_NAME, keep, V56_NAME, f'%{V58_FORMER_NAME}%'))
+        connection.execute(f"UPDATE {NQ_RCA_RESULTS_TABLE} SET source_file = ? || substr(source_file, ?) WHERE source_file LIKE ?",
+                           (f'{V56_NAME} run ', len(f'{V58_FORMER_NAME} run ') + 1, f'{V58_FORMER_NAME} run %'))
 
 
 def _rule_signature(rule: Any) -> str:
@@ -1605,7 +1639,7 @@ def _renew_default_descriptions(task_repository: Any, former: dict[str, str]) ->
 
 def _dta_fields_first(task_repository: Any) -> None:
     """The fields of the DT Analyzer RCA move before the first field of the other RCA sources (the RCA of the CDR and
-    the Logs RCA) in the RCA section, keeping their order; the other fields stay where they are."""
+    the RadioLogs RCA) in the RCA section, keeping their order; the other fields stay where they are."""
     fields = list_fields(task_repository)
     rca = [field for field in fields if field['section'] == 'rca']
     dta = [field for field in rca if field['source'] == 'dta']
@@ -1826,7 +1860,7 @@ def _upgrade_analysis_center_v2(task_repository: Any) -> None:
 
 
 def _upgrade_analysis_center_v4(task_repository: Any) -> None:
-    """The fields of the Auto RCA output of the Logs RCA, once: its initial RCA Category and Subcategory
+    """The fields of the Auto RCA output of the RadioLogs RCA, once: its initial RCA Category and Subcategory
     before the suggestion and the RCA Evidence after it."""
     fields = list_fields(task_repository)
     if _add_default_fields(fields, {'rca_initial_category', 'rca_initial_subcategory', 'rca_evidence'}, same_source=True):
@@ -1836,7 +1870,7 @@ def _upgrade_analysis_center_v4(task_repository: Any) -> None:
 
 
 def _upgrade_analysis_center_v5(task_repository: Any) -> None:
-    """NetCheck before the Logs RCA, once: the RCA fields from the CDR move before the first field of the
+    """NetCheck before the RadioLogs RCA, once: the RCA fields from the CDR move before the first field of the
     script (keeping their order), and the default fields whose description named the RCA script take the new one."""
     fields = list_fields(task_repository)
     defaults = {field['key']: field for field in nq_catalog.default_fields()}
@@ -2119,7 +2153,7 @@ def _upgrade_analysis_center_v13(task_repository: Any) -> None:
 
 
 def _upgrade_analysis_center_v14(task_repository: Any) -> None:
-    """Once: the suggested cause columns of the NetCheck RCA and of the Logs RCA leave the table."""
+    """Once: the suggested cause columns of the NetCheck RCA and of the RadioLogs RCA leave the table."""
     fields = list_fields(task_repository)
     before = {item['key']: dict(item, options=[dict(option) for option in item['options']]) for item in fields}
     changed = False
@@ -2133,7 +2167,7 @@ def _upgrade_analysis_center_v14(task_repository: Any) -> None:
 
 
 def _upgrade_analysis_center_v15(task_repository: Any) -> None:
-    """Once: the fields of the NetCheck RCA start with NetCheck RCA and those of the Logs RCA with Logs RCA
+    """Once: the fields of the NetCheck RCA start with NetCheck RCA and those of the RadioLogs RCA with RadioLogs RCA
     (those renamed by hand keep their name)."""
     _rename_default_labels(task_repository, V15_FORMER_LABELS)
     task_repository.set_workspace_state(ANALYSIS_CENTER_V15_STATE_KEY, '1')
@@ -4670,7 +4704,7 @@ def dta_of(call: Any) -> dict[str, str]:
 
 
 def catalog_value(field: dict[str, Any], call: Any, rca: dict[str, str] | None = None, stored: dict[str, str] | None = None) -> Any:
-    """The value of a catalog field for a call: entered, followed up, from the CDR, the Logs RCA, the DT Analyzer
+    """The value of a catalog field for a call: entered, followed up, from the CDR, the RadioLogs RCA, the DT Analyzer
     RCA or derived."""
     source, ref = field['source'], field['source_ref']
     if source == 'user':
@@ -5970,7 +6004,7 @@ def _refresh_dta_rca(task_repository: Any, *, force: bool = False) -> int:
     # The calls of the campaigns whose Layer3 Logs changed since the last calculation.
     logs = l3_dt_logs.rca_signature(task_repository)
     campaigns = _l3_changed_campaigns(task_repository, logs)
-    # The calls whose Logs RCA was imported or deleted since the last calculation.
+    # The calls whose RadioLogs RCA was imported or deleted since the last calculation.
     pending_state = str(task_repository.get_workspace_state(DTA_ERICSSON_STATE_KEY) or '')
     pending = _ericsson_pending(pending_state)
     ericsson = ('' if not pending else " OR c.join_id <> ''" if '*' in pending
@@ -5987,7 +6021,7 @@ def _refresh_dta_rca(task_repository: Any, *, force: bool = False) -> int:
     context = _dta_context(task_repository, rows, bool(network))
     # What the Layer3 Logs of each call tell, by its JOIN_ID.
     logged = l3_dt_logs.rca_inputs(task_repository, [row['join_id'] for row in rows if row['join_id']]) if logs else {}
-    # The radio the Logs RCA of each call measured in its logs, by its JOIN_ID.
+    # The radio the RadioLogs RCA of each call measured in its logs, by its JOIN_ID.
     measured = _ericsson_rca_inputs(task_repository, [row['join_id'] for row in rows if row['join_id']])
     # The tests around each call: the other operators at the same moment and place, the operator there at other times.
     try:
@@ -6025,7 +6059,7 @@ def _refresh_dta_rca(task_repository: Any, *, force: bool = False) -> int:
                            (nq_dta_rca.FINGERPRINT_STATE_KEY, fingerprint))
         connection.execute('INSERT INTO workspace_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
                            (DTA_L3_STATE_KEY, json.dumps(logs, sort_keys=True)))
-        # The Logs RCA read, unless another file was imported meanwhile.
+        # The RadioLogs RCA read, unless another file was imported meanwhile.
         connection.execute('DELETE FROM workspace_state WHERE key = ? AND value = ?', (DTA_ERICSSON_STATE_KEY, pending_state))
     _refresh_dta_learning(task_repository)
     return len(results)
@@ -6040,7 +6074,7 @@ def _ericsson_pending(value: Any) -> list[str]:
 
 
 def _mark_ericsson_changed(connection: Any, join_ids: Iterable[str] | None) -> None:
-    """Note the JOIN_IDs whose Logs RCA changed (None: every one) for the DT Analyzer RCA to calculate them again."""
+    """Note the JOIN_IDs whose RadioLogs RCA changed (None: every one) for the DT Analyzer RCA to calculate them again."""
     row = connection.execute('SELECT value FROM workspace_state WHERE key = ?', (DTA_ERICSSON_STATE_KEY,)).fetchone()
     pending = _ericsson_pending(row[0] if row else '')
     merged = ['*'] if join_ids is None or '*' in pending else list(dict.fromkeys([*pending, *(str(item).casefold() for item in join_ids if item)]))
@@ -6052,7 +6086,7 @@ def _mark_ericsson_changed(connection: Any, join_ids: Iterable[str] | None) -> N
 
 
 def _ericsson_rca_inputs(task_repository: Any, join_ids: Iterable[object]) -> dict[str, dict[str, float]]:
-    """The inputs of the DT Analyzer RCA from the imported Logs RCA of each JOIN_ID (lowercase): the radio of its
+    """The inputs of the DT Analyzer RCA from the imported RadioLogs RCA of each JOIN_ID (lowercase): the radio of its
     evidence (nq_dta_rca.ericsson_inputs)."""
     keys = sorted({str(item).strip().casefold() for item in join_ids if str(item or '').strip()})
     found: dict[str, dict[str, float]] = {}
@@ -6539,7 +6573,7 @@ def _call_key_filters(task_repository: Any, filters: dict[str, Any]) -> dict[str
                 continue
             if wanted['effective_cause'] and f'{domain}||{cause}' not in wanted['effective_cause']:
                 continue
-        # The root domain, domain·category or domain·cause the NetCheck RCA, the Logs RCA or the DT Analyzer RCA
+        # The root domain, domain·category or domain·cause the NetCheck RCA, the RadioLogs RCA or the DT Analyzer RCA
         # gives the call, and the category or category·cause of its own hierarchy.
         if any(not _source_matches(source_root(call, source, taxonomy), wanted[f'{source}_domain'],
                                    wanted[f'{source}_category'], wanted[f'{source}_cause'])
@@ -6564,7 +6598,7 @@ def _call_key_filters(task_repository: Any, filters: dict[str, Any]) -> dict[str
 
 def rca_raw_pair(call: Any, source: str, taxonomy: dict[str, Any]) -> tuple[str, str]:
     """The category and cause of the own hierarchy of one RCA source for a call: the Failure Category (else
-    Classification) and Subcategory of the CDR, the suggested category and cause of the Logs RCA, or the Root
+    Classification) and Subcategory of the CDR, the suggested category and cause of the RadioLogs RCA, or the Root
     Category and Root Cause the DT Analyzer RCA finds."""
     if source == 'netcheck':
         return str(call['failure_category'] or call['failure_classification'] or ''), str(call['failure_subcategory'] or '')
@@ -6667,7 +6701,7 @@ def _filter_sql(filters: dict[str, Any], username: str, closed_statuses: list[st
             continue
         definition = known.get(str(key))
         if definition is not None and definition['source'] != 'user':
-            # Fields from the follow-up, the CDR, the Logs RCA or derived: compared with their value.
+            # Fields from the follow-up, the CDR, the RadioLogs RCA or derived: compared with their value.
             chosen = ['' if value == UNASSIGNED else value for value in values]
             clauses.append(_keep_or_leave_out(f"{field_sql(definition)} IN ({', '.join('?' for _ in chosen)})", f'field:{key}' in left_out))
             params.extend(chosen)
@@ -9032,7 +9066,7 @@ def delete_comment(task_repository: Any, comment_id: int, username: str, moderat
 
 
 # ---------------------------------------------------------------------------
-# Logs RCA results: imported by JOIN_ID
+# RadioLogs RCA results: imported by JOIN_ID
 # ---------------------------------------------------------------------------
 def import_rca_results(task_repository: Any, content: bytes, file_name: str, username: str, *, replace: bool = False,
                        dry_run: bool = False, add_to_catalog: bool = False) -> dict[str, Any]:
@@ -9104,7 +9138,7 @@ def _read_rca_results_summary(task_repository: Any) -> dict[str, Any]:
 
 
 def delete_rca_results_of_files(task_repository: Any, file_names: Iterable[str], username: str) -> int:
-    """Forget the RCA results imported from these files (Logs RCA: the runs of the days deleted)."""
+    """Forget the RCA results imported from these files (RadioLogs RCA: the runs of the days deleted)."""
     names = sorted({str(name) for name in file_names if name})
     if not names:
         return 0
@@ -9127,7 +9161,7 @@ def clear_rca_results(task_repository: Any, username: str) -> int:
         if deleted:
             _mark_ericsson_changed(connection, None)
     if hasattr(task_repository, 'try_add_log'):
-        task_repository.try_add_log(username, 'nq_rca_clear', f'{deleted} Logs RCA results deleted.')
+        task_repository.try_add_log(username, 'nq_rca_clear', f'{deleted} RadioLogs RCA results deleted.')
     return int(deleted or 0)
 
 
@@ -9575,7 +9609,7 @@ def _service_hint(header: list[str]) -> str:
 
 def _known_call_values(connection: Any, keys: list[str], join_ids: list[str], mapper: ValueMapper) -> dict[str, dict[str, set[str]]]:
     """What the tool has of each call to compare the copies of the analyses with: the values of its CDRs (every
-    version) by field (the Operator as the Operator Maps name it), and its Logs RCA results by the identity of
+    version) by field (the Operator as the Operator Maps name it), and its RadioLogs RCA results by the identity of
     their column, all as normalized text."""
     known: dict[str, dict[str, set[str]]] = {}
     fields = sorted(set(ANALYSES_CDR_COPIES.values()))
@@ -9597,7 +9631,7 @@ def _known_call_values(connection: Any, keys: list[str], join_ids: list[str], ma
 
 
 def _repeats_the_call(known: dict[str, set[str]], column: str, value: str, mapper: ValueMapper) -> bool:
-    """Whether a column of the analysis repeats what the tool has of the call (its CDR or its Logs RCA), also as the
+    """Whether a column of the analysis repeats what the tool has of the call (its CDR or its RadioLogs RCA), also as the
     workbooks write it: the Operator by the Operator Maps, the Region as the letter of its Vendor area (B for Vendor B)
     and the Campaign as a part of its name (Q3 for UK_Q3_2025)."""
     name = nq_analyses.identity(column)
@@ -9696,7 +9730,7 @@ def import_analyses(task_repository: Any, content: bytes, file_name: str, userna
         changes: dict[tuple[str, str], str] = {}
         written: dict[tuple[str, str], str] = {}
         routed: dict[tuple[str, str], tuple[tuple[str, str], str]] = {}
-        # The copies of the CDR or of the Logs RCA that say what the tool has of the call are left out of the note.
+        # The copies of the CDR or of the RadioLogs RCA that say what the tool has of the call are left out of the note.
         repeated = call_values.get(call_key, {}) if hit else {}
         lines = [f'{column}: {value}' for column, value in entry['notes'] if not _repeats_the_call(repeated, column, value, mapper)]
         for target, value in entry['values'].items():
@@ -10415,7 +10449,7 @@ def lifecycle_stats(task_repository: Any, filters: dict[str, Any], username: str
 
 
 def rca_insights(task_repository: Any, filters: dict[str, Any], username: str) -> dict[str, Any]:
-    """The root cause sources of the filtered calls compared (the NetCheck RCA, the Logs RCA, the DriveTest Analyzer
+    """The root cause sources of the filtered calls compared (the NetCheck RCA, the RadioLogs RCA, the DriveTest Analyzer
     RCA and the analysts): how many calls each one covers, how often they agree, the root domains and category → cause
     hierarchies of each one and how the analysts' choices relate to each RCA.
 
@@ -12094,7 +12128,7 @@ def install_non_qualified_calls_routes(core: Any) -> None:
         """The executive summary, progress status, options and selection lines of one NQ selection.
 
         The options carry the Root Cause Analysis of the selection under ``root_causes``, one per source:
-        DT Analyzer RCA, NetCheck RCA, Logs RCA and the analysts (with the suggested root causes when
+        DT Analyzer RCA, NetCheck RCA, RadioLogs RCA and the analysts (with the suggested root causes when
         ``include_suggestions``).
         """
         from src.modules.nq.non_qualified_calls_export import selection_lines
@@ -12547,14 +12581,14 @@ def install_non_qualified_calls_routes(core: Any) -> None:
 
     @core.app.get('/api/non-qualified-calls/rca/template')
     def nq_rca_template(user=Depends(core.current_user)) -> Response:
-        log_action(workspace_repository(user), user, 'nq_template_download', {'template': 'Logs RCA results',
+        log_action(workspace_repository(user), user, 'nq_template_download', {'template': 'RadioLogs RCA results',
                                                                               'file': 'NQ_RCA_results_template.csv'})
         return Response(nq_rca.rca_template(), media_type='text/csv',
                         headers={'Content-Disposition': 'attachment; filename="NQ_RCA_results_template.csv"'})
 
     @core.app.post('/api/non-qualified-calls/rca/import')
     async def nq_rca_import(request: Request, user=Depends(config_user)) -> JSONResponse:
-        """Preview (``preview=1``) or import Logs RCA results by JOIN_ID; ``replace=1`` forgets the previous results and
+        """Preview (``preview=1``) or import RadioLogs RCA results by JOIN_ID; ``replace=1`` forgets the previous results and
         ``add_to_catalog=1`` adds the script categories and causes missing from the Root Cause Catalog."""
         repository = workspace_repository(user)
         content, name, form = await uploaded_file(request, 'file', 100)

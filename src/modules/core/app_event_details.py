@@ -505,10 +505,10 @@ _NQ_DESCRIBERS: dict[str, Callable[[Any], str]] = {
     'nq_catalog_import_preview': lambda details: f"NQ Analysis Center catalog file {details.get('file')} previewed before importing it.",
     'nq_template_download': lambda details: f"Template of the {details.get('template')} downloaded ({details.get('file')}).",
     'nq_rca_import_preview': lambda details: (
-        f"Logs RCA results file {details.get('file')} previewed: {details.get('rows')} rows, {details.get('matched')} matching an NQ call, "
+        f"RadioLogs RCA results file {details.get('file')} previewed: {details.get('rows')} rows, {details.get('matched')} matching an NQ call, "
         f"{details.get('new')} new" + (f"; not in the Root Cause Catalog: {value_text(details['unmapped'])}" if details.get('unmapped') else '') + '.'),
     'nq_rca_import': lambda details: (
-        f"Logs RCA results imported from {details.get('file')}: {details.get('rows')} rows, {details.get('matched')} matching an NQ call"
+        f"RadioLogs RCA results imported from {details.get('file')}: {details.get('rows')} rows, {details.get('matched')} matching an NQ call"
         + (', replacing the previous results' if details.get('replace') else '')
         + (f"; added to the Root Cause Catalog: {value_text(details['added_to_catalog'])}" if details.get('added_to_catalog') else '') + '.'),
     'nq_analyses_import_preview': lambda details: (

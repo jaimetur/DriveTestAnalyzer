@@ -3652,7 +3652,7 @@ async def lifespan(_: FastAPI):
     backup_scheduler_stop = Event()
     report_scheduler_stop = Event()
     nq_summary_stop = Event()
-    LOGS_RCA_STOP.clear()
+    RADIOLOGS_RCA_STOP.clear()
     # A mirror of another installation (DRIVETEST_ANALYZER_MIRROR_OF, see tools/mirror) keeps no schedules: the
     # recurring backups and the Reporting schedules run on the installation it is synchronized from, and would be
     # made twice (the emails sent twice) if the mirror ran them on its copy of the data.
@@ -3660,7 +3660,7 @@ async def lifespan(_: FastAPI):
         Thread(target=recurring_backup_scheduler_loop, args=(backup_scheduler_stop,), name='recurring-backup-scheduler', daemon=True),
         Thread(target=report_task_scheduler_loop, args=(report_scheduler_stop,), name='reporting-jobs-scheduler', daemon=True),
         Thread(target=nq_email_summary_loop, args=(nq_summary_stop,), name='nq-email-summaries', daemon=True),
-        Thread(target=logs_rca_loop, args=(LOGS_RCA_STOP,), name='logs-rca', daemon=True),
+        Thread(target=radiologs_rca_loop, args=(RADIOLOGS_RCA_STOP,), name='radiologs-rca', daemon=True),
     ]
     for scheduler_thread in SCHEDULER_THREADS:
         scheduler_thread.start()
@@ -3694,8 +3694,8 @@ async def lifespan(_: FastAPI):
     idle_task_stop.set()
     report_scheduler_stop.set()
     nq_summary_stop.set()
-    LOGS_RCA_STOP.set()
-    LOGS_RCA_WAKE.set()
+    RADIOLOGS_RCA_STOP.set()
+    RADIOLOGS_RCA_WAKE.set()
     for scheduler_thread in SCHEDULER_THREADS:
         scheduler_thread.join(timeout=1)
     idle_task_thread.join(timeout=1)
@@ -15491,7 +15491,7 @@ def render_admin_template(
             **cdr_field_dictionary_context(request),
             **(auto_calculated_fields_context(request) if workspace_config_page else {}),
             **(workspace_smart_orchestrator_context(request) if workspace_config_page else {}),
-            **(workspace_logs_rca_context(request) if workspace_config_page else {}),
+            **(workspace_radiologs_rca_context(request) if workspace_config_page else {}),
             'recurring_backup': recurring_backup_settings(),
             'backup_workspace_content': backup_workspace_content(load_module_labels(repository)),
             # Until a selection is saved, every workspace is offered selected.
@@ -22640,7 +22640,7 @@ def saved_scorings_result(filter_id: int, request: Request, user: SessionUser = 
 
 
 # The background work a restart takes up again on its own (Scoring calculated again, fields and indexes written again,
-# maps drawn again): a deployment does not wait for it. Everything else (Logs RCA days, backups, transfers, datasets
+# maps drawn again): a deployment does not wait for it. Everything else (RadioLogs RCA days, backups, transfers, datasets
 # being processed, reports...) is waited for.
 DEPLOY_RESUMABLE_TASKS = ('saved-scoring', 'scoring-history', 'map-area-fill', 'tma-logs-fill', 'smart-orchestrator-fill',
                           'ca-appendix-fill', 'nq-index', 'nq-prioritization', 'auto-fields-state', 'release-v')
@@ -22648,15 +22648,15 @@ DEPLOY_RESUMABLE_TASKS = ('saved-scoring', 'scoring-history', 'map-area-fill', '
 
 @app.api_route('/api/deploy-readiness', methods=['GET', 'POST'])
 def deploy_readiness(request: Request, drain_minutes: int = Query(0, ge=0, le=180)) -> JSONResponse:
-    """What a restart would cut now, for a deployment that waits until nothing it would lose runs: ``blocking`` (Logs RCA
+    """What a restart would cut now, for a deployment that waits until nothing it would lose runs: ``blocking`` (RadioLogs RCA
     days, backups, transfers, datasets being processed, reports...) and ``resumable`` (what a restart takes up again).
-    ``drain_minutes`` (POST): for that long the Logs RCA starts no new day, so the one running ends and the deployment
+    ``drain_minutes`` (POST): for that long the RadioLogs RCA starts no new day, so the one running ends and the deployment
     can go. Answers only on the server itself (the deployment asks from inside the container)."""
     client = request.client.host if request.client else ''
     if client not in {'127.0.0.1', '::1', 'localhost'}:
         raise HTTPException(status_code=404, detail='Not found')
     if request.method == 'POST' and drain_minutes:
-        LOGS_RCA_STATE['drain_until'] = time_module.time() + drain_minutes * 60
+        RADIOLOGS_RCA_STATE['drain_until'] = time_module.time() + drain_minutes * 60
     blocking: list[str] = []
     resumable: list[str] = []
     for workspace in workspace_registry.list():
@@ -22669,10 +22669,10 @@ def deploy_readiness(request: Request, drain_minutes: int = Query(0, ge=0, le=18
                 continue
             line = f"{workspace.name}: {task.get('label') or task.get('id')} — {task.get('detail') or task.get('status')}"
             (resumable if str(task.get('id') or '').startswith(DEPLOY_RESUMABLE_TASKS) else blocking).append(line)
-    if LOGS_RCA_STATE.get('busy'):
-        blocking.append(f"Logs RCA: {LOGS_RCA_STATE['busy']}")
+    if RADIOLOGS_RCA_STATE.get('busy'):
+        blocking.append(f"RadioLogs RCA: {RADIOLOGS_RCA_STATE['busy']}")
     return JSONResponse({'idle': not blocking, 'busy': blocking, 'resumable': resumable,
-                         'draining': float(LOGS_RCA_STATE.get('drain_until') or 0) > time_module.time(),
+                         'draining': float(RADIOLOGS_RCA_STATE.get('drain_until') or 0) > time_module.time(),
                          'checked_at': datetime.now().isoformat(timespec='seconds')})
 
 
@@ -26038,30 +26038,30 @@ def admin_services_context(request: Request) -> dict[str, Any]:
     }
 
 
-# --- Logs RCA (Workspace Config → Logs RCA, each workspace) ------------------------------------------------------------
+# --- RadioLogs RCA (Workspace Config → RadioLogs RCA, each workspace) ------------------------------------------------------------
 
-LOGS_RCA_STOP = Event()
-LOGS_RCA_WAKE = Event()
+RADIOLOGS_RCA_STOP = Event()
+RADIOLOGS_RCA_WAKE = Event()
 # What the loop last saw: per workspace (the runs of its source and when they were read, its last problem, the last
 # run of its pipeline, the CDRs exported for it, the day of its nightly run and of its retry of the failed days), the
 # requests of the Run Now / Import Now buttons ((action, workspace id)) and what the loop is doing.
-LOGS_RCA_STATE: dict[str, Any] = {'workspaces': {}, 'requests': set(), 'next_check': 0.0, 'busy': '', 'checked_at': ''}
-LOGS_RCA_LOCK = Lock()
+RADIOLOGS_RCA_STATE: dict[str, Any] = {'workspaces': {}, 'requests': set(), 'next_check': 0.0, 'busy': '', 'checked_at': ''}
+RADIOLOGS_RCA_LOCK = Lock()
 # One import at a time (the loop and Import Now), so a run is never imported twice.
-LOGS_RCA_IMPORT_LOCK = Lock()
-LOGS_RCA_MIGRATION = {'done': False}
+RADIOLOGS_RCA_IMPORT_LOCK = Lock()
+RADIOLOGS_RCA_MIGRATION = {'done': False}
 
 
-def logs_rca_now() -> str:
+def radiologs_rca_now() -> str:
     return datetime.now().replace(microsecond=0).isoformat()
 
 
-def logs_rca_workspace_state(workspace_id: str) -> dict[str, Any]:
-    return LOGS_RCA_STATE['workspaces'].setdefault(workspace_id, {
+def radiologs_rca_workspace_state(workspace_id: str) -> dict[str, Any]:
+    return RADIOLOGS_RCA_STATE['workspaces'].setdefault(workspace_id, {
         'runs': [], 'checked_at': '', 'error': '', 'last_run': {}, 'cdr': {}, 'nightly_on': '', 'retry': ['', '']})
 
 
-def logs_rca_workspaces() -> list[tuple[Any, Repository]]:
+def radiologs_rca_workspaces() -> list[tuple[Any, Repository]]:
     """The ready workspaces of this server with their repositories."""
     out = []
     for workspace in workspace_registry.list():
@@ -26072,36 +26072,45 @@ def logs_rca_workspaces() -> list[tuple[Any, Repository]]:
     return out
 
 
-def logs_rca_migrate() -> None:
-    """Once: the Logs RCA settings of the whole server become the settings of the workspaces that imported its runs,
+def radiologs_rca_migrate() -> None:
+    """Once: the RadioLogs RCA settings of the whole server become the settings of the workspaces that imported its runs,
     and the folders of its pipeline go to the first of them (see settings.migrate)."""
-    from src.modules.logs_rca_integration import local_runner
-    from src.modules.logs_rca_integration import settings as logs_rca_settings
+    from src.modules.radiologs_rca_integration import local_runner
+    from src.modules.radiologs_rca_integration import settings as radiologs_rca_settings
 
-    if LOGS_RCA_MIGRATION['done']:
+    if RADIOLOGS_RCA_MIGRATION['done']:
         return
-    workspaces = logs_rca_workspaces()
-    moved = logs_rca_settings.migrate(repository, workspaces)
-    engine = logs_rca_settings.stored(repository)
+    workspaces = radiologs_rca_workspaces()
+    # What was kept under the former name Logs RCA takes the name RadioLogs RCA (settings, folders, Layer3 Logs).
+    from src.modules.radiologs_rca_integration import rename as radiologs_rca_rename
+
+    renamed = {'settings': radiologs_rca_rename.rename_settings(repository, workspaces),
+               **radiologs_rca_rename.rename_folders(application_data_dir, application_config_dir)}
+    for workspace, task_repository in workspaces:
+        layer3 = radiologs_rca_rename.rename_layer3(workspace, task_repository)
+        if layer3:
+            task_repository.try_add_log('system', 'radiologs_rca_renamed', json.dumps({'layer3': layer3, **renamed}))
+    moved = radiologs_rca_settings.migrate(repository, workspaces)
+    engine = radiologs_rca_settings.stored(repository)
     for index, (workspace, mode) in enumerate(moved):
         detail: dict[str, Any] = {'workspace': workspace.name, 'mode': mode}
         if mode == 'local' and index == 0:
             detail['folders_moved'] = local_runner.adopt_legacy_folders(application_data_dir, engine, workspace.id)
         task_repository = next(item for item_workspace, item in workspaces if item_workspace.id == workspace.id)
-        task_repository.try_add_log('system', 'logs_rca_settings_moved_to_workspace', json.dumps(detail, ensure_ascii=False))
+        task_repository.try_add_log('system', 'radiologs_rca_settings_moved_to_workspace', json.dumps(detail, ensure_ascii=False))
     # Each workspace keeps its own passwords: one using the download server of the package gets its password once.
     try:
-        package = json.loads((local_runner.PACKAGE_DIR / 'logs_rca_settings.json').read_text(encoding='utf-8')).get('download', {})
+        package = json.loads((local_runner.PACKAGE_DIR / 'radiologs_rca_settings.json').read_text(encoding='utf-8')).get('download', {})
     except (OSError, ValueError):
         package = {}
     for workspace, task_repository in workspaces:
-        if logs_rca_settings.adopt_package_password(task_repository, application_config_dir, package):
-            task_repository.try_add_log('system', 'logs_rca_download_password_saved', json.dumps(
+        if radiologs_rca_settings.adopt_package_password(task_repository, application_config_dir, package):
+            task_repository.try_add_log('system', 'radiologs_rca_download_password_saved', json.dumps(
                 {'workspace': workspace.name, 'host': package.get('host')}, ensure_ascii=False))
-    LOGS_RCA_MIGRATION['done'] = True
+    RADIOLOGS_RCA_MIGRATION['done'] = True
 
 
-def logs_rca_source_label(settings: dict[str, Any]) -> str:
+def radiologs_rca_source_label(settings: dict[str, Any]) -> str:
     if settings['mode'] == 'remote':
         return f"{settings['remote']['host']} · {settings['remote']['database']}"
     if settings['mode'] == 'local':
@@ -26110,122 +26119,122 @@ def logs_rca_source_label(settings: dict[str, Any]) -> str:
     return ''
 
 
-def logs_rca_source_runs(engine: dict[str, Any], workspace: Any, task_repository: Repository,
+def radiologs_rca_source_runs(engine: dict[str, Any], workspace: Any, task_repository: Repository,
                          settings: dict[str, Any]) -> list[dict[str, Any]]:
     """The complete runs of the source of a workspace (its output folder on this server, or its SQL Server database)."""
-    from src.modules.logs_rca_integration import local_runner, sources
-    from src.modules.logs_rca_integration import settings as logs_rca_settings
+    from src.modules.radiologs_rca_integration import local_runner, sources
+    from src.modules.radiologs_rca_integration import settings as radiologs_rca_settings
 
     if settings['mode'] == 'local':
         return sources.folder_runs(local_runner.folders(application_data_dir, engine, workspace.id)['output'])
     if settings['mode'] == 'remote':
-        return sources.database_runs(settings['remote'], logs_rca_settings.workspace_password(
+        return sources.database_runs(settings['remote'], radiologs_rca_settings.workspace_password(
             task_repository, application_config_dir, 'remote'))
     return []
 
 
-def logs_rca_run_files(engine: dict[str, Any], workspace: Any, task_repository: Repository, settings: dict[str, Any],
+def radiologs_rca_run_files(engine: dict[str, Any], workspace: Any, task_repository: Repository, settings: dict[str, Any],
                        run_id: str, work_dir: Path) -> dict[str, Any]:
-    from src.modules.logs_rca_integration import local_runner, sources
-    from src.modules.logs_rca_integration import settings as logs_rca_settings
+    from src.modules.radiologs_rca_integration import local_runner, sources
+    from src.modules.radiologs_rca_integration import settings as radiologs_rca_settings
 
     if settings['mode'] == 'local':
         return sources.folder_files(local_runner.folders(application_data_dir, engine, workspace.id)['output'], run_id)
-    return sources.database_files(settings['remote'], logs_rca_settings.workspace_password(
+    return sources.database_files(settings['remote'], radiologs_rca_settings.workspace_password(
         task_repository, application_config_dir, 'remote'), run_id, work_dir)
 
 
-def logs_rca_register_layer3(task_repository: Repository, delivery: Path) -> None:
-    """The Layer3 Logs delivery of Logs RCA registered (the same datasets each time) and processed again."""
+def radiologs_rca_register_layer3(task_repository: Repository, delivery: Path) -> None:
+    """The Layer3 Logs delivery of RadioLogs RCA registered (the same datasets each time) and processed again."""
     selections = {key: [None] for key in ('nr_modes', 'cdr_stages', 'operators', 'flex_choices', 'snapshot_dates',
                                           'mapping_operators', 'vodafone_mappings', 'three_mappings', 'region_mappings',
                                           'cluster_mappings', 'vendor_polygons')}
     selections['kinds'] = ['l3_dt_logs']
-    register_uploaded_datasets(task_repository, [(delivery.name, delivery)], selections, 'Logs RCA', BackgroundTasks())
+    register_uploaded_datasets(task_repository, [(delivery.name, delivery)], selections, 'RadioLogs RCA', BackgroundTasks())
 
 
-def import_logs_rca_workspace(workspace: Any, task_repository: Repository) -> int:
+def import_radiologs_rca_workspace(workspace: Any, task_repository: Repository) -> int:
     """Import into a workspace the complete runs of its source it has not imported yet, oldest first. Returns how many."""
-    from src.modules.logs_rca_integration import importer
-    from src.modules.logs_rca_integration import settings as logs_rca_settings
+    from src.modules.radiologs_rca_integration import importer
+    from src.modules.radiologs_rca_integration import settings as radiologs_rca_settings
 
-    settings = logs_rca_settings.workspace_settings(task_repository)
+    settings = radiologs_rca_settings.workspace_settings(task_repository)
     if settings['mode'] == 'off':
         return 0
-    engine = logs_rca_settings.stored(repository)
-    state = logs_rca_workspace_state(workspace.id)
-    with LOGS_RCA_IMPORT_LOCK:
-        runs = logs_rca_source_runs(engine, workspace, task_repository, settings)
-        state.update(runs=runs[:30], checked_at=logs_rca_now(), error='')
+    engine = radiologs_rca_settings.stored(repository)
+    state = radiologs_rca_workspace_state(workspace.id)
+    with RADIOLOGS_RCA_IMPORT_LOCK:
+        runs = radiologs_rca_source_runs(engine, workspace, task_repository, settings)
+        state.update(runs=runs[:30], checked_at=radiologs_rca_now(), error='')
         if settings.get('layer3', True) and not importer.layer3_store(Path(workspace.input_dir)).is_file():
             # Before the store of every day imported, each import kept only its own day in the Layer3 Logs datasets
             # (their delivery is removed by its processing): the runs still in the source are imported again, oldest
             # first, so the datasets get back every day.
             available = {run['run_id'] for run in runs}
-            again = {item['run_id'] for item in logs_rca_settings.imported_runs(task_repository)
+            again = {item['run_id'] for item in radiologs_rca_settings.imported_runs(task_repository)
                      if item.get('run_id') in available and item.get('status') == 'imported' and item.get('layer3_rows')}
             if again:
-                logs_rca_settings.set_runs(task_repository, again, None)
-                task_repository.try_add_log('Logs RCA', 'logs_rca_layer3_rebuild', json.dumps({'runs': len(again)}))
-        imported = {item.get('run_id') for item in logs_rca_settings.imported_runs(task_repository)}
+                radiologs_rca_settings.set_runs(task_repository, again, None)
+                task_repository.try_add_log('RadioLogs RCA', 'radiologs_rca_layer3_rebuild', json.dumps({'runs': len(again)}))
+        imported = {item.get('run_id') for item in radiologs_rca_settings.imported_runs(task_repository)}
         count = 0
         deliveries: list[Path] = []
         for run in sorted((run for run in runs if run['run_id'] not in imported), key=lambda item: item['run_id']):
-            work = Path(workspace.input_dir) / '.logs-rca' / run['run_id']
+            work = Path(workspace.input_dir) / '.radiologs-rca' / run['run_id']
             try:
-                files = logs_rca_run_files(engine, workspace, task_repository, settings, run['run_id'], work)
+                files = radiologs_rca_run_files(engine, workspace, task_repository, settings, run['run_id'], work)
                 # The delivery is processed once, after the runs of this check (it holds every day).
                 outcome = importer.import_run(task_repository, Path(workspace.input_dir), run, files, settings, work,
                                               deliveries.append)
             except Exception as exc:  # noqa: BLE001 - recorded, tried again on the next check
-                task_repository.try_add_log('Logs RCA', 'logs_rca_import_failed', json.dumps({'run_id': run['run_id'], 'error': str(exc)}))
+                task_repository.try_add_log('RadioLogs RCA', 'radiologs_rca_import_failed', json.dumps({'run_id': run['run_id'], 'error': str(exc)}))
                 state['error'] = f'Run {run["run_id"]}: {exc}'
                 break
-            logs_rca_settings.record_import(task_repository, outcome)
-            task_repository.try_add_log('Logs RCA', 'logs_rca_import', json.dumps(outcome, ensure_ascii=False))
+            radiologs_rca_settings.record_import(task_repository, outcome)
+            task_repository.try_add_log('RadioLogs RCA', 'radiologs_rca_import', json.dumps(outcome, ensure_ascii=False))
             count += 1
         if deliveries:
-            logs_rca_register_layer3(task_repository, deliveries[-1])
+            radiologs_rca_register_layer3(task_repository, deliveries[-1])
     return count
 
 
-def import_logs_rca_runs(workspace_ids: set[str] | None = None) -> dict[str, int]:
-    """Import the new runs into each workspace whose Logs RCA is not off (or those given). Returns the runs imported per
+def import_radiologs_rca_runs(workspace_ids: set[str] | None = None) -> dict[str, int]:
+    """Import the new runs into each workspace whose RadioLogs RCA is not off (or those given). Returns the runs imported per
     workspace; the problem of a workspace is kept for its page and does not stop the others."""
-    logs_rca_migrate()
+    radiologs_rca_migrate()
     done: dict[str, int] = {}
-    for workspace, task_repository in logs_rca_workspaces():
+    for workspace, task_repository in radiologs_rca_workspaces():
         if workspace_ids is not None and workspace.id not in workspace_ids:
             continue
         try:
-            count = import_logs_rca_workspace(workspace, task_repository)
+            count = import_radiologs_rca_workspace(workspace, task_repository)
         except Exception as exc:  # noqa: BLE001 - shown on its page, tried again on the next check
-            logs_rca_workspace_state(workspace.id).update(error=str(exc), checked_at=logs_rca_now())
-            task_repository.try_add_log('Logs RCA', 'logs_rca_failed', json.dumps({'error': str(exc)}))
+            radiologs_rca_workspace_state(workspace.id).update(error=str(exc), checked_at=radiologs_rca_now())
+            task_repository.try_add_log('RadioLogs RCA', 'radiologs_rca_failed', json.dumps({'error': str(exc)}))
             continue
         if count:
             done[workspace.id] = count
     return done
 
 
-def logs_rca_download_password(task_repository: Repository, settings: dict[str, Any]) -> str:
+def radiologs_rca_download_password(task_repository: Repository, settings: dict[str, Any]) -> str:
     """The password of the download server saved in the workspace (each workspace keeps its own)."""
-    from src.modules.logs_rca_integration import settings as logs_rca_settings
+    from src.modules.radiologs_rca_integration import settings as radiologs_rca_settings
 
-    return logs_rca_settings.workspace_password(task_repository, application_config_dir, 'download')
+    return radiologs_rca_settings.workspace_password(task_repository, application_config_dir, 'download')
 
 
-def logs_rca_export_cdrs(workspace: Any, task_repository: Repository, settings: dict[str, Any],
+def radiologs_rca_export_cdrs(workspace: Any, task_repository: Repository, settings: dict[str, Any],
                          paths: dict[str, Path]) -> dict[str, int]:
     """The failed calls of the CDRs of the workspace (its chosen campaigns), for its pipeline on this server."""
-    from src.modules.logs_rca_integration import cdr_export
+    from src.modules.radiologs_rca_integration import cdr_export
 
     counts = cdr_export.export(paths['cdr'], [(task_repository, settings['campaigns'])])
-    logs_rca_workspace_state(workspace.id)['cdr'] = {**counts, 'at': logs_rca_now()}
+    radiologs_rca_workspace_state(workspace.id)['cdr'] = {**counts, 'at': radiologs_rca_now()}
     return counts
 
 
-def _logs_rca_due(state: dict[str, Any], settings: dict[str, Any], now: datetime) -> bool:
+def _radiologs_rca_due(state: dict[str, Any], settings: dict[str, Any], now: datetime) -> bool:
     """Whether the pipeline of a workspace runs now (watch: every check; nightly: once a day at its time)."""
     schedule = settings['schedule']
     if schedule['mode'] == 'watch':
@@ -26238,103 +26247,103 @@ def _logs_rca_due(state: dict[str, Any], settings: dict[str, Any], now: datetime
     return False
 
 
-def logs_rca_run_day(engine: dict[str, Any], workspace: Any, task_repository: Repository, settings: dict[str, Any]) -> bool:
+def radiologs_rca_run_day(engine: dict[str, Any], workspace: Any, task_repository: Repository, settings: dict[str, Any]) -> bool:
     """One turn of a workspace: its pipeline processes at most one day. The days that failed are processed again once
     a day (those that failed before the first turn of the day). Returns whether a day was processed."""
-    from src.modules.logs_rca_integration import local_runner
+    from src.modules.radiologs_rca_integration import local_runner
 
     paths = local_runner.folders(application_data_dir, engine, workspace.id)
-    state = logs_rca_workspace_state(workspace.id)
+    state = radiologs_rca_workspace_state(workspace.id)
     today = datetime.now().strftime('%Y-%m-%d')
     if state['retry'][0] != today:
-        state['retry'] = [today, logs_rca_now()]
+        state['retry'] = [today, radiologs_rca_now()]
     rules_file = local_runner.write_rules_file(task_repository, application_config_dir, paths['work'])
     before = local_runner.status(paths)['state'].get('last_run')
-    LOGS_RCA_STATE['busy'] = f'{workspace.name}: running the pipeline (one day)'
+    RADIOLOGS_RCA_STATE['busy'] = f'{workspace.name}: running the pipeline (one day)'
     outcome = local_runner.run(paths, settings, int(settings['poll_minutes']), rules_file,
-                               logs_rca_download_password(task_repository, settings),
+                               radiologs_rca_download_password(task_repository, settings),
                                '--once', '--max-days', '1', '--retry-failed-before', state['retry'][1])
-    state['last_run'] = {**outcome, 'finished_at': logs_rca_now()}
+    state['last_run'] = {**outcome, 'finished_at': radiologs_rca_now()}
     if outcome.get('busy'):
         return False
     return local_runner.status(paths)['state'].get('last_run') != before
 
 
-def logs_rca_cycle(requested: dict[str, str] | None = None, due_ids: set[str] | None = None) -> None:
-    """One check of Logs RCA. The workspaces whose pipeline runs on this server and is due (or asked for with Run Now)
+def radiologs_rca_cycle(requested: dict[str, str] | None = None, due_ids: set[str] | None = None) -> None:
+    """One check of RadioLogs RCA. The workspaces whose pipeline runs on this server and is due (or asked for with Run Now)
     take turns, one day each, until none has a day left, each importing its runs after its turn; then the new runs of
     every workspace that is not off are imported. ``requested``: only these workspaces (id → 'run' or 'import');
     ``due_ids``: only these workspaces, as their schedule says (those whose check interval has passed)."""
-    from src.modules.logs_rca_integration import local_runner
-    from src.modules.logs_rca_integration import settings as logs_rca_settings
+    from src.modules.radiologs_rca_integration import local_runner
+    from src.modules.radiologs_rca_integration import settings as radiologs_rca_settings
 
-    logs_rca_migrate()
-    engine = logs_rca_settings.stored(repository)
-    with LOGS_RCA_LOCK:
+    radiologs_rca_migrate()
+    engine = radiologs_rca_settings.stored(repository)
+    with RADIOLOGS_RCA_LOCK:
         try:
             entries = []
-            for workspace, task_repository in logs_rca_workspaces():
+            for workspace, task_repository in radiologs_rca_workspaces():
                 if requested is not None and workspace.id not in requested:
                     continue
                 if due_ids is not None and workspace.id not in due_ids:
                     continue
                 # (A deployment waiting for the day running to end: no new day starts meanwhile.)
-                if float(LOGS_RCA_STATE.get('drain_until') or 0) > time_module.time():
+                if float(RADIOLOGS_RCA_STATE.get('drain_until') or 0) > time_module.time():
                     continue
-                settings = logs_rca_settings.workspace_settings(task_repository)
+                settings = radiologs_rca_settings.workspace_settings(task_repository)
                 if settings['mode'] != 'off':
                     entries.append((workspace, task_repository, settings))
             now = datetime.now()
             turns = []
             for workspace, task_repository, settings in entries:
-                state = logs_rca_workspace_state(workspace.id)
+                state = radiologs_rca_workspace_state(workspace.id)
                 if settings['mode'] != 'local':
                     continue
                 asked = requested is not None and requested.get(workspace.id) == 'run'
-                if not asked and (requested is not None or not _logs_rca_due(state, settings, now)):
+                if not asked and (requested is not None or not _radiologs_rca_due(state, settings, now)):
                     continue
-                LOGS_RCA_STATE['busy'] = f'{workspace.name}: exporting the failed calls of the CDRs'
+                RADIOLOGS_RCA_STATE['busy'] = f'{workspace.name}: exporting the failed calls of the CDRs'
                 try:
-                    logs_rca_export_cdrs(workspace, task_repository, settings,
+                    radiologs_rca_export_cdrs(workspace, task_repository, settings,
                                          local_runner.folders(application_data_dir, engine, workspace.id))
                 except Exception as exc:  # noqa: BLE001 - shown on its page, tried again on the next check
                     state['error'] = f'CDR export: {exc}'
-                    task_repository.try_add_log('Logs RCA', 'logs_rca_failed', json.dumps({'error': state['error']}))
+                    task_repository.try_add_log('RadioLogs RCA', 'radiologs_rca_failed', json.dumps({'error': state['error']}))
                     continue
                 turns.append((workspace, task_repository, settings))
             # (A deployment waiting for the day running to end: no next day starts.)
-            while turns and not LOGS_RCA_STOP.is_set() and float(LOGS_RCA_STATE.get('drain_until') or 0) <= time_module.time():
+            while turns and not RADIOLOGS_RCA_STOP.is_set() and float(RADIOLOGS_RCA_STATE.get('drain_until') or 0) <= time_module.time():
                 again = []
                 for workspace, task_repository, settings in turns:
                     try:
-                        processed = logs_rca_run_day(engine, workspace, task_repository, settings)
+                        processed = radiologs_rca_run_day(engine, workspace, task_repository, settings)
                     except Exception as exc:  # noqa: BLE001 - shown on its page, tried again on the next check
-                        logs_rca_workspace_state(workspace.id)['error'] = str(exc)
-                        task_repository.try_add_log('Logs RCA', 'logs_rca_failed', json.dumps({'error': str(exc)}))
+                        radiologs_rca_workspace_state(workspace.id)['error'] = str(exc)
+                        task_repository.try_add_log('RadioLogs RCA', 'radiologs_rca_failed', json.dumps({'error': str(exc)}))
                         processed = False
-                    LOGS_RCA_STATE['busy'] = f'{workspace.name}: importing new runs'
-                    import_logs_rca_runs({workspace.id})
+                    RADIOLOGS_RCA_STATE['busy'] = f'{workspace.name}: importing new runs'
+                    import_radiologs_rca_runs({workspace.id})
                     if processed:
                         again.append((workspace, task_repository, settings))
                 turns = again
-            LOGS_RCA_STATE['busy'] = 'Importing new runs'
-            import_logs_rca_runs({workspace.id for workspace, _repository, _settings in entries})
-            LOGS_RCA_STATE['checked_at'] = logs_rca_now()
+            RADIOLOGS_RCA_STATE['busy'] = 'Importing new runs'
+            import_radiologs_rca_runs({workspace.id for workspace, _repository, _settings in entries})
+            RADIOLOGS_RCA_STATE['checked_at'] = radiologs_rca_now()
         finally:
-            LOGS_RCA_STATE['busy'] = ''
+            RADIOLOGS_RCA_STATE['busy'] = ''
 
 
-def logs_rca_loop(stop_event: Event) -> None:
-    """For each workspace whose Logs RCA is not off, every N minutes of its own (Workspace Config → Logs RCA): its
+def radiologs_rca_loop(stop_event: Event) -> None:
+    """For each workspace whose RadioLogs RCA is not off, every N minutes of its own (Workspace Config → RadioLogs RCA): its
     pipeline on this server when due and the import of its new runs; at once when its Run Now or Import Now is pressed."""
     from src.modules.core.idle_work import lower_thread_priority
-    from src.modules.logs_rca_integration import settings as logs_rca_settings
+    from src.modules.radiologs_rca_integration import settings as radiologs_rca_settings
 
     # (The pipeline it starts runs below the requests of the users, as every background work.)
     lower_thread_priority()
     while not stop_event.is_set():
         try:
-            requests = LOGS_RCA_STATE['requests']
+            requests = RADIOLOGS_RCA_STATE['requests']
             now = time_module.time()
             if requests:
                 asked: dict[str, str] = {}
@@ -26342,148 +26351,148 @@ def logs_rca_loop(stop_event: Event) -> None:
                     if asked.get(workspace_id) != 'run':
                         asked[workspace_id] = action
                 requests.clear()
-                logs_rca_cycle(asked)
+                radiologs_rca_cycle(asked)
             else:
                 due = set()
-                for workspace, task_repository in logs_rca_workspaces():
-                    settings = logs_rca_settings.workspace_settings(task_repository)
-                    state = logs_rca_workspace_state(workspace.id)
+                for workspace, task_repository in radiologs_rca_workspaces():
+                    settings = radiologs_rca_settings.workspace_settings(task_repository)
+                    state = radiologs_rca_workspace_state(workspace.id)
                     if settings['mode'] != 'off' and now >= float(state.get('next_check') or 0):
                         state['next_check'] = now + int(settings['poll_minutes']) * 60
                         due.add(workspace.id)
                 if due:
-                    logs_rca_cycle(due_ids=due)
+                    radiologs_rca_cycle(due_ids=due)
         except Exception:  # noqa: BLE001 - the loop keeps going
             pass
-        LOGS_RCA_WAKE.wait(30)
-        LOGS_RCA_WAKE.clear()
+        RADIOLOGS_RCA_WAKE.wait(30)
+        RADIOLOGS_RCA_WAKE.clear()
 
 
-def logs_rca_package_version() -> str:
-    from src.modules.logs_rca_integration import local_runner
+def radiologs_rca_package_version() -> str:
+    from src.modules.radiologs_rca_integration import local_runner
     try:
-        return (local_runner.PACKAGE_DIR / 'logs_rca' / 'VERSION').read_text(encoding='utf-8').strip()
+        return (local_runner.PACKAGE_DIR / 'radiologs_rca' / 'VERSION').read_text(encoding='utf-8').strip()
     except OSError:
         return ''
 
 
-def logs_rca_form(form: Any) -> dict[str, Any]:
+def radiologs_rca_form(form: Any) -> dict[str, Any]:
     return {key: form.get(key) for key in form.keys()}
 
 
-def workspace_logs_rca_redirect(query: dict[str, str]) -> RedirectResponse:
-    return RedirectResponse('/workspace-config?' + urlencode(query) + '#logs-rca', status_code=status.HTTP_303_SEE_OTHER)
+def workspace_radiologs_rca_redirect(query: dict[str, str]) -> RedirectResponse:
+    return RedirectResponse('/workspace-config?' + urlencode(query) + '#radiologs-rca', status_code=status.HTTP_303_SEE_OTHER)
 
 
-@app.post('/workspace-config/logs-rca/save')
-async def save_workspace_logs_rca(request: Request, user: SessionUser = Depends(admin_user)) -> RedirectResponse:
-    """The Logs RCA of the active workspace: its source, download server, schedule, campaigns and inputs (admins)."""
-    from src.modules.logs_rca_integration import settings as logs_rca_settings
+@app.post('/workspace-config/radiologs-rca/save')
+async def save_workspace_radiologs_rca(request: Request, user: SessionUser = Depends(admin_user)) -> RedirectResponse:
+    """The RadioLogs RCA of the active workspace: its source, download server, schedule, campaigns and inputs (admins)."""
+    from src.modules.radiologs_rca_integration import settings as radiologs_rca_settings
 
     if not active_workspace:
-        return workspace_logs_rca_redirect({'logs_rca_error': 'Open a workspace first.'})
-    logs_rca_migrate()
+        return workspace_radiologs_rca_redirect({'radiologs_rca_error': 'Open a workspace first.'})
+    radiologs_rca_migrate()
     try:
-        changes = logs_rca_settings.save_workspace_settings(repository, application_config_dir, logs_rca_form(await request.form()))
+        changes = radiologs_rca_settings.save_workspace_settings(repository, application_config_dir, radiologs_rca_form(await request.form()))
     except ValueError as exc:
-        return workspace_logs_rca_redirect({'logs_rca_error': str(exc)})
-    repository.try_add_log(user.username, 'save_workspace_logs_rca',
+        return workspace_radiologs_rca_redirect({'radiologs_rca_error': str(exc)})
+    repository.try_add_log(user.username, 'save_workspace_radiologs_rca',
                            json.dumps({'workspace': active_workspace.name, 'changes': changes}, ensure_ascii=False, default=str))
-    if logs_rca_settings.workspace_settings(repository)['mode'] != 'off':
-        LOGS_RCA_STATE['requests'].add(('import', active_workspace.id))
-        LOGS_RCA_WAKE.set()
-    return workspace_logs_rca_redirect({'logs_rca_notice': 'Logs RCA of this workspace saved.'})
+    if radiologs_rca_settings.workspace_settings(repository)['mode'] != 'off':
+        RADIOLOGS_RCA_STATE['requests'].add(('import', active_workspace.id))
+        RADIOLOGS_RCA_WAKE.set()
+    return workspace_radiologs_rca_redirect({'radiologs_rca_notice': 'RadioLogs RCA of this workspace saved.'})
 
 
-@app.post('/workspace-config/logs-rca/rules')
-async def save_workspace_logs_rca_rules(request: Request, user: SessionUser = Depends(admin_user)) -> RedirectResponse:
-    """The RCA rules (thresholds of logs_rca_config.json) the pipeline of this server uses for the active workspace."""
-    from src.modules.logs_rca_integration import local_runner
+@app.post('/workspace-config/radiologs-rca/rules')
+async def save_workspace_radiologs_rca_rules(request: Request, user: SessionUser = Depends(admin_user)) -> RedirectResponse:
+    """The RCA rules (thresholds of radiologs_rca_config.json) the pipeline of this server uses for the active workspace."""
+    from src.modules.radiologs_rca_integration import local_runner
 
     if not active_workspace:
-        return workspace_logs_rca_redirect({'logs_rca_error': 'Open a workspace first.'})
+        return workspace_radiologs_rca_redirect({'radiologs_rca_error': 'Open a workspace first.'})
     try:
-        changes = local_runner.save_rules(repository, application_config_dir, logs_rca_form(await request.form()))
+        changes = local_runner.save_rules(repository, application_config_dir, radiologs_rca_form(await request.form()))
     except ValueError as exc:
-        return workspace_logs_rca_redirect({'logs_rca_error': str(exc)})
-    repository.try_add_log(user.username, 'save_logs_rca_rules',
+        return workspace_radiologs_rca_redirect({'radiologs_rca_error': str(exc)})
+    repository.try_add_log(user.username, 'save_radiologs_rca_rules',
                            json.dumps({'workspace': active_workspace.name, 'changes': changes}, ensure_ascii=False))
     notice = (f'RCA rules saved ({len(changes)} changed): the days are processed again with them at the next run.'
               if changes else 'RCA rules unchanged.')
-    return workspace_logs_rca_redirect({'logs_rca_notice': notice})
+    return workspace_radiologs_rca_redirect({'radiologs_rca_notice': notice})
 
 
-@app.post('/workspace-config/logs-rca/test')
-def test_workspace_logs_rca(user: SessionUser = Depends(admin_user)) -> JSONResponse:
+@app.post('/workspace-config/radiologs-rca/test')
+def test_workspace_radiologs_rca(user: SessionUser = Depends(admin_user)) -> JSONResponse:
     """The connection to the database of the runs (remote) or the checks of the pipeline of this server (local), with
     the saved settings of the active workspace."""
-    from src.modules.logs_rca_integration import local_runner, sources
-    from src.modules.logs_rca_integration import settings as logs_rca_settings
+    from src.modules.radiologs_rca_integration import local_runner, sources
+    from src.modules.radiologs_rca_integration import settings as radiologs_rca_settings
 
     if not active_workspace:
         return JSONResponse({'ok': False, 'text': 'Open a workspace first.'})
-    settings = logs_rca_settings.workspace_settings(repository)
+    settings = radiologs_rca_settings.workspace_settings(repository)
     try:
         if settings['mode'] == 'remote':
-            text = sources.database_check(settings['remote'], logs_rca_settings.workspace_password(
+            text = sources.database_check(settings['remote'], radiologs_rca_settings.workspace_password(
                 repository, application_config_dir, 'remote'))
             return JSONResponse({'ok': True, 'text': text})
         if settings['mode'] == 'local':
-            engine = logs_rca_settings.stored(repository)
+            engine = radiologs_rca_settings.stored(repository)
             paths = local_runner.folders(application_data_dir, engine, active_workspace.id)
             rules_file = local_runner.write_rules_file(repository, application_config_dir, paths['work'])
             result = local_runner.run(paths, settings, int(settings['poll_minutes']), rules_file,
-                                      logs_rca_download_password(repository, settings), '--check', timeout_s=180)
+                                      radiologs_rca_download_password(repository, settings), '--check', timeout_s=180)
             lines = [line for line in result['output'].splitlines() if line.startswith(('OK', 'PROBLEM', 'NOTE'))]
             return JSONResponse({'ok': result['code'] == 0, 'text': '\n'.join(lines) or result['output']})
-        return JSONResponse({'ok': False, 'text': 'Logs RCA is off in this workspace.'})
+        return JSONResponse({'ok': False, 'text': 'RadioLogs RCA is off in this workspace.'})
     except Exception as exc:  # noqa: BLE001
         return JSONResponse({'ok': False, 'text': str(exc)})
 
 
-@app.post('/workspace-config/logs-rca/run')
-def run_workspace_logs_rca(action: str = Form('run'), user: SessionUser = Depends(admin_user)) -> RedirectResponse:
+@app.post('/workspace-config/radiologs-rca/run')
+def run_workspace_radiologs_rca(action: str = Form('run'), user: SessionUser = Depends(admin_user)) -> RedirectResponse:
     """Run Now: the pipeline of this server for the active workspace, then the import, in the background."""
     if not active_workspace:
-        return workspace_logs_rca_redirect({'logs_rca_error': 'Open a workspace first.'})
-    LOGS_RCA_STATE['requests'].add(('run', active_workspace.id))
-    LOGS_RCA_WAKE.set()
-    repository.try_add_log(user.username, 'logs_rca_requested', json.dumps({'action': 'run', 'workspace': active_workspace.name}))
-    return workspace_logs_rca_redirect({'logs_rca_notice': 'The pipeline runs now in the background (one day at a time, '
+        return workspace_radiologs_rca_redirect({'radiologs_rca_error': 'Open a workspace first.'})
+    RADIOLOGS_RCA_STATE['requests'].add(('run', active_workspace.id))
+    RADIOLOGS_RCA_WAKE.set()
+    repository.try_add_log(user.username, 'radiologs_rca_requested', json.dumps({'action': 'run', 'workspace': active_workspace.name}))
+    return workspace_radiologs_rca_redirect({'radiologs_rca_notice': 'The pipeline runs now in the background (one day at a time, '
                                                            'taking turns with the other workspaces); each run is imported when it ends.'})
 
 
-@app.post('/workspace-config/logs-rca/days')
-async def workspace_logs_rca_days(request: Request, user: SessionUser = Depends(admin_user)) -> RedirectResponse:
-    """Days chosen in the table of Logs RCA of the active workspace: Delete Imported Data (their Logs RCA results and
+@app.post('/workspace-config/radiologs-rca/days')
+async def workspace_radiologs_rca_days(request: Request, user: SessionUser = Depends(admin_user)) -> RedirectResponse:
+    """Days chosen in the table of RadioLogs RCA of the active workspace: Delete Imported Data (their RadioLogs RCA results and
     Layer3 Logs taken out, not imported again by themselves) or Process & Import Again (their latest run imported again,
     or, without one, the pipeline of this server downloads and processes them again and imports them)."""
-    from src.modules.logs_rca_integration import importer, local_runner
-    from src.modules.logs_rca_integration import settings as logs_rca_settings
+    from src.modules.radiologs_rca_integration import importer, local_runner
+    from src.modules.radiologs_rca_integration import settings as radiologs_rca_settings
 
     if not active_workspace:
-        return workspace_logs_rca_redirect({'logs_rca_error': 'Open a workspace first.'})
+        return workspace_radiologs_rca_redirect({'radiologs_rca_error': 'Open a workspace first.'})
     form = await request.form()
     action = str(form.get('action') or '')
     days = sorted({str(day) for day in form.getlist('days') if re.fullmatch(r'\d{4}-\d{2}-\d{2}', str(day))})
     if not days or action not in ('delete', 'again'):
-        return workspace_logs_rca_redirect({'logs_rca_error': 'Choose one or more days first.'})
+        return workspace_radiologs_rca_redirect({'radiologs_rca_error': 'Choose one or more days first.'})
     workspace = active_workspace
-    settings = logs_rca_settings.workspace_settings(repository)
-    runs = logs_rca_settings.imported_runs(repository)
+    settings = radiologs_rca_settings.workspace_settings(repository)
+    runs = radiologs_rca_settings.imported_runs(repository)
     chosen = set(days)
     try:
         if action == 'delete':
-            with LOGS_RCA_IMPORT_LOCK:
+            with RADIOLOGS_RCA_IMPORT_LOCK:
                 touched = [run for run in runs if set(run.get('days') or []) & chosen and run.get('status') != 'deleted']
                 outcome = importer.delete_days(repository, Path(workspace.input_dir), days, touched,
-                                               lambda delivery: logs_rca_register_layer3(repository, delivery), user.username)
-                logs_rca_settings.set_runs(repository, {run['run_id'] for run in touched if set(run.get('days') or []) <= chosen}, 'deleted')
+                                               lambda delivery: radiologs_rca_register_layer3(repository, delivery), user.username)
+                radiologs_rca_settings.set_runs(repository, {run['run_id'] for run in touched if set(run.get('days') or []) <= chosen}, 'deleted')
             if settings['mode'] == 'local':
                 # The pipeline leaves them alone (no retry of a failed day, no new run) until Process & Import Again.
-                local_runner.set_days(local_runner.folders(application_data_dir, logs_rca_settings.stored(repository), workspace.id),
+                local_runner.set_days(local_runner.folders(application_data_dir, radiologs_rca_settings.stored(repository), workspace.id),
                                       days, 'deleted', 'Deleted by hand.')
-            notice = (f'Imported data of {len(days)} day(s) deleted: {outcome["rca_rows"]} Logs RCA results and '
+            notice = (f'Imported data of {len(days)} day(s) deleted: {outcome["rca_rows"]} RadioLogs RCA results and '
                       f'{outcome["layer3_rows"]} Layer3 Logs rows.')
         else:
             # One action, whatever the day went through: a day with a result of the pipeline (imported, deleted) gets
@@ -26496,14 +26505,14 @@ async def workspace_logs_rca_days(request: Request, user: SessionUser = Depends(
             again = [day for day in days if day in latest]
             process = [day for day in days if day not in latest]
             local = settings['mode'] == 'local'
-            paths = local_runner.folders(application_data_dir, logs_rca_settings.stored(repository), workspace.id) if local else None
+            paths = local_runner.folders(application_data_dir, radiologs_rca_settings.stored(repository), workspace.id) if local else None
             parts = []
             if again:
-                logs_rca_settings.set_runs(repository, {latest[day] for day in again}, None)
+                radiologs_rca_settings.set_runs(repository, {latest[day] for day in again}, None)
                 if local:
                     local_runner.set_days(paths, again, 'done', '')
-                done = import_logs_rca_runs({workspace.id})
-                error = logs_rca_workspace_state(workspace.id).get('error')
+                done = import_radiologs_rca_runs({workspace.id})
+                error = radiologs_rca_workspace_state(workspace.id).get('error')
                 if error:
                     raise RuntimeError(error)
                 parts.append(f'{len(again)} day(s) imported again ({done.get(workspace.id, 0)} run(s))')
@@ -26512,81 +26521,81 @@ async def workspace_logs_rca_days(request: Request, user: SessionUser = Depends(
                     parts.append(f'{len(process)} day(s) have no run on the remote server yet')
                 else:
                     count = local_runner.request_days(paths, process)
-                    LOGS_RCA_STATE['requests'].add(('run', workspace.id))
-                    LOGS_RCA_WAKE.set()
+                    RADIOLOGS_RCA_STATE['requests'].add(('run', workspace.id))
+                    RADIOLOGS_RCA_WAKE.set()
                     parts.append(f'{count} day(s) downloaded and processed again now, one at a time, each imported when it ends')
             notice = '; '.join(parts) + '.'
     except Exception as exc:  # noqa: BLE001 - shown on the page
-        repository.try_add_log(user.username, 'logs_rca_days_failed', json.dumps({'action': action, 'days': days, 'error': str(exc)}))
-        return workspace_logs_rca_redirect({'logs_rca_error': f'{action.title()} failed: {exc}'})
-    repository.try_add_log(user.username, f'logs_rca_days_{action}', json.dumps({'workspace': workspace.name, 'days': days}))
-    return workspace_logs_rca_redirect({'logs_rca_notice': notice})
+        repository.try_add_log(user.username, 'radiologs_rca_days_failed', json.dumps({'action': action, 'days': days, 'error': str(exc)}))
+        return workspace_radiologs_rca_redirect({'radiologs_rca_error': f'{action.title()} failed: {exc}'})
+    repository.try_add_log(user.username, f'radiologs_rca_days_{action}', json.dumps({'workspace': workspace.name, 'days': days}))
+    return workspace_radiologs_rca_redirect({'radiologs_rca_notice': notice})
 
 
-@app.post('/workspace-config/logs-rca/import')
-def import_workspace_logs_rca(user: SessionUser = Depends(admin_user)) -> RedirectResponse:
+@app.post('/workspace-config/radiologs-rca/import')
+def import_workspace_radiologs_rca(user: SessionUser = Depends(admin_user)) -> RedirectResponse:
     """Import New Runs Now: the complete runs of the source of the active workspace not imported yet."""
     if not active_workspace:
-        return workspace_logs_rca_redirect({'logs_rca_error': 'Open a workspace first.'})
-    done = import_logs_rca_runs({active_workspace.id})
-    error = logs_rca_workspace_state(active_workspace.id).get('error')
-    query = {'logs_rca_error': f'Import failed: {error}'} if error else {
-        'logs_rca_notice': f'{done.get(active_workspace.id, 0)} new Logs RCA runs imported.'}
-    repository.try_add_log(user.username, 'logs_rca_import_now', json.dumps({'workspace': active_workspace.name, **query}, ensure_ascii=False))
-    return workspace_logs_rca_redirect(query)
+        return workspace_radiologs_rca_redirect({'radiologs_rca_error': 'Open a workspace first.'})
+    done = import_radiologs_rca_runs({active_workspace.id})
+    error = radiologs_rca_workspace_state(active_workspace.id).get('error')
+    query = {'radiologs_rca_error': f'Import failed: {error}'} if error else {
+        'radiologs_rca_notice': f'{done.get(active_workspace.id, 0)} new RadioLogs RCA runs imported.'}
+    repository.try_add_log(user.username, 'radiologs_rca_import_now', json.dumps({'workspace': active_workspace.name, **query}, ensure_ascii=False))
+    return workspace_radiologs_rca_redirect(query)
 
 
-@app.get('/workspace-config/logs-rca/overview', response_class=HTMLResponse)
-def workspace_logs_rca_overview(request: Request, user: SessionUser = Depends(admin_user)) -> HTMLResponse:
-    """The days of Logs RCA of the active workspace at a glance, fetched again by Workspace Config every few seconds."""
-    from src.modules.logs_rca_integration import local_runner, overview
-    from src.modules.logs_rca_integration import settings as logs_rca_settings
+@app.get('/workspace-config/radiologs-rca/overview', response_class=HTMLResponse)
+def workspace_radiologs_rca_overview(request: Request, user: SessionUser = Depends(admin_user)) -> HTMLResponse:
+    """The days of RadioLogs RCA of the active workspace at a glance, fetched again by Workspace Config every few seconds."""
+    from src.modules.radiologs_rca_integration import local_runner, overview
+    from src.modules.radiologs_rca_integration import settings as radiologs_rca_settings
 
     if not active_workspace:
         return HTMLResponse('')
-    view = logs_rca_settings.workspace_settings(repository)
-    paths = local_runner.folders(application_data_dir, logs_rca_settings.stored(repository), active_workspace.id)
+    view = radiologs_rca_settings.workspace_settings(repository)
+    paths = local_runner.folders(application_data_dir, radiologs_rca_settings.stored(repository), active_workspace.id)
     local_status = local_runner.status(paths) if view['mode'] == 'local' else {}
-    data = overview.days(local_status, logs_rca_settings.imported_runs(repository))
-    response = templates.TemplateResponse(request, 'logs_rca_overview.html', {'workspace_logs_rca_overview': data})
+    data = overview.days(local_status, radiologs_rca_settings.imported_runs(repository))
+    response = templates.TemplateResponse(request, 'radiologs_rca_overview.html', {'workspace_radiologs_rca_overview': data})
     response.headers['Cache-Control'] = 'no-store'
     return response
 
 
-def workspace_logs_rca_context(request: Request) -> dict[str, Any]:
-    """Workspace Config → Logs RCA of the active workspace (shown to admins and super-admins only)."""
-    from src.modules.logs_rca_integration import local_runner, sources
-    from src.modules.logs_rca_integration import settings as logs_rca_settings
+def workspace_radiologs_rca_context(request: Request) -> dict[str, Any]:
+    """Workspace Config → RadioLogs RCA of the active workspace (shown to admins and super-admins only)."""
+    from src.modules.radiologs_rca_integration import local_runner, sources
+    from src.modules.radiologs_rca_integration import settings as radiologs_rca_settings
 
     if not active_workspace:
         return {}
-    logs_rca_migrate()
-    engine = logs_rca_settings.stored(repository)
-    view = logs_rca_settings.workspace_view(repository, application_config_dir)
+    radiologs_rca_migrate()
+    engine = radiologs_rca_settings.stored(repository)
+    view = radiologs_rca_settings.workspace_view(repository, application_config_dir)
     paths = local_runner.folders(application_data_dir, engine, active_workspace.id)
-    state = LOGS_RCA_STATE['workspaces'].get(active_workspace.id, {})
+    state = RADIOLOGS_RCA_STATE['workspaces'].get(active_workspace.id, {})
     source_runs: list[dict[str, Any]] = state.get('runs', [])
     if view['mode'] == 'local':
         try:
             source_runs = sources.folder_runs(paths['output'])[:30]
         except Exception:  # noqa: BLE001
             source_runs = []
-    from src.modules.logs_rca_integration import overview as logs_rca_overview
+    from src.modules.radiologs_rca_integration import overview as radiologs_rca_overview
 
     local_status = local_runner.status(paths) if view['mode'] == 'local' else {}
-    imported_runs = logs_rca_settings.imported_runs(repository)
-    return {'workspace_logs_rca': view,
-            'workspace_logs_rca_runs': imported_runs[:30],
-            'workspace_logs_rca_overview': logs_rca_overview.days(local_status, imported_runs),
-            'workspace_logs_rca_state': state,
-            'workspace_logs_rca_source_runs': source_runs,
-            'workspace_logs_rca_local': local_status,
-            'workspace_logs_rca_rules': local_runner.rules(local_runner.rules_config(repository, application_config_dir)),
-            'workspace_logs_rca_folder': str(paths['root']),
-            'logs_rca_busy': LOGS_RCA_STATE['busy'],
-            'logs_rca_package_version': logs_rca_package_version(),
-            'logs_rca_notice': request.query_params.get('logs_rca_notice') or None,
-            'logs_rca_error': request.query_params.get('logs_rca_error') or None}
+    imported_runs = radiologs_rca_settings.imported_runs(repository)
+    return {'workspace_radiologs_rca': view,
+            'workspace_radiologs_rca_runs': imported_runs[:30],
+            'workspace_radiologs_rca_overview': radiologs_rca_overview.days(local_status, imported_runs),
+            'workspace_radiologs_rca_state': state,
+            'workspace_radiologs_rca_source_runs': source_runs,
+            'workspace_radiologs_rca_local': local_status,
+            'workspace_radiologs_rca_rules': local_runner.rules(local_runner.rules_config(repository, application_config_dir)),
+            'workspace_radiologs_rca_folder': str(paths['root']),
+            'radiologs_rca_busy': RADIOLOGS_RCA_STATE['busy'],
+            'radiologs_rca_package_version': radiologs_rca_package_version(),
+            'radiologs_rca_notice': request.query_params.get('radiologs_rca_notice') or None,
+            'radiologs_rca_error': request.query_params.get('radiologs_rca_error') or None}
 
 
 @app.get('/application-config', response_class=HTMLResponse)
@@ -26728,7 +26737,7 @@ def smart_orchestrator_migrate() -> None:
         return
     SMART_ORCHESTRATOR_MIGRATION['done'] = True
     workspaces = []
-    for workspace, task_repository in logs_rca_workspaces():
+    for workspace, task_repository in radiologs_rca_workspaces():
         try:
             uses = any(str(row['dataset_kind'] or '') in {so_logs.KIND, so_exports.KIND} for row in task_repository.list_datasets())
         except sqlite3.Error:

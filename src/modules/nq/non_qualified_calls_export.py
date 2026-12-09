@@ -36,7 +36,7 @@ STATE_LABELS = {
 FLAG_LABELS = {'open_only': 'Open calls only', 'without_comments': 'Without comments'}
 GRANULARITY_LABELS = {'week': 'Week', 'month': 'Month', 'quarter': 'Quarter', 'year': 'Year'}
 # The RCA sources of the cells of the RCA → Selected Root Category table (the NetCheck RCA by its CDR name).
-RCA_MATCH_SOURCES = {'dta': 'DT Analyzer RCA', 'netcheck': 'NetCheck RCA', 'script': 'Logs RCA'}
+RCA_MATCH_SOURCES = {'dta': 'DT Analyzer RCA', 'netcheck': 'NetCheck RCA', 'script': 'RadioLogs RCA'}
 RASPBERRY = RGBColor(0xB0, 0x23, 0x4F)
 
 
@@ -317,7 +317,7 @@ REPORT_PANELS: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] = (
         ('types', 'Failure types of each service'), ('technology', 'Technology and classification'),
         ('serving', 'Serving Vendor and host network'), ('sites', 'Sites with the most Non-Qualified Calls'))),
     ('sources', 'Root Cause Sources', (('sources', 'The root cause sources compared'),)),
-    ('root', 'Root Cause Analysis', (('dta', 'DT Analyzer RCA'), ('netcheck', 'NetCheck RCA'), ('script', 'Logs RCA'),
+    ('root', 'Root Cause Analysis', (('dta', 'DT Analyzer RCA'), ('netcheck', 'NetCheck RCA'), ('script', 'RadioLogs RCA'),
                                      ('analysts', 'Analysts'))),
     ('lifecycle', 'Lifecycle & Phases', (('pipeline', 'NQ Call Status Pipeline'), ('phases', 'Phases'),
                                          ('times', 'Time in each status and most frequent moves'), ('stalled', 'Stalled open calls'))),

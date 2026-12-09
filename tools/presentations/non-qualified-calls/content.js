@@ -46,7 +46,7 @@ module.exports = {
       notes: 'Each call is followed through six sections: General, RCA, Failure Details, Analysis, Implementation and Planning. Its NQ Call Status follows the phases by the Status Rules or is set by hand.' },
     { id: 'rca', type: 'split', section: 'Root causes', footer: 'Root causes', kicker: 'Root cause analysis', title: 'Why it failed', visual: 'donut',
       points: [
-        { icon: 'TbHierarchy', title: 'Root Cause Sources', text: 'The DT Analyzer RCA, the NetCheck RCA, the Logs RCA and the analysts, side by side.', color: '#7C3AED' },
+        { icon: 'TbHierarchy', title: 'Root Cause Sources', text: 'The DT Analyzer RCA, the NetCheck RCA, the RadioLogs RCA and the analysts, side by side.', color: '#7C3AED' },
         { icon: 'TbChartPie', title: 'Root Cause Analysis', text: 'The calls by root domain, category and cause, with filters.' },
         { icon: 'TbSparkles', title: 'Recommendation', text: 'The sources that agree recommend the root cause of every call.' },
         { icon: 'TbListTree', title: 'Root Cause Catalog', text: 'One catalog of domains, categories and causes per workspace.' },

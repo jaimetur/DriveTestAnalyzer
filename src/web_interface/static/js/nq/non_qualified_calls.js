@@ -40,12 +40,12 @@
     consecutive_issue: 'Time-Window Issue', clustered_issue: 'Clustered Issue', state: 'Follow-up',
     rca_state: 'Root Cause',
     netcheck_domain: `Root Domain (${PROVIDER_RCA})`, netcheck_category: `Root Domain · Category (${PROVIDER_RCA})`,
-    netcheck_cause: `Root Domain · Cause (${PROVIDER_RCA})`, script_domain: 'Root Domain (Logs RCA)',
-    script_category: 'Root Domain · Category (Logs RCA)', script_cause: 'Root Domain · Cause (Logs RCA)',
+    netcheck_cause: `Root Domain · Cause (${PROVIDER_RCA})`, script_domain: 'Root Domain (RadioLogs RCA)',
+    script_category: 'Root Domain · Category (RadioLogs RCA)', script_cause: 'Root Domain · Cause (RadioLogs RCA)',
     dta_domain: 'Root Domain (DT Analyzer RCA)', dta_category: 'Root Domain · Category (DT Analyzer RCA)',
     dta_cause: 'Root Domain · Cause (DT Analyzer RCA)',
     dta_raw: 'Category · Cause (DT Analyzer RCA)', netcheck_raw: `Category · Cause (${PROVIDER_RCA})`,
-    script_raw: 'Category · Cause (Logs RCA)', rca_match: 'RCA → Selected Root Category',
+    script_raw: 'Category · Cause (RadioLogs RCA)', rca_match: 'RCA → Selected Root Category',
     version: 'CDR Version',
   };
   // How the CDRs see a call; "current" is the latest version with nothing to tell.
@@ -89,7 +89,7 @@
   // The status selects offer this value to give the status back to the Status Rules.
   const AUTO_STATUS = '__auto__';
   // Where a catalog field takes its value from, as a short tag.
-  const SOURCE_TAGS = {user: 'Analyst', tracking: 'Follow-up', cdr: 'CDR', rca: 'Logs RCA', dta: 'DT Analyzer RCA', derived: 'Derived'};
+  const SOURCE_TAGS = {user: 'Analyst', tracking: 'Follow-up', cdr: 'CDR', rca: 'RadioLogs RCA', dta: 'DT Analyzer RCA', derived: 'Derived'};
   const CONFIDENCE_LABELS = {high: 'High confidence', medium: 'Medium confidence', low: 'Low confidence'};
   // The sections whose first list field is a phase of the follow-up.
   const PHASE_SECTIONS = ['analysis', 'implementation', 'planning'];
@@ -359,7 +359,7 @@
   };
   const filterableFields = () => state.fields.filter(isFilterField);
   // Where the value of a field comes from (ticket #121), for the cards of the Filters panel and the label of each field
-  // of the call panel: the CDR, the DT Analyzer RCA, the RCA of the CDR (NetCheck), the Logs RCA, DT Analyzer (the
+  // of the call panel: the CDR, the DT Analyzer RCA, the RCA of the CDR (NetCheck), the RadioLogs RCA, DT Analyzer (the
   // Status Rules and the NQ Prioritization), or the analysts (also those the tool proposes or fills until they set them:
   // filling them is still their decision).
   const fieldOrigin = (field) => {
@@ -375,12 +375,12 @@
     return 'analyst';
   };
   const ORIGIN_LABELS = {
-    cdr: 'CDR', dta: 'DT Analyzer RCA', netcheck: PROVIDER_RCA, ericsson: 'Logs RCA', tool: 'DT Analyzer',
+    cdr: 'CDR', dta: 'DT Analyzer RCA', netcheck: PROVIDER_RCA, ericsson: 'RadioLogs RCA', tool: 'DT Analyzer',
     analyst: 'Analyst',
   };
   const ORIGIN_TITLES = {
     cdr: 'As it comes in the CDR', dta: 'Found by the DT Analyzer RCA', netcheck: `Found by the ${PROVIDER_RCA} (in the CDR)`,
-    ericsson: 'Found by the Logs RCA', tool: 'Filled by DT Analyzer: Status Rules and NQ Prioritization',
+    ericsson: 'Found by the RadioLogs RCA', tool: 'Filled by DT Analyzer: Status Rules and NQ Prioritization',
     analyst: 'Filled by the analysts',
   };
   // The source of a value in the call panel: a dot of its colour and its name in small text beside the name of the field.
@@ -490,7 +490,7 @@
     const hosts = Object.fromEntries([...root.querySelectorAll('[data-nq-filter-host]')].map((host) => [host.dataset.nqFilterHost, host]));
     const filterable = filterableFields();
     const added = [
-      // Under the name of its RCA a filter drops it from its own (Category A of the Logs RCA).
+      // Under the name of its RCA a filter drops it from its own (Category A of the RadioLogs RCA).
       ...filterable.map((field) => {
         const origin = fieldOrigin(field);
         const prefix = ['dta', 'netcheck', 'ericsson'].includes(origin) ? `${ORIGIN_LABELS[origin]} ` : '';
@@ -1827,9 +1827,9 @@
   const saveFieldValue = (call, key, value, control) => patchCall(call, {fields: {[key]: value}}, control,
     `${historyLabel(`field:${key}`)} updated.`);
   // A list or Yes / No field of the analysts is chosen in the row; the other fields are shown here and
-  // edited in the call; fields from the CDR, the Logs RCA or derived are read only.
+  // edited in the call; fields from the CDR, the RadioLogs RCA or derived are read only.
   // The cause columns of the RCA sources show, for a call whose source gives a category without a cause (most results
-  // of the Logs RCA), that category, marked as such.
+  // of the RadioLogs RCA), that category, marked as such.
   const CAUSE_FALLBACKS = {rca_suggested_cause: 'rca_suggested_category', netcheck_suggested_cause: 'netcheck_suggested_category'};
   // A value of the Prioritization Rule field (Final 3 · SA Voice · Medium impact) shown as what its step takes, then the
   // list of the step (Weekly for list 1, Final for list 2) and its number in tags of their own; the whole value on hover.
@@ -2770,11 +2770,11 @@
     return card;
   };
   // The root causes the panel counts: those the analysts chose, or what the DT Analyzer RCA, the NetCheck RCA or the
-  // Logs RCA gives each call on the catalog; a domain, domain·category or domain·cause filters the calls of
+  // RadioLogs RCA gives each call on the catalog; a domain, domain·category or domain·cause filters the calls of
   // that source.
   // The panel opens on its first tab, the DT Analyzer RCA.
   state.rootSource = 'dta';
-  const ROOT_SOURCE_NAMES = {analysts: 'the analysts', netcheck: `the ${PROVIDER_RCA}`, script: 'the Logs RCA',
+  const ROOT_SOURCE_NAMES = {analysts: 'the analysts', netcheck: `the ${PROVIDER_RCA}`, script: 'the RadioLogs RCA',
     dta: 'the DT Analyzer RCA'};
   const domainPair = (domain) => [state.rootSource === 'analysts' ? 'root_domain' : `${state.rootSource}_domain`,
     domain === NOT_CLASSIFIED ? state.unassigned : domain];
@@ -3320,7 +3320,7 @@
     return row;
   };
   // How the categories one RCA source maps to relate to the Root Categories the analysts selected.
-  const MATRIX_SOURCES = {dta: 'DT Analyzer RCA', netcheck: PROVIDER_RCA, script: 'Logs RCA'};
+  const MATRIX_SOURCES = {dta: 'DT Analyzer RCA', netcheck: PROVIDER_RCA, script: 'RadioLogs RCA'};
   const renderMatrix = (insights) => {
     const matrix = insights.confusion[state.matrixSource] || {rows: [], columns: [], cells: []};
     const tabs = $('nq-sources-matrix-tabs');
@@ -3382,10 +3382,10 @@
     const {coverage, agreement} = insights;
     const results = insights.rca_results || {};
     $('nq-sources-results').textContent = results.total
-      ? `${number(results.total)} Logs RCA results · ${number(results.matched)} match calls` : 'No Logs RCA results imported yet';
+      ? `${number(results.total)} RadioLogs RCA results · ${number(results.matched)} match calls` : 'No RadioLogs RCA results imported yet';
     const rate = (item) => (item.rate === null ? '—' : `${item.rate.toFixed(1)}%`);
     // Three lines: the calls each source covers, the analysts' choices and how each RCA agrees with them, and how each pair of
-    // RCAs agrees; the DT Analyzer RCA first, then the RCA of the CDR and the Logs RCA.
+    // RCAs agrees; the DT Analyzer RCA first, then the RCA of the CDR and the RadioLogs RCA.
     const line = (...cards) => {
       const row = node('div', undefined, 'nq-kpis');
       row.append(...cards);
@@ -3395,21 +3395,21 @@
       kpiCard('Calls', number(coverage.total), 'Selected Non-Qualified Calls', 'total'),
       kpiCard('DT Analyzer RCA', number(coverage.dta), `${percent(coverage.dta, coverage.total)} calculated from the data of the CDR`, 'dta'),
       kpiCard(PROVIDER_RCA, number(coverage.netcheck), `${percent(coverage.netcheck, coverage.total)} classified by ${PROVIDER_NAME}`, 'team'),
-      kpiCard('Logs RCA', number(coverage.script), `${percent(coverage.script, coverage.total)} have Logs RCA results`, 'attended'),
+      kpiCard('RadioLogs RCA', number(coverage.script), `${percent(coverage.script, coverage.total)} have RadioLogs RCA results`, 'attended'),
     ), line(
       kpiCard('Selected Cause', number(coverage.selected), `${percent(coverage.selected, coverage.total)} have a root category or cause`, 'closed'),
       kpiCard('Selected Cause ↔ DT Analyzer RCA', rate(agreement.selected_dta), `${number(agreement.selected_dta.agree)} of ${number(agreement.selected_dta.compared)} calls agree`, 'commented'),
       kpiCard(`Selected Cause ↔ ${PROVIDER_RCA}`, rate(agreement.selected_netcheck), `${number(agreement.selected_netcheck.agree)} of ${number(agreement.selected_netcheck.compared)} calls agree`, 'commented'),
-      kpiCard('Selected Cause ↔ Logs RCA', rate(agreement.selected_script), `${number(agreement.selected_script.agree)} of ${number(agreement.selected_script.compared)} calls agree`, 'commented'),
+      kpiCard('Selected Cause ↔ RadioLogs RCA', rate(agreement.selected_script), `${number(agreement.selected_script.agree)} of ${number(agreement.selected_script.compared)} calls agree`, 'commented'),
     ), line(
       kpiCard(`DT Analyzer RCA ↔ ${PROVIDER_RCA}`, rate(agreement.netcheck_dta), `${number(agreement.netcheck_dta.agree)} of ${number(agreement.netcheck_dta.compared)} calls agree`, 'open'),
-      kpiCard('DT Analyzer RCA ↔ Logs RCA', rate(agreement.script_dta), `${number(agreement.script_dta.agree)} of ${number(agreement.script_dta.compared)} calls agree`, 'open'),
-      kpiCard(`${PROVIDER_RCA} ↔ Logs RCA`, rate(agreement.netcheck_script), `${number(agreement.netcheck_script.agree)} of ${number(agreement.netcheck_script.compared)} calls agree`, 'open'),
+      kpiCard('DT Analyzer RCA ↔ RadioLogs RCA', rate(agreement.script_dta), `${number(agreement.script_dta.agree)} of ${number(agreement.script_dta.compared)} calls agree`, 'open'),
+      kpiCard(`${PROVIDER_RCA} ↔ RadioLogs RCA`, rate(agreement.netcheck_script), `${number(agreement.netcheck_script.agree)} of ${number(agreement.netcheck_script.compared)} calls agree`, 'open'),
     ));
     $('nq-sources-hierarchies').replaceChildren(
       hierarchyCard('DT Analyzer RCA → Root Cause', 'Root Category → Root Cause it finds from the data of the CDR; click to drill down', insights.hierarchies.dta, 'dta'),
       hierarchyCard(`${PROVIDER_RCA} → Root Cause`, 'Failure Category → Subcategory of the CDR; click to drill down', insights.hierarchies.netcheck, 'netcheck'),
-      hierarchyCard('Logs RCA → Root Cause', 'Suggested Category → Cause of the Logs RCA; click to drill down', insights.hierarchies.script, 'script'),
+      hierarchyCard('RadioLogs RCA → Root Cause', 'Suggested Category → Cause of the RadioLogs RCA; click to drill down', insights.hierarchies.script, 'script'),
       hierarchyCard('Selected Root Cause', 'Root Category → Root Cause the analysts chose; click to drill down', insights.hierarchies.selected, 'selected'),
     );
     // What each source proposes translated onto the Root Cause Catalog; a category shows the calls the source puts in it.
@@ -3432,11 +3432,11 @@
     $('nq-sources-catalog').replaceChildren(
       catalogCard('DT Analyzer RCA → Root Category', 'The Root Category it finds from the data of the CDR', 'dta', 'dta_category'),
       catalogCard(`${PROVIDER_RCA} → Root Category`, 'Its categories translated onto the Root Cause Catalog', 'netcheck', 'netcheck_category'),
-      catalogCard('Logs RCA → Root Category', 'Its categories translated onto the Root Cause Catalog', 'script', 'script_category'),
+      catalogCard('RadioLogs RCA → Root Category', 'Its categories translated onto the Root Cause Catalog', 'script', 'script_category'),
       catalogCard('Selected Root Category', 'The Root Category the analysts chose', 'selected', 'root_category'),
     );
     // The root domains of each source above its hierarchy: a domain shows the calls the source puts in it. The values of
-    // the NetCheck RCA or the Logs RCA that map onto no domain are Not classified, which their filters cannot tell
+    // the NetCheck RCA or the RadioLogs RCA that map onto no domain are Not classified, which their filters cannot tell
     // from the calls without values.
     const domainCard = (title, note, source, filter) => {
       const card = staticBars(title, (insights.domains[source] || []).map((item) => ({
@@ -3449,7 +3449,7 @@
     $('nq-sources-domains').replaceChildren(
       domainCard('DT Analyzer RCA → Root Domain', 'The root domain it finds from the data of the CDR', 'dta', 'dta_domain'),
       domainCard(`${PROVIDER_RCA} → Root Domain`, 'Its categories translated onto the root domains of the catalog', 'netcheck', 'netcheck_domain'),
-      domainCard('Logs RCA → Root Domain', 'Its categories translated onto the root domains of the catalog', 'script', 'script_domain'),
+      domainCard('RadioLogs RCA → Root Domain', 'Its categories translated onto the root domains of the catalog', 'script', 'script_domain'),
       domainCard('Selected Root Domain', 'The root domain of the category the analysts chose', 'selected', 'root_domain'),
     );
     renderMatrix(insights);
@@ -5420,7 +5420,7 @@
     control.setAttribute('aria-label', field.label);
     return control;
   };
-  // The evidence of an RCA source (Logs RCA, DT Analyzer RCA): a line each, and the sides of the call it names
+  // The evidence of an RCA source (RadioLogs RCA, DT Analyzer RCA): a line each, and the sides of the call it names
   // ("A: … | B: …", after a label or alone) each in a block of its own, its findings one below the other.
   const isEvidenceField = (field) => ['dta', 'ericsson', 'netcheck'].includes(fieldOrigin(field)) && /evidence/i.test(field.key);
   // UE A is the device that calls (Mobile Originated), UE B the device it calls (Mobile Terminated).
@@ -5450,7 +5450,7 @@
   };
   const evidenceValue = (text) => {
     const lines = text.split('\n').map((line) => line.trim()).filter(Boolean);
-    // An evidence of the sides alone (the Logs RCA) shows its blocks; any other a bullet per line.
+    // An evidence of the sides alone (the RadioLogs RCA) shows its blocks; any other a bullet per line.
     const alone = lines.length === 1 && evidenceSides(lines[0]);
     if (alone) return alone;
     const box = node('ul', undefined, 'nq-evidence');
@@ -5471,7 +5471,7 @@
     });
     return box;
   };
-  // A field from the CDR, the Logs RCA, the follow-up or derived from the call: shown, never edited.
+  // A field from the CDR, the RadioLogs RCA, the follow-up or derived from the call: shown, never edited.
   const readonlyValue = (field, value) => {
     const box = node('div', undefined, 'nq-readonly-value');
     const text = value === null || value === undefined ? '' : String(value);
@@ -5885,7 +5885,7 @@
     return button;
   };
   // The Final Root Cause Decision of the RCA section, the analysts' own: the selected Root Category and Cause, the recommendation
-  // merged from every source, and what each source (NetCheck, Logs RCA, DT Analyzer RCA, comments, previous
+  // merged from every source, and what each source (NetCheck, RadioLogs RCA, DT Analyzer RCA, comments, previous
   // decisions) proposes.
   const rootDecisionCard = (call) => {
     const card = node('section', undefined, 'nq-decision');
@@ -5993,18 +5993,18 @@
       }
       cards.append(item);
     });
-    if (!sources.length) cards.append(node('p', 'No RCA source proposes a root cause for this call yet: import the Logs RCA results or choose the values by hand.', 'form-note'));
+    if (!sources.length) cards.append(node('p', 'No RCA source proposes a root cause for this call yet: import the RadioLogs RCA results or choose the values by hand.', 'form-note'));
     card.append(node('h4', 'What each source proposes'), cards);
     return card;
   };
-  // The other columns of the Logs RCA file, after the values of the RCA sources.
+  // The other columns of the RadioLogs RCA file, after the values of the RCA sources.
   const rcaExtrasCard = (call) => {
     const extras = Object.entries(call.rca || {}).filter(([key, value]) => key.startsWith('extra:') && value);
     if (!extras.length) return null;
     const card = node('section', undefined, 'nq-decision nq-rca-extra-card');
     const list = node('dl', undefined, 'nq-detail-grid nq-rca-extra');
     extras.forEach(([key, value]) => list.append(node('dt', key.slice(6)), node('dd', String(value))));
-    card.append(node('h4', 'Other Logs RCA columns'), list);
+    card.append(node('h4', 'Other RadioLogs RCA columns'), list);
     return card;
   };
   // The bar of Failure Details and Call Details that opens the larger map of the call (as the Map button of the header).
@@ -6051,7 +6051,7 @@
           const sectionFields = ofSection(section.key);
           if (!sectionFields.length) return;
           if (group.key === 'rca') {
-            // The values of each RCA source (NetCheck, the Logs RCA, the analysts) start a row of their own.
+            // The values of each RCA source (NetCheck, the RadioLogs RCA, the analysts) start a row of their own.
             const runs = [];
             sectionFields.forEach((field) => {
               if (runs.at(-1)?.[0].source !== field.source) runs.push([]);
@@ -7700,7 +7700,7 @@
     wrapper.append(box, ` ${label}`);
     return wrapper;
   };
-  // Where a field of each source reads its value: call fields, CDR columns, Logs RCA columns or the values of the
+  // Where a field of each source reads its value: call fields, CDR columns, RadioLogs RCA columns or the values of the
   // DT Analyzer RCA.
   const refChoices = (source) => (source === 'rca' ? Object.entries(state.rcaRefs)
     : source === 'dta' ? Object.entries(state.dtaRefs)
@@ -7784,7 +7784,7 @@
       if (kind === 'priority' && state.priorityTypes[refInput.value.trim()]) type.value = state.priorityTypes[refInput.value.trim()];
       type.disabled = tracking || ['derived', 'priority'].includes(kind);
       ref.hidden = tracking || kind === 'user';
-      ref.querySelector('span').textContent = kind === 'derived' ? 'Call values read (comma separated)' : kind === 'rca' ? 'Logs RCA column'
+      ref.querySelector('span').textContent = kind === 'derived' ? 'Call values read (comma separated)' : kind === 'rca' ? 'RadioLogs RCA column'
         : kind === 'dta' ? 'DT Analyzer RCA value' : kind === 'priority' ? 'NQ Prioritization value' : 'CDR value';
       datalist.replaceChildren(...refChoices(kind).map(([value, text]) => {
         const option = node('option', text);
@@ -10133,10 +10133,10 @@
     });
   }
 
-  // -- Logs RCA results dialog ----------------------------------------------------------------
+  // -- RadioLogs RCA results dialog ----------------------------------------------------------------
   const rcaDialog = $('nq-rca-dialog');
   let rcaFile = null;
-  // Whether the Logs RCA categories and causes missing from the Root Cause Catalog are added with the results.
+  // Whether the RadioLogs RCA categories and causes missing from the Root Cause Catalog are added with the results.
   let rcaAddToCatalog = true;
   const smallTable = (headers, rows) => {
     const wrap = node('div', undefined, 'nq-table-wrap');
@@ -10183,7 +10183,7 @@
     const keys = Object.keys(state.rcaRefs).filter((key) => preview.preview.some((row) => row[key]));
     host.replaceChildren(node('h3', `Preview of ${preview.file_name}`), list,
       smallTable(['JOIN_ID', ...keys.map((key) => state.rcaRefs[key])], preview.preview.map((row) => [row.join_id, ...keys.map((key) => row[key] || '—')])));
-    // The Logs RCA values the catalog cannot map (by name or keywords), to add with the results.
+    // The RadioLogs RCA values the catalog cannot map (by name or keywords), to add with the results.
     if (preview.unmapped?.length) {
       const toggle = node('label', undefined, 'nq-toggle');
       const box = node('input');
@@ -10192,7 +10192,7 @@
       box.addEventListener('change', () => { rcaAddToCatalog = box.checked; });
       toggle.append(box, ' Add them to the Root Cause Catalog with the results');
       host.append(node('h3', 'Not in the Root Cause Catalog'),
-        node('p', 'The recommendation cannot use these Logs RCA values: no Root Category or Root Cause of the catalog has their name or keywords.', 'form-note'),
+        node('p', 'The recommendation cannot use these RadioLogs RCA values: no Root Category or Root Cause of the catalog has their name or keywords.', 'form-note'),
         smallTable(['Kind', 'Value', 'Proposed domain', 'Results'], preview.unmapped.map((item) => [
           item.kind === 'category' ? 'Root Category' : 'Root Cause', item.name, item.domain || 'No domain', number(item.results)])),
         toggle);
@@ -10280,7 +10280,7 @@
       }
     });
     $('nq-rca-clear').addEventListener('click', async () => {
-      const message = 'Delete every imported Logs RCA result? The calls lose their Logs RCA values and recommendations; their selected root cause stays.';
+      const message = 'Delete every imported RadioLogs RCA result? The calls lose their RadioLogs RCA values and recommendations; their selected root cause stays.';
       const accepted = typeof window.showConfirmDialog === 'function'
         ? await window.showConfirmDialog(message, {title: 'Delete RCA results', confirmLabel: 'Delete'}) : window.confirm(message);
       if (!accepted) return;

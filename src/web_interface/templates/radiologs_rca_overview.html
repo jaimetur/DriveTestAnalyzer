@@ -1,0 +1,36 @@
+{# RadioLogs RCA of the active workspace: its days at a glance (rendered in Workspace Config and again by /workspace-config/radiologs-rca/overview). #}
+{% set ov = workspace_radiologs_rca_overview %}
+      {% if ov and ov.days %}
+      <section class="rlrca-overview" aria-label="RadioLogs RCA days">
+        <div class="rlrca-tiles">
+          {% for state in ['imported', 'processed', 'running', 'failed', 'waiting', 'deleted'] %}{% if ov.counts[state] or state in ('imported', 'failed') %}
+          <div class="rlrca-tile rlrca-{{ state }}" title="{{ ov.states[state][1] }}"><strong>{{ ov.counts[state] }}</strong><span>{{ ov.states[state][0] }}</span></div>
+          {% endif %}{% endfor %}
+        </div>
+        {% if ov.step %}<p class="rlrca-now"><span class="rlrca-dot"></span>{{ ov.step[:1]|upper }}{{ ov.step[1:] }}</p>{% endif %}
+        <div class="rlrca-strip">
+          {% for d in ov.days|reverse %}<span class="rlrca-chip rlrca-{{ d.state }}" data-rlrca-chip="{{ d.day }}" title="{{ d.day }} · {{ d.label }}{% if d.note %} · {{ d.note }}{% endif %}"><b>{{ d.day[8:10] }}</b><i>{{ ['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.day[5:7]|int] }}</i></span>{% endfor %}
+        </div>
+        <div class="rlrca-legend">{% for state in ['imported', 'processed', 'running', 'failed', 'waiting', 'deleted'] %}<span class="rlrca-{{ state }}"><span class="rlrca-swatch"></span>{{ ov.states[state][0] }}</span>{% endfor %}</div>
+        <form method="post" action="/workspace-config/radiologs-rca/days" data-rlrca-days-form>
+        <div class="rlrca-actions">
+          <span class="table-help" data-rlrca-selected>Choose days in the table (or click them above) to:</span>
+          <button type="submit" name="action" value="again" class="rlrca-primary" disabled data-rlrca-action title="A day with a result of the pipeline gets it imported again now; a day without one (failed, waiting) is downloaded, processed and imported again.">Process &amp; Import Again</button>
+          <button type="submit" name="action" value="delete" class="admin-secondary-button rlrca-danger" disabled data-rlrca-action data-rlrca-confirm="Delete the RadioLogs RCA results and the Layer3 Logs imported for the chosen days? They are not imported again by themselves (Process & Import Again brings them back)." title="Take their RadioLogs RCA results and Layer3 Logs out of this workspace.">Delete Imported Data</button>
+        </div>
+        <div class="table-wrap"><table class="data-table rlrca-table">
+          <thead><tr><th><input type="checkbox" data-rlrca-all aria-label="Choose every day"></th><th>Day</th><th>Result</th><th title="Calls and tests of the CDRs of the day that are not Completed (Voice: Failed, Dropped; Data: Failed, Cutoff), which the pipeline analyses.">NQ Calls</th><th title="NQ calls of the day found in the downloaded logs (.sqc): those with an analysis of their radio.">Found In Logs</th><th title="RadioLogs RCA results imported into Non-Qualified Calls (by JOIN_ID).">RadioLogs RCA Results</th><th title="Rows of the day imported into the Layer3 Logs datasets.">Layer3 Rows</th><th>Note</th></tr></thead>
+          <tbody>{% for d in ov.days %}<tr class="rlrca-row-{{ d.state }}">
+            <td><input type="checkbox" name="days" value="{{ d.day }}" data-rlrca-day aria-label="Choose {{ d.day }}"></td>
+            <td><strong>{{ d.day }}</strong></td>
+            <td><span class="rlrca-badge rlrca-{{ d.state }}">{{ d.label }}</span></td>
+            <td>{{ d.failed_calls if d.failed_calls is not none else '–' }}</td>
+            <td>{{ d.matched if d.matched is not none else '–' }}</td>
+            <td>{{ d.rca_rows if d.rca_rows is not none else '–' }}</td>
+            <td>{{ d.layer3_rows if d.layer3_rows is not none else '–' }}</td>
+            <td class="table-help" {% if d.raw %}title="{{ d.raw }}"{% endif %}>{{ d.note }}{% if d.imported_at and d.state == 'imported' %}Imported {{ d.imported_at }}{% endif %}</td>
+          </tr>{% endfor %}</tbody>
+        </table></div>
+        </form>
+      </section>
+      {% endif %}

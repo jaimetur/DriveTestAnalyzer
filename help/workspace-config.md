@@ -40,7 +40,7 @@ guide:workspace-config.md
 | <span class="guide-sub">↳ Teach the AI Assistant the workspace words</span> | <span class="guide-sub">↳ [AI Assistant Glossary](#ai-assistant-glossary)</span> |
 | Connect this workspace to Smart Orchestrator (admins) | [Smart Orchestrator](#smart-orchestrator) |
 | <span class="guide-sub">↳ When Test Connection fails</span> | <span class="guide-sub">↳ [When Test Connection fails](#when-test-connection-fails)</span> |
-| Set up the Logs RCA of this workspace (admins) | [Logs RCA](#logs-rca) |
+| Set up the RadioLogs RCA of this workspace (admins) | [RadioLogs RCA](#radiologs-rca) |
 | Learn the tips and shortcuts | [Tips & shortcuts](#tips-shortcuts) |
 
 ## Access and active workspace
@@ -426,17 +426,17 @@ App Events records every connection saved, duplicated, deleted and tested, with 
 
 See [Deployment Configuration](configuration.md) for environment variables, storage roots, Docker settings and bootstrap accounts, and [Workspace Config](workspace-config.md) for the settings of the active workspace.
 
-## Logs RCA
+## RadioLogs RCA
 
-**Workspace Config → Logs RCA** (admins and super-admins only; other roles do not see it) sets up the team's RCA
-pipeline for this workspace: it reads the drive test logs and the CDRs and writes the **Logs RCA results** (root causes
+**Workspace Config → RadioLogs RCA** (admins and super-admins only; other roles do not see it) sets up the team's RCA
+pipeline for this workspace: it reads the drive test logs and the CDRs and writes the **RadioLogs RCA results** (root causes
 by JOIN_ID) and the **Layer3 Logs**. Each workspace has its own settings, so each country can use its own servers, and
-every setting of Logs RCA is here.
+every setting of RadioLogs RCA is here.
 
 - **Mode:**
   - **Off:** nothing is imported.
   - **Remote server:** the pipeline runs on another machine (for example the Smart Orchestrator server of the country,
-    with the LogsRCA package of `src/modules/logs_rca`, which has its own settings window) and writes each run to a SQL
+    with the RadioLogsRCA package of `src/modules/radiologs_rca`, which has its own settings window) and writes each run to a SQL
     Server database (`DT_RCA`, user `dt-analyzer` by default). Give its host, port, database, user and password;
     **Test Connection** reads its runs.
   - **In this server:** the tool runs the package for this workspace with its own Python. It downloads from the server
@@ -458,23 +458,23 @@ every setting of Logs RCA is here.
   **Process a day again** on, a day is processed again when its CDR rows or the RCA rules change.
 - **Campaigns:** the Campaign values the workspace takes (and, in this server, whose failed calls it analyses),
   separated by commas; empty takes every campaign.
-- **Logs RCA results:** the `RCA_Summary` of each run goes to the root cause source **Logs RCA** of
+- **RadioLogs RCA results:** the `RCA_Summary` of each run goes to the root cause source **RadioLogs RCA** of
   [Non-Qualified Calls](non-qualified-calls.md), by JOIN_ID: a call takes the result of its latest run, and the DT
   Analyzer RCA reads it again.
-- **Layer3 Logs:** the `Consolidated_Dataset` of each run joins the delivery `Logs RCA - Layer3 Logs.csv` of the
+- **Layer3 Logs:** the `Consolidated_Dataset` of each run joins the delivery `RadioLogs RCA - Layer3 Logs.csv` of the
   workspace, replacing the rows it had of the same campaign and day, and is processed again as the **Layer3 Logs**
   dataset of each campaign (the same datasets every time).
-- **RCA Rules** (in this server): the thresholds of `logs_rca_config.json` for this workspace; a new workspace starts
+- **RCA Rules** (in this server): the thresholds of `radiologs_rca_config.json` for this workspace; a new workspace starts
   from the rules of the package.
 - **Days, Runs Of The Source and Runs Imported:** the state of each day (waiting for its CDR, not on the server yet,
   done, failed), the complete runs read and the runs imported, with their days, rows and matching NQ calls.
-- **Folders:** each workspace has its own folder, `logs-rca/<workspace id>/{CDR, LOGFILES, work, OUTPUT}` in the data
+- **Folders:** each workspace has its own folder, `radiologs-rca/<workspace id>/{CDR, LOGFILES, work, OUTPUT}` in the data
   folder of the server; only the logs of the day being processed are on the disk.
-- **Passwords:** each workspace keeps its own passwords (the download server and the database), stored encrypted with the key of this server, never shown; an empty field keeps the saved one, and a workspace without one does not sign in. A workspace using the download server of the Logs RCA package got the password of the package saved in it once.
+- **Passwords:** each workspace keeps its own passwords (the download server and the database), stored encrypted with the key of this server, never shown; an empty field keeps the saved one, and a workspace without one does not sign in. A workspace using the download server of the RadioLogs RCA package got the password of the package saved in it once.
 
 The settings and RCA rules are kept in the workspace, so they travel with its Full Workspace exports, transfers and
 backups; its passwords must be given again on another server. The first start of v0.12.9 with these settings gave the
-Logs RCA settings of the whole server to the workspaces that imported its runs (60 days back instead of 30), and the
+RadioLogs RCA settings of the whole server to the workspaces that imported its runs (60 days back instead of 30), and the
 folders of its pipeline to the first of them.
 
 ## Tips & shortcuts

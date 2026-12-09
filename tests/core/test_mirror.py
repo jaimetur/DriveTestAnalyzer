@@ -16,7 +16,7 @@ MIRROR_NOTICE = 'Mirror of the development Mac.</strong> This server is a synchr
 
 
 def test_ordinary_server_starts_its_schedulers(client) -> None:
-    assert sorted(thread.name for thread in app_module.SCHEDULER_THREADS) == ['logs-rca', 'nq-email-summaries',
+    assert sorted(thread.name for thread in app_module.SCHEDULER_THREADS) == ['nq-email-summaries', 'radiologs-rca',
                                                                          'recurring-backup-scheduler', 'reporting-jobs-scheduler']
     assert all(thread.is_alive() for thread in app_module.SCHEDULER_THREADS)
     assert client.get('/healthz').json() == {'status': 'ok', 'version': __version__}

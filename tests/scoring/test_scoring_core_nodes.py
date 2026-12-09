@@ -157,14 +157,14 @@ def test_the_deployment_waits_only_for_what_a_restart_would_lose(client, monkeyp
     monkeypatch.setattr(app_module, '_workspace_background_tasks', lambda workspace: [
         {'id': 'saved-scoring:w:1', 'label': 'Saved Scoring', 'status': 'processing'},
         {'id': 'manual-backup:3', 'label': 'Backup', 'status': 'processing'}])
-    monkeypatch.setitem(app_module.LOGS_RCA_STATE, 'busy', '')
+    monkeypatch.setitem(app_module.RADIOLOGS_RCA_STATE, 'busy', '')
     from fastapi import HTTPException
     with pytest.raises(HTTPException):
         app_module.deploy_readiness(Asked('10.0.0.5'))
     import json as json_module
     state = json_module.loads(app_module.deploy_readiness(Asked('127.0.0.1'), 0).body)
     assert not state['idle'] and any('Backup' in line for line in state['busy']) and any('Saved Scoring' in line for line in state['resumable'])
-    # Asked to drain, the Logs RCA starts no new day meanwhile.
+    # Asked to drain, the RadioLogs RCA starts no new day meanwhile.
     state = json_module.loads(app_module.deploy_readiness(Asked('127.0.0.1', 'POST'), 5).body)
     assert state['draining']
-    monkeypatch.setitem(app_module.LOGS_RCA_STATE, 'drain_until', 0)
+    monkeypatch.setitem(app_module.RADIOLOGS_RCA_STATE, 'drain_until', 0)

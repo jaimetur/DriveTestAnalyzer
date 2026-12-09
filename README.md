@@ -114,7 +114,7 @@ Analyse the network behind the measured performance from the radio fields of rea
 
 ### Non-Qualified Calls
 
-Review every Voice and Speech call and every Data test whose result is not Completed in the ready CDRs: summaries by service, result, status, team and Operator with drill-down, the NQ rate of each campaign and operator, NQ Prioritization (the scoring points each call loses, hotspots and repeated issues), NQ Maps and a map of each call, and the NQ Analysis Center where the teams follow each call up (status, team, assignee, comments) with a root cause recommended from the DT Analyzer RCA, the NetCheck RCA and the Logs RCA results. Each call is identified by its `JOIN_ID`. The follow-up exports to Excel and travels with workspace packages, transfers and backups. See [Non-Qualified Calls Help](help/non-qualified-calls.md).
+Review every Voice and Speech call and every Data test whose result is not Completed in the ready CDRs: summaries by service, result, status, team and Operator with drill-down, the NQ rate of each campaign and operator, NQ Prioritization (the scoring points each call loses, hotspots and repeated issues), NQ Maps and a map of each call, and the NQ Analysis Center where the teams follow each call up (status, team, assignee, comments) with a root cause recommended from the DT Analyzer RCA, the NetCheck RCA and the RadioLogs RCA results. Each call is identified by its `JOIN_ID`. The follow-up exports to Excel and travels with workspace packages, transfers and backups. See [Non-Qualified Calls Help](help/non-qualified-calls.md).
 
 ### Chart Builder
 

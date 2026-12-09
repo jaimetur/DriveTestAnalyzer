@@ -1,0 +1,73 @@
+# Builds the RadioLogs RCA executable (src/modules/radiologs_rca) for Windows, Linux (x86_64 and ARM) and macOS, and uploads, for each
+# system, a zip with the whole package and its executable ready to deploy (unzip, open RadioLogsRCA, configure, run).
+name: 🔎 Build RadioLogs RCA
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'src/modules/radiologs_rca/**'
+      - '.github/workflows/build_radiologs_rca.yml'
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: Windows-x86_64
+          - os: ubuntu-latest
+            name: Linux-x86_64
+          - os: ubuntu-24.04-arm
+            name: Linux-arm64
+          - os: macos-latest
+            name: macOS-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Python 3.15 (the version of DT-Analyzer)
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.15'
+
+      - name: Tk for the settings window (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y python3-tk tk-dev binutils
+
+      - name: Build the executable
+        run: python src/modules/radiologs_rca/deploy/build_exe.py
+
+      - name: Check the executable runs the pipeline packages
+        shell: bash
+        working-directory: src/modules/radiologs_rca
+        run: |
+          if [ -f RadioLogsRCA_cli.exe ]; then EXE=./RadioLogsRCA_cli.exe; else EXE=./RadioLogsRCA; fi
+          # --check also reports settings to complete on the server (passwords): only the packages must be OK here.
+          $EXE run --check > check.txt 2>&1 || true
+          cat check.txt
+          grep -q "OK .*Pipeline packages: Python" check.txt
+          rm -f check.txt
+
+      - name: Package
+        shell: bash
+        run: |
+          version=$(cat src/modules/radiologs_rca/radiologs_rca/VERSION)
+          mkdir -p dist
+          rm -rf "dist/RadioLogs_RCA_${version}" src/modules/radiologs_rca/data
+          cp -R src/modules/radiologs_rca "dist/RadioLogs_RCA_${version}"
+          cd dist
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            7z a -tzip "RadioLogs_RCA_${version}_${{ matrix.name }}.zip" "RadioLogs_RCA_${version}" > /dev/null
+          else
+            zip -qry "RadioLogs_RCA_${version}_${{ matrix.name }}.zip" "RadioLogs_RCA_${version}"
+          fi
+          echo "ZIP=dist/RadioLogs_RCA_${version}_${{ matrix.name }}.zip" >> "$GITHUB_ENV"
+
+      - name: Upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: RadioLogs_RCA_${{ matrix.name }}
+          path: ${{ env.ZIP }}

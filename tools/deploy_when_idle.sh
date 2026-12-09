@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Deploy the latest image on the AWS server once the application runs nothing a restart would lose, so a restart never
-# cuts a day of the Logs RCA pipeline, a backup, a transfer, a dataset being processed or a report.
+# cuts a day of the RadioLogs RCA pipeline, a backup, a transfer, a dataset being processed or a report.
 #
 #   tools/deploy_when_idle.sh            pull the image, wait (30 minutes at most) until nothing runs, then restart
 #   tools/deploy_when_idle.sh --wait 60  wait 60 minutes at most
 #   tools/deploy_when_idle.sh --force    restart at once, whatever runs
 #
 # What runs is asked to the application itself (/api/deploy-readiness, answered only from inside the container). Only
-# what a restart would lose is waited for (Logs RCA days, backups, transfers, datasets being processed, reports): the
-# Scoring calculations, fields and indexes are taken up again after it. While it waits the Logs RCA starts no new day.
+# what a restart would lose is waited for (RadioLogs RCA days, backups, transfers, datasets being processed, reports): the
+# Scoring calculations, fields and indexes are taken up again after it. While it waits the RadioLogs RCA starts no new day.
 set -euo pipefail
 
 HOST=${DEPLOY_HOST:-ndo}
@@ -27,7 +27,7 @@ done
 
 remote() { ssh -o ConnectTimeout=20 "$HOST" "$@"; }
 
-# (Asked with drain_minutes: meanwhile the Logs RCA starts no new day, so the one running ends.)
+# (Asked with drain_minutes: meanwhile the RadioLogs RCA starts no new day, so the one running ends.)
 readiness() {
   remote "sudo -n docker exec $CONTAINER python -c \"
 import json, urllib.request

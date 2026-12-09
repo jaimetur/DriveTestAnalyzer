@@ -11591,12 +11591,12 @@ def test_the_module_tabs_stay_at_the_top_with_the_sticky_bars_below_them():
 
 def test_admin_holds_email_delivery(client):
     """Email Delivery is in Admin (admins and super-admins), with its menu section; the Smart Orchestrator connections
-    and Logs RCA are in Workspace Config (per workspace)."""
+    and RadioLogs RCA are in Workspace Config (per workspace)."""
     login_super(client)
     page = client.get('/admin').text
     assert 'id="email-delivery" data-email-delivery' in page and 'action="/admin/email-delivery"' in page
     assert 'href="/admin#section-email-delivery"' in page
-    for gone in ('smart-orchestrator', 'logs-rca'):
+    for gone in ('smart-orchestrator', 'radiologs-rca'):
         assert f'id="{gone}"' not in page and f'href="/admin#section-{gone}"' not in page
     # Below Import / Export / Transfer and before Datasets Management, in the page and in its menu.
     order = [page.index(marker) for marker in ('data-panel-state-key="admin:import-export"', 'id="email-delivery"',
@@ -11606,6 +11606,6 @@ def test_admin_holds_email_delivery(client):
                                                                         'datasets-management')]
     assert menu == sorted(menu)
     config = client.get('/workspace-config').text
-    assert 'id="smart-orchestrator" data-smart-orchestrator' in config and 'id="logs-rca"' in config
+    assert 'id="smart-orchestrator" data-smart-orchestrator' in config and 'id="radiologs-rca"' in config
     assert 'id="email-delivery"' not in client.get('/application-config').text
     assert 'id="email-delivery"' not in client.get('/super-admin').text

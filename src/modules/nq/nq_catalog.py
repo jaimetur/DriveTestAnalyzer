@@ -8,7 +8,7 @@ value from one source:
 - ``tracking``: the follow-up of the call (status, team, analyst, reviewer, last change, comments and the
   selected root category and cause);
 - ``cdr``: an indexed call field or a CDR column (read only);
-- ``rca``: the Logs RCA results imported by JOIN_ID (read only);
+- ``rca``: the RadioLogs RCA results imported by JOIN_ID (read only);
 - ``derived``: a list value derived from call fields by keywords (for example the Session Type
   summary CALL / MULTI-RAB / WhatsApp);
 - ``priority``: a value of the NQ Prioritization (see ``nq_prioritization``): the scoring impact, the
@@ -63,7 +63,7 @@ FIELD_TYPES = {
 }
 FIELD_SOURCES = {
     'user': 'Entered by the analysts', 'tracking': 'Follow-up of the call', 'cdr': 'From the CDR',
-    'rca': 'From the Logs RCA', 'dta': 'From the DT Analyzer RCA', 'derived': 'Derived from the call',
+    'rca': 'From the RadioLogs RCA', 'dta': 'From the DT Analyzer RCA', 'derived': 'Derived from the call',
     'priority': 'From the NQ Prioritization',
 }
 # The CDR values of the NetCheck RCA, filtered by filters of their own (Failure Classification, Category, Subcategory).
@@ -89,12 +89,12 @@ TRACKING_REFS = {
     'status': 'NQ Call Status', 'team': 'Team', 'analyst': 'Analyst', 'reviewer': 'Reviewer', 'updated_at': 'Last modification',
     'comments': 'Comments', 'root_category': 'Root Category', 'root_cause': 'Root Cause', 'root_technology': 'Root Technology',
 }
-# Values of the imported Logs RCA results; any other column of the file is kept as well.
+# Values of the imported RadioLogs RCA results; any other column of the file is kept as well.
 RCA_REFS = {
-    'auto_rca_category_a': 'Logs RCA Category A', 'auto_rca_subcategory_a': 'Logs RCA Subcategory A',
-    'auto_rca_category_b': 'Logs RCA Category B', 'auto_rca_subcategory_b': 'Logs RCA Subcategory B',
-    'rca_initial_category': 'Logs RCA Initial Category', 'rca_initial_cause': 'Logs RCA Initial Subcategory',
-    'rca_category': 'Logs RCA Suggested Category', 'rca_cause': 'Logs RCA Suggested Cause', 'rca_evidence': 'Logs RCA Evidence',
+    'auto_rca_category_a': 'RadioLogs RCA Category A', 'auto_rca_subcategory_a': 'RadioLogs RCA Subcategory A',
+    'auto_rca_category_b': 'RadioLogs RCA Category B', 'auto_rca_subcategory_b': 'RadioLogs RCA Subcategory B',
+    'rca_initial_category': 'RadioLogs RCA Initial Category', 'rca_initial_cause': 'RadioLogs RCA Initial Subcategory',
+    'rca_category': 'RadioLogs RCA Suggested Category', 'rca_cause': 'RadioLogs RCA Suggested Cause', 'rca_evidence': 'RadioLogs RCA Evidence',
 }
 # Values of the DT Analyzer RCA (see nq_dta_rca): what it finds on the root cause catalog, the rule and the evidence.
 DTA_REFS = {
@@ -193,7 +193,7 @@ DEFAULT_TEAMS = (
 )
 # The 37 fields of the meeting workbook and those its analyses add (the initial root category and cause, the priority,
 # analyst and reviewer, a description, the implementation team and the planned fiscal year), in its order (the order
-# of the table and of the Excel export) but with the DT Analyzer RCA first, then the NetCheck RCA and the Logs RCA, with
+# of the table and of the Excel export) but with the DT Analyzer RCA first, then the NetCheck RCA and the RadioLogs RCA, with
 # the initial category and subcategory of the script before its suggestion and its evidence after it, then the Last
 # Cell ID and Failure Comment of
 # the CDR in Failure Details and the Analysis fields in the order of the call panel: the long texts (Description,
@@ -222,24 +222,24 @@ DEFAULT_FIELDS = (
            description='Category suggested by the NetCheck RCA (CDR Failure_Category).'),
     _field('netcheck_suggested_cause', 'NetCheck RCA Suggested Cause', 'rca', 'text', 'cdr', 'failure_subcategory',
            description='Cause suggested by the NetCheck RCA (CDR Failure_Subcategory).'),
-    _field('auto_rca_category_a', 'Logs RCA Category A', 'rca', 'text', 'rca', 'auto_rca_category_a',
-           description='Root cause category of the A side found by the Logs RCA (imported by JOIN_ID).'),
-    _field('auto_rca_subcategory_a', 'Logs RCA Subcategory A', 'rca', 'text', 'rca', 'auto_rca_subcategory_a',
-           description='Root cause subcategory of the A side found by the Logs RCA.'),
-    _field('auto_rca_category_b', 'Logs RCA Category B', 'rca', 'text', 'rca', 'auto_rca_category_b',
-           description='Root cause category of the B side found by the Logs RCA.'),
-    _field('auto_rca_subcategory_b', 'Logs RCA Subcategory B', 'rca', 'text', 'rca', 'auto_rca_subcategory_b',
-           description='Root cause subcategory of the B side found by the Logs RCA.'),
-    _field('rca_initial_category', 'Logs RCA Initial Category', 'rca', 'text', 'rca', 'rca_initial_category',
-           description='First category of the Logs RCA, before its final checks (RCA_Category of its Auto RCA output).'),
-    _field('rca_initial_subcategory', 'Logs RCA Initial Subcategory', 'rca', 'text', 'rca', 'rca_initial_cause',
-           description='First subcategory of the Logs RCA, before its final checks (RCA_Subcategory of its Auto RCA output).'),
-    _field('rca_suggested_category', 'Logs RCA Suggested Category', 'rca', 'text', 'rca', 'rca_category',
-           description='Root category suggested by the Logs RCA (Final_RCA_Category of its Auto RCA output).'),
-    _field('rca_suggested_cause', 'Logs RCA Suggested Cause', 'rca', 'text', 'rca', 'rca_cause',
-           description='Root cause suggested by the Logs RCA (Final_RCA_Subcategory of its Auto RCA output).'),
-    _field('rca_evidence', 'Logs RCA Evidence', 'rca', 'long_text', 'rca', 'rca_evidence',
-           description='Why the Logs RCA chose its category: the measurements and the condition that matched.'),
+    _field('auto_rca_category_a', 'RadioLogs RCA Category A', 'rca', 'text', 'rca', 'auto_rca_category_a',
+           description='Root cause category of the A side found by the RadioLogs RCA (imported by JOIN_ID).'),
+    _field('auto_rca_subcategory_a', 'RadioLogs RCA Subcategory A', 'rca', 'text', 'rca', 'auto_rca_subcategory_a',
+           description='Root cause subcategory of the A side found by the RadioLogs RCA.'),
+    _field('auto_rca_category_b', 'RadioLogs RCA Category B', 'rca', 'text', 'rca', 'auto_rca_category_b',
+           description='Root cause category of the B side found by the RadioLogs RCA.'),
+    _field('auto_rca_subcategory_b', 'RadioLogs RCA Subcategory B', 'rca', 'text', 'rca', 'auto_rca_subcategory_b',
+           description='Root cause subcategory of the B side found by the RadioLogs RCA.'),
+    _field('rca_initial_category', 'RadioLogs RCA Initial Category', 'rca', 'text', 'rca', 'rca_initial_category',
+           description='First category of the RadioLogs RCA, before its final checks (RCA_Category of its Auto RCA output).'),
+    _field('rca_initial_subcategory', 'RadioLogs RCA Initial Subcategory', 'rca', 'text', 'rca', 'rca_initial_cause',
+           description='First subcategory of the RadioLogs RCA, before its final checks (RCA_Subcategory of its Auto RCA output).'),
+    _field('rca_suggested_category', 'RadioLogs RCA Suggested Category', 'rca', 'text', 'rca', 'rca_category',
+           description='Root category suggested by the RadioLogs RCA (Final_RCA_Category of its Auto RCA output).'),
+    _field('rca_suggested_cause', 'RadioLogs RCA Suggested Cause', 'rca', 'text', 'rca', 'rca_cause',
+           description='Root cause suggested by the RadioLogs RCA (Final_RCA_Subcategory of its Auto RCA output).'),
+    _field('rca_evidence', 'RadioLogs RCA Evidence', 'rca', 'long_text', 'rca', 'rca_evidence',
+           description='Why the RadioLogs RCA chose its category: the measurements and the condition that matched.'),
     _field('initial_root_category', 'Initial Root Category', 'rca', 'text',
            description='The first root category the analysts gave the call, before the selected one.'),
     _field('initial_root_cause', 'Initial Root Cause', 'rca', 'text',
@@ -919,7 +919,7 @@ def normalize_fields(items: Any, existing: dict[str, dict[str, Any]], call_field
                 raise ValueError(f'Two fields show the {TRACKING_REFS[ref]}.')
             tracking_refs.add(ref)
         elif source == 'rca' and not ref:
-            raise ValueError(f'Choose the Logs RCA column of "{label}".')
+            raise ValueError(f'Choose the RadioLogs RCA column of "{label}".')
         elif source == 'dta' and ref not in DTA_REFS:
             raise ValueError(f'"{label}" shows an unknown value of the DT Analyzer RCA.')
         elif source == 'cdr':

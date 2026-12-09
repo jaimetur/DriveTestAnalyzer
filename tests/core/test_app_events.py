@@ -138,7 +138,7 @@ def test_nq_analysis_center_actions_are_recorded(client, tmp_path, indexing_runs
     assert describe_app_event('nq_comment_delete', events('nq_comment_delete')[0]).endswith('deleted: "Traces received.".')
     assert events('nq_calls_export')[0]['filters'] == {'operator': [call['operator']]}
     assert len(events('nq_catalog_export')) == 1
-    assert events('nq_template_download') == [{'template': 'Logs RCA results', 'file': 'NQ_RCA_results_template.csv'}]
+    assert events('nq_template_download') == [{'template': 'RadioLogs RCA results', 'file': 'NQ_RCA_results_template.csv'}]
     listed = [event for event in events('nq_calls_listed') if event['filters'] == {'operator': [call['operator']]}]
     assert [event['page'] for event in listed] == [1, 2]
     assert describe_app_event('nq_calls_listed', listed[0]).startswith(f"NQ calls listed with operator {call['operator']} (sorted by ")

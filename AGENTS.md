@@ -76,7 +76,7 @@
 ## Commit, Build and Deploy
 - When a change I asked for is done, commit only your own paths and push the branch checked out now (`git push origin HEAD`).
 - After the push, launch the GitHub build: `gh workflow run build_all.yml --ref <current branch>`, wait for it with `gh run watch <run id> --exit-status` and check that the built commit contains yours.
-- When the build succeeds, deploy it on the AWS server (Dockhand does not redeploy on its own) with `tools/deploy_when_idle.sh`: it pulls the image, waits (30 minutes at most) until the application runs nothing a restart would lose (Logs RCA days, backups, transfers, datasets being processed, reports; the Logs RCA starts no new day meanwhile) and restarts it, then checks that the container `drivetest-analyzer` is healthy. Use `--force` only when the user asks to deploy at once; if it stops still busy, tell the user what runs.
+- When the build succeeds, deploy it on the AWS server (Dockhand does not redeploy on its own) with `tools/deploy_when_idle.sh`: it pulls the image, waits (30 minutes at most) until the application runs nothing a restart would lose (RadioLogs RCA days, backups, transfers, datasets being processed, reports; the RadioLogs RCA starts no new day meanwhile) and restarts it, then checks that the container `drivetest-analyzer` is healthy. Use `--force` only when the user asks to deploy at once; if it stops still busy, tell the user what runs.
 - If `ssh ndo` does not connect (the SSM tunnel is closed), ask me to run `ndo-tunnel` and deploy once I confirm it.
 - Report the commit, the build run and the deploy result in the final response.
 

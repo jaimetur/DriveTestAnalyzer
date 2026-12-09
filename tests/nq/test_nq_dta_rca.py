@@ -380,13 +380,13 @@ def test_workspaces_with_the_former_name_of_its_fields_take_the_short_name(clien
     assert all('DriveTest Analyzer RCA' not in field['label'] + field['description'] for field in renamed.values())
 
 
-def test_workspaces_with_the_ericsson_rca_name_take_the_logs_rca_name(client, tmp_path):
+def test_workspaces_with_the_ericsson_rca_name_take_the_radiologs_rca_name(client, tmp_path):
     setup_calls(client, tmp_path)
     fields = nq.list_fields(core.repository)
     for field in fields:
         if field['key'] == 'rca_suggested_category':
             field['label'] = 'Ericsson RCA Suggested Category'
-            field['description'] = field['description'].replace('Logs RCA', 'Ericsson RCA')
+            field['description'] = field['description'].replace('RadioLogs RCA', 'Ericsson RCA')
         if field['key'] == 'rca_evidence':
             field['label'] = 'My RCA Evidence'
     nq._store_fields(core.repository, fields)
@@ -397,12 +397,41 @@ def test_workspaces_with_the_ericsson_rca_name_take_the_logs_rca_name(client, tm
     core.repository.set_workspace_state(nq.SCHEMA_STATE_KEY, '')
     nq.ensure_nq_tables(core.repository)
     renamed = {field['key']: field for field in nq.list_fields(core.repository)}
-    assert renamed['rca_suggested_category']['label'] == 'Logs RCA Suggested Category'
+    assert renamed['rca_suggested_category']['label'] == 'RadioLogs RCA Suggested Category'
     assert 'Ericsson RCA' not in renamed['rca_suggested_category']['description']
     assert renamed['rca_evidence']['label'] == 'My RCA Evidence'
     with core.repository.connection() as connection:
         evidence = connection.execute(f'SELECT evidence FROM {nq.NQ_DTA_RESULTS_TABLE} WHERE dataset_id = 999').fetchone()[0]
-    assert evidence == 'RSRP -118 dBm (Logs RCA, before the failure)'
+    assert evidence == 'RSRP -118 dBm (RadioLogs RCA, before the failure)'
+
+
+def test_workspaces_with_the_logs_rca_name_take_the_radiologs_rca_name(client, tmp_path):
+    setup_calls(client, tmp_path)
+    fields = nq.list_fields(core.repository)
+    for field in fields:
+        if field['key'] == 'rca_suggested_category':
+            field['label'] = 'Logs RCA Suggested Category'
+            field['description'] = field['description'].replace('RadioLogs RCA', 'Logs RCA')
+        if field['key'] == 'rca_evidence':
+            field['label'] = 'My RCA Evidence'
+    nq._store_fields(core.repository, fields)
+    with core.repository.connection() as connection:
+        connection.execute(f'INSERT OR REPLACE INTO {nq.NQ_DTA_RESULTS_TABLE} (dataset_id, source_row_id, evidence) VALUES (998, 1, ?)',
+                           ('RSRP -118 dBm (Logs RCA, before the failure); SINR (RadioLogs RCA)',))
+        connection.execute(f'INSERT OR REPLACE INTO {nq.NQ_RCA_RESULTS_TABLE} (join_id, original_join_id, values_json, source_file, '
+                           "imported_by, imported_at) VALUES ('0xr1', '0xR1', '{}', 'Logs RCA run 20261209-111844.csv', 'x', 'y')")
+    core.repository.set_workspace_state(nq.ANALYSIS_CENTER_V58_STATE_KEY, '')
+    core.repository.set_workspace_state(nq.SCHEMA_STATE_KEY, '')
+    nq.ensure_nq_tables(core.repository)
+    renamed = {field['key']: field for field in nq.list_fields(core.repository)}
+    assert renamed['rca_suggested_category']['label'] == 'RadioLogs RCA Suggested Category'
+    assert 'RadioLogs RCA' in renamed['rca_suggested_category']['description']
+    assert renamed['rca_evidence']['label'] == 'My RCA Evidence'
+    with core.repository.connection() as connection:
+        evidence = connection.execute(f'SELECT evidence FROM {nq.NQ_DTA_RESULTS_TABLE} WHERE dataset_id = 998').fetchone()[0]
+        source = connection.execute(f"SELECT source_file FROM {nq.NQ_RCA_RESULTS_TABLE} WHERE join_id = '0xr1'").fetchone()[0]
+    assert evidence == 'RSRP -118 dBm (RadioLogs RCA, before the failure); SINR (RadioLogs RCA)'
+    assert source == 'RadioLogs RCA run 20261209-111844.csv'
 
 
 def test_every_rule_gives_a_root_category_and_workspaces_get_its_categories(client, tmp_path):
@@ -462,7 +491,7 @@ def test_the_netcheck_values_find_their_root_category_in_the_catalog(client, tmp
     found = suggest('RAN Problems', 'RRC layer', 'No answer to RRC Connection Request', 'LTE(P): EARFCN 6300 / PCI 63')
     assert (found['category'], found['cause'], found['technology']) == ('Radio Signalling', 'No answer to RRC connection request', '4G - LTE')
     assert suggest('RAN Problems', '', '', 'no answer to RRC conn req')['cause'] == 'No answer to RRC connection request'
-    # The Logs RCA too: a cause without a category of its own takes that of the catalog.
+    # The RadioLogs RCA too: a cause without a category of its own takes that of the catalog.
     assert nq_rca.map_to_catalog('', 'DNS', root)['category'] == 'Server & Protocol'
     # A former catalog (before ticket #139) whose categories have no keywords gets the defaults once (V32); those it gave
     # them stay.
@@ -696,7 +725,7 @@ def test_the_help_lists_every_default_rule_in_its_order():
 
 
 def test_the_evidence_shows_the_radio_of_each_source_on_its_own_line():
-    # The NetCheck comment gives the averages of the whole call per technology; the Logs RCA the LTE PCell before the failure.
+    # The NetCheck comment gives the averages of the whole call per technology; the RadioLogs RCA the LTE PCell before the failure.
     call = {'failure_classification': 'E2E Trace Required', 'failure_category': 'Packet Loss',
             'failure_subcategory': 'No answer to Hello Message',
             'failure_comment': 'IPADDR=3.5.245.241 (ENDC-5G)Mean RSRP, Mean SINR, %RSRP<=-115dBm, %SINR<=0dB : -71.54dBm 6.77dB 0% 12% '
@@ -709,7 +738,7 @@ def test_the_evidence_shows_the_radio_of_each_source_on_its_own_line():
     assert found['evidence'].split('\n') == [
         'Failure description contains “packet loss”',
         'Provider description: E2E Trace Required · Packet Loss · No answer to Hello Message · IPADDR=3.5.245.241',
-        'Radio (Logs RCA, before the failure): LTE PCell RSRP −82.8 dBm, SINR 5.24 dB, UE Tx Power −13 dBm',
+        'Radio (RadioLogs RCA, before the failure): LTE PCell RSRP −82.8 dBm, SINR 5.24 dB, UE Tx Power −13 dBm',
         'Call average (provider comment): ENDC-5G mean RSRP −71.54 dBm, mean SINR 6.77 dB (RSRP ≤ −115 dBm in 0 %, SINR ≤ 0 dB in '
         '12 % of the samples) · ENDC-4G mean RSRP −80.2 dBm, mean SINR 4.1 dB (RSRP ≤ −115 dBm in 1 %, SINR ≤ 0 dB in 20 % of the samples)',
         'Confidence: Low, only descriptions of the failure decided it.']
@@ -719,30 +748,30 @@ def test_the_evidence_shows_the_radio_of_each_source_on_its_own_line():
         'eri_nr_rsrp': -110.0, 'eri_lte_rsrp': -90.8, 'eri_lte_sinr': 5.25,
         'eri_sides': {'A': {'nr_rsrp': -110.0}, 'B': {'lte_rsrp': -90.8, 'lte_sinr': 5.25}}}
     assert nq_dta_rca.ericsson_inputs('') == {} and nq_dta_rca.provider_averages('No SYNCACK') == []
-    # The Layer3 Log at the failure comes before the Logs RCA, which comes before the average of the CDR.
+    # The Layer3 Log at the failure comes before the RadioLogs RCA, which comes before the average of the CDR.
     logged = evaluate({}, {'l3_lte_rsrp_end': -119.0, 'l3_tx_max': 23.0, 'eri_lte_rsrp': -100.0, 'lte_rsrp': -90.0})
     assert 'Radio (Layer3 Log, at the failure): LTE PCell RSRP −119 dBm, UE Tx Power (maximum) 23 dBm' in logged['evidence']
 
 
 def test_the_rsrp_at_the_failure_reads_the_most_precise_source():
     outage = {'cells_out_of_service': 1}
-    # The average of the CDR is good, the Logs RCA measured a weak coverage before the failure: a cell out of service.
+    # The average of the CDR is good, the RadioLogs RCA measured a weak coverage before the failure: a cell out of service.
     found = evaluate({}, {**outage, 'lte_rsrp': -80.0, 'eri_lte_rsrp': -112.0})
     assert found['rule_key'] == 'cell-outage'
-    assert found['evidence'].startswith('Cells out of service on its sites 1 (≥ 1); RSRP at the failure (LTE, Logs RCA, before '
+    assert found['evidence'].startswith('Cells out of service on its sites 1 (≥ 1); RSRP at the failure (LTE, RadioLogs RCA, before '
                                         'the failure) −112 dBm (< −105 dBm)')
     # The Layer3 Log at the failure goes first, and the CDR average when nothing else measured it.
     assert evaluate({}, {**outage, 'l3_lte_rsrp_end': -80.0, 'eri_lte_rsrp': -112.0})['rule_key'] != 'cell-outage'
     assert 'RSRP at the failure (LTE, CDR, call average) −110 dBm' in evaluate({}, {**outage, 'lte_rsrp': -110.0})['evidence']
-    # The Logs RCA values are inputs of the rules editor, never read from the CDR.
+    # The RadioLogs RCA values are inputs of the rules editor, never read from the CDR.
     groups = {item['key']: item['group'] for item in nq_dta_rca.inputs_catalog()}
-    assert {key for key, group in groups.items() if group == 'Logs RCA'} == set(nq_dta_rca.ERICSSON_INPUTS) == {
+    assert {key for key, group in groups.items() if group == 'RadioLogs RCA'} == set(nq_dta_rca.ERICSSON_INPUTS) == {
         'eri_lte_rsrp', 'eri_lte_sinr', 'eri_nr_rsrp', 'eri_nr_sinr', 'eri_tx_power', 'eri_neighbour_delta'}
     assert not set(nq_dta_rca.ERICSSON_INPUTS) & set(nq_dta_rca.CDR_INPUTS)
 
 
 def test_the_radio_of_each_side_is_read_and_shown_apart():
-    # The Logs RCA writes each side of the call apart: A failed in LTE with a stronger neighbour, B measured NR.
+    # The RadioLogs RCA writes each side of the call apart: A failed in LTE with a stronger neighbour, B measured NR.
     ericsson = nq_dta_rca.ericsson_inputs(
         'A: LTE PCell RSRP=-108.5 dBm < RSRP_Low=-107 dBm; stronger inter-freq LTE NCell: EARFCN=1363.0, PCI=455.0, RSRP diff=15.5 dB '
         '> thr=10 dB. | B: NR PCell RSRP=-105.8 dBm >= RSRP_Low, SINR=-0.8 dB < SINR_Low=0 dB; no stronger intra-frequency NR NCell found.')
@@ -752,7 +781,7 @@ def test_the_radio_of_each_side_is_read_and_shown_apart():
     assert nq_dta_rca.failed_side({}, {'failure_side': 'MT'}) == 'B'
     assert nq_dta_rca.failed_side({'failure_comment': 'MO active 4G AAA TAU reject. MO during call'}, {}) == 'A'
     assert nq_dta_rca.failed_side({'failure_comment': 'MO and MT dropped'}, {}) == ''
-    assert nq_dta_rca.radio_line(ericsson, 'A') == ('Radio (Logs RCA, before the failure): A (failed side): LTE PCell RSRP −108.5 dBm; '
+    assert nq_dta_rca.radio_line(ericsson, 'A') == ('Radio (RadioLogs RCA, before the failure): A (failed side): LTE PCell RSRP −108.5 dBm; '
                                                     'strongest LTE neighbour 15.5 dB above the PCell | B: NR PCell RSRP −105.8 dBm, SINR −0.8 dB')
     # The Layer3 Log of each UE goes first; the RSRP at the failure is that of the side that failed, not the worst of both.
     sides = {'l3_sides': {'A': {'lte_rsrp': -95.0}, 'B': {'lte_rsrp': -120.0}}, 'l3_lte_rsrp_end': -120.0, 'cells_out_of_service': 1}
@@ -767,19 +796,19 @@ def test_the_radio_of_each_side_is_read_and_shown_apart():
 
 def test_importing_or_deleting_the_ericsson_rca_calculates_its_calls_again(client, tmp_path):
     calls = setup_calls(client, tmp_path)
-    assert 'Logs RCA' not in detail(client, calls['0xC3'])['values']['dta_rca_evidence']
+    assert 'RadioLogs RCA' not in detail(client, calls['0xC3'])['values']['dta_rca_evidence']
     csv = ('JOIN_ID,RCA_Suggested_Category,RCA_Suggested_Cause,RCA_Evidence\n'
            '0xC3,Poor Coverage LTE,Coverage,"LTE PCell RSRP=-118.0 dBm < RSRP_Low=-107 dBm, SINR=1.5, TxPower=21.0; no NCell found."\n')
     response = client.post('/api/non-qualified-calls/rca/import', files={'file': ('rca.csv', io.BytesIO(csv.encode()), 'text/csv')})
     assert response.status_code == 200, response.text
     assert json.loads(core.repository.get_workspace_state(nq.DTA_ERICSSON_STATE_KEY)) == ['0xc3']
     evidence = detail(client, calls['0xC3'])['values']['dta_rca_evidence']
-    assert 'Radio (Logs RCA, before the failure): LTE PCell RSRP −118 dBm, SINR 1.5 dB, UE Tx Power 21 dBm' in evidence
+    assert 'Radio (RadioLogs RCA, before the failure): LTE PCell RSRP −118 dBm, SINR 1.5 dB, UE Tx Power 21 dBm' in evidence
     assert not core.repository.get_workspace_state(nq.DTA_ERICSSON_STATE_KEY)
-    assert 'Logs RCA' not in detail(client, calls['0xA1'])['values']['dta_rca_evidence']
+    assert 'RadioLogs RCA' not in detail(client, calls['0xA1'])['values']['dta_rca_evidence']
     nq.clear_rca_results(core.repository, 'admin')
     query(client)
-    assert 'Logs RCA' not in detail(client, calls['0xC3'])['values']['dta_rca_evidence']
+    assert 'RadioLogs RCA' not in detail(client, calls['0xC3'])['values']['dta_rca_evidence']
 
 
 def test_the_radio_of_the_failed_and_the_other_side_decides_before_the_causes_the_provider_reports():
@@ -794,11 +823,11 @@ def test_the_radio_of_the_failed_and_the_other_side_decides_before_the_causes_th
     assert (found['rule_key'], found['category'], found['cause'], found['technology']) == (
         'side-lte-handover', 'Mobility', 'Missing or late handover', '4G - LTE')
     lines = found['evidence'].split('\n')
-    # The highest neighbour of both sources (the Logs RCA found one on another frequency), the SINR of the log.
-    assert lines[0] == ('Strongest LTE neighbour above the PCell of the failed side (UE A, Logs RCA, before the failure) 15.5 dB '
+    # The highest neighbour of both sources (the RadioLogs RCA found one on another frequency), the SINR of the log.
+    assert lines[0] == ('Strongest LTE neighbour above the PCell of the failed side (UE A, RadioLogs RCA, before the failure) 15.5 dB '
                         '(≥ 3 dB); LTE SINR of the failed side (UE A, Layer3 Log, at the failure) −3.57 dB (< 3 dB)')
     assert lines[1].startswith('Provider description: AAA Problems · Tracking Area Update')
-    assert lines[2].startswith('Radio (Layer3 Log, at the failure): A (failed side): ') and lines[3].startswith('Radio (Logs RCA')
+    assert lines[2].startswith('Radio (Layer3 Log, at the failure): A (failed side): ') and lines[3].startswith('Radio (RadioLogs RCA')
     # No QCI1 on the caller with good radio, the called side (B) with a neighbour as strong as its PCell and a low SINR.
     qci1 = {'service': 'voice', 'failure_classification': 'VoLTE Problems', 'failure_category': 'VoLTE Core',
             'failure_subcategory': 'No QCI1 bearer activation'}

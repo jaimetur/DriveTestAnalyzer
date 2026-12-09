@@ -673,12 +673,12 @@ body [data-section-bar].is-compact > a.section-bar-top { padding: .45rem .55rem;
 .admin-stack button:hover:not(:disabled) { background: linear-gradient(135deg, #69131a, #ad3538); }
 .admin-stack button:disabled { background: linear-gradient(135deg, #a46b6e, #c99a9c); border-color: rgba(116, 18, 24, 0.25); color: rgba(255,255,255,0.78); }
 .admin-stack .danger-button { background: linear-gradient(135deg, #651018, #9c242b); }
-:is(.admin-stack, .logs-rca-panel) .admin-service-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
+:is(.admin-stack, .radiologs-rca-panel) .admin-service-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
 .admin-stack .admin-service-actions form { display: contents; }
-:is(.admin-stack, .logs-rca-panel) .admin-secondary-button { background: #f8e5e3; border: 1px solid rgba(158, 41, 51, 0.30); color: #7d2731; box-shadow: none; }
-:is(.admin-stack, .logs-rca-panel) .admin-secondary-button:hover:not(:disabled) { background: #f1d0cd; color: #5f1b22; }
-:is(.admin-stack, .logs-rca-panel) .admin-secondary-button:disabled { background: #f6ecec; color: rgba(125, 39, 49, 0.45); border-color: rgba(158, 41, 51, 0.15); }
-.admin-stack [data-logs-rca-rules] input[type="text"] { width: 7em; min-width: 7em; text-align: right; }
+:is(.admin-stack, .radiologs-rca-panel) .admin-secondary-button { background: #f8e5e3; border: 1px solid rgba(158, 41, 51, 0.30); color: #7d2731; box-shadow: none; }
+:is(.admin-stack, .radiologs-rca-panel) .admin-secondary-button:hover:not(:disabled) { background: #f1d0cd; color: #5f1b22; }
+:is(.admin-stack, .radiologs-rca-panel) .admin-secondary-button:disabled { background: #f6ecec; color: rgba(125, 39, 49, 0.45); border-color: rgba(158, 41, 51, 0.15); }
+.admin-stack [data-radiologs-rca-rules] input[type="text"] { width: 7em; min-width: 7em; text-align: right; }
 .admin-stack .admin-service-panel .multiselect-trigger { border: 1px solid rgba(16, 49, 74, .18); border-radius: 12px; background: #fff; color: #10314a; box-shadow: none; }
 .admin-stack .admin-service-panel .multiselect-trigger-label { color: #10314a; }
 .admin-stack .admin-service-panel .multiselect-trigger:hover:not(:disabled), .admin-stack .admin-service-panel .multiselect-trigger:focus-visible { border-color: rgba(139, 29, 36, .45); background: #fff; }
@@ -750,7 +750,7 @@ body [data-section-bar].is-compact > a.section-bar-top { padding: .45rem .55rem;
 /* Administration: header, the user and access panels (Interface Settings below Workspace Groups), then Import / Export / Transfer above Database Management. */
 .admin-stack .module-hero-admin { order: -3; }
 .admin-stack .import-export-panel { order: 1; }
-/* Email Delivery, Smart Orchestrator and Logs RCA follow Import / Export / Transfer (same order, kept in page order). */
+/* Email Delivery, Smart Orchestrator and RadioLogs RCA follow Import / Export / Transfer (same order, kept in page order). */
 .admin-stack .admin-service-panel { order: 1; }
 .admin-stack .database-management-panel { order: 2; }
 .admin-stack [data-panel-state-key="admin:datasets"] { order: 3; }
@@ -2026,8 +2026,8 @@ body[data-embedded-template-editor] .slides-templates-editor-table-wrap .form-ac
 .so-connection > summary span:not(.pill) { color: var(--muted); font-size: .88rem; }
 .so-connection[open] > summary { border-bottom: 1px solid rgba(16,49,74,.12); }
 .so-connection > form { padding: 1.1rem; }
-/* The results of Logs RCA (Days, Runs Of The Source, Runs Imported): sub-panels folded by default. */
-.so-connection.logs-rca-results > .table-wrap, .so-connection.logs-rca-results > p { margin: 0; padding: .9rem 1.1rem 1.1rem; }
+/* The results of RadioLogs RCA (Days, Runs Of The Source, Runs Imported): sub-panels folded by default. */
+.so-connection.radiologs-rca-results > .table-wrap, .so-connection.radiologs-rca-results > p { margin: 0; padding: .9rem 1.1rem 1.1rem; }
 .so-connection > summary .so-connection-actions { display: inline-flex; gap: .4rem; margin-left: auto; }
 .so-connection > summary .so-summary-button { min-height: 0; padding: .3rem .8rem; border-radius: 999px; border: 1px solid rgba(16,49,74,.22); background: #fff; color: #10314a; font-size: .82rem; font-weight: 600; box-shadow: none; }
 .so-connection > summary .so-summary-button:hover { background: rgba(16,49,74,.06); }
@@ -6473,56 +6473,56 @@ body { padding-top: env(safe-area-inset-top, 0px); padding-right: env(safe-area-
 .dataset-card-master-grid { border-top: 5px solid #0f766e; }
 .dataset-card-master-grid .dataset-card-count { background: #0f766e; }
 
-/* Logs RCA (Workspace Config): the days at a glance, tiles by state, a strip of the days by colour and one table. */
-.lrca-overview { --lrca-imported: #1f8a4c; --lrca-processed: #2f6fb3; --lrca-running: #c98a12; --lrca-failed: #b3261e; --lrca-waiting: #8a96a3;
+/* RadioLogs RCA (Workspace Config): the days at a glance, tiles by state, a strip of the days by colour and one table. */
+.rlrca-overview { --rlrca-imported: #1f8a4c; --rlrca-processed: #2f6fb3; --rlrca-running: #c98a12; --rlrca-failed: #b3261e; --rlrca-waiting: #8a96a3;
   display: grid; gap: 0.9rem; margin: 1.1rem 0; }
-.lrca-overview .lrca-imported { --lrca: var(--lrca-imported); }
-.lrca-overview .lrca-processed { --lrca: var(--lrca-processed); }
-.lrca-overview .lrca-running { --lrca: var(--lrca-running); }
-.lrca-overview .lrca-failed { --lrca: var(--lrca-failed); }
-.lrca-overview .lrca-waiting { --lrca: var(--lrca-waiting); }
-.lrca-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: 0.7rem; }
-.lrca-tile { display: grid; gap: 0.1rem; padding: 0.75rem 0.95rem; border: 1px solid color-mix(in srgb, var(--lrca) 30%, transparent);
-  border-left: 5px solid var(--lrca); border-radius: 12px; background: color-mix(in srgb, var(--lrca) 7%, #fff); }
-.lrca-tile strong { font-size: 1.7rem; line-height: 1.1; color: var(--lrca); }
-.lrca-tile span { font-size: 0.8rem; font-weight: 700; color: #33475b; text-transform: uppercase; letter-spacing: 0.04em; }
-.lrca-now { display: flex; align-items: center; gap: 0.5rem; margin: 0; font-weight: 600; color: #7a5208; }
-.lrca-dot { width: 0.65rem; height: 0.65rem; border-radius: 50%; background: var(--lrca-running); animation: lrca-pulse 1.4s ease-in-out infinite; }
-@keyframes lrca-pulse { 50% { opacity: 0.3; transform: scale(0.75); } }
-.lrca-strip { display: flex; flex-wrap: wrap; gap: 0.3rem; }
-.lrca-chip { display: grid; justify-items: center; min-width: 2.6rem; padding: 0.25rem 0.2rem; border-radius: 8px; color: #fff; background: var(--lrca); cursor: default; }
-.lrca-chip b { font-size: 0.9rem; line-height: 1.1; }
-.lrca-chip i { font-size: 0.62rem; font-style: normal; opacity: 0.9; text-transform: uppercase; }
-.lrca-chip.lrca-running { animation: lrca-pulse 1.4s ease-in-out infinite; }
-.lrca-legend { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; font-size: 0.8rem; color: #4b5d6e; }
-.lrca-legend > span { display: inline-flex; align-items: center; gap: 0.35rem; }
-.lrca-swatch { width: 0.8rem; height: 0.8rem; border-radius: 3px; background: var(--lrca); }
-.lrca-badge { display: inline-block; padding: 0.15rem 0.6rem; border-radius: 999px; font-size: 0.78rem; font-weight: 700; white-space: nowrap;
-  color: var(--lrca); background: color-mix(in srgb, var(--lrca) 12%, #fff); border: 1px solid color-mix(in srgb, var(--lrca) 35%, transparent); }
-.lrca-table td { vertical-align: middle; }
-.lrca-table tr.lrca-row-failed td:first-child { box-shadow: inset 4px 0 0 var(--lrca-failed); }
-.lrca-table tr.lrca-row-running td:first-child { box-shadow: inset 4px 0 0 var(--lrca-running); }
-.lrca-table td:first-child, .lrca-table th { white-space: nowrap; }
-/* Logs RCA sub panels (Workspace Config): an arrow that shows whether each one is open, and the Settings body. */
-.so-connection.logs-rca-results > summary { list-style: none; }
-.so-connection.logs-rca-results > summary::-webkit-details-marker { display: none; }
-.so-connection.logs-rca-results > summary::before { content: ''; flex: 0 0 auto; width: 0.55rem; height: 0.55rem; margin-right: 0.15rem;
+.rlrca-overview .rlrca-imported { --rlrca: var(--rlrca-imported); }
+.rlrca-overview .rlrca-processed { --rlrca: var(--rlrca-processed); }
+.rlrca-overview .rlrca-running { --rlrca: var(--rlrca-running); }
+.rlrca-overview .rlrca-failed { --rlrca: var(--rlrca-failed); }
+.rlrca-overview .rlrca-waiting { --rlrca: var(--rlrca-waiting); }
+.rlrca-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: 0.7rem; }
+.rlrca-tile { display: grid; gap: 0.1rem; padding: 0.75rem 0.95rem; border: 1px solid color-mix(in srgb, var(--rlrca) 30%, transparent);
+  border-left: 5px solid var(--rlrca); border-radius: 12px; background: color-mix(in srgb, var(--rlrca) 7%, #fff); }
+.rlrca-tile strong { font-size: 1.7rem; line-height: 1.1; color: var(--rlrca); }
+.rlrca-tile span { font-size: 0.8rem; font-weight: 700; color: #33475b; text-transform: uppercase; letter-spacing: 0.04em; }
+.rlrca-now { display: flex; align-items: center; gap: 0.5rem; margin: 0; font-weight: 600; color: #7a5208; }
+.rlrca-dot { width: 0.65rem; height: 0.65rem; border-radius: 50%; background: var(--rlrca-running); animation: rlrca-pulse 1.4s ease-in-out infinite; }
+@keyframes rlrca-pulse { 50% { opacity: 0.3; transform: scale(0.75); } }
+.rlrca-strip { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.rlrca-chip { display: grid; justify-items: center; min-width: 2.6rem; padding: 0.25rem 0.2rem; border-radius: 8px; color: #fff; background: var(--rlrca); cursor: default; }
+.rlrca-chip b { font-size: 0.9rem; line-height: 1.1; }
+.rlrca-chip i { font-size: 0.62rem; font-style: normal; opacity: 0.9; text-transform: uppercase; }
+.rlrca-chip.rlrca-running { animation: rlrca-pulse 1.4s ease-in-out infinite; }
+.rlrca-legend { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; font-size: 0.8rem; color: #4b5d6e; }
+.rlrca-legend > span { display: inline-flex; align-items: center; gap: 0.35rem; }
+.rlrca-swatch { width: 0.8rem; height: 0.8rem; border-radius: 3px; background: var(--rlrca); }
+.rlrca-badge { display: inline-block; padding: 0.15rem 0.6rem; border-radius: 999px; font-size: 0.78rem; font-weight: 700; white-space: nowrap;
+  color: var(--rlrca); background: color-mix(in srgb, var(--rlrca) 12%, #fff); border: 1px solid color-mix(in srgb, var(--rlrca) 35%, transparent); }
+.rlrca-table td { vertical-align: middle; }
+.rlrca-table tr.rlrca-row-failed td:first-child { box-shadow: inset 4px 0 0 var(--rlrca-failed); }
+.rlrca-table tr.rlrca-row-running td:first-child { box-shadow: inset 4px 0 0 var(--rlrca-running); }
+.rlrca-table td:first-child, .rlrca-table th { white-space: nowrap; }
+/* RadioLogs RCA sub panels (Workspace Config): an arrow that shows whether each one is open, and the Settings body. */
+.so-connection.radiologs-rca-results > summary { list-style: none; }
+.so-connection.radiologs-rca-results > summary::-webkit-details-marker { display: none; }
+.so-connection.radiologs-rca-results > summary::before { content: ''; flex: 0 0 auto; width: 0.55rem; height: 0.55rem; margin-right: 0.15rem;
   border-right: 2px solid #10314a; border-bottom: 2px solid #10314a; transform: rotate(-45deg); transition: transform 0.15s ease; }
-.so-connection.logs-rca-results[open] > summary::before { transform: rotate(45deg) translate(-2px, -2px); }
-.logs-rca-settings-body { padding: 1.1rem; }
-.lrca-overview { --lrca-deleted: #5b6470; }
-.lrca-overview .lrca-deleted { --lrca: var(--lrca-deleted); }
-.lrca-chip.lrca-deleted { background: repeating-linear-gradient(135deg, #5b6470 0 5px, #6f7984 5px 10px); }
-.lrca-chip { cursor: pointer; border: 2px solid transparent; }
-.lrca-chip.is-chosen { border-color: #10314a; box-shadow: 0 0 0 2px #fff inset; transform: translateY(-2px); }
-.lrca-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; margin-bottom: 0.6rem; }
-.lrca-actions .admin-secondary-button:disabled { opacity: 0.5; cursor: not-allowed; }
-.lrca-actions .lrca-danger { background: #b3261e; border-color: #b3261e; color: #fff; }
-.lrca-actions .lrca-danger:hover:not(:disabled) { background: #8f1d17; color: #fff; }
-.lrca-table td:first-child, .lrca-table th:first-child { width: 2.2rem; }
-.lrca-table td:nth-child(2) { white-space: nowrap; }
-.lrca-confirm-days { display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0.6rem 0; padding: 0; list-style: none; }
-.lrca-confirm-days li { padding: 0.15rem 0.55rem; border-radius: 999px; background: #f6e3e1; color: #8f1d17; font-weight: 700; font-size: 0.85rem; }
-.lrca-actions .lrca-primary { background: #1f6f5c; border: 1px solid #1f6f5c; color: #fff; }
-.lrca-actions .lrca-primary:hover:not(:disabled) { background: #175847; }
-.lrca-actions .lrca-primary:disabled, .lrca-actions .lrca-danger:disabled { opacity: 0.45; cursor: not-allowed; }
+.so-connection.radiologs-rca-results[open] > summary::before { transform: rotate(45deg) translate(-2px, -2px); }
+.radiologs-rca-settings-body { padding: 1.1rem; }
+.rlrca-overview { --rlrca-deleted: #5b6470; }
+.rlrca-overview .rlrca-deleted { --rlrca: var(--rlrca-deleted); }
+.rlrca-chip.rlrca-deleted { background: repeating-linear-gradient(135deg, #5b6470 0 5px, #6f7984 5px 10px); }
+.rlrca-chip { cursor: pointer; border: 2px solid transparent; }
+.rlrca-chip.is-chosen { border-color: #10314a; box-shadow: 0 0 0 2px #fff inset; transform: translateY(-2px); }
+.rlrca-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; margin-bottom: 0.6rem; }
+.rlrca-actions .admin-secondary-button:disabled { opacity: 0.5; cursor: not-allowed; }
+.rlrca-actions .rlrca-danger { background: #b3261e; border-color: #b3261e; color: #fff; }
+.rlrca-actions .rlrca-danger:hover:not(:disabled) { background: #8f1d17; color: #fff; }
+.rlrca-table td:first-child, .rlrca-table th:first-child { width: 2.2rem; }
+.rlrca-table td:nth-child(2) { white-space: nowrap; }
+.rlrca-confirm-days { display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0.6rem 0; padding: 0; list-style: none; }
+.rlrca-confirm-days li { padding: 0.15rem 0.55rem; border-radius: 999px; background: #f6e3e1; color: #8f1d17; font-weight: 700; font-size: 0.85rem; }
+.rlrca-actions .rlrca-primary { background: #1f6f5c; border: 1px solid #1f6f5c; color: #fff; }
+.rlrca-actions .rlrca-primary:hover:not(:disabled) { background: #175847; }
+.rlrca-actions .rlrca-primary:disabled, .rlrca-actions .rlrca-danger:disabled { opacity: 0.45; cursor: not-allowed; }

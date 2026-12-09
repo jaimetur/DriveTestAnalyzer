@@ -756,51 +756,51 @@
   {% endif %}
 
   {% if user and user.role in ['admin', 'super-admin'] %}
-  <details id="logs-rca" class="panel collapsible-panel logs-rca-panel" open data-panel-state-key="workspace-config:logs-rca" data-logs-rca>
+  <details id="radiologs-rca" class="panel collapsible-panel radiologs-rca-panel" open data-panel-state-key="workspace-config:radiologs-rca" data-radiologs-rca>
     <summary class="collapsible-summary">
-      <div><p class="eyebrow">External Pipelines</p><h2>Logs RCA</h2></div>
-      {% if active_workspace %}<span class="pill">{{ {'off': 'Off', 'remote': 'Remote server', 'local': 'In this server'}[workspace_logs_rca.mode] }}{% if workspace_logs_rca.mode != 'off' and workspace_logs_rca_state.checked_at %} · checked {{ workspace_logs_rca_state.checked_at[11:16] }}{% endif %}</span>{% endif %}
+      <div><p class="eyebrow">External Pipelines</p><h2>RadioLogs RCA</h2></div>
+      {% if active_workspace %}<span class="pill">{{ {'off': 'Off', 'remote': 'Remote server', 'local': 'In this server'}[workspace_radiologs_rca.mode] }}{% if workspace_radiologs_rca.mode != 'off' and workspace_radiologs_rca_state.checked_at %} · checked {{ workspace_radiologs_rca_state.checked_at[11:16] }}{% endif %}</span>{% endif %}
       <span class="collapse-chip">Collapse</span>
     </summary>
     <div class="collapsible-panel-body">
       {% if active_workspace %}
-      {% set wl = workspace_logs_rca %}
-      <p class="lede">The team's RCA pipeline (Logs RCA) for this workspace: where its runs come from, the server of its drive test logs and what it imports. Their <strong>Logs RCA results</strong> go to Non-Qualified Calls (by JOIN_ID, the latest run of each call wins) and their <strong>Layer3 Logs</strong> to a dataset per campaign, where a day imported again replaces the one before. Only admins and super-admins see this card.</p>
+      {% set wl = workspace_radiologs_rca %}
+      <p class="lede">The team's RCA pipeline (RadioLogs RCA) for this workspace: where its runs come from, the server of its drive test logs and what it imports. Their <strong>RadioLogs RCA results</strong> go to Non-Qualified Calls (by JOIN_ID, the latest run of each call wins) and their <strong>Layer3 Logs</strong> to a dataset per campaign, where a day imported again replaces the one before. Only admins and super-admins see this card.</p>
       <ul class="table-help so-help">
-        <li><strong>Remote server:</strong> the pipeline runs on another machine (for example the Smart Orchestrator server of the country, with the LogsRCA package) and writes its runs to SQL Server; the complete ones are imported.</li>
-        <li><strong>In this server:</strong> the tool runs the Logs RCA package {{ logs_rca_package_version }} for this workspace: it takes the failed calls from the CDRs of this workspace (its chosen campaigns), downloads the logs they need from the server below, processes each day (the oldest first) and imports the results. The pipelines of the workspaces run one at a time, one day each in turn, and only one day of logs is on the disk at a time.</li>
+        <li><strong>Remote server:</strong> the pipeline runs on another machine (for example the Smart Orchestrator server of the country, with the RadioLogsRCA package) and writes its runs to SQL Server; the complete ones are imported.</li>
+        <li><strong>In this server:</strong> the tool runs the RadioLogs RCA package {{ radiologs_rca_package_version }} for this workspace: it takes the failed calls from the CDRs of this workspace (its chosen campaigns), downloads the logs they need from the server below, processes each day (the oldest first) and imports the results. The pipelines of the workspaces run one at a time, one day each in turn, and only one day of logs is on the disk at a time.</li>
         <li><strong>Passwords:</strong> stored encrypted with a key of this server and never shown; leave a password empty to keep the saved one. A workspace moved to another server needs its passwords again there.</li>
       </ul>
-      {% if workspace_logs_rca_state.error %}<p class="alert" role="alert">Last problem: {{ workspace_logs_rca_state.error }}</p>{% endif %}
-      {% if logs_rca_notice %}<div class="alert alert-success">{{ logs_rca_notice }}</div>{% endif %}
-      {% if logs_rca_error %}<div class="alert alert-error">{{ logs_rca_error }}</div>{% endif %}
-      <div data-lrca-overview-host>{% include 'logs_rca_overview.html' %}</div>
+      {% if workspace_radiologs_rca_state.error %}<p class="alert" role="alert">Last problem: {{ workspace_radiologs_rca_state.error }}</p>{% endif %}
+      {% if radiologs_rca_notice %}<div class="alert alert-success">{{ radiologs_rca_notice }}</div>{% endif %}
+      {% if radiologs_rca_error %}<div class="alert alert-error">{{ radiologs_rca_error }}</div>{% endif %}
+      <div data-rlrca-overview-host>{% include 'radiologs_rca_overview.html' %}</div>
       <script>
-      // Days of Logs RCA: choose days (row boxes, every day, or a click on a day of the strip), then an action. The block
+      // Days of RadioLogs RCA: choose days (row boxes, every day, or a click on a day of the strip), then an action. The block
       // is fetched again every 20 seconds (the days chosen kept), so the days processed and imported show by themselves.
       (() => {
-        const host = document.querySelector('[data-lrca-overview-host]');
+        const host = document.querySelector('[data-rlrca-overview-host]');
         if (!host) return;
-        const boxes = () => [...host.querySelectorAll('[data-lrca-day]')];
+        const boxes = () => [...host.querySelectorAll('[data-rlrca-day]')];
         const chosenDays = () => boxes().filter((box) => box.checked).map((box) => box.value);
         const refresh = () => {
-          const form = host.querySelector('[data-lrca-days-form]');
+          const form = host.querySelector('[data-rlrca-days-form]');
           if (!form) return;
-          const all = form.querySelector('[data-lrca-all]');
-          const label = form.querySelector('[data-lrca-selected]');
+          const all = form.querySelector('[data-rlrca-all]');
+          const label = form.querySelector('[data-rlrca-selected]');
           const chosen = chosenDays();
-          form.querySelectorAll('[data-lrca-action]').forEach((button) => { button.disabled = !chosen.length; });
+          form.querySelectorAll('[data-rlrca-action]').forEach((button) => { button.disabled = !chosen.length; });
           label.textContent = chosen.length ? `${chosen.length} day${chosen.length === 1 ? '' : 's'} chosen:` : 'Choose days in the table (or click them above) to:';
           all.checked = chosen.length > 0 && chosen.length === boxes().length; all.indeterminate = chosen.length > 0 && chosen.length < boxes().length;
-          host.querySelectorAll('[data-lrca-chip]').forEach((chip) => chip.classList.toggle('is-chosen', chosen.includes(chip.dataset.lrcaChip)));
+          host.querySelectorAll('[data-rlrca-chip]').forEach((chip) => chip.classList.toggle('is-chosen', chosen.includes(chip.dataset.rlrcaChip)));
         };
         host.addEventListener('change', (event) => {
-          if (event.target.matches('[data-lrca-all]')) boxes().forEach((box) => { box.checked = event.target.checked; });
-          if (event.target.matches('[data-lrca-all], [data-lrca-day]')) refresh();
+          if (event.target.matches('[data-rlrca-all]')) boxes().forEach((box) => { box.checked = event.target.checked; });
+          if (event.target.matches('[data-rlrca-all], [data-rlrca-day]')) refresh();
         });
         host.addEventListener('click', (event) => {
-          const chip = event.target.closest('[data-lrca-chip]');
-          const box = chip && boxes().find((item) => item.value === chip.dataset.lrcaChip);
+          const chip = event.target.closest('[data-rlrca-chip]');
+          const box = chip && boxes().find((item) => item.value === chip.dataset.rlrcaChip);
           if (box) { box.checked = !box.checked; refresh(); }
         });
         // Delete asks first in the dialog of the tool, listing the days chosen.
@@ -809,15 +809,15 @@
         host.addEventListener('submit', async (event) => {
           const button = event.submitter;
           busy = true;
-          if (!button?.dataset.lrcaConfirm || confirmed) return;
+          if (!button?.dataset.rlrcaConfirm || confirmed) return;
           event.preventDefault();
           const days = chosenDays().sort();
           const listed = days.map((day) => `<li>${day}</li>`).join('');
-          const copy = `<p>The <strong>Logs RCA results</strong> and the <strong>Layer3 Logs</strong> imported for ${days.length === 1 ? 'this day' : `these ${days.length} days`} are taken out of this workspace:</p>`
-            + `<ul class="lrca-confirm-days">${listed}</ul><p>They are not imported again by themselves: <strong>Process &amp; Import Again</strong> brings them back.</p>`;
+          const copy = `<p>The <strong>RadioLogs RCA results</strong> and the <strong>Layer3 Logs</strong> imported for ${days.length === 1 ? 'this day' : `these ${days.length} days`} are taken out of this workspace:</p>`
+            + `<ul class="rlrca-confirm-days">${listed}</ul><p>They are not imported again by themselves: <strong>Process &amp; Import Again</strong> brings them back.</p>`;
           const ok = typeof window.showConfirmDialog === 'function'
             ? Boolean(await window.showConfirmDialog('', {title: 'Delete Imported Data', copyHtml: copy, confirmLabel: 'Delete', cancelLabel: 'Cancel'}))
-            : window.confirm(button.dataset.lrcaConfirm);
+            : window.confirm(button.dataset.rlrcaConfirm);
           if (!ok) { busy = false; return; }
           confirmed = true;
           event.target.requestSubmit(button);
@@ -825,7 +825,7 @@
         const reload = async () => {
           if (busy || document.hidden) return;
           try {
-            const response = await fetch('/workspace-config/logs-rca/overview', {headers: {Accept: 'text/html'}, credentials: 'same-origin'});
+            const response = await fetch('/workspace-config/radiologs-rca/overview', {headers: {Accept: 'text/html'}, credentials: 'same-origin'});
             if (!response.ok || busy) return;
             const html = await response.text();
             const kept = chosenDays();
@@ -838,40 +838,40 @@
         window.setInterval(reload, 20000);
       })();
       </script>
-      <details class="so-connection logs-rca-results" data-logs-rca-results="technical">
+      <details class="so-connection radiologs-rca-results" data-radiologs-rca-results="technical">
       <summary><strong>Technical Details</strong><span>CDRs sent to the pipeline, its last run and the runs read and imported</span></summary>
-      {% if workspace_logs_rca_state.cdr %}<p class="table-help">CDRs for the pipeline: {{ workspace_logs_rca_state.cdr.voice }} failed calls and {{ workspace_logs_rca_state.cdr.data }} failed data sessions ({{ workspace_logs_rca_state.cdr.at[11:16] }}).</p>{% endif %}
-      {% if workspace_logs_rca_state.last_run %}<details class="so-connection"><summary><strong>Last run of the pipeline</strong><span>{{ workspace_logs_rca_state.last_run.finished_at }} · exit code {{ workspace_logs_rca_state.last_run.code }}</span></summary><pre class="table-help">{{ workspace_logs_rca_state.last_run.output }}</pre></details>{% endif %}
+      {% if workspace_radiologs_rca_state.cdr %}<p class="table-help">CDRs for the pipeline: {{ workspace_radiologs_rca_state.cdr.voice }} failed calls and {{ workspace_radiologs_rca_state.cdr.data }} failed data sessions ({{ workspace_radiologs_rca_state.cdr.at[11:16] }}).</p>{% endif %}
+      {% if workspace_radiologs_rca_state.last_run %}<details class="so-connection"><summary><strong>Last run of the pipeline</strong><span>{{ workspace_radiologs_rca_state.last_run.finished_at }} · exit code {{ workspace_radiologs_rca_state.last_run.code }}</span></summary><pre class="table-help">{{ workspace_radiologs_rca_state.last_run.output }}</pre></details>{% endif %}
       {% if wl.mode != 'off' %}
-      <details class="so-connection logs-rca-results" data-logs-rca-results="source-runs">
-      <summary><strong>Runs Of The Source</strong><span>{{ workspace_logs_rca_source_runs|length }} complete run{{ '' if workspace_logs_rca_source_runs|length == 1 else 's' }}</span></summary>
-      {% if workspace_logs_rca_source_runs %}
+      <details class="so-connection radiologs-rca-results" data-radiologs-rca-results="source-runs">
+      <summary><strong>Runs Of The Source</strong><span>{{ workspace_radiologs_rca_source_runs|length }} complete run{{ '' if workspace_radiologs_rca_source_runs|length == 1 else 's' }}</span></summary>
+      {% if workspace_radiologs_rca_source_runs %}
       <div class="table-wrap"><table class="data-table">
-        <thead><tr><th>Run</th><th>Status</th><th>Days</th><th>Campaigns</th><th>Logs RCA rows</th><th>Layer3 rows</th></tr></thead>
-        <tbody>{% for run in workspace_logs_rca_source_runs %}<tr><td>{{ run.run_id }}</td><td>{{ run.status }}</td><td>{{ run.days|join(', ') }}</td><td>{{ run.campaigns|join(', ') }}</td><td>{{ run.summary_rows if run.summary_rows is not none else '' }}</td><td>{{ run.layer3_rows }}</td></tr>{% endfor %}</tbody>
+        <thead><tr><th>Run</th><th>Status</th><th>Days</th><th>Campaigns</th><th>RadioLogs RCA rows</th><th>Layer3 rows</th></tr></thead>
+        <tbody>{% for run in workspace_radiologs_rca_source_runs %}<tr><td>{{ run.run_id }}</td><td>{{ run.status }}</td><td>{{ run.days|join(', ') }}</td><td>{{ run.campaigns|join(', ') }}</td><td>{{ run.summary_rows if run.summary_rows is not none else '' }}</td><td>{{ run.layer3_rows }}</td></tr>{% endfor %}</tbody>
       </table></div>
       {% else %}<p class="table-help">No complete run read yet{% if wl.mode == 'remote' %} (they are read at each check, or with Import New Runs Now){% endif %}.</p>{% endif %}
       </details>
       {% endif %}
-      <details class="so-connection logs-rca-results" data-logs-rca-results="imported-runs">
-      <summary><strong>Runs Imported</strong><span>{{ workspace_logs_rca_runs|length }} run{{ '' if workspace_logs_rca_runs|length == 1 else 's' }}{% if workspace_logs_rca_runs %} · {{ workspace_logs_rca_runs|sum(attribute='rca_matched') }} matching NQ calls · last {{ (workspace_logs_rca_runs[0].imported_at or '')[:16]|replace('T', ' ') }}{% endif %}</span></summary>
-      {% if workspace_logs_rca_runs %}
+      <details class="so-connection radiologs-rca-results" data-radiologs-rca-results="imported-runs">
+      <summary><strong>Runs Imported</strong><span>{{ workspace_radiologs_rca_runs|length }} run{{ '' if workspace_radiologs_rca_runs|length == 1 else 's' }}{% if workspace_radiologs_rca_runs %} · {{ workspace_radiologs_rca_runs|sum(attribute='rca_matched') }} matching NQ calls · last {{ (workspace_radiologs_rca_runs[0].imported_at or '')[:16]|replace('T', ' ') }}{% endif %}</span></summary>
+      {% if workspace_radiologs_rca_runs %}
       <div class="table-wrap"><table class="data-table">
-        <thead><tr><th>Run</th><th>Days</th><th>Logs RCA rows</th><th>Matching NQ calls</th><th>Layer3 rows</th><th>Imported</th></tr></thead>
-        <tbody>{% for run in workspace_logs_rca_runs %}<tr><td>{{ run.run_id }}</td><td>{{ (run.days or [])|join(', ') }}</td><td>{{ run.rca_rows }}</td><td>{{ run.rca_matched }}</td><td>{{ run.layer3_rows }}</td><td>{{ (run.imported_at or '')[:16]|replace('T', ' ') }} · {{ run.status }}</td></tr>{% endfor %}</tbody>
+        <thead><tr><th>Run</th><th>Days</th><th>RadioLogs RCA rows</th><th>Matching NQ calls</th><th>Layer3 rows</th><th>Imported</th></tr></thead>
+        <tbody>{% for run in workspace_radiologs_rca_runs %}<tr><td>{{ run.run_id }}</td><td>{{ (run.days or [])|join(', ') }}</td><td>{{ run.rca_rows }}</td><td>{{ run.rca_matched }}</td><td>{{ run.layer3_rows }}</td><td>{{ (run.imported_at or '')[:16]|replace('T', ' ') }} · {{ run.status }}</td></tr>{% endfor %}</tbody>
       </table></div>
       {% else %}<p class="form-note">No run imported yet.</p>{% endif %}
       </details>
       </details>
-      <details class="so-connection logs-rca-results logs-rca-settings" data-logs-rca-results="settings" {% if wl.mode == 'off' or logs_rca_error %}open{% endif %}>
+      <details class="so-connection radiologs-rca-results radiologs-rca-settings" data-radiologs-rca-results="settings" {% if wl.mode == 'off' or radiologs_rca_error %}open{% endif %}>
       <summary><strong>Settings</strong><span>Source, download server, schedule, what this workspace imports{% if wl.mode == 'local' %} and the RCA rules{% endif %}</span></summary>
-      <div class="logs-rca-settings-body">
-      <form method="post" action="/workspace-config/logs-rca/save" class="configuration-form" autocomplete="off" data-logs-rca-form>
+      <div class="radiologs-rca-settings-body">
+      <form method="post" action="/workspace-config/radiologs-rca/save" class="configuration-form" autocomplete="off" data-radiologs-rca-form>
         <section class="configuration-card configuration-field-wide" data-configuration-card>
           <div class="configuration-card-head"><p class="eyebrow">Source</p><h3>Where The Runs Come From</h3></div>
           <div class="configuration-field-pair">
           <label>Mode
-            <select name="mode" data-logs-rca-mode>
+            <select name="mode" data-radiologs-rca-mode>
               <option value="off" {% if wl.mode == 'off' %}selected{% endif %}>Off · nothing is imported</option>
               <option value="remote" {% if wl.mode == 'remote' %}selected{% endif %}>Remote server · read the runs from SQL Server</option>
               <option value="local" {% if wl.mode == 'local' %}selected{% endif %}>In this server · run the pipeline here</option>
@@ -883,8 +883,8 @@
           <span class="table-help configuration-field-wide">Check For New Runs Every: how often the new runs are imported and, with the Watch schedule, how often the pipeline of this server looks for new logs and CDRs.</span>
           </div>
         </section>
-        <section class="configuration-card configuration-field-wide" data-configuration-card data-logs-rca-show="remote">
-          <div class="configuration-card-head"><p class="eyebrow">Server</p><h3>Database Of Logs RCA</h3></div>
+        <section class="configuration-card configuration-field-wide" data-configuration-card data-radiologs-rca-show="remote">
+          <div class="configuration-card-head"><p class="eyebrow">Server</p><h3>Database Of RadioLogs RCA</h3></div>
           <div class="configuration-field-pair">
           <label>Host Name Or IP Address<input type="text" name="remote_host" value="{{ wl.remote.host }}" spellcheck="false" placeholder="10.1.1.45"></label>
           <label>Port<input type="number" name="remote_port" value="{{ wl.remote.port }}" min="1" max="65535" step="1"></label>
@@ -899,11 +899,11 @@
             </select>
           </label>
           <label class="configuration-toggle"><input type="checkbox" name="remote_trust_server_certificate" value="true" {% if wl.remote.trust_server_certificate %}checked{% endif %}><span><strong>Trust Server Certificate</strong><small>Accept the self-signed certificate of SQL Server without checking it.</small></span></label>
-          <span class="table-help configuration-field-wide">User: a SQL Server login with read access to the Logs RCA database.</span>
+          <span class="table-help configuration-field-wide">User: a SQL Server login with read access to the RadioLogs RCA database.</span>
           </div>
           {% if wl.remote.password_configured %}<label class="configuration-toggle"><input type="checkbox" name="clear_remote_password" value="true"><span><strong>Remove the saved password</strong></span></label>{% endif %}
         </section>
-        <section class="configuration-card" data-configuration-card data-logs-rca-show="local">
+        <section class="configuration-card" data-configuration-card data-radiologs-rca-show="local">
           <div class="configuration-card-head"><p class="eyebrow">Download</p><h3>Drive Test Logs From The Server</h3></div>
           <label class="configuration-toggle"><input type="checkbox" name="download_enabled" value="true" {% if wl.download.enabled %}checked{% endif %}><span><strong>Download the logs before processing</strong><small>Only the day folders of the days with failed or dropped calls in the CDR that are not processed yet.</small></span></label>
           <div class="configuration-field-pair">
@@ -923,7 +923,7 @@
           <label class="configuration-toggle"><input type="checkbox" name="download_delete_logs" value="true" {% if wl.download.delete_logs_after_processing %}checked{% endif %}><span><strong>Delete the downloaded logs of a day once it is processed</strong><small>A day processed again (new rules, a FINAL CDR) is downloaded again.</small></span></label>
           <label class="configuration-toggle"><input type="checkbox" name="download_only_failed" value="true" {% if wl.download.only_failed_call_logs %}checked{% endif %}><span><strong>Download only the logfiles of the failed calls</strong><small>For each failed call of the CDRs, the .sqc of its box started last before it, instead of the whole day (30-40 GB). One day at a time: downloaded, processed and deleted before the next.</small></span></label>
         </section>
-        <section class="configuration-card" data-configuration-card data-logs-rca-show="local">
+        <section class="configuration-card" data-configuration-card data-radiologs-rca-show="local">
           <div class="configuration-card-head"><p class="eyebrow">Schedule</p><h3>When It Runs</h3></div>
           <div class="configuration-field-pair">
           <label>Mode
@@ -936,35 +936,35 @@
           <label>Days Back To Process<input type="number" name="schedule_max_days_back" value="{{ wl.schedule.max_days_back }}" min="0" max="3650" step="1"><span class="table-help">Only the failed calls of the last days are analysed (60 by default); 0: every day of the CDRs.</span></label>
           <label>Day Ready After No New Logs For (minutes)<input type="number" name="schedule_settle_minutes" value="{{ wl.schedule.settle_minutes }}" min="0" max="1440" step="1"></label>
           <label class="configuration-toggle"><input type="checkbox" name="schedule_reprocess_on_change" value="true" {% if wl.schedule.reprocess_on_change %}checked{% endif %}><span><strong>Process a day again when its CDR rows or the RCA rules change</strong><small>A FINAL CDR replacing the DAILY one, or rules saved below. The days that failed are tried again once a day.</small></span></label>
-          <p class="table-help">Folder of this workspace: <code>{{ workspace_logs_rca_folder }}</code> (<code>CDR</code> gets, before each run, the failed calls of the CDRs of this workspace; the results are in <code>OUTPUT</code>).</p>
+          <p class="table-help">Folder of this workspace: <code>{{ workspace_radiologs_rca_folder }}</code> (<code>CDR</code> gets, before each run, the failed calls of the CDRs of this workspace; the results are in <code>OUTPUT</code>).</p>
         </section>
-        <section class="configuration-card configuration-field-wide" data-configuration-card data-logs-rca-hide="off">
+        <section class="configuration-card configuration-field-wide" data-configuration-card data-radiologs-rca-hide="off">
           <div class="configuration-card-head"><p class="eyebrow">Import</p><h3>What This Workspace Takes</h3></div>
           <label>Campaigns
             <input type="text" name="campaigns" value="{{ wl.campaigns|join(', ') }}" placeholder="All campaigns" spellcheck="false">
             <span class="table-help">The Campaign values this workspace takes (and, in this server, whose failed calls its pipeline analyses), separated by commas (for example UK_Q4_NSA_2026). Empty: every campaign.</span>
           </label>
-          <label class="configuration-toggle"><input type="checkbox" name="rca" value="true" {% if wl.rca %}checked{% endif %}><span><strong>Logs RCA results</strong><small>Non-Qualified Calls · RCA_Summary, merged by JOIN_ID.</small></span></label>
+          <label class="configuration-toggle"><input type="checkbox" name="rca" value="true" {% if wl.rca %}checked{% endif %}><span><strong>RadioLogs RCA results</strong><small>Non-Qualified Calls · RCA_Summary, merged by JOIN_ID.</small></span></label>
           <label class="configuration-toggle"><input type="checkbox" name="layer3" value="true" {% if wl.layer3 %}checked{% endif %}><span><strong>Layer3 Logs</strong><small>The Layer3 Logs datasets of the campaigns · Consolidated_Dataset, replaced by campaign and day.</small></span></label>
         </section>
         <div class="form-actions configuration-field-wide admin-service-actions">
-          <button type="submit">Save Logs RCA</button>
-          {% if wl.mode != 'off' %}<button type="button" class="admin-secondary-button" data-logs-rca-test>{{ 'Test Connection' if wl.mode == 'remote' else 'Check' }}</button>{% endif %}
-          {% if wl.mode == 'local' %}<button type="submit" class="admin-secondary-button" formaction="/workspace-config/logs-rca/run" formnovalidate {% if logs_rca_busy %}disabled{% endif %}>Run Now</button>{% endif %}
-          {% if wl.mode != 'off' %}<button type="submit" class="admin-secondary-button" formaction="/workspace-config/logs-rca/import" formnovalidate>Import New Runs Now</button>{% endif %}
-          {% if logs_rca_busy %}<span class="table-help">{{ logs_rca_busy }}…</span>{% endif %}
+          <button type="submit">Save RadioLogs RCA</button>
+          {% if wl.mode != 'off' %}<button type="button" class="admin-secondary-button" data-radiologs-rca-test>{{ 'Test Connection' if wl.mode == 'remote' else 'Check' }}</button>{% endif %}
+          {% if wl.mode == 'local' %}<button type="submit" class="admin-secondary-button" formaction="/workspace-config/radiologs-rca/run" formnovalidate {% if radiologs_rca_busy %}disabled{% endif %}>Run Now</button>{% endif %}
+          {% if wl.mode != 'off' %}<button type="submit" class="admin-secondary-button" formaction="/workspace-config/radiologs-rca/import" formnovalidate>Import New Runs Now</button>{% endif %}
+          {% if radiologs_rca_busy %}<span class="table-help">{{ radiologs_rca_busy }}…</span>{% endif %}
         </div>
-        <div class="configuration-field-wide so-test-result" data-logs-rca-test-result hidden aria-live="polite"></div>
+        <div class="configuration-field-wide so-test-result" data-radiologs-rca-test-result hidden aria-live="polite"></div>
       </form>
       {% if wl.mode == 'local' %}
-      <form method="post" action="/workspace-config/logs-rca/rules" class="configuration-form">
+      <form method="post" action="/workspace-config/radiologs-rca/rules" class="configuration-form">
         <section class="configuration-card configuration-field-wide" data-configuration-card>
-          <div class="configuration-card-head"><p class="eyebrow">RCA Rules</p><h3>Thresholds Of logs_rca_config.json</h3></div>
+          <div class="configuration-card-head"><p class="eyebrow">RCA Rules</p><h3>Thresholds Of radiologs_rca_config.json</h3></div>
           <p class="table-help">The rules of this workspace (they travel with its exports and backups).</p>
           <div class="table-wrap"><table class="data-table">
             <thead><tr><th>Section</th><th>Parameter</th><th>Value</th><th>Unit</th><th>Meaning</th></tr></thead>
             <tbody>
-            {% for rule in workspace_logs_rca_rules %}
+            {% for rule in workspace_radiologs_rca_rules %}
               <tr><td>{{ rule.section }}</td><td>{{ rule.key.replace('_', ' ') }}</td>
                 <td>{% if rule.boolean %}<input type="checkbox" name="rule__{{ rule.section }}__{{ rule.key }}" value="true" {% if rule.value %}checked{% endif %} aria-label="{{ rule.section }} {{ rule.key }}">{% else %}<input type="text" inputmode="decimal" name="rule__{{ rule.section }}__{{ rule.key }}" value="{{ rule.value }}" size="6" style="width: 7em; text-align: right" aria-label="{{ rule.section }} {{ rule.key }}">{% endif %}</td>
                 <td>{{ rule.unit }}</td><td class="table-help">{{ rule.description }}</td></tr>
@@ -978,26 +978,26 @@
       </div>
       </details>
       <script>
-      // Logs RCA: the cards of the mode chosen, and its Test Connection (remote) or Check (this server).
+      // RadioLogs RCA: the cards of the mode chosen, and its Test Connection (remote) or Check (this server).
       (() => {
-        const panel = document.querySelector('[data-logs-rca]');
-        const mode = panel?.querySelector('[data-logs-rca-mode]');
+        const panel = document.querySelector('[data-radiologs-rca]');
+        const mode = panel?.querySelector('[data-radiologs-rca-mode]');
         if (!mode) return;
         const show = () => {
-          panel.querySelectorAll('[data-logs-rca-show]').forEach((node) => { const off = node.dataset.logsRcaShow !== mode.value; node.hidden = off; node.style.display = off ? 'none' : ''; });
-          panel.querySelectorAll('[data-logs-rca-hide]').forEach((node) => { const off = node.dataset.logsRcaHide === mode.value; node.hidden = off; node.style.display = off ? 'none' : ''; });
+          panel.querySelectorAll('[data-radiologs-rca-show]').forEach((node) => { const off = node.dataset.logsRcaShow !== mode.value; node.hidden = off; node.style.display = off ? 'none' : ''; });
+          panel.querySelectorAll('[data-radiologs-rca-hide]').forEach((node) => { const off = node.dataset.logsRcaHide === mode.value; node.hidden = off; node.style.display = off ? 'none' : ''; });
         };
         mode.addEventListener('change', show);
         show();
-        const button = panel.querySelector('[data-logs-rca-test]');
-        const result = panel.querySelector('[data-logs-rca-test-result]');
+        const button = panel.querySelector('[data-radiologs-rca-test]');
+        const result = panel.querySelector('[data-radiologs-rca-test-result]');
         button?.addEventListener('click', async () => {
           const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch]));
           button.disabled = true;
           result.hidden = false;
           result.innerHTML = '<p class="table-help">Checking the saved settings…</p>';
           try {
-            const response = await fetch('/workspace-config/logs-rca/test', {method: 'POST', credentials: 'same-origin'});
+            const response = await fetch('/workspace-config/radiologs-rca/test', {method: 'POST', credentials: 'same-origin'});
             const data = await response.json();
             result.innerHTML = `<p class="${data.ok ? 'notice success-notice' : 'alert'}">${escape(data.text).replace(/\n/g, '<br>')}</p>`;
           } catch (error) {
@@ -1008,7 +1008,7 @@
         });
       })();
       </script>
-      {% else %}<p class="form-note">Open a workspace before setting up its Logs RCA.</p>{% endif %}
+      {% else %}<p class="form-note">Open a workspace before setting up its RadioLogs RCA.</p>{% endif %}
     </div>
   </details>
   {% endif %}

@@ -30,7 +30,7 @@ The adaptation is planned in eight phases, one provider at a time: Umlaut, then 
 | 2. Umlaut reader, profile and upload | The Umlaut reader (files per service, the Statistics sheet, Side1/Side2 headers, samples joined to their call), the Umlaut profile with its native names, campaign and operator detection confirmed on upload, derived columns (call key, ECI, mean radio of the call) and a CDR Field Dictionary panel. | **Done** in version 0.9.0; Umlaut CDR stays *coming soon* until a multi-operator export validates it |
 | 3. Scoring ready for Umlaut | Formulas with native names and a field picker, percentiles other than P90 and environments by the Umlaut scoring category; the Umlaut methodology is loaded when it is available. | Planned · January 2027, 3 weeks |
 | 4. Umlaut PPT templates | PPT Designer templates per service and Auto-calculated Fields with Umlaut values. | Planned · January 2027, 1 week |
-| 5. Non-Qualified Calls and RCA | NQ = Qualifier NOT QUALIFIED, an Umlaut call key, the Umlaut values of the DT Analyzer RCA (available in every workspace), the Logs RCA by the provider's call key and the Layer3 Logs of the Umlaut NQ calls. | Planned · February 2027, 2 weeks |
+| 5. Non-Qualified Calls and RCA | NQ = Qualifier NOT QUALIFIED, an Umlaut call key, the Umlaut values of the DT Analyzer RCA (available in every workspace), the RadioLogs RCA by the provider's call key and the Layer3 Logs of the Umlaut NQ calls. | Planned · February 2027, 2 weeks |
 | 6. Umlaut Network Insights | The radio of the calls from their samples, NR cells by PCI + ARFCN + distance, MIMO rank and bandwidths. | Planned · February 2027, 2 weeks |
 | 7. P3 | The P3 compatibility report, reader, profile and content, with the same model, and its own Scoring methodology. | Once a P3 sample is available · March to May 2027 |
 | 8. RootMetrics | The RootMetrics compatibility report, reader, profile and content, with the same model, and its own Scoring methodology. | Once a RootMetrics sample is available · May to July 2027 |
@@ -65,7 +65,7 @@ To complete Umlaut, P3 and RootMetrics, each provider needs:
 - **A pre-processing script of the Layer3 logs** of each provider: as the one of NetCheck, it keeps only the NQ calls and the columns needed, by the call key of the provider, and its output is what is uploaded as [Layer3 Logs](workspace-management.md#layer3-logs).
 - **The Network Inventories** of the country of each benchmark, described below.
 - **The failure catalogue** of each provider: what every failure indication means, and its own RCA when it has one, for the rules of the DT Analyzer RCA.
-- **The Logs RCA by the call key of each provider** (the Umlaut Sequence or Test_Key, and those of P3 and RootMetrics) instead of the NetCheck JOIN_ID.
+- **The RadioLogs RCA by the call key of each provider** (the Umlaut Sequence or Test_Key, and those of P3 and RootMetrics) instead of the NetCheck JOIN_ID.
 - **Reference reports**: the PowerPoint reports the teams deliver today with each provider, to build its PPT Designer templates.
 
 ### Network Inventories
@@ -90,7 +90,7 @@ A [Multivendor Mapping](workspace-management.md#multivendor-mappings) can give t
 - **Native names.** Every CDR keeps its original columns, and users see the field names, values and files of their provider. Whatever the tool needs and the provider does not bring is added as a derived column, marked as such.
 - **Each provider's Scoring.** The NetCheck methodology is not adapted: the Umlaut methodology is implemented when it is available, written with the Umlaut fields.
 - **NQ by provider.** In NetCheck CDRs a call or test is NQ when its result is not Completed; in Umlaut CDRs, when its own Qualifier column says NOT QUALIFIED.
-- **A DT Analyzer RCA.** When the provider brings an RCA it is one more source. A DT Analyzer RCA is the common engine for every provider, and the Logs RCA is imported by the call key of each provider.
+- **A DT Analyzer RCA.** When the provider brings an RCA it is one more source. A DT Analyzer RCA is the common engine for every provider, and the RadioLogs RCA is imported by the call key of each provider.
 
 ### Three layers per provider
 
@@ -120,7 +120,7 @@ The modules keep a single logic: they read the data through the profile of the w
 - The **NetCheck RCA** source of Non-Qualified Calls suggests a domain and a cause with keywords on Failure_Classification, Failure_Category, Failure_SubCategory and Failure_Comment. Its rule engine is generic; what is specific to NetCheck are its fields and its catalogue.
 - The [DT Analyzer RCA](non-qualified-calls.md#dt-analyzer-rca), available in every workspace, reads the failure fields, the radio and the KPIs of each call through the profile of its provider, and editable rules give its root category and cause (for example RSRP below −110 dBm → coverage, SINR below 0 dB → interference, a DNS or service access failure → protocol or core).
 - For Umlaut it reads Failure Indication, Sequence Detailed Status Overall, the status of each phase (network access, DNS, connection, service access, TTFB, transfer) and the radio at the start and the end.
-- In NetCheck workspaces the NetCheck RCA stays as one more source, like the Logs RCA and the DT Analyzer RCA; the Logs RCA will be imported by the provider's call key instead of the NetCheck JOIN_ID.
+- In NetCheck workspaces the NetCheck RCA stays as one more source, like the RadioLogs RCA and the DT Analyzer RCA; the RadioLogs RCA will be imported by the provider's call key instead of the NetCheck JOIN_ID.
 
 ## Compatibility reports
 

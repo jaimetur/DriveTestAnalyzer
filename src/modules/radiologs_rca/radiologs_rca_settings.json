@@ -1,0 +1,65 @@
+{
+  "settings_version": 1,
+  "paths": {
+    "cdr_dir": "data/CDR",
+    "logs_dir": "data/LOGFILES",
+    "work_dir": "data/work",
+    "output_dir": "data/OUTPUT"
+  },
+  "pipeline": {
+    "dir": "radiologs_rca",
+    "config": "radiologs_rca/radiologs_rca_config.json",
+    "python": "",
+    "rebuild_kmz": "auto",
+    "merge_all_days": true
+  },
+  "download": {
+    "enabled": true,
+    "protocol": "ftp_then_sftp",
+    "host": "136.243.104.203",
+    "ftp_port": 21,
+    "sftp_port": 22,
+    "username": "yuriy.kamlov@ep1658",
+    "password": "%-n9u9226+g+6JA7j+3b",
+    "password_env": "RADIOLOGS_RCA_DOWNLOAD_PASSWORD",
+    "key_file": "",
+    "remote_base": "/",
+    "remote_cdr_dir": "",
+    "cdr_pattern": "*.csv",
+    "delete_logs_after_processing": true,
+    "only_failed_call_logs": true,
+    "command": [
+      "{python}",
+      "{package}/radiologs_rca_download/radiologs_rca_download.py",
+      "--job",
+      "{job_file}"
+    ],
+    "timeout_minutes": 180
+  },
+  "output": {
+    "folder": true,
+    "keep_runs": 60,
+    "keep_staged_days": 7
+  },
+  "database": {
+    "enabled": false,
+    "host": "",
+    "port": 1433,
+    "database": "DT_RCA",
+    "username": "dt-analyzer",
+    "password": "",
+    "password_env": "RADIOLOGS_RCA_DB_PASSWORD",
+    "encrypt": "mandatory",
+    "trust_server_certificate": true,
+    "login_timeout_s": 15,
+    "batch_rows": 5000
+  },
+  "schedule": {
+    "mode": "watch",
+    "poll_minutes": 15,
+    "nightly_at": "02:00",
+    "settle_minutes": 10,
+    "reprocess_on_change": true,
+    "max_days_back": 30
+  }
+}

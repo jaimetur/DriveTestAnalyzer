@@ -1,7 +1,0 @@
-data/
-.venv/
-LogsRCA
-LogsRCA.exe
-LogsRCA_cli.exe
-logs_rca_secrets.json
-__pycache__/
