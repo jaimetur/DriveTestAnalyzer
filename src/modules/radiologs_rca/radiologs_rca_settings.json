@@ -21,7 +21,7 @@
     "ftp_port": 21,
     "sftp_port": 22,
     "username": "yuriy.kamlov@ep1658",
-    "password": "%-n9u9226+g+6JA7j+3b",
+    "password": "",
     "password_env": "RADIOLOGS_RCA_DOWNLOAD_PASSWORD",
     "key_file": "",
     "remote_base": "/",

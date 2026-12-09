@@ -11,7 +11,7 @@ used to receive by hand: the **RadioLogs RCA** results (`RCA_Summary.csv`) and t
 | `radiologs_rca/<version>/` | The RCA logic, one folder per version (`V1.1`: Yuri's version as he sent it; `V1.2`: the generic categories say why, as their subcategory; the settings run `pipeline.version`, `latest` by default = the highest): stage 1 (`radiologs_rca_cdr_pipeline.py`), stage 2 (`radiologs_rca_aggregation.py`, rules in `radiologs_rca_engine.py`), L3 decoder, KMZ, merge (`radiologs_rca_merge_outputs.py`, `radiologs_rca_merged_to_kmz.py`), RCA rules (`radiologs_rca_config.json`) | Yuri |
 | `radiologs_rca_download/` | The download of the logs by FTP or SFTP, one folder per day (based on the team's `sftp_download_simplev2.py`; see its README) | DT-Analyzer, with the team |
 | `radiologs_rca_runner/` | The runner (schedule, state of the days, merge, database output), the settings window and the executable's entry point | DT-Analyzer |
-| `radiologs_rca_settings.json` | Folders, download (server, user and password, in plain text), outputs, database and schedule | Settings window or by hand |
+| `radiologs_rca_settings.json` | Folders, download (server, user and password, in plain text), outputs, database and schedule. The copy of the repository holds no password: give it on the machine where the package runs | Settings window or by hand |
 | `deploy/` | Building the executable and installing the background service on Windows, Linux and macOS | DT-Analyzer |
 | `data/` | Default folders: `CDR/`, `LOGFILES/`, `work/` (state, staging, logs), `OUTPUT/` (results) | Created on first run |
 
