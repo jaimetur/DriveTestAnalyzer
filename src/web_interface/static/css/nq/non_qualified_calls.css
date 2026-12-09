@@ -1239,6 +1239,14 @@ button.nq-rate-box:hover { transform: translateY(-1px); box-shadow: 0 6px 14px r
 .nq-link-analysts-table td { vertical-align: middle; }
 .nq-link-analysts-table td small { display: block; font-size: .74rem; }
 .nq-link-analysts-table select { width: 100%; min-width: 11rem; }
+/* Analysts & Reviewers: a row per user with a check of each role. */
+.nq-people-roles-dialog { width: min(640px, calc(100vw - 32px)); }
+.nq-people-roles-dialog .nq-table-wrap { max-height: min(56vh, 560px); overflow-y: auto; }
+.nq-people-roles-table td { vertical-align: middle; }
+.nq-people-roles-table th:not(:first-child), .nq-people-roles-table td:not(:first-child) { width: 7.5rem; text-align: center; }
+.nq-people-roles-table td small { display: block; font-size: .74rem; }
+.nq-people-roles-head { display: inline-flex; align-items: center; gap: .35rem; cursor: pointer; }
+.nq-people-roles-table input[type="checkbox"] { width: 1.05rem; height: 1.05rem; accent-color: var(--nq-color); cursor: pointer; }
 .nq-rca-current, .nq-rca-preview { display: grid; gap: .4rem; }
 .nq-rca-preview { padding: .7rem .9rem; border: 1px solid var(--nq-color); border-radius: 12px; background: var(--nq-softer); }
 .nq-rca-preview[hidden] { display: none; }

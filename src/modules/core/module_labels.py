@@ -451,6 +451,7 @@ MODULE_SECTIONS: dict[str, list[tuple[Any, ...] | None]] = {
                                 ('prioritization-rules', 'Prioritization Rules', 'rules'),
                                 ('fields-and-sections', 'Fields & Sections', 'tag'),
                                 ('statuses-and-teams', 'Statuses & Teams', 'users'),
+                                ('analysts-and-reviewers', 'Analysts & Reviewers', 'toggle'),
                                 ('status-rules', 'Status Rules', 'function'),
                                 ('root-cause-catalog', 'Root Cause Catalog', 'book'),
                                 ('dta-rca-rules', 'DT Analyzer RCA Rules', 'function'), ('map-levels', 'Map Levels', 'map'), None,

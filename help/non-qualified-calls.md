@@ -570,7 +570,7 @@ Follow up the calls one by one. The **NQ Calls** panel lists one row per call, w
 - **Other list and Yes / No fields** of the analysts shown in the table are chosen in the row too; their other fields are filled in the call. Fields from the CDR, the Logs RCA or derived from the call are read only.
 - **Root Category, Root Cause and Root Technology:** chosen from lists searched by name, the current value ticked, in the order of the [Root Cause Catalog](#root-cause-catalog) (choosing a cause gives its category). In the table the Root Technology is a column of its own, after Root Category / Root Cause. While a call has none, its [recommendation](#root-cause-recommendation) shows below them, small and in light grey (a suggestion, not a value of the call), with the RCA it comes from (every source in its tooltip) and a dot for its confidence (green high, amber medium, grey low); a click accepts it.
 
-**Analysts** show by the first and last name of their account (else its username), sorted by it, in the table, the call, the bulk bar, the Analyst filter and the Progress View. The lists start with the default users of the application (super, admin and demo), tagged **default user**, then a line. An analyst without account (brought by the [Previous NQ Analyses](#previous-nq-analyses) until [Link Analysts to Accounts](#link-analysts-to-accounts) links it) shows in italics in a dashed pill, tagged **No account**: it counts in the filters and statistics, but only user accounts can be chosen. The lists of users of the module (Analyst, Reviewer, the bulk bar, the queues, the filters, the status rules and Link Analysts to Accounts) offer only the users of the workspace that open Non-Qualified Calls, through their Modules Profile or as an Extra module; a team with members offers those of its members. An account already assigned to calls that no longer opens the module keeps its name and colour, and stays in the filters while it has calls.
+**Analysts** show by the first and last name of their account (else its username), sorted by it, in the table, the call, the bulk bar, the Analyst filter and the Progress View. The lists start with the default users of the application (super, admin and demo), tagged **default user**, then a line. An analyst without account (brought by the [Previous NQ Analyses](#previous-nq-analyses) until [Link Analysts to Accounts](#link-analysts-to-accounts) links it) shows in italics in a dashed pill, tagged **No account**: it counts in the filters and statistics, but only user accounts can be chosen. The lists of users of the module (Analyst, Reviewer, the bulk bar, the queues, the filters, the status rules and Link Analysts to Accounts) offer only the users of the workspace that open Non-Qualified Calls, through their Modules Profile or as an Extra module, and the Analyst and Reviewer lists only those with that role in [Analysts & Reviewers](#analysts-and-reviewers); a team with members offers those of its members. An account already assigned to calls that no longer opens the module keeps its name and colour, and stays in the filters while it has calls.
 
 > [!IMPORTANT]
 > **Choosing a status sets it by hand.** The list then offers **↺ Back to automatic** to give it back to the Status Rules. Below the status, each row tells whether it is **Auto** or **By hand** and when its follow-up last changed and by whom (hover for the exact time).
@@ -877,6 +877,7 @@ The first map of a CDR reads its tests, a few seconds for a large Data CDR; the 
 | [Prioritization Rules](#prioritization-rules) | Which calls are analysed first: the [strategy](#strategies), its steps, queues and Priorities. |
 | [Fields & Sections](#fields-and-sections) | The fields every call is followed up with, their lists and Excel order. |
 | [Statuses & Teams](#statuses-and-teams) | The NQ Call Statuses and the teams with their members. |
+| [Analysts & Reviewers](#analysts-and-reviewers) | Which users of the module can be the Analyst and which the Reviewer of a call. |
 | [Status Rules](#status-rules) | How the status follows the Analysis, Implementation and Planning fields. |
 | [Root Cause Catalog](#root-cause-catalog) | Domains, Root Categories and Root Causes with their keywords, and the suggestion rule. |
 | [DT Analyzer RCA Rules](#dt-analyzer-rca-rules) | How the DT Analyzer RCA finds the root cause of every call. |
@@ -933,7 +934,7 @@ The 37 fields of the meeting workbook and those of the analyses of the previous 
 | **Planning** | Planned Status, Planned Date, Planned FY. |
 
 - **Analyst:** who analyses the call: a user account, or an analyst without account brought by the [Previous NQ Analyses](#previous-nq-analyses).
-- **Reviewer:** who reviewed the analysis: any user account of the workspace that opens Non-Qualified Calls (not only team members), or a reviewer without account from the Previous NQ Analyses, tagged **No account** and never offered for new calls.
+- **Reviewer:** who reviewed the analysis: any user account of the workspace that opens Non-Qualified Calls and is a Reviewer in [Analysts & Reviewers](#analysts-and-reviewers) (not only team members), or a reviewer without account from the Previous NQ Analyses, tagged **No account** and never offered for new calls.
 - **Implementation Team:** the team that implements the measure, which can differ from the Team Responsible.
 - **Planned FY:** the fiscal year a measure is planned for when it has no date, always written FY27: a year or quarter typed or imported becomes its fiscal year (2027 and Q3 2027 are FY27), new fiscal years take their place in order, and other values are refused (the import keeps them in the note).
 
@@ -963,6 +964,17 @@ The 37 fields of the meeting workbook and those of the analyses of the previous 
 > **A team with members accepts only them as analysts.** Its **Analyst** list offers only them, and moving a call to a team its analyst does not belong to clears the analyst (an analyst without account stays). A team without members accepts every user.
 
 Choosing only the analyst brings the call to their team (the first in the list when several) unless it already has a team they belong to or a team without members.
+
+### Analysts and Reviewers
+
+**Analysts & Reviewers** chooses, for each user of the workspace that opens Non-Qualified Calls, whether it can be the **Analyst** and / or the **Reviewer** of a call.
+
+- **Default:** every user is both until it is changed here, also a user added later.
+- **Analyst lists:** the call, the bulk bar, the queues (Assign), the Analyst filter, the Status Rules and the Reporting filters offer only the analysts; a team with members offers only its members that are analysts.
+- **Reviewer lists:** the call, the Reviewer filter, the Status Rules and the Reporting filters offer only the reviewers.
+- **People already in the calls** keep showing as their Analyst or Reviewer, and in the filters while they have calls.
+- **Table:** the users by first and last name (else username), a filter that finds either, and a check of each role; the check of a column header changes every user shown. **Save** applies it (App Events records the changes).
+- **Transfers:** the roles travel with [NQ Calls Configuration](#nq-calls-configuration) and NQ Call Tracking; a package replaces those of the workspace (one exported before them leaves them as they are).
 
 ### Status Rules
 

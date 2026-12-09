@@ -69,7 +69,7 @@ from src.modules.nq.nq_catalog import (
     normalized_text as _normalized_text,
 )
 from src.modules.nq import nq_app_events
-from src.modules.nq import (nq_analyses, nq_analyses_rules, nq_call_map, nq_dta_rca, nq_map_levels, nq_prioritization, nq_rca,
+from src.modules.nq import (nq_analyses, nq_analyses_rules, nq_call_map, nq_dta_rca, nq_map_levels, nq_people_roles, nq_prioritization, nq_rca,
                             nq_root_migration, nq_tests_around)
 from src.modules.nq.non_qualified_calls_visuals import series_colours
 
@@ -10837,6 +10837,8 @@ def _configuration(task_repository: Any) -> dict[str, Any]:
         'dta_rca_rules': nq_dta_rca.load_rules(task_repository),
         'dta_rca_settings': nq_dta_rca.load_settings(task_repository),
         'map_levels': nq_map_levels.load_levels(task_repository),
+        # The Analysts & Reviewers: the roles of the users that do not take both.
+        'people_roles': nq_people_roles.load_roles(task_repository),
     }
 
 
@@ -11158,7 +11160,7 @@ def predicted_configuration(current: dict[str, Any], incoming: dict[str, Any]) -
     if incoming_fields and isinstance(predicted.get('fields'), list):
         predicted['fields'] = _merged_fields(predicted['fields'], incoming_fields)
     for key, kind in (('sections', list), ('status_rules', list), ('table_columns', dict), ('column_order', list), ('prioritization', dict),
-                      ('dta_rca_rules', list), ('dta_rca_settings', dict), ('map_levels', dict)):
+                      ('dta_rca_rules', list), ('dta_rca_settings', dict), ('map_levels', dict), ('people_roles', dict)):
         if isinstance(incoming.get(key), kind):
             predicted[key] = incoming[key]
     layouts = {str(item.get('username') or '').casefold(): item for item in predicted.get('user_layouts') or [] if isinstance(item, dict)}
@@ -11318,6 +11320,9 @@ def configuration_changes(before: Any, after: Any) -> list[str]:
         # A package exported before the Map Levels has none: the workspace keeps its levels.
         was = nq_map_levels.normalize_levels_safe(old.get('map_levels'))
         lines += [f'Map Levels · {line}' for line in nq_map_levels.changes(was, nq_map_levels.merged_levels(was, new['map_levels']))]
+    if isinstance(new.get('people_roles'), dict):
+        # A package exported before the Analysts & Reviewers has none: the workspace keeps its roles.
+        lines += [f'Analysts & Reviewers · {line}' for line in nq_people_roles.changes(old.get('people_roles'), new['people_roles'])]
     return lines
 
 
@@ -11406,6 +11411,9 @@ def _merge_configuration(task_repository: Any, document: dict[str, Any]) -> None
         # The Map Levels of the package replace those of the workspace, measure by measure (one that is not valid is left).
         nq_map_levels.store_levels(task_repository, nq_map_levels.merged_levels(nq_map_levels.load_levels(task_repository),
                                                                                 document['map_levels']))
+    if isinstance(document.get('people_roles'), dict):
+        # The Analysts & Reviewers of the package replace those of the workspace.
+        nq_people_roles.store_roles(task_repository, document['people_roles'])
     if isinstance(document.get('status_rules'), list):
         try:
             rules = nq_catalog.normalize_status_rules(document['status_rules'], [item['name'] for item in list_options(task_repository)['statuses']],
@@ -11802,6 +11810,10 @@ def install_non_qualified_calls_routes(core: Any) -> None:
     class RootCauseRulePayload(BaseModel):
         rule: dict[str, Any] | None = None
 
+    class PeopleRolesPayload(BaseModel):
+        # The roles of each user by username ({'analyst': bool, 'reviewer': bool}); a user left out takes both.
+        roles: dict[str, dict[str, bool]] = Field(default_factory=dict)
+
     class MapLevelsPayload(BaseModel):
         # The levels of each measure (nq_map_levels.MEASURES); a measure left out keeps its levels.
         levels: dict[str, Any] = Field(default_factory=dict)
@@ -11985,9 +11997,9 @@ def install_non_qualified_calls_routes(core: Any) -> None:
         values['datasets'] = [[str(item['id']), item['name']] for item in indexed_datasets(repository)]
         values['status'] = [item['name'] for item in options['statuses']]
         values['team'] = [[UNASSIGNED, 'Unassigned'], *[item['name'] for item in options['teams']]]
-        users = nq_users()
-        values['analyst'] = [[UNASSIGNED, 'Unassigned'], *users]
-        values['reviewer'] = [[UNASSIGNED, 'Unassigned'], *users]
+        users, roles = nq_users(), nq_people_roles.load_roles(repository)
+        values['analyst'] = [[UNASSIGNED, 'Unassigned'], *nq_people_roles.offered(users, roles, 'analyst')]
+        values['reviewer'] = [[UNASSIGNED, 'Unassigned'], *nq_people_roles.offered(users, roles, 'reviewer')]
         taxonomy = list_root_causes(repository)
         values['root_domain'] = [[UNASSIGNED, NOT_CLASSIFIED], *[domain['name'] for domain in taxonomy['domains']]]
         values['root_category'] = [[UNASSIGNED, NOT_CLASSIFIED], *[item['name'] for item in taxonomy['categories']]]
@@ -12208,7 +12220,7 @@ def install_non_qualified_calls_routes(core: Any) -> None:
             return JSONResponse({
                 'sync': sync, 'options': list_options(repository), 'filter_options': filter_options(repository, layouts['effective']),
                 'datasets': indexed_datasets(repository), 'users': nq_users(), 'accounts': workspace_users(),
-                'user_names': user_names(),
+                'people_roles': nq_people_roles.load_roles(repository), 'user_names': user_names(),
                 'default_users': list(DEFAULT_USERS),
                 'user': {'username': user.username, 'can_edit': can_edit(user), 'can_moderate': can_moderate(user),
                          'can_configure_rule': can_configure_rule(user), 'can_configure': can_configure(user)},
@@ -13040,6 +13052,14 @@ def install_non_qualified_calls_routes(core: Any) -> None:
     def nq_map_levels_read(user=Depends(core.current_user)) -> JSONResponse:
         """The Map Levels of the workspace (the levels the maps colour each measure by), their defaults and the measures."""
         return JSONResponse(nq_map_levels.payload(workspace_repository(user)))
+
+    @core.app.put('/api/non-qualified-calls/people-roles')
+    def nq_people_roles_save(payload: PeopleRolesPayload, user=Depends(config_user)) -> JSONResponse:
+        """Save who can be the Analyst and who the Reviewer of the calls (admins and super-admins)."""
+        repository = workspace_repository(user)
+        roles, changes = translate(lambda: nq_people_roles.save_roles(repository, payload.roles, user_names()))
+        log_action(repository, user, 'nq_people_roles_saved', {'changes': changes or ['No change']})
+        return JSONResponse({'people_roles': roles})
 
     @core.app.put('/api/non-qualified-calls/map-levels')
     def nq_map_levels_save(payload: MapLevelsPayload, user=Depends(config_user)) -> JSONResponse:

@@ -102,7 +102,7 @@
   // The default order of the table: by Priority (P1 first), then by Scoring Points Lost (most first), then the most recent.
   const DEFAULT_SORT = 'priority_order';
   const state = {
-    options: {statuses: [], teams: []}, rootCauses: {domains: [], categories: [], causes: [], require_to_close: false}, users: [], accounts: [], userNames: {},
+    options: {statuses: [], teams: []}, rootCauses: {domains: [], categories: [], causes: [], require_to_close: false}, users: [], accounts: [], peopleRoles: {}, userNames: {},
     defaultUsers: [], cdrFilterColumns: [],
     user: {username: '', can_edit: false, can_moderate: false},
     unassigned: '__unassigned__', datasets: [], mainCities: [], sort: DEFAULT_SORT, direction: 'desc', page: 1, pageSize: 10,
@@ -285,6 +285,13 @@
   const PEOPLE_KINDS = ['analyst', 'reviewer'];
   const withoutAccount = (name) => Boolean(name) && name !== state.unassigned
     && !state.accounts.some((user) => user.toLowerCase() === String(name).toLowerCase());
+  // Analysts & Reviewers: a user is offered in the lists of a role it has (both until NQ Analysis Configuration changes it).
+  const hasRole = (username, role) => {
+    const key = String(username).toLowerCase();
+    const entry = Object.entries(state.peopleRoles || {}).find(([name]) => name.toLowerCase() === key);
+    return !entry || entry[1][role] !== false;
+  };
+  const roleUsers = (role) => state.users.filter((user) => hasRole(user, role));
   // The labels of a list of users ([element, username]): the tag of the default users and the line after them.
   const tagUsers = (entries) => {
     let afterDefault = false;
@@ -468,8 +475,8 @@
       service: ['voice', 'speech', 'data'].filter((value) => (values.service || []).includes(value)).map((value) => [value, SERVICE_LABELS[value]]),
       status: state.options.statuses.map((item) => [item.name, item.name]),
       team: [unassigned, ...state.options.teams.map((item) => [item.name, item.name])],
-      analyst: [unassigned, ...[...new Set([...(values.analyst || []), ...state.users])].sort(byUserName).map((name) => [name, userName(name)])],
-      reviewer: [unassigned, ...[...new Set([...(values.reviewer || []), ...state.users])].sort(byUserName).map((name) => [name, userName(name)])],
+      analyst: [unassigned, ...[...new Set([...(values.analyst || []), ...roleUsers('analyst')])].sort(byUserName).map((name) => [name, userName(name)])],
+      reviewer: [unassigned, ...[...new Set([...(values.reviewer || []), ...roleUsers('reviewer')])].sort(byUserName).map((name) => [name, userName(name)])],
       root_domain: [[state.unassigned, NOT_CLASSIFIED], ...state.rootCauses.domains.map((item) => [item.name, item.name])],
       root_category: [[state.unassigned, NOT_CLASSIFIED], ...state.rootCauses.categories.map((item) => [item.name, item.name])],
       root_cause: [[state.unassigned, NO_CAUSE], ...state.rootCauses.causes.map((item) => [item.name, item.name])],
@@ -1108,8 +1115,8 @@
   const trackingSelect = (kind, call) => {
     const items = kind === 'status' ? state.options.statuses.map((item) => ({value: item.name, label: item.name, color: item.color}))
       : kind === 'team' ? [{value: '', label: 'Unassigned'}, ...state.options.teams.map((item) => ({value: item.name, label: item.name, color: item.color}))]
-        // The Analyst among the members of the team of the call; the Reviewer among every user of the workspace.
-        : [{value: '', label: 'Unassigned'}, ...[...(kind === 'reviewer' ? state.users : assignableUsers(call.team))].sort(byUserName).map((name, index, users) => ({
+        // The Analyst among the analysts of the team of the call; the Reviewer among every reviewer of the workspace.
+        : [{value: '', label: 'Unassigned'}, ...[...(kind === 'reviewer' ? roleUsers('reviewer') : assignableUsers(call.team))].sort(byUserName).map((name, index, users) => ({
           value: name, label: userName(name), tag: isDefaultUser(name) ? DEFAULT_USER_TAG : '', color: kind === 'analyst' ? personColor(name) : '',
           divider: index > 0 && isDefaultUser(users[index - 1]) && !isDefaultUser(name)}))];
     const current = call[kind] || '';
@@ -1532,11 +1539,12 @@
     if (chip) wrapper.append(chip);
     return wrapper;
   };
-  // A team with members is assigned to those of its members that open the module.
-  const opensModule = (username) => state.users.some((user) => user.toLowerCase() === String(username).toLowerCase());
+  // A team with members is assigned to those of its members that open the module and are analysts.
+  const isAnalyst = (username) => state.users.some((user) => user.toLowerCase() === String(username).toLowerCase())
+    && hasRole(username, 'analyst');
   const assignableUsers = (team) => {
     const members = state.options.teams.find((item) => item.name === team)?.members || [];
-    return members.length ? members.filter(opensModule) : state.users;
+    return members.length ? members.filter(isAnalyst) : roleUsers('analyst');
   };
   // -- optional columns: built-in call columns, CDR columns and analysis fields ---------------
   const optionalColumns = () => [
@@ -2196,7 +2204,7 @@
       [AUTO_STATUS, '↺ Back to automatic']]);
     fill('nq-bulk-team', 'Set team…', [[state.unassigned, 'Unassigned'], ...state.options.teams.map((item) => [item.name, item.name])]);
     fill('nq-bulk-analyst', 'Assign to…', [[state.unassigned, 'Unassigned']]);
-    $('nq-bulk-analyst')?.append(...userOptions(state.users));
+    $('nq-bulk-analyst')?.append(...userOptions(roleUsers('analyst')));
     // Root categories and causes under their domain.
     [['nq-bulk-category', 'Set root category…', NOT_CLASSIFIED, state.rootCauses.categories],
       ['nq-bulk-root', 'Set root cause…', NO_CAUSE, state.rootCauses.causes]].forEach(([id, placeholder, empty, items]) => {
@@ -3482,6 +3490,7 @@
       // The users that open the module (those the lists offer) and every account of the workspace (who has one).
       state.users = payload.users || [];
       state.accounts = payload.accounts || state.users;
+      state.peopleRoles = payload.people_roles || {};
       state.userNames = payload.user_names || {};
       state.defaultUsers = payload.default_users || [];
       state.user = payload.user;
@@ -3983,7 +3992,7 @@
   };
   const fillQueueAnalysts = (chosen) => {
     const team = (state.options.teams || []).find((item) => item.name === $('nq-queue-assign-team').value);
-    const users = team?.members?.length ? team.members.filter(opensModule) : [...state.users];
+    const users = team?.members?.length ? team.members.filter(isAnalyst) : roleUsers('analyst');
     fillQueueAssign($('nq-queue-assign-analyst'), 'Analyst', [...users].sort(byUserName).map((name) => [name, userName(name)]), chosen);
   };
   const openQueueAssign = ({title, note, callKeys, team = '', analyst = ''}) => {
@@ -4606,7 +4615,7 @@
       return select;
     };
     const teamSelect = assignSelect('Team', state.options.teams.map((item) => [item.name, item.name]));
-    const analystSelect = assignSelect('Analyst', [...state.users].sort(byUserName).map((name) => [name, userName(name)]));
+    const analystSelect = assignSelect('Analyst', roleUsers('analyst').sort(byUserName).map((name) => [name, userName(name)]));
     const assignCount = node('span', '', 'nq-queue-assign-count');
     const assignButton = node('button', 'Assign', 'nq-queue-assign-apply');
     assignButton.type = 'button';
@@ -8310,7 +8319,7 @@
   // The values a condition chooses among: list values, Yes / No, teams, users, root categories or causes.
   const conditionValues = (field) => {
     if (field === '@team') return state.options.teams.map((item) => item.name);
-    if (field === '@analyst' || field === '@reviewer') return state.users;
+    if (field === '@analyst' || field === '@reviewer') return roleUsers(field.slice(1));
     if (field === '@root_category') return state.rootCauses.categories.map((item) => item.name);
     if (field === '@root_cause') return state.rootCauses.causes.map((item) => item.name);
     return state.conditionFields[field]?.values || [];
@@ -10285,6 +10294,96 @@
       }
     });
   }
+  // -- Analysts & Reviewers dialog ------------------------------------------------------------------------------
+  // A row per user of the module with a check of each role; Save keeps the roles of the users that are not both.
+  const rolesDialog = $('nq-people-roles-dialog');
+  if (rolesDialog) {
+    const ROLES = ['analyst', 'reviewer'];
+    const roleChecks = (role) => [...$('nq-people-roles-rows').querySelectorAll(`input[data-nq-role="${role}"]`)];
+    const visibleRows = () => [...$('nq-people-roles-rows').querySelectorAll('tr[data-user]')].filter((row) => !row.hidden);
+    const syncRoles = () => {
+      ROLES.forEach((role) => {
+        const checks = visibleRows().map((row) => row.querySelector(`input[data-nq-role="${role}"]`));
+        const all = document.querySelector(`[data-nq-role-all="${role}"]`);
+        all.checked = checks.length > 0 && checks.every((check) => check.checked);
+        all.indeterminate = !all.checked && checks.some((check) => check.checked);
+      });
+      const count = (role) => roleChecks(role).filter((check) => check.checked).length;
+      const none = [...$('nq-people-roles-rows').querySelectorAll('tr[data-user]')]
+        .filter((row) => ROLES.every((role) => !row.querySelector(`input[data-nq-role="${role}"]`).checked)).length;
+      $('nq-people-roles-summary').textContent = `${number(count('analyst'))} analysts and ${number(count('reviewer'))} reviewers`
+        + ` of ${number(roleChecks('analyst').length)} users${none ? ` · ${number(none)} in neither list` : ''}.`;
+    };
+    const roleRow = (username) => {
+      const row = node('tr');
+      row.dataset.user = username;
+      const name = node('td');
+      name.append(node('strong', userName(username)));
+      if (userName(username) !== username) name.append(node('small', username, 'nq-muted'));
+      row.append(name, ...ROLES.map((role) => {
+        const cell = node('td');
+        const check = node('input');
+        check.type = 'checkbox';
+        check.dataset.nqRole = role;
+        check.checked = hasRole(username, role);
+        check.setAttribute('aria-label', `${userName(username)} is ${role === 'analyst' ? 'Analyst' : 'Reviewer'}`);
+        check.addEventListener('change', syncRoles);
+        cell.append(check);
+        return cell;
+      }));
+      return row;
+    };
+    const filterRoles = () => {
+      const text = $('nq-people-roles-search').value.trim().toLowerCase();
+      $('nq-people-roles-rows').querySelectorAll('tr[data-user]').forEach((row) => {
+        row.hidden = Boolean(text) && !`${row.dataset.user} ${userName(row.dataset.user)}`.toLowerCase().includes(text);
+      });
+      syncRoles();
+    };
+    $('nq-people-roles-open').addEventListener('click', () => {
+      $('nq-people-roles-error').textContent = '';
+      $('nq-people-roles-search').value = '';
+      $('nq-people-roles-rows').replaceChildren(...[...state.users].sort(byUserName).map(roleRow));
+      if (!state.users.length) {
+        const cell = node('td', 'No user of this workspace opens Non-Qualified Calls.', 'nq-muted');
+        cell.colSpan = 3;
+        const row = node('tr');
+        row.append(cell);
+        $('nq-people-roles-rows').append(row);
+      }
+      syncRoles();
+      rolesDialog.showModal();
+    });
+    $('nq-people-roles-search').addEventListener('input', filterRoles);
+    document.querySelectorAll('[data-nq-role-all]').forEach((all) => all.addEventListener('change', () => {
+      visibleRows().forEach((row) => { row.querySelector(`input[data-nq-role="${all.dataset.nqRoleAll}"]`).checked = all.checked; });
+      syncRoles();
+    }));
+    $('nq-people-roles-cancel').addEventListener('click', () => rolesDialog.close());
+    $('nq-people-roles-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const button = $('nq-people-roles-save');
+      button.disabled = true;
+      // The users of the module take the roles of their row; the others keep theirs.
+      const shown = new Set(state.users.map((user) => user.toLowerCase()));
+      const roles = Object.fromEntries(Object.entries(state.peopleRoles || {}).filter(([name]) => !shown.has(name.toLowerCase())));
+      $('nq-people-roles-rows').querySelectorAll('tr[data-user]').forEach((row) => {
+        roles[row.dataset.user] = Object.fromEntries(ROLES.map((role) => [role, row.querySelector(`input[data-nq-role="${role}"]`).checked]));
+      });
+      try {
+        await api('/api/non-qualified-calls/people-roles', {method: 'PUT', body: JSON.stringify({roles})});
+        toast('Analysts & Reviewers saved.');
+        rolesDialog.close();
+        // The lists of Analysts and Reviewers take them with the state of the page.
+        await loadState();
+        if (state.detail) openDetail(state.detail.call.call_key, {keepTab: true});
+      } catch (error) {
+        $('nq-people-roles-error').textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
   // -- Link Analysts to Accounts dialog ------------------------------------------------------------------------
   // The user account chosen for each analyst or reviewer without account becomes the Analyst of the calls they analyse,
   // and of those they reviewed as their Reviewer; the counts follow every choice.
@@ -10399,7 +10498,7 @@
     'status-rules': 'nq-status-rules-open', 'prioritization-rules': 'nq-prioritization-open', 'root-cause-catalog': 'nq-root-open',
     'dta-rca-rules': 'nq-dta-rules-open', 'map-levels': 'nq-map-levels-open',
     'import-ericsson-rca-results': 'nq-rca-open', 'import-previous-nq-analyses': 'nq-analyses-open',
-    'link-analysts-to-accounts': 'nq-link-analysts-open',
+    'link-analysts-to-accounts': 'nq-link-analysts-open', 'analysts-and-reviewers': 'nq-people-roles-open',
   };
   // A link to a call (#call=<call key>) opens it, and one to the map of a site (#site-area=…, as Sites to review of Scoring &
   // GAP Analysis opens it) opens that map; a call opened from that map closes it.

@@ -499,6 +499,7 @@ _NQ_DESCRIBERS: dict[str, Callable[[Any], str]] = {
     'nq_summary_export_powerpoint': _nq_export('Executive Summary, Progress Status and Root Cause Analysis (PowerPoint)'),
     'nq_summary_export_word': _nq_export('Executive Summary, Progress Status and Root Cause Analysis (Word)'),
     'nq_map_levels_saved': lambda details: f"Map Levels saved: {value_text(details.get('changes'))}.",
+    'nq_people_roles_saved': lambda details: f"Analysts & Reviewers saved: {value_text(details.get('changes'))}.",
     'nq_dta_rca_calculated': lambda details: f"DT Analyzer RCA calculated again for {details.get('rows')} rows after its rules were saved.",
 }
 

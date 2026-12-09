@@ -1241,7 +1241,8 @@ def test_admins_import_the_analyses_of_the_previous_tool_by_join_id(client, tmp_
     assert menu.index('<span>NQ Calls</span>') < menu.index('module-sections-separator') < menu.index('<span>NQ Analysis Configuration</span>')
     script = (Path(__file__).parents[2] / 'src/web_interface/static/js/nq/non_qualified_calls.js').read_text(encoding='utf-8')
     anchors = ('fields-and-sections', 'statuses-and-teams', 'status-rules', 'root-cause-catalog', 'dta-rca-rules',
-               'import-ericsson-rca-results', 'import-previous-nq-analyses', 'link-analysts-to-accounts')
+               'import-ericsson-rca-results', 'import-previous-nq-analyses', 'link-analysts-to-accounts',
+               'analysts-and-reviewers')
     for anchor in ('section-nq-analysis-configuration', *anchors):
         assert f'href="/non-qualified-calls#{anchor}"' in menu and f"'{anchor}':" in script, anchor
     assert menu.index('#root-cause-catalog') < menu.index('#dta-rca-rules') < menu.rindex('module-sections-separator') \

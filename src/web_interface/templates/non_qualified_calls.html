@@ -59,6 +59,7 @@
       <button type="button" role="menuitem" id="nq-prioritization-open" data-nq-prioritization-open><svg class="nq-menu-icon" viewBox="0 0 24 24" aria-hidden="true">{{ section_icons['rules'] | safe }}</svg><strong>Prioritization Rules</strong><span>Which calls are analysed first: the strategy (Vodafone Proposal, Dual Queue Scoring Based, Cities first or Roads first, or your own strategies), its steps, queues and priorities</span></button>
       <button type="button" role="menuitem" id="nq-fields-open"><svg class="nq-menu-icon" viewBox="0 0 24 24" aria-hidden="true">{{ section_icons['tag'] | safe }}</svg><strong>Fields &amp; Sections</strong><span>The fields of every section, their lists and Excel order</span></button>
       <button type="button" role="menuitem" id="nq-options-open"><svg class="nq-menu-icon" viewBox="0 0 24 24" aria-hidden="true">{{ section_icons['users'] | safe }}</svg><strong>Statuses &amp; Teams</strong><span>The NQ Call Statuses and the responsible teams with their members</span></button>
+      <button type="button" role="menuitem" id="nq-people-roles-open" data-nq-people-roles-open><svg class="nq-menu-icon" viewBox="0 0 24 24" aria-hidden="true">{{ section_icons['toggle'] | safe }}</svg><strong>Analysts &amp; Reviewers</strong><span>Which users of the module can be the Analyst and which the Reviewer of a call</span></button>
       <button type="button" role="menuitem" id="nq-status-rules-open" data-nq-status-rules-open><svg class="nq-menu-icon" viewBox="0 0 24 24" aria-hidden="true">{{ section_icons['function'] | safe }}</svg><strong>Status Rules</strong><span>How the status follows the Analysis, Implementation and Planning fields</span></button>
       <button type="button" role="menuitem" id="nq-root-open"><svg class="nq-menu-icon" viewBox="0 0 24 24" aria-hidden="true">{{ section_icons['book'] | safe }}</svg><strong>Root Cause Catalog</strong><span>Domains, Root Categories and Root Causes, with their keywords</span></button>
       <button type="button" role="menuitem" id="nq-dta-rules-open" data-nq-dta-rules-open><svg class="nq-menu-icon" viewBox="0 0 24 24" aria-hidden="true">{{ section_icons['function'] | safe }}</svg><strong>DT Analyzer RCA Rules</strong><span>How the DT Analyzer RCA finds the root cause of every call from the data of its CDR</span></button>
@@ -792,6 +793,19 @@
   </form>
 </dialog>
 {# The analysts and reviewers without account linked to their user accounts (non_qualified_calls.js). #}
+<dialog class="nq-options-dialog nq-people-roles-dialog" id="nq-people-roles-dialog" aria-labelledby="nq-people-roles-title">
+  <form method="dialog" class="nq-options-form" id="nq-people-roles-form">
+    <header><h2 id="nq-people-roles-title">Analysts &amp; Reviewers</h2><p class="form-note">The users of this workspace that open Non-Qualified Calls. <strong>Analyst:</strong> offered in the Analyst lists (the call, the bulk bar, the queues, the filters and the Status Rules). <strong>Reviewer:</strong> offered in the Reviewer lists. Every user is both until it is changed here; the people already in the calls keep showing in them.</p></header>
+    {% if not nq_can_configure %}{{ role_warning('the analysts and reviewers') }}{% endif %}
+    <div class="nq-members-tools"><input type="search" id="nq-people-roles-search" placeholder="Filter users…" aria-label="Filter users"></div>
+    <fieldset class="nq-config-fieldset"{{ config_lock }}><div class="nq-table-wrap"><table class="nq-table nq-stats-table nq-people-roles-table">
+      <thead><tr><th>User</th><th><label class="nq-people-roles-head"><input type="checkbox" data-nq-role-all="analyst" aria-label="Every user is Analyst">Analyst</label></th><th><label class="nq-people-roles-head"><input type="checkbox" data-nq-role-all="reviewer" aria-label="Every user is Reviewer">Reviewer</label></th></tr></thead>
+      <tbody id="nq-people-roles-rows"></tbody></table></div></fieldset>
+    <p class="form-note" id="nq-people-roles-summary" aria-live="polite"></p>
+    <p class="nq-options-error" id="nq-people-roles-error" role="alert"></p>
+    <footer><button type="button" class="nq-secondary-action" id="nq-people-roles-cancel">{{ 'Cancel' if nq_can_configure else 'Close' }}</button><button type="submit" class="nq-primary-action" id="nq-people-roles-save"{% if not nq_can_configure %} hidden{% endif %}>Save</button></footer>
+  </form>
+</dialog>
 <dialog class="nq-options-dialog nq-link-analysts-dialog" id="nq-link-analysts-dialog" aria-labelledby="nq-link-analysts-title">
   <form method="dialog" class="nq-options-form" id="nq-link-analysts-form">
     <header><h2 id="nq-link-analysts-title">Link Analysts to Accounts</h2><p class="form-note">The analysts and reviewers without a user account, as the analyses of the previous tool name them. Choose the user account of each one: it becomes the Analyst of the calls they analyse and the Reviewer of those they reviewed. Names written the same way (Raj Kumar and Rajkumar) are one person. Every call keeps its team, and the account joins the teams with members it is not one of. Each change stays in the history of its call.</p></header>

@@ -145,6 +145,39 @@ def test_the_lists_of_users_offer_only_those_that_open_the_module(client):
     assert 'granted' in analysts['users'] and 'scorer' not in analysts['users']
 
 
+def test_analysts_and_reviewers_choose_who_each_list_offers(client):
+    enable_module()
+    for username in ('analyst', 'reviewer', 'both'):
+        workspace_user(username, 'user-editor')
+    login(client)
+    assert client.get('/api/non-qualified-calls/state').json()['people_roles'] == {}
+
+    roles = {'analyst': {'analyst': True, 'reviewer': False}, 'reviewer': {'analyst': False, 'reviewer': True},
+             'both': {'analyst': True, 'reviewer': True}}
+    saved = client.put('/api/non-qualified-calls/people-roles', json={'roles': roles})
+    assert saved.status_code == 200
+    # A user that is both is the default: it is not kept.
+    assert saved.json()['people_roles'] == {'analyst': roles['analyst'], 'reviewer': roles['reviewer']}
+    assert client.get('/api/non-qualified-calls/state').json()['people_roles'] == saved.json()['people_roles']
+    event = next(row for row in core.repository.list_logs(limit=20) if row['action'] == 'nq_people_roles_saved')
+    assert 'analyst: Analyst and Reviewer → Analyst' in event['details']
+
+    # The roles travel with the configuration of the workspace, and a package replaces them.
+    document = json.loads(nq.export_configuration_document(core.repository))
+    assert document['people_roles'] == saved.json()['people_roles']
+    assert nq.configuration_changes({**document, 'people_roles': {}}, document) == [
+        'Analysts & Reviewers · analyst: Analyst and Reviewer → Analyst',
+        'Analysts & Reviewers · reviewer: Analyst and Reviewer → Reviewer']
+    nq._merge_configuration(core.repository, {**document, 'people_roles': {'both': {'analyst': False, 'reviewer': True}}})
+    assert nq.nq_people_roles.load_roles(core.repository) == {'both': {'analyst': False, 'reviewer': True}}
+    # A package without them leaves them as they are.
+    nq._merge_configuration(core.repository, {key: value for key, value in document.items() if key != 'people_roles'})
+    assert nq.nq_people_roles.load_roles(core.repository) == {'both': {'analyst': False, 'reviewer': True}}
+
+    login(client, 'analyst', 'analyst123')
+    assert client.put('/api/non-qualified-calls/people-roles', json={'roles': {}}).status_code == 403
+
+
 def test_nq_calls_are_indexed_tracked_and_commented(client, tmp_path):
     enable_module()
     workspace_user('editor', 'user-editor')
