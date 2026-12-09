@@ -399,7 +399,7 @@ by JOIN_ID) and the **Layer3 Logs**. Each workspace has its own settings, so eac
     of the workspace, by FTP and SFTP when FTP fails, the day folders of the logs: with **Remote Base Folder** `/` it
     finds the campaigns of the server by itself (`/2026 Q4/Logs/2026-11-19/`, whatever the name of their folder of logs)
     and keeps each day under `LOGFILES/<campaign>/<day>`. It goes through the days with failed or dropped calls in the
-    CDRs of the last **Days Back To Process** days (60 by default) that are not processed yet, the newest first,
+    CDRs of the last **Days Back To Process** days (60 by default) that are not processed yet, the oldest first (the CDRs of the latest days may not be complete yet),
     downloading only the `.sqc` holding their failed calls (**Download only the logfiles of the failed calls**, on by
     default; a whole day is 30 to 40 GB), processing the day (stage 1, stage 2, merge), importing its run and deleting
     its downloaded logs (on by default). The CDRs are not given by hand: before each run the tool exports the failed and

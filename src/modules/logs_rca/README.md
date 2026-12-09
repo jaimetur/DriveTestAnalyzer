@@ -64,7 +64,7 @@ From source, replace `LogsRCA run` with `python logs_rca_runner/logs_rca_run.py`
    when it never was, and again when its logfiles, its CDR rows (a FINAL CDR replacing a DAILY one) or the RCA rules
    change. When several CDR files of the same kind (Voice, or Data: "Data" in the name) hold a day, the most recently
    changed one is used for it.
-2. **Download** (if on), one day at a time, the newest first: only the `.sqc` logfiles holding its failed calls
+2. **Download** (if on), one day at a time, the oldest first: only the `.sqc` logfiles holding its failed calls
    (`only_failed_call_logs`: for each log file of the CDR, the `.sqc` of the same box started last before it) are
    downloaded by FTP or SFTP, the day is processed in a run of its own and its logs are deleted before the next day.
    Without the download, a day is ready when its logfiles have not changed for `settle_minutes`.

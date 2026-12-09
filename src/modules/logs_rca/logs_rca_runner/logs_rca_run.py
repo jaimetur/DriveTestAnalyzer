@@ -13,7 +13,7 @@ command line, with the settings of logs_rca_settings.json.
 A cycle, day by day (a day = the date in the names of the .sqc logfiles):
   1. The days to process: those with failed calls in the CDR files (of the last max_days_back days), never processed or
      whose CDR rows, logfiles or RCA rules changed.
-  2. With the download on, one day at a time (newest first): only the logfiles holding its failed calls are downloaded
+  2. With the download on, one day at a time (oldest first, as the CDRs of the latest days may not be complete yet): only the logfiles holding its failed calls are downloaded
      (FTP/SFTP, external download script), the day is processed in a run of its own and its logfiles deleted.
      Without it, a day is ready when its logfiles did not change for settle_minutes.
   3. For each ready day: its logfiles are staged in work/stage/<day>, then stage 1 and stage 2 of the pipeline write
@@ -533,7 +533,7 @@ def cycle(settings: dict[str, Any], *, fetch_logs: bool = True, only_days: set[s
                     continue
                 ready.append((day, logs[day], cdrs[day], sig))
             if max_days:
-                ready = ready[-max_days:]
+                ready = ready[:max_days]
             _write_notes(work_dir, notes, cdrs, logs)
             if not ready:
                 log.info('No day to process (%d days with failed calls, %d waiting).', len(cdrs), len(notes))
@@ -561,12 +561,12 @@ def _write_notes(work_dir: Path, notes: dict[str, tuple[str, str]], cdrs: dict[s
 def _download_and_run(settings: dict[str, Any], pending: list[str], cdrs: dict[str, Any],
                       notes: dict[str, tuple[str, str]], config_sig: str, work_dir: Path, output_dir: Path,
                       to_folder: bool, to_db: bool, pending_db: list[str], max_days: int = 0) -> int:
-    """With the download on, one day at a time, the newest first: download the logfiles of its failed calls, process
+    """With the download on, one day at a time, the oldest first (the CDRs of the latest days may not be complete yet): download the logfiles of its failed calls, process
     it (a run of its own, imported as soon as it ends), delete its logfiles and go on with the next day. The disk only
     ever holds the logfiles of one day. When the server cannot be reached, the other days wait for the next cycle."""
     logs_dir = S.resolve(settings, settings['paths']['logs_dir'])
     code, runs = 0, 0
-    days = sorted((day for day in pending if day not in notes), reverse=True)
+    days = sorted(day for day in pending if day not in notes)
     for index, day in enumerate(days):
         if max_days and runs >= max_days:
             break
