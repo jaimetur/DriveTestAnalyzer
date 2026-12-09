@@ -3573,6 +3573,16 @@ def _points_loss_of(repository: Repository, saved_scoring: dict[str, Any], sourc
     if cached is not None:
         progress(100, 'Reused the map of the same CDRs and methodology')
         return cached
+    # Several campaigns: the map of each one is kept apart and the map is put together from them, so another selection
+    # of campaigns (Latest 2 after a new campaign, All campaigns...) draws only the campaigns it lacks.
+    campaigns = _map_campaigns(sources, context_filters) if engine is scoring_engine else []
+    if len(campaigns) > 1 and cached_only:
+        points_loss = _points_loss_by_campaign(repository, saved_scoring, sources, configuration, context_filters,
+                                               campaigns, progress, cached_only=True)
+        if points_loss is not None:
+            points_loss = _serialize_result_value(points_loss)
+            scoring_cache.write(repository, 'points-loss', key, points_loss)
+        return points_loss
     if cached_only:
         return None
     postal_missing = []
@@ -3583,7 +3593,10 @@ def _points_loss_of(repository: Repository, saved_scoring: dict[str, Any], sourc
             progress=lambda step: progress(0, step), map_key=postal_areas.chosen_map(saved_scoring))
         if engine is scoring_engine:
             key = scoring_cache.key_of(_points_loss_inputs(repository, saved_scoring, sources, configuration, context_filters))
-    if engine is scoring_engine and POINTS_LOSS_APART:
+    if len(campaigns) > 1:
+        points_loss = _points_loss_by_campaign(repository, saved_scoring, sources, configuration, context_filters,
+                                               campaigns, progress)
+    elif engine is scoring_engine and POINTS_LOSS_APART:
         points_loss = _draw_points_loss_apart(repository, saved_scoring, sources, configuration, context_filters, progress)
     else:
         points_loss = draw_points_loss(repository, saved_scoring, sources, configuration, context_filters, engine, progress)
@@ -3593,6 +3606,80 @@ def _points_loss_of(repository: Repository, saved_scoring: dict[str, Any], sourc
         points_loss = _serialize_result_value(points_loss)
         scoring_cache.write(repository, 'points-loss', key, points_loss)
     return points_loss
+
+
+def _map_campaigns(sources: list[dict[str, Any]], context_filters: dict[str, list[str]]) -> list[str]:
+    """The campaigns of the CDRs a Points Lost Map reads, in the order of the CDRs (those of its Campaign filter)."""
+    chosen = {campaign_identity(value) for value in context_filters.get('Campaign') or [] if str(value).strip()}
+    found: dict[str, str] = {}
+    for source in _campaign_sources(sources, _normalize_context_filters(context_filters)):
+        campaigns = [str(value) for value in source['metadata'].get('campaigns') or [] if str(value).strip()]
+        if not campaigns:
+            # (A CDR without its campaigns: the map is drawn at once.)
+            return []
+        for campaign in campaigns:
+            if not chosen or campaign_identity(campaign) in chosen:
+                found.setdefault(campaign_identity(campaign), campaign)
+    return list(found.values())
+
+
+# The parts of the Points Lost Map of one campaign, kept apart (see _points_loss_by_campaign).
+POINTS_LOSS_PARTS_KIND = 'points-loss-parts'
+
+
+def _points_loss_by_campaign(repository: Repository, saved_scoring: dict[str, Any], sources: list[dict[str, Any]],
+                             configuration: dict[str, Any], context_filters: dict[str, list[str]], campaigns: list[str],
+                             progress: Callable[[float, str], None], *, cached_only: bool = False) -> Any:
+    """The Points Lost Map of several campaigns with one methodology, put together from the parts of each campaign: those
+    drawn before (by any Saved Scoring with the same CDRs, filters and methodology) are reused, the others are drawn and
+    kept. The tests, points lost and positions of every area add up as drawing every campaign at once gives them; the
+    background and area samples are shared among the campaigns in proportion to their tests (see share_samples)."""
+    from src.modules.scoring import scoring as scoring_engine
+    from src.modules.scoring import scoring_cache
+    from src.modules.scoring.scoring_points_loss import share_samples
+    drawn: list[tuple[int, dict[str, Any], dict[str, int]]] = []
+    options = None
+    missing = []
+    for index, campaign in enumerate(campaigns):
+        filters = {**context_filters, 'Campaign': [campaign]}
+        key = scoring_cache.key_of({**_points_loss_inputs(repository, saved_scoring, sources, configuration, filters),
+                                    'kind': POINTS_LOSS_PARTS_KIND})
+        found = scoring_cache.read_object(repository, POINTS_LOSS_PARTS_KIND, key)
+        if found is None:
+            missing.append((index, campaign, filters, key))
+        else:
+            drawn.append((index, found['parts'], found['first_rows']))
+    if missing and cached_only:
+        return None
+    if not missing:
+        progress(100, 'Reused the maps of its campaigns')
+    for count, (index, campaign, filters, key) in enumerate(missing):
+        def step(value: float, detail: str, count: int = count) -> None:
+            progress((count + value / 100) * 100 / len(missing), f'Campaign {campaign}: {detail}')
+        if POINTS_LOSS_APART:
+            parts, first_rows, options = _draw_points_loss_parts_apart(repository, saved_scoring, sources, configuration,
+                                                                       filters, step)
+        else:
+            kinds = list(dict.fromkeys(str(source['metadata']['kind']) for source in sources))
+            result = draw_points_loss_parts(repository, saved_scoring, [dict(source) for source in sources], configuration,
+                                            filters, kinds, step)
+            parts, first_rows = result['parts'], result['first_rows']
+        scoring_cache.write_object(repository, POINTS_LOSS_PARTS_KIND, key, {'parts': parts, 'first_rows': first_rows})
+        drawn.append((index, parts, first_rows))
+    if options is None:
+        options = _engine_kwargs(repository, saved_scoring, configuration, scoring_engine.calculate_scoring)
+    first_rows: dict[str, int] = {}
+    for _index, _parts, rows in drawn:
+        for kind, position in rows.items():
+            first_rows[kind] = min(position, first_rows.get(kind, position))
+    reason = _missing_kinds(context_filters, first_rows)
+    if reason:
+        raise RuntimeError(reason)
+    # In the order of the CDR types (as at once), each one campaign by campaign.
+    ordered = [part for _key, part in sorted((((first_rows[part['kind']], index), part) for index, parts, _rows in drawn
+                                              for part in parts), key=lambda item: item[0])]
+    return scoring_engine.points_loss_document(share_samples(ordered), options.get('map_areas'), apart=True,
+                                               postal_areas=_postal_index(repository, saved_scoring))
 
 
 # The Points Lost Map is drawn in processes of their own (points_loss_worker), unless this is switched off (the tests
@@ -3662,10 +3749,26 @@ def _points_loss_kind_groups(sources: list[dict[str, Any]]) -> list[list[str]]:
 def _draw_points_loss_apart(repository: Repository, saved_scoring: dict[str, Any], sources: list[dict[str, Any]],
                             configuration: dict[str, Any], context_filters: dict[str, list[str]],
                             progress: Callable[[float, str], None]) -> Any:
-    """draw_points_loss in processes of their own (draw_points_loss_parts: Data in one, the other CDR types in another,
-    see _points_loss_kind_groups), put together in the order of the CDR types: the same map. ``progress`` follows their
-    steps (and is called every half second, so a stop or the work waiting is noticed at once: the processes are ended
-    when it raises)."""
+    """draw_points_loss in processes of their own (see _draw_points_loss_parts_apart), put together in the order of the
+    CDR types: the same map."""
+    from src.modules.scoring import scoring as scoring_engine
+    parts, first_rows, options = _draw_points_loss_parts_apart(repository, saved_scoring, sources, configuration,
+                                                               context_filters, progress)
+    missing = _missing_kinds(context_filters, first_rows)
+    if missing:
+        raise RuntimeError(missing)
+    parts.sort(key=lambda part: first_rows[part['kind']])
+    return scoring_engine.points_loss_document(parts, options.get('map_areas'), apart=True,
+                                               postal_areas=_postal_index(repository, saved_scoring))
+
+
+def _draw_points_loss_parts_apart(repository: Repository, saved_scoring: dict[str, Any], sources: list[dict[str, Any]],
+                                  configuration: dict[str, Any], context_filters: dict[str, list[str]],
+                                  progress: Callable[[float, str], None]) -> tuple[list[dict[str, Any]], dict[str, int], dict]:
+    """The parts of the Points Lost Map of each CDR type (draw_points_loss_parts) drawn in processes of their own: Data
+    in one, the other CDR types in another (see _points_loss_kind_groups), with the place of the first CDR of each type
+    with rows and the options of the engine. ``progress`` follows their steps (and is called every half second, so a stop
+    or the work waiting is noticed at once: the processes are ended when it raises)."""
     import pickle
     import queue
     import subprocess
@@ -3770,12 +3873,7 @@ def _draw_points_loss_apart(repository: Repository, saved_scoring: dict[str, Any
                 drawn = pickle.load(handle)
             parts.extend(drawn['parts'])
             first_rows.update(drawn['first_rows'])
-    missing = _missing_kinds(context_filters, first_rows)
-    if missing:
-        raise RuntimeError(missing)
-    parts.sort(key=lambda part: first_rows[part['kind']])
-    return scoring_engine.points_loss_document(parts, options.get('map_areas'), apart=True,
-                                               postal_areas=_postal_index(repository, saved_scoring))
+    return parts, first_rows, options
 
 
 def draw_points_loss_parts(repository: Repository, saved_scoring: dict[str, Any], sources: list[dict[str, Any]],

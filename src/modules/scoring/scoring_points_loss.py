@@ -748,8 +748,62 @@ def contributions(frame: pd.DataFrame) -> dict[str, Any] | None:
                 'tests': high - low, 'places': int(places[position]),
                 'points': _AreaPoints(latitudes[low:high], longitudes[low:high])})
         areas.append((field, field_areas))
-    return {'used_areas': used, 'seen': len(sampled), 'background': background, 'areas': areas,
-            'places': _place_contributions(located)}
+    return {'used_areas': used, 'seen': len(sampled), 'located': int(len(located)), 'background': background,
+            'areas': areas, 'places': _place_contributions(located)}
+
+
+class _CappedPoints:
+    """The points of an area in one campaign, taking at most its share of the room of the area (see share_samples)."""
+
+    __slots__ = ('points', 'cap')
+
+    def __init__(self, points: Any, cap: int) -> None:
+        self.points, self.cap = points, cap
+
+    def take(self, room: int) -> list[list[float]]:
+        room = min(room, self.cap)
+        return self.points.take(room) if room > 0 else []
+
+
+def _joint_sample(located: int) -> int:
+    """How many background points contributions() takes from ``located`` tests at once."""
+    return min(MAX_BACKGROUND_POINTS, len(range(0, located, max(1, located // 1500)))) if located > 0 else 0
+
+
+def share_samples(parts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The parts of the same CDR types worked out campaign by campaign (in the order of their CDR type, then campaign),
+    with the samples of the map shared as working out each CDR type at once spreads them: the background points of each
+    campaign in proportion to its tests (as many in all as at once), and the points of each area in proportion to the
+    tests of the area in each campaign. The tests, positions and counts of every area add up as they do at once."""
+    import numpy as np
+
+    by_kind: dict[str, list[dict[str, Any]]] = {}
+    for part in parts:
+        by_kind.setdefault(str(part.get('kind')), []).append(part)
+    for kind_parts in by_kind.values():
+        contributions_of = [part.get('places') for part in kind_parts if part.get('places')]
+        if len(contributions_of) < 2:
+            continue
+        located = sum(int(item.get('located') or 0) for item in contributions_of)
+        joint = _joint_sample(located)
+        for item in contributions_of:
+            wanted = round(joint * int(item.get('located') or 0) / located) if located else 0
+            background = item['background']
+            if wanted < len(background):
+                chosen = np.unique(np.linspace(0, len(background) - 1, wanted).round().astype(int)) if wanted else []
+                item['background'] = [background[index] for index in chosen]
+        totals: dict[tuple[str, str], int] = {}
+        for item in contributions_of:
+            for field, areas in item['areas']:
+                for area in areas:
+                    totals[(field, area['name'])] = totals.get((field, area['name']), 0) + int(area['tests'])
+        for item in contributions_of:
+            for field, areas in item['areas']:
+                for area in areas:
+                    total = totals[(field, area['name'])]
+                    if total > int(area['tests']):
+                        area['points'] = _CappedPoints(area['points'], max(1, int(np.ceil(MAX_AREA_POINTS * area['tests'] / total))))
+    return parts
 
 
 def compact_contribution(contribution: dict[str, Any] | None) -> dict[str, Any] | None:

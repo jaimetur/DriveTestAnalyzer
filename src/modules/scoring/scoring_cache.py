@@ -12,6 +12,7 @@ import gzip
 import hashlib
 import json
 import os
+import pickle
 import threading
 from pathlib import Path
 from typing import Any
@@ -87,11 +88,47 @@ def write(repository: Any, kind: str, key: str, value: Any) -> None:
     _prune(folder.parent)
 
 
+def read_object(repository: Any, kind: str, key: str) -> Any | None:
+    """A calculation kept with write_object (Python values, such as the parts of a Points Lost Map), or None."""
+    folder = _folder(repository, kind)
+    if folder is None:
+        return None
+    path = folder / f'{key}.pkl.gz'
+    try:
+        with gzip.open(path, 'rb') as handle:
+            value = pickle.load(handle)
+    except (OSError, EOFError, ValueError, pickle.UnpicklingError, AttributeError, ImportError):
+        return None
+    try:
+        os.utime(path)
+    except OSError:
+        pass
+    return value
+
+
+def write_object(repository: Any, kind: str, key: str, value: Any) -> None:
+    """Keep a calculation that is not JSON (kept in the workspace's own cache folder); a failure only leaves it out."""
+    folder = _folder(repository, kind)
+    if folder is None:
+        return
+    temporary = folder / f'.{key}.{os.getpid()}.{threading.get_ident()}.tmp'
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        with gzip.open(temporary, 'wb', compresslevel=3) as handle:
+            pickle.dump(value, handle, protocol=pickle.HIGHEST_PROTOCOL)
+        os.replace(temporary, folder / f'{key}.pkl.gz')
+    except (OSError, TypeError, ValueError, pickle.PicklingError):
+        temporary.unlink(missing_ok=True)
+        return
+    _prune(folder.parent)
+
+
 def _prune(root: Path) -> None:
     """Delete the least recently used calculations beyond ``MAX_BYTES``."""
     with _prune_lock:
         try:
-            files = [(path.stat().st_mtime, path.stat().st_size, path) for path in root.glob('*/*.json.gz')]
+            files = [(path.stat().st_mtime, path.stat().st_size, path)
+                     for pattern in ('*/*.json.gz', '*/*.pkl.gz') for path in root.glob(pattern)]
         except OSError:
             return
         total = sum(size for _mtime, size, _path in files)
