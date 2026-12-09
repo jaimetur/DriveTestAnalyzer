@@ -440,8 +440,10 @@ def _summary(path: Path) -> dict[tuple[str, str], dict[str, str]]:
 def _label(row: dict[str, str] | None) -> str:
     if not row:
         return '(none)'
-    category = row.get('Final_RCA_Category') or row.get('RCA_Category') or ''
-    sub = row.get('Final_RCA_Subcategory') or row.get('RCA_Subcategory') or ''
+    # The final classification of the call when there is one (a side's own subcategory may belong to another category).
+    final = bool(row.get('Final_RCA_Category'))
+    category = (row.get('Final_RCA_Category') if final else row.get('RCA_Category')) or ''
+    sub = (row.get('Final_RCA_Subcategory') if final else row.get('RCA_Subcategory')) or ''
     return f'{category} · {sub}' if sub else (category or '(empty)')
 
 
