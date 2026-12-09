@@ -181,3 +181,16 @@ def test_a_version_travels_as_a_zip_to_another_server(tmp_path):
         except ValueError:
             pass
     assert logic.export_zip(second, 'V1.1')
+
+
+def test_validate_finds_a_name_nothing_defines_and_the_dry_run_compares_the_new_version_with_its_base(tmp_path):
+    logic.start_draft(tmp_path, 'V1.2', 'yuri', 'V1.3')
+    stage2 = logic.draft(tmp_path)['files'][logic.STAGE2_SCRIPT]
+    logic.save_file(tmp_path, logic.STAGE2_SCRIPT, stage2.replace('    return config\n', '    return configfff\n', 1), 'yuri')
+    bad = [item for item in logic.validate(logic.draft_dir(tmp_path)) if not item['ok']]
+    assert len(bad) == 1 and 'configfff is not defined' in bad[0]['detail']
+    logic.save_file(tmp_path, logic.STAGE2_SCRIPT, stage2, 'yuri')
+    assert all(item['ok'] for item in logic.validate(logic.draft_dir(tmp_path)))
+    # The dry run reads the new version being edited as "draft".
+    assert logic.version_dir(tmp_path, 'draft') == logic.draft_dir(tmp_path)
+    assert logic.version_files(tmp_path, 'draft')['VERSION'].strip() == 'V1.3'

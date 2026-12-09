@@ -6639,3 +6639,8 @@ body { padding-top: env(safe-area-inset-top, 0px); padding-right: env(safe-area-
 .rlogic-access-title { margin: 1.4rem 0 0.5rem; }
 .rlogic-versions .rlogic-actions { flex-wrap: nowrap; white-space: nowrap; }
 .rlogic-versions .rlogic-actions > * { flex: 0 0 auto; }
+.rlogic-checks li.is-running { color: #8a5a07; font-weight: 600; }
+.rlogic-dry-run { margin-top: 1rem; padding: 0.9rem 1.1rem; border-radius: 14px; border: 1px solid rgba(47, 111, 179, 0.28); background: #f5f9fd; }
+.rlogic-dry-run-head { display: grid; gap: 0.2rem; }
+.rlogic-dry-run-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 0.8rem; margin-top: 0.7rem; }
+.rlogic-dry-run-controls label { display: grid; gap: 0.25rem; font-weight: 700; min-width: 14rem; }

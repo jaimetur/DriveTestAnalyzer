@@ -151,7 +151,10 @@ def resolve(data_dir: Path, wanted: str | None) -> str:
 
 
 def version_dir(data_dir: Path, name: str) -> Path:
-    """The folder of a version: the image's when the image has it, else the server's."""
+    """The folder of a version: the image's when the image has it, else the server's (``draft``: the new version being
+    edited)."""
+    if name == 'draft':
+        return draft_dir(data_dir)
     image = PACKAGE_VERSIONS / name
     if (image / PIPELINE_SCRIPT).is_file():
         return image
@@ -289,6 +292,55 @@ def draft_diff(data_dir: Path) -> list[dict[str, Any]]:
     return out
 
 
+def undefined_names(source: str, filename: str) -> list[tuple[int, str]]:
+    """The names a script uses that nothing defines (no assignment, import, function, class or builtin), with their line:
+    what Python would only find when running that line (NameError). Empty when the script imports with *."""
+    import ast
+    import builtins
+    import symtable
+
+    try:
+        top = symtable.symtable(source, filename, 'exec')
+        tree = ast.parse(source, filename)
+    except SyntaxError:
+        return []
+    if any(isinstance(node, ast.ImportFrom) and any(alias.name == '*' for alias in node.names) for node in ast.walk(tree)):
+        return []
+    known = set(dir(builtins)) | {'__file__', '__name__', '__doc__', '__builtins__', '__spec__', '__loader__', '__package__',
+                                  '__path__', '__annotations__', '__dict__', '__module__', '__qualname__', '__class__'}
+    defined = {symbol.get_name() for symbol in top.get_symbols()
+               if symbol.is_assigned() or symbol.is_imported() or symbol.is_namespace()}
+    missing: set[str] = set()
+
+    def visit(table: Any) -> None:
+        for symbol in table.get_symbols():
+            if symbol.is_declared_global() and symbol.is_assigned():
+                defined.add(symbol.get_name())
+        for child in table.get_children():
+            visit(child)
+
+    def check(table: Any) -> None:
+        for symbol in table.get_symbols():
+            name = symbol.get_name()
+            if not symbol.is_referenced() or name in known or name in defined:
+                continue
+            local = symbol.is_assigned() or symbol.is_imported() or symbol.is_parameter() or symbol.is_namespace()
+            if table.get_type() == 'module' and not local:
+                missing.add(name)
+            elif table.get_type() != 'module' and symbol.is_global() and not local:
+                missing.add(name)
+        for child in table.get_children():
+            check(child)
+
+    visit(top)
+    check(top)
+    lines = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id in missing and isinstance(node.ctx, ast.Load):
+            lines.setdefault(node.id, node.lineno)
+    return sorted(((line, name) for name, line in lines.items()))
+
+
 def validate(folder: Path) -> list[dict[str, Any]]:
     """Every script compiles, and the scripts of the pipeline start with the Python of the tool (their imports work)."""
     checks = []
@@ -297,6 +349,10 @@ def validate(folder: Path) -> list[dict[str, Any]]:
                                  str(path)], capture_output=True, text=True, timeout=120)
         checks.append({'check': f'{path.name} compiles', 'ok': result.returncode == 0,
                        'detail': (result.stderr or result.stdout).strip()[-1500:]})
+        if result.returncode == 0:
+            missing = undefined_names(path.read_text(encoding='utf-8', errors='replace'), path.name)
+            checks.append({'check': f'{path.name}: every name it uses is defined', 'ok': not missing,
+                           'detail': '\n'.join(f'line {line}: {name} is not defined' for line, name in missing)})
     for name in PIPELINE_SCRIPTS:
         if not (folder / name).is_file():
             checks.append({'check': f'{name} is there', 'ok': False, 'detail': 'The pipeline needs it.'})
@@ -459,11 +515,11 @@ def _label(row: dict[str, str] | None) -> str:
 
 
 def compare_results(data_dir: Path, output_dir: Path, rules_file: Path, days: list[str], old: str, new: str,
-                    work_dir: Path, progress: Any = None) -> dict[str, Any]:
+                    work_dir: Path, progress: Any = None, new_label: str = '') -> dict[str, Any]:
     """Stage 2 of two versions run again on the saved Consolidated_Dataset of days, with the same rules; their RCA of
     each call and side (JoinID and UE) compared."""
     report = progress or (lambda _text: None)
-    out: dict[str, Any] = {'old': old, 'new': new, 'days': [], 'transitions': [], 'changes': [], 'calls': 0, 'changed': 0,
+    out: dict[str, Any] = {'old': old, 'new': new_label or new, 'days': [], 'transitions': [], 'changes': [], 'calls': 0, 'changed': 0,
                            'note': 'Stage 2 (the classification) of each version, run again on the Consolidated_Dataset '
                                    'stage 1 left for each day; a change of stage 1 (the parsing of the logs) needs the '
                                    'days processed again with that version.'}
@@ -476,7 +532,7 @@ def compare_results(data_dir: Path, output_dir: Path, rules_file: Path, days: li
             continue
         rows = {}
         for version in (old, new):
-            report(f'{day}: stage 2 of {version} ({index + 1} of {len(days)})')
+            report(f"{day}: stage 2 of {new_label or version if version == new else version} ({index + 1} of {len(days)})")
             target = work_dir / version / day
             target.mkdir(parents=True, exist_ok=True)
             folder = version_dir(data_dir, version)
@@ -517,8 +573,8 @@ def start_compare(key: str, **kwargs: Any) -> dict[str, Any]:
         job = COMPARE_JOBS.get(key)
         if job and job.get('state') == 'running':
             return job
-        job = {'state': 'running', 'step': 'Starting', 'started_at': now(), 'old': kwargs['old'], 'new': kwargs['new'],
-               'days': list(kwargs['days'])}
+        job = {'state': 'running', 'step': 'Starting', 'started_at': now(), 'old': kwargs['old'],
+               'new': kwargs.get('new_label') or kwargs['new'], 'days': list(kwargs['days'])}
         COMPARE_JOBS[key] = job
 
     def work() -> None:

@@ -69,12 +69,31 @@
           </form>
         </div>
         <div class="form-actions admin-service-actions rlogic-release-actions">
-          <button type="button" class="admin-secondary-button" data-rlogic-validate>Validate</button>
+          <button type="button" class="admin-secondary-button" data-rlogic-validate title="Quick checks: the scripts compile, every name they use is defined and the pipeline starts">Validate</button>
           <button type="button" class="admin-secondary-button" data-rlogic-draft-diff>Show Changes</button>
           <form method="post" action="/radiologs-rca/logic/draft/discard" data-rlogic-discard><button type="submit" class="admin-secondary-button rlogic-danger">Discard This Version</button></form>
-          <span class="table-help">Publishing validates it first; it runs at once for the workspaces on Latest. The versions before stay as they are.</span>
+          <span class="table-help">Validate: the scripts compile, every name they use is defined and the pipeline starts (checked again when publishing). Dry Run, below, runs it on days already processed. Publishing makes it run at once for the workspaces on Latest. The versions before stay as they are.</span>
         </div>
         <div data-rlogic-check-result></div>
+        {# A dry run of the new version: stage 2 of it and of the version it is made from on days already processed, compared. #}
+        <div class="rlogic-dry-run">
+          <div class="rlogic-dry-run-head">
+            <strong>Dry Run</strong>
+            <span class="table-help">How <strong data-rlogic-dry-name>{{ draft.meta.name }}</strong> classifies the failed calls of days already processed, compared with {{ draft.meta.base }} (nothing is imported; a change of stage 1 needs the days processed again).</span>
+          </div>
+          {% if compare_days %}
+          <div class="rlogic-dry-run-controls">
+            <label>Days
+              <select multiple size="1" data-rlogic-dry-days data-multiselect-empty-label="Choose days" aria-label="Days of the dry run">
+                {% for day in compare_days %}<option value="{{ day }}" {% if loop.first %}selected{% endif %}>{{ day }}</option>{% endfor %}
+              </select>
+            </label>
+            <button type="button" class="rlogic-publish-button" data-rlogic-dry-run>Dry Run On These Days</button>
+            <span class="table-help" data-rlogic-dry-state></span>
+          </div>
+          <div data-rlogic-dry-result></div>
+          {% else %}<p class="form-note">No day of this workspace has its results kept yet: its pipeline must run on this server and process days first.</p>{% endif %}
+        </div>
         {% else %}
         <form method="post" action="/radiologs-rca/logic/draft/start" class="rlogic-start">
           <label>New Version<input type="text" name="name" value="{{ next_name }}" pattern="V\d+(\.\d+){1,3}" required spellcheck="false"></label>

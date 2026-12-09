@@ -195,13 +195,16 @@
 
   // --- the draft: checks and changes ------------------------------------------------------------------------------------
   const checkResult = page.querySelector('[data-rlogic-check-result]');
+  const renderChecks = (checks) => `<ul class="rlogic-checks">${checks.map((item) => `<li class="${item.ok ? 'is-ok' : 'is-bad'}">${item.ok ? '✓' : '✗'} ${escape(item.check)}${item.detail ? `<pre>${escape(item.detail)}</pre>` : ''}</li>`).join('')}</ul>`;
   page.querySelector('[data-rlogic-validate]')?.addEventListener('click', async (event) => {
     if (dirty() && !(await save())) return;
     event.target.disabled = true;
     checkResult.innerHTML = '<p class="table-help">Validating…</p>';
     try {
       const data = await json(await fetch('/radiologs-rca/logic/draft/validate', {method: 'POST', credentials: 'same-origin'}));
-      checkResult.innerHTML = `<ul class="rlogic-checks">${(data.checks || []).map((item) => `<li class="${item.ok ? 'is-ok' : 'is-bad'}">${item.ok ? '✓' : '✗'} ${escape(item.check)}${item.detail ? `<pre>${escape(item.detail)}</pre>` : ''}</li>`).join('')}</ul>`;
+      const checks = data.checks || [];
+      const bad = checks.filter((item) => !item.ok);
+      checkResult.innerHTML = `<p class="${bad.length ? 'alert alert-error' : 'alert alert-success'}">${bad.length ? `${bad.length} problem(s) to fix` : 'Every check passed: run a Dry Run to see its results on real days.'}</p>` + renderChecks(bad.length ? bad.concat(checks.filter((item) => item.ok)) : checks);
     } catch (error) { checkResult.innerHTML = `<p class="alert alert-error">${escape(error.message)}</p>`; }
     event.target.disabled = false;
   });
@@ -226,6 +229,7 @@
       savedName = name;
       page.querySelector('[data-rlogic-publish-name]').value = name;
       page.querySelector('[data-rlogic-publish-label]').textContent = name;
+      page.querySelectorAll('[data-rlogic-dry-name]').forEach((node) => { node.textContent = name; });
       const option = sourceSelect?.querySelector('option[value="draft"]');
       if (option) option.textContent = `${name} (being edited)`;
       nameState.textContent = '✓';
@@ -257,10 +261,10 @@
   page.querySelector('[data-rlogic-days-all]')?.addEventListener('change', (event) => days.forEach((box) => { box.checked = event.target.checked; }));
   const compareState = page.querySelector('[data-rlogic-compare-state]');
   const compareResult = page.querySelector('[data-rlogic-compare-result]');
-  const renderResults = (result) => {
+  const renderResults = (result, target = compareResult) => {
     const moved = result.transitions.filter((item) => !item.same);
     const kept = result.transitions.filter((item) => item.same);
-    compareResult.innerHTML = `
+    target.innerHTML = `
       <div class="rlogic-summary">
         <div><strong>${result.calls}</strong><span>calls and sides compared</span></div>
         <div class="${result.changed ? 'is-changed' : ''}"><strong>${result.changed}</strong><span>classified differently</span></div>
@@ -292,4 +296,33 @@
     } catch (error) { compareState.textContent = error.message; }
   });
   if (compareState) poll().catch(() => {});
+
+  // --- dry run of the new version -------------------------------------------------------------------------------------
+  const dryState = page.querySelector('[data-rlogic-dry-state]');
+  const dryResult = page.querySelector('[data-rlogic-dry-result]');
+  const dryDays = page.querySelector('[data-rlogic-dry-days]');
+  const dryButton = page.querySelector('[data-rlogic-dry-run]');
+  const pollDry = async () => {
+    const job = await json(await fetch('/radiologs-rca/logic/draft/dry-run', {credentials: 'same-origin'}));
+    if (job.state === 'running') {
+      dryButton.disabled = true;
+      dryState.textContent = `${job.step || 'Running'}…`;
+      window.setTimeout(pollDry, 2500);
+      return;
+    }
+    dryButton.disabled = false;
+    dryState.textContent = job.state === 'failed' ? `Failed: ${job.error}` : job.finished_at ? `Done (${job.finished_at.slice(11, 16)})` : '';
+    if (job.state === 'done' && job.result) renderResults(job.result, dryResult);
+  };
+  dryButton?.addEventListener('click', async () => {
+    if (dirty() && !(await save())) return;
+    const days = [...dryDays.selectedOptions].map((option) => option.value);
+    dryResult.innerHTML = '';
+    try {
+      await json(await fetch('/radiologs-rca/logic/draft/dry-run', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        credentials: 'same-origin', body: JSON.stringify({days})}));
+      pollDry();
+    } catch (error) { dryState.textContent = error.message; }
+  });
+  if (dryState) pollDry().catch(() => {});
 })();
