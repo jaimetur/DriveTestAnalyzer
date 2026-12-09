@@ -80,34 +80,117 @@
     {% endif %}
   {% elif tab == 'tma-logs' %}
     {% if not tma.available %}
-    <article class="panel e2e-empty"><h3>No TMA Logs yet</h3><p>Upload the PCG exports of TMA in <a href="/workspace#tma-logs">Workspace → Datasets</a> with the type <strong>TMA Logs</strong>: the CDR tests take their TMA fields in the background.</p></article>
+    <article class="panel e2e-empty"><h3>No TMA Logs yet</h3><p>Upload a delivery of TMA (its PCG, AMF and SMF exports and DRA logs, or their ZIP) in <a href="/workspace#tma-logs">Workspace → Datasets</a> with the type <strong>TMA Logs</strong>: the CDR tests take their TMA fields in the background.</p></article>
     {% else %}
     <div class="e2e-figures">
-      <div><strong>{{ '{:,}'.format(tma.matched) }}</strong><span>of {{ '{:,}'.format(tma.tests) }} CDR tests with a TMA report</span></div>
-      <div><strong>{{ tma.cells.share if tma.cells.share is not none else '—' }}%</strong><span>same LTE cell in TMA and in the CDR ({{ '{:,}'.format(tma.cells.compared) }} tests)</span></div>
-      <div><strong>{{ tma.datasets }}</strong><span>TMA Logs</span></div>
+      {% if tma.pcg %}<div><strong>{{ '{:,}'.format(tma.matched) }}</strong><span>CDR tests with a PCG report</span></div>{% endif %}
+      {% if tma.amf %}<div><strong>{{ '{:,}'.format(tma.amf.with_events) }}</strong><span>with AMF mobility events ({{ '{:,}'.format(tma.amf.tests) }} with the state of their SIM)</span></div>{% endif %}
+      {% if tma.smf %}<div><strong>{{ '{:,}'.format(tma.smf.with_events) }}</strong><span>with SMF session events ({{ '{:,}'.format(tma.smf.tests) }} with the state of their SIM)</span></div>{% endif %}
+      <div><strong>{{ '{:,}'.format(tma.tests) }}</strong><span>CDR tests in the selection · TMA Logs: {{ tma.sources | join(', ') }}</span></div>
     </div>
     <article class="panel e2e-panel">
-      <div class="section-head"><div><p class="eyebrow">Matching</p><h3>Tests With A TMA Report By CDR</h3></div></div>
+      <div class="section-head"><div><p class="eyebrow">Coverage</p><h3>CDR Tests With TMA By Source</h3></div></div>
+      <p class="form-note">Only the SIMs of the core network of TMA (Vodafone) can have TMA fields. <strong>AMF / SMF</strong>: tests with the state of their SIM in the core at their end · tests with events during them.</p>
       <div class="table-wrap"><table class="e2e-table">
-        <thead><tr><th>CDR</th><th>Tests with UE IP and IMSI</th><th>With a TMA report</th><th>Share</th></tr></thead>
-        <tbody>{% for row in tma.by_cdr %}<tr><td>{{ row.file_name }}</td><td>{{ '{:,}'.format(row.tests) }}</td><td>{{ '{:,}'.format(row.matched) }}</td><td class="e2e-bar-cell"><span class="e2e-bar" style="width: {{ row.share or 0 }}%"></span><span>{{ row.share if row.share is not none else '—' }}%</span></td></tr>{% else %}<tr><td colspan="4">No CDR has TMA fields yet.</td></tr>{% endfor %}</tbody>
+        <thead><tr><th>Campaign</th><th>Operator</th><th>CDR tests</th>{% if tma.pcg %}<th>PCG report</th>{% endif %}{% if tma.amf %}<th>AMF state · events</th>{% endif %}{% if tma.smf %}<th>SMF state · events</th>{% endif %}</tr></thead>
+        <tbody>{% for row in tma.coverage %}<tr><td>{{ row.campaign }}</td><td>{{ row.operator }}</td><td>{{ '{:,}'.format(row.tests) }}</td>{% if tma.pcg %}<td>{{ '{:,}'.format(row.pcg) }}</td>{% endif %}{% if tma.amf %}<td>{{ '{:,}'.format(row.amf) }} · {{ '{:,}'.format(row.amf_events) }}</td>{% endif %}{% if tma.smf %}<td>{{ '{:,}'.format(row.smf) }} · {{ '{:,}'.format(row.smf_events) }}</td>{% endif %}</tr>{% else %}<tr><td colspan="6">No CDR test in this selection.</td></tr>{% endfor %}</tbody>
       </table></div>
-      <h4 class="e2e-subtitle">Time between the end of the test and its TMA report</h4>
-      <div class="e2e-buckets">{% for bucket in tma.buckets %}<div class="e2e-carrier-row"><span>{{ bucket.label }}</span><span class="e2e-carrier-bar"><span style="width: {{ bucket.width }}%"></span></span><span>{{ '{:,}'.format(bucket.tests) }}</span></div>{% endfor %}</div>
+    </article>
+    {% if tma.amf %}{% set amf = tma.amf %}
+    <article class="panel e2e-panel">
+      <div class="section-head"><div><p class="eyebrow">AMF / MME</p><h3>Mobility During The Tests</h3></div></div>
+      <p class="form-note">Handovers, service requests, tracking area updates and pagings of the SIM of each test, from its start to its end. Same cell as the CDR: <strong>{{ amf.cells.share if amf.cells.share is not none else '—' }}%</strong> of {{ '{:,}'.format(amf.cells.compared) }} tests (the cell of the MME at the end of the test among the cells of the test).</p>
+      <div class="table-wrap"><table class="e2e-table">
+        <thead><tr><th>Campaign</th><th>Operator</th><th>Tests</th><th>With events</th><th>Handovers / test</th><th>Failed handovers</th><th>Service requests / test</th><th>Failed service requests</th><th>TAUs / test</th><th>Pagings / test</th><th>Tests with a failure</th><th>RAT at the end</th></tr></thead>
+        <tbody>{% for row in amf.rows %}<tr><td>{{ row.campaign }}</td><td>{{ row.operator }}</td><td>{{ '{:,}'.format(row.tests) }}</td><td>{{ '{:,}'.format(row.with_events) }}</td><td>{{ row.handovers if row.handovers is not none else '—' }}</td><td>{{ row.failed_handovers if row.failed_handovers is not none else '—' }}%</td><td>{{ row.service_requests if row.service_requests is not none else '—' }}</td><td>{{ row.failed_service_requests if row.failed_service_requests is not none else '—' }}%</td><td>{{ row.tracking_area_updates if row.tracking_area_updates is not none else '—' }}</td><td>{{ row.pagings if row.pagings is not none else '—' }}</td><td>{{ row.with_failure if row.with_failure is not none else '—' }}%</td><td>{{ row.rat }}</td></tr>{% else %}<tr><td colspan="12">No test with AMF events in this selection.</td></tr>{% endfor %}</tbody>
+      </table></div>
+      <h4 class="e2e-subtitle">Most frequent failures (tests that had each)</h4>
+      <div class="table-wrap"><table class="e2e-table e2e-failures">
+        <thead><tr><th>Event and result</th><th>Cause</th><th>Tests</th></tr></thead>
+        <tbody>{% for row in amf.failures %}<tr><td>{{ row.event }}</td><td>{{ row.cause }}</td><td class="e2e-bar-cell"><span class="e2e-bar e2e-bar-failed" style="width: {{ row.width }}%"></span><span>{{ '{:,}'.format(row.tests) }}</span></td></tr>{% else %}<tr><td colspan="3">No failed AMF event in the tests of this selection.</td></tr>{% endfor %}</tbody>
+      </table></div>
+    </article>
+    {% endif %}
+    {% if tma.smf %}{% set smf = tma.smf %}
+    <article class="panel e2e-panel">
+      <div class="section-head"><div><p class="eyebrow">SMF / PGW</p><h3>Sessions During The Tests</h3></div></div>
+      <p class="form-note">Sessions and bearers created and updated, and downlink data notifications, of the SIM of each test from its start to its end (events of the APNs kept, or of none). Same cell as the CDR: <strong>{{ smf.cells.share if smf.cells.share is not none else '—' }}%</strong> of {{ '{:,}'.format(smf.cells.compared) }} tests.</p>
+      <div class="table-wrap"><table class="e2e-table">
+        <thead><tr><th>Campaign</th><th>Operator</th><th>Tests</th><th>With events</th><th>Events / test</th><th>Sessions created</th><th>Failed</th><th>Sessions updated</th><th>Failed</th><th>DL data notifications</th><th>Failed</th><th>Tests with a failure</th><th>RAT at the end</th></tr></thead>
+        <tbody>{% for row in smf.rows %}<tr><td>{{ row.campaign }}</td><td>{{ row.operator }}</td><td>{{ '{:,}'.format(row.tests) }}</td><td>{{ '{:,}'.format(row.with_events) }}</td><td>{{ row.events if row.events is not none else '—' }}</td><td>{{ '{:,}'.format(row.creations) }}</td><td>{{ row.failed_creations if row.failed_creations is not none else '—' }}%</td><td>{{ '{:,}'.format(row.updates) }}</td><td>{{ row.failed_updates if row.failed_updates is not none else '—' }}%</td><td>{{ '{:,}'.format(row.notifications) }}</td><td>{{ row.failed_notifications if row.failed_notifications is not none else '—' }}%</td><td>{{ row.with_failure if row.with_failure is not none else '—' }}%</td><td>{{ row.rat }}</td></tr>{% else %}<tr><td colspan="13">No test with SMF events in this selection.</td></tr>{% endfor %}</tbody>
+      </table></div>
+      <h4 class="e2e-subtitle">Most frequent failures (tests that had each)</h4>
+      <div class="table-wrap"><table class="e2e-table e2e-failures">
+        <thead><tr><th>Event and result</th><th>Cause</th><th>Tests</th></tr></thead>
+        <tbody>{% for row in smf.failures %}<tr><td>{{ row.event }}</td><td>{{ row.cause }}</td><td class="e2e-bar-cell"><span class="e2e-bar e2e-bar-failed" style="width: {{ row.width }}%"></span><span>{{ '{:,}'.format(row.tests) }}</span></td></tr>{% else %}<tr><td colspan="3">No failed SMF event in the tests of this selection.</td></tr>{% endfor %}</tbody>
+      </table></div>
+    </article>
+    {% endif %}
+    {% if tma.pcg and not tma.pcg.tests %}
+    <article class="panel e2e-panel">
+      <div class="section-head"><div><p class="eyebrow">PCG</p><h3>Session Reports Of The Tests</h3></div></div>
+      <p class="form-note">No CDR test of this selection has a PCG report: the PCG exports of the TMA Logs cover {{ tma.pcg.first or '—' }} – {{ tma.pcg.last or '—' }}.</p>
+    </article>
+    {% endif %}
+    {% if tma.pcg and tma.pcg.tests %}{% set pcg = tma.pcg %}
+    <article class="panel e2e-panel">
+      <div class="section-head"><div><p class="eyebrow">PCG</p><h3>Tests With A PCG Report By CDR</h3></div></div>
+      <p class="form-note">Same LTE cell in the PCG and in the CDR: <strong>{{ pcg.cells.share if pcg.cells.share is not none else '—' }}%</strong> of {{ '{:,}'.format(pcg.cells.compared) }} tests.</p>
+      <div class="table-wrap"><table class="e2e-table">
+        <thead><tr><th>CDR</th><th>Tests with an IMSI</th><th>With a PCG report</th><th>Share</th></tr></thead>
+        <tbody>{% for row in pcg.by_cdr %}<tr><td>{{ row.file_name }}</td><td>{{ '{:,}'.format(row.tests) }}</td><td>{{ '{:,}'.format(row.matched) }}</td><td class="e2e-bar-cell"><span class="e2e-bar" style="width: {{ row.share or 0 }}%"></span><span>{{ row.share if row.share is not none else '—' }}%</span></td></tr>{% else %}<tr><td colspan="4">No CDR has TMA fields yet.</td></tr>{% endfor %}</tbody>
+      </table></div>
+      <h4 class="e2e-subtitle">Time between the end of the test and its PCG report</h4>
+      <div class="e2e-buckets">{% for bucket in pcg.buckets %}<div class="e2e-carrier-row"><span>{{ bucket.label }}</span><span class="e2e-carrier-bar"><span style="width: {{ bucket.width }}%"></span></span><span>{{ '{:,}'.format(bucket.tests) }}</span></div>{% endfor %}</div>
     </article>
     <article class="panel e2e-panel">
-      <div class="section-head"><div><p class="eyebrow">Core network</p><h3>Initial RTT And Retransmissions</h3></div></div>
+      <div class="section-head"><div><p class="eyebrow">PCG</p><h3>Initial RTT And Retransmissions</h3></div></div>
       <div class="table-wrap"><table class="e2e-table">
         <thead><tr><th>Campaign</th><th>Operator</th><th>Tests</th><th>IRTT server (ms)</th><th>IRTT user (ms)</th><th>DL retransmitted segments</th><th>UL retransmitted segments</th><th>RAT</th></tr></thead>
-        <tbody>{% for row in tma.operators %}<tr><td>{{ row.campaign }}</td><td>{{ row.operator }}</td><td>{{ '{:,}'.format(row.tests) }}</td><td>{{ row.irtt_server if row.irtt_server is not none else '—' }}</td><td>{{ row.irtt_user if row.irtt_user is not none else '—' }}</td><td>{{ row.rtx_dl if row.rtx_dl is not none else '—' }}%</td><td>{{ row.rtx_ul if row.rtx_ul is not none else '—' }}%</td><td>{{ row.rat }}</td></tr>{% else %}<tr><td colspan="8">No test with a TMA report in this selection.</td></tr>{% endfor %}</tbody>
+        <tbody>{% for row in pcg.operators %}<tr><td>{{ row.campaign }}</td><td>{{ row.operator }}</td><td>{{ '{:,}'.format(row.tests) }}</td><td>{{ row.irtt_server if row.irtt_server is not none else '—' }}</td><td>{{ row.irtt_user if row.irtt_user is not none else '—' }}</td><td>{{ row.rtx_dl if row.rtx_dl is not none else '—' }}%</td><td>{{ row.rtx_ul if row.rtx_ul is not none else '—' }}%</td><td>{{ row.rat }}</td></tr>{% else %}<tr><td colspan="8">No test with a PCG report in this selection.</td></tr>{% endfor %}</tbody>
       </table></div>
       <h4 class="e2e-subtitle">PCG nodes</h4>
       <div class="table-wrap"><table class="e2e-table">
         <thead><tr><th>Node</th><th>Tests</th><th>IRTT server (ms)</th><th>IRTT user (ms)</th></tr></thead>
-        <tbody>{% for row in tma.nodes %}<tr><td>{{ row.node }}</td><td>{{ '{:,}'.format(row.tests) }}</td><td>{{ row.irtt_server if row.irtt_server is not none else '—' }}</td><td>{{ row.irtt_user if row.irtt_user is not none else '—' }}</td></tr>{% else %}<tr><td colspan="4">No test with a TMA report in this selection.</td></tr>{% endfor %}</tbody>
+        <tbody>{% for row in pcg.nodes %}<tr><td>{{ row.node }}</td><td>{{ '{:,}'.format(row.tests) }}</td><td>{{ row.irtt_server if row.irtt_server is not none else '—' }}</td><td>{{ row.irtt_user if row.irtt_user is not none else '—' }}</td></tr>{% else %}<tr><td colspan="4">No test with a PCG report in this selection.</td></tr>{% endfor %}</tbody>
       </table></div>
     </article>
+    {% endif %}
+    {% if tma.amf or tma.smf %}
+    <article class="panel e2e-panel" id="tma-test-detail">
+      <div class="section-head"><div><p class="eyebrow">Test detail</p><h3>Every Event Of The SIM Of A Test</h3></div></div>
+      {% if tma.detail %}{% set d = tma.detail %}
+      <p class="form-note"><strong>{{ d.join_id }}</strong> · {{ d.operator }} · {{ d.campaign }} · {{ d.start }} – {{ d.end }} · cells of the CDR: {{ d.cells }} · {{ d.in_test }} events during the test, {{ d.failed }} failed. The events from a minute before to a minute after the test are listed; those outside it are dimmed.</p>
+      <div class="table-wrap e2e-test-list"><table class="e2e-table e2e-events">
+        <thead><tr><th>Time</th><th>Source</th><th>Event</th><th>Result</th><th>Cause</th><th>Node</th><th>RAT</th><th>Cell</th><th>TAC</th><th>APN</th></tr></thead>
+        <tbody>{% for row in d.events %}<tr class="{% if not row.in_test %}is-outside{% endif %}{% if row.failed %} is-failed{% endif %}"><td>{{ row.time }}</td><td>{{ row.source }}</td><td>{{ row.event }}</td><td>{{ row.result }}</td><td>{{ row.cause }}</td><td>{{ row.node }}</td><td>{{ row.rat }}</td><td>{{ row.cell }}</td><td>{{ row.tac }}</td><td>{{ row.apn }}</td></tr>{% else %}<tr><td colspan="10">No event of its SIM around this test.</td></tr>{% endfor %}</tbody>
+      </table></div>
+      {% elif test %}
+      <p class="form-note">The test {{ test }} is not in this selection, or has no IMSI or end time.</p>
+      {% endif %}
+      <p class="form-note">The tests with events, the most failed first ({{ tma.test_rows | length }} shown):</p>
+      <div class="table-wrap e2e-test-list"><table class="e2e-table">
+        <thead><tr><th>Test (JOIN_ID)</th><th>Operator</th><th>Campaign</th><th>End</th><th>AMF events</th><th>SMF events</th><th>Failed</th></tr></thead>
+        <tbody>{% for row in tma.test_rows %}<tr{% if row.join_id == test %} class="is-selected"{% endif %}><td><a href="/e2e-analysis?tab=tma-logs&amp;test={{ row.join_id | urlencode }}{% for value in campaigns %}&amp;campaign={{ value | urlencode }}{% endfor %}{% for value in operators %}&amp;operator={{ value | urlencode }}{% endfor %}#tma-test-detail">{{ row.join_id }}</a></td><td>{{ row.operator }}</td><td>{{ row.campaign }}</td><td>{{ row.end }}</td><td>{{ row.amf }}</td><td>{{ row.smf }}</td><td>{{ row.failed }}</td></tr>{% else %}<tr><td colspan="7">No test with AMF or SMF events in this selection.</td></tr>{% endfor %}</tbody>
+      </table></div>
+    </article>
+    {% endif %}
+    {% if tma.dra %}{% set dra = tma.dra %}
+    <article class="panel e2e-panel">
+      <div class="section-head"><div><p class="eyebrow">DRA</p><h3>Diameter Routing Of The Core</h3></div></div>
+      <p class="form-note">The realms and remote peers (PCRF, OCS, HSS…) of the DRA nodes {{ dra.nodes | join(', ') }}, from the configuration in {{ dra.dataset }}: {{ '{:,}'.format(dra.peers) }} peers.</p>
+      <div class="table-wrap"><table class="e2e-table">
+        <thead><tr><th>Node</th><th>Realm</th><th>Peers</th><th>Locked</th><th>Capability profiles</th></tr></thead>
+        <tbody>{% for row in dra.realms %}<tr><td>{{ row.node }}</td><td>{{ row.realm }}</td><td>{{ '{:,}'.format(row.peers) }}</td><td>{{ row.locked }}</td><td>{{ row.profiles }}</td></tr>{% endfor %}</tbody>
+      </table></div>
+      <details class="e2e-details"><summary>Remote peers{% if dra.peers > dra.peer_rows | length %} (first {{ dra.peer_rows | length }} of {{ '{:,}'.format(dra.peers) }}; every row in the preview of the dataset){% endif %}</summary>
+        <div class="table-wrap e2e-test-list"><table class="e2e-table">
+          <thead><tr><th>Node</th><th>Realm</th><th>Peer</th><th>Host</th><th>Profile</th><th>State</th><th>Addresses</th></tr></thead>
+          <tbody>{% for row in dra.peer_rows %}<tr><td>{{ row.node }}</td><td>{{ row.realm }}</td><td>{{ row.peer }}</td><td>{{ row.host }}</td><td>{{ row.profile }}</td><td>{{ row.state }}</td><td>{{ row.addresses | join(', ') }}</td></tr>{% endfor %}</tbody>
+        </table></div>
+      </details>
+    </article>
+    {% endif %}
     {% endif %}
   {% elif tab == 'etna-kpis' %}
     <article class="panel e2e-empty"><h3>ETNA KPIs: not available yet</h3><p>The transport KPIs of ETNA (TCP RTT, losses, retransmissions, jitter, DNS and handshake times of each test) will be read once their delivery is defined, as ETNA_ fields of the CDR tests.</p></article>
@@ -152,5 +235,11 @@
 .e2e-key-total { background: var(--brand-3); } .e2e-key-lte { background: #1f6fbf; } .e2e-key-nr { background: #dd653e; } .e2e-key-rsrp { background: #8a8f98; }
 .e2e-test-list { max-height: 26rem; overflow: auto; margin-top: .8rem; }
 .e2e-empty p { color: var(--muted); }
+.e2e-bar-failed { background: rgba(196,64,52,.18); }
+.e2e-failures td:nth-child(2) { white-space: normal; min-width: 18rem; }
+.e2e-events tr.is-outside td { color: var(--muted); opacity: .7; }
+.e2e-events tr.is-failed td { color: #b3261e; font-weight: 600; }
+.e2e-events td:nth-child(5) { white-space: normal; min-width: 14rem; }
+.e2e-details summary { cursor: pointer; margin: 1rem 0 .5rem; font-weight: 700; }
 </style>
 {% endblock %}

@@ -236,6 +236,25 @@ _SMART_ORCHESTRATOR_STEPS = {'dns': 'host name', 'tcp': 'network', 'tls': 'encry
                              'database': 'database', 'read': 'read access'}
 
 
+def _tma_logs_processed(details: dict[str, Any]) -> str:
+    """A delivery of TMA read: its rows and, by source, its reports or events and dates, and the files left out."""
+    sources = details.get('sources') or {}
+    parts = []
+    for name, item in sources.items():
+        item = item or {}
+        counted = (f"{item.get('records')} reports of {item.get('imsis')} SIMs" if item.get('records') is not None
+                   else f"{item.get('events')} events ({item.get('failed')} failed)" if item.get('events') is not None
+                   else f"{item.get('rows')} rows")
+        dates = f" {item.get('first')} – {item.get('last')}" if item.get('first') else ''
+        parts.append(f'{name}: {counted}{dates}')
+    if not parts:
+        # (Read before the other sources of TMA were: PCG exports alone.)
+        parts.append(f"{details.get('records')} reports of {details.get('imsis')} SIMs ({details.get('first')} – {details.get('last')})")
+    skipped = f"; {details.get('skipped')} files left out" if details.get('skipped') else ''
+    return (f"TMA Logs {details.get('dataset_id')} read from {details.get('source')}: {details.get('rows')} rows, "
+            f"{details.get('files') or 1} files · " + ' · '.join(parts) + f'{skipped}.')
+
+
 def _smart_orchestrator_tested(details: dict[str, Any]) -> str:
     label = _named('Smart Orchestrator connection', details, 'profile_id')
     target = f"{details.get('host')}:{details.get('port')}, database {details.get('database')}, user {details.get('username')}"
@@ -688,9 +707,7 @@ _DESCRIBERS: dict[str, Callable[[Any], str]] = {
     ),
     'smart_orchestrator_connection_deleted': lambda details: f"{_named('Smart Orchestrator connection', details, 'profile_id')} deleted.",
     'smart_orchestrator_connection_tested': _smart_orchestrator_tested,
-    'tma_logs_processed': lambda details: (
-        f"TMA Logs {details.get('dataset_id')} read from {details.get('source')}: {details.get('rows')} rows, "
-        f"{details.get('records')} reports of {details.get('imsis')} SIMs ({details.get('first')} – {details.get('last')})."),
+    'tma_logs_processed': _tma_logs_processed,
     'tma_logs_fields_filled': lambda details: (
         f"TMA fields written in {details.get('file')}: {details.get('tests_with_tma_fields')} tests with a TMA report."),
     'tma_logs_fill_failed': lambda details: f"TMA fields of {details.get('file')} not written: {details.get('error')}",

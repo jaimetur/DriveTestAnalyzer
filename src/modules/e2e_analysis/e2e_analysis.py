@@ -2,8 +2,10 @@
 
 - **Smart Orchestrator:** the seconds of the capacity tests (Smart Orchestrator Logs): coverage of the CDR tests, KPIs
   by operator and direction, the throughput of each carrier, and every second of one test.
-- **TMA Logs:** the core network reports matched with the CDR tests (their ``TMA_`` fields): match rate and time
-  differences, the PCG nodes, the cell of the core against that of the CDR, and the initial RTT and retransmissions.
+- **TMA Logs:** the core network matched with the CDR tests (their ``TMA_`` fields): the coverage of each source of TMA;
+  PCG (match rate and time differences, the PCG nodes, the initial RTT and retransmissions); AMF mobility and SMF sessions
+  (events per test, failure rates and their most frequent causes, the cell of the core against that of the CDR); every
+  event of the SIM of one test; and the Diameter routing of the DRA nodes.
 - **ETNA KPIs** and **TWAMP:** prepared, not available yet.
 
 Every view reads the CDRs of the active workspace with the selection of the page (Campaign and Operator); the fields of a
@@ -256,62 +258,231 @@ def test_detail(seconds: pd.DataFrame, join_id: str, dl: dict[str, list[str]], u
 
 # -- TMA Logs --------------------------------------------------------------------------------------------------------
 
-TMA_VIEW_FIELDS = ('JOIN_ID', 'Operator', 'Campaign', 'Cell_ID', 'TMA_ME', 'TMA_ECI', 'TMA_gCI', 'TMA_RAT',
-                   'TMA_Time_Difference_s', 'TMA_IRTT_Server', 'TMA_IRTT_User', 'TMA_TCP_IRTT_Server', 'TMA_TCP_IRTT_User',
-                   'TMA_DL_TCP_Segments', 'TMA_RTX_DL_TCP_Segments', 'TMA_UL_TCP_Segments', 'TMA_RTX_UL_TCP_Segments')
+PCG_VIEW_FIELDS = ('TMA_PCG_ME', 'TMA_PCG_ECI', 'TMA_PCG_RAT', 'TMA_PCG_Time_Difference_s', 'TMA_PCG_IRTT_Server',
+                   'TMA_PCG_IRTT_User', 'TMA_PCG_DL_TCP_Segments', 'TMA_PCG_RTX_DL_TCP_Segments', 'TMA_PCG_UL_TCP_Segments',
+                   'TMA_PCG_RTX_UL_TCP_Segments')
+AMF_VIEW_FIELDS = ('TMA_AMF_Events', 'TMA_AMF_Failed_Events', 'TMA_AMF_Handovers', 'TMA_AMF_Failed_Handovers',
+                   'TMA_AMF_Service_Requests', 'TMA_AMF_Failed_Service_Requests', 'TMA_AMF_Tracking_Area_Updates',
+                   'TMA_AMF_Pagings', 'TMA_AMF_Failures', 'TMA_AMF_Node', 'TMA_AMF_RAT', 'TMA_AMF_ECI')
+SMF_VIEW_FIELDS = ('TMA_SMF_Events', 'TMA_SMF_Failed_Events', 'TMA_SMF_Session_Creations', 'TMA_SMF_Failed_Session_Creations',
+                   'TMA_SMF_Session_Updates', 'TMA_SMF_Failed_Session_Updates', 'TMA_SMF_DL_Data_Notifications',
+                   'TMA_SMF_Failed_DL_Data_Notifications', 'TMA_SMF_Failures', 'TMA_SMF_Node', 'TMA_SMF_RAT', 'TMA_SMF_APN',
+                   'TMA_SMF_ECI', 'TMA_SMF_NCI')
+TMA_VIEW_FIELDS = ('JOIN_ID', 'Operator', 'Campaign', 'Cell_ID', 'IMSI', 'Test_Start_Time', 'Test_End_Time',
+                   *PCG_VIEW_FIELDS, *AMF_VIEW_FIELDS, *SMF_VIEW_FIELDS)
+TMA_TEXT_FIELDS = {'JOIN_ID', 'Operator', 'Campaign', 'Cell_ID', 'IMSI', 'Test_Start_Time', 'Test_End_Time', 'TMA_PCG_ME',
+                   'TMA_PCG_ECI', 'TMA_PCG_RAT', 'TMA_AMF_Failures', 'TMA_AMF_Node', 'TMA_AMF_RAT', 'TMA_AMF_ECI',
+                   'TMA_SMF_Failures', 'TMA_SMF_Node', 'TMA_SMF_RAT', 'TMA_SMF_APN', 'TMA_SMF_ECI', 'TMA_SMF_NCI'}
+FAILURES_SHOWN = 15
+DRA_PEERS_SHOWN = 400
 
 
 def _cell_ids(value: Any) -> set[str]:
-    return set(re.findall(r'\d+', str(value or '')))
+    return set(re.findall(r'\d+', '' if _text(value) == '—' else str(value)))
 
 
-def tma_view(repository: Any, campaigns: list[str], operators: list[str]) -> dict[str, Any]:
-    summary = tma_logs.matched_summary(repository)
-    datasets = tma_logs.ready_datasets(repository)
-    if not datasets:
-        return {'available': False, 'summary': summary}
-    frames = [cdr_fields(repository, cdr, TMA_VIEW_FIELDS) for cdr in ready_cdrs(repository)]
-    tests = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=[*TMA_VIEW_FIELDS, 'CDR'])
-    tests = _selected(tests, campaigns, operators)
-    matched = tests[tests['TMA_ME'].notna() & tests['TMA_ME'].astype('string').str.strip().ne('')].copy()
-    for name in TMA_VIEW_FIELDS[8:]:
-        matched[name] = pd.to_numeric(matched[name], errors='coerce')
-    # Match rate by CDR (of its tests with a UE IP and IMSI, as written).
-    by_cdr = [{'file_name': item['file_name'], 'tests': item['tests'], 'matched': item['matched'],
-               'share': _number(100 * item['matched'] / item['tests']) if item['tests'] else None}
-              for item in summary['cdrs']]
-    differences = matched['TMA_Time_Difference_s']
+def _text(value: Any) -> str:
+    """A value of a test as text, — when it has none."""
+    return '—' if value is None or value is pd.NA or (isinstance(value, float) and math.isnan(value)) or not str(value).strip() else str(value)
+
+
+def _has(frame: pd.DataFrame, column: str) -> pd.Series:
+    return frame[column].notna() & frame[column].astype('string').str.strip().ne('')
+
+
+def _share(part: float, whole: float, digits: int = 1) -> float | None:
+    return _number(100 * part / whole, digits) if whole else None
+
+
+def _same_cell(frame: pd.DataFrame, column: str) -> dict[str, Any]:
+    """How many tests have, as the cell of the core, one of the cells of the test in the CDR."""
+    rows = frame[_has(frame, column) & _has(frame, 'Cell_ID')]
+    same = int(sum(str(cell).split('.')[0] in _cell_ids(cells) for cell, cells in zip(rows[column], rows['Cell_ID'])))
+    return {'compared': int(len(rows)), 'same': same, 'share': _share(same, len(rows))}
+
+
+def _failures(values: pd.Series) -> list[dict[str, Any]]:
+    """The failures of the tests (their Failures field, one or more ``EVENT RESULT: cause`` apart by |), most frequent
+    first: how many tests had each."""
+    counts: dict[str, int] = {}
+    for text in values.dropna().astype(str):
+        for failure in {item.strip() for item in text.split(' | ') if item.strip()}:
+            counts[failure] = counts.get(failure, 0) + 1
+    ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:FAILURES_SHOWN]
+    peak = ranked[0][1] if ranked else 1
+    rows = []
+    for failure, tests in ranked:
+        event, _, cause = failure.partition(': ')
+        rows.append({'event': event, 'cause': cause or '—', 'tests': tests, 'width': round(100 * tests / peak, 1)})
+    return rows
+
+
+def _amf_rows(frame: pd.DataFrame) -> list[dict[str, Any]]:
+    rows = []
+    for (campaign, operator), group in frame.groupby(['Campaign', 'Operator'], dropna=False):
+        handovers = group['TMA_AMF_Handovers'].sum()
+        requests = group['TMA_AMF_Service_Requests'].sum()
+        rows.append({
+            'campaign': _text(campaign), 'operator': _text(operator), 'tests': int(len(group)),
+            'with_events': int((group['TMA_AMF_Events'] > 0).sum()),
+            'handovers': _number(group['TMA_AMF_Handovers'].mean(), 2),
+            'failed_handovers': _share(group['TMA_AMF_Failed_Handovers'].sum(), handovers, 2),
+            'service_requests': _number(group['TMA_AMF_Service_Requests'].mean(), 2),
+            'failed_service_requests': _share(group['TMA_AMF_Failed_Service_Requests'].sum(), requests, 2),
+            'tracking_area_updates': _number(group['TMA_AMF_Tracking_Area_Updates'].mean(), 2),
+            'pagings': _number(group['TMA_AMF_Pagings'].mean(), 2),
+            'with_failure': _share((group['TMA_AMF_Failed_Events'] > 0).sum(), len(group)),
+            'rat': ', '.join(f'{name} {count}' for name, count in group['TMA_AMF_RAT'].value_counts().head(3).items()),
+        })
+    return rows
+
+
+def _smf_rows(frame: pd.DataFrame) -> list[dict[str, Any]]:
+    rows = []
+    for (campaign, operator), group in frame.groupby(['Campaign', 'Operator'], dropna=False):
+        creations = group['TMA_SMF_Session_Creations'].sum()
+        updates = group['TMA_SMF_Session_Updates'].sum()
+        notifications = group['TMA_SMF_DL_Data_Notifications'].sum()
+        rows.append({
+            'campaign': _text(campaign), 'operator': _text(operator), 'tests': int(len(group)),
+            'with_events': int((group['TMA_SMF_Events'] > 0).sum()),
+            'events': _number(group['TMA_SMF_Events'].mean(), 1),
+            'creations': int(creations), 'failed_creations': _share(group['TMA_SMF_Failed_Session_Creations'].sum(), creations, 2),
+            'updates': int(updates), 'failed_updates': _share(group['TMA_SMF_Failed_Session_Updates'].sum(), updates, 2),
+            'notifications': int(notifications),
+            'failed_notifications': _share(group['TMA_SMF_Failed_DL_Data_Notifications'].sum(), notifications, 2),
+            'with_failure': _share((group['TMA_SMF_Failed_Events'] > 0).sum(), len(group)),
+            'rat': ', '.join(f'{name} {count}' for name, count in group['TMA_SMF_RAT'].value_counts().head(3).items()),
+        })
+    return rows
+
+
+def _pcg_view(tests: pd.DataFrame, matched: pd.DataFrame, datasets: list[dict[str, Any]]) -> dict[str, Any]:
+    by_cdr = []
+    for name, group in tests[_has(tests, 'IMSI')].groupby('CDR', dropna=False):
+        reported = int(_has(group, 'TMA_PCG_ME').sum())
+        if reported:
+            by_cdr.append({'file_name': _text(name), 'tests': int(len(group)), 'matched': reported,
+                           'share': _share(reported, len(group))})
+    dates = [(item.get('sources') or {}).get('PCG') or {} for item in datasets]
+    first = min((str(item['first']) for item in dates if item.get('first')), default='')
+    last = max((str(item['last']) for item in dates if item.get('last')), default='')
+    differences = matched['TMA_PCG_Time_Difference_s']
     buckets = []
     for low, high, label in TIME_BUCKETS:
-        count = int(((differences >= low) & (differences < high)).sum())
-        buckets.append({'label': label, 'tests': count})
+        buckets.append({'label': label, 'tests': int(((differences >= low) & (differences < high)).sum())})
     peak = max([bucket['tests'] for bucket in buckets] or [0]) or 1
     for bucket in buckets:
         bucket['width'] = round(100 * bucket['tests'] / peak, 1)
     nodes = []
-    for node, group in matched.groupby('TMA_ME', dropna=True):
-        nodes.append({'node': str(node), 'tests': int(len(group)), 'irtt_server': _number(group['TMA_IRTT_Server'].mean()),
-                      'irtt_user': _number(group['TMA_IRTT_User'].mean())})
+    for node, group in matched.groupby('TMA_PCG_ME', dropna=True):
+        nodes.append({'node': str(node), 'tests': int(len(group)), 'irtt_server': _number(group['TMA_PCG_IRTT_Server'].mean()),
+                      'irtt_user': _number(group['TMA_PCG_IRTT_User'].mean())})
     nodes.sort(key=lambda item: -item['tests'])
-    # The serving cell of the core (TMA_ECI, LTE) among the cells of the test in the CDR.
-    lte = matched[matched['TMA_ECI'].notna() & matched['Cell_ID'].notna()]
-    consistent = int(sum(str(eci).split('.')[0] in _cell_ids(cells) for eci, cells in zip(lte['TMA_ECI'], lte['Cell_ID'])))
     operators_rows = []
     for (campaign, operator), group in matched.groupby(['Campaign', 'Operator'], dropna=False):
-        segments_dl = group['TMA_DL_TCP_Segments'].sum()
-        segments_ul = group['TMA_UL_TCP_Segments'].sum()
+        segments_dl = group['TMA_PCG_DL_TCP_Segments'].sum()
+        segments_ul = group['TMA_PCG_UL_TCP_Segments'].sum()
         operators_rows.append({
-            'campaign': str(campaign or '—'), 'operator': str(operator or '—'), 'tests': int(len(group)),
-            'irtt_server': _number(group['TMA_IRTT_Server'].mean()), 'irtt_user': _number(group['TMA_IRTT_User'].mean()),
-            'rtx_dl': _number(100 * group['TMA_RTX_DL_TCP_Segments'].sum() / segments_dl, 2) if segments_dl else None,
-            'rtx_ul': _number(100 * group['TMA_RTX_UL_TCP_Segments'].sum() / segments_ul, 2) if segments_ul else None,
-            'rat': ', '.join(f'{name} {count}' for name, count in group['TMA_RAT'].value_counts().head(3).items()),
+            'campaign': _text(campaign), 'operator': _text(operator), 'tests': int(len(group)),
+            'irtt_server': _number(group['TMA_PCG_IRTT_Server'].mean()), 'irtt_user': _number(group['TMA_PCG_IRTT_User'].mean()),
+            'rtx_dl': _share(group['TMA_PCG_RTX_DL_TCP_Segments'].sum(), segments_dl, 2),
+            'rtx_ul': _share(group['TMA_PCG_RTX_UL_TCP_Segments'].sum(), segments_ul, 2),
+            'rat': ', '.join(f'{name} {count}' for name, count in group['TMA_PCG_RAT'].value_counts().head(3).items()),
         })
-    return {'available': True, 'datasets': len(datasets), 'summary': summary, 'by_cdr': by_cdr,
-            'tests': int(len(tests)), 'matched': int(len(matched)), 'buckets': buckets, 'nodes': nodes,
-            'cells': {'compared': int(len(lte)), 'consistent': consistent,
-                      'share': _number(100 * consistent / len(lte)) if len(lte) else None},
-            'operators': operators_rows}
+    return {'tests': int(len(matched)), 'by_cdr': by_cdr, 'buckets': buckets, 'nodes': nodes, 'operators': operators_rows,
+            'cells': _same_cell(matched, 'TMA_PCG_ECI'), 'first': first[:10], 'last': last[:10]}
+
+
+def tma_test_detail(datasets: list[dict[str, Any]], tests: pd.DataFrame, join_id: str) -> dict[str, Any] | None:
+    """Every event and PCG report of the SIM of one test, from a minute before it to a minute after it."""
+    key = str(join_id or '').strip().lower()
+    rows = tests[tests['JOIN_ID'].astype('string').str.strip().str.lower() == key]
+    if rows.empty:
+        return None
+    test = rows.iloc[0]
+    end = tma_logs._end_times(pd.Series([test['Test_End_Time']])).iloc[0]
+    start = tma_logs._end_times(pd.Series([test['Test_Start_Time']])).iloc[0]
+    if pd.isna(end) or _text(test['IMSI']) == '—':
+        return None
+    start = end if pd.isna(start) else start
+    events = tma_logs.test_events(datasets, tma_logs._imsi(test['IMSI']), start, end)
+    return {
+        'join_id': str(test['JOIN_ID']), 'operator': _text(test['Operator']), 'campaign': _text(test['Campaign']),
+        'start': str(start)[:23], 'end': str(end)[:23], 'cells': _text(test['Cell_ID']),
+        'events': [{key: ('' if value is None or (isinstance(value, float) and math.isnan(value)) or value is pd.NA else value)
+                    for key, value in record.items()} for record in events.to_dict('records')],
+        'in_test': int(events['in_test'].sum()) if len(events) else 0,
+        'failed': int((events['failed'] & events['in_test']).sum()) if len(events) else 0,
+    }
+
+
+def _dra_view(datasets: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The Diameter routing of the DRA nodes, of the newest TMA Logs with their configuration."""
+    item = next((dataset for dataset in datasets if 'DRA' in (dataset.get('files') or {})), None)
+    if item is None:
+        return None
+    peers = tma_logs.dra_peers(item['files']['DRA'])
+    realms: dict[tuple[str, str], dict[str, Any]] = {}
+    for peer in peers:
+        realm = realms.setdefault((peer['node'], peer['realm']), {'node': peer['node'], 'realm': peer['realm'] or '—',
+                                                                   'peers': 0, 'locked': 0, 'profiles': {}})
+        realm['peers'] += 1
+        realm['locked'] += int(str(peer['state']).upper() == 'LOCKED')
+        if peer['profile']:
+            realm['profiles'][peer['profile']] = realm['profiles'].get(peer['profile'], 0) + 1
+    realm_rows = sorted(realms.values(), key=lambda row: (row['node'], -row['peers']))
+    for row in realm_rows:
+        row['profiles'] = ', '.join(f'{name} {count}' for name, count in sorted(row['profiles'].items(), key=lambda x: -x[1])[:5])
+    return {'dataset': item['file_name'], 'nodes': sorted({peer['node'] for peer in peers}), 'peers': len(peers),
+            'realms': realm_rows, 'peer_rows': peers[:DRA_PEERS_SHOWN]}
+
+
+def tma_view(repository: Any, campaigns: list[str], operators: list[str], test: str = '') -> dict[str, Any]:
+    summary = tma_logs.matched_summary(repository)
+    datasets = tma_logs.ready_datasets(repository)
+    if not datasets:
+        return {'available': False, 'summary': summary}
+    sources = {name for dataset in datasets for name in (dataset.get('files') or {})}
+    frames = [cdr_fields(repository, cdr, TMA_VIEW_FIELDS) for cdr in ready_cdrs(repository)]
+    tests = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=[*TMA_VIEW_FIELDS, 'CDR'])
+    tests = _selected(tests, campaigns, operators)
+    for name in TMA_VIEW_FIELDS:
+        if name not in TMA_TEXT_FIELDS:
+            tests[name] = pd.to_numeric(tests[name], errors='coerce')
+    pcg = tests[_has(tests, 'TMA_PCG_ME')].copy()
+    amf = tests[tests['TMA_AMF_Events'].notna()].copy()
+    smf = tests[tests['TMA_SMF_Events'].notna()].copy()
+    with_imsi = int(_has(tests, 'IMSI').sum())
+    coverage = []
+    for (campaign, operator), group in tests.groupby(['Campaign', 'Operator'], dropna=False):
+        coverage.append({
+            'campaign': _text(campaign), 'operator': _text(operator), 'tests': int(len(group)),
+            'pcg': int(_has(group, 'TMA_PCG_ME').sum()), 'amf': int(group['TMA_AMF_Events'].notna().sum()),
+            'amf_events': int((group['TMA_AMF_Events'] > 0).sum()), 'smf': int(group['TMA_SMF_Events'].notna().sum()),
+            'smf_events': int((group['TMA_SMF_Events'] > 0).sum()),
+        })
+    coverage = [row for row in coverage if row['pcg'] or row['amf'] or row['smf']] or coverage
+    # The tests with events, the most failed first, to open one.
+    listed = tests[(tests['TMA_AMF_Events'] > 0) | (tests['TMA_SMF_Events'] > 0)].copy()
+    listed['failed_total'] = listed['TMA_AMF_Failed_Events'].fillna(0) + listed['TMA_SMF_Failed_Events'].fillna(0)
+    listed['events_total'] = listed['TMA_AMF_Events'].fillna(0) + listed['TMA_SMF_Events'].fillna(0)
+    listed = listed.sort_values(['failed_total', 'events_total'], ascending=False).head(MAX_TESTS_LISTED)
+    test_rows = [{'join_id': str(row['JOIN_ID']), 'operator': _text(row['Operator']), 'campaign': _text(row['Campaign']),
+                  'end': _text(row['Test_End_Time'])[:23], 'amf': int(0 if pd.isna(row['TMA_AMF_Events']) else row['TMA_AMF_Events']),
+                  'smf': int(0 if pd.isna(row['TMA_SMF_Events']) else row['TMA_SMF_Events']), 'failed': int(row['failed_total'])}
+                 for _index, row in listed.iterrows()]
+    return {
+        'available': True, 'datasets': len(datasets), 'summary': summary, 'sources': [name for name in tma_logs.SOURCES if name in sources],
+        'tests': int(len(tests)), 'with_imsi': with_imsi, 'matched': int(len(pcg)), 'coverage': coverage,
+        'pcg': _pcg_view(tests, pcg, datasets) if 'PCG' in sources else None,
+        'amf': {'tests': int(len(amf)), 'with_events': int((amf['TMA_AMF_Events'] > 0).sum()), 'rows': _amf_rows(amf),
+                'failures': _failures(amf['TMA_AMF_Failures']), 'cells': _same_cell(amf, 'TMA_AMF_ECI')} if 'AMF' in sources else None,
+        'smf': {'tests': int(len(smf)), 'with_events': int((smf['TMA_SMF_Events'] > 0).sum()), 'rows': _smf_rows(smf),
+                'failures': _failures(smf['TMA_SMF_Failures']), 'cells': _same_cell(smf, 'TMA_SMF_ECI')} if 'SMF' in sources else None,
+        'test_rows': test_rows, 'detail': tma_test_detail(datasets, tests, test) if test else None,
+        'dra': _dra_view(datasets) if 'DRA' in sources else None,
+    }
 
 
 # -- the page --------------------------------------------------------------------------------------------------------
@@ -341,5 +512,5 @@ def install_e2e_analysis_routes(core: Any) -> None:
         if tab == 'smart-orchestrator':
             context['so'] = smart_orchestrator_view(task_repository, campaigns, operators, test)
         elif tab == 'tma-logs':
-            context['tma'] = tma_view(task_repository, campaigns, operators)
+            context['tma'] = tma_view(task_repository, campaigns, operators, test)
         return core.render_template(request, 'e2e_analysis.html', context)

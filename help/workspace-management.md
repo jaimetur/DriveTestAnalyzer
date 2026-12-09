@@ -74,7 +74,7 @@ Only successfully processed datasets can be used by Design, Chart Builder or Rep
 - **Regions**, **Clusters**, **Vendors — Geospatial:** `GeoJSON`, `JSON` or a zipped shapefile (see [Cluster polygons](#cluster-polygons)).
 - **Layer3 Logs:** `CSV` files or their `ZIP`; see [Layer3 Logs](#layer3-logs).
 - **CA Appendix:** an `XLSX` workbook, `CSV` files or their `ZIP`; see [CA Appendix](#ca-appendix).
-- **TMA Logs:** the `CSV` exports of the PCG nodes or their `ZIP`; a name with `PCG` or `TMA` is proposed with that type; see [TMA Logs](#tma-logs).
+- **TMA Logs:** a delivery of TMA (its PCG, AMF and SMF `CSV` exports and DRA logs) or its `ZIP`, with ZIP or 7-Zip archives inside; a name with `TMA`, `PCG`, `AMF` or `SMF` is proposed with that type; see [TMA Logs](#tma-logs).
 - **Master Grid:** the `XLSX` Master Grid List of the sites; see [Master Grid](#master-grid).
 - **Other supported dataset:** offered on upload, and as **Other Datasets** in the Dataset Type filter, only while the workspace has such datasets.
 
@@ -292,7 +292,7 @@ By the part of the network each source looks at. The `CA_` and `TMA_` (and later
   - **Smart Orchestrator Logs**: each with its seconds, the CDR tests they belong to and the connection it was read from; admins and super-admins start a new one from its form (see [Smart Orchestrator Logs](#smart-orchestrator-logs)). Smart Orchestrator Exports, their source when the database cannot be read, are listed in the same card.
   - **Layer3 Logs**: one dataset per campaign and NR Mode, with its Campaign (and that of its rows), NR Mode, Operators, Sessions (over its JoinIDs and the NQ calls of the workspace with a session in it), Rows, Size, status, last update and actions; the header counts their campaigns and sessions and gives their size.
 - **Core Network:**
-  - **TMA Logs**: each with its reports, SIMs and dates; its header says how many CDR tests have `TMA_` fields, and admins and super-admins change the matching under **Matching settings** (see [TMA Logs](#tma-logs)).
+  - **TMA Logs**: each with its sources (PCG reports, AMF and SMF events, DRA nodes), SIMs and dates; its header says how many CDR tests have `TMA_` fields, and admins and super-admins change the matching under **Matching settings** (see [TMA Logs](#tma-logs)).
   - **ETNA KPIs**: not available yet.
 - **Transport:**
   - **TWAMP**: not available yet.
@@ -506,17 +506,33 @@ The **CA Appendix** is the quarterly NetCheck file with the Carrier Aggregation 
 
 ### TMA Logs
 
-The **TMA Logs** are the session reports of the Vodafone core network: the CSV exports of the PCG nodes of TMA (`PCG_Q3_11_14.csv`, `Q3_PCG_5_7_OCT.csv`…).
+The **TMA Logs** are the exports of TMA from the Vodafone core network. A delivery has up to four sources, each recognised by its columns (never by the file name):
 
-- **Upload:** the files as they come (several, or their ZIP), type **TMA Logs**; kept as Parquet in the input folder, never in the workspace database.
-- **Reports:** the rows of the APNs of the drive test SIMs (`wap.vodafone.co.uk` by default) become one report per UE IP, IMSI and time: its identity (PCG node, cells, nodes, IPs, RAT, TAC, device) and its KPIs (bytes and TCP segments of its services added, their highest throughputs and their mean initial RTTs). MSISDN and IMEISV are never kept.
-- **TMA fields of the CDRs:** each test takes the report of its UE IP (the TCP address in `Source_IP`) and IMSI nearest in time to its end (`Test_End_Time`), 300 seconds apart at most (the earlier one on a tie), as the manual process did:
-  - `TMA_ME`, `TMA_APN`, `TMA_CP_IP`, `TMA_UP_IP`, `TMA_UE_IP`, `TMA_ECI`, `TMA_eNodeB`, `TMA_eCellId`, `TMA_gCI`, `TMA_gNodeB`, `TMA_CI`, `TMA_RAT`, `TMA_TAC`, `TMA_LAC`, `TMA_Device`, `TMA_IMSI` and `TMA_Time`;
-  - `TMA_IRTT_Server`, `TMA_IRTT_User`, `TMA_TCP_IRTT_Server`, `TMA_TCP_IRTT_User`, `TMA_Max_DL_Throughput`, `TMA_Max_UL_Throughput`, `TMA_IP_DL_Burst_Throughput`, `TMA_IP_UL_Burst_Throughput`, `TMA_Service_DL_Bytes`, `TMA_Service_UL_Bytes`, `TMA_TCP_DL_Bytes`, `TMA_TCP_UL_Bytes`, the TCP segments and retransmitted segments of DL and UL, `TMA_Duration`, `TMA_Records` (the rows of the report) and `TMA_Time_Difference_s`.
-  - Written in the background (**TMA fields of the CDRs** in the background tasks card) when TMA Logs or a CDR are processed or deleted, or the settings change; a time of a UE IP and IMSI in several TMA Logs is the newest one.
-- **Matching settings** (admins and super-admins): the APNs kept (empty: every APN) and the largest time difference (1–3600 seconds); saving them writes the TMA fields again.
-- **Where it is used:** every module reads the `TMA_` fields as fields of the CDR: **PPT Designer** (section *TMA Logs* of the fields and filters), Query Builder, CDR Analysis and the AI Assistant; [E2E Analysis](e2e-analysis.md) → TMA Logs.
-- **Actions:** **Preview** reads its Parquet source; **Delete** removes it, and the CDRs lose its fields in the background.
+| Source | What it has | What each CDR test takes |
+| --- | --- | --- |
+| **PCG** | Service usage reports of the packet core (`PCG_Q4_27_30.csv`…) | `TMA_PCG_` fields: the report of its UE IP and IMSI nearest to its end |
+| **AMF** | Mobility events of the MME and AMF: handovers, service requests, TAUs, pagings, attaches, detaches | `TMA_AMF_` fields: its events and the state of its SIM at its end |
+| **SMF** | Session events of the SMF and PGW: sessions and bearers, downlink data notifications, policy and charging | `TMA_SMF_` fields: its events and the state of its SIM at its end |
+| **DRA** | Configuration logs of the Diameter Routing Agents (`show-config`) | Nothing: shown in [E2E Analysis](e2e-analysis.md#tma-logs) |
+
+- **Upload:** the whole delivery at once, type **TMA Logs**: its CSV exports and logs, or a ZIP of them.
+  - ZIP and 7-Zip archives inside it are opened too; other files (PDF, images…) are left out and listed on its row.
+  - Each source is kept as a Parquet file with every column it has, in a `<name>.tma` folder of the input folder, never in the workspace database.
+  - A name with `TMA`, `PCG`, `AMF` or `SMF` is proposed with that type.
+- **Its row:** by source, the reports or events (and the failed ones), SIMs and dates, the DRA nodes, and the files left out.
+- **PCG fields:** each test takes the report of its UE IP (the TCP address in `Source_IP`) and IMSI nearest in time to its end (`Test_End_Time`), 300 seconds apart at most (the earlier one on a tie), as the manual process did; a PCG export without UE IP is matched by IMSI.
+  - Reports: the rows of the APNs kept become one report per UE IP, IMSI and time, with their bytes and TCP segments added, their highest throughputs and their mean initial RTTs. MSISDN and IMEISV are never kept.
+  - `TMA_PCG_ME`, `TMA_PCG_APN`, `TMA_PCG_CP_IP`, `TMA_PCG_UP_IP`, `TMA_PCG_UE_IP`, `TMA_PCG_ECI`, `TMA_PCG_NCI`, `TMA_PCG_eNodeB`, `TMA_PCG_eCellId`, `TMA_PCG_gCI`, `TMA_PCG_gNodeB`, `TMA_PCG_CI`, `TMA_PCG_RAT`, `TMA_PCG_TAC`, `TMA_PCG_LAC`, `TMA_PCG_Device`, `TMA_PCG_IMSI` and `TMA_PCG_Time`;
+  - `TMA_PCG_IRTT_Server`, `TMA_PCG_IRTT_User`, `TMA_PCG_TCP_IRTT_Server`, `TMA_PCG_TCP_IRTT_User`, the highest and burst throughputs, the service and TCP bytes, the TCP segments and retransmitted segments of DL and UL, `TMA_PCG_Duration`, `TMA_PCG_Records` (the rows of the report) and `TMA_PCG_Time_Difference_s`.
+- **AMF and SMF fields:** from the events of the IMSI of the test between its start and its end (`Test_Start_Time`, `Test_End_Time`, 2 seconds of margin); events of an APN that is not kept (IMS…) are left out.
+  - **Counts:** `TMA_AMF_Events`, `_Failed_Events`, `_Handovers`, `_Failed_Handovers`, `_Service_Requests`, `_Failed_Service_Requests`, `_Tracking_Area_Updates`, `_Pagings`, `_Releases`, `_Attaches`, `_Detaches`; `TMA_SMF_Events`, `_Failed_Events`, `_Session_Creations`, `_Failed_Session_Creations`, `_Session_Deletions`, `_Session_Updates`, `_Failed_Session_Updates`, `_DL_Data_Notifications`, `_Failed_DL_Data_Notifications`, `_Policy_Charging_Events`.
+  - **Failures:** `_Failures` lists up to 5 failed events with their cause (`L_HANDOVER REJECT: #11(UNKNOWN TARGETID) / #747(DNS LOOKUP FAILED)`); `_Event_Types` the kinds of event and how many.
+  - **State at the end of the test** (from the last events of the SIM, an hour before at most): `TMA_AMF_Node`, `_RAT`, `_TAC`, `_eNodeB`, `_ECI` (eNodeB × 256 + cell, as in the CDR), `_SGW_IP`; `TMA_SMF_Node`, `_RAT`, `_APN`, `_UE_IP`, `_PDN_Type`, `_ECI`, `_NCI`, `_TAC`, `_eNodeB`, `_gNodeB`, `_PGW_IP`, `_APN_AMBR_DL`, `_APN_AMBR_UL`; `_State_Time` and `_State_Age_s`.
+  - A test whose SIM has a state at its end and no event during it has 0 events.
+- **Written in the background** (**TMA fields of the CDRs** in the background tasks card) when TMA Logs or a CDR are processed or deleted, or the settings change; a report or event in several TMA Logs counts once.
+- **Matching settings** (admins and super-admins): the APNs kept (empty: every APN) and the largest time difference of a PCG report (1–3600 seconds); saving them writes the TMA fields again.
+- **Where it is used:** every module reads the `TMA_` fields as fields of the CDR: **PPT Designer** (sections *TMA Logs · PCG*, *· AMF* and *· SMF* of the fields and filters), Query Builder, CDR Analysis and the AI Assistant; [E2E Analysis](e2e-analysis.md#tma-logs) → TMA Logs.
+- **Actions:** **Preview** shows one source at a time (**Source of TMA**: PCG, AMF, SMF, DRA) with every column, and **Export CSV** downloads that source; **Delete** removes its files, and the CDRs lose its fields in the background.
 - **Transfers:** like the CA Appendix: full backups, full workspace packages and transfers.
 
 ### Smart Orchestrator Logs

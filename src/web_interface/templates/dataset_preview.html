@@ -13,7 +13,7 @@
       <div class="preview-dataset-switch-control"><input type="search" value="{{ preview_dataset_value }}" placeholder="Select Workspace Dataset" autocomplete="off" data-preview-dataset-switch aria-haspopup="listbox" aria-expanded="false"><button type="button" data-preview-dataset-switch-toggle aria-label="Open workspace datasets" title="Open workspace datasets"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 7 5 6 5-6"/></svg></button></div>
       <span class="preview-dataset-switch-menu" role="listbox" data-preview-dataset-switch-menu hidden>{% for option in preview_dataset_options %}<button type="button" role="option" data-url="{{ option.url }}" data-dataset-label="{{ option.label }}">{{ option.label }}</button>{% endfor %}</span>
     </div>
-    <p class="lede">{% if polygon_map %}Read-only map of the {{ polygon_map.boundaries | length }} {{ polygon_map.field }} polygons of the dataset{% if polygon_map.countries %} ({{ polygon_map.countries | join(', ') }}){% endif %}. Point at a polygon to see its name.{% elif server_paginated_preview %}Read-only, paginated view of all processed rows and all {{ visible_column_count }} available columns. Fixed derived fields are light green, analytical derivations are amber, and auto-calculated fields are purple.{% else %}Read-only sample of the processed dataset. The preview shows the first {{ preview_rows | length }} rows and all {{ visible_column_count }} available columns.{% if preview_sheet_options and dataset.dataset_kind == 'mapping_vodafone' %} VFUK mapping previews are limited to the 4G and 5G source sheets.{% elif preview_sheet_options %} Seconds has every SO_ field of each second of the CDR tests; the other files are the exports as they were uploaded.{% endif %}{% endif %}</p>
+    <p class="lede">{% if polygon_map %}Read-only map of the {{ polygon_map.boundaries | length }} {{ polygon_map.field }} polygons of the dataset{% if polygon_map.countries %} ({{ polygon_map.countries | join(', ') }}){% endif %}. Point at a polygon to see its name.{% elif server_paginated_preview %}Read-only, paginated view of all processed rows and all {{ visible_column_count }} available columns. Fixed derived fields are light green, analytical derivations are amber, and auto-calculated fields are purple.{% else %}Read-only sample of the processed dataset. The preview shows the first {{ preview_rows | length }} rows and all {{ visible_column_count }} available columns.{% if preview_sheet_options and dataset.dataset_kind == 'mapping_vodafone' %} VFUK mapping previews are limited to the 4G and 5G source sheets.{% elif preview_sheet_options and dataset.dataset_kind == 'tma_logs' %} Each source of TMA has every column of its exports: PCG (service usage reports), AMF (mobility events), SMF (session events) and DRA (Diameter routing configuration).{% elif preview_sheet_options %} Seconds has every SO_ field of each second of the CDR tests; the other files are the exports as they were uploaded.{% endif %}{% endif %}</p>
     {% if not server_paginated_preview and not polygon_map %}
     <form class="preview-row-limit-form" action="{{ preview_action | default('/workspace/preview/' ~ dataset.id) }}" method="get" data-loading-label="Refreshing dataset preview">
       {% if embedded_preview %}<input type="hidden" name="embedded" value="1">{% endif %}
@@ -21,8 +21,8 @@
         <input type="number" name="row_limit" value="{{ preview_row_limit }}" min="1" max="5000" step="1" required>
       </label>
       {% if preview_sheet_options %}
-      <label>{{ 'Source file' if dataset.dataset_kind == 'smart_orchestrator_exports' else 'Source sheet' }}
-        <select name="source_sheet" aria-label="{{ 'File of the Smart Orchestrator Exports' if dataset.dataset_kind == 'smart_orchestrator_exports' else 'VFUK mapping source sheet' }}">
+      <label>{{ 'Source file' if dataset.dataset_kind == 'smart_orchestrator_exports' else 'Source of TMA' if dataset.dataset_kind == 'tma_logs' else 'Source sheet' }}
+        <select name="source_sheet" aria-label="{{ 'File of the Smart Orchestrator Exports' if dataset.dataset_kind == 'smart_orchestrator_exports' else 'Source of the TMA Logs' if dataset.dataset_kind == 'tma_logs' else 'VFUK mapping source sheet' }}">
           {% for sheet in preview_sheet_options %}
           <option value="{{ sheet }}"{% if sheet == preview_source_sheet %} selected{% endif %}>{{ sheet }}</option>
           {% endfor %}
@@ -54,7 +54,7 @@
       <div class="preview-refresh-action">
         <button type="submit" class="preview-refresh-button">Refresh Preview</button>
         {# Every row and column of the dataset (of the file chosen), not only those shown. #}
-        {% if not dataset.is_combined %}<a class="preview-export-csv" data-preview-export-csv href="/workspace/preview/{{ dataset.id }}/export.csv{% if preview_source_sheet and dataset.dataset_kind == 'smart_orchestrator_exports' %}?source_sheet={{ preview_source_sheet | urlencode }}{% endif %}" download title="Download every row and column of the dataset as CSV">Export CSV</a>{% endif %}
+        {% if not dataset.is_combined %}<a class="preview-export-csv" data-preview-export-csv href="/workspace/preview/{{ dataset.id }}/export.csv{% if preview_source_sheet and dataset.dataset_kind in ['smart_orchestrator_exports', 'tma_logs'] %}?source_sheet={{ preview_source_sheet | urlencode }}{% endif %}" download title="Download every row and column of the dataset as CSV">Export CSV</a>{% endif %}
       </div>
     </form>
     {% endif %}

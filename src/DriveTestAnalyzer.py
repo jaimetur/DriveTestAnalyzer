@@ -19396,7 +19396,12 @@ def _parquet_source_of(dataset: dict[str, Any], source_sheet: str | None) -> Pat
                  if (folder / f'{name}.parquet').is_file()]
         name = next((item for item in names if item.casefold() == (source_sheet or '').casefold()), names[0] if names else None)
         return folder / f'{name}.parquet' if name else None
-    if (kind in {CA_APPENDIX_KIND, L3_DT_LOGS_KIND} or so_logs.is_kind(kind) or tma_logs.is_kind(kind)) and stored.suffix.casefold() == '.parquet':
+    if tma_logs.is_kind(kind):
+        # (TMA Logs: the file of the source chosen, PCG first.)
+        files = tma_logs.source_files(stored)
+        name = next((item for item in files if item.casefold() == (source_sheet or '').casefold()), next(iter(files), None))
+        return files[name] if name else None
+    if (kind in {CA_APPENDIX_KIND, L3_DT_LOGS_KIND} or so_logs.is_kind(kind)) and stored.suffix.casefold() == '.parquet':
         return stored
     return None
 
@@ -19467,7 +19472,8 @@ def export_dataset_csv(dataset_id: int, source_sheet: str | None = Query(default
         raise HTTPException(status_code=400, detail='Only processed datasets can be exported.')
     task_repository = Repository(active_workspace.database_path, global_db_path=repository.global_db_path,
                                  workspace_registry_db_path=workspace_registry.registry_path)
-    sheet = source_sheet if so_exports.is_kind(dataset['dataset_kind']) and source_sheet else ''
+    sheet = (source_sheet if (so_exports.is_kind(dataset['dataset_kind']) or tma_logs.is_kind(dataset['dataset_kind']))
+             and source_sheet else '')
     stem = re.sub(r'[^A-Za-z0-9._ -]+', '_', Path(str(dataset['file_name'])).stem).strip() or f'dataset-{dataset_id}'
     file_name = f'{stem}{" - " + sheet if sheet else ""}.csv'
     counts = {'rows': 0, 'columns': 0}
@@ -19536,6 +19542,13 @@ def preview_dataset(
         export_file = next((name for name in export_files if name.casefold() == (source_sheet or '').casefold()),
                            export_files[0] if export_files else None)
         preview_source = str(export_folder / f'{export_file}.parquet') if export_file else ''
+    if tma_logs.is_kind(dataset['dataset_kind']):
+        # TMA Logs show one of their sources (PCG, AMF, SMF, DRA), each a Parquet file with every column it has.
+        tma_files = tma_logs.source_files(dataset['stored_path'])
+        export_files = list(tma_files)
+        export_file = next((name for name in export_files if name.casefold() == (source_sheet or '').casefold()),
+                           export_files[0] if export_files else None)
+        preview_source = str(tma_files[export_file]) if export_file else ''
     # A Master Grid shows its sites, from their own table.
     grid_preview = dataset['dataset_kind'] == master_grid.KIND
     l3_preview = dataset['dataset_kind'] == L3_DT_LOGS_KIND or ca_preview or grid_preview
@@ -21625,7 +21638,7 @@ async def chart_builder_fields(request: Request, user: SessionUser = Depends(cur
     fields = [{'name': column, 'type': types.get(_normalise_catalogue_dimension_name(column), 'text'),
                'category': categories.get(_normalise_catalogue_dimension_name(column),
                                           CA_APPENDIX_LABEL if is_ca_field(column)
-                                          else tma_logs.LABEL if tma_logs.is_field(column)
+                                          else tma_logs.category_of(column) if tma_logs.is_field(column)
                                           else so_logs.LABEL if so_logs.is_field(column) else 'Other fields')}
               for column in sorted(columns, key=str.casefold) if _normalise_catalogue_dimension_name(column) not in hidden]
     dimensions = load_workspace_calculated_dimensions()
@@ -25521,7 +25534,7 @@ def delete_workspace_datasets(
     # The derived files of deleted CA Appendices; the CDRs that had their fields lose them in the background.
     ca_forget_datasets(repository)
     queue_ca_appendix_fill(repository)
-    tma_logs.forget_datasets(repository)
+    tma_logs.forget_datasets(repository, active_workspace.input_dir if active_workspace else None)
     # (The Parquet files of deleted Smart Orchestrator Exports, beside their ZIP.)
     if active_workspace:
         so_exports.forget_datasets(repository, active_workspace.input_dir)
@@ -25573,7 +25586,7 @@ def delete_dataset(dataset_id: int, return_to: str = Form(''), user: SessionUser
     # The derived files of deleted CA Appendices; the CDRs that had their fields lose them in the background.
     ca_forget_datasets(repository)
     queue_ca_appendix_fill(repository)
-    tma_logs.forget_datasets(repository)
+    tma_logs.forget_datasets(repository, active_workspace.input_dir if active_workspace else None)
     # (The Parquet files of deleted Smart Orchestrator Exports, beside their ZIP.)
     if active_workspace:
         so_exports.forget_datasets(repository, active_workspace.input_dir)

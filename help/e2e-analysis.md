@@ -8,7 +8,7 @@ E2E Analysis shows what the external sources add to the CDR tests, one sub-modul
 | --- | --- |
 | Open E2E Analysis and choose the selection | [Access and selection](#access-and-selection) |
 | Look at the radio of each second of the tests | [Smart Orchestrator](#smart-orchestrator) |
-| Look at the core network reports of the tests | [TMA Logs](#tma-logs) |
+| Look at the core network of the tests: PCG reports, mobility and session events, DRA | [TMA Logs](#tma-logs) |
 | Know what is coming | [ETNA KPIs and TWAMP](#etna-kpis-and-twamp) |
 
 ## Access and selection
@@ -31,11 +31,18 @@ The seconds of the capacity tests read from Smart Orchestrator ([Smart Orchestra
 
 ## TMA Logs
 
-The core network reports matched with the CDR tests, their `TMA_` fields (see [TMA Logs](workspace-management.md#tma-logs)).
+The core network matched with the CDR tests, their `TMA_` fields (see [TMA Logs](workspace-management.md#tma-logs)). Only the SIMs of the core of TMA (Vodafone) have them; each section is shown when the TMA Logs have its source.
 
-- **Figures:** the CDR tests with a TMA report, the share of them whose LTE cell in TMA (`TMA_ECI`) is one of the cells of the test in the CDR (`Cell_ID`), and the TMA Logs.
-- **Matching:** by CDR, the tests with a UE IP and IMSI, those with a TMA report and their share; and the time between the end of each test and its report.
-- **Initial RTT and retransmissions:** by campaign and operator, the mean initial RTT of the server and of the user, the share of DL and UL TCP segments retransmitted and the RATs of the reports; and the same by PCG node.
+- **Figures:** the CDR tests with a PCG report, with AMF and with SMF events (and with the state of their SIM), and the sources of the TMA Logs.
+- **Coverage:** by campaign and operator, the CDR tests and those with a PCG report, an AMF state or events, and an SMF state or events.
+- **Mobility During The Tests (AMF):**
+  - By campaign and operator: tests with events, handovers, service requests, TAUs and pagings per test, the share of failed handovers and service requests, of tests with a failure, and the RAT at their end.
+  - **Same cell as the CDR:** the share of tests whose cell of the MME at their end is one of the cells of the test (`Cell_ID`).
+  - **Most frequent failures:** each failed event with its cause, and how many tests had it.
+- **Sessions During The Tests (SMF):** the same for the sessions created and updated and the downlink data notifications.
+- **PCG:** by CDR, the tests with an IMSI and those with a PCG report; the time between the end of each test and its report; by campaign and operator and by PCG node, the mean initial RTT of the server and of the user, the share of DL and UL TCP segments retransmitted and the RATs. Without any test with a report, the dates the PCG exports cover.
+- **Test detail:** the tests with events, the most failed first (up to 200); a click on a JOIN_ID lists every event and PCG report of its SIM from a minute before to a minute after it: time, source, event, result, cause, node, RAT, cell, TAC and APN. Events outside the test are dimmed and failed ones in red.
+- **Diameter Routing Of The Core (DRA):** by DRA node and realm, the remote peers (PCRF, OCS, HSS…), how many are locked and their capability profiles; **Remote peers** lists them with their host, state and addresses.
 
 ## ETNA KPIs and TWAMP
 

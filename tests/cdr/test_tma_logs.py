@@ -72,14 +72,15 @@ def test_the_pcg_exports_become_one_report_per_ue_ip_imsi_and_time_of_the_apns_k
     dataset_id, result = add_tma(tmp_path)
     assert (result['rows'], result['records'], result['imsis']) == (4, 2, 1)
     row = core.repository.get_dataset(dataset_id)
-    assert row['status'] == 'ready' and Path(row['stored_path']).suffix == '.parquet'
+    assert row['status'] == 'ready' and Path(row['stored_path']).name == 'PCG.parquet'
+    assert Path(row['stored_path']).parent.name == 'PCG_Q3_1_4.tma' and not (tmp_path / 'input' / 'PCG_Q3_1_4.csv').exists()
     with duckdb.connect() as duck:
         records = duck.execute(f"SELECT * FROM read_parquet('{tma_logs.records_path(core.repository.db_path, dataset_id)}') "
                                'ORDER BY __time').df()
     first = records.iloc[0]
-    assert (first['TMA_ME'], first['TMA_CP_IP'], first['TMA_UE_IP'], first['TMA_eNodeB']) == ('cPCGGR01', '10.129.71.224', '10.9.84.106', '1680')
-    assert (first['TMA_Service_DL_Bytes'], first['TMA_Max_DL_Throughput'], first['TMA_IRTT_Server'], first['TMA_IP_DL_Burst_Throughput'],
-            first['TMA_Records']) == (1500.0, 9000.0, 30.0, 3400.0, 2.0)
+    assert (first['TMA_PCG_ME'], first['TMA_PCG_CP_IP'], first['TMA_PCG_UE_IP'], first['TMA_PCG_eNodeB']) == ('cPCGGR01', '10.129.71.224', '10.9.84.106', '1680')
+    assert (first['TMA_PCG_Service_DL_Bytes'], first['TMA_PCG_Max_DL_Throughput'], first['TMA_PCG_IRTT_Server'],
+            first['TMA_PCG_IP_DL_Burst_Throughput'], first['TMA_PCG_Records']) == (1500.0, 9000.0, 30.0, 3400.0, 2.0)
     # MSISDN and IMEISV are never kept.
     assert not any('MSISDN' in column or 'IMEISV' in column for column in records.columns)
 
@@ -91,12 +92,12 @@ def test_each_cdr_test_takes_the_report_of_its_ue_ip_and_imsi_nearest_to_its_end
     # 0xAA01 (29 s before the report of 15:19:56) and 0xAA02 (10 min 4 s after that of 15:29:56: too far, 300 s at most);
     # 0xAA03 has no TCP UE IP and 0xAA04 another SIM.
     assert tma_logs.fill_dataset(core.repository, cdr, 'data') == 1
-    fields = cdr_store.read_cdr(core.repository.db_path, 'data', cdr, ['JOIN_ID', 'TMA_ME', 'TMA_ECI', 'TMA_Time',
-                                                                       'TMA_Time_Difference_s', 'TMA_Service_DL_Bytes'])
+    fields = cdr_store.read_cdr(core.repository.db_path, 'data', cdr, ['JOIN_ID', 'TMA_PCG_ME', 'TMA_PCG_ECI', 'TMA_PCG_Time',
+                                                                       'TMA_PCG_Time_Difference_s', 'TMA_PCG_Service_DL_Bytes'])
     matched = fields.set_index('JOIN_ID')
-    assert matched.loc['0xAA01', 'TMA_ME'] == 'cPCGGR01' and matched.loc['0xAA01', 'TMA_Time'] == '2026-09-01 15:19:56.490'
-    assert matched.loc['0xAA01', 'TMA_Time_Difference_s'] == pytest.approx(29.49) and matched.loc['0xAA01', 'TMA_Service_DL_Bytes'] == 1500
-    assert matched.loc[['0xAA02', '0xAA03', '0xAA04'], 'TMA_ME'].isna().all()
+    assert matched.loc['0xAA01', 'TMA_PCG_ME'] == 'cPCGGR01' and matched.loc['0xAA01', 'TMA_PCG_Time'] == '2026-09-01 15:19:56.490'
+    assert matched.loc['0xAA01', 'TMA_PCG_Time_Difference_s'] == pytest.approx(29.49) and matched.loc['0xAA01', 'TMA_PCG_Service_DL_Bytes'] == 1500
+    assert matched.loc[['0xAA02', '0xAA03', '0xAA04'], 'TMA_PCG_ME'].isna().all()
     assert tma_logs.stale_datasets(core.repository) == []
     # A larger window matches 0xAA02 with the report of 15:29:56; the fields are written again.
     tma_logs.save_settings(core.repository, ['wap.vodafone.co.uk'], 900)
@@ -104,7 +105,8 @@ def test_each_cdr_test_takes_the_report_of_its_ue_ip_and_imsi_nearest_to_its_end
     assert tma_logs.fill_dataset(core.repository, cdr, 'data') == 2
     assert tma_logs.matched_summary(core.repository)['matched'] == 2
     # The TMA fields are fields of the CDR, in a section of their own.
-    assert tma_logs.is_field('TMA_ECI') and not tma_logs.is_field('ECI')
+    assert tma_logs.is_field('TMA_PCG_ECI') and not tma_logs.is_field('ECI')
+    assert tma_logs.category_of('TMA_AMF_Handovers') == 'TMA Logs · AMF'
 
 
 def test_without_tma_logs_the_cdrs_lose_their_tma_fields(client, tmp_path):
@@ -144,6 +146,147 @@ def test_admins_change_the_apns_and_window_from_the_workspace(client, tmp_path, 
     assert 'workspace_error=' in refused.headers['location']
 
 
+AMF_HEADER = ['ME', 'APN', 'BEARERS[EPS BEARER ID,BEARER QCI]', 'CAUSE_CODE_ID', 'EVENT_ID', 'EVENT_RESULT', 'IMSI', 'L_RAT',
+              'MMEC', 'SUB_CAUSE_CODE', 'TAI:TAC', 'TIME', 'eCI', 'eNodeB']
+SMF_HEADER = ['ME', 'ALLOCATED_UE_ADDRESS:IPV4', 'APN', 'APN_AMBR_DL', 'CAUSE_CODE_ID', 'ECI', 'EVENT_ID', 'EVENT_RESULT', 'IMSI',
+              'PDN_TYPE', 'RAT', 'SUB_CAUSE_CODE', 'TAC', 'TIME']
+DRA_LOG = """Banner of the node
+>show-config
+ManagedElement=XBEvDRA01EL
+   DscFunction=1
+      DscAdjacentRealm=EPC
+         realm="epc.mnc015.mcc234.3gppnetwork.org"
+         DscRemotePeers=1
+            DscRemotePeer=PCRF01
+               administrativeState=UNLOCKED
+               capabilityProfile="Gx"
+               hostIdentity="pcrf01.epc"
+               DscRemoteTransportEndpoints=1
+                  DscTransportEndpoint=sctp-PCRF01
+                     endpointAddress="10.0.0.8"
+                     up
+                  up
+               up
+            up
+         up
+      up
+>exit
+"""
+
+
+def semicolon_csv(header, rows):
+    # (As TMA writes them: ; between values and no quotes, values with commas and quotes inside.)
+    return '\n'.join(';'.join(row) for row in [header, *rows]) + '\n'
+
+
+def delivery_zip(tmp_path, name='TMA Logs_0901_0902.zip'):
+    import io
+    import zipfile
+
+    (tmp_path / 'input').mkdir(exist_ok=True)
+    pcg = io.BytesIO()
+    with zipfile.ZipFile(pcg, 'w') as inner:
+        inner.writestr('PCG_Q3_1_4.csv', pd.DataFrame(pcg_rows(), columns=HEADER).to_csv(index=False, sep=';'))
+    amf_rows = [
+        # During 0xBB01 (15:19:00 – 15:19:30): a handover rejected and one done; the cell is eNodeB × 256 + eCI.
+        ['cPCCBK01-MM', '', '[5,5]', '#11(UNKNOWN TARGETID)', 'L_HANDOVER', 'REJECT', SIM, 'WB', '88', '#747(DNS LOOKUP FAILED)',
+         '8257', '2026-09-01 15:19:10.000', '20', '1680'],
+        ['cPCCBK01-MM', '', '[5,5]', '#0(NOCAUSECODE)', 'L_HANDOVER', 'SUCCESS', SIM, 'WB', '88', '', '8257',
+         '2026-09-01 15:19:20.000', '21', '1680'],
+        # An IMS bearer of the SIM: of another APN, not of the test.
+        ['cPCCBK01-MM', 'ims.mnc015.mcc234.gprs', '["234","15",1]', '#0(NOCAUSECODE)', 'L_BEARER_MODIFY', 'REJECT', SIM, 'WB',
+         '88', '', '8257', '2026-09-01 15:19:25.000', '21', '1680'],
+    ]
+    smf_rows = [
+        ['cPCCGL02-SM', '10.9.84.106', 'wap.vodafone.co.uk.mnc015.mcc234.gprs', '4294960', '#16(REQUEST ACCEPTED)', '430124',
+         'SESSION_CREATION', 'SUCCESS', SIM, 'IPV4', 'LTE', '', '8257', '2026-09-01 15:18:00.000'],
+        ['cPCCGL02-SM', '', '', '', '#90(UNABLE TO PAGE UE)', '', 'DOWNLINK_DATA_NOTIFICATION', 'REJECT', SIM, '', '', '#23(MME UNABLE TO PAGE UE)',
+         '', '2026-09-01 15:19:15.000'],
+    ]
+    path = tmp_path / 'input' / name
+    with zipfile.ZipFile(path, 'w') as archive:
+        archive.writestr('TMA Logs_0901_0902/PCG_Q3_1_4.csv.zip', pcg.getvalue())
+        archive.writestr('TMA Logs_0901_0902/AMF - SMF Q3/Q3_BM_1_2_Sep.csv', semicolon_csv(AMF_HEADER, amf_rows))
+        archive.writestr('TMA Logs_0901_0902/AMF - SMF Q3/SMF_Q3_1_2.csv', semicolon_csv(SMF_HEADER, smf_rows))
+        archive.writestr('TMA Logs_0901_0902/DRABE01_config.log', DRA_LOG)
+        archive.writestr('TMA Logs_0901_0902/notes.pdf', b'%PDF')
+        archive.writestr('__MACOSX/TMA Logs_0901_0902/._DRABE01_config.log', b'mac')
+    dataset_id, _created = core.repository.add_dataset(name, str(path), 'super')
+    core.repository.update_dataset_profile(dataset_id, status='processing', dataset_kind=tma_logs.KIND)
+    return dataset_id, tma_logs.process_delivery(core.repository, dataset_id, path)
+
+
+def test_a_whole_delivery_is_read_at_once_each_file_by_its_columns(client, tmp_path):
+    dataset_id, result = delivery_zip(tmp_path)
+    assert set(result['sources']) == {'PCG', 'AMF', 'SMF', 'DRA'} and result['files'] == 4 and result['skipped'] == 1
+    row = core.repository.get_dataset(dataset_id)
+    files = tma_logs.source_files(row['stored_path'])
+    assert set(files) == {'PCG', 'AMF', 'SMF', 'DRA'} and Path(row['stored_path']) == files['PCG']
+    summary = tma_logs.dataset_summary(row)
+    assert summary['sources']['AMF']['events'] == 3 and summary['sources']['AMF']['failed'] == 2
+    assert summary['sources']['SMF']['events'] == 2 and summary['skipped'][0]['file'].endswith('notes.pdf')
+    with duckdb.connect() as duck:
+        # Every column of each source is kept, its values whole (commas and quotes inside).
+        amf = duck.execute(f"SELECT * FROM read_parquet('{files['AMF']}') ORDER BY TIME").df()
+    assert list(amf.columns) == AMF_HEADER and amf.loc[2, 'BEARERS[EPS BEARER ID,BEARER QCI]'] == '["234","15",1]'
+    peers = tma_logs.dra_peers(files['DRA'])
+    assert peers == [{'node': 'XBEvDRA01EL', 'peer': 'PCRF01', 'realm': 'epc.mnc015.mcc234.3gppnetwork.org',
+                      'host': 'pcrf01.epc', 'profile': 'Gx', 'state': 'UNLOCKED', 'reason': '', 'addresses': ['10.0.0.8']}]
+    # Deleting it removes its sources.
+    core.repository.delete_dataset(dataset_id)
+    folder = files['PCG'].parent
+    os.utime(folder, (0, 0))
+    tma_logs.forget_datasets(core.repository, folder.parent)
+    assert not folder.exists()
+
+
+def test_each_cdr_test_takes_the_amf_and_smf_events_of_its_sim_and_its_state_at_the_end(client, tmp_path):
+    delivery_zip(tmp_path)
+    source = tmp_path / 'data2.csv'
+    source.write_text('test source', encoding='utf-8')
+    rows = pd.DataFrame({
+        'JOIN_ID': ['0xBB01', '0xBB02'], 'Operator': ['Vodafone UK'] * 2, 'Source_IP': ['10.9.84.106 (TCP)'] * 2,
+        'IMSI': [float(SIM)] * 2, 'Test_Start_Time': ['1.9.2026 15:19:00.000', '1.9.2026 18:00:00.000'],
+        'Test_End_Time': ['1.9.2026 15:19:30.000', '1.9.2026 18:00:10.000'], 'Campaign': ['UK_Q3_2026'] * 2,
+    })
+    cdr, _created = core.repository.add_dataset('data2.csv', str(source), 'super')
+    core.repository.replace_dataset_rows(cdr, rows)
+    core.repository.update_dataset_profile(cdr, status='ready', progress=100, dataset_kind='data', nr_mode='NSA',
+                                           row_count=len(rows), column_count=len(rows.columns), processed_at=local_now_iso())
+    core.repository.set_workspace_state(cdr_store.ONLY_COPIES_STATE_KEY, '1')
+    repository = core.Repository(core.active_workspace.database_path, global_db_path=core.repository.global_db_path)
+    cdr_store.start_store_sync(repository, lambda run: run(), lambda: cdr_store.included_cdrs(repository))
+    assert tma_logs.fill_dataset(core.repository, cdr, 'data') == 1
+    fields = cdr_store.read_cdr(core.repository.db_path, 'data', cdr, ['JOIN_ID', *tma_logs.all_fields(('AMF', 'SMF'))])
+    test = fields.set_index('JOIN_ID').loc['0xBB01']
+    assert (test['TMA_AMF_Events'], test['TMA_AMF_Handovers'], test['TMA_AMF_Failed_Handovers']) == (2, 2, 1)
+    assert test['TMA_AMF_Failures'] == 'L_HANDOVER REJECT: #11(UNKNOWN TARGETID) / #747(DNS LOOKUP FAILED)'
+    assert test['TMA_AMF_Event_Types'] == 'L_HANDOVER ×2'
+    assert (test['TMA_AMF_RAT'], test['TMA_AMF_ECI'], test['TMA_AMF_TAC']) == ('LTE', str(1680 * 256 + 21), '8257')
+    assert (test['TMA_SMF_Events'], test['TMA_SMF_Failed_DL_Data_Notifications']) == (1, 1)
+    assert (test['TMA_SMF_APN'], test['TMA_SMF_UE_IP'], test['TMA_SMF_APN_AMBR_DL']) == ('wap.vodafone.co.uk', '10.9.84.106', 4294960)
+    # 0xBB02, hours later, has no event and no state of its SIM that recent.
+    assert pd.isna(fields.set_index('JOIN_ID').loc['0xBB02', 'TMA_AMF_Events'])
+    datasets = tma_logs.ready_datasets(core.repository)
+    events = tma_logs.test_events(datasets, SIM, pd.Timestamp('2026-09-01 15:19:00'), pd.Timestamp('2026-09-01 15:19:30'))
+    assert list(events['source']) == ['SMF', 'AMF', 'SMF', 'AMF', 'AMF', 'PCG']
+    assert events['in_test'].tolist() == [False, True, True, True, True, False] and events['failed'].sum() == 3
+
+
+def test_e2e_analysis_shows_the_sources_of_tma(client, tmp_path):
+    delivery_zip(tmp_path)
+    cdr = add_data_cdr(tmp_path)
+    tma_logs.fill_dataset(core.repository, cdr, 'data')
+    client.post('/login', data={'username': 'super', 'password': 'super123'})
+    page = client.get('/e2e-analysis?tab=tma-logs&test=0xAA01')
+    assert page.status_code == 200
+    for text in ('CDR Tests With TMA By Source', 'Mobility During The Tests', 'Sessions During The Tests',
+                 'Every Event Of The SIM Of A Test', 'Diameter Routing Of The Core', 'PCRF01'):
+        assert text in page.text
+    preview = client.get(f'/workspace/preview/{tma_logs.ready_datasets(core.repository)[0]["id"]}?source_sheet=AMF')
+    assert preview.status_code == 200 and 'L_HANDOVER' in preview.text and 'Source of TMA' in preview.text
+
+
 SAMPLES = os.environ.get('DTA_TMA_SAMPLES', '')
 
 
@@ -166,5 +309,5 @@ def test_the_matching_gives_what_the_correlation_script_gave_on_its_samples():
                                                                      [script['TMA_Time_Difference'].notna()])
     assert set(ours.index) == set(theirs.index)
     difference = pd.to_timedelta(theirs.loc[ours.index, 'TMA_Time_Difference']).dt.total_seconds()
-    assert ((ours['TMA_Time_Difference_s'] - difference.values).abs() < 1.001).all()
-    assert (ours['TMA_ME'] == theirs.loc[ours.index, 'CSV_B_TMA_ME']).all()
+    assert ((ours['TMA_PCG_Time_Difference_s'] - difference.values).abs() < 1.001).all()
+    assert (ours['TMA_PCG_ME'] == theirs.loc[ours.index, 'CSV_B_TMA_ME']).all()

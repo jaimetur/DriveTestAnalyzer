@@ -4145,7 +4145,7 @@ def install_design_routes(core):
             # (The TMA fields of the tests, from TMA Logs, have a section of their own too.)
             # (So have the Smart Orchestrator fields of each test, the summary of its seconds.)
             return categories.get(identity(column), CA_APPENDIX_LABEL if is_ca_field(column)
-                                  else tma_logs.LABEL if tma_logs.is_field(column)
+                                  else tma_logs.category_of(column) if tma_logs.is_field(column)
                                   else so_logs.LABEL if so_logs.is_field(column) else 'Other fields')
 
         internal = {identity(name) for name in ('dataset_kind', 'source_file', '__rowid', '__dataset_id')}
