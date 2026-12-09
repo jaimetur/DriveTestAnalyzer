@@ -135,6 +135,10 @@ def test_the_page_shows_the_versions_and_only_editors_edit(client):
     # The editors are chosen among the users (an unknown name is left out).
     saved = client.post('/radiologs-rca/logic/settings', data={'editors': ['admin', 'nobody']}, follow_redirects=False)
     assert saved.status_code == 303 and logic.stored(core.repository)['editors'] == ['admin']
+    access = {item['username']: item['access'] for item in core.radiologs_rca_logic_access(['admin'])}
+    assert access['super'] == 'Edit' and access['admin'] == 'Edit' and 'demo' not in access
+    assert {item['username']: item['access'] for item in core.radiologs_rca_logic_access([])}['admin'] == 'View and compare'
+    assert 'Who Opens RCA Logic' in client.get('/radiologs-rca/logic').text
     client.post('/radiologs-rca/logic/settings', data={}, follow_redirects=False)
     assert logic.stored(core.repository)['editors'] == []
     login(client, 'admin', 'admin123')

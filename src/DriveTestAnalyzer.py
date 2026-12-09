@@ -26437,6 +26437,25 @@ def radiologs_rca_compare_paths() -> dict[str, Any]:
     return {'paths': paths, 'days': logic.comparable_days(paths['output'])}
 
 
+def radiologs_rca_logic_access(editors: list[str]) -> list[dict[str, Any]]:
+    """Who opens the RCA Logic page and what they may do: the super-admins and the editors edit, the admins see and compare."""
+    names = {entry['username'].casefold(): entry['name'] for entry in user_choices()}
+    chosen = {name.casefold() for name in editors}
+    out = []
+    for row in repository.list_users():
+        username, role = str(row['username']), str(row['role'])
+        if not row['active']:
+            continue
+        if role == 'super-admin' or username.casefold() in chosen:
+            access, why = 'Edit', 'Super-admin' if role == 'super-admin' else 'Chosen editor'
+        elif role == 'admin':
+            access, why = 'View and compare', 'Admin'
+        else:
+            continue
+        out.append({'username': username, 'name': names.get(username.casefold(), username), 'role': role, 'access': access, 'why': why})
+    return sorted(out, key=lambda item: (item['access'] != 'Edit', item['name'].casefold()))
+
+
 @app.get('/radiologs-rca/logic', response_class=HTMLResponse)
 def radiologs_rca_logic_page(request: Request, user: SessionUser = Depends(radiologs_rca_logic_viewer)) -> HTMLResponse:
     from src.modules.radiologs_rca_integration import logic
@@ -26456,6 +26475,7 @@ def radiologs_rca_logic_page(request: Request, user: SessionUser = Depends(radio
         'user': user, 'versions': items, 'used_by': used, 'can_edit': logic.can_edit(user, repository),
         'draft': current, 'draft_files': sorted(current['files'], key=str.casefold) if current else [],
         'editors': state['editors'], 'editor_choices': user_choices() if user.role == 'super-admin' else [],
+        'logic_access': radiologs_rca_logic_access(state['editors']) if user.role == 'super-admin' else [],
         'compare_days': compare.get('days', []),
         'next_name': logic.next_name(application_data_dir),
         'notice': request.query_params.get('notice') or None, 'error': request.query_params.get('error') or None})

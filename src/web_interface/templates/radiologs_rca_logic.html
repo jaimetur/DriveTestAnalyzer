@@ -151,6 +151,13 @@
         </label>
         <div class="form-actions admin-service-actions"><button type="submit">Save Editors</button></div>
       </form>
+      <h3 class="rlogic-access-title">Who Opens RCA Logic</h3>
+      <div class="table-wrap"><table class="data-table">
+        <thead><tr><th>User</th><th>Role</th><th>Access</th><th>Why</th></tr></thead>
+        <tbody>{% for person in logic_access %}<tr><td><strong>{{ person.name }}</strong>{% if person.name|lower != person.username|lower %} <span class="table-help">({{ person.username }})</span>{% endif %}</td><td>{{ person.role }}</td>
+          <td><span class="rlogic-badge {{ 'rlogic-latest' if person.access == 'Edit' else 'rlogic-image' }}">{{ person.access }}</span></td><td class="table-help">{{ person.why }}</td></tr>{% endfor %}</tbody>
+      </table></div>
+      <p class="table-help">Nobody else opens the page: the other users get Access denied.</p>
     </div>
   </details>
   {% endif %}

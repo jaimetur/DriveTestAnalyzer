@@ -6636,3 +6636,4 @@ body { padding-top: env(safe-area-inset-top, 0px); padding-right: env(safe-area-
 .rlogic-publish-button { background: #1f6f5c; color: #fff; font-weight: 800; }
 .rlogic-publish-button:hover { background: #175847; }
 .rlogic-release-actions { margin-top: 0.7rem; }
+.rlogic-access-title { margin: 1.4rem 0 0.5rem; }
