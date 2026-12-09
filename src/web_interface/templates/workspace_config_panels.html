@@ -790,9 +790,8 @@
         <form method="post" action="/workspace-config/logs-rca/days" data-lrca-days-form>
         <div class="lrca-actions">
           <span class="table-help" data-lrca-selected>Choose days in the table (or click them above) to:</span>
-          <button type="submit" name="action" value="import" class="admin-secondary-button" disabled data-lrca-action title="Import the latest run of these days again (their Logs RCA results and Layer3 Logs replaced).">Import Again</button>
-          {% if wl.mode == 'local' %}<button type="submit" name="action" value="process" class="admin-secondary-button" disabled data-lrca-action title="Download their logs and process them again with the pipeline of this server, then import them.">Process Again</button>{% endif %}
-          <button type="submit" name="action" value="delete" class="admin-secondary-button lrca-danger" disabled data-lrca-action data-lrca-confirm="Delete the Logs RCA results and the Layer3 Logs imported for the chosen days? They are not imported again by themselves (Import Again or Process Again bring them back)." title="Take their Logs RCA results and Layer3 Logs out of this workspace.">Delete Imported Data</button>
+          <button type="submit" name="action" value="again" class="lrca-primary" disabled data-lrca-action title="A day with a result of the pipeline gets it imported again now; a day without one (failed, waiting) is downloaded, processed and imported again.">Process &amp; Import Again</button>
+          <button type="submit" name="action" value="delete" class="admin-secondary-button lrca-danger" disabled data-lrca-action data-lrca-confirm="Delete the Logs RCA results and the Layer3 Logs imported for the chosen days? They are not imported again by themselves (Process & Import Again brings them back)." title="Take their Logs RCA results and Layer3 Logs out of this workspace.">Delete Imported Data</button>
         </div>
         <div class="table-wrap"><table class="data-table lrca-table">
           <thead><tr><th><input type="checkbox" data-lrca-all aria-label="Choose every day"></th><th>Day</th><th>Result</th><th>Failed calls</th><th>Matched calls</th><th>Logs RCA rows</th><th>Layer3 rows</th><th>Note</th></tr></thead>
@@ -838,7 +837,7 @@
             const days = boxes.filter((box) => box.checked).map((box) => box.value).sort();
             const listed = days.map((day) => `<li>${day}</li>`).join('');
             const copy = `<p>The <strong>Logs RCA results</strong> and the <strong>Layer3 Logs</strong> imported for ${days.length === 1 ? 'this day' : `these ${days.length} days`} are taken out of this workspace:</p>`
-              + `<ul class="lrca-confirm-days">${listed}</ul><p>They are not imported again by themselves: <strong>Import Again</strong> or <strong>Process Again</strong> bring them back.</p>`;
+              + `<ul class="lrca-confirm-days">${listed}</ul><p>They are not imported again by themselves: <strong>Process &amp; Import Again</strong> brings them back.</p>`;
             const ok = typeof window.showConfirmDialog === 'function'
               ? Boolean(await window.showConfirmDialog('', {title: 'Delete Imported Data', copyHtml: copy, confirmLabel: 'Delete', cancelLabel: 'Cancel'}))
               : window.confirm(button.dataset.lrcaConfirm);

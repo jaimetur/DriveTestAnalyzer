@@ -26051,14 +26051,26 @@ def import_logs_rca_workspace(workspace: Any, task_repository: Repository) -> in
     with LOGS_RCA_IMPORT_LOCK:
         runs = logs_rca_source_runs(engine, workspace, task_repository, settings)
         state.update(runs=runs[:30], checked_at=logs_rca_now(), error='')
+        if settings.get('layer3', True) and not importer.layer3_store(Path(workspace.input_dir)).is_file():
+            # Before the store of every day imported, each import kept only its own day in the Layer3 Logs datasets
+            # (their delivery is removed by its processing): the runs still in the source are imported again, oldest
+            # first, so the datasets get back every day.
+            available = {run['run_id'] for run in runs}
+            again = {item['run_id'] for item in logs_rca_settings.imported_runs(task_repository)
+                     if item.get('run_id') in available and item.get('status') == 'imported' and item.get('layer3_rows')}
+            if again:
+                logs_rca_settings.set_runs(task_repository, again, None)
+                task_repository.try_add_log('Logs RCA', 'logs_rca_layer3_rebuild', json.dumps({'runs': len(again)}))
         imported = {item.get('run_id') for item in logs_rca_settings.imported_runs(task_repository)}
         count = 0
+        deliveries: list[Path] = []
         for run in sorted((run for run in runs if run['run_id'] not in imported), key=lambda item: item['run_id']):
             work = Path(workspace.input_dir) / '.logs-rca' / run['run_id']
             try:
                 files = logs_rca_run_files(engine, workspace, task_repository, settings, run['run_id'], work)
+                # The delivery is processed once, after the runs of this check (it holds every day).
                 outcome = importer.import_run(task_repository, Path(workspace.input_dir), run, files, settings, work,
-                                              lambda delivery: logs_rca_register_layer3(task_repository, delivery))
+                                              deliveries.append)
             except Exception as exc:  # noqa: BLE001 - recorded, tried again on the next check
                 task_repository.try_add_log('Logs RCA', 'logs_rca_import_failed', json.dumps({'run_id': run['run_id'], 'error': str(exc)}))
                 state['error'] = f'Run {run["run_id"]}: {exc}'
@@ -26066,6 +26078,8 @@ def import_logs_rca_workspace(workspace: Any, task_repository: Repository) -> in
             logs_rca_settings.record_import(task_repository, outcome)
             task_repository.try_add_log('Logs RCA', 'logs_rca_import', json.dumps(outcome, ensure_ascii=False))
             count += 1
+        if deliveries:
+            logs_rca_register_layer3(task_repository, deliveries[-1])
     return count
 
 
@@ -26329,8 +26343,8 @@ def run_workspace_logs_rca(action: str = Form('run'), user: SessionUser = Depend
 @app.post('/workspace-config/logs-rca/days')
 async def workspace_logs_rca_days(request: Request, user: SessionUser = Depends(admin_user)) -> RedirectResponse:
     """Days chosen in the table of Logs RCA of the active workspace: Delete Imported Data (their Logs RCA results and
-    Layer3 Logs taken out, not imported again by themselves), Import Again (their latest runs imported again) or Process
-    Again (the pipeline of this server downloads and processes them again, then they are imported)."""
+    Layer3 Logs taken out, not imported again by themselves) or Process & Import Again (their latest run imported again,
+    or, without one, the pipeline of this server downloads and processes them again and imports them)."""
     from src.modules.logs_rca_integration import importer, local_runner
     from src.modules.logs_rca_integration import settings as logs_rca_settings
 
@@ -26339,7 +26353,7 @@ async def workspace_logs_rca_days(request: Request, user: SessionUser = Depends(
     form = await request.form()
     action = str(form.get('action') or '')
     days = sorted({str(day) for day in form.getlist('days') if re.fullmatch(r'\d{4}-\d{2}-\d{2}', str(day))})
-    if not days or action not in ('delete', 'import', 'process'):
+    if not days or action not in ('delete', 'again'):
         return workspace_logs_rca_redirect({'logs_rca_error': 'Choose one or more days first.'})
     workspace = active_workspace
     settings = logs_rca_settings.workspace_settings(repository)
@@ -26353,31 +26367,42 @@ async def workspace_logs_rca_days(request: Request, user: SessionUser = Depends(
                                                lambda delivery: logs_rca_register_layer3(repository, delivery), user.username)
                 logs_rca_settings.set_runs(repository, {run['run_id'] for run in touched if set(run.get('days') or []) <= chosen}, 'deleted')
             if settings['mode'] == 'local':
-                # The pipeline leaves them alone (no retry of a failed day, no new run) until Process Again.
+                # The pipeline leaves them alone (no retry of a failed day, no new run) until Process & Import Again.
                 local_runner.set_days(local_runner.folders(application_data_dir, logs_rca_settings.stored(repository), workspace.id),
                                       days, 'deleted', 'Deleted by hand.')
             notice = (f'Imported data of {len(days)} day(s) deleted: {outcome["rca_rows"]} Logs RCA results and '
                       f'{outcome["layer3_rows"]} Layer3 Logs rows.')
-        elif action == 'import':
+        else:
+            # One action, whatever the day went through: a day with a result of the pipeline (imported, deleted) gets
+            # its latest run imported again now; a day without one (failed, waiting, deleted before it had one) is
+            # downloaded and processed again by the pipeline of this server, and imported when it ends.
             latest: dict[str, str] = {}
             for run in reversed(runs):  # oldest first: the latest run of each day wins
                 for day in run.get('days') or []:
                     latest[day] = run['run_id']
-            logs_rca_settings.set_runs(repository, {latest[day] for day in days if day in latest}, None)
-            done = import_logs_rca_runs({workspace.id})
-            error = logs_rca_workspace_state(workspace.id).get('error')
-            if error:
-                raise RuntimeError(error)
-            notice = f'{done.get(workspace.id, 0)} run(s) imported again for {len(days)} day(s).'
-        else:
-            if settings['mode'] != 'local':
-                return workspace_logs_rca_redirect({'logs_rca_error': 'Process Again needs the pipeline in this server.'})
-            engine = logs_rca_settings.stored(repository)
-            count = local_runner.request_days(local_runner.folders(application_data_dir, engine, workspace.id), days)
-            LOGS_RCA_STATE['requests'].add(('run', workspace.id))
-            LOGS_RCA_WAKE.set()
-            notice = (f'{count} day(s) will be downloaded and processed again now, one at a time, and imported when each '
-                      'ends.')
+            again = [day for day in days if day in latest]
+            process = [day for day in days if day not in latest]
+            local = settings['mode'] == 'local'
+            paths = local_runner.folders(application_data_dir, logs_rca_settings.stored(repository), workspace.id) if local else None
+            parts = []
+            if again:
+                logs_rca_settings.set_runs(repository, {latest[day] for day in again}, None)
+                if local:
+                    local_runner.set_days(paths, again, 'done', '')
+                done = import_logs_rca_runs({workspace.id})
+                error = logs_rca_workspace_state(workspace.id).get('error')
+                if error:
+                    raise RuntimeError(error)
+                parts.append(f'{len(again)} day(s) imported again ({done.get(workspace.id, 0)} run(s))')
+            if process:
+                if not local:
+                    parts.append(f'{len(process)} day(s) have no run on the remote server yet')
+                else:
+                    count = local_runner.request_days(paths, process)
+                    LOGS_RCA_STATE['requests'].add(('run', workspace.id))
+                    LOGS_RCA_WAKE.set()
+                    parts.append(f'{count} day(s) downloaded and processed again now, one at a time, each imported when it ends')
+            notice = '; '.join(parts) + '.'
     except Exception as exc:  # noqa: BLE001 - shown on the page
         repository.try_add_log(user.username, 'logs_rca_days_failed', json.dumps({'action': action, 'days': days, 'error': str(exc)}))
         return workspace_logs_rca_redirect({'logs_rca_error': f'{action.title()} failed: {exc}'})

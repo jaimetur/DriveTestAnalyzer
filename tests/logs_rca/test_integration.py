@@ -270,7 +270,34 @@ def test_the_imported_data_of_chosen_days_is_deleted_and_imported_again(client, 
     # Not imported again by itself.
     assert core.import_logs_rca_runs({workspace.id}) == {}
     assert state() == ({'0xCC01'}, {'0xCC01'})
-    again = client.post('/workspace-config/logs-rca/days', data={'action': 'import', 'days': ['2026-11-18']}, follow_redirects=False)
+    again = client.post('/workspace-config/logs-rca/days', data={'action': 'again', 'days': ['2026-11-18']}, follow_redirects=False)
     assert 'logs_rca_notice' in again.headers['location']
     assert state() == ({'0xAA01', '0xAA02', '0xCC01'}, {'0xAA01', '0xAA02', '0xCC01'})
     assert {run['run_id']: run['status'] for run in settings.imported_runs(core.repository)}['20261119-021400'] == 'imported'
+
+
+def test_every_day_imported_stays_in_the_layer3_logs_although_their_processing_removes_the_delivery(tmp_path):
+    def rows_of(day, join_id, campaign='UK'):
+        path = tmp_path / f'{day}-{join_id}.csv'
+        write_csv(path, LAYER3, [[day, 'r', campaign, 'VF', 'Voice', join_id, 'A', 'T', f'{day} 10:00', '1', '2']])
+        return path
+
+    delivery = tmp_path / importer.LAYER3_DELIVERY
+    importer.merge_layer3_store(tmp_path, rows_of('2026-11-18', '0x1'))
+    delivery.unlink()  # its processing splits it into one file per campaign and removes it
+    importer.merge_layer3_store(tmp_path, rows_of('2026-11-19', '0x2'))
+    delivery.unlink()
+    assert importer.merge_layer3_store(tmp_path, rows_of('2026-11-18', '0x3')) == 2  # a day imported again replaces it
+    with delivery.open(encoding='utf-8') as handle:
+        assert {(row['Log_Day'], row['JoinID']) for row in csv.DictReader(handle)} == {('2026-11-19', '0x2'), ('2026-11-18', '0x3')}
+
+
+def test_the_store_starts_from_the_layer3_logs_kept_so_far(tmp_path):
+    import duckdb
+
+    kept = tmp_path / 'Logs RCA - Layer3 Logs - UK_Q4_NSA_2026.parquet'
+    source = tmp_path / 'kept.csv'
+    write_csv(source, LAYER3, [['2026-11-13', 'r', 'UK_Q4_NSA_2026', 'VF', 'Voice', '0x9', 'A', 'T', 'x', '1', '2']])
+    duckdb.sql(f"COPY (SELECT * FROM read_csv('{source}', header=true, all_varchar=true)) TO '{kept}' (FORMAT parquet)")
+    assert importer.seed_layer3_store(tmp_path)
+    assert duckdb.sql(f"SELECT COUNT(*) FROM read_parquet('{importer.layer3_store(tmp_path)}')").fetchall()[0][0] == 1

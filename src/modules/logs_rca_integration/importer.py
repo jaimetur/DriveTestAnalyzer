@@ -2,9 +2,11 @@
 
 - **Logs RCA results** (Non-Qualified Calls): ``RCA_Summary.csv`` of the run through ``import_rca_results`` without
   replacing the others, so each JOIN_ID takes the result of its latest run.
-- **Layer3 Logs**: the rows of ``Consolidated_Dataset*.csv`` join one delivery of the workspace
-  (``<input>/Logs RCA - Layer3 Logs.csv``), replacing the rows it had of the same campaign and day; the delivery is then
-  processed again as the Layer3 Logs dataset of each campaign (the same datasets every time).
+- **Layer3 Logs**: the rows of ``Consolidated_Dataset*.csv`` join the Layer3 Logs of every day imported so far
+  (``<input>/.logs-rca/Logs RCA - Layer3 Logs (all days).parquet``), replacing the rows it had of the same campaign and
+  day. All of them are then written as one delivery (``<input>/Logs RCA - Layer3 Logs.csv``) processed again as the
+  Layer3 Logs dataset of each campaign (the same datasets every time). The delivery is removed by its processing (its
+  rows go to one file per campaign), so the days imported are kept apart, never read back from the delivery.
 
 Only the campaigns the workspace chose are taken (all when none is chosen).
 """
@@ -17,6 +19,8 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 
 LAYER3_DELIVERY = 'Logs RCA - Layer3 Logs.csv'
+LAYER3_STORE = Path('.logs-rca') / 'Logs RCA - Layer3 Logs (all days).parquet'
+LAYER3_DATASETS = 'Logs RCA - Layer3 Logs - *.parquet'
 IMPORTED_BY = 'Logs RCA'
 csv.field_size_limit(min(sys.maxsize, 2 ** 31 - 1))
 
@@ -87,25 +91,100 @@ def delete_days(task_repository: Any, input_dir: Path, days: list[str], runs: li
     chosen = set(days)
     files = [run_file_name(run['run_id']) for run in runs if run.get('days') and set(run['days']) <= chosen]
     out = {'rca_rows': nq.delete_rca_results_of_files(task_repository, files, username), 'layer3_rows': 0}
-    delivery = Path(input_dir) / LAYER3_DELIVERY
-    if delivery.is_file() and chosen:
-        before = _rows(delivery)
-        tmp = delivery.with_name(delivery.name + '.tmp')
+    store = layer3_store(input_dir)
+    if chosen and seed_layer3_store(input_dir):
+        tmp = store.with_name(store.name + '.tmp')
         con = duckdb.connect()
         try:
-            con.execute(f"CREATE VIEW old AS SELECT * FROM read_csv('{_sql_path(delivery)}', header=true, all_varchar=true)")
+            con.execute(f"CREATE VIEW old AS SELECT * FROM read_parquet('{_sql_path(store)}')")
+            before = int(con.execute('SELECT COUNT(*) FROM old').fetchone()[0])
             if 'Log_Day' in [row[0] for row in con.execute('DESCRIBE old').fetchall()]:
                 listed = ', '.join("'" + day.replace("'", "''") + "'" for day in sorted(chosen))
                 con.execute(f"COPY (SELECT * FROM old WHERE COALESCE(Log_Day, '') NOT IN ({listed})) "
-                            f"TO '{_sql_path(tmp)}' (HEADER, DELIMITER ',')")
+                            f"TO '{_sql_path(tmp)}' (FORMAT parquet, COMPRESSION zstd)")
         finally:
             con.close()
         if tmp.is_file():
-            tmp.replace(delivery)
-            out['layer3_rows'] = before - _rows(delivery)
-            if out['layer3_rows']:
-                register_layer3(delivery)
+            tmp.replace(store)
+            rows = write_layer3_delivery(input_dir)
+            out['layer3_rows'] = before - rows
+            if out['layer3_rows'] and rows:
+                register_layer3(Path(input_dir) / LAYER3_DELIVERY)
     return out
+
+
+def layer3_store(input_dir: Path) -> Path:
+    return Path(input_dir) / LAYER3_STORE
+
+
+def seed_layer3_store(input_dir: Path) -> bool:
+    """The first time: the Layer3 Logs kept so far (the delivery if it is still there, else the files of the campaign
+    datasets it was processed into) become the store of every day imported. Returns whether there was any."""
+    import duckdb
+
+    store = layer3_store(input_dir)
+    if store.is_file():
+        return True
+    delivery = Path(input_dir) / LAYER3_DELIVERY
+    datasets = sorted(Path(input_dir).glob(LAYER3_DATASETS))
+    if delivery.is_file():
+        source = f"read_csv('{_sql_path(delivery)}', header=true, all_varchar=true)"
+    elif datasets:
+        source = 'read_parquet([' + ', '.join(f"'{_sql_path(path)}'" for path in datasets) + '], union_by_name=true)'
+    else:
+        return False
+    store.parent.mkdir(parents=True, exist_ok=True)
+    tmp = store.with_name(store.name + '.tmp')
+    con = duckdb.connect()
+    try:
+        con.execute(f"COPY (SELECT * FROM {source}) TO '{_sql_path(tmp)}' (FORMAT parquet, COMPRESSION zstd)")
+    finally:
+        con.close()
+    tmp.replace(store)
+    return True
+
+
+def merge_layer3_store(input_dir: Path, new_rows: Path) -> int:
+    """The rows of ``new_rows`` (CSV) join the store, in place of those it had of the same Campaign and Log_Day; then
+    the whole store is written as the delivery to process. Returns the rows of the delivery."""
+    import duckdb
+
+    store = layer3_store(input_dir)
+    store.parent.mkdir(parents=True, exist_ok=True)
+    tmp = store.with_name(store.name + '.tmp')
+    con = duckdb.connect()
+    try:
+        con.execute(f"CREATE VIEW new AS SELECT * FROM read_csv('{_sql_path(new_rows)}', header=true, all_varchar=true)")
+        if store.is_file():
+            con.execute(f"CREATE VIEW old AS SELECT * FROM read_parquet('{_sql_path(store)}')")
+            day = 'Log_Day' if 'Log_Day' in [row[0] for row in con.execute('DESCRIBE new').fetchall()] else None
+            key = f"COALESCE(Campaign, ''), COALESCE({day}, '')" if day else "COALESCE(Campaign, '')"
+            query = (f'SELECT * FROM old WHERE ({key}) NOT IN (SELECT DISTINCT {key} FROM new) '
+                     'UNION ALL BY NAME SELECT * FROM new')
+        else:
+            query = 'SELECT * FROM new'
+        con.execute(f"COPY ({query}) TO '{_sql_path(tmp)}' (FORMAT parquet, COMPRESSION zstd)")
+    finally:
+        con.close()
+    tmp.replace(store)
+    return write_layer3_delivery(input_dir)
+
+
+def write_layer3_delivery(input_dir: Path) -> int:
+    """Every day of the store as the delivery to process (CSV, every value as text). Returns its rows."""
+    import duckdb
+
+    store = layer3_store(input_dir)
+    delivery = Path(input_dir) / LAYER3_DELIVERY
+    tmp = delivery.with_name('.' + delivery.name + '.tmp')
+    con = duckdb.connect()
+    try:
+        con.execute(f"COPY (SELECT * FROM read_parquet('{_sql_path(store)}')) TO '{_sql_path(tmp)}' (HEADER, DELIMITER ',')")
+        rows = int(con.execute(f"SELECT COUNT(*) FROM read_parquet('{_sql_path(store)}')").fetchone()[0])
+    finally:
+        con.close()
+    tmp.replace(delivery)
+    return rows
 
 
 def _sql_path(path: Path) -> str:
@@ -138,9 +217,9 @@ def import_run(task_repository: Any, input_dir: Path, run: dict[str, Any], files
         rows = work_dir / 'Consolidated_Dataset.csv'
         count = filter_campaigns(files['consolidated'], rows, campaigns)
         if count:
-            delivery = Path(input_dir) / LAYER3_DELIVERY
-            merge_layer3_delivery(delivery, rows)
-            register_layer3(delivery)
+            seed_layer3_store(input_dir)
+            merge_layer3_store(Path(input_dir), rows)
+            register_layer3(Path(input_dir) / LAYER3_DELIVERY)
             result['layer3_rows'] = count
     if not result['rca_rows'] and not result['layer3_rows']:
         result['status'] = 'nothing for this workspace'

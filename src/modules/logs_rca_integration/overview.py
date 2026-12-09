@@ -12,7 +12,7 @@ STATES = {
     'running': ('In progress', 'Being downloaded or processed now.'),
     'failed': ('Failed', 'The pipeline could not process it; it is tried again once a day.'),
     'waiting': ('Waiting', 'Not processed yet.'),
-    'deleted': ('Deleted', 'Its imported data was deleted; Import Again or Process Again bring it back.'),
+    'deleted': ('Deleted', 'Its imported data was deleted; Process & Import Again brings it back.'),
 }
 WAITING = {
     'waiting_cdr': 'No failed call of this day in the CDRs yet.',
@@ -67,7 +67,7 @@ def days(local: dict[str, Any], imported: list[dict[str, Any]]) -> dict[str, Any
             note += ' An earlier result of this day stays imported.'
         elif state == 'deleted':
             note = (f"Deleted {(run.get('deleted_at') or '')[:16].replace('T', ' ')}" if run and run.get('status') == 'deleted'
-                    else 'Deleted; processed again only with Process Again.')
+                    else 'Deleted; processed again only with Process & Import Again.')
             run = None
         out.append({'day': day, 'state': state, 'label': STATES[state][0], 'note': note, 'raw': row.get('message') or '',
                     'failed_calls': row.get('cdr_rows') or 0, 'matched': row.get('calls'), 'logs': row.get('logfiles') or 0,
