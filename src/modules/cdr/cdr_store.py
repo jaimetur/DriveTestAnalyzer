@@ -97,12 +97,89 @@ def manifest_file(root: Path, kind: str, dataset_id: int) -> Path:
     return root / kind / f'{int(dataset_id)}.json'
 
 
-def read_manifest(path: Path) -> dict[str, Any] | None:
+def read_raw_manifest(path: Path) -> dict[str, Any] | None:
+    """The manifest of a copy as its files hold it, without the fields of its side files (what writes the copy reads)."""
     try:
         manifest = json.loads(path.read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return None
     return manifest if isinstance(manifest, dict) and manifest.get('version') == STORE_VERSION else None
+
+
+def read_manifest(path: Path) -> dict[str, Any] | None:
+    """The manifest of a copy with the fields of its side files among its columns (see side files below): every reader
+    sees them as columns of the CDR; ``side`` says the file of each."""
+    manifest = read_raw_manifest(path)
+    if manifest is None:
+        return None
+    side = side_columns_of(path.with_name(f'{path.stem}{SIDE_SUFFIX}'))
+    if not side:
+        return manifest
+    # (A field of a side file takes the place of a column of the same name the copy still holds from before.)
+    columns = [item for item in manifest.get('columns') or [] if item[0] not in side]
+    return {**manifest, 'columns': [*columns, *([name, column_type] for name, (column_type, _file) in side.items())],
+            'side': {name: file for name, (_type, file) in side.items()}}
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Side files: the fields other sources add to the tests of a CDR (TMA Logs, Smart Orchestrator, CA Appendix: see
+# enrichment_fields) are kept beside its copy, one Parquet file per source (``<id>.enrich/<source>.parquet``: the row id
+# and the CDR of each row, and its fields), never in the files of the copy. Writing them never rewrites the copy nor
+# changes its revision; readers see them as columns of the CDR (read_manifest), joined by row id (copy_relation).
+SIDE_SUFFIX = '.enrich'
+SIDE_INDEX = 'index.json'
+
+
+def side_folder(root: Path, kind: str, dataset_id: int) -> Path:
+    return root / kind / f'{int(dataset_id)}{SIDE_SUFFIX}'
+
+
+def side_columns_of(folder: Path) -> dict[str, tuple[str, str]]:
+    """The fields of the side files in ``folder``: name → (type, file)."""
+    try:
+        index = json.loads((folder / SIDE_INDEX).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+    found: dict[str, tuple[str, str]] = {}
+    for source, entry in (index.items() if isinstance(index, dict) else ()):
+        file = folder / f'{source}.parquet'
+        if not isinstance(entry, dict) or not file.is_file():
+            continue
+        for name, column_type in entry.get('columns') or []:
+            found[str(name)] = (str(column_type), str(file))
+    return found
+
+
+def side_stamp(root: Path, kind: str, dataset_id: int) -> str:
+    """What the side files of a CDR are now (for what keeps values read from it)."""
+    index = side_folder(root, kind, dataset_id) / SIDE_INDEX
+    try:
+        return str(index.stat().st_mtime_ns)
+    except OSError:
+        return ''
+
+
+def copy_relation(root: Path, kind: str, dataset_id: int, manifest: dict[str, Any] | None, columns: Any = None,
+                  alias: str = '') -> str:
+    """The rows of the copy of a CDR as DuckDB reads them, with the fields of its side files among ``columns`` (all of
+    them when None) joined by row id: ``read_parquet(...)`` alone when none is wanted, as before."""
+    parts = f'read_parquet({_sql_text(cdr_parts(root, kind, dataset_id))})'
+    side = (manifest or {}).get('side') or {}
+    wanted = [name for name in side if columns is None or name in set(columns)]
+    if not wanted:
+        return f'{parts}{f" {alias}" if alias else ""}'
+    files: dict[str, list[str]] = {}
+    for name in wanted:
+        files.setdefault(side[name], []).append(name)
+    joins, selected = [], []
+    for index, (file, names) in enumerate(files.items()):
+        joins.append(f' LEFT JOIN read_parquet({_sql_text(file)}) s{index} ON s{index}.{quote(ROWID)} = p.{quote(ROWID)}')
+        selected += [f's{index}.{quote(name)}' for name in names]
+    # (A column of the copy with the name of a field of a side file, from before the side files, is left out.)
+    stored = {str(item[0]) for item in (read_raw_manifest(manifest_file(root, kind, dataset_id)) or {}).get('columns') or []}
+    shadowed = [quote(name) for name in side if name in stored]
+    everything = f'p.* EXCLUDE ({", ".join(shadowed)})' if shadowed else 'p.*'
+    return f'(SELECT {everything}, {", ".join(selected)} FROM {parts} p{"".join(joins)}){f" {alias}" if alias else ""}'
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -489,7 +566,8 @@ def _provide_distinct_combined_rows(connection: sqlite3.Connection, kind: str, s
                     duck.register('combined_source_rows', pd.DataFrame({'rowid': pd.Series(source_rows, dtype='int64')}))
                     where = f' WHERE {quote(ROWID)} IN (SELECT rowid FROM combined_source_rows)'
                 grouped = ', '.join(quote(part) for part in stored_parts(read, types)) or '1'
-                raw = duck.execute(f'SELECT {grouped}, MIN({quote(ROWID)}) AS first_row FROM read_parquet({_sql_text(cdr_parts(root, kind, dataset_id))})'
+                raw = duck.execute(f'SELECT {grouped}, MIN({quote(ROWID)}) AS first_row FROM '
+                                   f'{copy_relation(root, kind, dataset_id, manifest, read)}'
                                    f'{where} GROUP BY {grouped} ORDER BY first_row').df()
                 if source_rows is not None:
                     duck.unregister('combined_source_rows')
@@ -915,6 +993,8 @@ def write_cdr(repository: Any, cdr: dict[str, Any], should_stop: Callable[[], bo
         os.replace(temporary, target)
         shutil.rmtree(previous, ignore_errors=True)
         (folder / f'{dataset_id}.parquet').unlink(missing_ok=True)  # The single file of earlier copies.
+        # (New rows, new row ids: the side files of the former ones go; their sources write them again.)
+        shutil.rmtree(side_folder(root, kind, dataset_id), ignore_errors=True)
         manifest = {
             'version': STORE_VERSION, 'dataset_id': dataset_id, 'kind': kind, 'file_name': ready['file_name'],
             'revision': current, 'rows': rows_written, 'columns': [[column, types[column]] for column in columns],
@@ -934,6 +1014,7 @@ def remove_copy(manifest_path: Path) -> bool:
         return False
     try:
         shutil.rmtree(manifest_path.with_suffix(''), ignore_errors=True)
+        shutil.rmtree(manifest_path.with_name(f'{manifest_path.stem}{SIDE_SUFFIX}'), ignore_errors=True)
         manifest_path.with_suffix('.parquet').unlink(missing_ok=True)
         manifest_path.unlink(missing_ok=True)
     finally:
@@ -987,6 +1068,11 @@ def snapshot_copies(snapshot_path: Any, database_path: Any) -> list[tuple[Path, 
                 continue
             files += [(part, part.relative_to(root).as_posix()) for part in sorted(folder.glob('*.parquet'))]
             files.append((manifest_path, manifest_path.relative_to(root).as_posix()))
+            # (Its side files with it.)
+            side = side_folder(root, cdr['kind'], dataset_id)
+            if (side / SIDE_INDEX).is_file():
+                files += [(item, item.relative_to(root).as_posix()) for item in sorted(side.glob('*.parquet'))]
+                files.append((side / SIDE_INDEX, (side / SIDE_INDEX).relative_to(root).as_posix()))
     return files
 
 
@@ -1135,11 +1221,13 @@ def change_copy_columns(repository: Any, dataset_id: int, values: pd.DataFrame |
             # A CDR being processed again keeps its copy until its new rows replace it.
             cdr = _ready_cdrs(connection, ready_only=False).get(dataset_id)
         root = store_root(database_path)
-        manifest = read_manifest(manifest_file(root, cdr['kind'], dataset_id)) if cdr else None
+        manifest = read_raw_manifest(manifest_file(root, cdr['kind'], dataset_id)) if cdr else None
         target = cdr_folder(root, cdr['kind'], dataset_id) if cdr else None
         if manifest is None or not target.is_dir():
             raise LookupError(f'The table of CDR {dataset_id} is empty and its columnar copy is missing.')
         types = dict(manifest['columns'])
+        # (The fields of its side files are columns of its table, never of the files of its copy.)
+        side_only = set(side_columns_of(side_folder(root, cdr['kind'], dataset_id))) - set(types)
         constants = {str(column): value for column, value in (constants or {}).items()}
         written = [] if values is None else [str(column) for column in values.columns if column != ROWID]
         written += [column for column in constants if column not in written]
@@ -1235,7 +1323,7 @@ def change_copy_columns(repository: Any, dataset_id: int, values: pd.DataFrame |
                 for column in written:
                     if column.casefold() not in present:
                         connection.execute(f'ALTER TABLE {quote(table)} ADD COLUMN {quote(column)} {"REAL" if column in numeric else "TEXT"}')
-                table_columns = _table_columns(connection, dataset_id)
+                table_columns = [column for column in _table_columns(connection, dataset_id) if column not in side_only]
                 if sorted(table_columns) != sorted(columns):
                     raise RuntimeError(f'The table of CDR {dataset_id} and its changed copy do not have the same columns.')
                 schema = table_schema(connection, dataset_id)
@@ -1270,6 +1358,149 @@ def change_copy_columns(repository: Any, dataset_id: int, values: pd.DataFrame |
     return True
 
 
+def write_side_fields(repository: Any, dataset_id: int, source: str,
+                      keyed: tuple[str, str, str, list[str]] | None, numeric: Any = (),
+                      should_stop: Callable[[], bool] = lambda: False) -> bool:
+    """Write the fields ``source`` adds to the tests of a CDR in its side file (see side files), never in its copy:
+    ``keyed`` as in change_copy_columns (``(sql, column, key, fields)``: the ``fields`` of the DuckDB query ``sql`` for
+    each row whose ``column`` has its ``key``, in lower case; ``KEYS_TOKEN`` in ``sql`` stands for the keys of the copy),
+    or None to remove its fields. Only the rows with values are kept; its table takes or loses the columns (ALTER TABLE)
+    so every reader lists them. The copy, its revision and its version do not change. Returns whether it did (not for a
+    CDR whose table holds its rows, nor when it stopped)."""
+    dataset_id = int(dataset_id)
+    key = (_workspace_key(repository.db_path), dataset_id)
+    with _holds_guard:
+        lock = _table_locks.setdefault(key, Lock())
+    # No writer changes its table meanwhile (see hold), as change_copy_columns.
+    with lock:
+        with _holds_guard:
+            if key in _holds:
+                return False
+        return _write_side_fields(repository, dataset_id, source, keyed, numeric, should_stop)
+
+
+def _write_side_fields(repository: Any, dataset_id: int, source: str, keyed: tuple[str, str, str, list[str]] | None,
+                       numeric: Any, should_stop: Callable[[], bool]) -> bool:
+    import duckdb
+
+    database_path = repository.db_path
+    table = f'dataset_rows_{dataset_id}'
+    with closing(sqlite3.connect(database_path, timeout=30)) as connection, connection:
+        if dataset_id not in shadows(connection) or not connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone():
+            return False
+        cdr = _ready_cdrs(connection, ready_only=False).get(dataset_id)
+    if cdr is None:
+        return False
+    root = store_root(database_path)
+    manifest = read_raw_manifest(manifest_file(root, cdr['kind'], dataset_id))
+    if manifest is None or not cdr_folder(root, cdr['kind'], dataset_id).is_dir():
+        raise LookupError(f'The columnar copy of CDR {dataset_id} is missing.')
+    folder = side_folder(root, cdr['kind'], dataset_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        index = json.loads((folder / SIDE_INDEX).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        index = {}
+    before = [str(item[0]) for item in (index.get(source) or {}).get('columns') or []]
+    numeric = {str(column) for column in numeric}
+    file = folder / f'{source}.parquet'
+    temporary = folder / f'.{source}.{os.getpid()}.tmp'
+    fields: list[str] = []
+    if keyed is not None:
+        sql, key_column, key, fields = keyed
+        fields = [str(field) for field in fields]
+        if any(field.casefold() in {ROWID, DATASET_ID, NR_MODE} for field in fields):
+            raise ValueError('A field of a side file cannot be named like the columns the copy adds.')
+        parts = f'read_parquet({_sql_text(cdr_parts(root, cdr["kind"], dataset_id))})'
+        own_key = f'lower(TRIM(CAST(p.{quote(str(key_column))} AS VARCHAR)))'
+        selected = ', '.join([f'p.{quote(ROWID)}', f'p.{quote(DATASET_ID)}'] + [
+            f'CAST(k.{quote(field)} AS {"DOUBLE" if field in numeric else "VARCHAR"}) AS {quote(field)}' for field in fields])
+        spill = folder / f'.{source}.{os.getpid()}.spill'
+        duck = duckdb.connect(config={'memory_limit': '2GB', 'threads': 2, 'temp_directory': str(spill)})
+        try:
+            duck.execute('CREATE TEMP TABLE keyed_values AS ' + sql.replace(KEYS_TOKEN, f'(SELECT {own_key} FROM {parts} p)'))
+            duck.execute(f'COPY (SELECT {selected} FROM {parts} p JOIN keyed_values k ON k.{quote(key)} = {own_key} '
+                         f'ORDER BY p.{quote(ROWID)}) TO {_sql_text(temporary)} (FORMAT parquet, COMPRESSION zstd)')
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
+        finally:
+            duck.close()
+            shutil.rmtree(spill, ignore_errors=True)
+    if should_stop():
+        temporary.unlink(missing_ok=True)
+        return False
+    stored = {str(item[0]) for item in manifest.get('columns') or []}
+    others = {name for entry_source, entry in index.items() if entry_source != source
+              for name, _type in (entry.get('columns') or [])}
+    copies = copies_lock(root)
+    while not copies.acquire(timeout=1):
+        if should_stop():
+            temporary.unlink(missing_ok=True)
+            return False
+    try:
+        with repository.connection() as connection:
+            _as_it_is(connection)
+            connection.execute('BEGIN IMMEDIATE')
+            present = {column.casefold(): column for column in _table_columns(connection, dataset_id)}
+            # (Its former fields go from its table, unless the copy or another side file still has them.)
+            for column in before:
+                if column not in fields and column not in stored and column not in others and column.casefold() in present:
+                    connection.execute(f'ALTER TABLE {quote(table)} DROP COLUMN {quote(present.pop(column.casefold()))}')
+            for column in fields:
+                if column.casefold() not in present:
+                    connection.execute(f'ALTER TABLE {quote(table)} ADD COLUMN {quote(column)} {"REAL" if column in numeric else "TEXT"}')
+            if keyed is not None:
+                os.replace(temporary, file)
+                index[source] = {'columns': [[field, 'DOUBLE' if field in numeric else 'VARCHAR'] for field in fields],
+                                 'written_at': datetime.now(timezone.utc).isoformat(timespec='seconds')}
+            else:
+                file.unlink(missing_ok=True)
+                index.pop(source, None)
+            _write_json(folder / SIDE_INDEX, index)
+    finally:
+        copies.release()
+        temporary.unlink(missing_ok=True)
+    if not index:
+        shutil.rmtree(folder, ignore_errors=True)
+    return True
+
+
+def write_enrichment(repository: Any, dataset_id: int, source: str, existing: Any,
+                     keyed: tuple[str, str, str, list[str]] | None, numeric: Any = (),
+                     should_stop: Callable[[], bool] = lambda: False) -> bool:
+    """Write the fields of an enrichment source (TMA Logs, Smart Orchestrator, CA Appendix) of a CDR in its side file
+    (write_side_fields; ``keyed`` None removes them): ``existing``, its fields among the columns of the CDR now. Fields
+    its copy still holds from before the side files are read from the side file once it has them; only those that no
+    longer exist are dropped from the copy (change_copy_columns), the others staying in it unread."""
+    dataset_id = int(dataset_id)
+    cdr = _ready_cdrs_of(repository.db_path).get(dataset_id)
+    if cdr is None:
+        return False
+    stored = {str(item[0]) for item in (read_raw_manifest(manifest_file(store_root(repository.db_path), cdr['kind'], dataset_id))
+                                        or {}).get('columns') or []}
+    if not write_side_fields(repository, dataset_id, source, keyed, numeric, should_stop):
+        return False
+    fields = set(keyed[3]) if keyed is not None else set()
+    legacy = [str(column) for column in existing if str(column) in stored and str(column) not in fields]
+    return not legacy or change_copy_columns(repository, dataset_id, drop=legacy, should_stop=should_stop)
+
+
+def _ready_cdrs_of(database_path: Any) -> dict[int, dict[str, Any]]:
+    with closing(sqlite3.connect(database_path, timeout=30)) as connection, connection:
+        return _ready_cdrs(connection, ready_only=False)
+
+
+def side_sources(database_path: Any, kind: str, dataset_id: int) -> dict[str, list[str]]:
+    """The sources with a side file of a CDR and their fields."""
+    try:
+        index = json.loads((side_folder(store_root(database_path), kind, dataset_id) / SIDE_INDEX).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+    return {str(source): [str(item[0]) for item in (entry or {}).get('columns') or []] for source, entry in index.items()}
+
+
 def replace_copy_rows(repository: Any, dataset_id: int, frame: pd.DataFrame,
                       make_table: Callable[[sqlite3.Connection, str, pd.DataFrame], None],
                       should_stop: Callable[[], bool] = lambda: False) -> bool:
@@ -1299,8 +1530,12 @@ def replace_copy_rows(repository: Any, dataset_id: int, frame: pd.DataFrame,
                 return False
             cdr = _ready_cdrs(connection, ready_only=False).get(dataset_id)
         root = store_root(database_path)
-        manifest = read_manifest(manifest_file(root, cdr['kind'], dataset_id)) if cdr else None
+        manifest = read_raw_manifest(manifest_file(root, cdr['kind'], dataset_id)) if cdr else None
         target = cdr_folder(root, cdr['kind'], dataset_id) if cdr else None
+        # (The fields of its side files stay in them, the same rows keeping their row ids: never written in the copy.)
+        side = set(side_columns_of(side_folder(root, cdr['kind'], dataset_id))) if cdr else set()
+        if side:
+            frame = frame[[column for column in frame.columns if str(column) not in side]]
         if manifest is None or not target.is_dir() or int(manifest.get('rows') or 0) != len(frame) or not len(frame):
             return False
         with duckdb.connect() as duck:
@@ -1385,6 +1620,10 @@ def replace_copy_rows(repository: Any, dataset_id: int, frame: pd.DataFrame,
                 make_table(connection, table, frame)
                 if _table_columns(connection, dataset_id) != columns:
                     raise RuntimeError(f'The table of CDR {dataset_id} and its new copy do not have the same columns.')
+                side_types = side_columns_of(side_folder(root, cdr['kind'], dataset_id))
+                for name in [name for name in side_types if name not in set(columns)]:
+                    connection.execute(f'ALTER TABLE {quote(table)} ADD COLUMN {quote(name)} '
+                                       f'{"REAL" if side_types[name][0] == "DOUBLE" else "TEXT"}')
                 ensure_versions_table(connection)
                 connection.execute(f'INSERT INTO {VERSIONS_TABLE} (dataset_id, version) VALUES (?, 1) '
                                    'ON CONFLICT(dataset_id) DO UPDATE SET version = version + 1', (dataset_id,))
@@ -1544,10 +1783,20 @@ def _view_sql(kind: str, manifests: list[dict[str, Any]], root: Path) -> str:
     # The NR Mode of a row: the CDR's own NR Mode column, or the NR Mode of the CDR.
     selected.append(f'COALESCE(CAST({quote(nr_mode)} AS VARCHAR), {quote(NR_MODE)}) AS "NR_Mode"' if nr_mode
                     else f'{quote(NR_MODE)} AS "NR_Mode"')
-    files = ', '.join(_sql_text(cdr_parts(root, kind, manifest['dataset_id'])) for manifest in manifests)
     windows = _window_clauses(manifests, lambda column: f'CAST({quote(column)} AS VARCHAR)', quote(DATASET_ID))
     where = f' WHERE {" AND ".join(windows)}' if windows else ''
-    return f'CREATE VIEW {view} AS SELECT {", ".join(selected)} FROM read_parquet([{files}], union_by_name = true){where}'
+    return f'CREATE VIEW {view} AS SELECT {", ".join(selected)} FROM {_copies_source(kind, manifests, root)}{where}'
+
+
+def _copies_source(kind: str, manifests: list[dict[str, Any]], root: Path, read: str = 'read_parquet') -> str:
+    """The rows of the copies of several CDRs of a type as one relation: their files read together, or, when some has
+    side files, each copy with its side files joined (copy_relation), all of them by name."""
+    if not any(manifest.get('side') for manifest in manifests):
+        files = ', '.join(_sql_text(cdr_parts(root, kind, manifest['dataset_id'])) for manifest in manifests)
+        return (f'read_parquet([{files}], union_by_name = true)' if read == 'read_parquet'
+                else f'read_parquet(ARRAY[{files}], union_by_name := true)')
+    return '(' + ' UNION ALL BY NAME '.join(
+        f'SELECT * FROM {copy_relation(root, kind, int(manifest["dataset_id"]), manifest)}' for manifest in manifests) + ')'
 
 
 def _catalog_inputs(database_path: Any, included: dict[str, set[int]]) -> tuple[dict[str, list[dict[str, Any]]], dict[str, Any]]:
@@ -1559,7 +1808,9 @@ def _catalog_inputs(database_path: Any, included: dict[str, set[int]]) -> tuple[
                         if (manifest := read_manifest(manifest_file(root, kind, dataset_id)))
                         and cdr_folder(root, kind, dataset_id).is_dir()] for kind in CDR_KINDS}
     signature = {'version': STORE_VERSION, 'root': str(root),
-                 'cdrs': {kind: [[manifest['dataset_id'], manifest['revision']] for manifest in items]
+                 'cdrs': {kind: [[manifest['dataset_id'], manifest['revision'],
+                                  *([side_stamp(root, kind, manifest['dataset_id'])] if manifest.get('side') else [])]
+                                 for manifest in items]
                           for kind, items in manifests.items()}}
     if windows:
         # (Only when some Daily CDR is read after a day: the catalogs written before stay as they are.)
@@ -1636,6 +1887,23 @@ def _postgres_view_sql(kind: str, manifests: list[dict[str, Any]]) -> str:
     nr_mode = names.pop('nr_mode', None)
     for identity in ('dataset_id', 'source_row_id'):
         names.pop(identity, None)
+    # The fields of side files (see side files): those of each source joined by CDR and row id, read from them as
+    # every reader does (a copy holding one from before is not read).
+    sources: dict[str, list[tuple[int, str]]] = {}
+    side_names: dict[str, str] = {}
+    for manifest in manifests:
+        dataset_id = int(manifest['dataset_id'])
+        for column, file in (manifest.get('side') or {}).items():
+            source = Path(file).stem
+            if (dataset_id, source) not in sources.setdefault(source, []):
+                sources[source].append((dataset_id, source))
+            side_names[column.casefold()] = source
+    aliases = {source: f's{index}' for index, source in enumerate(sources)}
+
+    def value_of(column: str) -> str:
+        source = side_names.get(column.casefold())
+        return field(column) if source is None else f"{aliases[source]}['" + column.replace("'", "''") + "']"
+
     selected = [f'{field(DATASET_ID)}::bigint AS dataset_id', f'{field(ROWID)}::bigint AS source_row_id']
     # PostgreSQL keeps 63 bytes of a name: two columns that start alike keep apart.
     taken = {'dataset_id', 'source_row_id', 'nr_mode'}
@@ -1643,7 +1911,8 @@ def _postgres_view_sql(kind: str, manifests: list[dict[str, Any]]) -> str:
         column_types = types[identity]
         common = column_types.pop() if len(column_types) == 1 else ('DOUBLE' if column_types <= {'BIGINT', 'DOUBLE'} else 'VARCHAR')
         parts = [f'{field(other)}::text' for other in (INT_PREFIX + column, REAL_PREFIX + column) if other in companions]
-        value = (f'COALESCE({field(column)}::text, {", ".join(parts)})' if parts
+        value = (f'COALESCE({value_of(column)}::text, {", ".join(parts)})' if parts
+                 else f'({value_of(column)})::{_POSTGRES_TYPES[common]}' if column.casefold() in side_names
                  else f'{field(column)}::{_POSTGRES_TYPES[common]}')
         label, suffix = column.encode('utf-8')[:63].decode('utf-8', 'ignore'), 1
         while label.casefold() in taken:
@@ -1656,7 +1925,12 @@ def _postgres_view_sql(kind: str, manifests: list[dict[str, Any]]) -> str:
     files = ', '.join("'{root}/" + f"{kind}/{int(manifest['dataset_id'])}/part-*.parquet'" for manifest in manifests)
     windows = _window_clauses(manifests, lambda column: f'{field(column)}::text', f'{field(DATASET_ID)}::bigint')
     where = f' WHERE {" AND ".join(windows)}' if windows else ''
-    return f'SELECT {", ".join(selected)} FROM read_parquet(ARRAY[{files}], union_by_name := true) r{where}'
+    joins = ''.join(
+        f" LEFT JOIN read_parquet(ARRAY[{', '.join(chr(39) + '{root}/' + f'{kind}/{dataset_id}{SIDE_SUFFIX}/{source}.parquet' + chr(39) for dataset_id, source in items)}], "
+        f"union_by_name := true) {aliases[source]} ON {aliases[source]}['{DATASET_ID}']::bigint = {field(DATASET_ID)}::bigint "
+        f"AND {aliases[source]}['{ROWID}']::bigint = {field(ROWID)}::bigint"
+        for source, items in sources.items())
+    return f'SELECT {", ".join(selected)} FROM read_parquet(ARRAY[{files}], union_by_name := true) r{joins}{where}'
 
 
 
@@ -1875,7 +2149,8 @@ def _raw(database_path: Any, kind: str, dataset_id: int, columns: list[str], row
         raise KeyError(f'The CDR {dataset_id} has no column {missing[0]}.')
     wanted = list(dict.fromkeys(columns))
     parts = [quote(column) for column in stored_parts(wanted, types)]
-    source = _sql_text(cdr_parts(root, kind, dataset_id))
+    # (With the fields of its side files among those wanted, joined by row id.)
+    source = copy_relation(root, kind, dataset_id, manifest, wanted)
     duck = duckdb.connect()
     try:
         where = ''
@@ -1884,7 +2159,7 @@ def _raw(database_path: Any, kind: str, dataset_id: int, columns: list[str], row
             where = f'WHERE {quote(ROWID)} IN (SELECT rowid FROM wanted)'
         elif rowid_range is not None:
             where = f'WHERE {quote(ROWID)} > {int(rowid_range[0])} AND {quote(ROWID)} <= {int(rowid_range[1])}'
-        raw = duck.execute(f'SELECT {", ".join(parts) or quote(ROWID)} FROM read_parquet({source}) {where} '
+        raw = duck.execute(f'SELECT {", ".join(parts) or quote(ROWID)} FROM {source} {where} '
                            f'ORDER BY {quote(ROWID)}{f" LIMIT {int(first)}" if first is not None else ""}').df()
     finally:
         duck.close()
@@ -1924,6 +2199,17 @@ def _keep_disk_values(root: Path, kind: str, dataset_id: int, name: str, revisio
         pass  # (Read again next time.)
 
 
+def _values_revision(path: Path, manifest: dict[str, Any], columns: Any) -> int:
+    """What values read from the copy of a CDR depend on: its manifest, and the side files of the columns read from
+    them (the time each was written; 0 when none is)."""
+    revision = path.stat().st_mtime_ns
+    side = manifest.get('side') or {}
+    files = {side[name] for name in ([columns] if isinstance(columns, str) else columns) if name in side}
+    for file in sorted(files):
+        revision = max(revision, Path(file).stat().st_mtime_ns)
+    return revision
+
+
 def distinct_texts(database_path: Any, kind: str, dataset_id: int, column: str) -> list[str] | None:
     """The distinct values of a text column of the copy of a CDR (trimmed, without empty ones, in alphabetical order),
     kept until the copy changes; None when the copy is not ready or does not keep the column as text."""
@@ -1935,7 +2221,7 @@ def distinct_texts(database_path: Any, kind: str, dataset_id: int, column: str) 
     if manifest is None or not cdr_folder(root, kind, dataset_id).is_dir() or dict(manifest['columns']).get(column) != 'VARCHAR':
         return None
     try:
-        key = (str(root), kind, int(dataset_id), column, path.stat().st_mtime_ns)
+        key = (str(root), kind, int(dataset_id), column, _values_revision(path, manifest, column))
     except OSError:
         return None
     with _TEXT_VALUES_LOCK:
@@ -1945,7 +2231,7 @@ def distinct_texts(database_path: Any, kind: str, dataset_id: int, column: str) 
     if values is None:
         text = f'TRIM({quote(column)})'
         with duckdb.connect(config={'threads': 2, 'memory_limit': '1GB'}) as duck:
-            rows = duck.execute(f"SELECT DISTINCT {text} FROM read_parquet({_sql_text(cdr_parts(root, kind, dataset_id))}) "
+            rows = duck.execute(f"SELECT DISTINCT {text} FROM {copy_relation(root, kind, dataset_id, manifest, [column])} "
                                 f"WHERE {quote(column)} IS NOT NULL AND {text} <> ''").fetchall()
         values = sorted((str(row[0]) for row in rows), key=lambda value: (value.casefold(), value))
         _keep_disk_values(root, kind, dataset_id, f'texts:{column}', key[-1], values)
@@ -1968,7 +2254,7 @@ def distinct_combinations(database_path: Any, kind: str, dataset_id: int, column
     if manifest is None or not cdr_folder(root, kind, dataset_id).is_dir() or any(types.get(column) != 'VARCHAR' for column in columns):
         return None
     try:
-        key = ('combinations', str(root), kind, int(dataset_id), tuple(columns), path.stat().st_mtime_ns)
+        key = ('combinations', str(root), kind, int(dataset_id), tuple(columns), _values_revision(path, manifest, columns))
     except OSError:
         return None
     with _TEXT_VALUES_LOCK:
@@ -1981,7 +2267,7 @@ def distinct_combinations(database_path: Any, kind: str, dataset_id: int, column
     else:
         texts = ', '.join(f"TRIM(COALESCE({quote(column)}, ''))" for column in columns)
         with duckdb.connect(config={'threads': 2, 'memory_limit': '1GB'}) as duck:
-            rows = duck.execute(f"SELECT DISTINCT {texts} FROM read_parquet({_sql_text(cdr_parts(root, kind, dataset_id))})").fetchall()
+            rows = duck.execute(f"SELECT DISTINCT {texts} FROM {copy_relation(root, kind, dataset_id, manifest, columns)}").fetchall()
         values = sorted((tuple(str(value) for value in row) for row in rows), key=lambda row: tuple(item.casefold() for item in row))
         _keep_disk_values(root, kind, dataset_id, name, key[-1], [list(row) for row in values])
     with _TEXT_VALUES_LOCK:
@@ -2314,18 +2600,18 @@ def _filter_combinations(database_path: Any, kind: str, dataset_id: int, columns
         raise KeyError(f'The CDR {dataset_id} has no column {missing[0]}.')
     # A value is the tuple of its parts (a column and its integer and real companions).
     parts = [quote(part) for part in stored_parts(list(columns), types)]
-    source = _sql_text(cdr_parts(root, kind, dataset_id))
+    source = copy_relation(root, kind, dataset_id, manifest, columns)
     duck = duckdb.connect()
     try:
         if not parts:
-            rowids = duck.execute(f'SELECT {quote(ROWID)} FROM read_parquet({source}) ORDER BY {quote(ROWID)}').fetchnumpy()[ROWID]
+            rowids = duck.execute(f'SELECT {quote(ROWID)} FROM {source} ORDER BY {quote(ROWID)}').fetchnumpy()[ROWID]
             return np.asarray(rowids, dtype=np.int64), np.zeros(len(rowids), dtype=np.int64), []
         listed = ', '.join(parts)
         duck.execute(f'CREATE TEMP TABLE combinations AS SELECT row_number() OVER () - 1 AS "__combination", * '
-                     f'FROM (SELECT DISTINCT {listed} FROM read_parquet({source}))')
+                     f'FROM (SELECT DISTINCT {listed} FROM {source})')
         distinct = duck.execute(f'SELECT {listed} FROM combinations ORDER BY "__combination"').df()
         rows = duck.execute(
-            f'SELECT p.{quote(ROWID)} AS rowid, c."__combination" AS combination FROM read_parquet({source}) p '
+            f'SELECT p.{quote(ROWID)} AS rowid, c."__combination" AS combination FROM {source} p '
             f'JOIN combinations c ON ' + ' AND '.join(f'p.{part} IS NOT DISTINCT FROM c.{part}' for part in parts)
             + f' ORDER BY p.{quote(ROWID)}').fetchnumpy()
     finally:
@@ -2419,11 +2705,12 @@ def read_kind_frame(database_path: Any, kind: str, parts: list[dict[str, Any]]) 
     import duckdb
 
     root = store_root(database_path)
-    manifests = []
+    manifests, read_manifests = [], []
     for part in parts:
         manifest = read_manifest(manifest_file(root, kind, int(part['dataset_id'])))
         if manifest is None or not cdr_folder(root, kind, int(part['dataset_id'])).is_dir():
             raise LookupError(f"The columnar copy of CDR {part['dataset_id']} is not ready.")
+        read_manifests.append(manifest)
         manifests.append({**dict(manifest['columns']), ROWID: 'BIGINT', DATASET_ID: 'BIGINT', NR_MODE: 'VARCHAR'})
     # The columns of the concatenation, in its order.
     order: list[str] = []
@@ -2450,8 +2737,9 @@ def read_kind_frame(database_path: Any, kind: str, parts: list[dict[str, Any]]) 
             for index, (part, types) in enumerate(zip(parts, manifests)):
                 physical = {requested: column for requested, column in part['selected']}
                 listed = ''.join(f', {quote(physical[name])} AS {quote(name)}' for name in text if name in physical)
-                selects.append(f'SELECT {index} AS "__part", {quote(ROWID)}{listed} '
-                               f'FROM read_parquet({_sql_text(cdr_parts(root, kind, int(part["dataset_id"])))})')
+                source = copy_relation(root, kind, int(part['dataset_id']), read_manifests[index],
+                                       [physical[name] for name in text if name in physical])
+                selects.append(f'SELECT {index} AS "__part", {quote(ROWID)}{listed} FROM {source}')
             duck.execute(f'CREATE TEMP TABLE kind_rows AS SELECT w.position, u.* FROM ({" UNION ALL BY NAME ".join(selects)}) u '
                          f'JOIN wanted w ON u."__part" = w.part AND u.{quote(ROWID)} = w.rowid')
             present = {row[0] for row in duck.execute("SELECT column_name FROM duckdb_columns() WHERE table_name = 'kind_rows'").fetchall()}

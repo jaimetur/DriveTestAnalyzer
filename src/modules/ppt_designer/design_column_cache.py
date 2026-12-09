@@ -885,16 +885,17 @@ def read_grouped_frame(
             stored = cdr_store.stored_parts(present, types)
             duck.register('selected_rows', pd.DataFrame({'rowid': rows.astype(np.int64), 'place': place}))
             keys = ', '.join(f'p.{cdr_store.quote(column)}' for column in stored)
-            files = cdr_store._sql_text(cdr_store.cdr_parts(root, segment.source.kind, int(segment.dataset_id)))
+            # (With the fields of its side files among those read, joined by row id.)
+            files = cdr_store.copy_relation(root, segment.source.kind, int(segment.dataset_id), manifest, present)
             if weighted:
                 grouped = duck.execute(
                     f'SELECT {keys}{", " if keys else ""}COUNT(*) AS "__weight", MIN(s.place) AS "__first" '
-                    f'FROM read_parquet({files}) p JOIN selected_rows s ON p.{cdr_store.quote(cdr_store.ROWID)} = s.rowid'
+                    f'FROM {files} p JOIN selected_rows s ON p.{cdr_store.quote(cdr_store.ROWID)} = s.rowid'
                     f'{" GROUP BY " + keys if keys else ""}').df()
             else:
                 grouped = duck.execute(
                     f'SELECT {keys}{", " if keys else ""}1 AS "__weight", s.place AS "__first" '
-                    f'FROM read_parquet({files}) p JOIN selected_rows s ON p.{cdr_store.quote(cdr_store.ROWID)} = s.rowid '
+                    f'FROM {files} p JOIN selected_rows s ON p.{cdr_store.quote(cdr_store.ROWID)} = s.rowid '
                     'ORDER BY s.place').df()
             duck.unregister('selected_rows')
             values = cdr_store.copy_values(grouped, present, types)

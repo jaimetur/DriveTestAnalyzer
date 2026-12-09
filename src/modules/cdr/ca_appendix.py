@@ -690,7 +690,7 @@ def _record_fill(repository: Any, dataset_id: int, version: str, revision: str, 
 
 
 def fill_dataset(repository: Any, dataset_id: int, kind: str, should_stop: Callable[[], bool] = lambda: False) -> int:
-    """Write the CA fields of the tests of a CDR in its columnar copy (its ``CA_`` columns, only those rewritten): the
+    """Write the CA fields of the tests of a CDR in its side file (beside its columnar copy, never rewriting it): the
     fields of the current CA Appendices for the tests with their JOIN_ID; a CDR without any keeps no ``CA_`` column.
     Returns the tests with CA fields, or -1 when it has to be filled later (a writer holds it, or the application
     stops)."""
@@ -712,13 +712,13 @@ def fill_dataset(repository: Any, dataset_id: int, kind: str, should_stop: Calla
     if should_stop():
         return -1
     if not matched:
-        if existing and not cdr_store.change_copy_columns(repository, dataset_id, drop=existing, should_stop=should_stop):
+        if existing and not cdr_store.write_enrichment(repository, dataset_id, 'ca', existing, None, should_stop=should_stop):
             return -1
     else:
         sql, fields, numeric = keyed_fields_sql(appendices)
-        drop = [column for column in existing if column not in set(fields)]
-        if not cdr_store.change_copy_columns(repository, dataset_id, drop=drop, should_stop=should_stop,
-                                             keyed=(sql, join_id, KEY_COLUMN, fields), numeric=numeric):
+        # (In the side file of the CDR, never rewriting its copy: see cdr_store side files.)
+        if not cdr_store.write_enrichment(repository, dataset_id, 'ca', existing, (sql, join_id, KEY_COLUMN, fields),
+                                          numeric, should_stop):
             return -1
     _record_fill(repository, dataset_id, version, cdr['revision'], matched, [item['id'] for item in appendices])
     return matched

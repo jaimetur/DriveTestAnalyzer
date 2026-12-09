@@ -1119,3 +1119,73 @@ def test_dropping_an_emptied_combined_table_drops_its_row_map(client, tmp_path):
     core.repository.copy_dataset_rows_to_reporting(first, 'data', ['Operator', 'Rate'])
     assert core.repository.reporting_row_count('data') == core.repository.reporting_row_count('data', first) == 2
     assert core.repository.reporting_row_count('data', second) == 0
+
+
+def test_enrichment_fields_go_in_side_files_and_read_as_columns_without_rewriting_the_copy(client, tmp_path):
+    login(client)
+    rows = pd.DataFrame({'Operator': ['EE', 'Vodafone UK', 'EE'], 'JOIN_ID': ['A1', 'b2', 'C3'], 'Mean_Data_Rate': [44.6, 7.0, None]})
+    data = add_cdr(tmp_path, 'data.csv', 'data', rows)
+    core.repository.copy_dataset_rows_to_reporting(data, 'data', ['Operator', 'NR_Mode'])
+    core.repository.set_workspace_state(cdr_store.ONLY_COPIES_STATE_KEY, '1')
+    copy_everything()
+    root = cdr_store.store_root(core.repository.db_path)
+    manifest_path = cdr_store.manifest_file(root, 'data', data)
+    values = tmp_path / 'values.parquet'
+    duckdb.connect().execute(
+            f"COPY (SELECT * FROM (VALUES ('a1', 'GL01', '3'), ('b2', 'GL02', '5')) t(k, \"TMA_Node\", \"TMA_Count\")) "
+            f"TO '{values}' (FORMAT parquet)")
+
+    def keyed(fields):
+        listed = ', '.join(f'"{field}"' for field in fields)
+        return (f"SELECT k, {listed} FROM read_parquet('{values}') WHERE k IN {cdr_store.KEYS_TOKEN}", 'JOIN_ID', 'k', fields)
+
+    # A field written in the copy before the side files, and one that no longer exists.
+    assert cdr_store.change_copy_columns(core.repository, data, drop=[], keyed=keyed(['TMA_Node', 'TMA_Count']), numeric=['TMA_Count'])
+    revision = cdr_store.read_raw_manifest(manifest_path)['revision']
+    parts = sorted(path.stat().st_mtime_ns for path in cdr_store.cdr_folder(root, 'data', data).glob('*.parquet'))
+
+    existing = [column for column in core.repository.list_dataset_row_columns(data) if column.startswith('TMA_')]
+    assert cdr_store.write_enrichment(core.repository, data, 'tma', existing, keyed(['TMA_Node']))
+    # Only the field that no longer exists left the copy; the other stays in it, read from the side file.
+    raw = {item[0] for item in cdr_store.read_raw_manifest(manifest_path)['columns']}
+    assert 'TMA_Count' not in raw and 'TMA_Node' in raw
+    assert cdr_store.read_manifest(manifest_path)['side'] == {
+        'TMA_Node': str(cdr_store.side_folder(root, 'data', data) / 'tma.parquet')}
+    assert [column for column in core.repository.list_dataset_row_columns(data) if column.startswith('TMA_')] == ['TMA_Node']
+
+    # The fields of another source: the copy is not rewritten, nor does its revision change.
+    revision = cdr_store.read_raw_manifest(manifest_path)['revision']
+    parts = sorted(path.stat().st_mtime_ns for path in cdr_store.cdr_folder(root, 'data', data).glob('*.parquet'))
+    assert cdr_store.write_enrichment(core.repository, data, 'so', [], keyed(['TMA_Count']), numeric=['TMA_Count'])
+    assert cdr_store.read_raw_manifest(manifest_path)['revision'] == revision
+    assert sorted(path.stat().st_mtime_ns for path in cdr_store.cdr_folder(root, 'data', data).glob('*.parquet')) == parts
+    assert set(core.repository.list_dataset_row_columns(data)) >= {'TMA_Node', 'TMA_Count'}
+
+    # Every reader sees them as columns of the CDR.
+    frame = cdr_store.read_cdr(core.repository.db_path, 'data', data, ['JOIN_ID', 'TMA_Node', 'TMA_Count'])
+    assert frame['TMA_Node'].tolist()[:2] == ['GL01', 'GL02'] and pd.isna(frame['TMA_Node'].tolist()[2])
+    assert frame['TMA_Count'].tolist()[:2] == [3.0, 5.0] and pd.isna(frame['TMA_Count'].tolist()[2])
+    assert cdr_store.distinct_texts(core.repository.db_path, 'data', data, 'TMA_Node') == ['GL01', 'GL02']
+    rowids, combination, combos = cdr_store._filter_combinations(core.repository.db_path, 'data', data, ['TMA_Node'])
+    assert rowids.tolist() == [1, 2, 3] and sorted(map(str, combos[0])) == ['GL01', 'GL02', 'None']
+    # (The catalog follows them at the next copy step.)
+    assert cdr_store.catalog_outdated(core.repository.db_path, cdr_store.included_cdrs(core.repository))
+    copy_everything()
+    catalog = duckdb.connect(str(root / cdr_store.CATALOG_FILE), read_only=True)
+    try:
+        assert catalog.execute('SELECT "TMA_Node" FROM cdr_data ORDER BY source_row_id').fetchall() == [('GL01',), ('GL02',), (None,)]
+    finally:
+        catalog.close()
+    views = json.loads((root / cdr_store.POSTGRES_VIEWS_FILE).read_text(encoding='utf-8'))['views']['cdr_data']
+    assert f"'{{root}}/data/{data}.enrich/tma.parquet'" in views and "s1['TMA_Node']" in views
+
+    # They travel with the copy, and go with their source.
+    files = [path for _file, path in cdr_store.snapshot_copies(core.repository.db_path, core.repository.db_path)]
+    assert f'data/{data}.enrich/tma.parquet' in files and f'data/{data}.enrich/index.json' in files
+    assert cdr_store.write_enrichment(core.repository, data, 'so', ['TMA_Count'], None)
+    assert cdr_store.write_enrichment(core.repository, data, 'tma', ['TMA_Node'], None)
+    assert not cdr_store.side_folder(root, 'data', data).exists()
+    assert cdr_store.read_manifest(manifest_path).get('side') is None
+    # (Gone from the copy too, which held it from before.)
+    assert not [column for column in core.repository.list_dataset_row_columns(data) if column.startswith('TMA_')]
+    assert not [item for item in cdr_store.read_raw_manifest(manifest_path)['columns'] if item[0].startswith('TMA_')]

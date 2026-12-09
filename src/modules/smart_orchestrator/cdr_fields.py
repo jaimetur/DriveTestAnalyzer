@@ -185,7 +185,7 @@ def _record_fill(repository: Any, dataset_id: int, version: str, revision: str, 
 
 
 def fill_dataset(repository: Any, dataset_id: int, should_stop: Callable[[], bool] = lambda: False) -> int:
-    """Write the Smart Orchestrator fields of the tests of a Data CDR in its columnar copy; a CDR without any test in the
+    """Write the Smart Orchestrator fields of the tests of a Data CDR in its side file (beside its columnar copy); a CDR without any test in the
     datasets keeps no SO_ column. Returns the tests with fields, or -1 to write it later."""
     from src.modules.cdr import cdr_store
     from src.modules.cdr.cdr_store import KEYS_TOKEN
@@ -213,16 +213,16 @@ def fill_dataset(repository: Any, dataset_id: int, should_stop: Callable[[], boo
     if should_stop():
         return -1
     if not matched:
-        if existing and not cdr_store.change_copy_columns(repository, dataset_id, drop=existing, should_stop=should_stop):
+        if existing and not cdr_store.write_enrichment(repository, dataset_id, 'so', existing, None, should_stop=should_stop):
             return -1
     else:
         selected = ', '.join([quote(KEY_COLUMN)] + [
             f'TRY_CAST({quote(name)} AS DOUBLE) AS {quote(name)}' if name in numeric else f'CAST({quote(name)} AS VARCHAR) AS {quote(name)}'
             for name in fields])
         sql = f'SELECT {selected} FROM read_parquet({logs.sql_text(path)}) WHERE {quote(KEY_COLUMN)} IN {KEYS_TOKEN}'
-        drop = [column for column in existing if column not in set(fields)]
-        if not cdr_store.change_copy_columns(repository, dataset_id, drop=drop, should_stop=should_stop,
-                                             keyed=(sql, join_id, KEY_COLUMN, fields), numeric=numeric):
+        # (In the side file of the CDR, never rewriting its copy: see cdr_store side files.)
+        if not cdr_store.write_enrichment(repository, dataset_id, 'so', existing, (sql, join_id, KEY_COLUMN, fields),
+                                          numeric, should_stop):
             return -1
     _record_fill(repository, dataset_id, version, cdr['revision'], tests, matched)
     return matched

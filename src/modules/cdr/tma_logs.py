@@ -17,7 +17,7 @@ with every column it has. The CDR tests take, as their ``TMA_PCG_`` fields, the 
 process did (Tableau Prep 1 and 2 and the TMA correlation script; a PCG export without UE IP is matched by IMSI); as their
 ``TMA_AMF_`` and ``TMA_SMF_`` fields, the events of their IMSI between their start and end (how many of each kind, the
 failed ones and their causes) and the state of the UE in the core at their end (node, RAT, cell, TAC, APN, UE IP…). The
-fields are written in the columnar copy of the CDRs, in the background (see cdr_store.change_copy_columns), so every
+fields are written beside the columnar copy of the CDRs, in their side files, in the background (see cdr_store.write_side_fields), so every
 module reads them as any field of the CDR. The DRA configuration is shown in E2E Analysis.
 """
 from __future__ import annotations
@@ -60,6 +60,8 @@ RECORDS_VERSION = 2
 EVENTS_VERSION = 1
 # The version of the TMA fields written in the CDRs (their names and how they are made; 3: the Voice and Speech calls).
 FIELDS_VERSION = 3
+# The side file of the CDRs with the TMA fields (see cdr_store side files).
+SIDE_SOURCE = 'tma'
 COLUMN_PREFIX = 'TMA_'
 JOIN_COLUMN = 'JOIN_ID'
 KEY_COLUMN = '__join_key'
@@ -1310,7 +1312,7 @@ def fill_dataset(repository: Any, dataset_id: int, kind: str, should_stop: Calla
         return -1
     matched = int(len(matched_frame))
     if not matched:
-        if existing and not cdr_store.change_copy_columns(repository, dataset_id, drop=existing, should_stop=should_stop):
+        if existing and not cdr_store.write_enrichment(repository, dataset_id, SIDE_SOURCE, existing, None, should_stop=should_stop):
             return -1
     else:
         fields = all_fields(sources)
@@ -1333,9 +1335,9 @@ def fill_dataset(repository: Any, dataset_id: int, kind: str, should_stop: Calla
                 for name in fields])
             sql = f'SELECT {selected} FROM read_parquet({sql_text(path)}) WHERE {quote(KEY_COLUMN)} IN {KEYS_TOKEN}'
             join_id = resolve_column_name(columns, JOIN_COLUMN)
-            drop = [column for column in existing if column not in set(fields)]
-            if not cdr_store.change_copy_columns(repository, dataset_id, drop=drop, should_stop=should_stop,
-                                                 keyed=(sql, join_id, KEY_COLUMN, fields), numeric=numeric):
+            # (In the side file of the CDR, never rewriting its copy: see cdr_store side files.)
+            if not cdr_store.write_enrichment(repository, dataset_id, SIDE_SOURCE, existing,
+                                              (sql, join_id, KEY_COLUMN, fields), numeric, should_stop):
                 return -1
             digest_path.write_text(digest, encoding='utf-8')
     _record_fill(repository, dataset_id, version, cdr['revision'], len(keys), matched, [item['id'] for item in datasets])
