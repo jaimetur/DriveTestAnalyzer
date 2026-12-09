@@ -869,6 +869,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--settings', help='settings file (default: logs_rca_settings.json of the package)')
     parser.add_argument('--days', help='only these days, comma separated (YYYY-MM-DD)')
     parser.add_argument('--force', action='store_true', help='process the days even if nothing changed')
+    parser.add_argument('--retry-failed', action='store_true', help='process again the days that failed')
     parser.add_argument('--no-fetch', action='store_true', help='do not download from SFTP')
     parser.add_argument('--output', choices=('folder', 'db', 'both'), help='override the outputs of the settings')
     parser.add_argument('--version', action='version', version=f'Logs RCA runner {RUNNER_VERSION}')
@@ -893,7 +894,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.watch:
             return watch(args.settings, args)
         days = {item.strip() for item in args.days.split(',')} if args.days else None
-        return cycle(settings, fetch_logs=not args.no_fetch, only_days=days, force=args.force, output=args.output)
+        return cycle(settings, fetch_logs=not args.no_fetch, only_days=days, force=args.force,
+                     retry_failed=args.retry_failed, output=args.output)
     except RunnerError as exc:
         log.error('%s', exc)
         return exc.code

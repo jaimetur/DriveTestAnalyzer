@@ -26083,11 +26083,16 @@ def logs_rca_cycle(*, run_pipeline: bool | None = None, import_runs: bool = True
                 LOGS_RCA_STATE['busy'] = 'Exporting the failed calls of the CDRs'
                 logs_rca_export_cdrs(settings)
                 LOGS_RCA_STATE['busy'] = 'Running the pipeline'
+                # The days that failed are processed again once a day (at the first run of the day), as the runner
+                # does in its own watch at the nightly time.
+                today = datetime.now().strftime('%Y-%m-%d')
+                runner_args = ('--once', '--retry-failed') if LOGS_RCA_STATE.get('retried_failed_on') != today else ('--once',)
+                LOGS_RCA_STATE['retried_failed_on'] = today
                 # The pipeline goes one day at a time (a run each) and can take hours: the runs it finishes are
                 # imported while it goes on, at every check.
                 outcome: dict[str, Any] = {}
                 worker = Thread(target=lambda: outcome.update(local_runner.run(
-                    application_config_dir, application_data_dir, settings, logs_rca_download_password())),
+                    application_config_dir, application_data_dir, settings, logs_rca_download_password(), *runner_args)),
                     name='logs-rca-pipeline', daemon=True)
                 worker.start()
                 while worker.is_alive():

@@ -64,6 +64,20 @@ def _rows(task_repository: Any, dataset_id: int, kind: str, spec: dict[str, Any]
     frame = frame[frame[spec['status']].astype(str).str.strip().str.casefold().isin(spec['failed'])]
     if campaigns and 'Campaign' in frame.columns:
         frame = frame[frame['Campaign'].astype(str).str.casefold().isin(campaigns)]
+    return _uniform_times(frame)
+
+
+TIME_COLUMNS = ('Call_Start_Time', 'Call_End_Time', 'Test_Start_Time', 'Test_End_Time')
+
+
+def _uniform_times(frame: pd.DataFrame) -> pd.DataFrame:
+    """The times in one format (``YYYY-MM-DD HH:MM:SS.mmm``): the pipeline parses each column with the format of its
+    first value, so a time without milliseconds after one with them stopped the whole day."""
+    frame = frame.copy()
+    for name in TIME_COLUMNS:
+        if name in frame.columns:
+            values = pd.to_datetime(frame[name].astype('string').str.strip(), format='mixed', errors='coerce')
+            frame[name] = values.dt.strftime('%Y-%m-%d %H:%M:%S.%f').str[:-3].fillna('')
     return frame
 
 
