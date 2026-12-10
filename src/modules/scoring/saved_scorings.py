@@ -3829,6 +3829,15 @@ def _points_loss_rows(sources: list[dict[str, Any]], context_filters: dict[str, 
     return sum(int(source['metadata'].get('row_count') or 0) for source in read if str(source['metadata']['kind']) in kinds)
 
 
+def _points_loss_ticket(sources: list[dict[str, Any]], context_filters: dict[str, list[str]], kinds: list[str]) -> int:
+    """The place in the queue of the process drawing ``kinds``: the one planned for them by the methodology this thread
+    draws (see _complete_points_loss), used only once, or a new one. A map drawn campaign by campaign draws ``kinds``
+    once per campaign: each campaign after the first takes a place of its own (the planned one, already taken, would
+    never be free again)."""
+    planned = getattr(_points_loss_tickets, 'tickets', None) or {}
+    return planned.pop(tuple(kinds), None) or _points_loss_room.ticket(_points_loss_rows(sources, context_filters, kinds))
+
+
 def _points_loss_kind_groups(sources: list[dict[str, Any]]) -> list[list[str]]:
     """The CDR types of a methodology drawn together in a process: Data (most of the tests) apart from the others."""
     kinds = list(dict.fromkeys(str(source['metadata']['kind']) for source in sources))
@@ -3876,11 +3885,10 @@ def _draw_points_loss_parts_apart(repository: Repository, saved_scoring: dict[st
                    'registry_db_path': str(Path(registry).resolve()) if registry else '',
                    'saved_scoring': saved_scoring, 'sources': sources, 'configuration': configuration,
                    'context_filters': context_filters}
-        planned = getattr(_points_loss_tickets, 'tickets', None) or {}
         tasks = [{'kinds': kinds, 'result': Path(folder) / f'part-{index}.pickle', 'errors': Path(folder) / f'errors-{index}.txt',
                   'process': None, 'reader': None, 'slot': False, 'done': False, 'progress': 0.0,
                   'step': 'Reading the rows of the tests', 'error': None, 'at': None,
-                  'ticket': planned.get(tuple(kinds)) or _points_loss_room.ticket(_points_loss_rows(sources, context_filters, kinds))}
+                  'ticket': _points_loss_ticket(sources, context_filters, kinds)}
                  for index, kinds in enumerate(_points_loss_kind_groups(sources))]
         messages: queue.Queue = queue.Queue()
 

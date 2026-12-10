@@ -98,3 +98,21 @@ def test_a_selection_of_campaigns_draws_only_the_campaigns_it_lacks(tmp_path: Pa
     saved_scorings._points_loss_of(repository, saved_scoring, [dict(source) for source in sources], configuration,
                                    {'Campaign': ['2026-Q1', '2026-Q3']}, engine)
     assert drawn == []
+
+
+def test_each_campaign_of_a_map_drawn_by_methodology_takes_a_place_of_its_own_in_the_queue(monkeypatch):
+    """The place planned for the Data tests of a methodology (NSA vs SA: one thread per methodology) is used by its first
+    campaign only: the next campaign used to wait for ever for that place, already taken."""
+    room = saved_scorings._ProcessRoom(1)
+    monkeypatch.setattr(saved_scorings, '_points_loss_room', room)
+    monkeypatch.setattr(saved_scorings, '_points_loss_rows', lambda *_args: 10)
+    planned = {('data',): room.ticket(100)}
+    saved_scorings._points_loss_tickets.tickets = planned
+    try:
+        first = saved_scorings._points_loss_ticket([], {'Campaign': ['2026-Q1']}, ['data'])
+        assert room.take(first) and not planned
+        room.give_back()
+        second = saved_scorings._points_loss_ticket([], {'Campaign': ['2026-Q2']}, ['data'])
+        assert second != first and room.take(second)
+    finally:
+        saved_scorings._points_loss_tickets.tickets = None
