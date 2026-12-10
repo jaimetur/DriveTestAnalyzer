@@ -7,9 +7,13 @@ never wait for each other, and any process of the server (the web and its worker
 
 Connections come from a pool of this process (``connection()``), opened on first use; ``status()`` says whether it
 answers, for the pages and checks of the server. The address is never written to a log: it holds the password.
+
+The modules that keep data here use ``execute()`` (or ``available()`` and ``failed()``): a database that stops answering
+never stops the application, it is left alone for ``RETRY_SECONDS`` while they go on without it.
 """
 from __future__ import annotations
 
+import logging
 import os
 import time
 from contextlib import contextmanager
@@ -24,8 +28,18 @@ POOL_MAX_SIZE = 20
 POOL_TIMEOUT_SECONDS = 10.0
 CHECK_TIMEOUT_SECONDS = 3
 
+# A database that did not answer is left alone this long.
+RETRY_SECONDS = 30.0
+# How long a statement of execute() waits for a connection of the pool.
+CONNECTION_TIMEOUT_SECONDS = 2.0
+
+LOGGER = logging.getLogger(__name__)
+
 _pool: Any = None
 _pool_guard = Lock()
+_unavailable_until = 0.0
+_schemas_ready: set[str] = set()
+_schema_guard = Lock()
 
 
 def configured() -> bool:
@@ -58,6 +72,55 @@ def connection() -> Iterator[Any]:
         yield conn
 
 
+def available() -> bool:
+    """Whether the application has a PostgreSQL database that answered lately."""
+    return configured() and time.monotonic() >= _unavailable_until
+
+
+def failed(exc: BaseException, what: str) -> None:
+    """The database did not answer ``what``: it is left alone for RETRY_SECONDS."""
+    global _unavailable_until
+    _unavailable_until = time.monotonic() + RETRY_SECONDS
+    LOGGER.warning('%s: PostgreSQL did not answer (%s); retried in %s s.', what, type(exc).__name__, RETRY_SECONDS)
+
+
+def ensure_schema(name: str, statements: str) -> None:
+    """Create the tables of a module once per process (``statements``: CREATE ... IF NOT EXISTS, one process at a
+    time)."""
+    if name in _schemas_ready:
+        return
+    with _schema_guard:
+        if name in _schemas_ready:
+            return
+        with pool().connection(timeout=CONNECTION_TIMEOUT_SECONDS) as conn:
+            # (Two processes running CREATE ... IF NOT EXISTS at once may still clash.)
+            conn.execute('SELECT pg_advisory_xact_lock(hashtext(%s))', (f'drivetest-analyzer schema {name}',))
+            conn.execute(statements)
+        _schemas_ready.add(name)
+
+
+def execute(statement: str, parameters: Any = None, *, fetch: str = '', schema: tuple[str, str] | None = None,
+            what: str = 'PostgreSQL') -> Any:
+    """Run a statement in its own transaction once the tables of ``schema`` (its name and statements) exist: the row
+    (``fetch='one'``), the rows (``'all'``) or the number of rows. None when the database is not there or does not
+    answer (see failed): the caller goes on without it."""
+    if not available():
+        return None
+    try:
+        if schema is not None:
+            ensure_schema(*schema)
+        with pool().connection(timeout=CONNECTION_TIMEOUT_SECONDS) as conn:
+            cursor = conn.execute(statement, parameters)
+            if fetch == 'one':
+                return cursor.fetchone()
+            if fetch == 'all':
+                return cursor.fetchall()
+            return cursor.rowcount
+    except Exception as exc:  # noqa: BLE001 - the application goes on without it
+        failed(exc, what)
+        return None
+
+
 def status() -> dict[str, Any]:
     """Whether the database is configured and answers, its version and how long it took (no address: it holds a
     password)."""
@@ -77,8 +140,10 @@ def status() -> dict[str, Any]:
 
 def close() -> None:
     """Close the pool of this process (when the application stops)."""
-    global _pool
+    global _pool, _unavailable_until
     with _pool_guard:
+        _schemas_ready.clear()
+        _unavailable_until = 0.0
         if _pool is not None:
             try:
                 _pool.close()

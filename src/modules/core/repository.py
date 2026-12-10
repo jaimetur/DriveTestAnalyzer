@@ -26,6 +26,7 @@ from uuid import uuid4
 
 import pandas as pd
 
+from src.modules.core import app_event_inbox
 from src.modules.core.auth import hash_password
 from src.modules.cdr.column_names import (
     MAIN_CDR_FIELDS, OPERATOR_VENDOR_FIELD, VENDOR_FIELD, clean_column_name, column_identity, mapped_vendor_only_value,
@@ -6344,14 +6345,21 @@ class Repository:
             return dataset
 
     def add_log(self, username: str, action: str, details: str) -> None:
+        # (With PostgreSQL, through its inbox: it never waits for the workspace, see app_event_inbox.)
+        created_at, origin = local_now_iso(), current_app_event_origin()
+        if app_event_inbox.add(self.db_path, username, action, details, created_at, origin):
+            return
         with self.connection() as conn:
             conn.execute(
                 "INSERT INTO audit_logs (username, action, details, created_at, origin) VALUES (?, ?, ?, ?, ?)",
-                (username, action, details, local_now_iso(), current_app_event_origin()),
+                (username, action, details, created_at, origin),
             )
 
     def try_add_log(self, username: str, action: str, details: str, *, timeout_seconds: float = 0.25) -> bool:
-        """Write non-critical diagnostics without waiting behind a long-running writer."""
+        """Write non-critical diagnostics without waiting behind a long-running writer (with PostgreSQL, through its
+        inbox, which never waits for the workspace and loses nothing, see app_event_inbox)."""
+        if app_event_inbox.add(self.db_path, username, action, details, local_now_iso(), current_app_event_origin()):
+            return True
         try:
             with closing(sqlite3.connect(self.db_path, timeout=timeout_seconds)) as conn, conn:
                 conn.execute(f"PRAGMA busy_timeout = {max(1, int(timeout_seconds * 1000))}")
@@ -6504,9 +6512,15 @@ class Repository:
             """
         )
 
+    def flush_app_events(self, wait_seconds: float = app_event_inbox.READ_WAIT_SECONDS) -> int:
+        """Move into ``audit_logs`` the App Events of the workspace still in the PostgreSQL inbox (before they are read);
+        how many."""
+        return app_event_inbox.flush(self.db_path, wait_seconds)
+
     def list_logs(self, limit: int | None = APP_EVENTS_LIMIT, *, by_time: bool = False) -> list[sqlite3.Row]:
         """The App Events of the workspace, the newest first: by their id, or by their time (``by_time``), which also
         places the events imported from another workspace among the others."""
+        self.flush_app_events()
         order = 'julianday(created_at) DESC, id DESC' if by_time else 'id DESC'
         with self.connection() as conn:
             # (Its julianday orders the events by their time as the query does, also when App Events adds new ones.)
@@ -6520,6 +6534,7 @@ class Repository:
 
     def list_logs_after(self, last_id: int) -> list[sqlite3.Row]:
         """The App Events added after the event ``last_id`` (the newest first by time), with their julianday."""
+        self.flush_app_events()
         with self.connection() as conn:
             return list(conn.execute(
                 'SELECT id, username, action, details, created_at, origin, julianday(created_at) AS moment FROM audit_logs '
@@ -6527,6 +6542,7 @@ class Repository:
 
     def logs_signature(self) -> str:
         """A token that changes whenever an App Event is added, imported, edited or deleted (cheap to read)."""
+        self.flush_app_events()
         with self.connection() as conn:
             count, last_id, ids, sizes = conn.execute(
                 'SELECT COUNT(*), MAX(id), TOTAL(id), TOTAL(LENGTH(details)) FROM audit_logs').fetchone()
@@ -6545,6 +6561,7 @@ class Repository:
 
     def count_new_logs(self, events: Iterable[dict[str, Any]]) -> int:
         """How many App Events of a package ``merge_logs`` would add (without adding them)."""
+        self.flush_app_events()
         with self.connection() as conn:
             existing = {tuple(row) for row in conn.execute('SELECT username, action, details, created_at FROM audit_logs').fetchall()}
         return len({key for key in map(self._merged_log_key, events) if key and key not in existing})
@@ -6553,6 +6570,7 @@ class Repository:
         """Add the App Events of a package that the workspace does not have (the same user, action, details and time);
         returns how many were added. Nothing is replaced or deleted. Events of a process (such as ``import``) come in
         as ``system``'s, as the workspace keeps them."""
+        self.flush_app_events()
         added = 0
         with self.connection() as conn:
             existing = {tuple(row) for row in conn.execute('SELECT username, action, details, created_at FROM audit_logs').fetchall()}
@@ -6593,6 +6611,7 @@ class Repository:
             'export_word',
             'export_powerpoint',
         }
+        self.flush_app_events()
         with self.connection() as conn:
             rows = conn.execute(
                 "SELECT id, username, action, details, created_at FROM audit_logs ORDER BY id DESC LIMIT ?",

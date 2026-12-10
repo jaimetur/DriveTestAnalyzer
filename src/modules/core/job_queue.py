@@ -10,7 +10,7 @@ again with what each kind registered in ``RESUMERS``. A job taken over ``MAX_RES
 
 The other work already survives restarts in its own tables (the Saved Scorings, the Reporting runs, the CDRs being
 written), and without PostgreSQL (``DATABASE_URL``) nothing is recorded: every function here then does nothing. A
-database that stops answering never stops the application either: it is left alone for ``RETRY_SECONDS``.
+database that stops answering never stops the application either (see app_database.execute).
 """
 from __future__ import annotations
 
@@ -37,10 +37,6 @@ MAX_RESUMES = 3
 PROGRESS_SECONDS = 5.0
 # Ended jobs are kept this long, for troubleshooting.
 KEEP_ENDED_DAYS = 7
-# A database that did not answer is left alone this long.
-RETRY_SECONDS = 30.0
-# How long a write here waits for a connection of the pool.
-CONNECTION_TIMEOUT_SECONDS = 2.0
 
 ACTIVE_STATUSES = ('queued', 'running')
 
@@ -82,9 +78,6 @@ RESUMERS: dict[str, Callable[[dict[str, Any]], None]] = {}
 
 INSTANCE = f'{socket.gethostname()}/{os.getpid()}/{uuid.uuid4().hex[:12]}'
 
-_schema_ready = False
-_schema_guard = Lock()
-_unavailable_until = 0.0
 _progress_written: dict[tuple[str, str], float] = {}
 _progress_guard = Lock()
 _stop = Event()
@@ -98,42 +91,12 @@ class JobInterrupted(BaseException):
 
 def enabled() -> bool:
     """Whether jobs are recorded: the application has a PostgreSQL database that answered lately."""
-    return app_database.configured() and time.monotonic() >= _unavailable_until
+    return app_database.available()
 
 
 def _execute(statement: str, parameters: Any = None, *, fetch: str = '') -> Any:
-    """Run a statement in its own transaction (None when the database does not answer: it is then left alone for
-    RETRY_SECONDS, and the caller goes on without it)."""
-    global _unavailable_until
-    if not enabled():
-        return None
-    try:
-        _ensure_schema()
-        with app_database.pool().connection(timeout=CONNECTION_TIMEOUT_SECONDS) as connection:
-            cursor = connection.execute(statement, parameters)
-            if fetch == 'one':
-                return cursor.fetchone()
-            if fetch == 'all':
-                return cursor.fetchall()
-            return cursor.rowcount
-    except Exception as exc:  # noqa: BLE001 - the application goes on without it
-        _unavailable_until = time.monotonic() + RETRY_SECONDS
-        LOGGER.warning('Background jobs: PostgreSQL did not answer (%s); retried in %s s.', type(exc).__name__, RETRY_SECONDS)
-        return None
-
-
-def _ensure_schema() -> None:
-    global _schema_ready
-    if _schema_ready:
-        return
-    with _schema_guard:
-        if _schema_ready:
-            return
-        with app_database.pool().connection(timeout=CONNECTION_TIMEOUT_SECONDS) as connection:
-            # (One process at a time: CREATE ... IF NOT EXISTS of two at once may still clash.)
-            connection.execute("SELECT pg_advisory_xact_lock(hashtext('drivetest-analyzer background_jobs schema'))")
-            connection.execute(SCHEMA)
-        _schema_ready = True
+    """Run a statement in its own transaction (None without the database: the caller goes on without it)."""
+    return app_database.execute(statement, parameters, fetch=fetch, schema=('background_jobs', SCHEMA), what='Background jobs')
 
 
 def _columns(row: Any, cursor_columns: tuple[str, ...]) -> dict[str, Any]:

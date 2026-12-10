@@ -3771,6 +3771,9 @@ async def lifespan(_: FastAPI):
     # until the workspace is ready, instead of leaving the browser on a blank screen.
     STARTUP_READY.clear()
     job_queue.start(_record_resumed_jobs, ready=STARTUP_READY.is_set)
+    # With PostgreSQL, the App Events of the workspaces go through its inbox and are moved into them every 2 s.
+    from src.modules.core import app_event_inbox
+    app_event_inbox.start()
     preparation_thread = Thread(target=_prepare_active_workspace, args=(startup_started_at,), name='workspace-startup', daemon=True)
     preparation_thread.start()
     preparation_thread.join(timeout=STARTUP_GRACE_SECONDS)
@@ -3794,9 +3797,11 @@ async def lifespan(_: FastAPI):
     # (The jobs their workers were running end at once; the calculations are taken up again at the next start.)
     if TASK_PROCESSES is not None:
         TASK_PROCESSES.shutdown()
-    from src.modules.core import app_database, job_queue, shared_cache
+    from src.modules.core import app_database, app_event_inbox, job_queue, shared_cache
     # (Its jobs left queued or running are taken at once by the next start.)
     job_queue.stop()
+    # (The App Events still in the inbox go into their workspaces now; those of a busy one, at the next start.)
+    app_event_inbox.stop()
     app_database.close()
     shared_cache.close()
     with ACTIVE_DATASET_WORKERS_LOCK:
@@ -8224,6 +8229,9 @@ def _archive_database(
         return
     with tempfile.TemporaryDirectory(prefix='drivetest-analyzer-export-', dir=scratch_dir) as temporary_dir:
         snapshot = Path(temporary_dir) / 'snapshot.db'
+        # (Its App Events still in the PostgreSQL inbox go with it, see app_event_inbox.)
+        from src.modules.core import app_event_inbox
+        app_event_inbox.flush(database_path)
         with cdr_store.steady_copies(database_path) if copies_prefix else nullcontext():
             with closing(sqlite3.connect(database_path)) as source, source:
                 page_count = int(source.execute('PRAGMA page_count').fetchone()[0])
@@ -23162,6 +23170,12 @@ from src.modules.core.task_processes import FILL_TASKS as _FILL_TASKS  # noqa: E
 for _fill_task_name, _fill_module_name in _FILL_TASKS.items():
     importlib.import_module(_fill_module_name).FILL = _fill_in_worker(_fill_task_name, _fill_module_name)
 _scoring_impact_module.CALCULATE = _calculate_impact_job
+
+# With PostgreSQL, only the App Events of the workspaces go through its inbox (here and in the worker processes, which
+# import this module), see app_event_inbox.
+import src.modules.core.app_event_inbox as _app_event_inbox_module  # noqa: E402
+
+_app_event_inbox_module.WORKSPACE_DATABASES = lambda: [workspace.database_path for workspace in workspace_registry.list()]
 _saved_scorings_module.CALCULATION_CALLBACKS.add(_calculate_saved_scoring_job)
 
 
@@ -30154,6 +30168,9 @@ def admin_database_table(
         parsed_filters = json.loads(filters)
         if not isinstance(parsed_filters, dict):
             raise ValueError('Database filters must be an object.')
+        if table == 'audit_logs':
+            # (With the App Events still in the PostgreSQL inbox, see app_event_inbox.)
+            repository.flush_app_events()
         return JSONResponse(repository.database_table_page(table, offset=offset, limit=limit, filters=parsed_filters))
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

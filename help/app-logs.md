@@ -29,6 +29,8 @@ guide:app-logs.md
 
 App Logs is available to every signed-in user. App Events shows the audit entries of the active workspace: open a workspace in Workspace Management to review its events. Without an active workspace the App Events table is unavailable; the live Execution Log still shows the output of the running server process.
 
+With PostgreSQL (see [Deployment Configuration](configuration.md#runtime-settings)), recording an event never waits for the workspace, even while a long change of its CDRs runs: the events reach App Events within about 2 seconds, in their order, and none is lost while the workspace is busy.
+
 ## App Events
 
 Each event says who triggered it and where it ran:

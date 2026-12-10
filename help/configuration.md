@@ -38,6 +38,8 @@ DriveTest Analyzer separates application settings, storage roots and Docker depl
 | `SMTP_FROM`, `SMTP_FROM_NAME` | Default sender address and name of the emails. | Not set; `DriveTest Analyzer` |
 | `SMTP_MAX_ATTACHMENTS_MB` | Default limit for the total size of a [Reporting](reporting.md) email's attachments. | `20` |
 | `EMAIL_LINK_DAYS` | Default days the View Online and Download links of the [Reporting](reporting.md) emails work. | `60` |
+| `DATABASE_URL` | PostgreSQL database of the application (`postgresql://user:password@host:5432/database`), for many users at once. With it, the App Events of each workspace are written through it at once and moved into the workspace every 2 seconds, and the Route Comparisons, Methodology Impacts and GAP by Core Node a restart interrupted are queued again. Without it, or while it does not answer, everything stays in SQLite. | Not set |
+| `REDIS_URL` | Redis server shared by the processes of the application (`redis://host:6379/0`). It only keeps what can be worked out again. | Not set |
 
 Before version 0.6.0 the application was named Dashboard Analytic. Variables with the former `DASHBOARD_ANALYTIC_` prefix are still read when the matching `DRIVETEST_ANALYZER_` variable is not set, and export packages, JSON exports and backups created with the former name (format identifiers and backup files starting with `dashboard-analytic-`) are still imported and restored.
 
@@ -95,6 +97,9 @@ These values are consumed by Compose rather than by the Python application:
 | `CONTAINER_NAME` | Container name. |
 | `HOST_CONFIG_DIR` | Host directory mounted at `/app/config`. |
 | `HOST_DATA_DIR` | Host directory mounted at `/app/data`. |
+| `COMPOSE_PROFILES` | `postgres` starts the PostgreSQL (`db`) and Redis (`cache`) containers with the application, reachable only by it; then set `POSTGRES_PASSWORD`, `DATABASE_URL` and `REDIS_URL` too (see `docker/.env`). |
+| `POSTGRES_PASSWORD` | Password of the PostgreSQL database of the `db` container: long and random, also written in `DATABASE_URL`. |
+| `HOST_POSTGRES_DIR` | Host directory of the PostgreSQL data. |
 
 Production maps `${APP_PORT}:7278`; development maps `${APP_DEV_PORT}:7278`. The application inside the container always listens on `0.0.0.0:7278`. `APP_ASSETS_DIR=/app/assets` points to assets bundled in the image, so the standard Compose files persist only config and data.
 

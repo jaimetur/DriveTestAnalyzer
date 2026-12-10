@@ -17,9 +17,8 @@ needs_postgresql = pytest.mark.skipif(not DATABASE_URL, reason='No PostgreSQL se
 
 
 def _reset(monkeypatch):
+    # (Closing the pool also forgets the tables made and a database that did not answer.)
     app_database.close()
-    monkeypatch.setattr(job_queue, '_schema_ready', False)
-    monkeypatch.setattr(job_queue, '_unavailable_until', 0.0)
     monkeypatch.setattr(job_queue, '_progress_written', {})
 
 
@@ -59,7 +58,7 @@ def test_without_postgresql_nothing_is_recorded(monkeypatch):
 def test_a_database_that_does_not_answer_is_left_alone_without_stopping_the_caller(monkeypatch):
     monkeypatch.setenv(app_database.DATABASE_URL_ENV, 'postgresql://user:secret@127.0.0.1:1/missing?connect_timeout=1')
     _reset(monkeypatch)
-    monkeypatch.setattr(job_queue, 'CONNECTION_TIMEOUT_SECONDS', 0.5)
+    monkeypatch.setattr(app_database, 'CONNECTION_TIMEOUT_SECONDS', 0.5)
     try:
         assert job_queue.track('kind', 'key', {}) is False
         assert not job_queue.enabled()

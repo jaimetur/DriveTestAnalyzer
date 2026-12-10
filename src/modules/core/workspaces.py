@@ -10,6 +10,7 @@ from typing import Callable
 from uuid import uuid4
 
 from src.modules.cdr import cdr_store
+from src.modules.core import app_event_inbox
 
 
 @dataclass(frozen=True, slots=True)
@@ -462,6 +463,8 @@ class WorkspaceRegistry:
             else:
                 duplicate.output_dir.mkdir(parents=True, exist_ok=True)
             duplicate.database_path.parent.mkdir(parents=True, exist_ok=True)
+            # (Its App Events still in the PostgreSQL inbox go with it, see app_event_inbox.)
+            app_event_inbox.flush(source.database_path)
             # The columnar copies of its CDRs, as they are when its database is copied (see cdr_store.snapshot_copies).
             with cdr_store.steady_copies(source.database_path):
                 with closing(sqlite3.connect(source.database_path)) as source_conn, source_conn, closing(sqlite3.connect(duplicate.database_path)) as duplicate_conn, duplicate_conn:

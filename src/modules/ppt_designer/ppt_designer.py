@@ -268,6 +268,7 @@ def save_design_order(task_repository, design_ids, existing) -> list[str]:
 def design_updates_from_events(task_repository) -> dict[str, dict[str, str]]:
     """Who last changed each PPT Design as the App Events tell, for the Designs changed before it was kept."""
     marks = ', '.join('?' for _ in DESIGN_UPDATE_EVENTS)
+    task_repository.flush_app_events()
     with task_repository.connection() as connection:
         rows = connection.execute(f'SELECT username, details, created_at FROM audit_logs WHERE action IN ({marks}) ORDER BY id',
                                   DESIGN_UPDATE_EVENTS).fetchall()
