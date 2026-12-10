@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import itertools
 import importlib
 import json
@@ -18131,9 +18132,65 @@ def _global_background_tasks(user: SessionUser, accessible_ids: set[str]) -> lis
     return tasks
 
 
+# The tasks of a workspace, worked out at most once a second for every user and page asking for them (ticket #244: each
+# open page asked every 2 s while work ran, and each answer worked them out again for every workspace it shows).
+# (The tests ask for them right after each change: DTA_BACKGROUND_TASKS_CACHE_SECONDS=0.)
+BACKGROUND_TASKS_CACHE_SECONDS = float(os.environ.get('DTA_BACKGROUND_TASKS_CACHE_SECONDS') or 1.0)
+_background_tasks_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+_background_tasks_cache_lock = Lock()
+
+
+def _shared_workspace_background_tasks(workspace: Workspace) -> list[dict[str, Any]]:
+    now = monotonic()
+    with _background_tasks_cache_lock:
+        cached = _background_tasks_cache.get(workspace.id)
+        if cached is not None and now - cached[0] < BACKGROUND_TASKS_CACHE_SECONDS:
+            return copy.deepcopy(cached[1])
+    tasks = _workspace_background_tasks(workspace)
+    with _background_tasks_cache_lock:
+        _background_tasks_cache[workspace.id] = (monotonic(), tasks)
+    return copy.deepcopy(tasks)
+
+
 @app.get('/api/background-tasks')
 def background_tasks_status(user: SessionUser = Depends(current_user)) -> JSONResponse:
     """Aggregate running work across accessible workspaces for the global UI."""
+    return JSONResponse(background_tasks_payload(user), headers={'Cache-Control': 'no-store'})
+
+
+# The open pages hear of the background tasks through one stream each (Server-Sent Events), sent only when what they
+# show changes, instead of asking every 2 s (ticket #244); they ask as before when a stream cannot be opened.
+BACKGROUND_TASKS_STREAM_SECONDS = 1.0
+BACKGROUND_TASKS_STREAM_KEEPALIVE_SECONDS = 15.0
+# A stream ends after this long (the page opens another one at once), so a user whose session ended stops hearing.
+BACKGROUND_TASKS_STREAM_MAX_SECONDS = 600.0
+
+
+@app.get('/api/background-tasks/stream')
+async def background_tasks_stream(request: Request, user: SessionUser = Depends(current_user)) -> StreamingResponse:
+    """The background tasks the user sees, as Server-Sent Events: the first state at once, then each change."""
+    async def events():
+        sent, last_write, started = None, monotonic(), monotonic()
+        # (A pause the browser waits before opening the stream again, in milliseconds.)
+        yield 'retry: 2000\n\n'
+        while not APP_SHUTTING_DOWN.is_set() and monotonic() - started < BACKGROUND_TASKS_STREAM_MAX_SECONDS:
+            if await request.is_disconnected():
+                return
+            payload = json.dumps(jsonable_encoder(await run_in_threadpool(background_tasks_payload, user)),
+                                 ensure_ascii=False, separators=(',', ':'))
+            if payload != sent:
+                sent, last_write = payload, monotonic()
+                yield f'data: {payload}\n\n'
+            elif monotonic() - last_write >= BACKGROUND_TASKS_STREAM_KEEPALIVE_SECONDS:
+                last_write = monotonic()
+                yield ': keepalive\n\n'
+            await asyncio.sleep(BACKGROUND_TASKS_STREAM_SECONDS)
+    return StreamingResponse(events(), media_type='text/event-stream',
+                             headers={'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'})
+
+
+def background_tasks_payload(user: SessionUser) -> dict[str, Any]:
+    """The running work of the workspaces the user can open, for the global UI."""
     workspaces = accessible_workspaces(user)
     if user.role in {'admin', 'super-admin'}:
         known_ids = {workspace.id for workspace in workspaces}
@@ -18144,7 +18201,7 @@ def background_tasks_status(user: SessionUser = Depends(current_user)) -> JSONRe
     accessible_ids = {workspace.id for workspace in workspaces}
     grouped: dict[str, dict[str, Any]] = {}
     for workspace in workspaces:
-        workspace_tasks = _workspace_background_tasks(workspace)
+        workspace_tasks = _shared_workspace_background_tasks(workspace)
         if workspace_tasks:
             grouped[workspace.id] = {
                 'workspace_id': workspace.id,
@@ -18252,10 +18309,10 @@ def background_tasks_status(user: SessionUser = Depends(current_user)) -> JSONRe
         group['tasks'].append(task)
 
     groups = sorted(grouped.values(), key=lambda group: (not group['is_active'], str(group['workspace_name']).casefold()))
-    return JSONResponse({
+    return {
         'active_workspace_id': active_workspace.id if active_workspace else None,
         'groups': groups,
-    }, headers={'Cache-Control': 'no-store'})
+    }
 
 
 @app.post('/api/background-tasks/{workspace_id}/stop')

@@ -11609,3 +11609,38 @@ def test_admin_holds_email_delivery(client):
     assert 'id="smart-orchestrator" data-smart-orchestrator' in config and 'id="radiologs-rca"' in config
     assert 'id="email-delivery"' not in client.get('/application-config').text
     assert 'id="email-delivery"' not in client.get('/super-admin').text
+
+
+def test_the_background_tasks_reach_the_page_through_a_stream_of_server_sent_events(client, monkeypatch) -> None:
+    """Ticket #244: each open page hears of the background tasks through one stream, sent when they change, instead of
+    asking every 2 s; the stream ends after a while (the page opens another) and needs a session."""
+    import json as json_module
+
+    import src.DriveTestAnalyzer as app_module
+
+    assert client.get('/api/background-tasks/stream').status_code == 401
+    login(client)
+    monkeypatch.setattr(app_module, 'BACKGROUND_TASKS_STREAM_SECONDS', 0.05)
+    monkeypatch.setattr(app_module, 'BACKGROUND_TASKS_STREAM_MAX_SECONDS', 0.5)
+    with client.stream('GET', '/api/background-tasks/stream') as response:
+        assert response.status_code == 200 and response.headers['content-type'].startswith('text/event-stream')
+        lines = [line for line in response.iter_lines() if line]
+    assert lines[0] == 'retry: 2000'
+    events = [json_module.loads(line[len('data: '):]) for line in lines if line.startswith('data: ')]
+    # The first state at once, and nothing more while nothing changes.
+    assert len(events) == 1
+    assert events[0] == client.get('/api/background-tasks').json()
+
+
+def test_the_tasks_of_a_workspace_are_worked_out_once_for_every_page_asking_within_a_second(client, monkeypatch) -> None:
+    import src.DriveTestAnalyzer as app_module
+
+    login(client)
+    calls = []
+    original = app_module._workspace_background_tasks
+    monkeypatch.setattr(app_module, '_workspace_background_tasks', lambda workspace: calls.append(workspace.id) or original(workspace))
+    monkeypatch.setattr(app_module, 'BACKGROUND_TASKS_CACHE_SECONDS', 60.0)
+    app_module._background_tasks_cache.clear()
+    for _page in range(5):
+        assert client.get('/api/background-tasks').status_code == 200
+    assert calls and len(calls) == len(set(calls))

@@ -13610,15 +13610,7 @@ if (queueNode) {
         return;
       }
       if (!response.ok) return;
-      const payload = await response.json();
-      if (payload.authenticated === false) {
-        pollingStopped = true;
-        if (pollingInterval !== null) window.clearInterval(pollingInterval);
-        return;
-      }
-      serverGroups = Array.isArray(payload.groups) ? payload.groups : [];
-      retainCompletedServerTasks(serverGroups);
-      render(mergedGroups());
+      showPayload(await response.json());
     } catch (_error) {
       // A transient polling failure must not interfere with the current page.
     } finally {
@@ -13626,19 +13618,63 @@ if (queueNode) {
     }
   };
 
-  // Every 2 s while tasks run; less often while nothing runs or the tab is hidden, so idle pages barely load the server.
+  function showPayload(payload) {
+    if (payload.authenticated === false) {
+      pollingStopped = true;
+      if (pollingInterval !== null) window.clearInterval(pollingInterval);
+      closeStream();
+      return;
+    }
+    serverGroups = Array.isArray(payload.groups) ? payload.groups : [];
+    retainCompletedServerTasks(serverGroups);
+    render(mergedGroups());
+  }
+
+  // While the page is shown, the server sends the tasks through one stream (Server-Sent Events) each time they change
+  // (ticket #244). Without it (a browser or network that cannot keep it open), every 2 s while tasks run, less often
+  // while nothing runs or the tab is hidden, so idle pages barely load the server.
+  let stream = null;
+  let streamFailures = 0;
+  function closeStream() {
+    if (stream) stream.close();
+    stream = null;
+  }
+  const openStream = () => {
+    if (stream || pollingStopped || document.hidden || typeof window.EventSource !== 'function' || streamFailures >= 3) return;
+    stream = new window.EventSource('/api/background-tasks/stream');
+    stream.onmessage = (event) => {
+      streamFailures = 0;
+      try { showPayload(JSON.parse(event.data)); } catch (_error) { /* A broken message waits for the next one. */ }
+    };
+    stream.onerror = () => {
+      // (The browser opens it again by itself; refused, or failing again and again, the page asks instead.)
+      streamFailures += 1;
+      if (!stream || stream.readyState === window.EventSource.CLOSED || streamFailures >= 3) {
+        closeStream();
+        schedulePoll();
+      }
+    };
+  };
   let pollingTimer = null;
   const nextPollDelay = () => (document.hidden ? 30000 : (serverGroups.length || transientTasks.size ? 2000 : 8000));
-  const schedulePoll = () => {
+  function schedulePoll() {
     window.clearTimeout(pollingTimer);
-    if (pollingStopped) return;
+    if (pollingStopped || stream) return;
     pollingTimer = window.setTimeout(() => { poll().finally(schedulePoll); }, nextPollDelay());
-  };
-  const pollNow = () => { poll().finally(schedulePoll); };
+  }
+  const pollNow = () => { poll().finally(() => { openStream(); schedulePoll(); }); };
   pollNow();
   window.addEventListener('drivetest-analyzer:refresh-background-tasks', pollNow);
   window.addEventListener('focus', pollNow);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) pollNow(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      // (A hidden page keeps no stream open: it asks every 30 s.)
+      closeStream();
+      schedulePoll();
+    } else {
+      pollNow();
+    }
+  });
 })();
 
 /* Searchable timezone picker for application configuration. */

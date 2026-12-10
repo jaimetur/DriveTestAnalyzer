@@ -163,7 +163,7 @@ A super-admin is told on any page, in the same style as an incoming transfer, of
 
 ## Floating background-task cards
 
-Every signed-in page polls background work (every 2 seconds while work runs, 8 seconds otherwise, 30 seconds in a hidden tab) and shows a floating card per task until it finishes.
+Every signed-in page shows a floating card per background task until it finishes. While the page is shown, the server sends the tasks through one open connection (Server-Sent Events) each time they change, and the page asks for nothing. A hidden tab, or a browser or network that cannot keep the connection open, asks instead: every 2 seconds while work runs, every 8 seconds otherwise, and every 30 seconds in a hidden tab.
 
 - **Where:** work of the open workspace at the lower right; work of other accessible workspaces in differently coloured lower-left cards, grouped by workspace name. Changing the active workspace moves each running task to its side.
 - **Each card** shows the task, its current stage and its progress when the job reports one, and keeps its expanded or minimized state (**−** / **+**) across modules and reloads. Except on phones, drag it by its header to move it (the browser remembers where); its button with four corners puts it back.
