@@ -15,12 +15,14 @@ from __future__ import annotations
 import json
 import math
 import threading
+from pathlib import Path
 from typing import Any, Callable
 
 import numpy as np
 import pandas as pd
 
 from src.modules.cdr.cdr_auto_selection import campaign_identity
+from src.modules.core import job_queue
 from src.modules.cdr.cdr_field_profiles import workspace_field_profile
 from src.modules.cdr.column_names import campaign_sort_key, resolve_column_name
 from src.modules.cdr.nr_mode import NSA_VS_SA, normalize_scoring_nr_mode, nr_mode_label
@@ -68,6 +70,8 @@ def normalize_route_options(raw: Any, *, only_changed: bool = False) -> dict[str
         options[key] = min(high, max(low, value))
     return {key: value for key, value in options.items() if value != ROUTE_OPTIONS[key][0]} if only_changed else options
 KEPT_JOBS = 20
+# Its kind in the jobs kept in PostgreSQL (job_queue), resumed after a restart.
+JOB_KIND = 'scoring.route_comparison'
 
 _guard = threading.Lock()
 _jobs: dict[str, dict[str, Any]] = {}
@@ -75,6 +79,11 @@ _jobs: dict[str, dict[str, Any]] = {}
 
 def _job_key(repository: Any, key: str) -> str:
     return f'{repository.db_path}:{key}'
+
+
+def _durable_key(repository: Any, key: str) -> str:
+    """The key of a comparison among the jobs kept in PostgreSQL (job_queue): its workspace and its own key."""
+    return f'{Path(repository.db_path).resolve()}:{key}'
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -551,6 +560,10 @@ def queue_route(repository: Any, prepared: dict[str, Any], submit: Callable[...,
         for old in list(_jobs)[:-KEPT_JOBS]:
             if _jobs[old]['status'] not in ('queued', 'processing'):
                 _jobs.pop(old)
+    # (Recorded in PostgreSQL when the application has it: a restart then queues it again, see job_queue.)
+    database = str(Path(repository.db_path).resolve())
+    job_queue.track(JOB_KIND, _durable_key(repository, prepared['key']),
+                    {'db_path': database, 'prepared': prepared, 'username': username}, workspace=database, requested_by=username)
     submit(run_route, repository, prepared, username)
     return True
 
@@ -565,12 +578,15 @@ def details(prepared: dict[str, Any]) -> dict[str, Any]:
 def run_route(repository: Any, prepared: dict[str, Any], username: str) -> None:
     """Calculate a comparison and keep it, or its error, with an App Event."""
     job_key = _job_key(repository, prepared['key'])
+    durable_key = _durable_key(repository, prepared['key'])
 
     def update(progress: int, message: str) -> None:
         with _guard:
             job = _jobs.get(job_key)
             if job is not None:
                 job.update(status='processing', progress=int(progress), message=message)
+        job_queue.progressed(JOB_KIND, durable_key, progress, message)
+    job_queue.started(JOB_KIND, durable_key)
     try:
         update(2, 'Starting')
         route = (CALCULATE or calculate_route)(repository, prepared, update)
@@ -578,10 +594,12 @@ def run_route(repository: Any, prepared: dict[str, Any], username: str) -> None:
     except Exception as exc:  # The section shows why, and the user can try again.
         with _guard:
             _jobs[job_key] = {'status': 'failed', 'progress': 0, 'message': '', 'error': str(exc) or type(exc).__name__}
+        job_queue.ended(JOB_KIND, durable_key, str(exc) or type(exc).__name__)
         repository.try_add_log(username, 'scoring_route_comparison_failed', json.dumps({**details(prepared), 'error': str(exc)}, default=str))
         return
     with _guard:
         _jobs[job_key] = {'status': 'completed', 'progress': 100, 'message': '', 'error': '', 'route': route}
+    job_queue.ended(JOB_KIND, durable_key)
     repository.try_add_log(username, 'scoring_route_comparison_calculated', json.dumps(
         {**details(prepared), 'operators': [item['operator'] for item in route['operators']]}, default=str))
 

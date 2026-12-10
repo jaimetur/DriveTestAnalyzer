@@ -3715,6 +3715,11 @@ async def lifespan(_: FastAPI):
     # Whether the deployment gives the application its PostgreSQL database and Redis (phase 2, ticket #244), said in App
     # Events (checked in the background: an unreachable one takes a few seconds to tell).
     submit_background_task(_record_shared_services)
+    # With PostgreSQL, the calculations queued only in memory are recorded there, and those a restart interrupted are
+    # queued again once the active workspace is ready (see job_queue).
+    from src.modules.core import job_queue
+    job_queue.RESUMERS.update({'scoring.route_comparison': _resume_route_job, 'scoring.methodology_impact': _resume_impact_job,
+                               CORE_NODES_JOB_KIND: _resume_core_nodes_job})
     # The worker processes of the heavy background jobs (one starts now, warm; see task_processes).
     if not TASK_WORKERS_IN_PROCESS and not RUNNING_IN_TASK_WORKER:
         TASK_PROCESSES = TaskProcessPool(
@@ -3765,6 +3770,7 @@ async def lifespan(_: FastAPI):
     # The server starts answering after a short grace period and shows a preparing page
     # until the workspace is ready, instead of leaving the browser on a blank screen.
     STARTUP_READY.clear()
+    job_queue.start(_record_resumed_jobs, ready=STARTUP_READY.is_set)
     preparation_thread = Thread(target=_prepare_active_workspace, args=(startup_started_at,), name='workspace-startup', daemon=True)
     preparation_thread.start()
     preparation_thread.join(timeout=STARTUP_GRACE_SECONDS)
@@ -3788,7 +3794,9 @@ async def lifespan(_: FastAPI):
     # (The jobs their workers were running end at once; the calculations are taken up again at the next start.)
     if TASK_PROCESSES is not None:
         TASK_PROCESSES.shutdown()
-    from src.modules.core import app_database, shared_cache
+    from src.modules.core import app_database, job_queue, shared_cache
+    # (Its jobs left queued or running are taken at once by the next start.)
+    job_queue.stop()
     app_database.close()
     shared_cache.close()
     with ACTIVE_DATASET_WORKERS_LOCK:
@@ -22323,6 +22331,19 @@ def _apply_task_followups(task_repository: Repository, followups: list[dict[str,
                 {'followup': item, 'error': f'{type(exc).__name__}: {exc}'}, ensure_ascii=False, default=str))
 
 
+@contextmanager
+def _interrupted_when_stopping():
+    """A job of a worker process cut by the server stopping is neither done nor failed: its record in PostgreSQL is
+    left as it was, and the next start queues it again (job_queue)."""
+    from src.modules.core.job_queue import JobInterrupted
+    try:
+        yield
+    except TaskStopped as exc:
+        if APP_SHUTTING_DOWN.is_set():
+            raise JobInterrupted(str(exc)) from None
+        raise
+
+
 def _calculate_saved_scoring_job(task_repository: Repository, filter_id: int,
                                  submit_points_loss: Callable[[Callable[[], None]], Any] | None = None,
                                  work_waiting: Callable[[], bool] | None = None, defer_points_loss: bool = False) -> Any:
@@ -22354,7 +22375,9 @@ def _refresh_core_nodes_job(task_repository: Repository, filter_id: int) -> bool
     from src.modules.scoring.saved_scorings import core_nodes_running, refresh_core_nodes
     if not task_workers_enabled():
         return refresh_core_nodes(task_repository, filter_id)
-    with core_nodes_running(task_repository, filter_id):
+    from src.modules.core import job_queue
+    job_queue.started(CORE_NODES_JOB_KIND, f'{task_repository.db_path.resolve()}:{int(filter_id)}')
+    with core_nodes_running(task_repository, filter_id), _interrupted_when_stopping():
         return bool(_run_in_task_worker(task_repository, 'saved_scoring.core_nodes', {
             'db_path': str(task_repository.db_path.resolve()), 'filter_id': int(filter_id)}))
 
@@ -22365,8 +22388,9 @@ def _calculate_route_job(task_repository: Repository, prepared: dict[str, Any],
     from src.modules.scoring.scoring_route_comparison import calculate_route
     if not task_workers_enabled():
         return calculate_route(task_repository, prepared, report)
-    return _run_in_task_worker(task_repository, 'scoring.route_comparison', {
-        'db_path': str(Path(task_repository.db_path).resolve()), 'prepared': prepared}, on_progress=report, log_failure=False)
+    with _interrupted_when_stopping():
+        return _run_in_task_worker(task_repository, 'scoring.route_comparison', {
+            'db_path': str(Path(task_repository.db_path).resolve()), 'prepared': prepared}, on_progress=report, log_failure=False)
 
 
 def _calculate_impact_job(task_repository: Repository, prepared: dict[str, Any],
@@ -22377,8 +22401,9 @@ def _calculate_impact_job(task_repository: Repository, prepared: dict[str, Any],
     runs = prepared.get('runs') or {}
     if not task_workers_enabled() or runs.get('after') is runs.get('before'):
         return calculate_impact(task_repository, prepared, report)
-    return _run_in_task_worker(task_repository, 'scoring.methodology_impact', {
-        'db_path': str(Path(task_repository.db_path).resolve()), 'prepared': prepared}, on_progress=report, log_failure=False)
+    with _interrupted_when_stopping():
+        return _run_in_task_worker(task_repository, 'scoring.methodology_impact', {
+            'db_path': str(Path(task_repository.db_path).resolve()), 'prepared': prepared}, on_progress=report, log_failure=False)
 
 
 def _sync_history_job(task_repository: Repository, progress: Callable[[int, int, str], None] | None = None) -> dict[str, Any]:
@@ -22406,6 +22431,51 @@ def _fill_in_worker(task: str, module_name: str) -> Callable[..., int]:
         except TaskStopped:
             return -1
     return fill
+
+
+def _job_workspace(payload: dict[str, Any]) -> Repository:
+    """The workspace of a job kept in PostgreSQL (job_queue), by its database."""
+    database = Path(str(payload.get('db_path') or ''))
+    if not database.is_file():
+        raise FileNotFoundError('Its workspace no longer exists.')
+    if database.resolve() == repository.db_path.resolve():
+        return repository
+    return Repository(database.resolve(), global_db_path=repository.global_db_path,
+                      workspace_registry_db_path=workspace_registry.registry_path)
+
+
+def _resume_route_job(job: dict[str, Any]) -> None:
+    from src.modules.scoring.scoring_route_comparison import queue_route
+    target, payload = _job_workspace(job['payload']), job['payload']
+    queue_route(target, payload['prepared'], lambda callback, *args: _submit_workspace_job(
+        target, callback, *args, phase=4, read_only=True), str(payload.get('username') or 'system'))
+
+
+def _resume_impact_job(job: dict[str, Any]) -> None:
+    from src.modules.scoring.scoring_impact import queue_impact
+    target, payload = _job_workspace(job['payload']), job['payload']
+    queue_impact(target, payload['prepared'], lambda callback, *args: _submit_workspace_job(
+        target, callback, *args, phase=4, read_only=True), str(payload.get('username') or 'system'))
+
+
+def _resume_core_nodes_job(job: dict[str, Any]) -> None:
+    payload = job['payload']
+    _queue_core_nodes(_job_workspace(payload), int(payload['filter_id']), str(payload.get('username') or 'system'))
+
+
+def _record_resumed_jobs(resumed: list[dict[str, Any]], not_resumed: list[dict[str, Any]]) -> None:
+    """Say in App Events which jobs a restart interrupted were queued again, and which were not (and why)."""
+    def item(job: dict[str, Any]) -> dict[str, Any]:
+        payload = job.get('payload') or {}
+        return {'job': job['kind'], 'workspace': Path(str(job.get('workspace') or '')).parent.name,
+                'requested_by': job.get('requested_by') or '', 'restarts': int(job.get('resumes') or 0),
+                **({'saved_scoring_id': payload['filter_id']} if 'filter_id' in payload else {}),
+                **({'saved_scoring_id': payload['prepared'].get('saved_scoring_id')}
+                   if isinstance(payload.get('prepared'), dict) and payload['prepared'].get('saved_scoring_id') else {}),
+                **({'error': job['error']} if job.get('error') else {})}
+    repository.try_add_log('system', 'background_jobs_resumed', json.dumps(
+        {'resumed': [item(job) for job in resumed], 'not_resumed': [item(job) for job in not_resumed]},
+        ensure_ascii=False, default=str))
 
 
 def _resume_interrupted_saved_scorings(task_repository: Repository, filter_ids: list[int]) -> None:
@@ -23028,21 +23098,32 @@ def deploy_readiness(request: Request, drain_minutes: int = Query(0, ge=0, le=18
                          'checked_at': datetime.now().isoformat(timespec='seconds')})
 
 
+# The kind of the GAP by core node in the jobs kept in PostgreSQL (job_queue), resumed after a restart.
+CORE_NODES_JOB_KIND = 'saved_scoring.core_nodes'
+
+
 def _queue_core_nodes(task_repository: Repository, filter_id: int, username: str = 'system') -> None:
     """Calculate the GAP by core node of a Saved Scoring in the background, among the Saved Scorings waiting (its
     scoring is ready without it) and before the Points Lost Maps, which give way to it, and say in App Events how it
     went. A calculation (it never waits for the work changing the CDRs); asked by a user, or of the Saved Scoring being
     looked at, it takes the slots kept for the users."""
+    from src.modules.core import job_queue
     from src.modules.scoring.saved_scorings import queue_core_nodes
+    database = str(task_repository.db_path.resolve())
+    durable_key = f'{database}:{int(filter_id)}'
 
     def done(finished: bool, seconds: float, error: str) -> None:
+        job_queue.ended(CORE_NODES_JOB_KIND, durable_key, error)
         if error:
             task_repository.try_add_log(username, 'scoring_core_nodes_failed', json.dumps(
                 {'saved_scoring_id': filter_id, 'error': error, 'seconds_taken': seconds}, ensure_ascii=False))
         else:
             task_repository.try_add_log(username, 'scoring_core_nodes_calculated', json.dumps(
                 {'saved_scoring_id': filter_id, 'done': finished, 'seconds_taken': seconds}, ensure_ascii=False))
-    interactive = username != 'system' or SELECTED_SAVED_SCORINGS.get(str(task_repository.db_path.resolve())) == int(filter_id)
+    interactive = username != 'system' or SELECTED_SAVED_SCORINGS.get(database) == int(filter_id)
+    # (Recorded in PostgreSQL when the application has it: a restart then queues it again, see job_queue.)
+    job_queue.track(CORE_NODES_JOB_KIND, durable_key, {'db_path': database, 'filter_id': int(filter_id), 'username': username},
+                    workspace=database, requested_by=username)
     queue_core_nodes(task_repository, filter_id, lambda repository, run: _submit_workspace_job(
         repository, run, phase=4, read_only=True, interactive=interactive), done)
 

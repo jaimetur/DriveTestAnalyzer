@@ -21,6 +21,7 @@ from typing import Any, Callable, Iterable
 from src.modules.scoring import scoring as engine
 from src.modules.scoring import scoring_cache
 from src.modules.cdr.cdr_auto_selection import campaign_identity, is_flex_campaign
+from src.modules.core import job_queue
 from src.modules.cdr.column_names import campaign_sort_key, compact_campaign_value
 from src.modules.cdr.nr_mode import NSA_VS_SA, SAME_OPERATOR_NSA, normalize_scoring_nr_mode, nr_mode_label
 from src.modules.network import postal_areas
@@ -46,6 +47,8 @@ AREA_LEVELS = ('Region', 'Cluster', 'City')
 COMBINED = 'Combined'
 COMBINED_LABEL = 'All Environments'
 KEPT_JOBS = 24
+# Its kind in the jobs kept in PostgreSQL (job_queue), resumed after a restart.
+JOB_KIND = 'scoring.methodology_impact'
 # Values that differ by less than this are the same.
 _SAME = 1e-6
 _DIGITS = 4
@@ -940,6 +943,11 @@ def _job_key(repository: Any, key: str) -> tuple[str, str]:
     return str(getattr(repository, 'db_path', '')), key
 
 
+def _durable_key(repository: Any, key: str) -> str:
+    """The key of a comparison among the jobs kept in PostgreSQL (job_queue): its workspace and its own key."""
+    return f'{Path(repository.db_path).resolve()}:{key}'
+
+
 def impact_state(repository: Any, prepared: dict[str, Any]) -> dict[str, Any] | None:
     """The state of a comparison: completed with its panels, waiting or being calculated, failed, or None if it never ran."""
     return state_of(repository, prepared['key'])
@@ -978,6 +986,10 @@ def queue_impact(repository: Any, prepared: dict[str, Any], submit: Callable[...
         for old in list(_jobs)[:-KEPT_JOBS]:
             if _jobs[old]['status'] not in ('queued', 'processing'):
                 _jobs.pop(old)
+    # (Recorded in PostgreSQL when the application has it: a restart then queues it again, see job_queue.)
+    database = str(Path(repository.db_path).resolve())
+    job_queue.track(JOB_KIND, _durable_key(repository, prepared['key']),
+                    {'db_path': database, 'prepared': prepared, 'username': username}, workspace=database, requested_by=username)
     submit(run_impact, repository, prepared, username)
     return True
 
@@ -993,12 +1005,15 @@ def _details(prepared: dict[str, Any]) -> dict[str, Any]:
 def run_impact(repository: Any, prepared: dict[str, Any], username: str) -> None:
     """Calculate a comparison and keep it, or its error, with an App Event."""
     job_key = _job_key(repository, prepared['key'])
+    durable_key = _durable_key(repository, prepared['key'])
 
     def update(progress: int, message: str) -> None:
         with _guard:
             job = _jobs.get(job_key)
             if job is not None:
                 job.update(status='processing', progress=int(progress), message=message)
+        job_queue.progressed(JOB_KIND, durable_key, progress, message)
+    job_queue.started(JOB_KIND, durable_key)
     try:
         update(2, 'Starting')
         impact = (CALCULATE or calculate_impact)(repository, prepared, update)
@@ -1009,8 +1024,10 @@ def run_impact(repository: Any, prepared: dict[str, Any], username: str) -> None
     except Exception as exc:  # The tab shows why, and the user can try again.
         with _guard:
             _jobs[job_key] = {'status': 'failed', 'progress': 0, 'message': '', 'error': str(exc) or type(exc).__name__}
+        job_queue.ended(JOB_KIND, durable_key, str(exc) or type(exc).__name__)
         repository.try_add_log(username, 'scoring_methodology_impact_failed', json.dumps({**_details(prepared), 'error': str(exc)}, default=str))
         return
     with _guard:
         _jobs[job_key] = {'status': 'completed', 'progress': 100, 'message': '', 'error': '', 'impact': impact}
+    job_queue.ended(JOB_KIND, durable_key)
     repository.try_add_log(username, 'scoring_methodology_impact_calculated', json.dumps(_details(prepared), default=str))

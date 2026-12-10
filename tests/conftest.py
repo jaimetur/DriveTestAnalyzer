@@ -30,6 +30,10 @@ os.environ['DTA_POINTS_LOSS_IN_PROCESS'] = '1'
 os.environ['DTA_DATASET_WORKER_IN_PROCESS'] = '1'
 # The heavy background jobs run in this process too, not in worker processes (task_processes has tests of its own).
 os.environ['DTA_TASK_WORKERS_IN_PROCESS'] = '1'
+# The tests never reach the PostgreSQL database or Redis of a deployment (tests/core/test_shared_services.py and
+# tests/core/test_job_queue.py use the test servers given with DTA_TEST_DATABASE_URL and DTA_TEST_REDIS_URL).
+os.environ.pop('DATABASE_URL', None)
+os.environ.pop('REDIS_URL', None)
 # The tests build the result of a Saved Scoring as served here too (tests/scoring/test_scoring_api.py builds one apart).
 os.environ['DTA_SCORING_RESULT_IN_PROCESS'] = '1'
 # The passwords of the tests are hashed with the least work scrypt allows: the application spends a tenth of a second
