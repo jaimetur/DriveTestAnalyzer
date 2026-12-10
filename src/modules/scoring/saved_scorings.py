@@ -2675,7 +2675,7 @@ def _trend_area_summary(repository: Repository, saved_scoring: dict[str, Any], t
             'operator_groups': repository.list_operator_mapping_groups(),
             **({'nr_mode_campaigns': True} if _compares_nr_modes(saved_scoring) else {}),
         })
-        cached = scoring_cache.read(repository, 'trends', key)
+        cached = scoring_cache.read_object(repository, 'trends', key)
         if cached is not None:
             update_progress(95, 'National & Country Areas Trends: reused from a calculation of the same CDRs and methodology')
             return cached
@@ -2714,7 +2714,7 @@ def _trend_area_summary(repository: Repository, saved_scoring: dict[str, Any], t
         summary['configuration'] = trends['configuration']
     if key is not None:
         summary = _serialize_result_value(summary)
-        scoring_cache.write(repository, 'trends', key, summary)
+        scoring_cache.write_object(repository, 'trends', key, summary)
     return summary
 
 
@@ -3569,7 +3569,7 @@ def _points_loss_of(repository: Repository, saved_scoring: dict[str, Any], sourc
     from src.modules.scoring import scoring_cache
     key = (scoring_cache.key_of(_points_loss_inputs(repository, saved_scoring, sources, configuration, context_filters))
            if engine is scoring_engine else None)
-    cached = scoring_cache.read(repository, 'points-loss', key) if key is not None else None
+    cached = scoring_cache.read_object(repository, 'points-loss', key) if key is not None else None
     if cached is not None:
         progress(100, 'Reused the map of the same CDRs and methodology')
         return cached
@@ -3581,7 +3581,7 @@ def _points_loss_of(repository: Repository, saved_scoring: dict[str, Any], sourc
                                                campaigns, progress, cached_only=True)
         if points_loss is not None:
             points_loss = _serialize_result_value(points_loss)
-            scoring_cache.write(repository, 'points-loss', key, points_loss)
+            scoring_cache.write_object(repository, 'points-loss', key, points_loss)
         return points_loss
     if cached_only:
         return None
@@ -3604,7 +3604,7 @@ def _points_loss_of(repository: Repository, saved_scoring: dict[str, Any], sourc
         points_loss['postal_missing'] = postal_missing
     if key is not None:
         points_loss = _serialize_result_value(points_loss)
-        scoring_cache.write(repository, 'points-loss', key, points_loss)
+        scoring_cache.write_object(repository, 'points-loss', key, points_loss)
     return points_loss
 
 

@@ -114,7 +114,8 @@ def write_object(repository: Any, kind: str, key: str, value: Any) -> None:
     temporary = folder / f'.{key}.{os.getpid()}.{threading.get_ident()}.tmp'
     try:
         folder.mkdir(parents=True, exist_ok=True)
-        with gzip.open(temporary, 'wb', compresslevel=3) as handle:
+        # (The fastest compression: a map or a trend kept costs a fraction of a second.)
+        with gzip.open(temporary, 'wb', compresslevel=1) as handle:
             pickle.dump(value, handle, protocol=pickle.HIGHEST_PROTOCOL)
         os.replace(temporary, folder / f'{key}.pkl.gz')
     except (OSError, TypeError, ValueError, pickle.PicklingError):

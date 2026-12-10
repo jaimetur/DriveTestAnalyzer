@@ -20,6 +20,7 @@ operator has.
 from __future__ import annotations
 
 import inspect
+from contextvars import ContextVar
 from typing import Any, Callable, Iterable
 
 import pandas as pd
@@ -112,6 +113,22 @@ def fields() -> list[str]:
                                *FAILURE_FIELDS]))
 
 
+# The text columns of the frames of one calculation (see build), each made once: (id of the frame, column) -> values.
+_TEXTS: ContextVar[dict[tuple[int, str], pd.Series] | None] = ContextVar('core_node_texts', default=None)
+
+
+def _frame_text(frame: pd.DataFrame, column: str) -> pd.Series:
+    """The values of ``column`` of ``frame`` as text (see _text), made once per frame while build runs."""
+    texts = _TEXTS.get()
+    if texts is None:
+        return _text(frame[column])
+    key = (id(frame), column)
+    found = texts.get(key)
+    if found is None:
+        found = texts[key] = _text(frame[column])
+    return found
+
+
 def _text(series: pd.Series) -> pd.Series:
     return series.astype(object).where(series.notna(), '').astype(str).str.strip().replace('nan', '')
 
@@ -132,8 +149,8 @@ def core_operators(frames: dict[str, pd.DataFrame], field: str) -> list[str]:
         column, operator_column = _column(frame, field), _column(frame, 'Operator')
         if column is None or operator_column is None:
             continue
-        operators = _text(frame[operator_column])
-        with_node = _text(frame[column]).ne('')
+        operators = _frame_text(frame, operator_column)
+        with_node = _frame_text(frame, column).ne('')
         for operator, group in with_node.groupby(operators):
             entry = counts.setdefault(str(operator), [0, 0])
             entry[0] += int(group.sum())
@@ -147,8 +164,8 @@ def _campaigns_with_nodes(frames: dict[str, pd.DataFrame], field: str, operators
         column, operator_column, campaign_column = _column(frame, field), _column(frame, 'Operator'), _column(frame, 'Campaign')
         if column is None or operator_column is None or campaign_column is None:
             continue
-        mask = _text(frame[column]).ne('') & _text(frame[operator_column]).isin(operators)
-        found.update(value for value in _text(frame.loc[mask, campaign_column]).unique() if value)
+        mask = _frame_text(frame, column).ne('') & _frame_text(frame, operator_column).isin(operators)
+        found.update(value for value in _frame_text(frame, campaign_column)[mask].unique() if value)
     return sorted(found)
 
 
@@ -167,10 +184,10 @@ def node_frames(frames: dict[str, pd.DataFrame], field: str, operator: str, camp
         column, operator_column, campaign_column = _column(frame, field), _column(frame, 'Operator'), _column(frame, 'Campaign')
         if column is None or operator_column is None or campaign_column is None:
             continue
-        frame = frame[_text(frame[campaign_column]).str.casefold().isin(wanted).to_numpy(dtype=bool)]
-        own_mask = _text(frame[operator_column]).eq(operator).to_numpy(dtype=bool)
-        own, others = frame[own_mask].copy(), frame[~own_mask]
-        nodes = _text(own[column]).replace('', NOT_IDENTIFIED)
+        chosen = _frame_text(frame, campaign_column).str.casefold().isin(wanted).to_numpy(dtype=bool)
+        own_mask = chosen & _frame_text(frame, operator_column).eq(operator).to_numpy(dtype=bool)
+        own, others = frame[own_mask].copy(), frame[chosen & ~own_mask]
+        nodes = _frame_text(frame, column)[own_mask].replace('', NOT_IDENTIFIED)
         own['__node'] = nodes.to_numpy()
         for node, count in nodes.value_counts().items():
             sizes[str(node)] = sizes.get(str(node), 0) + int(count)
@@ -205,12 +222,12 @@ def _signalling(frames: dict[str, pd.DataFrame], field: str, operator: str, camp
         column, operator_column, campaign_column = _column(frame, field), _column(frame, 'Operator'), _column(frame, 'Campaign')
         if column is None or operator_column is None or campaign_column is None:
             continue
-        mask = (_text(frame[operator_column]).eq(operator) & _text(frame[campaign_column]).eq(campaign)
-                & _text(frame[column]).ne('')).to_numpy(dtype=bool)
+        mask = (_frame_text(frame, operator_column).eq(operator) & _frame_text(frame, campaign_column).eq(campaign)
+                & _frame_text(frame, column).ne('')).to_numpy(dtype=bool)
         rows = frame[mask]
         if rows.empty:
             continue
-        nodes = _text(rows[column])
+        nodes = _frame_text(frame, column)[mask]
         for _label, failed, total in SIGNALLING:
             failed_column, total_column = _column(rows, failed), _column(rows, total)
             if failed_column is None or total_column is None:
@@ -226,7 +243,7 @@ def _signalling(frames: dict[str, pd.DataFrame], field: str, operator: str, camp
             failure_column = _column(rows, name)
             if failure_column is None:
                 continue
-            for node, texts in _text(rows[failure_column]).groupby(nodes.to_numpy()):
+            for node, texts in _frame_text(frame, failure_column)[mask].groupby(nodes.to_numpy()):
                 entry = totals.setdefault(str(node), {'counts': {}, 'failures': {}})
                 for text in texts:
                     for failure in {item.strip() for item in text.split(' | ') if item.strip()}:
@@ -248,13 +265,14 @@ def _weeks(frames: dict[str, pd.DataFrame], field: str, operator: str, campaign:
         time_column = next((found for name in TIME_COLUMNS if (found := _column(frame, name)) is not None), None)
         if column is None or operator_column is None or campaign_column is None or time_column is None:
             continue
-        mask = (_text(frame[operator_column]).eq(operator) & _text(frame[campaign_column]).eq(campaign)).to_numpy(dtype=bool)
+        mask = (_frame_text(frame, operator_column).eq(operator)
+                & _frame_text(frame, campaign_column).eq(campaign)).to_numpy(dtype=bool)
         rows = frame[mask]
         if rows.empty:
             continue
         times = _end_times(rows[time_column])
         weeks = (times - pd.to_timedelta(times.dt.day_of_week, unit='D')).dt.strftime('%Y-%m-%d')
-        node = _text(rows[column]).replace('', NOT_IDENTIFIED)
+        node = _frame_text(frame, column)[mask].replace('', NOT_IDENTIFIED)
         node = node.where(node.isin(nodes), NOT_IDENTIFIED if NOT_IDENTIFIED in nodes else '')
         failed = pd.Series(0.0, index=rows.index)
         events = pd.Series(0.0, index=rows.index)
@@ -454,7 +472,16 @@ def build(frames: dict[str, pd.DataFrame], calculate: Callable[..., dict[str, An
           reference: str, progress: Callable[[int, str], None] = lambda _value, _message: None,
           settings: dict[str, Any] | None = None) -> dict[str, Any] | None:
     """The GAP by core node of the CDR rows of a Saved Scoring (None without TMA nodes), with the settings of its step
-    (SETTINGS by default)."""
+    (SETTINGS by default). The text columns of the frames are made once for the whole calculation (see _frame_text)."""
+    token = _TEXTS.set({})
+    try:
+        return _build(frames, calculate, kwargs, reference, progress, settings)
+    finally:
+        _TEXTS.reset(token)
+
+
+def _build(frames: dict[str, pd.DataFrame], calculate: Callable[..., dict[str, Any]], kwargs: dict[str, Any],
+           reference: str, progress: Callable[[int, str], None], settings: dict[str, Any] | None) -> dict[str, Any] | None:
     settings = {**SETTINGS, **(settings or {})}
     if not has_nodes(frames):
         return None

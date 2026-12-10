@@ -427,8 +427,9 @@ def test_saved_scorings_reuse_the_points_lost_maps_and_trends_of_the_same_cdrs_a
     repository, ids, _configuration = history_repository
     scoring_history.sync_history(repository)
     written = []
-    write = scoring_cache.write
-    monkeypatch.setattr(scoring_cache, 'write', lambda repo, kind, key, value: (written.append(kind), write(repo, kind, key, value)))
+    # (Kept as Python objects since ticket #241.)
+    write = scoring_cache.write_object
+    monkeypatch.setattr(scoring_cache, 'write_object', lambda repo, kind, key, value: (written.append(kind), write(repo, kind, key, value)))
     area = {'breakdown': 'Region', 'cities': ['London'], 'time_split': 'Campaign', 'campaigns': ['@all-campaigns']}
 
     submitted = []
@@ -530,3 +531,18 @@ def test_a_group_of_regions_from_the_history_scores_the_tests_of_its_regions(his
     assert {row['region'] for row in grouped['scoring']} == {'Every Region', 'First'}
     assert values(grouped, 'Every Region') == pytest.approx(values(calculate(['Operator'])))
     assert values(grouped, 'First') == pytest.approx(values(calculate(['Operator', 'Region']), regions[0]))
+
+
+def test_the_history_is_read_into_memory_once_and_warmed_while_idle(history_repository, monkeypatch):
+    repository, ids, configuration = history_repository
+    scoring_history.sync_history(repository)
+    scoring_history._records_kept.clear()
+    # Read while the server is idle: a calculation then reads no group from the database.
+    assert scoring_history.warm_records(repository) == len(ids)
+    assert scoring_history.warm_records(repository) == 0
+    read = []
+    original = scoring_history._SourceRecords.__init__
+    monkeypatch.setattr(scoring_history._SourceRecords, '__init__',
+                        lambda self, records: (read.append(len(records)), original(self, records))[1])
+    result = scoring_history.calculate_scoring_from_history(repository, ids, ['Operator'], configuration=configuration)
+    assert result['scoring'] and read == []

@@ -16,6 +16,7 @@ import json
 import math
 import re
 import time
+from functools import lru_cache
 from pathlib import Path
 from threading import Lock
 from typing import Any, Callable, Iterable
@@ -212,6 +213,7 @@ def _sketch_quantile(sketch: dict[str, int], quantile: float) -> float | None:
     return found[lower] + (found[upper] - found[lower]) * (position - lower)
 
 
+@lru_cache(maxsize=4096)
 def _term_kind(operation: str, expression: str) -> str:
     if _is_condition_expression(expression.strip()):
         return 'condition'
@@ -222,6 +224,7 @@ def _term_kind(operation: str, expression: str) -> str:
     return 'numeric'
 
 
+@lru_cache(maxsize=4096)
 def _parse_formula(formula: str) -> tuple[str, Any]:
     if formula == _PACKET_FORMULA:
         return 'packet', None
@@ -717,6 +720,201 @@ def _matcher(values: Iterable[str]) -> Any:
     return ValueSet(values, normalize=str.lower)
 
 
+class _SourceRecords:
+    """The groups of a history source as columns, read once and kept (see _source_records): the dimensions and rows of
+    each group, and per KPI signature its sums and counts (NaN where a group has none) and the buckets of its sketches."""
+
+    def __init__(self, records: list[Any]) -> None:
+        import numpy as np
+
+        self.values = [{dimension: record[dimension] for dimension in DIMENSIONS} for record in records]
+        self.rows = np.array([int(record['row_count']) for record in records], dtype=np.int64)
+        decoded = [json.loads(record['components_json']) for record in records]
+        self.signatures: dict[str, dict[str, Any]] = {}
+        self._held: dict[str, Any] = {}
+        size = len(decoded)
+        for index, metrics in enumerate(decoded):
+            for signature, components in metrics.items():
+                entry = self.signatures.get(signature)
+                if entry is None:
+                    entry = self.signatures[signature] = {'scalars': {}, 'sketches': {}}
+                    self._held[signature] = np.zeros(size, dtype=bool)
+                self._held[signature][index] = True
+                for name, value in components.items():
+                    if isinstance(value, dict):
+                        sketch = entry['sketches'].setdefault(name, ([], [], []))
+                        for bucket, amount in value.items():
+                            sketch[0].append(index)
+                            sketch[1].append(bucket)
+                            sketch[2].append(amount)
+                    else:
+                        column = entry['scalars'].get(name)
+                        if column is None:
+                            column = entry['scalars'][name] = [np.full(size, np.nan), np.zeros(size, dtype=bool), True]
+                        column[1][index] = True
+                        if value is not None:
+                            column[0][index] = value
+                            if not isinstance(value, int) or isinstance(value, bool):
+                                column[2] = False
+        for entry in self.signatures.values():
+            for name, (indexes, buckets, amounts) in list(entry['sketches'].items()):
+                entry['sketches'][name] = (np.array(indexes, dtype=np.int64), np.array(buckets, dtype=object),
+                                           np.array(amounts, dtype=np.int64))
+        self.size = size
+
+    def has(self, index: int, signature: str) -> bool:
+        held = self._held.get(signature)
+        return bool(held is not None and held[index])
+
+    def components(self, index: int, signature: str) -> dict[str, Any]:
+        """The components of one group for a KPI signature, as the history keeps them."""
+        entry = self.signatures.get(signature)
+        if entry is None or not self.has(index, signature):
+            return {}
+        found: dict[str, Any] = {}
+        for name, (values, present, integer) in entry['scalars'].items():
+            if present[index]:
+                value = values[index]
+                found[name] = None if value != value else (int(value) if integer else float(value))
+        for name, (indexes, buckets, amounts) in entry['sketches'].items():
+            chosen = indexes == index
+            if chosen.any():
+                found[name] = {str(bucket): int(amount) for bucket, amount in zip(buckets[chosen], amounts[chosen])}
+        return found
+
+
+# The groups of the history sources read last, as columns (a source never changes: its key names its file and its
+# processing), up to this many groups in all.
+_RECORDS_KEPT_GROUPS = 400_000
+_records_kept: dict[tuple[str, str], _SourceRecords] = {}
+_records_guard = Lock()
+
+
+def _source_records(repository: Any, key: str) -> _SourceRecords:
+    """The groups of a history source as columns, kept between calculations."""
+    cache_key = (str(Path(str(getattr(repository, 'db_path', ''))).resolve()), key)
+    with _records_guard:
+        found = _records_kept.pop(cache_key, None)
+        if found is not None:
+            _records_kept[cache_key] = found
+            return found
+    with repository.connection() as connection:
+        rows = connection.execute(
+            f"SELECT {', '.join(DIMENSIONS)}, row_count, components_json FROM {HISTORY_TABLE} WHERE source_key = ?",
+            (key,)).fetchall()
+    found = _SourceRecords(rows)
+    with _records_guard:
+        _records_kept[cache_key] = found
+        while len(_records_kept) > 1 and sum(item.size for item in _records_kept.values()) > _RECORDS_KEPT_GROUPS:
+            _records_kept.pop(next(iter(_records_kept)))
+    return found
+
+
+def warm_records(repository: Any, budget_seconds: float = 10.0) -> int:
+    """Read into memory the history of the ready CDRs not kept yet, the newest first (while the server is idle, so the
+    first scoring after a restart does not read it): for ``budget_seconds`` at most each time. Returns how many."""
+    started = time.monotonic()
+    try:
+        config = validate_scoring_configuration(repository.get_scoring_configuration())
+    except Exception:  # noqa: BLE001 - without a methodology there is nothing to score yet
+        return 0
+    ready = _ready_cdrs(repository)
+    all_datasets = {int(row['id']): row for row in repository.list_datasets()}
+    exclusions = load_exclusions(repository, all_datasets.values())
+    workspace = str(Path(str(getattr(repository, 'db_path', ''))).resolve())
+    loaded = 0
+    for dataset_id in sorted(ready, reverse=True):
+        with _records_guard:
+            if sum(item.size for item in _records_kept.values()) >= _RECORDS_KEPT_GROUPS:
+                break
+        try:
+            source = _sources(repository, [dataset_id], config, ready=ready, all_datasets=all_datasets,
+                              exclusions=exclusions)[dataset_id]
+        except HistoryUnavailable:
+            continue
+        with _records_guard:
+            if (workspace, str(source['source_key'])) in _records_kept:
+                continue
+        _source_records(repository, str(source['source_key']))
+        loaded += 1
+        if time.monotonic() - started > budget_seconds:
+            break
+    return loaded
+
+
+def _merged(entries: list[tuple[Any, int, int, frozenset]], slots: int) -> list[dict[str, dict[str, Any]]]:
+    """The components of each group (slot) adding up the records of ``entries`` ((records, index, slot, signatures left
+    out), in their order): as merge_components adds them record after record, sums in the same order."""
+    import numpy as np
+
+    merged: list[dict[str, dict[str, Any]]] = [{} for _ in range(slots)]
+    if not entries:
+        return merged
+    # Runs of consecutive entries of the same source.
+    runs: list[tuple[Any, list[int], list[int], list[frozenset]]] = []
+    for records, index, slot, dropped in entries:
+        if not runs or runs[-1][0] is not records:
+            runs.append((records, [], [], []))
+        runs[-1][1].append(index)
+        runs[-1][2].append(slot)
+        runs[-1][3].append(dropped)
+    signatures = list(dict.fromkeys(signature for records, *_rest in runs for signature in records.signatures))
+    for signature in signatures:
+        totals: dict[str, Any] = {}
+        sketch_parts: dict[str, list[Any]] = {}
+        held_any = np.zeros(slots, dtype=bool)
+        for records, indexes, run_slots, dropped in runs:
+            entry = records.signatures.get(signature)
+            if entry is None:
+                continue
+            indexes_array = np.asarray(indexes, dtype=np.int64)
+            slots_array = np.asarray(run_slots, dtype=np.int64)
+            keep = records._held[signature][indexes_array]
+            if any(dropped):
+                keep = keep & np.array([signature not in item for item in dropped], dtype=bool)
+            if not keep.any():
+                continue
+            indexes_array, slots_array = indexes_array[keep], slots_array[keep]
+            held_any[slots_array] = True
+            for name, (values, present, integer) in entry['scalars'].items():
+                total = totals.get(name)
+                if total is None:
+                    total = totals[name] = [np.zeros(slots), np.zeros(slots, dtype=np.int64),
+                                            np.zeros(slots, dtype=bool), np.ones(slots, dtype=bool)]
+                chosen = values[indexes_array]
+                total[2][slots_array[present[indexes_array]]] = True
+                valued = ~np.isnan(chosen)
+                np.add.at(total[0], slots_array[valued], chosen[valued])
+                np.add.at(total[1], slots_array[valued], 1)
+                if not integer:
+                    total[3][slots_array[valued]] = False
+            if entry['sketches']:
+                # (A record can add up in several groups, such as the groups of Regions that hold its Region.)
+                pairs = pd.DataFrame({'record': indexes_array, 'slot': slots_array})
+                for name, (sketch_indexes, buckets, amounts) in entry['sketches'].items():
+                    joined = pd.DataFrame({'record': sketch_indexes, 'bucket': buckets, 'amount': amounts}).merge(
+                        pairs, on='record', how='inner', sort=False)
+                    if not joined.empty:
+                        sketch_parts.setdefault(name, []).append((joined['slot'].to_numpy(), joined['bucket'].to_numpy(),
+                                                                  joined['amount'].to_numpy()))
+        for slot in np.flatnonzero(held_any):
+            merged[int(slot)][signature] = {}
+        for name, (sums, counts, present, integer) in totals.items():
+            for slot in np.flatnonzero(present):
+                components = merged[int(slot)].setdefault(signature, {})
+                if counts[slot]:
+                    components[name] = int(sums[slot]) if integer[slot] else float(sums[slot])
+                else:
+                    components.setdefault(name, None)
+        for name, parts in sketch_parts.items():
+            frame = pd.DataFrame({'slot': np.concatenate([part[0] for part in parts]),
+                                  'bucket': np.concatenate([part[1] for part in parts]),
+                                  'amount': np.concatenate([part[2] for part in parts])})
+            for (slot, bucket), amount in frame.groupby(['slot', 'bucket'], sort=False)['amount'].sum().items():
+                merged[int(slot)].setdefault(signature, {}).setdefault(name, {})[str(bucket)] = int(amount)
+    return merged
+
+
 def calculate_scoring_from_history(
     repository: Any, dataset_ids: Iterable[int], levels: Iterable[str] = ('Operator',), *,
     baseline_operator: str = 'EE', configuration: dict | None = None, baseline_aliases: Iterable[str] = (),
@@ -781,6 +979,15 @@ def calculate_scoring_from_history(
     # A Daily CDR read with the Weekly CDR before it gives only its days after the Weekly CDR (ticket #213).
     from src.modules.cdr.cdr_stage import row_windows
     windows = row_windows(repository, dataset_ids)
+    # Whether each value of a dimension passes its filter, worked out once per value.
+    known_values: dict[tuple[str, Any], bool] = {}
+
+    def kept_value(dimension: str, value: Any) -> bool:
+        found = known_values.get((dimension, value))
+        if found is None:
+            allowed = city_filter if dimension == '__city' else filters[dimension]
+            found = known_values[(dimension, value)] = (value or '').strip().lower() in allowed
+        return found
     for dataset_id in dataset_ids:
         left_out = out_of_scope.get(nr_modes.get(dataset_id)) or set()
         after_day = windows.get(int(dataset_id))
@@ -797,31 +1004,26 @@ def calculate_scoring_from_history(
         missing_by_kind.setdefault(kind, {})
         for signature, missing in indexed_metrics.items():
             missing_by_kind[kind].setdefault(signature, set()).add(missing)
-        with repository.connection() as connection:
-            records = connection.execute(
-                f"SELECT {', '.join(DIMENSIONS)}, row_count, components_json FROM {HISTORY_TABLE} WHERE source_key = ?",
-                (source['source_key'],)).fetchall()
+        records = _source_records(repository, str(source['source_key']))
         kept = []
-        for record in records:
-            values = {dimension: record[dimension] for dimension in DIMENSIONS}
+        for index, record_values in enumerate(records.values):
+            values = dict(record_values)
             if left_out and (values['operator'] or '').strip().casefold() in left_out:
                 continue
             if after_day and str(values['day'] or '')[:10] <= after_day:
                 continue
-            if any((values[dimension] or '').strip().lower() not in allowed for dimension, allowed in filters.items()):
+            if any(not kept_value(dimension, values[dimension]) for dimension in filters):
                 continue
-            if city_filter is not None and (values['city'] or '').strip().lower() not in city_filter:
+            if city_filter is not None and not kept_value('__city', values['city']):
                 continue
             if nr_mode_campaigns:
                 values[NR_MODE_COLUMN] = nr_modes.get(dataset_id)
                 values['campaign'] = campaign_with_nr_mode(values['campaign'], values[NR_MODE_COLUMN])
-            group_data = {'rows': int(record['row_count']), 'metrics': json.loads(record['components_json'])}
+            group_data = {'rows': int(records.rows[index]), 'record': (records, index)}
             if region_groups is not None:
                 # Once in each group of Regions that holds its Region, named after the group.
                 region = (values['region'] or '').strip().lower()
-                # (Each with its own copy of the metrics, as the groups are merged apart.)
-                kept.extend(({**values, 'region': name}, {'rows': group_data['rows'], 'metrics': json.loads(record['components_json'])})
-                            for name, members in groups if region in members)
+                kept.extend(({**values, 'region': name}, group_data) for name, members in groups if region in members)
                 continue
             kept.append((values, group_data))
         if not kept:
@@ -873,8 +1075,14 @@ def calculate_scoring_from_history(
         vendor_names = [*normalized_operator_mappings, *normalized_operator_mappings.values(),
                         *{values['operator'] for values, _group in kind_rows if values['operator'] is not None}]
         vendor_labels: dict[str | None, str] = {}
-        grouped: dict[tuple, dict[str, dict[str, Any]]] = {}
-        global_grouped: dict[tuple, dict[str, Any]] = {}
+        # The groups, in the order the records first reach them, and the records each one adds up (see _merged).
+        group_slots: dict[tuple, int] = {}
+        group_entries: list[tuple[Any, int, int, frozenset]] = []
+        base_slots: dict[tuple, int] = {}
+        base_entries: list[tuple[Any, int, int, frozenset]] = []
+        environment_slots: dict[tuple, int] = {}
+        environment_entries: list[tuple[Any, int, int, frozenset]] = []
+        base_environments: dict[tuple, dict[str, int]] = {}
         tests: dict[tuple, int] = {}
         invalid = 0
         for values, group in kind_rows:
@@ -908,28 +1116,35 @@ def calculate_scoring_from_history(
                 invalid += group['rows']
             base = tuple(dimension_values.get(field) for field in group_fields if field != 'environment')
             skipped = excluded_on(values['day']) if kind_windows else {}
+            records, index = group['record']
+            # The KPIs whose components the Excluded KPIs leave out of this record.
+            dropped = frozenset(signature for signature in skipped if records.has(index, signature)) if skipped else frozenset()
             if valid:
                 tests[(*base, environment)] = tests.get((*base, environment), 0) + int(group['rows'])
-                target = grouped.setdefault((*base, environment), {})
-                for signature, components in group['metrics'].items():
-                    if signature in skipped:
-                        count = metric_value(components, skipped[signature])[1]
-                        if count:
-                            counts = left_out.setdefault((*base, environment), {})
-                            counts[skipped[signature]['code']] = counts.get(skipped[signature]['code'], 0) + count
-                        continue
-                    merge_components(target.setdefault(signature, {}), components)
+                slot = group_slots.setdefault((*base, environment), len(group_slots))
+                group_entries.append((records, index, slot, dropped))
+                for signature in dropped:
+                    count = metric_value(records.components(index, signature), skipped[signature])[1]
+                    if count:
+                        counts = left_out.setdefault((*base, environment), {})
+                        counts[skipped[signature]['code']] = counts.get(skipped[signature]['code'], 0) + count
             if matched and operator is not None and (campaign is not None or not campaign_selected):
-                entry = global_grouped.setdefault(base, {'all': {}, 'environments': {}})
-                for signature, components in group['metrics'].items():
-                    if signature in skipped:
-                        continue
-                    merge_components(entry['all'].setdefault(signature, {}), components)
-                    for name in matched:
-                        merge_components(entry['environments'].setdefault(name, {}).setdefault(signature, {}), components)
+                base_entries.append((records, index, base_slots.setdefault(base, len(base_slots)), dropped))
+                named = base_environments.setdefault(base, {})
+                for name in matched:
+                    if name not in named:
+                        named[name] = environment_slots.setdefault((base, name), len(environment_slots))
+                    environment_entries.append((records, index, named[name], dropped))
         if invalid:
             context = 'environment, operator or campaign' if campaign_selected else 'environment or operator'
             warnings.append(f'{kind.title()}: {invalid} rows have unsupported or missing {context} and were excluded.')
+        merged_groups = _merged(group_entries, len(group_slots))
+        grouped = {key: merged_groups[slot] for key, slot in group_slots.items()}
+        merged_bases = _merged(base_entries, len(base_slots))
+        merged_environments = _merged(environment_entries, len(environment_slots))
+        global_grouped = {base: {'all': merged_bases[slot], 'environments': {
+            name: merged_environments[environment_slot] for name, environment_slot in base_environments[base].items()}}
+            for base, slot in base_slots.items()}
 
         def value_of(components: dict[str, Any], metric: dict[str, Any]) -> tuple[float | None, int]:
             missing = missing_by_kind.get(kind, {}).get(signatures[metric['code']], set())
@@ -1066,6 +1281,9 @@ def install_scoring_history(core: Any) -> None:
         changed, metrics = history_changes(repository)
         if (metrics and changed) or exclusions_pending(repository):
             start_history_sync(repository, core.submit_background_task)
+            return
+        # Indexed: its groups are read into memory, so a scoring never waits to read them (ticket #241).
+        warm_records(repository)
 
     def history_tasks(workspace: Any) -> list[dict[str, Any]]:
         job = history_job(workspace.database_path)
