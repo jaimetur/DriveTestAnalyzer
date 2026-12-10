@@ -8,6 +8,7 @@
 #### ⚠️ Breaking Changes:
 
 #### 🌟 New Features:
+- **PostgreSQL and Redis beside the application:** a deployment can start a PostgreSQL 17 database and a Redis 7 server with the application (`COMPOSE_PROFILES=postgres` in `docker/.env`, which then sets `DATABASE_URL` and `REDIS_URL`), reachable only by its containers; App Events says whether they answer when the application starts. Without them it keeps its data in SQLite. The application state moves to them step by step (phase 2 of the high-concurrency architecture, [ticket #244](https://108.132.147.165:8443/tickets/244)).
 
 #### 🚀 Enhancements:
 - **Heavy background work in worker processes:** the Saved Scoring calculations, their results as served, the GAP by Core Node, the Route Comparison, the Methodology Impact, the Scoring History indexing, the Auto-calculated Fields written into the CDRs and the TMA, Smart Orchestrator, CA and Map Area fields and the Reporting runs of the open workspace run in worker processes of their own instead of the web server, so the pages of every user answer at once while they run; the calculations a restart interrupted are calculated again in the background when the workspace opens ([ticket #244](https://108.132.147.165:8443/tickets/244)).

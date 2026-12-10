@@ -17,3 +17,8 @@ Run every command from the project root (the folder that holds docker/).
    .env: the latest image stops at once with exit code 132 on them.
 5. Open http://127.0.0.1:7278 (development: the APP_DEV_PORT of .env, 7279 by default) and sign
    in with an account of the Default accounts table of README.md; change its password at once.
+6. Optional, for many users at once: PostgreSQL and Redis beside the application. Uncomment the
+   COMPOSE_PROFILES=postgres block at the end of .env, set a long random POSTGRES_PASSWORD (also in
+   DATABASE_URL) and the folder of the database (HOST_POSTGRES_DIR), then start production as in step 4:
+   the db and cache containers start with it, reachable only by the application. Without them the
+   application keeps its data in SQLite, as before.

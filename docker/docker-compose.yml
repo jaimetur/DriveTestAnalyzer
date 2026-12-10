@@ -20,3 +20,38 @@ services:
       timeout: 5s
       retries: 5
       start_period: 15s
+
+  # The PostgreSQL database and Redis of the application (phase 2 of the high-concurrency architecture, ticket #244).
+  # Started only with COMPOSE_PROFILES=postgres in .env, which then also sets POSTGRES_PASSWORD, HOST_POSTGRES_DIR,
+  # DATABASE_URL (postgresql://drivetest:<POSTGRES_PASSWORD>@db:5432/drivetest) and REDIS_URL (redis://cache:6379/0) for
+  # the application. Neither publishes a port: only the containers of this project reach them.
+  db:
+    image: postgres:17
+    profiles: ["postgres"]
+    container_name: ${CONTAINER_NAME}-db
+    environment:
+      POSTGRES_DB: drivetest
+      POSTGRES_USER: drivetest
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    volumes:
+      - ${HOST_POSTGRES_DIR:-./postgres-data}:/var/lib/postgresql/data
+    shm_size: 256mb
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U drivetest -d drivetest"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  cache:
+    image: redis:7
+    profiles: ["postgres"]
+    container_name: ${CONTAINER_NAME}-cache
+    # Only what can be worked out again is kept in it (see shared_cache): no file on disk, the oldest keys go first.
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "2gb", "--maxmemory-policy", "allkeys-lru"]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10

@@ -3712,6 +3712,9 @@ async def lifespan(_: FastAPI):
     stored_runtime_configuration = runtime_configuration()
     if stored_runtime_configuration['configured']:
         apply_runtime_configuration(stored_runtime_configuration)
+    # Whether the deployment gives the application its PostgreSQL database and Redis (phase 2, ticket #244), said in App
+    # Events (checked in the background: an unreachable one takes a few seconds to tell).
+    submit_background_task(_record_shared_services)
     # The worker processes of the heavy background jobs (one starts now, warm; see task_processes).
     if not TASK_WORKERS_IN_PROCESS and not RUNNING_IN_TASK_WORKER:
         TASK_PROCESSES = TaskProcessPool(
@@ -3785,6 +3788,9 @@ async def lifespan(_: FastAPI):
     # (The jobs their workers were running end at once; the calculations are taken up again at the next start.)
     if TASK_PROCESSES is not None:
         TASK_PROCESSES.shutdown()
+    from src.modules.core import app_database, shared_cache
+    app_database.close()
+    shared_cache.close()
     with ACTIVE_DATASET_WORKERS_LOCK:
         active_workers = list(ACTIVE_DATASET_WORKERS)
     for worker in active_workers:
@@ -22235,6 +22241,19 @@ def saved_scorings_save(payload: SavedScoringRequest, user: SessionUser = Depend
 SAVED_SCORING_PRIORITY_ORDER = itertools.count(1)
 
 
+def shared_services_status() -> dict[str, Any]:
+    """The PostgreSQL database and the Redis server the deployment gives the application (phase 2 of the
+    high-concurrency architecture, ticket #244): whether each is configured and answers."""
+    from src.modules.core import app_database, shared_cache
+    return {'postgresql': app_database.status(), 'redis': shared_cache.status()}
+
+
+def _record_shared_services() -> None:
+    services = shared_services_status()
+    if any(item.get('configured') for item in services.values()):
+        repository.try_add_log('system', 'shared_services_checked', json.dumps(services, ensure_ascii=False))
+
+
 def _task_worker_environment() -> dict[str, str]:
     """The environment of a worker process: the server's, with the native libraries kept to two threads each (several
     workers run at once)."""
@@ -23004,7 +23023,7 @@ def deploy_readiness(request: Request, drain_minutes: int = Query(0, ge=0, le=18
             (resumable if str(task.get('id') or '').startswith(DEPLOY_RESUMABLE_TASKS) else blocking).append(line)
     if RADIOLOGS_RCA_STATE.get('busy'):
         blocking.append(f"RadioLogs RCA: {RADIOLOGS_RCA_STATE['busy']}")
-    return JSONResponse({'idle': not blocking, 'busy': blocking, 'resumable': resumable,
+    return JSONResponse({'idle': not blocking, 'busy': blocking, 'resumable': resumable, 'services': shared_services_status(),
                          'draining': float(RADIOLOGS_RCA_STATE.get('drain_until') or 0) > time_module.time(),
                          'checked_at': datetime.now().isoformat(timespec='seconds')})
 

@@ -32,7 +32,9 @@ dependencies = [
   "pyopenssl>=25.0.0,<27.0.0",
   "cryptography>=44.0.0,<47.0.0",
   "pycrate>=0.7.0",
-  "paramiko>=3.4.0,<5.0.0"
+  "paramiko>=3.4.0,<5.0.0",
+  "psycopg[binary,pool]>=3.3.0,<4.0.0",
+  "redis>=8.2.0,<9.0.0"
 ]
 
 [project.optional-dependencies]

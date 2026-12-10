@@ -721,6 +721,11 @@ _DESCRIBERS: dict[str, Callable[[Any], str]] = {
         f"{', ' if details.get('automatic') else ''}{details.get('state')})."),
     'scoring_core_nodes_calculated': lambda details: (
         f"GAP by core node of Saved Scoring {details.get('saved_scoring_id')} calculated again in {details.get('seconds_taken')} s."),
+    'shared_services_checked': lambda details: '; '.join(
+        f"{name}: " + ('not configured' if not item.get('configured') else
+                       f"available ({item.get('version')}, {item.get('milliseconds')} ms)" if item.get('available') else
+                       f"not answering ({item.get('error')})")
+        for name, item in (('PostgreSQL', details.get('postgresql') or {}), ('Redis', details.get('redis') or {}))) + '.',
     'background_job_failed': lambda details: (
         f"Background job {details.get('job')} failed in its worker process: {details.get('error')}"),
     'background_job_followup_failed': lambda details: (
