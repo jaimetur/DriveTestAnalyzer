@@ -34,6 +34,22 @@ os.environ['DTA_TASK_WORKERS_IN_PROCESS'] = '1'
 # tests/core/test_job_queue.py use the test servers given with DTA_TEST_DATABASE_URL and DTA_TEST_REDIS_URL).
 os.environ.pop('DATABASE_URL', None)
 os.environ.pop('REDIS_URL', None)
+# With DTA_TEST_CONTROL_POSTGRESQL=1 (and DTA_TEST_DATABASE_URL), the suite runs with the control state of the
+# application (users, access, Ticket Center, settings) in PostgreSQL, in a schema of each test process (control_store).
+if os.environ.get('DTA_TEST_CONTROL_POSTGRESQL') == '1' and os.environ.get('DTA_TEST_DATABASE_URL'):
+    import uuid as _uuid
+    os.environ['DATABASE_URL'] = os.environ['DTA_TEST_DATABASE_URL']
+    os.environ['DTA_CONTROL_SCHEMA'] = f'dta_test_control_{_uuid.uuid4().hex[:12]}'
+    os.environ['DTA_CONTROL_IN_POSTGRESQL'] = '1'
+
+    def _drop_control_schema() -> None:
+        import psycopg
+        try:
+            with psycopg.connect(os.environ['DTA_TEST_DATABASE_URL'], autocommit=True) as _connection:
+                _connection.execute(f"DROP SCHEMA IF EXISTS {os.environ['DTA_CONTROL_SCHEMA']} CASCADE")
+        except Exception:  # noqa: BLE001 - a schema left behind holds only test data
+            pass
+    atexit.register(_drop_control_schema)
 # The tests ask for the background tasks right after each change: they are not shared for a second.
 os.environ['DTA_BACKGROUND_TASKS_CACHE_SECONDS'] = '0'
 # The tests build the result of a Saved Scoring as served here too (tests/scoring/test_scoring_api.py builds one apart).
@@ -204,7 +220,13 @@ def client_workspace_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
             # the tests that need them; the others start without favourites.
             remove_starter_favourites(app_module.repository)
         wait_for_background_dataset_work()
+    if app_module.repository.control_state_in_postgresql():
+        # (The control state of the template lives in PostgreSQL: each test starts from this copy of it, see client.)
+        from src.modules.core import control_store
+        control_store.sqlite_snapshot(root / CONTROL_SNAPSHOT)
     for database in root.rglob("*.db"):
+        if database.name == CONTROL_SNAPSHOT:
+            continue
         with sqlite3.connect(database) as connection:
             # Each test records its own start of the application, as a new workspace does.
             if connection.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'audit_logs'").fetchone():
@@ -214,9 +236,16 @@ def client_workspace_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return root
 
 
+CONTROL_SNAPSHOT = 'control-state-of-the-template.db'
+
+
 def _copy_client_workspace(template: Path, root: Path) -> None:
-    """The workspace of a test: a copy of the template whose registry names the folders of the test."""
+    """The workspace of a test: a copy of the template whose registry names the folders of the test (and, with the
+    control state in PostgreSQL, that state as the template left it)."""
     shutil.copytree(template, root, dirs_exist_ok=True)
+    if (template / CONTROL_SNAPSHOT).is_file():
+        from src.modules.core import control_store
+        control_store.load_sqlite(template / CONTROL_SNAPSHOT)
     registry = root / "data" / "workspaces" / "workspace-registry.db"
     with sqlite3.connect(registry) as connection:
         columns = [row[1] for row in connection.execute("PRAGMA table_info(workspaces)")]

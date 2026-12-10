@@ -84,3 +84,13 @@ def test_the_schema_of_the_application_and_its_queries_run_on_postgresql(connect
     assert 'extra_flag' in {row[1] for row in connection.execute('PRAGMA table_info(users)')}
     connection.execute('INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)', ('EUSER02', 'x', 'user'))
     assert [row[0] for row in connection.execute('SELECT username FROM users ORDER BY username COLLATE NOCASE')] == ['EUSER01', 'EUSER02']
+
+
+@needs_postgresql
+def test_files_travel_as_binary_parameters_beside_literals_with_percent_signs(connection):
+    connection.execute('CREATE TABLE IF NOT EXISTS files (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, content BLOB)')
+    content = bytes(range(256)) * 4096
+    cursor = connection.execute("INSERT INTO files (name, content) VALUES (? || '%done', ?)", ('screenshot', content))
+    row = connection.execute("SELECT name, content, substring(content FROM ? FOR ?) FROM files WHERE id = ? AND name LIKE '%done'",
+                             (257, 3, cursor.lastrowid)).fetchone()
+    assert row['name'] == 'screenshot%done' and bytes(row['content']) == content and bytes(row[2]) == bytes([0, 1, 2])

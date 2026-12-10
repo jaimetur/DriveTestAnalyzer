@@ -546,6 +546,7 @@ HELP_NAVIGATION_DOCUMENTS = (
     'administrator-config.md',
     'super-admin.md',
     'project-structure.md',
+    'integration-api.md',
     'roadmap.md',
     'benchmarking-providers.md',
 )
@@ -570,6 +571,7 @@ HELP_DOCUMENT_LABELS = {
     'workspace-config.md': 'Workspace Config',
     'app-logs.md': 'App Logs',
     'benchmarking-providers.md': 'Benchmarking Providers',
+    'integration-api.md': 'Integration API',
 }
 # Reports kept as pages of their own (static/reports), in their own design, listed in Help Navigation below their chapter.
 HELP_REPORTS = {
@@ -598,7 +600,7 @@ def help_document_group(relative_path: str) -> str:
         return 'Main Modules'
     if relative_path in {'app-logs.md', 'app-config.md', 'workspace-config.md', 'administrator-config.md', 'super-admin.md'}:
         return 'Administrative Modules'
-    return 'Reference' if relative_path in {'project-structure.md', 'roadmap.md', 'benchmarking-providers.md'} else 'General'
+    return 'Reference' if relative_path in {'project-structure.md', 'integration-api.md', 'roadmap.md', 'benchmarking-providers.md'} else 'General'
 
 
 # Main modules, each shown to the accounts whose Modules Profile has it (super-admins see
@@ -3725,6 +3727,13 @@ async def lifespan(_: FastAPI):
         shutil.rmtree(settings.slides_templates_dir)
     repository.set_global_database(settings.database_path.parent / 'application.db')
     repository.set_workspace_registry_database(workspace_registry.registry_path)
+    # With PostgreSQL, the control state (users, access, Ticket Center, settings) moves there once, checked table by
+    # table, before anything reads it (see control_store); application.db stays as the copy of that moment.
+    from src.modules.core import control_store as _control_store
+    if not mirror_of():
+        _control_moved = _control_store.move_from_sqlite(repository.global_db_path)
+    else:
+        _control_moved = None
     stored_runtime_configuration = runtime_configuration()
     if stored_runtime_configuration['configured']:
         apply_runtime_configuration(stored_runtime_configuration)
@@ -3790,6 +3799,10 @@ async def lifespan(_: FastAPI):
     # With PostgreSQL, the App Events of the workspaces go through its inbox and are moved into them every 2 s.
     from src.modules.core import app_event_inbox
     app_event_inbox.start()
+    # The webhooks of the tools of the Integration API (and the hand-offs nobody claimed in time), every 5 s.
+    from src.modules.integration import webhooks as integration_webhooks
+    integration_webhooks.start(lambda: (repository, application_config_dir), lambda username, action, details: repository.try_add_log(
+        username, action, json.dumps(details, ensure_ascii=False, default=str)))
     preparation_thread = Thread(target=_prepare_active_workspace, args=(startup_started_at,), name='workspace-startup', daemon=True)
     preparation_thread.start()
     preparation_thread.join(timeout=STARTUP_GRACE_SECONDS)
@@ -3816,6 +3829,8 @@ async def lifespan(_: FastAPI):
     from src.modules.core import app_database, app_event_inbox, job_queue, shared_cache
     # (Its jobs left queued or running are taken at once by the next start.)
     job_queue.stop()
+    from src.modules.integration import webhooks as integration_webhooks
+    integration_webhooks.stop()
     # (The App Events still in the inbox go into their workspaces now; those of a busy one, at the next start.)
     app_event_inbox.stop()
     app_database.close()
@@ -3836,6 +3851,10 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title=__app_name__, version=__version__, lifespan=lifespan)
+# The Integration API v1 of the active testing tools (ticket #244): sign-in of the tools and their hand-offs.
+from src.modules.integration.api import install as _install_integration_api  # noqa: E402
+
+_install_integration_api(app)
 
 
 @app.middleware('http')
@@ -8252,8 +8271,11 @@ def _archive_database(
     with tempfile.TemporaryDirectory(prefix='drivetest-analyzer-export-', dir=scratch_dir) as temporary_dir:
         snapshot = Path(temporary_dir) / 'snapshot.db'
         # (Its App Events still in the PostgreSQL inbox go with it, see app_event_inbox.)
-        from src.modules.core import app_event_inbox
+        from src.modules.core import app_event_inbox, control_store
         app_event_inbox.flush(database_path)
+        if control_store.marker_path(Path(database_path)).is_file() and control_store.active():
+            # The control state lives in PostgreSQL: the package takes the application.db written from it.
+            database_path = control_store.sqlite_snapshot(Path(temporary_dir) / 'application.db')
         with cdr_store.steady_copies(database_path) if copies_prefix else nullcontext():
             with closing(sqlite3.connect(database_path)) as source, source:
                 page_count = int(source.execute('PRAGMA page_count').fetchone()[0])
@@ -13320,8 +13342,13 @@ def _preview_application_config(archive: zipfile.ZipFile, manifest: dict[str, An
     package_database, predicted_database = folder / 'package.db', folder / 'application.db'
     with archive.open(member) as source, package_database.open('wb') as output:
         shutil.copyfileobj(source, output, length=4 * 1024 * 1024)
-    with closing(sqlite3.connect(repository.global_db_path)) as current, closing(sqlite3.connect(predicted_database)) as copy:
-        current.backup(copy)
+    if repository.control_state_in_postgresql():
+        # (The control state lives in PostgreSQL: its copy is written from there, see control_store.)
+        from src.modules.core import control_store
+        control_store.sqlite_snapshot(predicted_database)
+    else:
+        with closing(sqlite3.connect(repository.global_db_path)) as current, closing(sqlite3.connect(predicted_database)) as copy:
+            current.backup(copy)
     predicted = Repository(predicted_database, predicted_database, workspace_registry.registry_path)
     replace_application_database_from_server(package_database, manifest.get('source_workspaces'), predicted)
     workspaces = workspace_registry.list()
@@ -15433,6 +15460,7 @@ def render_admin_template(
     from src.modules.cdr.tma_logs import TABLE_TITLES as TMA_LOGS_TABLE_TITLES
     from src.modules.smart_orchestrator.cdr_fields import TABLE_TITLES as SO_FIELDS_TABLE_TITLES
     from src.modules.network.master_grid import TABLE_TITLES as MASTER_GRID_TABLE_TITLES
+    from src.modules.integration.store import TABLE_TITLES as INTEGRATION_TABLE_TITLES
 
     friendly_tables = {
         WORKSPACE_REGISTRY_TABLE: 'Workspace Registry',
@@ -15491,6 +15519,7 @@ def render_admin_template(
         **TMA_LOGS_TABLE_TITLES,
         **SO_FIELDS_TABLE_TITLES,
         **MASTER_GRID_TABLE_TITLES,
+        **INTEGRATION_TABLE_TITLES,
     }
     global_database_tables = (set(repository.list_global_database_tables()) - {'report_templates'}) if active_workspace else set()
     for table_name in repository.list_database_tables() if active_workspace else []:
@@ -15585,6 +15614,7 @@ def render_admin_template(
             'workspace_config_page': workspace_config_page,
             'admin_page': admin_page,
             **(admin_services_context(request) if admin_page == 'admin' and not workspace_config_page and user.role in {'admin', 'super-admin'} else {}),
+            **({'integration': integration_admin_context(request)} if admin_page == 'admin' and not workspace_config_page and user.role == 'super-admin' else {}),
             'embedded_template_editor': embedded_template_editor,
             # (The figures of the presentations of the Help, in Super Admin.)
             'presentations': presentation_settings(sys.modules[__name__]) if admin_page == 'super-admin' else None,
@@ -18582,7 +18612,7 @@ DATABASE_TABLE_TYPES: tuple[tuple[str, str], ...] = (
     ('Users & Access', '#6B46C1'), ('Application', '#48606F'), ('Datasets', '#1F6FBF'), ('PPT Designer & Templates', '#7751B9'),
     ('Scoring & GAP Analysis', '#176E77'), ('Non-Qualified Calls', '#B0234F'), ('Reporting', '#2E8C58'),
     ('Mappings & Maps', '#B85B20'), ('Query Builder', '#8A6D0B'), ('Ticket Center', '#DC2626'), ('AI Assistant', '#0E7490'),
-    ('Workspace', '#5A6773'),
+    ('Workspace', '#5A6773'), ('Integration API', '#0F766E'),
     ('Voice CDRs', '#1F6FBF'), ('Data CDRs', '#2E8C58'), ('Speech CDRs', '#7751B9'), ('Other datasets', '#5A6773'),
 )
 
@@ -18617,6 +18647,8 @@ def database_table_type(table_name: str, dataset_kind: str = '') -> tuple[str, s
         kind_type = 'Query Builder'
     elif name.startswith('assistant_'):
         kind_type = 'AI Assistant'
+    elif name.startswith('integration_'):
+        kind_type = 'Integration API'
     else:
         kind_type = 'Workspace'
     return kind_type, colors[kind_type]
@@ -22342,10 +22374,23 @@ def shared_services_status() -> dict[str, Any]:
     return {'postgresql': app_database.status(), 'redis': shared_cache.status()}
 
 
+SHARED_SERVICES_STATE_KEY = 'shared_services_last_status'
+
+
 def _record_shared_services() -> None:
+    """Say in App Events whether PostgreSQL and Redis answer, when that changes (not at every start)."""
     services = shared_services_status()
-    if any(item.get('configured') for item in services.values()):
-        repository.try_add_log('system', 'shared_services_checked', json.dumps(services, ensure_ascii=False))
+    if not any(item.get('configured') for item in services.values()):
+        return
+    summary = json.dumps({name: {key: item.get(key) for key in ('configured', 'available', 'version', 'error')}
+                          for name, item in services.items()}, sort_keys=True)
+    try:
+        if repository.get_application_state(SHARED_SERVICES_STATE_KEY) == summary:
+            return
+        repository.set_application_state(SHARED_SERVICES_STATE_KEY, summary)
+    except (sqlite3.Error, RuntimeError):
+        pass
+    repository.try_add_log('system', 'shared_services_checked', json.dumps(services, ensure_ascii=False))
 
 
 def _task_worker_environment() -> dict[str, str]:
@@ -27550,6 +27595,83 @@ def configuration_panel(request: Request, user: SessionUser = Depends(config_edi
         'error': request.query_params.get('error'),
         'notice_panel': '',
     })
+
+
+# --- Integration API (Admin → Integration API, super-admins: the clients of the active testing tools, ticket #244) ---------------
+INTEGRATION_TOOL_LABELS = {'genbox': 'GenBox', 'etna': 'ETNA', 'atas': 'ATAS', 'spectre': 'SPECTRE', 'aura': 'AURA',
+                           'golden_cluster': 'Golden Cluster'}
+
+
+def integration_admin_context(request: Request) -> dict[str, Any]:
+    from src.modules.integration import store as integration_store
+    clients = integration_store.list_clients(repository)
+    for client in clients:
+        client['created_at'] = format_local_timestamp(client['created_at'])
+    return {'clients': clients, 'tool_labels': INTEGRATION_TOOL_LABELS,
+            'workspaces': sorted(workspace.name for workspace in workspace_registry.list()),
+            # (The secret of a client just registered or given a new one: shown once, in this answer only.)
+            'new_secret': getattr(request.state, 'integration_new_secret', None)}
+
+
+def _integration_redirect(notice: str = '', error: str = '') -> RedirectResponse:
+    query = {'panel': 'integration-api', **({'services_notice': notice} if notice else {}), **({'services_error': error} if error else {})}
+    return RedirectResponse('/admin?' + urlencode(query) + '#integration-api', status_code=status.HTTP_303_SEE_OTHER)
+
+
+def _integration_webhook(url: str) -> str:
+    url = str(url or '').strip()
+    if url and not re.fullmatch(r'https?://[^\s/$.?#][^\s]*', url, flags=re.IGNORECASE):
+        raise ValueError('The webhook address must start with https:// (or http:// inside the network).')
+    return url
+
+
+@app.post('/admin/integration/clients', response_class=HTMLResponse)
+def register_integration_client(
+    request: Request, tool: str = Form(...), client_id: str = Form(...), name: str = Form(''),
+    workspaces: list[str] = Form([]), webhook_address: str = Form(''), user: SessionUser = Depends(super_admin_user),
+) -> Response:
+    from src.modules.integration import store as integration_store
+    client_id = client_id.strip().casefold()
+    try:
+        if tool not in INTEGRATION_TOOL_LABELS:
+            raise ValueError('Choose the tool of the client.')
+        if not re.fullmatch(r'[a-z0-9][a-z0-9-]{2,39}', client_id):
+            raise ValueError('The Client ID has 3 to 40 lowercase letters, digits or hyphens.')
+        if any(client['client_id'] == client_id for client in integration_store.list_clients(repository)):
+            raise ValueError(f'The client {client_id} already exists.')
+        known = {workspace.name for workspace in workspace_registry.list()}
+        chosen = [workspace for workspace in dict.fromkeys(workspaces) if workspace in known]
+        secret = integration_store.create_client(repository, application_config_dir, client_id=client_id,
+                                                 name=name.strip() or INTEGRATION_TOOL_LABELS[tool], tool=tool,
+                                                 created_by=user.username, workspaces=chosen, webhook_url=_integration_webhook(webhook_address))
+    except ValueError as exc:
+        return _integration_redirect(error=str(exc))
+    # (Never the secret: only who has it.)
+    repository.try_add_log(user.username, 'integration_client_registered', json.dumps(
+        {'client': client_id, 'tool': tool, 'workspaces': chosen or 'all', 'webhook': bool(webhook_address.strip())}))
+    request.state.integration_new_secret = {'client_id': client_id, 'secret': secret}
+    return render_admin_template(request, user)
+
+
+@app.post('/admin/integration/clients/{client_id}', response_class=HTMLResponse)
+def change_integration_client(request: Request, client_id: str, action: str = Form(...),
+                              user: SessionUser = Depends(super_admin_user)) -> Response:
+    from src.modules.integration import store as integration_store
+    try:
+        if action == 'rotate':
+            secret = integration_store.update_client(repository, client_id, rotate_secret=True)
+        elif action in {'activate', 'deactivate'}:
+            integration_store.update_client(repository, client_id, active=action == 'activate')
+            secret = None
+        else:
+            raise ValueError('Unknown action.')
+    except (LookupError, ValueError) as exc:
+        return _integration_redirect(error=str(exc))
+    repository.try_add_log(user.username, f'integration_client_{action}', json.dumps({'client': client_id}))
+    if secret:
+        request.state.integration_new_secret = {'client_id': client_id, 'secret': secret}
+        return render_admin_template(request, user)
+    return _integration_redirect(notice=f"Client {client_id} {'activated' if action == 'activate' else 'deactivated'}.")
 
 
 @app.post('/admin/email-delivery')

@@ -1,0 +1,178 @@
+"""Ticket #244: the Integration API v1 of the active testing tools (docs/integration/openapi-v1.json).
+
+A tool signs in with its client (OAuth 2.0 client credentials), reads its queue of hand-offs, claims one and posts
+its outcome; a forward opens the child for the next tool, an inconclusive one with an ad hoc request opens a test for
+AURA, which uploads its results; every POST and PUT is idempotent and every error an RFC 9457 problem.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import src.DriveTestAnalyzer as core
+from src.modules.integration import store
+
+
+def _login(client) -> None:
+    assert client.post('/login', data={'username': 'admin', 'password': 'admin123'}, follow_redirects=False).status_code == 303
+
+
+def _token(client, tool: str, workspaces: list[str] | None = None) -> dict[str, str]:
+    secret = store.create_client(core.repository, core.application_config_dir, client_id=f'{tool}-test', name=tool.upper(), tool=tool,
+                                 created_by='admin', workspaces=workspaces)
+    response = client.post('/oauth/token', data={'grant_type': 'client_credentials', 'client_id': f'{tool}-test',
+                                                 'client_secret': secret})
+    assert response.status_code == 200, response.text
+    return {'Authorization': f"Bearer {response.json()['access_token']}"}
+
+
+def test_a_case_goes_from_genbox_to_etna_and_on_to_aura_through_dt_analyzer(client):
+    _login(client)
+    workspace = core.active_workspace.name
+    genbox, etna, aura = _token(client, 'genbox'), _token(client, 'etna'), _token(client, 'aura')
+    # The keys of the tokens, for the nodes and the tools.
+    assert client.get('/oauth/jwks').json()['keys'][0]['alg'] == 'RS256'
+    assert client.get('/.well-known/openid-configuration').json()['token_endpoint'].endswith('/oauth/token')
+
+    # DT Analyzer (a signed-in admin) sends NQ calls to GenBox.
+    created = client.post('/api/v1/integration/handoffs', headers={'Idempotency-Key': 'send-1'}, json={
+        'tool': 'genbox', 'problem_type': 'non_qualifier', 'scope': {'workspace': workspace, 'campaign': '2026 Q4'},
+        'description': 'Data NQ calls of OP-A'})
+    assert created.status_code == 201, created.text
+    handoff = created.json()
+    assert handoff['schema'] == 'dta.handoff/v1' and handoff['status'] == 'ready' and len(handoff['id']) == 26
+    # The same call again (a retry) is the same hand-off; another body under the key is refused.
+    assert client.post('/api/v1/integration/handoffs', headers={'Idempotency-Key': 'send-1'}, json={
+        'tool': 'genbox', 'problem_type': 'non_qualifier', 'scope': {'workspace': workspace, 'campaign': '2026 Q4'},
+        'description': 'Data NQ calls of OP-A'}).json()['id'] == handoff['id']
+    refused = client.post('/api/v1/integration/handoffs', headers={'Idempotency-Key': 'send-1'}, json={
+        'tool': 'etna', 'scope': {'workspace': workspace}})
+    assert refused.status_code == 409 and refused.headers['content-type'] == 'application/problem+json'
+
+    # GenBox sees it in its queue (ETNA does not), claims it and forwards it to ETNA.
+    client.cookies.clear()
+    queue = client.get('/api/v1/integration/handoffs?status=ready', headers=genbox).json()['items']
+    assert [item['id'] for item in queue] == [handoff['id']]
+    assert client.get('/api/v1/integration/handoffs?status=ready', headers=etna).json()['items'] == []
+    assert client.get(f"/api/v1/integration/handoffs/{handoff['id']}", headers=etna).status_code == 404
+    assert client.post(f"/api/v1/integration/handoffs/{handoff['id']}/claim", headers=genbox, json={'analyst': 'EUSER02'}).json()['status'] == 'claimed'
+    assert client.post(f"/api/v1/integration/handoffs/{handoff['id']}/claim", headers=genbox).status_code == 409
+    forwarded = client.post(f"/api/v1/integration/handoffs/{handoff['id']}/outcome", headers=genbox, json={
+        'verdict': 'forward', 'forward_to': 'etna', 'problem_type': 'suspected_e2e', 'summary': 'Failures after attach'}).json()
+    assert forwarded['status'] == 'done' and forwarded['child_id']
+
+    # ETNA takes the child (same chain) and is inconclusive: DT Analyzer opens an ad hoc test for AURA.
+    child = client.get(f"/api/v1/integration/handoffs/{forwarded['child_id']}", headers=etna).json()
+    assert child['chain_id'] == handoff['chain_id'] and child['parent_id'] == handoff['id'] and child['problem_type'] == 'suspected_e2e'
+    inconclusive = client.post(f"/api/v1/integration/handoffs/{child['id']}/outcome", headers=etna, json={
+        'verdict': 'inconclusive', 'summary': 'Not enough logs', 'request_adhoc': {'services': ['Data'], 'repeat_tests': 37}}).json()
+    test = client.get(f"/api/v1/integration/handoffs/{inconclusive['child_id']}", headers=aura).json()
+    assert test['kind'] == 'adhoc_test' and test['tool'] == 'aura' and test['chain_id'] == handoff['chain_id']
+
+    # AURA uploads its CDRs in two parts (resumable), then downloads them back through a signed link.
+    content = b'PK' + bytes(range(256)) * 64
+    first = client.put(f"/api/v1/integration/handoffs/{test['id']}/files/cdrs.zip", headers={**aura, 'Upload-Length': str(len(content))},
+                       content=content[:1000])
+    assert first.json() == {'name': 'cdrs.zip', 'received': 1000, 'complete': False, 'sha256': None, 'dataset_id': None}
+    assert client.put(f"/api/v1/integration/handoffs/{test['id']}/files/cdrs.zip", headers={**aura, 'Upload-Offset': '0'},
+                      content=b'x').status_code == 409
+    done = client.put(f"/api/v1/integration/handoffs/{test['id']}/files/cdrs.zip",
+                      headers={**aura, 'Upload-Offset': '1000', 'Upload-Length': str(len(content))}, content=content[1000:]).json()
+    assert done['complete'] and done['received'] == len(content)
+    files = client.get(f"/api/v1/integration/handoffs/{test['id']}", headers=aura).json()['files']
+    assert {'name': 'cdrs.zip', 'direction': 'out', 'size': len(content)}.items() <= next(item for item in files if item['name'] == 'cdrs.zip').items()
+    link = client.get(f"/api/v1/integration/handoffs/{test['id']}/files/cdrs.zip", headers=aura, follow_redirects=False)
+    assert link.status_code == 302 and client.get(link.headers['location']).content == content
+    assert client.get('/api/v1/integration/files/not-a-link').status_code == 404
+    assert client.post(f"/api/v1/integration/handoffs/{test['id']}/outcome", headers=aura, json={'verdict': 'completed'}).json()['status'] == 'done'
+
+    # Each tool polls its events after a cursor.
+    events = client.get('/api/v1/integration/events', headers=etna).json()['items']
+    assert [item['event'] for item in events] == ['handoff.created', 'handoff.updated']
+
+
+def test_the_calls_need_a_token_of_this_portal_and_its_scope(client):
+    response = client.get('/api/v1/integration/handoffs')
+    assert response.status_code == 401 and response.json()['title'] == 'Unauthorized'
+    assert client.get('/api/v1/integration/handoffs', headers={'Authorization': 'Bearer abc.def.ghi'}).status_code == 401
+    assert client.post('/oauth/token', data={'grant_type': 'client_credentials', 'client_id': 'nobody', 'client_secret': 'x'}).status_code == 401
+    secret = store.create_client(core.repository, core.application_config_dir, client_id='spectre-test', name='SPECTRE', tool='spectre', created_by='admin')
+    granted = client.post('/oauth/token', data={'grant_type': 'client_credentials', 'client_id': 'spectre-test',
+                                                'client_secret': secret, 'scope': 'integration:read'}).json()
+    assert granted['scope'] == 'integration:read'
+    headers = {'Authorization': f"Bearer {granted['access_token']}"}
+    assert client.get('/api/v1/integration/catalog', headers=headers).status_code == 200
+    forbidden = client.post('/api/v1/integration/handoffs', headers=headers, json={'tool': 'aura', 'scope': {'workspace': 'UK'}})
+    assert forbidden.status_code == 403 and 'integration:write' in forbidden.json()['detail']
+
+
+def test_the_contract_handed_to_the_owners_is_the_one_served(client):
+    served = client.get('/api/v1/integration/openapi.json').json()
+    kept = json.loads((Path(core.PROJECT_ROOT) / 'docs' / 'integration' / 'openapi-v1.json').read_text(encoding='utf-8'))
+    # (Write it again with: python -m src.modules.integration.api docs/integration/openapi-v1.json)
+    assert served == kept
+    assert len([path for path in served['paths'] if path.startswith('/api/v1/integration')]) == 8
+
+
+def test_a_tool_is_told_of_its_hand_offs_by_a_signed_webhook_and_a_failed_one_is_sent_again(client):
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from src.modules.core import secret_store
+    from src.modules.integration import webhooks
+
+    received, answers = [], [500]
+
+    class Receiver(BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802 - the name http.server calls
+            body = self.rfile.read(int(self.headers['Content-Length']))
+            received.append((self.headers, body))
+            self.send_response(answers.pop(0) if answers else 204)
+            self.end_headers()
+
+        def log_message(self, *args):  # quiet
+            pass
+
+    server = HTTPServer(('127.0.0.1', 0), Receiver)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        store.create_client(core.repository, core.application_config_dir, client_id='atas-test', name='ATAS', tool='atas',
+                            created_by='admin', webhook_url=f'http://127.0.0.1:{server.server_port}/dta')
+        handoff = store.create_handoff(core.repository, tool='atas', kind='analysis', scope={'workspace': 'UK'}, created_by='admin')
+        store.create_handoff(core.repository, tool='genbox', kind='analysis', scope={'workspace': 'UK'}, created_by='admin')
+        # The first delivery is refused (500): nothing is lost, it goes again (after its wait) from the same event.
+        assert webhooks.deliver_once(core.repository, core.application_config_dir) == 0
+        webhooks._backoff.clear()
+        assert webhooks.deliver_once(core.repository, core.application_config_dir) == 1
+        assert webhooks.deliver_once(core.repository, core.application_config_dir) == 0
+        (first_headers, first_body), (headers, body) = received
+        assert first_body == body and first_headers['X-DTA-Delivery'] == headers['X-DTA-Delivery']
+        assert json.loads(body) == {'event': 'handoff.created', 'id': handoff['id'], 'chain_id': handoff['chain_id'],
+                                    'tool': 'atas', 'created_at': handoff['created_at']}
+        with core.repository.global_connection() as conn:
+            stored = conn.execute("SELECT webhook_secret FROM integration_clients WHERE client_id = 'atas-test'").fetchone()[0]
+        assert headers['X-DTA-Signature'] == webhooks.signature(secret_store.decrypt(core.application_config_dir, stored), body)
+    finally:
+        server.shutdown()
+        webhooks._backoff.clear()
+
+
+def test_a_super_admin_registers_the_client_of_a_tool_and_sees_its_secret_once(client):
+    assert client.post('/login', data={'username': 'super', 'password': 'super123'}, follow_redirects=False).status_code == 303
+    page = client.post('/admin/integration/clients', data={'tool': 'genbox', 'client_id': 'genbox-prod', 'name': 'GenBox',
+                                                         'webhook_address': 'https://genbox.example.com/dta'})
+    assert page.status_code == 200 and 'Secret of genbox-prod' in page.text
+    secret = page.text.split('data-integration-secret>', 1)[1].split('<', 1)[0]
+    assert len(secret) > 30 and client.get('/admin').text.count(secret) == 0
+    token = client.post('/oauth/token', data={'grant_type': 'client_credentials', 'client_id': 'genbox-prod', 'client_secret': secret}).json()
+    headers = {'Authorization': f"Bearer {token['access_token']}"}
+    assert client.get('/api/v1/integration/handoffs', headers=headers).status_code == 200
+    assert 'already exists' in client.post('/admin/integration/clients', data={'tool': 'etna', 'client_id': 'genbox-prod'}).text
+    assert 'webhook address' in client.post('/admin/integration/clients', data={'tool': 'etna', 'client_id': 'etna-1', 'webhook_address': 'ftp://x'}).text
+    # Deactivated, its token stops at once; a new secret replaces the old one.
+    client.post('/admin/integration/clients/genbox-prod', data={'action': 'deactivate'})
+    assert client.get('/api/v1/integration/handoffs', headers=headers).status_code == 401
+    client.post('/admin/integration/clients/genbox-prod', data={'action': 'activate'})
+    rotated = client.post('/admin/integration/clients/genbox-prod', data={'action': 'rotate'}).text
+    assert 'Secret of genbox-prod' in rotated
+    assert client.post('/oauth/token', data={'grant_type': 'client_credentials', 'client_id': 'genbox-prod', 'client_secret': secret}).status_code == 401

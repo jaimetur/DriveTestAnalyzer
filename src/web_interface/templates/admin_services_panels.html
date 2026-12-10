@@ -99,6 +99,99 @@
 
   </details>
 
+{% if integration is defined %}
+{# Integration API, in Admin: super-admins register the clients of the active testing tools (ticket #244). #}
+  <details class="panel collapsible-panel configuration-panel admin-service-panel" open data-panel-state-key="admin:integration-api" id="integration-api" data-integration-api>
+    <summary class="collapsible-summary">
+        <div>
+          <p class="eyebrow">Active Testing Tools</p>
+          <h2>Integration API</h2>
+        </div>
+        <span class="pill">{{ integration.clients | selectattr('active') | list | length }} active client{{ '' if (integration.clients | selectattr('active') | list | length) == 1 else 's' }}</span>
+      <span class="collapse-chip">Collapse</span>
+    </summary>
+    {% if services_panel == 'integration-api' %}{% if services_notice %}<p class="notice success-notice">{{ services_notice }}</p>{% endif %}{% if services_error %}<p class="alert" role="alert">{{ services_error }}</p>{% endif %}{% endif %}
+    {% if integration.new_secret %}
+    <section class="notice success-notice integration-new-secret" data-integration-new-secret>
+      <p><strong>Secret of {{ integration.new_secret.client_id }}</strong>, shown only now: enter it in the configuration of the tool.</p>
+      <p><code data-integration-secret>{{ integration.new_secret.secret }}</code> <button type="button" class="secondary" data-copy-integration-secret>Copy</button></p>
+    </section>
+    {% endif %}
+    <ul class="table-help configuration-help-list">
+      <li><strong>Clients:</strong> one per tool (GenBox, ETNA, ATAS, SPECTRE, AURA). Each signs in with its Client ID and secret (OAuth 2.0 client credentials) and sees only its own hand-offs.</li>
+      <li><strong>Workspaces:</strong> those the client may read; none chosen means every workspace.</li>
+      <li><strong>Webhook:</strong> optional address told of each new or changed hand-off, signed with HMAC-SHA256.</li>
+      <li><strong>Contract:</strong> <a href="/api/v1/integration/docs" target="_blank" rel="noopener">API reference</a> and <a href="/api/v1/integration/openapi.json" target="_blank" rel="noopener">openapi.json</a>; see <a href="/documents/view/help/integration-api.md">Integration API</a> in the Help.</li>
+    </ul>
+    {% if integration.clients %}
+    <div class="table-scroll">
+      <table class="users-table integration-clients-table">
+        <thead><tr><th>Client ID</th><th>Tool</th><th>Workspaces</th><th>Webhook</th><th>Status</th><th>Created</th><th></th></tr></thead>
+        <tbody>
+        {% for client in integration.clients %}
+          <tr>
+            <td><code>{{ client.client_id }}</code><br><span class="table-help">{{ client.name }}</span></td>
+            <td>{{ integration.tool_labels.get(client.tool, client.tool) }}</td>
+            <td>{{ client.workspaces | join(', ') if client.workspaces else 'All' }}</td>
+            <td>{{ client.webhook_url or '—' }}</td>
+            <td><span class="pill">{{ 'Active' if client.active else 'Inactive' }}</span></td>
+            <td>{{ client.created_at }}<br><span class="table-help">{{ client.created_by }}</span></td>
+            <td>
+              <form method="post" action="/admin/integration/clients/{{ client.client_id }}" class="inline-form">
+                {% if client.active %}
+                <button type="submit" name="action" value="rotate" class="secondary">New Secret</button>
+                <button type="submit" name="action" value="deactivate" class="secondary">Deactivate</button>
+                {% else %}
+                <button type="submit" name="action" value="activate" class="secondary">Activate</button>
+                {% endif %}
+              </form>
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+    <form method="post" action="/admin/integration/clients" class="configuration-form" autocomplete="off">
+      <section class="configuration-card" data-configuration-card>
+        <div class="configuration-card-head"><p class="eyebrow">New</p><h3>Register A Client</h3></div>
+        <div class="configuration-field-pair">
+          <label>Tool
+            <select name="tool" required>
+              {% for value, label in integration.tool_labels.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+            </select>
+          </label>
+          <label>Client ID
+            <input type="text" name="client_id" pattern="[a-z0-9][a-z0-9-]{2,39}" placeholder="genbox-prod" required spellcheck="false">
+          </label>
+        </div>
+        <label>Name
+          <input type="text" name="name" placeholder="GenBox production">
+        </label>
+        <label>Workspaces
+          <select name="workspaces" multiple>
+            {% for name in integration.workspaces %}<option value="{{ name }}">{{ name }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>Webhook Address
+          <input type="url" name="webhook_address" placeholder="https://tool.example.com/dta/webhook" spellcheck="false">
+        </label>
+      </section>
+      <div class="form-actions configuration-field-wide admin-service-actions">
+        <button type="submit">Register Client</button>
+      </div>
+    </form>
+  </details>
+{% endif %}
+
 <script>
+// (A secret shown after a POST: a reload asks for the panel again, never for another secret.)
+if (document.querySelector('[data-integration-new-secret]')) history.replaceState(null, '', '/admin#integration-api');
+document.querySelectorAll('[data-copy-integration-secret]').forEach((button) => {
+  button.addEventListener('click', async () => {
+    const secret = button.closest('[data-integration-new-secret]')?.querySelector('[data-integration-secret]')?.textContent || '';
+    try { await navigator.clipboard.writeText(secret); button.textContent = 'Copied'; } catch (error) { button.textContent = 'Select and copy'; }
+  });
+});
 
 </script>

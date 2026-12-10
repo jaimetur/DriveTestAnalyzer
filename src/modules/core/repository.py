@@ -26,7 +26,7 @@ from uuid import uuid4
 
 import pandas as pd
 
-from src.modules.core import app_event_inbox
+from src.modules.core import app_event_inbox, control_store
 from src.modules.core.auth import hash_password
 from src.modules.cdr.column_names import (
     MAIN_CDR_FIELDS, OPERATOR_VENDOR_FIELD, VENDOR_FIELD, clean_column_name, column_identity, mapped_vendor_only_value,
@@ -1093,8 +1093,23 @@ class Repository:
             finally:
                 _SHARED_CONNECTIONS.reset(token)
 
+    def control_state_in_postgresql(self) -> bool:
+        """Whether the control state of this application database lives in PostgreSQL (control_store): only the file
+        that was moved there says so, never a copy of it (the preview of an import works on its own copy)."""
+        if not control_store.marker_path(Path(self.global_db_path)).is_file():
+            return False
+        if not control_store.active():
+            raise RuntimeError('The control state of the application lives in PostgreSQL, which is not configured or '
+                               'does not answer (DATABASE_URL).')
+        return True
+
     @contextmanager
     def global_connection(self) -> Iterator[sqlite3.Connection]:
+        if self.control_state_in_postgresql():
+            # (A sqlite3-compatible connection to PostgreSQL, see portable_db.)
+            with control_store.connection() as portable:
+                yield portable
+            return
         conn = sqlite3.connect(self.global_db_path, timeout=30.0, factory=_CoordinatedConnection)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
@@ -1187,9 +1202,14 @@ class Repository:
             raise ValueError('The configuration archive application.db does not contain the users table.')
         destination = self.global_db_path
         temporary = destination.with_name(f'.{destination.name}.importing')
+        in_postgresql = self.control_state_in_postgresql()
         with workspace_write_lock(destination):
             local_transfer_offers: list[tuple[str, str, float]] = []
-            if destination.is_file():
+            if in_postgresql:
+                with self.global_connection() as current:
+                    local_transfer_offers = [tuple(row) for row in current.execute(
+                        "SELECT id, payload_json, updated_at FROM transfer_offers").fetchall()]
+            elif destination.is_file():
                 with closing(sqlite3.connect(destination)) as current:
                     has_transfer_offers = current.execute(
                         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'transfer_offers'"
@@ -1220,9 +1240,13 @@ class Repository:
                         "INSERT INTO transfer_offers (id, payload_json, updated_at) VALUES (?, ?, ?)",
                         local_transfer_offers,
                     )
-                for suffix in ('-wal', '-shm'):
-                    Path(f'{destination}{suffix}').unlink(missing_ok=True)
-                temporary.replace(destination)
+                if in_postgresql:
+                    # The control state lives in PostgreSQL: the snapshot replaces its rows there (control_store).
+                    control_store.load_sqlite(temporary)
+                else:
+                    for suffix in ('-wal', '-shm'):
+                        Path(f'{destination}{suffix}').unlink(missing_ok=True)
+                    temporary.replace(destination)
             finally:
                 temporary.unlink(missing_ok=True)
 
@@ -3121,6 +3145,9 @@ class Repository:
         return conn.execute(f"PRAGMA table_info({self._quote_identifier(table_name)})").fetchall()
 
     def _database_table_has_rowid(self, conn: sqlite3.Connection, table_name: str) -> bool:
+        if getattr(conn, 'dialect', '') == 'postgresql':
+            # (In PostgreSQL, a table whose id it numbers: that id stands for the rowid, see portable_db.)
+            return conn.identity_id(table_name)
         row = conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (table_name,),
         ).fetchone()

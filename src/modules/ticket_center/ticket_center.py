@@ -1351,6 +1351,12 @@ def get_attachment(repository: Repository, attachment_id: int, *, with_content: 
 def read_attachment(repository: Repository, attachment_id: int, offset: int, length: int) -> bytes:
     """``length`` bytes of the content of an attachment from ``offset`` (fewer at its end, none once deleted), read on
     their own from the database without the rest of it."""
+    if repository.control_state_in_postgresql():
+        # (In PostgreSQL, the part of the bytes asked for: see control_store.)
+        with repository.global_connection() as conn:
+            row = conn.execute('SELECT substring(content FROM ? FOR ?) FROM ticket_attachments WHERE id = ?',
+                               (max(int(offset), 0) + 1, max(int(length), 0), int(attachment_id))).fetchone()
+        return bytes(row[0]) if row and row[0] is not None else b''
     with repository.global_connection() as conn:
         try:
             with conn.blobopen('ticket_attachments', 'content', int(attachment_id), readonly=True) as blob:
@@ -1562,7 +1568,11 @@ def delete_large_attachments(repository: Repository, attachment_ids: Iterable[in
 
 
 def database_size(repository: Repository) -> int:
-    """The size of the application database on disk, with its write-ahead log."""
+    """The size of the application database on disk, with its write-ahead log (its tables in PostgreSQL, once the
+    control state lives there)."""
+    if repository.control_state_in_postgresql():
+        from src.modules.core import control_store
+        return control_store.database_size()
     path = Path(repository.global_db_path)
     return sum(item.stat().st_size for item in (path, path.with_name(f'{path.name}-wal')) if item.exists())
 
@@ -1570,7 +1580,9 @@ def database_size(repository: Repository) -> int:
 def compact_database(repository: Repository) -> bool:
     """Give the space of deleted attachments back to the disk: VACUUM the application database (it rewrites only what
     it keeps) and fold its write-ahead log back in. False when the database is busy: it keeps its size, and new data
-    reuses the space."""
+    reuses the space; and in PostgreSQL, which gives the space back on its own (autovacuum)."""
+    if repository.control_state_in_postgresql():
+        return False
     try:
         with repository.global_connection() as conn:
             conn.execute('VACUUM')

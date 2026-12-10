@@ -84,6 +84,7 @@ full-presentation
 | Reporting a bug, suggesting an improvement or asking for a new feature, and following it | [Ticket Center](ticket-center.md) |
 | Authoring templates | [PPT Designer → PPT Templates](ppt-designer.md#ppt-templates), including the [Report Template reference](ppt-designer.md#report-template-reference) |
 | Managing users, their access and the databases | [Super Admin](super-admin.md) |
+| Connecting GenBox, ETNA, ATAS, SPECTRE or AURA to DT Analyzer | [Integration API](integration-api.md) |
 | Importing, exporting and transferring packages and managing datasets | [Administrator Config](administrator-config.md) |
 | Changing application-wide runtime settings | [Application Config](app-config.md) |
 | Managing chart mappings for a workspace | [Workspace Config](workspace-config.md) |
@@ -116,6 +117,7 @@ full-presentation
 - [Administrator Config](administrator-config.md) — portability and datasets.
 - [Super Admin](super-admin.md) — users and their access, Interface Settings and databases.
 - [Project Structure](project-structure.md) — source/browser layers, database ownership, persistent storage, caches and generated output.
+- [Integration API](integration-api.md) — DT Analyzer as the sign-in and hand-off hub of the active testing tools: clients and tokens, hand-offs and their outcomes, files, catalog, events and webhooks.
 - [Roadmap](roadmap.md) — current limitations and planned work, also as a presentation.
 - [Benchmarking Providers](benchmarking-providers.md) — the adaptation to Umlaut, P3 and RootMetrics CDRs: its status, time plan and the multi-provider model, and what is needed to finish it, also as a presentation, with the Umlaut CDR Compatibility and P3 CDR Compatibility reports below it.
 

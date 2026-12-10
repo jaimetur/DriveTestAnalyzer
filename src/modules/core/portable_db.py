@@ -203,6 +203,13 @@ def _translate_functions(text: str) -> str:
         value = parts[0][distinct.end():] if distinct else parts[0]
         return f"string_agg({'DISTINCT ' if distinct else ''}CAST({value} AS TEXT), {separator})"
     text = _replace_calls(text, 'GROUP_CONCAT', group_concat)
+    # Random identifiers: lower(hex(randomblob(16))) is 32 hexadecimal digits, as two random UUIDs give them.
+    text = re.sub(r'\blower\s*\(\s*hex\s*\(\s*randomblob\s*\(\s*(\d+)\s*\)\s*\)\s*\)',
+                  lambda match: f"substr(replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', ''), 1, {2 * int(match.group(1))})",
+                  text, flags=re.IGNORECASE)
+    text = _replace_calls(text, 'randomblob', lambda arguments: (
+        f"decode(substr(replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', ''), 1, 2 * ({arguments})), 'hex')"))
+    text = _replace_calls(text, 'hex', lambda arguments: f"upper(encode(CAST({arguments} AS BYTEA), 'hex'))")
     text = _replace_calls(text, 'julianday',
                           lambda arguments: f'(EXTRACT(EPOCH FROM CAST({arguments} AS TIMESTAMPTZ)) / 86400.0 + 2440587.5)')
     return text
@@ -216,9 +223,18 @@ def _translate_ddl(text: str) -> str:
     text = re.sub(r'\bBLOB\b', 'BYTEA', text, flags=re.IGNORECASE)
     text = re.sub(r'\bDEFAULT\s+CURRENT_TIMESTAMP\b', f'DEFAULT ({_SQLITE_NOW_TEXT})', text, flags=re.IGNORECASE)
     text = re.sub(r'\)\s*WITHOUT\s+ROWID', ')', text, flags=re.IGNORECASE)
+    # (SQLite drops a table that foreign keys refer to; PostgreSQL drops those constraints with it.)
+    if re.match(r'^\s*DROP\s+TABLE\b', text, re.IGNORECASE) and not re.search(r'\bCASCADE\s*;?\s*$', text, re.IGNORECASE):
+        text = text.rstrip().rstrip(';') + ' CASCADE'
     return text
 
 
+# What the PRAGMAs read by the code of SQLite answer on PostgreSQL (those that set something do nothing; the lists,
+# index_list, index_info, foreign_key_check, nothing): the database behaves as a WAL database with no free pages.
+_PRAGMA_VALUES = {'journal_mode': 'wal', 'busy_timeout': 30000, 'foreign_keys': 1, 'synchronous': 1,
+                  'freelist_count': 0, 'page_count': 0, 'page_size': 8192, 'defer_foreign_keys': 0,
+                  'wal_checkpoint': (0, 0, 0)}
+_PRAGMA_READ = re.compile(r'^\s*PRAGMA\s+(?:\w+\.)?(\w+)\s*(\(\s*\w*\s*\))?\s*;?\s*$', re.IGNORECASE)
 _PRAGMA_TABLE_INFO = re.compile(r'^\s*PRAGMA\s+(?:\w+\.)?table_info\s*\(\s*["\']?([\w ]+?)["\']?\s*\)\s*;?\s*$', re.IGNORECASE)
 _PRAGMA = re.compile(r'^\s*PRAGMA\b', re.IGNORECASE)
 _INSERT_OR = re.compile(r'^\s*INSERT\s+OR\s+(IGNORE|REPLACE)\s+INTO\s+("?[\w.]+"?)\s*(\(([^)]*)\))?', re.IGNORECASE)
@@ -394,11 +410,13 @@ class PortableConnection:
             for key in [key for key in _TABLES if key[0] == self._schema]:
                 _TABLES.pop(key, None)
 
-    def _bind(self, sql: str, parameters: Any) -> str:
-        """Write the parameters into the statement as literals of no type (see the module docstring)."""
+    def _bind(self, sql: str, parameters: Any) -> tuple[str, list[bytes] | None]:
+        """Write the parameters into the statement as literals of no type (see the module docstring); bytes go apart,
+        as binary parameters (a screenshot of 100 MB is not written as text). Returns the statement and those."""
         from psycopg import sql as psql
         if parameters is None:
             parameters = ()
+        binary: list[bytes] = []
 
         def literal(value: Any) -> str:
             if value is None:
@@ -406,27 +424,53 @@ class PortableConnection:
             if isinstance(value, bool):
                 value = int(value)
             if isinstance(value, (bytes, bytearray, memoryview)):
-                return psql.Literal(bytes(value)).as_string(self._connection)
+                binary.append(bytes(value))
+                return f'\x01{len(binary) - 1}\x01'
             return psql.Literal(str(value)).as_string(self._connection).removesuffix('::text')
 
         if isinstance(parameters, dict):
             def named(piece: str) -> str:
                 return re.sub(r'(?<![:\w]):(\w+)', lambda match: literal(parameters[match.group(1)]), piece)
-            return _outside_literals(sql, named)
-        values = list(parameters)
-        positions = iter(range(len(values)))
+            bound = _outside_literals(sql, named)
+        else:
+            values = list(parameters)
+            positions = iter(range(len(values)))
 
-        def positional(piece: str) -> str:
-            def replace(_match: Any) -> str:
-                index = next(positions, None)
-                if index is None:
-                    raise sqlite3.ProgrammingError('Incorrect number of bindings supplied.')
-                return literal(values[index])
-            return re.sub(r'\?', replace, piece)
-        bound = _outside_literals(sql, positional)
-        if next(positions, None) is not None:
-            raise sqlite3.ProgrammingError('Incorrect number of bindings supplied.')
-        return bound
+            def positional(piece: str) -> str:
+                def replace(_match: Any) -> str:
+                    index = next(positions, None)
+                    if index is None:
+                        raise sqlite3.ProgrammingError('Incorrect number of bindings supplied.')
+                    return literal(values[index])
+                return re.sub(r'\?', replace, piece)
+            bound = _outside_literals(sql, positional)
+            if next(positions, None) is not None:
+                raise sqlite3.ProgrammingError('Incorrect number of bindings supplied.')
+        if not binary:
+            return bound, None
+        # (With parameters, psycopg reads every % of the statement: the others are written %%.)
+        return re.sub(r'\x01\d+\x01', '%b', bound.replace('%', '%%')), binary
+
+    def identity_id(self, table: str) -> bool:
+        """Whether the table has an ``id`` that PostgreSQL numbers, which stands for SQLite's rowid."""
+        name = table.strip('"').split('.')[-1]
+        row = self._connection.execute(
+            "SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = %s "
+            "AND column_name = 'id' AND is_identity = 'YES'", (name,)).fetchone()
+        return row is not None
+
+    def _rowid(self, statement: str) -> str:
+        """SQLite's ``rowid`` on a table whose ``id`` PostgreSQL numbers, as that ``id`` (Database Management)."""
+        masked, literals = _mask(statement)
+        if not re.search(r'\browid\b', masked, re.IGNORECASE):
+            return statement
+        found = re.search(r'\b(?:FROM|UPDATE|INTO)\s+(\x00\d+\x00|[\w.]+)', masked, re.IGNORECASE)
+        if not found:
+            return statement
+        table = _unmask(found.group(1), literals)
+        if not self.identity_id(table):
+            return statement
+        return _unmask(re.sub(r'\browid\b', '"id"', masked, flags=re.IGNORECASE), literals)
 
     def _insert_or(self, statement: str) -> tuple[str, str | None]:
         """``INSERT OR IGNORE/REPLACE`` as ``INSERT … ON CONFLICT``; with the table written into."""
@@ -462,25 +506,33 @@ class PortableConnection:
             elif word == 'ROLLBACK':
                 self.rollback()
             return PortableCursor(rowcount=0)
+        if (match := _PRAGMA_READ.match(sql)) and not _PRAGMA_TABLE_INFO.match(sql):
+            value = _PRAGMA_VALUES.get(match.group(1).lower())
+            if value is None or (match.group(2) and match.group(1).lower() != 'wal_checkpoint'):
+                return PortableCursor(rows=[], rowcount=0)
+            values = value if isinstance(value, tuple) else (value,)
+            names = [match.group(1).lower()] if len(values) == 1 else ['busy', 'log', 'checkpointed']
+            return PortableCursor(rows=[PortableRow(names, values)], rowcount=0)
         try:
             self._ensure_schema()
             translated = translate(sql)
             if not translated.strip():
                 return PortableCursor(rowcount=0)
             if _SAVEPOINT.match(translated):
-                return PortableCursor(self._connection.execute(self._bind(translated, parameters)))
+                return PortableCursor(self._connection.execute(*self._bind(translated, parameters)))
             translated, table = self._insert_or(translated)
+            translated = self._rowid(translated)
             lastrowid = None
             insert = re.match(r'^\s*INSERT\s+INTO\s+("?[\w.]+"?)', translated, re.IGNORECASE)
             wants_id = (insert is not None and not re.search(r'\bRETURNING\b', translated, re.IGNORECASE)
                         and 'id' in self._table(table or insert.group(1))[0])
             if wants_id:
                 translated = translated.rstrip().rstrip(';') + ' RETURNING id'
-            statement = self._bind(translated, parameters)
+            statement, binary = self._bind(translated, parameters)
             ddl = bool(_DDL.match(statement))
             # (In a savepoint: a statement that fails leaves the transaction as it was, as in SQLite.)
             with self._connection.transaction():
-                cursor = self._connection.execute(statement)
+                cursor = self._connection.execute(statement, binary)
                 found = cursor.fetchone() if wants_id and cursor.description is not None else None
                 if cursor.description is not None and not wants_id:
                     rows = [PortableRow([column.name for column in cursor.description], values) for values in cursor.fetchall()]
@@ -488,7 +540,8 @@ class PortableConnection:
             if ddl:
                 self._forget_tables()
             if wants_id:
-                lastrowid = int(found[0]) if found else None
+                # (Only a number is a rowid: a table whose id is a text gives none, as in SQLite.)
+                lastrowid = int(found[0]) if found and isinstance(found[0], int) else None
                 return PortableCursor(lastrowid=lastrowid, rows=[], rowcount=cursor.rowcount)
             return PortableCursor(rowcount=cursor.rowcount)
         except sqlite3.Error:

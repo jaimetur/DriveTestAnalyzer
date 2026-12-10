@@ -10153,6 +10153,7 @@ def test_docs_routes_expose_readme_changelog_and_help(client) -> None:
         'administrator-config.md',
         'super-admin.md',
         'project-structure.md',
+        'integration-api.md',
         'roadmap.md',
         'benchmarking-providers.md',
     ]
