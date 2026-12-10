@@ -8,7 +8,7 @@ import pytest
 
 from src.modules.scoring import scoring, scoring_history
 from src.modules.scoring.scoring_config import configuration_hash, validate_scoring_configuration
-from src.modules.scoring.scoring_kpi_exclusions import EXCLUDED_FLAG, EXCLUDED_TESTS
+from src.modules.scoring.scoring_kpi_exclusions import EXCLUDED_FLAG, EXCLUDED_TESTS, notices
 from tests.support.scoring_cdr_synthetic import netcheck_2026_configuration
 from tests.scoring.test_scoring_history import _assert_same, _by_rows, history_repository  # noqa: F401
 
@@ -198,6 +198,32 @@ def test_the_kpis_of_a_rule_share_one_notice_naming_only_the_campaigns_they_left
     # One notice for both KPIs, naming the only campaign (day) whose tests were left out.
     assert len(notices) == 1
     assert notices[0].startswith('Excluded KPIs: the tests of ')
-    assert '(K28) and ' in notices[0] and '(K29) on 2026-07-15 in 2026-07-15 are left out' in notices[0]
-    assert 'their points go to' in notices[0]
+    assert '(K28) and ' in notices[0] and '(K29) on 2026-07-15 in 2026-07-15 are excluded from the scoring, and their ' \
+        'points go to the other KPIs of ' in notices[0]
     assert not any(day in notices[0] for day in campaigns - {'2026-07-15'})
+
+
+def test_the_notice_tells_where_the_points_of_the_excluded_kpis_move():
+    # A KPI with tests left in some groups keeps its points there: its points move only where no test remains.
+    entry = {'kpis': [['K33', 'TikTok']], 'days': 'from 2026-11-11 to 2026-11-22', 'campaigns': ['26-Q4'],
+             'destination': 'the other KPIs of VIDEO STREAM'}
+    assert notices([entry]) == ['Excluded KPIs: the tests of TikTok (K33) from 2026-11-11 to 2026-11-22 in 26-Q4 are '
+                                'excluded from the scoring, and its points go to the other KPIs of VIDEO STREAM.']
+    assert notices([{**entry, 'partly_kept': True}]) == [
+        'Excluded KPIs: the tests of TikTok (K33) from 2026-11-11 to 2026-11-22 in 26-Q4 are excluded from the scoring; '
+        'where no test remains, its points go to the other KPIs of VIDEO STREAM.']
+    # Scored with the tests of its other days in every group, it gives no points.
+    assert notices([{**entry, 'destination': ''}]) == [
+        'Excluded KPIs: the tests of TikTok (K33) from 2026-11-11 to 2026-11-22 in 26-Q4 are excluded from the scoring.']
+
+
+def test_a_kpi_scored_with_the_tests_of_its_other_days_gives_no_points(history_repository):
+    # Without a split by day, the campaign keeps the tests of the other days: no points move and the notice says so.
+    repository, ids, configuration = history_repository
+    excluded = _with_exclusions(configuration, {'kpis': ['K28'], 'from': '2026-07-15', 'to': '2026-07-15'})
+    result = _by_rows(repository, ids, ['Operator', 'Campaign'], excluded)
+    assert any(row.get(EXCLUDED_TESTS) for row in result['scoring'])
+    assert not any(row.get(EXCLUDED_FLAG) for row in result['scoring'])
+    notice = [text for text in result['notices'] if text.startswith('Excluded KPIs')]
+    assert len(notice) == 1
+    assert notice[0].endswith('are excluded from the scoring.') and 'points go to' not in notice[0]

@@ -24,7 +24,7 @@ KEY = 'kpi_exclusions'
 MAX_RULES = 50
 MAX_REASON_LENGTH = 300
 # The version of how the rules change the scores (part of the hash of a methodology with rules switched on).
-RULES_VERSION = 3
+RULES_VERSION = 4
 # The service of each CDR type: the points of a category left without KPIs go to the other KPIs of its service.
 SERVICES = {'data': 'Data', 'voice': 'Voice', 'speech': 'Voice'}
 # Flags of the KPI rows of a result: excluded (no test left by an exclusion) and the tests an exclusion left out.
@@ -92,8 +92,8 @@ def hash_projection(configuration: dict[str, Any]) -> None:
     if active:
         configuration[KEY] = sorted(active, key=lambda rule: (rule['kpis'], rule['from'], rule['to']))
         # How the rules are applied: bumped when it changes, so the results scored with rules are calculated again (2: a
-        # KPI without tests on its excluded days also gives its points to the others; 3: one notice for every rule, KPI and
-        # methodology, naming only the campaigns where tests were left out).
+        # KPI without tests on its excluded days also gives its points to the others; 3 and 4: the notice of the
+        # Excluded KPIs).
         configuration[f'{KEY}_version'] = RULES_VERSION
 
 
@@ -211,21 +211,25 @@ def reweight(rows: list[dict[str, Any]], keys: list[str], configuration: dict[st
     names = {metric['code']: metric['kpi'] for metric in configuration.get('metrics') or []}
     # The campaigns where each KPI lost tests or was left without them: only those are named.
     campaigns: dict[str, set[str]] = {}
+    # The KPIs that kept some tests in a group where the exclusion left some out (they keep their points there).
+    kept: set[str] = set()
     for row in rows:
         if row.get(EXCLUDED_FLAG) or row.get(EXCLUDED_TESTS):
             campaigns.setdefault(str(row.get('kpi_code')), set()).add(str(row.get('campaign') or ''))
+        if row.get(EXCLUDED_TESTS) and not row.get(EXCLUDED_FLAG):
+            kept.add(str(row.get('kpi_code')))
     grouped: dict[tuple, list[str]] = {}
     for code, code_windows in windows.items():
         if code not in campaigns:
             continue
         key = (tuple(sorted(campaigns[code] - {''}, key=lambda value: (campaign_sort_key(value), value))),
                ', '.join(_window_text(first, last) for first, last in code_windows),
-               ' / '.join(sorted(destinations.get(code) or ())))
+               ' / '.join(sorted(destinations.get(code) or ())), code in kept)
         grouped.setdefault(key, []).append(code)
     return [{'kpis': [[code, names.get(code, code)] for code in codes],
              'campaigns': [format_campaign(value) or value for value in campaign_values],
-             'days': days, 'destination': destination}
-            for (campaign_values, days, destination), codes in grouped.items()]
+             'days': days, 'destination': destination, 'partly_kept': partly_kept}
+            for (campaign_values, days, destination, partly_kept), codes in grouped.items()]
 
 
 def _listed(items: list[str]) -> str:
@@ -239,10 +243,10 @@ def notices(entries: list[dict[str, Any]]) -> list[str]:
     clauses: dict[tuple, list[dict[str, Any]]] = {}
     for entry in entries or []:
         key = (tuple(tuple(kpi) for kpi in entry.get('kpis') or []), entry.get('days') or '',
-               entry.get('destination') or '')
+               entry.get('destination') or '', bool(entry.get('partly_kept')))
         clauses.setdefault(key, []).append(entry)
     texts = []
-    for (kpis, days, destination), group in clauses.items():
+    for (kpis, days, destination, partly_kept), group in clauses.items():
         places = []
         for entry in group:
             campaigns = _listed(list(entry.get('campaigns') or [])) if entry.get('campaigns') else ''
@@ -252,8 +256,11 @@ def notices(entries: list[dict[str, Any]]) -> list[str]:
             elif campaigns or methodology:
                 places.append(campaigns or f'({methodology})')
         where = f" in {_listed(places)}" if places else ''
-        text = f"the tests of {_listed([f'{name} ({code})' for code, name in kpis])} {days}{where} are left out"
+        text = (f"the tests of {_listed([f'{name} ({code})' for code, name in kpis])} {days}{where} are excluded from "
+                'the scoring')
+        # Their points move where no test of theirs remains (a city measured only on those days, for instance).
         if destination:
-            text += f", and where none is left {'its' if len(kpis) == 1 else 'their'} points go to {destination}"
+            text += f"{'; where no test remains,' if partly_kept else ', and'} {'its' if len(kpis) == 1 else 'their'} " \
+                    f"points go to {destination}"
         texts.append(text)
     return [f"Excluded KPIs: {'; '.join(texts)}."] if texts else []

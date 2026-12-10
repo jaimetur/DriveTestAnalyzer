@@ -120,9 +120,9 @@ def test_the_same_scaling_notice_of_every_methodology_is_told_once():
                                               'destination': '', 'campaigns': ['26-Q3']}]})])
     assert merged['notices'] == [
         'Excluded KPIs: the tests of TikTok success (K33) and TikTok TTFP (K34) from 2026-11-11 to 2026-11-22 in 26-Q2 '
-        '(Methodology: NetCheck 2026) and 26-Q3 (Methodology: NetCheck 2026-Q3) are left out, and where none is left '
+        '(Methodology: NetCheck 2026) and 26-Q3 (Methodology: NetCheck 2026-Q3) are excluded from the scoring, and '
         'their points go to the other KPIs of VIDEO STREAM; the tests of TikTok irritating (K35) on 2026-12-01 in 26-Q3 '
-        '(Methodology: NetCheck 2026-Q3) are left out.']
+        '(Methodology: NetCheck 2026-Q3) are excluded from the scoring.']
 
 
 def add_campaign_dataset(repository: Repository, name: str, campaign: str, kind: str = 'data') -> int:
