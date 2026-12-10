@@ -3036,6 +3036,15 @@ mark.import-count-updated { border-color: #efc26b; background: #fff0cf; color: #
 /* In this guide: a subsection of the chapter, indented under its section. */
 .doc-markdown .guide-sub { display: inline-block; padding-left: 1.5em; color: #4b5563; }
 .doc-markdown td .guide-sub a { font-weight: 500; }
+/* The interactive references of the Integration API (its Help chapter, Admin → Integration API): buttons that stand out,
+   the first filled with the colour of the tool, the others light. */
+.api-reference-links { display: flex; flex-wrap: wrap; gap: .6rem; margin: .8rem 0 1.1rem; }
+a.api-reference-link { display: inline-flex; align-items: center; gap: .45rem; border-radius: 999px; padding: .7rem 1.15rem; font-weight: 600; line-height: 1.2; text-decoration: none; background: linear-gradient(135deg, var(--brand), #149d94); color: #fff; border: 1px solid transparent; box-shadow: 0 6px 16px rgba(11, 122, 117, .18); }
+a.api-reference-link:hover { filter: brightness(1.07); color: #fff; }
+a.api-reference-link.secondary { background: #fff; color: #145b96; border-color: rgba(20, 91, 150, .35); box-shadow: none; }
+a.api-reference-link.secondary:hover { filter: none; background: #eef5fb; color: #0f4a7a; }
+.doc-markdown a.api-reference-link { color: #fff; text-decoration: none; }
+.doc-markdown a.api-reference-link.secondary { color: #145b96; }
 /* Table cells break long words only when they must, so short first columns are never split letter by letter. */
 .doc-markdown :is(th, td) { overflow-wrap: break-word; word-break: normal; hyphens: manual; }
 .doc-markdown :is(th, td):first-child { min-width: 8.5rem; }

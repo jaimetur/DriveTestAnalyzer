@@ -5,6 +5,8 @@ DT Analyzer is the common platform of the active testing tools: it signs them in
 - **Hand-offs:** each tool reads the hand-offs meant for it, claims one, takes its files and posts back what it concluded.
 - **Chains:** DT Analyzer opens the next step of the chain on its own: a forward to another tool, or an ad hoc drive test for AURA.
 
+<span class="api-reference-links"><a class="api-reference-link" href="/api/v1/integration/docs" target="_blank" rel="noopener">Interactive API Reference (Swagger UI)</a> <a class="api-reference-link secondary" href="/api/v1/integration/redoc" target="_blank" rel="noopener">API Reference (ReDoc)</a> <a class="api-reference-link secondary" href="/api/v1/integration/openapi.json" target="_blank" rel="noopener">openapi.json</a></span>
+
 - **Contract:** `/api/v1/integration/openapi.json`. It is generated from the code, and a copy is kept in `docs/integration/openapi-v1.json`.
 - **Reference:** `/api/v1/integration/docs` (try the calls with **Authorize**) and `/api/v1/integration/redoc`. Every call, field, error and webhook is there, with examples.
 - **Version:** v1 only ever gains fields. A change that breaks a tool would be a v2.

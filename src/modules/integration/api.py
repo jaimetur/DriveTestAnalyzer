@@ -728,14 +728,15 @@ def openapi_document() -> dict[str, Any]:
 @api.get('/docs', include_in_schema=False)
 def documentation() -> Any:
     from fastapi.openapi.docs import get_swagger_ui_html
-    return get_swagger_ui_html(openapi_url='/api/v1/integration/openapi.json', title=TITLE,
+    return get_swagger_ui_html(openapi_url='/api/v1/integration/openapi.json', title=TITLE, swagger_favicon_url='/favicon.ico',
                                init_oauth={'usePkceWithAuthorizationCodeGrant': True})
 
 
 @api.get('/redoc', include_in_schema=False)
 def reference() -> Any:
     from fastapi.openapi.docs import get_redoc_html
-    return get_redoc_html(openapi_url='/api/v1/integration/openapi.json', title=TITLE)
+    return get_redoc_html(openapi_url='/api/v1/integration/openapi.json', title=TITLE, redoc_favicon_url='/favicon.ico',
+                          with_google_fonts=False)
 
 
 def install(app: Any) -> None:

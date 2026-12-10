@@ -331,3 +331,25 @@ def test_a_tool_opens_its_cases_and_is_told_when_a_user_signs_out_or_is_deactiva
         assert tokens.verify(core.repository, received[-1], audience='genbox-cases')['sub'] == 'super'
     finally:
         server.shutdown()
+
+
+def test_the_interactive_references_are_one_click_away_from_the_help_and_admin(client):
+    # Help Navigation lists them below the chapter, opened in a new tab.
+    documents = {item['relative_path']: item for item in client.get('/api/documents/help-index').json()['documents']}
+    assert documents['integration-api.md']['children'] == [
+        {'label': 'API Reference (Swagger UI)', 'url': '/api/v1/integration/docs', 'new_tab': True},
+        {'label': 'API Reference (ReDoc)', 'url': '/api/v1/integration/redoc', 'new_tab': True},
+    ]
+    assert "if (child.new_tab) {" in client.get('/documents/view/help/integration-api.md').text
+    # The chapter starts with its buttons; Admin → Integration API has them too.
+    chapter = client.get('/api/documents/help/integration-api.md').json()['content']
+    assert '<a class="api-reference-link" href="/api/v1/integration/docs" target="_blank"' in chapter
+    assert '<a class="api-reference-link secondary" href="/api/v1/integration/redoc" target="_blank"' in chapter
+    assert client.post('/login', data={'username': 'super', 'password': 'super123'}, follow_redirects=False).status_code == 303
+    admin = client.get('/admin').text
+    assert 'class="api-reference-link" href="/api/v1/integration/docs"' in admin and 'href="/api/v1/integration/redoc"' in admin
+    # Both open without signing in, with the icon of DT Analyzer.
+    client.cookies.clear()
+    for path in ('/api/v1/integration/docs', '/api/v1/integration/redoc'):
+        page = client.get(path)
+        assert page.status_code == 200 and '/favicon.ico' in page.text and '/api/v1/integration/openapi.json' in page.text

@@ -118,12 +118,17 @@
       {% if integration.new_secret.webhook_secret %}<p>Webhook secret (to check the <code>X-DTA-Signature</code> of its webhooks): <code data-integration-secret>{{ integration.new_secret.webhook_secret }}</code> <button type="button" class="secondary" data-copy-integration-secret>Copy</button></p>{% endif %}
     </section>
     {% endif %}
+    <div class="api-reference-links">
+      <a class="api-reference-link" href="/api/v1/integration/docs" target="_blank" rel="noopener">Interactive API Reference (Swagger UI)</a>
+      <a class="api-reference-link secondary" href="/api/v1/integration/redoc" target="_blank" rel="noopener">API Reference (ReDoc)</a>
+      <a class="api-reference-link secondary" href="/api/v1/integration/openapi.json" target="_blank" rel="noopener">openapi.json</a>
+    </div>
     <ul class="table-help configuration-help-list">
       <li><strong>Clients:</strong> one per tool (GenBox, ETNA, ATAS, SPECTRE, AURA). Each signs in with its Client ID and secret (OAuth 2.0 client credentials) and sees only its own hand-offs.</li>
       <li><strong>Workspaces:</strong> those the client may read; none chosen means every workspace.</li>
       <li><strong>Webhook:</strong> optional address told of each new or changed hand-off, signed with HMAC-SHA256.</li>
       <li><strong>Sign-in Addresses:</strong> the users of DT Analyzer sign in to the tool with their account (OpenID Connect); the tool gets their name, role, workspaces and tools.</li>
-      <li><strong>Contract:</strong> <a href="/api/v1/integration/docs" target="_blank" rel="noopener">API reference</a> and <a href="/api/v1/integration/openapi.json" target="_blank" rel="noopener">openapi.json</a>; see <a href="/documents/view/help/integration-api.md">Integration API</a> in the Help.</li>
+      <li><strong>Contract:</strong> the buttons above open the interactive reference of every call (try them with <strong>Authorize</strong>) and the contract to hand to the owners of the tools; see <a href="/documents/view/help/integration-api.md">Integration API</a> in the Help.</li>
     </ul>
     {% if integration.clients %}
     <div class="table-scroll">

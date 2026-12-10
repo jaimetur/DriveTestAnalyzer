@@ -382,6 +382,11 @@
                 const childLink = document.createElement('a');
                 childLink.href = child.url;
                 childLink.textContent = child.label;
+                // (Pages of their own, such as the interactive API references, open in a new tab.)
+                if (child.new_tab) {
+                  childLink.target = '_blank';
+                  childLink.rel = 'noopener';
+                }
                 if (childLink.pathname === window.location.pathname) childLink.classList.add('active');
                 childItem.appendChild(childLink);
                 children.appendChild(childItem);

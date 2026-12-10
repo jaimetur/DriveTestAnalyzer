@@ -582,10 +582,21 @@ HELP_REPORTS = {
 }
 
 
-def help_report_links(relative_path: str) -> list[dict[str, str]]:
-    """The reports of a Help chapter, as Help Navigation lists them below it."""
-    return [{'label': report['label'], 'url': f'/documents/reports/{report_id}'}
-            for report_id, report in HELP_REPORTS.items() if report['chapter'] == relative_path]
+# Pages of their own a Help chapter leads to, listed in Help Navigation below it and opened in a new tab: the interactive
+# references of the Integration API.
+HELP_CHAPTER_LINKS: dict[str, list[dict[str, str]]] = {
+    'integration-api.md': [
+        {'label': 'API Reference (Swagger UI)', 'url': '/api/v1/integration/docs'},
+        {'label': 'API Reference (ReDoc)', 'url': '/api/v1/integration/redoc'},
+    ],
+}
+
+
+def help_report_links(relative_path: str) -> list[dict[str, Any]]:
+    """The reports of a Help chapter and the pages it leads to, as Help Navigation lists them below it."""
+    return [*({'label': report['label'], 'url': f'/documents/reports/{report_id}'}
+              for report_id, report in HELP_REPORTS.items() if report['chapter'] == relative_path),
+            *({**link, 'new_tab': True} for link in HELP_CHAPTER_LINKS.get(relative_path, []))]
 
 
 def help_document_label(relative_path: str) -> str:
