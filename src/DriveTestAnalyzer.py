@@ -22721,8 +22721,9 @@ def deploy_readiness(request: Request, drain_minutes: int = Query(0, ge=0, le=18
 
 
 def _queue_core_nodes(task_repository: Repository, filter_id: int, username: str = 'system') -> None:
-    """Calculate the GAP by core node of a Saved Scoring in the background, after the Saved Scorings waiting (its
-    scoring is ready without it), and say in App Events how it went."""
+    """Calculate the GAP by core node of a Saved Scoring in the background, among the Saved Scorings waiting (its
+    scoring is ready without it) and before the Points Lost Maps, which give way to it, and say in App Events how it
+    went."""
     from src.modules.scoring.saved_scorings import queue_core_nodes
 
     def done(finished: bool, seconds: float, error: str) -> None:
@@ -22732,7 +22733,7 @@ def _queue_core_nodes(task_repository: Repository, filter_id: int, username: str
         else:
             task_repository.try_add_log(username, 'scoring_core_nodes_calculated', json.dumps(
                 {'saved_scoring_id': filter_id, 'done': finished, 'seconds_taken': seconds}, ensure_ascii=False))
-    queue_core_nodes(task_repository, filter_id, lambda repository, run: _submit_workspace_job(repository, run, phase=5), done)
+    queue_core_nodes(task_repository, filter_id, lambda repository, run: _submit_workspace_job(repository, run, phase=4), done)
 
 
 # The GAP by core node of a Saved Scoring is calculated in the background once its scoring is ready.
