@@ -2049,7 +2049,6 @@
     .scoring-main-count { min-width: 1.1rem; padding: .02rem .3rem; font-size: .66rem; }
     .scoring-strip-top .saved-scoring-selector { flex-basis: 100%; max-width: 100%; min-width: 0; }
     .scoring-strip-top .scoring-strip-label { flex-basis: 100%; }
-    .scoring-config-strip.is-showing-details .scoring-strip-top:has(.saved-scoring-tabs) .scoring-showing { margin-bottom: 1.4rem; }
     /* Its buttons two by two (Update and Save as new, Calculate or Open and Recalculate). */
     .scoring-config-strip > .scoring-strip-actions { display: grid; grid-template-columns: 1fr 1fr; }
     .scoring-config-strip > .scoring-strip-actions button { gap: .3rem; min-width: 0; padding-left: .3rem; padding-right: .3rem; font-size: .72rem; letter-spacing: -.01em; white-space: nowrap; }
@@ -2236,6 +2235,8 @@
   .scoring-config-step { display: inline-grid; place-items: center; width: 1.25rem; height: 1.25rem; margin-right: .4rem; border-radius: 50%; background: var(--pill); color: #fff; font-size: .7rem; font-weight: 800; letter-spacing: 0; vertical-align: middle; }
   /* The scoring shown on one line; Details unfolds its whole card. */
   .scoring-showing { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem .6rem; flex: 1 1 20rem; min-width: 0; }
+  /* With its Details open, room above the card for its folder tabs (Nationwide, NSA), so they never cover the name. */
+  .scoring-config-strip.is-showing-details .scoring-strip-top:has(.saved-scoring-tabs) .scoring-showing { margin-bottom: 1.6rem; }
   button.scoring-showing-star { padding: 0; border: 0; background: none; box-shadow: none; color: #9aa3b2; font-size: 1.35rem; line-height: 1; }
   button.scoring-showing-star[aria-pressed="true"] { color: #e0a400; }
   button.scoring-showing-star:disabled { opacity: 1; cursor: default; }

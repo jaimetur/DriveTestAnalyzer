@@ -2850,7 +2850,18 @@
           const shownId = shownSavedScoringId();
           const same = Boolean(existing) && Boolean(shownId) && String(savedScoringIdOf(existing)) === shownId;
           selectionMatchesShown = !shownId || same;
-          if (same) shownSelection = calculationSelectionFromControls();
+          if (same) {
+            // (The optional steps calculated apart as the Saved Scoring shown has them, not as the controls have them.)
+            const controls = calculationSelectionFromControls();
+            const saved = (selectedSavedScoring && String(savedScoringIdOf(selectedSavedScoring)) === shownId
+              ? selectedSavedScoring : existing)?.area_summary || {};
+            const summary = {...(controls.area_summary || {})};
+            delete summary.core_nodes;
+            delete summary.methodology_impact;
+            shownSelection = {...controls, area_summary: {...summary,
+              ...(saved.core_nodes ? {core_nodes: saved.core_nodes} : {}),
+              ...(saved.methodology_impact ? {methodology_impact: true} : {})}};
+          }
         }
         if (typeof scheduleConfigStrip === 'function') scheduleConfigStrip();
         selectionStatus = {key, text, kind};
@@ -14417,8 +14428,18 @@
   }
 
   // Whether the blocks differ from the scoring shown (their changes are not calculated yet).
+  // The optional steps calculated apart (not part of the identity of a scoring): switched or set otherwise than in the
+  // scoring shown, they are changes to apply too, though the selection is still the same Saved Scoring.
+  const APART_BLOCKS = ['nodes', 'impact'];
+
   function configChangedBlocks() {
-    if (!shownSavedScoringId() || editingSavedScoring || selectionMatchesShown) return new Set();
+    if (!shownSavedScoringId() || editingSavedScoring) return new Set();
+    if (selectionMatchesShown) {
+      if (!shownSelection) return new Set();
+      const now = configBlockValues(calculationSelectionFromControls());
+      const shown = configBlockValues(shownSelection);
+      return new Set(APART_BLOCKS.filter(key => JSON.stringify(now[key]) !== JSON.stringify(shown[key])));
+    }
     if (!shownSelection) return new Set(['?']);
     const now = configBlockValues(calculationSelectionFromControls());
     const shown = configBlockValues(shownSelection);
