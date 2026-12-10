@@ -651,20 +651,21 @@ CREATE TABLE IF NOT EXISTS saved_scorings (
     method_version TEXT NOT NULL DEFAULT '',
     source_fingerprint TEXT NOT NULL DEFAULT '',
     dataset_ids_json TEXT NOT NULL DEFAULT '[]',
-    source_metadata_json TEXT NOT NULL DEFAULT '{}',
     nr_mode TEXT NOT NULL,
     levels_json TEXT NOT NULL DEFAULT '[]',
     baseline_operator TEXT NOT NULL DEFAULT 'EE',
     status TEXT NOT NULL DEFAULT 'saved' CHECK(status IN ('saved', 'queued', 'processing', 'completed', 'failed')),
     progress INTEGER NOT NULL DEFAULT 0,
     message TEXT NOT NULL DEFAULT '',
-    result_json TEXT,
     last_error TEXT,
     created_by TEXT NOT NULL DEFAULT 'system',
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     started_at TEXT,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    finished_at TEXT
+    finished_at TEXT,
+    -- The large columns last (see SAVED_SCORING_LARGE_COLUMNS): SQLite reads every byte of a row before a column asked for.
+    source_metadata_json TEXT NOT NULL DEFAULT '{}',
+    result_json TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_saved_scorings_order
@@ -676,6 +677,11 @@ CREATE INDEX IF NOT EXISTS idx_saved_scorings_finished
 ON saved_scorings(finished_at);
 
 """
+
+# The large columns of a Saved Scoring (its result, up to tens of megabytes, and the snapshot of its CDRs) are the last of
+# its row: SQLite reads every byte before a column it is asked for, so listing the Saved Scorings read the results of all
+# of them (1.75 GB in UK, 2–4 s each time the list was opened, ticket #244). See Repository._large_saved_scoring_columns_last.
+SAVED_SCORING_LARGE_COLUMNS = ('source_metadata_json', 'result_json')
 
 GLOBAL_SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -1284,6 +1290,7 @@ class Repository:
             self._rename_earlier_saved_scorings_table(conn)
             conn.executescript(SCHEMA)
             self._ensure_saved_scoring_columns(conn)
+            self._large_saved_scoring_columns_last(conn)
             self._convert_scoring_jobs(conn)
             self._ensure_chart_mapping_groups(conn)
             self._ensure_design_filter_selection_columns(conn)
@@ -2711,6 +2718,45 @@ class Repository:
         columns = {str(row['name']) for row in conn.execute('PRAGMA table_info(saved_scorings)').fetchall()}
         if 'filter_key' in columns:
             conn.execute('ALTER TABLE saved_scorings RENAME COLUMN filter_key TO selection_key')
+
+    @staticmethod
+    def _large_saved_scoring_columns_last(conn: sqlite3.Connection) -> bool:
+        """Rebuild the table of the Saved Scorings with its large columns (SAVED_SCORING_LARGE_COLUMNS) last, as the
+        schema has them, when they are not (a workspace of an earlier version, or a column added since); whether it did.
+        Its rows, ids and indexes stay as they are."""
+        names = [str(row[1]) for row in conn.execute('PRAGMA table_info(saved_scorings)').fetchall()]
+        large = [name for name in SAVED_SCORING_LARGE_COLUMNS if name in names]
+        if not names or names[len(names) - len(large):] == large:
+            return False
+        match = re.search(r'CREATE TABLE IF NOT EXISTS saved_scorings \((.*?)\n\);', SCHEMA, re.DOTALL)
+        definition = f'CREATE TABLE saved_scorings_reordered ({match.group(1)}\n)' if match else ''
+        if not definition:
+            return False
+        # (All of it or nothing: a savepoint works in or out of the transaction of the connection.)
+        conn.execute('SAVEPOINT large_saved_scoring_columns_last')
+        try:
+            conn.execute('DROP TABLE IF EXISTS saved_scorings_reordered')
+            conn.execute(definition)
+            new_names = [str(row[1]) for row in conn.execute('PRAGMA table_info(saved_scorings_reordered)').fetchall()]
+            if not set(names) <= set(new_names):
+                # (A column the schema does not know: the table is left as it is rather than losing it.)
+                conn.execute('ROLLBACK TO large_saved_scoring_columns_last')
+                return False
+            sequence = conn.execute("SELECT seq FROM sqlite_sequence WHERE name = 'saved_scorings'").fetchone()
+            columns = ', '.join(f'"{name}"' for name in names)
+            conn.execute(f'INSERT INTO saved_scorings_reordered ({columns}) SELECT {columns} FROM saved_scorings')
+            conn.execute('DROP TABLE saved_scorings')
+            conn.execute('ALTER TABLE saved_scorings_reordered RENAME TO saved_scorings')
+            if sequence is not None:
+                conn.execute("UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'saved_scorings'", (int(sequence[0]),))
+            for statement in re.findall(r'CREATE INDEX IF NOT EXISTS idx_saved_scorings_\w+\s+ON saved_scorings\([^)]*\);', SCHEMA):
+                conn.execute(statement)
+        except BaseException:
+            conn.execute('ROLLBACK TO large_saved_scoring_columns_last')
+            raise
+        finally:
+            conn.execute('RELEASE large_saved_scoring_columns_last')
+        return True
 
     @staticmethod
     def _ensure_saved_scoring_columns(conn: sqlite3.Connection) -> None:

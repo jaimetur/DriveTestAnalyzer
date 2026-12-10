@@ -1125,3 +1125,47 @@ def test_a_calculation_interrupted_by_a_restart_is_calculated_again_when_refresh
         connection.execute("UPDATE saved_scorings SET status = 'failed', last_error = 'Some real error' WHERE id = ?",
                            (interrupted['id'],))
     assert saved_scorings.refresh_saved_scoring(repository, interrupted['id']) == (False, '')
+
+
+def test_the_large_columns_of_the_saved_scorings_are_moved_last_keeping_every_row(tmp_path):
+    """Ticket #244: listing the Saved Scorings read every result (SQLite reads every byte before a column it is asked
+    for, and the result stood before the dates); a workspace of an earlier version has its table rebuilt once with the
+    large columns last, with the same rows, ids and indexes."""
+    import sqlite3
+
+    from src.modules.core.repository import SAVED_SCORING_LARGE_COLUMNS
+    database = tmp_path / 'earlier.db'
+    with sqlite3.connect(database) as connection:
+        connection.execute("""CREATE TABLE saved_scorings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, selection_key TEXT NOT NULL UNIQUE, name TEXT NOT NULL DEFAULT '',
+            pinned INTEGER NOT NULL DEFAULT 0, use_count INTEGER NOT NULL DEFAULT 1,
+            last_used_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, cdr_refs_json TEXT NOT NULL DEFAULT '[]',
+            result_key TEXT NOT NULL DEFAULT '', method_version TEXT NOT NULL DEFAULT '', source_fingerprint TEXT NOT NULL DEFAULT '',
+            dataset_ids_json TEXT NOT NULL DEFAULT '[]', source_metadata_json TEXT NOT NULL DEFAULT '{}', nr_mode TEXT NOT NULL,
+            levels_json TEXT NOT NULL DEFAULT '[]', baseline_operator TEXT NOT NULL DEFAULT 'EE',
+            status TEXT NOT NULL DEFAULT 'saved' CHECK(status IN ('saved', 'queued', 'processing', 'completed', 'failed')),
+            progress INTEGER NOT NULL DEFAULT 0, message TEXT NOT NULL DEFAULT '', result_json TEXT, last_error TEXT,
+            created_by TEXT NOT NULL DEFAULT 'system', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, started_at TEXT,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, finished_at TEXT)""")
+        for index in range(1, 4):
+            connection.execute("INSERT INTO saved_scorings (selection_key, name, pinned, nr_mode, status, result_json, finished_at) "
+                               "VALUES (?, ?, 1, 'NSA', 'completed', ?, ?)",
+                               (f'key-{index}', f'Scoring {index}', 'x' * 200_000, f'2026-12-0{index}T10:00:00'))
+        connection.execute('DELETE FROM saved_scorings WHERE id = 3')
+        before = connection.execute('SELECT id, selection_key, name, result_json, finished_at FROM saved_scorings ORDER BY id').fetchall()
+    repository = Repository(database)
+    repository.initialize()
+    with sqlite3.connect(database) as connection:
+        names = [row[1] for row in connection.execute('PRAGMA table_info(saved_scorings)')]
+        after = connection.execute('SELECT id, selection_key, name, result_json, finished_at FROM saved_scorings ORDER BY id').fetchall()
+        indexes = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'saved_scorings'")}
+        connection.execute("INSERT INTO saved_scorings (selection_key, nr_mode) VALUES ('key-new', 'NSA')")
+        new_id = connection.execute("SELECT id FROM saved_scorings WHERE selection_key = 'key-new'").fetchone()[0]
+    assert tuple(names[-len(SAVED_SCORING_LARGE_COLUMNS):]) == SAVED_SCORING_LARGE_COLUMNS
+    assert {'calculation_count', 'position'} <= set(names)
+    assert after == before
+    assert {'idx_saved_scorings_order', 'idx_saved_scorings_finished'} <= indexes
+    # (The id of the one deleted is never given again.)
+    assert new_id == 4
+    # Once is enough: opened again, it is left as it is.
+    assert not Repository._large_saved_scoring_columns_last(sqlite3.connect(database, factory=sqlite3.Connection))
