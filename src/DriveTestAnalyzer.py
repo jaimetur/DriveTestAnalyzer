@@ -4796,6 +4796,12 @@ def _resume_tma_logs_fill(task_repository: Repository) -> None:
         if rekeyed:
             task_repository.try_add_log('system', 'saved_scorings_rekeyed_without_enrichment', json.dumps(
                 {'saved_scorings': rekeyed}, ensure_ascii=False))
+        # (And, once, without the Auto-calculated Fields, which no longer recalculate them when added or removed.)
+        from src.modules.scoring.saved_scorings import rekey_without_auto_fields
+        rekeyed = rekey_without_auto_fields(task_repository)
+        if rekeyed:
+            task_repository.try_add_log('system', 'saved_scorings_rekeyed_without_auto_fields', json.dumps(
+                {'saved_scorings': rekeyed}, ensure_ascii=False))
     except Exception as exc:  # noqa: BLE001 - they are calculated again when opened instead
         task_repository.try_add_log('system', 'saved_scorings_rekey_failed', json.dumps({'error': str(exc)}, ensure_ascii=False))
     try:

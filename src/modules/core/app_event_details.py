@@ -747,6 +747,9 @@ _DESCRIBERS: dict[str, Callable[[Any], str]] = {
     'saved_scorings_rekeyed_without_enrichment': lambda details: (
         f"{details.get('saved_scorings')} Saved Scorings kept up to date: the fields other sources add to their CDRs "
         "(TMA_, SO_, CA_) are no longer part of their identity."),
+    'saved_scorings_rekeyed_without_auto_fields': lambda details: (
+        f"{details.get('saved_scorings')} Saved Scorings kept up to date: the Auto-calculated Fields of their CDRs are no "
+        "longer part of their identity, so adding, removing or renaming one recalculates none of them."),
     'saved_scorings_rekey_failed': lambda details: f"Saved Scorings not re-identified without the enrichment fields: {details.get('error')}",
     'tma_logs_settings_saved': lambda details: _sentence('TMA matching settings', [changes_text(details.get('changes') or {})]),
     'smart_orchestrator_logs_requested': lambda details: (

@@ -4,6 +4,7 @@ its CDRs, methodology or Operator Maps change."""
 
 from __future__ import annotations
 
+import contextvars
 import copy
 import hashlib
 import importlib
@@ -12,6 +13,7 @@ import itertools
 import json
 import math
 import os
+import sqlite3
 import threading
 import time
 from contextlib import contextmanager
@@ -301,16 +303,41 @@ def _read_campaigns(repository: Repository, dataset_ids: list[int]) -> dict[int,
 DERIVED_ROW_COLUMNS = {'Map_Area', 'Map_Area_Country'}
 
 
+# The Auto-calculated Fields the materialization of a workspace last left in its CDRs (as the application records it).
+MATERIALIZED_AUTO_FIELDS_STATE = 'calculated_dimensions_materialized'
+# While the identity of a selection is worked out as before (``with_auto_fields``), every snapshot of its CDRs (its
+# trends, its campaign choices…) is too.
+_FORMER_AUTO_FIELD_IDENTITY: contextvars.ContextVar[bool] = contextvars.ContextVar('former_auto_field_identity', default=False)
+
+
+def _auto_field_identities(repository: Repository) -> set[str]:
+    """The Auto-calculated Fields of a workspace, as defined now and as its CDRs hold them (while a change of them is
+    being written, both), by their column identity."""
+    names: set[str] = set()
+    try:
+        names.update(str(item.get('name') or '') for item in repository.list_calculated_dimensions() if isinstance(item, dict))
+        raw = repository.get_workspace_state(MATERIALIZED_AUTO_FIELDS_STATE)
+        if raw:
+            names.update(str(item.get('name') or '') for item in json.loads(raw) if isinstance(item, dict))
+    except (sqlite3.Error, TypeError, ValueError):
+        return set()
+    return {column_identity(name) for name in names if name}
+
+
 def _source_snapshot(
     repository: Repository,
     dataset_ids: list[int],
     *,
     expected_nr_mode: str | None = None,
     with_enrichment: bool = False,
+    with_auto_fields: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[int, list[str]], str]:
     """The CDRs of a selection, how the scoring reads them and their fingerprint. The fields other sources add to the
     tests (TMA_, SO_, CA_: see enrichment_fields) are not part of it (``with_enrichment``: as before they were left out,
-    to recognise the results saved then)."""
+    to recognise the results saved then), nor the Auto-calculated Fields (ticket #244: the scoring reads none of them;
+    a selection that uses one as a level or a filter names it in its own identity), so adding, removing or renaming a
+    field recalculates no Saved Scoring (``with_auto_fields``: as before, to recognise the results saved then)."""
+    auto_fields = set() if with_auto_fields or _FORMER_AUTO_FIELD_IDENTITY.get() else _auto_field_identities(repository)
     requested_ids = list(dict.fromkeys(int(dataset_id) for dataset_id in dataset_ids))
     if not requested_ids:
         raise ValueError('Select at least one processed CDR dataset.')
@@ -376,7 +403,8 @@ def _source_snapshot(
             # The map areas of the tests, kept in the rows in the background, do not change the scores; nor do the fields
             # other sources add to its tests.
             'columns': [column for column in columns if column not in DERIVED_ROW_COLUMNS
-                        and (with_enrichment or not is_enrichment_field(column))],
+                        and (with_enrichment or not is_enrichment_field(column))
+                        and column_identity(column) not in auto_fields],
             'campaigns': campaigns,
         }
         # The Excluded Calls lists that leave calls of it out (a CDR they do not touch keeps its scorings).
@@ -830,8 +858,12 @@ def _shared(cache: dict[Any, Any] | None, key: Any, compute: Callable[[], Any]) 
 def _prepare_saved_scoring(*args: Any, **kwargs: Any) -> dict[str, Any]:
     """_prepare_saved_scoring_once with the inclusion of the CDRs in the combined tables worked out once: its campaign
     choices, trends and sources each asked for it, a dozen times on every check of a Favourite Scoring (ticket #168)."""
-    with remembered_inclusion():
-        return _prepare_saved_scoring_once(*args, **kwargs)
+    former = _FORMER_AUTO_FIELD_IDENTITY.set(bool(kwargs.get('with_auto_fields')) or _FORMER_AUTO_FIELD_IDENTITY.get())
+    try:
+        with remembered_inclusion():
+            return _prepare_saved_scoring_once(*args, **kwargs)
+    finally:
+        _FORMER_AUTO_FIELD_IDENTITY.reset(former)
 
 
 def _prepare_saved_scoring_once(
@@ -846,6 +878,7 @@ def _prepare_saved_scoring_once(
     area_summary: dict[str, Any] | None = None,
     cache: dict[Any, Any] | None = None,
     with_enrichment: bool = False,
+    with_auto_fields: bool = False,
 ) -> dict[str, Any]:
     """The identity of a selection and of its result today, with the snapshot its calculation uses.
 
@@ -881,8 +914,8 @@ def _prepare_saved_scoring_once(
     from src.modules.scoring.scoring_methodologies import (
         BY_CAMPAIGN, display_configuration, methodology_groups, methodology_label,
     )
-    sources, _campaigns, source_fingerprint = _shared(cache, ('sources', tuple(normalized_ids), nr_mode, with_enrichment), lambda: _source_snapshot(
-        repository, normalized_ids, expected_nr_mode=nr_mode, with_enrichment=with_enrichment,
+    sources, _campaigns, source_fingerprint = _shared(cache, ('sources', tuple(normalized_ids), nr_mode, with_enrichment, with_auto_fields), lambda: _source_snapshot(
+        repository, normalized_ids, expected_nr_mode=nr_mode, with_enrichment=with_enrichment, with_auto_fields=with_auto_fields,
     ))
     aggregation_hierarchy = _shared(cache, ('aggregation hierarchy',), lambda: load_aggregation_hierarchy(repository))
     both_modes = normalize_scoring_nr_mode(nr_mode) == NSA_VS_SA
@@ -1112,13 +1145,31 @@ def _queue_calculation(connection: Any, filter_id: int, prepared: dict[str, Any]
 
 
 ENRICHMENT_REKEY_STATE_KEY = 'saved_scorings_enrichment_rekey_v1'
+AUTO_FIELDS_REKEY_STATE_KEY = 'saved_scorings_auto_fields_rekey_v1'
 
 
 def rekey_without_enrichment(repository: Repository) -> int:
     """Once per workspace: the results saved while the enrichment fields of their CDRs (TMA_, SO_, CA_) were part of
     their identity take the identity they have without them, so they stay up to date instead of being calculated again.
     Returns how many."""
-    if repository.get_workspace_state(ENRICHMENT_REKEY_STATE_KEY) == '1':
+    # (Saved then, their identity held the Auto-calculated Fields too.)
+    return _rekey(repository, ENRICHMENT_REKEY_STATE_KEY, ({'with_enrichment': True, 'with_auto_fields': True},))
+
+
+def rekey_without_auto_fields(repository: Repository) -> int:
+    """Once per workspace: the results saved while the Auto-calculated Fields of their CDRs were part of their identity
+    take the identity they have without them (ticket #244), so they stay up to date instead of being calculated again.
+    Returns how many."""
+    # (Those saved before the enrichment fields left it held them too.)
+    return _rekey(repository, AUTO_FIELDS_REKEY_STATE_KEY,
+                  ({'with_auto_fields': True}, {'with_auto_fields': True, 'with_enrichment': True}))
+
+
+def _rekey(repository: Repository, state_key: str, legacy_options: tuple[dict[str, bool], ...]) -> int:
+    """Once per workspace (``state_key``): the results saved while their identity was worked out as with one of
+    ``legacy_options`` (options of _prepare_saved_scoring) take the identity they have now, so they stay up to date
+    instead of being calculated again. Returns how many."""
+    if repository.get_workspace_state(state_key) == '1':
         return 0
     with repository.connection() as connection:
         rows = connection.execute(f"SELECT * FROM {SAVED_SCORINGS_TABLE} WHERE status = 'completed' "
@@ -1134,19 +1185,20 @@ def rekey_without_enrichment(repository: Repository) -> int:
         try:
             current = _prepare_saved_scoring(repository, saved_scoring['dataset_ids'], saved_scoring['levels'],
                                              saved_scoring['nr_mode'], cache=current_cache, **options)
-            if current['result_key'] == row['result_key']:
+            if current['result_key'] == row['result_key'] or current['selection_key'] != row['selection_key']:
                 continue
-            legacy = _prepare_saved_scoring(repository, saved_scoring['dataset_ids'], saved_scoring['levels'],
-                                            saved_scoring['nr_mode'], cache=legacy_cache, with_enrichment=True, **options)
+            matched = any(_prepare_saved_scoring(repository, saved_scoring['dataset_ids'], saved_scoring['levels'],
+                                                 saved_scoring['nr_mode'], cache=legacy_cache, **legacy, **options)['result_key']
+                          == row['result_key'] for legacy in legacy_options)
         except (ValueError, LookupError):
             continue
-        if legacy['result_key'] == row['result_key'] and current['selection_key'] == row['selection_key']:
+        if matched:
             with repository.connection() as connection:
                 connection.execute(f'UPDATE {SAVED_SCORINGS_TABLE} SET result_key = ?, source_fingerprint = ? '
                                    'WHERE id = ? AND result_key = ?',
                                    (current['result_key'], current['source_fingerprint'], row['id'], row['result_key']))
             changed += 1
-    repository.set_workspace_state(ENRICHMENT_REKEY_STATE_KEY, '1')
+    repository.set_workspace_state(state_key, '1')
     return changed
 
 

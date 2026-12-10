@@ -153,7 +153,7 @@ def test_enrichment_fields_never_outdate_a_saved_scoring_and_its_gap_by_core_nod
     monkeypatch.setattr(repository, 'list_dataset_row_columns', original)
     # A result saved while they were part of its identity takes the identity without them, once.
     legacy = saved_scorings._prepare_saved_scoring(repository, ids, ['Operator', 'Campaign'], 'NSA', baseline_operator='EE',
-                                                   with_enrichment=True)
+                                                   with_enrichment=True, with_auto_fields=True)
     with repository.connection() as connection:
         connection.execute(f'UPDATE {saved_scorings.SAVED_SCORINGS_TABLE} SET result_key = ? WHERE id = ?',
                            (legacy['result_key'], saved['id']))
@@ -276,3 +276,47 @@ def test_a_gap_by_core_node_asked_while_it_is_being_calculated_is_calculated_aga
     queued.pop(0)()
     assert results == [False, True] and calls == [7, 7] and not queued
     assert not saved_scorings._CORE_NODE_JOBS and not saved_scorings._CORE_NODE_AGAIN
+
+
+def test_adding_or_removing_an_auto_calculated_field_never_outdates_a_saved_scoring(client, tmp_path, monkeypatch):
+    """Ticket #244: the Auto-calculated Fields are no part of the identity of a Saved Scoring (the scoring reads none of
+    them; a level or a filter on one names it in the identity of its selection)."""
+    assert client.post('/login', data={'username': 'admin', 'password': 'admin123'}, follow_redirects=False).status_code == 303
+    active = app_module.active_workspace
+    repository = Repository(active.database_path, global_db_path=app_module.repository.db_path,
+                            workspace_registry_db_path=app_module.workspace_registry.registry_path)
+    repository.initialize()
+    methodology = _methodology('NetCheck_2026-Q3')
+    repository.replace_scoring_profiles({'active_profile_id': methodology['id'], 'profiles': [methodology]})
+    ids = _add_cdrs(repository, tmp_path, synthetic_cdr_frames(campaigns=('2026-Q3',), repeats=1), '2026-Q3')
+    saved, _created = saved_scorings.save_saved_scoring(repository, ids, ['Operator', 'Campaign'], 'NSA', username='admin',
+                                                        baseline_operator='EE')
+    monkeypatch.setattr(saved_scorings, 'CORE_NODES_QUEUE', None)
+    saved_scorings.calculate_saved_scoring(repository, saved['id'])
+    _sources, _campaigns, before = saved_scorings._source_snapshot(repository, ids, expected_nr_mode='NSA')
+    # A new field, as its columns arrive in the CDRs: the fingerprint is the same.
+    payload = repository.list_calculated_dimensions()
+    repository.replace_calculated_dimensions([*payload, {'name': 'My_New_Field', 'sources': ['cdr-data', 'cdr-voice', 'cdr-speech'],
+                                                         'rules': [], 'default_value': 'x'}])
+    original = repository.list_dataset_row_columns
+    monkeypatch.setattr(repository, 'list_dataset_row_columns', lambda dataset_id: [*original(dataset_id), 'My_New_Field'])
+    _sources, _campaigns, after = saved_scorings._source_snapshot(repository, ids, expected_nr_mode='NSA')
+    assert after == before
+    assert saved_scorings.find_saved_scoring(repository, ids, ['Operator', 'Campaign'], 'NSA', baseline_operator='EE')['up_to_date']
+    # (A column that is no field, as before: it does.)
+    monkeypatch.setattr(repository, 'list_dataset_row_columns', lambda dataset_id: [*original(dataset_id), 'Some_New_Column'])
+    assert saved_scorings._source_snapshot(repository, ids, expected_nr_mode='NSA')[2] != before
+    # A result saved while the fields were part of its identity (its CDRs holding the new field) takes the identity
+    # without them, once.
+    monkeypatch.setattr(repository, 'list_dataset_row_columns', lambda dataset_id: [*original(dataset_id), 'My_New_Field'])
+    legacy = saved_scorings._prepare_saved_scoring(repository, ids, ['Operator', 'Campaign'], 'NSA', baseline_operator='EE',
+                                                   with_auto_fields=True)
+    current = saved_scorings._prepare_saved_scoring(repository, ids, ['Operator', 'Campaign'], 'NSA', baseline_operator='EE')
+    assert legacy['result_key'] != current['result_key']
+    with repository.connection() as connection:
+        connection.execute(f'UPDATE {saved_scorings.SAVED_SCORINGS_TABLE} SET result_key = ? WHERE id = ?',
+                           (legacy['result_key'], saved['id']))
+    repository.set_workspace_state(saved_scorings.AUTO_FIELDS_REKEY_STATE_KEY, '')
+    assert saved_scorings.rekey_without_auto_fields(repository) == 1
+    found = saved_scorings.find_saved_scoring(repository, ids, ['Operator', 'Campaign'], 'NSA', baseline_operator='EE')
+    assert found['up_to_date'] and saved_scorings.rekey_without_auto_fields(repository) == 0
