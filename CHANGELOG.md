@@ -57,6 +57,7 @@
 - **Details of the scoring shown:** the folder tabs of its card (Nationwide, NSA) no longer cover the name of the scoring on large screens.
 
 #### 📚 Documentation:
+- **Architecture presentation:** the Solution architecture slide shows every source and service the tool connects to: the uploaded inputs (CDRs, Network references, Layer3 Logs & RCA, TMA Logs, CA Appendix and Smart Orchestrator Exports), those the server reads itself (Smart Orchestrator and RadioLogs RCA), the IN / OUT gates of the server with the protocol and port of each connection and E2E Analysis among the modules; a new slide shows the planned pipeline of active testing tools (GenBox, ETNA, ATAS, SPECTRE, Golden Cluster and AURA) ([ticket #242](https://108.132.147.165:8443/tickets/242)).
 
 ---
 

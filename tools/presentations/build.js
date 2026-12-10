@@ -1048,10 +1048,23 @@ async function serverBox(slide, pres, x, y, w, h, name, color, title, desc, { fi
   text(slide, desc, { x: px(x + 16), y: px(y + d + 26), w: px(w - 32), h: px(h - d - 34), fontSize: 8.25, color: K.grey, valign: 'top' });
 }
 
+// A gate of the server: a small pill across its border that says what crosses it (IN, OUT or IN/OUT).
+function gate(slide, pres, value, cx, cy, w = 56) {
+  shape(slide, pres.shapes.ROUNDED_RECTANGLE, { x: px(cx - w / 2), y: px(cy - 11), w: px(w), h: px(22), rectRadius: px(11),
+    fill: { color: K.white }, line: { color: K.blue, width: 1.25 } });
+  text(slide, value, { x: px(cx - w / 2), y: px(cy - 11), w: px(w), h: px(22), fontSize: 6.5, bold: true, color: K.deep, align: 'center', valign: 'middle' });
+}
+// The protocol and port of a connection, in a grey pill on its wire.
+function port(slide, pres, value, x, cy, w, h = 22) {
+  shape(slide, pres.shapes.ROUNDED_RECTANGLE, { x: px(x), y: px(cy - h / 2), w: px(w), h: px(h), rectRadius: px(8),
+    fill: { color: K.white }, line: { color: K.grey2, width: 0.75 } });
+  text(slide, value, { x: px(x), y: px(cy - h / 2), w: px(w), h: px(h), fontSize: 6, color: K.ink, align: 'center', valign: 'middle' });
+}
+
 async function solutionArchitecture(pres, sectionTitle = 'Platform') {
   const slide = pres.addSlide({ masterName: 'CONTENT', sectionTitle });
-  heading(slide, 'Solution architecture, ', 'end to end', 'What the teams upload, how the server processes and stores it, the services it calls and what it delivers');
-  pxLabel(slide, 'INPUTS', 86, 232, 380);
+  heading(slide, 'Solution architecture, ', 'end to end', 'What the teams upload, the sources the server reads, how it processes and stores them, the services it calls and what it delivers');
+  pxLabel(slide, 'INPUTS · UPLOADED', 86, 232, 350);
   pxLabel(slide, 'OUTPUTS', 1520, 232, 314);
   // The server, under its wires and boxes.
   pxBox(slide, pres, 620, 236, 820, 580, { fill: 'F4F9FE', line: K.blue, width: 1.5, radius: 22 });
@@ -1059,77 +1072,210 @@ async function solutionArchitecture(pres, sectionTitle = 'Platform') {
   text(slide, [{ text: 'DriveTest Analyzer server', options: { bold: true, fontSize: 12, color: K.black, breakLine: true } },
     { text: 'AWS · Docker (AMD64 & ARM64) · web app and background workers · persistent volumes', options: { fontSize: 8.25, color: K.grey } }],
   { x: px(688), y: px(248), w: px(740), h: px(56), valign: 'top' });
-  // What comes in, uploaded in the browser.
+  // What the teams upload in the browser.
   const inputs = [
     ['TbFileAnalytics', K.deep, 'CDRs', 'Data, Voice & Speech, NSA & SA, Daily & Final, by campaign'],
-    ['TbBuildingBroadcastTower', '0C9B5B', 'Network Inventories', 'Cells of every operator: tables or KMZ/KML'],
-    ['TbArrowsShuffle', 'E07800', 'Multivendor Mapping', 'The Vendor of every cell'],
-    ['TbPolygon', '8C60A8', 'Geospatial', 'Regions, Clusters & Vendor areas: GeoJSON or shapefile'],
-    ['TbTimeline', '0E7490', 'Layer3 Logs', 'Parsed drive-test logs of each campaign, CSV or ZIP'],
-    ['TbReportSearch', '9A7B14', 'RadioLogs RCA results', 'Output of the RadioLogs RCA script, by JOIN_ID'],
+    ['TbBuildingBroadcastTower', '0C9B5B', 'Network references', 'Inventories, Vendor Mapping, Master Grid, Regions & Clusters'],
+    ['TbTimeline', '0E7490', 'Layer3 Logs & RCA', 'Drive-test logs and RadioLogs RCA results, CSV or ZIP'],
+    ['TbTopologyStar3', 'D92B2B', 'TMA Logs', 'Core network exports: PCG, AMF, SMF & DRA, CSV or ZIP'],
+    ['TbFiles', 'E07800', 'Test enrichment files', 'CA Appendix, Smart Orchestrator Exports'],
   ];
-  for (const index of inputs.keys()) wire(slide, pres, 466, 324 + index * 108, 494, 324 + index * 108, { head: false });
-  wire(slide, pres, 494, 324, 494, 864, { head: false });
-  wire(slide, pres, 494, 465, 642, 465);
-  pxNote(slide, 'Uploaded in the browser, resumable, in the background', 500, 380, 116, 80);
-  for (const [index, [name, color, title, desc]] of inputs.entries()) await pxCard(slide, pres, 86, 276 + index * 108, 380, 96, name, color, title, desc);
+  for (const index of inputs.keys()) wire(slide, pres, 436, 316 + index * 88, 470, 316 + index * 88, { head: false });
+  wire(slide, pres, 470, 316, 470, 668, { head: false });
+  wire(slide, pres, 470, 465, 620, 465);
+  pxNote(slide, 'Uploaded in the browser, resumable, in the background', 478, 360, 136, 76);
+  port(slide, pres, 'HTTPS 8443', 498, 465, 80);
+  for (const [index, [name, color, title, desc]] of inputs.entries()) await pxCard(slide, pres, 86, 276 + index * 88, 350, 80, name, color, title, desc);
+  // The sources the server connects to and reads, outside it.
+  pxLabel(slide, 'INPUTS · READ BY THE SERVER', 86, 722, 460);
+  const sources = [
+    ['TbDatabaseImport', '0E7490', 'Smart Orchestrator', 'SQL Server, read-only: every second of the capacity tests'],
+    ['TbCloudDownload', '9A7B14', 'RadioLogs RCA', 'Runs of another server, or drive-test logs for its pipeline here'],
+  ];
+  wire(slide, pres, 436, 812, 540, 812, { head: false });
+  wire(slide, pres, 436, 928, 540, 928, { head: false });
+  wire(slide, pres, 540, 928, 540, 572, { head: false });
+  wire(slide, pres, 540, 572, 620, 572);
+  port(slide, pres, 'SQL Server 1433', 441, 812, 96);
+  port(slide, pres, 'SQL Server 1433\nFTP 21 · SFTP 22', 437, 928, 102, 36);
+  for (const [index, [name, color, title, desc]] of sources.entries()) {
+    await pxCard(slide, pres, 86, 760 + index * 116, 350, 104, name, color, title, desc, { fill: K.white, line: K.grey2, dash: true });
+  }
+  gate(slide, pres, 'IN', 620, 465, 34);
+  gate(slide, pres, 'IN', 620, 572, 34);
   // Inside the server: what processes, stores and analyses the data, and what works around it.
   wire(slide, pres, 854, 465, 888, 465);
   wire(slide, pres, 1100, 465, 1134, 465);
   wire(slide, pres, 995, 600, 995, 628, { both: true });
   wire(slide, pres, 1278, 600, 1278, 626);
   await serverBox(slide, pres, 644, 330, 210, 270, 'TbSettingsAutomation', '2E96F2', 'Processing',
-    'Dataset worker: campaign, NR Mode, Operator, Vendor, Region & Cluster, Auto-calculated fields');
+    'Dataset worker: campaign, NR Mode, Operator, Vendor, Region & Cluster, Auto-calculated fields; the TMA_, CA_ and SO_ fields of each test by JOIN_ID');
   await serverBox(slide, pres, 890, 330, 210, 270, 'TbDatabase', K.deep, 'Data store',
-    'One SQLite database per workspace; the CDR rows in a Parquet copy read with DuckDB');
+    'One SQLite database per workspace; the CDR rows and their enrichment in a Parquet copy read with DuckDB');
   pxBox(slide, pres, 1136, 330, 284, 270, { fill: K.white, line: K.line, width: 1, radius: 14 });
   await pxBadge(slide, pres, 'TbLayoutGrid', 1152, 344, 44, '004E8F');
   text(slide, 'Analysis modules', { x: px(1206), y: px(344), w: px(200), h: px(44), fontSize: 10.5, bold: true, color: K.black, valign: 'middle' });
   const modules = [['CDR Analysis', M.cdr.color], ['PPT Designer', M.dash.color], ['Scoring & GAP', M.scoring.color], ['Network Insights', M.ni.color],
-    ['NQ Calls', M.nq.color], ['DT Analyzer RCA', RCA_COLOR, true], ['Builders', M.builders.color], ['AI Assistant', M.assistant.color]];
+    ['NQ Calls', M.nq.color], ['DT Analyzer RCA', RCA_COLOR, true], ['E2E Analysis', '0E7490'], ['Builders', M.builders.color], ['AI Assistant', M.assistant.color]];
   for (const [index, [label, color, part]] of modules.entries()) {
     const x = 1154 + (part ? 22 : 0);
-    const y = 404 + index * 24.5;
-    shape(slide, pres.shapes.OVAL, { x: px(x), y: px(y + 6), w: px(12), h: px(12), fill: { color }, line: { color, width: 0 } });
-    text(slide, `${part ? '↳ ' : ''}${label}`, { x: px(x + 22), y: px(y), w: px(240), h: px(24), fontSize: 8.5, bold: true, valign: 'middle' });
+    const y = 398 + index * 21.5;
+    shape(slide, pres.shapes.OVAL, { x: px(x), y: px(y + 5), w: px(12), h: px(12), fill: { color }, line: { color, width: 0 } });
+    text(slide, `${part ? '↳ ' : ''}${label}`, { x: px(x + 22), y: px(y), w: px(240), h: px(22), fontSize: 8.5, bold: true, valign: 'middle' });
   }
   await serverBox(slide, pres, 644, 628, 210, 164, 'TbUserShield', '004E8F', 'Platform', 'Users & roles, App Events, Ticket Center, backups & transfers');
-  await serverBox(slide, pres, 890, 628, 210, 164, 'TbClockPlay', '2E96F2', 'Workers', 'Background jobs: NQ index & RCA, Points Lost Maps, Prioritization');
+  await serverBox(slide, pres, 890, 628, 210, 164, 'TbClockPlay', '2E96F2', 'Workers', 'Background jobs: NQ index & RCA, Points Lost Maps, enrichment, RadioLogs RCA runs');
   await serverBox(slide, pres, 1136, 628, 284, 164, 'TbReportAnalytics', M.reporting.color, 'Reporting', 'Scheduler, report worker and document composer');
   // What goes out: the web app, the reports and the emails.
   wire(slide, pres, 1440, 356, 1518, 356, { both: true });
   wire(slide, pres, 1420, 532, 1518, 532);
   wire(slide, pres, 1420, 708, 1518, 708);
-  pxNote(slide, 'HTTPS', 1446, 318, 70, 24, { align: 'center' });
+  pxNote(slide, 'HTTPS\n8443', 1462, 310, 56, 40, { align: 'center' });
+  pxNote(slide, 'HTTPS\n8443', 1462, 486, 56, 40, { align: 'center' });
+  pxNote(slide, 'SMTP\n587/465', 1462, 662, 56, 40, { align: 'center' });
+  gate(slide, pres, 'IN/OUT', 1444, 356);
+  gate(slide, pres, 'OUT', 1442, 532, 40);
+  gate(slide, pres, 'OUT', 1442, 708, 40);
   const outputs = [
     ['TbBrowser', K.blue, 'Web app', 'Every module in the browser, by role: Super Admin, Admin, Editor, Viewer'],
     ['TbPresentation', 'E07800', 'Reports & exports', 'PowerPoint, Word and Excel, on demand or on schedule'],
-    ['TbMail', '0C9B5B', 'Emails', 'Report links, tickets and access requests, sent through an SMTP server'],
+    ['TbMail', '0C9B5B', 'Emails', 'Report links, tickets, access requests and password resets, sent through an SMTP server'],
   ];
   for (const [index, [name, color, title, desc]] of outputs.entries()) await pxCard(slide, pres, 1520, 276 + index * 176, 314, 160, name, color, title, desc, { top: true });
   // The services outside the server, dashed.
   wire(slide, pres, 750, 818, 750, 854, { both: true });
   wire(slide, pres, 1030, 854, 1030, 818);
   wire(slide, pres, 1310, 818, 1310, 854, { both: true });
+  pxNote(slide, 'HTTPS 443', 760, 828, 90, 22);
+  pxNote(slide, 'HTTPS 443', 1040, 828, 90, 22);
+  pxNote(slide, 'HTTPS 8443', 1320, 828, 90, 22);
+  gate(slide, pres, 'IN/OUT', 750, 816);
+  gate(slide, pres, 'IN', 1030, 816, 34);
+  gate(slide, pres, 'IN/OUT', 1310, 816);
   const services = [
-    ['TbSparkles', '0E7490', 'AI engine', 'Claude or Kiro · customer names sent as codes'],
-    ['TbMap2', '0C9B5B', 'Map services', 'OSM & Esri tiles, AWS Terrain, geoBoundaries, GeoNames'],
+    ['TbSparkles', '0E7490', 'AI engine', 'Claude API or Kiro CLI · customer names sent as codes'],
+    ['TbMap2', '0C9B5B', 'Map services', 'OSM, OpenTopoMap & Esri tiles, AWS Terrain, geoBoundaries, GeoNames'],
     ['TbServer2', K.deep, 'Other servers', 'DT Analyzer servers: transfers and requests of content'],
   ];
   for (const [index, [name, color, title, desc]] of services.entries()) {
     await serverBox(slide, pres, 620 + index * 280, 856, 260, 132, name, color, title, desc, { line: K.grey2, dash: true, d: 42 });
   }
-  shape(slide, pres.shapes.LINE, { x: px(1660), y: px(1016), w: px(34), h: 0, line: { color: K.grey2, width: 1.25, dashType: 'dash' } });
-  pxNote(slide, 'Outside the server', 1702, 1006, 140, 22);
-  slide.addNotes('The teams upload in the browser the CDRs of every campaign, the Network Inventories, the Multivendor Mapping, '
-    + 'the Geospatial polygons, the Layer3 Logs and the results of the RadioLogs RCA script. On the server, a Docker container on '
-    + 'AWS, the dataset worker processes each upload (campaign, NR Mode, Operator, Vendor, Region, Cluster and the Auto-calculated '
-    + 'fields) into the store of its workspace: a SQLite database, with the rows of the CDRs in a Parquet copy that every module '
-    + 'reads with DuckDB. The analysis modules, the DT Analyzer RCA of the NQ calls among them, read that store; background '
-    + 'workers index the NQ calls and draw the Points Lost Maps, and Reporting composes the PowerPoint and Word reports on demand '
-    + 'or on schedule and sends their links by email through an SMTP server. Outside the server, the AI engine '
-    + 'receives the names of the customers only as codes, the maps come from map services, and other DT Analyzer servers exchange '
-    + 'workspaces and configurations through transfers.');
+  gate(slide, pres, 'IN', 1440, 1017, 34);
+  pxNote(slide, 'Gate of the server', 1464, 1006, 150, 22);
+  shape(slide, pres.shapes.LINE, { x: px(1640), y: px(1016), w: px(34), h: 0, line: { color: K.grey2, width: 1.25, dashType: 'dash' } });
+  pxNote(slide, 'Outside the server', 1682, 1006, 150, 22);
+  slide.addNotes('The teams upload in the browser the CDRs of every campaign, the network references (Network Inventories, '
+    + 'Multivendor Mapping, Master Grid and the Geospatial polygons), the Layer3 Logs and RadioLogs RCA results, the TMA Logs of '
+    + 'the core network and the test enrichment files (CA Appendix and Smart Orchestrator Exports). The server also reads two '
+    + 'sources itself: the SQL Server database of Smart Orchestrator, read-only, to enrich the Data CDRs with every second of '
+    + 'their tests, and RadioLogs RCA, whose runs come from the SQL Server database of another server or from the pipeline it '
+    + 'runs here on the drive-test logs it downloads by FTP or SFTP. On the server, a Docker container on AWS, the dataset worker '
+    + 'processes each upload (campaign, NR Mode, Operator, Vendor, Region, Cluster, the Auto-calculated fields and the TMA_, CA_ '
+    + 'and SO_ fields of each test) into the store of its workspace: a SQLite database, with the rows of the CDRs in a Parquet '
+    + 'copy that every module reads with DuckDB. The analysis modules read that store; background workers index the NQ calls, '
+    + 'draw the Points Lost Maps and run the enrichments, and Reporting composes the reports on demand or on schedule and sends '
+    + 'their links by email through an SMTP server. Each connection crosses a gate of the server with its protocol and port: '
+    + 'HTTPS 8443 for the web app and the other DT Analyzer servers, HTTPS 443 for the AI engine and the map services, SQL '
+    + 'Server 1433 and FTP 21 or SFTP 22 for the sources it reads, and SMTP 587 or 465 for the emails. The AI engine receives '
+    + 'the names of the customers only as codes.');
+}
+
+// The active testing tools that DT Analyzer is to feed, planned: the problem type of each analysis routes it to GenBox,
+// ETNA or ATAS; the RAN RCA and actions defined go to Golden Cluster and the inconclusive analyses to AURA, whose ad hoc
+// drive tests come back as CDRs.
+const PIPE = { dta: K.blue, handoff: '8C60A8', golden: '0E9C9C', aura: 'D92B2B', back: 'E07800' };
+function pipeWire(slide, pres, points, color, { head = true, both = false } = {}) {
+  for (let index = 1; index < points.length; index += 1) {
+    const [x1, y1] = points[index - 1];
+    const [x2, y2] = points[index];
+    const last = index === points.length - 1;
+    wire(slide, pres, x1, y1, x2, y2, { color, dash: true, head: head && last, both: both && last && points.length === 2 });
+  }
+}
+function toolBox(slide, pres, x, y, w, h, title, desc, color, { fill = K.white, line = K.line } = {}) {
+  pxBox(slide, pres, x, y, w, h, { fill, line, width: 1, radius: 12 });
+  shape(slide, pres.shapes.RECTANGLE, { x: px(x + 10), y: px(y), w: px(w - 20), h: px(6), fill: { color }, line: { color, width: 0 } });
+  text(slide, [{ text: title, options: { bold: true, fontSize: 11, color: K.black, breakLine: true } },
+    { text: desc, options: { fontSize: 8.25, color: K.grey } }], { x: px(x + 12), y: px(y + 12), w: px(w - 24), h: px(h - 18), align: 'center', valign: 'middle' });
+}
+const edgeNote = (slide, value, x, y, w, h = 40, align = 'left') => pxNote(slide, value, x, y, w, h, { align });
+
+async function toolsPipeline(pres, sectionTitle = 'Active testing tools') {
+  const slide = pres.addSlide({ masterName: 'CONTENT', sectionTitle });
+  heading(slide, 'Active testing tools, ', 'one pipeline', 'Planned: DT Analyzer routes each analysis to the tool its problem type needs, and their outcomes to Golden Cluster or AURA');
+  // DT Analyzer, what exists today.
+  pxBox(slide, pres, 86, 236, 434, 676, { fill: 'F4F9FE', line: K.blue, width: 1.5, radius: 18 });
+  text(slide, 'DT Analyzer · today', { x: px(106), y: px(248), w: px(390), h: px(30), fontSize: 11, bold: true, color: K.deep, valign: 'middle' });
+  const stages = [
+    ['Projects, workspaces & users', 'Sign-in to be reused by the other tools'],
+    ['Benchmark provider', 'The provider of the CDRs of each workspace'],
+    ['Reception & download of CDRs', 'Uploads and the sources the server reads'],
+    ['Processing of CDRs', 'Normalised, mapped and enriched'],
+    ['Campaigns, KPIs & scores', 'Campaign management, KPI & score tracking'],
+    ['Campaign reporting', 'Reports on demand or on schedule'],
+  ];
+  for (const [index, [title, desc]] of stages.entries()) {
+    const y = 290 + index * 102;
+    if (index) wire(slide, pres, 303, y - 16, 303, y, { color: PIPE.dta });
+    toolBox(slide, pres, 106, y, 394, 86, title, desc, PIPE.dta);
+  }
+  // The problem type, and the tools it routes to.
+  wire(slide, pres, 520, 480, 598, 480, { color: PIPE.dta });
+  edgeNote(slide, 'Output', 528, 450, 70, 24);
+  shape(slide, pres.shapes.OVAL, { x: px(600), y: px(420), w: px(220), h: px(120), fill: { color: K.white }, line: { color: K.blue, width: 2 } });
+  text(slide, 'Problem type and description', { x: px(616), y: px(420), w: px(188), h: px(120), fontSize: 10.5, bold: true, align: 'center', valign: 'middle' });
+  const tools = [
+    ['GenBox', 'Non-qualifier KPIs analysis', '0E9C9C', 250],
+    ['ETNA', 'E2E analysis', 'E05A6E', 430],
+    ['ATAS', 'Differentiator KPIs analysis', 'E07800', 610],
+    ['SPECTRE', 'RAN drive-test slot-level analysis', '8C60A8', 790],
+  ];
+  for (const [title, desc, color, y] of tools) toolBox(slide, pres, 960, y, 310, 100, title, desc, color);
+  pipeWire(slide, pres, [[710, 420], [710, 300], [958, 300]], PIPE.handoff);
+  edgeNote(slide, 'Non-qualifier analysis', 720, 258, 160, 36);
+  pipeWire(slide, pres, [[820, 480], [958, 480]], PIPE.handoff);
+  edgeNote(slide, 'Differentiator E2E analysis', 830, 434, 124, 44);
+  pipeWire(slide, pres, [[710, 540], [710, 660], [958, 660]], PIPE.handoff);
+  edgeNote(slide, 'Differentiator RAN analysis', 720, 668, 200, 36);
+  pipeWire(slide, pres, [[1060, 350], [1060, 428]], PIPE.handoff);
+  edgeNote(slide, 'Suspected E2E problem', 1070, 362, 170, 36);
+  pipeWire(slide, pres, [[1060, 530], [1060, 608]], PIPE.handoff, { both: true });
+  edgeNote(slide, 'Bidirectional RAN and E2E investigation', 1070, 538, 190, 44);
+  pipeWire(slide, pres, [[1060, 710], [1060, 788]], PIPE.handoff);
+  edgeNote(slide, 'Low-level RAN investigation', 1070, 722, 190, 36);
+  // Golden Cluster for the RAN RCA and actions defined, AURA for the inconclusive analyses.
+  toolBox(slide, pres, 1500, 250, 334, 120, 'Golden Cluster', 'RAN solutions: RF, features and optimization', 'B8860B', { fill: 'FDF3C4', line: 'E8C547' });
+  toolBox(slide, pres, 1500, 450, 334, 120, 'AURA', 'Ad hoc drive testing for further investigation', K.ink);
+  pipeWire(slide, pres, [[1270, 300], [1498, 300]], PIPE.golden);
+  pipeWire(slide, pres, [[1270, 660], [1380, 660], [1380, 300]], PIPE.golden, { head: false });
+  pipeWire(slide, pres, [[1270, 820], [1380, 820], [1380, 660]], PIPE.golden, { head: false });
+  edgeNote(slide, 'RAN RCA and action defined', 1290, 254, 200, 36);
+  pipeWire(slide, pres, [[1270, 500], [1498, 500]], PIPE.aura);
+  edgeNote(slide, 'Inconclusive analysis or benchmark logs', 1390, 508, 106, 60);
+  pipeWire(slide, pres, [[1270, 860], [1620, 860], [1620, 572]], PIPE.aura);
+  edgeNote(slide, 'SPECTRE inconclusive analysis or insufficient benchmark logs', 1290, 868, 320, 40);
+  pipeWire(slide, pres, [[1700, 370], [1700, 448]], PIPE.aura);
+  edgeNote(slide, 'Not solved', 1710, 396, 110, 24);
+  // AURA's drive tests come back as CDRs.
+  pipeWire(slide, pres, [[1780, 570], [1780, 950], [545, 950], [545, 535], [502, 535]], PIPE.back);
+  text(slide, 'AURA output returns to the reception and download of CDRs', { x: px(760), y: px(916), w: px(600), h: px(30), fontSize: 9, bold: true, color: PIPE.back, align: 'center', valign: 'middle' });
+  // Legend.
+  const legend = [['DT Analyzer pipeline', PIPE.dta], ['Problem type & hand-offs', PIPE.handoff], ['RAN RCA → Golden Cluster', PIPE.golden],
+    ['Inconclusive → AURA', PIPE.aura], ['AURA → new CDRs', PIPE.back]];
+  const widths = [200, 230, 270, 200, 180];
+  for (const [index, [label, color]] of legend.entries()) {
+    const x = 690 + widths.slice(0, index).reduce((sum, width) => sum + width, 0);
+    shape(slide, pres.shapes.LINE, { x: px(x), y: px(1018), w: px(28), h: 0, line: { color, width: 1.75, dashType: 'dash' } });
+    text(slide, label, { x: px(x + 36), y: px(1006), w: px(widths[index] - 40), h: px(24), fontSize: 7.5, color: K.grey, valign: 'middle' });
+  }
+  slide.addNotes('Planned, not built yet. DT Analyzer keeps what it does today: projects, workspaces and users, whose sign-in the '
+    + 'other tools are to reuse; the benchmark provider; the reception of the CDRs; their processing; campaigns, KPIs and scores; '
+    + 'and the campaign reporting. Its output, with the problem type and its description, is to route each analysis to GenBox '
+    + '(non-qualifier KPIs), ETNA (end-to-end analysis) or ATAS (differentiator KPIs); a suspected E2E problem goes from GenBox '
+    + 'to ETNA, ETNA and ATAS investigate RAN and E2E together, and ATAS hands low-level RAN questions to SPECTRE (slot-level '
+    + 'analysis of the drive tests). When a tool defines the RAN root cause and the action, Golden Cluster takes it (RF, features '
+    + 'and optimization); inconclusive analyses, insufficient benchmark logs and what Golden Cluster does not solve go to AURA, '
+    + 'whose ad hoc drive tests come back to DT Analyzer as new CDRs.');
 }
 
 // The deployment of the solution, which closes the Architecture presentation: how it runs on AWS today and how it could run
@@ -1543,8 +1689,9 @@ function presentationsOf(decks) {
         { title: 'In one slide', slides: ['DriveTest Analyzer in one slide'] },
       ] },
     { id: 'architecture', title: 'DriveTest Analyzer — Architecture', file: 'architecture.pptx', download: 'DriveTest Analyzer - Architecture.pptx',
-      description: 'How the solution is built, from the inputs the teams upload to what it delivers, how the DT Analyzer RCA finds the root cause of every Non-Qualified Call, and how the solution is deployed: on AWS today and, as a proposal, in the Ericsson cloud.',
-      sections: [{ title: 'Solution', slides: ['Solution architecture'] }, { title: 'DT Analyzer RCA', slides: ['DT Analyzer RCA architecture'] },
+      description: 'How the solution is built, from the inputs the teams upload and the sources it reads to what it delivers, the pipeline of active testing tools it is to feed (planned), how the DT Analyzer RCA finds the root cause of every Non-Qualified Call, and how the solution is deployed: on AWS today and, as a proposal, in the Ericsson cloud.',
+      sections: [{ title: 'Solution', slides: ['Solution architecture'] },
+        { title: 'Active testing tools', slides: ['Active testing tools pipeline'] }, { title: 'DT Analyzer RCA', slides: ['DT Analyzer RCA architecture'] },
         { title: 'Deployment', slides: DEPLOYMENT_SLIDES.map(([id]) => decks['benchmarking-providers'].slides.find((item) => item.id === id).title) }] },
     { id: 'one-slider', title: 'DriveTest Analyzer — One-slider', file: 'one-slider.pptx', download: 'DriveTest Analyzer - One-slider.pptx',
       description: 'The most important of the tool in a single slide: figures, modules, teams, platform and what comes next.',
@@ -1649,6 +1796,8 @@ async function main() {
   defineLayouts(architecture, logos);
   architecture.addSection({ title: 'Solution' });
   await solutionArchitecture(architecture, 'Solution');
+  architecture.addSection({ title: 'Active testing tools' });
+  await toolsPipeline(architecture, 'Active testing tools');
   architecture.addSection({ title: 'DT Analyzer RCA' });
   await rcaArchitecture(architecture, 'DT Analyzer RCA');
   architecture.addSection({ title: 'Deployment' });
