@@ -14390,14 +14390,18 @@
     if (key === 'methodology_impact') return summary[key] === true;
     if (key === 'core_nodes') return Boolean(summary.core_nodes);
     if (key.startsWith('core_nodes_')) {
-      const settings = summary.core_nodes === true ? {} : summary.core_nodes;
-      if (!settings) return null;
+      // (Switched off, or on with its defaults: the defaults, so only a setting really changed is marked.)
+      const settings = summary.core_nodes && summary.core_nodes !== true ? summary.core_nodes : {};
       const name = key.slice('core_nodes_'.length);
-      return name === 'sources' ? (settings.sources || []).slice().sort() : settings[name] ?? null;
+      if (name === 'sources') return (settings.sources || coreNodesSources.map(input => input.value)).slice().sort();
+      const input = coreNodesSettings.find(item => item.dataset.scoringCoreNodesSetting === name);
+      const value = Number(settings[name]);
+      return Number.isFinite(value) ? value : Number(input?.defaultValue);
     }
     if (['nns_campaigns', 'nns_regions', 'nns_roads', 'nns_growth'].includes(key)) {
-      const signature = nnsSignature(summary.nns_breakdown);
-      return signature ? signature[['nns_campaigns', 'nns_regions', 'nns_roads', 'nns_growth'].indexOf(key)] : null;
+      // (Switched off: its defaults, so switching it on marks only the settings really changed.)
+      const signature = nnsSignature(summary.nns_breakdown || {});
+      return signature[['nns_campaigns', 'nns_regions', 'nns_roads', 'nns_growth'].indexOf(key)];
     }
     if (key === 'trend_breakdown') return Array.isArray(summary.trend_cities) ? summary.trend_breakdown : null;
     if (key === 'trend_cities') return Array.isArray(summary.trend_cities) ? [summary.trend_cities, Boolean(summary.trend_main_cities)] : null;

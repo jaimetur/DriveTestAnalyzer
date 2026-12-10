@@ -580,8 +580,19 @@
   .scoring-result-tabs:has(> [data-result-tab="nns"]:not([hidden])) > .scoring-result-tab { padding-left: .62rem; padding-right: .62rem; }
   [data-result-pane="points"] { --pane-accent: #be123c; }
   [data-result-pane="nodes"] { --pane-accent: #b45309; }
-  .scoring-core-nodes-sources { display: flex; flex-wrap: wrap; gap: .4rem 1rem; }
-  .scoring-core-nodes-sources label { display: inline-flex; align-items: center; gap: .35rem; font-weight: 600; }
+  /* GAP by Core Node (step 7): its nodes as chips on one line, its four numbers two by two, and what each one means. */
+  .scoring-core-nodes-settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem 1rem; align-items: start; }
+  .scoring-core-nodes-settings > label { display: grid; gap: .3rem; font-weight: 600; }
+  .scoring-core-nodes-settings > label input { padding: .55rem .75rem; border-radius: 10px; }
+  .scoring-core-nodes-sources { grid-column: 1 / -1; display: grid; gap: .35rem; }
+  .scoring-core-nodes-sources > b { font-weight: 600; }
+  .scoring-core-nodes-chips { display: flex; flex-wrap: wrap; gap: .5rem; }
+  .scoring-core-nodes-chips label { display: inline-flex; align-items: center; gap: .4rem; padding: .35rem .75rem; border: 1px solid #e3c79a; border-radius: 999px; background: #fff; font-weight: 600; white-space: nowrap; cursor: pointer; }
+  .scoring-core-nodes-chips input[type="checkbox"] { width: auto; margin: 0; padding: 0; accent-color: #b45309; }
+  .scoring-core-nodes-chips label:has(input:checked) { border-color: #b45309; background: #fff7ed; }
+  .scoring-core-nodes-help dt { font-weight: 700; color: #7c2d12; }
+  .scoring-core-nodes-help dd { margin: 0 0 .35rem; }
+  @media (max-width: 640px) { .scoring-core-nodes-settings { grid-template-columns: 1fr; } }
   :is([data-result-pane], .scoring-nr-mode-body) > * > :is(.scoring-table-section-title, h4):first-child { margin-top: 0; }
   /* NSA vs SA: the results of each NR Mode one below the other, each under its title in the colour of its tab. */
   .scoring-nr-mode-part { margin-top: 1.6rem; }
@@ -2637,24 +2648,45 @@
       <label class="scoring-config-switch is-toggle" data-part="nodes" data-scoring-config-key="core_nodes"><input type="checkbox" role="switch" data-scoring-core-nodes-enabled><i class="scoring-config-toggle" aria-hidden="true"></i> <span><strong>Include the GAP by Core Node</strong> Calculated in the background once the scoring is ready (it never calculates the scoring again) and shown in its own tab; off (by default), the tab hides.</span></label>
       <div class="scoring-picker scoring-area-summary scoring-core-nodes-options" data-scoring-part-fields="core_nodes">
         <div class="scoring-picker-head" title="The CDRs need the TMA fields of the TMA Logs (the nodes of the core network that served each test)"><strong>GAP by Core Node</strong><span>Needs CDRs with TMA Logs</span></div>
-        <div class="scoring-area-grid">
+        <div class="scoring-core-nodes-settings">
           <div class="scoring-core-nodes-sources" data-scoring-config-key="core_nodes_sources" role="group" aria-label="Nodes scored">
-            <label><input type="checkbox" value="PCG" data-scoring-core-nodes-source checked> PCG</label>
-            <label><input type="checkbox" value="AMF" data-scoring-core-nodes-source checked> MME / AMF</label>
-            <label><input type="checkbox" value="SMF" data-scoring-core-nodes-source checked> SMF / PGW</label>
+            <b>Nodes</b>
+            <div class="scoring-core-nodes-chips">
+              <label><input type="checkbox" value="PCG" data-scoring-core-nodes-source checked> PCG</label>
+              <label><input type="checkbox" value="AMF" data-scoring-core-nodes-source checked> MME / AMF</label>
+              <label><input type="checkbox" value="SMF" data-scoring-core-nodes-source checked> SMF / PGW</label>
+            </div>
           </div>
           <label data-scoring-config-key="core_nodes_min_tests">Minimum tests per node
-            <input type="number" step="1" min="1" max="100000" value="30" data-scoring-core-nodes-setting="min_tests" title="A node with fewer tests of the operator in a campaign is not scored on its own (30 by default)">
+            <input type="number" step="1" min="1" max="100000" value="30" data-scoring-core-nodes-setting="min_tests">
           </label>
           <label data-scoring-config-key="core_nodes_score_flag_points">Flag: score below the operator (points)
-            <input type="number" step="0.1" min="0" max="100" value="2" data-scoring-core-nodes-setting="score_flag_points" title="A node whose score is this many points below the operator as a whole is flagged (2 by default)">
+            <input type="number" step="0.1" min="0" max="100" value="2" data-scoring-core-nodes-setting="score_flag_points">
           </label>
           <label data-scoring-config-key="core_nodes_kpi_flag_points">Flag: KPI below the operator (points)
-            <input type="number" step="0.1" min="0" max="100" value="15" data-scoring-core-nodes-setting="kpi_flag_points" title="A KPI of a node this many points below the operator as a whole is flagged (15 by default)">
+            <input type="number" step="0.1" min="0" max="100" value="15" data-scoring-core-nodes-setting="kpi_flag_points">
           </label>
           <label data-scoring-config-key="core_nodes_signalling_flag_ratio">Flag: signalling failing (× other nodes)
-            <input type="number" step="0.1" min="1" max="100" value="1.5" data-scoring-core-nodes-setting="signalling_flag_ratio" title="A signalling rate of a node this many times that of the other nodes is flagged (1.5 by default)">
+            <input type="number" step="0.1" min="1" max="100" value="1.5" data-scoring-core-nodes-setting="signalling_flag_ratio">
           </label>
+        </div>
+        <div class="scoring-nns-help scoring-core-nodes-help">
+          <p class="scoring-nns-help-title">What the tab shows</p>
+          <p>The tests of the operator of the core network of the TMA Logs (Vodafone in the UK) scored apart by the node of the core that served them, against the GAP reference and against the operator as a whole: which node scores worse, why, and since when.</p>
+          <p class="scoring-nns-help-title">What each setting means</p>
+          <dl>
+            <dt>Nodes</dt>
+            <dd>The node types that split the tests: <b>PCG</b> (the packet core gateway of each data session), <b>MME / AMF</b> (mobility: attach, handovers, service requests) and <b>SMF / PGW</b> (session management). Each one gives its own ranking of nodes.</dd>
+            <dt>Minimum tests per node</dt>
+            <dd>A node with fewer tests of the operator in a campaign is not scored on its own (too few tests for a fair score). <b>30</b> by default.</dd>
+            <dt>Flag: score below the operator</dt>
+            <dd>A node whose own scoring is this many points (or more) below the operator as a whole is marked <b>To review</b>. <b>2</b> by default.</dd>
+            <dt>Flag: KPI below the operator</dt>
+            <dd>A KPI of a node (with 30 samples or more) this many points below the same KPI of the operator as a whole flags the node, naming the KPI. <b>15</b> by default.</dd>
+            <dt>Flag: signalling failing</dt>
+            <dd>A signalling rate of a node (failed handovers, service requests, sessions…) this many times the rate of the other nodes, and at least 0.5 points higher, flags the node with its most frequent failure. <b>1.5</b> by default.</dd>
+          </dl>
+          <p class="scoring-nns-help-foot">Calculated in the background once the scoring is ready: changing these settings never calculates the scoring again.</p>
         </div>
       </div>
     </section>
