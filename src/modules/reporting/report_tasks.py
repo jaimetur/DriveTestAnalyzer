@@ -1374,13 +1374,18 @@ def install_report_task_routes(core: Any) -> None:
                 active_runs.discard((database, run_id))
 
     def enqueue_run(task_repository, run_id: int, workspace_id: str | None = None) -> None:
-        """Generate a queued run: in this process for the active workspace, otherwise in a worker process."""
+        """Generate a queued run in a worker process (that of the active workspace too while the heavy work runs in
+        worker processes, ticket #244), in this process otherwise."""
         database = str(Path(task_repository.db_path).resolve())
         with active_lock:
             active_runs.add((database, run_id))
         active = core.active_workspace
-        if workspace_id and not (active and str(Path(active.database_path).resolve()) == database):
+        is_active = bool(active and str(Path(active.database_path).resolve()) == database)
+        if workspace_id and not is_active:
             worker_executor.submit(run_in_worker, workspace_id, database, run_id)
+        elif is_active and core.task_workers_enabled():
+            # (Still one at a time, as the runs of the active workspace are.)
+            executor.submit(run_in_worker, active.id, database, run_id)
         else:
             executor.submit(execute_run, database, run_id)
 
