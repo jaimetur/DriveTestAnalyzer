@@ -1,6 +1,6 @@
 # Super Admin
 
-Super Admin, for the `super-admin` role only, centralises the users and their access, the tabs and labels of the modules and the databases of the application. Portable packages and datasets are in [Administrator Config](administrator-config.md), the **Admin** tab, which admins open too.
+Super Admin, for the `super-admin` role only, centralises the users and their access, the tabs and labels of the modules, the clients of the active testing tools (Integration API) and the databases of the application. Portable packages and datasets are in [Administrator Config](administrator-config.md), the **Admin** tab, which admins open too.
 
 ## Presentation & Guide
 
@@ -23,6 +23,7 @@ guide:super-admin.md
 | Rename the modules or change the look of the tool | [Interface Settings](#interface-settings) |
 | Choose the figures of the Help presentations | [Presentations](#presentations) |
 | Set up the AI comment writers | [AI Comment Writers](#ai-comment-writers) |
+| Register the clients of the active testing tools | [Integration API](#integration-api) |
 | Protect, back up or browse the databases | [Database Management](#database-management) |
 | <span class="guide-sub">↳ Protect and schedule the backups</span> | <span class="guide-sub">↳ [Backup Protection](#backup-protection)</span> |
 | <span class="guide-sub">↳ Browse the tables of a database</span> | <span class="guide-sub">↳ [Database Viewer](#database-viewer)</span> |
@@ -181,6 +182,25 @@ Three cards, side by side: the choosable writers, default writer and timeout; Ki
 It is checked again every few minutes, so an update that breaks it shows here: while Kiro CLI is not installed, or no longer runs, a warning card in its section says so (and, when it is enabled, that the rules write the comments asked of it until it works). `DRIVETEST_ANALYZER_KIRO_CLI` points to a Kiro CLI already installed instead (a local run, a team server with `module add kiro_cli`). Kiro CLI runs headless (`kiro-cli chat --no-interactive`) with no tools trusted, in an empty folder, with the API key chosen above (Kiro's API keys must be enabled by the Kiro administrator; the credits come off the plan of the key used).
 
 The keys are written to `ai-credentials.json` in the configuration folder, readable only by the server: never in the application database, exports, transfers or backups, and never shown again; on another server, save them there again. App Events records each change of the settings (`save_comment_writers`, with the key source of each writer and whether its server key was replaced or removed, never a key), each Kiro CLI installed or refused (`install_kiro_cli`, `install_kiro_cli_failed`) and the API keys each user saves or removes (`save_user_api_keys`).
+
+## Integration API
+
+The **Integration API** panel lists the clients of the active testing tools (GenBox, ETNA, ATAS, SPECTRE, AURA), for super-admins only: what a tool may read and change depends on it. Each client signs in to the [Integration API](integration-api.md) and sees only the hand-offs of its own tool.
+
+- **Register A Client:**
+  - **Tool:** which tool the client is for.
+  - **Client ID:** 3 to 40 lowercase letters, digits or hyphens, for example `genbox-prod`.
+  - **Name:** optional.
+  - **Workspaces:** the workspaces the client may read; none chosen means every one.
+  - **Webhook Address:** optional, `https://` (or `http://` inside the network). See [Webhooks](integration-api.md#catalog-and-events).
+  - **Case Address:** optional, with `{handoff_id}`: where a hand-off opens in the tool (**Open in <tool>**).
+  - **Sign-out Notification Address:** optional: told when a user signs out of DT Analyzer or is deactivated or deleted.
+  - **Sign-in Addresses:** one per line, where DT Analyzer sends the users back after signing them in to the tool with their account (and after signing them out). See [Users signing in to the tools](integration-api.md#users-signing-in-to-the-tools).
+- **Secrets:** shown once, after **Register Client** or **New Secret**, each with **Copy**: the client secret (DT Analyzer keeps only its hash; a new one stops the old one at once) and the webhook secret, which checks the signature of its webhooks. Enter them in the configuration of the tool.
+- **Deactivate** / **Activate:** a deactivated client and its tokens stop at once.
+- **Contract:** buttons at the top of the panel open the **Interactive API Reference (Swagger UI)**, where every call can be tried with **Authorize**, the **API Reference (ReDoc)** and `openapi.json`, to hand to the owners of the tools. What each tool exposes is in [Integration API](integration-api.md#what-each-tool-exposes).
+
+App Events records every client registered, deactivated, activated or given a new secret (`integration_client_registered`, `integration_client_deactivate`, `integration_client_activate`, `integration_client_rotate`), never with the secret.
 
 ## Database Management
 

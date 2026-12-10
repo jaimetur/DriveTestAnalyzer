@@ -15642,7 +15642,7 @@ def render_admin_template(
             'workspace_config_page': workspace_config_page,
             'admin_page': admin_page,
             **(admin_services_context(request) if admin_page == 'admin' and not workspace_config_page and user.role in {'admin', 'super-admin'} else {}),
-            **({'integration': integration_admin_context(request)} if admin_page == 'admin' and not workspace_config_page and user.role == 'super-admin' else {}),
+            **({'integration': integration_admin_context(request)} if admin_page == 'super-admin' and not workspace_config_page and user.role == 'super-admin' else {}),
             'embedded_template_editor': embedded_template_editor,
             # (The figures of the presentations of the Help, in Super Admin.)
             'presentations': presentation_settings(sys.modules[__name__]) if admin_page == 'super-admin' else None,
@@ -27625,7 +27625,7 @@ def configuration_panel(request: Request, user: SessionUser = Depends(config_edi
     })
 
 
-# --- Integration API (Admin → Integration API, super-admins: the clients of the active testing tools, ticket #244) ---------------
+# --- Integration API (Super Admin → Integration API: the clients of the active testing tools, ticket #244) ---------------------
 INTEGRATION_TOOL_LABELS = {'genbox': 'GenBox', 'etna': 'ETNA', 'atas': 'ATAS', 'spectre': 'SPECTRE', 'aura': 'AURA',
                            'golden_cluster': 'Golden Cluster'}
 
@@ -27638,7 +27638,8 @@ def integration_admin_context(request: Request) -> dict[str, Any]:
     return {'clients': clients, 'tool_labels': INTEGRATION_TOOL_LABELS,
             'workspaces': sorted(workspace.name for workspace in workspace_registry.list()),
             # (The secret of a client just registered or given a new one: shown once, in this answer only.)
-            'new_secret': getattr(request.state, 'integration_new_secret', None)}
+            'new_secret': getattr(request.state, 'integration_new_secret', None),
+            'notice': request.query_params.get('integration_notice'), 'error': request.query_params.get('integration_error')}
 
 
 def integration_signed_out(request: Request, username: str, reason: str) -> None:
@@ -27654,8 +27655,9 @@ def integration_signed_out(request: Request, username: str, reason: str) -> None
 
 
 def _integration_redirect(notice: str = '', error: str = '') -> RedirectResponse:
-    query = {'panel': 'integration-api', **({'services_notice': notice} if notice else {}), **({'services_error': error} if error else {})}
-    return RedirectResponse('/admin?' + urlencode(query) + '#integration-api', status_code=status.HTTP_303_SEE_OTHER)
+    query = {**({'integration_notice': notice} if notice else {}), **({'integration_error': error} if error else {})}
+    return RedirectResponse('/super-admin' + (f'?{urlencode(query)}' if query else '') + '#integration-api',
+                            status_code=status.HTTP_303_SEE_OTHER)
 
 
 def _integration_webhook(url: str) -> str:
@@ -27700,7 +27702,7 @@ def register_integration_client(
          'sign_in_addresses': sign_in, 'case_address': case_url_template, 'sign_out_notification': bool(backchannel_logout_uri.strip())}))
     request.state.integration_new_secret = {'client_id': client_id, 'secret': secret,
                                             'webhook_secret': integration_store.webhook_secret(repository, application_config_dir, client_id)}
-    return render_admin_template(request, user)
+    return render_admin_template(request, user, admin_page='super-admin')
 
 
 @app.post('/admin/integration/clients/{client_id}', response_class=HTMLResponse)
@@ -27721,7 +27723,7 @@ def change_integration_client(request: Request, client_id: str, action: str = Fo
     if secret:
         request.state.integration_new_secret = {'client_id': client_id, 'secret': secret,
                                                 'webhook_secret': integration_store.webhook_secret(repository, application_config_dir, client_id)}
-        return render_admin_template(request, user)
+        return render_admin_template(request, user, admin_page='super-admin')
     return _integration_redirect(notice=f"Client {client_id} {'activated' if action == 'activate' else 'deactivated'}.")
 
 

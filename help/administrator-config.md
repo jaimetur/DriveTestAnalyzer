@@ -1,6 +1,6 @@
 # Administrator Config
 
-Administrator Config, the **Admin** tab, centralises portability, dataset administration and the external services of the tool: Import / Export / Transfer, Datasets Management, Email Delivery and, for super-admins, Integration API (the Smart Orchestrator connections and the RadioLogs RCA of each workspace are in [Workspace Config](workspace-config.md)), for the `admin` and `super-admin` roles (only super-admins import packages). The users and their access, Interface Settings and the databases and backups of the application are in [Super Admin](super-admin.md), for super-admins only. Application-wide runtime settings are in Application Config; workspace-owned templates and chart mappings are on the separate Workspace Config page.
+Administrator Config, the **Admin** tab, centralises portability, dataset administration and the external services of the tool: Import / Export / Transfer, Datasets Management and Email Delivery (the Smart Orchestrator connections and the RadioLogs RCA of each workspace are in [Workspace Config](workspace-config.md)), for the `admin` and `super-admin` roles (only super-admins import packages). The users and their access, Interface Settings and the databases and backups of the application are in [Super Admin](super-admin.md), for super-admins only. Application-wide runtime settings are in Application Config; workspace-owned templates and chart mappings are on the separate Workspace Config page.
 
 
 > [!TIP]
@@ -24,7 +24,6 @@ guide:administrator-config.md
 | <span class="guide-sub">↳ Request from another server</span> | <span class="guide-sub">↳ [Request from other server](#request-from-other-server)</span> |
 | Manage the datasets | [Datasets Management](#datasets-management) |
 | Set up the email delivery | [Email Delivery](#email-delivery) |
-| Register the clients of the active testing tools | [Integration API](#integration-api) |
 | Connect a workspace to the database of Smart Orchestrator | [Workspace Config → Smart Orchestrator](workspace-config.md#smart-orchestrator) |
 | Set up the RadioLogs RCA of a workspace | [Workspace Config → RadioLogs RCA](workspace-config.md#radiologs-rca) |
 
@@ -211,22 +210,3 @@ Select **Save Email Delivery**, then type an address in **Send a test email to**
 
 > [!WARNING]
 > **The SMTP password is stored in the application database.** Configuration exports, transfers and backups include it. Use the `SMTP_PASSWORD` deployment variable instead if it must not leave the server.
-
-## Integration API
-
-The **Integration API** panel lists the clients of the active testing tools (GenBox, ETNA, ATAS, SPECTRE, AURA), for super-admins only. Each client signs in to the [Integration API](integration-api.md) and sees only the hand-offs of its own tool.
-
-- **Register A Client:**
-  - **Tool:** which tool the client is for.
-  - **Client ID:** 3 to 40 lowercase letters, digits or hyphens, for example `genbox-prod`.
-  - **Name:** optional.
-  - **Workspaces:** the workspaces the client may read; none chosen means every one.
-  - **Webhook Address:** optional, `https://` (or `http://` inside the network). See [Webhooks](integration-api.md#catalog-and-events).
-  - **Case Address:** optional, with `{handoff_id}`: where a hand-off opens in the tool (**Open in <tool>**).
-  - **Sign-out Notification Address:** optional: told when a user signs out of DT Analyzer or is deactivated or deleted.
-  - **Sign-in Addresses:** one per line, where DT Analyzer sends the users back after signing them in to the tool with their account (and after signing them out). See [Users signing in to the tools](integration-api.md#users-signing-in-to-the-tools).
-- **Secrets:** shown once, after **Register Client** or **New Secret**, each with **Copy**: the client secret (DT Analyzer keeps only its hash; a new one stops the old one at once) and the webhook secret, which checks the signature of its webhooks. Enter them in the configuration of the tool.
-- **Deactivate** / **Activate:** a deactivated client and its tokens stop at once.
-- **Contract:** buttons at the top of the panel open the **Interactive API Reference (Swagger UI)**, where every call can be tried with **Authorize**, the **API Reference (ReDoc)** and `openapi.json`, to hand to the owners of the tools. What each tool exposes is in [Integration API](integration-api.md#what-each-tool-exposes).
-
-App Events records every client registered, deactivated, activated or given a new secret (`integration_client_registered`, `integration_client_deactivate`, `integration_client_activate`, `integration_client_rotate`), never with the secret.

@@ -170,7 +170,7 @@ def test_a_super_admin_registers_the_client_of_a_tool_and_sees_its_secret_once(c
                                                          'redirect_uris': 'https://genbox.example.com/cb\n\nhttps://genbox.example.com/cb'})
     assert page.status_code == 200 and 'Secrets of genbox-prod' in page.text
     secret = page.text.split('data-integration-secret>', 1)[1].split('<', 1)[0]
-    assert len(secret) > 30 and client.get('/admin').text.count(secret) == 0
+    assert len(secret) > 30 and client.get('/super-admin').text.count(secret) == 0
     assert store.get_client(core.repository, 'genbox-prod')['redirect_uris'] == ['https://genbox.example.com/cb']
     token = client.post('/oauth/token', data={'grant_type': 'client_credentials', 'client_id': 'genbox-prod', 'client_secret': secret}).json()
     headers = {'Authorization': f"Bearer {token['access_token']}"}
@@ -354,13 +354,16 @@ def test_the_interactive_references_are_one_click_away_from_the_help_and_admin(c
     assert 'fitHelpNavigation();' in view and "classList.toggle('is-taller-than-window'" in view
     css = (Path(core.PROJECT_ROOT) / 'src' / 'web_interface' / 'static' / 'css' / 'core' / 'app.css').read_text(encoding='utf-8')
     assert '.doc-layout > .help-navigator-inline { max-height: none; overflow: visible; }' in css
-    # The chapter starts with its buttons; Admin → Integration API has them too.
+    # The chapter starts with its buttons; Super Admin → Integration API has them too, and it is a section of Super Admin (its
+    # floating bar and Modules & Sections), never of Admin.
     chapter = client.get('/api/documents/help/integration-api.md').json()['content']
     assert '<a class="api-reference-link" href="/api/v1/integration/docs" target="_blank"' in chapter
     assert '<a class="api-reference-link secondary" href="/api/v1/integration/redoc" target="_blank"' in chapter
     assert client.post('/login', data={'username': 'super', 'password': 'super123'}, follow_redirects=False).status_code == 303
-    admin = client.get('/admin').text
-    assert 'class="api-reference-link" href="/api/v1/integration/docs"' in admin and 'href="/api/v1/integration/redoc"' in admin
+    page = client.get('/super-admin').text
+    assert 'class="api-reference-link" href="/api/v1/integration/docs"' in page and 'href="/api/v1/integration/redoc"' in page
+    assert 'href="/super-admin#section-integration-api"' in page and 'id="integration-api"' in page
+    assert 'id="integration-api"' not in client.get('/admin').text
     # Both open without signing in, with the icon of DT Analyzer.
     client.cookies.clear()
     for path in ('/api/v1/integration/docs', '/api/v1/integration/redoc'):

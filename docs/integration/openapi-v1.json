@@ -66,7 +66,7 @@
           "Identity"
         ],
         "summary": "Sign a user in to a tool (authorization code with PKCE)",
-        "description": "The tool sends the browser of the user here. Once the user is signed in to DT Analyzer (through its login page\nwhen not yet; there is no consent page), the browser goes back to `redirect_uri` with `code` and `state`. The back\nend of the tool exchanges the code at /oauth/token within 60 seconds, once.\n\n- `redirect_uri` must be one of the sign-in addresses of the client (Admin → Integration API).\n- PKCE is required: `code_challenge` = BASE64URL(SHA-256(code_verifier)), `code_challenge_method=S256`.\n- Other errors go back to `redirect_uri` as `error` (and `state`).",
+        "description": "The tool sends the browser of the user here. Once the user is signed in to DT Analyzer (through its login page\nwhen not yet; there is no consent page), the browser goes back to `redirect_uri` with `code` and `state`. The back\nend of the tool exchanges the code at /oauth/token within 60 seconds, once.\n\n- `redirect_uri` must be one of the sign-in addresses of the client (Super Admin → Integration API).\n- PKCE is required: `code_challenge` = BASE64URL(SHA-256(code_verifier)), `code_challenge_method=S256`.\n- Other errors go back to `redirect_uri` as `error` (and `state`).",
         "operationId": "authorize_oauth_authorize_get",
         "parameters": [
           {
@@ -1516,7 +1516,7 @@
           "Webhooks"
         ],
         "summary": "A hand-off was opened for the tool",
-        "description": "DT Analyzer POSTs this to the webhook address of the client (Admin → Integration API), every 5\nseconds while there are events, one request per event, in order.\n\n- **Headers:** `X-DTA-Event` (the event), `X-DTA-Delivery` (its cursor: the same in a repeat, so a duplicate is\n  recognised by it), `X-DTA-Timestamp` (Unix seconds) and `X-DTA-Signature: sha256=<hex>`, the HMAC-SHA256 of\n  `<X-DTA-Timestamp>.<raw body>` with the webhook secret of the client.\n- **Check:** compare the signature in constant time and refuse a timestamp more than 5 minutes away.\n- **Answer:** any 2xx within 10 seconds. Anything else is sent again from the same event, waiting longer each time\n  (at most 10 minutes apart) until delivered; GET /events always has them.\n- **Then:** read the hand-off with GET /api/v1/integration/handoffs/{id}.",
+        "description": "DT Analyzer POSTs this to the webhook address of the client (Super Admin → Integration API), every 5\nseconds while there are events, one request per event, in order.\n\n- **Headers:** `X-DTA-Event` (the event), `X-DTA-Delivery` (its cursor: the same in a repeat, so a duplicate is\n  recognised by it), `X-DTA-Timestamp` (Unix seconds) and `X-DTA-Signature: sha256=<hex>`, the HMAC-SHA256 of\n  `<X-DTA-Timestamp>.<raw body>` with the webhook secret of the client.\n- **Check:** compare the signature in constant time and refuse a timestamp more than 5 minutes away.\n- **Answer:** any 2xx within 10 seconds. Anything else is sent again from the same event, waiting longer each time\n  (at most 10 minutes apart) until delivered; GET /events always has them.\n- **Then:** read the hand-off with GET /api/v1/integration/handoffs/{id}.",
         "operationId": "webhook_handoff_createdhandoff_created_post",
         "parameters": [
           {
@@ -1595,7 +1595,7 @@
           "Webhooks"
         ],
         "summary": "A hand-off of the tool changed (claimed, files, outcome)",
-        "description": "DT Analyzer POSTs this to the webhook address of the client (Admin → Integration API), every 5\nseconds while there are events, one request per event, in order.\n\n- **Headers:** `X-DTA-Event` (the event), `X-DTA-Delivery` (its cursor: the same in a repeat, so a duplicate is\n  recognised by it), `X-DTA-Timestamp` (Unix seconds) and `X-DTA-Signature: sha256=<hex>`, the HMAC-SHA256 of\n  `<X-DTA-Timestamp>.<raw body>` with the webhook secret of the client.\n- **Check:** compare the signature in constant time and refuse a timestamp more than 5 minutes away.\n- **Answer:** any 2xx within 10 seconds. Anything else is sent again from the same event, waiting longer each time\n  (at most 10 minutes apart) until delivered; GET /events always has them.\n- **Then:** read the hand-off with GET /api/v1/integration/handoffs/{id}.",
+        "description": "DT Analyzer POSTs this to the webhook address of the client (Super Admin → Integration API), every 5\nseconds while there are events, one request per event, in order.\n\n- **Headers:** `X-DTA-Event` (the event), `X-DTA-Delivery` (its cursor: the same in a repeat, so a duplicate is\n  recognised by it), `X-DTA-Timestamp` (Unix seconds) and `X-DTA-Signature: sha256=<hex>`, the HMAC-SHA256 of\n  `<X-DTA-Timestamp>.<raw body>` with the webhook secret of the client.\n- **Check:** compare the signature in constant time and refuse a timestamp more than 5 minutes away.\n- **Answer:** any 2xx within 10 seconds. Anything else is sent again from the same event, waiting longer each time\n  (at most 10 minutes apart) until delivered; GET /events always has them.\n- **Then:** read the hand-off with GET /api/v1/integration/handoffs/{id}.",
         "operationId": "webhook_handoff_updatedhandoff_updated_post",
         "parameters": [
           {
@@ -1674,7 +1674,7 @@
           "Webhooks"
         ],
         "summary": "A hand-off of the tool was cancelled (nobody claimed it in 14 days)",
-        "description": "DT Analyzer POSTs this to the webhook address of the client (Admin → Integration API), every 5\nseconds while there are events, one request per event, in order.\n\n- **Headers:** `X-DTA-Event` (the event), `X-DTA-Delivery` (its cursor: the same in a repeat, so a duplicate is\n  recognised by it), `X-DTA-Timestamp` (Unix seconds) and `X-DTA-Signature: sha256=<hex>`, the HMAC-SHA256 of\n  `<X-DTA-Timestamp>.<raw body>` with the webhook secret of the client.\n- **Check:** compare the signature in constant time and refuse a timestamp more than 5 minutes away.\n- **Answer:** any 2xx within 10 seconds. Anything else is sent again from the same event, waiting longer each time\n  (at most 10 minutes apart) until delivered; GET /events always has them.\n- **Then:** read the hand-off with GET /api/v1/integration/handoffs/{id}.",
+        "description": "DT Analyzer POSTs this to the webhook address of the client (Super Admin → Integration API), every 5\nseconds while there are events, one request per event, in order.\n\n- **Headers:** `X-DTA-Event` (the event), `X-DTA-Delivery` (its cursor: the same in a repeat, so a duplicate is\n  recognised by it), `X-DTA-Timestamp` (Unix seconds) and `X-DTA-Signature: sha256=<hex>`, the HMAC-SHA256 of\n  `<X-DTA-Timestamp>.<raw body>` with the webhook secret of the client.\n- **Check:** compare the signature in constant time and refuse a timestamp more than 5 minutes away.\n- **Answer:** any 2xx within 10 seconds. Anything else is sent again from the same event, waiting longer each time\n  (at most 10 minutes apart) until delivered; GET /events always has them.\n- **Then:** read the hand-off with GET /api/v1/integration/handoffs/{id}.",
         "operationId": "webhook_handoff_cancelledhandoff_cancelled_post",
         "parameters": [
           {
@@ -3206,7 +3206,7 @@
     "securitySchemes": {
       "OAuth2": {
         "type": "oauth2",
-        "description": "The back end of a tool: client credentials with its Client ID and secret (Admin → Integration API). A user inside a tool: authorization code with PKCE (S256). Tokens are RS256 JWTs valid 1 hour; their keys are at /oauth/jwks.",
+        "description": "The back end of a tool: client credentials with its Client ID and secret (Super Admin → Integration API). A user inside a tool: authorization code with PKCE (S256). Tokens are RS256 JWTs valid 1 hour; their keys are at /oauth/jwks.",
         "flows": {
           "clientCredentials": {
             "scopes": {

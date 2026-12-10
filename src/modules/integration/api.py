@@ -53,7 +53,7 @@ oauth2 = OAuth2(
             scopes={'openid': 'Sign the user in (ID token).', 'profile': 'The name and username of the user.',
                     'email': 'The email of the user.', **SCOPES})),
     scheme_name='OAuth2', auto_error=False,
-    description='The back end of a tool: client credentials with its Client ID and secret (Admin → Integration API). '
+    description='The back end of a tool: client credentials with its Client ID and secret (Super Admin → Integration API). '
                 'A user inside a tool: authorization code with PKCE (S256). Tokens are RS256 JWTs valid 1 hour; '
                 'their keys are at /oauth/jwks.')
 session_cookie = APIKeyCookie(name=SESSION_COOKIE_NAME, scheme_name='DTASession', auto_error=False,
@@ -262,7 +262,7 @@ def authorize(request: Request, response_type: str = Query(...), client_id: str 
     when not yet; there is no consent page), the browser goes back to `redirect_uri` with `code` and `state`. The back
     end of the tool exchanges the code at /oauth/token within 60 seconds, once.
 
-    - `redirect_uri` must be one of the sign-in addresses of the client (Admin → Integration API).
+    - `redirect_uri` must be one of the sign-in addresses of the client (Super Admin → Integration API).
     - PKCE is required: `code_challenge` = BASE64URL(SHA-256(code_verifier)), `code_challenge_method=S256`.
     - Other errors go back to `redirect_uri` as `error` (and `state`)."""
     from urllib.parse import urlencode
@@ -621,7 +621,7 @@ def events(who: Caller = Security(caller, scopes=[READ]),
     return {'items': items, 'next_cursor': next_cursor}
 
 
-WEBHOOK_DOC = """DT Analyzer POSTs this to the webhook address of the client (Admin → Integration API), every 5
+WEBHOOK_DOC = """DT Analyzer POSTs this to the webhook address of the client (Super Admin → Integration API), every 5
 seconds while there are events, one request per event, in order.
 
 - **Headers:** `X-DTA-Event` (the event), `X-DTA-Delivery` (its cursor: the same in a repeat, so a duplicate is

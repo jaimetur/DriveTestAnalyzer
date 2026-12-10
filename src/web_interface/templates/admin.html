@@ -663,6 +663,8 @@
     </script>
   </details>
   {% endif %}
+  {# Integration API: the clients of the active testing tools and their sign-in (super-admins only, ticket #244). #}
+  {% if user.role == 'super-admin' and admin_page == 'super-admin' and integration is defined %}{% include 'integration_api_panel.html' %}{% endif %}
   {% endif %}
   {% endif %}
   {% if embedded_template_editor %}

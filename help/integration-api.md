@@ -33,7 +33,7 @@ One guide for each tool, for its product owner and developers. Each covers:
 
 ## Clients and tokens
 
-- **Clients:** a super-admin registers one client per tool in **Admin → Integration API**. They choose:
+- **Clients:** a super-admin registers one client per tool in **Super Admin → Integration API**. They choose:
   - the tool and a Client ID;
   - the workspaces it may read (none means every one);
   - optional addresses: webhook, case, sign-in and sign-out notification (see [What each tool exposes](#what-each-tool-exposes)).
@@ -54,7 +54,7 @@ One guide for each tool, for its product owner and developers. Each covers:
 
 DT Analyzer is the identity provider of the tools (OpenID Connect): its users sign in to a tool with their DT Analyzer account, with no password of the tool.
 
-- **Sign-in addresses:** the client of the tool lists them in **Admin → Integration API**. DT Analyzer sends users back only to one of them.
+- **Sign-in addresses:** the client of the tool lists them in **Super Admin → Integration API**. DT Analyzer sends users back only to one of them.
 - **Flow:** authorization code with PKCE (S256 only):
   1. The tool sends the browser to `/oauth/authorize` with `response_type=code`, `client_id`, `redirect_uri`, `scope`, `state`, `code_challenge`, `code_challenge_method=S256` and optionally `nonce`.
   2. A user not yet signed in goes through the login page of DT Analyzer and comes back. There is no consent page: the clients are registered by super-admins.

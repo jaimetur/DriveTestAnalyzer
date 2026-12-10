@@ -11,7 +11,7 @@
 
 ## Your client
 
-- **Registered by** a super-admin of DT Analyzer in **Admin → Integration API**: tool `genbox`, Client ID, the workspaces it may read, webhook address, sign-in addresses, case address (`…/{handoff_id}`) and back-channel logout address.
+- **Registered by** a super-admin of DT Analyzer in **Super Admin → Integration API**: tool `genbox`, Client ID, the workspaces it may read, webhook address, sign-in addresses, case address (`…/{handoff_id}`) and back-channel logout address.
 - **Secrets:** the client secret and the webhook secret are shown **once**, at registration and at **New Secret**. Keep them in the configuration of GenBox.
 - **Token for the back end:** `POST /oauth/token` with `grant_type=client_credentials`, Client ID and secret (HTTP Basic or form). The answer is an RS256 JWT valid 1 hour, with the scopes `integration:read` and `integration:write`.
 - **Base:** every call goes to the DT Analyzer portal, under `/api/v1/integration`. GenBox never calls a workspace node.
