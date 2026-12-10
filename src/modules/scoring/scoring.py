@@ -186,18 +186,25 @@ def _numeric(frame: pd.DataFrame, field: str) -> pd.Series:
     return pd.to_numeric(frame[field], errors='coerce').replace([float('inf'), -float('inf')], float('nan'))
 
 
+def _contains(series: pd.Series, fragment: str) -> pd.Series:
+    """Whether each value, as text, holds ``fragment`` (False when empty): tested once per distinct value."""
+    codes, uniques = pd.factorize(series, use_na_sentinel=True)
+    found = np.array([fragment in str(value) for value in uniques] + [False], dtype=bool)
+    return pd.Series(found[codes], index=series.index)
+
+
 def _filter(frame: pd.DataFrame, filters: dict) -> pd.DataFrame:
     for field, rule in filters.items():
         if field.endswith(' contains'):
             field = field.removesuffix(' contains')
             if isinstance(rule, list):
                 for fragment in rule:
-                    frame = frame[frame[field].astype('string').str.contains(fragment, regex=False, na=False)]
+                    frame = frame[_contains(frame[field], fragment)]
             elif isinstance(rule, str):
                 contains = re.fullmatch(r'contains ([^\r\n]{1,256})', rule)
                 if not contains:
                     raise ValueError(f'Unsupported scoring filter: {field} contains {rule}')
-                frame = frame[frame[field].astype('string').str.contains(contains.group(1), regex=False, na=False)]
+                frame = frame[_contains(frame[field], contains.group(1))]
             else:
                 raise ValueError(f'Unsupported scoring filter: {field} contains {rule}')
         elif isinstance(rule, list):
@@ -208,7 +215,7 @@ def _filter(frame: pd.DataFrame, filters: dict) -> pd.DataFrame:
                 r'>= ([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)', rule,
             )
             if contains:
-                frame = frame[frame[field].astype('string').str.contains(contains.group(1), regex=False, na=False)]
+                frame = frame[_contains(frame[field], contains.group(1))]
             elif numeric_threshold and math.isfinite(float(numeric_threshold.group(1))):
                 frame = frame[_numeric(frame, field) >= float(numeric_threshold.group(1))]
             else:
@@ -243,7 +250,7 @@ def _condition(frame: pd.DataFrame, expression: str) -> pd.Series:
         return _condition(frame, left) & _condition(frame, right)
     contains = re.fullmatch(r'CONTAINS\((\w+), "([^"]+)"\)', expression)
     if contains:
-        return frame[contains[1]].astype('string').str.contains(contains[2], regex=False, na=False)
+        return _contains(frame[contains[1]], contains[2])
     if expression.endswith(' IS NOT NULL'):
         return frame[expression.removesuffix(' IS NOT NULL')].notna()
     comparison = re.fullmatch(r'(\w+) (==|<=|>=|>) (.+)', expression)

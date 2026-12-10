@@ -293,8 +293,10 @@ def _group_components(parts: pd.DataFrame, group_keys: pd.DataFrame) -> dict[tup
     grouped = combined.groupby(key_columns, dropna=False, sort=False)
     totals = grouped[sums].sum(min_count=1) if sums else None
     if totals is not None:
-        for key, row in totals.iterrows():
-            result[_clean_key(key)] = {column: (None if pd.isna(value) else float(value)) for column, value in row.items()}
+        # (Read as arrays: the same values as row by row, much faster over many groups.)
+        values = totals.to_numpy(dtype=float, na_value=float('nan'))
+        for key, row in zip(totals.index, values.tolist()):
+            result[_clean_key(key)] = {column: (None if value != value else float(value)) for column, value in zip(sums, row)}
     for column in (column for column in parts.columns if column.endswith('k')):
         buckets = combined[[*key_columns, column]].dropna(subset=[column])
         if buckets.empty:
@@ -725,11 +727,22 @@ class _SourceRecords:
     each group, and per KPI signature its sums and counts (NaN where a group has none) and the buckets of its sketches."""
 
     def __init__(self, records: list[Any]) -> None:
+        self._load([{dimension: record[dimension] for dimension in DIMENSIONS} for record in records],
+                   [int(record['row_count']) for record in records],
+                   [json.loads(record['components_json']) for record in records])
+
+    @classmethod
+    def of_groups(cls, values: list[dict[str, Any]], rows: list[int], metrics: list[dict[str, Any]]) -> '_SourceRecords':
+        """Groups worked out from rows (see calculate_scoring_from_frames) instead of read from the history."""
+        found = cls.__new__(cls)
+        found._load(values, rows, metrics)
+        return found
+
+    def _load(self, values: list[dict[str, Any]], rows: list[int], decoded: list[dict[str, Any]]) -> None:
         import numpy as np
 
-        self.values = [{dimension: record[dimension] for dimension in DIMENSIONS} for record in records]
-        self.rows = np.array([int(record['row_count']) for record in records], dtype=np.int64)
-        decoded = [json.loads(record['components_json']) for record in records]
+        self.values = values
+        self.rows = np.array(rows, dtype=np.int64)
         self.signatures: dict[str, dict[str, Any]] = {}
         self._held: dict[str, Any] = {}
         size = len(decoded)
@@ -781,6 +794,17 @@ class _SourceRecords:
             if chosen.any():
                 found[name] = {str(bucket): int(amount) for bucket, amount in zip(buckets[chosen], amounts[chosen])}
         return found
+
+
+class _RecordsView:
+    """Groups of a _SourceRecords with other dimensions, each one group of it (``positions``), some of them several times:
+    the same components added up under other values (see core node scoring)."""
+
+    def __init__(self, base: _SourceRecords, positions: list[int], values: list[dict[str, Any]]) -> None:
+        import numpy as np
+
+        self.base, self.positions, self.values = base, positions, values
+        self.rows = base.rows[np.asarray(positions, dtype=np.int64)] if positions else np.zeros(0, dtype=np.int64)
 
 
 # The groups of the history sources read last, as columns (a source never changes: its key names its file and its
@@ -921,6 +945,7 @@ def calculate_scoring_from_history(
     operator_mappings: dict[str, str] | None = None, context_filters: dict[str, list[str]] | None = None,
     time_split: str | None = None, cities: Iterable[str] | None = None, vendor_operators: Iterable[str] = (),
     nr_mode_campaigns: bool = False, region_groups: Iterable[dict[str, Any]] | None = None,
+    given: dict[int, tuple[dict[str, Any], '_SourceRecords']] | None = None,
 ) -> dict[str, Any]:
     """The scoring of the CDRs at the split and filters, as ``scoring.calculate_scoring`` calculates it from their rows,
     from the Scoring History (without the points-lost map, which needs the rows of the tests).
@@ -933,7 +958,8 @@ def calculate_scoring_from_history(
     config = validate_scoring_configuration(configuration)
     dataset_ids = [int(value) for value in dataset_ids]
     dimensions = _dimensions(levels)
-    sources = _sources(repository, dataset_ids, config)
+    # (``given``: the groups of each source worked out from rows, see calculate_scoring_from_frames.)
+    sources = {key: item[0] for key, item in given.items()} if given is not None else _sources(repository, dataset_ids, config)
     metrics = config['metrics']
     signatures = {metric['code']: metric_signature(metric) for metric in metrics}
     # The days whose tests the Excluded KPIs of the methodology leave out, by KPI.
@@ -978,7 +1004,7 @@ def calculate_scoring_from_history(
     out_of_scope = {mode: {name.casefold() for name in out_of_scope_operators(repository, mode)} for mode in NR_MODES}
     # A Daily CDR read with the Weekly CDR before it gives only its days after the Weekly CDR (ticket #213).
     from src.modules.cdr.cdr_stage import row_windows
-    windows = row_windows(repository, dataset_ids)
+    windows = {} if given is not None else row_windows(repository, dataset_ids)
     # Whether each value of a dimension passes its filter, worked out once per value.
     known_values: dict[tuple[str, Any], bool] = {}
 
@@ -1004,7 +1030,7 @@ def calculate_scoring_from_history(
         missing_by_kind.setdefault(kind, {})
         for signature, missing in indexed_metrics.items():
             missing_by_kind[kind].setdefault(signature, set()).add(missing)
-        records = _source_records(repository, str(source['source_key']))
+        records = given[dataset_id][1] if given is not None else _source_records(repository, str(source['source_key']))
         kept = []
         for index, record_values in enumerate(records.values):
             values = dict(record_values)
@@ -1019,7 +1045,8 @@ def calculate_scoring_from_history(
             if nr_mode_campaigns:
                 values[NR_MODE_COLUMN] = nr_modes.get(dataset_id)
                 values['campaign'] = campaign_with_nr_mode(values['campaign'], values[NR_MODE_COLUMN])
-            group_data = {'rows': int(records.rows[index]), 'record': (records, index)}
+            group_data = {'rows': int(records.rows[index]),
+                          'record': (records.base, records.positions[index]) if isinstance(records, _RecordsView) else (records, index)}
             if region_groups is not None:
                 # Once in each group of Regions that holds its Region, named after the group.
                 region = (values['region'] or '').strip().lower()
@@ -1192,6 +1219,116 @@ def calculate_scoring_from_history(
         result['test_window'] = window
     result['test_counts'] = test_counts
     return result
+
+
+def frame_groups(kind: str, source: pd.DataFrame, config: dict[str, Any], levels: Iterable[str] = (), *,
+                 with_days: bool = False, extra_columns: Iterable[str] = ()) -> tuple[dict[str, Any], _SourceRecords]:
+    """The rows of one CDR type grouped as the Scoring History groups them (its dimensions, the ``levels`` of a scoring
+    read from their own columns, and ``extra_columns`` kept in the values of each group): the source the history
+    calculation reads and the components of every KPI of each group."""
+    import numpy as np
+
+    kind = str(kind).casefold()
+    level_columns = {LEVEL_DIMENSIONS[level]: level for level in levels if LEVEL_DIMENSIONS.get(level)}
+    extra_columns = [column for column in extra_columns if column in source.columns]
+    frame = pd.DataFrame(index=source.index)
+    present = []
+    for field in required_input_columns(kind):
+        if field in {'Operator', 'Campaign', 'G_Level_1', 'G_Level_2'}:
+            continue
+        column = resolve_column_name(source.columns, field)
+        frame[field] = source[column] if column is not None else pd.Series(float('nan'), index=source.index)
+        if column is not None:
+            present.append(field)
+    for dimension in DIMENSIONS:
+        if dimension == 'day':
+            continue
+        aliases = (level_columns[dimension],) if dimension in level_columns else DIMENSION_SOURCES.get(dimension, ())
+        column = next((resolved for alias in aliases if (resolved := resolve_column_name(source.columns, alias))), None)
+        frame[dimension] = source[column] if column is not None else None
+        if column is not None:
+            present.append(dimension)
+    start = next((column for name in START_TIME_COLUMNS if (column := resolve_column_name(source.columns, name))), None)
+    frame['day'] = period_labels(source[start], 'Daily') if with_days and start is not None else None
+    if frame['day'].notna().any():
+        present.append('day')
+    keys = [*DIMENSIONS, *extra_columns]
+    for dimension in keys:
+        # (As text, empty values as None: str() of each value, worked out once per distinct value.)
+        column = source[dimension] if dimension in extra_columns else frame[dimension]
+        if column.isna().all():
+            frame[dimension] = pd.Series([None] * len(frame), index=frame.index, dtype=object)
+            continue
+        codes, uniques = pd.factorize(column, use_na_sentinel=True)
+        texts = np.array([str(value) for value in uniques] + [None], dtype=object)
+        frame[dimension] = pd.Series(texts[codes], index=frame.index, dtype=object)
+    group_keys = frame[keys]
+    groups: dict[tuple, dict[str, Any]] = {
+        _clean_key(key): {'rows': int(amount), 'metrics': {}}
+        for key, amount in group_keys.groupby(keys, dropna=False, sort=False).size().items()}
+    indexed: dict[str, str] = {}
+    for metric in config['metrics']:
+        if metric['source_kind'] != kind:
+            continue
+        signature = metric_signature(metric)
+        indexed[signature] = _missing_metric_columns(frame, present, metric) or ''
+        try:
+            parts = _metric_frame(frame, metric)
+        except KeyError as error:
+            indexed[signature] = str(error.args[0])
+            continue
+        for key, components in _group_components(parts, group_keys).items():
+            groups[key]['metrics'][signature] = components
+    items = list(groups.items())
+    records = _SourceRecords.of_groups([dict(zip(keys, key)) for key, _group in items], [group['rows'] for _key, group in items],
+                                       [group['metrics'] for _key, group in items])
+    return ({'kind': kind, 'columns_json': json.dumps(present), 'metrics_json': json.dumps(indexed),
+             'source_key': f'rows-{kind}'}, records)
+
+
+def calculate_scoring_from_groups(repository: Any, given: dict[int, tuple[dict[str, Any], Any]], levels: Iterable[str],
+                                  *, configuration: dict | None = None, **options: Any) -> dict[str, Any]:
+    """The scoring of groups worked out from rows (frame_groups, or views of them), as the history calculates it."""
+    accepted = {'baseline_operator', 'baseline_aliases', 'operator_mappings', 'context_filters', 'time_split', 'cities',
+                'vendor_operators', 'nr_mode_campaigns', 'region_groups'}
+    options = {key: value for key, value in options.items() if key in accepted}
+    result = calculate_scoring_from_history(repository, list(given), list(levels),
+                                            configuration=validate_scoring_configuration(configuration), given=given, **options)
+    result['source'] = 'rows-components'
+    return result
+
+
+def calculate_scoring_from_frames(
+    repository: Any, frames: dict[str, pd.DataFrame], levels: Iterable[str] = ('Operator',), *,
+    spread_level: str | None = None, configuration: dict | None = None, **options: Any,
+) -> dict[str, Any]:
+    """The scoring of rows already read, as the Scoring History calculates it (calculate_scoring_from_history): the rows
+    of each CDR type grouped by their dimensions and the levels of the scoring (frame_groups), the components of every
+    KPI of each group and the same merge. Medians and 90th percentiles are those of the sketches (within SKETCH_ACCURACY),
+    as in every scoring from the history. ``spread_level``: the groups whose value of that level is SPREAD_VALUE are
+    given to every other value of it of their CDR type (calculated once, see scoring._spread_rows)."""
+    from src.modules.scoring.scoring import SPREAD_VALUE
+    config = validate_scoring_configuration(configuration)
+    levels = list(levels)
+    with_days = bool(exclusion_windows(config)) or bool(options.get('time_split'))
+    spread_column = LEVEL_DIMENSIONS.get(spread_level) if spread_level else None
+    given: dict[int, tuple[dict[str, Any], Any]] = {}
+    for position, (kind, source) in enumerate(frames.items()):
+        if source is None or source.empty:
+            continue
+        found, records = frame_groups(kind, source, config, levels, with_days=with_days)
+        if spread_column is not None:
+            # The groups of SPREAD_VALUE given to every other value of the level, in their order of first appearance.
+            targets = list(dict.fromkeys(values[spread_column] for values in records.values
+                                         if values[spread_column] != SPREAD_VALUE))
+            positions, values = [], []
+            for index, item in enumerate(records.values):
+                for target in ([item[spread_column]] if item[spread_column] != SPREAD_VALUE else targets):
+                    positions.append(index)
+                    values.append({**item, spread_column: target})
+            records = _RecordsView(records, positions, values)
+        given[-1 - position] = (found, records)
+    return calculate_scoring_from_groups(repository, given, levels, configuration=config, **options)
 
 
 # ---------------------------------------------------------------------------------------------------------------------

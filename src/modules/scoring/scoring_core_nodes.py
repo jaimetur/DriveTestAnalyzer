@@ -20,6 +20,7 @@ operator has.
 from __future__ import annotations
 
 import inspect
+import json
 from contextvars import ContextVar
 from typing import Any, Callable, Iterable
 
@@ -130,7 +131,13 @@ def _frame_text(frame: pd.DataFrame, column: str) -> pd.Series:
 
 
 def _text(series: pd.Series) -> pd.Series:
-    return series.astype(object).where(series.notna(), '').astype(str).str.strip().replace('nan', '')
+    """The values as trimmed text, '' for empty ones (and 'nan'): worked out once per distinct value."""
+    import numpy as np
+
+    codes, uniques = pd.factorize(series, use_na_sentinel=True)
+    texts = [str(value).strip() for value in uniques]
+    texts = np.array([('' if text == 'nan' else text) for text in texts] + [''], dtype=object)
+    return pd.Series(texts[codes], index=series.index, dtype=object)
 
 
 def _column(frame: pd.DataFrame, name: str) -> str | None:
@@ -521,3 +528,100 @@ def _build(frames: dict[str, pd.DataFrame], calculate: Callable[..., dict[str, A
     if not items:
         return None
     return {'version': VERSION, 'reference': reference, 'items': items, 'warnings': warnings}
+
+
+def build_grouped(repository: Any, frames: dict[str, pd.DataFrame], kwargs: dict[str, Any], reference: str,
+                  progress: Callable[[int, str], None] = lambda _value, _message: None,
+                  settings: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """build, as the Scoring History scores (ticket #241): the rows of each CDR type are grouped once with their nodes
+    (frame_groups), and each ranking (a source, an operator and a campaign) adds those groups up again by node, with the
+    other operators beside every node and the operator as a whole (ALL): seconds instead of scoring the rows again for
+    each ranking. The nodes scored, Not identified and the flags are those of build; medians and 90th percentiles are
+    those of the sketches, as in every scoring from the history."""
+    from src.modules.scoring.scoring_config import validate_scoring_configuration
+    from src.modules.scoring.scoring_history import _RecordsView, calculate_scoring_from_groups, frame_groups
+    from src.modules.scoring.scoring_kpi_exclusions import exclusion_windows
+
+    token = _TEXTS.set({})
+    try:
+        settings = {**SETTINGS, **(settings or {})}
+        if not has_nodes(frames):
+            return None
+        configuration = validate_scoring_configuration(kwargs.get('configuration'))
+        options = {key: value for key, value in kwargs.items() if key not in {'configuration', 'with_points_loss',
+                                                                             'with_global_kpis', 'map_areas'}}
+        mappings = {str(alias).strip().casefold(): str(canonical).strip()
+                    for alias, canonical in (kwargs.get('operator_mappings') or {}).items()
+                    if str(alias).strip() and str(canonical).strip()}
+
+        def mapped(name: str) -> str:
+            return mappings.get(str(name).strip().casefold(), str(name).strip())
+        node_fields = [field for _key, field, _label in SOURCES]
+        # Every CDR type grouped once, with the node of each source in the values of its groups.
+        grouped = {}
+        for kind, frame in frames.items():
+            if frame is None or frame.empty:
+                continue
+            renamed = frame.rename(columns={column: field for field in node_fields
+                                            if (column := _column(frame, field)) is not None and column != field})
+            found, records = frame_groups(kind, renamed, configuration, ['Operator', 'Campaign'],
+                                          with_days=bool(exclusion_windows(configuration)), extra_columns=node_fields)
+            # (The level of the nodes is the vendor dimension of the groups: their node gives its value.)
+            present = set(json.loads(found['columns_json'])) | {'vendor'}
+            grouped[kind] = ({**found, 'columns_json': json.dumps(sorted(present))}, records)
+        items: list[dict[str, Any]] = []
+        for index, source in enumerate(SOURCES):
+            key, field, label = source
+            if key not in settings['sources']:
+                continue
+            for operator in core_operators(frames, field):
+                for campaign in _campaigns_with_nodes(frames, field, [operator]):
+                    progress(index, f'GAP by core node: {label} of {operator} in {campaign}')
+                    wanted = campaign.casefold()
+                    # The tests of each node of the operator in the campaign (Not identified without one).
+                    sizes: dict[str, int] = {}
+                    chosen: dict[str, list[tuple[int, bool, str]]] = {}
+                    for kind, (_found, records) in grouped.items():
+                        rows = chosen.setdefault(kind, [])
+                        for position, values in enumerate(records.values):
+                            if str(values.get('campaign') or '').strip().casefold() != wanted:
+                                continue
+                            own = str(values.get('operator') or '').strip() == operator
+                            node = (str(values.get(field) or '').strip() or NOT_IDENTIFIED) if own else ''
+                            if own:
+                                sizes[node] = sizes.get(node, 0) + int(records.rows[position])
+                            rows.append((position, own, node))
+                    nodes = sorted(node for node, count in sizes.items()
+                                   if count >= int(settings['min_tests']) and node != NOT_IDENTIFIED)
+                    if sizes.get(NOT_IDENTIFIED, 0) >= int(settings['min_tests']):
+                        nodes.append(NOT_IDENTIFIED)
+                    if not nodes:
+                        continue
+                    labels = [*nodes, ALL]
+                    given = {}
+                    for position_kind, (kind, (found, records)) in enumerate(grouped.items()):
+                        positions, values = [], []
+                        mine = [row for row in chosen.get(kind, []) if row[1]]
+                        if not mine:
+                            continue
+                        for position, own, node in chosen[kind]:
+                            # Each node's own groups and the operator as a whole; every other operator beside each.
+                            targets = ([node, ALL] if node in nodes else [ALL]) if own else labels
+                            for target in targets:
+                                positions.append(position)
+                                values.append({**records.values[position], 'vendor': target})
+                        given[-1 - position_kind] = (found, _RecordsView(records, positions, values))
+                    if not given:
+                        continue
+                    result = calculate_scoring_from_groups(repository, given, ['Operator', LEVEL, 'Campaign'],
+                                                           configuration=configuration, **options)
+                    item = summarize(result, frames, source, operator, reference, campaign, nodes,
+                                     scored_operator=mapped(operator),
+                                     scored_reference=_reference_in(result, reference, mapped), settings=settings)
+                    if item:
+                        items.append(item)
+        if not items:
+            return None
+        return {'version': VERSION, 'reference': reference, 'items': items, 'warnings': []}
+    finally:
+        _TEXTS.reset(token)

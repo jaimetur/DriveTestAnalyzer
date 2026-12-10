@@ -2785,9 +2785,13 @@ def _core_nodes(repository: Repository, saved_scoring: dict[str, Any], sources: 
     """The GAP by core node of a job: the tests of the operators with nodes of the core network of TMA, scored apart by
     node (see scoring_core_nodes), with its filters and methodology (that of each campaign, By campaign)."""
     calculate = getattr(engine, 'calculate_scoring', None)
-    required_columns = getattr(engine, 'load_input_columns', None) or getattr(engine, 'required_input_columns', None)
-    if calculate is None or required_columns is None:
+    scoring_columns = getattr(engine, 'required_input_columns', None)
+    if calculate is None or scoring_columns is None:
         return None
+
+    def required_columns(kind: str, levels: Iterable[str] = ()) -> list[str]:
+        # Only what the scoring of the nodes, their signalling and their weeks read (not the columns of the maps).
+        return list(dict.fromkeys([*scoring_columns(kind, levels), *core_nodes_module.TIME_COLUMNS]))
     sources = [dict(source) for source in sources]
     node_fields = {field.casefold() for _key, field, _label in core_nodes_module.SOURCES}
     if not any(str(column).casefold() in node_fields for source in sources
@@ -2801,9 +2805,11 @@ def _core_nodes(repository: Repository, saved_scoring: dict[str, Any], sources: 
         return None
     parameters = inspect.signature(calculate).parameters
     by_campaign = [(set(group['campaigns']), validate_scoring_configuration(group['configuration'])) for group in groups] or [(None, configuration)]
+
     items, warnings = [], []
     for campaigns, group_configuration in by_campaign:
         kwargs = _engine_kwargs(repository, saved_scoring, group_configuration, calculate)
+        kwargs.pop('map_areas', None)
         for name in ('with_points_loss', 'with_global_kpis'):
             if name in parameters:
                 kwargs[name] = False
@@ -2816,9 +2822,10 @@ def _core_nodes(repository: Repository, saved_scoring: dict[str, Any], sources: 
                     mask = frame[column].astype(object).astype(str).str.strip().isin(campaigns).to_numpy(dtype=bool)
                     if mask.any():
                         chosen[kind] = frame[mask]
-        part = core_nodes_module.build(chosen, calculate, kwargs, saved_scoring['baseline_operator'],
-                                       lambda _index, message: update_progress(97, message),
-                                       settings=core_nodes_settings(saved_scoring.get('area_summary')))
+        # (The rows grouped once with their nodes, each ranking added up from those groups: ticket #241.)
+        part = core_nodes_module.build_grouped(repository, chosen, kwargs, saved_scoring['baseline_operator'],
+                                               lambda _index, message: update_progress(97, message),
+                                               settings=core_nodes_settings(saved_scoring.get('area_summary')))
         if part:
             items.extend(part['items'])
             warnings.extend(part['warnings'])
