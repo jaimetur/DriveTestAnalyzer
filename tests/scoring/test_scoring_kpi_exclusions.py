@@ -138,3 +138,45 @@ def test_most_reliable_gives_the_reliable_points_to_the_other_reliable_kpis(hist
     assert not any(row.get('redistributed_points') for row in reliable['scoring'] if row['dataset_type'] != 'Data')
     for key, row in _overall(reliable).items():
         assert row['max_points'] == pytest.approx(_overall(plain)[key]['max_points'])
+
+
+@pytest.mark.parametrize('from_history', [False, True])
+def test_a_kpi_without_any_test_on_its_excluded_days_still_gives_its_points(history_repository, from_history):
+    # A KPI whose tests are not in the CDRs on its excluded days (left out of a final CDR, for example): the groups with
+    # tests on those days give its points to the others; the groups of other days keep it as a KPI without tests.
+    repository, ids, configuration = history_repository
+    configuration = copy.deepcopy(configuration)
+    for metric in configuration['metrics']:
+        if metric['code'] == 'K28':
+            metric['calculation']['filters'] = {'Type_of_Test': ['NoSuchTest']}
+    repository.replace_scoring_configuration(configuration)
+    configuration = repository.get_scoring_profile()['configuration']
+    levels = ['Operator', 'Campaign']
+    before = _by_rows(repository, ids, levels, configuration, time_split='Daily')
+    excluded = _with_exclusions(configuration, {'kpis': ['K28'], 'from': '2026-07-15', 'to': '2026-07-15'})
+    if from_history:
+        scoring_history.sync_history(repository)
+        after = scoring_history.calculate_scoring_from_history(repository, ids, levels, configuration=excluded,
+                                                               time_split='Daily')
+        _assert_same(_by_rows(repository, ids, levels, excluded, time_split='Daily'), after)
+    else:
+        after = _by_rows(repository, ids, levels, excluded, time_split='Daily')
+    maxima = {(row['operator'], row['campaign'], row['environment'], row['kpi_code']): row['max_points']
+              for row in before['scoring']}
+    moved = 0
+    for row in after['scoring']:
+        key = (row['operator'], row['campaign'], row['environment'], row['kpi_code'])
+        if row['kpi_code'] != 'K28' or not maxima[key]:
+            continue
+        assert row['value'] is None and not row.get(EXCLUDED_TESTS)
+        if row['campaign'] == '2026-07-15':
+            assert row[EXCLUDED_FLAG] and row['max_points'] == 0 and row['excluded_points'] == maxima[key]
+            moved += 1
+        else:
+            assert not row.get(EXCLUDED_FLAG) and row['max_points'] == maxima[key]
+    assert moved
+    for key, row in _overall(after).items():
+        if key[1] == '2026-07-15':
+            assert row['max_points'] == pytest.approx(_overall(before)[key]['max_points'])
+            assert row['available_points'] > _overall(before)[key]['available_points']
+    assert any('K28' in notice and 'its points go to' in notice for notice in after['notices'])

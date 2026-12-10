@@ -323,27 +323,30 @@ def _aggregate(frame: pd.DataFrame, metric: dict) -> tuple[float | None, int]:
     raise ValueError(f'Unsupported scoring formula: {formula}')
 
 
-def _kept_tests(group: pd.DataFrame, metric: dict, windows: dict) -> tuple[pd.DataFrame, int]:
+def _kept_tests(group: pd.DataFrame, metric: dict, windows: dict) -> tuple[pd.DataFrame, int, bool]:
     """The rows of a group a KPI is calculated with, without the tests its exclusions leave out (on the days of the
-    Excluded KPIs of the methodology), and how many of its tests were left out."""
+    Excluded KPIs of the methodology), how many of its tests were left out, and whether the group has tests on those
+    days (of any KPI: the KPI is excluded there even when it has no test, or no valid one, on those days)."""
     code_windows = windows.get(metric['code'])
     if not code_windows or DAY_COLUMN not in group:
-        return group, 0
+        return group, 0, False
     mask = days_mask(group[DAY_COLUMN], code_windows)
     if not mask.any():
-        return group, 0
+        return group, 0, False
     try:
         _value, left_out = _aggregate(group[mask], metric)
     except KeyError:
         left_out = 0
-    return group[~mask], int(left_out)
+    return group[~mask], int(left_out), True
 
 
-def _exclusion_flags(value: float | None, left_out: int) -> dict:
-    """The flags of a KPI row whose tests an exclusion left out: how many, and whether none is left."""
-    if not left_out:
-        return {}
-    return {EXCLUDED_TESTS: left_out, **({EXCLUDED_FLAG: True} if value is None else {})}
+def _exclusion_flags(value: float | None, left_out: int, excluded_days: bool = False) -> dict:
+    """The flags of a KPI row an exclusion applies to: how many of its tests it left out, and whether no value is left
+    (with tests of the group on the excluded days, even when none of them was a valid test of the KPI)."""
+    flags = {EXCLUDED_TESTS: left_out} if left_out else {}
+    if value is None and (left_out or excluded_days):
+        flags[EXCLUDED_FLAG] = True
+    return flags
 
 
 def _key_name(value: str) -> str:
@@ -546,7 +549,7 @@ def calculate_scoring(
             # The tests of each group, for how the measurements ran.
             test_counts.append({**metadata, 'kind': kind, 'tests': int(len(group))})
             for metric in (m for m in metrics if m['source_kind'] == kind):
-                metric_rows, left_out = _kept_tests(group, metric, windows)
+                metric_rows, left_out, excluded_days = _kept_tests(group, metric, windows)
                 try:
                     value, count = _aggregate(metric_rows, metric)
                 except KeyError as error:
@@ -557,7 +560,7 @@ def calculate_scoring(
                              'dataset_type': kind.title(), 'kpi_type': metric.get('kpi_type'),
                              'unit': metric.get('unit'), 'value': value, 'sample_count': count, 'score': None,
                              'weighted_points': None, 'max_points': context['max_points'],
-                             **_exclusion_flags(value, left_out)})
+                             **_exclusion_flags(value, left_out, excluded_days)})
         if with_points_loss:
             # Where each KPI loses its points, for every group at once.
             shares, served = _points_loss_entries(kind, frame, valid, group_fields, keys,

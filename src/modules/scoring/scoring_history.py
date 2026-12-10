@@ -1091,6 +1091,15 @@ def calculate_scoring_from_history(
         excluded_by_day: dict[Any, dict[str, dict[str, Any]]] = {}
         # The tests each exclusion left out, by group and KPI code.
         left_out: dict[tuple, dict[str, int]] = {}
+        # The KPIs whose excluded days each group has tests on (of any KPI), by group.
+        excluded_days: dict[tuple, set[str]] = {}
+        codes_by_day: dict[Any, frozenset[str]] = {}
+
+        def codes_excluded_on(day: Any) -> frozenset[str]:
+            if day not in codes_by_day:
+                codes_by_day[day] = frozenset(code for code, code_windows in kind_windows.items()
+                                              if day_excluded(day, code_windows))
+            return codes_by_day[day]
 
         def excluded_on(day: Any) -> dict[str, dict[str, Any]]:
             if day not in excluded_by_day:
@@ -1150,6 +1159,8 @@ def calculate_scoring_from_history(
                 tests[(*base, environment)] = tests.get((*base, environment), 0) + int(group['rows'])
                 slot = group_slots.setdefault((*base, environment), len(group_slots))
                 group_entries.append((records, index, slot, dropped))
+                if kind_windows and (codes := codes_excluded_on(values['day'])):
+                    excluded_days.setdefault((*base, environment), set()).update(codes)
                 for signature in dropped:
                     count = metric_value(records.components(index, signature), skipped[signature])[1]
                     if count:
@@ -1187,12 +1198,14 @@ def calculate_scoring_from_history(
                 value, count = value_of(components, metric)
                 context = metric['contexts'][metadata['environment']]
                 excluded = left_out.get(group_key, {}).get(metric['code'], 0)
+                # Excluded there (no value left, with tests of the group on its excluded days): its points go to others.
+                flagged = value is None and (excluded or metric['code'] in excluded_days.get(group_key, ()))
                 rows.append({**metadata, 'kpi_code': metric['code'], 'kpi': metric['kpi'], 'category': metric['category'],
                              'dataset_type': kind.title(), 'kpi_type': metric.get('kpi_type'),
                              'unit': metric.get('unit'), 'value': value, 'sample_count': count, 'score': None,
                              'weighted_points': None, 'max_points': context['max_points'],
-                             **({EXCLUDED_TESTS: excluded, **({EXCLUDED_FLAG: True} if value is None else {})}
-                                if excluded else {})})
+                             **({EXCLUDED_TESTS: excluded} if excluded else {}),
+                             **({EXCLUDED_FLAG: True} if flagged else {})})
         global_keys = [_key_name(field) for field in group_fields if field != 'environment']
         for base, entry in global_grouped.items():
             metadata = dict(zip(global_keys, base))

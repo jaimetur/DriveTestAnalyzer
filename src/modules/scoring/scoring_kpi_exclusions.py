@@ -6,7 +6,8 @@ are part of the methodology (``kpi_exclusions``): they are edited, saved, export
 Saved Scoring scored with it is calculated again when they change.
 
 The tests of an excluded KPI made on those days are left out of its value. A KPI left without any test in a group of
-the scoring (a campaign, operator, area and environment) because of its exclusion does not score there: its points go
+the scoring (a campaign, operator, area and environment) that has tests on its excluded days does not score there (also
+when the CDRs have none of its tests on those days, such as wrong measurements left out of a final CDR): its points go
 to the other KPIs of its category, by their own points; when it is the only KPI of its category with points, to the
 other KPIs of its service (Data, or Voice and Speech); and when none of them has points, to every other KPI of the
 group. The maximum of the scoring stays the same.
@@ -22,6 +23,8 @@ import pandas as pd
 KEY = 'kpi_exclusions'
 MAX_RULES = 50
 MAX_REASON_LENGTH = 300
+# The version of how the rules change the scores (part of the hash of a methodology with rules switched on).
+RULES_VERSION = 2
 # The service of each CDR type: the points of a category left without KPIs go to the other KPIs of its service.
 SERVICES = {'data': 'Data', 'voice': 'Voice', 'speech': 'Voice'}
 # Flags of the KPI rows of a result: excluded (no test left by an exclusion) and the tests an exclusion left out.
@@ -88,6 +91,9 @@ def hash_projection(configuration: dict[str, Any]) -> None:
               for rule in rules or [] if isinstance(rule, dict) and rule.get('enabled', True) is not False]
     if active:
         configuration[KEY] = sorted(active, key=lambda rule: (rule['kpis'], rule['from'], rule['to']))
+        # How the rules are applied: bumped when it changes, so the results scored with rules are calculated again (2: a
+        # KPI without tests on its excluded days also gives its points to the others).
+        configuration[f'{KEY}_version'] = RULES_VERSION
 
 
 def exclusion_windows(configuration: dict[str, Any] | None) -> dict[str, list[tuple[str, str]]]:

@@ -972,7 +972,7 @@ The **Excluded KPIs** panel (last panel of **Scoring & GAP Analysis Setup**) lea
 
 - **Add Excluded KPIs** adds a rule; **Delete** removes it; **Save Methodology** saves them with the methodology.
 - **Tests left out:** each KPI is calculated without its tests of those days, in every group of the scoring (campaign, operator, area and environment); its other tests still count.
-- **A KPI left without tests:** where a rule leaves a KPI without any test, it scores nothing there and its points go to the other KPIs of the group, by their own points:
+- **A KPI left without tests:** where a group has tests on the excluded days and the KPI has no test left (its tests left out, or none in the CDRs on those days, such as wrong measurements left out of a final CDR), it scores nothing there and its points go to the other KPIs of the group, by their own points:
   - to the other KPIs of its **category** (for example, the TikTok KPIs of VIDEO STREAM give their points to the YouTube ones);
   - when it is the only KPI of its category with points, to the other KPIs of its **service** (Data, or Voice and Speech);
   - when none of those has points, to every other KPI.
