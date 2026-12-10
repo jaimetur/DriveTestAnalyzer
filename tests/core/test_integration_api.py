@@ -151,7 +151,13 @@ def test_a_tool_is_told_of_its_hand_offs_by_a_signed_webhook_and_a_failed_one_is
                                     'tool': 'atas', 'created_at': handoff['created_at']}
         with core.repository.global_connection() as conn:
             stored = conn.execute("SELECT webhook_secret FROM integration_clients WHERE client_id = 'atas-test'").fetchone()[0]
-        assert headers['X-DTA-Signature'] == webhooks.signature(secret_store.decrypt(core.application_config_dir, stored), body)
+        secret = secret_store.decrypt(core.application_config_dir, stored)
+        assert headers['X-DTA-Signature'] == webhooks.signature(secret, headers['X-DTA-Timestamp'], body)
+        # What the tool checks: the signature with its timestamp, never older than 5 minutes.
+        delivered = dict(headers.items())
+        assert webhooks.verify(secret, delivered, body)
+        assert not webhooks.verify(secret, delivered, body + b' ')
+        assert not webhooks.verify(secret, delivered, body, now=int(headers['X-DTA-Timestamp']) + 301)
     finally:
         server.shutdown()
         webhooks._backoff.clear()
@@ -162,7 +168,7 @@ def test_a_super_admin_registers_the_client_of_a_tool_and_sees_its_secret_once(c
     page = client.post('/admin/integration/clients', data={'tool': 'genbox', 'client_id': 'genbox-prod', 'name': 'GenBox',
                                                          'webhook_address': 'https://genbox.example.com/dta',
                                                          'redirect_uris': 'https://genbox.example.com/cb\n\nhttps://genbox.example.com/cb'})
-    assert page.status_code == 200 and 'Secret of genbox-prod' in page.text
+    assert page.status_code == 200 and 'Secrets of genbox-prod' in page.text
     secret = page.text.split('data-integration-secret>', 1)[1].split('<', 1)[0]
     assert len(secret) > 30 and client.get('/admin').text.count(secret) == 0
     assert store.get_client(core.repository, 'genbox-prod')['redirect_uris'] == ['https://genbox.example.com/cb']
@@ -176,7 +182,7 @@ def test_a_super_admin_registers_the_client_of_a_tool_and_sees_its_secret_once(c
     assert client.get('/api/v1/integration/handoffs', headers=headers).status_code == 401
     client.post('/admin/integration/clients/genbox-prod', data={'action': 'activate'})
     rotated = client.post('/admin/integration/clients/genbox-prod', data={'action': 'rotate'}).text
-    assert 'Secret of genbox-prod' in rotated
+    assert 'Secrets of genbox-prod' in rotated
     assert client.post('/oauth/token', data={'grant_type': 'client_credentials', 'client_id': 'genbox-prod', 'client_secret': secret}).status_code == 401
 
 
@@ -240,3 +246,88 @@ def test_a_user_signs_in_to_a_tool_with_dt_analyzer_and_is_signed_out_of_every_t
     assert client.post('/oauth/token', data={'grant_type': 'refresh_token', 'client_id': 'aura-web', 'client_secret': secret,
                                              'refresh_token': renewed['refresh_token']}).json()['error'] == 'invalid_grant'
     assert client.get('/oauth/authorize', params=query, follow_redirects=False).status_code == 303
+
+
+def test_the_contract_documents_security_errors_webhooks_and_examples(client):
+    from src.modules.integration import api
+
+    contract = client.get('/api/v1/integration/openapi.json').json()
+    assert {'OAuth2', 'DTASession'} <= set(contract['components']['securitySchemes'])
+    flows = contract['components']['securitySchemes']['OAuth2']['flows']
+    assert flows['clientCredentials']['tokenUrl'] == '/oauth/token' and flows['authorizationCode']['authorizationUrl'] == '/oauth/authorize'
+    claim = contract['paths']['/api/v1/integration/handoffs/{handoff_id}/claim']['post']
+    assert {'OAuth2': ['integration:write']} in claim['security'] and claim['description'] and claim['tags'] == ['Hand-offs']
+    assert claim['responses']['409']['content']['application/problem+json']['schema']['$ref'].endswith('/Problem')
+    assert not any(parameter['name'].lower() == 'authorization' for parameter in claim.get('parameters', []))
+    assert set(contract['webhooks']) == {'handoff.created', 'handoff.updated', 'handoff.cancelled'}
+    headers = {parameter['name'] for parameter in contract['webhooks']['handoff.created']['post']['parameters']}
+    assert headers == {'X-DTA-Event', 'X-DTA-Delivery', 'X-DTA-Timestamp', 'X-DTA-Signature'}
+    assert [tag['name'] for tag in contract['tags']] == ['Identity', 'Hand-offs', 'Files', 'Catalog', 'Events', 'Webhooks']
+    for name in ('Handoff', 'HandoffCreate', 'Outcome', 'UploadResult', 'EventPage', 'Catalog', 'WebhookEvent', 'Problem'):
+        assert contract['components']['schemas'][name].get('examples'), name
+    assert client.get('/api/v1/integration/docs').status_code == 200 and client.get('/api/v1/integration/redoc').status_code == 200
+    assert api.SESSION_COOKIE_NAME == core.SESSION_COOKIE
+
+    # A request that is not valid: an RFC 9457 problem in the API, the usual answer of FastAPI elsewhere.
+    _login(client)
+    invalid = client.post('/api/v1/integration/handoffs', json={'tool': 'nobody'})
+    assert invalid.status_code == 422 and invalid.headers['content-type'] == 'application/problem+json'
+    assert invalid.json()['title'] == 'Unprocessable Content' and invalid.json()['errors']
+    assert client.get('/api/v1/integration/handoffs?limit=0').headers['content-type'] == 'application/problem+json'
+    assert 'detail' in client.post('/oauth/token', data={}).json()
+
+
+def test_a_tool_opens_its_cases_and_is_told_when_a_user_signs_out_or_is_deactivated(client):
+    import threading
+    import time
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from urllib.parse import parse_qs
+
+    from src.modules.integration import backchannel, tokens
+
+    received = []
+
+    class Receiver(BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802 - the name http.server calls
+            received.append(parse_qs(self.rfile.read(int(self.headers['Content-Length'])).decode())['logout_token'][0])
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *args):  # quiet
+            pass
+
+    server = HTTPServer(('127.0.0.1', 0), Receiver)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        assert client.post('/login', data={'username': 'super', 'password': 'super123'}, follow_redirects=False).status_code == 303
+        page = client.post('/admin/integration/clients', data={
+            'tool': 'genbox', 'client_id': 'genbox-cases', 'case_url_template': 'https://genbox.example.com/cases/{handoff_id}',
+            'backchannel_logout_uri': f'http://127.0.0.1:{server.server_port}/logout', 'redirect_uris': 'https://genbox.example.com/cb'})
+        assert 'Secrets of genbox-cases' in page.text and 'Webhook secret' in page.text
+        assert 'must contain {handoff_id}' in client.post('/admin/integration/clients', data={
+            'tool': 'etna', 'client_id': 'etna-cases', 'case_url_template': 'https://etna.example.com/cases'}).text
+        # Every hand-off of the tool says where it opens there.
+        handoff = client.post('/api/v1/integration/handoffs', json={'tool': 'genbox', 'scope': {'workspace': core.active_workspace.name}}).json()
+        assert handoff['case_url'] == f"https://genbox.example.com/cases/{handoff['id']}"
+        assert client.get(f"/api/v1/integration/handoffs/{handoff['id']}").json()['case_url'] == handoff['case_url']
+
+        # Deactivated in Super Admin: the tool is told at once (a logout_token for it, with the user and the event).
+        created = client.post('/admin/users', data={'username': 'EUSER77', 'password': 'secret12345', 'role': 'user-viewer'},
+                              follow_redirects=False)
+        assert created.status_code == 303
+        target = next(row for row in core.repository.list_users() if str(row['username']) == 'EUSER77')
+        client.post(f"/admin/users/{target['id']}/update", data={'username': 'EUSER77', 'role': 'user-viewer'},
+                    headers={'X-Requested-With': 'XMLHttpRequest'})
+        deadline = time.monotonic() + 10
+        while not received and time.monotonic() < deadline:
+            time.sleep(0.05)
+        claims = tokens.verify(core.repository, received[-1], audience='genbox-cases')
+        assert claims['sub'] == 'EUSER77' and backchannel.EVENT in claims['events']
+        # Signing out of every tool tells it too.
+        client.get('/oauth/logout', follow_redirects=False)
+        deadline = time.monotonic() + 10
+        while len(received) < 2 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert tokens.verify(core.repository, received[-1], audience='genbox-cases')['sub'] == 'super'
+    finally:
+        server.shutdown()

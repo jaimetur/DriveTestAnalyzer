@@ -27628,6 +27628,18 @@ def integration_admin_context(request: Request) -> dict[str, Any]:
             'new_secret': getattr(request.state, 'integration_new_secret', None)}
 
 
+def integration_signed_out(request: Request, username: str, reason: str) -> None:
+    """A user deactivated or deleted: their refresh tokens of the tools stop, and the tools with a sign-out notification
+    address are told (back-channel logout, in the background)."""
+    from src.modules.integration import backchannel, store as integration_store
+    try:
+        integration_store.revoke_refresh(repository, username)
+        backchannel.notify_in_background(repository, application_config_dir, str(request.base_url).rstrip('/'), username, reason,
+                                         lambda name, action, details: repository.try_add_log(name, action, json.dumps(details)))
+    except Exception:  # noqa: BLE001 - their tokens stop within the hour anyway; the change of the account goes on
+        logger.exception('Integration: signing %s out of the tools failed.', username)
+
+
 def _integration_redirect(notice: str = '', error: str = '') -> RedirectResponse:
     query = {'panel': 'integration-api', **({'services_notice': notice} if notice else {}), **({'services_error': error} if error else {})}
     return RedirectResponse('/admin?' + urlencode(query) + '#integration-api', status_code=status.HTTP_303_SEE_OTHER)
@@ -27645,7 +27657,7 @@ def _integration_webhook(url: str) -> str:
 def register_integration_client(
     request: Request, tool: str = Form(...), client_id: str = Form(...), name: str = Form(''),
     workspaces: list[str] = Form([]), webhook_address: str = Form(''), redirect_uris: str = Form(''),
-    user: SessionUser = Depends(super_admin_user),
+    case_url_template: str = Form(''), backchannel_logout_uri: str = Form(''), user: SessionUser = Depends(super_admin_user),
 ) -> Response:
     from src.modules.integration import store as integration_store
     client_id = client_id.strip().casefold()
@@ -27659,17 +27671,22 @@ def register_integration_client(
         known = {workspace.name for workspace in workspace_registry.list()}
         chosen = [workspace for workspace in dict.fromkeys(workspaces) if workspace in known]
         sign_in = [_integration_webhook(line) for line in dict.fromkeys(line.strip() for line in redirect_uris.splitlines()) if line]
+        case_url_template = _integration_webhook(case_url_template)
+        if case_url_template and '{handoff_id}' not in case_url_template:
+            raise ValueError('The case address must contain {handoff_id}, for example https://tool.example.com/cases/{handoff_id}.')
         secret = integration_store.create_client(repository, application_config_dir, client_id=client_id,
                                                  name=name.strip() or INTEGRATION_TOOL_LABELS[tool], tool=tool,
                                                  created_by=user.username, workspaces=chosen, webhook_url=_integration_webhook(webhook_address),
-                                                 redirect_uris=sign_in)
+                                                 redirect_uris=sign_in, case_url_template=case_url_template,
+                                                 backchannel_logout_uri=_integration_webhook(backchannel_logout_uri))
     except ValueError as exc:
         return _integration_redirect(error=str(exc))
     # (Never the secret: only who has it.)
     repository.try_add_log(user.username, 'integration_client_registered', json.dumps(
         {'client': client_id, 'tool': tool, 'workspaces': chosen or 'all', 'webhook': bool(webhook_address.strip()),
-         'sign_in_addresses': sign_in}))
-    request.state.integration_new_secret = {'client_id': client_id, 'secret': secret}
+         'sign_in_addresses': sign_in, 'case_address': case_url_template, 'sign_out_notification': bool(backchannel_logout_uri.strip())}))
+    request.state.integration_new_secret = {'client_id': client_id, 'secret': secret,
+                                            'webhook_secret': integration_store.webhook_secret(repository, application_config_dir, client_id)}
     return render_admin_template(request, user)
 
 
@@ -27689,7 +27706,8 @@ def change_integration_client(request: Request, client_id: str, action: str = Fo
         return _integration_redirect(error=str(exc))
     repository.try_add_log(user.username, f'integration_client_{action}', json.dumps({'client': client_id}))
     if secret:
-        request.state.integration_new_secret = {'client_id': client_id, 'secret': secret}
+        request.state.integration_new_secret = {'client_id': client_id, 'secret': secret,
+                                                'webhook_secret': integration_store.webhook_secret(repository, application_config_dir, client_id)}
         return render_admin_template(request, user)
     return _integration_redirect(notice=f"Client {client_id} {'activated' if action == 'activate' else 'deactivated'}.")
 
@@ -31991,6 +32009,8 @@ def update_user_account(
             last_name=last_name,
             email=email,
         )
+        if target_user['active'] and not will_be_active:
+            integration_signed_out(request, str(target_user['username']), 'deactivated')
         if password.strip():
             # A new password ends the sessions of the user on every browser (but this one, for one's own account), as
             # Reset Password and Change password do.
@@ -32147,6 +32167,7 @@ def delete_user_account(
     try:
         repository.delete_user(target_user_id)
         invalidate_module_access_cache()
+        integration_signed_out(request, str(target_user['username']), 'deleted')
         # The account as it was before it was deleted.
         repository.add_log(
             user.username,

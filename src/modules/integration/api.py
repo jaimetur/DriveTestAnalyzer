@@ -19,21 +19,64 @@ from pathlib import Path
 from threading import Lock
 from typing import Any
 
-from fastapi import APIRouter, Depends, Form, Header, Query, Request, Response
+from fastapi import APIRouter, Depends, Form, Header, Query, Request, Response, Security
+from fastapi.openapi.models import OAuthFlowAuthorizationCode, OAuthFlowClientCredentials, OAuthFlows
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.security import APIKeyCookie, OAuth2, SecurityScopes
 
 from src.modules.integration import store, tokens
 from src.modules.integration.models import (
-    Catalog, Claim, EventPage, Handoff, HandoffCreate, HandoffPage, Outcome, OutcomeResult, UploadResult, problem_response,
+    Catalog, Claim, EventPage, Handoff, HandoffCreate, HandoffPage, Outcome, OutcomeResult, Problem, TokenAnswer,
+    TokenError, UploadResult, WebhookEvent, problem_response,
 )
 
 READ, WRITE = 'integration:read', 'integration:write'
+USER_SCOPES = ('openid', 'profile', 'email')
 # Calls a caller may make in a minute.
 RATE_LIMIT_PER_MINUTE = 600
 FILE_LINK_SECONDS = 24 * 3600
+# (The session cookie of DT Analyzer, SESSION_COOKIE of src/DriveTestAnalyzer.py: a test checks they are the same.)
+SESSION_COOKIE_NAME = 'bench_automations_session'
 
-router = APIRouter(tags=['identity'])
-api = APIRouter(prefix='/api/v1/integration', tags=['integration'])
+router = APIRouter(tags=['Identity'])
+api = APIRouter(prefix='/api/v1/integration')
+# The calls DT Analyzer makes to the tools (documented in the contract, not served here).
+webhooks = APIRouter(tags=['Webhooks'])
+
+SCOPES = {READ: 'Read the hand-offs, their files, the catalog and the events.',
+          WRITE: 'Open, claim and close hand-offs and upload their files.'}
+oauth2 = OAuth2(
+    flows=OAuthFlows(
+        clientCredentials=OAuthFlowClientCredentials(tokenUrl='/oauth/token', scopes=SCOPES),
+        authorizationCode=OAuthFlowAuthorizationCode(
+            authorizationUrl='/oauth/authorize', tokenUrl='/oauth/token', refreshUrl='/oauth/token',
+            scopes={'openid': 'Sign the user in (ID token).', 'profile': 'The name and username of the user.',
+                    'email': 'The email of the user.', **SCOPES})),
+    scheme_name='OAuth2', auto_error=False,
+    description='The back end of a tool: client credentials with its Client ID and secret (Admin → Integration API). '
+                'A user inside a tool: authorization code with PKCE (S256). Tokens are RS256 JWTs valid 1 hour; '
+                'their keys are at /oauth/jwks.')
+session_cookie = APIKeyCookie(name=SESSION_COOKIE_NAME, scheme_name='DTASession', auto_error=False,
+                              description='The session of a user signed in to DT Analyzer (its own pages). Admins and '
+                                          'super-admins may write.')
+
+
+def _problem(description: str, headers: dict[str, Any] | None = None) -> dict[str, Any]:
+    """A documented error answer: an RFC 9457 problem (application/problem+json, see openapi())."""
+    return {'model': Problem, 'description': description, **({'headers': headers} if headers else {})}
+
+
+RETRY_AFTER = {'Retry-After': {'description': 'Seconds to wait before calling again.', 'schema': {'type': 'integer'}}}
+ERRORS = {
+    401: _problem('No token, or one that is not valid, has expired, or whose client or user is not active.'),
+    403: _problem('The token lacks the scope of the call.'),
+    422: _problem('The request is not valid; `errors` lists the fields.'),
+    429: _problem('More than 600 calls in the last minute.', RETRY_AFTER),
+}
+NOT_FOUND = {404: _problem('No such hand-off for this caller (another tool, or a workspace it may not read).')}
+IDEMPOTENCY_KEY = Header(None, alias='Idempotency-Key', description='Any unique text (a UUID): a repeat with the same key '
+                                                                     'gets the first answer; another request with it gets '
+                                                                     '409. Kept 2 days.')
 
 
 def _core() -> Any:
@@ -81,8 +124,10 @@ def _issuer(request: Request) -> str:
     return str(request.base_url).rstrip('/')
 
 
-def caller(request: Request, authorization: str | None = Header(None)) -> Caller:
-    """The caller of an API call: a Bearer token signed by this portal, or the session of a signed-in user."""
+def caller(request: Request, security_scopes: SecurityScopes, authorization: str | None = Depends(oauth2),
+           _session: str | None = Depends(session_cookie)) -> Caller:
+    """The caller of an API call: a Bearer token signed by this portal, or the session of a signed-in user; it must
+    have the scopes of the call."""
     core = _core()
     if authorization and authorization.lower().startswith('bearer '):
         try:
@@ -110,6 +155,8 @@ def caller(request: Request, authorization: str | None = Header(None)) -> Caller
         found = Caller(key=f'user:{user.username}', tool=None, scopes={READ, WRITE} if writes else {READ},
                        workspaces=[workspace.name for workspace in core.accessible_workspaces(user)], username=user.username)
     _rate_limited(found.key)
+    for scope in security_scopes.scopes:
+        found.needs(scope)
     return found
 
 
@@ -148,6 +195,8 @@ async def _idempotent(request: Request, who: Caller, key: str | None, run: Any, 
 
 @router.get('/.well-known/openid-configuration', summary='OpenID Connect discovery')
 def discovery(request: Request) -> dict[str, Any]:
+    """Where everything is: the endpoints, the keys, the grants, scopes and claims. OIDC libraries configure
+    themselves from it."""
     issuer = _issuer(request)
     return {
         'issuer': issuer, 'authorization_endpoint': f'{issuer}/oauth/authorize', 'token_endpoint': f'{issuer}/oauth/token',
@@ -163,10 +212,9 @@ def discovery(request: Request) -> dict[str, Any]:
 
 @router.get('/oauth/jwks', summary='The public keys of the tokens (JSON Web Key Set)')
 def jwks() -> dict[str, Any]:
+    """The RSA keys the tokens are signed with (RS256), by `kid`. A tool or a workspace node checks a token with them,
+    without calling the portal; fetch them again when a token names an unknown `kid`."""
     return tokens.jwks(_core().repository)
-
-
-USER_SCOPES = ('openid', 'profile', 'email')
 
 
 def _user_claims(username: str, client: dict[str, Any]) -> dict[str, Any] | None:
@@ -202,12 +250,21 @@ def _user_tokens(request: Request, client: dict[str, Any], username: str, scope:
     return answer
 
 
-@router.get('/oauth/authorize', summary='Sign a user in to a tool (authorization code with PKCE)', response_class=RedirectResponse)
+@router.get('/oauth/authorize', summary='Sign a user in to a tool (authorization code with PKCE)',
+            response_class=RedirectResponse, status_code=302,
+            responses={303: {'description': 'Not signed in yet: the login page of DT Analyzer, which comes back here.'},
+                       400: {'model': TokenError, 'description': 'Unknown client, or an address that is not one of its '
+                                                                 'sign-in addresses (never redirected to).'}})
 def authorize(request: Request, response_type: str = Query(...), client_id: str = Query(...), redirect_uri: str = Query(...),
               scope: str = Query('openid'), state: str = Query(''), code_challenge: str = Query(''),
               code_challenge_method: str = Query(''), nonce: str = Query('')) -> Any:
-    """The tool sends the browser of the user here; once signed in to DT Analyzer (the login page when not yet), the
-    browser goes back to ``redirect_uri`` with a code the back end of the tool exchanges at /oauth/token."""
+    """The tool sends the browser of the user here. Once the user is signed in to DT Analyzer (through its login page
+    when not yet; there is no consent page), the browser goes back to `redirect_uri` with `code` and `state`. The back
+    end of the tool exchanges the code at /oauth/token within 60 seconds, once.
+
+    - `redirect_uri` must be one of the sign-in addresses of the client (Admin → Integration API).
+    - PKCE is required: `code_challenge` = BASE64URL(SHA-256(code_verifier)), `code_challenge_method=S256`.
+    - Other errors go back to `redirect_uri` as `error` (and `state`)."""
     from urllib.parse import urlencode
     core = _core()
     client = store.get_client(core.repository, client_id)
@@ -237,11 +294,23 @@ def _pkce_matches(verifier: str, challenge: str) -> bool:
     return hmac.compare_digest(digest, challenge)
 
 
-@router.post('/oauth/token', summary='Tokens: client credentials (back end of a tool), authorization code or refresh token (a user)')
+@router.post('/oauth/token', summary='Tokens: client credentials (back end of a tool), authorization code or refresh token (a user)',
+             response_model=TokenAnswer, response_model_exclude_none=True,
+             responses={400: {'model': TokenError, 'description': 'invalid_grant or unsupported_grant_type.'},
+                        401: {'model': TokenError, 'description': 'invalid_client: unknown or inactive client, or a wrong secret.'}})
 def token(request: Request, grant_type: str = Form(...), client_id: str | None = Form(None),
           client_secret: str | None = Form(None), scope: str | None = Form(None), code: str | None = Form(None),
           redirect_uri: str | None = Form(None), code_verifier: str | None = Form(None),
-          refresh_token: str | None = Form(None), authorization: str | None = Header(None)) -> Any:
+          refresh_token: str | None = Form(None), authorization: str | None = Header(None, include_in_schema=False)) -> Any:
+    """The client authenticates with HTTP Basic (Client ID and secret) or with `client_id` and `client_secret` in the
+    form.
+
+    - `client_credentials`: a token of the tool itself (`scope` optional: all those of the client).
+    - `authorization_code`: `code`, `redirect_uri` and `code_verifier` → the tokens of the user: access, ID (with the
+      scope openid) and refresh.
+    - `refresh_token`: `refresh_token` → new tokens and a new refresh token; the old one stops working.
+
+    Errors follow OAuth 2.0 (`error`, `error_description`), not RFC 9457."""
     core = _core()
     if authorization and authorization.lower().startswith('basic '):
         try:
@@ -273,8 +342,10 @@ def token(request: Request, grant_type: str = Form(...), client_id: str | None =
     return {'access_token': access_token, 'token_type': 'Bearer', 'expires_in': tokens.LIFETIME_SECONDS, 'scope': ' '.join(granted)}
 
 
-@router.get('/oauth/userinfo', summary='Who the user of a token is')
-def userinfo(authorization: str | None = Header(None)) -> Any:
+@router.get('/oauth/userinfo', summary='Who the user of a token is', responses={401: ERRORS[401]})
+def userinfo(authorization: str | None = Depends(oauth2)) -> Any:
+    """The claims of the user of an access token, as they are now: `sub`, `preferred_username`, `name`, `email`,
+    `dta_role`, `workspaces` and `tools`."""
     core = _core()
     if not authorization or not authorization.lower().startswith('bearer '):
         raise ApiError(401, 'Unauthorized', 'Send the access token of a user.', {'WWW-Authenticate': 'Bearer'})
@@ -289,9 +360,13 @@ def userinfo(authorization: str | None = Header(None)) -> Any:
     return found
 
 
-@router.get('/oauth/logout', summary='Sign the user out of DT Analyzer and of every tool', response_class=RedirectResponse)
+@router.get('/oauth/logout', summary='Sign the user out of DT Analyzer and of every tool', response_class=RedirectResponse,
+            status_code=303)
 def logout(request: Request, client_id: str | None = Query(None), post_logout_redirect_uri: str | None = Query(None),
            state: str = Query('')) -> Any:
+    """Ends the session of DT Analyzer and stops the refresh tokens of the user in every tool; the tools with a sign-out
+    notification address receive a back-channel `logout_token`. The browser then goes to `post_logout_redirect_uri`
+    when it is a sign-in address of `client_id` (with `state`), else to the login page."""
     from urllib.parse import urlencode
     core = _core()
     session = request.cookies.get(core.SESSION_COOKIE)
@@ -301,6 +376,9 @@ def logout(request: Request, client_id: str | None = Query(None), post_logout_re
         core.repository.try_add_log(user.username, 'integration_user_signed_out', json.dumps(
             {'client': client_id or '', 'refresh_tokens_revoked': revoked}))
         core.end_session(session)
+        from src.modules.integration import backchannel
+        backchannel.notify_in_background(core.repository, core.application_config_dir, _issuer(request), user.username, 'signed_out',
+                                         lambda name, action, details: core.repository.try_add_log(name, action, json.dumps(details)))
     client = store.get_client(core.repository, client_id) if client_id else None
     target = '/login'
     if post_logout_redirect_uri and client and post_logout_redirect_uri in client['redirect_uris']:
@@ -322,7 +400,10 @@ def _visible(who: Caller, handoff_id: str) -> dict[str, Any]:
     return handoff
 
 
-def _with_links(handoff: dict[str, Any]) -> dict[str, Any]:
+def _with_links(handoff: dict[str, Any], templates: dict[str, str] | None = None) -> dict[str, Any]:
+    """The hand-off with the links of its built files and where it opens in its tool."""
+    template = (store.case_url_templates(_core().repository) if templates is None else templates).get(handoff['tool'])
+    handoff = {**handoff, 'case_url': template.replace('{handoff_id}', handoff['id']) if template else None}
     files = []
     for item in handoff['files']:
         if item.get('direction') == 'in' and _file_path(handoff, item['name']).is_file():
@@ -331,19 +412,27 @@ def _with_links(handoff: dict[str, Any]) -> dict[str, Any]:
     return {**handoff, 'files': files}
 
 
-@api.get('/handoffs', response_model=HandoffPage, summary="The caller's hand-offs, oldest first")
-def list_handoffs(who: Caller = Depends(caller), status: str | None = Query(None), cursor: str | None = Query(None),
+@api.get('/handoffs', response_model=HandoffPage, summary="The caller's hand-offs, oldest first", tags=['Hand-offs'],
+         responses=ERRORS)
+def list_handoffs(who: Caller = Security(caller, scopes=[READ]),
+                  status: str | None = Query(None, description='ready, claimed, done or cancelled.'),
+                  cursor: str | None = Query(None, description='The next_cursor of the previous page.'),
                   limit: int = Query(50, ge=1, le=200)) -> Any:
-    who.needs(READ)
+    """The queue of a tool: only its own hand-offs, in the workspaces it may read. Poll it with `status=ready`, or wait
+    for a webhook. The `url` of each `in` file is there once the file is built."""
     items, next_cursor = store.list_handoffs(_core().repository, tool=who.tool, status=status, after=cursor, limit=limit)
-    items = [_with_links(item) for item in items if not who.workspaces or item['scope']['workspace'] in who.workspaces]
+    templates = store.case_url_templates(_core().repository)
+    items = [_with_links(item, templates) for item in items if not who.workspaces or item['scope']['workspace'] in who.workspaces]
     return {'items': items, 'next_cursor': next_cursor}
 
 
-@api.post('/handoffs', response_model=Handoff, status_code=201, summary='Open a hand-off for a tool')
-async def create_handoff(request: Request, body: HandoffCreate, who: Caller = Depends(caller),
-                         idempotency_key: str | None = Header(None)) -> Any:
-    who.needs(WRITE)
+@api.post('/handoffs', response_model=Handoff, status_code=201, summary='Open a hand-off for a tool', tags=['Hand-offs'],
+          responses={**ERRORS, 409: _problem('The Idempotency-Key was used for another request.')})
+async def create_handoff(request: Request, body: HandoffCreate, who: Caller = Security(caller, scopes=[WRITE]),
+                         idempotency_key: str | None = IDEMPOTENCY_KEY) -> Any:
+    """Usually DT Analyzer opens them; a tool may too (with `integration:write`). `parent_id` puts it in the chain of
+    another; `kind=adhoc_test` asks AURA for a drive test. It starts `ready` and is cancelled when nobody claims it
+    within 14 days."""
     _check_workspace(who, body.scope.workspace)
 
     def run() -> Any:
@@ -353,20 +442,24 @@ async def create_handoff(request: Request, body: HandoffCreate, who: Caller = De
                                        created_by=who.username or who.key, problem_type=body.problem_type,
                                        description=body.description, parent_id=body.parent_id, join_ids=body.join_ids, files=files)
         _log(who, request, 201, {'handoff': handoff['id'], 'for': handoff['tool']})
-        return handoff
+        return _with_links(handoff)
     return await _idempotent(request, who, idempotency_key, run, 201)
 
 
-@api.get('/handoffs/{handoff_id}', response_model=Handoff, summary='The envelope of a hand-off')
-def get_handoff(handoff_id: str, who: Caller = Depends(caller)) -> Any:
-    who.needs(READ)
+@api.get('/handoffs/{handoff_id}', response_model=Handoff, summary='The envelope of a hand-off', tags=['Hand-offs'],
+         responses={**ERRORS, **NOT_FOUND})
+def get_handoff(handoff_id: str, who: Caller = Security(caller, scopes=[READ])) -> Any:
+    """Read it after a webhook or an event: its status, scope, files (with their links) and outcome."""
     return _with_links(_visible(who, handoff_id))
 
 
-@api.post('/handoffs/{handoff_id}/claim', response_model=Handoff, summary='Take a ready hand-off')
-async def claim_handoff(request: Request, handoff_id: str, body: Claim | None = None, who: Caller = Depends(caller),
-                        idempotency_key: str | None = Header(None)) -> Any:
-    who.needs(WRITE)
+@api.post('/handoffs/{handoff_id}/claim', response_model=Handoff, summary='Take a ready hand-off', tags=['Hand-offs'],
+          responses={**ERRORS, **NOT_FOUND, 409: _problem('The hand-off is not ready (claimed by another call, done or '
+                                                          'cancelled), or the Idempotency-Key was used for another request.')})
+async def claim_handoff(request: Request, handoff_id: str, body: Claim | None = None,
+                        who: Caller = Security(caller, scopes=[WRITE]), idempotency_key: str | None = IDEMPOTENCY_KEY) -> Any:
+    """`ready` → `claimed`, once: a second claim gets 409. `analyst` names who works on it when the back end of the tool
+    claims it; with the token of a user, it is that user."""
     handoff = _visible(who, handoff_id)
 
     def run() -> Any:
@@ -376,14 +469,21 @@ async def claim_handoff(request: Request, handoff_id: str, body: Claim | None = 
         except ValueError as exc:
             raise ApiError(409, 'Conflict', str(exc)) from exc
         _log(who, request, 200, {'handoff': handoff['id'], 'action': 'claim'})
-        return claimed
+        return _with_links(claimed)
     return await _idempotent(request, who, idempotency_key, run)
 
 
-@api.post('/handoffs/{handoff_id}/outcome', response_model=OutcomeResult, summary="Close the tool's part with its outcome")
-async def post_outcome(request: Request, handoff_id: str, body: Outcome, who: Caller = Depends(caller),
-                       idempotency_key: str | None = Header(None)) -> Any:
-    who.needs(WRITE)
+@api.post('/handoffs/{handoff_id}/outcome', response_model=OutcomeResult, summary="Close the tool's part with its outcome",
+          tags=['Hand-offs'], responses={**ERRORS, **NOT_FOUND, 409: _problem(
+              'The outcome is set already (done or cancelled), a forward has no forward_to, or the Idempotency-Key was '
+              'used for another request.')})
+async def post_outcome(request: Request, handoff_id: str, body: Outcome, who: Caller = Security(caller, scopes=[WRITE]),
+                       idempotency_key: str | None = IDEMPOTENCY_KEY) -> Any:
+    """The hand-off becomes `done` with the outcome. DT Analyzer then:
+
+    - `rca_defined` / `completed`: keeps the outcome (root cause, summary) with the case;
+    - `forward`: opens the child hand-off for `forward_to`, in the same chain (`child_id`);
+    - `inconclusive` with `request_adhoc`: opens an ad hoc drive test for AURA (`child_id`)."""
     handoff = _visible(who, handoff_id)
 
     def run() -> Any:
@@ -420,9 +520,10 @@ def _sign(handoff_id: str, name: str) -> str:
 
 
 @api.get('/handoffs/{handoff_id}/files/{name}', summary='A file of the hand-off (redirect to a signed link, 24 h)',
-         response_class=RedirectResponse, status_code=302)
-def get_file(handoff_id: str, name: str, who: Caller = Depends(caller)) -> Any:
-    who.needs(READ)
+         response_class=RedirectResponse, status_code=302, tags=['Files'],
+         responses={**ERRORS, 404: _problem('No such hand-off, or the file is not there (yet).')})
+def get_file(handoff_id: str, name: str, who: Caller = Security(caller, scopes=[READ])) -> Any:
+    """Answers 302 to a link of the portal signed for 24 hours, which needs no token: hand it to a download library."""
     handoff = _visible(who, handoff_id)
     if not _file_path(handoff, name).is_file():
         raise ApiError(404, 'Not Found', 'The file is not there (yet).')
@@ -430,8 +531,11 @@ def get_file(handoff_id: str, name: str, who: Caller = Depends(caller)) -> Any:
     return RedirectResponse(f'/api/v1/integration/files/{token}', status_code=302)
 
 
-@api.get('/files/{token}', summary='Download a file through its signed link', include_in_schema=True)
+@api.get('/files/{token}', summary='Download a file through its signed link', tags=['Files'], response_class=FileResponse,
+         responses={200: {'content': {'application/octet-stream': {}}, 'description': 'The file.'},
+                    404: _problem('The link is not valid, has expired, or the file is gone.'), 422: ERRORS[422]})
 def download(token: str) -> Any:
+    """The target of the redirect of GET /handoffs/{id}/files/{name}; no token needed."""
     from src.modules.core.email_delivery import read_link
     link = read_link(_core().repository, token, FILE_LINK_KIND)
     if link is None:
@@ -443,11 +547,19 @@ def download(token: str) -> Any:
     return FileResponse(_file_path(handoff, name), filename=name)
 
 
-@api.put('/handoffs/{handoff_id}/files/{name}', response_model=UploadResult,
-         summary='Upload a file of the hand-off, resumable (Upload-Offset, Upload-Length)')
-async def put_file(request: Request, handoff_id: str, name: str, who: Caller = Depends(caller),
-                   upload_offset: int = Header(0), upload_length: int | None = Header(None)) -> Any:
-    who.needs(WRITE)
+@api.put('/handoffs/{handoff_id}/files/{name}', response_model=UploadResult, tags=['Files'],
+         summary='Upload a file of the hand-off, resumable (Upload-Offset, Upload-Length)',
+         openapi_extra={'requestBody': {'required': True, 'content': {
+             'application/octet-stream': {'schema': {'type': 'string', 'format': 'binary'}}}}},
+         responses={**ERRORS, **NOT_FOUND, 409: _problem(
+             'Upload-Offset is not where the file stands: resume from the Upload-Offset answered.',
+             {'Upload-Offset': {'description': 'The bytes received so far.', 'schema': {'type': 'integer'}}})})
+async def put_file(request: Request, handoff_id: str, name: str, who: Caller = Security(caller, scopes=[WRITE]),
+                   upload_offset: int = Header(0, alias='Upload-Offset', description='Where this part starts (0 for the first).'),
+                   upload_length: int | None = Header(None, alias='Upload-Length', description='The size of the whole file.')) -> Any:
+    """The body is the raw bytes of a part (AURA: `cdrs.zip`). Send the parts in order; after a broken connection, a
+    PUT with a wrong offset answers 409 with the `Upload-Offset` to resume from. Once `Upload-Length` bytes are in, the
+    file is listed in the hand-off (`direction=out`) with its size and SHA-256."""
     handoff = _visible(who, handoff_id)
     target = _file_path(handoff, name)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -474,9 +586,10 @@ async def put_file(request: Request, handoff_id: str, name: str, who: Caller = D
 # ---------------------------------------------------------------------------------------------------------------------
 # Catalog and events
 
-@api.get('/catalog', response_model=Catalog, summary='The workspaces, campaigns and operators the caller may see')
-def catalog(who: Caller = Depends(caller)) -> Any:
-    who.needs(READ)
+@api.get('/catalog', response_model=Catalog, summary='The workspaces, campaigns and operators the caller may see',
+         tags=['Catalog'], responses=ERRORS)
+def catalog(who: Caller = Security(caller, scopes=[READ])) -> Any:
+    """What a `scope` can name: the workspaces the caller may read, with their campaigns and operator codes."""
     core = _core()
     workspaces = []
     for workspace in core.workspace_registry.list():
@@ -498,24 +611,111 @@ def catalog(who: Caller = Depends(caller)) -> Any:
     return {'workspaces': workspaces}
 
 
-@api.get('/events', response_model=EventPage, summary="The events of the caller's hand-offs after a cursor (polling)")
-def events(who: Caller = Depends(caller), after: str | None = Query(None), limit: int = Query(100, ge=1, le=500)) -> Any:
-    who.needs(READ)
+@api.get('/events', response_model=EventPage, summary="The events of the caller's hand-offs after a cursor (polling)",
+         tags=['Events'], responses=ERRORS)
+def events(who: Caller = Security(caller, scopes=[READ]),
+           after: str | None = Query(None, description='The last cursor seen (none: from the first event).'),
+           limit: int = Query(100, ge=1, le=500)) -> Any:
+    """For tools without a webhook, or to catch up after one was down: every event is here, in order."""
     items, next_cursor = store.list_events(_core().repository, tool=who.tool, after=after, limit=limit)
     return {'items': items, 'next_cursor': next_cursor}
 
 
+WEBHOOK_DOC = """DT Analyzer POSTs this to the webhook address of the client (Admin → Integration API), every 5
+seconds while there are events, one request per event, in order.
+
+- **Headers:** `X-DTA-Event` (the event), `X-DTA-Delivery` (its cursor: the same in a repeat, so a duplicate is
+  recognised by it), `X-DTA-Timestamp` (Unix seconds) and `X-DTA-Signature: sha256=<hex>`, the HMAC-SHA256 of
+  `<X-DTA-Timestamp>.<raw body>` with the webhook secret of the client.
+- **Check:** compare the signature in constant time and refuse a timestamp more than 5 minutes away.
+- **Answer:** any 2xx within 10 seconds. Anything else is sent again from the same event, waiting longer each time
+  (at most 10 minutes apart) until delivered; GET /events always has them.
+- **Then:** read the hand-off with GET /api/v1/integration/handoffs/{id}."""
+
+_RECEIVED = {200: {'description': 'Received (any 2xx, within 10 seconds).'}}
+
+
+def _event_header() -> Any:
+    return Header(..., alias='X-DTA-Event', description='handoff.created, handoff.updated or handoff.cancelled.')
+
+
+def _delivery_header() -> Any:
+    return Header(..., alias='X-DTA-Delivery', description='The cursor of the event: the same in a repeat.')
+
+
+def _timestamp_header() -> Any:
+    return Header(..., alias='X-DTA-Timestamp', description='Unix seconds; refuse one more than 5 minutes away.')
+
+
+def _signature_header() -> Any:
+    return Header(..., alias='X-DTA-Signature', description='sha256=<hex>: the HMAC-SHA256 of "<timestamp>.<raw body>".')
+
+
+@webhooks.post('handoff.created', summary='A hand-off was opened for the tool', responses=_RECEIVED, status_code=200)
+def webhook_handoff_created(body: WebhookEvent, x_dta_event: str = _event_header(), x_dta_delivery: str = _delivery_header(),
+                            x_dta_timestamp: str = _timestamp_header(), x_dta_signature: str = _signature_header()) -> None:
+    pass
+
+
+@webhooks.post('handoff.updated', summary='A hand-off of the tool changed (claimed, files, outcome)', responses=_RECEIVED,
+               status_code=200)
+def webhook_handoff_updated(body: WebhookEvent, x_dta_event: str = _event_header(), x_dta_delivery: str = _delivery_header(),
+                            x_dta_timestamp: str = _timestamp_header(), x_dta_signature: str = _signature_header()) -> None:
+    pass
+
+
+@webhooks.post('handoff.cancelled', summary='A hand-off of the tool was cancelled (nobody claimed it in 14 days)',
+               responses=_RECEIVED, status_code=200)
+def webhook_handoff_cancelled(body: WebhookEvent, x_dta_event: str = _event_header(), x_dta_delivery: str = _delivery_header(),
+                              x_dta_timestamp: str = _timestamp_header(), x_dta_signature: str = _signature_header()) -> None:
+    pass
+
+
+for _route in webhooks.routes:
+    _route.description = WEBHOOK_DOC
+
 TITLE = 'DT Analyzer Integration API'
 VERSION = '1.0.0'
-DESCRIPTION = ('DT Analyzer as identity provider and hub of the active testing tools (GenBox, ETNA, ATAS, SPECTRE, AURA). '
-               'Hand-offs (schema dta.handoff/v1), their files, the catalog and the events; tokens by OAuth 2.0 client '
-               'credentials. Errors follow RFC 9457; POST and PUT take an Idempotency-Key.')
+DESCRIPTION = """DT Analyzer is the common platform of the active testing tools (GenBox, ETNA, ATAS, SPECTRE, AURA): it
+signs them and their users in, and hands them the work.
+
+- **One entry point:** the tools only ever call the portal (this server); the workspace nodes stay private.
+- **One resource:** the hand-off (`schema: dta.handoff/v1`), a piece of work for one tool: its queue, claim, files and
+  outcome. A `forward` opens the step of the next tool; an `inconclusive` outcome can ask AURA for an ad hoc drive test.
+- **Sign-in:** the back end of a tool with OAuth 2.0 client credentials; its users with OpenID Connect (authorization
+  code with PKCE), with no password of the tool. Tokens are RS256 JWTs checked with `/oauth/jwks`.
+- **Events:** signed webhooks (see Webhooks) or `GET /events`.
+- **Rules:** POST and PUT take an `Idempotency-Key`; errors are RFC 9457 problems (`application/problem+json`);
+  600 calls a minute per caller (429 + `Retry-After`); v1 only ever gains fields.
+
+The guide of each tool (what it reads, sends and exposes) is the chapter
+[Integration API](/documents/view/help/integration-api.md) of the Help of DT Analyzer."""
+TAGS = [
+    {'name': 'Identity', 'description': 'OAuth 2.0 and OpenID Connect: tokens of the tools and sign-in of their users.'},
+    {'name': 'Hand-offs', 'description': 'The work handed to each tool: its queue, claim and outcome.'},
+    {'name': 'Files', 'description': 'The files of a hand-off: built by DT Analyzer (in) or uploaded by the tool (out).'},
+    {'name': 'Catalog', 'description': 'What a scope can name: workspaces, campaigns and operator codes.'},
+    {'name': 'Events', 'description': 'What changed, for tools that poll instead of receiving webhooks.'},
+    {'name': 'Webhooks', 'description': 'What DT Analyzer sends to the webhook address of each tool, signed.'},
+]
+SERVERS = [{'url': '/', 'description': 'The DT Analyzer portal'}]
 
 
 def openapi() -> dict[str, Any]:
-    """The contract handed to the owners of the tools: only the routes of this API."""
+    """The contract handed to the owners of the tools: only the routes of this API and its webhooks, with every error
+    answer as application/problem+json."""
     from fastapi.openapi.utils import get_openapi
-    return get_openapi(title=TITLE, version=VERSION, description=DESCRIPTION, routes=[*router.routes, *api.routes])
+    document = get_openapi(title=TITLE, version=VERSION, description=DESCRIPTION, routes=[*router.routes, *api.routes],
+                           webhooks=webhooks.routes, tags=TAGS, servers=SERVERS)
+    for section in ('paths', 'webhooks'):
+        for operations in document.get(section, {}).values():
+            for operation in operations.values():
+                for code, answer in operation.get('responses', {}).items():
+                    content = answer.get('content', {})
+                    schema = content.get('application/json', {}).get('schema', {})
+                    if code[:1] in {'4', '5'} and schema.get('$ref', '').endswith('/Problem'):
+                        content['application/problem+json'] = content.pop('application/json')
+    return document
 
 
 @api.get('/openapi.json', include_in_schema=False)
@@ -526,14 +726,33 @@ def openapi_document() -> dict[str, Any]:
 @api.get('/docs', include_in_schema=False)
 def documentation() -> Any:
     from fastapi.openapi.docs import get_swagger_ui_html
-    return get_swagger_ui_html(openapi_url='/api/v1/integration/openapi.json', title=TITLE)
+    return get_swagger_ui_html(openapi_url='/api/v1/integration/openapi.json', title=TITLE,
+                               init_oauth={'usePkceWithAuthorizationCodeGrant': True})
+
+
+@api.get('/redoc', include_in_schema=False)
+def reference() -> Any:
+    from fastapi.openapi.docs import get_redoc_html
+    return get_redoc_html(openapi_url='/api/v1/integration/openapi.json', title=TITLE)
 
 
 def install(app: Any) -> None:
-    """Mount the API on the application, with its problems answered as RFC 9457."""
+    """Mount the API on the application, with its problems answered as RFC 9457 (its validation errors too; those of
+    the other routes of the application keep the answer of FastAPI)."""
+    from fastapi.encoders import jsonable_encoder
+    from fastapi.exception_handlers import request_validation_exception_handler
+    from fastapi.exceptions import RequestValidationError
+
     @app.exception_handler(ApiError)
-    async def _problem(request: Request, exc: ApiError) -> Response:
+    async def _api_problem(request: Request, exc: ApiError) -> Response:
         return problem_response(exc.status, exc.title, exc.detail, str(request.url.path), exc.headers)
+
+    @app.exception_handler(RequestValidationError)
+    async def _invalid(request: Request, exc: RequestValidationError) -> Response:
+        if request.url.path.startswith(api.prefix):
+            return problem_response(422, 'Unprocessable Content', 'The request is not valid.', str(request.url.path),
+                                    errors=jsonable_encoder(exc.errors()))
+        return await request_validation_exception_handler(request, exc)
     app.include_router(router)
     app.include_router(api)
 

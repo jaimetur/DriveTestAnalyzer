@@ -72,6 +72,8 @@ CREATE TABLE IF NOT EXISTS integration_clients (
     webhook_secret TEXT NOT NULL DEFAULT '',
     webhook_cursor INTEGER NOT NULL DEFAULT 0,
     redirect_uris_json TEXT NOT NULL DEFAULT '[]',
+    case_url_template TEXT NOT NULL DEFAULT '',
+    backchannel_logout_uri TEXT NOT NULL DEFAULT '',
     active INTEGER NOT NULL DEFAULT 1,
     created_by TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
@@ -123,6 +125,7 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec='seconds')
 
 
+ADDED_CLIENT_COLUMNS = {'case_url_template': "TEXT NOT NULL DEFAULT ''", 'backchannel_logout_uri': "TEXT NOT NULL DEFAULT ''"}
 # The databases whose tables were made, and when (checked again after a while: a restored control database).
 _SCHEMA_READY: dict[str, float] = {}
 SCHEMA_RECHECK_SECONDS = 60.0
@@ -135,6 +138,11 @@ def ensure_schema(conn: Any) -> None:
     if time.monotonic() - _SCHEMA_READY.get(key, -SCHEMA_RECHECK_SECONDS) < SCHEMA_RECHECK_SECONDS:
         return
     conn.executescript(SCHEMA_SQL)
+    # (Columns added after the first version of the tables.)
+    present = {str(row[1]) for row in conn.execute('PRAGMA table_info(integration_clients)').fetchall()}
+    for column, definition in ADDED_CLIENT_COLUMNS.items():
+        if column not in present:
+            conn.execute(f'ALTER TABLE integration_clients ADD COLUMN {column} {definition}')
     _SCHEMA_READY[key] = time.monotonic()
 
 
@@ -344,7 +352,8 @@ def hash_secret(secret: str) -> str:
 
 
 def create_client(repository: Any, config_dir: Path, *, client_id: str, name: str, tool: str, created_by: str,
-                  workspaces: list[str] | None = None, webhook_url: str = '', redirect_uris: list[str] | None = None) -> str:
+                  workspaces: list[str] | None = None, webhook_url: str = '', redirect_uris: list[str] | None = None,
+                  case_url_template: str = '', backchannel_logout_uri: str = '') -> str:
     """Register the client of a tool; returns its secret (shown once, kept only as a hash). The secret its webhooks are
     signed with is kept encrypted with the key of this server."""
     from src.modules.core import secret_store
@@ -352,10 +361,11 @@ def create_client(repository: Any, config_dir: Path, *, client_id: str, name: st
     with repository.global_connection() as conn:
         ensure_schema(conn)
         conn.execute('INSERT INTO integration_clients (client_id, name, tool, secret_hash, workspaces_json, webhook_url, '
-                     'webhook_secret, redirect_uris_json, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                     'webhook_secret, redirect_uris_json, case_url_template, backchannel_logout_uri, created_by, created_at) '
+                     'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                      (client_id, name, str(tool), hash_secret(secret), json.dumps(workspaces or []), webhook_url,
                       secret_store.encrypt(config_dir, secrets.token_urlsafe(32)), json.dumps(redirect_uris or []),
-                      created_by, now_iso()))
+                      case_url_template, backchannel_logout_uri, created_by, now_iso()))
     return secret
 
 
@@ -382,8 +392,9 @@ def list_clients(repository: Any) -> list[dict[str, Any]]:
     """Every client (active or not), without its secrets."""
     with repository.global_connection() as conn:
         ensure_schema(conn)
-        rows = conn.execute('SELECT client_id, name, tool, scopes, workspaces_json, webhook_url, redirect_uris_json, active, '
-                            'created_by, created_at FROM integration_clients ORDER BY tool, client_id').fetchall()
+        rows = conn.execute('SELECT client_id, name, tool, scopes, workspaces_json, webhook_url, redirect_uris_json, '
+                            'case_url_template, backchannel_logout_uri, active, created_by, created_at '
+                            'FROM integration_clients ORDER BY tool, client_id').fetchall()
     return [{**dict(zip(row.keys(), row)), 'workspaces': json.loads(row['workspaces_json'] or '[]'),
              'redirect_uris': json.loads(row['redirect_uris_json'] or '[]')} for row in rows]
 
@@ -487,3 +498,21 @@ def revoke_refresh(repository: Any, username: str) -> int:
     with repository.global_connection() as conn:
         ensure_schema(conn)
         return conn.execute('UPDATE integration_refresh_tokens SET revoked = 1 WHERE username = ? AND revoked = 0', (username,)).rowcount
+
+
+def case_url_templates(repository: Any) -> dict[str, str]:
+    """The deep-link template of each tool ("Open in <tool>"), from its active clients."""
+    templates: dict[str, str] = {}
+    for client in list_clients(repository):
+        if client['active'] and client['case_url_template']:
+            templates.setdefault(client['tool'], client['case_url_template'])
+    return templates
+
+
+def webhook_secret(repository: Any, config_dir: Path, client_id: str) -> str:
+    """The secret the webhooks of a client are signed with, for its tool (shown with the secret of the client)."""
+    from src.modules.core import secret_store
+    with repository.global_connection() as conn:
+        ensure_schema(conn)
+        row = conn.execute('SELECT webhook_secret FROM integration_clients WHERE client_id = ?', (client_id,)).fetchone()
+    return secret_store.decrypt(config_dir, str(row[0])) if row and row[0] else ''

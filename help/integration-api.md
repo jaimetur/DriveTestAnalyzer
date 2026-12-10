@@ -6,13 +6,18 @@ DT Analyzer is the common platform of the active testing tools: it signs them in
 - **Chains:** DT Analyzer opens the next step of the chain on its own: a forward to another tool, or an ad hoc drive test for AURA.
 
 - **Contract:** `/api/v1/integration/openapi.json`. It is generated from the code, and a copy is kept in `docs/integration/openapi-v1.json`.
-- **Reference:** `/api/v1/integration/docs`, with every call and field.
+- **Reference:** `/api/v1/integration/docs` (try the calls with **Authorize**) and `/api/v1/integration/redoc`. Every call, field, error and webhook is there, with examples.
 - **Version:** v1 only ever gains fields. A change that breaks a tool would be a v2.
 
 ## Clients and tokens
 
-- **Clients:** a super-admin registers one client per tool in **Admin → Integration API**. They choose the tool, a Client ID, the workspaces it may read (none means every one) and an optional webhook address.
-- **Secret:** shown once, when the client is registered or given **New Secret**. It is kept only as a hash. It is entered in the configuration of the tool.
+- **Clients:** a super-admin registers one client per tool in **Admin → Integration API**. They choose:
+  - the tool and a Client ID;
+  - the workspaces it may read (none means every one);
+  - optional addresses: webhook, case, sign-in and sign-out notification (see [What each tool exposes](#what-each-tool-exposes)).
+- **Secrets:** shown once, when the client is registered or given **New Secret**, and entered in the configuration of the tool.
+  - The client secret signs the tool in. It is kept only as a hash.
+  - The webhook secret checks the signature of its webhooks. It is kept encrypted.
 - **Token:** the back end of the tool asks for one with OAuth 2.0 client credentials:
   - `POST /oauth/token`;
   - `grant_type=client_credentials`;
@@ -44,7 +49,7 @@ DT Analyzer is the identity provider of the tools (OpenID Connect): its users si
   - `tools` (the tools with an active client).
 - **Scopes:** `openid`, `profile` and `email`, plus `integration:read` and `integration:write` when the client has them.
 - **`/oauth/userinfo`:** the same claims for an access token of a user.
-- **`/oauth/logout`:** signs the user out of DT Analyzer and of every tool (their refresh tokens stop working), then returns to `post_logout_redirect_uri` when it is a sign-in address of `client_id`.
+- **`/oauth/logout`:** signs the user out of DT Analyzer and of every tool (their refresh tokens stop working, and each tool with a sign-out notification address is told), then returns to `post_logout_redirect_uri` when it is a sign-in address of `client_id`.
 - **Deactivated account:** its tokens stop at once.
 
 ## Hand-offs
@@ -92,10 +97,55 @@ The answer gives `child_id` when a child was opened.
 
 - **Catalog:** `GET /catalog` lists the workspaces the caller may read, with their campaigns and operators (codes).
 - **Events:** `GET /events?after=<cursor>` lists `handoff.created`, `handoff.updated` and `handoff.cancelled` of the caller's hand-offs, for tools that poll.
-- **Webhooks:** a client with a webhook address gets each event as a small JSON body (`event`, `id`, `chain_id`, `tool`, `created_at`), every 5 seconds.
-  - `X-DTA-Signature: sha256=<HMAC of the body with the secret of the client>`.
-  - `X-DTA-Delivery`: the cursor of the event, the same in a repeat.
-  - An answer other than 2xx is sent again from the same event, waiting longer each time (up to 10 minutes). Delivery is at least once.
+- **Webhooks:** a client with a webhook address gets each event as a small JSON body (`event`, `id`, `chain_id`, `tool`, `created_at`), every 5 seconds, signed (see [What each tool exposes](#what-each-tool-exposes)).
+  - An answer other than 2xx within 10 seconds is sent again from the same event, waiting longer each time (at most 10 minutes apart) until delivered. Delivery is at least once.
+
+## What each tool exposes
+
+A tool calls only the portal, and exposes up to four addresses, registered with its client.
+
+**Webhook** (optional; `POST`, the Webhook Address):
+- **Headers:**
+  - `X-DTA-Event`: `handoff.created`, `handoff.updated` or `handoff.cancelled`.
+  - `X-DTA-Delivery`: the cursor of the event, the same in a repeat. It recognises duplicates.
+  - `X-DTA-Timestamp`: Unix seconds.
+  - `X-DTA-Signature`: `sha256=<hex>`, the HMAC-SHA256 of `<X-DTA-Timestamp>.<raw body>` with the webhook secret.
+- **Check:** compare the signature in constant time and refuse a timestamp more than 5 minutes away, so a captured request cannot be sent again later.
+- **Answer:** any 2xx within 10 seconds, then read the hand-off with `GET /handoffs/{id}`.
+
+```python
+import hashlib, hmac, time
+
+def is_from_dt_analyzer(headers: dict, body: bytes, webhook_secret: str) -> bool:
+    timestamp = headers.get('X-DTA-Timestamp', '')
+    if not timestamp.isdigit() or abs(time.time() - int(timestamp)) > 300:
+        return False
+    expected = 'sha256=' + hmac.new(webhook_secret.encode(), timestamp.encode() + b'.' + body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, headers.get('X-DTA-Signature', ''))
+```
+
+**Sign-in return** (for users; `GET`, each Sign-in Address, exact per environment):
+- **Arrival:** DT Analyzer sends the browser back with `code` and `state`.
+- **Exchange:** the back end exchanges the code at `/oauth/token` with its `code_verifier`.
+- **ID token checks:**
+  - verify it with `/oauth/jwks`;
+  - `iss` is the portal and `aud` is the Client ID;
+  - `exp` and `nonce` are valid.
+- **The account:** create or update the user of the tool from the claims (`sub`, `name`, `email`, `dta_role`, `workspaces`).
+
+**Sign-out notification** (optional; `POST`, the Sign-out Notification Address):
+- **When:** a user signs out through `/oauth/logout`, or is deactivated or deleted in Super Admin.
+- **Form:** DT Analyzer posts `logout_token=<JWT>` as a form.
+- **Checks:**
+  - verify it with `/oauth/jwks`;
+  - `aud` is the Client ID;
+  - it has the event `http://schemas.openid.net/event/backchannel-logout`.
+- **Then:** end every session of the user `sub` and answer 200.
+
+**Case address** (optional; the Case Address, with `{handoff_id}`, for example `https://tool.example.com/cases/{handoff_id}`):
+- **Use:** each hand-off of the tool gives it filled in as `case_url`, which DT Analyzer shows as **Open in <tool>**.
+- **No session yet:** the tool signs the user in with DT Analyzer and comes back to the case.
+- **Errors:** 403 with a clear message for a user without access, and 404 for an unknown id.
 
 ## Rules of every call
 

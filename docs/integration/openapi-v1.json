@@ -2,16 +2,23 @@
   "openapi": "3.1.0",
   "info": {
     "title": "DT Analyzer Integration API",
-    "description": "DT Analyzer as identity provider and hub of the active testing tools (GenBox, ETNA, ATAS, SPECTRE, AURA). Hand-offs (schema dta.handoff/v1), their files, the catalog and the events; tokens by OAuth 2.0 client credentials. Errors follow RFC 9457; POST and PUT take an Idempotency-Key.",
+    "description": "DT Analyzer is the common platform of the active testing tools (GenBox, ETNA, ATAS, SPECTRE, AURA): it\nsigns them and their users in, and hands them the work.\n\n- **One entry point:** the tools only ever call the portal (this server); the workspace nodes stay private.\n- **One resource:** the hand-off (`schema: dta.handoff/v1`), a piece of work for one tool: its queue, claim, files and\n  outcome. A `forward` opens the step of the next tool; an `inconclusive` outcome can ask AURA for an ad hoc drive test.\n- **Sign-in:** the back end of a tool with OAuth 2.0 client credentials; its users with OpenID Connect (authorization\n  code with PKCE), with no password of the tool. Tokens are RS256 JWTs checked with `/oauth/jwks`.\n- **Events:** signed webhooks (see Webhooks) or `GET /events`.\n- **Rules:** POST and PUT take an `Idempotency-Key`; errors are RFC 9457 problems (`application/problem+json`);\n  600 calls a minute per caller (429 + `Retry-After`); v1 only ever gains fields.\n\nThe guide of each tool (what it reads, sends and exposes) is the chapter\n[Integration API](/documents/view/help/integration-api.md) of the Help of DT Analyzer.",
     "version": "1.0.0"
   },
+  "servers": [
+    {
+      "url": "/",
+      "description": "The DT Analyzer portal"
+    }
+  ],
   "paths": {
     "/.well-known/openid-configuration": {
       "get": {
         "tags": [
-          "identity"
+          "Identity"
         ],
         "summary": "OpenID Connect discovery",
+        "description": "Where everything is: the endpoints, the keys, the grants, scopes and claims. OIDC libraries configure\nthemselves from it.",
         "operationId": "discovery__well_known_openid_configuration_get",
         "responses": {
           "200": {
@@ -32,9 +39,10 @@
     "/oauth/jwks": {
       "get": {
         "tags": [
-          "identity"
+          "Identity"
         ],
         "summary": "The public keys of the tokens (JSON Web Key Set)",
+        "description": "The RSA keys the tokens are signed with (RS256), by `kid`. A tool or a workspace node checks a token with them,\nwithout calling the portal; fetch them again when a token names an unknown `kid`.",
         "operationId": "jwks_oauth_jwks_get",
         "responses": {
           "200": {
@@ -55,10 +63,10 @@
     "/oauth/authorize": {
       "get": {
         "tags": [
-          "identity"
+          "Identity"
         ],
         "summary": "Sign a user in to a tool (authorization code with PKCE)",
-        "description": "The tool sends the browser of the user here; once signed in to DT Analyzer (the login page when not yet), the\nbrowser goes back to ``redirect_uri`` with a code the back end of the tool exchanges at /oauth/token.",
+        "description": "The tool sends the browser of the user here. Once the user is signed in to DT Analyzer (through its login page\nwhen not yet; there is no consent page), the browser goes back to `redirect_uri` with `code` and `state`. The back\nend of the tool exchanges the code at /oauth/token within 60 seconds, once.\n\n- `redirect_uri` must be one of the sign-in addresses of the client (Admin → Integration API).\n- PKCE is required: `code_challenge` = BASE64URL(SHA-256(code_verifier)), `code_challenge_method=S256`.\n- Other errors go back to `redirect_uri` as `error` (and `state`).",
         "operationId": "authorize_oauth_authorize_get",
         "parameters": [
           {
@@ -140,8 +148,21 @@
           }
         ],
         "responses": {
-          "307": {
+          "302": {
             "description": "Successful Response"
+          },
+          "303": {
+            "description": "Not signed in yet: the login page of DT Analyzer, which comes back here."
+          },
+          "400": {
+            "description": "Unknown client, or an address that is not one of its sign-in addresses (never redirected to).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenError"
+                }
+              }
+            }
           },
           "422": {
             "description": "Validation Error",
@@ -159,37 +180,20 @@
     "/oauth/token": {
       "post": {
         "tags": [
-          "identity"
+          "Identity"
         ],
         "summary": "Tokens: client credentials (back end of a tool), authorization code or refresh token (a user)",
+        "description": "The client authenticates with HTTP Basic (Client ID and secret) or with `client_id` and `client_secret` in the\nform.\n\n- `client_credentials`: a token of the tool itself (`scope` optional: all those of the client).\n- `authorization_code`: `code`, `redirect_uri` and `code_verifier` → the tokens of the user: access, ID (with the\n  scope openid) and refresh.\n- `refresh_token`: `refresh_token` → new tokens and a new refresh token; the old one stops working.\n\nErrors follow OAuth 2.0 (`error`, `error_description`), not RFC 9457.",
         "operationId": "token_oauth_token_post",
-        "parameters": [
-          {
-            "name": "authorization",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
         "requestBody": {
-          "required": true,
           "content": {
             "application/x-www-form-urlencoded": {
               "schema": {
                 "$ref": "#/components/schemas/Body_token_oauth_token_post"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
@@ -197,7 +201,27 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Token Oauth Token Post"
+                  "$ref": "#/components/schemas/TokenAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_grant or unsupported_grant_type.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "invalid_client: unknown or inactive client, or a wrong secret.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenError"
                 }
               }
             }
@@ -218,28 +242,11 @@
     "/oauth/userinfo": {
       "get": {
         "tags": [
-          "identity"
+          "Identity"
         ],
         "summary": "Who the user of a token is",
+        "description": "The claims of the user of an access token, as they are now: `sub`, `preferred_username`, `name`, `email`,\n`dta_role`, `workspaces` and `tools`.",
         "operationId": "userinfo_oauth_userinfo_get",
-        "parameters": [
-          {
-            "name": "authorization",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -251,25 +258,31 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No token, or one that is not valid, has expired, or whose client or user is not active.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "OAuth2": []
+          }
+        ]
       }
     },
     "/oauth/logout": {
       "get": {
         "tags": [
-          "identity"
+          "Identity"
         ],
         "summary": "Sign the user out of DT Analyzer and of every tool",
+        "description": "Ends the session of DT Analyzer and stops the refresh tokens of the user in every tool; the tools with a sign-out\nnotification address receive a back-channel `logout_token`. The browser then goes to `post_logout_redirect_uri`\nwhen it is a sign-in address of `client_id` (with `state`), else to the login page.",
         "operationId": "logout_oauth_logout_get",
         "parameters": [
           {
@@ -316,7 +329,7 @@
           }
         ],
         "responses": {
-          "307": {
+          "303": {
             "description": "Successful Response"
           },
           "422": {
@@ -335,10 +348,23 @@
     "/api/v1/integration/handoffs": {
       "get": {
         "tags": [
-          "integration"
+          "Hand-offs"
         ],
         "summary": "The caller's hand-offs, oldest first",
+        "description": "The queue of a tool: only its own hand-offs, in the workspaces it may read. Poll it with `status=ready`, or wait\nfor a webhook. The `url` of each `in` file is there once the file is built.",
         "operationId": "list_handoffs_api_v1_integration_handoffs_get",
+        "security": [
+          {
+            "OAuth2": [
+              "integration:read"
+            ]
+          },
+          {
+            "DTASession": [
+              "integration:read"
+            ]
+          }
+        ],
         "parameters": [
           {
             "name": "status",
@@ -353,8 +379,10 @@
                   "type": "null"
                 }
               ],
+              "description": "ready, claimed, done or cancelled.",
               "title": "Status"
-            }
+            },
+            "description": "ready, claimed, done or cancelled."
           },
           {
             "name": "cursor",
@@ -369,8 +397,10 @@
                   "type": "null"
                 }
               ],
+              "description": "The next_cursor of the previous page.",
               "title": "Cursor"
-            }
+            },
+            "description": "The next_cursor of the previous page."
           },
           {
             "name": "limit",
@@ -382,22 +412,6 @@
               "minimum": 1,
               "default": 50,
               "title": "Limit"
-            }
-          },
-          {
-            "name": "authorization",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
             }
           }
         ],
@@ -412,12 +426,50 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No token, or one that is not valid, has expired, or whose client or user is not active.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the scope of the call.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is not valid; `errors` lists the fields.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "More than 600 calls in the last minute.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before calling again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -426,29 +478,26 @@
       },
       "post": {
         "tags": [
-          "integration"
+          "Hand-offs"
         ],
         "summary": "Open a hand-off for a tool",
+        "description": "Usually DT Analyzer opens them; a tool may too (with `integration:write`). `parent_id` puts it in the chain of\nanother; `kind=adhoc_test` asks AURA for a drive test. It starts `ready` and is cancelled when nobody claims it\nwithin 14 days.",
         "operationId": "create_handoff_api_v1_integration_handoffs_post",
-        "parameters": [
+        "security": [
           {
-            "name": "idempotency-key",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Idempotency-Key"
-            }
+            "OAuth2": [
+              "integration:write"
+            ]
           },
           {
-            "name": "authorization",
+            "DTASession": [
+              "integration:write"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
             "in": "header",
             "required": false,
             "schema": {
@@ -460,8 +509,10 @@
                   "type": "null"
                 }
               ],
-              "title": "Authorization"
-            }
+              "description": "Any unique text (a UUID): a repeat with the same key gets the first answer; another request with it gets 409. Kept 2 days.",
+              "title": "Idempotency-Key"
+            },
+            "description": "Any unique text (a UUID): a repeat with the same key gets the first answer; another request with it gets 409. Kept 2 days."
           }
         ],
         "requestBody": {
@@ -485,12 +536,60 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No token, or one that is not valid, has expired, or whose client or user is not active.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the scope of the call.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is not valid; `errors` lists the fields.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "More than 600 calls in the last minute.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before calling again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The Idempotency-Key was used for another request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -501,10 +600,23 @@
     "/api/v1/integration/handoffs/{handoff_id}": {
       "get": {
         "tags": [
-          "integration"
+          "Hand-offs"
         ],
         "summary": "The envelope of a hand-off",
+        "description": "Read it after a webhook or an event: its status, scope, files (with their links) and outcome.",
         "operationId": "get_handoff_api_v1_integration_handoffs__handoff_id__get",
+        "security": [
+          {
+            "OAuth2": [
+              "integration:read"
+            ]
+          },
+          {
+            "DTASession": [
+              "integration:read"
+            ]
+          }
+        ],
         "parameters": [
           {
             "name": "handoff_id",
@@ -513,22 +625,6 @@
             "schema": {
               "type": "string",
               "title": "Handoff Id"
-            }
-          },
-          {
-            "name": "authorization",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
             }
           }
         ],
@@ -543,12 +639,60 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No token, or one that is not valid, has expired, or whose client or user is not active.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the scope of the call.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is not valid; `errors` lists the fields.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "More than 600 calls in the last minute.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before calling again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such hand-off for this caller (another tool, or a workspace it may not read).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -559,10 +703,23 @@
     "/api/v1/integration/handoffs/{handoff_id}/claim": {
       "post": {
         "tags": [
-          "integration"
+          "Hand-offs"
         ],
         "summary": "Take a ready hand-off",
+        "description": "`ready` → `claimed`, once: a second claim gets 409. `analyst` names who works on it when the back end of the tool\nclaims it; with the token of a user, it is that user.",
         "operationId": "claim_handoff_api_v1_integration_handoffs__handoff_id__claim_post",
+        "security": [
+          {
+            "OAuth2": [
+              "integration:write"
+            ]
+          },
+          {
+            "DTASession": [
+              "integration:write"
+            ]
+          }
+        ],
         "parameters": [
           {
             "name": "handoff_id",
@@ -574,7 +731,7 @@
             }
           },
           {
-            "name": "idempotency-key",
+            "name": "Idempotency-Key",
             "in": "header",
             "required": false,
             "schema": {
@@ -586,24 +743,10 @@
                   "type": "null"
                 }
               ],
+              "description": "Any unique text (a UUID): a repeat with the same key gets the first answer; another request with it gets 409. Kept 2 days.",
               "title": "Idempotency-Key"
-            }
-          },
-          {
-            "name": "authorization",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
+            },
+            "description": "Any unique text (a UUID): a repeat with the same key gets the first answer; another request with it gets 409. Kept 2 days."
           }
         ],
         "requestBody": {
@@ -634,12 +777,70 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No token, or one that is not valid, has expired, or whose client or user is not active.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the scope of the call.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is not valid; `errors` lists the fields.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "More than 600 calls in the last minute.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before calling again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such hand-off for this caller (another tool, or a workspace it may not read).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The hand-off is not ready (claimed by another call, done or cancelled), or the Idempotency-Key was used for another request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -650,10 +851,23 @@
     "/api/v1/integration/handoffs/{handoff_id}/outcome": {
       "post": {
         "tags": [
-          "integration"
+          "Hand-offs"
         ],
         "summary": "Close the tool's part with its outcome",
+        "description": "The hand-off becomes `done` with the outcome. DT Analyzer then:\n\n- `rca_defined` / `completed`: keeps the outcome (root cause, summary) with the case;\n- `forward`: opens the child hand-off for `forward_to`, in the same chain (`child_id`);\n- `inconclusive` with `request_adhoc`: opens an ad hoc drive test for AURA (`child_id`).",
         "operationId": "post_outcome_api_v1_integration_handoffs__handoff_id__outcome_post",
+        "security": [
+          {
+            "OAuth2": [
+              "integration:write"
+            ]
+          },
+          {
+            "DTASession": [
+              "integration:write"
+            ]
+          }
+        ],
         "parameters": [
           {
             "name": "handoff_id",
@@ -665,7 +879,7 @@
             }
           },
           {
-            "name": "idempotency-key",
+            "name": "Idempotency-Key",
             "in": "header",
             "required": false,
             "schema": {
@@ -677,24 +891,10 @@
                   "type": "null"
                 }
               ],
+              "description": "Any unique text (a UUID): a repeat with the same key gets the first answer; another request with it gets 409. Kept 2 days.",
               "title": "Idempotency-Key"
-            }
-          },
-          {
-            "name": "authorization",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
+            },
+            "description": "Any unique text (a UUID): a repeat with the same key gets the first answer; another request with it gets 409. Kept 2 days."
           }
         ],
         "requestBody": {
@@ -718,12 +918,70 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No token, or one that is not valid, has expired, or whose client or user is not active.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the scope of the call.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is not valid; `errors` lists the fields.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "More than 600 calls in the last minute.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before calling again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such hand-off for this caller (another tool, or a workspace it may not read).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The outcome is set already (done or cancelled), a forward has no forward_to, or the Idempotency-Key was used for another request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -734,10 +992,23 @@
     "/api/v1/integration/handoffs/{handoff_id}/files/{name}": {
       "get": {
         "tags": [
-          "integration"
+          "Files"
         ],
         "summary": "A file of the hand-off (redirect to a signed link, 24 h)",
+        "description": "Answers 302 to a link of the portal signed for 24 hours, which needs no token: hand it to a download library.",
         "operationId": "get_file_api_v1_integration_handoffs__handoff_id__files__name__get",
+        "security": [
+          {
+            "OAuth2": [
+              "integration:read"
+            ]
+          },
+          {
+            "DTASession": [
+              "integration:read"
+            ]
+          }
+        ],
         "parameters": [
           {
             "name": "handoff_id",
@@ -756,34 +1027,66 @@
               "type": "string",
               "title": "Name"
             }
-          },
-          {
-            "name": "authorization",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
           }
         ],
         "responses": {
           "302": {
             "description": "Successful Response"
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No token, or one that is not valid, has expired, or whose client or user is not active.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the scope of the call.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is not valid; `errors` lists the fields.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "More than 600 calls in the last minute.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before calling again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such hand-off, or the file is not there (yet).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -792,10 +1095,23 @@
       },
       "put": {
         "tags": [
-          "integration"
+          "Files"
         ],
         "summary": "Upload a file of the hand-off, resumable (Upload-Offset, Upload-Length)",
+        "description": "The body is the raw bytes of a part (AURA: `cdrs.zip`). Send the parts in order; after a broken connection, a\nPUT with a wrong offset answers 409 with the `Upload-Offset` to resume from. Once `Upload-Length` bytes are in, the\nfile is listed in the hand-off (`direction=out`) with its size and SHA-256.",
         "operationId": "put_file_api_v1_integration_handoffs__handoff_id__files__name__put",
+        "security": [
+          {
+            "OAuth2": [
+              "integration:write"
+            ]
+          },
+          {
+            "DTASession": [
+              "integration:write"
+            ]
+          }
+        ],
         "parameters": [
           {
             "name": "handoff_id",
@@ -816,17 +1132,19 @@
             }
           },
           {
-            "name": "upload-offset",
+            "name": "Upload-Offset",
             "in": "header",
             "required": false,
             "schema": {
               "type": "integer",
+              "description": "Where this part starts (0 for the first).",
               "default": 0,
               "title": "Upload-Offset"
-            }
+            },
+            "description": "Where this part starts (0 for the first)."
           },
           {
-            "name": "upload-length",
+            "name": "Upload-Length",
             "in": "header",
             "required": false,
             "schema": {
@@ -838,24 +1156,10 @@
                   "type": "null"
                 }
               ],
+              "description": "The size of the whole file.",
               "title": "Upload-Length"
-            }
-          },
-          {
-            "name": "authorization",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
+            },
+            "description": "The size of the whole file."
           }
         ],
         "responses": {
@@ -869,13 +1173,90 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No token, or one that is not valid, has expired, or whose client or user is not active.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/Problem"
                 }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the scope of the call.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is not valid; `errors` lists the fields.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "More than 600 calls in the last minute.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before calling again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such hand-off for this caller (another tool, or a workspace it may not read).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Upload-Offset is not where the file stands: resume from the Upload-Offset answered.",
+            "headers": {
+              "Upload-Offset": {
+                "description": "The bytes received so far.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
               }
             }
           }
@@ -885,9 +1266,10 @@
     "/api/v1/integration/files/{token}": {
       "get": {
         "tags": [
-          "integration"
+          "Files"
         ],
         "summary": "Download a file through its signed link",
+        "description": "The target of the redirect of GET /handoffs/{id}/files/{name}; no token needed.",
         "operationId": "download_api_v1_integration_files__token__get",
         "parameters": [
           {
@@ -902,21 +1284,27 @@
         ],
         "responses": {
           "200": {
-            "description": "Successful Response",
+            "description": "The file.",
             "content": {
-              "application/json": {
+              "application/octet-stream": {}
+            }
+          },
+          "404": {
+            "description": "The link is not valid, has expired, or the file is gone.",
+            "content": {
+              "application/problem+json": {
                 "schema": {
-                  "title": "Response Download Api V1 Integration Files  Token  Get"
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           },
           "422": {
-            "description": "Validation Error",
+            "description": "The request is not valid; `errors` lists the fields.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -927,28 +1315,11 @@
     "/api/v1/integration/catalog": {
       "get": {
         "tags": [
-          "integration"
+          "Catalog"
         ],
         "summary": "The workspaces, campaigns and operators the caller may see",
+        "description": "What a `scope` can name: the workspaces the caller may read, with their campaigns and operator codes.",
         "operationId": "catalog_api_v1_integration_catalog_get",
-        "parameters": [
-          {
-            "name": "authorization",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -960,26 +1331,89 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "401": {
+            "description": "No token, or one that is not valid, has expired, or whose client or user is not active.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the scope of the call.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is not valid; `errors` lists the fields.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "More than 600 calls in the last minute.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before calling again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "OAuth2": [
+              "integration:read"
+            ]
+          },
+          {
+            "DTASession": [
+              "integration:read"
+            ]
+          }
+        ]
       }
     },
     "/api/v1/integration/events": {
       "get": {
         "tags": [
-          "integration"
+          "Events"
         ],
         "summary": "The events of the caller's hand-offs after a cursor (polling)",
+        "description": "For tools without a webhook, or to catch up after one was down: every event is here, in order.",
         "operationId": "events_api_v1_integration_events_get",
+        "security": [
+          {
+            "OAuth2": [
+              "integration:read"
+            ]
+          },
+          {
+            "DTASession": [
+              "integration:read"
+            ]
+          }
+        ],
         "parameters": [
           {
             "name": "after",
@@ -994,8 +1428,10 @@
                   "type": "null"
                 }
               ],
+              "description": "The last cursor seen (none: from the first event).",
               "title": "After"
-            }
+            },
+            "description": "The last cursor seen (none: from the first event)."
           },
           {
             "name": "limit",
@@ -1008,22 +1444,6 @@
               "default": 100,
               "title": "Limit"
             }
-          },
-          {
-            "name": "authorization",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
           }
         ],
         "responses": {
@@ -1034,6 +1454,304 @@
                 "schema": {
                   "$ref": "#/components/schemas/EventPage"
                 }
+              }
+            }
+          },
+          "401": {
+            "description": "No token, or one that is not valid, has expired, or whose client or user is not active.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the scope of the call.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is not valid; `errors` lists the fields.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "More than 600 calls in the last minute.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before calling again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "webhooks": {
+    "handoff.created": {
+      "post": {
+        "tags": [
+          "Webhooks"
+        ],
+        "summary": "A hand-off was opened for the tool",
+        "description": "DT Analyzer POSTs this to the webhook address of the client (Admin → Integration API), every 5\nseconds while there are events, one request per event, in order.\n\n- **Headers:** `X-DTA-Event` (the event), `X-DTA-Delivery` (its cursor: the same in a repeat, so a duplicate is\n  recognised by it), `X-DTA-Timestamp` (Unix seconds) and `X-DTA-Signature: sha256=<hex>`, the HMAC-SHA256 of\n  `<X-DTA-Timestamp>.<raw body>` with the webhook secret of the client.\n- **Check:** compare the signature in constant time and refuse a timestamp more than 5 minutes away.\n- **Answer:** any 2xx within 10 seconds. Anything else is sent again from the same event, waiting longer each time\n  (at most 10 minutes apart) until delivered; GET /events always has them.\n- **Then:** read the hand-off with GET /api/v1/integration/handoffs/{id}.",
+        "operationId": "webhook_handoff_createdhandoff_created_post",
+        "parameters": [
+          {
+            "description": "handoff.created, handoff.updated or handoff.cancelled.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "X-Dta-Event",
+              "description": "handoff.created, handoff.updated or handoff.cancelled."
+            },
+            "name": "X-DTA-Event",
+            "in": "header"
+          },
+          {
+            "description": "The cursor of the event: the same in a repeat.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "X-Dta-Delivery",
+              "description": "The cursor of the event: the same in a repeat."
+            },
+            "name": "X-DTA-Delivery",
+            "in": "header"
+          },
+          {
+            "description": "Unix seconds; refuse one more than 5 minutes away.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "X-Dta-Timestamp",
+              "description": "Unix seconds; refuse one more than 5 minutes away."
+            },
+            "name": "X-DTA-Timestamp",
+            "in": "header"
+          },
+          {
+            "description": "sha256=<hex>: the HMAC-SHA256 of \"<timestamp>.<raw body>\".",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "X-Dta-Signature",
+              "description": "sha256=<hex>: the HMAC-SHA256 of \"<timestamp>.<raw body>\"."
+            },
+            "name": "X-DTA-Signature",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookEvent"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Received (any 2xx, within 10 seconds).",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "handoff.updated": {
+      "post": {
+        "tags": [
+          "Webhooks"
+        ],
+        "summary": "A hand-off of the tool changed (claimed, files, outcome)",
+        "description": "DT Analyzer POSTs this to the webhook address of the client (Admin → Integration API), every 5\nseconds while there are events, one request per event, in order.\n\n- **Headers:** `X-DTA-Event` (the event), `X-DTA-Delivery` (its cursor: the same in a repeat, so a duplicate is\n  recognised by it), `X-DTA-Timestamp` (Unix seconds) and `X-DTA-Signature: sha256=<hex>`, the HMAC-SHA256 of\n  `<X-DTA-Timestamp>.<raw body>` with the webhook secret of the client.\n- **Check:** compare the signature in constant time and refuse a timestamp more than 5 minutes away.\n- **Answer:** any 2xx within 10 seconds. Anything else is sent again from the same event, waiting longer each time\n  (at most 10 minutes apart) until delivered; GET /events always has them.\n- **Then:** read the hand-off with GET /api/v1/integration/handoffs/{id}.",
+        "operationId": "webhook_handoff_updatedhandoff_updated_post",
+        "parameters": [
+          {
+            "description": "handoff.created, handoff.updated or handoff.cancelled.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "X-Dta-Event",
+              "description": "handoff.created, handoff.updated or handoff.cancelled."
+            },
+            "name": "X-DTA-Event",
+            "in": "header"
+          },
+          {
+            "description": "The cursor of the event: the same in a repeat.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "X-Dta-Delivery",
+              "description": "The cursor of the event: the same in a repeat."
+            },
+            "name": "X-DTA-Delivery",
+            "in": "header"
+          },
+          {
+            "description": "Unix seconds; refuse one more than 5 minutes away.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "X-Dta-Timestamp",
+              "description": "Unix seconds; refuse one more than 5 minutes away."
+            },
+            "name": "X-DTA-Timestamp",
+            "in": "header"
+          },
+          {
+            "description": "sha256=<hex>: the HMAC-SHA256 of \"<timestamp>.<raw body>\".",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "X-Dta-Signature",
+              "description": "sha256=<hex>: the HMAC-SHA256 of \"<timestamp>.<raw body>\"."
+            },
+            "name": "X-DTA-Signature",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookEvent"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Received (any 2xx, within 10 seconds).",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "handoff.cancelled": {
+      "post": {
+        "tags": [
+          "Webhooks"
+        ],
+        "summary": "A hand-off of the tool was cancelled (nobody claimed it in 14 days)",
+        "description": "DT Analyzer POSTs this to the webhook address of the client (Admin → Integration API), every 5\nseconds while there are events, one request per event, in order.\n\n- **Headers:** `X-DTA-Event` (the event), `X-DTA-Delivery` (its cursor: the same in a repeat, so a duplicate is\n  recognised by it), `X-DTA-Timestamp` (Unix seconds) and `X-DTA-Signature: sha256=<hex>`, the HMAC-SHA256 of\n  `<X-DTA-Timestamp>.<raw body>` with the webhook secret of the client.\n- **Check:** compare the signature in constant time and refuse a timestamp more than 5 minutes away.\n- **Answer:** any 2xx within 10 seconds. Anything else is sent again from the same event, waiting longer each time\n  (at most 10 minutes apart) until delivered; GET /events always has them.\n- **Then:** read the hand-off with GET /api/v1/integration/handoffs/{id}.",
+        "operationId": "webhook_handoff_cancelledhandoff_cancelled_post",
+        "parameters": [
+          {
+            "description": "handoff.created, handoff.updated or handoff.cancelled.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "X-Dta-Event",
+              "description": "handoff.created, handoff.updated or handoff.cancelled."
+            },
+            "name": "X-DTA-Event",
+            "in": "header"
+          },
+          {
+            "description": "The cursor of the event: the same in a repeat.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "X-Dta-Delivery",
+              "description": "The cursor of the event: the same in a repeat."
+            },
+            "name": "X-DTA-Delivery",
+            "in": "header"
+          },
+          {
+            "description": "Unix seconds; refuse one more than 5 minutes away.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "X-Dta-Timestamp",
+              "description": "Unix seconds; refuse one more than 5 minutes away."
+            },
+            "name": "X-DTA-Timestamp",
+            "in": "header"
+          },
+          {
+            "description": "sha256=<hex>: the HMAC-SHA256 of \"<timestamp>.<raw body>\".",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "X-Dta-Signature",
+              "description": "sha256=<hex>: the HMAC-SHA256 of \"<timestamp>.<raw body>\"."
+            },
+            "name": "X-DTA-Signature",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookEvent"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Received (any 2xx, within 10 seconds).",
+            "content": {
+              "application/json": {
+                "schema": {}
               }
             }
           },
@@ -1102,7 +1820,8 @@
         },
         "additionalProperties": false,
         "type": "object",
-        "title": "AdhocRequest"
+        "title": "AdhocRequest",
+        "description": "What an inconclusive analysis asks AURA to drive again."
       },
       "Body_token_oauth_token_post": {
         "properties": {
@@ -1208,7 +1927,28 @@
         "required": [
           "workspaces"
         ],
-        "title": "Catalog"
+        "title": "Catalog",
+        "description": "The workspaces the caller may read, with what a scope can name in each.",
+        "examples": [
+          {
+            "workspaces": [
+              {
+                "campaigns": [
+                  "2026 Q3",
+                  "2026 Q4"
+                ],
+                "clusters": [],
+                "name": "UK",
+                "operators": [
+                  "OP-A",
+                  "OP-B",
+                  "OP-C"
+                ],
+                "regions": []
+              }
+            ]
+          }
+        ]
       },
       "CatalogWorkspace": {
         "properties": {
@@ -1269,7 +2009,13 @@
         },
         "additionalProperties": false,
         "type": "object",
-        "title": "Claim"
+        "title": "Claim",
+        "description": "Optional body of a claim.",
+        "examples": [
+          {
+            "analyst": "EUSER02"
+          }
+        ]
       },
       "Event": {
         "properties": {
@@ -1336,7 +2082,22 @@
         "required": [
           "items"
         ],
-        "title": "EventPage"
+        "title": "EventPage",
+        "description": "Events after a cursor, oldest first; poll again with ``after`` = the last ``cursor`` seen.",
+        "examples": [
+          {
+            "items": [
+              {
+                "chain_id": "01JF3Q8V6Y2K4M7N9P1R3S5T7A",
+                "created_at": "2026-12-10T18:00:00+00:00",
+                "cursor": "1041",
+                "event": "handoff.created",
+                "id": "01JF3Q8V6Y2K4M7N9P1R3S5T7V",
+                "tool": "genbox"
+              }
+            ]
+          }
+        ]
       },
       "HTTPValidationError": {
         "properties": {
@@ -1440,6 +2201,18 @@
             ],
             "title": "Claimed By"
           },
+          "case_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Case Url",
+            "description": "Where the case opens in the tool (\"Open in <tool>\"), from the deep-link template of its client."
+          },
           "created_by": {
             "type": "string",
             "title": "Created By"
@@ -1478,7 +2251,41 @@
           "updated_at"
         ],
         "title": "Handoff",
-        "description": "The envelope of a hand-off."
+        "description": "The envelope of a hand-off.",
+        "examples": [
+          {
+            "case_url": "https://genbox.example.com/cases/01JF3Q8V6Y2K4M7N9P1R3S5T7V",
+            "chain_id": "01JF3Q8V6Y2K4M7N9P1R3S5T7A",
+            "created_at": "2026-12-10T18:00:00+00:00",
+            "created_by": "EUSER01",
+            "description": "Data NQ calls of OP-A in the North region",
+            "expires_at": "2026-12-24T18:00:00+00:00",
+            "files": [
+              {
+                "direction": "in",
+                "expires_at": "2026-12-11T18:00:00+00:00",
+                "name": "nq_calls.parquet",
+                "rows": 412,
+                "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+                "size": 183552,
+                "url": "/api/v1/integration/handoffs/01JF3Q8V6Y2K4M7N9P1R3S5T7V/files/nq_calls.parquet"
+              }
+            ],
+            "id": "01JF3Q8V6Y2K4M7N9P1R3S5T7V",
+            "kind": "analysis",
+            "problem_type": "non_qualifier",
+            "schema": "dta.handoff/v1",
+            "scope": {
+              "campaign": "2026 Q4",
+              "nr_mode": "NSA",
+              "operator": "OP-A",
+              "workspace": "UK"
+            },
+            "status": "ready",
+            "tool": "genbox",
+            "updated_at": "2026-12-10T18:00:00+00:00"
+          }
+        ]
       },
       "HandoffCreate": {
         "properties": {
@@ -1559,7 +2366,42 @@
           "tool",
           "scope"
         ],
-        "title": "HandoffCreate"
+        "title": "HandoffCreate",
+        "examples": [
+          {
+            "description": "Data NQ calls of OP-A in the North region",
+            "join_ids": [
+              "J-000123",
+              "J-000124"
+            ],
+            "kind": "analysis",
+            "problem_type": "non_qualifier",
+            "scope": {
+              "campaign": "2026 Q4",
+              "nr_mode": "NSA",
+              "operator": "OP-A",
+              "workspace": "UK"
+            },
+            "tool": "genbox"
+          },
+          {
+            "kind": "adhoc_test",
+            "request_adhoc": {
+              "operators": [
+                "OP-A"
+              ],
+              "repeat_tests": 20,
+              "services": [
+                "Data"
+              ]
+            },
+            "scope": {
+              "region": "North",
+              "workspace": "UK"
+            },
+            "tool": "aura"
+          }
+        ]
       },
       "HandoffFile": {
         "properties": {
@@ -1653,7 +2495,8 @@
           "name",
           "direction"
         ],
-        "title": "HandoffFile"
+        "title": "HandoffFile",
+        "description": "A file of a hand-off: ``in`` files are built by DT Analyzer for the tool, ``out`` files are uploaded by the tool."
       },
       "HandoffPage": {
         "properties": {
@@ -1680,7 +2523,46 @@
         "required": [
           "items"
         ],
-        "title": "HandoffPage"
+        "title": "HandoffPage",
+        "description": "A page of hand-offs, oldest first; ``next_cursor`` is the ``cursor`` of the next page (none at the end).",
+        "examples": [
+          {
+            "items": [
+              {
+                "case_url": "https://genbox.example.com/cases/01JF3Q8V6Y2K4M7N9P1R3S5T7V",
+                "chain_id": "01JF3Q8V6Y2K4M7N9P1R3S5T7A",
+                "created_at": "2026-12-10T18:00:00+00:00",
+                "created_by": "EUSER01",
+                "description": "Data NQ calls of OP-A in the North region",
+                "expires_at": "2026-12-24T18:00:00+00:00",
+                "files": [
+                  {
+                    "direction": "in",
+                    "expires_at": "2026-12-11T18:00:00+00:00",
+                    "name": "nq_calls.parquet",
+                    "rows": 412,
+                    "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+                    "size": 183552,
+                    "url": "/api/v1/integration/handoffs/01JF3Q8V6Y2K4M7N9P1R3S5T7V/files/nq_calls.parquet"
+                  }
+                ],
+                "id": "01JF3Q8V6Y2K4M7N9P1R3S5T7V",
+                "kind": "analysis",
+                "problem_type": "non_qualifier",
+                "schema": "dta.handoff/v1",
+                "scope": {
+                  "campaign": "2026 Q4",
+                  "nr_mode": "NSA",
+                  "operator": "OP-A",
+                  "workspace": "UK"
+                },
+                "status": "ready",
+                "tool": "genbox",
+                "updated_at": "2026-12-10T18:00:00+00:00"
+              }
+            ]
+          }
+        ]
       },
       "Kind": {
         "type": "string",
@@ -1783,7 +2665,43 @@
         "required": [
           "verdict"
         ],
-        "title": "Outcome"
+        "title": "Outcome",
+        "description": "What the tool concluded. ``verdict`` decides what DT Analyzer does next: nothing more (``rca_defined``,\n``completed``), a child hand-off for ``forward_to`` (``forward``), or an ad hoc test for AURA (``inconclusive`` with\n``request_adhoc``).",
+        "examples": [
+          {
+            "root_cause": {
+              "category": "Coverage",
+              "cause": "Missing neighbour",
+              "domain": "RAN"
+            },
+            "summary": "Coverage hole on the A1 at junction 12",
+            "verdict": "rca_defined"
+          },
+          {
+            "forward_to": "etna",
+            "problem_type": "suspected_e2e",
+            "summary": "Radio fine; failures after attach",
+            "verdict": "forward"
+          },
+          {
+            "request_adhoc": {
+              "area_file": "area.geojson",
+              "operators": [
+                "OP-A"
+              ],
+              "repeat_tests": 37,
+              "services": [
+                "Data"
+              ]
+            },
+            "summary": "Not enough logs",
+            "verdict": "inconclusive"
+          },
+          {
+            "summary": "Ad hoc drive test done; CDRs uploaded as cdrs.zip",
+            "verdict": "completed"
+          }
+        ]
       },
       "OutcomeResult": {
         "properties": {
@@ -1812,7 +2730,14 @@
           "id",
           "status"
         ],
-        "title": "OutcomeResult"
+        "title": "OutcomeResult",
+        "examples": [
+          {
+            "child_id": "01JF3QB2C4D6E8F0G2H4J6K8M0",
+            "id": "01JF3Q8V6Y2K4M7N9P1R3S5T7V",
+            "status": "done"
+          }
+        ]
       },
       "Period": {
         "properties": {
@@ -1844,6 +2769,77 @@
         "additionalProperties": false,
         "type": "object",
         "title": "Period"
+      },
+      "Problem": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "title": "Type",
+            "default": "about:blank"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "status": {
+            "type": "integer",
+            "title": "Status"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "instance": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instance"
+          },
+          "errors": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Errors",
+            "description": "422 only: the fields that are not valid."
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "status"
+        ],
+        "title": "Problem",
+        "description": "An error, as RFC 9457 describes it (``application/problem+json``).",
+        "examples": [
+          {
+            "detail": "The hand-off is claimed, not ready.",
+            "instance": "/api/v1/integration/handoffs/01JF3Q8V6Y2K4M7N9P1R3S5T7V/claim",
+            "status": 409,
+            "title": "Conflict",
+            "type": "about:blank"
+          }
+        ]
       },
       "RootCause": {
         "properties": {
@@ -1957,7 +2953,8 @@
         "required": [
           "workspace"
         ],
-        "title": "Scope"
+        "title": "Scope",
+        "description": "What the hand-off is about: always a workspace, and optionally a campaign, NR mode, operator, region and period."
       },
       "Status": {
         "type": "string",
@@ -1968,6 +2965,98 @@
           "cancelled"
         ],
         "title": "Status"
+      },
+      "TokenAnswer": {
+        "properties": {
+          "access_token": {
+            "type": "string",
+            "title": "Access Token"
+          },
+          "token_type": {
+            "type": "string",
+            "title": "Token Type",
+            "default": "Bearer"
+          },
+          "expires_in": {
+            "type": "integer",
+            "title": "Expires In",
+            "description": "Seconds (3600)."
+          },
+          "scope": {
+            "type": "string",
+            "title": "Scope"
+          },
+          "refresh_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refresh Token",
+            "description": "Users only: 30 days, spent by its first use."
+          },
+          "id_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id Token",
+            "description": "Users only, with the scope openid."
+          }
+        },
+        "type": "object",
+        "required": [
+          "access_token",
+          "expires_in",
+          "scope"
+        ],
+        "title": "TokenAnswer",
+        "description": "The tokens of a client (client credentials) or of a user (authorization code, refresh token).",
+        "examples": [
+          {
+            "access_token": "eyJhbGciOiJSUzI1NiIsImtpZCI6Ii4uLiJ9…",
+            "expires_in": 3600,
+            "scope": "integration:read integration:write",
+            "token_type": "Bearer"
+          }
+        ]
+      },
+      "TokenError": {
+        "properties": {
+          "error": {
+            "type": "string",
+            "title": "Error",
+            "examples": [
+              "invalid_client",
+              "invalid_grant",
+              "unsupported_grant_type"
+            ]
+          },
+          "error_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Description"
+          }
+        },
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "title": "TokenError",
+        "description": "An error of /oauth/token, as OAuth 2.0 (RFC 6749) gives it."
       },
       "Tool": {
         "type": "string",
@@ -2025,7 +3114,20 @@
           "received",
           "complete"
         ],
-        "title": "UploadResult"
+        "title": "UploadResult",
+        "examples": [
+          {
+            "complete": false,
+            "name": "cdrs.zip",
+            "received": 1048576
+          },
+          {
+            "complete": true,
+            "name": "cdrs.zip",
+            "received": 7340032,
+            "sha256": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+          }
+        ]
       },
       "ValidationError": {
         "properties": {
@@ -2076,7 +3178,110 @@
           "completed"
         ],
         "title": "Verdict"
+      },
+      "WebhookEvent": {
+        "properties": {
+          "event": {
+            "type": "string",
+            "title": "Event",
+            "description": "handoff.created, handoff.updated or handoff.cancelled."
+          },
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "The hand-off."
+          },
+          "chain_id": {
+            "type": "string",
+            "title": "Chain Id"
+          },
+          "tool": {
+            "$ref": "#/components/schemas/Tool"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "event",
+          "id",
+          "chain_id",
+          "tool",
+          "created_at"
+        ],
+        "title": "WebhookEvent",
+        "description": "The body of a webhook: what changed; the tool reads the hand-off with GET /handoffs/{id}.",
+        "examples": [
+          {
+            "chain_id": "01JF3Q8V6Y2K4M7N9P1R3S5T7A",
+            "created_at": "2026-12-10T18:00:00+00:00",
+            "event": "handoff.created",
+            "id": "01JF3Q8V6Y2K4M7N9P1R3S5T7V",
+            "tool": "genbox"
+          }
+        ]
+      }
+    },
+    "securitySchemes": {
+      "OAuth2": {
+        "type": "oauth2",
+        "description": "The back end of a tool: client credentials with its Client ID and secret (Admin → Integration API). A user inside a tool: authorization code with PKCE (S256). Tokens are RS256 JWTs valid 1 hour; their keys are at /oauth/jwks.",
+        "flows": {
+          "clientCredentials": {
+            "scopes": {
+              "integration:read": "Read the hand-offs, their files, the catalog and the events.",
+              "integration:write": "Open, claim and close hand-offs and upload their files."
+            },
+            "tokenUrl": "/oauth/token"
+          },
+          "authorizationCode": {
+            "refreshUrl": "/oauth/token",
+            "scopes": {
+              "openid": "Sign the user in (ID token).",
+              "profile": "The name and username of the user.",
+              "email": "The email of the user.",
+              "integration:read": "Read the hand-offs, their files, the catalog and the events.",
+              "integration:write": "Open, claim and close hand-offs and upload their files."
+            },
+            "authorizationUrl": "/oauth/authorize",
+            "tokenUrl": "/oauth/token"
+          }
+        }
+      },
+      "DTASession": {
+        "type": "apiKey",
+        "description": "The session of a user signed in to DT Analyzer (its own pages). Admins and super-admins may write.",
+        "in": "cookie",
+        "name": "bench_automations_session"
       }
     }
-  }
+  },
+  "tags": [
+    {
+      "name": "Identity",
+      "description": "OAuth 2.0 and OpenID Connect: tokens of the tools and sign-in of their users."
+    },
+    {
+      "name": "Hand-offs",
+      "description": "The work handed to each tool: its queue, claim and outcome."
+    },
+    {
+      "name": "Files",
+      "description": "The files of a hand-off: built by DT Analyzer (in) or uploaded by the tool (out)."
+    },
+    {
+      "name": "Catalog",
+      "description": "What a scope can name: workspaces, campaigns and operator codes."
+    },
+    {
+      "name": "Events",
+      "description": "What changed, for tools that poll instead of receiving webhooks."
+    },
+    {
+      "name": "Webhooks",
+      "description": "What DT Analyzer sends to the webhook address of each tool, signed."
+    }
+  ]
 }

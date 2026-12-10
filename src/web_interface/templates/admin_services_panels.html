@@ -113,8 +113,9 @@
     {% if services_panel == 'integration-api' %}{% if services_notice %}<p class="notice success-notice">{{ services_notice }}</p>{% endif %}{% if services_error %}<p class="alert" role="alert">{{ services_error }}</p>{% endif %}{% endif %}
     {% if integration.new_secret %}
     <section class="notice success-notice integration-new-secret" data-integration-new-secret>
-      <p><strong>Secret of {{ integration.new_secret.client_id }}</strong>, shown only now: enter it in the configuration of the tool.</p>
-      <p><code data-integration-secret>{{ integration.new_secret.secret }}</code> <button type="button" class="secondary" data-copy-integration-secret>Copy</button></p>
+      <p><strong>Secrets of {{ integration.new_secret.client_id }}</strong>, shown only now: enter them in the configuration of the tool.</p>
+      <p>Client secret: <code data-integration-secret>{{ integration.new_secret.secret }}</code> <button type="button" class="secondary" data-copy-integration-secret>Copy</button></p>
+      {% if integration.new_secret.webhook_secret %}<p>Webhook secret (to check the <code>X-DTA-Signature</code> of its webhooks): <code data-integration-secret>{{ integration.new_secret.webhook_secret }}</code> <button type="button" class="secondary" data-copy-integration-secret>Copy</button></p>{% endif %}
     </section>
     {% endif %}
     <ul class="table-help configuration-help-list">
@@ -134,7 +135,7 @@
             <td><code>{{ client.client_id }}</code><br><span class="table-help">{{ client.name }}</span></td>
             <td>{{ integration.tool_labels.get(client.tool, client.tool) }}</td>
             <td>{{ client.workspaces | join(', ') if client.workspaces else 'All' }}</td>
-            <td>{{ client.webhook_url or '—' }}{% if client.redirect_uris %}<br><span class="table-help">Sign-in: {{ client.redirect_uris | join(', ') }}</span>{% endif %}</td>
+            <td>{{ client.webhook_url or '—' }}{% if client.redirect_uris %}<br><span class="table-help">Sign-in: {{ client.redirect_uris | join(', ') }}</span>{% endif %}{% if client.case_url_template %}<br><span class="table-help">Case: {{ client.case_url_template }}</span>{% endif %}{% if client.backchannel_logout_uri %}<br><span class="table-help">Sign-out: {{ client.backchannel_logout_uri }}</span>{% endif %}</td>
             <td><span class="pill">{{ 'Active' if client.active else 'Inactive' }}</span></td>
             <td>{{ client.created_at }}<br><span class="table-help">{{ client.created_by }}</span></td>
             <td>
@@ -177,6 +178,14 @@
         <label>Webhook Address
           <input type="url" name="webhook_address" placeholder="https://tool.example.com/dta/webhook" spellcheck="false">
         </label>
+        <label>Case Address
+          <input type="url" name="case_url_template" placeholder="https://tool.example.com/cases/{handoff_id}" spellcheck="false">
+          <span class="table-help">Where a hand-off opens in the tool ("Open in &lt;tool&gt;"), with <code>{handoff_id}</code> in it.</span>
+        </label>
+        <label>Sign-out Notification Address
+          <input type="url" name="backchannel_logout_uri" placeholder="https://tool.example.com/oauth/backchannel-logout" spellcheck="false">
+          <span class="table-help">Told when a user signs out of DT Analyzer or is deactivated or deleted (OpenID Connect back-channel logout).</span>
+        </label>
         <label>Sign-in Addresses
           <textarea name="redirect_uris" rows="2" placeholder="https://tool.example.com/oauth/callback" spellcheck="false"></textarea>
           <span class="table-help">One per line: where DT Analyzer sends the users back after signing them in to the tool (and after signing them out). None: the tool cannot sign users in.</span>
@@ -194,7 +203,7 @@
 if (document.querySelector('[data-integration-new-secret]')) history.replaceState(null, '', '/admin#integration-api');
 document.querySelectorAll('[data-copy-integration-secret]').forEach((button) => {
   button.addEventListener('click', async () => {
-    const secret = button.closest('[data-integration-new-secret]')?.querySelector('[data-integration-secret]')?.textContent || '';
+    const secret = button.closest('p')?.querySelector('[data-integration-secret]')?.textContent || '';
     try { await navigator.clipboard.writeText(secret); button.textContent = 'Copied'; } catch (error) { button.textContent = 'Select and copy'; }
   });
 });

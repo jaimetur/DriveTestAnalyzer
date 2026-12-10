@@ -1,7 +1,9 @@
 """Thin webhooks of the Integration API v1: each client with a webhook URL is told of the events of its hand-offs
 (``handoff.created``, ``handoff.updated``, ``handoff.cancelled``) with a small JSON body; the tool reads the hand-off
-with GET. The body is signed with the secret of the client (HMAC-SHA256, header ``X-DTA-Signature: sha256=<hex>``)
-and each delivery carries its cursor (``X-DTA-Delivery``): at least once, the same cursor for a repeat.
+with GET. Each delivery is signed with the secret of the client: ``X-DTA-Signature: sha256=<hex>``, the HMAC-SHA256
+of ``<X-DTA-Timestamp>.<raw body>``, so that a captured request cannot be sent again later (the tool refuses a
+timestamp more than 5 minutes away). Each carries the cursor of its event (``X-DTA-Delivery``): at least once, the
+same cursor for a repeat.
 
 A thread of the portal delivers every DELIVERY_SECONDS; a client that does not answer 2xx is tried again at the next
 passes, waiting longer each time (up to MAX_BACKOFF_SECONDS), from the same event.
@@ -33,8 +35,23 @@ _thread: Thread | None = None
 _backoff: dict[str, tuple[int, float]] = {}
 
 
-def signature(secret: str, body: bytes) -> str:
-    return 'sha256=' + hmac.new(secret.encode('utf-8'), body, hashlib.sha256).hexdigest()
+# How far the timestamp of a delivery may be from the clock of the tool.
+TOLERANCE_SECONDS = 300
+
+
+def signature(secret: str, timestamp: str, body: bytes) -> str:
+    """``sha256=<hex>``: the HMAC-SHA256 of ``timestamp + "." + body`` with the secret of the client."""
+    return 'sha256=' + hmac.new(secret.encode('utf-8'), timestamp.encode('ascii') + b'.' + body, hashlib.sha256).hexdigest()
+
+
+def verify(secret: str, headers: dict[str, str], body: bytes, now: float | None = None) -> bool:
+    """What a tool does with a delivery (the reference of the Help): the signature matches, in constant time, and the
+    timestamp is within TOLERANCE_SECONDS."""
+    found = {key.lower(): value for key, value in headers.items()}
+    timestamp = found.get('x-dta-timestamp', '')
+    if not timestamp.isdigit() or abs((now or time.time()) - int(timestamp)) > TOLERANCE_SECONDS:
+        return False
+    return hmac.compare_digest(signature(secret, timestamp, body), found.get('x-dta-signature', ''))
 
 
 def _post(url: str, body: bytes, headers: dict[str, str]) -> int:
@@ -69,9 +86,11 @@ def deliver_once(repository: Any, config_dir: Path, log: Callable[[str, str, dic
         for event in events:
             body = json.dumps({'event': event['event'], 'id': event['id'], 'chain_id': event['chain_id'],
                                'tool': event['tool'], 'created_at': event['created_at']}, separators=(',', ':')).encode()
+            timestamp = str(int(time.time()))
             try:
-                status = _post(client['webhook_url'], body, {'X-DTA-Signature': signature(secret, body),
-                                                             'X-DTA-Event': event['event'], 'X-DTA-Delivery': event['cursor']})
+                status = _post(client['webhook_url'], body, {
+                    'X-DTA-Event': event['event'], 'X-DTA-Delivery': event['cursor'], 'X-DTA-Timestamp': timestamp,
+                    'X-DTA-Signature': signature(secret, timestamp, body)})
             except (OSError, ValueError) as exc:
                 status, error = 0, str(exc)
             else:
