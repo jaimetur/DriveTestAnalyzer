@@ -195,3 +195,20 @@ def test_network_insights_reads_the_carriers_of_the_tests():
     assert nr['nodes'] == 1 and nr['mean_carriers'] == 2 and nr['cells'] == 3
     assert [band['band'] for band in nr['bands']] == ['n28', 'n78'] or [band['band'] for band in nr['bands']] == ['n78', 'n28']
     assert ni.carrier_aggregation(samples.assign(ca_total_bandwidth=math.nan, ca_carriers=math.nan), samples['operator'], ['EE']) is None
+
+
+def test_the_preview_of_a_field_reading_ca_fields_says_how_many_rows_have_them(client, tmp_path):
+    cdr = add_data_cdr(tmp_path)
+    add_appendix(tmp_path, 'Q3 CA Appendix', appendix_rows())
+    assert ca_appendix.fill_dataset(core.repository, cdr, 'data') == 2
+    response = client.post('/login', data={'username': 'admin', 'password': 'admin123'}, follow_redirects=False)
+    assert response.status_code == 303
+    field = {'name': 'Wide CA', 'sources': ['cdr-data'], 'default': '', 'default_from': '', 'expression': '',
+             'rules': [{'when': '[CA_Main_Total_Bandwidth_DL] > 50', 'value': 'Wide'}]}
+
+    tried = client.post('/api/workspace/auto-calculated-fields/preview', json={'field': field}).json()
+
+    # 2 of the 3 tests of the CDR are in the CA Appendix: the other one has its CA_ fields empty.
+    assert tried['sources']['cdr-data']['ca_coverage'] == {'rows': 2, 'total_rows': 3, 'cdrs': 1, 'total_cdrs': 1}
+    plain = {**field, 'rules': [{'when': '[Operator] = EE', 'value': 'Wide'}]}
+    assert 'ca_coverage' not in client.post('/api/workspace/auto-calculated-fields/preview', json={'field': plain}).json()['sources']['cdr-data']

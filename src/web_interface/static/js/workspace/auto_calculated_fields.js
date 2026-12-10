@@ -767,6 +767,15 @@
           ? (result.rows < result.total_rows ? `${number.format(result.rows)} of ${number.format(result.total_rows)} rows tried` : `${number.format(result.rows)} rows`)
           : 'No ready CDRs'));
         card.append(cardHead);
+        const ca = result.ca_coverage;
+        if (ca && ca.total_rows && ca.rows < ca.total_rows) {
+          // The field reads CA Appendix fields: the rows of the CDRs without a CA Appendix have them empty.
+          const note = el('p', 'acf-message is-warning acf-ca-coverage');
+          note.append(el('strong', '', 'CA Appendix: '), document.createTextNode(ca.rows
+            ? `${number.format(ca.rows)} of ${number.format(ca.total_rows)} rows (${percent(ca.rows, ca.total_rows)}, ${number.format(ca.cdrs)} of ${number.format(ca.total_cdrs)} CDRs) are tests of a CA Appendix. The other rows have their CA_ fields empty.`
+            : `none of the ${number.format(ca.total_rows)} rows is a test of a CA Appendix: their CA_ fields are empty.`));
+          card.append(note);
+        }
         if (result.rows) {
           const bars = el('ul', 'acf-bars');
           result.values.slice(0, 12).forEach((item) => {

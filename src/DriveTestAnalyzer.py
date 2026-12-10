@@ -32515,11 +32515,18 @@ async def preview_auto_calculated_field(request: Request, user: SessionUser = De
                     earlier = by_key.pop(_normalise_catalogue_dimension_name(field), None)
                     if earlier is not None:
                         pending.append(earlier)
+            from src.modules.cdr import ca_appendix
+
+            reads_ca = any(ca_appendix.is_ca_field(field) for field in needed)
             sources: dict[str, Any] = {}
             for source in definition.sources:
-                frame, total = auto_field_sample_rows(source.removeprefix('cdr-'), needed)
+                kind = source.removeprefix('cdr-')
+                frame, total = auto_field_sample_rows(kind, needed)
                 sources[source] = {**calculated_dimension_preview(frame, dimensions[:index + 1], definition.name, source),
                                    'total_rows': total}
+                if reads_ca:
+                    # The rows of the CDRs without a CA Appendix have their CA fields empty: say how many.
+                    sources[source]['ca_coverage'] = ca_appendix.coverage(repository, _auto_field_ready_cdrs(kind))
             return {**_auto_field_public(checked), 'sources': sources}
 
         result = await run_in_threadpool(tried)

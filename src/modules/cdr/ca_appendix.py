@@ -745,6 +745,19 @@ def matched_by_appendix(repository: Any) -> dict[str, Any]:
     return {'cdrs': cdrs, 'tests': sum(item['matched'] for item in cdrs)}
 
 
+def coverage(repository: Any, datasets: Iterable[Any]) -> dict[str, int]:
+    """How many rows of these CDRs are tests of a CA Appendix (they have CA fields) and in how many of the CDRs: the
+    other rows have their CA fields empty."""
+    ensure_table(repository)
+    datasets = list(datasets)
+    with repository.connection() as connection:
+        matched = {int(row['dataset_id']): int(row['matched'] or 0)
+                   for row in connection.execute(f'SELECT dataset_id, matched FROM {FILLS_TABLE}').fetchall()}
+    counts = [min(matched.get(int(row['id']), 0), int(row['row_count'] or 0)) for row in datasets]
+    return {'rows': sum(counts), 'total_rows': sum(int(row['row_count'] or 0) for row in datasets),
+            'cdrs': sum(1 for count in counts if count > 0), 'total_cdrs': len(datasets)}
+
+
 # -- the background job ----------------------------------------------------------------------------
 _jobs: dict[str, dict[str, Any]] = {}
 # The CDRs that could not be filled, until the application restarts.

@@ -238,6 +238,7 @@ The fields are listed on the left in the order they are worked out: a field can 
 - **When no rule gives a value:** the rows stay empty, take a fixed value, or keep the value of another field (and, where it is empty, a fixed value or nothing).
 - **Checks while editing:** an error keeps **Save** disabled and says what to change: an unreadable condition or formula, a field reading itself or one below it, a name the CDRs already have, or a name the application keeps in the CDR tables (`NR_Mode`, the NR Mode of the CDR of each row, `Operator`, `Campaign`…). A warning names the CDR types that lack a field a condition reads: there those conditions are skipped.
 - **Result on the CDRs** tries the unsaved field on up to 150,000 rows of each CDR type (every n-th row of each CDR): the rows of each value with their share, the rows each rule takes, and the rows no rule takes, with what they get and their values in each field the rules read (why no rule takes them, such as calls whose result is `Dropped`).
+- **CA Appendix fields:** a field reading `CA_` fields also shows how many rows are tests of a CA Appendix; the rows of CDRs without one (other quarters, London…) have their `CA_` fields empty.
 
 | Operator | Meaning | Example |
 |---|---|---|
