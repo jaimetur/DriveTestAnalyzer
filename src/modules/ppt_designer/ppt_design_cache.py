@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any, Callable
 from uuid import uuid4
 
-from src.modules.core import workspace_cache
+from src.modules.core import workspace_cache, workspace_store
 
 MODULE_FOLDER = workspace_cache.PPT_DESIGNER
 # The cache folder, relative to the workspace folder.
@@ -264,7 +264,7 @@ def move_database_rows(database_path: str | Path, preparation_name: Callable[[di
     """Move what earlier versions kept in the workspace database to the cache folder and drop their tables.
     ``preparation_name`` gives the key of a preparation (None leaves it out). Returns what was moved."""
     moved = {'charts': 0, 'preparations': 0, 'bytes': 0}
-    with closing(sqlite3.connect(database_path, timeout=30)) as connection:
+    with closing(workspace_store.connect(database_path, timeout=30)) as connection:
         tables = {row[0] for row in connection.execute(
             f"SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ({', '.join('?' for _ in DATABASE_TABLES)})",
             DATABASE_TABLES,

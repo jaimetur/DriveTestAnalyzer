@@ -11,6 +11,8 @@ import pytest
 from src.modules.core.repository import Repository
 from src.modules.core.workspaces import WorkspaceRegistry
 import src.DriveTestAnalyzer as app_module
+from contextlib import closing
+from src.modules.core import workspace_store
 
 
 def test_new_workspaces_have_empty_independent_template_libraries(tmp_path):
@@ -338,7 +340,7 @@ def test_workspace_duplicate_optionally_copies_generated_designs_and_reports(tmp
     chart = source.output_dir / 'reports' / 'reports-charts-old' / '20260910-120000' / 'chart-1.png'
     chart.parent.mkdir(parents=True, exist_ok=True)
     chart.write_bytes(b'chart')
-    with sqlite3.connect(source.database_path) as connection:
+    with closing(workspace_store.connect(source.database_path)) as connection, connection:
         connection.execute('CREATE TABLE IF NOT EXISTS design_ppt_jobs (id INTEGER PRIMARY KEY, output_path TEXT NOT NULL)')
         connection.execute('INSERT INTO design_ppt_jobs (output_path) VALUES (?)', (str(design),))
 
@@ -346,14 +348,14 @@ def test_workspace_duplicate_optionally_copies_generated_designs_and_reports(tmp
     copied_design = copied.output_dir / 'reports' / 'ppt-designs' / '20260910_120000 - Design' / 'design.pptx'
     assert copied_design.read_bytes() == b'design'
     assert (copied.output_dir / 'reports' / 'reports-charts-old' / '20260910-120000' / 'chart-1.png').read_bytes() == b'chart'
-    with sqlite3.connect(copied.database_path) as connection:
+    with closing(workspace_store.connect(copied.database_path)) as connection, connection:
         copied_path = connection.execute('SELECT output_path FROM design_ppt_jobs').fetchone()[0]
     assert copied_path == str(copied_design)
 
     without_outputs = registry.duplicate(source.id)
     assert not (without_outputs.output_dir / 'reports' / 'ppt-designs').exists()
     assert not (without_outputs.output_dir / 'reports' / 'reports-charts-old').exists()
-    with sqlite3.connect(without_outputs.database_path) as connection:
+    with closing(workspace_store.connect(without_outputs.database_path)) as connection, connection:
         assert connection.execute('SELECT COUNT(*) FROM design_ppt_jobs').fetchone()[0] == 0
 
 

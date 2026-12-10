@@ -167,7 +167,9 @@ def test_super_admins_clean_up_the_large_attachments_of_finished_tickets(client)
     found = client.get('/api/tickets/attachments/cleanup', params={'larger_than_mb': '1.5', 'statuses': ['resolved', 'closed']}).json()
     assert [(item['file_name'], item['ticket_id'], item['status_label']) for item in found['attachments']] == [
         ('resolved.zip', tickets['resolved'], 'Resolved'), ('closed.zip', tickets['closed'], 'Closed'), ('log.txt', tickets['closed'], 'Closed')]
-    assert (found['count'], found['bytes'], found['total_count']) == (3, 16 * mb, 9) and found['database_bytes'] > 16 * mb
+    # (PostgreSQL keeps the attachments compressed: its database may be smaller than the files.)
+    assert (found['count'], found['bytes'], found['total_count']) == (3, 16 * mb, 9) and found['database_bytes'] > (
+        0 if core.repository.control_state_in_postgresql() else 16 * mb)
     assert client.get('/api/tickets/attachments/cleanup', params={'larger_than_mb': '2', 'statuses': ['rejected', 'closed']}).json()['count'] == 1
     assert client.get('/api/tickets/attachments/cleanup', params={'larger_than_mb': 'ten'}).status_code == 400
     assert client.get('/api/tickets/attachments/cleanup', params={'larger_than_mb': '1'}).json()['attachments'] == []
@@ -178,8 +180,10 @@ def test_super_admins_clean_up_the_large_attachments_of_finished_tickets(client)
     open_zip = get_ticket(core.repository, tickets['in_progress'])['attachments'][-1]['id']
     ids = [item['id'] for item in found['attachments'] if item['file_name'] != 'log.txt'] + [open_zip]
     cleaned = client.post('/api/tickets/attachments/cleanup', data={'larger_than_mb': '1.5', 'statuses': ['resolved', 'closed'], 'ids': ids}).json()
-    assert (cleaned['deleted'], cleaned['bytes'], cleaned['compacted']) == (2, 14 * mb, True)
-    assert cleaned['database_after'] < cleaned['database_before'] - 10 * mb
+    # (PostgreSQL gives the space back on its own, with its autovacuum: nothing is compacted by hand there.)
+    in_postgresql = core.repository.control_state_in_postgresql()
+    assert (cleaned['deleted'], cleaned['bytes'], cleaned['compacted']) == (2, 14 * mb, not in_postgresql)
+    assert in_postgresql or cleaned['database_after'] < cleaned['database_before'] - 10 * mb
     assert [item['file_name'] for item in get_ticket(core.repository, tickets['resolved'])['attachments']] == ['screen.png']
     assert [item['file_name'] for item in get_ticket(core.repository, tickets['closed'])['comments'][-1]['attachments']] == ['log.txt']
     assert len(get_ticket(core.repository, tickets['in_progress'])['attachments']) == 2

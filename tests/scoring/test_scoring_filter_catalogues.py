@@ -11,6 +11,7 @@ import src.DriveTestAnalyzer as app_module
 from src.modules.scoring import saved_scorings
 from src.modules.core.repository import Repository
 from tests.scoring.test_scoring_api import scoring_api
+from tests.support.workspace_databases import copy_to_file
 
 
 def test_scoring_page_reports_incomplete_catalogues_without_backfilling(scoring_api, monkeypatch):
@@ -86,8 +87,7 @@ def test_operator_catalogue_replacement_preserves_unspecified_values_and_databas
         context_filters={'City': ['York']},
     )
     destination = tmp_path / 'restored.db'
-    with sqlite3.connect(repository.db_path) as source, sqlite3.connect(destination) as target:
-        source.backup(target)
+    copy_to_file(repository.db_path, destination)
     restored = Repository(destination)
     restored.initialize()
     assert restored.cdr_catalogues_by_dataset([dataset_id])[dataset_id] == catalogue

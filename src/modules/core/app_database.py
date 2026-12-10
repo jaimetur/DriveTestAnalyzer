@@ -17,13 +17,14 @@ import logging
 import os
 import time
 from contextlib import contextmanager
-from threading import Lock
+from threading import Lock, Thread, get_ident
 from typing import Any, Iterator
 
 DATABASE_URL_ENV = 'DATABASE_URL'
 # Connections of each process (the web and each worker process have a pool of their own).
 POOL_MIN_SIZE = 1
-POOL_MAX_SIZE = 20
+# (With the workspaces in PostgreSQL every request and background job holds one while it works: DTA_DATABASE_POOL_MAX.)
+POOL_MAX_SIZE = max(4, int(os.environ.get('DTA_DATABASE_POOL_MAX') or 40))
 # How long a request waits for a free connection, and for the database to answer a check.
 POOL_TIMEOUT_SECONDS = 10.0
 CHECK_TIMEOUT_SECONDS = 3
@@ -51,6 +52,98 @@ def _conninfo() -> str:
     return os.environ.get(DATABASE_URL_ENV, '').strip()
 
 
+def _reset_connection(connection: Any) -> None:
+    """A connection given back to the pool: without the settings of whoever used it, and its TEMP tables when it made
+    some (DISCARD ALL each time cost a few milliseconds a use, and pages use connections hundreds of times)."""
+    connection.autocommit = True
+    try:
+        connection.isolation_level = None
+        made_temp = getattr(connection, '_dta_temporary', True)
+        connection.execute('RESET ALL; DISCARD TEMP' if made_temp else 'RESET ALL')
+        connection._dta_temporary = False
+        connection._dta_session_schema = None
+    finally:
+        connection.autocommit = False
+
+
+# A connection given back by a thread waits a moment for the next use of that thread with the same key (the schema it
+# set), so that a burst of uses (a page opens hundreds) takes one connection: no new settings, no reset between them.
+LINGER_SECONDS = 0.25
+_lingering: dict[tuple[int, str], tuple[Any, float]] = {}
+_lingering_guard = Lock()
+_janitor: Thread | None = None
+
+
+def _idle(connection: Any) -> bool:
+    from psycopg.pq import TransactionStatus
+    return not connection.closed and connection.info.transaction_status == TransactionStatus.IDLE
+
+
+def _put_back(connection: Any) -> None:
+    try:
+        pool().putconn(connection)
+    except Exception:  # noqa: BLE001 - a connection the pool no longer wants is closed by it
+        LOGGER.debug('A lingering connection could not go back to the pool.', exc_info=True)
+
+
+def _sweep() -> None:
+    """Give back the connections that waited longer than LINGER_SECONDS."""
+    while True:
+        time.sleep(LINGER_SECONDS / 2)
+        now = time.monotonic()
+        with _lingering_guard:
+            expired = [key for key, (_connection, since) in _lingering.items() if now - since >= LINGER_SECONDS]
+            connections = [_lingering.pop(key)[0] for key in expired]
+        for connection in connections:
+            _put_back(connection)
+
+
+def forget_lingering(key: str) -> None:
+    """Give back at once the connections kept for ``key`` (their schema was dropped or replaced)."""
+    with _lingering_guard:
+        connections = [_lingering.pop(ident)[0] for ident in [ident for ident in _lingering if ident[1] == key]]
+    for connection in connections:
+        _put_back(connection)
+
+
+@contextmanager
+def session(key: str, timeout: float = POOL_TIMEOUT_SECONDS) -> Iterator[Any]:
+    """A connection of the pool for a block, kept a moment afterwards for the next block of this thread with the same
+    ``key`` (see LINGER_SECONDS): idle, with the session that block left (the schema it set, never a TEMP table)."""
+    global _janitor
+    ident = (get_ident(), key)
+    with _lingering_guard:
+        held = _lingering.pop(ident, None)
+    connection = held[0] if held is not None else None
+    if connection is not None and not _idle(connection):
+        _put_back(connection)
+        connection = None
+    if connection is None:
+        connection = pool().getconn(timeout=timeout)
+    finished = False
+    try:
+        yield connection
+        finished = True
+    finally:
+        if finished and _idle(connection) and not getattr(connection, '_dta_temporary', False) \
+                and len(_lingering) < POOL_MAX_SIZE // 2:
+            with _lingering_guard:
+                previous = _lingering.pop(ident, None)
+                _lingering[ident] = (connection, time.monotonic())
+                if _janitor is None or not _janitor.is_alive():
+                    _janitor = Thread(target=_sweep, daemon=True, name='postgresql-lingering-connections')
+                    _janitor.start()
+            if previous is not None:
+                _put_back(previous[0])
+        else:
+            if not _idle(connection):
+                try:
+                    connection.rollback()
+                except Exception:  # noqa: BLE001 - the pool discards a broken connection
+                    pass
+            _put_back(connection)
+
+
 def pool() -> Any:
     """The pool of connections of this process (opened on first use)."""
     global _pool
@@ -61,7 +154,11 @@ def pool() -> Any:
             from psycopg_pool import ConnectionPool
             _pool = ConnectionPool(_conninfo(), min_size=POOL_MIN_SIZE, max_size=POOL_MAX_SIZE, timeout=POOL_TIMEOUT_SECONDS,
                                    name='drivetest-analyzer', open=True,
-                                   kwargs={'application_name': f'drivetest-analyzer-{os.getpid()}'})
+                                   # (No server-side prepared statements: their plans would name tables a schema made
+                                   # again since, and the statements of the portable connections carry their values.)
+                                   kwargs={'application_name': f'drivetest-analyzer-{os.getpid()}', 'prepare_threshold': None},
+                                   # (TEMP tables of one request never reach the next one that takes the connection.)
+                                   reset=_reset_connection)
         return _pool
 
 

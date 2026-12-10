@@ -255,8 +255,15 @@ def test_the_imported_data_of_chosen_days_is_deleted_and_imported_again(client, 
     def state():
         with core.repository.connection() as connection:
             results = {row[0] for row in connection.execute('SELECT original_join_id FROM nq_rca_results')}
-        with delivery.open(encoding='utf-8') as handle:
-            layer3 = {row['JoinID'] for row in csv.DictReader(handle)}
+        if delivery.is_file():
+            with delivery.open(encoding='utf-8') as handle:
+                layer3 = {row['JoinID'] for row in csv.DictReader(handle)}
+        else:
+            # (Its processing removes the delivery once it has run, with PostgreSQL in its queue: the store of every day
+            # imported holds the same rows.)
+            import duckdb
+            store = importer.layer3_store(Path(workspace.input_dir)).as_posix().replace("'", "''")
+            layer3 = {row[0] for row in duckdb.connect().execute(f"SELECT JoinID FROM read_parquet('{store}')").fetchall()}
         return results, layer3
 
     assert state() == ({'0xAA01', '0xAA02', '0xCC01'}, {'0xAA01', '0xAA02', '0xCC01'})

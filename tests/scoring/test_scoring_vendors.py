@@ -14,6 +14,7 @@ from src.modules.scoring.scoring_vendors import normalize_scoring_vendor_result,
 from src.modules.scoring.scoring_views import build_scoring_views, scoring_coverage_notes
 from tests.support.scoring_fixtures import scoring_configuration
 from tests.scoring.test_scoring_api import scoring_api
+from tests.support.workspace_databases import opened
 
 
 def _presentation_text(presentation: Presentation) -> str:
@@ -254,7 +255,7 @@ def test_vendor_filter_selects_all_matching_operator_prefixes_and_outputs_legacy
         row['vendor'] = vendor
     saved['charts'][0]['vendor'] = 'EE'
     saved['gap'][0]['vendor'] = 'O2'
-    with sqlite3.connect(repository.db_path) as connection:
+    with opened(repository.db_path) as connection:
         connection.execute(
             'UPDATE saved_scorings SET result_json = ? WHERE id = ?',
             (json.dumps(saved, ensure_ascii=False), job['id']),
@@ -319,7 +320,7 @@ def test_legacy_all_vendor_baseline_warning_is_refreshed_for_api_and_ppt(scoring
         row['vendor'] = 'Ericsson'
     legacy_warning = 'Baseline EE is unavailable for one or more comparison groups.'
     saved['warnings'] = [legacy_warning]
-    with sqlite3.connect(repository.db_path) as connection:
+    with opened(repository.db_path) as connection:
         connection.execute(
             'UPDATE saved_scorings SET result_json = ? WHERE id = ?',
             (json.dumps(saved, ensure_ascii=False), job['id']),

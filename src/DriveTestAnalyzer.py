@@ -80,7 +80,7 @@ from src.modules.core.task_processes import (
 )
 from src.modules.cdr import cdr_store
 from src.modules.ppt_designer import design_slides, ppt_design_cache
-from src.modules.core import demo_mode as demo_mode_module, idle_work, notifications, workspace_cache
+from src.modules.core import control_store, demo_mode as demo_mode_module, idle_work, notifications, workspace_cache, workspace_store
 from src.modules.core.auth import AttemptLimiter, SessionUser, password_needs_rehash, verify_password
 from src.modules.mapping.workspace_countries import country_options
 from src.modules.mapping.operator_roles import (
@@ -3073,10 +3073,7 @@ def activate_workspace(workspace_id: str, *, initialize: bool = True) -> Workspa
     with WORKSPACE_ACTIVATION_LOCK:
         workspace = workspace_registry.mark_opened(workspace_id)
         database_path = workspace.database_path.resolve()
-        try:
-            database_inode = database_path.stat().st_ino
-        except OSError:
-            database_inode = None
+        database_inode = workspace_store.generation(database_path)
         database_key = (str(database_path), database_inode)
         already_active = (
             active_workspace is not None
@@ -3140,10 +3137,7 @@ def activate_workspace(workspace_id: str, *, initialize: bool = True) -> Workspa
                 queue_cdr_store(repository)
                 # The TMA fields a restart left unwritten in its CDRs go on at once, not only once the users are gone.
                 Thread(target=_resume_tma_logs_fill, args=(repository,), daemon=True, name='tma-logs-fill-resume').start()
-                try:
-                    initialized_inode = database_path.stat().st_ino
-                except OSError:
-                    initialized_inode = None
+                initialized_inode = workspace_store.generation(database_path)
                 INITIALIZED_WORKSPACE_DATABASES.add((str(database_path), initialized_inode))
             clear_outdated_workspace_caches(workspace)
             migration_marker = workspace.slides_templates_dir / '.migrate-library'
@@ -3217,7 +3211,7 @@ def _move_cdr_rows_to_copies(workspace: Workspace) -> None:
             repository.try_add_log('system', 'cdr_store_tables_emptied', json.dumps(moved))
         compacted = cdr_store.compact_database(repository, lambda: _startup_step(
             f'Compacting the database of workspace "{workspace.name}" '
-            f'({format_workspace_size(_file_size(workspace.database_path))}), which can take a few minutes…'))
+            f'({format_workspace_size(workspace_store.database_size(workspace.database_path))}), which can take a few minutes…'))
         if compacted:
             repository.try_add_log('system', 'workspace_database_compacted', json.dumps(
                 {key: (format_workspace_size(value) if key != 'skipped' else value) for key, value in compacted.items()}))
@@ -3635,7 +3629,7 @@ def _record_application_start(details: dict[str, Any], *, skip_workspace_id: str
     database only gets the event (it is upgraded when opened), and one that is busy or being duplicated is skipped."""
     payload = json.dumps(details)
     for workspace in workspace_registry.list():
-        if workspace.id == skip_workspace_id or workspace.status != 'ready' or not workspace.database_path.is_file():
+        if workspace.id == skip_workspace_id or workspace.status != 'ready' or not workspace_store.exists(workspace.database_path):
             continue
         try:
             Repository(workspace.database_path, repository.global_db_path, workspace_registry.registry_path).try_add_log(
@@ -3644,12 +3638,71 @@ def _record_application_start(details: dict[str, Any], *, skip_workspace_id: str
             print(f'Unable to record the application start in workspace "{workspace.name}": {exc}', file=sys.stderr, flush=True)
 
 
+WORKSPACE_MOVES: list[dict[str, Any]] = []
+
+
+def _move_workspaces_to_postgresql() -> None:
+    """Move each registered workspace still in its SQLite file into its PostgreSQL schema (see workspace_store); one
+    that cannot move stays in its file and says why in App Events."""
+    from src.modules.core import workspace_store
+    if not workspace_store.wanted():
+        return
+    # The registry of the workspaces first: it says which workspaces there are.
+    try:
+        moved = workspace_registry.move_to_postgresql()
+        if moved:
+            logger.info('The workspace registry moved to PostgreSQL: %s', moved)
+            active = workspace_registry.get(workspace_registry.active_id() or '') if workspace_registry.active_id() else None
+            if active is not None:
+                WORKSPACE_MOVES.append({'workspace': 'Workspace registry', 'database_path': str(active.database_path), **moved})
+    except Exception:  # noqa: BLE001 - nothing was moved (one transaction): the registry stays in its file
+        logger.exception('The workspace registry could not be moved to PostgreSQL; it stays in its file.')
+    for workspace in workspace_registry.list():
+        if workspace_store.in_postgresql(workspace.database_path) or not Path(workspace.database_path).is_file():
+            continue
+        STARTUP_STATUS['message'] = f'Moving workspace "{workspace.name}" to PostgreSQL…'
+        STARTUP_STATUS['note'] = 'Once per workspace: its tables are copied and checked one by one, which can take minutes.'
+        try:
+            # Its file is brought up to date first, as opening it does (the upgrades of earlier versions run on SQLite):
+            # what moves is the database this version reads.
+            from src.modules.ppt_designer.ppt_naming import migrate_workspace_database
+            migrate_workspace_database(workspace.database_path)
+            Repository(workspace.database_path, global_db_path=repository.global_db_path,
+                       workspace_registry_db_path=workspace_registry.registry_path).initialize()
+            migrate_output_layout(workspace.output_dir, workspace.database_path)
+            moved = workspace_store.move_from_sqlite(workspace.database_path, workspace.uid)
+            if moved:
+                WORKSPACE_MOVES.append({'workspace': workspace.name, 'database_path': str(workspace.database_path), **moved})
+        except Exception as exc:  # noqa: BLE001 - nothing was moved (one transaction): the workspace stays in its file
+            logger.exception('Workspace %s could not be moved to PostgreSQL; it stays in its file.', workspace.name)
+            WORKSPACE_MOVES.append({'workspace': workspace.name, 'database_path': str(workspace.database_path),
+                                    'error': f'{type(exc).__name__}: {exc}'[:500]})
+    STARTUP_STATUS['note'] = ''
+
+
+def _record_workspace_moves() -> None:
+    """Say in the App Events of each workspace that it moved to PostgreSQL (tables, rows, seconds; never their
+    content), or why it could not."""
+    while WORKSPACE_MOVES:
+        move = WORKSPACE_MOVES.pop(0)
+        try:
+            target = Repository(Path(move['database_path']), global_db_path=repository.global_db_path,
+                                workspace_registry_db_path=workspace_registry.registry_path)
+            target.add_log('system', 'workspace_moved_to_postgresql' if 'error' not in move else 'workspace_move_failed',
+                           json.dumps(move, default=str))
+        except Exception:  # noqa: BLE001 - the server log has the move
+            logger.exception('The move of workspace %s could not be recorded in App Events.', move.get('workspace'))
+
+
 def _prepare_active_workspace(started_at: float) -> None:
     """Open the active workspace, upgrading its database if needed, recover interrupted jobs and record the start in
     every workspace."""
     start_details: dict[str, Any] | None = None
     active_name = active_id = ''
     try:
+        # With PostgreSQL and DTA_WORKSPACES_IN_POSTGRESQL, each workspace still in its file moves into its schema first
+        # (once; checked table by table; see workspace_store), before anything opens it.
+        _move_workspaces_to_postgresql()
         if (workspace_id := workspace_registry.active_id()):
             workspace = workspace_registry.get(workspace_id)
             name = workspace.name if workspace else workspace_id
@@ -3683,6 +3736,7 @@ def _prepare_active_workspace(started_at: float) -> None:
     finally:
         STARTUP_STATUS['message'] = 'Ready.'
         STARTUP_READY.set()
+    _record_workspace_moves()
     # The presentations of the Help, generated in the background when one is missing or they changed.
     from src.modules.help.presentations import generate_at_startup
     generate_at_startup(sys.modules[__name__])
@@ -4052,7 +4106,8 @@ async def wait_for_startup(request: Request, call_next):
     # how long they waited for their handler.)
     request.scope['received_at'] = monotonic()
     path = request.url.path
-    if STARTUP_READY.is_set() or path.startswith('/static/') or path == '/favicon.ico':
+    # (/healthz answers while the workspace is prepared, which can take minutes: the process is alive.)
+    if STARTUP_READY.is_set() or path.startswith('/static/') or path in ('/favicon.ico', '/healthz'):
         return await call_next(request)
     if path == '/api/startup-status':
         return JSONResponse({'ready': False, 'message': STARTUP_STATUS['message'], 'note': STARTUP_STATUS['note']},
@@ -8294,33 +8349,44 @@ def _archive_database(
     not restart), before the snapshot is archived with ``progress_callback``. With ``copies_prefix`` (a workspace
     database), the columnar copies of its CDRs that the snapshot takes with it go under that folder, as they were when
     the snapshot was made."""
-    if not database_path.exists():
+    if not workspace_store.exists(database_path):
         return
     with tempfile.TemporaryDirectory(prefix='drivetest-analyzer-export-', dir=scratch_dir) as temporary_dir:
         snapshot = Path(temporary_dir) / 'snapshot.db'
         # (Its App Events still in the PostgreSQL inbox go with it, see app_event_inbox.)
         from src.modules.core import app_event_inbox, control_store
         app_event_inbox.flush(database_path)
-        if control_store.marker_path(Path(database_path)).is_file() and control_store.active():
+        # (Only the application database: the marker of a workspace in PostgreSQL has the same name beside its file.)
+        if (Path(database_path).resolve() == Path(repository.global_db_path).resolve()
+                and control_store.marker_path(Path(database_path)).is_file() and control_store.active()):
             # The control state lives in PostgreSQL: the package takes the application.db written from it.
             database_path = control_store.sqlite_snapshot(Path(temporary_dir) / 'application.db')
         with cdr_store.steady_copies(database_path) if copies_prefix else nullcontext():
-            with closing(sqlite3.connect(database_path)) as source, source:
-                page_count = int(source.execute('PRAGMA page_count').fetchone()[0])
-                free_pages = int(source.execute('PRAGMA freelist_count').fetchone()[0])
-                # VACUUM INTO creates a consistent, compact copy.  It is much faster
-                # overall for workspace databases whose deleted rows otherwise add
-                # several unused GB to both the snapshot and ZIP operation.
-                if page_count and free_pages / page_count >= 0.10:
-                    source.execute('VACUUM INTO ?', (str(snapshot),))
-                else:
-                    with closing(sqlite3.connect(snapshot)) as target, target:
-                        source.backup(target)
-            if snapshot_callback:
-                snapshot_callback(_file_size(database_path))
-            if copies_prefix:
-                for path, name in cdr_store.snapshot_copies(snapshot, database_path):
-                    _archive_file(archive, path, f'{copies_prefix}/{name}', progress_callback, cancel_callback)
+            if workspace_store.in_postgresql(database_path):
+                # The workspace lives in PostgreSQL: the package takes the file SQLite would hold, written from its schema.
+                workspace_store.sqlite_snapshot(database_path, snapshot)
+                if snapshot_callback:
+                    snapshot_callback(_file_size(snapshot))
+                if copies_prefix:
+                    for path, name in cdr_store.snapshot_copies(snapshot, database_path):
+                        _archive_file(archive, path, f'{copies_prefix}/{name}', progress_callback, cancel_callback)
+            else:
+                with closing(sqlite3.connect(database_path)) as source, source:
+                    page_count = int(source.execute('PRAGMA page_count').fetchone()[0])
+                    free_pages = int(source.execute('PRAGMA freelist_count').fetchone()[0])
+                    # VACUUM INTO creates a consistent, compact copy.  It is much faster
+                    # overall for workspace databases whose deleted rows otherwise add
+                    # several unused GB to both the snapshot and ZIP operation.
+                    if page_count and free_pages / page_count >= 0.10:
+                        source.execute('VACUUM INTO ?', (str(snapshot),))
+                    else:
+                        with closing(sqlite3.connect(snapshot)) as target, target:
+                            source.backup(target)
+                if snapshot_callback:
+                    snapshot_callback(_file_size(database_path))
+                if copies_prefix:
+                    for path, name in cdr_store.snapshot_copies(snapshot, database_path):
+                        _archive_file(archive, path, f'{copies_prefix}/{name}', progress_callback, cancel_callback)
         # The caches of a workspace (the preparations and chart models of its PPT Designs) never travel: emptied in the
         # snapshot, their pages overwritten with zeros so the archive does not grow with them.
         exclude_tables = (*exclude_tables, *WORKSPACE_CACHE_TABLES)
@@ -8693,7 +8759,7 @@ def create_recurring_database_backup(
     workspaces = [
         workspace for workspace in workspace_registry.list()
         if workspace.status == 'ready'
-        and workspace.database_path.is_file()
+        and workspace_store.exists(workspace.database_path)
         and (allowed_workspace_ids is None or workspace.id in allowed_workspace_ids)
     ]
     components = set(config['components'])
@@ -8726,7 +8792,7 @@ def create_recurring_database_backup(
             if path.is_file() and not path.name.endswith(('-wal', '-shm')):
                 total += path.stat().st_size
         return total
-    total_bytes = (repository.global_db_path.stat().st_size if 'app_database' in components and repository.global_db_path.exists() else 0)
+    total_bytes = (_application_database_size() if 'app_database' in components else 0)
     database_sizes = [total_bytes] if total_bytes else []
     users_access = _users_access_archive_payload() if 'users_access' in components else b''
     total_bytes += len(users_access)
@@ -8734,8 +8800,9 @@ def create_recurring_database_backup(
     total_bytes += sum(size for _, size, _ in ticket_center_files)
     for workspace in workspaces:
         if 'workspace_database' in components:
-            total_bytes += workspace.database_path.stat().st_size + _tree_size(cdr_store.store_root(workspace.database_path))
-            database_sizes.append(workspace.database_path.stat().st_size)
+            database_size = workspace_store.database_size(workspace.database_path)
+            total_bytes += database_size + _tree_size(cdr_store.store_root(workspace.database_path))
+            database_sizes.append(database_size)
         if 'report_templates' in components:
             template_repository = Repository(workspace.database_path, repository.global_db_path, workspace_registry.registry_path)
             template_repository.initialize()
@@ -9648,9 +9715,16 @@ def restore_database_backup(
                     payload = staging / f'{workspace.id}-database.sqlite'
                     with archive.open(database_member) as source, payload.open('wb') as target:
                         shutil.copyfileobj(source, target)
-                    for sidecar in (workspace.database_path, workspace.database_path.with_name(f'{workspace.database_path.name}-wal'), workspace.database_path.with_name(f'{workspace.database_path.name}-shm')):
-                        sidecar.unlink(missing_ok=True)
-                    shutil.copy2(payload, workspace.database_path)
+                    if workspace_store.in_postgresql(workspace.database_path):
+                        # A workspace in PostgreSQL: the database of the backup is loaded into its schema (in one transaction).
+                        workspace_store.load_sqlite(workspace.database_path, payload)
+                        cdr_store.forget_shadow_sets(workspace.database_path)
+                        from src.modules.core.repository import note_workspace_write
+                        note_workspace_write(workspace.database_path)
+                    else:
+                        for sidecar in (workspace.database_path, workspace.database_path.with_name(f'{workspace.database_path.name}-wal'), workspace.database_path.with_name(f'{workspace.database_path.name}-shm')):
+                            sidecar.unlink(missing_ok=True)
+                        shutil.copy2(payload, workspace.database_path)
                     # The columnar copies of its CDRs come with it (none in backups of earlier versions: they are made again).
                     copies_member = f'{prefix}{cdr_store.ARCHIVE_FOLDER}'
                     copies = None
@@ -11037,15 +11111,11 @@ _CURRENT_WORKSPACE_SCHEMA_LOCK = Lock()
 
 def _workspace_database_initialized_by_this_process(workspace: Workspace) -> bool:
     database_path = workspace.database_path.resolve()
-    try:
-        database_inode = database_path.stat().st_ino
-    except OSError:
-        database_inode = None
-    return (str(database_path), database_inode) in INITIALIZED_WORKSPACE_DATABASES
+    return (str(database_path), workspace_store.generation(database_path)) in INITIALIZED_WORKSPACE_DATABASES
 
 
 def _database_tables_and_columns(database_path: Path) -> dict[str, set[str]]:
-    with closing(sqlite3.connect(f'file:{database_path}?mode=ro', uri=True)) as connection:
+    with closing(workspace_store.connect(f'file:{database_path}?mode=ro', uri=True)) as connection:
         tables = [
             str(row[0]) for row in connection.execute(
                 "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
@@ -11075,7 +11145,7 @@ def workspace_database_is_outdated(workspace: Workspace) -> bool:
     A workspace not opened since an update keeps the layout of the version that
     last opened it until it is opened again or converted before an export.
     """
-    if _workspace_database_initialized_by_this_process(workspace) or not workspace.database_path.is_file():
+    if _workspace_database_initialized_by_this_process(workspace) or not workspace_store.exists(workspace.database_path):
         return False
     try:
         existing = _database_tables_and_columns(workspace.database_path)
@@ -11114,7 +11184,7 @@ def _archive_workspace(
         workspace_registry_db_path=workspace_registry.registry_path,
     )
     _upgrade_workspace_database_for_export(workspace, task_repository)
-    phase(f'copying its database ({format_workspace_size(_file_size(workspace.database_path))})')
+    phase(f'copying its database ({format_workspace_size(workspace_store.database_size(workspace.database_path))})')
     _archive_database(
         archive, workspace.database_path, f'{archive_prefix}/database.sqlite', scratch_dir, progress_callback,
         # The history of generated files travels without them too: the destination keeps it when it holds the files.
@@ -11260,7 +11330,8 @@ def _build_single_export_archive_file(
         workspace when deciding which database to export.
         """
         application_database = application_config_dir / 'application.db'
-        if not application_database.is_file():
+        # (Its control state may live in PostgreSQL, the file gone: _archive_database writes it from there.)
+        if not application_database.is_file() and not control_store.marker_path(application_database).is_file():
             raise FileNotFoundError('The application configuration database was not found.')
         # Transfer handshakes are local runtime state and must never be copied
         # into the destination as part of a configuration/full export.
@@ -11277,6 +11348,8 @@ def _build_single_export_archive_file(
                 or path == settings.slides_templates_dir
                 or not path.is_file()
                 or path.name.endswith(('-wal', '-shm'))
+                # (Where this server keeps its databases in PostgreSQL is its own: the markers never travel.)
+                or path.name.endswith(control_store.MARKER_SUFFIX)
                 # (The key of the secrets of this server never leaves it: see secret_store.)
                 or path.name in {SECRETS_KEY_FILE, SECRETS_KEY_FILE + '.tmp'}
             ):
@@ -11636,6 +11709,13 @@ def build_export_archive(target: str) -> tuple[bytes, str]:
         return destination.read_bytes(), filename
 
 
+def _application_database_size() -> int:
+    """The size of the application database: its file, or its control state when it lives in PostgreSQL."""
+    if control_store.marker_path(repository.global_db_path).is_file() and control_store.active():
+        return control_store.database_size()
+    return _file_size(repository.global_db_path)
+
+
 def _file_size(path: Path) -> int:
     try:
         return path.stat().st_size if path.is_file() else 0
@@ -11672,7 +11752,7 @@ def estimate_export_bytes(
     total = 0
     # Each database is copied (a consistent snapshot) and then archived: it counts twice.
     if target in {'config', 'config-with-templates', 'full-environment'}:
-        total = 2 * _file_size(application_config_dir / 'application.db')
+        total = 2 * _application_database_size()
         for path in application_config_dir.iterdir():
             if path.is_file() and path.name not in {'application.db', workspace_registry.registry_path.name, SECRETS_KEY_FILE} and not path.name.endswith(('-wal', '-shm')):
                 total += _file_size(path)
@@ -11728,7 +11808,7 @@ def estimate_export_bytes(
     elif target.startswith('workspace:'):
         workspace = workspace_registry.get(target.removeprefix('workspace:'))
         if workspace:
-            total = (2 * _file_size(workspace.database_path) + _tree_size(cdr_store.store_root(workspace.database_path))
+            total = (2 * workspace_store.database_size(workspace.database_path) + _tree_size(cdr_store.store_root(workspace.database_path))
                      + _tree_size(workspace.slides_templates_dir))
             if include_input_files:
                 total += _tree_size(workspace.input_dir)
@@ -11736,7 +11816,7 @@ def estimate_export_bytes(
                 total += _tree_size(workspace.output_dir)
     if target == 'full-environment':
         total += sum(
-            2 * _file_size(workspace.database_path) + _tree_size(cdr_store.store_root(workspace.database_path))
+            2 * workspace_store.database_size(workspace.database_path) + _tree_size(cdr_store.store_root(workspace.database_path))
             + _tree_size(workspace.input_dir) + _tree_size(workspace.slides_templates_dir)
             + (_tree_size(workspace.output_dir) if include_generated_outputs else 0)
             for workspace in _selected_export_workspaces(workspace_ids)
@@ -12181,6 +12261,9 @@ def _replace_workspace_from_staging(
     existing_root = existing.database_path.parent
     staging_root = staging.database_path.parent
     backup_root = existing_root.with_name(f'.{existing_root.name}-import-backup-{uuid4().hex}')
+    # (Workspaces in PostgreSQL: the schema of the workspace replaced goes once the import is in place; that of the
+    # staging workspace, if the import fails.)
+    replaced_schema, staged_schema = workspace_store.schema_of(existing.database_path), workspace_store.schema_of(staging.database_path)
     staged_database_name = staging.database_path.name
     was_active = bool(active_workspace and active_workspace.id == existing.id)
     moved_folders: list[tuple[Path, Path]] = []
@@ -12198,8 +12281,8 @@ def _replace_workspace_from_staging(
 
         imported_database = existing_root / staged_database_name
         WorkspaceRegistry._move_database_bundle(imported_database, existing.database_path)
-        if existing.database_path.exists():
-            with closing(sqlite3.connect(existing.database_path)) as connection, connection:
+        if workspace_store.exists(existing.database_path):
+            with closing(workspace_store.connect(existing.database_path)) as connection, connection:
                 has_datasets = connection.execute(
                     "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'datasets'"
                 ).fetchone()
@@ -12236,6 +12319,8 @@ def _replace_workspace_from_staging(
             shutil.rmtree(replacement_root, ignore_errors=True)
         if backup_root.exists():
             backup_root.rename(existing_root)
+        if staged_schema and staged_schema != replaced_schema:
+            workspace_store.drop_schema(staged_schema)
         if was_active:
             activate_workspace(existing.id)
         raise
@@ -12243,6 +12328,9 @@ def _replace_workspace_from_staging(
         # Delete every file from the previous workspace only after the staged
         # database and directories have been installed successfully.
         shutil.rmtree(backup_root, ignore_errors=True)
+        if replaced_schema and replaced_schema != workspace_store.schema_of(existing.database_path):
+            workspace_store.drop_schema(replaced_schema)
+        cdr_store.forget_shadow_sets(existing.database_path)
         return workspace_registry.get(existing.id) or existing
 
 
@@ -12308,17 +12396,21 @@ def import_workspace_archive(
         # must not recreate a physical templates directory. Keep the fast
         # same-filesystem rename path so multi-GB workspaces are not
         # written a second time; fall back to a copy for split Docker volumes.
-        try:
-            os.replace(database_snapshot, workspace.database_path)
-        except OSError as exc:
-            if getattr(exc, 'errno', None) != errno.EXDEV:
-                raise
-            shutil.copy2(database_snapshot, workspace.database_path)
+        if workspace_store.in_postgresql(workspace.database_path):
+            # A workspace made in PostgreSQL: the database of the package is loaded into its schema.
+            workspace_store.load_sqlite(workspace.database_path, database_snapshot)
+        else:
+            try:
+                os.replace(database_snapshot, workspace.database_path)
+            except OSError as exc:
+                if getattr(exc, 'errno', None) != errno.EXDEV:
+                    raise
+                shutil.copy2(database_snapshot, workspace.database_path)
         # The columnar copies of its CDRs come with it (none in packages of earlier versions: they are made again).
         cdr_store.replace_copies(workspace.database_path, payload / cdr_store.ARCHIVE_FOLDER)
         source_input_dir = workspace_info.get('source_input_dir') if workspace_info else None
         source_output_dir = workspace_info.get('source_output_dir') if workspace_info else None
-        with closing(sqlite3.connect(workspace.database_path)) as connection, connection:
+        with closing(workspace_store.connect(workspace.database_path)) as connection, connection:
             connection.execute("SELECT name FROM sqlite_master LIMIT 1").fetchone()
             if source_input_dir:
                 connection.execute(
@@ -12374,7 +12466,7 @@ def _carry_cdr_file_hashes(workspace: Workspace) -> None:
     from src.modules.scoring.scoring_history import HISTORY_FILES_TABLE
 
     try:
-        with closing(sqlite3.connect(workspace.database_path)) as connection, connection:
+        with closing(workspace_store.connect(workspace.database_path)) as connection, connection:
             if not connection.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (HISTORY_FILES_TABLE,)).fetchone():
                 return
             rows = connection.execute(
@@ -17318,7 +17410,7 @@ def workspace_table_status(workspace: Workspace, lifecycle_jobs: list[dict[str, 
         status_key = 'clearing-cache'
     elif latest_cache_job and latest_cache_job.get('status') == 'failed':
         status_key = 'error'
-    elif not workspace.database_path.is_file():
+    elif not workspace_store.exists(workspace.database_path):
         status_key = 'unavailable'
     elif active_workspace and active_workspace.id == workspace.id:
         status_key = 'active'
@@ -17634,11 +17726,11 @@ def _workspace_background_tasks(workspace: Workspace) -> list[dict[str, Any]]:
             'stop_task_id': f'workspace-duplicate:{workspace.id}',
             'stop_url': f'/api/background-tasks/{workspace.id}/stop',
         })
-    if not workspace.database_path.is_file():
+    if not workspace_store.exists(workspace.database_path):
         return tasks
     try:
         database_uri = f'{workspace.database_path.resolve().as_uri()}?mode=ro'
-        with closing(sqlite3.connect(database_uri, uri=True, timeout=0.15)) as connection:
+        with closing(workspace_store.connect(database_uri if not workspace_store.in_postgresql(workspace.database_path) else workspace.database_path, uri=True, timeout=0.15)) as connection:
             connection.row_factory = sqlite3.Row
             connection.execute('PRAGMA query_only = ON')
             connection.execute('PRAGMA busy_timeout = 150')
@@ -18709,7 +18801,7 @@ def fill_user_last_logins_from_app_events() -> None:
     latest: dict[str, tuple[datetime, str]] = {}
     for workspace in workspace_registry.list():
         try:
-            with closing(sqlite3.connect(f'file:{workspace.database_path}?mode=ro', uri=True, timeout=2)) as connection:
+            with closing(workspace_store.connect(f'file:{workspace.database_path}?mode=ro', uri=True, timeout=2)) as connection:
                 rows = connection.execute(
                     "SELECT username, MAX(created_at) FROM audit_logs WHERE action = 'login' "
                     "AND details LIKE '%\"success\": true%' GROUP BY username").fetchall()
@@ -18747,7 +18839,7 @@ def workspace_cdr_types(workspaces: list[Workspace]) -> dict[str, str]:
     for workspace in workspaces:
         value = ''
         try:
-            with closing(sqlite3.connect(f'file:{workspace.database_path}?mode=ro', uri=True, timeout=2)) as connection:
+            with closing(workspace_store.connect(f'file:{workspace.database_path}?mode=ro', uri=True, timeout=2)) as connection:
                 row = connection.execute('SELECT value FROM workspace_state WHERE key = ?', (CDR_TYPE_STATE_KEY,)).fetchone()
                 value = str(row[0]) if row else ''
         except sqlite3.Error:
@@ -18764,7 +18856,7 @@ def workspace_countries(workspaces: list[Workspace]) -> dict[str, str]:
     for workspace in workspaces:
         value = ''
         try:
-            with closing(sqlite3.connect(f'file:{workspace.database_path}?mode=ro', uri=True, timeout=2)) as connection:
+            with closing(workspace_store.connect(f'file:{workspace.database_path}?mode=ro', uri=True, timeout=2)) as connection:
                 row = connection.execute('SELECT value FROM workspace_state WHERE key = ?', (COUNTRY_STATE_KEY,)).fetchone()
                 value = str(row[0]).strip().upper() if row else ''
         except sqlite3.Error:
@@ -19073,6 +19165,9 @@ def delete_workspace(
     # same name never has its files removed by this deletion.
     removed_root = workspace_root
     tiny = delete_workspace_files and workspace_disk_usage(registered_workspace, wait=True) <= 8 * 1024 * 1024
+    if workspace_store.in_postgresql(registered_workspace.database_path):
+        # Its database in PostgreSQL goes with it, kept files or not (its schema and its marker).
+        workspace_store.drop(registered_workspace.database_path)
     if delete_workspace_files:
         removed_root = workspace_trash_root() / f'{workspace_id}-{uuid4().hex[:8]}'
         try:
@@ -22595,7 +22690,7 @@ def _fill_in_worker(task: str, module_name: str) -> Callable[..., int]:
 def _job_workspace(payload: dict[str, Any]) -> Repository:
     """The workspace of a job kept in PostgreSQL (job_queue), by its database."""
     database = Path(str(payload.get('db_path') or ''))
-    if not database.is_file():
+    if not workspace_store.exists(database):
         raise FileNotFoundError('Its workspace no longer exists.')
     if database.resolve() == repository.db_path.resolve():
         return repository
@@ -26744,7 +26839,7 @@ def radiologs_rca_workspaces() -> list[tuple[Any, Repository]]:
     """The ready workspaces of this server with their repositories."""
     out = []
     for workspace in workspace_registry.list():
-        if getattr(workspace, 'status', 'ready') not in {'ready', '', None} or not Path(workspace.database_path).is_file():
+        if getattr(workspace, 'status', 'ready') not in {'ready', '', None} or not workspace_store.exists(workspace.database_path):
             continue
         out.append((workspace, Repository(workspace.database_path, global_db_path=repository.global_db_path,
                                           workspace_registry_db_path=workspace_registry.registry_path)))

@@ -26,7 +26,7 @@ from uuid import uuid4
 
 import pandas as pd
 
-from src.modules.core import app_event_inbox, control_store
+from src.modules.core import app_event_inbox, control_store, workspace_store
 from src.modules.core.auth import hash_password
 from src.modules.cdr.column_names import (
     MAIN_CDR_FIELDS, OPERATOR_VENDOR_FIELD, VENDOR_FIELD, clean_column_name, column_identity, mapped_vendor_only_value,
@@ -446,7 +446,9 @@ class _CoordinatedConnection(sqlite3.Connection):
 
 def workspace_read_connection(database_path: Path | str, timeout: float = 120.0, **kwargs: Any) -> sqlite3.Connection:
     """A connection to a workspace database whose SQL is given the rows of its emptied CDR and combined tables (see
-    _CoordinatedConnection), for readers that open their own."""
+    _CoordinatedConnection), for readers that open their own (and close it)."""
+    if workspace_store.in_postgresql(database_path):
+        return workspace_store.open_connection(database_path, busy_seconds=timeout)
     connection = sqlite3.connect(database_path, timeout=timeout, factory=_CoordinatedConnection, **kwargs)
     connection.configure_workspace_write_coordinator(database_path)
     return connection
@@ -1054,6 +1056,12 @@ class Repository:
         if shared is not None:
             yield shared
             return
+        if workspace_store.in_postgresql(self.db_path):
+            # (A workspace moved to PostgreSQL: the same queries through a sqlite3-compatible connection, see
+            # workspace_store.)
+            with workspace_store.connection(self.db_path, busy_seconds=self.busy_timeout_seconds) as portable:
+                yield portable
+            return
         # Each thread keeps one connection per database between its uses: opening one reads the whole schema of the
         # workspace (about 30 ms with the 1,800 indexes of the CDR tables of UK), and the requests open dozens, so the
         # server spent its CPU opening connections (2026-12-01). A nested use (the thread's connection is in use) opens
@@ -1174,6 +1182,11 @@ class Repository:
     def workspace_registry_connection(self) -> Iterator[sqlite3.Connection]:
         if self.workspace_registry_db_path is None:
             raise ValueError('The workspace registry database is not available.')
+        if workspace_store.in_postgresql(self.workspace_registry_db_path):
+            # (The registry moved to PostgreSQL with the workspaces: see WorkspaceRegistry.move_to_postgresql.)
+            with workspace_store.connection(self.workspace_registry_db_path) as portable:
+                yield portable
+            return
         conn = sqlite3.connect(
             self.workspace_registry_db_path, timeout=30.0, factory=_CoordinatedConnection,
         )
@@ -1257,7 +1270,7 @@ class Repository:
         by ``config/application.db``.  Old workspace copies must never be
         available to confuse manual inspection or a future code path.
         """
-        if self.db_path.resolve() == self.global_db_path.resolve() or not self.db_path.exists():
+        if self.db_path.resolve() == self.global_db_path.resolve() or not workspace_store.exists(self.db_path):
             return []
         removed: list[str] = []
         with self.connection() as conn:
@@ -1667,10 +1680,10 @@ class Repository:
 
     def _registered_workspace_ids(self) -> set[str] | None:
         """The workspace ids of the registry, or None when it cannot be read."""
-        if self.workspace_registry_db_path is None or not Path(self.workspace_registry_db_path).is_file():
+        if self.workspace_registry_db_path is None or not workspace_store.exists(self.workspace_registry_db_path):
             return None
         try:
-            with closing(sqlite3.connect(f'file:{self.workspace_registry_db_path}?mode=ro', uri=True, timeout=5)) as registry:
+            with closing(workspace_store.connect(f'file:{self.workspace_registry_db_path}?mode=ro', uri=True, timeout=5)) as registry:
                 return {str(row[0]) for row in registry.execute('SELECT id FROM workspaces')}
         except sqlite3.Error:
             return None
@@ -3091,7 +3104,7 @@ class Repository:
         for name in self.list_global_database_tables():
             if name not in names:
                 names.append(name)
-        if self.workspace_registry_db_path is not None and self.workspace_registry_db_path.is_file():
+        if self.workspace_registry_db_path is not None and workspace_store.exists(self.workspace_registry_db_path):
             names.append(WORKSPACE_REGISTRY_TABLE)
         return sorted(names, key=str.casefold)
 
@@ -4214,7 +4227,7 @@ class Repository:
     def try_set_workspace_state(self, key: str, value: str, *, timeout_seconds: float = 0.25) -> bool:
         """Best-effort state update that never waits behind a long Workspace writer."""
         try:
-            with closing(sqlite3.connect(self.db_path, timeout=timeout_seconds)) as conn, conn:
+            with closing(workspace_store.connect(self.db_path, timeout=timeout_seconds)) as conn, conn:
                 conn.execute(f"PRAGMA busy_timeout = {max(1, int(timeout_seconds * 1000))}")
                 # Written outside the coordinated connections: counted here for the reads kept of the workspace.
                 _count_workspace_write(str(Path(self.db_path).resolve()))
@@ -4861,9 +4874,48 @@ class Repository:
             columns = self._table_columns(conn, table_name)
         return table_name, columns
 
+    @staticmethod
+    def _on_postgresql(conn: Any) -> bool:
+        from src.modules.core.portable_db import PortableConnection
+        return isinstance(conn, PortableConnection)
+
+    @staticmethod
+    def _frame_types(frame: pd.DataFrame) -> dict[str, str]:
+        """The type of PostgreSQL of each column of a frame, as SQLite keeps its values: integers, reals or text."""
+        types = {}
+        for column in frame.columns:
+            dtype = frame[column].dtype
+            types[str(column)] = ('BIGINT' if pd.api.types.is_integer_dtype(dtype) or pd.api.types.is_bool_dtype(dtype)
+                                  else 'DOUBLE PRECISION' if pd.api.types.is_float_dtype(dtype) else 'TEXT')
+        return types
+
+    def _source_types(self, conn: Any, table_name: str) -> dict[str, str]:
+        return {str(row['name']): str(row['type'] or 'TEXT').upper() for row in conn.execute(
+            f"PRAGMA table_info({self._quote_identifier(table_name)})").fetchall()}
+
+    def _widen_reporting_columns(self, conn: Any, table_name: str, types: dict[str, str]) -> None:
+        """On PostgreSQL, a combined column whose values the rows of a CDR do not fit (a real in a column of integers, a
+        text in a column of numbers) takes a type wide enough for both, as an untyped column of SQLite holds them."""
+        if not self._on_postgresql(conn):
+            return
+        rank = {'BIGINT': 1, 'INTEGER': 1, 'SMALLINT': 1, 'DOUBLE PRECISION': 2, 'REAL': 2, 'NUMERIC': 2}
+        current = self._source_types(conn, table_name)
+        for column, wanted in types.items():
+            have = current.get(column)
+            if have is None or column in {'dataset_id', 'source_row_id'}:
+                continue
+            have_rank, wanted_rank = rank.get(have, 3), rank.get(wanted.upper(), 3)
+            if wanted_rank > have_rank:
+                target = 'TEXT' if wanted_rank == 3 else 'DOUBLE PRECISION'
+                conn.execute(f'ALTER TABLE {self._quote_identifier(table_name)} ALTER COLUMN {self._quote_identifier(column)} '
+                             f'TYPE {target} USING {self._quote_identifier(column)}::{target.lower()}')
+
     def _ensure_reporting_columns(
-        self, conn: sqlite3.Connection, table_name: str, source_columns: list[str], requested_columns: list[str]
+        self, conn: sqlite3.Connection, table_name: str, source_columns: list[str], requested_columns: list[str],
+        types: dict[str, str] | None = None,
     ) -> list[str]:
+        """The combined columns of the requested CDR columns (untyped in SQLite, which keeps each value with its type; on
+        PostgreSQL with the type of the values of ``types``)."""
         target_columns = self._table_columns(conn, table_name)
         target_lookup = {self._column_identity(column): column for column in target_columns}
         # SQLite itself compares identifiers case-insensitively. Keep that
@@ -4892,8 +4944,9 @@ class Repository:
                 target_lookup = current_lookup
                 target_sql_names = current_sql_names
                 continue
+            typed = f" {(types or {}).get(source, 'TEXT')}" if self._on_postgresql(conn) else ''
             try:
-                conn.execute(f"ALTER TABLE {self._quote_identifier(table_name)} ADD COLUMN {self._quote_identifier(source)}")
+                conn.execute(f"ALTER TABLE {self._quote_identifier(table_name)} ADD COLUMN {self._quote_identifier(source)}{typed}")
             except sqlite3.OperationalError as exc:
                 # Another preview or materialization can add this projection
                 # after the schema probe above. SQLite then rejects the same
@@ -4925,7 +4978,8 @@ class Repository:
             conn.execute('BEGIN IMMEDIATE')
             table_name, existing = self._ensure_reporting_table(conn, dataset_kind)
             quoted_table = self._quote_identifier(table_name)
-            existing = self._ensure_reporting_columns(conn, table_name, safe_df.columns.tolist(), list(self.REPORTING_CORE_COLUMNS))
+            existing = self._ensure_reporting_columns(conn, table_name, safe_df.columns.tolist(), list(self.REPORTING_CORE_COLUMNS),
+                                                      self._frame_types(safe_df))
             source_lookup = {self._column_identity(str(column)): str(column) for column in safe_df.columns}
             nr_mode_column = None
             if self._column_identity(NR_MODE_FIELD) not in source_lookup:
@@ -4948,6 +5002,7 @@ class Repository:
             if nr_mode_column:
                 payload_columns[nr_mode_column] = self._reporting_nr_mode(conn, dataset_id, dataset_kind)
             payload = pd.DataFrame(payload_columns, index=safe_df.index)
+            self._widen_reporting_columns(conn, table_name, self._frame_types(payload))
             payload.to_sql(table_name, conn, if_exists='append', index=False)
             self._create_reporting_row_indexes(conn, table_name, existing)
 
@@ -5466,7 +5521,13 @@ class Repository:
             desired = list(dict.fromkeys([*self.REPORTING_CORE_COLUMNS, *(columns or [])]))
             previous_columns = {self._column_identity(column) for column in target_columns}
             source_lookup = {self._column_identity(column): column for column in source_columns}
-            target_columns = self._ensure_reporting_columns(conn, target_table, source_columns, desired)
+            source_types = self._source_types(conn, source_table) if self._on_postgresql(conn) else None
+            target_columns = self._ensure_reporting_columns(conn, target_table, source_columns, desired, source_types)
+            if source_types:
+                identities = {self._column_identity(column): column for column in source_types}
+                self._widen_reporting_columns(conn, target_table, {
+                    column: source_types[identities[self._column_identity(column)]] for column in target_columns
+                    if self._column_identity(column) in identities})
             # Every row keeps the NR Mode of its CDR (unless the CDR has an NR Mode column of its own).
             nr_mode_column = None
             nr_mode = None
@@ -5596,7 +5657,8 @@ class Repository:
             before = set(target_columns)
             source_columns = self._table_columns(conn, source_table)
             desired = list(dict.fromkeys([*self.REPORTING_CORE_COLUMNS, *(columns or [])]))
-            target_columns = self._ensure_reporting_columns(conn, target_table, source_columns, desired)
+            target_columns = self._ensure_reporting_columns(conn, target_table, source_columns, desired,
+                                                            self._source_types(conn, source_table) if self._on_postgresql(conn) else None)
             if self._column_identity(NR_MODE_FIELD) not in {self._column_identity(column) for column in source_columns}:
                 target_columns, _nr_mode_column = self._ensure_reporting_nr_mode_column(conn, target_table, target_columns)
             self._create_reporting_row_indexes(conn, target_table, target_columns)
@@ -6388,7 +6450,7 @@ class Repository:
         if app_event_inbox.add(self.db_path, username, action, details, local_now_iso(), current_app_event_origin()):
             return True
         try:
-            with closing(sqlite3.connect(self.db_path, timeout=timeout_seconds)) as conn, conn:
+            with closing(workspace_store.connect(self.db_path, timeout=timeout_seconds)) as conn, conn:
                 conn.execute(f"PRAGMA busy_timeout = {max(1, int(timeout_seconds * 1000))}")
                 conn.execute(
                     "INSERT INTO audit_logs (username, action, details, created_at, origin) VALUES (?, ?, ?, ?, ?)",

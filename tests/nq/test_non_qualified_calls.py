@@ -15,6 +15,7 @@ import src.DriveTestAnalyzer as core
 from src.modules.nq import non_qualified_calls as nq
 from src.modules.nq import non_qualified_calls_export as nq_export
 from src.modules.core.repository import local_now_iso
+from src.modules.core import workspace_store
 
 
 @pytest.fixture(autouse=True)
@@ -1846,7 +1847,14 @@ def test_the_reindex_reads_the_same_calls_from_the_columnar_copies(client, tmp_p
     # the rows put back in SQLite, and give the same calls.
     assert sorted(reads) == sorted((name, dataset_id) for dataset_id in datasets
                                    for name in ('cdr_columns', 'cdr_columns', 'cdr_rows_by_rowids'))
-    assert from_copies == from_sqlite and all(result['calls'] for result in from_copies.values())
+    if workspace_store.in_postgresql(core.repository.db_path):
+        # (A table read with SQL gives its rows in the order PostgreSQL plans; the copies, in the order SQLite gave them.)
+        def unordered(results):
+            return {dataset_id: {name: sorted(value, key=repr) if isinstance(value, list) else value for name, value in result.items()}
+                    for dataset_id, result in results.items()}
+        assert unordered(from_copies) == unordered(from_sqlite) and all(result['calls'] for result in from_copies.values())
+    else:
+        assert from_copies == from_sqlite and all(result['calls'] for result in from_copies.values())
 
 
 def indexed_tables() -> dict[str, list[tuple]]:
@@ -1856,7 +1864,10 @@ def indexed_tables() -> dict[str, list[tuple]]:
         for table in (nq.NQ_CALLS_TABLE, nq.NQ_CALL_POPULATION_TABLE, nq.NQ_CALL_VERSIONS_TABLE, nq.NQ_CALL_LATEST_TABLE,
                       nq.NQ_DTA_RESULTS_TABLE, nq.NQ_POPULATION_COUNTS_TABLE):
             columns = [row[1] for row in connection.execute(f'PRAGMA table_info({table})') if not str(row[1]).endswith('_at')]
-            tables[table] = [tuple(row) for row in connection.execute(f"SELECT {', '.join(columns)} FROM {table} ORDER BY rowid")]
+            rows = [tuple(row) for row in connection.execute(f"SELECT {', '.join(columns)} FROM {table} ORDER BY rowid")]
+            # (PostgreSQL numbers the rows an INSERT … SELECT writes in the order its plan reads them, which two indexings
+            # need not share: there the same rows are compared, whatever their order.)
+            tables[table] = sorted(rows, key=repr) if workspace_store.in_postgresql(core.repository.db_path) else rows
         tables['sources'] = [tuple(row) for row in connection.execute(
             f'SELECT dataset_id, revision, call_count, stage_rank, data_date, population_count, combined_rank '
             f'FROM {nq.NQ_CALL_SOURCES_TABLE} ORDER BY rowid')]

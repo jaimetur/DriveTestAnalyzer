@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import re
 import shutil
 import sqlite3
 from contextlib import closing, contextmanager
@@ -10,7 +12,7 @@ from typing import Callable
 from uuid import uuid4
 
 from src.modules.cdr import cdr_store
-from src.modules.core import app_event_inbox
+from src.modules.core import app_event_inbox, workspace_store
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,6 +48,11 @@ class WorkspaceRegistry:
 
     @contextmanager
     def _connection(self):
+        if workspace_store.in_postgresql(self.registry_path):
+            # (The registry moved to PostgreSQL with the workspaces: see move_to_postgresql.)
+            with workspace_store.connection(self.registry_path) as conn:
+                yield conn
+            return
         self.registry_path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(self.registry_path)
         conn.row_factory = sqlite3.Row
@@ -54,6 +61,15 @@ class WorkspaceRegistry:
             conn.commit()
         finally:
             conn.close()
+
+    def move_to_postgresql(self) -> dict | None:
+        """Once, with the workspaces (workspace_store): the registry into its own schema in PostgreSQL, checked table by
+        table; None when it has moved already or the deployment does not ask for it. Its schema is named after its
+        path, so registries of other folders (tests) never share one."""
+        if not workspace_store.wanted() or workspace_store.in_postgresql(self.registry_path) or not self.registry_path.is_file():
+            return None
+        identity = hashlib.sha1(str(self.registry_path.resolve()).encode('utf-8')).hexdigest()[:10]
+        return workspace_store.move_from_sqlite(self.registry_path, f'registry{identity}')
 
     def initialize(self) -> None:
         self._migrate_legacy_registry_file()
@@ -233,10 +249,11 @@ class WorkspaceRegistry:
             if destination.exists():
                 raise ValueError(f'The database file "{destination.name}" already exists.')
             shutil.move(str(source), str(destination))
-            for suffix in ('-wal', '-shm'):
-                sidecar = Path(f'{source}{suffix}')
-                if sidecar.exists():
-                    shutil.move(str(sidecar), str(Path(f'{destination}{suffix}')))
+        # (Its marker too: the database of a workspace in PostgreSQL is its schema, named there.)
+        for suffix in ('-wal', '-shm', '.in-postgresql.json'):
+            sidecar = Path(f'{source}{suffix}')
+            if sidecar.exists():
+                shutil.move(str(sidecar), str(Path(f'{destination}{suffix}')))
 
     def _workspace_root(self, name: str) -> Path:
         return self.legacy_data_dir / 'workspaces' / name
@@ -280,7 +297,7 @@ class WorkspaceRegistry:
     def _rebase_workspace_database_paths(database_path: Path, old_data_dir: Path, new_data_dir: Path) -> None:
         """Rewrite the stored file and folder paths (``*path`` and ``*_dir`` columns) under the old data folder."""
         old_prefix, new_prefix = f'{old_data_dir}/', f'{new_data_dir}/'
-        with closing(sqlite3.connect(database_path)) as conn, conn:
+        with closing(workspace_store.connect(database_path)) as conn, conn:
             tables = [row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
             for table in tables:
                 if table.startswith(('dataset_rows_', 'reporting_rows_', 'sqlite_')):
@@ -328,8 +345,8 @@ class WorkspaceRegistry:
                     else:
                         export_dir = target_path
             slides_templates_dir = self._relocate_path(workspace.slides_templates_dir, old_root, new_root)
-            if input_dir != workspace.input_dir and new_database.exists():
-                with closing(sqlite3.connect(new_database)) as conn, conn:
+            if input_dir != workspace.input_dir and workspace_store.exists(new_database):
+                with closing(workspace_store.connect(new_database)) as conn, conn:
                     has_datasets = conn.execute(
                         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'datasets'"
                     ).fetchone()
@@ -393,7 +410,11 @@ class WorkspaceRegistry:
         with self._connection() as conn:
             # Identifiers are never reused: a deleted workspace's id would otherwise pass to the next one,
             # with what the browser and the server still keep for the deleted one.
-            highest = int(conn.execute('SELECT COALESCE(MAX(CAST(substr(id, 11) AS INTEGER)), 0) AS highest FROM workspaces WHERE id GLOB "workspace-*"').fetchone()['highest'])
+            # (The number of each id: the digits after "workspace-", as SQLite's CAST reads them; in Python, so that the
+            # registry reads the same in SQLite and in PostgreSQL.)
+            numbers = [re.match(r'\d*', str(row['id'])[10:]).group(0)
+                       for row in conn.execute("SELECT id FROM workspaces WHERE id LIKE 'workspace-%'").fetchall()]
+            highest = max((int(number) for number in numbers if number), default=0)
             last = conn.execute("SELECT value FROM workspace_state WHERE key = 'last_workspace_number'").fetchone()
             number = max(highest, int(last['value']) if last and str(last['value']).isdigit() else 0) + 1
             conn.execute(
@@ -417,7 +438,12 @@ class WorkspaceRegistry:
             except sqlite3.IntegrityError as exc:
                 raise ValueError(f'A workspace named "{normalized_name}" already exists.') from exc
         data_root.mkdir(parents=True, exist_ok=True)
-        return self.get(workspace_id)  # type: ignore[return-value]
+        created = self.get(workspace_id)
+        # With the workspaces in PostgreSQL a new one is made there directly: its schema and the marker beside where its
+        # file would be (its tables are made as those of a new file, see workspace_store).
+        if created and workspace_store.wanted():
+            workspace_store.create_empty(created.database_path, created.uid)
+        return created  # type: ignore[return-value]
 
     def duplicate(
         self, workspace_id: str, *, include_generated_outputs: bool = False,
@@ -447,6 +473,8 @@ class WorkspaceRegistry:
             # exact data copy, including its Slides Templates. Generated
             # Generated Designs and reports are optional
             # because they can account for most of a workspace's size.
+            # (In PostgreSQL ``create`` made its schema too, empty: the copy takes a schema of its own, below.)
+            made_schema = workspace_store.schema_of(duplicate.database_path)
             shutil.rmtree(target_root)
             for source_path, target_path in (
                 (source.input_dir, duplicate.input_dir),
@@ -467,10 +495,17 @@ class WorkspaceRegistry:
             app_event_inbox.flush(source.database_path)
             # The columnar copies of its CDRs, as they are when its database is copied (see cdr_store.snapshot_copies).
             with cdr_store.steady_copies(source.database_path):
-                with closing(sqlite3.connect(source.database_path)) as source_conn, source_conn, closing(sqlite3.connect(duplicate.database_path)) as duplicate_conn, duplicate_conn:
+                if workspace_store.in_postgresql(source.database_path):
+                    # A workspace in PostgreSQL: the duplicate starts from the file SQLite would hold (then moves into its
+                    # own schema, below).
                     if should_stop and should_stop(duplicate):
                         raise InterruptedError('Workspace duplication stopped by user.')
-                    source_conn.backup(duplicate_conn)
+                    workspace_store.sqlite_snapshot(source.database_path, duplicate.database_path)
+                else:
+                    with closing(sqlite3.connect(source.database_path)) as source_conn, source_conn, closing(sqlite3.connect(duplicate.database_path)) as duplicate_conn, duplicate_conn:
+                        if should_stop and should_stop(duplicate):
+                            raise InterruptedError('Workspace duplication stopped by user.')
+                        source_conn.backup(duplicate_conn)
                 duplicate_store = cdr_store.store_root(duplicate.database_path)
                 for copy_file, name in cdr_store.snapshot_copies(duplicate.database_path, source.database_path):
                     if should_stop and should_stop(duplicate):
@@ -496,9 +531,26 @@ class WorkspaceRegistry:
                         )
                     else:
                         duplicate_conn.execute('DELETE FROM design_ppt_jobs')
+            # With the workspaces in PostgreSQL the duplicate takes its own schema: made with it (the file written above
+            # is loaded there, then goes), or moved into one as any workspace file is.
+            if workspace_store.in_postgresql(duplicate.database_path):
+                if duplicate.database_path.is_file():
+                    workspace_store.load_sqlite(duplicate.database_path, duplicate.database_path)
+                    for leftover in (duplicate.database_path, Path(f'{duplicate.database_path}-wal'), Path(f'{duplicate.database_path}-shm')):
+                        leftover.unlink(missing_ok=True)
+            elif workspace_store.wanted():
+                workspace_store.move_from_sqlite(duplicate.database_path, duplicate.uid)
+                # (The file was only the way in: its schema holds the duplicate.)
+                for leftover in (duplicate.database_path, Path(f'{duplicate.database_path}-wal'), Path(f'{duplicate.database_path}-shm')):
+                    leftover.unlink(missing_ok=True)
+            if made_schema and made_schema != workspace_store.schema_of(duplicate.database_path):
+                workspace_store.drop_schema(made_schema)
         except Exception:
             with self._connection() as conn:
                 conn.execute('DELETE FROM workspaces WHERE id = ?', (duplicate.id,))
+            from src.modules.core import workspace_store as _store
+            if _store.schema_of(duplicate.database_path) or _store.wanted():
+                _store.drop_schema(_store.schema_for(duplicate.uid))
             shutil.rmtree(target_root, ignore_errors=True)
             raise
         # A duplicate is created but not opened. Do not let it replace the
@@ -534,8 +586,8 @@ class WorkspaceRegistry:
             output_dir = self._relocate_path(workspace.output_dir, old_root, new_root)
             export_dir = self._relocate_path(workspace.export_dir, old_root, new_root)
             slides_templates_dir = self._relocate_path(workspace.slides_templates_dir, old_root, new_root)
-            if input_dir != workspace.input_dir and new_database_path.exists():
-                with closing(sqlite3.connect(new_database_path)) as workspace_conn, workspace_conn:
+            if input_dir != workspace.input_dir and workspace_store.exists(new_database_path):
+                with closing(workspace_store.connect(new_database_path)) as workspace_conn, workspace_conn:
                     workspace_conn.execute(
                         'UPDATE datasets SET stored_path = REPLACE(stored_path, ?, ?)',
                         (str(workspace.input_dir), str(input_dir)),
@@ -593,6 +645,9 @@ class WorkspaceRegistry:
             raise ValueError('Workspace not found.')
         workspace_root = self._managed_workspace_root(workspace)
         self.remove(workspace_id, delete_files=False)
+        # (A workspace in PostgreSQL: its schema goes with it.)
+        if workspace_store.in_postgresql(workspace.database_path):
+            workspace_store.drop(workspace.database_path)
         if delete_files:
             shutil.rmtree(workspace_root, ignore_errors=True)
         else:

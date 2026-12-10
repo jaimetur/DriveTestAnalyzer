@@ -32,11 +32,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
 from typing import Any, Callable
+from uuid import uuid4
 
 import numpy as np
 import pandas as pd
 
 from src.modules.core.file_locks import FileLock, held_elsewhere, shared_hold
+from src.modules.core import workspace_store
 
 STORE_FOLDER = '.cdr-store'
 STORE_VERSION = 5
@@ -275,15 +277,21 @@ def _database_file(database_path: Any) -> Any:
     return found.st_dev, found.st_ino
 
 
-def _known_set(sets: dict[str, tuple[Any, set[Any]]], database_path: Any, read: Callable[[sqlite3.Connection], set[Any]]) -> set[Any]:
-    """The set ``read`` gives of a workspace database, read once for each database file (callers hold no guard)."""
+def _known_set(sets: dict[str, tuple[Any, set[Any]]], database_path: Any, read: Callable[[sqlite3.Connection], set[Any]],
+               connection: Any = None) -> set[Any]:
+    """The set ``read`` gives of a workspace database, read once for each database file (callers hold no guard); through
+    ``connection`` when given (a connection of the workspace in PostgreSQL asking it while it holds locks of its tables:
+    another connection would wait for it)."""
     key, file = _workspace_key(database_path), _database_file(database_path)
     with _shadow_guard:
         known = sets.get(key)
     if known is None or known[0] != file:
         try:
-            with closing(sqlite3.connect(f'file:{Path(str(database_path)).resolve()}?mode=ro', uri=True, timeout=30)) as connection, connection:
+            if connection is not None:
                 found = read(connection)
+            else:
+                with closing(workspace_store.connect(f'file:{Path(str(database_path)).resolve()}?mode=ro', uri=True, timeout=30)) as reader, reader:
+                    found = read(reader)
         except sqlite3.Error:
             found = set()
         with _shadow_guard:
@@ -293,8 +301,8 @@ def _known_set(sets: dict[str, tuple[Any, set[Any]]], database_path: Any, read: 
     return known[1]
 
 
-def shadow_ids(database_path: Any) -> frozenset[int]:
-    found = _known_set(_shadow_sets, database_path, shadows)
+def shadow_ids(database_path: Any, connection: Any = None) -> frozenset[int]:
+    found = _known_set(_shadow_sets, database_path, shadows, connection)
     with _shadow_guard:
         return frozenset(found)
 
@@ -315,6 +323,59 @@ def forget_shadow_sets(database_path: Any = None) -> None:
                 sets.pop(_workspace_key(database_path), None)
 
 
+def _on_postgresql(connection: Any) -> bool:
+    return getattr(connection, 'dialect', '') == 'postgresql'
+
+
+# The types of PostgreSQL of the numbers a copy holds (see _column_types).
+_PG_NUMBER_TYPES = {'BIGINT': 'BIGINT', 'DOUBLE': 'DOUBLE PRECISION', 'DOUBLE:I': 'DOUBLE PRECISION'}
+
+
+def _value_kind(values: Any) -> str:
+    """The type of the copy the values of a column would have: BIGINT, DOUBLE or VARCHAR (any text)."""
+    seen_integer = seen_real = False
+    for value in values:
+        if value is None or (isinstance(value, (float, np.floating)) and value != value):
+            continue
+        if isinstance(value, (bool, np.bool_)):
+            return 'VARCHAR'
+        if isinstance(value, (int, np.integer)):
+            seen_integer = True
+        elif isinstance(value, (float, np.floating)):
+            seen_real = True
+        else:
+            return 'VARCHAR'
+    return 'DOUBLE' if seen_real else 'BIGINT' if seen_integer else 'VARCHAR'
+
+
+def _typed_as_held(connection: Any, selected: list[tuple[str, str]], kinds: dict[str, str]) -> list[tuple[str, str]]:
+    """On PostgreSQL, a column declared as text, or with no type (SQLite adds them so, and keeps each value with its
+    own type), takes the type of the numbers its rows hold (``kinds``: the types of the copy), as SQLite reads them."""
+    if not _on_postgresql(connection):
+        return selected
+    return [(column, _PG_NUMBER_TYPES[kinds[column]] if declared.strip().upper() in ('', 'TEXT') and kinds.get(column) in _PG_NUMBER_TYPES
+             else declared) for column, declared in selected]
+
+
+def _create_temp_rows(connection: Any, name: str, selected: list[tuple[str, str]], with_rowid: bool = True) -> None:
+    """The TEMP table ``name`` with ``selected`` (columns and their declared types); on PostgreSQL with its row ids in a
+    column ``rowid`` (SQLite keeps them as the rowid of the table)."""
+    columns = ", ".join(f"{quote(column)} {column_type}".strip() for column, column_type in selected)
+    if _on_postgresql(connection) and with_rowid:
+        columns = '"rowid" BIGINT' + (', ' + columns if columns else '')
+    connection.execute(f'CREATE TEMP TABLE {quote(name)} ({columns})')
+
+
+def _insert_temp_rows(connection: Any, name: str, columns: list[str], rows: Any, with_rowid: bool = True) -> None:
+    """Rows into the TEMP table ``name`` (each starting with its row id when ``with_rowid``)."""
+    names = (['rowid'] if with_rowid else []) + list(columns)
+    if _on_postgresql(connection):
+        connection.copy_rows(f'pg_temp.{quote(name)}', names, rows)
+        return
+    connection.executemany(f'INSERT INTO temp.{quote(name)} ({", ".join("rowid" if column == "rowid" and with_rowid else quote(column) for column in names)}) '
+                           f'VALUES ({", ".join("?" for _ in names)})', rows)
+
+
 def provide_rows(connection: sqlite3.Connection, dataset_id: int, columns: Any, name: str, first: int | None = None,
                  in_part: tuple[Any, Any] | None = None) -> None:
     """Give the SQL of ``connection`` the rows of a CDR whose table is empty: the TEMP table ``name`` with ``columns`` (the
@@ -333,15 +394,17 @@ def provide_rows(connection: sqlite3.Connection, dataset_id: int, columns: Any, 
     kind = str(connection.execute('SELECT dataset_kind FROM main.dataset_profiles WHERE dataset_id = ?',
                                   (dataset_id,)).fetchone()[0]).casefold()
     selected = [(column, column_type) for column, column_type in declared if column in wanted]
-    connection.execute(f'CREATE TEMP TABLE {quote(name)} ({", ".join(f"{quote(column)} {column_type}".strip() for column, column_type in selected)})')
+    if _on_postgresql(connection):
+        manifest = read_manifest(manifest_file(store_root(database), kind, dataset_id)) or {'columns': []}
+        selected = _typed_as_held(connection, selected, {str(column): str(column_type) for column, column_type in manifest['columns']})
+    _create_temp_rows(connection, name, selected)
 
     def insert(names: list[str], rowids: Any = None, left_out: Any = None) -> None:
         values, _length = _raw(database, kind, dataset_id, [ROWID, *names], rowids=rowids, first=None if rowids else first)
         rows = zip(*(_python_values(values[column]).tolist() for column in [ROWID, *names]))
         if left_out:
             rows = (row for row in rows if row[0] not in left_out)
-        connection.executemany(f'INSERT INTO temp.{quote(name)} (rowid{"".join(", " + quote(column) for column in names)}) '
-                               f'VALUES ({", ".join("?" for _ in range(len(names) + 1))})', rows)
+        _insert_temp_rows(connection, name, names, rows)
 
     every = [column for column, _type in selected]
     if in_part is None:
@@ -420,8 +483,8 @@ def distinct_rows():
         _combined_distinct.reset(token)
 
 
-def combined_shadow_kinds(database_path: Any) -> frozenset[str]:
-    found = _known_set(_combined_shadow_sets, database_path, combined_shadows)
+def combined_shadow_kinds(database_path: Any, connection: Any = None) -> frozenset[str]:
+    found = _known_set(_combined_shadow_sets, database_path, combined_shadows, connection)
     with _shadow_guard:
         return frozenset(found)
 
@@ -438,7 +501,7 @@ def empty_combined_table(repository: Any, kind: str) -> bool:
     whether it was emptied."""
     kind = str(kind).casefold()
     table = f'reporting_rows_{kind}'
-    with closing(sqlite3.connect(repository.db_path, timeout=30)) as connection, connection:
+    with closing(workspace_store.connect(repository.db_path, timeout=30)) as connection, connection:
         if not connection.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone():
             return False
         if kind in combined_shadows(connection):
@@ -485,7 +548,7 @@ def provide_combined_rows(connection: sqlite3.Connection, kind: str, columns: An
     mapped = connection.execute(
         f'SELECT row_id, dataset_id, source_row_id FROM main.{COMBINED_ROWS_TABLE} WHERE kind = ?'
         + (f' AND dataset_id IN ({", ".join("?" for _ in scope)})' if scope is not None else '')
-        + (' AND row_id IN (SELECT value FROM json_each(?))' if rows is not None else '') + ' ORDER BY row_id',
+        + (' AND row_id IN (SELECT CAST(value AS INTEGER) FROM json_each(?))' if rows is not None else '') + ' ORDER BY row_id',
         (kind, *(sorted(scope) if scope is not None else ()), *([json.dumps(sorted(rows))] if rows is not None else ()))).fetchall()
     length = len(mapped)
     values = {column: np.full(length, None, dtype=object) for column, _type in selected}
@@ -520,11 +583,10 @@ def provide_combined_rows(connection: sqlite3.Connection, kind: str, columns: An
             elif isinstance(source, tuple):
                 index = at[source[1]]
                 values[column][positions] = [found[row][index] if row in found else None for row in source_rows]
-    connection.execute(f'CREATE TEMP TABLE {quote(name)} ({", ".join(f"{quote(column)} {column_type}".strip() for column, column_type in selected)})')
-    connection.executemany(
-        f'INSERT INTO temp.{quote(name)} (rowid{"".join(", " + quote(column) for column, _type in selected)}) '
-        f'VALUES ({", ".join("?" for _ in range(len(selected) + 1))})',
-        zip([int(row[0]) for row in mapped], *(values[column].tolist() for column, _type in selected)))
+    selected = _typed_as_held(connection, selected, {column: _value_kind(values[column]) for column, _type in selected})
+    _create_temp_rows(connection, name, selected)
+    _insert_temp_rows(connection, name, [column for column, _type in selected],
+                      zip([int(row[0]) for row in mapped], *(values[column].tolist() for column, _type in selected)))
     _copy_indexes(connection, table, name, [column for column, _type in selected])
 
 
@@ -612,10 +674,10 @@ def _provide_distinct_combined_rows(connection: sqlite3.Connection, kind: str, s
                        for combo in combos]
     finally:
         duck.close()
-    connection.execute(f'CREATE TEMP TABLE {quote(name)} ({", ".join(f"{quote(column)} {column_type}".strip() for column, column_type in selected)})')
-    connection.executemany(
-        f'INSERT INTO temp.{quote(name)} ({", ".join(quote(column) for column, _type in selected)}) '
-        f'VALUES ({", ".join("?" for _ in selected)})', output)
+    selected = _typed_as_held(connection, selected, {column: _value_kind(row[index] for row in output)
+                                                     for index, (column, _type) in enumerate(selected)})
+    _create_temp_rows(connection, name, selected, with_rowid=False)
+    _insert_temp_rows(connection, name, [column for column, _type in selected], output, with_rowid=False)
     _copy_indexes(connection, table, name, [column for column, _type in selected])
 
 
@@ -734,7 +796,10 @@ def index_columns(connection: sqlite3.Connection, table: str) -> dict[str, tuple
 
 
 def _copy_indexes(connection: sqlite3.Connection, table: str, name: str, columns: list[str]) -> None:
-    """The indexes of ``table`` on ``columns`` on the TEMP table ``name``, so SQLite reads its rows in the same order."""
+    """The indexes of ``table`` on ``columns`` on the TEMP table ``name``, so SQLite reads its rows in the same order
+    (PostgreSQL reads in no index order: nothing to copy)."""
+    if _on_postgresql(connection):
+        return
     for position, sql, referenced in index_columns(connection, table).values():
         if referenced <= {column.casefold() for column in columns}:
             body = str(sql)[str(sql).upper().index(' ON ') + 4:].lstrip()
@@ -811,7 +876,7 @@ def fresh_copies(database_path: Any, dataset_ids: Any) -> set[int]:
     root = store_root(database_path)
     if not root.is_dir():
         return set()
-    with closing(sqlite3.connect(database_path, timeout=30)) as connection, connection:
+    with closing(workspace_store.connect(database_path, timeout=30)) as connection, connection:
         cdrs = _ready_cdrs(connection)
         versions = _versions(connection)
         fresh = set()
@@ -836,7 +901,7 @@ def store_changes(database_path: Any) -> dict[str, Any]:
     go (their copy holds them as they are)."""
     root = store_root(database_path)
     only = only_copies(database_path)
-    with closing(sqlite3.connect(database_path, timeout=30)) as connection, connection:
+    with closing(workspace_store.connect(database_path, timeout=30)) as connection, connection:
         cdrs = _ready_cdrs(connection)
         versions = _versions(connection)
         existing = {int(row[0]) for row in connection.execute('SELECT id FROM datasets')}
@@ -862,7 +927,18 @@ def store_changes(database_path: Any) -> dict[str, Any]:
 def _column_types(connection: sqlite3.Connection, table: str, columns: list[str]) -> dict[str, str]:
     """The type of each column over all its values, in one pass: BIGINT when every value is an integer, DOUBLE when
     every value is a real, DOUBLE:I when it has integers and reals, VARCHAR when every value is text (or it has no
-    value), and MIXED:I, MIXED:R or MIXED:IR when it has text and integers, reals or both."""
+    value), and MIXED:I, MIXED:R or MIXED:IR when it has text and integers, reals or both. On PostgreSQL each column
+    holds one type: its declared one (VARCHAR for a column with no value, as SQLite tells it)."""
+    if _on_postgresql(connection):
+        declared = {str(row[1]): str(row[2] or '').lower() for row in connection.execute(f'PRAGMA table_info({quote(table)})')}
+        counts = connection.execute(f'SELECT {", ".join(f"COUNT({quote(column)})" for column in columns)} FROM {quote(table)}').fetchone() \
+            if columns else ()
+        types = {}
+        for column, count in zip(columns, counts):
+            kind = declared.get(column, 'text')
+            types[column] = ('VARCHAR' if not count else 'BIGINT' if kind in ('bigint', 'integer', 'smallint')
+                             else 'DOUBLE' if kind in ('double precision', 'real', 'numeric') else 'VARCHAR')
+        return types
     flags = ', '.join(
         f"MAX(typeof({quote(column)}) IN ('text', 'blob')) * 4 + MAX(typeof({quote(column)}) = 'real') * 2 "
         f"+ MAX(typeof({quote(column)}) = 'integer')" for column in columns)
@@ -976,8 +1052,12 @@ def write_cdr(repository: Any, cdr: dict[str, Any], should_stop: Callable[[], bo
     with repository.connection() as writer:
         ensure_versions_table(writer)
         ensure_change_triggers(writer, dataset_id)
-    with closing(sqlite3.connect(database_path, timeout=30)) as connection, connection:
-        # Every read below sees the same snapshot of the CDR (the database is in WAL mode).
+    with closing(workspace_store.connect(database_path, timeout=30)) as connection, connection:
+        # Every read below sees the same snapshot of the CDR (the database is in WAL mode; on PostgreSQL, a repeatable
+        # read transaction).
+        if _on_postgresql(connection):
+            import psycopg
+            connection._connection.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
         connection.execute('BEGIN')
         try:
             ready = _ready_cdrs(connection).get(dataset_id)
@@ -1090,7 +1170,8 @@ def snapshot_copies(snapshot_path: Any, database_path: Any) -> list[tuple[Path, 
     if not root.is_dir():
         return []
     files: list[tuple[Path, str]] = []
-    with closing(sqlite3.connect(f'file:{Path(str(snapshot_path)).resolve()}?mode=ro', uri=True, timeout=30)) as connection, connection:
+    # (The snapshot is a file; or the database of the workspace itself, in PostgreSQL.)
+    with closing(workspace_store.connect(f'file:{Path(str(snapshot_path)).resolve()}?mode=ro', uri=True, timeout=30)) as connection, connection:
         for name in sorted(result_files.referenced(connection)):
             if (root / name).is_file():
                 files.append((root / name, name))
@@ -1165,7 +1246,7 @@ def _held(database_path: Any, dataset_id: int) -> bool:
 
 
 def only_copies(database_path: Any) -> bool:
-    with closing(sqlite3.connect(database_path, timeout=30)) as connection, connection:
+    with closing(workspace_store.connect(database_path, timeout=30)) as connection, connection:
         if not connection.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'workspace_state'").fetchone():
             return False
         row = connection.execute('SELECT value FROM workspace_state WHERE key = ?', (ONLY_COPIES_STATE_KEY,)).fetchone()
@@ -1182,7 +1263,7 @@ def hold(repository: Any, dataset_id: int):
     with shared_hold(_hold_file(repository.db_path, dataset_id)):
         # A table being emptied goes first (see drop_copied_table).
         with _table_lock(repository.db_path, dataset_id):
-            with closing(sqlite3.connect(repository.db_path, timeout=30)) as connection, connection:
+            with closing(workspace_store.connect(repository.db_path, timeout=30)) as connection, connection:
                 table_holds_rows = int(dataset_id) not in shadows(connection)
         yield table_holds_rows
 
@@ -1258,7 +1339,7 @@ def change_copy_columns(repository: Any, dataset_id: int, values: pd.DataFrame |
     with lock:
         if _held(key[0], key[1]):
             return False
-        with closing(sqlite3.connect(database_path, timeout=30)) as connection, connection:
+        with closing(workspace_store.connect(database_path, timeout=30)) as connection, connection:
             if dataset_id not in shadows(connection) or not connection.execute(
                     "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone():
                 return False
@@ -1431,7 +1512,7 @@ def _write_side_fields(repository: Any, dataset_id: int, source: str, keyed: tup
 
     database_path = repository.db_path
     table = f'dataset_rows_{dataset_id}'
-    with closing(sqlite3.connect(database_path, timeout=30)) as connection, connection:
+    with closing(workspace_store.connect(database_path, timeout=30)) as connection, connection:
         if dataset_id not in shadows(connection) or not connection.execute(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone():
             return False
@@ -1591,7 +1672,7 @@ def enrichment_in_copy_only(database_path: Any, kind: str, dataset_id: int, sour
 
 
 def _ready_cdrs_of(database_path: Any) -> dict[int, dict[str, Any]]:
-    with closing(sqlite3.connect(database_path, timeout=30)) as connection, connection:
+    with closing(workspace_store.connect(database_path, timeout=30)) as connection, connection:
         return _ready_cdrs(connection, ready_only=False)
 
 
@@ -1626,7 +1707,7 @@ def replace_copy_rows(repository: Any, dataset_id: int, frame: pd.DataFrame,
     with lock:
         if _held(key[0], key[1]):
             return False
-        with closing(sqlite3.connect(database_path, timeout=30)) as connection, connection:
+        with closing(workspace_store.connect(database_path, timeout=30)) as connection, connection:
             if dataset_id not in shadows(connection):
                 return False
             cdr = _ready_cdrs(connection, ready_only=False).get(dataset_id)
@@ -1805,7 +1886,7 @@ def compact_database(repository: Any, starting: Callable[[], None] = lambda: Non
     from src.modules.core.repository import workspace_write_lock
 
     database_path = Path(str(repository.db_path)).resolve()
-    with closing(sqlite3.connect(database_path, timeout=30)) as connection, connection:
+    with closing(workspace_store.connect(database_path, timeout=30)) as connection, connection:
         page_size = int(connection.execute('PRAGMA page_size').fetchone()[0])
         pages = int(connection.execute('PRAGMA page_count').fetchone()[0])
         free = int(connection.execute('PRAGMA freelist_count').fetchone()[0])
@@ -1816,7 +1897,7 @@ def compact_database(repository: Any, starting: Callable[[], None] = lambda: Non
         return {'before': before, 'skipped': 1, 'needed': needed}
     starting()
     with workspace_write_lock(database_path):
-        connection = sqlite3.connect(database_path, timeout=600, isolation_level=None)
+        connection = sqlite3.connect(database_path, timeout=600, isolation_level=None)  # (only a SQLite file, see above)
         previous = connection.execute('PRAGMA temp_store_directory').fetchone()
         try:
             connection.execute(f'PRAGMA temp_store_directory = {_sql_text(str(database_path.parent))}')
@@ -2584,7 +2665,7 @@ def read_cdrs(database_path: Any, kind: str, dataset_ids: Any, columns: list[str
 
 def copied_rows(database_path: Any, dataset_id: int) -> int:
     """How many rows the copy of a CDR holds (0 without a copy)."""
-    with closing(sqlite3.connect(database_path, timeout=30)) as connection, connection:
+    with closing(workspace_store.connect(database_path, timeout=30)) as connection, connection:
         row = connection.execute('SELECT dataset_kind FROM dataset_profiles WHERE dataset_id = ?', (int(dataset_id),)).fetchone()
     kind = str(row[0] or '').casefold() if row else ''
     manifest = read_manifest(manifest_file(store_root(database_path), kind, int(dataset_id))) if kind in CDR_KINDS else None
@@ -2595,7 +2676,7 @@ def fresh_kind(database_path: Any, dataset_id: int) -> str | None:
     """The type of a CDR whose copy holds its rows as they are now (None when it has no such copy)."""
     if int(dataset_id) not in fresh_copies(database_path, [dataset_id]):
         return None
-    with closing(sqlite3.connect(database_path, timeout=30)) as connection, connection:
+    with closing(workspace_store.connect(database_path, timeout=30)) as connection, connection:
         row = connection.execute('SELECT dataset_kind FROM dataset_profiles WHERE dataset_id = ?', (int(dataset_id),)).fetchone()
     return str(row[0]).casefold() if row else None
 
@@ -2623,7 +2704,25 @@ def _plan_rowids(database_path: Any, kind: str, dataset_id: int, query: str, whe
     database (the same expression index, or a scan). None when that plan is not one index or a scan, or the WHERE reads
     a column it was not given."""
     table = f'dataset_rows_{int(dataset_id)}'
-    source = f'file:{Path(str(database_path)).resolve()}?mode=ro'
+    if workspace_store.in_postgresql(database_path):
+        # A workspace in PostgreSQL: SQLite plans and evaluates the WHERE on a database in memory with the tables of the
+        # workspace it reads (the table of the CDR empty, with its indexes), as on the file of the workspace.
+        source = f'file:dta_plan_{uuid4().hex}?mode=memory&cache=shared'
+        try:
+            keeper = workspace_store.sqlite_mirror(database_path, [table], [where], target=source)
+        except sqlite3.Error:
+            return None
+        try:
+            return _plan_rowids_from(source, database_path, kind, dataset_id, table, query, where, params, filter_columns)
+        finally:
+            keeper.close()
+    return _plan_rowids_from(f'file:{Path(str(database_path)).resolve()}?mode=ro', database_path, kind, dataset_id, table,
+                             query, where, params, filter_columns)
+
+
+def _plan_rowids_from(source: str, database_path: Any, kind: str, dataset_id: int, table: str, query: str, where: str,
+                      params: Any, filter_columns: Any) -> list[int] | None:
+    """_plan_rowids on the SQLite database ``source`` (a URI) holding the tables of the workspace."""
     with closing(sqlite3.connect(source, uri=True, timeout=30)) as workspace, workspace:
         hint = _plan_hint(workspace, table, query, params)
         index_sql = None

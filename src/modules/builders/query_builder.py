@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from src.modules.cdr import cdr_store
 from src.modules.cdr.column_names import column_identity, vendor_filter_column
+from src.modules.core import workspace_store
 
 MAX_PREVIEW_ROWS = 50
 MAX_FILTER_VALUES = 500
@@ -100,6 +101,17 @@ def normalize_query(query: str) -> str:
     # The query is run inside others (its count, its pages, its filters): it ends on a line of its own, so one that
     # closes with a line comment (-- …) keeps what follows it outside the comment.
     return f'{query}\n'
+
+
+def _connect(database_path: Path, datasets: Iterable[dict[str, Any]], query: str,
+             check_same_thread: bool = True) -> sqlite3.Connection:
+    """A read-only connection to the workspace for a query, which SQLite runs as it is written: its database file, or
+    for a workspace in PostgreSQL a database in memory with the tables of the CDRs and those the query names."""
+    if workspace_store.in_postgresql(database_path):
+        return workspace_store.sqlite_mirror(database_path, [f"dataset_rows_{int(row['id'])}" for row in datasets], [query],
+                                             check_same_thread=check_same_thread)
+    return sqlite3.connect(f'file:{Path(database_path).resolve()}?mode=ro', uri=True, timeout=30.0,
+                           check_same_thread=check_same_thread)
 
 
 def _selected_views(connection: sqlite3.Connection, datasets: Iterable[dict[str, Any]],
@@ -313,7 +325,7 @@ def validate_query(database_path: Path, datasets: list[dict[str, Any]], query: s
     query = normalize_query(query)
     if not datasets:
         raise ValueError('Select at least one ready CDR source.')
-    connection = sqlite3.connect(f'file:{database_path.resolve()}?mode=ro', uri=True, timeout=30.0)
+    connection = _connect(database_path, datasets, query)
     try:
         _selected_views(connection, datasets)
         connection.set_authorizer(_read_only_authorizer)
@@ -419,7 +431,7 @@ def execute_query(
     if offset < 0:
         raise ValueError('Query offset must be non-negative.')
     # A read-only connection must observe committed WAL frames from CDR processing.
-    connection = sqlite3.connect(f'file:{database_path.resolve()}?mode=ro', uri=True, timeout=30.0)
+    connection = _connect(database_path, datasets, query)
     try:
         if cancel_requested:
             connection.set_progress_handler(lambda: 1 if cancel_requested() else 0, 1_000)
@@ -458,10 +470,7 @@ def iter_query_csv(
     query = normalize_query(query)
     if not datasets:
         raise ValueError('Select at least one ready CDR source.')
-    connection = sqlite3.connect(
-        f'file:{database_path.resolve()}?mode=ro', uri=True,
-        timeout=30.0, check_same_thread=False,
-    )
+    connection = _connect(database_path, datasets, query, check_same_thread=False)
     try:
         _selected_views(connection, datasets)
         connection.set_authorizer(_read_only_authorizer)
@@ -507,7 +516,7 @@ def query_column_values(
         raise ValueError('Filter value search must be text.')
     if len(search) > 200:
         raise ValueError('Filter value search is too long.')
-    connection = sqlite3.connect(f'file:{database_path.resolve()}?mode=ro', uri=True, timeout=30.0)
+    connection = _connect(database_path, datasets, query)
     try:
         _selected_views(connection, datasets)
         connection.create_function('casefold', 1, lambda value: str(value).casefold() if value is not None else None)

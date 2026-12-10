@@ -25,6 +25,8 @@ from src.modules.core.auth import hash_password
 from src.version import __release_date__, __version__
 
 from tests.conftest import wait_for_background_dataset_work
+from src.modules.core import workspace_store
+from contextlib import closing
 
 # The polls of 10 ms that wait for a background job: up to 30 s, the time a busy machine (parallel tests) may need.
 BACKGROUND_POLLS = 3000
@@ -2745,7 +2747,7 @@ def test_multi_selection_export_applies_containment_rules_and_builds_importable_
         },
     )
     assert imported.status_code == 200
-    for _attempt in range(200):
+    for _attempt in range(3000):
         import_status = client.get(imported.json()['status_url']).json()
         if import_status['status'] in {'ready', 'failed'}:
             break
@@ -3023,11 +3025,17 @@ def test_config_import_copies_nothing_over_the_sidecars_of_the_database_in_use(c
     config_dir = app_module.application_config_dir
     payload = tmp_path / 'staging' / 'config'
     payload.mkdir(parents=True)
-    source = sqlite3.connect(config_dir / 'application.db')
-    staged = sqlite3.connect(payload / 'application.db')
-    source.backup(staged)
+    if app_module.repository.control_state_in_postgresql():
+        # (The control state lives in PostgreSQL: the package carries the application.db written from it.)
+        from src.modules.core import control_store
+        control_store.sqlite_snapshot(payload / 'application.db')
+        staged = sqlite3.connect(payload / 'application.db')
+    else:
+        source = sqlite3.connect(config_dir / 'application.db')
+        staged = sqlite3.connect(payload / 'application.db')
+        source.backup(staged)
+        source.close()
     staged.execute('PRAGMA journal_mode=WAL')
-    source.close()
     staged.close()
     (payload / 'other-setting.json').write_text('{"kept": true}', encoding='utf-8')
 
@@ -3886,7 +3894,7 @@ def test_workspace_import_without_input_or_output_keeps_identical_destination_fo
     (workspace.output_dir / 'earlier_report.pptx').write_bytes(b'report')
     from src.modules.reporting import report_tasks
 
-    with sqlite3.connect(workspace.database_path) as connection:
+    with closing(workspace_store.connect(workspace.database_path)) as connection, connection:
         connection.executescript(report_tasks.SCHEMA)
         connection.execute(
             "INSERT INTO report_task_runs (task_id, task_name, trigger, status, requested_by, created_at, output_dir) "
@@ -3901,7 +3909,7 @@ def test_workspace_import_without_input_or_output_keeps_identical_destination_fo
         return package
 
     def run_history(target):
-        with sqlite3.connect(target.database_path) as connection:
+        with closing(workspace_store.connect(target.database_path)) as connection, connection:
             return connection.execute('SELECT COUNT(*) FROM report_task_runs').fetchone()[0]
 
     # The destination holds identical files: it keeps both folders and the history of generated files.
@@ -4179,7 +4187,7 @@ def test_full_environment_export_upgrades_workspaces_not_opened_since_an_update(
     monkeypatch.setattr(app_module, 'INITIALIZED_WORKSPACE_DATABASES', set())
     assert app_module.workspace_database_is_outdated(workspace) is False
     # A workspace last opened before the CDR Type existed has no cdr_stage column.
-    with sqlite3.connect(workspace.database_path) as connection:
+    with closing(workspace_store.connect(workspace.database_path)) as connection, connection:
         connection.execute('ALTER TABLE dataset_profiles DROP COLUMN cdr_stage')
     # The export dialogs learn which selected workspaces come from an earlier version.
     outdated = client.get('/admin/import-export/workspaces/outdated', params={'workspace_id': [workspace.id, 'missing']})
@@ -5159,7 +5167,7 @@ def test_workspace_management_isolates_dataset_databases_and_remembers_last_open
     assert 'Campaign benchmark Q3' in renamed.text
     assert app_module.repository.db_path.name == 'Campaign benchmark Q3.db'
     assert app_module.repository.db_path.parent.name == 'Campaign benchmark Q3'
-    assert app_module.repository.db_path.exists()
+    assert workspace_store.exists(app_module.repository.db_path)
 
     selected = client.post('/workspace/select', data={'workspace_id': 'default'}, follow_redirects=False)
     assert selected.status_code == 303
@@ -5197,7 +5205,7 @@ def test_workspace_management_isolates_dataset_databases_and_remembers_last_open
         assert conn.execute('SELECT COUNT(*) FROM datasets').fetchone()[0] == 1
     copied_design_output = copied_workspace.output_dir / 'reports' / 'ppt-designs' / '20260915_120000 - Default Design' / 'design.pptx'
     assert copied_design_output.read_bytes() == b'design'
-    with sqlite3.connect(copied_workspace.database_path) as conn:
+    with closing(workspace_store.connect(copied_workspace.database_path)) as conn, conn:
         assert conn.execute('SELECT output_path FROM design_ppt_jobs').fetchone()[0] == str(copied_design_output)
 
     copied_selected = client.post('/workspace/select', data={'workspace_id': copied_workspace.id}, follow_redirects=False)
@@ -5246,7 +5254,7 @@ def test_workspace_remove_preserves_files_unless_explicitly_requested(client) ->
     assert removed.status_code == 303
     assert app_module.workspace_registry.get(first.id) is None
     assert (first_root / 'input' / 'source.csv').exists()
-    assert not first.database_path.exists()
+    assert not workspace_store.exists(first.database_path)
 
     second = app_module.workspace_registry.create('Delete files')
     app_module.repository.set_user_workspace_access(int(admin['id']), [second.id])
@@ -5315,7 +5323,7 @@ def test_workspace_cache_clear_removes_only_derived_design_artifacts(client, mon
     assert not cached_model.exists()
     assert not legacy_png.exists()
     assert not ppt_design_cache.trash_folders(workspace_root)
-    assert workspace.database_path.exists()
+    assert workspace_store.exists(workspace.database_path)
     status = client.get('/api/workspaces/status').json()
     assert workspace.id in status['cleared_cache_workspace_ids']
     cleared_workspace = next(item for item in status['workspaces'] if item['id'] == workspace.id)
@@ -6301,6 +6309,10 @@ def test_background_task_poll_closes_workspace_database_connection(client, monke
 
     app_module._workspace_background_tasks(app_module.active_workspace)
 
+    if workspace_store.in_postgresql(app_module.active_workspace.database_path):
+        # A workspace in PostgreSQL opens no file: its reads go through the pool, and none stays open.
+        assert not [call for call in connection_calls if str(app_module.active_workspace.database_path) in str(call[0][0])]
+        return
     assert closed_connections == [True]
     read_only_calls = [call for call in connection_calls if str(call[0][0]).startswith('file:')]
     assert read_only_calls
@@ -7001,7 +7013,7 @@ def test_workspace_import_replaces_an_open_workspace_and_removes_old_files(clien
     assert app_module.active_workspace is None
     assert not old_output.exists()
     assert (imported.input_dir / 'new-data.csv').read_text(encoding='utf-8') == 'value\n1\n'
-    with sqlite3.connect(imported.database_path) as connection:
+    with closing(workspace_store.connect(imported.database_path)) as connection, connection:
         stored_path = connection.execute('SELECT stored_path FROM datasets').fetchone()[0]
     assert stored_path == str(imported.input_dir / 'new-data.csv')
     # The documents of that module come with the package, in its former folder.

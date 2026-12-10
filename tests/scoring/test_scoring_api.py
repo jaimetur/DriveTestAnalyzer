@@ -21,6 +21,7 @@ from src.modules.scoring import saved_scorings
 from src.modules.core.repository import Repository, local_now_iso
 from tests.support.scoring_fixtures import scoring_configuration
 from src.modules.scoring.scoring_config import load_aggregation_hierarchy
+from tests.support.workspace_databases import opened
 
 
 def _login(client) -> None:
@@ -31,7 +32,7 @@ def _login(client) -> None:
 def _mark_scoring_result_as_legacy(repository: Repository, job_id: int) -> None:
     result = saved_scorings.get_saved_scoring(repository, job_id, include_result=True)['result']
     result.pop('gap_direction', None)
-    with sqlite3.connect(repository.db_path) as connection:
+    with opened(repository.db_path) as connection:
         connection.execute(
             'UPDATE saved_scorings SET result_json = ? WHERE id = ?',
             (json.dumps(result, ensure_ascii=False), job_id),

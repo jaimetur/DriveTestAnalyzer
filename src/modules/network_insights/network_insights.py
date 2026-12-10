@@ -3364,7 +3364,7 @@ def install_network_insights_routes(core: Any) -> None:
                     rowids = json.dumps([int(value) for value in part['__Inventory_Source_Row']])
                     text = f"TRIM(COALESCE(CAST({quote(stored)} AS TEXT), ''))"
                     for value, count in connection.execute(
-                        f'SELECT {text}, COUNT(*) FROM {table} WHERE rowid IN (SELECT value FROM json_each(?)) GROUP BY 1', [rowids],
+                        f'SELECT {text}, COUNT(*) FROM {table} WHERE rowid IN (SELECT CAST(value AS INTEGER) FROM json_each(?)) GROUP BY 1', [rowids],
                     ):
                         counts[str(value)] += int(count)
         elif request.column == 'Source_Dataset_Name':

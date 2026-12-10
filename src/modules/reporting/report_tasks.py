@@ -38,6 +38,7 @@ from src.modules.cdr.nr_mode import DEFAULT_NR_MODE, NSA_VS_SA, normalize_scorin
 from src.modules.scoring.scoring_reports import NR_CHARTS, NR_CHARTS_LABELS, NR_LAYOUT_LABELS, NR_LAYOUTS
 from src.modules.core.output_layout import REPORTING_JOBS_FOLDER, module_output_dir
 from src.modules.core.repository import schema_in_place
+from src.modules.core import workspace_store
 from src.modules.core.email_delivery import DEFAULT_LINK_DAYS, EmailTooLarge, attachments_fit
 from src.modules.scoring.scoring_themes import DEFAULT_THEME, normalize_theme, themes_payload
 
@@ -1431,7 +1432,7 @@ def install_report_task_routes(core: Any) -> None:
         if core.active_workspace and all(item.id != core.active_workspace.id for item in workspaces):
             workspaces.append(core.active_workspace)
         for workspace in workspaces:
-            if getattr(workspace, 'status', 'ready') not in {'ready', '', None} or not Path(workspace.database_path).is_file():
+            if getattr(workspace, 'status', 'ready') not in {'ready', '', None} or not workspace_store.exists(workspace.database_path):
                 continue
             task_repository = core.Repository(workspace.database_path, global_db_path=core.repository.global_db_path,
                                               workspace_registry_db_path=core.workspace_registry.registry_path)

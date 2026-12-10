@@ -50,6 +50,27 @@ if os.environ.get('DTA_TEST_CONTROL_POSTGRESQL') == '1' and os.environ.get('DTA_
         except Exception:  # noqa: BLE001 - a schema left behind holds only test data
             pass
     atexit.register(_drop_control_schema)
+# With DTA_TEST_WORKSPACES_POSTGRESQL=1 (and DTA_TEST_DATABASE_URL), the workspaces of the tests live in PostgreSQL too,
+# each in a schema whose name starts with a prefix of this test process (workspace_store); the control state as well.
+if os.environ.get('DTA_TEST_WORKSPACES_POSTGRESQL') == '1' and os.environ.get('DTA_TEST_DATABASE_URL'):
+    import uuid as _uuid
+    os.environ['DATABASE_URL'] = os.environ['DTA_TEST_DATABASE_URL']
+    os.environ.setdefault('DTA_CONTROL_SCHEMA', f'dta_test_control_{_uuid.uuid4().hex[:12]}')
+    os.environ['DTA_CONTROL_IN_POSTGRESQL'] = '1'
+    os.environ['DTA_WORKSPACES_IN_POSTGRESQL'] = '1'
+    os.environ['DTA_WORKSPACE_SCHEMA_PREFIX'] = f'dta_test_{_uuid.uuid4().hex[:10]}_'
+
+    def _drop_workspace_schemas() -> None:
+        import psycopg
+        try:
+            with psycopg.connect(os.environ['DTA_TEST_DATABASE_URL'], autocommit=True) as _connection:
+                prefix = os.environ['DTA_WORKSPACE_SCHEMA_PREFIX']
+                for (name,) in _connection.execute("SELECT nspname FROM pg_namespace WHERE nspname LIKE %s", (prefix + '%',)).fetchall():
+                    _connection.execute(f'DROP SCHEMA IF EXISTS "{name}" CASCADE')
+                _connection.execute(f"DROP SCHEMA IF EXISTS {os.environ['DTA_CONTROL_SCHEMA']} CASCADE")
+        except Exception:  # noqa: BLE001 - schemas left behind hold only test data
+            pass
+    atexit.register(_drop_workspace_schemas)
 # The tests ask for the background tasks right after each change: they are not shared for a second.
 os.environ['DTA_BACKGROUND_TASKS_CACHE_SECONDS'] = '0'
 # The tests build the result of a Saved Scoring as served here too (tests/scoring/test_scoring_api.py builds one apart).
@@ -119,6 +140,12 @@ def _test_key(nodeid: str) -> str:
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    if os.environ.get('DTA_TEST_WORKSPACES_POSTGRESQL') == '1' and os.environ.get('DTA_TEST_DATABASE_URL'):
+        # (PostgreSQL keeps one type per column and no database file: what SQLite itself does is not there to test.)
+        skip = pytest.mark.skip(reason='How SQLite itself keeps the data: the workspaces of these tests live in PostgreSQL.')
+        for item in items:
+            if item.get_closest_marker('sqlite_storage'):
+                item.add_marker(skip)
     # (A run in one process, -n 0, keeps the order of the files.)
     durations = getattr(config, 'workerinput', {}).get('test_durations')
     if durations:
@@ -220,6 +247,26 @@ def client_workspace_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
             # the tests that need them; the others start without favourites.
             remove_starter_favourites(app_module.repository)
         wait_for_background_dataset_work()
+    from src.modules.core import workspace_store
+    for workspace in app_module.workspace_registry.list():
+        if workspace_store.in_postgresql(workspace.database_path):
+            # (A workspace of the template in PostgreSQL: each test starts from this copy of it, see client.)
+            with workspace_store.connection(workspace.database_path) as connection:
+                if connection.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'audit_logs'").fetchone():
+                    connection.execute("DELETE FROM audit_logs WHERE action = 'application_started'")
+            workspace_store.sqlite_snapshot(workspace.database_path, Path(f'{workspace.database_path}{WORKSPACE_SNAPSHOT_SUFFIX}'))
+    registry = app_module.workspace_registry.registry_path
+    if workspace_store.in_postgresql(registry):
+        # (The registry of the template went to PostgreSQL with its workspaces: the template keeps it as a file, which
+        # each test moves into a schema of its own as the application starts.)
+        schema = workspace_store.schema_of(registry)
+        staged = registry.with_name(f'{registry.name}.snapshot')
+        workspace_store.sqlite_snapshot(registry, staged)
+        for sidecar in (Path(f'{registry}-wal'), Path(f'{registry}-shm')):
+            sidecar.unlink(missing_ok=True)
+        os.replace(staged, registry)
+        workspace_store.marker_path(registry).unlink()
+        workspace_store.drop_schema(schema)
     if app_module.repository.control_state_in_postgresql():
         # (The control state of the template lives in PostgreSQL: each test starts from this copy of it, see client.)
         from src.modules.core import control_store
@@ -237,6 +284,8 @@ def client_workspace_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 CONTROL_SNAPSHOT = 'control-state-of-the-template.db'
+# The SQLite copy of a workspace of the template that lives in PostgreSQL, beside where its file would be.
+WORKSPACE_SNAPSHOT_SUFFIX = '.template-snapshot'
 
 
 def _copy_client_workspace(template: Path, root: Path) -> None:
@@ -245,7 +294,16 @@ def _copy_client_workspace(template: Path, root: Path) -> None:
     shutil.copytree(template, root, dirs_exist_ok=True)
     if (template / CONTROL_SNAPSHOT).is_file():
         from src.modules.core import control_store
-        control_store.load_sqlite(template / CONTROL_SNAPSHOT)
+        # (A thread of the test before may still read the control state: PostgreSQL ends the deadlock by failing one
+        # side, and the copy is tried again.)
+        for attempt in range(5):
+            try:
+                control_store.load_sqlite(template / CONTROL_SNAPSHOT)
+                break
+            except sqlite3.OperationalError as exc:
+                if 'deadlock' not in str(exc).lower() or attempt == 4:
+                    raise
+                time.sleep(0.2 * (attempt + 1))
     registry = root / "data" / "workspaces" / "workspace-registry.db"
     with sqlite3.connect(registry) as connection:
         columns = [row[1] for row in connection.execute("PRAGMA table_info(workspaces)")]
@@ -254,6 +312,17 @@ def _copy_client_workspace(template: Path, root: Path) -> None:
                 f'UPDATE workspaces SET "{column}" = REPLACE("{column}", ?, ?) WHERE CAST("{column}" AS TEXT) LIKE ?',
                 (str(template), str(root), f"{template}%"),
             )
+        databases = [Path(row[0]) for row in connection.execute("SELECT database_path FROM workspaces")]
+    # A workspace in PostgreSQL starts from the copy of the template, in a schema of its own (threads of the test before
+    # may still read theirs a moment).
+    from src.modules.core import workspace_store
+    import uuid as _uuid
+    for database in databases:
+        snapshot = Path(f'{database}{WORKSPACE_SNAPSHOT_SUFFIX}')
+        if snapshot.is_file() and workspace_store.in_postgresql(database):
+            schema = f"{os.environ.get('DTA_WORKSPACE_SCHEMA_PREFIX', '')}t{_uuid.uuid4().hex[:10]}"
+            workspace_store.write_marker(database, {'schema': schema})
+            workspace_store.load_sqlite(database, snapshot, check=False)
 
 
 @pytest.fixture()

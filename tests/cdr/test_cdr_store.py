@@ -12,6 +12,7 @@ import pytest
 import src.DriveTestAnalyzer as core
 from src.modules.cdr import cdr_store
 from src.modules.core.repository import CDR_ROWS_IN_COPY_MESSAGE, local_now_iso
+from src.modules.core import workspace_store
 
 
 @pytest.fixture(autouse=True)
@@ -64,6 +65,7 @@ def copy(dataset_id, kind='data'):
         'ORDER BY __rowid').df()
 
 
+@pytest.mark.sqlite_storage
 def test_every_ready_cdr_is_copied_with_the_values_of_sqlite_and_the_catalog_has_a_view_per_type(client, tmp_path):
     data = add_cdr(tmp_path, 'data.csv', 'data', data_rows())
     voice = add_cdr(tmp_path, 'voice.csv', 'voice', pd.DataFrame({'Operator': ['O2'], 'Call_Status': ['Completed']}), nr_mode='SA')
@@ -193,6 +195,7 @@ def test_several_cdrs_read_from_their_copies_as_their_combined_table_returns_the
     assert cdr_store.fresh_copies(core.repository.db_path, [first, second, 999]) == {first, second}
 
 
+@pytest.mark.sqlite_storage
 def test_a_filtered_read_of_a_cdr_gives_the_rows_and_order_of_sqlite(client, tmp_path):
     rows = pd.DataFrame({
         'Operator': ['EE', ' ee ', 'O2', 'Vodafone UK', 'EE', 'O2'],
@@ -273,7 +276,7 @@ def test_the_design_columns_of_the_copies_are_those_of_the_combined_table(client
         core.repository.copy_dataset_rows_to_reporting(dataset_id, 'data', requested)
     copy_everything()
     database = core.repository.db_path
-    connect = lambda: sqlite3.connect(database)
+    connect = lambda: workspace_store.connect(database)
     source = dcc.CacheSource('data', 'reporting_rows_data', (), True)
     # The combined table names each column as the first CDR that had it ('Call Status' for both CDRs here).
     status = next(column for column in core.repository.list_reporting_row_columns('data') if column.casefold().startswith('call'))
@@ -304,6 +307,7 @@ def test_the_design_columns_of_the_copies_are_those_of_the_combined_table(client
     assert dcc.build_from_copies(database, segments[0], ['"No such column"']) is None
 
 
+@pytest.mark.sqlite_storage
 def test_the_rf_number_and_day_columns_of_the_copies_are_those_sqlite_gives(client, tmp_path, monkeypatch):
     import numpy as np
     import sqlite3
@@ -340,7 +344,7 @@ def test_the_rf_number_and_day_columns_of_the_copies_are_those_sqlite_gives(clie
                    'date(CAST(("Local_Time") AS TEXT))', 'date(CAST("Local_Time" AS TEXT))', 'upper(CAST("Local_Time" AS TEXT))']
     cache = dcc.ColumnCache(tmp_path / 'cache', memory_bytes=10 ** 8, disk_bytes=10 ** 8)
     segment = dcc.Segment(source, data, 'v')
-    sqlite_parts = cache._build(lambda: sqlite3.connect(database), segment, [dcc.ROWID, dcc.ORDER_DATE, *expressions], None)
+    sqlite_parts = cache._build(lambda: workspace_store.connect(database), segment, [dcc.ROWID, dcc.ORDER_DATE, *expressions], None)
     # The copy holds numbers and text as such, and Python works out the text it is certain of (SQLite the other).
     columns = ('Test_Start_Latitude', 'Text_Field', 'Count_Field', 'Mixed_Field', 'Local_Time')
     raw, _length = cdr_store._raw(database, 'data', data, list(columns))
@@ -359,6 +363,7 @@ def test_the_rf_number_and_day_columns_of_the_copies_are_those_sqlite_gives(clie
     assert list(dcc.decode_objects(copy_parts[f'({number("Test_Start_Latitude")})'], np.arange(10))) == latitudes
 
 
+@pytest.mark.sqlite_storage
 def test_the_coalesced_columns_of_a_cdr_are_those_sqlite_gives(client, tmp_path):
     rows = pd.DataFrame({
         'Start_Lat': [51.5, None, '52.1', None, 53.0], 'End_Lat': [None, 50.2, 9, None, 53.1],
@@ -441,6 +446,7 @@ def _table_state(dataset_id):
     return made and made[0], indexes, columns, [tuple(row) for row in values]
 
 
+@pytest.mark.sqlite_storage
 def test_the_copy_of_a_cdr_keeps_the_sqlite_type_of_every_value(client, tmp_path):
     rows = pd.DataFrame({'Operator': ['EE', 'O2', 'EE', None, 'Three'], 'Rate': [1.0, 2.5, None, 4.0, 5.0],
                          'Count': [1, 2, 3, None, 5], 'Status': ['ok', 'ko', None, 'ok', 'ok']})
@@ -547,11 +553,14 @@ def test_the_sql_of_the_application_reads_the_rows_of_an_emptied_table_from_its_
     with core.repository.connection() as connection:
         connection.execute('CREATE TABLE copied_rows (source INTEGER, operator TEXT, rate REAL, runs INTEGER DEFAULT 0)')
         connection.execute(f'INSERT INTO copied_rows (source, operator) SELECT rowid, "Operator" FROM "{table}" WHERE "Rate" > ?', (1,))
-        connection.execute('CREATE TRIGGER copied_rows_runs AFTER UPDATE OF rate ON copied_rows BEGIN '
-                           'UPDATE copied_rows SET runs = runs + 1 WHERE rowid = NEW.rowid; END')
+        # (A trigger of SQLite counts the runs: on PostgreSQL the statement runs once, as any other.)
+        counted = not workspace_store.in_postgresql(core.repository.db_path)
+        if counted:
+            connection.execute('CREATE TRIGGER copied_rows_runs AFTER UPDATE OF rate ON copied_rows BEGIN '
+                               'UPDATE copied_rows SET runs = runs + 1 WHERE rowid = NEW.rowid; END')
         connection.execute(f'UPDATE copied_rows SET rate = (SELECT "Rate" FROM "{table}" WHERE "{table}".rowid = copied_rows.source)')
         assert [tuple(row) for row in connection.execute('SELECT source, operator, rate, runs FROM copied_rows ORDER BY source')] == [
-            (1, 'EE', 1.5, 1), (2, 'O2', 2.0, 1), (4, 'Three', 4.0, 1)]
+            (1, 'EE', 1.5, int(counted)), (2, 'O2', 2.0, int(counted)), (4, 'Three', 4.0, int(counted))]
     # SQL cannot write its rows, held or not: they are changed in the copy.
     for held in (False, True):
         with pytest.raises(sqlite3.OperationalError, match='columnar copy'):
@@ -700,6 +709,14 @@ def test_the_rows_of_a_cdr_join_and_leave_an_emptied_combined_table_a_batch_per_
         return release(connection)
 
     monkeypatch.setattr(repository_module._CoordinatedConnection, '_release_workspace_lock', counting)
+    # (A workspace in PostgreSQL: each transaction that wrote ends with its writer released.)
+    wrote = workspace_store.WorkspaceConnection._wrote
+
+    def counting_postgresql(connection):
+        released.append(connection._writing)
+        return wrote(connection)
+
+    monkeypatch.setattr(workspace_store.WorkspaceConnection, '_wrote', counting_postgresql)
 
     def rows():
         with core.repository.connection() as connection:
@@ -718,6 +735,7 @@ def test_the_rows_of_a_cdr_join_and_leave_an_emptied_combined_table_a_batch_per_
                                            enumerate(['EE', 'O2', 'Three', 'VF', 'EE'], start=1))]
 
 
+@pytest.mark.sqlite_storage
 def test_the_catalog_gives_the_views_of_the_cdrs_for_postgresql_too(client, tmp_path):
     first = add_cdr(tmp_path, 'first.csv', 'data', data_rows())
     second = add_cdr(tmp_path, 'second.csv', 'data', pd.DataFrame({'Operator': ['O2'], 'RSRP': [-95], 'NR_Mode': ['SA']}))
@@ -846,6 +864,7 @@ def test_the_query_builder_reads_the_rows_of_an_emptied_table_from_its_copy(clie
     assert results() == before
 
 
+@pytest.mark.sqlite_storage
 def test_the_copies_become_the_only_store_and_the_database_gives_back_the_room(client, tmp_path, monkeypatch):
     # The workspace of the tests opened as the server started: its copies are the only store of its CDRs.
     assert cdr_store.only_copies(core.repository.db_path)

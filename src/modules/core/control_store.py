@@ -52,7 +52,7 @@ def marker_path(sqlite_path: Path) -> Path:
 @contextmanager
 def connection() -> Iterator[PortableConnection]:
     """A connection to the control state in PostgreSQL, committed at the end of the block (rolled back on an error)."""
-    with app_database.pool().connection(timeout=app_database.CONNECTION_TIMEOUT_SECONDS * 5) as raw:
+    with app_database.session('control', timeout=app_database.CONNECTION_TIMEOUT_SECONDS * 5) as raw:
         portable = PortableConnection(raw, schema())
         try:
             yield portable
@@ -71,7 +71,8 @@ def active() -> bool:
     if app_database.configured():
         try:
             with connection() as conn:
-                found = bool(conn.execute(f"SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '{META_TABLE}'").fetchone()) \
+                found = bool(conn.execute("SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() "
+                                          f"AND table_name = '{META_TABLE}'").fetchone()) \
                     and bool(conn.execute(f"SELECT 1 FROM {META_TABLE} WHERE key = 'moved_at'").fetchone())
         except Exception:  # noqa: BLE001 - not reachable: decided again at the next call
             LOGGER.warning('The control store in PostgreSQL could not be checked.', exc_info=True)
@@ -231,7 +232,8 @@ _SQLITE_TYPES = {'bigint': 'INTEGER', 'integer': 'INTEGER', 'smallint': 'INTEGER
 def _sqlite_table_ddl(conn: PortableConnection, table: str) -> str:
     rows = conn.execute(
         "SELECT column_name, data_type, is_nullable, column_default, is_identity FROM information_schema.columns "
-        "WHERE table_schema = current_schema() AND table_name = ? ORDER BY ordinal_position", (table,)).fetchall()
+        "WHERE table_schema = current_schema() AND table_name = ? AND column_name <> 'rowid' ORDER BY ordinal_position",
+        (table,)).fetchall()
     key = [row[1] for row in conn.execute(f'PRAGMA table_info("{table}")').fetchall() if row[5]]
     parts = []
     for name, data_type, nullable, default, identity in rows:
@@ -262,10 +264,11 @@ def sqlite_snapshot(target_path: Path) -> Path:
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name <> ? ORDER BY name", (META_TABLE,)).fetchall()]
         for table in tables:
             target.execute(_sqlite_table_ddl(source, table))
-            columns = _columns(source, table)
-            quoted = ', '.join(f'"{column}"' for column in columns)
+            # (The rowid of each row, where PostgreSQL keeps it in a column, as SQLite keeps it.)
+            columns = (['rowid'] if source.rowid_column(table) == 'rowid' else []) + _columns(source, table)
+            quoted = ', '.join('rowid' if column == 'rowid' else f'"{column}"' for column in columns)
             marks = ', '.join('?' for _ in columns)
-            rows = source.execute(f'SELECT {quoted} FROM "{table}"').fetchall()
+            rows = source.execute(f'SELECT {", ".join(chr(34) + column + chr(34) for column in columns)} FROM "{table}"').fetchall()
             target.executemany(f'INSERT INTO "{table}" ({quoted}) VALUES ({marks})',
                                [tuple(bytes(value) if isinstance(value, memoryview) else value for value in row) for row in rows])
         for (definition,) in source.execute(
@@ -291,8 +294,10 @@ def load_sqlite(source_path: Path) -> dict[str, int]:
 def database_size() -> int:
     """The size of the control state in PostgreSQL (its tables and indexes)."""
     with connection() as conn:
-        row = conn.execute("SELECT COALESCE(SUM(pg_total_relation_size(quote_ident(schemaname) || '.' || quote_ident(tablename))), 0) "
-                           'FROM pg_tables WHERE schemaname = current_schema()').fetchone()
+        conn._ensure_schema()
+        row = conn._connection.execute(
+            "SELECT COALESCE(SUM(pg_total_relation_size(c.oid)), 0) FROM pg_class c "
+            "WHERE c.relnamespace = to_regnamespace(current_schema()) AND c.relkind IN ('r', 'p', 'm')").fetchone()
     return int(row[0] or 0)
 
 

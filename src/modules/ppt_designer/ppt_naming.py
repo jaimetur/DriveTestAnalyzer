@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+
+from src.modules.core import workspace_store
 from contextlib import closing
 from pathlib import Path
 from typing import Any
@@ -112,9 +114,9 @@ def migrate_application_state(repository: Any, state_keys: tuple[str, ...]) -> N
 
 def migrate_workspace_database(database_path: Path) -> None:
     """Rename the Designs state, tables and App Events of a workspace database."""
-    if not Path(database_path).is_file():
+    if not workspace_store.exists(database_path):
         return
-    with closing(sqlite3.connect(database_path, timeout=30)) as connection, connection:
+    with closing(workspace_store.connect(database_path, timeout=30)) as connection, connection:
         if not connection.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'workspace_state'").fetchone():
             return
         for old, new in WORKSPACE_STATE_PREFIXES:

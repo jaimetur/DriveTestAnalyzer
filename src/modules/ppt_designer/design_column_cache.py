@@ -29,6 +29,7 @@ import pandas as pd
 from pandas._libs import lib
 from pandas.core.internals.construction import convert_object_array
 
+from src.modules.core import workspace_store
 from src.modules.cdr import cdr_store
 
 CACHE_FORMAT_VERSION = 1
@@ -840,7 +841,7 @@ def read_grouped_frame(
     database = f'file:{Path(str(database_path)).resolve()}?mode=ro'
     selected: list[tuple[np.ndarray, np.ndarray]] = []
     copy_rows: list[np.ndarray] = []
-    with closing(sqlite3.connect(database, uri=True, timeout=30)) as connection, connection:
+    with closing(workspace_store.connect(database, uri=True, timeout=30)) as connection, connection:
         combined_columns: dict[str, set[str]] = {}
         for segment in segments:
             source = segment.source
@@ -1119,7 +1120,7 @@ def build_from_copies(database_path: str | Path, segment: Segment, expressions: 
     source = segment.source
     dataset_id = int(segment.dataset_id)
     database = f'file:{Path(str(database_path)).resolve()}?mode=ro'
-    with closing(sqlite3.connect(database, uri=True, timeout=30)) as connection, connection:
+    with closing(workspace_store.connect(database, uri=True, timeout=30)) as connection, connection:
         try:
             combined_rowids, source_rows = _row_map(connection, database_path, segment)
         except (TypeError, ValueError):

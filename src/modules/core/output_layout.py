@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 import shutil
 import sqlite3
+
+from src.modules.core import workspace_store
 from contextlib import closing
 from pathlib import Path
 
@@ -92,10 +94,10 @@ def _merge_into(source: Path, destination: Path, moves: list[tuple[Path, Path]])
 
 
 def _rewrite_stored_paths(database_path: Path, moves: list[tuple[Path, Path]]) -> None:
-    if not Path(database_path).is_file():
+    if not workspace_store.exists(database_path):
         return
     prefixes = sorted(((str(old), str(new)) for old, new in moves), key=lambda item: len(item[0]), reverse=True)
-    with closing(sqlite3.connect(database_path, timeout=60)) as connection, connection:
+    with closing(workspace_store.connect(database_path, timeout=60)) as connection, connection:
         tables = {str(row[0]) for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         for table, column in STORED_PATH_COLUMNS:
             if table not in tables:

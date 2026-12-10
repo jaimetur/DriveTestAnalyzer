@@ -11,6 +11,7 @@ from src.modules.scoring import saved_scorings
 from tests.scoring.test_saved_scorings_reuse import _three_cdrs, _workspace
 
 import src.DriveTestAnalyzer as app_module
+from tests.support.workspace_databases import opened
 
 
 def test_a_workspace_with_saved_filters_keeps_them_as_saved_scorings(tmp_path: Path) -> None:
@@ -18,14 +19,14 @@ def test_a_workspace_with_saved_filters_keeps_them_as_saved_scorings(tmp_path: P
     ids = _three_cdrs(repository, tmp_path / 'w')
     saved, _ = saved_scorings.save_saved_scoring(repository, ids, ['Operator'], 'NSA')
     # As a workspace of an earlier version: the table, and its indexes, under their earlier names.
-    with sqlite3.connect(repository.db_path) as connection:
+    with opened(repository.db_path) as connection:
         connection.execute('ALTER TABLE saved_scorings RENAME TO saved_filters')
         for suffix in ('order', 'finished'):
             connection.execute(f'DROP INDEX IF EXISTS idx_saved_scorings_{suffix}')
         connection.execute('CREATE INDEX idx_saved_filters_order ON saved_filters(pinned DESC, last_used_at DESC)')
     reopened = Repository(repository.db_path, global_db_path=tmp_path / 'global.db')
     reopened.initialize()
-    with sqlite3.connect(repository.db_path) as connection:
+    with opened(repository.db_path) as connection:
         tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         indexes = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}
     assert 'saved_scorings' in tables and 'saved_filters' not in tables

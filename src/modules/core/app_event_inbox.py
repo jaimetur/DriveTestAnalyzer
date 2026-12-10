@@ -27,6 +27,7 @@ from pathlib import Path
 from threading import Event, Lock, Thread
 from typing import Callable, Iterable
 
+from src.modules.core import workspace_store
 from src.modules.core import app_database
 
 LOGGER = logging.getLogger(__name__)
@@ -96,6 +97,11 @@ def add(db_path: str | Path, username: str, action: str, details: str, created_a
     while it does not answer, or for a database that is not a workspace's: the caller writes it into the database)."""
     if not app_database.available():
         return False
+    # A workspace in PostgreSQL takes its events at once: writing one never waits for a writer of the workspace there
+    # (see workspace_store, which counts it as a write without its lock).
+    from src.modules.core import workspace_store
+    if workspace_store.in_postgresql(db_path):
+        return False
     workspace = _workspace(db_path)
     if not _is_workspace(workspace):
         return False
@@ -127,7 +133,7 @@ def _take_batch(workspace: str) -> tuple[list[tuple], bool]:
 def _write_batch(workspace: str, rows: list[tuple], suspect: bool, wait_seconds: float) -> None:
     """Write a batch into the workspace's audit_logs in one transaction (without the events it already has, for a batch
     a stopped process may have written)."""
-    with closing(sqlite3.connect(workspace, timeout=wait_seconds)) as target, target:
+    with closing(workspace_store.connect(workspace, timeout=wait_seconds)) as target, target:
         target.execute(f'PRAGMA busy_timeout = {max(1, int(wait_seconds * 1000))}')
         if suspect:
             times = sorted({str(row[4]) for row in rows})
@@ -157,7 +163,7 @@ def flush(db_path: str | Path, wait_seconds: float = BACKGROUND_WAIT_SECONDS) ->
     try:
         app_database.ensure_schema(*_SCHEMA)
         while True:
-            if not Path(workspace).is_file():
+            if not workspace_store.exists(workspace):
                 app_database.execute(
                     'DELETE FROM app_event_inbox WHERE workspace = %s AND added_at < now() - make_interval(days => %s)',
                     (workspace, KEEP_ORPHANS_DAYS), what='App Events')

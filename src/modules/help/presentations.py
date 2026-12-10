@@ -14,6 +14,8 @@ import json
 import os
 import shutil
 import sqlite3
+
+from src.modules.core import workspace_store
 import subprocess
 import tempfile
 import threading
@@ -64,7 +66,7 @@ def workspace_figures(database_path: Path | str) -> dict[str, Any]:
         'nq_followed', 'nq_rca', 'nq_comments'), 0)
     campaigns: set[str] = set()
     try:
-        with closing(sqlite3.connect(f'file:{Path(database_path)}?mode=ro', uri=True, timeout=5)) as connection:
+        with closing(workspace_store.connect(f'file:{Path(database_path)}?mode=ro', uri=True, timeout=5)) as connection:
             tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
             if 'dataset_profiles' in tables:
                 for kind, count, rows in connection.execute(
@@ -107,7 +109,7 @@ def workspace_figures(database_path: Path | str) -> dict[str, Any]:
 
 def ready_workspaces(core: Any) -> list[Any]:
     return [workspace for workspace in core.workspace_registry.list()
-            if getattr(workspace, 'status', 'ready') in {'ready', '', None} and Path(workspace.database_path).is_file()]
+            if getattr(workspace, 'status', 'ready') in {'ready', '', None} and workspace_store.exists(workspace.database_path)]
 
 
 def chosen_workspace_ids(repository: Any) -> list[str]:

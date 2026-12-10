@@ -187,6 +187,8 @@ def test_the_poll_of_the_pages_tells_super_admins_while_signed_in(client):
     # Told once: the App Event runs in the module of the page the dialog was shown on.
     acknowledge(client, payload, 'ticket-center', page='/tickets')
     assert polled(client) == {'access_requests': [], 'tickets': []}
+    # (With PostgreSQL the App Events wait in their inbox until they are read: see app_event_inbox.)
+    core.repository.flush_app_events()
     with core.repository.connection() as conn:
         origin = conn.execute("SELECT origin FROM audit_logs WHERE action = 'admin_notices_seen' ORDER BY id DESC").fetchone()[0]
     assert origin == 'module:ticket-center'

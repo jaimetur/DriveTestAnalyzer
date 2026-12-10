@@ -9,6 +9,7 @@ import pytest
 from src.config import load_storage_paths
 from src.modules.core.repository import Repository
 from src.modules.core.workspaces import WorkspaceRegistry
+from src.modules.core import workspace_store
 
 
 def test_registry_connection_context_closes_its_sqlite_handle(tmp_path: Path) -> None:
@@ -314,9 +315,9 @@ def test_deleting_a_workspace_never_removes_a_new_one_with_the_same_name(client,
     created = client.post('/workspace/create', data={'name': 'Twin'}, follow_redirects=False)
     assert created.status_code == 303
     new = next(item for item in app_module.workspace_registry.list() if item.name == 'Twin')
-    assert new.id != twin.id and new.database_path == twin.database_path and new.database_path.exists()
+    assert new.id != twin.id and new.database_path == twin.database_path and workspace_store.exists(new.database_path)
     for callback, args in pending:
         callback(*args)
     # The deletion removed the old files only.
-    assert new.database_path.exists() and not (new.input_dir / 'old.csv').exists()
+    assert workspace_store.exists(new.database_path) and not (new.input_dir / 'old.csv').exists()
     assert not any(app_module.workspace_trash_root().iterdir())

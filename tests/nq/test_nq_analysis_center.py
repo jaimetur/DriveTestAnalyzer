@@ -16,6 +16,7 @@ from src.modules.nq import non_qualified_calls as nq
 from src.modules.nq import non_qualified_calls_visuals as visuals
 from src.modules.nq import nq_analyses_rules, nq_catalog, nq_rca
 from tests.nq.test_non_qualified_calls import add_cdr, enable_module, login, query, workspace_user
+from src.modules.core import workspace_store
 
 
 @pytest.fixture(autouse=True)
@@ -469,7 +470,7 @@ def test_rca_script_results_are_imported_by_join_id_and_recommend_the_root_cause
     assert decided['0xA1']['root_category'] == 'Coverage'
     assert decided['0xB2']['root_category'] == 'Interference' and decided['0xB2']['root_cause'] == 'DL interference'
     # Previous decisions teach the recommendation of calls with the same NetCheck values.
-    learned = nq.learned_decisions(sqlite3.connect(core.repository.db_path, factory=_RowConnection))
+    learned = nq.learned_decisions(workspace_store.connect(core.repository.db_path, factory=_RowConnection))
     assert learned[nq_rca.learned_key('netcheck', 'Coverage problem', 'DL coverage problems')] == {
         ('Coverage', 'DL coverage'): {calls['0xA1']['call_key']}}
     # A decision never teaches the call that made it.

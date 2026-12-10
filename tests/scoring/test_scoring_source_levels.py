@@ -6,6 +6,7 @@ import pandas as pd
 import src.DriveTestAnalyzer as app_module
 from src.modules.core.repository import Repository
 from tests.scoring.test_scoring_api import scoring_api
+from tests.support.workspace_databases import copy_to_file
 
 
 def test_source_level_catalogues_preserve_existing_fields_and_database_backup(scoring_api, tmp_path):
@@ -20,8 +21,7 @@ def test_source_level_catalogues_preserve_existing_fields_and_database_backup(sc
     assert repository.cdr_source_level_values([dataset_id]) == expected
     assert repository.cdr_catalogues_by_dataset([dataset_id])[dataset_id]['operators'] == ['EE']
     destination = tmp_path / 'restored.db'
-    with sqlite3.connect(repository.db_path) as source, sqlite3.connect(destination) as target:
-        source.backup(target)
+    copy_to_file(repository.db_path, destination)
     restored = Repository(destination)
     restored.initialize()
     assert restored.cdr_source_level_values([dataset_id]) == expected

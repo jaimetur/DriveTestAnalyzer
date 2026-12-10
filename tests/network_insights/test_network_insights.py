@@ -1484,9 +1484,14 @@ def test_analysis_reads_the_samples_of_the_columnar_copies_as_the_combined_table
     # The samples of each CDR (read one CDR at a time, in parallel) are the rows the combined table gave.
     assert sorted(reads) == [[cdr] for cdr in cdrs] and len(frames) == len(combined) == 2
 
+    # (A combined table in PostgreSQL holds one type per column: a column with reals in one CDR gives the integers of
+    # another as reals, which the copies keep as integers, as SQLite did.)
+    from src.modules.core import workspace_store
+    typed = not workspace_store.in_postgresql(app_module.repository.db_path)
+
     def same(left, right):
         try:
-            pd.testing.assert_frame_equal(left, right, check_exact=True)
+            pd.testing.assert_frame_equal(left, right, check_exact=True, check_dtype=typed)
         except AssertionError:
             return False
         return True

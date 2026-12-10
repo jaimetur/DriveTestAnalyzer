@@ -19,6 +19,8 @@ from typing import Any, Callable
 import numpy as np
 import pandas as pd
 
+from src.modules.core import workspace_store
+
 # Chart type (as the template row writes it, case ignored) -> the kind of model it draws.
 EXTENDED_CHART_TYPES: dict[str, str] = {
     "horizontal bars": "hbar",
@@ -976,7 +978,7 @@ def _area_rings(database: str, country: str, signature: str) -> dict[str, list]:
 
     if database and signature:
         try:
-            connection = sqlite3.connect(f"file:{database}?mode=ro", uri=True)
+            connection = workspace_store.connect(f"file:{database}?mode=ro", uri=True)
             try:
                 row = connection.execute(f"SELECT boundaries FROM {map_areas.TABLE} WHERE country_code = ?", (country,)).fetchone()
             finally:

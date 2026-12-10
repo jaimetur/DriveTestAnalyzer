@@ -27,6 +27,7 @@ from typing import Any
 
 from compression import zstd
 
+from src.modules.core import workspace_store
 from src.modules.cdr import cdr_store
 
 LOGGER = logging.getLogger(__name__)
@@ -127,7 +128,7 @@ def collect(database_path: Any) -> int:
         return 0
     removed = 0
     with cdr_store.copies_lock(cdr_store.store_root(database_path)):
-        with closing(sqlite3.connect(f'file:{Path(str(database_path)).resolve()}?mode=ro', uri=True, timeout=30)) as connection:
+        with closing(workspace_store.connect(f'file:{Path(str(database_path)).resolve()}?mode=ro', uri=True, timeout=30)) as connection:
             kept = referenced(connection)
         store_root = cdr_store.store_root(database_path)
         cutoff = time.time() - KEEP_UNREFERENCED_SECONDS
@@ -148,7 +149,7 @@ def move_results(database_path: Any, limit: int | None = None, should_stop: Any 
     write of its row); how many. One changed meanwhile (calculated again) is left as it is now."""
     database = Path(str(database_path)).resolve()
     moved = 0
-    with closing(sqlite3.connect(f'file:{database}?mode=ro', uri=True, timeout=30)) as reader:
+    with closing(workspace_store.connect(f'file:{database}?mode=ro', uri=True, timeout=30)) as reader:
         try:
             ids = [int(row[0]) for row in reader.execute(
                 f'SELECT id FROM {TABLE} WHERE octet_length(result_json) > 0 AND NOT '
@@ -158,12 +159,12 @@ def move_results(database_path: Any, limit: int | None = None, should_stop: Any 
     for filter_id in ids[:limit] if limit else ids:
         if should_stop is not None and should_stop():
             break
-        with closing(sqlite3.connect(f'file:{database}?mode=ro', uri=True, timeout=30)) as reader:
+        with closing(workspace_store.connect(f'file:{database}?mode=ro', uri=True, timeout=30)) as reader:
             row = reader.execute(f'SELECT result_json, updated_at FROM {TABLE} WHERE id = ?', (filter_id,)).fetchone()
         if row is None or not row[0] or is_reference(row[0]):
             continue
         reference = store_text(database, str(row[0]))
-        with closing(sqlite3.connect(database, timeout=30)) as writer, writer:
+        with closing(workspace_store.connect(database, timeout=30)) as writer, writer:
             writer.execute('PRAGMA busy_timeout = 30000')
             changed = writer.execute(
                 f'UPDATE {TABLE} SET result_json = ? WHERE id = ? AND updated_at IS ? AND octet_length(result_json) = ?',
