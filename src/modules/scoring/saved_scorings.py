@@ -2859,6 +2859,9 @@ def _core_nodes_signature(repository: Repository, saved_scoring: dict[str, Any])
 # The GAP by core node being calculated again, by workspace and Saved Scoring.
 _CORE_NODE_JOBS: set[tuple[str, int]] = set()
 _CORE_NODE_JOBS_GUARD = threading.Lock()
+# Those being calculated now (not only waiting), and those asked again meanwhile.
+_CORE_NODE_RUNNING: set[tuple[str, int]] = set()
+_CORE_NODE_AGAIN: set[tuple[str, int]] = set()
 # Where the application queues the GAP by core node of a Saved Scoring once its scoring is ready (``queue(repository,
 # id)``, with queue_core_nodes, below the users' work): None calculates it with the scoring.
 CORE_NODES_QUEUE: Callable[[Repository, int], None] | None = None
@@ -2871,6 +2874,10 @@ def queue_core_nodes(repository: Repository, filter_id: int, submit: Callable[[R
     key = (str(Path(repository.db_path).resolve()), int(filter_id))
     with _CORE_NODE_JOBS_GUARD:
         if key in _CORE_NODE_JOBS:
+            # (Asked while it is being calculated, for instance by its scoring calculated again meanwhile: it is
+            # calculated once more when this one ends, with the scoring as it is then.)
+            if key in _CORE_NODE_RUNNING:
+                _CORE_NODE_AGAIN.add(key)
             return
         _CORE_NODE_JOBS.add(key)
     started = time.monotonic()
@@ -2878,10 +2885,16 @@ def queue_core_nodes(repository: Repository, filter_id: int, submit: Callable[[R
     def run() -> None:
         with _CORE_NODE_JOBS_GUARD:
             _CORE_NODE_JOBS.discard(key)
+            _CORE_NODE_AGAIN.discard(key)
         try:
             done(refresh_core_nodes(repository, filter_id), round(time.monotonic() - started, 1), '')
         except Exception as exc:  # noqa: BLE001 - shown as not calculated, the caller logs why
             done(False, round(time.monotonic() - started, 1), str(exc)[:500])
+        with _CORE_NODE_JOBS_GUARD:
+            again = key in _CORE_NODE_AGAIN
+            _CORE_NODE_AGAIN.discard(key)
+        if again:
+            queue_core_nodes(repository, filter_id, submit, done)
     try:
         submit(repository, run)
     except BaseException:
@@ -2918,6 +2931,7 @@ def refresh_core_nodes(repository: Repository, filter_id: int) -> bool:
     key = (str(Path(repository.db_path).resolve()), int(filter_id))
     with _CORE_NODE_JOBS_GUARD:
         _CORE_NODE_JOBS.add(key)
+        _CORE_NODE_RUNNING.add(key)
     try:
         saved_scoring = get_saved_scoring(repository, filter_id, include_internal_snapshot=True)
         if not saved_scoring or saved_scoring.get('status') != 'completed' or saved_scoring.get('configuration') is None:
@@ -2947,6 +2961,7 @@ def refresh_core_nodes(repository: Repository, filter_id: int) -> bool:
     finally:
         with _CORE_NODE_JOBS_GUARD:
             _CORE_NODE_JOBS.discard(key)
+            _CORE_NODE_RUNNING.discard(key)
 
 
 def _nns_breakdown(repository: Repository, saved_scoring: dict[str, Any], request: dict[str, Any], nns: dict[str, Any],

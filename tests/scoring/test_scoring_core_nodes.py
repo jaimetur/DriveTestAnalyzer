@@ -237,3 +237,42 @@ def test_the_deployment_waits_only_for_what_a_restart_would_lose(client, monkeyp
     state = json_module.loads(app_module.deploy_readiness(Asked('127.0.0.1', 'POST'), 5).body)
     assert state['draining']
     monkeypatch.setitem(app_module.RADIOLOGS_RCA_STATE, 'drain_until', 0)
+
+
+def test_a_gap_by_core_node_asked_while_it_is_being_calculated_is_calculated_again(tmp_path, monkeypatch):
+    """Its scoring calculated again while it is being calculated (its result emptied meanwhile): the request of the new
+    scoring is not lost, it is calculated once more when the running one ends."""
+    repository = Repository(tmp_path / 'workspace.db')
+    queued: list = []
+    calls: list[int] = []
+
+    def refresh(_repository, filter_id):
+        calls.append(filter_id)
+        key = (str((tmp_path / 'workspace.db').resolve()), int(filter_id))
+        with saved_scorings._CORE_NODE_JOBS_GUARD:
+            saved_scorings._CORE_NODE_JOBS.add(key)
+            saved_scorings._CORE_NODE_RUNNING.add(key)
+        try:
+            if len(calls) == 1:
+                # Asked meanwhile (its scoring finished again) and while waiting it is not asked twice.
+                saved_scorings.queue_core_nodes(repository, filter_id, lambda _repository, run: queued.append(run))
+                saved_scorings.queue_core_nodes(repository, filter_id, lambda _repository, run: queued.append(run))
+                return False
+            return True
+        finally:
+            with saved_scorings._CORE_NODE_JOBS_GUARD:
+                saved_scorings._CORE_NODE_JOBS.discard(key)
+                saved_scorings._CORE_NODE_RUNNING.discard(key)
+
+    monkeypatch.setattr(saved_scorings, 'refresh_core_nodes', refresh)
+    results: list[bool] = []
+    saved_scorings.queue_core_nodes(repository, 7, lambda _repository, run: queued.append(run),
+                                    lambda done, _seconds, _error: results.append(done))
+    # Asked again while only waiting: one calculation.
+    saved_scorings.queue_core_nodes(repository, 7, lambda _repository, run: queued.append(run))
+    assert len(queued) == 1
+    queued.pop(0)()
+    assert results == [False] and len(queued) == 1
+    queued.pop(0)()
+    assert results == [False, True] and calls == [7, 7] and not queued
+    assert not saved_scorings._CORE_NODE_JOBS and not saved_scorings._CORE_NODE_AGAIN
