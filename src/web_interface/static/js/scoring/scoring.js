@@ -7060,8 +7060,10 @@
         for (const operator of operators) {
           if (!byOperator.has(operator)) byOperator.set(operator, {points: 0, hasPoints: false, complete: true, count: 0});
           const aggregate = byOperator.get(operator);
-          aggregate.count += 1;
           const cell = operatorValue(item?.values || {}, operator);
+          // A KPI an Excluded KPIs rule left without tests has no points of its own: the others of its group have them.
+          if (cell?.excluded) continue;
+          aggregate.count += 1;
           const rawPoints = cell && typeof cell === 'object' ? firstValue(cell, ['points', 'weighted_points'], null) : null;
           const points = rawPoints === null || rawPoints === undefined || String(rawPoints).trim() === '' ? Number.NaN : Number(rawPoints);
           if (Number.isFinite(points)) {
@@ -7459,8 +7461,10 @@
       if (Number.isFinite(maxPoints)) allocation[kind] += maxPoints;
       for (const operator of operators) {
         const target = totals[operator][kind];
-        target.rows += 1;
         const cell = operatorValue(item?.values || {}, operator);
+        // A KPI an Excluded KPIs rule left without tests has no points of its own: the others of its group have them.
+        if (cell?.excluded) continue;
+        target.rows += 1;
         const rawPoints = cell && typeof cell === 'object' ? firstValue(cell, ['points', 'weighted_points'], null) : null;
         const points = rawPoints === null || rawPoints === undefined || String(rawPoints).trim() === '' ? Number.NaN : Number(rawPoints);
         if (Number.isFinite(points)) {

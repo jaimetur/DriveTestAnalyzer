@@ -15,7 +15,7 @@
 
 #### 🐛 Bug fixes:
 - **Saved Scorings list slow:** the list of the Saved Scorings (Scoring & GAP Analysis, Manage Favourites) opens in about 0.2 s instead of 3 to 4 s: the result of each Saved Scoring (up to tens of megabytes) moved to the end of its row, so listing them no longer reads every result; the table of each workspace is rebuilt once when it opens ([ticket #244](https://108.132.147.165:8443/tickets/244)).
-- **Excluded KPIs losing their points:** a KPI of an Excluded KPIs rule without any test on the excluded days (wrong measurements left out of a final CDR, such as the TikTok tests of Q4) no longer loses its points as a KPI without tests: in every group with tests on those days its points go to the other KPIs of its category, as when the rule leaves its tests out ([ticket #245](https://108.132.147.165:8443/tickets/245)).
+- **Excluded KPIs losing their points:** a KPI of an Excluded KPIs rule without any test on the excluded days (wrong measurements left out of a final CDR, such as the TikTok tests of Q4) no longer loses its points as a KPI without tests: in every group with tests on those days its points go to the other KPIs of its category, as when the rule leaves its tests out, and the Scoring Charts no longer mark the services and categories of an excluded KPI as incomplete (*) ([ticket #245](https://108.132.147.165:8443/tickets/245)).
 
 #### 📚 Documentation:
 

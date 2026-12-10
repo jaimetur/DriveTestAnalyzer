@@ -2435,3 +2435,32 @@ console.log(JSON.stringify({groups, chosen, none, all, anyCase, chips, buttons, 
     assert result['none'] == [['VMO2', 'VF SA', 'Three'], 0] and result['all'] == ['VMO2', 'VF SA', 'Three']
     assert result['anyCase'] == ['Three']
     assert result['buttons'] == ['VF SA', 'Three'] and result['buttonsWithout'] == ['EE', 'VMO2', 'VF SA', 'Three']
+
+
+def test_charts_leave_out_the_kpis_an_excluded_kpis_rule_left_without_tests():
+    # The points of an excluded KPI went to the other KPIs of its group: the bars of its service and category are
+    # complete (no asterisk) when every other KPI is (ticket #245).
+    script = SCORING_SCRIPT.read_text(encoding='utf-8')
+    names = ['firstValue', 'operatorValue', 'bestNetworkKind', 'bestNetworkTotals', 'scoreChartRows']
+    cell = lambda points: {'points': points, 'complete': True}
+    excluded = {'points': None, 'complete': False, 'excluded': True, 'max_points': 0.0}
+    table = {'operators': ['EE'], 'context': {}, 'rows': [
+        {'category': 'VIDEO STREAM', 'source_kind': 'data', 'max_points': 54.08, 'values': {'EE': cell(42.3)}},
+        {'category': 'VIDEO STREAM', 'source_kind': 'data', 'max_points': 0.0, 'values': {'EE': excluded}},
+        {'category': 'CLASSIC CALLS', 'source_kind': 'voice', 'max_points': 10.0, 'values': {'EE': cell(9.0)}},
+    ]}
+    payload = {'snippets': {name: _function_source(script, name) for name in names}, 'table': table}
+    program = r"""
+const vm = require('node:vm');
+const payload = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+const context = {comparisonScopeFields: []};
+vm.createContext(context);
+vm.runInContext(Object.values(payload.snippets).join('\n') + `
+globalThis.out = {totals: bestNetworkTotals(${JSON.stringify(payload.table)}).totals,
+                  rows: scoreChartRows([${JSON.stringify(payload.table)}])};`, context);
+process.stdout.write(JSON.stringify(context.out));
+"""
+    result = _run_node_json(program, payload)
+    assert result['totals']['EE']['Data'] == {'points': 42.3, 'hasPoints': True, 'complete': True, 'rows': 1, 'value': 42.3}
+    video = next(row for row in result['rows'] if row['category'] == 'VIDEO STREAM')
+    assert video['complete'] is True and video['weighted_points'] == 42.3
