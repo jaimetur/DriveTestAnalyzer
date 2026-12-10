@@ -194,6 +194,10 @@ def _key(database_path: Any) -> str:
     return str(Path(database_path).resolve())
 
 
+# How each queued CDR is filled (fill_dataset), where the application runs it in a worker process (ticket #244).
+FILL: Callable[..., int] | None = None
+
+
 def queue_fill(repository: Any, submit: Callable[[Callable[[], None]], Any],
                should_stop: Callable[[], bool] = lambda: False) -> bool:
     """Queue the placing of the tests of the CDRs not placed with the current Map Areas (once per workspace)."""
@@ -228,7 +232,7 @@ def queue_fill(repository: Any, submit: Callable[[Callable[[], None]], Any],
                 with _jobs_guard:
                     _jobs[key]['name'] = name
                 try:
-                    if fill_dataset(repository, dataset_id, kind, should_stop) < 0:
+                    if (FILL or fill_dataset)(repository, dataset_id, kind, should_stop) < 0:
                         return
                 except Exception as exc:  # noqa: BLE001 - a CDR that cannot be placed is placed by each map.
                     _failed.add((key, dataset_id))

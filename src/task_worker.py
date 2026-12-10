@@ -7,6 +7,7 @@ leaves for the server to queue (a Points Lost Map, a GAP by Core Node, a recalcu
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import os
 import sqlite3
@@ -25,7 +26,7 @@ if __name__ == '__main__':
 import src.DriveTestAnalyzer as app_module
 from src.dataset_worker import use_parent_databases
 from src.modules.core.repository import Repository
-from src.modules.core.task_processes import json_value
+from src.modules.core.task_processes import FILL_TASKS, json_value
 from src.modules.scoring import saved_scorings
 
 # Where the job running now records the work it leaves for the server (see _followup), and how events reach the server.
@@ -33,9 +34,10 @@ _current_followups: list[dict[str, Any]] | None = None
 _send: Callable[[dict[str, Any]], None] = lambda _message: None
 
 
-def _progress(progress: float, message: str) -> None:
-    """Tell the server how far the job running now is (the page shows it)."""
-    _send({'event': 'progress', 'progress': float(progress), 'message': str(message)})
+def _progress(*args: Any) -> None:
+    """Tell the server how far the job running now is (the page shows it): what the job's own progress callback takes
+    (``progress, message`` for most)."""
+    _send({'event': 'progress', 'args': list(args)})
 
 
 def _followup(kind: str, repository: Any, filter_id: int, **extra: Any) -> None:
@@ -109,7 +111,54 @@ def _impact_calculate(payload: dict[str, Any]) -> Any:
     return calculate_impact(_workspace_repository(payload), payload['prepared'], _progress)
 
 
+def _history_sync(payload: dict[str, Any]) -> Any:
+    from src.modules.scoring.scoring_history import sync_history
+    return sync_history(_workspace_repository(payload), _progress)
+
+
+def _fill_task(module_name: str) -> Callable[[dict[str, Any]], Any]:
+    def run(payload: dict[str, Any]) -> Any:
+        module = importlib.import_module(module_name)
+        return int(module.fill_dataset(_workspace_repository(payload), int(payload['dataset_id']), *(payload.get('args') or []),
+                                       lambda: False))
+    return run
+
+
+def _materialization_job(payload: dict[str, Any]) -> str:
+    """The job of a materialization, known here so that its stop markers stop it (see the server's _run_materialization)."""
+    job = payload.get('job') or {}
+    job_id = str(job.get('id') or '')
+    with app_module.AUTO_CALCULATED_FIELD_JOBS_LOCK:
+        app_module.AUTO_CALCULATED_FIELD_JOBS[job_id] = {
+            'id': job_id, 'workspace_id': str(job.get('workspace_id') or ''), 'created_at': job.get('created_at') or 0,
+            'status': 'processing'}
+    return job_id
+
+
+def _auto_fields_materialize(payload: dict[str, Any]) -> Any:
+    from src.modules.cdr_analysis.cdr_reporting import parse_calculated_dimensions
+    repository = _workspace_repository(payload)
+    job_id = _materialization_job(payload)
+    return app_module.materialize_workspace_auto_fields_incrementally(
+        parse_calculated_dimensions(payload.get('previous')), parse_calculated_dimensions(payload.get('current')),
+        dict(payload.get('renames') or {}), repository, payload.get('affected_sources') or [], progress_callback=_progress,
+        stop_callback=lambda: app_module.ensure_auto_calculated_field_job_not_stopped(job_id))
+
+
+def _auto_fields_combined_columns(payload: dict[str, Any]) -> Any:
+    from src.modules.cdr_analysis.cdr_reporting import parse_calculated_dimensions
+    repository = _workspace_repository(payload)
+    job_id = _materialization_job(payload)
+    return app_module.materialize_workspace_combined_columns(
+        repository, parse_calculated_dimensions(payload.get('dimensions')), _progress,
+        lambda: app_module.ensure_auto_calculated_field_job_not_stopped(job_id))
+
+
 TASKS: dict[str, Callable[[dict[str, Any]], Any]] = {
+    **{name: _fill_task(module_name) for name, module_name in FILL_TASKS.items()},
+    'auto_fields.materialize': _auto_fields_materialize,
+    'auto_fields.combined_columns': _auto_fields_combined_columns,
+    'scoring_history.sync': _history_sync,
     'saved_scoring.calculate': _saved_scoring_calculate,
     'saved_scoring.keep_result': _saved_scoring_keep_result,
     'saved_scoring.core_nodes': _saved_scoring_core_nodes,

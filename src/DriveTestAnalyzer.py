@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+import importlib
 import json
 import traceback
 import calendar
@@ -2061,6 +2062,53 @@ def calculated_dimension_changes(previous: Iterable[Any], current: Iterable[Any]
 MATERIALIZED_DIMENSIONS_STATE = 'calculated_dimensions_materialized'
 
 
+class MaterializationInterrupted(BaseException):
+    """A materialization in a worker process cut by the server stopping: not a stop asked by a user, nor a failure (the
+    pass of the next start takes it up again, see queue_workspace_dimension_materialization)."""
+
+
+def _run_materialization(task: str, task_repository: Repository, job_id: str, payload: dict[str, Any],
+                         progress_callback: Callable[[int, int, str], None] | None) -> Any:
+    """A materialization of the Auto-calculated Fields in a worker process (ticket #244): its progress reported here,
+    and stopped between its table operations by the stop markers (request_persisted_auto_field_stop), as here."""
+    with AUTO_CALCULATED_FIELD_JOBS_LOCK:
+        job = dict(AUTO_CALCULATED_FIELD_JOBS.get(job_id) or {})
+    payload = {**payload, 'db_path': str(Path(task_repository.db_path).resolve()),
+               'job': {'id': job_id, 'workspace_id': str(job.get('workspace_id') or ''), 'created_at': job.get('created_at') or 0}}
+    try:
+        return _run_in_task_worker(task_repository, task, payload, on_progress=progress_callback, log_failure=False,
+                                   should_stop=APP_SHUTTING_DOWN.is_set, writes_as_it_goes=True)
+    except TaskFailed as exc:
+        if exc.error_type == 'ProcessingStopped':
+            raise ProcessingStopped(str(exc)) from exc
+        raise RuntimeError(str(exc)) from exc
+    except TaskStopped as exc:
+        raise MaterializationInterrupted(str(exc)) from exc
+
+
+def _materialize_auto_fields_job(previous: Iterable[Any], current: Iterable[Any], renames: dict[str, str],
+                                 task_repository: Repository, affected_sources: Iterable[str],
+                                 progress_callback: Callable[[int, int, str], None] | None = None,
+                                 stop_callback: Callable[[], None] | None = None, *, job_id: str = '') -> dict[str, int]:
+    """materialize_workspace_auto_fields_incrementally in a worker process (see _run_materialization)."""
+    if not task_workers_enabled() or not job_id:
+        return materialize_workspace_auto_fields_incrementally(previous, current, renames, task_repository, affected_sources,
+                                                               progress_callback=progress_callback, stop_callback=stop_callback)
+    return _run_materialization('auto_fields.materialize', task_repository, job_id, {
+        'previous': calculated_dimensions_json(previous), 'current': calculated_dimensions_json(current),
+        'renames': dict(renames), 'affected_sources': sorted(str(source) for source in affected_sources)}, progress_callback)
+
+
+def _materialize_combined_columns_job(task_repository: Repository, dimensions: Iterable[Any],
+                                      progress_callback: Callable[[int, int, str], None] | None = None,
+                                      stop_callback: Callable[[], None] | None = None, *, job_id: str = '') -> int:
+    """materialize_workspace_combined_columns in a worker process (see _run_materialization)."""
+    if not task_workers_enabled() or not job_id:
+        return materialize_workspace_combined_columns(task_repository, dimensions, progress_callback, stop_callback)
+    return _run_materialization('auto_fields.combined_columns', task_repository, job_id, {
+        'dimensions': calculated_dimensions_json(dimensions)}, progress_callback)
+
+
 def materialized_calculated_dimensions(task_repository: Repository, fallback: Iterable[Any] = ()) -> tuple[Any, ...]:
     """The fields the CDR tables hold, as the last complete materialization left them; ``fallback`` when unknown
     (a workspace that has not materialized its fields since this was recorded)."""
@@ -2264,11 +2312,11 @@ def _run_auto_calculated_field_job(job_id: str, workspace: Workspace) -> None:
                     # before it: a save that was never materialized, or a job stopped half-way, is caught up too.
                     previous = materialized_calculated_dimensions(task_repository, previous)
                 current_sources = affected_calculated_dimension_sources(previous, current)
-                stats = materialize_workspace_auto_fields_incrementally(
+                stats = _materialize_auto_fields_job(
                     previous, current, renames, task_repository,
                     set(affected_sources) | current_sources,
                     progress_callback=update_progress,
-                    stop_callback=lambda: ensure_auto_calculated_field_job_not_stopped(job_id),
+                    stop_callback=lambda: ensure_auto_calculated_field_job_not_stopped(job_id), job_id=job_id,
                 )
         ensure_auto_calculated_field_job_not_stopped(job_id)
         with AUTO_CALCULATED_FIELD_JOBS_LOCK:
@@ -2605,16 +2653,16 @@ def queue_workspace_dimension_materialization(workspace: Workspace) -> None:
             ensure_auto_calculated_field_job_not_stopped(job_id)
             dimensions = parse_calculated_dimensions(task_repository.list_calculated_dimensions())
             if dimensions_pending:
-                materialize_workspace_auto_fields_incrementally(
+                _materialize_auto_fields_job(
                     materialized_calculated_dimensions(task_repository), dimensions, {}, task_repository,
                     {'cdr-data', 'cdr-voice', 'cdr-speech'},
                     progress_callback=update_progress,
-                    stop_callback=lambda: ensure_auto_calculated_field_job_not_stopped(job_id),
+                    stop_callback=lambda: ensure_auto_calculated_field_job_not_stopped(job_id), job_id=job_id,
                 )
             else:
-                materialize_workspace_combined_columns(
+                _materialize_combined_columns_job(
                     task_repository, dimensions, update_progress,
-                    lambda: ensure_auto_calculated_field_job_not_stopped(job_id),
+                    lambda: ensure_auto_calculated_field_job_not_stopped(job_id), job_id=job_id,
                 )
             ensure_auto_calculated_field_job_not_stopped(job_id)
             processed_signature = template_signature
@@ -2632,9 +2680,9 @@ def queue_workspace_dimension_materialization(workspace: Workspace) -> None:
                     )
                     break
                 processed_signature = current_signature
-                materialize_workspace_combined_columns(
+                _materialize_combined_columns_job(
                     task_repository, dimensions, update_progress,
-                    lambda: ensure_auto_calculated_field_job_not_stopped(job_id),
+                    lambda: ensure_auto_calculated_field_job_not_stopped(job_id), job_id=job_id,
                 )
                 task_repository.set_workspace_state(
                     'combined_reporting_template_columns_signature', processed_signature,
@@ -22202,12 +22250,22 @@ def task_workers_enabled() -> bool:
 
 
 def _run_in_task_worker(task_repository: Repository, task: str, payload: dict[str, Any],
-                        on_progress: Callable[[float, str], None] | None = None, log_failure: bool = True) -> Any:
+                        on_progress: Callable[..., None] | None = None, log_failure: bool = True,
+                        should_stop: Callable[[], bool] | None = None, writes_as_it_goes: bool = False) -> Any:
     """Run a heavy job in a worker process (the calling thread waits holding no interpreter lock), then queue here the
     work it left to queue (followups). A job that failed in its worker is recorded in App Events (unless the caller
-    records its failures itself, ``log_failure``) and raised again."""
+    records its failures itself, ``log_failure``) and raised again. What the job wrote is read again here once it ends
+    (and at each step it reports, for a job that ``writes_as_it_goes`` CDR after CDR), as a write of this process."""
+    from src.modules.core.repository import note_workspace_write
+    database = payload.get('db_path') or task_repository.db_path
+
+    def progressed(*args: Any) -> None:
+        if writes_as_it_goes:
+            note_workspace_write(database)
+        if on_progress is not None:
+            on_progress(*args)
     try:
-        result = TASK_PROCESSES.run(task, payload, on_progress=on_progress)
+        result = TASK_PROCESSES.run(task, payload, on_progress=progressed, should_stop=should_stop)
     except TaskFailed as exc:
         _apply_task_followups(task_repository, exc.followups)
         if log_failure:
@@ -22215,6 +22273,9 @@ def _run_in_task_worker(task_repository: Repository, task: str, payload: dict[st
                 {'job': task, **{key: value for key, value in payload.items() if key != 'prepared'},
                  'error': f'{exc.error_type}: {exc}', 'location': exc.trace[-1500:]}, ensure_ascii=False, default=str))
         raise
+    finally:
+        # (Stopped or ended unexpectedly, it may have written part of it.)
+        note_workspace_write(database)
     _apply_task_followups(task_repository, result.followups)
     return result.value
 
@@ -22299,6 +22360,33 @@ def _calculate_impact_job(task_repository: Repository, prepared: dict[str, Any],
         return calculate_impact(task_repository, prepared, report)
     return _run_in_task_worker(task_repository, 'scoring.methodology_impact', {
         'db_path': str(Path(task_repository.db_path).resolve()), 'prepared': prepared}, on_progress=report, log_failure=False)
+
+
+def _sync_history_job(task_repository: Repository, progress: Callable[[int, int, str], None] | None = None) -> dict[str, Any]:
+    """The Scoring History indexing of the new or changed CDRs in a worker process (ticket #244: reading and grouping
+    every CDR is heavy), its progress reported here as it goes."""
+    from src.modules.scoring.scoring_history import sync_history
+    if not task_workers_enabled():
+        return sync_history(task_repository, progress)
+    return _run_in_task_worker(task_repository, 'scoring_history.sync', {
+        'db_path': str(Path(task_repository.db_path).resolve())}, on_progress=progress, writes_as_it_goes=True)
+
+
+def _fill_in_worker(task: str, module_name: str) -> Callable[..., int]:
+    """The fill of one CDR (a module's fill_dataset: TMA, Smart Orchestrator, CA or Map Area fields) in a worker process
+    (ticket #244); one the application stops (``should_stop``) is written later, as when it stops here (-1)."""
+    def fill(task_repository: Repository, dataset_id: int, *rest: Any) -> int:
+        module = importlib.import_module(module_name)
+        if not task_workers_enabled():
+            return module.fill_dataset(task_repository, dataset_id, *rest)
+        should_stop = rest[-1] if rest and callable(rest[-1]) else None
+        try:
+            return int(_run_in_task_worker(task_repository, task, {
+                'db_path': str(Path(task_repository.db_path).resolve()), 'dataset_id': int(dataset_id),
+                'args': [value for value in rest if not callable(value)]}, log_failure=False, should_stop=should_stop))
+        except TaskStopped:
+            return -1
+    return fill
 
 
 def _resume_interrupted_saved_scorings(task_repository: Repository, filter_ids: list[int]) -> None:
@@ -22966,6 +23054,13 @@ import src.modules.scoring.scoring_impact as _scoring_impact_module  # noqa: E40
 import src.modules.scoring.scoring_route_comparison as _route_comparison_module  # noqa: E402
 
 _route_comparison_module.CALCULATE = _calculate_route_job
+import src.modules.scoring.scoring_history as _scoring_history_module  # noqa: E402
+
+_scoring_history_module.SYNC = _sync_history_job
+from src.modules.core.task_processes import FILL_TASKS as _FILL_TASKS  # noqa: E402
+
+for _fill_task_name, _fill_module_name in _FILL_TASKS.items():
+    importlib.import_module(_fill_module_name).FILL = _fill_in_worker(_fill_task_name, _fill_module_name)
 _scoring_impact_module.CALCULATE = _calculate_impact_job
 _saved_scorings_module.CALCULATION_CALLBACKS.add(_calculate_saved_scoring_job)
 

@@ -30,11 +30,13 @@ from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
-from threading import Lock, RLock
+from threading import Lock
 from typing import Any, Callable
 
 import numpy as np
 import pandas as pd
+
+from src.modules.core.file_locks import FileLock, held_elsewhere, shared_hold
 
 STORE_FOLDER = '.cdr-store'
 STORE_VERSION = 5
@@ -1030,13 +1032,24 @@ ARCHIVE_FOLDER = 'cdr-store'
 
 # The copies of a workspace (by its store) change one at a time under its lock: a new copy takes the place of the old
 # one, or the copy of a CDR that is gone is removed. An archive of the workspace holds it from the snapshot of the
-# database until it has taken the copies, which then are those of that snapshot.
-_copies_locks: dict[str, RLock] = {}
+# database until it has taken the copies, which then are those of that snapshot. The locks of the store hold across the
+# processes of the server, whose worker processes change CDRs too (ticket #244): each is also a lock on a file beside
+# the store, outside it (replace_copies moves the store itself while it holds the lock of its copies).
+LOCKS_FOLDER = Path('.locks') / 'cdr-store'
+_copies_locks: dict[str, FileLock] = {}
 
 
-def copies_lock(root: Path) -> RLock:
+def _locks_folder(root: Any) -> Path:
+    return Path(str(root)).resolve().parent / LOCKS_FOLDER
+
+
+def copies_lock(root: Path) -> FileLock:
     with _shadow_guard:
-        return _copies_locks.setdefault(_workspace_key(root), RLock())
+        key = _workspace_key(root)
+        lock = _copies_locks.get(key)
+        if lock is None:
+            lock = _copies_locks[key] = FileLock(_locks_folder(root) / 'copies.lock')
+        return lock
 
 
 @contextmanager
@@ -1102,9 +1115,27 @@ def replace_copies(database_path: Any, source: Path | None = None) -> None:
 # goes once its copy holds it.
 ONLY_COPIES_STATE_KEY = 'cdr_store_only_copies'
 
-_holds: dict[tuple[str, int], int] = {}
 _holds_guard = Lock()
-_table_locks: dict[tuple[str, int], Lock] = {}
+_table_locks: dict[tuple[str, int], FileLock] = {}
+
+
+def _table_lock(database_path: Any, dataset_id: int) -> FileLock:
+    """The lock of the table of a CDR, held while it is emptied, changed in its copy or entered by a writer (see hold)."""
+    key = (_workspace_key(database_path), int(dataset_id))
+    with _holds_guard:
+        lock = _table_locks.get(key)
+        if lock is None:
+            lock = _table_locks[key] = FileLock(_locks_folder(store_root(key[0])) / f'table-{key[1]}.lock', reentrant=False)
+        return lock
+
+
+def _hold_file(database_path: Any, dataset_id: int) -> Path:
+    return _locks_folder(store_root(database_path)) / f'hold-{int(dataset_id)}.lock'
+
+
+def _held(database_path: Any, dataset_id: int) -> bool:
+    """Whether a writer of any process of the server holds the table of a CDR (see hold)."""
+    return held_elsewhere(_hold_file(database_path, dataset_id))
 
 
 def only_copies(database_path: Any) -> bool:
@@ -1121,21 +1152,13 @@ def hold(repository: Any, dataset_id: int):
     it afterwards in the background (where the copies are the only store, the table then goes, never while it is held).
     Yields whether the table holds the rows of the CDR: where its copy is its only store (False) the table stays empty
     and SQL cannot write it, the change goes to the copy (change_cdr, change_copy_columns)."""
-    key = (_workspace_key(repository.db_path), int(dataset_id))
-    with _holds_guard:
-        _holds[key] = _holds.get(key, 0) + 1
-        lock = _table_locks.setdefault(key, Lock())
-    try:
+    # (Held for every process of the server: a shared lock on its file, see _held.)
+    with shared_hold(_hold_file(repository.db_path, dataset_id)):
         # A table being emptied goes first (see drop_copied_table).
-        with lock:
+        with _table_lock(repository.db_path, dataset_id):
             with closing(sqlite3.connect(repository.db_path, timeout=30)) as connection, connection:
                 table_holds_rows = int(dataset_id) not in shadows(connection)
         yield table_holds_rows
-    finally:
-        with _holds_guard:
-            _holds[key] -= 1
-            if not _holds[key]:
-                del _holds[key]
 
 
 def change_cdr(repository: Any, dataset_id: int, in_copy: Callable[[], Any], in_table: Callable[[], Any],
@@ -1157,8 +1180,7 @@ def change_cdr(repository: Any, dataset_id: int, in_copy: Callable[[], Any], in_
 
 
 def held(database_path: Any, dataset_id: int) -> bool:
-    with _holds_guard:
-        return (_workspace_key(database_path), int(dataset_id)) in _holds
+    return _held(database_path, dataset_id)
 
 
 def drop_copied_table(repository: Any, dataset_id: int) -> bool:
@@ -1167,13 +1189,11 @@ def drop_copied_table(repository: Any, dataset_id: int) -> bool:
     copy is out of date)."""
     dataset_id = int(dataset_id)
     key = (_workspace_key(repository.db_path), dataset_id)
-    with _holds_guard:
-        lock = _table_locks.setdefault(key, Lock())
+    lock = _table_lock(key[0], key[1])
     # A writer that holds the CDR from now on waits for the table to go, and makes it again.
     with lock:
-        with _holds_guard:
-            if key in _holds:
-                return False
+        if _held(key[0], key[1]):
+            return False
         if dataset_id not in fresh_copies(repository.db_path, [dataset_id]):
             return False
         # From now on the SQL that reads the table is given the rows of the copy (they are the same).
@@ -1207,13 +1227,11 @@ def change_copy_columns(repository: Any, dataset_id: int, values: pd.DataFrame |
     database_path = repository.db_path
     table = f'dataset_rows_{dataset_id}'
     key = (_workspace_key(database_path), dataset_id)
-    with _holds_guard:
-        lock = _table_locks.setdefault(key, Lock())
+    lock = _table_lock(key[0], key[1])
     # No writer changes its table meanwhile (see hold), nor is the table emptied again.
     with lock:
-        with _holds_guard:
-            if key in _holds:
-                return False
+        if _held(key[0], key[1]):
+            return False
         with closing(sqlite3.connect(database_path, timeout=30)) as connection, connection:
             if dataset_id not in shadows(connection) or not connection.execute(
                     "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone():
@@ -1369,13 +1387,11 @@ def write_side_fields(repository: Any, dataset_id: int, source: str,
     CDR whose table holds its rows, nor when it stopped)."""
     dataset_id = int(dataset_id)
     key = (_workspace_key(repository.db_path), dataset_id)
-    with _holds_guard:
-        lock = _table_locks.setdefault(key, Lock())
+    lock = _table_lock(key[0], key[1])
     # No writer changes its table meanwhile (see hold), as change_copy_columns.
     with lock:
-        with _holds_guard:
-            if key in _holds:
-                return False
+        if _held(key[0], key[1]):
+            return False
         return _write_side_fields(repository, dataset_id, source, keyed, numeric, should_stop)
 
 
@@ -1529,12 +1545,10 @@ def replace_copy_rows(repository: Any, dataset_id: int, frame: pd.DataFrame,
     database_path = repository.db_path
     table = f'dataset_rows_{dataset_id}'
     key = (_workspace_key(database_path), dataset_id)
-    with _holds_guard:
-        lock = _table_locks.setdefault(key, Lock())
+    lock = _table_lock(key[0], key[1])
     with lock:
-        with _holds_guard:
-            if key in _holds:
-                return False
+        if _held(key[0], key[1]):
+            return False
         with closing(sqlite3.connect(database_path, timeout=30)) as connection, connection:
             if dataset_id not in shadows(connection):
                 return False

@@ -173,9 +173,9 @@ class TaskProcessPool:
     # -- running a job ---------------------------------------------------------------------------------------------
 
     def run(self, task: str, payload: dict[str, Any], should_stop: Callable[[], bool] | None = None,
-            on_progress: Callable[[float, str], None] | None = None) -> TaskResult:
+            on_progress: Callable[..., None] | None = None) -> TaskResult:
         """Run ``task`` with ``payload`` in a worker process and wait for it (the calling thread holds no interpreter
-        lock meanwhile), calling ``on_progress(progress, message)`` as the job reports its steps. Raises TaskFailed with
+        lock meanwhile), calling ``on_progress`` with what the job reports of its steps (``progress, message`` for most). Raises TaskFailed with
         the error of the job, TaskStopped when ``should_stop`` asked it to stop, TaskWorkerCrashed when its process ended
         first."""
         if self._closed.is_set():
@@ -199,7 +199,7 @@ class TaskProcessPool:
                 kind = event.get('event')
                 if kind == 'progress':
                     if on_progress is not None:
-                        on_progress(float(event.get('progress') or 0), str(event.get('message') or ''))
+                        on_progress(*(event.get('args') or ()))
                     if should_stop is not None and should_stop():
                         raise TaskStopped(f'{task} was stopped.')
                 elif kind == 'followup':
@@ -271,6 +271,15 @@ class TaskProcessPool:
                 self._idle = [worker for worker in self._idle if worker not in ended]
             for worker in ended:
                 worker.close()
+
+
+# The fields written into the CDRs one CDR per job (each module's fill_dataset), as jobs of the worker processes.
+FILL_TASKS = {
+    'tma.fill_dataset': 'src.modules.cdr.tma_logs',
+    'smart_orchestrator.fill_dataset': 'src.modules.smart_orchestrator.cdr_fields',
+    'ca_appendix.fill_dataset': 'src.modules.cdr.ca_appendix',
+    'map_areas.fill_dataset': 'src.modules.network.map_area_columns',
+}
 
 
 def json_value(value: Any) -> Any:

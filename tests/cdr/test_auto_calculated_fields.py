@@ -466,3 +466,45 @@ def test_workspace_config_shows_a_card_per_field(client, tmp_path: Path, monkeyp
     assert voice['rows'] == len(RATS) and voice['tried'] == len(RATS) and voice['other'] == 0 and voice['empty'] == 0
     assert {item['value']: item['rows'] for item in voice['values']} == {'SA': 5, 'NSA': 2, 'Others': 4}
     assert insights['shares'][keys['Test_Family']] == {}
+
+
+def test_fields_worked_out_in_a_worker_process_are_those_worked_out_here(client, tmp_path, monkeypatch) -> None:
+    """Ticket #244: the Auto-calculated Fields are written into the copies of the CDRs by a worker process of the
+    server (src.task_worker), the same values as here, with its progress reported."""
+    import time
+
+    from src.modules.cdr import cdr_store
+    from src.modules.core.task_processes import TaskProcessPool, worker_command
+
+    login(client)
+    monkeypatch.setattr(cdr_store, 'free_space', lambda path: 1024 ** 4)
+    rows = pd.DataFrame({'Operator': ['EE'] * len(RATS), 'RAT': RATS, 'Call_Status': ['Completed', 'Dropped'] * 5 + ['Failed'],
+                         'Call_Setup_Time': [1.5, 2, None, 4, 5, 6, 7, 8, 9, 10, 11]})
+    apart = _only_copy(tmp_path, 'apart.csv', 'voice', rows)
+    here = _only_copy(tmp_path, 'here.csv', 'voice', rows)
+    shipped = json.loads((Path(core.PROJECT_ROOT) / 'assets' / 'autocalculated-fields' / 'default-autocalculated-fields.json').read_text())
+    current = parse_calculated_dimensions(shipped)
+    previous = parse_calculated_dimensions([item for item in shipped if item['name'] in ('Call_Family', 'Test_Family')])
+    names = ['Test_Result_Group', 'RAT_Group', 'NR_Mode_from_RAT']
+    assert core._incremental_auto_field_table_update(core.repository, f'dataset_rows_{here}', 'cdr-voice', previous, current, {})
+    workers = TaskProcessPool(lambda: worker_command(core.repository.global_db_path, core.workspace_registry.registry_path),
+                              Path(core.PROJECT_ROOT), keep_warm=0)
+    workers.start()
+    steps = []
+    try:
+        # (Only the CDR "apart" is changed in the worker: the fields of "here" already are the current ones.)
+        workers.run('auto_fields.materialize', {
+            'db_path': str(Path(core.repository.db_path).resolve()), 'previous': calculated_dimensions_json(previous),
+            'current': calculated_dimensions_json(current), 'renames': {}, 'affected_sources': ['cdr-voice'],
+            'job': {'id': 'test-job', 'workspace_id': core.active_workspace.id, 'created_at': time.time()}},
+            on_progress=lambda *step: steps.append(step))
+    finally:
+        workers.shutdown()
+    assert steps
+    with core.repository.connection() as connection:
+        assert apart in cdr_store.shadows(connection)
+    on_apart = cdr_store.read_cdr(core.repository.db_path, 'voice', apart, names)
+    on_here = cdr_store.read_cdr(core.repository.db_path, 'voice', here, names)
+    assert on_apart[names].astype(object).where(on_apart[names].notna(), None).values.tolist() == \
+        on_here[names].astype(object).where(on_here[names].notna(), None).values.tolist()
+    assert on_apart['NR_Mode_from_RAT'].tolist() == EXPECTED

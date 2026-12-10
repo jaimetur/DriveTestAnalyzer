@@ -137,6 +137,14 @@ def _count_workspace_write(key: str) -> None:
         _WORKSPACE_WRITE_COUNTS[key] = _WORKSPACE_WRITE_COUNTS.get(key, 0) + 1
 
 
+def note_workspace_write(db_path: Path | str) -> None:
+    """Count a write another process made to a workspace database (a job of a worker process of the server, ticket
+    #244), so what this process kept of it is read again, as after a write of its own (see workspace_data_stamp)."""
+    with _WORKSPACE_WRITE_LOCKS_GUARD:
+        key = str(Path(db_path).resolve())
+        _WORKSPACE_WRITE_COUNTS[key] = _WORKSPACE_WRITE_COUNTS.get(key, 0) + 1
+
+
 @contextmanager
 def uncounted_workspace_writes() -> Iterator[None]:
     """Writes of this thread that change nothing the reads kept of a workspace depend on (the last selection of a

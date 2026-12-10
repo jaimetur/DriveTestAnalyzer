@@ -261,6 +261,10 @@ def _key(database_path: Any) -> str:
     return str(Path(database_path).resolve())
 
 
+# How each queued CDR is filled (fill_dataset), where the application runs it in a worker process (ticket #244).
+FILL: Callable[..., int] | None = None
+
+
 def queue_fill(repository: Any, submit: Callable[[Callable[[], None]], Any],
                should_stop: Callable[[], bool] = lambda: False) -> bool:
     """Queue the writing of the Smart Orchestrator fields of the Data CDRs whose fields are not those of the current
@@ -292,7 +296,7 @@ def queue_fill(repository: Any, submit: Callable[[Callable[[], None]], Any],
                 with _jobs_guard:
                     _jobs[key]['name'] = name
                 try:
-                    matched = fill_dataset(repository, dataset_id, should_stop)
+                    matched = (FILL or fill_dataset)(repository, dataset_id, should_stop)
                     if matched < 0:
                         return
                     if hasattr(repository, 'try_add_log'):

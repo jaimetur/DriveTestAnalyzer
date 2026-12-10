@@ -1349,6 +1349,10 @@ def history_job(database_path: Any) -> dict[str, Any] | None:
         return dict(job) if job else None
 
 
+# How the queued indexing runs (sync_history), where the application runs it in a worker process (ticket #244).
+SYNC: Callable[..., dict[str, Any]] | None = None
+
+
 def start_history_sync(repository: Any, submit: Callable[..., Any]) -> dict[str, Any]:
     """Queue the indexing of the workspace's new or changed CDRs, unless it is already queued or running."""
     key = _workspace_key(repository.db_path)
@@ -1368,12 +1372,12 @@ def start_history_sync(repository: Any, submit: Callable[..., Any]) -> dict[str,
         with _history_jobs_guard:
             job.update(status='processing', started_at=time.time())
         try:
-            result = sync_history(repository, progress)
+            result = (SYNC or sync_history)(repository, progress)
             # CDRs processed (or Excluded Calls lists changed) while it indexed are indexed too (a few rounds at most).
             for _round in range(2):
                 if not history_changes(repository)[0] and not exclusions_pending(repository):
                     break
-                more = sync_history(repository, progress)
+                more = (SYNC or sync_history)(repository, progress)
                 result = {'indexed': result['indexed'] + more['indexed']}
         except Exception as exc:  # The next idle period tries again.
             with _history_jobs_guard:

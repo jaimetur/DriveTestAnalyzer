@@ -1385,6 +1385,10 @@ def _key(database_path: Any) -> str:
     return str(Path(database_path).resolve())
 
 
+# How each queued CDR is filled (fill_dataset), where the application runs it in a worker process (ticket #244).
+FILL: Callable[..., int] | None = None
+
+
 def queue_fill(repository: Any, submit: Callable[[Callable[[], None]], Any],
                should_stop: Callable[[], bool] = lambda: False) -> bool:
     """Queue the writing of the TMA fields of the CDRs whose fields are not those of the current TMA Logs (once per
@@ -1420,7 +1424,7 @@ def queue_fill(repository: Any, submit: Callable[[Callable[[], None]], Any],
                     from src.modules.core.idle_work import give_way, idle_work
                     with idle_work():
                         give_way(60)
-                    matched = fill_dataset(repository, dataset_id, kind, should_stop)
+                    matched = (FILL or fill_dataset)(repository, dataset_id, kind, should_stop)
                     if matched < 0:
                         return
                     if hasattr(repository, 'try_add_log'):
