@@ -3810,7 +3810,8 @@ async def lifespan(_: FastAPI):
         _control_event = ('control_state_moved', _control_moved) if _control_moved else ('control_state_move_failed', {'error': _control_move_failed})
 
         def _record_control_move() -> None:
-            STARTUP_READY.wait(600)
+            # (Once the active workspace is ready, however long the moves of the workspaces at this start take.)
+            STARTUP_READY.wait()
             try:
                 repository.add_log('system', _control_event[0], json.dumps(_control_event[1], default=str))
             except Exception:  # noqa: BLE001 - only the App Event is lost; the server log has the move
@@ -4097,6 +4098,17 @@ STARTUP_PAGE = """<!doctype html>
   };
   window.setTimeout(poll, 1500);
 </script></body></html>"""
+
+
+@app.middleware('http')
+async def read_postgresql_once_per_request(request: Request, call_next):
+    """With the state of the application in PostgreSQL, the same read within one request is answered once: a page asks
+    for the same settings, users and tables hundreds of times, each a round trip (see portable_db.request_reads)."""
+    from src.modules.core import app_database, portable_db
+    if not app_database.configured():
+        return await call_next(request)
+    with portable_db.request_reads():
+        return await call_next(request)
 
 
 @app.middleware('http')

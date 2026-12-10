@@ -216,6 +216,9 @@ class WorkspaceRegistry:
         source = self.legacy_registry_path
         if not source or source == self.registry_path or not source.exists() or self.registry_path.exists():
             return
+        if workspace_store.in_postgresql(self.registry_path):
+            # (The registry lives in PostgreSQL: its file may have been removed once a backup held it.)
+            return
         self.registry_path.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(source), str(self.registry_path))
         for suffix in ('-wal', '-shm'):

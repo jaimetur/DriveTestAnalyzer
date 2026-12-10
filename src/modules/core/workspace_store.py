@@ -30,7 +30,7 @@ from threading import Lock
 from typing import Any, Iterator
 from uuid import uuid4
 
-from src.modules.core import app_database
+from src.modules.core import app_database, portable_db
 from src.modules.core.portable_db import PortableConnection, PortableCursor, PortableRow, regclass
 
 LOGGER = logging.getLogger(__name__)
@@ -494,8 +494,17 @@ class WorkspaceConnection(PortableConnection):
         """The last DDL recorded of the workspace (every process records its own): the tables changed when it changes."""
         if not self._present(DDL_TABLE):
             return None
+        # (Within one web request it is asked once, as the reads are, see portable_db.request_reads.)
+        memo = None if getattr(self, '_dirty', False) else portable_db._REQUEST_READS.get()
+        key = ('#ddl-version', self._schema)
+        if memo is not None and (hit := memo.get(key)) is not None \
+                and time.monotonic() - hit[0] < portable_db.READ_MEMO_SECONDS:
+            return hit[1]
         row = self._connection.execute(f'SELECT MAX(seq) FROM {DDL_TABLE}').fetchone()
-        return (row[0] if row else None) or 0
+        version = (row[0] if row else None) or 0
+        if memo is not None:
+            memo[key] = (time.monotonic(), version)
+        return version
 
     def _statement_scope(self) -> Any:
         """A read outside a transaction runs on its own, as in SQLite; in a transaction, in a savepoint."""
@@ -589,6 +598,7 @@ class WorkspaceConnection(PortableConnection):
             self._schema_set = self._session_ready
             self._wrote()
             self._ended()
+            self._ended_writes()
 
     def rollback(self) -> None:
         try:
@@ -598,6 +608,7 @@ class WorkspaceConnection(PortableConnection):
             self._schema_set = self._session_ready
             self._wrote()
             self._ended()
+            self._ended_writes()
 
     # -- what the coordinated SQLite connection offers ----------------------------------------------------------------
     def write_cdr_tables(self) -> None:
@@ -657,6 +668,10 @@ class WorkspaceConnection(PortableConnection):
         return self._run_here(sql, parameters)
 
     def _run_here(self, sql: str, parameters: Any) -> PortableCursor:
+        if (missing := _CREATE_IF_MISSING.match(sql)) and self._present(missing.group(2)):
+            # (Creating what is there does nothing, as in SQLite: nothing to record either, or the tables of the
+            # workspace would seem to change at every call.)
+            return PortableCursor(rowcount=0)
         result = self._run_statement(sql, parameters)
         if (self.record_ddl and not parameters and re.match(r'^\s*(CREATE|ALTER|DROP)\b', sql, re.IGNORECASE)
                 and not _TEMPORARY.match(sql) and not re.search(r'\b(FUNCTION|SCHEMA|COLLATION)\b', sql[:60], re.IGNORECASE)

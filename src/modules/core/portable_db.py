@@ -27,9 +27,12 @@ catch the error of a statement and go on.
 """
 from __future__ import annotations
 
+import contextvars
 import re
 import sqlite3
+import time
 import warnings
+from contextlib import contextmanager
 from functools import lru_cache
 from threading import Lock
 from typing import Any, Iterable, Iterator, Sequence
@@ -194,6 +197,79 @@ class PortableCursor:
     def close(self) -> None:
         if self._cursor is not None:
             self._cursor.close()
+
+
+class _PrefetchedCursor(PortableCursor):
+    """A cursor whose first rows were read already (too many to keep for the request, see request_reads)."""
+
+    def __init__(self, head: list[PortableRow], rest: PortableCursor) -> None:
+        super().__init__()
+        self._head, self._rest = head, rest
+
+    @property
+    def rowcount(self) -> int:
+        return self._rest.rowcount
+
+    @property
+    def description(self) -> Any:
+        return self._rest.description
+
+    def fetchone(self) -> PortableRow | None:
+        return self._head.pop(0) if self._head else self._rest.fetchone()
+
+    def fetchall(self) -> list[PortableRow]:
+        head, self._head = self._head, []
+        return head + self._rest.fetchall()
+
+    def fetchmany(self, size: int = 1) -> list[PortableRow]:
+        taken, self._head = self._head[:size], self._head[size:]
+        return taken + self._rest.fetchmany(size - len(taken)) if len(taken) < size else taken
+
+    def close(self) -> None:
+        self._rest.close()
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Reads answered once per web request
+
+# A page asks for the same setting, user, table or column list many times (hundreds of statements per page), each one
+# a round trip to PostgreSQL where SQLite read its file in the process. Within one web request (request_reads), the same
+# read of the same schema is answered once: a write of the request forgets what was read, a connection with writes not
+# yet committed neither uses nor keeps reads, and nothing is kept longer than READ_MEMO_SECONDS (a request that waits
+# for something sees it change). Large results (over READ_MEMO_ROWS rows) are not kept.
+_REQUEST_READS: contextvars.ContextVar[dict | None] = contextvars.ContextVar('dta_request_reads', default=None)
+READ_MEMO_SECONDS = 0.5
+READ_MEMO_ROWS = 500
+_MEMO_READ = re.compile(
+    r'^\s*(?:SELECT\b|PRAGMA\s+(?:main\.)?(?:table_info|table_xinfo|index_list|index_info|foreign_key_list)\b)', re.IGNORECASE)
+_VOLATILE_READ = re.compile(
+    r'\b(?:random|randomblob|changes|total_changes|last_insert_rowid|nextval|setval|currval|pg_\w*advisory\w*|'
+    r'pg_sleep|txid_current|clock_timestamp)\s*\(', re.IGNORECASE)
+
+
+_PRAGMA_ANY = re.compile(r'^\s*PRAGMA\b', re.IGNORECASE)
+
+
+@contextmanager
+def request_reads() -> Iterator[None]:
+    """The reads of PostgreSQL within this block (one web request) answered once each (see above)."""
+    token = _REQUEST_READS.set({})
+    try:
+        yield
+    finally:
+        _REQUEST_READS.reset(token)
+
+
+def _forget_request_reads() -> None:
+    memo = _REQUEST_READS.get()
+    if memo:
+        memo.clear()
+
+
+def _memo_key(connection: Any, sql: str, parameters: Any) -> Any:
+    if isinstance(parameters, dict):
+        return (type(connection).__name__, connection._schema, sql, tuple(sorted(parameters.items())))
+    return (type(connection).__name__, connection._schema, sql, tuple(parameters or ()))
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -1022,9 +1098,53 @@ class PortableConnection:
         return stop
 
     def execute(self, sql: str, parameters: Any = ()) -> PortableCursor:
-        return self._run(sql, parameters)
+        memo = _REQUEST_READS.get()
+        if memo is None:
+            return self._run(sql, parameters)
+        if not _MEMO_READ.match(sql):
+            if _PRAGMA_ANY.match(sql) or self._creates_what_is_there(sql):
+                # (The settings of a connection, or a table or index made if missing that is there: nothing the request
+                # read changes.)
+                return self._run(sql, parameters)
+            # (A write, or a statement that may be one: what the request read may have changed.)
+            self._dirty = True
+            memo.clear()
+            return self._run(sql, parameters)
+        if getattr(self, '_dirty', False) or _VOLATILE_READ.search(sql):
+            return self._run(sql, parameters)
+        try:
+            key = _memo_key(self, sql, parameters)
+            hit = memo.get(key)
+        except TypeError:  # (a parameter that cannot be a key: read as it is)
+            return self._run(sql, parameters)
+        now = time.monotonic()
+        if hit is not None and now - hit[0] < READ_MEMO_SECONDS:
+            return PortableCursor(rows=list(hit[1]), rowcount=hit[2], description=hit[3])
+        cursor = self._run(sql, parameters)
+        head = cursor.fetchmany(READ_MEMO_ROWS + 1)
+        if len(head) > READ_MEMO_ROWS:
+            return _PrefetchedCursor(head, cursor)
+        memo[key] = (now, tuple(head), cursor.rowcount, cursor.description)
+        return PortableCursor(rows=head, rowcount=cursor.rowcount, description=cursor.description)
+
+    def _creates_what_is_there(self, sql: str) -> bool:
+        missing = _CREATE_IF_MISSING_SQL.match(sql)
+        if missing is None:
+            return False
+        with _CATALOG_GUARD:
+            known = _RELATIONS.get(self._schema)
+        return known is not None and missing.group(2).casefold() in known
+
+    def _ended_writes(self) -> None:
+        """(Its writes committed or rolled back: the reads of the request made meanwhile are forgotten.)"""
+        if getattr(self, '_dirty', False):
+            self._dirty = False
+            _forget_request_reads()
 
     def executemany(self, sql: str, seq_of_parameters: Iterable[Any]) -> PortableCursor:
+        if _REQUEST_READS.get() is not None:
+            self._dirty = True
+            _forget_request_reads()
         rows = seq_of_parameters if isinstance(seq_of_parameters, list) else list(seq_of_parameters)
         plain = _PLAIN_INSERT.match(sql)
         if plain and len(rows) >= FAST_INSERT_ROWS and self._fast_insert_allowed(sql):
@@ -1072,7 +1192,14 @@ class PortableConnection:
         return len(rows)
 
     def executescript(self, script: str) -> PortableCursor:
-        for statement in split_statements(script):
+        statements = split_statements(script)
+        if _REQUEST_READS.get() is not None and not all(self._creates_what_is_there(item) for item in statements):
+            self._dirty = True
+            _forget_request_reads()
+        for statement in statements:
+            if type(self) is PortableConnection and self._creates_what_is_there(statement):
+                # (The control state makes its tables if missing before each use: those there need no round trip.)
+                continue
             self._run(statement, ())
         return PortableCursor(rowcount=0)
 
@@ -1092,10 +1219,14 @@ class PortableConnection:
             _raise_as_sqlite(exc)
         finally:
             self._schema_set = False
+            self._ended_writes()
 
     def rollback(self) -> None:
-        self._connection.rollback()
-        self._schema_set = False
+        try:
+            self._connection.rollback()
+        finally:
+            self._schema_set = False
+            self._ended_writes()
 
     def close(self) -> None:
         """(The pool takes the connection back: see app_database.)"""

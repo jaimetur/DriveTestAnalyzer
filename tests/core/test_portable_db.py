@@ -94,3 +94,54 @@ def test_files_travel_as_binary_parameters_beside_literals_with_percent_signs(co
     row = connection.execute("SELECT name, content, substring(content FROM ? FOR ?) FROM files WHERE id = ? AND name LIKE '%done'",
                              (257, 3, cursor.lastrowid)).fetchone()
     assert row['name'] == 'screenshot%done' and bytes(row['content']) == content and bytes(row[2]) == bytes([0, 1, 2])
+
+
+@needs_postgresql
+def test_the_reads_of_one_web_request_are_answered_once_and_forgotten_on_a_write(connection):
+    connection.executescript(GLOBAL_SCHEMA)
+    connection.execute('INSERT INTO application_state (key, value) VALUES (?, ?)', ('theme', 'light'))
+    connection.commit()
+    # (The process learns which tables are there once: then making them again is known to change nothing.)
+    connection.executescript(GLOBAL_SCHEMA)
+    connection.commit()
+    sent = []
+    raw_execute = connection._connection.execute
+    connection._connection.execute = lambda query, *args, **kwargs: sent.append(str(query)) or raw_execute(query, *args, **kwargs)
+    read = 'SELECT value FROM application_state WHERE key = ?'
+    with portable_db.request_reads():
+        assert connection.execute(read, ('theme',)).fetchone()[0] == 'light'
+        before = len(sent)
+        # The same read again within the request: answered without a round trip.
+        assert connection.execute(read, ('theme',)).fetchone()[0] == 'light'
+        assert len(sent) == before
+        # Making the tables that are there changes nothing: still answered from the request.
+        connection.executescript(GLOBAL_SCHEMA)
+        assert connection.execute(read, ('theme',)).fetchone()[0] == 'light' and len(sent) == before
+        # A write forgets what the request read: the new value is read.
+        connection.execute('UPDATE application_state SET value = ? WHERE key = ?', ('dark', 'theme'))
+        assert connection.execute(read, ('theme',)).fetchone()[0] == 'dark'
+        connection.commit()
+        assert connection.execute(read, ('theme',)).fetchone()[0] == 'dark'
+    # Outside a request every read goes to PostgreSQL.
+    before = len(sent)
+    connection.execute(read, ('theme',)).fetchone()
+    assert len(sent) > before
+
+
+@pytest.mark.skipif(not os.environ.get('DATABASE_URL'), reason='The workspaces of the tests are not in PostgreSQL.')
+def test_making_a_table_of_a_workspace_that_is_there_records_no_change_of_its_tables(tmp_path):
+    from src.modules.core import workspace_store
+    database = tmp_path / 'workspace.db'
+    schema = workspace_store.create_empty(database, uuid.uuid4().hex)
+    try:
+        with workspace_store.connection(database) as made:
+            made.execute('CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, body TEXT)')
+        with workspace_store.connection(database) as again:
+            version = again._schema_version()
+            again.execute('CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, body TEXT)')
+            again.execute('CREATE INDEX IF NOT EXISTS idx_notes_body ON notes(body)')
+            again.execute('CREATE INDEX IF NOT EXISTS idx_notes_body ON notes(body)')
+            # (Only the index made for the first time is a change: kept tables and columns stay valid.)
+            assert again._schema_version() == version + 1
+    finally:
+        workspace_store.drop_schema(schema)
