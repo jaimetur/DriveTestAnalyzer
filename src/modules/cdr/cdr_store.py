@@ -1062,12 +1062,17 @@ def steady_copies(database_path: Any):
 def snapshot_copies(snapshot_path: Any, database_path: Any) -> list[tuple[Path, str]]:
     """The files of the copies a snapshot of a workspace database takes with it, as (file, path in the store) pairs: those
     of the CDRs whose copy is their only store, and those whose copy holds their table as the snapshot has it (the
-    others are copied again). Taken under steady_copies, from the snapshot made under it."""
+    others are copied again), and the result files its Saved Scorings refer to (scoring.result_files). Taken under
+    steady_copies, from the snapshot made under it."""
+    from src.modules.scoring import result_files
     root = store_root(database_path)
     if not root.is_dir():
         return []
     files: list[tuple[Path, str]] = []
     with closing(sqlite3.connect(f'file:{Path(str(snapshot_path)).resolve()}?mode=ro', uri=True, timeout=30)) as connection, connection:
+        for name in sorted(result_files.referenced(connection)):
+            if (root / name).is_file():
+                files.append((root / name, name))
         cdrs = _ready_cdrs(connection)
         versions = _versions(connection)
         for dataset_id, cdr in sorted(cdrs.items()):

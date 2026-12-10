@@ -721,6 +721,10 @@ _DESCRIBERS: dict[str, Callable[[Any], str]] = {
         f"{', ' if details.get('automatic') else ''}{details.get('state')})."),
     'scoring_core_nodes_calculated': lambda details: (
         f"GAP by core node of Saved Scoring {details.get('saved_scoring_id')} calculated again in {details.get('seconds_taken')} s."),
+    'scoring_results_moved_to_files': lambda details: (
+        f"{details.get('moved') or 0} Saved Scoring results of {details.get('workspace') or 'the workspace'} moved out of its "
+        f"database into their files, {details.get('removed_files') or 0} files no Saved Scoring uses any longer removed "
+        f"({details.get('seconds_taken')} s)."),
     'background_jobs_resumed': lambda details: '; '.join(
         [f"{len(details.get('resumed') or [])} interrupted background jobs queued again"]
         + [f"{item.get('job')} not resumed: {item.get('error')}" for item in details.get('not_resumed') or []]) + '.',

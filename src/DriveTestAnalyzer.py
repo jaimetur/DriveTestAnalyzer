@@ -22633,6 +22633,30 @@ def _resume_stopped_points_loss_maps_when_idle() -> None:
 register_idle_task(_resume_stopped_points_loss_maps_when_idle, FAVOURITE_SCORINGS_IDLE_SECONDS)
 
 
+# The results of the Saved Scorings still kept whole in the workspace database are moved into their files a few at a
+# time while the application is idle (see result_files), and the files nobody refers to any longer are removed.
+SCORING_RESULTS_MOVED_PER_ROUND = 8
+SCORING_RESULTS_IDLE_SECONDS = 60
+
+
+def _move_scoring_results_when_idle() -> None:
+    from src.modules.scoring import result_files
+    workspace = active_workspace
+    if not workspace or not STARTUP_READY.is_set():
+        return
+    started = monotonic()
+    moved = result_files.move_results(workspace.database_path, SCORING_RESULTS_MOVED_PER_ROUND,
+                                      should_stop=APP_SHUTTING_DOWN.is_set)
+    removed = result_files.collect(workspace.database_path)
+    if moved or removed:
+        repository.try_add_log('system', 'scoring_results_moved_to_files', json.dumps(
+            {'workspace': workspace.name, 'moved': moved, 'removed_files': removed,
+             'seconds_taken': round(monotonic() - started, 1)}, ensure_ascii=False))
+
+
+register_idle_task(_move_scoring_results_when_idle, SCORING_RESULTS_IDLE_SECONDS)
+
+
 SELECTED_SAVED_SCORINGS: dict[str, int] = {}
 
 

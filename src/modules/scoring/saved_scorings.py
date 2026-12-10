@@ -35,7 +35,7 @@ from src.modules.scoring.scoring_area_summary import (
 from src.modules.scoring.scoring_test_filters import TEST_FILTER_FIELDS, TEST_FILTERS, filters_kind, row_filter
 from src.modules.scoring.scoring_vendors import scoring_vendor_name, scoring_vendor_operators
 from src.modules.scoring.scoring_nns_breakdown import KEY as NNS_KEY, VERSION as NNS_VERSION, requested as requested_nns_breakdown
-from src.modules.scoring import scoring_core_nodes as core_nodes_module
+from src.modules.scoring import result_files, scoring_core_nodes as core_nodes_module
 from src.modules.cdr.cdr_auto_selection import CAMPAIGN_PRESET_LABELS, campaign_identity, campaign_presets
 from src.modules.cdr.value_patterns import ValueSet
 from src.modules.mapping.operator_roles import EXCLUDE, normalize_mapping_role, out_of_scope_operators
@@ -59,6 +59,8 @@ CDR_DATASET_KINDS = frozenset({'data', 'voice', 'speech'})
 DEFAULT_BASELINE_OPERATOR = 'EE'
 DEFAULT_LEVELS = ('Operator',)
 SAVED_SCORINGS_TABLE = 'saved_scorings'
+# A Saved Scoring whose result file is not there (see result_files).
+MISSING_RESULT_MESSAGE = 'Its result is missing: calculate it again.'
 INTERRUPTED_CALCULATION_MESSAGE = 'Interrupted because the application restarted. Calculate it again.'
 # A calculation whose worker process ended before it did (killed, out of memory): like one a restart interrupted,
 # it is calculated again when it is opened (ticket #244).
@@ -671,7 +673,7 @@ def _result_key(
 
 def _row_to_saved_scoring(
     row: Any, *, include_result: bool = False, include_snapshot: bool = True,
-    include_internal_snapshot: bool = False,
+    include_internal_snapshot: bool = False, database: Any = None,
 ) -> dict[str, Any]:
     if row is None:
         raise ValueError('The Saved Scoring was not found.')
@@ -679,7 +681,9 @@ def _row_to_saved_scoring(
     dataset_ids = _decode_json(row['dataset_ids_json'], [])
     levels = _decode_json(row['levels_json'], [])
     cdr_refs = _decode_json(row['cdr_refs_json'], [])
-    result = _decode_json(row['result_json'], None) if include_result else None
+    result = result_files.load(database, row['result_json']) if include_result else None
+    # (Its file gone, deleted by hand: it shows as failed, to be calculated again.)
+    result_missing = include_result and result is None and result_files.is_reference(row['result_json'])
     if not isinstance(source_metadata_payload, dict):
         source_metadata_payload = {}
     metadata_list = source_metadata_payload.get('sources', [])
@@ -767,10 +771,10 @@ def _row_to_saved_scoring(
         'baseline_operator': str(row['baseline_operator'] or DEFAULT_BASELINE_OPERATOR),
         'scoring_profile_id': scoring_profile_id,
         'scoring_profile_name': scoring_profile_name,
-        'status': str(row['status'] or 'saved'),
+        'status': 'failed' if result_missing else str(row['status'] or 'saved'),
         'progress': max(0, min(100, int(row['progress'] or 0))),
         'message': str(row['message'] or ''),
-        'error': str(row['last_error'] or ''),
+        'error': MISSING_RESULT_MESSAGE if result_missing else str(row['last_error'] or ''),
         'created_by': str(row['created_by'] or 'system'),
         'created_at': str(row['created_at'] or ''),
         'started_at': str(row['started_at'] or ''),
@@ -1226,7 +1230,7 @@ def _result_of_fuller_selection(repository: Repository, prepared: dict[str, Any]
                                          (fuller['selection_key'],)).fetchone()
             if row is None or not _is_up_to_date(row, fuller['result_key']):
                 continue
-            result = _decode_json(row['result_json'], None)
+            result = result_files.load(repository.db_path, row['result_json'])
             # (A Points Lost Map still to be drawn is drawn for its own Saved Scoring only.)
             if not isinstance(result, dict) or (isinstance(result.get('points_loss'), dict) and result['points_loss'].get('pending')):
                 continue
@@ -1235,7 +1239,8 @@ def _result_of_fuller_selection(repository: Repository, prepared: dict[str, Any]
             if 'trends' in off:
                 # (With the warnings of the trends.)
                 result['warnings'] = [warning for warning in result.get('warnings') or [] if not _is_trend_warning(warning)]
-            return json.dumps(result, ensure_ascii=False, separators=(',', ':'), allow_nan=False), int(row['id'])
+            # (Kept in its own file, see result_files.)
+            return result_files.store(repository.db_path, result), int(row['id'])
     return None
 
 
@@ -1267,7 +1272,7 @@ def _parts_of_lesser_selection(repository: Repository, prepared: dict[str, Any],
                                      (lesser['selection_key'],)).fetchone()
         if row is None or not _is_up_to_date(row, lesser['result_key']):
             continue
-        result = _decode_json(row['result_json'], None)
+        result = result_files.load(repository.db_path, row['result_json'])
         if isinstance(result, dict) and _PART_RESULTS[kept] in result and not (
                 isinstance(result.get('points_loss'), dict) and result['points_loss'].get('pending')):
             return {'saved_scoring_id': int(row['id']), 'result_key': row['result_key'], 'parts': [kept]}
@@ -1362,12 +1367,12 @@ def save_saved_scoring(
                 return _row_to_saved_scoring(row), True
             if not force and _is_up_to_date(row, prepared['result_key']):
                 row = connection.execute(f'SELECT * FROM {SAVED_SCORINGS_TABLE} WHERE id = ?', (row['id'],)).fetchone()
-                return _row_to_saved_scoring(row, include_result=True), True
+                return _row_to_saved_scoring(row, include_result=True, database=repository.db_path), True
             if reused is not None:
                 _keep_result_of_fuller_selection(connection, int(row['id']), prepared, reused, username, now)
                 row = connection.execute(f'SELECT * FROM {SAVED_SCORINGS_TABLE} WHERE id = ?', (row['id'],)).fetchone()
                 _log_result_reused(repository, username, row, reused)
-                return _row_to_saved_scoring(row, include_result=True), True
+                return _row_to_saved_scoring(row, include_result=True, database=repository.db_path), True
             _queue_calculation(connection, int(row['id']), prepared, username, now)
             row = connection.execute(f'SELECT * FROM {SAVED_SCORINGS_TABLE} WHERE id = ?', (row['id'],)).fetchone()
             return _row_to_saved_scoring(row), False
@@ -1394,7 +1399,7 @@ def save_saved_scoring(
             row = connection.execute(f'SELECT * FROM {SAVED_SCORINGS_TABLE} WHERE id = ?', (row['id'],)).fetchone()
     if reused is not None:
         _log_result_reused(repository, username, row, reused)
-        return _row_to_saved_scoring(row, include_result=True), True
+        return _row_to_saved_scoring(row, include_result=True, database=repository.db_path), True
     return _row_to_saved_scoring(row), False
 
 
@@ -1792,7 +1797,7 @@ def get_saved_scoring(
     if row is None:
         return None
     saved_scoring = _row_to_saved_scoring(
-        row, include_result=include_result, include_internal_snapshot=include_internal_snapshot,
+        row, include_result=include_result, include_internal_snapshot=include_internal_snapshot, database=repository.db_path,
     )
     if include_result and not include_internal_snapshot:
         _apply_current_environment_labels(repository, saved_scoring)
@@ -1890,6 +1895,9 @@ def _update_saved_scoring(repository: Repository, filter_id: int, **fields: Any)
     updates = {key: value for key, value in fields.items() if key in allowed_fields}
     if not updates:
         return
+    if 'result_json' in updates:
+        # (The result in its own file, written before the row takes the workspace's write lock; see result_files.)
+        updates['result_json'] = result_files.store(repository.db_path, updates['result_json'])
     updates['updated_at'] = local_now_iso()
     assignments = ', '.join(f'"{column}" = ?' for column in updates)
     values = [updates[column] for column in updates]
@@ -3016,7 +3024,9 @@ def _refresh_core_nodes(repository: Repository, filter_id: int) -> bool:
         row = connection.execute(f'SELECT result_json FROM {SAVED_SCORINGS_TABLE} WHERE id = ?', (int(filter_id),)).fetchone()
         if row is None or not row['result_json']:
             return False
-        result = json.loads(row['result_json'])
+        result = result_files.load(repository.db_path, row['result_json'])
+        if not isinstance(result, dict):
+            return False
         # (Without a node with enough tests, an empty one with its signature: it is not calculated again each time
         # its tab opens.)
         result[core_nodes_module.KEY] = section or {
@@ -3024,7 +3034,8 @@ def _refresh_core_nodes(repository: Repository, filter_id: int) -> bool:
             'warnings': [], 'signature': _core_nodes_signature(repository, saved_scoring)}
         # (Its updated time changes: the result as served is built again with it.)
         connection.execute(f'UPDATE {SAVED_SCORINGS_TABLE} SET result_json = ?, updated_at = ? WHERE id = ?',
-                           (json.dumps(result, ensure_ascii=False, separators=(',', ':')), local_now_iso(), int(filter_id)))
+                           (result_files.store(repository.db_path, json.dumps(result, ensure_ascii=False, separators=(',', ':'))),
+                            local_now_iso(), int(filter_id)))
     return True
 
 
@@ -3487,7 +3498,9 @@ def _points_loss_stopped(repository: Repository, filter_id: int) -> None:
         row = connection.execute(f'SELECT status, result_json FROM {SAVED_SCORINGS_TABLE} WHERE id = ?', (int(filter_id),)).fetchone()
     if row is None or row['status'] != 'completed' or not row['result_json']:
         return
-    result = json.loads(row['result_json'])
+    result = result_files.load(repository.db_path, row['result_json'])
+    if not isinstance(result, dict):
+        return
     if not (isinstance(result.get('points_loss'), dict) and result['points_loss'].get('pending')):
         return
     result['points_loss'] = {'version': 2, 'error': POINTS_LOSS_STOPPED}
@@ -3536,7 +3549,9 @@ def resume_stopped_points_loss(repository: Repository, filter_id: int) -> bool:
                                  (int(filter_id),)).fetchone()
     if row is None or row['status'] != 'completed' or row['message'] != POINTS_LOSS_STOPPED_MESSAGE or not row['result_json']:
         return False
-    result = json.loads(row['result_json'])
+    result = result_files.load(repository.db_path, row['result_json'])
+    if not isinstance(result, dict):
+        return False
     if not (isinstance(result.get('points_loss'), dict) and result['points_loss'].get('error') == POINTS_LOSS_STOPPED):
         return False
     result['points_loss'] = {'version': 2, 'pending': True}
@@ -4142,7 +4157,9 @@ def _complete_points_loss(repository: Repository, saved_scoring: dict[str, Any],
         row = connection.execute(f'SELECT status, result_json FROM {SAVED_SCORINGS_TABLE} WHERE id = ?', (int(filter_id),)).fetchone()
     if row is None or row['status'] != 'completed' or not row['result_json']:
         return False
-    result = json.loads(row['result_json'])
+    result = result_files.load(repository.db_path, row['result_json'])
+    if not isinstance(result, dict):
+        return False
     if not (isinstance(result.get('points_loss'), dict) and result['points_loss'].get('pending')):
         return True
     result['points_loss'] = _serialize_result_value(document['points_loss'])
