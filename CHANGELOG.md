@@ -12,6 +12,7 @@
 
 #### 🚀 Enhancements:
 - **Heavy background work in worker processes:** the Saved Scoring calculations, their results as served, the GAP by Core Node, the Route Comparison, the Methodology Impact, the Scoring History indexing, the Auto-calculated Fields written into the CDRs and the TMA, Smart Orchestrator, CA and Map Area fields and the Reporting runs of the open workspace run in worker processes of their own instead of the web server, so the pages of every user answer at once while they run; the calculations a restart interrupted are calculated again in the background when the workspace opens ([ticket #244](https://108.132.147.165:8443/tickets/244)).
+- **Incomplete values over red bars:** in the Best Network Scoring per Service chart, an incomplete value (*) written over a bar where red does not stand out (a red operator) is yellow instead of red ([ticket #245](https://108.132.147.165:8443/tickets/245)).
 
 #### 🐛 Bug fixes:
 - **Saved Scorings list slow:** the list of the Saved Scorings (Scoring & GAP Analysis, Manage Favourites) opens in about 0.2 s instead of 3 to 4 s: the result of each Saved Scoring (up to tens of megabytes) moved to the end of its row, so listing them no longer reads every result; the table of each workspace is rebuilt once when it opens ([ticket #244](https://108.132.147.165:8443/tickets/244)).

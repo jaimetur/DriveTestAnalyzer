@@ -2464,3 +2464,23 @@ process.stdout.write(JSON.stringify(context.out));
     assert result['totals']['EE']['Data'] == {'points': 42.3, 'hasPoints': True, 'complete': True, 'rows': 1, 'value': 42.3}
     video = next(row for row in result['rows'] if row['category'] == 'VIDEO STREAM')
     assert video['complete'] is True and video['weighted_points'] == 42.3
+
+
+def test_incomplete_labels_over_red_bars_are_yellow():
+    # Red over a red bar cannot be read: an incomplete value (*) over it is yellow; elsewhere it stays red.
+    script = SCORING_SCRIPT.read_text(encoding='utf-8')
+    start = script.index("  const INCOMPLETE_VALUE_COLOR = ")
+    snippets = [_function_source(script, 'safeHexColor'), script[start:script.index('  function hexLuminance', start)],
+                _function_source(script, 'hexLuminance'), _function_source(script, 'incompleteValueColor')]
+    payload = {'snippets': snippets, 'backgrounds': ['#e53935', '#f04a55', '#ffffff', '#f8b4b8', '#000000', '#78b8b0', None]}
+    program = r"""
+const vm = require('node:vm');
+const payload = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+const context = {};
+vm.createContext(context);
+vm.runInContext(payload.snippets.join('\n') + `
+globalThis.out = ${JSON.stringify(payload.backgrounds)}.map(background => incompleteValueColor(background));`, context);
+process.stdout.write(JSON.stringify(context.out));
+"""
+    result = _run_node_json(program, payload)
+    assert result == ['#ffd600', '#ffd600', '#c62828', '#c62828', '#c62828', '#c62828', '#c62828']

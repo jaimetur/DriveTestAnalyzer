@@ -4746,11 +4746,35 @@
     pane.append(container);
   }
 
-  function styleIncompleteValue(element) {
+  // The colour of an incomplete value (*): red, or yellow over a ``background`` the red does not stand out on (a red bar).
+  const INCOMPLETE_VALUE_COLOR = '#c62828';
+  const INCOMPLETE_VALUE_ON_RED_COLOR = '#ffd600';
+
+  function hexLuminance(color) {
+    const safe = safeHexColor(color);
+    if (!safe) return null;
+    const channels = [1, 3, 5].map(offset => Number.parseInt(safe.slice(offset, offset + 2), 16) / 255);
+    const linear = channels.map(channel => channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4);
+    return .2126 * linear[0] + .7152 * linear[1] + .0722 * linear[2];
+  }
+
+  function incompleteValueColor(background = null) {
+    const back = hexLuminance(background);
+    if (back === null) return INCOMPLETE_VALUE_COLOR;
+    const contrast = color => {
+      const luminance = hexLuminance(color);
+      return (Math.max(back, luminance) + .05) / (Math.min(back, luminance) + .05);
+    };
+    const red = contrast(INCOMPLETE_VALUE_COLOR);
+    return red < 3 && contrast(INCOMPLETE_VALUE_ON_RED_COLOR) > red ? INCOMPLETE_VALUE_ON_RED_COLOR : INCOMPLETE_VALUE_COLOR;
+  }
+
+  function styleIncompleteValue(element, background = null) {
     if (element.textContent === 'N/A') element.textContent = 'N/A*';
     if (!element.textContent.endsWith('*')) return;
-    element.style.color = '#c62828';
-    element.style.fill = '#c62828';
+    const color = background ? incompleteValueColor(background) : '#c62828';
+    element.style.color = color;
+    element.style.fill = color;
     element.style.fontWeight = '700';
   }
 
@@ -7644,7 +7668,7 @@
           placeSegmentLabel(segmentLabel, x + barWidth / 2, segmentY + segmentHeight / 2, layout);
           segmentLabel.textContent = segmentText;
           segmentLabel.style.fill = categoryLegendTextColor(color);
-          styleIncompleteValue(segmentLabel);
+          styleIncompleteValue(segmentLabel, color);
           setChartTooltip(segmentLabel, segmentTooltip);
           svg.append(segmentLabel);
         }
