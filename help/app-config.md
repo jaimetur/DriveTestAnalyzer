@@ -39,7 +39,10 @@ Open **Config → Application Config** (`/application-config`).
 - **Chromium Executable:** optional absolute path of the browser for Canvas rendering. Empty uses the deployment setting or automatic detection.
 - **Ignore event time filtering:** ignores the Design, CDR Analysis, date and template conditions based on `Event_Start_Time` or `Event_End_Time`. Use it when source timestamps are incomplete and must not exclude valid rows.
 - **Maximum simultaneous tasks:** the background task limit, 1 to 32.
-  - The datasets of a workspace are processed in parallel up to this limit (the mappings of an upload first, which its CDRs wait for); its combined tables, Auto-calculated Fields and Scoring jobs run one at a time.
+  - **Changes to the CDRs** (processing, combined tables, Auto-calculated Fields, TMA, Smart Orchestrator and CA fields, Map Areas): one at a time per workspace, except the datasets of an upload, processed in parallel up to this limit (the mappings first, which its CDRs wait for).
+  - **Calculations** (Saved Scorings, Points Lost Maps, GAP by Core Node, Route Comparison, Methodology Impact): never wait for the changes to the CDRs nor for each other, only for a free task. A calculation whose CDRs change meanwhile is calculated again with them.
+  - **What a user waits for** (a Saved Scoring opened or calculated, a Route Comparison, a Methodology Impact, a GAP by Core Node asked for): starts at once, on tasks kept for the users beside this limit (2 to 4, the CPUs left).
+  - **No endless waits:** a calculation waiting for 5 minutes goes before newer ones, and a change to the CDRs always gets one of these tasks.
   - The effective limit reserves one logical CPU for interactive requests (with 8 CPUs, up to 7 tasks).
 - **Public address of the server** (`https://name[:port]`, without a path): the address of the links that **Copy link** gives for the presentations and of their previews (see [Product Presentations](presentations.md)), and of the links of the emails of the tool, whatever address each user opened the application with.
   - Give the name of the server rather than its IP: WhatsApp on Android opens no link with an IP.

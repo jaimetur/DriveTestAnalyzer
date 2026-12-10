@@ -970,7 +970,7 @@ def queue_impact(repository: Any, prepared: dict[str, Any], submit: Callable[...
         job = _jobs.get(job_key)
         if job is not None and job['status'] in ('queued', 'processing'):
             return False
-        _jobs[job_key] = {'status': 'queued', 'progress': 0, 'message': 'Waiting for the work of the workspace before it', 'error': ''}
+        _jobs[job_key] = {'status': 'queued', 'progress': 0, 'message': 'Waiting for the calculations started before it', 'error': ''}
         for old in list(_jobs)[:-KEPT_JOBS]:
             if _jobs[old]['status'] not in ('queued', 'processing'):
                 _jobs.pop(old)

@@ -1458,8 +1458,10 @@ def refresh_saved_scoring(repository: Repository, filter_id: int, username: str 
         row = connection.execute(f'SELECT * FROM {SAVED_SCORINGS_TABLE} WHERE id = ?', (int(filter_id),)).fetchone()
         if row is None or row['status'] in ('queued', 'processing') or _is_up_to_date(row, prepared['result_key']):
             return False, ''
-        # A failed calculation is not repeated on its own until something it uses changes.
-        if row['status'] == 'failed' and row['result_key'] == prepared['result_key'] and reused is None:
+        # A failed calculation is not repeated on its own until something it uses changes; one a restart interrupted is
+        # (when it is opened, or by the Favourite Scorings refreshed while the application is idle).
+        if row['status'] == 'failed' and row['result_key'] == prepared['result_key'] and reused is None \
+                and str(row['last_error'] or '') != INTERRUPTED_CALCULATION_MESSAGE:
             return False, ''
         if reused is not None:
             _keep_result_of_fuller_selection(connection, int(filter_id), prepared, reused, username, local_now_iso())
@@ -1836,6 +1838,33 @@ def prune_unpinned_saved_scorings(repository: Repository, keep_id: int, username
 
 class _SavedScoringDeleted(Exception):
     """Stop a calculation at a checkpoint once its Saved Scoring is removed."""
+
+
+class SourceChanged(ValueError):
+    """What a calculation reads (its CDRs, methodology, Master Grid...) changed while it waited or ran."""
+
+
+# The calculations never wait for the work changing the CDRs (see background_scheduler), so the CDRs of one may change
+# while it waits or runs: it is then calculated again at once with them (RECALCULATION_QUEUE, where the application
+# queues it), this many times in a row at most (the CDRs may keep changing), instead of failing (ticket #241).
+SOURCE_CHANGED_RETRIES = 3
+RECALCULATION_QUEUE: Callable[[Repository, int], bool] | None = None
+_source_changed_retries: dict[tuple[str, int], int] = {}
+
+
+def _calculation_key(repository: Repository, filter_id: int) -> tuple[str, int]:
+    return str(Path(getattr(repository, 'db_path', '') or '.').resolve()), int(filter_id)
+
+
+def _claim_calculation(repository: Repository, filter_id: int, now: str) -> bool:
+    """Mark a Saved Scoring as being calculated, unless it is calculated already or being calculated by another job
+    (the calculations run beside each other); whether it was."""
+    with repository.connection() as connection:
+        claimed = connection.execute(
+            f"UPDATE {SAVED_SCORINGS_TABLE} SET status = 'processing', progress = 2, message = ?, last_error = '', "
+            "started_at = ?, updated_at = ? WHERE id = ? AND status NOT IN ('completed', 'processing')",
+            ('Checking selected CDR datasets', now, now, int(filter_id))).rowcount
+    return bool(claimed)
 
 
 def _update_saved_scoring(repository: Repository, filter_id: int, **fields: Any) -> None:
@@ -2430,13 +2459,9 @@ def calculate_saved_scoring(repository: Repository, filter_id: int,
         return None
     if saved_scoring['status'] == 'completed':
         return get_saved_scoring(repository, filter_id, include_result=True)
-    if saved_scoring['status'] == 'processing':
-        return saved_scoring
-    now = local_now_iso()
-    _update_saved_scoring(
-        repository, filter_id, status='processing', progress=2,
-        message='Checking selected CDR datasets', last_error='', started_at=now,
-    )
+    if saved_scoring['status'] == 'processing' or not _claim_calculation(repository, filter_id, local_now_iso()):
+        # (Calculated, or being calculated, by another job meanwhile.)
+        return get_saved_scoring(repository, filter_id, include_result=True)
 
     def update_progress(progress: int, message: str) -> None:
         if get_saved_scoring(repository, filter_id) is None:
@@ -2464,7 +2489,7 @@ def calculate_saved_scoring(repository: Repository, filter_id: int,
             )
         current_version = _method_version(configuration)
         if current_version != saved_scoring['method_version']:
-            raise ValueError(
+            raise SourceChanged(
                 'The scoring methodology changed after this calculation was queued. Calculate it again.')
         configuration = validate_scoring_configuration(configuration)
         dataset_ids = [int(value) for value in saved_scoring['dataset_ids']]
@@ -2472,7 +2497,7 @@ def calculate_saved_scoring(repository: Repository, filter_id: int,
             repository, dataset_ids, expected_nr_mode=saved_scoring['nr_mode'],
         )
         if current_fingerprint != saved_scoring['source_fingerprint']:
-            raise ValueError('A selected CDR changed after this calculation was queued. Calculate it again.')
+            raise SourceChanged('A selected CDR changed after this calculation was queued. Calculate it again.')
         engine = _scoring_engine()
         context_filters = saved_scoring.get('resolved_context_filters', saved_scoring.get('context_filters', {}))
         groups = saved_scoring.get('methodology_groups') or []
@@ -2586,6 +2611,14 @@ def calculate_saved_scoring(repository: Repository, filter_id: int,
         return None
     except Exception as exc:
         _fail_calculation(repository, saved_scoring, filter_id, exc)
+        key = _calculation_key(repository, filter_id)
+        retries = _source_changed_retries.get(key, 0)
+        if isinstance(exc, SourceChanged) and RECALCULATION_QUEUE is not None and retries < SOURCE_CHANGED_RETRIES:
+            _source_changed_retries[key] = retries + 1
+            try:
+                RECALCULATION_QUEUE(repository, filter_id)
+            except Exception:  # noqa: BLE001 - it stays failed with its reason; opening it calculates it again
+                pass
     return get_saved_scoring(repository, filter_id, include_result=True)
 
 
@@ -2618,7 +2651,7 @@ def _country_geographical(repository: Repository, saved_scoring: dict[str, Any],
     dataset_ids = [int(value) for value in countries.get('dataset_ids') or []]
     sources, _campaigns, fingerprint = _source_snapshot(repository, dataset_ids, expected_nr_mode=saved_scoring['nr_mode'])
     if fingerprint != countries.get('source_fingerprint'):
-        raise ValueError('A CDR of the Country Areas changed after this calculation was queued. Calculate it again.')
+        raise SourceChanged('A CDR of the Country Areas changed after this calculation was queued. Calculate it again.')
     filters = {**whole_country_filters(context_filters), 'Campaign': list(countries.get('campaigns') or [])}
     country_filter = {**saved_scoring, 'dataset_ids': dataset_ids, 'source_fingerprint': fingerprint, 'area_summary': None,
                       'geographical': True,
@@ -2656,7 +2689,7 @@ def _trend_area_summary(repository: Repository, saved_scoring: dict[str, Any], t
     dataset_ids = [int(value) for value in trends.get('dataset_ids') or []]
     sources, _campaigns, fingerprint = _source_snapshot(repository, dataset_ids, expected_nr_mode=saved_scoring['nr_mode'])
     if fingerprint != trends.get('source_fingerprint'):
-        raise ValueError('A CDR of the National & Country Areas Trends changed after this calculation was queued. Calculate it again.')
+        raise SourceChanged('A CDR of the National & Country Areas Trends changed after this calculation was queued. Calculate it again.')
     # Split as the National calculation of the summary, which then reuses this one.
     levels = ['Operator'] if area_summary.get('time_split') == 'All' else ['Operator', 'Campaign']
     # Scored on the whole country, whatever the job's area filters; the Geographical views are the job's own.
@@ -2979,10 +3012,10 @@ def _nns_breakdown(repository: Repository, saved_scoring: dict[str, Any], reques
     grid = nns.get('master_grid')
     current = master_grid.latest_dataset(repository)
     if (current or {}).get('id') != (grid or {}).get('id') or (current or {}).get('processed_at') != (grid or {}).get('processed_at'):
-        raise ValueError('The Master Grid changed after this calculation was queued. Calculate it again.')
+        raise SourceChanged('The Master Grid changed after this calculation was queued. Calculate it again.')
     inventory = nns.get('inventory')
     if (_nns_inventory(repository) or {}) != (inventory or {}):
-        raise ValueError('The Multivendor Mapping changed after this calculation was queued. Calculate it again.')
+        raise SourceChanged('The Multivendor Mapping changed after this calculation was queued. Calculate it again.')
     filters = whole_country_filters(context_filters)
     filters.pop('Campaign', None)
     key = None
@@ -3028,7 +3061,7 @@ def _nns_breakdown(repository: Repository, saved_scoring: dict[str, Any], reques
             continue
         sources, _campaigns, fingerprint = _source_snapshot(repository, entry['dataset_ids'], expected_nr_mode=mode)
         if fingerprint != entry['source_fingerprint']:
-            raise ValueError('A CDR of the NNS Break-down changed after this calculation was queued. Calculate it again.')
+            raise SourceChanged('A CDR of the NNS Break-down changed after this calculation was queued. Calculate it again.')
         for source in sources:
             source['levels'] = ['Operator', 'Campaign', 'Region', *nb.FIELDS]
         frames = _load_source_frames(repository, sources, progress, required_columns,
@@ -3206,7 +3239,7 @@ def _scoring_result(repository: Repository, saved_scoring: dict[str, Any], confi
         repository, dataset_ids, expected_nr_mode=saved_scoring['nr_mode'],
     )
     if post_load_fingerprint != saved_scoring['source_fingerprint']:
-        raise ValueError('A selected CDR changed while its scoring rows were being loaded.')
+        raise SourceChanged('A selected CDR changed while its scoring rows were being loaded.')
     update_progress(62, 'Calculating KPIs and interpolated scores')
     calculate = engine.calculate_scoring
     call_kwargs = _engine_kwargs(repository, saved_scoring, configuration, calculate)
@@ -4092,7 +4125,7 @@ def _save_scoring_result(repository: Repository, saved_scoring: dict[str, Any], 
         repository, dataset_ids, expected_nr_mode=saved_scoring['nr_mode'],
     )
     if final_fingerprint != saved_scoring['source_fingerprint']:
-        raise ValueError('A selected CDR changed while its scoring calculation was running.')
+        raise SourceChanged('A selected CDR changed while its scoring calculation was running.')
     result_payload = {
         'scoring': result.get('scoring', []),
         'gap': result.get('gap', []),
@@ -4109,6 +4142,7 @@ def _save_scoring_result(repository: Repository, saved_scoring: dict[str, Any], 
                  else 'Scoring tables and GAP analysis are ready'),
         result_json=encoded_result, last_error='', finished_at=local_now_iso(),
     )
+    _source_changed_retries.pop(_calculation_key(repository, filter_id), None)
     # How many times its result has been calculated, beside how many times it has been used.
     with repository.connection() as connection:
         connection.execute(f'UPDATE {SAVED_SCORINGS_TABLE} SET calculation_count = calculation_count + 1 WHERE id = ?',

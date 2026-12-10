@@ -721,6 +721,9 @@ _DESCRIBERS: dict[str, Callable[[Any], str]] = {
         f"{', ' if details.get('automatic') else ''}{details.get('state')})."),
     'scoring_core_nodes_calculated': lambda details: (
         f"GAP by core node of Saved Scoring {details.get('saved_scoring_id')} calculated again in {details.get('seconds_taken')} s."),
+    'scoring_calculation_requeued': lambda details: (
+        f"Saved Scoring {details.get('saved_scoring_id')} queued to be calculated again: "
+        f"{str(details.get('reason') or 'its CDRs or methodology changed while it was calculated').lower()}."),
     'scoring_core_nodes_failed': lambda details: (
         f"GAP by core node of Saved Scoring {details.get('saved_scoring_id')} not calculated: {details.get('error')}"),
     'saved_scorings_rekeyed_without_enrichment': lambda details: (

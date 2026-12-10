@@ -1109,3 +1109,19 @@ def test_saved_scorings_leave_out_the_operators_the_operator_maps_exclude(reposi
                                                  context_filters={'Operator': ['Lebara', 'EE']})
     operators = ValueSet(chosen['snapshot']['resolved_context_filters']['Operator'])
     assert operators.accepts(['EE']) and not operators.accepts(['Lebara']) and not operators.accepts(['LEB'])
+
+
+def test_a_calculation_interrupted_by_a_restart_is_calculated_again_when_refreshed(repository, scoring_engine):
+    """Ticket #241: a restart left every Favourite Scoring being calculated failed for good ("Interrupted because the
+    application restarted"); opening it, or the Favourite Scorings refreshed while idle, calculate it again. A real
+    failure is still not repeated until something it uses changes."""
+    _engine, _calls = scoring_engine
+    dataset_id = add_dataset(repository)
+    interrupted, _ = saved_scorings.save_saved_scoring(repository, [dataset_id], ['City'], 'NSA')
+    assert saved_scorings.recover_interrupted_saved_scorings(repository) == [interrupted['id']]
+    assert saved_scorings.refresh_saved_scoring(repository, interrupted['id']) == (True, '')
+    assert saved_scorings.get_saved_scoring(repository, interrupted['id'])['status'] == 'queued'
+    with repository.connection() as connection:
+        connection.execute("UPDATE saved_scorings SET status = 'failed', last_error = 'Some real error' WHERE id = ?",
+                           (interrupted['id'],))
+    assert saved_scorings.refresh_saved_scoring(repository, interrupted['id']) == (False, '')

@@ -546,3 +546,36 @@ def test_the_history_is_read_into_memory_once_and_warmed_while_idle(history_repo
                         lambda self, records: (read.append(len(records)), original(self, records))[1])
     result = scoring_history.calculate_scoring_from_history(repository, ids, ['Operator'], configuration=configuration)
     assert result['scoring'] and read == []
+
+
+def test_a_calculation_whose_cdrs_changed_meanwhile_is_calculated_again_instead_of_failing(history_repository, monkeypatch):
+    """Ticket #241: the calculations never wait for the work changing the CDRs, so a CDR may change while one waits; it
+    is then queued again with the CDRs as they are (a few times in a row at most), not left failed."""
+    repository, ids, _configuration = history_repository
+    saved, _cached = saved_scorings.save_saved_scoring(repository, ids, ['Operator', 'Campaign'], 'NSA')
+    requeued = []
+
+    def recalculate(task_repository, filter_id):
+        requeued.append(filter_id)
+        return True
+    monkeypatch.setattr(saved_scorings, 'RECALCULATION_QUEUE', recalculate)
+    # (Its CDRs changed after it was queued.)
+    with repository.connection() as connection:
+        connection.execute("UPDATE saved_scorings SET source_fingerprint = 'before' WHERE id = ?", (saved['id'],))
+    for _attempt in range(saved_scorings.SOURCE_CHANGED_RETRIES + 1):
+        with repository.connection() as connection:
+            connection.execute("UPDATE saved_scorings SET status = 'queued' WHERE id = ?", (saved['id'],))
+        result = saved_scorings.calculate_saved_scoring(repository, saved['id'])
+        assert result['status'] == 'failed' and 'changed after this calculation was queued' in result['error']
+    assert requeued == [saved['id']] * saved_scorings.SOURCE_CHANGED_RETRIES
+
+
+def test_a_saved_scoring_is_calculated_by_one_job_at_a_time(history_repository, monkeypatch):
+    """Ticket #241: the calculations run beside each other, so two jobs of the same Saved Scoring never both calculate it."""
+    repository, ids, _configuration = history_repository
+    saved, _cached = saved_scorings.save_saved_scoring(repository, ids, ['Operator', 'Campaign'], 'NSA')
+    assert saved_scorings._claim_calculation(repository, saved['id'], local_now_iso())
+    # Another job finds it being calculated and leaves it.
+    monkeypatch.setattr(saved_scorings, '_scoring_result', lambda *args, **kwargs: pytest.fail('Calculated twice.'))
+    assert not saved_scorings._claim_calculation(repository, saved['id'], local_now_iso())
+    assert saved_scorings.calculate_saved_scoring(repository, saved['id'])['status'] == 'processing'

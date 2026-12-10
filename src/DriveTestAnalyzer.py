@@ -72,7 +72,7 @@ from src.config import PROJECT_ROOT, development_copy_of, mirror_of, settings
 from src.modules.cdr_analysis.analytics import build_analysis, shared_frame_attrs
 from src.modules.core.secret_store import KEY_FILE as SECRETS_KEY_FILE
 from src.modules.core.app_event_details import app_event_origin, app_event_origin_parts, changed_values, describe_app_event
-from src.modules.core.background_scheduler import BackgroundTaskScheduler
+from src.modules.core.background_scheduler import DEFAULT_INTERACTIVE_RESERVE, BackgroundTaskScheduler
 from src.modules.cdr import cdr_store
 from src.modules.ppt_designer import design_slides, ppt_design_cache
 from src.modules.core import demo_mode as demo_mode_module, idle_work, notifications, workspace_cache
@@ -200,10 +200,12 @@ QUERY_BUILDER_EXECUTIONS_LOCK = Lock()
 QUERY_BUILDER_JOBS: dict[str, dict[str, Any]] = {}
 QUERY_BUILDER_JOB_TTL_SECONDS = 600
 MAX_QUERY_BUILDER_JOBS = 50
+# The most slots kept for the work the users wait for, beside those of the background work (see apply_runtime_configuration).
+MAX_INTERACTIVE_RESERVE = 4
 BACKGROUND_TASK_SCHEDULER = BackgroundTaskScheduler(max_workers=1)
 # Export packages are configuration I/O and must remain usable when a CDR
 # worker or a calculated-field pass is still winding down in the main queue.
-EXPORT_TASK_SCHEDULER = BackgroundTaskScheduler(max_workers=1)
+EXPORT_TASK_SCHEDULER = BackgroundTaskScheduler(max_workers=1, interactive_reserve=0)
 HEAVY_DATASET_PROCESSING_THRESHOLD_BYTES = 256 * 1024 * 1024
 HEAVY_DATASET_PROCESSING_LOCKS: dict[str, Lock] = {}
 HEAVY_DATASET_PROCESSING_LOCKS_GUARD = Lock()
@@ -366,8 +368,12 @@ def apply_runtime_configuration(values: dict[str, Any]) -> None:
     )
     max_background_tasks = configured_background_task_limit(values.get('max_background_tasks'))
     os.environ['DRIVETEST_ANALYZER_MAX_BACKGROUND_TASKS'] = str(max_background_tasks)
-    # Keep at least one logical CPU available for interactive requests.
-    BACKGROUND_TASK_SCHEDULER.configure(min(max_background_tasks, max(1, (os.cpu_count() or 2) - 1)))
+    # Keep at least one logical CPU available for interactive requests; the work a user asked for and waits for (a
+    # scoring opened, a Route Comparison...) has slots of its own beside those of the background work, up to the cores
+    # left (between 2 and 4), so it starts at once (ticket #241).
+    background_slots = min(max_background_tasks, max(1, (os.cpu_count() or 2) - 1))
+    BACKGROUND_TASK_SCHEDULER.configure(background_slots, interactive_reserve=max(
+        DEFAULT_INTERACTIVE_RESERVE, min(MAX_INTERACTIVE_RESERVE, (os.cpu_count() or 2) - 1 - background_slots)))
 
 
 def legacy_workspace_registry_path() -> Path:
@@ -3623,7 +3629,7 @@ async def lifespan(_: FastAPI):
     if BACKGROUND_TASK_SCHEDULER.closed:
         BACKGROUND_TASK_SCHEDULER = BackgroundTaskScheduler(max_workers=1)
     if EXPORT_TASK_SCHEDULER.closed:
-        EXPORT_TASK_SCHEDULER = BackgroundTaskScheduler(max_workers=1)
+        EXPORT_TASK_SCHEDULER = BackgroundTaskScheduler(max_workers=1, interactive_reserve=0)
     with AUTO_CALCULATED_FIELD_JOBS_LOCK:
         AUTO_CALCULATED_FIELD_JOBS.clear()
     application_config_dir = settings.database_path.parent
@@ -4623,15 +4629,20 @@ def defer_workspace_dataset_dispatch(task_repository: Repository):
 def _submit_workspace_job(
     task_repository: Repository, callback: Callable[..., Any], /, *args: Any,
     phase: int, dataset_id: int = 0, dataset_kind: str = '', batch_priority: bool = False, parallel: bool = False,
+    read_only: bool = False, interactive: bool = False, after: Future[Any] | None = None,
 ) -> Future[Any]:
-    """Run one heavy Workspace job at a time, preserving FIFO outside explicit batches.
+    """Queue a heavy Workspace job (see background_scheduler).
 
-    ``parallel`` jobs (processing one dataset in its own worker process) run beside each other, up to
-    Maximum simultaneous tasks, and never beside the other jobs of their Workspace.
+    A job that changes the data of the Workspace (the default) runs alone among those of its Workspace, by phase and in
+    FIFO order outside explicit batches; ``parallel`` ones (processing one dataset in its own worker process) beside each
+    other, up to Maximum simultaneous tasks. A ``read_only`` job (a calculation) never waits for them, nor for the other
+    calculations: only for a free slot, and an ``interactive`` one (asked by a user who waits for it) has slots kept for
+    it. ``after``: a job that must end first.
     """
     return _dataset_processing_executor(task_repository).submit_ordered(
         callback, *args, workspace_key=str(task_repository.db_path.resolve()),
         priority=workspace_dataset_job_priority(phase, dataset_id, dataset_kind, batch_priority), parallel=parallel,
+        read_only=read_only, interactive=interactive, after=after,
     )
 
 
@@ -22159,14 +22170,17 @@ def _queue_saved_scoring_calculation(task_repository: Repository, filter_id: int
     while the application is idle) its map and its result as served are left for later: the scores of every Favourite
     Scoring are calculated first (ticket #241)."""
     submit_points_loss, work_waiting = _points_loss_submitters(task_repository, filter_id)
+    # (A calculation: it never waits for the work changing the CDRs, see background_scheduler; the one a user opens
+    # takes the slots kept for the users, see _prioritize_saved_scoring.)
     if defer_points_loss:
         _submit_workspace_job(task_repository, calculate_saved_scoring, task_repository, filter_id, submit_points_loss,
-                              work_waiting, True, phase=4)
+                              work_waiting, True, phase=4, read_only=True)
         return
-    _submit_workspace_job(task_repository, calculate_saved_scoring, task_repository, filter_id, submit_points_loss,
-                          work_waiting, phase=4)
-    # Its result as served is then built and kept, so it opens at once (ticket #168).
-    _submit_workspace_job(task_repository, _keep_saved_scoring_result, task_repository, filter_id, phase=5)
+    calculation = _submit_workspace_job(task_repository, calculate_saved_scoring, task_repository, filter_id,
+                                        submit_points_loss, work_waiting, phase=4, read_only=True)
+    # Its result as served is then built and kept, so it opens at once (ticket #168), once it is calculated.
+    _submit_workspace_job(task_repository, _keep_saved_scoring_result, task_repository, filter_id, phase=5, read_only=True,
+                          after=calculation if isinstance(calculation, Future) else None)
 
 
 def _queue_deferred_points_loss(task_repository: Repository, filter_id: int, username: str = 'system') -> bool:
@@ -22188,7 +22202,7 @@ def _points_loss_submitters(task_repository: Repository, filter_id: int):
     workspace_key = str(task_repository.db_path.resolve())
 
     def submit_points_loss(callback: Callable[[], None]) -> None:
-        _submit_workspace_job(task_repository, callback, phase=5)
+        _submit_workspace_job(task_repository, callback, phase=5, read_only=True)
         _prioritize_saved_scoring(task_repository, filter_id, only_if_selected=True)
 
     def work_waiting() -> bool:
@@ -22250,7 +22264,7 @@ def _calculate_favourite_scorings_when_idle() -> None:
     # Every Favourite Scoring up to date: the results not kept as served yet (calculated before ticket #168, or their
     # cache deleted) are built and kept, a few each time the application is idle.
     for filter_id in not_kept:
-        _submit_workspace_job(task_repository, _keep_saved_scoring_result, task_repository, filter_id, phase=5)
+        _submit_workspace_job(task_repository, _keep_saved_scoring_result, task_repository, filter_id, phase=5, read_only=True)
     check['busy'] = bool(not_kept)
 
 
@@ -22287,9 +22301,10 @@ def _prioritize_saved_scoring(task_repository: Repository, filter_id: int, *, on
     if only_if_selected and SELECTED_SAVED_SCORINGS.get(key) != int(filter_id):
         return
     SELECTED_SAVED_SCORINGS[key] = int(filter_id)
+    # (A user waits for it: it takes the slots kept for the users, see background_scheduler.)
     _dataset_processing_executor(task_repository).promote(
         lambda callback, args: is_saved_scoring_work(callback, args, filter_id),
-        (4, -1, -next(SAVED_SCORING_PRIORITY_ORDER)),
+        (4, -1, -next(SAVED_SCORING_PRIORITY_ORDER)), interactive=True,
     )
 
 
@@ -22638,12 +22653,24 @@ def saved_scoring_result_kept(task_repository: Repository, saved_scoring: dict[s
     return key is None or _saved_scoring_result_file(task_repository, key).is_file()
 
 
+def _log_saved_scoring_recalculation(task_repository: Repository, filter_id: int, username: str, reason: str) -> None:
+    """Say in App Events that a Saved Scoring is calculated again because its result no longer matches its CDRs,
+    methodology or Operator Maps, and what found it out (it was opened, or its result was being kept)."""
+    saved_scoring = get_saved_scoring(task_repository, filter_id) or {}
+    task_repository.try_add_log(username, 'scoring_calculation_requested', json.dumps({
+        'saved_scoring_id': int(filter_id), 'starred': bool(saved_scoring.get('pinned')), 'name': saved_scoring.get('name') or '',
+        'datasets': len(saved_scoring.get('dataset_ids') or []), 'nr_mode': saved_scoring.get('nr_mode') or '',
+        'outdated': True, 'reason': reason,
+    }, ensure_ascii=False))
+
+
 def _keep_saved_scoring_result(task_repository: Repository, filter_id: int) -> None:
     """Build and keep the result of a Saved Scoring as served once its calculation ended (a background job), so it
     opens at once."""
     queued, unavailable = refresh_saved_scoring(task_repository, filter_id, 'system')
     if queued:  # (Its CDRs or methodology changed meanwhile: it is calculated again, then kept.)
         _queue_saved_scoring_calculation(task_repository, filter_id)
+        _log_saved_scoring_recalculation(task_repository, filter_id, 'system', 'outdated when its result was kept')
         return
     saved_scoring = get_saved_scoring(task_repository, filter_id, include_result=True)
     if not saved_scoring or str(saved_scoring.get('status') or '') != 'completed':
@@ -22674,6 +22701,7 @@ def saved_scorings_result(filter_id: int, request: Request, user: SessionUser = 
     queued, unavailable = refresh_saved_scoring(task_repository, filter_id, user.username)
     if queued:
         _queue_saved_scoring_calculation(task_repository, filter_id)
+        _log_saved_scoring_recalculation(task_repository, filter_id, user.username, 'opened')
     else:
         # (Opened while its Points Lost Map waits for the other Favourite Scorings: it is drawn now.)
         _queue_deferred_points_loss(task_repository, filter_id, user.username)
@@ -22730,7 +22758,8 @@ def deploy_readiness(request: Request, drain_minutes: int = Query(0, ge=0, le=18
 def _queue_core_nodes(task_repository: Repository, filter_id: int, username: str = 'system') -> None:
     """Calculate the GAP by core node of a Saved Scoring in the background, among the Saved Scorings waiting (its
     scoring is ready without it) and before the Points Lost Maps, which give way to it, and say in App Events how it
-    went."""
+    went. A calculation (it never waits for the work changing the CDRs); asked by a user, or of the Saved Scoring being
+    looked at, it takes the slots kept for the users."""
     from src.modules.scoring.saved_scorings import queue_core_nodes
 
     def done(finished: bool, seconds: float, error: str) -> None:
@@ -22740,13 +22769,32 @@ def _queue_core_nodes(task_repository: Repository, filter_id: int, username: str
         else:
             task_repository.try_add_log(username, 'scoring_core_nodes_calculated', json.dumps(
                 {'saved_scoring_id': filter_id, 'done': finished, 'seconds_taken': seconds}, ensure_ascii=False))
-    queue_core_nodes(task_repository, filter_id, lambda repository, run: _submit_workspace_job(repository, run, phase=4), done)
+    interactive = username != 'system' or SELECTED_SAVED_SCORINGS.get(str(task_repository.db_path.resolve())) == int(filter_id)
+    queue_core_nodes(task_repository, filter_id, lambda repository, run: _submit_workspace_job(
+        repository, run, phase=4, read_only=True, interactive=interactive), done)
 
 
 # The GAP by core node of a Saved Scoring is calculated in the background once its scoring is ready.
 import src.modules.scoring.saved_scorings as _saved_scorings_module  # noqa: E402
 
 _saved_scorings_module.CORE_NODES_QUEUE = _queue_core_nodes
+
+
+def _recalculate_saved_scoring(task_repository: Repository, filter_id: int) -> bool:
+    """Calculate again, with its CDRs as they are now, a Saved Scoring whose CDRs (or methodology) changed while its
+    calculation waited or ran (the calculations never wait for the work changing the CDRs: see background_scheduler);
+    whether it was queued (ticket #241)."""
+    queued, _unavailable = refresh_saved_scoring(task_repository, filter_id, 'system')
+    if queued:
+        _queue_saved_scoring_calculation(task_repository, filter_id)
+        _prioritize_saved_scoring(task_repository, filter_id, only_if_selected=True)
+        task_repository.try_add_log('system', 'scoring_calculation_requeued', json.dumps(
+            {'saved_scoring_id': int(filter_id), 'reason': 'Its CDRs or methodology changed while it was calculated'},
+            ensure_ascii=False))
+    return queued
+
+
+_saved_scorings_module.RECALCULATION_QUEUE = _recalculate_saved_scoring
 
 
 @app.get('/api/scoring/saved-scorings/{filter_id}/core-nodes')
@@ -22820,7 +22868,8 @@ def scoring_impact(filter_id: int, request: Request, mode: str = '', nr_mode: st
     state = impact_state(task_repository, prepared)
     if state is None or (retry and state['status'] == 'failed'):
         def submit(callback: Callable[..., Any], *args: Any) -> None:
-            _submit_workspace_job(task_repository, callback, *args, phase=4)
+            # (A calculation the user waits for: it never waits for the work changing the CDRs, see background_scheduler.)
+            _submit_workspace_job(task_repository, callback, *args, phase=4, read_only=True, interactive=True)
         if queue_impact(task_repository, prepared, submit, user.username):
             task_repository.try_add_log(user.username, 'scoring_methodology_impact_requested', json.dumps({
                 'saved_scoring_id': filter_id, 'starred': bool(saved_scoring.get('pinned')), 'name': saved_scoring.get('name') or '',
@@ -22928,7 +22977,8 @@ def cdr_route_comparison(request: Request, nr_mode: str = '', campaign_a: str = 
     state = state_of(task_repository, prepared['key'])
     if state is None or (retry and state['status'] == 'failed'):
         def submit(callback: Callable[..., Any], *args: Any) -> None:
-            _submit_workspace_job(task_repository, callback, *args, phase=4)
+            # (A calculation the user waits for: it never waits for the work changing the CDRs, see background_scheduler.)
+            _submit_workspace_job(task_repository, callback, *args, phase=4, read_only=True, interactive=True)
         if queue_route(task_repository, prepared, submit, user.username):
             task_repository.try_add_log(user.username, 'cdr_route_comparison_requested', json.dumps(details(prepared), default=str))
         state = state_of(task_repository, prepared['key'])
@@ -27599,7 +27649,7 @@ def reset_application(username: str) -> None:
     while monotonic() < deadline and not all(scheduler.is_idle for scheduler in previous_schedulers):
         time_module.sleep(0.1)
     BACKGROUND_TASK_SCHEDULER = BackgroundTaskScheduler(max_workers=1)
-    EXPORT_TASK_SCHEDULER = BackgroundTaskScheduler(max_workers=1)
+    EXPORT_TASK_SCHEDULER = BackgroundTaskScheduler(max_workers=1, interactive_reserve=0)
 
     workspace_roots = [workspace.database_path.parent for workspace in workspace_registry.list()]
     roots = application_reset_roots()
