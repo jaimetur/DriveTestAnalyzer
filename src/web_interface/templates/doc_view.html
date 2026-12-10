@@ -313,6 +313,15 @@
     return fileName.replace(/\.md$/i, '').replace(/[-_]+/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
   }
 
+  // Help Navigation keeps every chapter in view: it stays in place while it fits the window, and scrolls with the page
+  // when it is taller (app.css), never inside a scroll of its own.
+  function fitHelpNavigation() {
+    const offset = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--module-tabs-offset')) || 0;
+    document.querySelectorAll('.doc-layout > .help-navigator-inline').forEach((navigation) => {
+      navigation.classList.toggle('is-taller-than-window', navigation.scrollHeight > window.innerHeight - offset - 32);
+    });
+  }
+  window.addEventListener('resize', fitHelpNavigation);
   if (helpNavLists.length) {
     fetch('/api/documents/help-index')
       .then(async (response) => ({response, data: await response.json()}))
@@ -396,6 +405,7 @@
             groupList.appendChild(item);
           });
         });
+        fitHelpNavigation();
       })
       .catch(() => {
         helpNavLists.forEach((navList) => { navList.innerHTML = '<li>Unable to load help navigation.</li>'; });

@@ -348,7 +348,12 @@ def test_the_interactive_references_are_one_click_away_from_the_help_and_admin(c
         page = client.get('/api/documents/help/' + guide['url'].split('/documents/view/help/', 1)[1]).json()['content']
         assert 'Draft to agree with the owner' in page and '../integration-api.md#integration-guides-per-tool' in page
     assert '| [GenBox Integration Guide](integration-guides/genbox.md) |' in client.get('/api/documents/help/integration-api.md').json()['content']
-    assert "if (child.new_tab) {" in client.get('/documents/view/help/integration-api.md').text
+    view = client.get('/documents/view/help/integration-api.md').text
+    assert "if (child.new_tab) {" in view
+    # Every chapter and its links in view, without a scroll of the panel (it scrolls with the page when taller).
+    assert 'fitHelpNavigation();' in view and "classList.toggle('is-taller-than-window'" in view
+    css = (Path(core.PROJECT_ROOT) / 'src' / 'web_interface' / 'static' / 'css' / 'core' / 'app.css').read_text(encoding='utf-8')
+    assert '.doc-layout > .help-navigator-inline { max-height: none; overflow: visible; }' in css
     # The chapter starts with its buttons; Admin → Integration API has them too.
     chapter = client.get('/api/documents/help/integration-api.md').json()['content']
     assert '<a class="api-reference-link" href="/api/v1/integration/docs" target="_blank"' in chapter
