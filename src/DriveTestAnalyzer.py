@@ -27619,16 +27619,18 @@ def _integration_redirect(notice: str = '', error: str = '') -> RedirectResponse
 
 
 def _integration_webhook(url: str) -> str:
+    """A webhook or sign-in address of a client: https:// (or http:// inside the network)."""
     url = str(url or '').strip()
     if url and not re.fullmatch(r'https?://[^\s/$.?#][^\s]*', url, flags=re.IGNORECASE):
-        raise ValueError('The webhook address must start with https:// (or http:// inside the network).')
+        raise ValueError(f'The address {url} must start with https:// (or http:// inside the network).')
     return url
 
 
 @app.post('/admin/integration/clients', response_class=HTMLResponse)
 def register_integration_client(
     request: Request, tool: str = Form(...), client_id: str = Form(...), name: str = Form(''),
-    workspaces: list[str] = Form([]), webhook_address: str = Form(''), user: SessionUser = Depends(super_admin_user),
+    workspaces: list[str] = Form([]), webhook_address: str = Form(''), redirect_uris: str = Form(''),
+    user: SessionUser = Depends(super_admin_user),
 ) -> Response:
     from src.modules.integration import store as integration_store
     client_id = client_id.strip().casefold()
@@ -27641,14 +27643,17 @@ def register_integration_client(
             raise ValueError(f'The client {client_id} already exists.')
         known = {workspace.name for workspace in workspace_registry.list()}
         chosen = [workspace for workspace in dict.fromkeys(workspaces) if workspace in known]
+        sign_in = [_integration_webhook(line) for line in dict.fromkeys(line.strip() for line in redirect_uris.splitlines()) if line]
         secret = integration_store.create_client(repository, application_config_dir, client_id=client_id,
                                                  name=name.strip() or INTEGRATION_TOOL_LABELS[tool], tool=tool,
-                                                 created_by=user.username, workspaces=chosen, webhook_url=_integration_webhook(webhook_address))
+                                                 created_by=user.username, workspaces=chosen, webhook_url=_integration_webhook(webhook_address),
+                                                 redirect_uris=sign_in)
     except ValueError as exc:
         return _integration_redirect(error=str(exc))
     # (Never the secret: only who has it.)
     repository.try_add_log(user.username, 'integration_client_registered', json.dumps(
-        {'client': client_id, 'tool': tool, 'workspaces': chosen or 'all', 'webhook': bool(webhook_address.strip())}))
+        {'client': client_id, 'tool': tool, 'workspaces': chosen or 'all', 'webhook': bool(webhook_address.strip()),
+         'sign_in_addresses': sign_in}))
     request.state.integration_new_secret = {'client_id': client_id, 'secret': secret}
     return render_admin_template(request, user)
 

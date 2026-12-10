@@ -222,6 +222,7 @@ The **Integration API** panel lists the clients of the active testing tools (Gen
   - **Name:** optional.
   - **Workspaces:** the workspaces the client may read; none chosen means every one.
   - **Webhook Address:** optional, `https://` (or `http://` inside the network). See [Webhooks](integration-api.md#catalog-and-events).
+  - **Sign-in Addresses:** one per line, where DT Analyzer sends the users back after signing them in to the tool with their account (and after signing them out). See [Users signing in to the tools](integration-api.md#users-signing-in-to-the-tools).
 - **Secret:** shown once, after **Register Client** or **New Secret**, with **Copy**. Enter it in the configuration of the tool. DT Analyzer keeps only its hash; a new secret stops the old one at once.
 - **Deactivate** / **Activate:** a deactivated client and its tokens stop at once.
 - **Contract:** the panel links to the **API reference** and to `openapi.json`, to hand to the owners of the tools.

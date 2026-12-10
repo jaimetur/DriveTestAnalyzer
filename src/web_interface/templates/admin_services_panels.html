@@ -121,6 +121,7 @@
       <li><strong>Clients:</strong> one per tool (GenBox, ETNA, ATAS, SPECTRE, AURA). Each signs in with its Client ID and secret (OAuth 2.0 client credentials) and sees only its own hand-offs.</li>
       <li><strong>Workspaces:</strong> those the client may read; none chosen means every workspace.</li>
       <li><strong>Webhook:</strong> optional address told of each new or changed hand-off, signed with HMAC-SHA256.</li>
+      <li><strong>Sign-in Addresses:</strong> the users of DT Analyzer sign in to the tool with their account (OpenID Connect); the tool gets their name, role, workspaces and tools.</li>
       <li><strong>Contract:</strong> <a href="/api/v1/integration/docs" target="_blank" rel="noopener">API reference</a> and <a href="/api/v1/integration/openapi.json" target="_blank" rel="noopener">openapi.json</a>; see <a href="/documents/view/help/integration-api.md">Integration API</a> in the Help.</li>
     </ul>
     {% if integration.clients %}
@@ -133,7 +134,7 @@
             <td><code>{{ client.client_id }}</code><br><span class="table-help">{{ client.name }}</span></td>
             <td>{{ integration.tool_labels.get(client.tool, client.tool) }}</td>
             <td>{{ client.workspaces | join(', ') if client.workspaces else 'All' }}</td>
-            <td>{{ client.webhook_url or '—' }}</td>
+            <td>{{ client.webhook_url or '—' }}{% if client.redirect_uris %}<br><span class="table-help">Sign-in: {{ client.redirect_uris | join(', ') }}</span>{% endif %}</td>
             <td><span class="pill">{{ 'Active' if client.active else 'Inactive' }}</span></td>
             <td>{{ client.created_at }}<br><span class="table-help">{{ client.created_by }}</span></td>
             <td>
@@ -175,6 +176,10 @@
         </label>
         <label>Webhook Address
           <input type="url" name="webhook_address" placeholder="https://tool.example.com/dta/webhook" spellcheck="false">
+        </label>
+        <label>Sign-in Addresses
+          <textarea name="redirect_uris" rows="2" placeholder="https://tool.example.com/oauth/callback" spellcheck="false"></textarea>
+          <span class="table-help">One per line: where DT Analyzer sends the users back after signing them in to the tool (and after signing them out). None: the tool cannot sign users in.</span>
         </label>
       </section>
       <div class="form-actions configuration-field-wide admin-service-actions">

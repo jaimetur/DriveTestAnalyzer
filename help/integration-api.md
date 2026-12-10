@@ -23,6 +23,30 @@ DT Analyzer is the common platform of the active testing tools: it signs them in
 - **Deactivate:** a deactivated client stops at once, with the tokens it still holds.
 - **Users of DT Analyzer:** signed in, they call the same API with their session. Admins and super-admins may write.
 
+## Users signing in to the tools
+
+DT Analyzer is the identity provider of the tools (OpenID Connect): its users sign in to a tool with their DT Analyzer account, with no password of the tool.
+
+- **Sign-in addresses:** the client of the tool lists them in **Admin → Integration API**. DT Analyzer sends users back only to one of them.
+- **Flow:** authorization code with PKCE (S256 only):
+  1. The tool sends the browser to `/oauth/authorize` with `response_type=code`, `client_id`, `redirect_uri`, `scope`, `state`, `code_challenge`, `code_challenge_method=S256` and optionally `nonce`.
+  2. A user not yet signed in goes through the login page of DT Analyzer and comes back. There is no consent page: the clients are registered by super-admins.
+  3. The browser returns to the sign-in address with `code` and `state`.
+  4. The back end of the tool exchanges the code at `/oauth/token` (`grant_type=authorization_code`, `code_verifier`, `redirect_uri`, with its Client ID and secret). The code works once, within 60 seconds.
+- **Tokens:**
+  - **Access token** (1 hour), for the API in the name of the user. It sees the hand-offs of the tool and the workspaces of the user (and of the client).
+  - **ID token** (`aud` = Client ID, with the `nonce`).
+  - **Refresh token** (30 days): `grant_type=refresh_token` gives new tokens once and a new refresh token.
+- **Claims:**
+  - `sub` and `preferred_username` (the username);
+  - `name`, `email`, `dta_role`;
+  - `workspaces` (those the user may open);
+  - `tools` (the tools with an active client).
+- **Scopes:** `openid`, `profile` and `email`, plus `integration:read` and `integration:write` when the client has them.
+- **`/oauth/userinfo`:** the same claims for an access token of a user.
+- **`/oauth/logout`:** signs the user out of DT Analyzer and of every tool (their refresh tokens stop working), then returns to `post_logout_redirect_uri` when it is a sign-in address of `client_id`.
+- **Deactivated account:** its tokens stop at once.
+
 ## Hand-offs
 
 A hand-off (`schema: dta.handoff/v1`) is one piece of work for one tool.
@@ -91,5 +115,7 @@ The tables live in the control database of the application (PostgreSQL when the 
 | Integration Clients | The clients, their secret as a hash and their webhook secret encrypted. |
 | Integration Idempotency Keys | The answers kept for each key (2 days). |
 | Integration Signing Keys | The keys of the tokens, the private one encrypted with the key of the server. |
+| Integration Authorization Codes | The codes of the users signing in to a tool, as hashes (60 seconds, once). |
+| Integration Refresh Tokens | The refresh tokens of the users, as hashes (30 days, once each). |
 
 The clients and keys belong to their server. They travel in its backups, not in transfers to another server.

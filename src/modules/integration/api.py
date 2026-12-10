@@ -89,11 +89,18 @@ def caller(request: Request, authorization: str | None = Header(None)) -> Caller
             claims = tokens.verify(core.repository, authorization.split(None, 1)[1].strip())
         except tokens.InvalidToken as exc:
             raise ApiError(401, 'Unauthorized', str(exc), {'WWW-Authenticate': 'Bearer'}) from exc
-        # (A client deactivated in Admin stops at once, not when its token expires.)
-        if claims.get('tool') and store.get_client(core.repository, str(claims.get('sub'))) is None:
+        client_id = str(claims.get('azp') or claims.get('sub') or '')
+        # (A client deactivated in Admin, or a user deactivated in Super Admin, stops at once, not when the token expires.)
+        if claims.get('tool') and store.get_client(core.repository, client_id) is None:
             raise ApiError(401, 'Unauthorized', 'The client of this token is not active.', {'WWW-Authenticate': 'Bearer'})
-        found = Caller(key=f"client:{claims.get('sub')}", tool=claims.get('tool') or None,
-                       scopes=set(str(claims.get('scope') or '').split()), workspaces=list(claims.get('workspaces') or []),
+        user_token = 'dta_role' in claims
+        if user_token:
+            record = core.repository.get_user(str(claims.get('sub')))
+            if record is None or not record.active:
+                raise ApiError(401, 'Unauthorized', 'The user of this token is not active.', {'WWW-Authenticate': 'Bearer'})
+        found = Caller(key=f"user:{claims.get('sub')}@{client_id}" if user_token else f'client:{client_id}',
+                       tool=claims.get('tool') or None, scopes=set(str(claims.get('scope') or '').split()),
+                       workspaces=list(claims.get('workspaces') or []),
                        username=str(claims.get('preferred_username') or claims.get('sub') or ''))
     else:
         user = core.session_user(request.cookies.get(core.SESSION_COOKIE))
@@ -142,10 +149,16 @@ async def _idempotent(request: Request, who: Caller, key: str | None, run: Any, 
 @router.get('/.well-known/openid-configuration', summary='OpenID Connect discovery')
 def discovery(request: Request) -> dict[str, Any]:
     issuer = _issuer(request)
-    return {'issuer': issuer, 'token_endpoint': f'{issuer}/oauth/token', 'jwks_uri': f'{issuer}/oauth/jwks',
-            'grant_types_supported': ['client_credentials'], 'token_endpoint_auth_methods_supported':
-            ['client_secret_basic', 'client_secret_post'], 'scopes_supported': [READ, WRITE],
-            'id_token_signing_alg_values_supported': ['RS256']}
+    return {
+        'issuer': issuer, 'authorization_endpoint': f'{issuer}/oauth/authorize', 'token_endpoint': f'{issuer}/oauth/token',
+        'userinfo_endpoint': f'{issuer}/oauth/userinfo', 'end_session_endpoint': f'{issuer}/oauth/logout',
+        'jwks_uri': f'{issuer}/oauth/jwks', 'response_types_supported': ['code'],
+        'grant_types_supported': ['authorization_code', 'refresh_token', 'client_credentials'],
+        'code_challenge_methods_supported': ['S256'], 'subject_types_supported': ['public'],
+        'token_endpoint_auth_methods_supported': ['client_secret_basic', 'client_secret_post'],
+        'scopes_supported': [*USER_SCOPES, READ, WRITE], 'id_token_signing_alg_values_supported': ['RS256'],
+        'claims_supported': ['sub', 'preferred_username', 'name', 'email', 'dta_role', 'workspaces', 'tools', 'tool'],
+    }
 
 
 @router.get('/oauth/jwks', summary='The public keys of the tokens (JSON Web Key Set)')
@@ -153,21 +166,104 @@ def jwks() -> dict[str, Any]:
     return tokens.jwks(_core().repository)
 
 
-@router.post('/oauth/token', summary='A token for the back end of a tool (client credentials)')
+USER_SCOPES = ('openid', 'profile', 'email')
+
+
+def _user_claims(username: str, client: dict[str, Any]) -> dict[str, Any] | None:
+    """What the tokens of a user say of them: None when the account is not active."""
+    core = _core()
+    record = core.repository.get_user(username)
+    if record is None or not record.active:
+        return None
+    from src.modules.core.auth import SessionUser
+    workspaces = [workspace.name for workspace in core.accessible_workspaces(SessionUser(record.username, record.role))]
+    if client['workspaces']:
+        workspaces = [name for name in workspaces if name in client['workspaces']]
+    tools = sorted({item['tool'] for item in store.list_clients(core.repository) if item['active']})
+    return {'sub': record.username, 'preferred_username': record.username, 'name': core.person_name(record.username),
+            'email': record.email or '', 'dta_role': record.role, 'workspaces': workspaces, 'tools': tools}
+
+
+def _user_tokens(request: Request, client: dict[str, Any], username: str, scope: str, nonce: str = '') -> Any:
+    core = _core()
+    claims = _user_claims(username, client)
+    if claims is None:
+        return JSONResponse({'error': 'invalid_grant', 'error_description': 'The account is not active.'}, status_code=400)
+    issuer = _issuer(request)
+    access_token = tokens.issue(core.repository, core.application_config_dir, issuer, {
+        **claims, 'tool': client['tool'], 'azp': client['client_id'], 'scope': scope})
+    answer = {'access_token': access_token, 'token_type': 'Bearer', 'expires_in': tokens.LIFETIME_SECONDS, 'scope': scope,
+              'refresh_token': store.issue_refresh(core.repository, client_id=client['client_id'], username=username, scope=scope)}
+    if 'openid' in scope.split():
+        answer['id_token'] = tokens.issue(core.repository, core.application_config_dir, issuer, {
+            **claims, 'aud': client['client_id'], 'azp': client['client_id'], **({'nonce': nonce} if nonce else {})})
+    core.repository.try_add_log(username, 'integration_user_signed_in', json.dumps(
+        {'client': client['client_id'], 'tool': client['tool'], 'scope': scope}))
+    return answer
+
+
+@router.get('/oauth/authorize', summary='Sign a user in to a tool (authorization code with PKCE)', response_class=RedirectResponse)
+def authorize(request: Request, response_type: str = Query(...), client_id: str = Query(...), redirect_uri: str = Query(...),
+              scope: str = Query('openid'), state: str = Query(''), code_challenge: str = Query(''),
+              code_challenge_method: str = Query(''), nonce: str = Query('')) -> Any:
+    """The tool sends the browser of the user here; once signed in to DT Analyzer (the login page when not yet), the
+    browser goes back to ``redirect_uri`` with a code the back end of the tool exchanges at /oauth/token."""
+    from urllib.parse import urlencode
+    core = _core()
+    client = store.get_client(core.repository, client_id)
+    # (Never sent back to an address that is not one of the client: the error is shown here.)
+    if client is None or redirect_uri not in client['redirect_uris']:
+        return JSONResponse({'error': 'invalid_request', 'error_description': 'Unknown client or sign-in address.'}, status_code=400)
+
+    def back(**values: str) -> RedirectResponse:
+        separator = '&' if '?' in redirect_uri else '?'
+        return RedirectResponse(f"{redirect_uri}{separator}{urlencode({**values, **({'state': state} if state else {})})}", status_code=302)
+    if response_type != 'code':
+        return back(error='unsupported_response_type')
+    if code_challenge_method != 'S256' or not 43 <= len(code_challenge) <= 128:
+        return back(error='invalid_request', error_description='PKCE with S256 is required.')
+    user = core.session_user(request.cookies.get(core.SESSION_COOKIE))
+    if user is None:
+        return RedirectResponse('/login?' + urlencode({'next': f'{request.url.path}?{request.url.query}'}), status_code=303)
+    allowed = set(USER_SCOPES) | set(str(client['scopes']).split())
+    granted = ' '.join(item for item in dict.fromkeys(scope.split()) if item in allowed) or 'openid'
+    code = store.issue_code(core.repository, client_id=client_id, username=user.username, redirect_uri=redirect_uri,
+                            code_challenge=code_challenge, scope=granted, nonce=nonce)
+    return back(code=code)
+
+
+def _pkce_matches(verifier: str, challenge: str) -> bool:
+    digest = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode('ascii')).digest()).rstrip(b'=').decode('ascii')
+    return hmac.compare_digest(digest, challenge)
+
+
+@router.post('/oauth/token', summary='Tokens: client credentials (back end of a tool), authorization code or refresh token (a user)')
 def token(request: Request, grant_type: str = Form(...), client_id: str | None = Form(None),
-          client_secret: str | None = Form(None), scope: str | None = Form(None),
-          authorization: str | None = Header(None)) -> Any:
+          client_secret: str | None = Form(None), scope: str | None = Form(None), code: str | None = Form(None),
+          redirect_uri: str | None = Form(None), code_verifier: str | None = Form(None),
+          refresh_token: str | None = Form(None), authorization: str | None = Header(None)) -> Any:
     core = _core()
     if authorization and authorization.lower().startswith('basic '):
         try:
             client_id, client_secret = base64.b64decode(authorization.split(None, 1)[1]).decode('utf-8').split(':', 1)
         except ValueError:
             return JSONResponse({'error': 'invalid_client'}, status_code=401)
-    if grant_type != 'client_credentials':
-        return JSONResponse({'error': 'unsupported_grant_type'}, status_code=400)
     client = store.check_client(core.repository, client_id or '', client_secret or '')
     if client is None:
         return JSONResponse({'error': 'invalid_client'}, status_code=401)
+    if grant_type == 'authorization_code':
+        grant = store.take_code(core.repository, code or '')
+        if grant is None or grant['client_id'] != client['client_id'] or grant['redirect_uri'] != (redirect_uri or '') \
+                or not _pkce_matches(code_verifier or '', grant['code_challenge']):
+            return JSONResponse({'error': 'invalid_grant'}, status_code=400)
+        return _user_tokens(request, client, grant['username'], grant['scope'], grant['nonce'])
+    if grant_type == 'refresh_token':
+        grant = store.take_refresh(core.repository, refresh_token or '', client['client_id'])
+        if grant is None:
+            return JSONResponse({'error': 'invalid_grant'}, status_code=400)
+        return _user_tokens(request, client, grant['username'], grant['scope'])
+    if grant_type != 'client_credentials':
+        return JSONResponse({'error': 'unsupported_grant_type'}, status_code=400)
     allowed = set(str(client['scopes']).split())
     granted = sorted(set((scope or ' '.join(allowed)).split()) & allowed)
     access_token = tokens.issue(core.repository, core.application_config_dir, _issuer(request), {
@@ -175,6 +271,44 @@ def token(request: Request, grant_type: str = Form(...), client_id: str | None =
     core.repository.try_add_log(client['client_id'], 'integration_token_issued', json.dumps(
         {'client': client['client_id'], 'tool': client['tool'], 'scope': granted}))
     return {'access_token': access_token, 'token_type': 'Bearer', 'expires_in': tokens.LIFETIME_SECONDS, 'scope': ' '.join(granted)}
+
+
+@router.get('/oauth/userinfo', summary='Who the user of a token is')
+def userinfo(authorization: str | None = Header(None)) -> Any:
+    core = _core()
+    if not authorization or not authorization.lower().startswith('bearer '):
+        raise ApiError(401, 'Unauthorized', 'Send the access token of a user.', {'WWW-Authenticate': 'Bearer'})
+    try:
+        claims = tokens.verify(core.repository, authorization.split(None, 1)[1].strip())
+    except tokens.InvalidToken as exc:
+        raise ApiError(401, 'Unauthorized', str(exc), {'WWW-Authenticate': 'Bearer'}) from exc
+    client = store.get_client(core.repository, str(claims.get('azp') or ''))
+    found = _user_claims(str(claims.get('sub')), client) if 'dta_role' in claims and client else None
+    if found is None:
+        raise ApiError(401, 'Unauthorized', 'The token is not of an active user.', {'WWW-Authenticate': 'Bearer'})
+    return found
+
+
+@router.get('/oauth/logout', summary='Sign the user out of DT Analyzer and of every tool', response_class=RedirectResponse)
+def logout(request: Request, client_id: str | None = Query(None), post_logout_redirect_uri: str | None = Query(None),
+           state: str = Query('')) -> Any:
+    from urllib.parse import urlencode
+    core = _core()
+    session = request.cookies.get(core.SESSION_COOKIE)
+    user = core.session_user(session)
+    if user is not None:
+        revoked = store.revoke_refresh(core.repository, user.username)
+        core.repository.try_add_log(user.username, 'integration_user_signed_out', json.dumps(
+            {'client': client_id or '', 'refresh_tokens_revoked': revoked}))
+        core.end_session(session)
+    client = store.get_client(core.repository, client_id) if client_id else None
+    target = '/login'
+    if post_logout_redirect_uri and client and post_logout_redirect_uri in client['redirect_uris']:
+        separator = '&' if '?' in post_logout_redirect_uri else '?'
+        target = post_logout_redirect_uri + (f"{separator}{urlencode({'state': state})}" if state else '')
+    response = RedirectResponse(target, status_code=303)
+    response.delete_cookie(core.SESSION_COOKIE)
+    return response
 
 
 # ---------------------------------------------------------------------------------------------------------------------

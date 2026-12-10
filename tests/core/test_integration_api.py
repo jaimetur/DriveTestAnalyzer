@@ -160,15 +160,17 @@ def test_a_tool_is_told_of_its_hand_offs_by_a_signed_webhook_and_a_failed_one_is
 def test_a_super_admin_registers_the_client_of_a_tool_and_sees_its_secret_once(client):
     assert client.post('/login', data={'username': 'super', 'password': 'super123'}, follow_redirects=False).status_code == 303
     page = client.post('/admin/integration/clients', data={'tool': 'genbox', 'client_id': 'genbox-prod', 'name': 'GenBox',
-                                                         'webhook_address': 'https://genbox.example.com/dta'})
+                                                         'webhook_address': 'https://genbox.example.com/dta',
+                                                         'redirect_uris': 'https://genbox.example.com/cb\n\nhttps://genbox.example.com/cb'})
     assert page.status_code == 200 and 'Secret of genbox-prod' in page.text
     secret = page.text.split('data-integration-secret>', 1)[1].split('<', 1)[0]
     assert len(secret) > 30 and client.get('/admin').text.count(secret) == 0
+    assert store.get_client(core.repository, 'genbox-prod')['redirect_uris'] == ['https://genbox.example.com/cb']
     token = client.post('/oauth/token', data={'grant_type': 'client_credentials', 'client_id': 'genbox-prod', 'client_secret': secret}).json()
     headers = {'Authorization': f"Bearer {token['access_token']}"}
     assert client.get('/api/v1/integration/handoffs', headers=headers).status_code == 200
     assert 'already exists' in client.post('/admin/integration/clients', data={'tool': 'etna', 'client_id': 'genbox-prod'}).text
-    assert 'webhook address' in client.post('/admin/integration/clients', data={'tool': 'etna', 'client_id': 'etna-1', 'webhook_address': 'ftp://x'}).text
+    assert 'must start with https://' in client.post('/admin/integration/clients', data={'tool': 'etna', 'client_id': 'etna-1', 'webhook_address': 'ftp://x'}).text
     # Deactivated, its token stops at once; a new secret replaces the old one.
     client.post('/admin/integration/clients/genbox-prod', data={'action': 'deactivate'})
     assert client.get('/api/v1/integration/handoffs', headers=headers).status_code == 401
@@ -176,3 +178,65 @@ def test_a_super_admin_registers_the_client_of_a_tool_and_sees_its_secret_once(c
     rotated = client.post('/admin/integration/clients/genbox-prod', data={'action': 'rotate'}).text
     assert 'Secret of genbox-prod' in rotated
     assert client.post('/oauth/token', data={'grant_type': 'client_credentials', 'client_id': 'genbox-prod', 'client_secret': secret}).status_code == 401
+
+
+def test_a_user_signs_in_to_a_tool_with_dt_analyzer_and_is_signed_out_of_every_tool(client):
+    import base64
+    import hashlib
+    from urllib.parse import parse_qs, urlparse
+
+    from src.modules.integration import tokens
+
+    secret = store.create_client(core.repository, core.application_config_dir, client_id='aura-web', name='AURA', tool='aura',
+                                 created_by='admin', redirect_uris=['https://aura.example.com/callback'])
+    verifier = 'v' * 60
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b'=').decode()
+    query = {'response_type': 'code', 'client_id': 'aura-web', 'redirect_uri': 'https://aura.example.com/callback',
+             'scope': 'openid profile email integration:read', 'state': 'xyz', 'code_challenge': challenge,
+             'code_challenge_method': 'S256', 'nonce': 'n-1'}
+    discovery = client.get('/.well-known/openid-configuration').json()
+    assert discovery['authorization_endpoint'].endswith('/oauth/authorize') and discovery['code_challenge_methods_supported'] == ['S256']
+    # Not signed in yet: the login page, which comes back here.
+    first = client.get('/oauth/authorize', params=query, follow_redirects=False)
+    assert first.status_code == 303 and first.headers['location'].startswith('/login?next=%2Foauth%2Fauthorize')
+    # An address that is not one of the client is never redirected to.
+    assert client.get('/oauth/authorize', params={**query, 'redirect_uri': 'https://evil.example.com/'}, follow_redirects=False).status_code == 400
+    assert 'PKCE' in client.get('/oauth/authorize', params={**query, 'code_challenge_method': 'plain'}, follow_redirects=False).headers['location'].replace('+', ' ')
+
+    _login(client)
+    back = client.get('/oauth/authorize', params=query, follow_redirects=False)
+    assert back.status_code == 302 and back.headers['location'].startswith('https://aura.example.com/callback?')
+    answer = parse_qs(urlparse(back.headers['location']).query)
+    assert answer['state'] == ['xyz']
+    exchange = {'grant_type': 'authorization_code', 'client_id': 'aura-web', 'client_secret': secret, 'code': answer['code'][0],
+                'redirect_uri': 'https://aura.example.com/callback'}
+    assert client.post('/oauth/token', data={**exchange, 'code_verifier': 'w' * 60}).json()['error'] == 'invalid_grant'
+    # (A code is spent by its first exchange, right or wrong.)
+    back = client.get('/oauth/authorize', params=query, follow_redirects=False)
+    exchange['code'] = parse_qs(urlparse(back.headers['location']).query)['code'][0]
+    granted = client.post('/oauth/token', data={**exchange, 'code_verifier': verifier}).json()
+    assert client.post('/oauth/token', data={**exchange, 'code_verifier': verifier}).json()['error'] == 'invalid_grant'
+    assert granted['scope'] == 'openid profile email integration:read'
+    identity = tokens.verify(core.repository, granted['id_token'], audience='aura-web')
+    assert identity['sub'] == 'admin' and identity['nonce'] == 'n-1' and identity['dta_role'] == 'admin'
+    assert core.active_workspace.name in identity['workspaces'] and 'aura' in identity['tools']
+
+    client.cookies.clear()
+    user = {'Authorization': f"Bearer {granted['access_token']}"}
+    assert client.get('/oauth/userinfo', headers=user).json()['preferred_username'] == 'admin'
+    assert client.get('/api/v1/integration/handoffs', headers=user).status_code == 200
+    assert client.post('/api/v1/integration/handoffs', headers=user, json={'tool': 'aura', 'scope': {'workspace': 'UK'}}).status_code == 403
+    # A refresh token gives new tokens once.
+    renewed = client.post('/oauth/token', data={'grant_type': 'refresh_token', 'client_id': 'aura-web', 'client_secret': secret,
+                                                'refresh_token': granted['refresh_token']}).json()
+    assert renewed['access_token'] and renewed['refresh_token'] != granted['refresh_token']
+    assert client.post('/oauth/token', data={'grant_type': 'refresh_token', 'client_id': 'aura-web', 'client_secret': secret,
+                                             'refresh_token': granted['refresh_token']}).json()['error'] == 'invalid_grant'
+    # Signing out of DT Analyzer signs out of every tool.
+    _login(client)
+    out = client.get('/oauth/logout', params={'client_id': 'aura-web', 'post_logout_redirect_uri': 'https://aura.example.com/callback',
+                                              'state': 's'}, follow_redirects=False)
+    assert out.status_code == 303 and out.headers['location'] == 'https://aura.example.com/callback?state=s'
+    assert client.post('/oauth/token', data={'grant_type': 'refresh_token', 'client_id': 'aura-web', 'client_secret': secret,
+                                             'refresh_token': renewed['refresh_token']}).json()['error'] == 'invalid_grant'
+    assert client.get('/oauth/authorize', params=query, follow_redirects=False).status_code == 303

@@ -76,6 +76,27 @@ CREATE TABLE IF NOT EXISTS integration_clients (
     created_by TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS integration_auth_codes (
+    code_hash TEXT PRIMARY KEY,
+    client_id TEXT NOT NULL,
+    username TEXT NOT NULL,
+    redirect_uri TEXT NOT NULL,
+    code_challenge TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    nonce TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS integration_refresh_tokens (
+    token_hash TEXT PRIMARY KEY,
+    client_id TEXT NOT NULL,
+    username TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    revoked INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_integration_refresh_tokens_user ON integration_refresh_tokens(username);
 """
 
 # Titles of the tables in Database Management.
@@ -85,6 +106,8 @@ TABLE_TITLES = {
     'integration_idempotency': 'Integration Idempotency Keys',
     'integration_clients': 'Integration Clients',
     'integration_signing_keys': 'Integration Signing Keys',
+    'integration_auth_codes': 'Integration Authorization Codes',
+    'integration_refresh_tokens': 'Integration Refresh Tokens',
 }
 
 _CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
@@ -359,13 +382,15 @@ def list_clients(repository: Any) -> list[dict[str, Any]]:
     """Every client (active or not), without its secrets."""
     with repository.global_connection() as conn:
         ensure_schema(conn)
-        rows = conn.execute('SELECT client_id, name, tool, scopes, workspaces_json, webhook_url, active, created_by, created_at '
-                            'FROM integration_clients ORDER BY tool, client_id').fetchall()
-    return [{**dict(zip(row.keys(), row)), 'workspaces': json.loads(row['workspaces_json'] or '[]')} for row in rows]
+        rows = conn.execute('SELECT client_id, name, tool, scopes, workspaces_json, webhook_url, redirect_uris_json, active, '
+                            'created_by, created_at FROM integration_clients ORDER BY tool, client_id').fetchall()
+    return [{**dict(zip(row.keys(), row)), 'workspaces': json.loads(row['workspaces_json'] or '[]'),
+             'redirect_uris': json.loads(row['redirect_uris_json'] or '[]')} for row in rows]
 
 
 def update_client(repository: Any, client_id: str, *, active: bool | None = None, webhook_url: str | None = None,
-                  workspaces: list[str] | None = None, rotate_secret: bool = False) -> str | None:
+                  workspaces: list[str] | None = None, redirect_uris: list[str] | None = None,
+                  rotate_secret: bool = False) -> str | None:
     """Change a client; with ``rotate_secret`` returns its new secret (the old one stops working)."""
     changes, values = [], []
     if active is not None:
@@ -377,6 +402,9 @@ def update_client(repository: Any, client_id: str, *, active: bool | None = None
     if workspaces is not None:
         changes.append('workspaces_json = ?')
         values.append(json.dumps(workspaces))
+    if redirect_uris is not None:
+        changes.append('redirect_uris_json = ?')
+        values.append(json.dumps(redirect_uris))
     secret = None
     if rotate_secret:
         secret = secrets.token_urlsafe(32)
@@ -389,3 +417,73 @@ def update_client(repository: Any, client_id: str, *, active: bool | None = None
         if conn.execute(f"UPDATE integration_clients SET {', '.join(changes)} WHERE client_id = ?", (*values, client_id)).rowcount == 0:
             raise LookupError('The client does not exist.')
     return secret
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Sign-in of users in the tools (OpenID Connect, authorization code with PKCE)
+
+CODE_SECONDS = 60
+REFRESH_DAYS = 30
+
+
+def _later(seconds: float) -> str:
+    return (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat(timespec='seconds')
+
+
+def issue_code(repository: Any, *, client_id: str, username: str, redirect_uri: str, code_challenge: str, scope: str,
+               nonce: str = '') -> str:
+    """A code for the tool to exchange (once, within CODE_SECONDS) for the tokens of the user; kept only as a hash."""
+    code = secrets.token_urlsafe(32)
+    with repository.global_connection() as conn:
+        ensure_schema(conn)
+        conn.execute('DELETE FROM integration_auth_codes WHERE expires_at < ?', (now_iso(),))
+        conn.execute('INSERT INTO integration_auth_codes (code_hash, client_id, username, redirect_uri, code_challenge, scope, '
+                     'nonce, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                     (hash_secret(code), client_id, username, redirect_uri, code_challenge, scope, nonce, now_iso(), _later(CODE_SECONDS)))
+    return code
+
+
+def take_code(repository: Any, code: str) -> dict[str, Any] | None:
+    """The grant of a code, which can be used once; None when it is unknown, used or expired."""
+    with repository.global_connection() as conn:
+        ensure_schema(conn)
+        row = conn.execute('SELECT * FROM integration_auth_codes WHERE code_hash = ?', (hash_secret(code),)).fetchone()
+        if row is None:
+            return None
+        grant = dict(zip(row.keys(), row))
+        taken = conn.execute('DELETE FROM integration_auth_codes WHERE code_hash = ?', (hash_secret(code),)).rowcount
+    if not taken or grant['expires_at'] < now_iso():
+        return None
+    return grant
+
+
+def issue_refresh(repository: Any, *, client_id: str, username: str, scope: str) -> str:
+    token = secrets.token_urlsafe(48)
+    with repository.global_connection() as conn:
+        ensure_schema(conn)
+        conn.execute('INSERT INTO integration_refresh_tokens (token_hash, client_id, username, scope, created_at, expires_at) '
+                     'VALUES (?, ?, ?, ?, ?, ?)', (hash_secret(token), client_id, username, scope, now_iso(), _later(REFRESH_DAYS * 86400)))
+    return token
+
+
+def take_refresh(repository: Any, token: str, client_id: str) -> dict[str, Any] | None:
+    """The grant of a refresh token of the client, which is spent (a new one is given with the new tokens)."""
+    with repository.global_connection() as conn:
+        ensure_schema(conn)
+        row = conn.execute('SELECT * FROM integration_refresh_tokens WHERE token_hash = ? AND client_id = ? AND revoked = 0',
+                           (hash_secret(token), client_id)).fetchone()
+        if row is None:
+            return None
+        grant = dict(zip(row.keys(), row))
+        spent = conn.execute('UPDATE integration_refresh_tokens SET revoked = 1 WHERE token_hash = ? AND revoked = 0',
+                             (hash_secret(token),)).rowcount
+    if not spent or grant['expires_at'] < now_iso():
+        return None
+    return grant
+
+
+def revoke_refresh(repository: Any, username: str) -> int:
+    """Sign a user out of every tool: their refresh tokens stop working."""
+    with repository.global_connection() as conn:
+        ensure_schema(conn)
+        return conn.execute('UPDATE integration_refresh_tokens SET revoked = 1 WHERE username = ? AND revoked = 0', (username,)).rowcount
