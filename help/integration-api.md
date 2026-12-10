@@ -10,7 +10,26 @@ DT Analyzer is the common platform of the active testing tools: it signs them in
 - **Contract:** `/api/v1/integration/openapi.json`. It is generated from the code, and a copy is kept in `docs/integration/openapi-v1.json`.
 - **Reference:** `/api/v1/integration/docs` (try the calls with **Authorize**) and `/api/v1/integration/redoc`. Every call, field, error and webhook is there, with examples.
 - **Version:** v1 only ever gains fields. A change that breaks a tool would be a v2.
-- **Guides per tool:** drafts to agree with each owner (GenBox, ETNA, ATAS, SPECTRE, AURA), with the files proposed for each, in `docs/integration/tools/` of the repository.
+- **Guides per tool:** one for each tool, for its product owner: see [Integration guides per tool](#integration-guides-per-tool).
+
+## Integration guides per tool
+
+One guide for each tool, for its product owner and developers. Each covers:
+- **Reads and sends:** what the tool reads from DT Analyzer and what it sends back (its verdicts).
+- **Its files:** the fields of the files of its hand-offs.
+- **What it exposes:** its webhook, sign-in return, case address and sign-out notification.
+- **Example and open points:** a worked example with `curl`, and the points to agree with its owner.
+
+| Tool | What it does with DT Analyzer | Guide |
+|---|---|---|
+| GenBox | Analyses the non-qualified calls and closes each with a root cause, a forward to ETNA or a request for a new drive test. | [GenBox Integration Guide](integration-guides/genbox.md) |
+| ETNA | Looks for the end-to-end cause of tests with their core network fields, from DT Analyzer or forwarded by GenBox. | [ETNA Integration Guide](integration-guides/etna.md) |
+| ATAS | Finds the RAN cause of the GAPs of the scoring and hands it to Golden Cluster. | [ATAS Integration Guide](integration-guides/atas.md) |
+| SPECTRE | Slot-level RAN analysis of the cases of ATAS; signs its users in with DT Analyzer. | [SPECTRE Integration Guide](integration-guides/spectre.md) |
+| AURA | Runs the ad hoc drive tests DT Analyzer asks for and uploads their CDRs. | [AURA Integration Guide](integration-guides/aura.md) |
+
+> [!NOTE]
+> **Drafts to agree with each owner.** The calls, envelope and security are those of the live contract, which can be tried in the [Interactive API Reference](/api/v1/integration/docs). The files each guide proposes are not produced yet: they come with the **Send to <tool>** actions of DT Analyzer, once agreed. The guides are also listed in Help Navigation, below this chapter.
 
 ## Clients and tokens
 

@@ -1,6 +1,9 @@
 # GenBox: integration with DT Analyzer
 
-**Contract:** Integration API v1 (`/api/v1/integration/openapi.json`, reference at `/api/v1/integration/docs`). **Status:** draft for the GenBox owner; the files of the hand-offs are proposals to agree, not produced yet (the **Send to <tool>** actions of DT Analyzer come with them); the calls, envelope and security are those of the contract.
+> [!NOTE]
+> **Draft to agree with the owner of GenBox.** The calls, envelope and security are those of the live contract; the files of its hand-offs are proposals, not produced yet. Back to [Integration API](../integration-api.md#integration-guides-per-tool) · [Interactive API Reference](/api/v1/integration/docs) · [ReDoc](/api/v1/integration/redoc).
+
+**Contract:** Integration API v1 (`/api/v1/integration/openapi.json`, reference at `/api/v1/integration/docs`).
 
 - **GenBox:** non-qualifier KPIs analysis.
 - **Role in the pipeline:** GenBox receives the non-qualified calls (NQ calls) DT Analyzer sends it, analyses them and closes each hand-off with a root cause, a forward to ETNA or an inconclusive verdict.
@@ -15,7 +18,7 @@
 
 ## Sign-in of your users
 
-- GenBox signs its users in with DT Analyzer (OpenID Connect, authorization code with PKCE): see **What each tool exposes → Sign-in return** in the Integration API chapter.
+- GenBox signs its users in with DT Analyzer (OpenID Connect, authorization code with PKCE): see [What each tool exposes](../integration-api.md#what-each-tool-exposes) in the Integration API chapter.
 - The ID token says who the user is and, in the `tools` claim, the tools they may use.
 
 ## What GenBox reads

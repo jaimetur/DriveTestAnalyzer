@@ -1,6 +1,9 @@
 # SPECTRE: integration with DT Analyzer
 
-**Contract:** Integration API v1 (`/api/v1/integration/openapi.json`, reference at `/api/v1/integration/docs`). **Status:** draft for the SPECTRE owner; the files of the hand-offs are proposals to agree, not produced yet (the **Send to <tool>** actions of DT Analyzer come with them); the calls, envelope and security are those of the contract.
+> [!NOTE]
+> **Draft to agree with the owner of SPECTRE.** The calls, envelope and security are those of the live contract; the files of its hand-offs are proposals, not produced yet. Back to [Integration API](../integration-api.md#integration-guides-per-tool) · [Interactive API Reference](/api/v1/integration/docs) · [ReDoc](/api/v1/integration/redoc).
+
+**Contract:** Integration API v1 (`/api/v1/integration/openapi.json`, reference at `/api/v1/integration/docs`).
 
 - **SPECTRE:** RAN drive-test slot-level analysis.
 - **Role in the pipeline:** SPECTRE gets its cases from ATAS through their own interface, not from DT Analyzer. It uses DT Analyzer to sign its users in, like every tool, and may report to it so that the case keeps one chain from the NQ call to Golden Cluster or AURA.
@@ -15,7 +18,7 @@
 
 ## Sign-in of your users
 
-- SPECTRE signs its users in with DT Analyzer (OpenID Connect, authorization code with PKCE): see **What each tool exposes → Sign-in return** in the Integration API chapter.
+- SPECTRE signs its users in with DT Analyzer (OpenID Connect, authorization code with PKCE): see [What each tool exposes](../integration-api.md#what-each-tool-exposes) in the Integration API chapter.
 - The ID token says who the user is and, in the `tools` claim, the tools they may use.
 
 ## What SPECTRE reads and sends

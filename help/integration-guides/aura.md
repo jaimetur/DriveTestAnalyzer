@@ -1,6 +1,9 @@
 # AURA: integration with DT Analyzer
 
-**Contract:** Integration API v1 (`/api/v1/integration/openapi.json`, reference at `/api/v1/integration/docs`). **Status:** draft for the AURA owner; the files of the hand-offs are proposals to agree, not produced yet (the **Send to <tool>** actions of DT Analyzer come with them); the calls, envelope and security are those of the contract.
+> [!NOTE]
+> **Draft to agree with the owner of AURA.** The calls, envelope and security are those of the live contract; the files of its hand-offs are proposals, not produced yet. Back to [Integration API](../integration-api.md#integration-guides-per-tool) · [Interactive API Reference](/api/v1/integration/docs) · [ReDoc](/api/v1/integration/redoc).
+
+**Contract:** Integration API v1 (`/api/v1/integration/openapi.json`, reference at `/api/v1/integration/docs`).
 
 - **AURA:** ad hoc drive testing.
 - **Role in the pipeline:** AURA receives the ad hoc test requests (hand-offs of kind `adhoc_test`) that DT Analyzer opens when an analysis is inconclusive, runs the drive test and uploads its CDRs to the same hand-off. DT Analyzer processes them as an Ad hoc campaign of the workspace.
@@ -15,7 +18,7 @@
 
 ## Sign-in of your users
 
-- AURA signs its users in with DT Analyzer (OpenID Connect, authorization code with PKCE): see **What each tool exposes → Sign-in return** in the Integration API chapter.
+- AURA signs its users in with DT Analyzer (OpenID Connect, authorization code with PKCE): see [What each tool exposes](../integration-api.md#what-each-tool-exposes) in the Integration API chapter.
 - The ID token says who the user is and, in the `tools` claim, the tools they may use.
 
 ## What AURA reads

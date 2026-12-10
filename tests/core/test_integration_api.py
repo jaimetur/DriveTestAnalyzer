@@ -336,10 +336,18 @@ def test_a_tool_opens_its_cases_and_is_told_when_a_user_signs_out_or_is_deactiva
 def test_the_interactive_references_are_one_click_away_from_the_help_and_admin(client):
     # Help Navigation lists them below the chapter, opened in a new tab.
     documents = {item['relative_path']: item for item in client.get('/api/documents/help-index').json()['documents']}
-    assert documents['integration-api.md']['children'] == [
+    assert documents['integration-api.md']['children'][:2] == [
         {'label': 'API Reference (Swagger UI)', 'url': '/api/v1/integration/docs', 'new_tab': True},
         {'label': 'API Reference (ReDoc)', 'url': '/api/v1/integration/redoc', 'new_tab': True},
     ]
+    # The integration guide of each tool, a page of the Help, for its product owner.
+    guides = documents['integration-api.md']['children'][2:]
+    assert [item['label'] for item in guides] == [f'{name} Integration Guide' for name in ('GenBox', 'ETNA', 'ATAS', 'SPECTRE', 'AURA')]
+    for guide in guides:
+        assert 'new_tab' not in guide and client.get(guide['url']).status_code == 200
+        page = client.get('/api/documents/help/' + guide['url'].split('/documents/view/help/', 1)[1]).json()['content']
+        assert 'Draft to agree with the owner' in page and '../integration-api.md#integration-guides-per-tool' in page
+    assert '| [GenBox Integration Guide](integration-guides/genbox.md) |' in client.get('/api/documents/help/integration-api.md').json()['content']
     assert "if (child.new_tab) {" in client.get('/documents/view/help/integration-api.md').text
     # The chapter starts with its buttons; Admin → Integration API has them too.
     chapter = client.get('/api/documents/help/integration-api.md').json()['content']
