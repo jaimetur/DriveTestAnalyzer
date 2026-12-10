@@ -579,3 +579,26 @@ def test_a_saved_scoring_is_calculated_by_one_job_at_a_time(history_repository, 
     monkeypatch.setattr(saved_scorings, '_scoring_result', lambda *args, **kwargs: pytest.fail('Calculated twice.'))
     assert not saved_scorings._claim_calculation(repository, saved['id'], local_now_iso())
     assert saved_scorings.calculate_saved_scoring(repository, saved['id'])['status'] == 'processing'
+
+
+def test_a_saved_scoring_calculated_in_a_worker_process_has_the_same_result(history_repository):
+    """Ticket #244: the scoring calculations run in worker processes of their own (src.task_worker), which write the
+    same result the server would."""
+    from src.modules.core.task_processes import TaskProcessPool, worker_command
+    repository, ids, _configuration = history_repository
+    saved, _cached = saved_scorings.save_saved_scoring(repository, ids, ['Operator', 'Campaign'], 'NSA')
+    workers = TaskProcessPool(lambda: worker_command(repository.global_db_path, None), Path(__file__).resolve().parents[2],
+                              keep_warm=0)
+    workers.start()
+    try:
+        outcome = workers.run('saved_scoring.calculate', {'db_path': str(repository.db_path.resolve()), 'filter_id': saved['id']})
+    finally:
+        workers.shutdown()
+    assert outcome.value == {'status': 'completed'}
+    apart = saved_scorings.get_saved_scoring(repository, saved['id'], include_result=True)['result']
+    # The same calculation in this process.
+    with repository.connection() as connection:
+        connection.execute("UPDATE saved_scorings SET status = 'queued', result_json = NULL WHERE id = ?", (saved['id'],))
+    saved_scorings.calculate_saved_scoring(repository, saved['id'])
+    here = saved_scorings.get_saved_scoring(repository, saved['id'], include_result=True)['result']
+    assert apart['scoring'] == here['scoring'] and apart['gap'] == here['gap']

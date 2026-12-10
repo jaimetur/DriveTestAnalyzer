@@ -721,6 +721,12 @@ _DESCRIBERS: dict[str, Callable[[Any], str]] = {
         f"{', ' if details.get('automatic') else ''}{details.get('state')})."),
     'scoring_core_nodes_calculated': lambda details: (
         f"GAP by core node of Saved Scoring {details.get('saved_scoring_id')} calculated again in {details.get('seconds_taken')} s."),
+    'background_job_failed': lambda details: (
+        f"Background job {details.get('job')} failed in its worker process: {details.get('error')}"),
+    'background_job_followup_failed': lambda details: (
+        f"Work a background job left to queue ({(details.get('followup') or {}).get('kind')}) was not queued: {details.get('error')}"),
+    'interrupted_saved_scorings_resumed': lambda details: (
+        f"{len(details.get('saved_scorings') or [])} Saved Scorings a restart interrupted are calculated again in the background."),
     'scoring_calculation_requeued': lambda details: (
         f"Saved Scoring {details.get('saved_scoring_id')} queued to be calculated again: "
         f"{str(details.get('reason') or 'its CDRs or methodology changed while it was calculated').lower()}."),

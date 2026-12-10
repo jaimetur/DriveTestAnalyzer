@@ -14,6 +14,7 @@ import math
 import os
 import threading
 import time
+from contextlib import contextmanager
 from datetime import date, datetime
 from functools import partial
 from pathlib import Path
@@ -59,6 +60,10 @@ DEFAULT_BASELINE_OPERATOR = 'EE'
 DEFAULT_LEVELS = ('Operator',)
 SAVED_SCORINGS_TABLE = 'saved_scorings'
 INTERRUPTED_CALCULATION_MESSAGE = 'Interrupted because the application restarted. Calculate it again.'
+# A calculation whose worker process ended before it did (killed, out of memory): like one a restart interrupted,
+# it is calculated again when it is opened (ticket #244).
+WORKER_ENDED_CALCULATION_MESSAGE = 'Interrupted because the process calculating it ended. Calculate it again.'
+INTERRUPTED_CALCULATION_MESSAGES = frozenset({INTERRUPTED_CALCULATION_MESSAGE, WORKER_ENDED_CALCULATION_MESSAGE})
 AGGREGATION_CONTRACT_VERSION = 2
 # The Geographical Areas of a result: those of the Breakdown and Separate cities of its Geographical Areas & Scoring
 # Trends, on the whole country.
@@ -1461,7 +1466,7 @@ def refresh_saved_scoring(repository: Repository, filter_id: int, username: str 
         # A failed calculation is not repeated on its own until something it uses changes; one a restart interrupted is
         # (when it is opened, or by the Favourite Scorings refreshed while the application is idle).
         if row['status'] == 'failed' and row['result_key'] == prepared['result_key'] and reused is None \
-                and str(row['last_error'] or '') != INTERRUPTED_CALCULATION_MESSAGE:
+                and str(row['last_error'] or '') not in INTERRUPTED_CALCULATION_MESSAGES:
             return False, ''
         if reused is not None:
             _keep_result_of_fuller_selection(connection, int(filter_id), prepared, reused, username, local_now_iso())
@@ -1746,6 +1751,17 @@ def reorder_saved_scorings(repository: Repository, filter_ids: list[int]) -> lis
         connection.executemany(f'UPDATE {SAVED_SCORINGS_TABLE} SET position = ? WHERE id = ?',
                                [(index, filter_id) for index, filter_id in enumerate(order, start=1)])
     return order
+
+
+def interrupt_calculation(repository: Repository, filter_id: int, message: str) -> bool:
+    """Leave failed, with ``message``, a calculation that ended without finishing (its worker process ended); whether
+    it was still waiting or running."""
+    now = local_now_iso()
+    with repository.connection() as connection:
+        changed = connection.execute(
+            f"UPDATE {SAVED_SCORINGS_TABLE} SET status = 'failed', last_error = ?, message = ?, updated_at = ?, finished_at = ? "
+            "WHERE id = ? AND status IN ('queued', 'processing')", (message, message, now, now, int(filter_id))).rowcount
+    return bool(changed)
 
 
 def recover_interrupted_saved_scorings(repository: Repository) -> list[int]:
@@ -2898,6 +2914,8 @@ _CORE_NODE_AGAIN: set[tuple[str, int]] = set()
 # Where the application queues the GAP by core node of a Saved Scoring once its scoring is ready (``queue(repository,
 # id)``, with queue_core_nodes, below the users' work): None calculates it with the scoring.
 CORE_NODES_QUEUE: Callable[[Repository, int], None] | None = None
+# How the queued GAP by core node is calculated (refresh_core_nodes), where the application runs it in a worker process.
+CORE_NODES_REFRESH: Callable[[Repository, int], bool] | None = None
 
 
 def queue_core_nodes(repository: Repository, filter_id: int, submit: Callable[[Repository, Callable[[], None]], Any],
@@ -2920,7 +2938,7 @@ def queue_core_nodes(repository: Repository, filter_id: int, submit: Callable[[R
             _CORE_NODE_JOBS.discard(key)
             _CORE_NODE_AGAIN.discard(key)
         try:
-            done(refresh_core_nodes(repository, filter_id), round(time.monotonic() - started, 1), '')
+            done((CORE_NODES_REFRESH or refresh_core_nodes)(repository, filter_id), round(time.monotonic() - started, 1), '')
         except Exception as exc:  # noqa: BLE001 - shown as not calculated, the caller logs why
             done(False, round(time.monotonic() - started, 1), str(exc)[:500])
         with _CORE_NODE_JOBS_GUARD:
@@ -2958,43 +2976,56 @@ def core_nodes_state(repository: Repository, filter_id: int) -> dict[str, Any]:
     return {'state': 'fresh' if section.get('signature') == current else 'stale'}
 
 
-def refresh_core_nodes(repository: Repository, filter_id: int) -> bool:
-    """Calculate again the GAP by core node of a Saved Scoring alone, with the TMA fields its CDRs have now (its scores
-    stay as they are), and keep it in its result. Returns whether it did."""
+@contextmanager
+def core_nodes_running(repository: Repository, filter_id: int):
+    """The GAP by core node of a Saved Scoring is being calculated meanwhile (its card says so; asked again meanwhile,
+    it is calculated once more when it ends, see queue_core_nodes)."""
     key = (str(Path(repository.db_path).resolve()), int(filter_id))
     with _CORE_NODE_JOBS_GUARD:
         _CORE_NODE_JOBS.add(key)
         _CORE_NODE_RUNNING.add(key)
     try:
-        saved_scoring = get_saved_scoring(repository, filter_id, include_internal_snapshot=True)
-        if not saved_scoring or saved_scoring.get('status') != 'completed' or saved_scoring.get('configuration') is None:
-            return False
-        if not core_nodes_settings(saved_scoring.get('area_summary')):
-            return False
-        configuration = validate_scoring_configuration(saved_scoring['configuration'])
-        sources, _campaigns, _fingerprint = _source_snapshot(repository, [int(value) for value in saved_scoring['dataset_ids']],
-                                                             expected_nr_mode=saved_scoring['nr_mode'])
-        context_filters = saved_scoring.get('resolved_context_filters', saved_scoring.get('context_filters', {}))
-        section = _core_nodes(repository, saved_scoring, sources, saved_scoring.get('methodology_groups') or [], configuration,
-                              context_filters, _scoring_engine(), lambda _value, _message: None)
-        with repository.connection() as connection:
-            row = connection.execute(f'SELECT result_json FROM {SAVED_SCORINGS_TABLE} WHERE id = ?', (int(filter_id),)).fetchone()
-            if row is None or not row['result_json']:
-                return False
-            result = json.loads(row['result_json'])
-            # (Without a node with enough tests, an empty one with its signature: it is not calculated again each time
-            # its tab opens.)
-            result[core_nodes_module.KEY] = section or {
-                'version': core_nodes_module.VERSION, 'reference': saved_scoring['baseline_operator'], 'items': [],
-                'warnings': [], 'signature': _core_nodes_signature(repository, saved_scoring)}
-            # (Its updated time changes: the result as served is built again with it.)
-            connection.execute(f'UPDATE {SAVED_SCORINGS_TABLE} SET result_json = ?, updated_at = ? WHERE id = ?',
-                               (json.dumps(result, ensure_ascii=False, separators=(',', ':')), local_now_iso(), int(filter_id)))
-        return True
+        yield
     finally:
         with _CORE_NODE_JOBS_GUARD:
             _CORE_NODE_JOBS.discard(key)
             _CORE_NODE_RUNNING.discard(key)
+
+
+def refresh_core_nodes(repository: Repository, filter_id: int) -> bool:
+    """Calculate again the GAP by core node of a Saved Scoring alone, with the TMA fields its CDRs have now (its scores
+    stay as they are), and keep it in its result. Returns whether it did."""
+    with core_nodes_running(repository, filter_id):
+        return _refresh_core_nodes(repository, filter_id)
+
+
+def _refresh_core_nodes(repository: Repository, filter_id: int) -> bool:
+    """refresh_core_nodes, while the GAP by core node is marked as being calculated."""
+    saved_scoring = get_saved_scoring(repository, filter_id, include_internal_snapshot=True)
+    if not saved_scoring or saved_scoring.get('status') != 'completed' or saved_scoring.get('configuration') is None:
+        return False
+    if not core_nodes_settings(saved_scoring.get('area_summary')):
+        return False
+    configuration = validate_scoring_configuration(saved_scoring['configuration'])
+    sources, _campaigns, _fingerprint = _source_snapshot(repository, [int(value) for value in saved_scoring['dataset_ids']],
+                                                         expected_nr_mode=saved_scoring['nr_mode'])
+    context_filters = saved_scoring.get('resolved_context_filters', saved_scoring.get('context_filters', {}))
+    section = _core_nodes(repository, saved_scoring, sources, saved_scoring.get('methodology_groups') or [], configuration,
+                          context_filters, _scoring_engine(), lambda _value, _message: None)
+    with repository.connection() as connection:
+        row = connection.execute(f'SELECT result_json FROM {SAVED_SCORINGS_TABLE} WHERE id = ?', (int(filter_id),)).fetchone()
+        if row is None or not row['result_json']:
+            return False
+        result = json.loads(row['result_json'])
+        # (Without a node with enough tests, an empty one with its signature: it is not calculated again each time
+        # its tab opens.)
+        result[core_nodes_module.KEY] = section or {
+            'version': core_nodes_module.VERSION, 'reference': saved_scoring['baseline_operator'], 'items': [],
+            'warnings': [], 'signature': _core_nodes_signature(repository, saved_scoring)}
+        # (Its updated time changes: the result as served is built again with it.)
+        connection.execute(f'UPDATE {SAVED_SCORINGS_TABLE} SET result_json = ?, updated_at = ? WHERE id = ?',
+                           (json.dumps(result, ensure_ascii=False, separators=(',', ':')), local_now_iso(), int(filter_id)))
+    return True
 
 
 def _nns_breakdown(repository: Repository, saved_scoring: dict[str, Any], request: dict[str, Any], nns: dict[str, Any],
@@ -3603,9 +3634,14 @@ def _points_loss_detail(job: dict[str, Any]) -> str:
     return f'{detail} · {left}'
 
 
+# The jobs that calculate a Saved Scoring (its id their second argument): calculate_saved_scoring, and the job of the
+# application that runs it in a worker process.
+CALCULATION_CALLBACKS: set[Any] = set()
+
+
 def is_saved_scoring_work(task_callback: Any, task_args: tuple[Any, ...], filter_id: int) -> bool:
     """Whether a queued job calculates the given Saved Scoring or draws its Points Lost Map."""
-    if task_callback is calculate_saved_scoring:
+    if task_callback is calculate_saved_scoring or task_callback in CALCULATION_CALLBACKS:
         return len(task_args) > 1 and int(task_args[1]) == int(filter_id)
     return (isinstance(task_callback, partial) and task_callback.func is complete_saved_scoring_points_loss
             and int(task_callback.args[1]) == int(filter_id))

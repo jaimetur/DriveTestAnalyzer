@@ -28,6 +28,8 @@ os.environ['DTA_POINTS_LOSS_IN_PROCESS'] = '1'
 # The tests process their datasets in their own process too: a worker of its own takes most of a second to start for
 # each dataset (tests/core/test_app.py processes one in its worker, and stops one).
 os.environ['DTA_DATASET_WORKER_IN_PROCESS'] = '1'
+# The heavy background jobs run in this process too, not in worker processes (task_processes has tests of its own).
+os.environ['DTA_TASK_WORKERS_IN_PROCESS'] = '1'
 # The tests build the result of a Saved Scoring as served here too (tests/scoring/test_scoring_api.py builds one apart).
 os.environ['DTA_SCORING_RESULT_IN_PROCESS'] = '1'
 # The passwords of the tests are hashed with the least work scrypt allows: the application spends a tenth of a second

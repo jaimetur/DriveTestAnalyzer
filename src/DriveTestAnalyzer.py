@@ -73,6 +73,9 @@ from src.modules.cdr_analysis.analytics import build_analysis, shared_frame_attr
 from src.modules.core.secret_store import KEY_FILE as SECRETS_KEY_FILE
 from src.modules.core.app_event_details import app_event_origin, app_event_origin_parts, changed_values, describe_app_event
 from src.modules.core.background_scheduler import DEFAULT_INTERACTIVE_RESERVE, BackgroundTaskScheduler
+from src.modules.core.task_processes import (
+    TaskFailed, TaskProcessPool, TaskStopped, TaskWorkerCrashed, TaskWorkerError, worker_command,
+)
 from src.modules.cdr import cdr_store
 from src.modules.ppt_designer import design_slides, ppt_design_cache
 from src.modules.core import demo_mode as demo_mode_module, idle_work, notifications, workspace_cache
@@ -206,6 +209,14 @@ BACKGROUND_TASK_SCHEDULER = BackgroundTaskScheduler(max_workers=1)
 # Export packages are configuration I/O and must remain usable when a CDR
 # worker or a calculated-field pass is still winding down in the main queue.
 EXPORT_TASK_SCHEDULER = BackgroundTaskScheduler(max_workers=1, interactive_reserve=0)
+# The heavy background jobs (a scoring calculation, the result of a Saved Scoring kept as served, a GAP by Core Node) run
+# in worker processes of their own (task_processes), so the pages never share the interpreter with them; the background
+# scheduler still decides when each one starts. DTA_TASK_WORKERS_IN_PROCESS=1 (the tests) or DTA_TASK_WORKERS=0 runs
+# them in this process, as before; a worker process sets RUNNING_IN_TASK_WORKER (ticket #244).
+TASK_WORKERS_IN_PROCESS = (os.environ.get('DTA_TASK_WORKERS_IN_PROCESS') == '1'
+                           or os.environ.get('DTA_TASK_WORKERS', '').strip().casefold() in {'0', 'false', 'no', 'off'})
+RUNNING_IN_TASK_WORKER = False
+TASK_PROCESSES: TaskProcessPool | None = None
 HEAVY_DATASET_PROCESSING_THRESHOLD_BYTES = 256 * 1024 * 1024
 HEAVY_DATASET_PROCESSING_LOCKS: dict[str, Lock] = {}
 HEAVY_DATASET_PROCESSING_LOCKS_GUARD = Lock()
@@ -3039,6 +3050,10 @@ def activate_workspace(workspace_id: str, *, initialize: bool = True) -> Workspa
                     repository.try_add_log('system', 'recover_interrupted_saved_scorings', json.dumps({
                         'saved_scorings': recovered_scoring_ids,
                     }))
+                    # They are calculated again in the background (working out their identity takes a while each).
+                    submit_background_task(_resume_interrupted_saved_scorings, Repository(
+                        repository.db_path, global_db_path=repository.global_db_path,
+                        workspace_registry_db_path=repository.workspace_registry_db_path), recovered_scoring_ids)
                 _move_cdr_rows_to_copies(workspace)
                 # The CDRs the Scoring History does not hold yet are indexed in the background, and copied to the
                 # columnar store.
@@ -3625,7 +3640,7 @@ async def lifespan(_: FastAPI):
     # Capture the configured legacy paths once, then retain them as the
     # original workspace while every newly-created workspace gets its own DB
     # and data directories.
-    global workspace_registry, application_config_dir, BACKGROUND_TASK_SCHEDULER, EXPORT_TASK_SCHEDULER
+    global workspace_registry, application_config_dir, BACKGROUND_TASK_SCHEDULER, EXPORT_TASK_SCHEDULER, TASK_PROCESSES
     if BACKGROUND_TASK_SCHEDULER.closed:
         BACKGROUND_TASK_SCHEDULER = BackgroundTaskScheduler(max_workers=1)
     if EXPORT_TASK_SCHEDULER.closed:
@@ -3649,6 +3664,12 @@ async def lifespan(_: FastAPI):
     stored_runtime_configuration = runtime_configuration()
     if stored_runtime_configuration['configured']:
         apply_runtime_configuration(stored_runtime_configuration)
+    # The worker processes of the heavy background jobs (one starts now, warm; see task_processes).
+    if not TASK_WORKERS_IN_PROCESS and not RUNNING_IN_TASK_WORKER:
+        TASK_PROCESSES = TaskProcessPool(
+            lambda: worker_command(repository.global_db_path, workspace_registry.registry_path), PROJECT_ROOT,
+            environment=_task_worker_environment)
+        TASK_PROCESSES.start()
     migrate_workspace_template_registries()
     migrate_ppt_module_names()
     from src.modules.core.module_labels import migrate_assistant_short_title, migrate_reporting_title, migrate_ticket_center_title
@@ -3713,6 +3734,9 @@ async def lifespan(_: FastAPI):
         scheduler_thread.join(timeout=1)
     idle_task_thread.join(timeout=1)
     BACKGROUND_TASK_SCHEDULER.shutdown(wait=False, cancel_futures=True)
+    # (The jobs their workers were running end at once; the calculations are taken up again at the next start.)
+    if TASK_PROCESSES is not None:
+        TASK_PROCESSES.shutdown()
     with ACTIVE_DATASET_WORKERS_LOCK:
         active_workers = list(ACTIVE_DATASET_WORKERS)
     for worker in active_workers:
@@ -22163,6 +22187,137 @@ def saved_scorings_save(payload: SavedScoringRequest, user: SessionUser = Depend
 SAVED_SCORING_PRIORITY_ORDER = itertools.count(1)
 
 
+def _task_worker_environment() -> dict[str, str]:
+    """The environment of a worker process: the server's, with the native libraries kept to two threads each (several
+    workers run at once)."""
+    environment = os.environ.copy()
+    for variable in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS', 'NUMEXPR_NUM_THREADS'):
+        environment.setdefault(variable, '2')
+    return environment
+
+
+def task_workers_enabled() -> bool:
+    """Whether the heavy background jobs run in worker processes (see TASK_WORKERS_IN_PROCESS)."""
+    return TASK_PROCESSES is not None and not TASK_WORKERS_IN_PROCESS and not RUNNING_IN_TASK_WORKER
+
+
+def _run_in_task_worker(task_repository: Repository, task: str, payload: dict[str, Any],
+                        on_progress: Callable[[float, str], None] | None = None, log_failure: bool = True) -> Any:
+    """Run a heavy job in a worker process (the calling thread waits holding no interpreter lock), then queue here the
+    work it left to queue (followups). A job that failed in its worker is recorded in App Events (unless the caller
+    records its failures itself, ``log_failure``) and raised again."""
+    try:
+        result = TASK_PROCESSES.run(task, payload, on_progress=on_progress)
+    except TaskFailed as exc:
+        _apply_task_followups(task_repository, exc.followups)
+        if log_failure:
+            task_repository.try_add_log('system', 'background_job_failed', json.dumps(
+                {'job': task, **{key: value for key, value in payload.items() if key != 'prepared'},
+                 'error': f'{exc.error_type}: {exc}', 'location': exc.trace[-1500:]}, ensure_ascii=False, default=str))
+        raise
+    _apply_task_followups(task_repository, result.followups)
+    return result.value
+
+
+def _apply_task_followups(task_repository: Repository, followups: list[dict[str, Any]]) -> None:
+    """Queue, with the machinery of this process (the state the pages show lives here), the work a job run in a worker
+    process left to queue: the Points Lost Map of a Saved Scoring, its GAP by core node, a calculation again."""
+    from src.modules.scoring.saved_scorings import queue_points_loss
+    for item in followups:
+        try:
+            database = Path(str(item['db_path'])).resolve()
+            target = task_repository if database == task_repository.db_path.resolve() else Repository(
+                database, global_db_path=repository.global_db_path, workspace_registry_db_path=workspace_registry.registry_path)
+            filter_id = int(item['filter_id'])
+            kind = str(item.get('kind') or '')
+            if kind == 'points_loss':
+                queue_points_loss(target, filter_id, *_points_loss_submitters(target, filter_id))
+            elif kind == 'core_nodes':
+                _queue_core_nodes(target, filter_id)
+            elif kind == 'recalculate':
+                _recalculate_saved_scoring(target, filter_id)
+            elif kind == 'calculate':
+                _queue_saved_scoring_calculation(target, filter_id, bool(item.get('defer_points_loss')))
+        except Exception as exc:  # noqa: BLE001 - the rest is queued; App Events says what was not
+            task_repository.try_add_log('system', 'background_job_followup_failed', json.dumps(
+                {'followup': item, 'error': f'{type(exc).__name__}: {exc}'}, ensure_ascii=False, default=str))
+
+
+def _calculate_saved_scoring_job(task_repository: Repository, filter_id: int,
+                                 submit_points_loss: Callable[[Callable[[], None]], Any] | None = None,
+                                 work_waiting: Callable[[], bool] | None = None, defer_points_loss: bool = False) -> Any:
+    """calculate_saved_scoring in a worker process (ticket #244): its Points Lost Map, GAP by core node and calculation
+    again are queued here once it ends. A calculation whose worker process ended before it did is left failed, to be
+    calculated again when it is opened; one cut by the server stopping is taken up again at the next start."""
+    if not task_workers_enabled():
+        return calculate_saved_scoring(task_repository, filter_id, submit_points_loss, work_waiting, defer_points_loss)
+    from src.modules.scoring.saved_scorings import WORKER_ENDED_CALCULATION_MESSAGE, interrupt_calculation
+    payload = {'db_path': str(task_repository.db_path.resolve()), 'filter_id': int(filter_id),
+               'defer_points_loss': bool(defer_points_loss)}
+    try:
+        _run_in_task_worker(task_repository, 'saved_scoring.calculate', payload)
+    except TaskStopped:
+        if not APP_SHUTTING_DOWN.is_set():
+            interrupt_calculation(task_repository, filter_id, WORKER_ENDED_CALCULATION_MESSAGE)
+    except TaskWorkerCrashed as exc:
+        interrupt_calculation(task_repository, filter_id, WORKER_ENDED_CALCULATION_MESSAGE)
+        task_repository.try_add_log('system', 'scoring_calculation_failed', json.dumps(
+            {'filter_id': int(filter_id), 'error': str(exc)}, ensure_ascii=False))
+    except TaskWorkerError as exc:
+        interrupt_calculation(task_repository, filter_id, f'The calculation failed: {exc}')
+    return None
+
+
+def _refresh_core_nodes_job(task_repository: Repository, filter_id: int) -> bool:
+    """The GAP by core node of a Saved Scoring calculated in a worker process (ticket #244), marked meanwhile as being
+    calculated here, where its card is read."""
+    from src.modules.scoring.saved_scorings import core_nodes_running, refresh_core_nodes
+    if not task_workers_enabled():
+        return refresh_core_nodes(task_repository, filter_id)
+    with core_nodes_running(task_repository, filter_id):
+        return bool(_run_in_task_worker(task_repository, 'saved_scoring.core_nodes', {
+            'db_path': str(task_repository.db_path.resolve()), 'filter_id': int(filter_id)}))
+
+
+def _calculate_route_job(task_repository: Repository, prepared: dict[str, Any],
+                         report: Callable[[int, str], None] | None = None) -> dict[str, Any]:
+    """A Route Comparison calculated in a worker process (ticket #244), its steps reported here as it goes."""
+    from src.modules.scoring.scoring_route_comparison import calculate_route
+    if not task_workers_enabled():
+        return calculate_route(task_repository, prepared, report)
+    return _run_in_task_worker(task_repository, 'scoring.route_comparison', {
+        'db_path': str(Path(task_repository.db_path).resolve()), 'prepared': prepared}, on_progress=report, log_failure=False)
+
+
+def _calculate_impact_job(task_repository: Repository, prepared: dict[str, Any],
+                          report: Callable[[int, str], None] | None = None) -> dict[str, Any]:
+    """A Methodology Impact calculated in a worker process (ticket #244), its steps reported here as it goes. Both
+    campaigns with the same methodology (nothing to calculate) are answered here."""
+    from src.modules.scoring.scoring_impact import calculate_impact
+    runs = prepared.get('runs') or {}
+    if not task_workers_enabled() or runs.get('after') is runs.get('before'):
+        return calculate_impact(task_repository, prepared, report)
+    return _run_in_task_worker(task_repository, 'scoring.methodology_impact', {
+        'db_path': str(Path(task_repository.db_path).resolve()), 'prepared': prepared}, on_progress=report, log_failure=False)
+
+
+def _resume_interrupted_saved_scorings(task_repository: Repository, filter_ids: list[int]) -> None:
+    """Calculate again, in the background, the Saved Scorings a restart interrupted (ticket #244: a restart loses no
+    calculation; before, they stayed failed until somebody calculated them again)."""
+    resumed: list[int] = []
+    for filter_id in filter_ids:
+        try:
+            queued, _unavailable = refresh_saved_scoring(task_repository, int(filter_id), 'system')
+        except Exception:  # noqa: BLE001 - it stays failed; opening it calculates it again
+            continue
+        if queued:
+            _queue_saved_scoring_calculation(task_repository, int(filter_id))
+            resumed.append(int(filter_id))
+    if resumed:
+        task_repository.try_add_log('system', 'interrupted_saved_scorings_resumed', json.dumps(
+            {'saved_scorings': resumed}, ensure_ascii=False))
+
+
 def _queue_saved_scoring_calculation(task_repository: Repository, filter_id: int, defer_points_loss: bool = False) -> None:
     """Queue the calculation of a Saved Scoring; its Points Lost Map follows as a job of its own, after the calculations
     waiting, and gives way to the work of the workspace queued before it while it is drawn (such as the calculation of
@@ -22172,11 +22327,13 @@ def _queue_saved_scoring_calculation(task_repository: Repository, filter_id: int
     submit_points_loss, work_waiting = _points_loss_submitters(task_repository, filter_id)
     # (A calculation: it never waits for the work changing the CDRs, see background_scheduler; the one a user opens
     # takes the slots kept for the users, see _prioritize_saved_scoring.)
+    # (In a worker process of its own when they are on: see TASK_WORKERS_IN_PROCESS.)
+    calculate = _calculate_saved_scoring_job if task_workers_enabled() else calculate_saved_scoring
     if defer_points_loss:
-        _submit_workspace_job(task_repository, calculate_saved_scoring, task_repository, filter_id, submit_points_loss,
+        _submit_workspace_job(task_repository, calculate, task_repository, filter_id, submit_points_loss,
                               work_waiting, True, phase=4, read_only=True)
         return
-    calculation = _submit_workspace_job(task_repository, calculate_saved_scoring, task_repository, filter_id,
+    calculation = _submit_workspace_job(task_repository, calculate, task_repository, filter_id,
                                         submit_points_loss, work_waiting, phase=4, read_only=True)
     # Its result as served is then built and kept, so it opens at once (ticket #168), once it is calculated.
     _submit_workspace_job(task_repository, _keep_saved_scoring_result, task_repository, filter_id, phase=5, read_only=True,
@@ -22667,6 +22824,14 @@ def _log_saved_scoring_recalculation(task_repository: Repository, filter_id: int
 def _keep_saved_scoring_result(task_repository: Repository, filter_id: int) -> None:
     """Build and keep the result of a Saved Scoring as served once its calculation ended (a background job), so it
     opens at once."""
+    if task_workers_enabled():
+        # (Building its views is heavy: in a worker process, ticket #244. One not kept is built when it is opened.)
+        try:
+            _run_in_task_worker(task_repository, 'saved_scoring.keep_result', {
+                'db_path': str(task_repository.db_path.resolve()), 'filter_id': int(filter_id)})
+        except TaskWorkerError:
+            pass
+        return
     queued, unavailable = refresh_saved_scoring(task_repository, filter_id, 'system')
     if queued:  # (Its CDRs or methodology changed meanwhile: it is calculated again, then kept.)
         _queue_saved_scoring_calculation(task_repository, filter_id)
@@ -22690,7 +22855,8 @@ def _add_jobs_ahead(task_repository: Repository, saved_scoring: dict[str, Any]) 
         return
     filter_id = int(saved_scoring['id'])
     saved_scoring['jobs_ahead'] = _dataset_processing_executor(task_repository).jobs_ahead(
-        lambda callback, args: callback is calculate_saved_scoring and len(args) > 1 and int(args[1]) == filter_id)
+        lambda callback, args: callback in (calculate_saved_scoring, _calculate_saved_scoring_job) and len(args) > 1
+        and int(args[1]) == filter_id)
 
 
 @app.get('/api/scoring/saved-scorings/{filter_id}')
@@ -22795,6 +22961,13 @@ def _recalculate_saved_scoring(task_repository: Repository, filter_id: int) -> b
 
 
 _saved_scorings_module.RECALCULATION_QUEUE = _recalculate_saved_scoring
+_saved_scorings_module.CORE_NODES_REFRESH = _refresh_core_nodes_job
+import src.modules.scoring.scoring_impact as _scoring_impact_module  # noqa: E402
+import src.modules.scoring.scoring_route_comparison as _route_comparison_module  # noqa: E402
+
+_route_comparison_module.CALCULATE = _calculate_route_job
+_scoring_impact_module.CALCULATE = _calculate_impact_job
+_saved_scorings_module.CALCULATION_CALLBACKS.add(_calculate_saved_scoring_job)
 
 
 @app.get('/api/scoring/saved-scorings/{filter_id}/core-nodes')

@@ -10,6 +10,7 @@
 #### 🌟 New Features:
 
 #### 🚀 Enhancements:
+- **Heavy calculations in worker processes:** the Saved Scoring calculations, their results as served, the GAP by Core Node, the Route Comparison and the Methodology Impact run in worker processes of their own instead of the web server, so the pages of every user answer at once while they run; the calculations a restart interrupted are calculated again in the background when the workspace opens ([ticket #244](https://108.132.147.165:8443/tickets/244)).
 
 #### 🐛 Bug fixes:
 

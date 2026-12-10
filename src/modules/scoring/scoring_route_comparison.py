@@ -486,6 +486,10 @@ def _stretches(cells: pd.DataFrame, cell_km: float) -> list[dict[str, Any]]:
     return stretches
 
 
+# How a queued comparison is calculated (calculate_route), where the application runs it in a worker process (ticket #244).
+CALCULATE: Callable[..., dict[str, Any]] | None = None
+
+
 def calculate_route(repository: Any, prepared: dict[str, Any], report: Callable[[int, str], None] | None = None) -> dict[str, Any]:
     """The comparison of a prepared selection."""
     progress = report or (lambda _value, _message: None)
@@ -569,7 +573,7 @@ def run_route(repository: Any, prepared: dict[str, Any], username: str) -> None:
                 job.update(status='processing', progress=int(progress), message=message)
     try:
         update(2, 'Starting')
-        route = calculate_route(repository, prepared, update)
+        route = (CALCULATE or calculate_route)(repository, prepared, update)
         scoring_cache.write(repository, CACHE_KIND, prepared['key'], route)
     except Exception as exc:  # The section shows why, and the user can try again.
         with _guard:

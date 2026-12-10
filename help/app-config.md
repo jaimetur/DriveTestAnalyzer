@@ -43,6 +43,8 @@ Open **Config → Application Config** (`/application-config`).
   - **Calculations** (Saved Scorings, Points Lost Maps, GAP by Core Node, Route Comparison, Methodology Impact): never wait for the changes to the CDRs nor for each other, only for a free task. A calculation whose CDRs change meanwhile is calculated again with them.
   - **What a user waits for** (a Saved Scoring opened or calculated, a Route Comparison, a Methodology Impact, a GAP by Core Node asked for): starts at once, on tasks kept for the users beside this limit (2 to 4, the CPUs left).
   - **No endless waits:** a calculation waiting for 5 minutes goes before newer ones, and a change to the CDRs always gets one of these tasks.
+  - **Worker processes:** the heavy calculations (Saved Scorings, their results as served, GAP by Core Node, Route Comparison, Methodology Impact) run in worker processes of their own, so the pages answer at once while they run. Each worker takes about 250 MB; one stays ready and the others end after 15 minutes without work.
+  - **Restarts:** the Saved Scoring calculations a restart interrupted are calculated again in the background when the workspace opens.
   - The effective limit reserves one logical CPU for interactive requests (with 8 CPUs, up to 7 tasks).
 - **Public address of the server** (`https://name[:port]`, without a path): the address of the links that **Copy link** gives for the presentations and of their previews (see [Product Presentations](presentations.md)), and of the links of the emails of the tool, whatever address each user opened the application with.
   - Give the name of the server rather than its IP: WhatsApp on Android opens no link with an IP.

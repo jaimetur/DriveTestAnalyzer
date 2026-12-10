@@ -494,3 +494,26 @@ def test_the_tab_is_in_the_page_and_the_menu(workspace):
     assert "'points', 'nodes', 'impact']" in script and "'scoring-results-methodology-impact': 'impact'" in script
     config = workspace['client'].get('/workspace-config').text
     assert 'name="exportable:impact:kpis"' in config and 'Methodology Impact' in config
+
+
+def test_a_methodology_impact_calculated_in_a_worker_process_is_the_same(workspace):
+    """Ticket #244: the comparisons run in worker processes of their own (src.task_worker), reporting their steps."""
+    import json
+    from pathlib import Path
+
+    from src.modules.core.task_processes import TaskProcessPool, json_value, worker_command
+    repository, filter_id = workspace['repository'], workspace['filter_id']
+    saved_scoring = saved_scorings.get_saved_scoring(repository, filter_id, include_internal_snapshot=True)
+    prepared = scoring_impact.prepare_impact(repository, saved_scoring, {'mode': 'campaigns', 'campaign_a': '2026-Q2', 'campaign_b': '2026-Q3'})
+    here = json.loads(json.dumps(scoring_impact.calculate_impact(repository, prepared), default=json_value))
+    steps = []
+    workers = TaskProcessPool(lambda: worker_command(repository.global_db_path, repository.workspace_registry_db_path),
+                              Path(__file__).resolve().parents[2], keep_warm=0)
+    workers.start()
+    try:
+        apart = workers.run('scoring.methodology_impact', {'db_path': str(Path(repository.db_path).resolve()), 'prepared': prepared},
+                            on_progress=lambda progress, message: steps.append((progress, message))).value
+    finally:
+        workers.shutdown()
+    assert apart == here
+    assert steps and steps[-1][0] >= steps[0][0]

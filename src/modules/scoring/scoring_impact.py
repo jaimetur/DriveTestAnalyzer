@@ -844,6 +844,10 @@ def _draw_maps(repository: Any, prepared: dict[str, Any], report: Callable[[str]
     return documents[0], documents[1]
 
 
+# How a queued comparison is calculated (calculate_impact), where the application runs it in a worker process (ticket #244).
+CALCULATE: Callable[..., dict[str, Any]] | None = None
+
+
 def calculate_impact(repository: Any, prepared: dict[str, Any], progress: Callable[[int, str], None] | None = None) -> dict[str, Any]:
     """Score the tests with both methodologies and build the panels of each scoring they have. The maps go in ``maps`` (run_impact
     keeps them apart, they are read by area)."""
@@ -997,7 +1001,7 @@ def run_impact(repository: Any, prepared: dict[str, Any], username: str) -> None
                 job.update(status='processing', progress=int(progress), message=message)
     try:
         update(2, 'Starting')
-        impact = calculate_impact(repository, prepared, update)
+        impact = (CALCULATE or calculate_impact)(repository, prepared, update)
         maps = impact.pop('maps', None)
         if maps is not None:
             scoring_cache.write(repository, MAPS_CACHE_KIND, prepared['key'], maps)
