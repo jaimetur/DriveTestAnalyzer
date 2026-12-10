@@ -1508,7 +1508,22 @@ def _columnar_auto_field_update(
         checkpoint()
     if row_progress:
         row_progress(1, 2)
-    if not cdr_store.change_copy_columns(task_repository, dataset_id, values, drop):
+    # The fields go into the side file of the Auto-calculated Fields of the CDR (ticket #244): only it is written, never
+    # the parts of the copy (912 columns of a Data CDR, about 24 minutes before). Those of its fields still to be in it
+    # as they are, kept; a field the copy holds from before is read from the side file once it is there.
+    kind = source.removeprefix('cdr-')
+    worked_keys = {normalize(item.name) for item in worked_out}
+    in_side = cdr_store.side_fields(task_repository.db_path, kind, dataset_id, cdr_store.AUTO_FIELDS_SOURCE)
+    keep = [field for field in in_side if normalize(field) in kept and normalize(field) not in worked_keys]
+    if worked_out or sorted(keep) != sorted(in_side):
+        if not cdr_store.write_side_fields(task_repository, dataset_id, cdr_store.AUTO_FIELDS_SOURCE, None,
+                                           values=values, keep=keep, changes_rows=True,
+                                           should_stop=lambda: APP_SHUTTING_DOWN.is_set()):
+            return False
+    # Only a field the copy itself holds from before, now gone or spelled otherwise, rewrites it (once).
+    in_copy = set(cdr_store.copy_columns(task_repository.db_path, kind, dataset_id))
+    drop = [column for column in drop if column in in_copy]
+    if drop and not cdr_store.change_copy_columns(task_repository, dataset_id, None, drop):
         return False
     if row_progress:
         row_progress(2, 2)

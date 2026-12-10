@@ -152,6 +152,27 @@ def side_columns_of(folder: Path) -> dict[str, tuple[str, str]]:
     return found
 
 
+# The side file of the Auto-calculated Fields of a CDR (see write_side_fields): a change of a field rewrites only it,
+# never the parts of the copy, which hold hundreds of other columns.
+AUTO_FIELDS_SOURCE = 'auto-fields'
+
+
+def side_fields(database_path: Any, kind: str, dataset_id: int, source: str) -> list[str]:
+    """The fields ``source`` keeps in the side file of a CDR."""
+    folder = side_folder(store_root(database_path), kind, dataset_id)
+    try:
+        index = json.loads((folder / SIDE_INDEX).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return []
+    return [str(item[0]) for item in (index.get(source) or {}).get('columns') or []]
+
+
+def copy_columns(database_path: Any, kind: str, dataset_id: int) -> list[str]:
+    """The columns the files of the copy of a CDR hold (without the fields of its side files)."""
+    manifest = read_raw_manifest(manifest_file(store_root(database_path), kind, dataset_id)) or {}
+    return [str(item[0]) for item in manifest.get('columns') or []]
+
+
 def side_stamp(root: Path, kind: str, dataset_id: int) -> str:
     """What the side files of a CDR are now (for what keeps values read from it)."""
     index = side_folder(root, kind, dataset_id) / SIDE_INDEX
@@ -1383,13 +1404,16 @@ def change_copy_columns(repository: Any, dataset_id: int, values: pd.DataFrame |
 
 def write_side_fields(repository: Any, dataset_id: int, source: str,
                       keyed: tuple[str, str, str, list[str]] | None, numeric: Any = (),
-                      should_stop: Callable[[], bool] = lambda: False) -> bool:
+                      should_stop: Callable[[], bool] = lambda: False, *, values: pd.DataFrame | None = None,
+                      keep: Any = (), changes_rows: bool = False) -> bool:
     """Write the fields ``source`` adds to the tests of a CDR in its side file (see side files), never in its copy:
     ``keyed`` as in change_copy_columns (``(sql, column, key, fields)``: the ``fields`` of the DuckDB query ``sql`` for
     each row whose ``column`` has its ``key``, in lower case; ``KEYS_TOKEN`` in ``sql`` stands for the keys of the copy),
-    or None to remove its fields. Only the rows with values are kept; its table takes or loses the columns (ALTER TABLE)
-    so every reader lists them. The copy, its revision and its version do not change. Returns whether it did (not for a
-    CDR whose table holds its rows, nor when it stopped)."""
+    or ``values`` (ROWID and one column per field, as in change_copy_columns) beside the fields of its side file to
+    ``keep`` as they are; neither removes its fields. Only the rows with values are kept; its table takes or loses the
+    columns (ALTER TABLE) so every reader lists them. The copy does not change; its revision and its version neither,
+    unless the fields count as a change of its rows (``changes_rows``: what reads the CDR reads it again, as after
+    change_copy_columns). Returns whether it did (not for a CDR whose table holds its rows, nor when it stopped)."""
     dataset_id = int(dataset_id)
     key = (_workspace_key(repository.db_path), dataset_id)
     lock = _table_lock(key[0], key[1])
@@ -1397,11 +1421,12 @@ def write_side_fields(repository: Any, dataset_id: int, source: str,
     with lock:
         if _held(key[0], key[1]):
             return False
-        return _write_side_fields(repository, dataset_id, source, keyed, numeric, should_stop)
+        return _write_side_fields(repository, dataset_id, source, keyed, numeric, should_stop, values, list(keep), changes_rows)
 
 
 def _write_side_fields(repository: Any, dataset_id: int, source: str, keyed: tuple[str, str, str, list[str]] | None,
-                       numeric: Any, should_stop: Callable[[], bool]) -> bool:
+                       numeric: Any, should_stop: Callable[[], bool], values: pd.DataFrame | None = None,
+                       keep: list[str] | None = None, changes_rows: bool = False) -> bool:
     import duckdb
 
     database_path = repository.db_path
@@ -1449,6 +1474,42 @@ def _write_side_fields(repository: Any, dataset_id: int, source: str, keyed: tup
         finally:
             duck.close()
             shutil.rmtree(spill, ignore_errors=True)
+    if keyed is None and (values is not None or keep):
+        # The fields to keep from its side file as they are, and the new values of the others, by row id.
+        keep = [str(field) for field in keep or [] if str(field) in before]
+        written = [str(column) for column in values.columns if column != ROWID] if values is not None else []
+        fields = keep + [field for field in written if field not in keep]
+    if keyed is None and (values is not None or keep) and not fields:
+        # (Nothing left to write: its fields go.)
+        values, keep = None, []
+    if keyed is None and (values is not None or keep):
+        if any(field.casefold() in {ROWID, DATASET_ID, NR_MODE} for field in fields):
+            raise ValueError('A field of a side file cannot be named like the columns the copy adds.')
+        parts = f'read_parquet({_sql_text(cdr_parts(root, cdr["kind"], dataset_id))})'
+        joins, selected = '', [f'p.{quote(ROWID)}', f'p.{quote(DATASET_ID)}']
+        if keep:
+            joins += f' LEFT JOIN read_parquet({_sql_text(file)}) o ON o.{quote(ROWID)} = p.{quote(ROWID)}'
+            selected += [f'o.{quote(field)}' for field in keep]
+        if written:
+            joins += f' LEFT JOIN side_values v ON v.{quote(ROWID)} = p.{quote(ROWID)}'
+            selected += [f'CAST(v.{quote(field)} AS {"DOUBLE" if field in numeric else "VARCHAR"}) AS {quote(field)}'
+                         for field in written if field not in keep]
+        some_value = ' OR '.join(f'{quote(field)} IS NOT NULL' for field in fields)
+        spill = folder / f'.{source}.{os.getpid()}.spill'
+        duck = duckdb.connect(config={'memory_limit': '2GB', 'threads': 2, 'temp_directory': str(spill)})
+        try:
+            if written:
+                duck.register('side_values', values.assign(**{ROWID: values[ROWID].astype('int64')}))
+            duck.execute(f'COPY (SELECT * FROM (SELECT {", ".join(selected)} FROM {parts} p{joins}) WHERE {some_value} '
+                         f'ORDER BY {quote(ROWID)}) TO {_sql_text(temporary)} (FORMAT parquet, COMPRESSION zstd)')
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
+        finally:
+            duck.close()
+            shutil.rmtree(spill, ignore_errors=True)
+        keyed = ('', '', '', fields)
+        numeric = numeric | {field for field in keep if dict((index.get(source) or {}).get('columns') or []).get(field) == 'DOUBLE'}
     if should_stop():
         temporary.unlink(missing_ok=True)
         return False
@@ -1480,6 +1541,17 @@ def _write_side_fields(repository: Any, dataset_id: int, source: str, keyed: tup
                 file.unlink(missing_ok=True)
                 index.pop(source, None)
             _write_json(folder / SIDE_INDEX, index)
+            if changes_rows:
+                # As a change of its rows: what reads the CDR reads it again (its version and revision go up).
+                ensure_versions_table(connection)
+                connection.execute(f'INSERT INTO {VERSIONS_TABLE} (dataset_id, version) VALUES (?, 1) '
+                                   'ON CONFLICT(dataset_id) DO UPDATE SET version = version + 1', (dataset_id,))
+                side_only = set(side_columns_of(folder)) - stored
+                table_columns = [column for column in _table_columns(connection, dataset_id) if column not in side_only]
+                current = revision(_ready_cdrs(connection, ready_only=False).get(dataset_id) or cdr, table_columns,
+                                   _versions(connection).get(dataset_id, 0))
+                _write_json(manifest_file(root, cdr['kind'], dataset_id), {
+                    **manifest, 'revision': current, 'written_at': datetime.now(timezone.utc).isoformat(timespec='seconds')})
     finally:
         copies.release()
         temporary.unlink(missing_ok=True)

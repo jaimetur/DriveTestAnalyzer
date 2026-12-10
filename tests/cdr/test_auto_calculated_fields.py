@@ -508,3 +508,48 @@ def test_fields_worked_out_in_a_worker_process_are_those_worked_out_here(client,
     assert on_apart[names].astype(object).where(on_apart[names].notna(), None).values.tolist() == \
         on_here[names].astype(object).where(on_here[names].notna(), None).values.tolist()
     assert on_apart['NR_Mode_from_RAT'].tolist() == EXPECTED
+
+
+def test_the_fields_of_a_cdr_whose_copy_is_its_only_store_go_into_their_side_file_never_rewriting_the_copy(
+        client, tmp_path, monkeypatch) -> None:
+    """Ticket #244: a change of the Auto-calculated Fields rewrote every part of the copy (912 columns of a Data CDR,
+    about 24 minutes); their side file is written instead, and what reads the CDR reads it again (its version)."""
+    from src.modules.cdr import cdr_store
+
+    login(client)
+    monkeypatch.setattr(cdr_store, 'free_space', lambda path: 1024 ** 4)
+    rows = pd.DataFrame({'Operator': ['EE'] * len(RATS), 'RAT': RATS, 'Call_Status': ['Completed', 'Dropped'] * 5 + ['Failed'],
+                         'Call_Setup_Time': [1.5, 2, None, 4, 5, 6, 7, 8, 9, 10, 11]})
+    voice = _only_copy(tmp_path, 'voice.csv', 'voice', rows)
+    database = core.repository.db_path
+    root = cdr_store.store_root(database)
+    parts = sorted(cdr_store.cdr_folder(root, 'voice', voice).glob('*.parquet'))
+    stamps = [(part, part.stat().st_ino, part.stat().st_mtime_ns) for part in parts]
+
+    def version() -> int:
+        with core.repository.connection() as connection:
+            return cdr_store._versions(connection).get(voice, 0)
+
+    shipped = json.loads((Path(core.PROJECT_ROOT) / 'assets' / 'autocalculated-fields' / 'default-autocalculated-fields.json').read_text())
+    current = parse_calculated_dimensions(shipped)
+    previous = parse_calculated_dimensions([item for item in shipped if item['name'] in ('Call_Family', 'Test_Family')])
+    before = version()
+    assert core._incremental_auto_field_table_update(core.repository, f'dataset_rows_{voice}', 'cdr-voice', previous, current, {})
+    in_side = cdr_store.side_fields(database, 'voice', voice, cdr_store.AUTO_FIELDS_SOURCE)
+    assert {'RAT_Group', 'NR_Mode_from_RAT'} <= set(in_side)
+    assert not {'RAT_Group', 'NR_Mode_from_RAT'} & set(cdr_store.copy_columns(database, 'voice', voice))
+    # The parts of the copy are the same files, untouched; the CDR changed for what reads it, and its copy is up to date.
+    assert [(part, part.stat().st_ino, part.stat().st_mtime_ns) for part in parts] == stamps
+    assert version() == before + 1 and cdr_store.fresh_copies(database, [voice]) == {voice}
+    assert cdr_store.read_cdr(database, 'voice', voice, ['NR_Mode_from_RAT'])['NR_Mode_from_RAT'].tolist() == EXPECTED
+    assert core.repository.load_dataset_rows(voice, ['NR_Mode_from_RAT'], {})['NR_Mode_from_RAT'].tolist() == EXPECTED
+
+    # A field that leaves goes from the side file alone; the others keep their values.
+    without = parse_calculated_dimensions([item for item in shipped if item['name'] != 'RAT_Group'])
+    assert core._incremental_auto_field_table_update(core.repository, f'dataset_rows_{voice}', 'cdr-voice', current, without, {})
+    assert 'RAT_Group' not in cdr_store.side_fields(database, 'voice', voice, cdr_store.AUTO_FIELDS_SOURCE)
+    assert 'RAT_Group' not in core.repository.list_dataset_row_columns(voice)
+    assert [(part, part.stat().st_ino, part.stat().st_mtime_ns) for part in parts] == stamps
+    assert cdr_store.read_cdr(database, 'voice', voice, ['NR_Mode_from_RAT'])['NR_Mode_from_RAT'].tolist() == EXPECTED
+    assert cdr_store.read_cdr(database, 'voice', voice, ['Call_Setup_Time'])['Call_Setup_Time'].tolist()[:2] == [1.5, 2.0]
+    assert cdr_store.fresh_copies(database, [voice]) == {voice}
