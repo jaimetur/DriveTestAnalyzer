@@ -29,7 +29,7 @@ def test_the_control_state_moves_to_postgresql_once_and_the_packages_keep_their_
     seen: dict = {}
     try:
         # (Each phase in a process of its own: the installation starts again between them.)
-        for phase in ('sqlite', 'postgresql', 'restart'):
+        for phase in ('sqlite', 'failed_move', 'postgresql', 'restart'):
             finished = subprocess.run([sys.executable, str(Path(__file__).parents[1] / 'support' / 'control_store_flow.py'),
                                        phase, storage], capture_output=True, text=True, timeout=300, env=environment,
                                       cwd=str(Path(__file__).parents[2]))
@@ -40,6 +40,7 @@ def test_the_control_state_moves_to_postgresql_once_and_the_packages_keep_their_
         with psycopg.connect(DATABASE_URL, autocommit=True) as connection:
             connection.execute(f'DROP SCHEMA IF EXISTS {schema} CASCADE')
     assert seen['startup_without_postgresql'] and seen['existing_account_moved']
+    assert seen['failed_move_kept_sqlite'] and seen['failed_move_login'] == 303 and seen['failed_move_recorded']
     assert seen['marker'] and seen['active'] and seen['in_postgresql'] and seen['moved']
     assert seen['users_in_postgresql'] >= 1 and seen['login'] == 303
     assert seen['created_case_insensitive'] and seen['sqlite_left_as_it_was']

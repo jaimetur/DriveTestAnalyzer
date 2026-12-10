@@ -3730,10 +3730,25 @@ async def lifespan(_: FastAPI):
     # With PostgreSQL, the control state (users, access, Ticket Center, settings) moves there once, checked table by
     # table, before anything reads it (see control_store); application.db stays as the copy of that moment.
     from src.modules.core import control_store as _control_store
+    _control_moved = _control_move_failed = None
     if not mirror_of():
-        _control_moved = _control_store.move_from_sqlite(repository.global_db_path)
-    else:
-        _control_moved = None
+        try:
+            _control_moved = _control_store.move_from_sqlite(repository.global_db_path)
+        except Exception as exc:  # noqa: BLE001 - nothing was moved (one transaction): the application goes on with SQLite
+            logger.exception('The control state could not be moved to PostgreSQL; it stays in application.db.')
+            _control_move_failed = f'{type(exc).__name__}: {exc}'[:500]
+    if _control_moved or _control_move_failed:
+        # (Tables, rows and seconds of the move, or why it failed, never their content: recorded once the active workspace
+        # is open, in a thread of its own so that nothing waits for it.)
+        _control_event = ('control_state_moved', _control_moved) if _control_moved else ('control_state_move_failed', {'error': _control_move_failed})
+
+        def _record_control_move() -> None:
+            STARTUP_READY.wait(600)
+            try:
+                repository.add_log('system', _control_event[0], json.dumps(_control_event[1], default=str))
+            except Exception:  # noqa: BLE001 - only the App Event is lost; the server log has the move
+                logger.exception('The move of the control state could not be recorded in App Events.')
+        Thread(target=_record_control_move, name='control-state-move-event', daemon=True).start()
     stored_runtime_configuration = runtime_configuration()
     if stored_runtime_configuration['configured']:
         apply_runtime_configuration(stored_runtime_configuration)

@@ -46,6 +46,22 @@ if phase == 'sqlite':
         wait_ready()
         core.repository.create_user('EUSER66', 'a-long-test-password-66', 'user')
         seen['startup_without_postgresql'] = not control_store.marker_path(core.repository.global_db_path).is_file()
+elif phase == 'failed_move':
+    # The move fails half way (PostgreSQL answering an error): nothing is left in PostgreSQL and the installation goes
+    # on with application.db, saying so in App Events.
+    def broken_copy(*args, **kwargs):
+        raise RuntimeError('copy failed on purpose')
+    control_store._copy_tables = broken_copy
+    with TestClient(core.app) as client:
+        wait_ready()
+        seen['failed_move_kept_sqlite'] = (not control_store.marker_path(core.repository.global_db_path).is_file()
+                                           and not control_store.active() and core.repository.get_user('euser66') is not None)
+        seen['failed_move_login'] = client.post('/login', data={'username': 'admin', 'password': 'admin123'},
+                                                follow_redirects=False).status_code
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and not any(row['action'] == 'control_state_move_failed' for row in core.repository.list_logs(limit=50)):
+            time.sleep(0.2)
+        seen['failed_move_recorded'] = any(row['action'] == 'control_state_move_failed' for row in core.repository.list_logs(limit=50))
 elif phase == 'postgresql':
     # The same installation started with PostgreSQL: the state moves there.
     with TestClient(core.app) as client:
