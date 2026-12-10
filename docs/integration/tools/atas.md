@@ -1,0 +1,84 @@
+# ATAS: integration with DT Analyzer
+
+**Contract:** Integration API v1 (`/api/v1/integration/openapi.json`, reference at `/api/v1/integration/docs`). **Status:** draft for the ATAS owner; the files of the hand-offs are proposals to agree, not produced yet (the **Send to <tool>** actions of DT Analyzer come with them); the calls, envelope and security are those of the contract.
+
+- **ATAS:** differentiator KPIs analysis.
+- **Role in the pipeline:** ATAS receives the GAPs of the scoring against the reference operator and the KPIs behind them, finds the RAN cause and hands a defined RAN RCA to Golden Cluster through its own interface; low-level RAN questions go to SPECTRE.
+- **Its work comes from:** **Scoring & GAP Analysis** and **Network Insights** (Send to ATAS), or an ETNA forward.
+
+## Your client
+
+- **Registered by** a super-admin of DT Analyzer in **Admin → Integration API**: tool `atas`, Client ID, the workspaces it may read, webhook address, sign-in addresses, case address (`…/{handoff_id}`) and back-channel logout address.
+- **Secrets:** the client secret and the webhook secret are shown **once**, at registration and at **New Secret**. Keep them in the configuration of ATAS.
+- **Token for the back end:** `POST /oauth/token` with `grant_type=client_credentials`, Client ID and secret (HTTP Basic or form). The answer is an RS256 JWT valid 1 hour, with the scopes `integration:read` and `integration:write`.
+- **Base:** every call goes to the DT Analyzer portal, under `/api/v1/integration`. ATAS never calls a workspace node.
+
+## Sign-in of your users
+
+- ATAS signs its users in with DT Analyzer (OpenID Connect, authorization code with PKCE): see **What each tool exposes → Sign-in return** in the Integration API chapter.
+- The ID token says who the user is and, in the `tools` claim, the tools they may use.
+
+## What ATAS reads
+
+- `GET /handoffs?status=ready`: its queue, oldest first, paged with `cursor` (only the hand-offs for `atas`).
+- `GET /handoffs/{id}`: the envelope (`scope`, `problem_type`, `files`, `case_url`, `expires_at`).
+- `GET /handoffs/{id}/files/kpis.parquet`: 302 to a signed link valid 24 hours.
+- `GET /handoffs/{id}/files/gaps.parquet`: 302 to a signed link valid 24 hours.
+- `GET /handoffs/{id}/files/tests.parquet`: 302 to a signed link valid 24 hours.
+- `GET /catalog`: the workspaces it may read, with their campaigns and operator codes (`regions` and `clusters` are in the model, still empty).
+
+## What ATAS sends
+
+- `POST /handoffs/{id}/claim` (`Idempotency-Key`), with `analyst` when the back end claims it for a person. A second claim gets 409.
+- `POST /handoffs/{id}/outcome` (`Idempotency-Key`), its `verdict`:
+  - `rca_defined`: RAN root cause and action: `root_cause` and `golden_cluster_ref` of the case handed to Golden Cluster.
+  - `forward`: `forward_to: "etna"` (E2E) or `forward_to: "spectre"` if SPECTRE joins the hub.
+  - `inconclusive`: with `request_adhoc` when a new drive test is needed.
+
+## The files it reads
+
+| File | Fields |
+|---|---|
+| `kpis.parquet` | Campaign, Operator (code), reference operator, KPI, value, reference value, GAP, Region, Cluster. |
+| `gaps.parquet` | Region, Cluster or area, points lost and the KPIs that explain them. |
+| `tests.parquet` | The `JOIN_ID` of the tests behind each KPI value. |
+
+## What ATAS exposes
+
+- **Sign-in return** (`/callback`, registered as a sign-in address): checks `state`, exchanges the code with the PKCE verifier and validates the ID token (keys at `/oauth/jwks`, `iss`, `aud` = your Client ID, `exp`, `nonce`).
+- **Webhook receiver** (the webhook address): `handoff.created`, `handoff.updated`, `handoff.cancelled`.
+  - Verify `X-DTA-Signature` = HMAC-SHA256 with the webhook secret over `<X-DTA-Timestamp>.<raw body>`, in constant time; refuse a timestamp older than 5 minutes.
+  - Answer 2xx within 10 seconds, then GET the hand-off. Any other answer is sent again, at most 10 minutes apart, until delivered.
+  - The same `X-DTA-Delivery` may arrive twice: ignore one already handled.
+  - Without a webhook address, poll `GET /events?after=<cursor>`.
+- **Case address** (`…/cases/{handoff_id}`): opens the case of a hand-off; DT Analyzer shows it as **Open in ATAS**. Without a session, sign the user in and come back; 403 when they have no access, 404 for an unknown id.
+- **Sign-out notification** (back-channel logout address): DT Analyzer sends a `logout_token` when the user signs out or is deactivated or deleted; end their sessions.
+
+## Worked example
+
+```bash
+# 1. Token for the back end
+TOKEN=$(curl -s -u "$CLIENT_ID:$CLIENT_SECRET" -d grant_type=client_credentials \
+  https://dt-analyzer.example/oauth/token | jq -r .access_token)
+API=https://dt-analyzer.example/api/v1/integration
+
+# 2. The queue, then one hand-off
+curl -s -H "Authorization: Bearer $TOKEN" "$API/handoffs?status=ready"
+curl -s -H "Authorization: Bearer $TOKEN" "$API/handoffs/$ID"
+
+# 3. Claim it and take its files
+curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: $(uuidgen)" \
+  -H 'Content-Type: application/json' -d '{"analyst": "EUSER02"}' "$API/handoffs/$ID/claim"
+curl -sL -H "Authorization: Bearer $TOKEN" -o kpis.parquet "$API/handoffs/$ID/files/kpis.parquet"
+
+# 4. Close its part
+curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: $(uuidgen)" \
+  -H 'Content-Type: application/json' -d '{"verdict": "rca_defined", "root_cause": {"domain": "RAN", "category": "Coverage", "cause": "Overshooting cell"},
+     "golden_cluster_ref": "GC-2026-118"}' "$API/handoffs/$ID/outcome"
+```
+
+## Open points with the owner
+
+- Which differentiator KPIs ATAS analyses.
+- Whether it needs the scoring methodology or only the values per operator.
+- Whether ATAS → SPECTRE stays a direct interface or goes through DT Analyzer.

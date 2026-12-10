@@ -8,6 +8,7 @@ DT Analyzer is the common platform of the active testing tools: it signs them in
 - **Contract:** `/api/v1/integration/openapi.json`. It is generated from the code, and a copy is kept in `docs/integration/openapi-v1.json`.
 - **Reference:** `/api/v1/integration/docs` (try the calls with **Authorize**) and `/api/v1/integration/redoc`. Every call, field, error and webhook is there, with examples.
 - **Version:** v1 only ever gains fields. A change that breaks a tool would be a v2.
+- **Guides per tool:** drafts to agree with each owner (GenBox, ETNA, ATAS, SPECTRE, AURA), with the files proposed for each, in `docs/integration/tools/` of the repository.
 
 ## Clients and tokens
 
@@ -46,7 +47,7 @@ DT Analyzer is the identity provider of the tools (OpenID Connect): its users si
   - `sub` and `preferred_username` (the username);
   - `name`, `email`, `dta_role`;
   - `workspaces` (those the user may open);
-  - `tools` (the tools with an active client).
+  - `tools`: until there is Tool access per user, every active user gets every tool with an active client.
 - **Scopes:** `openid`, `profile` and `email`, plus `integration:read` and `integration:write` when the client has them.
 - **`/oauth/userinfo`:** the same claims for an access token of a user.
 - **`/oauth/logout`:** signs the user out of DT Analyzer and of every tool (their refresh tokens stop working, and each tool with a sign-out notification address is told), then returns to `post_logout_redirect_uri` when it is a sign-in address of `client_id`.
@@ -149,7 +150,7 @@ def is_from_dt_analyzer(headers: dict, body: bytes, webhook_secret: str) -> bool
 
 ## Rules of every call
 
-- **Idempotency:** POST and PUT take an `Idempotency-Key`. The same key with the same request gets the first answer again; with another request, 409. Keys are kept 2 days.
+- **Idempotency:** POST takes an `Idempotency-Key`. The same key with the same request gets the first answer again; with another request, 409. Keys are kept 2 days. A PUT of a file is safe to repeat through `Upload-Offset`.
 - **Errors:** RFC 9457 problems (`application/problem+json` with `title`, `status`, `detail`).
 - **Limits:** 600 calls a minute per caller. Above that, 429 with `Retry-After`.
 - **App Events:** every call that changes something, every token issued and every webhook that fails is recorded, never with a secret.

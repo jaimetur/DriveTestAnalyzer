@@ -57,8 +57,8 @@ oauth2 = OAuth2(
                 'A user inside a tool: authorization code with PKCE (S256). Tokens are RS256 JWTs valid 1 hour; '
                 'their keys are at /oauth/jwks.')
 session_cookie = APIKeyCookie(name=SESSION_COOKIE_NAME, scheme_name='DTASession', auto_error=False,
-                              description='The session of a user signed in to DT Analyzer (its own pages). Admins and '
-                                          'super-admins may write.')
+                              description=f'The session cookie of DT Analyzer itself ({SESSION_COOKIE_NAME} is its name): a '
+                                          'user signed in to its pages. Admins and super-admins may write. Tools use OAuth2.')
 
 
 def _problem(description: str, headers: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -632,7 +632,9 @@ seconds while there are events, one request per event, in order.
   (at most 10 minutes apart) until delivered; GET /events always has them.
 - **Then:** read the hand-off with GET /api/v1/integration/handoffs/{id}."""
 
-_RECEIVED = {200: {'description': 'Received (any 2xx, within 10 seconds).'}}
+_RECEIVED = {200: {'description': 'Received (any 2xx, within 10 seconds).'},
+             'default': {'description': 'Any other answer, or none within 10 seconds: the event is sent again, at most 10 '
+                                        'minutes apart, until delivered.'}}
 
 
 def _event_header() -> Any:
@@ -685,7 +687,7 @@ signs them and their users in, and hands them the work.
 - **Sign-in:** the back end of a tool with OAuth 2.0 client credentials; its users with OpenID Connect (authorization
   code with PKCE), with no password of the tool. Tokens are RS256 JWTs checked with `/oauth/jwks`.
 - **Events:** signed webhooks (see Webhooks) or `GET /events`.
-- **Rules:** POST and PUT take an `Idempotency-Key`; errors are RFC 9457 problems (`application/problem+json`);
+- **Rules:** POST takes an `Idempotency-Key` (an upload is resumed with `Upload-Offset`); errors are RFC 9457 problems (`application/problem+json`);
   600 calls a minute per caller (429 + `Retry-After`); v1 only ever gains fields.
 
 The guide of each tool (what it reads, sends and exposes) is the chapter
