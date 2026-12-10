@@ -3436,6 +3436,13 @@ def application_idle_seconds() -> float:
 # Idle work gives way to the users who come back (idle_work.give_way); it learns here when they last made a request.
 idle_work.configure(application_idle_seconds, APP_SHUTTING_DOWN.is_set)
 
+# How long a thread running Python keeps the interpreter before another may take it (5 ms by default). SQLite lets it go
+# at every row it reads and then waits that long to take it back while other threads run Python: with a few busy
+# threads, reading 54,000 NQ calls (0.1 s alone) took minutes and the pages of every user waited (2026-12-10). At
+# 0.1 ms the same read takes about a second, and the threads running Python lose almost nothing.
+INTERPRETER_SWITCH_SECONDS = 0.0001
+sys.setswitchinterval(INTERPRETER_SWITCH_SECONDS)
+
 
 def idle_task_loop(stop_event: Event) -> None:
     """Run the idle tasks (see register_idle_task) every half minute while their quiet time has passed."""
