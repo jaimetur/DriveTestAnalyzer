@@ -105,9 +105,24 @@ def test_the_same_scaling_notice_of_every_methodology_is_told_once():
     scaled = 'Scaled to the maximum scoring: Drive - Connecting Roads has no results.'
     assert merged_notices([scaled], [scaled]) == [scaled]
     # A scaling of one methodology only, or a different one, names the methodology and campaigns it concerns.
-    assert merged_notices([scaled], []) == [f'NetCheck 2026 (26-Q2): {scaled}']
-    assert merged_notices([scaled], ['Other scaling.']) == [f'NetCheck 2026 (26-Q2): {scaled}',
-                                                             'NetCheck 2026-Q3 (26-Q3): Other scaling.']
+    assert merged_notices([scaled], []) == [f'Methodology: NetCheck 2026 (26-Q2): {scaled}']
+    assert merged_notices([scaled], ['Other scaling.']) == [f'Methodology: NetCheck 2026 (26-Q2): {scaled}',
+                                                             'Methodology: NetCheck 2026-Q3 (26-Q3): Other scaling.']
+    # The Excluded KPIs of every methodology are told in one notice, naming the campaigns where tests were left out.
+    video = {'kpis': [['K33', 'TikTok success'], ['K34', 'TikTok TTFP']], 'days': 'from 2026-11-11 to 2026-11-22',
+             'destination': 'the other KPIs of VIDEO STREAM'}
+    merged = merge_results([
+        (groups[0], {'scoring': [], 'totals': [], 'campaigns': groups[0]['campaigns'], 'notices': ['Excluded KPIs: …'],
+                     'kpi_exclusion_notes': [{**video, 'campaigns': ['26-Q2']}]}),
+        (groups[1], {'scoring': [], 'totals': [], 'campaigns': groups[1]['campaigns'], 'notices': ['Excluded KPIs: …'],
+                     'kpi_exclusion_notes': [{**video, 'campaigns': ['26-Q3']},
+                                             {'kpis': [['K35', 'TikTok irritating']], 'days': 'on 2026-12-01',
+                                              'destination': '', 'campaigns': ['26-Q3']}]})])
+    assert merged['notices'] == [
+        'Excluded KPIs: the tests of TikTok success (K33) and TikTok TTFP (K34) from 2026-11-11 to 2026-11-22 in 26-Q2 '
+        '(Methodology: NetCheck 2026) and 26-Q3 (Methodology: NetCheck 2026-Q3) are left out, and where none is left '
+        'their points go to the other KPIs of VIDEO STREAM; the tests of TikTok irritating (K35) on 2026-12-01 in 26-Q3 '
+        '(Methodology: NetCheck 2026-Q3) are left out.']
 
 
 def add_campaign_dataset(repository: Repository, name: str, campaign: str, kind: str = 'data') -> int:

@@ -18,6 +18,7 @@ from src.modules.scoring.scoring_vendors import scoring_vendor_group
 from src.modules.scoring import scoring_points_loss as points_loss
 from src.modules.scoring.scoring_kpi_exclusions import (
     EXCLUDED_FLAG, EXCLUDED_TESTS, days_mask, environment_points, exclusion_windows, reweight as reweight_excluded_kpis,
+    notices as exclusion_notices_text,
 )
 from src.modules.scoring.scoring_config import (
     configuration_hash,
@@ -1063,7 +1064,7 @@ def finish_scoring(
     environment scaling. Shared by the calculation from the CDR rows and the one from the Scoring History."""
     metric_by_code = {metric['code']: metric for metric in config['metrics']}
     # The KPIs the Excluded KPIs of the methodology left without tests give their points to the others of their group.
-    exclusion_notices = reweight_excluded_kpis(rows, keys, config)
+    exclusions = reweight_excluded_kpis(rows, keys, config)
     for row in rows:
         if row['value'] is None:
             continue
@@ -1084,7 +1085,7 @@ def finish_scoring(
         row['weighted_points'] = row['score'] * row['max_points']
     totals = _totals(rows, keys, config)
     # Scaling is information, not a coverage problem: it is shown apart from the warnings.
-    notices = [*scaling_warnings(totals), *exclusion_notices]
+    notices = [*scaling_warnings(totals), *exclusion_notices_text(exclusions)]
     if any(not row['complete_coverage'] for row in totals):
         warnings.append(_INCOMPLETE_COVERAGE_WARNING)
     gap = _gap_rows(rows, keys, baseline_operator, baseline_aliases, warnings)
@@ -1093,6 +1094,8 @@ def finish_scoring(
             'points_loss': points_loss_document,
             'totals': totals, 'charts': [dict(row) for row in totals], 'gap': gap,
             'gap_totals': gap_totals, 'warnings': list(dict.fromkeys(warnings)), 'notices': notices,
+            # (What the Excluded KPIs left out, for the notice of a scoring with several methodologies.)
+            'kpi_exclusion_notes': exclusions,
             'environment_scaling': environment_scaling(totals),
             'aggregation_levels': dimensions,
             'aggregation_contract_version': AGGREGATION_CONTRACT_VERSION,
@@ -1168,7 +1171,7 @@ def most_reliable_result(result: dict, baseline_operator: str = 'EE', configurat
                                   if key not in ('excluded_points', 'redistributed_points')}
                                  | {'max_points': context['max_points']})
         # The KPIs left without tests by the Excluded KPIs give their Most Reliable points to the other Reliable KPIs.
-        exclusion_notices = reweight_excluded_kpis(reliable_rows, keys, config)
+        exclusions = reweight_excluded_kpis(reliable_rows, keys, config)
         for row in reliable_rows:
             score = row.get('score')
             row['weighted_points'] = score * row['max_points'] if score is not None else None
@@ -1195,7 +1198,8 @@ def most_reliable_result(result: dict, baseline_operator: str = 'EE', configurat
             'global_kpis': [row for row in result.get('global_kpis') or [] if row.get('kpi_code') in metrics],
             'totals': totals, 'charts': [dict(row) for row in totals], 'gap': gap,
             'gap_totals': _gap_totals(totals, keys, baseline_operator, aliases),
-            'warnings': warnings, 'notices': [*scaling_warnings(totals), *exclusion_notices],
+            'warnings': warnings, 'notices': [*scaling_warnings(totals), *exclusion_notices_text(exclusions)],
+            'kpi_exclusion_notes': exclusions,
             'environment_scaling': environment_scaling(totals),
             'configuration': config, 'configuration_hash': configuration_hash(config),
             'scoring_kind': MOST_RELIABLE_SCORING}

@@ -180,3 +180,24 @@ def test_a_kpi_without_any_test_on_its_excluded_days_still_gives_its_points(hist
             assert row['max_points'] == pytest.approx(_overall(before)[key]['max_points'])
             assert row['available_points'] > _overall(before)[key]['available_points']
     assert any('K28' in notice and 'its points go to' in notice for notice in after['notices'])
+
+
+@pytest.mark.parametrize('calculate', ['rows', 'history'])
+def test_the_kpis_of_a_rule_share_one_notice_naming_only_the_campaigns_they_left_out(history_repository, calculate):
+    repository, ids, configuration = history_repository
+    excluded = _with_exclusions(configuration, {'kpis': ['K28', 'K29'], 'from': '2026-07-15', 'to': '2026-07-15'})
+    if calculate == 'rows':
+        result = _by_rows(repository, ids, ['Operator', 'Campaign'], excluded, time_split='Daily')
+    else:
+        scoring_history.sync_history(repository)
+        result = scoring_history.calculate_scoring_from_history(repository, ids, ['Operator', 'Campaign'],
+                                                                configuration=excluded, time_split='Daily')
+    campaigns = {row['campaign'] for row in result['scoring']}
+    assert '2026-07-15' in campaigns and len(campaigns) > 1
+    notices = [notice for notice in result['notices'] if notice.startswith('Excluded KPIs')]
+    # One notice for both KPIs, naming the only campaign (day) whose tests were left out.
+    assert len(notices) == 1
+    assert notices[0].startswith('Excluded KPIs: the tests of ')
+    assert '(K28) and ' in notices[0] and '(K29) on 2026-07-15 in 2026-07-15 are left out' in notices[0]
+    assert 'their points go to' in notices[0]
+    assert not any(day in notices[0] for day in campaigns - {'2026-07-15'})

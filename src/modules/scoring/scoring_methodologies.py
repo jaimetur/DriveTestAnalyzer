@@ -196,12 +196,19 @@ def merge_results(parts: list[tuple[dict[str, Any], dict[str, Any]]]) -> dict[st
         (f"{group['profile_name']} ({', '.join(format_campaign(value) or value for value in group['campaigns'])}): {warning}"
          if str(warning).startswith(WARNING_PREFIXES) else warning)
         for group, result in parts for warning in result.get('warnings') or []))
-    # The same scaling in every methodology is told once; a different one names the methodology it concerns.
-    notices = [list(result.get('notices') or []) for _group, result in parts]
+    # The same scaling in every methodology is told once; a different one names the methodology and campaigns it
+    # concerns. The Excluded KPIs of every methodology are told in one notice.
+    from src.modules.scoring.scoring_kpi_exclusions import notices as exclusion_notices
+    notices = [[notice for notice in result.get('notices') or [] if not str(notice).startswith('Excluded KPIs')]
+               for _group, result in parts]
     merged['notices'] = list(dict.fromkeys(
         (notice if all(other == notices[0] for other in notices)
-         else f"{group['profile_name']} ({', '.join(format_campaign(value) or value for value in group['campaigns'])}): {notice}")
+         else f"Methodology: {group['profile_name']} "
+              f"({', '.join(format_campaign(value) or value for value in group['campaigns'])}): {notice}")
         for (group, _result), group_notices in zip(parts, notices) for notice in group_notices))
+    merged['kpi_exclusion_notes'] = [{**entry, 'methodology': group['profile_name']}
+                                     for group, result in parts for entry in result.get('kpi_exclusion_notes') or []]
+    merged['notices'].extend(exclusion_notices(merged['kpi_exclusion_notes']))
     merged['campaigns'] = sorted({campaign for _group, result in parts for campaign in result.get('campaigns') or []},
                                  key=lambda value: (campaign_sort_key(value), value))
     from src.modules.scoring.scoring import environment_scaling
