@@ -137,3 +137,22 @@ def test_only_the_events_of_the_workspaces_go_through_the_inbox(database, worksp
     copy.add_log('system', 'import_package', '{}')
     assert _inbox() == [('EUSER01', 'save_filter')]
     assert _audit(copy)[-1] == ('system', 'import_package', '{}')
+
+
+@needs_postgresql
+def test_a_batch_left_by_a_process_that_stopped_while_moving_it_is_not_written_twice(database, workspace):
+    workspace.add_log('EUSER01', 'save_filter', '{"name": "A"}')
+    workspace.add_log('EUSER01', 'delete_filter', '{"name": "A"}')
+    before = len(_audit(workspace))
+    # A process writes the batch into the workspace and stops before removing it from the inbox.
+    rows, suspect = app_event_inbox._take_batch(str(workspace.db_path.resolve()))
+    assert len(rows) == 2 and not suspect
+    app_event_inbox._write_batch(str(workspace.db_path.resolve()), rows[:1], False, 1.0)
+    # (Still being moved: nobody else takes it meanwhile.)
+    assert app_event_inbox.flush_all() == 0
+    with app_database.connection() as connection:
+        connection.execute("UPDATE app_event_inbox SET moving_since = now() - interval '2 minutes'")
+    # Taken later: the event the workspace has is left out, the other is written once.
+    assert app_event_inbox.flush_all() == 2
+    assert _audit(workspace)[before:] == [('EUSER01', 'save_filter', '{"name": "A"}'), ('EUSER01', 'delete_filter', '{"name": "A"}')]
+    assert _inbox() == []

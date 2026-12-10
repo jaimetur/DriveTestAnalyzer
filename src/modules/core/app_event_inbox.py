@@ -10,8 +10,12 @@ the inbox are moved too.
 
 ``audit_logs`` stays the record of the App Events: App Logs, its export, the backups, restores, transfers and
 Database Management read it as before. Without PostgreSQL (or while it does not answer), the events are written into
-``audit_logs`` directly, as before. An event is moved at least once: a server stopping between the write of a batch and
-its removal from the inbox may write that batch twice.
+``audit_logs`` directly, as before.
+
+Each event is moved once. A batch is marked as being moved (``moving_since``) before it is written into the workspace,
+and removed from the inbox afterwards; a batch still marked ``MOVING_SECONDS`` later belongs to a process that stopped
+in between, so before it is written again, the events the workspace already has (the same user, action, details and
+time, to the microsecond) are left out.
 """
 from __future__ import annotations
 
@@ -36,6 +40,8 @@ BACKGROUND_WAIT_SECONDS = 5.0
 READ_WAIT_SECONDS = 0.2
 # The events of a workspace whose database is gone are kept this long (it may be being restored or moved).
 KEEP_ORPHANS_DAYS = 7
+# A batch marked as being moved this long ago belongs to a process that stopped while moving it.
+MOVING_SECONDS = 60
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS app_event_inbox (
@@ -49,6 +55,7 @@ CREATE TABLE IF NOT EXISTS app_event_inbox (
     added_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS app_event_inbox_workspace ON app_event_inbox (workspace, id);
+ALTER TABLE app_event_inbox ADD COLUMN IF NOT EXISTS moving_since TIMESTAMPTZ;
 """
 _SCHEMA = ('app_event_inbox', SCHEMA)
 
@@ -104,6 +111,42 @@ def _audit_columns(connection: sqlite3.Connection) -> set[str]:
     return {str(row[1]) for row in connection.execute('PRAGMA table_info(audit_logs)').fetchall()}
 
 
+def _take_batch(workspace: str) -> tuple[list[tuple], bool]:
+    """Mark as being moved the oldest events of a workspace that nobody is moving; with whether some of them belong to a
+    process that stopped while moving them (the workspace may have them already)."""
+    with app_database.pool().connection(timeout=app_database.CONNECTION_TIMEOUT_SECONDS) as inbox:
+        rows = inbox.execute(
+            'SELECT id, username, action, details, created_at, origin, moving_since IS NOT NULL FROM app_event_inbox '
+            'WHERE workspace = %s AND (moving_since IS NULL OR moving_since < now() - make_interval(secs => %s)) '
+            'ORDER BY id LIMIT %s FOR UPDATE SKIP LOCKED', (workspace, MOVING_SECONDS, BATCH_SIZE)).fetchall()
+        if rows:
+            inbox.execute('UPDATE app_event_inbox SET moving_since = now() WHERE id = ANY(%s)', ([row[0] for row in rows],))
+    return [tuple(row[:6]) for row in rows], any(row[6] for row in rows)
+
+
+def _write_batch(workspace: str, rows: list[tuple], suspect: bool, wait_seconds: float) -> None:
+    """Write a batch into the workspace's audit_logs in one transaction (without the events it already has, for a batch
+    a stopped process may have written)."""
+    with closing(sqlite3.connect(workspace, timeout=wait_seconds)) as target, target:
+        target.execute(f'PRAGMA busy_timeout = {max(1, int(wait_seconds * 1000))}')
+        if suspect:
+            times = sorted({str(row[4]) for row in rows})
+            present: set[tuple] = set()
+            for start in range(0, len(times), 500):
+                chunk = times[start:start + 500]
+                present.update(tuple(item) for item in target.execute(
+                    f'SELECT username, action, details, created_at FROM audit_logs WHERE created_at IN ({", ".join("?" for _ in chunk)})',
+                    chunk).fetchall())
+            rows = [row for row in rows if tuple(row[1:5]) not in present]
+        if 'origin' in _audit_columns(target):
+            target.executemany('INSERT INTO audit_logs (username, action, details, created_at, origin) VALUES (?, ?, ?, ?, ?)',
+                               [tuple(row[1:]) for row in rows])
+        else:
+            # (A workspace not opened since App Events had an origin: it gets one when it is.)
+            target.executemany('INSERT INTO audit_logs (username, action, details, created_at) VALUES (?, ?, ?, ?)',
+                               [tuple(row[1:5]) for row in rows])
+
+
 def flush(db_path: str | Path, wait_seconds: float = BACKGROUND_WAIT_SECONDS) -> int:
     """Move the App Events of a workspace from the inbox into its ``audit_logs``, oldest first; how many. Waits at most
     ``wait_seconds`` for a busy workspace: what it could not move stays for later."""
@@ -114,34 +157,26 @@ def flush(db_path: str | Path, wait_seconds: float = BACKGROUND_WAIT_SECONDS) ->
     try:
         app_database.ensure_schema(*_SCHEMA)
         while True:
-            with app_database.pool().connection(timeout=app_database.CONNECTION_TIMEOUT_SECONDS) as inbox:
-                # (Taken, so another process moving them at once skips them; given back if the write fails.)
-                rows = inbox.execute(
-                    'SELECT id, username, action, details, created_at, origin FROM app_event_inbox WHERE workspace = %s '
-                    'ORDER BY id LIMIT %s FOR UPDATE SKIP LOCKED', (workspace, BATCH_SIZE)).fetchall()
-                if not rows:
-                    return moved
-                if not Path(workspace).is_file():
-                    inbox.execute('DELETE FROM app_event_inbox WHERE workspace = %s AND added_at < now() - make_interval(days => %s)',
-                                  (workspace, KEEP_ORPHANS_DAYS))
-                    return moved
-                with closing(sqlite3.connect(workspace, timeout=wait_seconds)) as target, target:
-                    target.execute(f'PRAGMA busy_timeout = {max(1, int(wait_seconds * 1000))}')
-                    if 'origin' in _audit_columns(target):
-                        target.executemany('INSERT INTO audit_logs (username, action, details, created_at, origin) VALUES (?, ?, ?, ?, ?)',
-                                           [tuple(row[1:]) for row in rows])
-                    else:
-                        # (A workspace not opened since App Events had an origin: it gets one when it is.)
-                        target.executemany('INSERT INTO audit_logs (username, action, details, created_at) VALUES (?, ?, ?, ?)',
-                                           [tuple(row[1:5]) for row in rows])
-                inbox.execute('DELETE FROM app_event_inbox WHERE id = ANY(%s)', ([row[0] for row in rows],))
+            if not Path(workspace).is_file():
+                app_database.execute(
+                    'DELETE FROM app_event_inbox WHERE workspace = %s AND added_at < now() - make_interval(days => %s)',
+                    (workspace, KEEP_ORPHANS_DAYS), what='App Events')
+                return moved
+            rows, suspect = _take_batch(workspace)
+            if not rows:
+                return moved
+            ids = [row[0] for row in rows]
+            try:
+                _write_batch(workspace, rows, suspect, wait_seconds)
+            except sqlite3.Error as exc:
+                # (A busy workspace: given back, to be moved at the next pass.)
+                app_database.execute('UPDATE app_event_inbox SET moving_since = NULL WHERE id = ANY(%s)', (ids,), what='App Events')
+                LOGGER.debug('App Events of %s left in the inbox: %s', workspace, exc)
+                return moved
+            app_database.execute('DELETE FROM app_event_inbox WHERE id = ANY(%s)', (ids,), what='App Events')
             moved += len(rows)
             if len(rows) < BATCH_SIZE:
                 return moved
-    except sqlite3.Error as exc:
-        # (A busy workspace: they are moved at the next pass.)
-        LOGGER.debug('App Events of %s left in the inbox: %s', workspace, exc)
-        return moved
     except Exception as exc:  # noqa: BLE001 - they stay in the inbox
         app_database.failed(exc, 'App Events')
         return moved
