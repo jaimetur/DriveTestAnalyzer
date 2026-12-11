@@ -247,7 +247,14 @@
     });
     el.previous.addEventListener('click', () => play(index - 1));
     el.following.addEventListener('click', () => play(index + 1));
-    el.auto.addEventListener('click', () => { full = !full; setAuto(); });
+    // (Turning Play All on plays at once: the video shown if it is paused, the next module if it has ended.)
+    el.auto.addEventListener('click', () => {
+      full = !full;
+      setAuto();
+      if (!full) return;
+      if (el.video.ended && index + 1 < list.length) play(index + 1);
+      else if (el.video.paused) el.video.play().catch(() => {});
+    });
     root.querySelector('[data-dv-now]').addEventListener('click', () => play(index + 1));
     root.querySelector('[data-dv-stay]').addEventListener('click', stopCountdown);
     el.video.addEventListener('ended', () => { if (full && index + 1 < list.length) startCountdown(); });
