@@ -57,6 +57,9 @@ tbody tr:first-child td{border-top:0}
 .framed .wrap{height:var(--frame-h);align-items:stretch}
 .framed .content{height:100%;overflow-y:auto;overscroll-behavior:contain;padding-right:8px}
 .framed .rail{position:static;max-height:100%}
+/* Inside the Help of DT Analyzer (a frame as tall as the page): the Help scrolls, the rail and the row follow it. */
+.in-help .rail,.in-help .row{position:relative;top:0;will-change:transform}
+.in-help .top{display:none}
 @media (max-width:980px){
 .wrap{display:block;padding-top:0}
 .rail{display:none}
@@ -197,9 +200,19 @@ html{scroll-padding-top:72px}}
   const heads = [...document.querySelectorAll('main h2[id], main h3[id]')];
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
   let framed = false;
+  // Inside the Help of DT Analyzer (a frame of the same site, as tall as this page): the Help scrolls, so the rail and the
+  // row follow its scroll below what stays on top of it, and a section is reached by scrolling the Help.
+  const host = (() => { try { return window.frameElement && window.parent.document ? window.parent : null; } catch (error) { return null; } })();
+  let hostSticky = [];
+  const frameTop = () => window.frameElement.getBoundingClientRect().top;
+  const hostOffset = () => Math.max(16, ...hostSticky.map((el) => {
+    const box = el.getBoundingClientRect();
+    return box.top < host.innerHeight * 0.4 && box.bottom > 0 ? box.bottom + 12 : 0;
+  }));
   // Where a heading stands in what is shown, and how tall what is shown is.
-  const topOf = (el) => el.getBoundingClientRect().top - (framed ? content.getBoundingClientRect().top : 0);
-  const shownHeight = () => (framed ? content.clientHeight : window.innerHeight);
+  const topOf = (el) => (host ? frameTop() + el.getBoundingClientRect().top
+    : el.getBoundingClientRect().top - (framed ? content.getBoundingClientRect().top : 0));
+  const shownHeight = () => (host ? host.innerHeight : framed ? content.clientHeight : window.innerHeight);
   const mark = (id) => {
     const section = document.getElementById(id);
     const parent = section && section.tagName === 'H3'
@@ -228,7 +241,8 @@ html{scroll-padding-top:72px}}
   // (Below the row of links when it shows, on narrow screens, which stays on top.)
   const rowRoom = () => { const row = document.querySelector('.row'); return row && getComputedStyle(row).display !== 'none' ? row.offsetHeight : 0; };
   const goTo = (el) => {
-    if (framed) content.scrollTo({top: content.scrollTop + topOf(el) - 12 - rowRoom(), behavior: calm});
+    if (host) host.scrollTo({top: host.scrollY + topOf(el) - hostOffset() - rowRoom(), behavior: calm});
+    else if (framed) content.scrollTo({top: content.scrollTop + topOf(el) - 12 - rowRoom(), behavior: calm});
     else window.scrollTo({top: window.scrollY + el.getBoundingClientRect().top - 16 - rowRoom(), behavior: calm});
   };
   const frame = () => {
@@ -242,8 +256,35 @@ html{scroll-padding-top:72px}}
   // A frame as tall as the page (nothing to scroll inside it) means the viewer scrolls around it.
   const check = () => {
     const page = document.documentElement;
-    if (!framed && page.scrollHeight > 1600 && page.scrollHeight <= window.innerHeight + 8) frame();
+    if (!host && !framed && page.scrollHeight > 1600 && page.scrollHeight <= window.innerHeight + 8) frame();
   };
+  if (host) {
+    document.documentElement.classList.add('in-help');
+    const pageTop = (el) => { let top = 0; for (let node = el; node; node = node.offsetParent) top += node.offsetTop; return top; };
+    const follow = () => {
+      const shift = Math.max(0, hostOffset() - frameTop());
+      for (const el of [document.querySelector('.rail'), document.querySelector('.row')]) {
+        if (!el || getComputedStyle(el).display === 'none') continue;
+        const room = Math.max(0, document.body.scrollHeight - pageTop(el) - el.offsetHeight - 24);
+        el.style.transform = `translateY(${Math.min(shift, room)}px)`;
+      }
+      const rail = document.querySelector('.rail');
+      if (rail) rail.style.maxHeight = `${Math.max(240, host.innerHeight - hostOffset() - 24)}px`;
+      spy();
+    };
+    // (What stays on top of the Help as it scrolls: its bar, its tabs and the head of the page.)
+    const collect = () => {
+      hostSticky = [...host.document.body.querySelectorAll('*')].filter((el) => {
+        const position = host.getComputedStyle(el).position;
+        return (position === 'sticky' || position === 'fixed') && el.getBoundingClientRect().height < host.innerHeight * 0.4;
+      });
+      follow();
+    };
+    host.addEventListener('scroll', follow, {passive: true});
+    host.addEventListener('resize', collect);
+    window.addEventListener('load', collect);
+    collect();
+  }
   window.addEventListener('load', check);
   setTimeout(check, 500);
   window.addEventListener('scroll', () => { if (!framed) spy(); }, {passive: true});

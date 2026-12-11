@@ -272,7 +272,21 @@
       const root = reportFrame.contentDocument?.documentElement;
       if (root) root.dataset.theme = 'light';
     };
-    reportFrame.addEventListener('load', lightReport);
+    // As tall as the page it shows, so it scrolls with the Help as every chapter does, not in a box of its own
+    // (ticket #244); it follows the page as it grows (pictures, panels opened).
+    const fit = () => {
+      const body = reportFrame.contentDocument?.body;
+      if (!body) return;
+      const height = Math.ceil(Math.max(body.scrollHeight, body.getBoundingClientRect().height));
+      if (height > 0 && Math.abs(height - reportFrame.offsetHeight) > 2) reportFrame.style.height = `${height}px`;
+    };
+    reportFrame.addEventListener('load', () => {
+      lightReport();
+      fit();
+      const frameWindow = reportFrame.contentWindow;
+      const body = reportFrame.contentDocument?.body;
+      if (body && frameWindow && 'ResizeObserver' in frameWindow) new frameWindow.ResizeObserver(fit).observe(body);
+    });
     lightReport();
   } else fetch({{ doc_api_url | tojson }})
     .then(async (response) => {
