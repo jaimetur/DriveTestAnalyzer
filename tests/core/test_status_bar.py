@@ -1,0 +1,75 @@
+"""Ticket #246: the status bar of the header, with the background tasks and, for administrators, the CPU, memory and disk
+the tool uses, and the panel it opens."""
+from pathlib import Path
+
+import src.DriveTestAnalyzer as core
+from src.modules.core import server_metrics, shared_cache
+
+ROOT = Path(__file__).parents[2]
+
+
+def login(client, username='super', password='super123'):
+    client.cookies.clear()
+    response = client.post('/login', data={'username': username, 'password': password}, follow_redirects=False)
+    assert response.status_code == 303
+
+
+def test_administrators_see_the_figures_of_the_server(client):
+    login(client)
+    status = client.get('/api/server-status')
+    assert status.status_code == 200 and status.headers['cache-control'] == 'no-store'
+    figures = status.json()
+    assert figures['visible'] is True
+    assert 0 <= figures['cpu']['tool_percent'] <= 100 and figures['cpu']['cores'] >= 1
+    assert figures['memory']['total'] > 0 and 0 <= figures['memory']['tool_percent'] <= 100
+    assert figures['disk']['total'] > 0 and 0 <= figures['disk']['percent'] <= 100
+
+    page = client.get('/workspace').text
+    for marker in ('class="status-bar"', 'data-status-value="cpu"', 'data-status-value="memory"', 'data-status-value="disk"',
+                   'data-status-value="running"', 'data-status-value="queued"', 'id="status-panel"',
+                   'class="status-panel-body has-server"', 'data-status-server', 'js/core/status_bar.js'):
+        assert marker in page, marker
+    # It ends the row of Help / App Logs / Config (status_bar.js moves it beside the version on tablets and phones), and
+    # the application bar keeps its links as they were.
+    secondary = page.index('class="module-tabs-secondary"')
+    assert secondary < page.index('class="status-bar"') < page.index('class="module-tabs-primary"')
+    topnav = page[page.index('<nav class="topnav">'):page.index('</header>')]
+    assert 'status-bar' not in topnav
+    # The cards of the tasks live in the panel now, not floating at the bottom of the page.
+    panel = page[page.index('id="status-panel"'):]
+    assert 'id="background-task-panels"' in panel and 'data-background-task-dock="active"' in panel
+    assert page.count('id="background-task-panels"') == 1
+
+
+def test_other_users_see_only_their_tasks(client):
+    core.repository.create_user('field246', 'field123', 'user-viewer')
+    login(client, 'field246', 'field123')
+    assert client.get('/api/server-status').json() == {'visible': False}
+
+    page = client.get('/workspace').text
+    assert 'class="status-bar"' in page and 'data-status-value="running"' in page and 'id="status-panel"' in page
+    assert 'data-status-value="cpu"' not in page and 'data-status-server' not in page and 'has-server' not in page
+
+
+def test_the_page_tells_the_bar_how_many_tasks_run_and_wait():
+    app_script = (ROOT / 'src/web_interface/static/js/core/app.js').read_text(encoding='utf-8')
+    status_script = (ROOT / 'src/web_interface/static/js/core/status_bar.js').read_text(encoding='utf-8')
+    assert "new CustomEvent('dta:background-tasks'" in app_script
+    assert "document.addEventListener('dta:background-tasks'" in status_script
+    assert "'/api/server-status'" in status_script
+
+
+def test_a_sample_measures_the_tool_and_the_server(tmp_path):
+    figures = server_metrics.sample(tmp_path)
+    assert figures['cpu']['processes'] >= 1 and figures['memory']['tool'] > 0
+    assert figures['disk']['total'] >= figures['disk']['free'] > 0
+
+
+def test_the_last_sample_comes_from_another_process_through_redis(tmp_path, monkeypatch):
+    monkeypatch.setattr(server_metrics, '_latest', None)
+    kept = {'cpu': {'tool_percent': 12.5}, 'sampled_at': 1.0}
+    monkeypatch.setattr(shared_cache, 'get_json', lambda key: kept if key == server_metrics.CACHE_KEY else None)
+    assert server_metrics.latest(tmp_path) == kept
+
+    monkeypatch.setattr(shared_cache, 'get_json', lambda key: None)
+    assert server_metrics.latest(tmp_path)['disk']['total'] > 0

@@ -216,6 +216,50 @@
       <nav class="topnav"><a class="topnav-link topnav-link-home" href="/" title="Open the home page of DriveTest Analyzer"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m3 11 9-7 9 7"/><path d="M5 10v10h5v-6h4v6h5V10"/></svg><span>Home page</span></a>{% if request.url.path != '/login' %}<a class="topnav-link topnav-link-signin" href="/login{% if request.url.path != '/' %}?next={{ request.url.path | urlencode }}{% endif %}" title="Sign in to DriveTest Analyzer"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/><path d="M10 16l4-4-4-4"/><path d="M14 12H4"/></svg><span>Sign in</span></a>{% endif %}</nav>
       {% endif %}
     </header>
+    {% if user and not embedded_template_editor and not embedded_preview %}
+    {# The panel of the status bar: every background task, grouped as before (this workspace, other workspaces, the
+       server) and, for administrators, the CPU, memory and disk of the server (ticket #246). On a phone it rises from the
+       bottom of the screen. #}
+    <section id="status-panel" class="status-panel" data-status-panel aria-label="Background tasks and server" hidden>
+      <div class="status-panel-grip" aria-hidden="true"></div>
+      <header class="status-panel-header">
+        <h2>Background tasks</h2>
+        <span class="status-panel-counts"><span class="status-panel-count-running"><b data-status-value="running">0</b> running</span><span class="status-panel-count-queued"><b data-status-value="queued">0</b> queued</span></span>
+        <button type="button" class="status-panel-close" data-status-panel-close aria-label="Close the panel" title="Close">&times;</button>
+      </header>
+      <div class="status-panel-body{% if user.role in ['admin', 'super-admin'] %} has-server{% endif %}">
+        <div class="status-panel-tasks">
+          <p class="status-panel-empty" data-status-panel-empty>No background task is running or waiting.</p>
+          <div id="background-task-panels" class="background-task-panels" aria-live="polite" aria-label="Background tasks" hidden>
+            <div class="background-task-dock background-task-dock-active" data-background-task-dock="active"></div>
+            <div class="background-task-dock background-task-dock-other" data-background-task-dock="other"></div>
+            <div class="background-task-dock background-task-dock-system" data-background-task-dock="system"></div>
+          </div>
+        </div>
+        {% if user.role in ['admin', 'super-admin'] %}
+        <div class="status-panel-server" data-status-server>
+          <h3>Server <span data-status-server-summary></span></h3>
+          <div class="status-metric status-metric-cpu">
+            <div class="status-metric-head"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg><span>CPU</span><strong data-status-detail="cpu">–</strong></div>
+            <div class="status-metric-bar"><i data-status-bar-tool="cpu"></i><i data-status-bar-other="cpu"></i></div>
+            <small data-status-note="cpu"></small>
+          </div>
+          <div class="status-metric status-metric-memory">
+            <div class="status-metric-head"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 7v10M11 7v10M15 7v10M5 17v3M19 17v3M9 17v3M15 17v3"/></svg><span>Memory</span><strong data-status-detail="memory">–</strong></div>
+            <div class="status-metric-bar"><i data-status-bar-tool="memory"></i><i data-status-bar-other="memory"></i></div>
+            <small data-status-note="memory"></small>
+          </div>
+          <div class="status-metric status-metric-disk">
+            <div class="status-metric-head"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg><span>Disk</span><strong data-status-detail="disk">–</strong></div>
+            <div class="status-metric-bar"><i data-status-bar-tool="disk"></i><i data-status-bar-other="disk"></i></div>
+            <small data-status-note="disk"></small>
+          </div>
+          <div class="status-services" data-status-services></div>
+        </div>
+        {% endif %}
+      </div>
+    </section>
+    {% endif %}
     {% endif %}
     <main>
       {% if user and not embedded_template_editor and not embedded_preview %}
@@ -265,6 +309,21 @@
           {{ sections_menu('admin', 'Admin', tab_sections.admin, administrative_icons['admin'].color) }}{% endif %}
           {% if user.role == 'super-admin' %}<a class="module-tab module-tab-super-admin{% if request.url.path == '/super-admin' %} active{% endif %}" href="/super-admin" title="Open Super Admin" data-module-sections="super-admin">{{ tab_icon('super-admin') }}<span>Super Admin</span></a>
           {{ sections_menu('super-admin', 'Super Admin', tab_sections['super-admin'], administrative_icons['super-admin'].color) }}{% endif %}
+        {% if not embedded_template_editor %}
+        {# The status bar (ticket #246): the background tasks running and queued and, for administrators, the CPU, memory and
+           disk the tool uses; it opens the panel with every task and the figures of the server. It stands at the end of this
+           row, and beside the version in the application bar where the rows of tabs give way to the bar of the modules
+           (app.css, status_bar.js). #}
+        {%- set status_server = user.role in ['admin', 'super-admin'] %}
+        <button type="button" class="status-bar" data-status-bar aria-expanded="false" aria-controls="status-panel" title="Background tasks{% if status_server %}, CPU, memory and disk{% endif %}">
+          {%- if status_server %}
+          <span class="status-bar-item status-bar-cpu" title="CPU the tool uses, of the whole server"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg><span class="status-bar-figure"><b data-status-value="cpu">–</b><small>%</small><span class="status-bar-gauge"><i data-status-gauge="cpu"></i></span></span></span>
+          <span class="status-bar-item status-bar-memory" title="Memory the tool uses, of the whole server"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 7v10M11 7v10M15 7v10M5 17v3M19 17v3M9 17v3M15 17v3"/></svg><span class="status-bar-figure"><b data-status-value="memory">–</b><small>%</small><span class="status-bar-gauge"><i data-status-gauge="memory"></i></span></span></span>
+          <span class="status-bar-item status-bar-disk" title="Disk used of the data volume"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg><span class="status-bar-figure"><b data-status-value="disk">–</b><small>%</small><span class="status-bar-gauge"><i data-status-gauge="disk"></i></span></span></span>
+          {%- endif %}
+          <span class="status-bar-item status-bar-tasks" title="Background tasks running / queued"><span class="status-bar-running" data-status-running-icon><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3a9 9 0 1 0 9 9"/></svg></span><b class="status-bar-running-count" data-status-value="running">0</b><span class="status-bar-slash">/</span><span class="status-bar-queued"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 3h12M6 21h12M7 3c0 5 10 5 10 9s-10 4-10 9M17 3c0 5-10 5-10 9"/></svg></span><b class="status-bar-queued-count" data-status-value="queued">0</b></span>
+        </button>
+        {% endif %}
         </div>
         <div class="module-tabs-primary">
           {% for tab in module_tabs %}{% if features[tab.key] %}
@@ -355,11 +414,6 @@
     <button type="button" class="mobile-bottom-nav-menu" title="Every module and section" aria-haspopup="dialog" aria-controls="mobile-menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16"/></svg><span>Menu</span></button>
   {% endif %}</nav>{% endif %}
   <button type="button" class="back-to-top" data-back-to-top title="Back to the top of the page" aria-label="Back to the top of the page" hidden><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="back-to-top-lead" d="m5 12 7-7 7 7"/><path class="back-to-top-trail" d="m5 19 7-7 7 7"/></svg></button>
-  <div id="background-task-panels" class="background-task-panels" aria-live="polite" aria-label="Background tasks" hidden>
-    <div class="background-task-dock background-task-dock-other" data-background-task-dock="other"></div>
-    <div class="background-task-dock background-task-dock-system" data-background-task-dock="system"></div>
-    <div class="background-task-dock background-task-dock-active" data-background-task-dock="active"></div>
-  </div>
   {% endif %}
   {% if user and not embedded_preview %}
   <div id="dataset-preview-overlay" class="dataset-preview-overlay" hidden>
@@ -531,6 +585,7 @@
   <script id="operator-out-of-scope" type="application/json">{{ operator_out_of_scope | default([]) | tojson }}</script>
   {% if user is defined and user %}<script id="person-names" type="application/json">{{ person_names() | tojson }}</script>{% endif %}
   <script src="{{ static_path('js/core/app.js') }}?v={{ asset_version('js/core/app.js') }}"></script>
+  {% if user is defined and user %}<script src="{{ static_path('js/core/status_bar.js') }}?v={{ asset_version('js/core/status_bar.js') }}"></script>{% endif %}
   <script src="{{ static_path('js/workspace/auto_calculated_fields.js') }}?v={{ asset_version('js/workspace/auto_calculated_fields.js') }}"></script>
   {% if user is defined and user and not embedded_preview %}
   {# Dataset uploads go on in the background on every page (see background_uploads.js). #}

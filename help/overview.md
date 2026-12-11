@@ -30,7 +30,7 @@ To present the tool to an audience, every presentation of DriveTest Analyzer is 
 3. Confirm the detected input type (and, for CDRs, the NR Mode) and wait for processing to finish.
 4. Optionally map the Vendor of the CDRs from Multivendor Mappings and Network Inventories.
 5. Create or open a saved **PPT Designer** to analyse a complete template interactively, reuse prepared selections and generate its PowerPoint. Use **CDR Analysis**, **Chart Builder** or **Query Builder** for focused exploration. Use **Reporting** to build reports with the parts you choose of every module, generate them on demand or on their schedule and email them.
-6. Follow PPT preparation and generation in the floating task cards and **PPT Generation Jobs**.
+6. Follow PPT preparation and generation in the status bar of the header and **PPT Generation Jobs**.
 7. Use **Scoring & GAP Analysis** for saved NetCheck scores and GAP reference operator comparisons across selected CDRs and Split by levels; CDR processing also queues default Operator scoring when compatible companion CDRs are available. See [Scoring & GAP Analysis](scoring-gap-analysis.md).
 8. Use **Network Insights** to compare RSRP and SINR, map weak-coverage and high-interference areas and review sites, spectrum and network deployment. See [Network Insights](network-insights.md).
 9. Use **Non-Qualified Calls** to review every call and test that did not complete in the ready CDRs: summarise them, compare the NQ rate of each campaign and operator, find their root causes and follow each one up in the NQ Analysis Center (status, team, analyst, root cause and comments) until it is closed. See [Non-Qualified Calls](non-qualified-calls.md).
@@ -58,11 +58,11 @@ The header is available throughout the authenticated application.
 
 **Application Config** controls runtime settings shared by every workspace. The dedicated **Workspace Config** page groups Main Cities, Mappings & Reference Data (Operator, Vendor and Campaign Maps, Map Areas, Spectrum Holdings, Serving Networks and the CDR Field Dictionary), Auto-calculated Fields and Scoring & GAP Analysis Setup for the active workspace. These are separate scopes: changing a workspace template or chart mapping does not change application runtime settings. See [Application Config](app-config.md) and [Workspace Config](workspace-config.md).
 
-## Background tasks and floating cards
+## Background tasks and the status bar
 
 Long operations continue while the user navigates between modules or signs out. This includes ingestion and mapping, Auto-calculated Field materialization, combined-table recreation, workspace duplication/deletion/cache clearing, PPT preparation and model warming, PowerPoint generation, backup, import, export and server transfer.
 
-Floating cards group live tasks by execution context and keep their label, detail, percentage, elapsed time and progress bar visible from any application page:
+The status bar of the header counts the tasks running and queued from any application page (and, for admins and super-admins, the CPU, memory and disk the tool uses). Selecting it opens a panel whose cards group the live tasks by execution context, with their label, detail, percentage, elapsed time and progress bar (see [Status bar and background tasks](web-interface.md#status-bar-and-background-tasks)):
 
 - **Yellow — Active workspace**: work attached to the workspace currently open in the browser.
 - **Blue — Other workspace**: work that continues for a different workspace after the user switches away from it.
@@ -185,7 +185,7 @@ The module prepares a **Filtered Universe** once and reuses it across every temp
 
 Preparation runs when a user opens, refreshes or exports a Design, and while the server is idle the warm-up prepares every Design and PPT Template. A Design prepared and the charts already drawn are kept in memory and in the cache folder of the workspace, so after a restart they open at once. Chart models are built when viewed or requested for export: DuckDB groups the rows of the aggregated charts on the columnar copies of the CDRs, and a per-CDR column cache in memory lets other CDRs, dates and filters reuse the same reads. One global gate permits only one explicitly requested PPT dataset-preparation phase at a time. Opening a workspace removes the PPT caches earlier versions wrote on disk.
 
-Status cards distinguish data loading, queued data, chart rendering, queued charts, Ready, missing charts and failures. The floating background-task card shows the same work while users move between modules.
+Status cards distinguish data loading, queued data, chart rendering, queued charts, Ready, missing charts and failures. The status bar of the header shows the same work while users move between modules.
 
 ### View PPT
 

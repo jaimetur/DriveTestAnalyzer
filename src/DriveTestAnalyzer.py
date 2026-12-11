@@ -3892,6 +3892,9 @@ async def lifespan(_: FastAPI):
     # Whether the deployment gives the application its PostgreSQL database and Redis (phase 2, ticket #244), said in App
     # Events (checked in the background: an unreachable one takes a few seconds to tell).
     submit_background_task(_record_shared_services)
+    # The CPU, memory and disk of the status bar of the header, sampled by the web process only (ticket #246).
+    if not RUNNING_IN_TASK_WORKER:
+        _start_server_metrics()
     # With PostgreSQL, the calculations queued only in memory are recorded there, and those a restart interrupted are
     # queued again once the active workspace is ready (see job_queue).
     from src.modules.core import job_queue
@@ -16446,6 +16449,38 @@ def build_datasets_analysis_payload(
             ANALYSIS_CACHE[table_cache_key] = table_entry
         primary_analysis.table_rows = table_entry['rows'] if table_entry else []
     return primary_analysis, analyses, selected_metrics, filter_options, None, True
+
+
+def _postgresql_database_size() -> int:
+    """The size of the PostgreSQL database of the application (0 without one)."""
+    from src.modules.core import app_database
+    if not app_database.configured():
+        return 0
+    with app_database.pool().connection(timeout=app_database.POOL_TIMEOUT_SECONDS) as raw:
+        return int(raw.execute('SELECT pg_database_size(current_database())').fetchone()[0] or 0)
+
+
+def _shared_services_answering() -> dict[str, Any]:
+    from src.modules.core import app_database, shared_cache
+    return {'postgresql': app_database.status(), 'redis': shared_cache.status()}
+
+
+def _start_server_metrics() -> None:
+    from src.modules.core import server_metrics
+    server_metrics.start(application_data_dir,
+                         backups_dir=lambda: recurring_backup_path(recurring_backup_settings()),
+                         database_size=_postgresql_database_size, services=_shared_services_answering)
+
+
+@app.get('/api/server-status')
+def server_status(user: SessionUser = Depends(current_user)) -> JSONResponse:
+    """The figures of the status bar of the header: the CPU, memory and disk the application uses and the server has
+    (ticket #246), for administrators; the background tasks come with /api/background-tasks."""
+    if user.role not in {'admin', 'super-admin'}:
+        return JSONResponse({'visible': False}, headers={'Cache-Control': 'no-store'})
+    from src.modules.core import server_metrics
+    return JSONResponse({'visible': True, **server_metrics.latest(application_data_dir)},
+                        headers={'Cache-Control': 'no-store'})
 
 
 @app.get('/healthz')

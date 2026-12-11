@@ -6660,3 +6660,139 @@ body { padding-top: env(safe-area-inset-top, 0px); padding-right: env(safe-area-
 .rlogic-access .rlogic-level { min-width: 9rem; padding: 0.3rem 0.6rem; }
 .rlogic-access-add { display: flex; flex-wrap: wrap; align-items: end; gap: 0.8rem; margin-top: 1rem; }
 .rlogic-access-add > label { display: grid; gap: 0.25rem; font-weight: 700; min-width: 14rem; }
+
+/* The status bar of the header and its panel (ticket #246): the background tasks running and queued and, for
+   administrators, the CPU, memory and disk the tool uses, each figure in its own colour; a click opens the panel with
+   every task (grouped and coloured as before) and the figures of the server. It ends the row of Help / App Logs / Config
+   (light) and, where the rows of tabs give way to the bar of the modules, stands beside the version in the application
+   bar (dark, .is-in-app-bar); on a phone the panel rises from the bottom (status_bar.js). */
+.status-bar { --status-cpu: #1d9e75; --status-memory: #7f77dd; --status-disk: #d98a10; --status-running: #639922; --status-queued: #378add;
+  --status-separator: rgba(126, 139, 152, .24); --status-track: rgba(25, 42, 53, .1);
+  display: inline-flex; flex: 0 0 auto; align-items: stretch; align-self: stretch; gap: 0; min-height: 0; margin: 0 0 0 auto; padding: 2px;
+  border: 1px solid rgba(126, 139, 152, .24); border-radius: 10px; background: linear-gradient(135deg, #f8fafb, #eef2f5); color: #223340;
+  font: inherit; font-size: .76rem; font-weight: 750; line-height: 1; cursor: pointer; box-shadow: none; font-variant-numeric: tabular-nums;
+  transition: background .15s ease, border-color .15s ease; }
+.status-bar:not([data-placed]) { visibility: hidden; }
+.status-bar:hover, .status-bar[aria-expanded="true"] { background: #fff; border-color: rgba(126, 139, 152, .5); }
+.status-bar:focus-visible { outline: 2px solid #378add; outline-offset: 2px; }
+.status-bar-item { display: inline-flex; align-items: center; gap: .3rem; padding: .18rem .5rem; white-space: nowrap; }
+.status-bar-item + .status-bar-item { border-left: 1px solid var(--status-separator); }
+.status-bar svg { flex: 0 0 auto; width: .95rem; height: .95rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.status-bar-figure { display: inline-grid; grid-template-columns: auto auto; align-items: baseline; row-gap: 2px; }
+.status-bar-figure small { font-size: .7em; font-weight: 700; opacity: .75; }
+.status-bar-gauge { grid-column: 1 / -1; display: block; width: 100%; min-width: 1.4rem; height: 3px; overflow: hidden; border-radius: 2px; background: var(--status-track); }
+.status-bar-gauge i { display: block; width: 0; height: 100%; border-radius: inherit; background: currentColor; transition: width .5s ease; }
+.status-bar-cpu svg, .status-bar-cpu .status-bar-gauge i { color: var(--status-cpu); }
+.status-bar-cpu b { color: #0f6e56; }
+.status-bar-memory svg, .status-bar-memory .status-bar-gauge i { color: var(--status-memory); }
+.status-bar-memory b { color: #534ab7; }
+.status-bar-disk svg, .status-bar-disk .status-bar-gauge i { color: var(--status-disk); }
+.status-bar-disk b { color: #94560a; }
+.status-bar-running { display: inline-flex; color: var(--status-running); }
+.status-bar-running-count { color: #3b6d11; }
+.status-bar-queued { display: inline-flex; color: var(--status-queued); }
+.status-bar-queued-count { color: #185fa5; }
+.status-bar-slash { color: rgba(34, 51, 64, .35); font-weight: 600; }
+.status-bar:not(.has-running) .status-bar-running { opacity: .55; }
+.status-bar:not(.has-queued) .status-bar-queued { opacity: .55; }
+.status-bar.has-running .status-bar-running svg { animation: status-bar-spin 1s linear infinite; }
+.status-bar.is-cpu-high .status-bar-cpu b, .status-bar.is-memory-high .status-bar-memory b, .status-bar.is-disk-high .status-bar-disk b { color: #c0392b; }
+.status-bar.is-pulsing { animation: status-bar-pulse .9s ease-out; }
+/* In the application bar: dark and compact, at the right of the line of the version. */
+.title-block:has(.status-bar) { align-self: stretch; }
+.status-bar.is-in-app-bar { --status-cpu: #5dcaa5; --status-memory: #afa9ec; --status-disk: #ef9f27; --status-running: #97c459; --status-queued: #85b7eb;
+  --status-separator: rgba(255, 255, 255, .16); --status-track: rgba(255, 255, 255, .18);
+  align-self: center; border-color: rgba(255, 255, 255, .2); border-radius: 999px; background: rgba(255, 255, 255, .08); color: #fff; font-size: .72rem; }
+.status-bar.is-in-app-bar:hover, .status-bar.is-in-app-bar[aria-expanded="true"] { background: rgba(255, 255, 255, .16); border-color: rgba(255, 255, 255, .34); }
+.status-bar.is-in-app-bar:focus-visible { outline-color: #fff; }
+.status-bar.is-in-app-bar .status-bar-item { gap: .22rem; padding: .2rem .38rem; }
+.status-bar.is-in-app-bar svg { width: .82rem; height: .82rem; }
+.status-bar.is-in-app-bar .status-bar-gauge { min-width: 1.1rem; }
+.status-bar.is-in-app-bar .status-bar-cpu b { color: #a5ead2; }
+.status-bar.is-in-app-bar .status-bar-memory b { color: #d6d2f8; }
+.status-bar.is-in-app-bar .status-bar-disk b { color: #f8cf86; }
+.status-bar.is-in-app-bar .status-bar-running-count { color: #c3e59a; }
+.status-bar.is-in-app-bar .status-bar-queued-count { color: #b9d6f6; }
+.status-bar.is-in-app-bar .status-bar-slash { color: rgba(255, 255, 255, .42); }
+.status-bar.is-in-app-bar.is-cpu-high .status-bar-cpu b, .status-bar.is-in-app-bar.is-memory-high .status-bar-memory b, .status-bar.is-in-app-bar.is-disk-high .status-bar-disk b { color: #ff9b91; }
+@keyframes status-bar-spin { to { transform: rotate(360deg); } }
+@keyframes status-bar-pulse { 0% { box-shadow: 0 0 0 0 rgba(151, 196, 89, .7); } 100% { box-shadow: 0 0 0 10px rgba(151, 196, 89, 0); } }
+@media (prefers-reduced-motion: reduce) { .status-bar.has-running .status-bar-running svg, .status-bar.is-pulsing { animation: none; } }
+
+.status-panel { position: fixed; top: var(--status-panel-top, 4.6rem); right: var(--status-panel-right, 1rem); z-index: 9200; box-sizing: border-box;
+  width: min(460px, calc(100vw - 1rem)); max-height: min(78vh, 720px); overflow-y: auto; overscroll-behavior: contain; padding: .85rem 1rem 1rem;
+  border: 1px solid var(--line-strong, rgba(25, 42, 53, .17)); border-radius: 16px; background: #fff; color: #223340;
+  box-shadow: 0 2px 6px rgba(18, 32, 43, .08), 0 22px 48px rgba(18, 32, 43, .18); }
+.status-panel[hidden] { display: none; }
+.status-panel:has(.status-panel-body.has-server) { width: min(820px, calc(100vw - 1rem)); }
+.status-panel-grip { display: none; }
+.status-panel-header { display: flex; align-items: center; gap: .6rem; margin: 0 0 .75rem; padding-bottom: .6rem; border-bottom: 1px solid rgba(25, 42, 53, .1); }
+.status-panel-header h2 { margin: 0; font-size: 1rem; font-weight: 800; letter-spacing: -.01em; }
+.status-panel-counts { display: inline-flex; flex: 1 1 auto; gap: .35rem; }
+.status-panel-counts > span { padding: .18rem .55rem; border-radius: 999px; font-size: .74rem; font-weight: 700; }
+.status-panel-count-running { background: #eaf3de; color: #3b6d11; }
+.status-panel-count-queued { background: #e6f1fb; color: #185fa5; }
+.status-panel-close { display: grid; place-items: center; width: 2rem; height: 2rem; min-height: 0; padding: 0; border: 1px solid rgba(25, 42, 53, .14); border-radius: 999px;
+  background: #fff; color: #44525c; font-size: 1.2rem; line-height: 1; cursor: pointer; }
+.status-panel-close:hover { background: #f1f4f6; }
+.status-panel-body { display: grid; gap: 1rem; }
+.status-panel-body.has-server { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
+.status-panel-empty { margin: .2rem 0; padding: 1rem; border: 1px dashed rgba(25, 42, 53, .18); border-radius: 12px; color: #6b7880; font-size: .86rem; text-align: center; }
+.status-panel-empty[hidden] { display: none; }
+/* The cards of the tasks, inside the panel: no longer floating, one under the other, with their colours. */
+.status-panel .background-task-panels { position: static; display: grid; gap: .6rem; }
+.status-panel .background-task-panels[hidden] { display: none; }
+.status-panel .background-task-dock { position: static; inset: auto; transform: none; display: grid; gap: .6rem; width: auto; max-width: none; max-height: none;
+  overflow: visible; pointer-events: auto; }
+.status-panel .background-task-dock:empty { display: none; }
+.status-panel .background-task-panels.has-both-sides .background-task-dock, .status-panel .background-task-panels.has-three-docks .background-task-dock { width: auto; }
+.status-panel .background-task-panel { position: relative; max-height: none; box-shadow: none; border-radius: 12px; }
+.status-panel .background-task-panel.is-detached { position: relative; inset: auto; width: auto; }
+.status-panel .background-task-minimize-button, .status-panel .background-task-pin-button { display: none; }
+/* A card minimized when the cards floated shows its tasks in the panel, which has nothing to minimize. */
+.status-panel .background-task-panel.is-minimized { padding: 0.85rem 0.9rem; }
+.status-panel .background-task-panel.is-minimized .background-task-list { display: grid; }
+.status-panel .background-task-panel.is-minimized .background-task-stop-all-button { display: block; }
+.status-panel .background-task-panel.is-minimized .background-task-panel-header { margin-bottom: 0.72rem; padding-bottom: 0.68rem; border-bottom: 1px solid rgba(75, 32, 138, 0.28); }
+.status-panel .background-task-panel-header { min-height: 0; margin-right: 5.6rem; }
+.status-panel .background-task-stop-all-button { top: .55rem; }
+.status-panel .background-task-list { max-height: 18rem; }
+/* The figures of the server. */
+.status-panel-server { display: grid; align-content: start; gap: .85rem; padding: .85rem .95rem; border: 1px solid rgba(25, 42, 53, .1); border-radius: 12px; background: #f8fafb; }
+.status-panel-server h3 { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; margin: 0; font-size: .92rem; font-weight: 800; }
+.status-panel-server h3 span { color: #6b7880; font-size: .74rem; font-weight: 600; }
+.status-metric { display: grid; gap: .35rem; }
+.status-metric-head { display: flex; align-items: center; gap: .45rem; font-size: .86rem; font-weight: 700; }
+.status-metric-head span { flex: 1 1 auto; }
+.status-metric-head strong { font-size: .8rem; font-weight: 700; color: #33454f; font-variant-numeric: tabular-nums; }
+.status-metric-head svg { width: 1.1rem; height: 1.1rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.status-metric-bar { display: flex; height: 8px; overflow: hidden; border-radius: 4px; background: #e6eaed; }
+.status-metric-bar i { display: block; width: 0; height: 100%; transition: width .5s ease; }
+.status-metric small { color: #6b7880; font-size: .74rem; line-height: 1.35; }
+.status-metric-cpu svg { color: #1d9e75; }
+.status-metric-cpu .status-metric-bar i:first-child { background: #1d9e75; }
+.status-metric-cpu .status-metric-bar i:last-child { background: #9fe1cb; }
+.status-metric-memory svg { color: #7f77dd; }
+.status-metric-memory .status-metric-bar i:first-child { background: #7f77dd; }
+.status-metric-memory .status-metric-bar i:last-child { background: #cecbf6; }
+.status-metric-disk svg { color: #ba7517; }
+.status-metric-disk .status-metric-bar i:first-child { background: #ba7517; }
+.status-metric-disk .status-metric-bar i:last-child { background: #fac775; }
+.status-services { display: flex; flex-wrap: wrap; gap: .35rem; }
+.status-service { padding: .16rem .55rem; border-radius: 999px; font-size: .72rem; font-weight: 700; }
+.status-service.is-up { background: #eaf3de; color: #3b6d11; }
+.status-service.is-down { background: #fcebeb; color: #a32d2d; }
+@media (max-width: 900px) {
+  .status-panel-body.has-server { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px), (orientation: landscape) and (max-width: 1024px) and (max-height: 600px) {
+  /* On a phone it shares the line of the version. */
+  .status-bar.is-in-app-bar { padding: 1px; font-size: .68rem; }
+  .status-bar.is-in-app-bar .status-bar-item { gap: .12rem; padding: .2rem .2rem; }
+  .status-bar.is-in-app-bar svg { width: .7rem; height: .7rem; }
+  .status-bar.is-in-app-bar .status-bar-gauge { min-width: .9rem; }
+  .status-panel { top: auto; right: 0; bottom: var(--bottom-nav, 0px); left: 0; width: 100%; max-height: 80vh; padding: .5rem .9rem calc(1rem + env(safe-area-inset-bottom, 0px));
+    border-radius: 18px 18px 0 0; border-bottom: 0; }
+  .status-panel:has(.status-panel-body.has-server) { width: 100%; }
+  .status-panel-grip { display: block; width: 2.6rem; height: 4px; margin: .1rem auto .6rem; border-radius: 2px; background: rgba(25, 42, 53, .2); }
+}

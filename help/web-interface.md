@@ -6,7 +6,7 @@ The UI uses a shared header, module tabs, panels, dialogs and tables. Read [Prod
 > **Role-sensitive navigation.** Sections and actions depend on your role and workspace access. A hidden administrative module does not indicate missing data.
 
 > [!TIP]
-> **Long-running work.** Floating task cards follow server-side work while you navigate. Minimizing a card does not stop its task.
+> **Long-running work.** The status bar of the header counts the background tasks running and queued while you navigate; select it to see each task. Closing its panel does not stop any task.
 
 ## Main topics in this guide
 
@@ -17,7 +17,7 @@ The UI uses a shared header, module tabs, panels, dialogs and tables. Read [Prod
 | Pick values and operators quickly (`VF*`, `NOT Lebara`) | [Searchable selectors](#searchable-selectors) · [Operator patterns](#operator-patterns) |
 | Build a filter | [Filter Builder](#filter-builder) |
 | Sort, filter and copy tables | [Tables](#tables) |
-| Follow the tasks running in the background | [Floating background-task cards](#floating-background-task-cards) |
+| Follow the tasks running in the background | [Status bar and background tasks](#status-bar-and-background-tasks) |
 | Save a chart or table as an image | [Images of charts and tables](#images-of-charts-and-tables) |
 | Use the tool on a laptop or a phone | [Laptop screens](#laptop-screens) · [Small screens](#small-screens) |
 | Learn the tips and shortcuts | [Tips & shortcuts](#tips-shortcuts) |
@@ -82,6 +82,7 @@ A round button at the bottom left, in the colour of the current module, appears 
 ## Header controls
 
 - **Logo:** takes the page back to its top. **Name of the application:** opens **About** (logo, version, release date, author and links to the Help, Readme and Changelog). **Version badge:** opens the Changelog.
+- **Status bar:** the background tasks running and queued and, for admins and super-admins, the CPU, memory and disk the tool uses; it opens the panel of [Status bar and background tasks](#status-bar-and-background-tasks).
 - **Active-workspace badge:** switches workspace. The workspace-size badge is recalculated after dataset and report operations.
 - **Username badge:** shows the role and the Modules Profile of the account (Full Access for a super-admin without one), with a left edge in the colour of the role for admins and super-admins and in that of the profile for the other users. Hover or focus it for its menu:
   - **Change password**;
@@ -161,12 +162,20 @@ Long operations use progress dialogs, for example while preparing an export, sen
 
 A super-admin is told on any page, in the same style as an incoming transfer, of the access requests waiting for activation and of new tickets (see [Access Requests](super-admin.md#access-requests)). That dialog waits for any other dialog or running operation of the page to close first, and a dialog that opens while it is shown goes over it.
 
-## Floating background-task cards
+## Status bar and background tasks
 
-Every signed-in page shows a floating card per background task until it finishes. While the page is shown, the server sends the tasks through one open connection (Server-Sent Events) each time they change, and the page asks for nothing. A hidden tab, or a browser or network that cannot keep the connection open, asks instead: every 2 seconds while work runs, every 8 seconds otherwise, and every 30 seconds in a hidden tab.
+Every signed-in page has a status bar in its header: at the end of the row of **Help**, **App Logs** and **Config**, and beside the version in the application bar on tablets and phones. Each figure has its own colour and icon:
 
-- **Where:** work of the open workspace at the lower right; work of other accessible workspaces in differently coloured lower-left cards, grouped by workspace name. Changing the active workspace moves each running task to its side.
-- **Each card** shows the task, its current stage and its progress when the job reports one, and keeps its expanded or minimized state (**−** / **+**) across modules and reloads. Except on phones, drag it by its header to move it (the browser remembers where); its button with four corners puts it back.
+- **Tasks:** the background tasks running (green; its arrow turns while work runs) and queued (blue hourglass).
+- **CPU, RAM and Disk** (admins and super-admins): the share of the server's CPU and memory used by the tool (all its processes) and the share of the data disk in use, each with a small gauge. They refresh every 15 seconds, every 5 with the panel open, and not while the tab is hidden.
+
+Select the bar to open its panel (a sheet from the bottom on phones); **×**, Escape or a click outside close it.
+
+- **Background tasks:** one card for the open workspace, one for each other accessible workspace (in another colour, under its name) and one for the system tasks, with each task, its current stage and its progress when the job reports one. Changing the active workspace moves each running task to its card.
+- **Server** (admins and super-admins): **CPU** (the tool and the whole server, cores, load and processes of the tool), **Memory** (the tool, free and total) and **Disk** (free; the data, the backups and the PostgreSQL database; used and total; the sizes of the folders are measured every 10 minutes), and whether PostgreSQL and Redis answer, with their response time.
+
+While the page is shown, the server sends the tasks through one open connection (Server-Sent Events) each time they change, and the page asks for nothing. A hidden tab, or a browser or network that cannot keep the connection open, asks instead: every 2 seconds while work runs, every 8 seconds otherwise, and every 30 seconds in a hidden tab.
+
 - **Stop Job**, the red round control, appears only for interruptible work in a workspace the user can access and asks for confirmation.
 - **Uploads** keep their last measured percentage and can be interrupted while their request is active; dataset jobs the server already accepted appear separately and stop at safe checkpoints, as do Auto-calculated Field and combined-CDR work.
 - **After a stop:** a stopped duplication removes its partial workspace and a stopped export its temporary output; an import cannot be stopped once importing has begun.
@@ -175,8 +184,7 @@ Every signed-in page shows a floating card per background task until it finishes
 
 While the ready CDRs of the open workspace have Operators, Vendors or Campaigns that no Operator, Vendor or Campaign Map assigns, a red card at the bottom centre of every page lists them until they are assigned (see [Unassigned values warning](workspace-config.md#unassigned-values-warning)). Editors open the assignment table from its buttons; the user-viewer role is asked to inform an administrator.
 
-- With task cards on screen it takes the middle of their row, between those of other workspaces and of the open workspace and as wide as them, above the system task cards when there are any.
-- On a [laptop screen](#laptop-screens) it starts minimized to its title line, and on a phone as a small pill at the bottom right (a round badge beside the button back to the top while task cards take the row); **+** opens it, as wide as the screen on a phone, where the button back to the top rises above it.
+- On a [laptop screen](#laptop-screens) it starts minimized to its title line, and on a phone as a small pill at the bottom right; **+** opens it, as wide as the screen on a phone, where the button back to the top rises above it.
 
 ## Images of charts and tables
 
@@ -195,7 +203,7 @@ On a short screen (a 13" to 15" laptop, about 860 px of height or less in the br
 
 The interface targets compact screens around the iPhone 17 base viewport (`402 × 874`). Use portrait for forms and landscape for very wide tables.
 
-- **Header:** two short lines (the tool and version; the workspace, the user and **Logout**). Module headers show a panel-size title and two lines of description (the Help chapter has it whole).
+- **Header:** two short lines (the tool, the version and the [status bar](#status-bar-and-background-tasks); the workspace, the user and **Logout**). Module headers show a panel-size title and two lines of description (the Help chapter has it whole).
 - **Bar of the modules:** on phones (up to 640 px wide, and in landscape) a bar at the bottom replaces the tabs, with large buttons: your main modules in tab order (the open one in its colour), **Config**, **App Logs**, **Help**, **Changes** (Changelog), **Readme**, **Slides** ([Product Presentations](presentations.md)), **Roadmap** and **Menu**.
   - When they do not fit, they form one row that scrolls sideways (fading on the side where more wait, the open module in sight), **Menu** fixed at its end. Swipe up on the bar, or tap its handle, for rows of six; swipe down (or tap the handle) for one row. A vertical swipe on the bar never scrolls the page, and each page starts with one row.
   - **Builders** opens its builders above the bar, **Config** the configuration pages of your role (Application Config, Workspace Config, Administrator Config for admins, Super Admin for super-admins), each in its colour; without any, there is no **Config**.
@@ -204,7 +212,7 @@ The interface targets compact screens around the iPhone 17 base viewport (`402 �
 - **Sections bar:** floats above the bar of the modules without scrolling sideways, showing the section being read (**Sections** at the top) between **‹** and **›** (previous and next section).
   - A tap opens the list of every section and part, the current one marked. Hidden panels (such as the Charts Panel of PPT Designer before any PPT is generated) are left out; the views of Ticket Center are all listed, each opening its view.
   - Themed modules show their palette icon at its start; the button back to the top stands at its left once the page is scrolled.
-- **At the bottom:** task cards (fixed in place) and the unassigned values card stand above both bars, and the Modules & Sections tab at the right edge above them. The bars give way to an open dialog.
+- **At the bottom:** the unassigned values card stands above both bars, and the Modules & Sections tab at the right edge above it. The bars give way to an open dialog.
 - **Home Screen:** added to the Home Screen (Safari **Share** › **Add to Home Screen**), the tool opens full screen without the browser bars, so the bar of the modules stays still while you scroll (in the browser it moves with the browser bars). It has its own sign-in: sign in once in it.
 - **Layout:** panels have reduced margins and never widen the page (wide content and tables scroll in their own container); forms stack, filters go two per row and action buttons are as wide as their text, sharing a row.
 - **Cards instead of tables:** the workspaces of Workspace Management, the PPT Templates and PPT Generation Jobs of PPT Designer, the maps and CDR Field Dictionary of Workspace Config and the packages received in Administrator Config become compact cards like those of [Reporting](reporting.md): the name in bold with its state; NR Mode, scope, slides, charts and filters as small chips; who made it and when in one line; other values two per row under their column name; progress only while not done; the actions at the bottom. Five cards per page (the Charts Panel, four charts), the pager below, a new page starting at its first card. The Super Admin tables of Modules Profiles, Workspace Groups and Interface Settings also become cards.

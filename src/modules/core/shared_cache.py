@@ -6,6 +6,7 @@ progress, notices to the pages, limits per user): Redis can be restarted at any 
 """
 from __future__ import annotations
 
+import json
 import os
 import time
 from threading import Lock
@@ -49,6 +50,52 @@ def status() -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001 - told, never raised: the application goes on without it
         return {'configured': True, 'available': False, 'error': type(exc).__name__,
                 'milliseconds': round((time.monotonic() - started) * 1000)}
+
+
+# Keys of this application in a Redis that others may share.
+KEY_PREFIX = 'dta:'
+# After a failure Redis is not asked again for this long: a request never waits for a Redis that does not answer.
+RETRY_AFTER_SECONDS = 15.0
+_unavailable_until = 0.0
+
+
+def available() -> bool:
+    """Whether Redis is configured and has not just failed (see RETRY_AFTER_SECONDS)."""
+    return configured() and time.monotonic() >= _unavailable_until
+
+
+def _failed() -> None:
+    global _unavailable_until
+    _unavailable_until = time.monotonic() + RETRY_AFTER_SECONDS
+
+
+def get_json(key: str) -> Any:
+    """The value kept under ``key`` (None when there is none, or Redis is not there)."""
+    if not available():
+        return None
+    try:
+        raw = client().get(KEY_PREFIX + key)
+    except Exception:  # noqa: BLE001 - a cache: without it the caller works the value out
+        _failed()
+        return None
+    if raw is None:
+        return None
+    try:
+        return json.loads(raw)
+    except ValueError:
+        return None
+
+
+def set_json(key: str, value: Any, ttl_seconds: float) -> bool:
+    """Keep ``value`` under ``key`` for ``ttl_seconds`` (whether it was kept)."""
+    if not available():
+        return False
+    try:
+        client().set(KEY_PREFIX + key, json.dumps(value, default=str, separators=(',', ':')), px=max(1, int(ttl_seconds * 1000)))
+        return True
+    except Exception:  # noqa: BLE001 - a cache: without it the caller works the value out
+        _failed()
+        return False
 
 
 def close() -> None:

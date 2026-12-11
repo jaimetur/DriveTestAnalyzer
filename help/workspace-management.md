@@ -92,7 +92,7 @@ Only successfully processed datasets can be used by Design, Chart Builder or Rep
    - **Vendor polygons and Network Inventories:** their **Operator**, proposed from the file name.
    - **Multivendor Mappings:** their **Operators** (or leave them to be read from their cells) and their **Snapshot date**.
 5. Confirm the batch with **Upload and process**. The files upload in the background, in chunks, to the workspace where the upload started.
-   - **Keep working:** change page, module or workspace; the upload continues (the floating background task card shows its progress) and its datasets are processed in that workspace.
+   - **Keep working:** change page, module or workspace; the upload continues (the status bar of the header shows its progress) and its datasets are processed in that workspace.
    - **Order:** mappings, polygons and inventories upload first; each file starts processing as soon as it is uploaded, up to **Maximum simultaneous tasks** ([Application Config](app-config.md)) in parallel, and the CDRs wait for the mappings of their batch.
    - **Closing the browser:** the browser keeps a copy of the chosen files until the upload ends, so an interrupted upload continues the next time the application is opened. When it cannot keep them (for example a very large batch over its storage quota), the card asks you to keep the page open, and leaving the page asks first.
    - **Stop** on its card cancels it.
@@ -256,7 +256,7 @@ Ready CDRs queue default Operator scoring when compatible companion CDRs are ava
 - A queued import keeps its target workspace even if the user switches workspace, and processing continues after sign-out.
 - Stop requests are cooperative; failed or stopped work can be retried.
 - Re-uploading the same stored dataset keeps its original upload date; Updated records the latest processing operation.
-- **Task cards:** the global floating task cards stay visible while work continues: the open workspace at the lower right, other accessible workspaces at the lower left. **Interrupt task** (■), or **Stop all** for every interruptible task of a workspace, asks for confirmation: a stopped duplication removes the incomplete copy, and a stopped import is rejected once file import has started.
+- **Task cards:** the status bar of the header counts the work running and queued; its panel shows a card for the open workspace and one for each other accessible workspace (see [Status bar and background tasks](web-interface.md#status-bar-and-background-tasks)). **Interrupt task** (■), or **Stop all** for every interruptible task of a workspace, asks for confirmation: a stopped duplication removes the incomplete copy, and a stopped import is rejected once file import has started.
 
 ## NetCheck CDR Support
 

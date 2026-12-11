@@ -294,7 +294,7 @@ How a Design is prepared, kept in the cache and warmed up while the server is id
 
 - **In the background:** the browser follows progress; a new request replaces the same user's previous one and stale responses are ignored. An equivalent selection prepared earlier in the session restores without recalculation.
 - **The viewer opens at once,** with a yellow **Preparing PPT dataset** card until its requested slides are ready. View PPT, PPT Filters and PPT export are available at any time.
-- **Task card:** user-requested tasks show in the floating task card, with **Interrupt task** when possible.
+- **Task card:** user-requested tasks show in the panel of the status bar of the header, with **Interrupt task** when possible.
 
 | Status | Meaning |
 | --- | --- |
@@ -312,7 +312,7 @@ After 5 minutes without anyone using the application (and no other background wo
 
 - **What:** one after another, every PPT Design and every PPT Template as **Edit** opens it (with the NR Mode and Campaign of each user who opened one, else NSA and Latest 2 campaigns); the chart models are kept in the cache folder.
 - **Only what changed:** a chart keeps its model while the chart, its CDR selection and the mappings stay the same; a changed Design or template redoes only its changed charts, and all of them when its CDRs or filters changed.
-- **Progress:** **Warming up PPT Designs** in the floating task card, with the Design or template and chart; **Interrupt task** stops it after that chart. It pauses as soon as someone uses the application or other work starts, and resumes where it was at the next idle time.
+- **Progress:** **Warming up PPT Designs** in the status bar of the header, with the Design or template and chart; **Interrupt task** stops it after that chart. It pauses as soon as someone uses the application or other work starts, and resumes where it was at the next idle time.
 - **Skipped:** charts a selection cannot draw (the viewer says why) and Designs without CDRs.
 - **App Events:** `design_warmup_started`, `design_warmup_finished` (charts worked out and kept, cache folder size) and `stop_design_warmup`.
 

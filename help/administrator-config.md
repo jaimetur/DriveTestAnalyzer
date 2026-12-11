@@ -130,7 +130,7 @@ These elements carry the identity of each item (backups too): Designs, PPT Templ
    - An Application Config is compared as its import would leave the whole application database: the users, Modules Profiles, Workspace Groups, tickets, Interface Settings (each module and the stage labels) and Scoring Aggregation Hierarchy it would add, update and remove (red: those only this server has). A Full Workspace or Full Environment names the workspaces whose whole database it would replace.
    - Only the packages that would change something come checked, in two columns (three on very wide screens), so a full transfer fits in one view. A package whose preview cannot be prepared says so and can still be imported.
    - Check the packages (**Select all**, **Select none** or **Invert selection**) and press **Import selected**; **Cancel** imports nothing and discards the upload.
-4. Follow the background import in the floating task card.
+4. Follow the background import in the status bar of the header.
 
 Workspace replacement is automatic: the application closes the target when required, imports the replacement, and removes obsolete old files only after success.
 

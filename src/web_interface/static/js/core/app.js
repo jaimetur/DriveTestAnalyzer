@@ -11383,10 +11383,11 @@ document.querySelectorAll('[data-scroll-top]').forEach((logo) => logo.addEventLi
 
   // With task cards on screen, the card takes the middle of their row, between those of other workspaces and of the open
   // workspace and as wide as them, or stands above the cards of the system when they hold that middle; alone, it stands
-  // at the bottom centre. The button back to the top rises above a card that would cover it (app.css).
+  // at the bottom centre. The button back to the top rises above a card that would cover it (app.css). Task cards in the
+  // panel of the status bar (ticket #246) do not stand at the bottom of the page.
   const root = document.documentElement;
   const panels = document.getElementById('background-task-panels');
-  const docks = [...document.querySelectorAll('[data-background-task-dock]')];
+  const docks = [...document.querySelectorAll('[data-background-task-dock]')].filter((dock) => !dock.closest('[data-status-panel]'));
   const systemDock = docks.find((dock) => dock.dataset.backgroundTaskDock === 'system');
   const backToTop = document.querySelector('[data-back-to-top]');
   const shown = (element) => Boolean(element && element.children.length && element.getBoundingClientRect().width);
@@ -13595,6 +13596,12 @@ if (queueNode) {
     root.classList.toggle('has-both-sides', activeGroups.length > 0 && otherGroups.length > 0);
     root.classList.toggle('has-three-docks', activeGroups.length > 0 && otherGroups.length > 0 && systemGroups.length > 0);
     root.hidden = normalized.length === 0;
+    // The status bar of the header counts them (ticket #246, status_bar.js).
+    const finished = new Set(['complete', 'completed', 'cancelled', 'stopped', 'ready', 'failed', 'error']);
+    const tasks = normalized.flatMap((group) => group.tasks || []);
+    const queued = tasks.filter(taskIsQueued).length;
+    const running = tasks.filter((task) => !taskIsQueued(task) && !finished.has(String(task.status || '').toLowerCase())).length;
+    document.dispatchEvent(new CustomEvent('dta:background-tasks', {detail: {running, queued, shown: tasks.length}}));
   };
 
   const poll = async () => {
