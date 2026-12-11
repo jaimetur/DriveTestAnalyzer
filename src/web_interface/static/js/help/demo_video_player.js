@@ -28,16 +28,22 @@
   .dv-next .dv-count{font-size:15px;color:#cbd5e1}
   /* The bar below the video, in one row: the modules on the left, the choices in the middle, the actions on the right. */
   .dv-bar{display:flex;flex-wrap:nowrap;gap:14px;align-items:center;justify-content:space-between;color:#94a3b8}
-  .dv-choices{display:flex;gap:12px;align-items:flex-end}
-  .dv-field{display:grid;gap:4px}
-  .dv-field small{font-size:10.5px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:#94a3b8;padding-left:4px}
+  .dv-bar button,.dv-field small{white-space:nowrap}
+  .dv-bar>span{flex:none}
+  .dv-choices{display:flex;gap:14px;align-items:center}
+  .dv-field{display:inline-flex;align-items:center;gap:8px}
+  .dv-field small{font-size:13px;font-weight:600;color:#94a3b8}
   .dv-actions{display:flex;gap:8px;align-items:center}
   .dv-player .dv-icon{width:42px;height:42px;padding:0;display:grid;place-items:center;border-radius:12px;
     background:rgba(255,255,255,.08);box-shadow:inset 0 0 0 1px rgba(255,255,255,.16)}
   .dv-icon svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
-  .dv-player .dv-auto{display:inline-flex;align-items:center;gap:8px;height:42px;padding:0 14px;border-radius:12px;
-    background:rgba(255,255,255,.08);box-shadow:inset 0 0 0 1px rgba(255,255,255,.16)}
-  .dv-auto svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+  /* Play All: orange like every button that plays a video; brighter while it is on. */
+  .dv-player .dv-auto{display:inline-flex;align-items:center;gap:8px;height:46px;padding:0 16px;border-radius:14px;color:#fff;
+    background:linear-gradient(135deg,rgba(247,136,31,.35),rgba(244,63,94,.35));box-shadow:inset 0 0 0 1px rgba(251,146,60,.7)}
+  .dv-player .dv-auto:hover{background:linear-gradient(135deg,rgba(247,136,31,.55),rgba(244,63,94,.55))}
+  .dv-player .dv-auto[aria-pressed="true"]{background:linear-gradient(135deg,#f7881f,#f43f5e);box-shadow:0 10px 26px -10px #f7881f}
+  .dv-auto svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+  .dv-auto svg .fill{fill:currentColor;stroke:none}
   @media (max-width:1180px){.dv-bar{flex-wrap:wrap}}
   .dv-opts{display:inline-flex;gap:4px;flex-wrap:wrap}
   .dv-player button{border:0;cursor:pointer;padding:6px 12px;border-radius:999px;background:rgba(255,255,255,.08);color:#e6ebf5;font:600 13px Inter,system-ui,sans-serif}
@@ -46,13 +52,13 @@
   .dv-player button:disabled{opacity:.4;cursor:default}
   .dv-close{width:40px;height:40px;padding:0;font-size:22px!important}
   .dv-steps{display:inline-flex;gap:10px;margin-right:6px}
-  .dv-player .dv-step{display:inline-flex;align-items:center;gap:10px;padding:10px 18px 10px 12px;border-radius:14px;
+  .dv-player .dv-step{display:inline-flex;align-items:center;gap:8px;padding:8px 14px 8px 10px;border-radius:14px;
     background:rgba(255,255,255,.08);box-shadow:inset 0 0 0 1px rgba(255,255,255,.14);text-align:left}
-  .dv-player .dv-step-next{padding:10px 12px 10px 18px;background:linear-gradient(135deg,#14b8b0,#2f7df6);box-shadow:0 10px 26px -10px #2f7df6}
+  .dv-player .dv-step-next{padding:8px 10px 8px 14px;background:linear-gradient(135deg,#14b8b0,#2f7df6);box-shadow:0 10px 26px -10px #2f7df6}
   .dv-step svg{width:22px;height:22px;flex:none;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
   .dv-step span{display:grid;line-height:1.15}
   .dv-step small{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;opacity:.75}
-  .dv-step b{font-size:15px}
+  .dv-step b{font-size:14px}
   .dv-select{position:relative;display:inline-block}
   .dv-player .dv-select-button{display:inline-flex;align-items:center;gap:8px;padding:8px 12px 8px 14px;border-radius:12px;
     background:rgba(255,255,255,.08);box-shadow:inset 0 0 0 1px rgba(255,255,255,.16);min-width:96px;justify-content:space-between}
@@ -190,7 +196,7 @@
               <span class="dv-count" data-dv-count></span>
               <span><button type="button" class="dv-primary" data-dv-now>Play now</button> <button type="button" data-dv-stay>Stay here</button></span></div></div></div>
           <div class="dv-bar">
-            <span class="dv-steps"><button type="button" class="dv-auto" data-dv-auto aria-pressed="false" title="Go on to the next module on its own"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 0 1 14-5.3L20 9"/><path d="M20 4v5h-5"/><path d="M20 12a8 8 0 0 1-14 5.3L4 15"/><path d="M4 20v-5h5"/></svg>Play every module</button><button type="button" class="dv-step" data-dv-previous><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg><span><small>Previous module</small><b data-dv-previous-name></b></span></button><button type="button" class="dv-step dv-step-next" data-dv-following><span><small>Next module</small><b data-dv-following-name></b></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button></span>
+            <span class="dv-steps"><button type="button" class="dv-auto" data-dv-auto aria-pressed="false" title="Play every module, one after the other"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h11M3 11h11M3 16h7"/><path class="fill" d="M15 13.5v7l6-3.5z"/></svg>Play All</button><button type="button" class="dv-step" data-dv-previous><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg><span><small>Previous module</small><b data-dv-previous-name></b></span></button><button type="button" class="dv-step dv-step-next" data-dv-following><span><small>Next module</small><b data-dv-following-name></b></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button></span>
             <span class="dv-choices">
               <label class="dv-field"><small>Voice</small><span data-dv-voice></span></label>
               <label class="dv-field"><small>Subtitles</small><span data-dv-subs></span></label>
