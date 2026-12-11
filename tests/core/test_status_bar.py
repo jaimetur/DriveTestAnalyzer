@@ -57,6 +57,10 @@ def test_the_page_tells_the_bar_how_many_tasks_run_and_wait():
     assert "new CustomEvent('dta:background-tasks'" in app_script
     assert "document.addEventListener('dta:background-tasks'" in status_script
     assert "'/api/server-status'" in status_script
+    # A module opened from the bar of the modules of a phone shows at once that it opens.
+    app_css = (ROOT / 'src/web_interface/static/css/core/app.css').read_text(encoding='utf-8')
+    assert "link.classList.add('is-opening');" in app_script and "document.documentElement.classList.add('is-navigating');" in app_script
+    assert 'html.is-navigating body::after' in app_css and '.mobile-bottom-nav .is-opening svg' in app_css
 
 
 def test_a_sample_measures_the_tool_and_the_server(tmp_path):

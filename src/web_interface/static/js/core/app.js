@@ -6966,7 +6966,19 @@ function setupMobileMenu() {
       } catch (_error) {
         // Optional: the module opens at its top.
       }
+      // The module shows at once that it opens, while its page comes (a slow network, a heavy page): app.css.
+      link.classList.add('is-opening');
+      link.setAttribute('aria-busy', 'true');
+      document.documentElement.classList.add('is-navigating');
     };
+    // (A page shown again from the history of the browser opens nothing.)
+    window.addEventListener('pageshow', () => {
+      document.documentElement.classList.remove('is-navigating');
+      bottomNav.querySelectorAll('.is-opening').forEach((item) => {
+        item.classList.remove('is-opening');
+        item.removeAttribute('aria-busy');
+      });
+    });
     bottomNav.addEventListener('click', (event) => {
       const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
       if (link) openFromBar(event, link);
