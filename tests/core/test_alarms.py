@@ -1,0 +1,137 @@
+"""Phase 7 of the high-concurrency architecture (ticket #244): the alarms of the server, their history and where they are
+told (App Events, the email of the super-admins, the status panel and Super Admin › Alarms)."""
+import json
+from datetime import datetime, timedelta, timezone
+
+import src.DriveTestAnalyzer as core
+from src.modules.core import alarms
+from src.modules.core.background_scheduler import BackgroundTaskScheduler
+
+
+def login(client, username='super', password='super123'):
+    client.cookies.clear()
+    response = client.post('/login', data={'username': username, 'password': password}, follow_redirects=False)
+    assert response.status_code == 303
+
+
+def busy(p95_ms=900, p99_ms=1500, count=200, errors=0):
+    return {'requests': {'count': count, 'errors': errors, 'p50_ms': 80, 'p95_ms': p95_ms, 'p99_ms': p99_ms},
+            'services': {'postgresql': {'configured': True, 'available': True}, 'redis': {'configured': False}},
+            'disk': {'percent': 40.0}, 'memory': {'machine_percent': 50.0}, 'jobs': {'interactive_seconds': 0.0, 'background_seconds': 0.0}}
+
+
+def quiet():
+    return busy(p95_ms=120, p99_ms=300)
+
+
+def clear_alarms():
+    with core.repository.global_connection() as conn:
+        alarms.ensure_schema(conn)
+        conn.execute('DELETE FROM server_alarms')
+        conn.execute('DELETE FROM server_samples')
+
+
+def test_an_alarm_is_raised_and_cleared_only_after_minutes_in_a_row():
+    state = {'raised': 0}
+    happened = []
+    for value in (0.9, 0.2, 0.9, 0.9, 0.9, 0.4, 0.4, 0.9, 0.4):
+        state, event = alarms.step(state, value, 0.5)
+        happened.append(event)
+    # A single minute over never raises; three in a row do, and three under clear it (one over in between starts again).
+    assert happened == ['', '', '', '', 'raised', '', '', '', '']
+    # (Under once already: two more minutes under clear it.)
+    state, event = alarms.step(state, 0.1, 0.5)
+    assert event == '' and state['raised']
+    state, event = alarms.step(state, 0.1, 0.5)
+    assert event == 'cleared' and not state['raised']
+    # With nothing to judge (no figure) the counts stay as they were.
+    assert alarms.step({'raised': 0, 'over_count': 2}, None, 0.5)[0]['over_count'] == 2
+
+
+def test_the_figures_are_judged_against_the_goals_of_the_architecture():
+    rules = alarms.RULES_BY_KEY
+    assert rules['response_p95'].value(busy()) == 0.9 and rules['response_p99'].value(busy()) == 1.5
+    # A few requests of a quiet server are no alarm.
+    assert rules['response_p95'].value(busy(count=5)) is None
+    assert rules['server_errors'].value(busy(errors=10)) == 5.0
+    assert rules['postgresql'].value(busy()) == 0.0 and rules['redis'].value(busy()) is None
+    down = busy()
+    down['services']['postgresql']['available'] = False
+    assert rules['postgresql'].value(down) == 1.0
+    assert alarms.value_text(rules['postgresql'], 1.0) == 'down' and alarms.threshold_text(rules['postgresql']) == 'not answering'
+    assert alarms.value_text(rules['background_wait'], 1200) == '20.0 min'
+    assert alarms.threshold_text(rules['response_p95']) == 'over 0.50 s'
+
+
+def test_the_check_keeps_the_state_and_a_sample_and_tells_what_changed(client):
+    clear_alarms()
+    start = datetime(2026, 12, 11, 10, 0, tzinfo=timezone.utc)
+    events = []
+    for minute in range(3):
+        events = alarms.check(core.repository, busy(), moment=start + timedelta(minutes=minute))
+    assert sorted(event['key'] for event in events) == ['response_p95', 'response_p99']
+    assert all(event['event'] == 'raised' for event in events)
+    assert {row['key'] for row in alarms.raised(core.repository)} == {'response_p95', 'response_p99'}
+    # Raised again an hour later only when not emailed in the last hour.
+    assert alarms.due_for_email(events[0], moment=start)
+    alarms.mark_emailed(core.repository, ['response_p95'], moment=start)
+    for minute in range(3, 6):
+        events = alarms.check(core.repository, quiet(), moment=start + timedelta(minutes=minute))
+    cleared = {event['key']: event for event in events}
+    assert set(cleared) == {'response_p95', 'response_p99'}
+    # Its clearing is emailed when its raising was, not otherwise.
+    assert alarms.due_for_email(cleared['response_p95']) and not alarms.due_for_email(cleared['response_p99'])
+    assert not alarms.raised(core.repository)
+    with core.repository.global_connection() as conn:
+        assert conn.execute('SELECT COUNT(*) FROM server_samples').fetchone()[0] == 6
+    # Samples older than SAMPLES_DAYS days are removed.
+    alarms.check(core.repository, quiet(), moment=start + timedelta(days=alarms.SAMPLES_DAYS, minutes=10))
+    with core.repository.global_connection() as conn:
+        assert conn.execute('SELECT COUNT(*) FROM server_samples').fetchone()[0] == 1
+
+
+def test_the_scheduler_tells_how_long_its_jobs_wait():
+    scheduler = BackgroundTaskScheduler(max_workers=1, interactive_reserve=0)
+    try:
+        with scheduler.defer_dispatch():
+            scheduler.submit_ordered(lambda: None, workspace_key='a', priority=(1, 1), interactive=True)
+            scheduler.submit_ordered(lambda: None, workspace_key='a', priority=(1, 2))
+            waiting = scheduler.waiting()
+        assert waiting['queued'] == 2 and waiting['interactive_seconds'] >= 0 and waiting['background_seconds'] >= 0
+    finally:
+        scheduler.shutdown(wait=True)
+
+
+def test_raised_alarms_are_recorded_emailed_and_shown(client, monkeypatch):
+    clear_alarms()
+    login(client)
+    sent = []
+    monkeypatch.setattr(core, 'server_alarm_figures', busy)
+    monkeypatch.setattr(core.notifications, 'deliver', lambda repository, **kwargs: sent.append(kwargs) or True)
+    for _ in range(3):
+        events = core.server_alarms_check()
+    assert {event['key'] for event in events} == {'response_p95', 'response_p99'}
+    assert len(sent) == 1 and sent[0]['kind'] == 'server_alarm' and sent[0]['switch'] == 'notify_server_alarms'
+    assert sent[0]['subject'].startswith('Server alarm: ') and 'Response times' in sent[0]['html_body']
+    logged = [row for row in core.repository.list_logs(limit=20) if row['action'] == 'server_alarm_raised']
+    assert {json.loads(row['details'])['alarm'] for row in logged} >= {'response_p95', 'response_p99'}
+    # The same alarm raised again within the hour is not emailed again.
+    sent.clear()
+    with core.repository.global_connection() as conn:
+        conn.execute("UPDATE server_alarms SET raised = 0, over_count = 0")
+    for _ in range(3):
+        core.server_alarms_check()
+    assert sent == []
+
+    status = client.get('/api/server-status').json()
+    assert {alarm['key'] for alarm in status['alarms']} == {'response_p95', 'response_p99'}
+    page = client.get('/super-admin').text
+    assert 'id="server-alarms"' in page and 'Response times (95% of the requests)' in page and '2 raised' in page
+    assert 'data-status-alarms' in client.get('/workspace').text
+    clear_alarms()
+
+
+def test_users_who_are_not_administrators_never_see_the_alarms(client):
+    core.repository.create_user('alarmviewer', 'viewer123', 'user-viewer', first_name='Alarm', last_name='Viewer')
+    login(client, 'alarmviewer', 'viewer123')
+    assert 'alarms' not in client.get('/api/server-status').json()

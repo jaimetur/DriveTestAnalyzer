@@ -61,7 +61,7 @@ EMAIL_ENVIRONMENT_DEFAULTS = {
     'max_attachments_mb': 'SMTP_MAX_ATTACHMENTS_MB', 'link_days': 'EMAIL_LINK_DAYS',
 }
 # Saved switches (no deployment default): which emails the tool sends on its own.
-EMAIL_SWITCHES = {'notify_access_requests': True, 'notify_tickets': True, 'notify_nq_calls': True}
+EMAIL_SWITCHES = {'notify_access_requests': True, 'notify_tickets': True, 'notify_nq_calls': True, 'notify_server_alarms': True}
 # The users (by username) emailed every ticket, new ones included, as its reporter is; nobody's by default.
 EVERY_TICKET_KEY = 'every_ticket_users'
 # The users (by username) emailed of every NQ call completed or changing a status, as its reviewer is (ticket #187).

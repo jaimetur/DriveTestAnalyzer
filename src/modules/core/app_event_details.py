@@ -318,7 +318,8 @@ def _name_comments(details: Any) -> str:
 
 
 _EMAIL_KINDS = {'ticket': 'Ticket Center email', 'access_request': 'Access request email', 'access_granted': 'Access granted email',
-                'password_reset': 'Password reset email', 'report': 'Reporting email', 'test': 'Test email'}
+                'password_reset': 'Password reset email', 'report': 'Reporting email', 'test': 'Test email',
+                'server_alarm': 'Server alarm email'}
 
 
 def _email(sent: bool) -> Callable[[Any], str]:
@@ -728,6 +729,11 @@ _DESCRIBERS: dict[str, Callable[[Any], str]] = {
     'background_jobs_resumed': lambda details: '; '.join(
         [f"{len(details.get('resumed') or [])} interrupted background jobs queued again"]
         + [f"{item.get('job')} not resumed: {item.get('error')}" for item in details.get('not_resumed') or []]) + '.',
+    'server_alarm_raised': lambda details: (
+        f"Server alarm raised ({details.get('severity')}): {details.get('label')} {details.get('value')} "
+        f"({details.get('threshold')})."),
+    'server_alarm_cleared': lambda details: f"Server alarm cleared: {details.get('label')} back to {details.get('value')}.",
+    'server_alarms_failed': lambda details: f"The alarms of the server could not be checked: {details.get('error')}.",
     'shared_services_checked': lambda details: '; '.join(
         f"{name}: " + ('not configured' if not item.get('configured') else
                        f"available ({item.get('version')}, {item.get('milliseconds')} ms)" if item.get('available') else
@@ -842,7 +848,7 @@ def describe_app_event(action: str, details: Any) -> str:
 SERVER_EVENT_KINDS = (('scheduler', 'Scheduler'), ('background', 'Background job'), ('idle', 'Idle task'), ('startup', 'Startup'))
 PUBLIC_EVENT_PAGES = (('sign-in', 'Sign-in'), ('access-request', 'Access request'), ('ticket-center', 'Ticket Center'), ('page', 'Page'))
 _SERVER_ACTIONS = {
-    'scheduler': {'reporting_scheduler_error'},
+    'scheduler': {'reporting_scheduler_error', 'server_alarm_raised', 'server_alarm_cleared', 'server_alarms_failed'},
     'idle': {'precompute_design_charts', 'prewarm_design_cache', 'prewarm_design_cache_failed', 'nq_calls_reindexed',
              'map_area_fill_failed', 'ca_appendix_fields_filled', 'ca_appendix_fill_failed'},
     'startup': {'application_started', 'recover_interrupted_background_jobs', 'recover_interrupted_saved_scorings',

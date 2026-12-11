@@ -1,0 +1,58 @@
+{# Alarms, in Super Admin: the alarms of the server and its figures of the last 24 hours (phase 7 of ticket #244). #}
+  <details class="panel collapsible-panel configuration-panel admin-service-panel" open data-panel-state-key="admin:server-alarms" id="server-alarms" data-server-alarms>
+    <summary class="collapsible-summary">
+        <div>
+          <p class="eyebrow">Server</p>
+          <h2>Alarms</h2>
+        </div>
+        <span class="pill {% if server_alarms.raised %}server-alarms-pill-raised{% endif %}">{% if server_alarms.raised %}{{ server_alarms.raised }} raised{% else %}All normal{% endif %}</span>
+      <span class="collapse-chip">Collapse</span>
+    </summary>
+    {% if server_alarms.error %}<p class="alert" role="alert">The alarms could not be read: {{ server_alarms.error }}</p>{% endif %}
+    <ul class="table-help configuration-help-list">
+      <li><strong>Checked every minute:</strong> an alarm is raised when its figure stays over its threshold {{ server_alarms.raise_after }} minutes in a row, and cleared when it stays under it {{ server_alarms.clear_after }} minutes in a row.</li>
+      <li><strong>Who is told:</strong> {% if server_alarms.emailed %}the super-admins with an email address ({{ server_alarms.recipients }}), once an hour at most for the same alarm, and{% else %}nobody by email (Email Delivery is not configured or its <a href="/admin?panel=email-delivery#email-delivery">Server alarms</a> switch is off);{% endif %} the administrators in the status panel of the header. Every alarm raised or cleared is recorded in App Events.</li>
+      <li><strong>History:</strong> the figures of every minute are kept {{ server_alarms.samples_days }} days; the table below sums up the last 24 hours.</li>
+    </ul>
+    <div class="table-wrap server-alarms-table-wrap">
+      <table class="server-alarms-table">
+        <thead><tr><th>Alarm</th><th>Raised when</th><th class="numeric">Last figure</th><th>State</th></tr></thead>
+        <tbody>
+          {% for alarm in server_alarms.alarms %}
+          <tr class="{% if alarm.raised %}is-raised is-{{ alarm.severity }}{% endif %}">
+            <td><strong>{{ alarm.label }}</strong><small>{{ alarm.description }}</small></td>
+            <td>{{ alarm.threshold }}</td>
+            <td class="numeric">{{ alarm.value }}</td>
+            <td>{% if alarm.raised %}<span class="server-alarm-state is-{{ alarm.severity }}">{{ alarm.severity | capitalize }} since {{ alarm.raised_at[:16] | replace('T', ' ') }} UTC</span>{% elif alarm.checked_at %}<span class="server-alarm-state is-normal">Normal</span>{% if alarm.cleared_at %}<small>Last cleared {{ alarm.cleared_at[:16] | replace('T', ' ') }} UTC</small>{% endif %}{% else %}<span class="server-alarm-state">Not checked yet</span>{% endif %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <h3 class="server-alarms-history-title">Last 24 Hours</h3>
+    {% if server_alarms.hours %}
+    <div class="table-wrap server-alarms-table-wrap">
+      <table class="server-alarms-table server-alarms-history">
+        <thead><tr><th>Hour (UTC)</th><th class="numeric">Requests</th><th class="numeric">Errors</th><th class="numeric" title="The worst 5-minute figure of the hour">95% under</th><th class="numeric" title="The worst 5-minute figure of the hour">99% under</th><th class="numeric">CPU max</th><th class="numeric">Memory max</th><th class="numeric">Disk</th><th class="numeric" title="The longest wait of a job a user waits for on screen">Job wait max</th><th class="numeric">Users max</th></tr></thead>
+        <tbody>
+          {% for hour in server_alarms.hours %}
+          <tr>
+            <td>{{ hour.hour }}</td>
+            <td class="numeric">{{ '{:,}'.format(hour.requests) }}</td>
+            <td class="numeric">{{ hour.errors }}</td>
+            <td class="numeric">{% if hour.p95 is not none %}{{ '%.2f' | format(hour.p95 / 1000) }} s{% else %}–{% endif %}</td>
+            <td class="numeric">{% if hour.p99 is not none %}{{ '%.2f' | format(hour.p99 / 1000) }} s{% else %}–{% endif %}</td>
+            <td class="numeric">{% if hour.cpu is not none %}{{ '%.0f' | format(hour.cpu) }}%{% else %}–{% endif %}</td>
+            <td class="numeric">{% if hour.memory is not none %}{{ '%.0f' | format(hour.memory) }}%{% else %}–{% endif %}</td>
+            <td class="numeric">{% if hour.disk is not none %}{{ '%.0f' | format(hour.disk) }}%{% else %}–{% endif %}</td>
+            <td class="numeric">{% if hour.wait is not none %}{{ '%.1f' | format(hour.wait) }} s{% else %}–{% endif %}</td>
+            <td class="numeric">{{ hour.users if hour.users is not none else '–' }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="table-help">No figures yet: the first ones are kept a minute after the server starts.</p>
+    {% endif %}
+  </details>

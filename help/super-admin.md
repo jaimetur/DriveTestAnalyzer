@@ -25,6 +25,7 @@ guide:super-admin.md
 | Choose the figures of the Help presentations | [Presentations](#presentations) |
 | Set up the AI comment writers | [AI Comment Writers](#ai-comment-writers) |
 | Register the clients of the active testing tools | [Integration API](#integration-api) |
+| Watch the alarms and the figures of the server | [Alarms](#alarms) |
 | Protect, back up or browse the databases | [Database Management](#database-management) |
 | <span class="guide-sub">↳ Protect and schedule the backups</span> | <span class="guide-sub">↳ [Backup Protection](#backup-protection)</span> |
 | <span class="guide-sub">↳ Browse the tables of a database</span> | <span class="guide-sub">↳ [Database Viewer](#database-viewer)</span> |
@@ -228,6 +229,29 @@ The **Integration API** panel, for super-admins only, has two parts:
 - **Contract:** buttons at the top of the panel open the **Interactive API Reference (Swagger UI)**, where every call can be tried with **Authorize**, the **API Reference (ReDoc)** and `openapi.json`, to hand to the owners of the tools. What each tool exposes is in [Integration with Active Testing Suite](integration-api.md#what-each-tool-exposes).
 
 App Events records every client registered, deactivated, activated or given a new secret (`integration_client_registered`, `integration_client_deactivate`, `integration_client_activate`, `integration_client_rotate`), never with the secret.
+
+## Alarms
+
+The **Alarms** panel, for super-admins only, below **Integration API**, watches the server against the goals of the [High-Concurrency Architecture](/documents/reports/high-concurrency-architecture):
+
+| Alarm | Raised when | Severity |
+| --- | --- | --- |
+| Response times (95% of the requests) | the slowest 5% of the requests of the last 5 minutes took over 0.5 s | Warning |
+| Response times (99% of the requests) | the slowest 1% took over 1 s | Warning |
+| Server errors | over 2% of the requests of the last 5 minutes ended in a server error | Critical |
+| A job a user waits for is waiting | a calculation a user asked for on screen has not started after 2 s | Warning |
+| A background calculation is waiting | a calculation in the background has not started after 15 minutes | Warning |
+| PostgreSQL does not answer / Redis does not answer | the database or the shared cache does not answer | Critical |
+| Disk used / Memory used | the data disk is over 85% full, or the memory of the server over 90% used | Critical |
+| Redis removing values for room | Redis removes over 100 values a minute to keep new ones: the cache is too small | Warning |
+
+- **When:** every minute. An alarm is raised once its figure stays over its threshold 3 minutes in a row, and cleared once it stays under it 3 minutes in a row, so a single slow moment never warns. The response times are judged only with at least 20 requests in the 5 minutes.
+- **Who is told:**
+  - **App Events:** every alarm raised or cleared (`server_alarm_raised`, `server_alarm_cleared`), with its figure and threshold.
+  - **Email:** the super-admins with an email address, when Email Delivery is configured and its **Server alarms** switch is on (see [Email Delivery](administrator-config.md#email-delivery)); the same alarm at most once an hour, and its clearing when its raising was emailed.
+  - **Status panel:** admins and super-admins see the alarms raised at the top of **Server**, each linking to this panel (see [Status bar and background tasks](web-interface.md#status-bar-and-background-tasks)).
+- **The table of alarms:** each alarm with its threshold, its last figure and its state (since when it is raised, or when it was last cleared).
+- **Last 24 Hours:** the figures of the server hour by hour: requests, errors, the worst 95% and 99% response times, the highest CPU and memory, the disk, the longest wait of a job a user waited for and the most users with a page open. The figures of every minute are kept 14 days in the **Server Samples** table, and the state of each alarm in **Server Alarms** (see [Database Viewer](#database-viewer)); they describe this server, so they are not exported, transferred, backed up or restored.
 
 ## Database Management
 

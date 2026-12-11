@@ -204,6 +204,7 @@ The fields:
   - **Own changes:** nobody is emailed the changes it makes itself unless it checks **Also email me the changes I make**.
   - The changes waiting for a summary are kept in the **NQ Email Queue** table, so a restart loses none; the summaries go at the time of the server (Application Runtime timezone).
 - **Email Every NQ Call Change To:** users who get those emails of every NQ call of every workspace, even when they are not its Analyst or Reviewer. Nobody by default.
+- **Server alarms:** emails the super-admins with an email address when an alarm of Super Admin › [Alarms](super-admin.md#alarms) is raised (slow pages, server errors, jobs waiting, PostgreSQL or Redis not answering, disk or memory nearly full) and when it is back to normal; the same alarm at most once an hour. On by default.
 
 Every email of the tool starts its subject with `DT Analyzer - ` (for example `DT Analyzer - Ticket #12: …`), so a mail rule can find it. Its links use the [Public address of the server](#runtime-settings).
 

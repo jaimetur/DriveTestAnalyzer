@@ -6896,6 +6896,30 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .status-service { padding: .16rem .55rem; border-radius: 999px; font-size: .72rem; font-weight: 700; }
 .status-service.is-up { background: #eaf3de; color: #3b6d11; }
 .status-service.is-down { background: #fcebeb; color: #a32d2d; }
+/* The alarms raised now, at the top of the server figures (ticket #244). */
+.status-alarms { list-style: none; margin: .2rem 0 .55rem; padding: 0; display: grid; gap: .3rem; }
+.status-alarm { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .1rem .6rem; padding: .32rem .6rem;
+  border-radius: 8px; border-left: 4px solid #b45309; background: #fff6e5; color: #7a3e06; font-size: .76rem; }
+.status-alarm.is-critical { border-left-color: #b42318; background: #fef3f2; color: #8a1c12; }
+.status-alarm a { color: inherit; font-weight: 700; text-decoration: none; }
+.status-alarm a:hover { text-decoration: underline; }
+.status-alarm span { font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Super Admin › Alarms. */
+.server-alarms-pill-raised { background: #fef3f2 !important; color: #b42318 !important; }
+.server-alarms-table { width: 100%; border-collapse: collapse; font-size: .84rem; }
+.server-alarms-table th, .server-alarms-table td { padding: .42rem .6rem; border-bottom: 1px solid #e3e8ee; text-align: left; vertical-align: top; }
+.server-alarms-table th { font-size: .74rem; text-transform: uppercase; letter-spacing: .03em; color: #5b6b7a; white-space: nowrap; }
+.server-alarms-table .numeric { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.server-alarms-table td small { display: block; color: #6b7785; font-size: .75rem; margin-top: .12rem; }
+.server-alarms-table tr.is-raised.is-warning td { background: #fffaf0; }
+.server-alarms-table tr.is-raised.is-critical td { background: #fff5f4; }
+.server-alarm-state { display: inline-block; padding: .1rem .5rem; border-radius: 999px; font-size: .74rem; font-weight: 700;
+  background: #eef1f4; color: #4b5563; white-space: nowrap; }
+.server-alarm-state.is-normal { background: #eaf3de; color: #3b6d11; }
+.server-alarm-state.is-warning { background: #fff1d6; color: #9a4b05; }
+.server-alarm-state.is-critical { background: #fcebeb; color: #a32d2d; }
+.server-alarms-history-title { margin: 1.1rem 0 .4rem; font-size: 1rem; }
+.server-alarms-table-wrap { overflow-x: auto; }
 @media (max-width: 900px) {
   .status-panel-body.has-server { grid-template-columns: 1fr; }
 }

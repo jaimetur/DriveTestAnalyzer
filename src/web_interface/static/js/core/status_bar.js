@@ -403,6 +403,24 @@
         }));
       }
     }
+    // The alarms raised now (administrators only): what, its figure and since when, linking to Super Admin › Alarms.
+    const alarmList = panel.querySelector('[data-status-alarms]');
+    if (alarmList instanceof HTMLElement) {
+      const raised = Array.isArray(data.alarms) ? data.alarms : [];
+      alarmList.hidden = raised.length === 0;
+      alarmList.replaceChildren(...raised.map((alarm) => {
+        const item = document.createElement('li');
+        item.className = `status-alarm is-${alarm.severity === 'critical' ? 'critical' : 'warning'}`;
+        const link = document.createElement('a');
+        link.href = '/super-admin#server-alarms';
+        link.textContent = alarm.label;
+        const figure = document.createElement('span');
+        figure.textContent = `${alarm.value} (${alarm.threshold})`;
+        item.title = `Raised ${String(alarm.raised_at || '').slice(0, 16).replace('T', ' ')} UTC`;
+        item.append(link, figure);
+        return item;
+      }));
+    }
     const services = panel.querySelector('[data-status-services]');
     if (services instanceof HTMLElement) {
       const chips = Object.entries(data.services || {}).filter(([, item]) => item && item.configured).map(([name, item]) => {

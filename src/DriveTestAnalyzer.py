@@ -3967,11 +3967,13 @@ async def lifespan(_: FastAPI):
     # A mirror of another installation (DRIVETEST_ANALYZER_MIRROR_OF, see tools/mirror) keeps no schedules: the
     # recurring backups and the Reporting schedules run on the installation it is synchronized from, and would be
     # made twice (the emails sent twice) if the mirror ran them on its copy of the data.
+    SERVER_ALARMS_STOP.clear()
     SCHEDULER_THREADS[:] = [] if mirror_of() else [
         Thread(target=recurring_backup_scheduler_loop, args=(backup_scheduler_stop,), name='recurring-backup-scheduler', daemon=True),
         Thread(target=report_task_scheduler_loop, args=(report_scheduler_stop,), name='reporting-jobs-scheduler', daemon=True),
         Thread(target=nq_email_summary_loop, args=(nq_summary_stop,), name='nq-email-summaries', daemon=True),
         Thread(target=radiologs_rca_loop, args=(RADIOLOGS_RCA_STOP,), name='radiologs-rca', daemon=True),
+        Thread(target=server_alarms_loop, args=(SERVER_ALARMS_STOP,), name='server-alarms', daemon=True),
     ]
     for scheduler_thread in SCHEDULER_THREADS:
         scheduler_thread.start()
@@ -4014,6 +4016,7 @@ async def lifespan(_: FastAPI):
     report_scheduler_stop.set()
     nq_summary_stop.set()
     RADIOLOGS_RCA_STOP.set()
+    SERVER_ALARMS_STOP.set()
     RADIOLOGS_RCA_WAKE.set()
     for scheduler_thread in SCHEDULER_THREADS:
         scheduler_thread.join(timeout=1)
@@ -10151,6 +10154,148 @@ def nq_email_summary_loop(stop_event: Event) -> None:
                 repository.try_add_log('system', 'email_failed', json.dumps({'kind': 'nq_call_summary', 'error': last_error}))
 
 
+# The alarms of the server (phase 7 of the high-concurrency architecture, ticket #244, see alarms): checked every minute
+# by the one process of the server that holds their lock.
+SERVER_ALARMS_STOP = Event()
+_ALARM_EVICTIONS: dict[str, float] = {}
+
+
+def server_alarm_figures() -> dict[str, Any]:
+    """The figures the alarms judge: the requests of the last minutes, the CPU, memory and disk of the server, whether
+    PostgreSQL and Redis answer, how long the queued jobs wait, what Redis removes for room and the users with a page
+    open."""
+    from src.modules.core import alarms, server_metrics
+    figures: dict[str, Any] = dict(server_metrics.latest(application_data_dir))
+    figures['requests'] = request_metrics.summary(alarms.WINDOW_MINUTES, slowest=0)
+    figures['services'] = shared_services_status()
+    figures['jobs'] = BACKGROUND_TASK_SCHEDULER.waiting()
+    redis = shared_cache.server_figures()
+    if redis:
+        # (Redis counts the values it removed since it started: per minute, since the check before.)
+        now = monotonic()
+        evicted = float(redis.get('evicted_keys') or 0)
+        before, then = _ALARM_EVICTIONS.get('evicted'), _ALARM_EVICTIONS.get('at')
+        _ALARM_EVICTIONS.update({'evicted': evicted, 'at': now})
+        per_minute = None if before is None or then is None or now <= then else max(0.0, evicted - before) * 60 / (now - then)
+        figures['redis'] = {'used_bytes': redis.get('used_bytes'), 'max_bytes': redis.get('max_bytes'),
+                            **({'evicted_per_minute': round(per_minute, 1)} if per_minute is not None else {})}
+    figures['users'] = online_users.online().get('count')
+    return figures
+
+
+def server_alarm_base_url() -> str:
+    """The address of the server the alarm emails link to: the Public address of the server, else the latest address a
+    super-admin signed in at (none on a server nobody signed in at yet)."""
+    public_address = str(runtime_configuration().get('public_address') or '').rstrip('/')
+    if public_address:
+        return public_address
+    known = known_server_addresses()
+    return known[0] if known else ''
+
+
+def server_alarm_email(events: list[dict[str, Any]]) -> tuple[str, str]:
+    """The subject and body of the email of the alarms raised or cleared in one check."""
+    from src.modules.core import alarms
+    raised = [event for event in events if event['event'] == 'raised']
+    rule_names = ', '.join(event['rule'].label for event in events)
+    subject = (f"Server alarm: {rule_names}" if raised else f"Server alarm cleared: {rule_names}")
+    parts = []
+    for event in events:
+        rule = event['rule']
+        if event['event'] == 'raised':
+            parts.append(notifications.callout(
+                'Critical' if rule.severity == 'critical' else 'Warning',
+                f"<strong>{html.escape(rule.label)}</strong>: {html.escape(alarms.value_text(rule, event['value']))} "
+                f"({html.escape(alarms.threshold_text(rule))}). {html.escape(rule.description)}",
+                colour='#B42318' if rule.severity == 'critical' else '#B45309',
+                background='#FEF3F2' if rule.severity == 'critical' else '#FFF6E5'))
+        else:
+            parts.append(notifications.callout(
+                'Cleared', f"<strong>{html.escape(rule.label)}</strong> is back to normal: "
+                f"{html.escape(alarms.value_text(rule, event['value']))}.", colour='#027A48', background='#ECFDF3'))
+    parts.append('<p style="color:#4b5563">An alarm is raised when its figure stays over its threshold for '
+                 f'{alarms.RAISE_AFTER} minutes in a row, and cleared when it stays under it for {alarms.CLEAR_AFTER} minutes. '
+                 'Super Admin › Alarms shows every alarm and the figures of the last hours.</p>')
+    base = server_alarm_base_url()
+    if base:
+        parts.append(notifications.button('Open Super Admin › Alarms', f'{base}/super-admin#server-alarms'))
+    return subject, notifications.email_page(__app_name__, subject, [f'<div style="max-width:640px">{"".join(parts)}</div>'])
+
+
+def server_alarms_check() -> list[dict[str, Any]]:
+    """One check of the alarms (by the process that holds their lock): their state kept, those raised or cleared now
+    recorded in App Events and emailed to the super-admins."""
+    from src.modules.core import alarms
+    if shared_cache.acquire('alarms', alarms.CHECK_SECONDS - 5) is None:
+        return []
+    events = alarms.check(repository, server_alarm_figures())
+    if not events:
+        return []
+    for event in events:
+        rule = event['rule']
+        repository.try_add_log('system', f"server_alarm_{event['event']}", json.dumps({
+            'alarm': rule.key, 'label': rule.label, 'severity': rule.severity, 'value': alarms.value_text(rule, event['value']),
+            'threshold': alarms.threshold_text(rule)}, ensure_ascii=False))
+    emailed = [event for event in events if alarms.due_for_email(event)]
+    if emailed:
+        super_admins = [str(row['username']) for row in repository.list_users() if str(row['role']) == 'super-admin']
+        recipients = list(repository.user_emails(super_admins).values())
+        subject, body = server_alarm_email(emailed)
+        if notifications.deliver(repository, kind='server_alarm', recipients=recipients, subject=subject, html_body=body,
+                                 switch='notify_server_alarms', details={'alarms': [event['key'] for event in emailed]}):
+            alarms.mark_emailed(repository, [event['key'] for event in emailed if event['event'] == 'raised'])
+    return events
+
+
+def server_alarms_loop(stop_event: Event) -> None:
+    """Every minute, the alarms of the server (see server_alarms_check); the same error is recorded once."""
+    from src.modules.core import alarms
+    last_error = ''
+    while not stop_event.wait(alarms.CHECK_SECONDS):
+        try:
+            server_alarms_check()
+            last_error = ''
+        except Exception as exc:  # noqa: BLE001 - the next minute tries again
+            if str(exc) != last_error:
+                last_error = str(exc)
+                repository.try_add_log('system', 'server_alarms_failed', json.dumps({'error': last_error}))
+
+
+def server_alarms_context() -> dict[str, Any]:
+    """Super Admin › Alarms: every alarm with its state, the figures of the last 24 hours by hour, and whether they are
+    emailed."""
+    from src.modules.core import alarms
+    try:
+        rows = alarms.overview(repository)
+        samples = alarms.samples(repository, hours=24)
+    except Exception as exc:  # noqa: BLE001 - the panel says so
+        return {'error': str(exc), 'alarms': [], 'hours': [], 'raised': 0}
+    hours: dict[str, dict[str, Any]] = {}
+    for sample in samples:
+        hour = hours.setdefault(sample['minute'][:13], {'hour': sample['minute'][:13].replace('T', ' ') + ':00', 'requests': 0,
+                                                         'errors': 0, 'p95': None, 'p99': None, 'cpu': None, 'memory': None,
+                                                         'disk': None, 'wait': None, 'users': None, 'samples': 0})
+        requests = sample.get('requests') or {}
+        hour['samples'] += 1
+        hour['requests'] += int(requests.get('count') or 0)
+        hour['errors'] += int(requests.get('errors') or 0)
+        jobs = sample.get('jobs') or {}
+        for key, value in (('p95', requests.get('p95_ms')), ('p99', requests.get('p99_ms')), ('cpu', sample.get('cpu')),
+                           ('memory', sample.get('memory')), ('disk', sample.get('disk')), ('users', sample.get('users')),
+                           ('wait', jobs.get('interactive_seconds'))):
+            if value is not None:
+                hour[key] = value if hour[key] is None else max(hour[key], value)
+    settings = email_delivery_settings(repository)
+    super_admins = [str(row['username']) for row in repository.list_users() if str(row['role']) == 'super-admin']
+    return {'alarms': rows, 'raised': sum(1 for row in rows if row['raised']),
+            # (The requests of a sample are those of the 5 minutes before it: each request is in 5 samples in a row.)
+            'hours': [dict(hour, requests=round(hour['requests'] / alarms.WINDOW_MINUTES), errors=round(hour['errors'] / alarms.WINDOW_MINUTES))
+                      for _, hour in sorted(hours.items(), reverse=True)],
+            'emailed': bool(settings['configured'] and settings.get('notify_server_alarms')),
+            'recipients': len(repository.user_emails(super_admins)), 'raise_after': alarms.RAISE_AFTER,
+            'clear_after': alarms.CLEAR_AFTER, 'samples_days': alarms.SAMPLES_DAYS}
+
+
 def recurring_backup_scheduler_loop(stop_event: Event) -> None:
     while not stop_event.is_set():
         try:
@@ -15778,6 +15923,7 @@ def render_admin_template(
     from src.modules.network.master_grid import TABLE_TITLES as MASTER_GRID_TABLE_TITLES
     from src.modules.integration.store import TABLE_TITLES as INTEGRATION_TABLE_TITLES
     from src.modules.integration.tool_access import TABLE_TITLES as TOOL_ACCESS_TABLE_TITLES
+    from src.modules.core.alarms import TABLE_TITLES as ALARM_TABLE_TITLES
 
     friendly_tables = {
         WORKSPACE_REGISTRY_TABLE: 'Workspace Registry',
@@ -15838,6 +15984,7 @@ def render_admin_template(
         **MASTER_GRID_TABLE_TITLES,
         **INTEGRATION_TABLE_TITLES,
         **TOOL_ACCESS_TABLE_TITLES,
+        **ALARM_TABLE_TITLES,
     }
     global_database_tables = (set(repository.list_global_database_tables()) - {'report_templates'}) if active_workspace else set()
     for table_name in repository.list_database_tables() if active_workspace else []:
@@ -15933,6 +16080,7 @@ def render_admin_template(
             'admin_page': admin_page,
             **(admin_services_context(request) if admin_page == 'admin' and not workspace_config_page and user.role in {'admin', 'super-admin'} else {}),
             **({'integration': integration_admin_context(request)} if admin_page == 'super-admin' and not workspace_config_page and user.role == 'super-admin' else {}),
+            **({'server_alarms': server_alarms_context()} if admin_page == 'super-admin' and not workspace_config_page and user.role == 'super-admin' else {}),
             'embedded_template_editor': embedded_template_editor,
             # (The figures of the presentations of the Help, in Super Admin.)
             'presentations': presentation_settings(sys.modules[__name__]) if admin_page == 'super-admin' else None,
@@ -16733,6 +16881,13 @@ def server_status(request: Request, user: SessionUser = Depends(current_user)) -
             roles.append(role)
             colors.append(str(user_modules_profile(SessionUser(username=username, role=role)).get('color') or '') if row else '')
         figures['users'] = {**figures['users'], 'users': names, 'usernames': usernames, 'roles': roles, 'colors': colors}
+        # The alarms raised now (phase 7 of ticket #244): administrators see them at the top of the server figures.
+        try:
+            from src.modules.core import alarms
+            figures['alarms'] = [{key: row[key] for key in ('key', 'label', 'severity', 'value', 'threshold', 'raised_at')}
+                                 for row in alarms.raised(repository)]
+        except Exception:  # noqa: BLE001 - shown without them
+            figures['alarms'] = []
     # (With the panel open, how long the requests of the last 15 minutes took, phase 7 of ticket #244.)
     if request.query_params.get('requests') == '1':
         try:
@@ -28600,6 +28755,7 @@ def save_email_delivery_configuration(
     every_ticket_users: list[str] = Form([]),
     notify_nq_calls: bool = Form(False),
     every_nq_call_users: list[str] = Form([]),
+    notify_server_alarms: bool = Form(False),
     host: str = Form(''),
     port: int = Form(587),
     security: str = Form('starttls'),
@@ -28614,13 +28770,14 @@ def save_email_delivery_configuration(
 ) -> RedirectResponse:
     logged = ('host', 'port', 'security', 'username', 'from_address', 'from_name', 'max_attachments_mb',
               'password_configured', 'link_days', 'notify_access_requests', 'notify_tickets',
-              EVERY_TICKET_KEY, 'notify_nq_calls', EVERY_NQ_CALL_KEY)
+              EVERY_TICKET_KEY, 'notify_nq_calls', EVERY_NQ_CALL_KEY, 'notify_server_alarms')
     before = {key: email_delivery_settings(repository).get(key) for key in logged}
     try:
         saved = save_email_delivery_settings(repository, {
             'link_days': link_days,
             'notify_access_requests': notify_access_requests, 'notify_tickets': notify_tickets,
             EVERY_TICKET_KEY: every_ticket_users, 'notify_nq_calls': notify_nq_calls, EVERY_NQ_CALL_KEY: every_nq_call_users,
+            'notify_server_alarms': notify_server_alarms,
             'host': host, 'port': port, 'security': security, 'username': username, 'password': password,
             'from_address': from_address, 'from_name': from_name, 'max_attachments_mb': max_attachments_mb,
         }, keep_password=not password and not clear_password)

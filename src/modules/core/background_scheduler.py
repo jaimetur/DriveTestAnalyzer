@@ -162,6 +162,16 @@ class BackgroundTaskScheduler:
             place = self._order(task, now)
             return self._active + sum(1 for other in self._pending if other is not task and self._order(other, now) < place)
 
+    def waiting(self) -> dict[str, float | int]:
+        """How many jobs wait and the longest wait, in seconds, of those a user waits for on screen (interactive) and of
+        the others (for the alarms of the server, see alarms)."""
+        with self._condition:
+            now = time.monotonic()
+            interactive = [now - task.queued_at for task in self._pending if task.interactive]
+            background = [now - task.queued_at for task in self._pending if not task.interactive]
+        return {'queued': len(interactive) + len(background), 'interactive_seconds': round(max(interactive, default=0.0), 1),
+                'background_seconds': round(max(background, default=0.0), 1)}
+
     def current_priority(self) -> tuple[int, ...] | None:
         """The priority of the job running in the calling worker (None outside a job)."""
         task = getattr(self._running, 'task', None)
