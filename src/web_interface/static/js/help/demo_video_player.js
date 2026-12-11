@@ -76,7 +76,7 @@
         .then((response) => (response.ok ? response.json() : Promise.reject(new Error('No demo videos'))))
         .then((data) => {
           list = Object.entries(data.videos || {}).map(([id, video]) => ({ id, ...video }))
-            .sort((a, b) => (a.order || 99) - (b.order || 99));
+            .sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
           return list;
         });
     }
