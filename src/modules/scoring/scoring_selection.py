@@ -14,7 +14,7 @@ from src.modules.cdr.cdr_auto_selection import (
 from src.modules.cdr.cdr_facets import cascading_options
 from src.modules.cdr.cdr_stage import CDR_STAGE_LABELS, combined_dataset_ids, combined_inclusion, row_windows
 from src.modules.cdr.nr_mode import NSA_VS_SA, SAME_OPERATOR_NSA, normalize_nr_mode, normalize_scoring_nr_mode, nr_modes_of
-from src.modules.core.repository import Repository
+from src.modules.core.repository import Repository, uncounted_workspace_writes
 from src.modules.scoring.scoring_vendors import scoring_vendor_name, scoring_vendor_operators
 from src.modules.scoring.scoring_config import load_aggregation_hierarchy
 from src.modules.scoring.scoring_test_filters import TEST_FILTER_FIELDS, scoring_test_filter_options
@@ -529,8 +529,10 @@ def save_scoring_selection(
     """Atomically store the selection of the user's panel and reject delayed writes from the same tab.
 
     The user's selection is kept as theirs (``users``) and as the latest one of the workspace, which users without one
-    of their own start from."""
-    with repository.connection() as connection:
+    of their own start from. Saved at every opening of Scoring and every change of a filter, it changes nothing the reads
+    kept of the workspace depend on: they stay kept (before, each saving discarded every read kept of the workspace,
+    those of every module, ticket #244)."""
+    with uncounted_workspace_writes(), repository.connection() as connection:
         connection.execute('BEGIN IMMEDIATE')
         row = connection.execute(
             'SELECT value FROM workspace_state WHERE key = ?', (SCORING_SELECTION_STATE_KEY,),
