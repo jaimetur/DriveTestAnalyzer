@@ -22,12 +22,34 @@
       <a class="api-reference-link secondary" href="/api/v1/integration/openapi.json" target="_blank" rel="noopener">openapi.json</a>
     </div>
     <ul class="table-help configuration-help-list">
-      <li><strong>Clients:</strong> one per tool (GenBox, ETNA, ATAS, SPECTRE, AURA). Each signs in with its Client ID and secret (OAuth 2.0 client credentials) and sees only its own hand-offs.</li>
-      <li><strong>Workspaces:</strong> those the client may read; none chosen means every workspace.</li>
-      <li><strong>Webhook:</strong> optional address told of each new or changed hand-off, signed with HMAC-SHA256.</li>
-      <li><strong>Sign-in Addresses:</strong> the users of DT Analyzer sign in to the tool with their account (OpenID Connect); the tool gets their name, role, workspaces and tools.</li>
+      <li><strong>Tools:</strong> how each tool shows in My tools: its logo, the address it opens at, its roles and who approves its requests. Set them in <a href="#integration-tools">Tools</a> below, with no client.</li>
+      <li><strong>Clients:</strong> only for a tool that connects to DT Analyzer, to sign its users in with their DT Analyzer account or to receive cases. Register one with the values its owners give you; until then, nothing is needed here.</li>
       <li><strong>Contract:</strong> the buttons above open the interactive reference of every call (try them with <strong>Authorize</strong>) and the contract to hand to the owners of the tools; see <a href="/documents/view/help/integration-api.md">Integration API</a> in the Help.</li>
     </ul>
+    {# Tools (ticket #247): the catalog of the tools DT Analyzer signs users in to, and the switch of the access. The rows
+       come from /api/admin/tool-access (script below). #}
+    <section class="configuration-card tool-catalog" id="integration-tools" data-tool-catalog>
+      <div class="configuration-card-head"><p class="eyebrow">Access Per Tool</p><h3>Tools</h3></div>
+      <p class="interface-settings-help tool-catalog-note">The tools of each user are given in <a href="/super-admin#users">Users &amp; Access</a>; the requests for a tool are decided in <a href="/tools">My tools</a> by its approvers (and the super-admins).</p>
+      <label class="interface-setting-toggle tool-access-switch">
+        <span class="interface-setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span>
+        <span class="interface-setting-text"><strong>Check the access to the tools</strong><small>Off: every active user enters every tool, whatever was given to them.</small></span>
+        <span class="toggle-switch"><input type="checkbox" checked disabled data-no-persist data-tool-access-enforced aria-label="Check the access to the tools"><span class="toggle-slider"></span></span>
+      </label>
+      <p class="alert" role="alert" hidden data-tool-catalog-message></p>
+      <div class="table-scroll tool-catalog-scroll">
+        <table class="users-table tool-catalog-table" data-tool-catalog-table>
+          <thead><tr><th>Colour</th><th>Tool</th><th>Description</th><th>Launch Address</th><th>Roles</th><th>Approvers</th><th></th></tr></thead>
+          <tbody data-tool-catalog-rows><tr><td colspan="7" class="table-help">Reading the tools…</td></tr></tbody>
+        </table>
+      </div>
+      <p class="table-help"><strong>Launch Address:</strong> the page users open from <strong>My tools</strong> (the home page of the tool, for example <code>https://etna.example.com/</code>); the tool then sends them to DT Analyzer to sign in and gets them back at a <strong>Sign-in Address</strong> of its client (above): two different addresses, both given by the owners of the tool. Empty: My tools does not open it (DT Analyzer opens its own pages). <strong>Roles:</strong> separated by commas. <strong>Approvers:</strong> chosen from the users, by name; none, the super-admins decide its requests.</p>
+      {# The users the approvers are chosen from, by first and last name, as every list of users shows them. #}
+      <script type="application/json" data-tool-catalog-users>{{ user_choices() | tojson }}</script>
+    </section>
+    <section class="configuration-card integration-clients" id="integration-clients">
+      <div class="configuration-card-head"><p class="eyebrow">Connections</p><h3>Clients</h3></div>
+      <p class="interface-settings-help">A client connects a tool to DT Analyzer: to sign its users in with their DT Analyzer account, or to give it cases. Register one only with the values the owners of the tool give you.</p>
     {% if integration.clients %}
     <div class="table-scroll">
       <table class="users-table integration-clients-table">
@@ -56,7 +78,10 @@
         </tbody>
       </table>
     </div>
+    {% else %}<p class="table-help">No client registered yet.</p>
     {% endif %}
+    <details class="integration-register"{% if integration.error %} open{% endif %}>
+      <summary>Register A Client</summary>
     <form method="post" action="/admin/integration/clients" enctype="multipart/form-data" class="configuration-form" autocomplete="off">
       <section class="configuration-card" data-configuration-card>
         <div class="configuration-card-head"><p class="eyebrow">New</p><h3>Register A Client</h3></div>
@@ -66,8 +91,8 @@
               {% for value, label in integration.tool_labels.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
             </select>
           </label>
-          <label>Client ID
-            <input type="text" name="client_id" pattern="[a-z0-9][a-z0-9-]{2,39}" placeholder="genbox-prod" required spellcheck="false">
+          <label>Client ID <small class="table-help">required to register; given by the owners of the tool</small>
+            <input type="text" name="client_id" pattern="[a-z0-9][a-z0-9-]{2,39}" placeholder="genbox-prod" spellcheck="false">
           </label>
         </div>
         <label>Name
@@ -104,31 +129,20 @@
         <button type="submit">Register Client</button>
       </div>
     </form>
-    {# Tools (ticket #247): the catalog of the tools DT Analyzer signs users in to, and the switch of the access. The rows
-       come from /api/admin/tool-access (script below). #}
-    <section class="configuration-card tool-catalog" id="integration-tools" data-tool-catalog>
-      <div class="configuration-card-head"><p class="eyebrow">Access Per Tool</p><h3>Tools</h3></div>
-      <p class="interface-settings-help tool-catalog-note">The tools of each user are given in <a href="/super-admin#users">Users &amp; Access</a>; the requests for a tool are decided in <a href="/tools">My tools</a> by its approvers (and the super-admins).</p>
-      <label class="interface-setting-toggle tool-access-switch">
-        <span class="interface-setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span>
-        <span class="interface-setting-text"><strong>Check the access to the tools</strong><small>Off: every active user enters every tool, whatever was given to them.</small></span>
-        <span class="toggle-switch"><input type="checkbox" checked disabled data-no-persist data-tool-access-enforced aria-label="Check the access to the tools"><span class="toggle-slider"></span></span>
-      </label>
-      <p class="alert" role="alert" hidden data-tool-catalog-message></p>
-      <div class="table-scroll tool-catalog-scroll">
-        <table class="users-table tool-catalog-table" data-tool-catalog-table>
-          <thead><tr><th>Colour</th><th>Tool</th><th>Description</th><th>Launch Address</th><th>Roles</th><th>Approvers</th><th></th></tr></thead>
-          <tbody data-tool-catalog-rows><tr><td colspan="7" class="table-help">Reading the tools…</td></tr></tbody>
-        </table>
-      </div>
-      <p class="table-help"><strong>Launch Address:</strong> the page users open from <strong>My tools</strong> (the home page of the tool, for example <code>https://etna.example.com/</code>); the tool then sends them to DT Analyzer to sign in and gets them back at a <strong>Sign-in Address</strong> of its client (above): two different addresses, both given by the owners of the tool. Empty: My tools does not open it (DT Analyzer opens its own pages). <strong>Roles:</strong> separated by commas. <strong>Approvers:</strong> chosen from the users, by name; none, the super-admins decide its requests.</p>
-      {# The users the approvers are chosen from, by first and last name, as every list of users shows them. #}
-      <script type="application/json" data-tool-catalog-users>{{ user_choices() | tojson }}</script>
+    </details>
     </section>
   </details>
 
 <style>
 .tool-catalog { margin-top: 1.2rem; }
+.integration-clients { margin-top: 1.2rem; }
+.integration-register { margin-top: .9rem; }
+.integration-register > summary { display: inline-flex; align-items: center; gap: .4rem; padding: .45rem .95rem; border: 1px solid var(--line); border-radius: 999px;
+  font-weight: 700; cursor: pointer; list-style: none; }
+.integration-register > summary::-webkit-details-marker { display: none; }
+.integration-register > summary::before { content: '+'; font-weight: 800; }
+.integration-register[open] > summary::before { content: '−'; }
+.integration-register > form { margin-top: .8rem; }
 .integration-client-id { display: inline-flex; align-items: center; gap: .55rem; }
 .integration-client-id code { white-space: nowrap; }
 .tool-catalog-logo { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-top: .45rem; }
@@ -225,9 +239,8 @@ document.querySelectorAll('[data-copy-integration-secret]').forEach((button) => 
     swatch.style.background = entry.color || NO_COLOUR;
     return el('tr', {'data-tool': entry.tool},
       el('td', {}, swatch),
-      el('td', {}, el('span', {class: 'integration-client-id'},
-        entry.logo_url ? el('img', {class: 'tool-logo', src: entry.logo_url, alt: `${entry.title} logo`}) : null,
-        el('span', {}, el('strong', {text: entry.title}), el('br'), el('code', {class: 'table-help', text: entry.tool})))),
+      // (Its logo can be uploaded straight from here, without Edit.)
+      el('td', {}, el('strong', {text: entry.title}), el('br'), el('code', {class: 'table-help', text: entry.tool}), logoControls(entry)),
       el('td', {}, entry.description || muted('—')),
       el('td', {}, entry.launch_url ? el('code', {text: entry.launch_url})
         : muted(entry.tool === DT_ANALYZER ? 'Its own pages' : 'None: My tools does not open it')),
@@ -264,11 +277,11 @@ document.querySelectorAll('[data-copy-integration-secret]').forEach((button) => 
       const mark = entry.logo_url ? el('img', {class: 'tool-logo', src: entry.logo_url, alt: `${entry.title} logo`})
         : el('span', {class: 'tool-catalog-initials', text: entry.title.slice(0, 2).toUpperCase()});
       if (!entry.logo_url) mark.style.background = entry.color || NO_COLOUR;
-      box.replaceChildren(mark,
+      box.replaceChildren(...[mark,
         el('button', {type: 'button', class: 'secondary admin-secondary-button', title: 'PNG, JPEG, GIF, WebP or SVG, at most 512 KB',
                       text: entry.logo_url ? 'Change Logo' : 'Upload Logo', onclick: () => picker.click()}),
         entry.logo_url ? el('button', {type: 'button', class: 'secondary admin-secondary-button', text: 'Remove Logo', onclick: () => send(null)}) : null,
-        picker);
+        picker].filter(Boolean));
     };
     const send = async (file) => {
       const body = new FormData();

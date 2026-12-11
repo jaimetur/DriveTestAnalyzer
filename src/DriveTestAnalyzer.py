@@ -28427,6 +28427,16 @@ async def register_integration_client(
         kept_logo = await _integration_logo(logo)
         if tool not in INTEGRATION_TOOL_LABELS:
             raise ValueError('Choose the tool of the client.')
+        if not client_id and kept_logo:
+            # Only a tool and its logo: the logo of the tool is saved, and no client registered.
+            if tool_access.set_logo(repository, tool, kept_logo, user.username):
+                repository.try_add_log(user.username, 'tool_logo_changed', json.dumps(
+                    {'tool': tool, 'logo': kept_logo.split(';', 1)[0][5:], 'kilobytes': round(len(kept_logo) * 3 / 4 / 1024, 1)}))
+            return _integration_redirect(notice=f'Logo of {INTEGRATION_TOOL_LABELS[tool]} saved. No client was registered: '
+                                                'fill in the Client ID when the owners of the tool give it.')
+        if not client_id:
+            raise ValueError('Fill in the Client ID the owners of the tool give (3 to 40 lowercase letters, digits or hyphens), '
+                             'or choose only a logo to save the logo of the tool.')
         if not re.fullmatch(r'[a-z0-9][a-z0-9-]{2,39}', client_id):
             raise ValueError('The Client ID has 3 to 40 lowercase letters, digits or hyphens.')
         if any(client['client_id'] == client_id for client in integration_store.list_clients(repository)):

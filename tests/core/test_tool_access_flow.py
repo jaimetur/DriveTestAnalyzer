@@ -127,9 +127,14 @@ def test_a_tool_has_the_logo_uploaded_in_the_catalog_or_with_its_client_and_with
     # Not an image: refused; a client without its Client ID: said plainly, never a raw error.
     refused = client.post('/api/admin/tool-access/catalog/etna/logo', files={'logo': ('logo.txt', b'hello', 'text/plain')})
     assert refused.status_code == 400 and 'PNG, JPEG' in refused.json()['detail']
-    missing = client.post('/admin/integration/clients', data={'tool': 'etna'}, files={'logo': ('etna.png', PNG_LOGO, 'image/png')},
-                          follow_redirects=False)
+    missing = client.post('/admin/integration/clients', data={'tool': 'etna'}, follow_redirects=False)
     assert missing.status_code == 303 and 'Client+ID' in missing.headers['location']
+    # Only the tool and its logo: the logo of the tool is saved, no client registered.
+    only_logo = client.post('/admin/integration/clients', data={'tool': 'atas'}, files={'logo': ('atas.png', PNG_LOGO, 'image/png')},
+                            follow_redirects=False)
+    assert only_logo.status_code == 303 and 'Logo+of+ATAS+saved' in only_logo.headers['location']
+    from src.modules.integration import store
+    assert tool_access.tool(core.repository, 'atas')['logo_url'] and not [item for item in store.list_clients(core.repository) if item['tool'] == 'atas']
     assert tool_access.tool(core.repository, 'etna')['logo_url'] == ''
     # Uploaded in the catalog, without any client.
     saved = client.post('/api/admin/tool-access/catalog/etna/logo', files={'logo': ('etna.png', PNG_LOGO, 'image/png')})
@@ -156,7 +161,7 @@ def test_a_tool_has_the_logo_uploaded_in_the_catalog_or_with_its_client_and_with
     tool_access.import_state(core.repository, exported, 'super')
     assert tool_access.tool(core.repository, 'etna')['logo_url'] == changed
     actions = [row['action'] for row in core.repository.list_logs(limit=50)]
-    assert actions.count('tool_logo_changed') == 3
+    assert actions.count('tool_logo_changed') == 4
 
 
 def test_why_the_user_needs_dt_analyzer_goes_in_the_email_of_the_request(client):

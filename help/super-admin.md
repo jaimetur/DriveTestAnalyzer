@@ -154,7 +154,7 @@ DT Analyzer signs its users in to every Ericsson tool (see [Users signing in to 
 - **When it starts:** every existing user keeps DT Analyzer, and every account created later gets it too; the other tools start with nobody.
 - **The catalog** (**Integration API → Tools**, super-admins): each tool's title, description, colour, its **Launch Address**, its roles and its **approvers**, chosen from a list of the users by first and last name, who decide the requests for it besides the super-admins.
   - **Launch Address:** the page users open from **My tools** (the home page of the tool). The tool then sends them to DT Analyzer to sign in and gets them back at a **Sign-in Address** of its client: two different addresses, both given by the owners of the tool.
-- **Logos:** each tool can have a logo (PNG, JPEG, GIF, WebP or SVG, at most 512 KB), uploaded with **Upload Logo** while its row of the catalog is edited (sent as soon as the image is chosen; **Remove Logo** takes it away) or with the registration of its client. **My tools**, the sign-in page of the tool, the page of a tool the user lacks and Super Admin show it; without one, its initials in its colour. It travels with the catalog in the Users & Access exports, transfers, backups and restores; App Events records each change (`tool_logo_changed`).
+- **Logos:** each tool can have a logo (PNG, JPEG, GIF, WebP or SVG, at most 512 KB), uploaded with **Upload Logo** in its row of the catalog (sent as soon as the image is chosen, no client needed; **Change Logo** and **Remove Logo** once it has one) or with the registration of a client: a registration with only a tool and its logo saves the logo and registers no client. **My tools**, the sign-in page of the tool, the page of a tool the user lacks and Super Admin show it; without one, its initials in its colour. It travels with the catalog in the Users & Access exports, transfers, backups and restores; App Events records each change (`tool_logo_changed`).
 - **Check the access to the tools** (same section): off, every active user enters every tool, as before.
 - **Requests:** a user asks for a tool from **My tools**, from the page of a tool it lacks or from [Access Requests](#access-requests); its approvers grant (choosing the role) or refuse it in **My tools → Requests to decide**, and the user is emailed (with Email Delivery and **Access requests** checked). A user can withdraw its own request still waiting.
 - **Transfers:** the catalog and the tools of every user travel with Users & Access (exports, transfers, backups and restores).
@@ -208,7 +208,10 @@ The keys are written to `ai-credentials.json` in the configuration folder, reada
 
 ## Integration API
 
-The **Integration API** panel lists the clients of the active testing tools (GenBox, ETNA, ATAS, SPECTRE, AURA), for super-admins only: what a tool may read and change depends on it. Each client signs in to the [Integration API](integration-api.md) and sees only the hand-offs of its own tool.
+The **Integration API** panel, for super-admins only, has two parts:
+
+- **Tools**, first: how each tool shows in **My tools** (its logo, the address it opens at, its roles and approvers) and the switch of the access; see [Access per tool](#access-per-tool). Nothing there needs a client.
+- **Clients**, below: the clients of the active testing tools (GenBox, ETNA, ATAS, SPECTRE, AURA), needed only for a tool that connects to DT Analyzer, to sign its users in or to receive cases. Each client signs in to the [Integration API](integration-api.md) and sees only the hand-offs of its own tool. **Register A Client** opens folded under the list.
 
 - **Register A Client** (the addresses are given by the owners of the tool, who build them when they connect it to DT Analyzer; only the Sign-in Addresses are needed for its users to sign in):
   - **Tool:** which tool the client is for.
