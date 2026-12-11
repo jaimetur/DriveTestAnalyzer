@@ -10297,6 +10297,13 @@ def test_help_shows_the_architecture_and_active_testing_pages_in_reference(clien
         root / 'help/integration-api.md').read_text(encoding='utf-8')
     assert '[High-Concurrency Architecture](/documents/reports/high-concurrency-architecture)' in (
         root / 'help/project-structure.md').read_text(encoding='utf-8')
+    # The menus of the Help (the tab menu and the menu of the phones) list them too, under their chapter.
+    login(client)
+    page = client.get('/documents/view/help').text
+    for report, title in (('high-concurrency-architecture', 'High-Concurrency Architecture'),
+                          ('active-testing-integration', 'Active Testing Tools Integration')):
+        assert f'<li class="is-sub"><a href="/documents/reports/{report}">' in page
+        assert f'<a href="/documents/reports/{report}" class="is-sub">' in page and title in page
 
 
 def test_the_pages_ask_for_their_state_when_the_server_says_it_changed(client, monkeypatch) -> None:

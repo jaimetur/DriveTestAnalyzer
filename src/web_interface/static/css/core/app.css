@@ -7020,3 +7020,6 @@ body:has(dialog.tools-request-dialog[open]) { overflow: hidden; }
 /* Sent by a tool to sign in (ticket #247): its name in its colour. */
 .login-tool-title { padding-left: .6rem; border-left: 4px solid var(--tool-color); }
 .login-workspace-field[hidden] { display: none; }
+
+/* The pages of their own below a Help chapter, in the menus of the Help: indented under it (ticket #244). */
+.module-tree-sections li.is-sub > a, .module-config-sections a.is-sub { padding-left: 1.6rem; font-size: .92em; }

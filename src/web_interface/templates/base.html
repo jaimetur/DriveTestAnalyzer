@@ -59,7 +59,7 @@
       {% set help_open = request.url.path.startswith('/documents/view/help') %}
       <details class="module-tree-module"{% if help_open %} open{% endif %}><summary><a href="/documents/view/help"{% if help_open %} class="is-active" aria-current="page"{% endif %}>{{ tab_icon('help', 'module-navigator-icon', administrative_icons['help'].color) }}Help</a></summary>
         <ul class="module-tree-sections">{% for group, links in tab_sections.help %}{% if not group %}{% for href, label, icon, colour in links %}<li><a href="{{ href }}">{{ menu_icon(icon, colour) }}{{ label }}</a></li>{% endfor %}{% elif links %}
-          <li><b class="module-tree-group">{{ group }}</b><ul>{% for href, label, icon, colour in links %}<li><a href="{{ href }}">{{ menu_icon(icon, colour) }}{{ label }}</a></li>{% endfor %}</ul></li>{% endif %}{% endfor %}</ul>
+          <li><b class="module-tree-group">{{ group }}</b><ul>{% for link in links %}{% set href, label, icon, colour = link[:4] %}<li{% if link|length > 4 %} class="is-sub"{% endif %}><a href="{{ href }}">{{ menu_icon(icon, colour) }}{{ label }}</a></li>{% endfor %}</ul></li>{% endif %}{% endfor %}</ul>
       </details>
       {{ tree_module('/documents/view/readme', 'Readme', tab_icon('readme', 'module-navigator-icon', administrative_icons['readme'].color), tab_sections.readme, request.url.path == '/documents/view/readme') }}
       {{ tree_module('/documents/view/changelog', 'Changelog', tab_icon('changelog', 'module-navigator-icon', administrative_icons['changelog'].color), tab_sections.changelog, request.url.path == '/documents/view/changelog') }}
@@ -314,7 +314,7 @@
             <div class="module-config-group">
               <a href="{{ links[0][0] }}" tabindex="-1" aria-haspopup="true">{{ menu_icon(section_icons[{'Main Modules': 'chart', 'Administrative Modules': 'sliders', 'Reference': 'bookmark'}.get(group, 'book')]) }}<span>{{ group }}</span><span class="module-config-chevron" aria-hidden="true">›</span></a>
               <div class="module-config-sections" role="group" aria-label="{{ group }}">
-                {% for href, label, icon, colour in links %}<a href="{{ href }}">{{ menu_icon(icon, colour) }}<span>{{ label }}</span></a>{% endfor %}
+                {% for link in links %}{% set href, label, icon, colour = link[:4] %}<a href="{{ href }}"{% if link|length > 4 %} class="is-sub"{% endif %}>{{ menu_icon(icon, colour) }}<span>{{ label }}</span></a>{% endfor %}
               </div>
             </div>{% endif %}{% endfor %}
             <button type="button" data-about-open>{{ menu_icon(section_icons['info']) }}<span>About</span></button>

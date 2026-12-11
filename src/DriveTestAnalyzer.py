@@ -7522,6 +7522,11 @@ def document_tab_sections(user: Any, module_settings: dict[str, dict[str, Any]])
         icon = icons.get(relative_path, {})
         groups[group].append((f'/documents/view/help/{relative_path}', label, icon.get('icon') or SECTION_ICONS['book'],
                               icon.get('icon_color') or ''))
+        # The pages of its own below a chapter (High-Concurrency Architecture, Active Testing Tools Integration, the CDR
+        # compatibility reports), indented under it as in Help Navigation.
+        groups[group].extend((f'/documents/reports/{report_id}', report['label'], SECTION_ICONS['presentation'],
+                              icon.get('icon_color') or '', True)
+                             for report_id, report in HELP_REPORTS.items() if report['chapter'] == relative_path)
     sections['help'] = [(group, links) for group, links in groups.items() if links]
     return sections
 
