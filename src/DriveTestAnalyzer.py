@@ -3952,6 +3952,8 @@ def _prepare_active_workspace(started_at: float) -> None:
     ).start()
 
 
+# The threads that run the requests (DTA_REQUEST_THREADS, 100 by default; AnyIO gives 40).
+REQUEST_THREADS = max(10, int(os.environ.get('DTA_REQUEST_THREADS') or 100))
 # The threads of the recurring backups and of the Reporting schedules, started at startup (none on a mirror).
 SCHEDULER_THREADS: list[Thread] = []
 _SCHEDULE_STOPS: list[Event] = []
@@ -4128,6 +4130,12 @@ async def lifespan(_: FastAPI):
         name='idle-tasks', daemon=True,
     )
     idle_task_thread.start()
+    # The background tasks of every workspace, once a second for every page (see refresh_background_tasks_snapshot).
+    tasks_snapshot_stop = Event()
+    Thread(target=background_tasks_snapshot_loop, args=(tasks_snapshot_stop,), name='background-tasks-snapshot', daemon=True).start()
+    # More threads for the requests than the 40 of AnyIO: a slow request never keeps the quick ones waiting for one.
+    import anyio.to_thread
+    anyio.to_thread.current_default_thread_limiter().total_tokens = REQUEST_THREADS
     # (What a start finds interrupted, only the leader: another process of the server may be doing it.)
     if leadership.is_leader():
         try:
@@ -4159,6 +4167,7 @@ async def lifespan(_: FastAPI):
         for cancellation in QUERY_BUILDER_EXECUTIONS.values():
             cancellation.set()
     idle_task_stop.set()
+    tasks_snapshot_stop.set()
     stop_schedules()
     # (Another process of the server takes the leadership at once.)
     leadership.stop()
@@ -4461,6 +4470,26 @@ def open_workspace_of(username: str) -> Any:
     return workspace
 
 
+def _open_workspace_in_memory(username: str) -> tuple[bool, Any]:
+    """What open_workspace_of gives, when this process knows it without reading the database (whether it knows)."""
+    known, workspace_id = workspace_context.kept_open_workspace_id(username)
+    if not known:
+        return False, None
+    if workspace_id is None:
+        return True, None
+    if workspace_id == workspace_context.CLOSED_ID or workspace_context.closed_by_server(workspace_id):
+        return True, workspace_context.CLOSED
+    found = _REGISTRY_WORKSPACES.get(workspace_id)
+    if found is None or monotonic() - found[0] >= _REGISTRY_WORKSPACES_SECONDS:
+        return False, None
+    workspace, server = found[1], workspace_context.server_workspace()
+    if workspace is None:
+        return True, None
+    if (server is None or server.id != workspace.id) and not _workspace_prepared(workspace):
+        return False, None
+    return True, workspace
+
+
 @app.middleware('http')
 async def work_on_the_workspace_of_the_user(request: Request, call_next):
     """Each request works on the workspace its user has open, the others on theirs (phase 7 of the high-concurrency
@@ -4469,7 +4498,10 @@ async def work_on_the_workspace_of_the_user(request: Request, call_next):
     if not token_value or request.url.path.startswith('/static/') or not STARTUP_READY.is_set():
         return await call_next(request)
     user = SESSIONS.get(token_value) or await run_in_threadpool(session_user, token_value)
-    workspace = await run_in_threadpool(open_workspace_of, user.username) if user is not None else None
+    # (From memory when this process knows it, without a thread: every request goes through here.)
+    known, workspace = _open_workspace_in_memory(user.username) if user is not None else (True, None)
+    if not known:
+        workspace = await run_in_threadpool(open_workspace_of, user.username)
     server = workspace_context.server_workspace()
     # (The workspace of the server needs nothing: the paths and the repository of the server are its own.)
     if workspace is None or (workspace is not workspace_context.CLOSED and server is not None and server.id == workspace.id):
@@ -19154,7 +19186,7 @@ def _global_background_tasks(user: SessionUser, accessible_ids: set[str]) -> lis
 # The tasks of a workspace, worked out at most once a second for every user and page asking for them (ticket #244: each
 # open page asked every 2 s while work ran, and each answer worked them out again for every workspace it shows).
 # (The tests ask for them right after each change: DTA_BACKGROUND_TASKS_CACHE_SECONDS=0.)
-BACKGROUND_TASKS_CACHE_SECONDS = float(os.environ.get('DTA_BACKGROUND_TASKS_CACHE_SECONDS') or 1.0)
+BACKGROUND_TASKS_CACHE_SECONDS = float(os.environ.get('DTA_BACKGROUND_TASKS_CACHE_SECONDS') or 3.0)
 _background_tasks_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 _background_tasks_cache_lock = Lock()
 
@@ -19174,17 +19206,6 @@ def _shared_workspace_background_tasks(workspace: Workspace) -> list[dict[str, A
     with _background_tasks_cache_lock:
         _background_tasks_cache[workspace.id] = (monotonic(), tasks)
     return copy.deepcopy(tasks)
-
-
-def _publish_background_tasks() -> None:
-    """(Every few seconds, while Redis is there.) The tasks of this process for every workspace, so the other processes
-    show them and the deployments wait for them."""
-    from src.modules.core import shared_tasks
-    for workspace in workspace_registry.list():
-        try:
-            shared_tasks.publish(workspace.id, _workspace_background_tasks(workspace))
-        except Exception:  # noqa: BLE001 - published at the next round
-            pass
 
 
 @app.get('/api/background-tasks')
@@ -19208,9 +19229,21 @@ async def background_tasks_stream(request: Request, user: SessionUser = Depends(
         sent, last_write, started = None, monotonic(), monotonic()
         # (A pause the browser waits before opening the stream again, in milliseconds.)
         yield 'retry: 2000\n\n'
+        seen = None
         while not APP_SHUTTING_DOWN.is_set() and monotonic() - started < BACKGROUND_TASKS_STREAM_MAX_SECONDS:
             if await request.is_disconnected():
                 return
+            # Worked out again only when the tasks of the server changed (one thread works them out every second for
+            # every page, see background_tasks_snapshot_loop): 300 pages asking every second through the thread pool
+            # left it no room for any other request (load test of phase 7, ticket #244).
+            fingerprint = _TASKS_FINGERPRINT[0]
+            if fingerprint and fingerprint == seen:
+                if monotonic() - last_write >= BACKGROUND_TASKS_STREAM_KEEPALIVE_SECONDS:
+                    last_write = monotonic()
+                    yield ': keepalive\n\n'
+                await asyncio.sleep(BACKGROUND_TASKS_STREAM_SECONDS)
+                continue
+            seen = fingerprint
             payload = json.dumps(jsonable_encoder(await run_in_threadpool(background_tasks_payload, user)),
                                  ensure_ascii=False, separators=(',', ':'))
             if payload != sent:
@@ -19224,9 +19257,55 @@ async def background_tasks_stream(request: Request, user: SessionUser = Depends(
                              headers={'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'})
 
 
+# The tasks of every workspace worked out once a second by one thread for every page and request (they keep them for
+# BACKGROUND_TASKS_CACHE_SECONDS), and a fingerprint of them, which the streams compare (phase 7 of ticket #244).
+BACKGROUND_TASKS_SNAPSHOT_SECONDS = 1.0
+_TASKS_FINGERPRINT = ['']
+
+
+def refresh_background_tasks_snapshot() -> None:
+    from src.modules.core import shared_tasks
+    parts = []
+    for workspace in workspace_registry.list():
+        own = _workspace_background_tasks(workspace)
+        shared_tasks.publish(workspace.id, own)
+        tasks = shared_tasks.merged(workspace.id, own)
+        with _background_tasks_cache_lock:
+            _background_tasks_cache[workspace.id] = (monotonic(), tasks)
+        parts.append((workspace.id, tasks))
+    with WORKSPACE_LIFECYCLE_JOBS_LOCK:
+        parts.append(('lifecycle', [dict(job) for job in WORKSPACE_LIFECYCLE_JOBS.values()]))
+    with AUTO_CALCULATED_FIELD_JOBS_LOCK:
+        parts.append(('auto-fields', [dict(job) for job in AUTO_CALCULATED_FIELD_JOBS.values()]))
+    _TASKS_FINGERPRINT[0] = hashlib.sha1(json.dumps(parts, default=str, sort_keys=True).encode('utf-8')).hexdigest()
+
+
+def background_tasks_snapshot_loop(stop_event: Event) -> None:
+    while not stop_event.wait(BACKGROUND_TASKS_SNAPSHOT_SECONDS):
+        try:
+            refresh_background_tasks_snapshot()
+        except Exception:  # noqa: BLE001 - the pages work them out themselves meanwhile (empty fingerprint)
+            _TASKS_FINGERPRINT[0] = ''
+
+
+# The workspaces each user may open, for the panel of the background tasks only (it asks every time the tasks change).
+_TASK_PANEL_WORKSPACES: dict[tuple[str, str], tuple[float, list[Workspace]]] = {}
+_TASK_PANEL_WORKSPACES_SECONDS = 15.0
+
+
+def _task_panel_workspaces(user: SessionUser) -> list[Workspace]:
+    key, now = (user.username.casefold(), user.role), monotonic()
+    found = _TASK_PANEL_WORKSPACES.get(key)
+    if found is not None and now - found[0] < _TASK_PANEL_WORKSPACES_SECONDS:
+        return list(found[1])
+    workspaces = accessible_workspaces(user)
+    _TASK_PANEL_WORKSPACES[key] = (now, workspaces)
+    return list(workspaces)
+
+
 def background_tasks_payload(user: SessionUser) -> dict[str, Any]:
     """The running work of the workspaces the user can open, for the global UI."""
-    workspaces = accessible_workspaces(user)
+    workspaces = _task_panel_workspaces(user)
     if user.role in {'admin', 'super-admin'}:
         known_ids = {workspace.id for workspace in workspaces}
         workspaces.extend(
@@ -21679,7 +21758,6 @@ def listen_to_other_processes() -> None:
     # (The tasks of this process for the others, and their requests to stop the ones it runs, see shared_tasks.)
     from src.modules.core import shared_tasks
     process_notices.on(shared_tasks.STOP_REQUESTED, _heard_stop_request)
-    shared_tasks.start(_publish_background_tasks)
     for kind in (CDR_FRAMES_CHANGED, process_notices.RECONNECTED):
         process_notices.on(kind, _heard_cdr_frames_change)
     process_notices.start()

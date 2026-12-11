@@ -178,6 +178,16 @@ def open_workspace_id(repository: Any, username: str) -> str | None:
     return workspace_id
 
 
+def kept_open_workspace_id(username: str) -> tuple[bool, str | None]:
+    """What open_workspace_id gives, from the memory of this process only: (whether it knows it, the id)."""
+    name = str(username or '').casefold()
+    with _kept_guard:
+        found = _kept.get(name)
+    if found is None or time.monotonic() - found[0] >= KEPT_SECONDS:
+        return False, None
+    return True, found[1]
+
+
 def set_open_workspace(repository: Any, username: str, workspace_id: str | None) -> None:
     """``username`` opens ``workspace_id`` (None: none, the workspace of the server); the other processes are told."""
     name = str(username or '').casefold()

@@ -126,3 +126,29 @@ def test_the_server_keeps_no_single_workspace_for_every_request():
         text = path.read_text(encoding='utf-8')
         assert not re.search(r'\bcore\.active_workspace\s*=[^=]', text), path
         assert 'setattr(core, \'active_workspace\'' not in text, path
+
+
+def test_the_tasks_are_worked_out_once_for_every_page_and_their_fingerprint_says_when_they_change(client):
+    core.refresh_background_tasks_snapshot()
+    first = core._TASKS_FINGERPRINT[0]
+    core.refresh_background_tasks_snapshot()
+    assert first and core._TASKS_FINGERPRINT[0] == first
+    with core.WORKSPACE_LIFECYCLE_JOBS_LOCK:
+        core.WORKSPACE_LIFECYCLE_JOBS['probe'] = {'id': 'probe', 'status': 'processing', 'operation': 'cache-clear'}
+    try:
+        core.refresh_background_tasks_snapshot()
+        assert core._TASKS_FINGERPRINT[0] != first
+    finally:
+        with core.WORKSPACE_LIFECYCLE_JOBS_LOCK:
+            core.WORKSPACE_LIFECYCLE_JOBS.pop('probe', None)
+
+
+def test_each_request_finds_the_workspace_of_its_user_in_memory(client):
+    login(client, 'super', 'super123')
+    assert client.post('/workspace/create', data={'name': 'Memory', 'cdr_type': 'netcheck'}, follow_redirects=False).status_code == 303
+    second = next(item.id for item in core.workspace_registry.list() if item.name == 'Memory')
+    assert core.open_workspace_of('super').id == second
+    known, workspace = core._open_workspace_in_memory('super')
+    assert known and workspace.id == second
+    workspace_context.forget('super')
+    assert core._open_workspace_in_memory('super') == (False, None)
