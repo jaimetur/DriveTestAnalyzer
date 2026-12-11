@@ -251,12 +251,17 @@
     if (users) {
       const names = Array.isArray(users.users) ? users.users : [];
       set('[data-status-detail="users"]', `${Number(users.count || 0)} with a page open`);
-      const note = panel.querySelector('[data-status-note="users"]');
-      if (note instanceof HTMLElement) {
-        // (Who they are is told to administrators only.)
-        note.textContent = names.join(' · ');
+      const list = panel.querySelector('[data-status-users]');
+      if (list instanceof HTMLElement) {
+        // (Who they are is told to administrators only: every one, the most recent first, the username over each name.)
         const usernames = Array.isArray(users.usernames) ? users.usernames : [];
-        note.title = names.length ? `Most recent first: ${names.map((name, index) => (usernames[index] && usernames[index] !== name ? `${name} (${usernames[index]})` : name)).join(', ')}` : '';
+        list.replaceChildren(...names.map((name, index) => {
+          const item = document.createElement('li');
+          item.textContent = name;
+          item.title = usernames[index] && usernames[index] !== name ? `${name} (${usernames[index]})` : name;
+          return item;
+        }));
+        list.hidden = !names.length;
       }
     }
     set('[data-status-server-summary]', `${cpu.cores || '–'} cores · ${gb(memory.total)} memory · ${gb(disk.total)} disk`);

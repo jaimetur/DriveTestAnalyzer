@@ -61,31 +61,48 @@
         : el('button', {type: 'button', class: 'tools-card-ask', onclick: () => openForm(tool), text: 'Ask for access'}));
   };
 
-  // The form of a request: the role (when the tool has roles) and why.
+  // The form of a request, in a dialog over the page: the tool (its logo, or its initials in its colour), its role when it
+  // has roles, and why; its approvers decide. Cancel, Escape or a click outside close it.
   const openForm = (tool) => {
-    page.querySelectorAll('.tools-request-form').forEach((form) => form.remove());
-    const host = page.querySelector(`[data-tools-others] [data-tool="${CSS.escape(tool.tool)}"]`)
-      || page.querySelector(`[data-tools-others]`);
+    page.querySelectorAll('.tools-request-dialog').forEach((open) => open.remove());
     const role = tool.roles?.length ? el('select', {name: 'role'}, ...tool.roles.map((name) => el('option', {value: name, text: name}))) : null;
-    const reason = el('textarea', {name: 'reason', rows: '3', maxlength: '1000', placeholder: 'Why you need it (project, team...)'});
+    const reason = el('textarea', {name: 'reason', rows: '4', maxlength: '1000', placeholder: 'Project, team, what you will use it for'});
+    const problem = el('p', {class: 'alert', role: 'alert', hidden: true});
+    const mark = tool.logo_url ? el('img', {class: 'tools-card-mark tools-card-logo', src: tool.logo_url, alt: `${tool.title} logo`})
+      : el('span', {class: 'tools-card-mark', text: tool.title.slice(0, 2).toUpperCase()});
+    const dialog = el('dialog', {class: 'tools-request-dialog', 'aria-label': `Ask for access to ${tool.title}`});
+    dialog.style.setProperty('--tool-color', tool.color || '#1E61A3');
     const form = el('form', {class: 'tools-request-form'},
-      el('strong', {text: `Ask for access to ${tool.title}`}),
+      el('header', {class: 'tools-request-head'}, mark,
+        el('div', {}, el('h3', {text: `Ask for access to ${tool.title}`}), tool.description ? el('p', {text: tool.description}) : null)),
       role ? el('label', {}, 'Role', role) : null,
-      el('label', {}, 'Reason', reason),
+      el('label', {}, 'Why you need it', reason),
+      el('p', {class: 'tools-request-hint', text: 'The approvers of the tool decide; you get an email when they do.'}),
+      problem,
       el('div', {class: 'tools-request-actions'},
-        el('button', {type: 'submit', text: 'Send request'}),
-        el('button', {type: 'button', class: 'tools-secondary', onclick: () => form.remove(), text: 'Cancel'})));
+        el('button', {type: 'button', class: 'tools-secondary', onclick: () => dialog.close(), text: 'Cancel'}),
+        el('button', {type: 'submit', text: 'Send request'})));
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
+      const send = form.querySelector('button[type="submit"]');
+      send.disabled = true;
       try {
         state = await api('/api/tools/requests', {tool: tool.tool, role: role ? role.value : '', reason: reason.value});
+        dialog.close();
         say(`Your request for ${tool.title} was sent to its approvers. You will get an email when they decide.`, 'success');
         draw();
       } catch (error) {
-        say(error.message, 'error');
+        send.disabled = false;
+        problem.textContent = error.message;
+        problem.hidden = false;
       }
     });
-    host.after(form);
+    dialog.append(form);
+    // (A click on the shade around it closes it.)
+    dialog.addEventListener('click', (event) => { if (event.target === dialog) dialog.close(); });
+    dialog.addEventListener('close', () => dialog.remove());
+    page.append(dialog);
+    dialog.showModal();
     reason.focus();
   };
 

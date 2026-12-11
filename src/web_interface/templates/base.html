@@ -242,13 +242,14 @@
         {% if true %}
         <div class="status-panel-server" data-status-server>
           <h3>Server <span data-status-server-summary></span></h3>
-          {# Two columns on wide windows: the machine (users, CPU, memory, disk, services) and its activity (response times,
-             cache), so the panel shows everything without a scroll. #}
-          <div class="status-server-column status-server-machine">
           <div class="status-metric status-metric-users">
             <div class="status-metric-head"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3.2"/><path d="M3 20a6 6 0 0 1 12 0"/><circle cx="17" cy="9" r="2.4"/><path d="M15.5 14.2A4.6 4.6 0 0 1 21 18.6"/></svg><span>Users <small>2 min</small></span><strong data-status-detail="users" title="Users with a page open: a request in the last 2 minutes">–</strong></div>
-            <small data-status-note="users"></small>
+            {# Who they are (administrators only), every one, in as many columns as the panel holds. #}
+            <ul class="status-users" data-status-users hidden></ul>
           </div>
+          {# Two columns on wide windows: the machine (CPU, memory, disk, services) and its activity (response times,
+             cache), so the panel shows everything without a scroll. #}
+          <div class="status-server-column status-server-machine">
           <div class="status-metric status-metric-cpu">
             <div class="status-metric-head"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg><span>CPU</span><strong data-status-detail="cpu">–</strong></div>
             <div class="status-metric-bar"><i data-status-bar-tool="cpu"></i><i data-status-bar-other="cpu"></i></div>
