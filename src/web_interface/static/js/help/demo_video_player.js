@@ -54,12 +54,12 @@
   .dv-steps{display:inline-flex;gap:10px;margin-right:6px}
   .dv-player .dv-step{display:inline-flex;align-items:center;gap:8px;padding:8px 14px 8px 10px;border-radius:14px;
     background:rgba(255,255,255,.08);box-shadow:inset 0 0 0 1px rgba(255,255,255,.14);text-align:left}
-  .dv-player .dv-step-next{padding:8px 10px 8px 14px;background:rgba(47,125,246,.16);box-shadow:inset 0 0 0 1.5px #3b82f6,0 10px 26px -12px #2f7df6}
+  .dv-player .dv-step-next{padding:8px 10px 8px 14px;background:linear-gradient(135deg,#14b8b0,#2f7df6);box-shadow:0 10px 26px -10px #2f7df6}
   .dv-step svg{width:22px;height:22px;flex:none;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
   .dv-step span{display:grid;line-height:1.15}
   .dv-step small{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;opacity:.75}
   /* The module a step goes to stands out from its label. */
-  .dv-step b{font-size:15px;font-weight:800;color:#ff5a5f}
+  .dv-step b{font-size:15px;font-weight:800;color:#fcd34d}
   .dv-step:disabled b{color:inherit}
   .dv-select{position:relative;display:inline-block}
   .dv-player .dv-select-button{display:inline-flex;align-items:center;gap:8px;padding:8px 12px 8px 14px;border-radius:12px;
