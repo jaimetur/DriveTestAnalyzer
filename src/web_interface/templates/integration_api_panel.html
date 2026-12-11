@@ -138,8 +138,10 @@
 .integration-client-id { display: inline-flex; align-items: center; gap: .55rem; }
 .integration-client-id code { white-space: nowrap; }
 .integration-logo-form { margin-top: .35rem; }
-/* (The list of the approvers, while open, over the rows under it: not cut by the scroll box of the table.) */
+/* (The list of the approvers, while open, over the rows and the panels under it: not cut by the scroll box of the table
+   nor by the panel, which hides what goes past its rounded corners.) */
 .tool-catalog-scroll:has(.multiselect-menu:not([hidden])) { overflow: visible; }
+[data-integration-api]:has(.tool-catalog .multiselect-menu:not([hidden])) { position: relative; z-index: 6; overflow: visible; }
 .tool-catalog-note { margin: 0; }
 .tool-catalog-note a { font-weight: 700; }
 .tool-catalog-scroll { overflow-x: auto; }
