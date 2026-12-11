@@ -168,6 +168,8 @@
 .integration-register-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: .85rem 1rem; align-items: start; }
 .integration-register-grid > label { min-width: 0; }
 .integration-register-grid .table-help { display: block; margin-top: .3rem; line-height: 1.35; }
+/* (The Sign-in Addresses, one per line, as tall as the fields beside it and in their font.) */
+.integration-register-grid textarea { box-sizing: border-box; min-height: 3rem; font-family: inherit; }
 @container (min-width: 34rem) {
   .integration-register-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .integration-register-tool .integration-logo-field { grid-column: 1 / -1; }
