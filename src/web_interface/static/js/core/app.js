@@ -4253,7 +4253,8 @@ document.querySelectorAll('.collapsible-panel').forEach((panel) => {
     }
   };
   refreshWorkspaceSizes();
-  pollingInterval = window.setInterval(refreshWorkspaceSizes, 5000);
+  // (Every 30 s: sizes change seldom, and every open page of every user asked the server 12 times a minute.)
+  pollingInterval = window.setInterval(refreshWorkspaceSizes, 30000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshWorkspaceSizes(); });
 })();
 

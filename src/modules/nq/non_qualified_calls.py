@@ -53,6 +53,7 @@ from threading import Lock
 from typing import Any, Callable, Iterable, Iterator
 
 from src.modules.cdr import cdr_field_dictionary, l3_dt_logs
+from src.modules.core import idle_work, kept_reads
 from src.modules.core.kept_reads import kept
 from src.modules.core.repository import uncounted_workspace_writes, workspace_write_lock
 from src.modules.cdr.cdr_field_profiles import NETCHECK_PROFILE, CdrFieldProfile, workspace_field_profile
@@ -140,6 +141,9 @@ NQ_FEATURE = 'non-qualified-calls'
 MAX_COMMENT_LENGTH = 5000
 # The rows of a page of the calls table, the first one by default (also with All panels).
 PAGE_SIZES = (10, 25, 50, 100)
+# The quiet time after which the reads the pages open with are read again once the workspace changed (see
+# kept_reads.refresh_outdated).
+KEPT_REFRESH_IDLE_SECONDS = 60
 DEFAULT_PAGE_SIZE = PAGE_SIZES[0]
 OPTION_KINDS = ('status', 'team')
 COLOR_PATTERN = re.compile(r'#[0-9a-fA-F]{6}')
@@ -4429,7 +4433,7 @@ MAX_FIELDS = nq_catalog.MAX_FIELDS
 def list_fields(task_repository: Any) -> list[dict[str, Any]]:
     """The fields of the workspace catalog, in order, with their section, source and options."""
     # Every query of the module reads the catalog, several times each: it is read once while the workspace stays as it is.
-    return kept(task_repository, 'nq_fields', None, lambda: _read_fields(task_repository))
+    return kept(task_repository, 'nq_fields', None, lambda: _read_fields(task_repository), refresh=True)
 
 
 def _read_fields(task_repository: Any) -> list[dict[str, Any]]:
@@ -5933,6 +5937,16 @@ DTA_JSON_SQL = (f"COALESCE((SELECT json_object('dta_domain', l.domain, 'dta_cate
                 f"'dta_confidence', d.confidence, 'dta_shared_failure', d.shared_failure) "
                 f"FROM {NQ_DTA_RESULTS_TABLE} d "
                 "WHERE d.dataset_id = s.dataset_id AND d.source_row_id = s.source_row_id), '{}')")
+# The same result read by the joins of the calls query (``dr`` the result of the row, ``dl`` what was learned of it):
+# each table is read once instead of a subquery for every call.
+DTA_JOINED_JSON_SQL = (
+    "(CASE WHEN dr.dataset_id IS NULL THEN '{}' WHEN dl.dataset_id IS NOT NULL THEN "
+    "json_object('dta_domain', dl.domain, 'dta_category', dl.category, 'dta_cause', dl.cause, 'dta_rule', dr.rule, "
+    "'dta_rule_key', dr.rule_key, 'dta_evidence', dl.evidence, 'dta_technology', dr.technology, 'dta_learned', 'Yes', "
+    f"'dta_confidence', '{nq_dta_rca.CONFIDENCE_LEARNED}', 'dta_shared_failure', dr.shared_failure) "
+    "ELSE json_object('dta_domain', dr.domain, 'dta_category', dr.category, 'dta_cause', dr.cause, 'dta_rule', dr.rule, "
+    "'dta_rule_key', dr.rule_key, 'dta_evidence', dr.evidence, 'dta_technology', dr.technology, "
+    "'dta_confidence', dr.confidence, 'dta_shared_failure', dr.shared_failure) END)")
 
 
 def _sync_lock(task_repository: Any) -> Lock:
@@ -6269,7 +6283,9 @@ def _base_sql(default: str, task_repository: Any, dataset_ids: list[int] | None 
     """One row per call with its follow-up: the version of the most recent CDR among the chosen ones.
 
     Without a choice of CDRs the latest versions come from the ``nq_call_latest`` table; the follow-up (status,
-    team, analyst, root cause, comments, fields and RCA results) is always read as it is now.
+    team, analyst, root cause, comments, fields and RCA results) is always read as it is now. Each table of the
+    follow-up is joined once (every one is keyed by the call, its JOIN_ID or its CDR row): a subquery for every call
+    made PostgreSQL look each one up again for every expression that read it (13 s for the values of the filters).
     """
     maps = _value_maps(task_repository)
     _dta_ready(task_repository)
@@ -6294,17 +6310,23 @@ def _base_sql(default: str, task_repository: Any, dataset_ids: list[int] | None 
                COALESCE(t.updated_by, '') AS updated_by,
                COALESCE(t.updated_at, '') AS updated_at,
                COALESCE(t.attended_at, '') AS attended_at,
-               (SELECT COUNT(*) FROM {NQ_CALL_COMMENTS_TABLE} m WHERE m.call_key = s.call_key AND m.deleted_at = '') AS comment_count,
-               (SELECT json_group_object(f.field_key, f.value) FROM {NQ_FIELD_VALUES_TABLE} f
-                WHERE f.call_key = s.call_key AND f.value <> '') AS field_values_json,
-               COALESCE((SELECT r.values_json FROM {NQ_RCA_RESULTS_TABLE} r
-                         WHERE s.join_id <> '' AND r.join_id = lower(s.join_id)), '{{}}') AS rca_json,
-               {L3_LOG_SQL.format(alias='s')} AS l3_log,
-               {DTA_JSON_SQL} AS dta_json,
+               COALESCE(cm.comment_count, 0) AS comment_count,
+               COALESCE(fv.field_values_json, '{{}}') AS field_values_json,
+               COALESCE(r.values_json, '{{}}') AS rca_json,
+               COALESCE(j.ues, '') AS l3_log,
+               {DTA_JOINED_JSON_SQL} AS dta_json,
                {PRIORITY_COLUMNS_SQL}
         FROM {source} s
         LEFT JOIN {NQ_CALL_TRACKING_TABLE} t ON t.call_key = s.call_key
         LEFT JOIN {nq_prioritization.PRIORITY_TABLE} p ON p.call_key = s.call_key
+        LEFT JOIN (SELECT call_key, COUNT(*) AS comment_count FROM {NQ_CALL_COMMENTS_TABLE}
+                   WHERE deleted_at = '' GROUP BY call_key) cm ON cm.call_key = s.call_key
+        LEFT JOIN (SELECT call_key, json_group_object(field_key, value) AS field_values_json FROM {NQ_FIELD_VALUES_TABLE}
+                   WHERE value <> '' GROUP BY call_key) fv ON fv.call_key = s.call_key
+        LEFT JOIN {NQ_RCA_RESULTS_TABLE} r ON s.join_id <> '' AND r.join_id = lower(s.join_id)
+        LEFT JOIN {l3_dt_logs.JOIN_IDS_TABLE} j ON s.join_id <> '' AND j.join_key = lower(s.join_id)
+        LEFT JOIN {NQ_DTA_RESULTS_TABLE} dr ON dr.dataset_id = s.dataset_id AND dr.source_row_id = s.source_row_id
+        LEFT JOIN {NQ_DTA_LEARNED_TABLE} dl ON dl.dataset_id = s.dataset_id AND dl.source_row_id = s.source_row_id
     """
     # Placeholders in order: the default status (select list), then those of the latest versions (maps and CDRs).
     return sql, [default, *source_params]
@@ -7075,7 +7097,7 @@ def query_calls(task_repository: Any, request: dict[str, Any], username: str) ->
 def filter_options(task_repository: Any, layout: dict[str, list[str]] | None = None) -> dict[str, list[str]]:
     """Distinct values of every indexed filter; Operators and Vendors with their mapped labels and the NetCheck RCA
     with the spelling of its values; the column filters of the table ``layout`` (that of the workspace by default)."""
-    return kept(task_repository, 'nq_filter_options', layout, lambda: _read_filter_options(task_repository, layout))
+    return kept(task_repository, 'nq_filter_options', layout, lambda: _read_filter_options(task_repository, layout), refresh=True)
 
 
 def _read_filter_options(task_repository: Any, layout: dict[str, list[str]] | None = None) -> dict[str, list[str]]:
@@ -9151,7 +9173,7 @@ def rca_results_summary(task_repository: Any) -> dict[str, Any]:
     """The imported RCA results: how many, how many match a call, and each imported file."""
     # Counting the results that match a call reads the JOIN_ID of every call, each time the module opens: counted
     # once while the workspace stays as it is.
-    return kept(task_repository, 'nq_rca_results_summary', None, lambda: _read_rca_results_summary(task_repository))
+    return kept(task_repository, 'nq_rca_results_summary', None, lambda: _read_rca_results_summary(task_repository), refresh=True)
 
 
 def _read_rca_results_summary(task_repository: Any) -> dict[str, Any]:
@@ -10559,15 +10581,20 @@ def rca_insights(task_repository: Any, filters: dict[str, Any], username: str) -
                 agreement[name]['agree'] += int(dta['category'] == other.get('category') if both
                                                 else bool(dta['cause']) and dta['cause'] == other.get('cause'))
 
+    def ranked(counts: Counter | None, limit: int | None = None) -> list[tuple[Any, int]]:
+        # The most frequent first, those as frequent by name: the same calls give the same lists, in whatever order
+        # the database reads them.
+        return sorted((counts or Counter()).items(), key=lambda item: (-item[1], str(item[0])))[:limit]
+
     def domain_list(counts: Counter | None) -> list[dict[str, Any]]:
         return [{'domain': domain, 'count': count, 'color': colors.get(domain, '#b8c0c6')}
-                for domain, count in (counts or Counter()).most_common()]
+                for domain, count in ranked(counts)]
 
     def hierarchy(name: str, limit: int = 12) -> list[dict[str, Any]]:
         groups = hierarchies[name]
-        ordered = sorted(groups.items(), key=lambda item: -sum(item[1].values()))[:limit]
+        ordered = sorted(groups.items(), key=lambda item: (-sum(item[1].values()), str(item[0])))[:limit]
         return [{'category': category, 'count': sum(causes.values()), 'domains': domain_list(category_domains[name].get(category)),
-                 'causes': [{'cause': cause, 'count': count} for cause, count in causes.most_common(8)]} for category, causes in ordered]
+                 'causes': [{'cause': cause, 'count': count} for cause, count in ranked(causes, 8)]} for category, causes in ordered]
 
     def matrix(source: str) -> dict[str, Any]:
         cells = confusion[source]
@@ -10576,11 +10603,11 @@ def rca_insights(task_repository: Any, filters: dict[str, Any], username: str) -
         for (row_name, column_name), count in cells.items():
             totals_rows[row_name] += count
             totals_columns[column_name] += count
-        rows_order = [name for name, _count in totals_rows.most_common(10)]
+        rows_order = [name for name, _count in ranked(totals_rows, 10)]
         # A column for every row, in its order (empty or not), so that the matches run along the diagonal, then the
         # other selected categories from the most frequent (twelve columns at most).
         columns_order = list(rows_order)
-        columns_order += [name for name, _count in totals_columns.most_common() if name not in columns_order]
+        columns_order += [name for name, _count in ranked(totals_columns) if name not in columns_order]
         columns_order = columns_order[:max(12, len(rows_order))]
         return {'rows': rows_order, 'columns': columns_order,
                 'cells': [[cells.get((row_name, column_name), 0) for column_name in columns_order] for row_name in rows_order]}
@@ -10597,9 +10624,9 @@ def rca_insights(task_repository: Any, filters: dict[str, Any], username: str) -
         'hierarchies': {name: hierarchy(name) for name in hierarchies},
         # What each source proposes on the Root Cause Catalog: its categories translated onto the catalog ('—' for none).
         'mapped': {name: [{'category': category, 'count': count, 'domains': domain_list(mapped_domains[name].get(category))}
-                          for category, count in counts.most_common(12)] for name, counts in mapped_counts.items()},
+                          for category, count in ranked(counts, 12)] for name, counts in mapped_counts.items()},
         'domains': {name: [{'domain': domain, 'count': count, 'color': colors.get(domain, '#b8c0c6')}
-                           for domain, count in counts.most_common()] for name, counts in domains.items()},
+                           for domain, count in ranked(counts)] for name, counts in domains.items()},
         'confusion': {source: matrix(source) for source in confusion},
         'rca_results': rca_results_summary(task_repository),
     }
@@ -11797,6 +11824,10 @@ def predicted_tracking_document(before: Any, package: Any) -> Any:
 def install_non_qualified_calls_routes(core: Any) -> None:
     from fastapi import Depends, HTTPException, Query, Request
 
+    # What the pages of the module open with (the values of every filter, the calls of the filters last used...),
+    # read again while nobody uses the server once the workspace changed: the next visit finds it ready.
+    core.register_idle_task(lambda: kept_reads.refresh_outdated(idle_work.give_way), KEPT_REFRESH_IDLE_SECONDS)
+
     def index_when_idle() -> None:
         """Index the new, changed or removed CDRs of the active workspace at night, once nobody has used the server
         for a while and no long work runs, if the module has been opened there."""
@@ -12028,7 +12059,7 @@ def install_non_qualified_calls_routes(core: Any) -> None:
             with repository.shared_connection():
                 return JSONResponse(read()).body
 
-        return Response(kept(repository, name, key, answer, copied=False), media_type='application/json')
+        return Response(kept(repository, name, key, answer, copied=False, refresh=True), media_type='application/json')
 
     def can_edit(user) -> bool:
         return user.role in core.WORKSPACE_EDITOR_ROLES

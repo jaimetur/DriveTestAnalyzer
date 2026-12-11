@@ -256,8 +256,10 @@
           </div>
           {# How long the requests of the last 15 minutes took, against the goals of the design (p95 < 300 ms, p99 < 1 s). #}
           <div class="status-metric status-metric-requests" data-status-requests hidden>
-            <div class="status-metric-head"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6M12 2v3"/></svg><span>Requests <small>last 15 min</small></span><strong data-status-detail="requests">–</strong></div>
+            <div class="status-metric-head"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6M12 2v3"/></svg><span>Response times <small>15 min</small></span><strong data-status-detail="requests" title="How long the server took to answer 95 of every 100 requests of the pages (goal: under 0.3 s)">–</strong></div>
             <small data-status-note="requests"></small>
+            <small data-status-note="requests-tail"></small>
+            <small class="status-slowest-title" data-status-slowest-title hidden>Slowest, on average</small>
             <ol class="status-slowest" data-status-slowest></ol>
           </div>
           <div class="status-services" data-status-services></div>

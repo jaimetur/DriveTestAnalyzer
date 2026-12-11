@@ -6737,9 +6737,9 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .status-panel:has(.status-panel-body.has-server) { width: min(820px, calc(100vw - 1rem)); }
 .status-panel-grip { display: none; }
 .status-panel-header { display: flex; align-items: center; gap: .6rem; margin: 0 0 .75rem; padding-bottom: .6rem; border-bottom: 1px solid rgba(25, 42, 53, .1); }
-.status-panel-header h2 { margin: 0; font-size: 1rem; font-weight: 800; letter-spacing: -.01em; }
-.status-panel-counts { display: inline-flex; flex: 1 1 auto; gap: .35rem; }
-.status-panel-counts > span { padding: .18rem .55rem; border-radius: 999px; font-size: .74rem; font-weight: 700; }
+.status-panel-header h2 { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1rem; font-weight: 800; letter-spacing: -.01em; }
+.status-panel-counts { display: inline-flex; flex: 1 1 auto; gap: .35rem; min-width: 0; }
+.status-panel-counts > span { padding: .18rem .55rem; border-radius: 999px; font-size: .74rem; font-weight: 700; white-space: nowrap; }
 .status-panel-count-running { background: #eaf3de; color: #3b6d11; }
 .status-panel-count-queued { background: #e6f1fb; color: #185fa5; }
 .status-panel-close { display: grid; place-items: center; width: 2rem; height: 2rem; min-height: 0; padding: 0; border: 1px solid rgba(25, 42, 53, .14); border-radius: 999px;
@@ -6769,16 +6769,19 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .status-panel .background-task-list { max-height: 18rem; }
 /* The figures of the server. */
 .status-panel-server { display: grid; align-content: start; gap: .85rem; padding: .85rem .95rem; border: 1px solid rgba(25, 42, 53, .1); border-radius: 12px; background: #f8fafb; }
-.status-panel-server h3 { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; margin: 0; font-size: .92rem; font-weight: 800; }
-.status-panel-server h3 span { color: #6b7880; font-size: .74rem; font-weight: 600; }
-.status-metric { display: grid; gap: .35rem; }
-.status-metric-head { display: flex; align-items: center; gap: .45rem; font-size: .86rem; font-weight: 700; }
-.status-metric-head span { flex: 1 1 auto; }
-.status-metric-head strong { font-size: .8rem; font-weight: 700; color: #33454f; font-variant-numeric: tabular-nums; }
+/* Every line keeps to one line, on phones too: what does not fit ends in an ellipsis (its whole text in its title). */
+.status-panel-server h3 { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; min-width: 0; margin: 0; font-size: .92rem; font-weight: 800; white-space: nowrap; }
+.status-panel-server h3 span { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: #6b7880; font-size: .74rem; font-weight: 600; }
+.status-metric { display: grid; gap: .35rem; min-width: 0; }
+.status-metric-head { display: flex; align-items: center; gap: .45rem; min-width: 0; font-size: .86rem; font-weight: 700; white-space: nowrap; }
+.status-metric-head span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.status-metric-head strong { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: .8rem; font-weight: 700; color: #33454f; font-variant-numeric: tabular-nums; }
 .status-metric-head svg { width: 1.1rem; height: 1.1rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .status-metric-bar { display: flex; height: 8px; overflow: hidden; border-radius: 4px; background: #e6eaed; }
 .status-metric-bar i { display: block; width: 0; height: 100%; transition: width .5s ease; }
-.status-metric small { color: #6b7880; font-size: .74rem; line-height: 1.35; }
+.status-metric small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #6b7880; font-size: .74rem; line-height: 1.35; }
+.status-metric small:empty { display: none; }
+.status-slowest-title { margin-top: .2rem; color: #44515d !important; font-weight: 700; }
 .status-metric-cpu svg { color: #1d9e75; }
 .status-metric-cpu .status-metric-bar i:first-child { background: #1d9e75; }
 .status-metric-cpu .status-metric-bar i:last-child { background: #9fe1cb; }
@@ -6795,8 +6798,8 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .status-metric-requests strong.is-bad { color: #a32d2d; }
 .status-slowest { display: grid; gap: .15rem; margin: 0; padding: 0; list-style: none; font-size: .72rem; color: #44515d; }
 .status-slowest li { display: flex; gap: .5rem; justify-content: space-between; min-width: 0; }
-.status-slowest code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .7rem; }
-.status-slowest span { flex: 0 0 auto; font-variant-numeric: tabular-nums; color: #6b7880; }
+.status-slowest b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.status-slowest span { flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums; color: #6b7880; }
 .status-services { display: flex; flex-wrap: wrap; gap: .35rem; }
 .status-service { padding: .16rem .55rem; border-radius: 999px; font-size: .72rem; font-weight: 700; }
 .status-service.is-up { background: #eaf3de; color: #3b6d11; }
@@ -6829,4 +6832,12 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
     border-radius: 18px 18px 0 0; border-bottom: 0; }
   .status-panel:has(.status-panel-body.has-server) { width: 100%; }
   .status-panel-grip { display: block; width: 2.6rem; height: 4px; margin: .1rem auto .6rem; border-radius: 2px; background: rgba(25, 42, 53, .2); }
+  /* The page under the sheet stays still while it is open; the sheet is dragged down by its grip or header to close it. */
+  html.status-panel-open, html.status-panel-open body { overflow: hidden; overscroll-behavior: none; }
+  .status-panel { overscroll-behavior: contain; }
+  .status-panel-grip { box-sizing: content-box; padding: .35rem 2rem; background-clip: content-box; touch-action: none; }
+  .status-panel-header { gap: .45rem; touch-action: pan-x; }
+  .status-panel-header h2 { font-size: .95rem; }
+  .status-panel-counts { gap: .25rem; }
+  .status-panel-counts > span { padding: .16rem .45rem; font-size: .7rem; }
 }

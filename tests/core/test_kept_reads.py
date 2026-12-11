@@ -107,3 +107,50 @@ def test_a_schema_in_place_is_made_sure_of_without_writing(tmp_path) -> None:
     map_areas.ensure_table(repository)
     map_area_columns.ensure_table(repository)
     assert workspace_data_stamp(repository.db_path) == stamp
+
+
+def test_an_app_event_changes_nothing_a_kept_read_reads(tmp_path) -> None:
+    # Every page of NQ records an App Event: the values of its filters (13 s on the UK workspace) were read again at each
+    # visit while App Events counted as changes of the workspace (ticket #244).
+    repository = workspace(tmp_path)
+    repository.set_workspace_state('kept-test', 'first')
+    reads: list[int] = []
+
+    def read() -> str:
+        reads.append(1)
+        return repository.get_workspace_state('kept-test')
+
+    assert kept(repository, 'test', None, read) == 'first'
+    repository.add_log('EUSER01', 'nq_page_opened', '{"workspace": "UK"}')
+    assert repository.try_add_log('EUSER01', 'nq_calls_listed', '{}')
+    assert kept(repository, 'test', None, read) == 'first' and len(reads) == 1
+    assert [row['action'] for row in repository.list_logs()][:2] == ['nq_calls_listed', 'nq_page_opened']
+    repository.set_workspace_state('kept-test', 'second')
+    assert kept(repository, 'test', None, read) == 'second' and len(reads) == 2
+
+
+def test_the_reads_kept_to_refresh_are_read_again_once_the_workspace_changed(tmp_path) -> None:
+    kept_reads.forget()
+    repository = workspace(tmp_path)
+    repository.set_workspace_state('kept-test', 'first')
+    reads: list[str] = []
+
+    def read() -> str:
+        reads.append('refreshed')
+        return repository.get_workspace_state('kept-test')
+
+    def other() -> str:
+        reads.append('other')
+        return 'not refreshed'
+
+    assert kept(repository, 'test', 'a', read, refresh=True) == 'first'
+    assert kept(repository, 'other', 'a', other) == 'not refreshed'
+    # Nothing changed: nothing to read again.
+    assert kept_reads.refresh_outdated() == 0 and reads == ['refreshed', 'other']
+    repository.set_workspace_state('kept-test', 'second')
+    given_way: list[int] = []
+    assert kept_reads.refresh_outdated(lambda: given_way.append(1)) == 1 and given_way == [1]
+    assert reads == ['refreshed', 'other', 'refreshed']
+    # The next visit finds it ready.
+    assert kept(repository, 'test', 'a', read, refresh=True) == 'second' and reads.count('refreshed') == 2
+    kept_reads.forget()

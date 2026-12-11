@@ -99,6 +99,9 @@ def sample(data_dir: Path, *, services: Callable[[], dict[str, Any]] | None = No
     count = 0
     for process in _tree():
         try:
+            # (A process that ended and was not collected yet does nothing: it is not counted.)
+            if process.status() == psutil.STATUS_ZOMBIE:
+                continue
             tool_cpu += process.cpu_percent(None)
             tool_memory += process.memory_info().rss
             count += 1

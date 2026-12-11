@@ -16491,6 +16491,48 @@ def _start_server_metrics() -> None:
                          database_size=_postgresql_database_size, services=_shared_services_answering)
 
 
+# What the requests the panel of the status bar lists as the slowest are, said as a user would (the rest by their
+# module and their address).
+REQUEST_NAMES = {
+    'GET /api/non-qualified-calls/state': 'opening the module',
+    'POST /api/non-qualified-calls/calls': 'list of calls',
+    'GET /api/non-qualified-calls/calls/{call_key}': 'opening a call',
+    'GET /api/non-qualified-calls/calls/{call_key}/map': 'map of a call',
+    'POST /api/non-qualified-calls/filters/values': 'values of the filters',
+    'POST /api/non-qualified-calls/progress': 'Progress View',
+    'POST /api/non-qualified-calls/rca/insights': 'RCA Insights',
+    'POST /api/non-qualified-calls/lifecycle': 'Lifecycle & Phases',
+    'POST /api/non-qualified-calls/failures': 'failures',
+    'POST /api/non-qualified-calls/rates': 'NQ rates',
+    'POST /api/non-qualified-calls/l3-maps': 'Layer3 maps',
+    'GET /api/background-tasks': 'Background tasks list',
+    'GET /api/workspaces/sizes': 'Sizes of the workspaces',
+    'GET /api/admin/backup-status': 'Backups status',
+    'GET /api/admin/backup-files': 'Backups list',
+    'GET /api/mapping-assignments/unassigned': 'Unassigned mappings',
+    'GET /api/server-status': 'Server figures',
+}
+
+
+def request_name(route: str, labels: dict[str, dict[str, Any]] | None = None) -> str:
+    """A request of the panel of the status bar as a user would say it: its module, by the short name of its tab
+    (``labels``, as Interface Settings names them), and what it does (``NQ Calls: opening a call``), a page by its module
+    (``Scoring page``), else its address."""
+    method, _, path = route.partition(' ')
+    feature = next((item for item in FEATURES if feature_for_path(path) == item['key']), None)
+    named = REQUEST_NAMES.get(route)
+    if feature is None:
+        return named or route
+    module = ((labels or {}).get(feature['key']) or MODULE_TABS.get(feature['key']) or {}).get('short_title') or feature['label']
+    if named:
+        return f"{module}: {named}"
+    if not path.startswith('/api/') and method == 'GET':
+        return f"{module} page"
+    prefix = next((value for value in feature['paths'] if path == value or path.startswith(value + '/')), '')
+    words = ' '.join(part.replace('-', ' ') for part in path[len(prefix):].split('/') if part and not part.startswith('{'))
+    return f"{module}: {words or method.lower()}"
+
+
 @app.get('/api/server-status')
 def server_status(request: Request, user: SessionUser = Depends(current_user)) -> JSONResponse:
     """The figures of the status bar of the header: the CPU, memory and disk the application uses and the server has
@@ -16501,7 +16543,11 @@ def server_status(request: Request, user: SessionUser = Depends(current_user)) -
     figures = {'visible': True, **server_metrics.latest(application_data_dir)}
     # (With the panel open, how long the requests of the last 15 minutes took, phase 7 of ticket #244.)
     if request.query_params.get('requests') == '1':
-        figures['requests'] = request_metrics.summary(15)
+        try:
+            labels = load_module_labels(repository)
+        except Exception:  # noqa: BLE001 - the default names
+            labels = None
+        figures['requests'] = request_metrics.summary(15, describe=lambda route: request_name(route, labels))
     return JSONResponse(figures, headers={'Cache-Control': 'no-store'})
 
 

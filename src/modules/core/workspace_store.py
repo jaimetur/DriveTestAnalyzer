@@ -695,9 +695,9 @@ class WorkspaceConnection(PortableConnection):
             return PortableCursor(rowcount=0)
         if _APP_EVENT.match(sql) and not self._writing:
             # (An App Event never waits for the writer of the workspace, as it never did through the inbox of SQLite
-            # workspaces; it is still a change of the workspace for the reads kept of it.)
-            from src.modules.core.repository import _count_workspace_write
-            _count_workspace_write(self._workspace_key)
+            # workspaces. Nor is it a change of the workspace for the reads kept of it, which never read the App Events:
+            # every page of NQ records one, and the values of its filters were read again at each visit.)
+            pass
         elif _BEGIN_IMMEDIATE.match(sql) or (_writes(sql) and not _TEMPORARY.match(sql)):
             self._take_write_lock()
             if _BEGIN_IMMEDIATE.match(sql):

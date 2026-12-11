@@ -6502,7 +6502,8 @@ class Repository:
         created_at, origin = local_now_iso(), current_app_event_origin()
         if app_event_inbox.add(self.db_path, username, action, details, created_at, origin):
             return
-        with self.connection() as conn:
+        # (Not a change for the reads kept of the workspace, which never read the App Events: see workspace_data_stamp.)
+        with uncounted_workspace_writes(), self.connection() as conn:
             conn.execute(
                 "INSERT INTO audit_logs (username, action, details, created_at, origin) VALUES (?, ?, ?, ?, ?)",
                 (username, action, details, created_at, origin),
@@ -6514,7 +6515,7 @@ class Repository:
         if app_event_inbox.add(self.db_path, username, action, details, local_now_iso(), current_app_event_origin()):
             return True
         try:
-            with closing(workspace_store.connect(self.db_path, timeout=timeout_seconds)) as conn, conn:
+            with uncounted_workspace_writes(), closing(workspace_store.connect(self.db_path, timeout=timeout_seconds)) as conn, conn:
                 conn.execute(f"PRAGMA busy_timeout = {max(1, int(timeout_seconds * 1000))}")
                 conn.execute(
                     "INSERT INTO audit_logs (username, action, details, created_at, origin) VALUES (?, ?, ?, ?, ?)",

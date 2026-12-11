@@ -67,6 +67,8 @@ Every ready Voice, Speech and Data CDR of the active workspace is indexed as a b
 
 Choosing CDR columns for a table layout (workspace or personal) does not index the CDRs again: only those columns of the Non-Qualified rows are read from the columnar copy and added to the calls in the background, in seconds; columns no layout keeps leave the calls the same way. A CDR that also changed otherwise gets them with its night indexing.
 
+**Opening the module again** finds what it read ready: the values of every filter, the calls of the filters last used and the panels are kept until the calls or their follow-up change (the App Events that opening a page, listing calls or drawing a map records change nothing), and are read again while the server is idle after a change.
+
 ### Call identity
 
 Each call keeps a stable identity: its NetCheck `JOIN_ID`, the same in the Daily and the Final CDRs. Without a `JOIN_ID`, it is its service, Operator, Campaign and test or session identifier (`Test_ID` or `Session_id` for Data tests, `Session_ID_A` for Voice and Speech; without one, its subscriber, test name and start and end times).

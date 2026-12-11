@@ -44,6 +44,13 @@ ARG DUCKDB_WHEEL_URL=""
 RUN --mount=type=bind,source=docker,target=/tmp/docker-context \
     if [ -n "${DUCKDB_WHEEL_URL}" ]; then pip install --no-cache-dir --no-deps --force-reinstall "${DUCKDB_WHEEL_URL}"; fi
 
+# tini runs first and starts the application: it collects the processes whose parent ended before them (the helpers
+# LibreOffice starts at each conversion), which the application, as the first process of the container, never
+# collected; over a thousand piled up in a few hours. It passes every signal on (kill -USR1 1 still dumps the threads).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends tini \
+    && rm -rf /var/lib/apt/lists/*
+
 # Keep dependency layers cacheable, but make every application layer belong to
 # one exact Git commit. This also leaves a directly inspectable revision inside
 # the running container instead of relying on mutable tags such as `latest`.
@@ -64,4 +71,5 @@ COPY CODE_OF_CONDUCT.md ./CODE_OF_CONDUCT.md
 RUN mkdir -p /app/config /app/data/input /app/data/output/reports
 
 EXPOSE 7278
+ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["python", "-m", "src.main"]

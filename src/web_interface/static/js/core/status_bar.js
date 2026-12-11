@@ -13,6 +13,16 @@
     return value >= 100 ? `${Math.round(value).toLocaleString('en-GB')} GB` : `${value.toFixed(1)} GB`;
   };
   const percent = (value) => (Number.isFinite(Number(value)) ? Math.round(Number(value)) : null);
+  // A time said as a person reads it: 25 ms, 1.1 s, 16 s, 2 min 31 s.
+  const duration = (milliseconds) => {
+    const value = Number(milliseconds);
+    if (!Number.isFinite(value)) return '–';
+    if (value < 1000) return `${Math.round(value)} ms`;
+    if (value < 10000) return `${(value / 1000).toFixed(1)} s`;
+    if (value < 60000) return `${Math.round(value / 1000)} s`;
+    const seconds = Math.round(value / 1000);
+    return `${Math.floor(seconds / 60)} min${seconds % 60 ? ` ${seconds % 60} s` : ''}`;
+  };
   const width = (node, value) => { if (node instanceof HTMLElement) node.style.width = `${Math.max(0, Math.min(100, Number(value) || 0))}%`; };
 
   // Open and close.
@@ -21,12 +31,57 @@
     panel.style.setProperty('--status-panel-top', `${Math.round(box.bottom + 8)}px`);
     panel.style.setProperty('--status-panel-right', `${Math.max(8, Math.round(window.innerWidth - box.right))}px`);
   };
+  // On a phone the panel is a sheet over the page: the page under it stays still while it is open (app.css,
+  // .status-panel-open: a scroll that reached the end of the panel moved the page), and dragging the sheet down closes it.
+  const sheet = window.matchMedia('(max-width: 640px), (orientation: landscape) and (max-width: 1024px) and (max-height: 600px)');
   const open = (show) => {
     panel.hidden = !show;
     bar.setAttribute('aria-expanded', show ? 'true' : 'false');
     document.documentElement.classList.toggle('status-panel-open', show);
     if (show) { place(); refresh(); }
   };
+  // Dragged down from its grip or its header, or from its content scrolled to the top, the sheet follows the finger and
+  // closes when let go far or fast enough; otherwise it goes back.
+  let drag = null;
+  panel.addEventListener('touchstart', (event) => {
+    if (!sheet.matches || event.touches.length !== 1) { drag = null; return; }
+    const target = event.target instanceof Element ? event.target : null;
+    drag = {y: event.touches[0].clientY, at: performance.now(), dy: 0, speed: 0, moving: false,
+            fromTop: Boolean(target?.closest('.status-panel-grip, .status-panel-header'))};
+  }, {passive: true});
+  panel.addEventListener('touchmove', (event) => {
+    if (!drag) return;
+    const dy = event.touches[0].clientY - drag.y;
+    if (!drag.moving) {
+      if (Math.abs(dy) < 6) return;
+      if (dy < 0 || !(drag.fromTop || panel.scrollTop <= 0)) { drag = null; return; }
+      drag.moving = true;
+      panel.style.transition = 'none';
+    }
+    event.preventDefault();
+    const now = performance.now();
+    drag.speed = (Math.max(0, dy) - drag.dy) / Math.max(1, now - drag.at);
+    drag.at = now;
+    drag.dy = Math.max(0, dy);
+    panel.style.transform = `translateY(${drag.dy}px)`;
+  }, {passive: false});
+  const letGo = () => {
+    const ended = drag;
+    drag = null;
+    if (!ended?.moving) return;
+    panel.style.transition = 'transform .18s ease';
+    // (A finger held still before letting go is no flick.)
+    const speed = performance.now() - ended.at > 120 ? 0 : ended.speed;
+    if (ended.dy > Math.min(120, panel.offsetHeight * 0.25) || speed > 0.5) {
+      panel.style.transform = `translateY(${panel.offsetHeight}px)`;
+      window.setTimeout(() => { open(false); panel.style.transform = ''; panel.style.transition = ''; }, 180);
+    } else {
+      panel.style.transform = '';
+      window.setTimeout(() => { panel.style.transition = ''; }, 200);
+    }
+  };
+  panel.addEventListener('touchend', letGo);
+  panel.addEventListener('touchcancel', letGo);
   bar.addEventListener('click', (event) => { event.preventDefault(); open(panel.hidden); });
   panel.querySelector('[data-status-panel-close]')?.addEventListener('click', () => open(false));
   document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !panel.hidden) open(false); });
@@ -165,40 +220,59 @@
     set('[data-status-detail="cpu"]', `${toolCpu ?? '–'}% tool · ${percent(cpu.machine_percent) ?? '–'}% server`);
     width(document.querySelector('[data-status-bar-tool="cpu"]'), cpu.tool_percent);
     width(document.querySelector('[data-status-bar-other="cpu"]'), Number(cpu.machine_percent) - Number(cpu.tool_percent));
-    const load = Array.isArray(cpu.load) && cpu.load.length ? ` · load ${cpu.load.map((value) => Number(value).toFixed(1)).join(' · ')}` : '';
-    set('[data-status-note="cpu"]', `${cpu.processes || 0} processes of the tool${load}`);
+    // The load of the server said as busy cores: on average, how many work or wait for a core (now, over 5 and over 15
+    // minutes); under the number of cores nothing waits.
+    const load = Array.isArray(cpu.load) ? cpu.load.map((value) => Number(value).toFixed(1)) : [];
+    const cpuNote = panel.querySelector('[data-status-note="cpu"]');
+    if (cpuNote instanceof HTMLElement) {
+      cpuNote.textContent = load.length === 3
+        ? `${load[0]} of ${cpu.cores || '–'} cores busy · ${load[1]} (5 min) · ${load[2]} (15 min)`
+        : `${cpu.processes || 0} programs of the tool running`;
+      cpuNote.title = `${load.length === 3 ? `Cores working or waiting for one, on average: ${load[0]} in the last minute, ${load[1]} in the last 5 minutes and ${load[2]} in the last 15 minutes. Below ${cpu.cores || 'the number of cores'} nothing waits. ` : ''}${cpu.processes || 0} programs of the tool running.`;
+    }
     set('[data-status-detail="memory"]', `${gb(memory.tool)} tool · ${gb(memory.available)} free`);
     width(document.querySelector('[data-status-bar-tool="memory"]'), memory.tool_percent);
     width(document.querySelector('[data-status-bar-other="memory"]'), Number(memory.machine_percent) - Number(memory.tool_percent));
-    set('[data-status-note="memory"]', `Tool ${toolMemory ?? '–'}% · server ${percent(memory.machine_percent) ?? '–'}% used · total ${gb(memory.total)}`);
+    set('[data-status-note="memory"]', `Tool ${toolMemory ?? '–'}% · server ${percent(memory.machine_percent) ?? '–'}% used`);
     set('[data-status-detail="disk"]', `${gb(disk.free)} free`);
     width(document.querySelector('[data-status-bar-tool="disk"]'), toolDisk);
     width(document.querySelector('[data-status-bar-other="disk"]'), Number(disk.percent) - toolDisk);
-    const parts = kept.length ? `Data ${gb(disk.data)} · backups ${gb(disk.backups)}${Number(disk.postgresql) ? ` · PostgreSQL ${gb(disk.postgresql)}` : ''} · ` : 'Sizes being measured · ';
-    set('[data-status-note="disk"]', `${parts}used ${gb(disk.used)} of ${gb(disk.total)}`);
+    const diskNote = kept.length ? `Data ${gb(disk.data)} · backups ${gb(disk.backups)}${Number(disk.postgresql) ? ` · PostgreSQL ${gb(disk.postgresql)}` : ''}` : 'Sizes being measured';
+    set('[data-status-note="disk"]', diskNote);
+    panel.querySelectorAll('[data-status-note="disk"]').forEach((node) => { node.title = `${diskNote} · used ${gb(disk.used)} of ${gb(disk.total)}`; });
     const requests = data.requests;
     const requestsBlock = panel.querySelector('[data-status-requests]');
     if (requestsBlock instanceof HTMLElement && requests && typeof requests === 'object') {
       requestsBlock.hidden = false;
+      const count = Number(requests.count || 0);
       const p95 = Number(requests.p95_ms);
       const detail = panel.querySelector('[data-status-detail="requests"]');
       if (detail instanceof HTMLElement) {
-        detail.textContent = requests.count ? `p95 ${p95} ms · p99 ${requests.p99_ms} ms` : 'none yet';
-        // (Against the goals of the design: p95 under 300 ms, a second at most.)
-        detail.classList.toggle('is-good', Boolean(requests.count) && p95 < 300);
-        detail.classList.toggle('is-slow', Boolean(requests.count) && p95 >= 300 && p95 < 1000);
-        detail.classList.toggle('is-bad', Boolean(requests.count) && p95 >= 1000);
+        // 95 of every 100 requests answered within this time, against the goals of the design: under 0.3 s, a second
+        // at most.
+        detail.textContent = count ? `95% under ${duration(p95)}` : 'no requests yet';
+        detail.classList.toggle('is-good', Boolean(count) && p95 < 300);
+        detail.classList.toggle('is-slow', Boolean(count) && p95 >= 300 && p95 < 1000);
+        detail.classList.toggle('is-bad', Boolean(count) && p95 >= 1000);
       }
-      set('[data-status-note="requests"]', `${Number(requests.count || 0).toLocaleString('en-GB')} requests · median ${requests.p50_ms ?? '–'} ms · ${requests.errors || 0} errors${requests.scope === 'process' ? ' · this process' : ''}`);
+      const errors = Number(requests.errors || 0);
+      set('[data-status-note="requests"]', count
+        ? `${count.toLocaleString('en-GB')} requests · half under ${duration(requests.p50_ms)} · ${errors ? `${errors} errors` : 'no errors'}`
+        : '');
+      set('[data-status-note="requests-tail"]', count ? `1 in 100 over ${duration(requests.p99_ms)} · goal: 95% under 0.3 s` : '');
       const slowest = panel.querySelector('[data-status-slowest]');
+      const items = Array.isArray(requests.slowest) ? requests.slowest : [];
+      const title = panel.querySelector('[data-status-slowest-title]');
+      if (title instanceof HTMLElement) title.hidden = !items.length;
       if (slowest instanceof HTMLElement) {
-        slowest.replaceChildren(...(requests.slowest || []).map((item) => {
+        slowest.replaceChildren(...items.map((item) => {
           const row = document.createElement('li');
-          const name = document.createElement('code');
-          name.textContent = item.route;
-          name.title = item.route;
+          const name = document.createElement('b');
+          name.textContent = item.label || item.route;
+          name.title = `${item.label || item.route} (${item.route})`;
           const figure = document.createElement('span');
-          figure.textContent = `p95 ${item.p95_ms} ms · ${item.count}×`;
+          figure.textContent = `${duration(item.mean_ms)} · ${item.count}×`;
+          figure.title = `${item.count} requests, ${duration(item.mean_ms)} on average`;
           row.append(name, figure);
           return row;
         }));

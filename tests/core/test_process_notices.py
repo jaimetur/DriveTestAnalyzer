@@ -34,6 +34,37 @@ def test_request_times_by_route_and_their_percentiles(monkeypatch):
     assert not request_metrics.skipped('/api/scoring/saved-scorings/4')
 
 
+def test_requests_of_minutes_are_measured_and_listed_by_name_slowest_on_average(monkeypatch):
+    monkeypatch.delenv(shared_cache.REDIS_URL_ENV, raising=False)
+    request_metrics.reset()
+    # Opening a module that took two and a half minutes is told from one of 30 s (the buckets ended there before).
+    for seconds in (150, 152, 151):
+        request_metrics.record('GET', '/api/slow/state', 200, seconds)
+    for seconds in (0.5, 31, 0.5, 0.5):
+        request_metrics.record('GET', '/api/sometimes', 200, seconds)
+    request_metrics.record('GET', '/api/once', 200, 200)
+    summary = request_metrics.summary(5, describe=lambda route: {'GET /api/slow/state': 'Module: opening it'}.get(route, ''))
+    assert 120_000 <= summary['p99_ms'] <= 300_000
+    slowest = summary['slowest']
+    # Slowest on average first; a route asked for once is left out (a file being downloaded); no name, the route.
+    assert [item['route'] for item in slowest] == ['GET /api/slow/state', 'GET /api/sometimes']
+    assert slowest[0]['label'] == 'Module: opening it' and 150_000 <= slowest[0]['mean_ms'] <= 152_000
+    assert slowest[1]['label'] == 'GET /api/sometimes'
+    request_metrics.reset()
+
+
+def test_the_requests_of_the_panel_are_named_as_a_user_says_them():
+    import src.DriveTestAnalyzer as core
+    # By the short name of the tab of their module (Interface Settings can rename it).
+    assert core.request_name('GET /api/non-qualified-calls/state') == 'NQ Calls: opening the module'
+    assert core.request_name('GET /api/non-qualified-calls/calls/{call_key}') == 'NQ Calls: opening a call'
+    assert core.request_name('GET /scoring') == 'Scoring page'
+    assert core.request_name('GET /api/scoring/saved-scorings/{filter_id}') == 'Scoring: saved scorings'
+    assert core.request_name('GET /scoring', {'scoring': {'short_title': 'GAP'}}) == 'GAP page'
+    assert core.request_name('GET /api/background-tasks') == 'Background tasks list'
+    assert core.request_name('GET (not found)') == 'GET (not found)'
+
+
 def test_the_middleware_counts_requests_by_their_route(client):
     request_metrics.reset()
     client.post('/login', data={'username': 'super', 'password': 'super123'}, follow_redirects=False)

@@ -169,15 +169,20 @@ Every signed-in page has a status bar in its application bar, placed where it do
 - **Tasks:** the background tasks running (green; its arrow turns while work runs) and queued (blue hourglass).
 - **CPU, RAM and Disk** (admins and super-admins): the share of the server's CPU and memory used by the tool (all its processes) and the share of the data disk in use, each with a small gauge. They refresh every 15 seconds, every 5 with the panel open, and not while the tab is hidden.
 
-Select the bar to open its panel (a sheet from the bottom on phones); **×**, Escape or a click outside close it.
+Select the bar to open its panel (a sheet from the bottom on phones, which keeps the page under it still and closes when dragged down by its top); **×**, Escape or a click outside close it.
 
 - **Background tasks:** one card for the open workspace, one for each other accessible workspace (in another colour, under its name) and one for the system tasks, with each task, its current stage and its progress when the job reports one. Changing the active workspace moves each running task to its card.
 - **Server** (admins and super-admins):
-  - **CPU:** the tool and the whole server, cores, load and processes of the tool.
-  - **Memory:** the tool, free and total.
-  - **Disk:** free; the data, the backups and the PostgreSQL database; used and total (the sizes of the folders are measured every 10 minutes).
-  - **Requests:** how long the requests of the last 15 minutes took (median, p95 and p99; green under 300 ms, amber under a second, red above), how many failed and the slowest routes, of every process of the server when Redis is there.
+  - **CPU:** the share the tool and the whole server use, and how many cores are busy: on average, how many work or wait for a core in the last minute, the last 5 and the last 15 minutes (*3.1 of 8 cores busy · 2.2 (5 min) · 1.8 (15 min)*). Under the number of cores nothing waits; the programs of the tool running show over the line.
+  - **Memory:** the tool and the memory free; the share the tool and the whole server use.
+  - **Disk:** free; the data, the backups and the PostgreSQL database (used and total over the line; the sizes of the folders are measured every 10 minutes).
+  - **Response times:** how long the server took to answer the pages in the last 15 minutes, of every process of the server when Redis is there:
+    - **95% under…:** the time within which it answered 95 of every 100 requests, green under 0.3 s (the goal), amber under a second, red above.
+    - **Requests:** how many, the time half of them took at most, the errors and the time the slowest 1 in 100 took.
+    - **Slowest, on average:** what the users waited for longest, named by the short name of its module and what it does (*NQ Calls: opening a call*), with its average time and how many times it was asked for; its address shows over the name.
   - Whether PostgreSQL and Redis answer, with their response time.
+
+Every line of the panel stays on one line, on phones too: what does not fit ends in an ellipsis, with the whole text over it.
 
 While the page is shown, the server sends the tasks through one open connection (Server-Sent Events) each time they change, and the page asks for nothing. A hidden tab, or a browser or network that cannot keep the connection open, asks instead: every 2 seconds while work runs, every 8 seconds otherwise, and every 30 seconds in a hidden tab.
 

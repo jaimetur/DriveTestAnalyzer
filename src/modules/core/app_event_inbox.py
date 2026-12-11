@@ -132,8 +132,9 @@ def _take_batch(workspace: str) -> tuple[list[tuple], bool]:
 
 def _write_batch(workspace: str, rows: list[tuple], suspect: bool, wait_seconds: float) -> None:
     """Write a batch into the workspace's audit_logs in one transaction (without the events it already has, for a batch
-    a stopped process may have written)."""
-    with closing(workspace_store.connect(workspace, timeout=wait_seconds)) as target, target:
+    a stopped process may have written). The App Events change nothing the reads kept of the workspace read."""
+    from src.modules.core.repository import uncounted_workspace_writes
+    with uncounted_workspace_writes(), closing(workspace_store.connect(workspace, timeout=wait_seconds)) as target, target:
         target.execute(f'PRAGMA busy_timeout = {max(1, int(wait_seconds * 1000))}')
         if suspect:
             times = sorted({str(row[4]) for row in rows})
