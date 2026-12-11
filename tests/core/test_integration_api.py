@@ -352,14 +352,15 @@ def test_a_tool_opens_its_cases_and_is_told_when_a_user_signs_out_or_is_deactiva
 
 
 def test_the_interactive_references_are_one_click_away_from_the_help_and_admin(client):
-    # Help Navigation lists them below the chapter, opened in a new tab.
+    # Help Navigation lists them below the chapter, opened in a new tab, after the page of the integration of the tools.
     documents = {item['relative_path']: item for item in client.get('/api/documents/help-index').json()['documents']}
-    assert documents['integration-api.md']['children'][:2] == [
+    assert documents['integration-api.md']['children'][:3] == [
+        {'label': 'Active Testing Tools Integration', 'url': '/documents/reports/active-testing-integration'},
         {'label': 'API Reference (Swagger UI)', 'url': '/api/v1/integration/docs', 'new_tab': True},
         {'label': 'API Reference (ReDoc)', 'url': '/api/v1/integration/redoc', 'new_tab': True},
     ]
     # The integration guide of each tool, a page of the Help, for its product owner.
-    guides = documents['integration-api.md']['children'][2:]
+    guides = documents['integration-api.md']['children'][3:]
     assert [item['label'] for item in guides] == [f'{name} Integration Guide' for name in ('GenBox', 'ETNA', 'ATAS', 'SPECTRE', 'AURA')]
     for guide in guides:
         assert 'new_tab' not in guide and client.get(guide['url']).status_code == 200
