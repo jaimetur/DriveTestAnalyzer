@@ -32,6 +32,22 @@ def test_every_user_keeps_dt_analyzer_and_the_other_tools_start_with_nobody(repo
     assert tool_access.user_tools(repository, 'EUSERBB', 'user-viewer') == {}
 
 
+def test_golden_cluster_is_no_tool_and_what_an_earlier_version_kept_of_it_goes(repository):
+    # (Golden Cluster is the network cluster where the changes of the tools are applied, not a tool to enter.)
+    assert 'golden_cluster' not in {item['tool'] for item in tool_access.catalog(repository)}
+    with repository.global_connection() as conn:
+        conn.execute("INSERT INTO tool_catalog (tool, title, description, color, position, updated_at) "
+                     "VALUES ('golden_cluster', 'Golden Cluster', '', '#2E8C58', 6, '2026-12-11T12:00:00+00:00')")
+        conn.execute("INSERT INTO user_tool_access (username, tool, role, granted_by, granted_at) "
+                     "VALUES ('EUSERAA', 'golden_cluster', '', 'super', '2026-12-11T12:00:00+00:00')")
+        conn.execute("INSERT INTO tool_access_requests (username, tool, role, reason, status, requested_at) "
+                     "VALUES ('EUSERAA', 'golden_cluster', '', '', 'pending', '2026-12-11T12:00:00+00:00')")
+    tool_access.forget_schema()
+    assert 'golden_cluster' not in {item['tool'] for item in tool_access.catalog(repository)}
+    assert tool_access.granted_tools(repository, 'EUSERAA') == {tool_access.DT_ANALYZER: ''}
+    assert tool_access.requests(repository, username='EUSERAA') == []
+
+
 def test_tools_are_given_with_a_role_the_tool_knows_and_taken_away(repository):
     tool_access.update_tool(repository, 'etna', roles=['Viewer', 'Editor'], approvers=['EAPPROV'], by='super')
     changed = tool_access.grant(repository, 'EUSERAA', 'etna', 'editor', 'super')

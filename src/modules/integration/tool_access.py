@@ -1,5 +1,5 @@
-"""Which tools each user may enter (DT Analyzer, GenBox, ETNA, ATAS, SPECTRE, AURA, Golden Cluster) and the requests to
-enter one (ticket #247).
+"""Which tools each user may enter (DT Analyzer, GenBox, ETNA, ATAS, SPECTRE, AURA) and the requests to enter one
+(ticket #247).
 
 DT Analyzer signs the users in for every tool (OpenID Connect, see integration.api): a tool sends its users to DT Analyzer,
 which lets them back in only when they have that tool, and tells the tool their role in it. Each tool keeps no users of
@@ -32,8 +32,10 @@ DEFAULT_TOOLS = (
     ('atas', 'ATAS', 'Automated test analysis.', '#B85B20'),
     ('spectre', 'SPECTRE', 'Spectrum analysis.', '#4F46E5'),
     ('aura', 'AURA', 'Ad hoc tests and their results.', '#B0234F'),
-    ('golden_cluster', 'Golden Cluster', 'Golden Cluster drive tests.', '#2E8C58'),
 )
+# Names that are no tools, taken out of the catalog, the access and the requests where the first version of 0.12.11 put
+# them: Golden Cluster is the network cluster where the changes and recommendations of the tools are applied.
+NOT_TOOLS = ('golden_cluster',)
 # Whether the access to the tools is checked (application state): '0' lets every active user enter every tool.
 ENFORCED_KEY = 'tool_access_enforced'
 # Set once the users of the application were given DT Analyzer.
@@ -111,6 +113,8 @@ def ensure_schema(conn: Any) -> None:
     if key in _READY:
         return
     conn.executescript(SCHEMA_SQL)
+    for table in ('tool_catalog', 'user_tool_access', 'tool_access_requests'):
+        conn.execute(f"DELETE FROM {table} WHERE tool IN ({', '.join('?' for _ in NOT_TOOLS)})", NOT_TOOLS)
     known = {str(row[0]) for row in conn.execute('SELECT tool FROM tool_catalog').fetchall()}
     for position, (tool, title, description, color) in enumerate(DEFAULT_TOOLS):
         if tool not in known:

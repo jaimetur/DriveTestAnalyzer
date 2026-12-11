@@ -21,7 +21,6 @@ class Tool(str, Enum):
     atas = 'atas'
     spectre = 'spectre'
     aura = 'aura'
-    golden_cluster = 'golden_cluster'
 
 
 class Kind(str, Enum):

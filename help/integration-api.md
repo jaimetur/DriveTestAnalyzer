@@ -83,7 +83,7 @@ A hand-off (`schema: dta.handoff/v1`) is one piece of work for one tool.
 |---|---|
 | `id` | ULID, unique across every server. |
 | `chain_id`, `parent_id` | The case it belongs to and the hand-off it continues. |
-| `tool` | `genbox`, `etna`, `atas`, `spectre`, `aura` or `golden_cluster`. |
+| `tool` | `genbox`, `etna`, `atas`, `spectre` or `aura`. |
 | `kind` | `analysis`, or `adhoc_test` (a drive test for AURA). |
 | `problem_type` | What the case is about, for example `non_qualifier` or `suspected_e2e`. |
 | `status` | `ready` → `claimed` → `done`, or `cancelled`. |

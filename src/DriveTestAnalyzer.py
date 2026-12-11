@@ -28351,8 +28351,8 @@ def configuration_panel(request: Request, user: SessionUser = Depends(config_edi
 
 
 # --- Integration API (Super Admin → Integration API: the clients of the active testing tools, ticket #244) ---------------------
-INTEGRATION_TOOL_LABELS = {'genbox': 'GenBox', 'etna': 'ETNA', 'atas': 'ATAS', 'spectre': 'SPECTRE', 'aura': 'AURA',
-                           'golden_cluster': 'Golden Cluster'}
+# (Golden Cluster is no tool: the network cluster where the changes and recommendations of the tools are applied.)
+INTEGRATION_TOOL_LABELS = {'genbox': 'GenBox', 'etna': 'ETNA', 'atas': 'ATAS', 'spectre': 'SPECTRE', 'aura': 'AURA'}
 
 
 def integration_admin_context(request: Request) -> dict[str, Any]:
