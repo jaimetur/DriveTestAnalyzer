@@ -38,35 +38,75 @@
   window.addEventListener('resize', () => { if (!panel.hidden) place(); });
   window.addEventListener('scroll', () => { if (!panel.hidden) place(); }, {passive: true});
 
-  // Where it stands, always in the application bar: in its lower right corner, at the end of the line of the user (under
-  // the user where the bar is one line, on wide windows); beside the version where that line has no room; on a phone, in a
-  // row of its own under the workspace and the user. The row of Help / App Logs / Config holds it only on a page without
-  // the application bar (app.css).
+  // Where it stands, always in the application bar and without growing it when it can: at the right end of the line of
+  // the user (the lower right corner of a bar of two lines); in a bar of one line where that line has no room, thin, in
+  // its upper right corner, on the line above the name; else the bar takes two lines as on medium windows; at the right
+  // of the version where the line of the user has no room at all; on a phone, in a row of its own under the workspace and
+  // the user. The row of Help / App Logs / Config holds it only on a page without the application bar (app.css).
   const tabsRow = bar.parentElement;
+  const topbar = document.querySelector('.topbar');
   const titleBlock = document.querySelector('.topbar .title-block');
   const titleRow = document.querySelector('.topbar .title-row');
   const appNav = document.querySelector('.topbar .topnav');
+  const switcher = appNav?.querySelector('.topnav-workspace-switcher');
   const phone = window.matchMedia('(max-width: 640px)');
-  const wide = window.matchMedia('(min-width: 1361px)');
-  const lastLink = () => [...(appNav?.children || [])].filter((node) => node !== bar && node instanceof HTMLElement
-    && node.getBoundingClientRect().width > 0).pop();
-  const fitsInCorner = () => {
-    if (wide.matches) return !titleBlock || appNav.getBoundingClientRect().height <= titleBlock.getBoundingClientRect().height + 4;
-    const link = lastLink();
-    if (!link) return true;
-    const middle = (box) => box.top + box.height / 2;
-    return Math.abs(middle(bar.getBoundingClientRect()) - middle(link.getBoundingClientRect())) < 6;
+  const narrow = window.matchMedia('(max-width: 900px), (orientation: landscape) and (max-width: 1024px) and (max-height: 600px)');
+  const oneLine = window.matchMedia('(min-width: 1361px)');
+  const shown = (node) => node instanceof HTMLElement && node.getBoundingClientRect().width > 0;
+  const apart = (one, other) => one.right <= other.left || one.left >= other.right || one.bottom <= other.top || one.top >= other.bottom;
+  const items = () => [...appNav.children].filter((node) => node !== bar && node !== switcher && shown(node));
+  const clearOfOthers = () => {
+    // Nothing of the application bar over the workspace switcher (centred over a bar of one line) or the title.
+    const floating = switcher && getComputedStyle(switcher).position === 'absolute' ? switcher : null;
+    const others = [bar.parentElement === titleRow ? null : titleBlock, floating].filter(shown).map((node) => node.getBoundingClientRect());
+    const right = topbar.getBoundingClientRect().right + 1;
+    return [bar, ...items()].every((node) => {
+      const box = node.getBoundingClientRect();
+      return box.right <= right && others.every((other) => apart(box, other));
+    });
+  };
+  const inLineOfUser = () => {
+    const last = items().pop();
+    const middle = (rect) => rect.top + rect.height / 2;
+    return !last || Math.abs(middle(bar.getBoundingClientRect()) - middle(last.getBoundingClientRect())) <= 6;
+  };
+  const layouts = [
+    {name: 'corner', row: true, when: () => !narrow.matches, fits: () => inLineOfUser() && clearOfOthers()},
+    {name: 'corner', when: () => true, fits: () => inLineOfUser() && clearOfOthers()},
+    {name: 'strip', when: () => oneLine.matches, fits: () => clearOfOthers()},
+    {name: 'title', when: () => Boolean(titleRow), fits: () => clearOfOthers()},
+  ];
+  const apply = (layout) => {
+    topbar.classList.toggle('has-status-row', Boolean(layout.row));
+    topbar.classList.toggle('has-status-strip', layout.name === 'strip');
+    (layout.name === 'title' ? titleRow : appNav).append(bar);
+    bar.dataset.place = layout.name;
+    // (The switcher, centred over a bar of one line, stays on the line of the user.)
+    const user = appNav.querySelector('.topnav-user-control');
+    if (switcher) switcher.style.top = layout.name === 'strip' && shown(user) ? `${user.offsetTop}px` : '';
   };
   const settle = () => {
     let where = 'tabs';
-    if (appNav) {
+    if (appNav && topbar && phone.matches) {
+      topbar.classList.remove('has-status-row', 'has-status-strip');
+      if (switcher) switcher.style.top = '';
       appNav.append(bar);
-      where = phone.matches ? 'row' : 'corner';
-      bar.dataset.place = where;
-      if (where === 'corner' && titleRow && !fitsInCorner()) where = 'title';
+      where = 'row';
+    } else if (appNav && topbar) {
+      // The first layout that fits with the lowest bar.
+      let best = null;
+      layouts.filter((layout) => layout.when()).forEach((layout) => {
+        apply(layout);
+        if (!layout.fits()) return;
+        const height = Math.round(topbar.getBoundingClientRect().height);
+        if (!best || height < best.height) best = {layout, height};
+      });
+      // (None fits: beside the version, the bar taking two lines if it must.)
+      if (!best) best = {layout: {name: 'title', row: !narrow.matches}};
+      apply(best.layout);
+      where = best.layout.name;
     }
-    const home = {tabs: tabsRow, row: appNav, corner: appNav, title: titleRow}[where];
-    if (home && bar.parentElement !== home) home.append(bar);
+    if (where === 'tabs' && bar.parentElement !== tabsRow) tabsRow?.append(bar);
     bar.dataset.place = where;
     bar.classList.toggle('is-in-app-bar', where !== 'tabs');
     bar.dataset.placed = 'true';
@@ -74,7 +114,7 @@
   };
   let settling = 0;
   const settleSoon = () => { window.cancelAnimationFrame(settling); settling = window.requestAnimationFrame(settle); };
-  [phone, wide].forEach((query) => { if (typeof query.addEventListener === 'function') query.addEventListener('change', settleSoon); });
+  [phone, narrow, oneLine].forEach((query) => { if (typeof query.addEventListener === 'function') query.addEventListener('change', settleSoon); });
   window.addEventListener('resize', settleSoon);
   settle();
 

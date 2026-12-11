@@ -164,7 +164,7 @@ A super-admin is told on any page, in the same style as an incoming transfer, of
 
 ## Status bar and background tasks
 
-Every signed-in page has a status bar in the lower right corner of its application bar (under the user when the bar is one line). Where that line has no room it stands at the right of the version, and on phones in a row of its own under the workspace and the user. Each figure has its own colour and icon:
+Every signed-in page has a status bar in its application bar, placed where it does not make the bar taller: at the right end of the line of the workspace and the user (the lower right corner when the bar has two lines), thin in the upper right corner over the user when the bar is one line, at the right of the version where neither has room, and on phones in a row of its own under the workspace and the user. Each figure has its own colour and icon:
 
 - **Tasks:** the background tasks running (green; its arrow turns while work runs) and queued (blue hourglass).
 - **CPU, RAM and Disk** (admins and super-admins): the share of the server's CPU and memory used by the tool (all its processes) and the share of the data disk in use, each with a small gauge. They refresh every 15 seconds, every 5 with the panel open, and not while the tab is hidden.

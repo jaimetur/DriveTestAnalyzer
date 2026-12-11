@@ -6785,20 +6785,23 @@ body { padding-top: env(safe-area-inset-top, 0px); padding-right: env(safe-area-
 @media (max-width: 900px) {
   .status-panel-body.has-server { grid-template-columns: 1fr; }
 }
-/* Its place in the application bar (status_bar.js): the lower right corner, at the end of the line of the user ... */
+/* Its place in the application bar (status_bar.js): at the right end of the line of the user, the lower right corner of
+   a bar of two lines; a bar of one line without room for it takes two lines as on medium windows (.has-status-row) ... */
 .topnav > .status-bar[data-place="corner"] { align-self: center; margin-left: auto; }
-@media (min-width: 901px) and (max-width: 1360px) { .topbar .topnav:has(> .status-bar[data-place="corner"]) { flex: 1 1 auto; } }
-@media (max-width: 900px) { .topbar .topnav:has(> .status-bar[data-place="corner"]) { align-self: stretch; } }
-/* ... under the user where the bar is one line (wide windows), the user and the workspace rising to the top ... */
-@media (min-width: 1361px) {
-  .topbar .topnav:has(> .status-bar[data-place="corner"]) { align-self: stretch; align-content: space-between; row-gap: 0; }
-  .topbar .topnav:has(> .status-bar[data-place="corner"])::before { content: ""; order: 1; flex: 0 0 100%; height: 0; }
-  .topnav > .status-bar[data-place="corner"] { order: 2; align-self: flex-end; padding: 1px; font-size: .68rem; }
-  .topnav > .status-bar[data-place="corner"] .status-bar-item { padding: .06rem .42rem; }
-  .topnav > .status-bar[data-place="corner"] svg { width: .78rem; height: .78rem; }
-  .topbar:has(.topnav > .status-bar[data-place="corner"]) .topnav-workspace-switcher { top: .7rem; }
-}
-/* ... beside the version where that line has no room, and on a phone in a row of its own under the workspace and the user. */
+.topbar.has-status-row { flex-wrap: wrap; row-gap: .5rem; }
+.topbar.has-status-row .topnav { flex: 1 1 100%; }
+.topbar.has-status-row .topnav-workspace-switcher { position: relative; top: auto; left: auto; transform: none; }
+/* ... thin in the upper right corner of a bar of one line, on the line above the name, the user staying on the line of
+   the name ... */
+.topbar.has-status-strip .topnav { align-self: stretch; align-content: space-between; row-gap: 0; }
+.topbar.has-status-strip .title-block { align-self: flex-end; }
+.topbar.has-status-strip .topnav::after { content: ""; order: -1; flex: 0 0 100%; height: 0; }
+.topbar.has-status-strip .topnav > .status-bar { order: -2; align-self: flex-start; margin-bottom: 6px; padding: 0 1px; font-size: .64rem; }
+.topbar.has-status-strip .topnav > .status-bar .status-bar-item { gap: .25rem; padding: .08rem .45rem; }
+.topbar.has-status-strip .topnav > .status-bar svg { width: .72rem; height: .72rem; }
+.topbar.has-status-strip .topnav > .status-bar .status-bar-gauge { display: none; }
+/* ... at the right of the version where the line of the user has no room, and on a phone in a row of its own under the
+   workspace and the user. */
 .title-row > .status-bar[data-place="title"] { margin-left: auto; }
 .topnav > .status-bar[data-place="row"] { grid-column: 1 / -1; flex: 1 0 100%; justify-content: space-between; margin: 0; }
 .topnav > .status-bar[data-place="row"] .status-bar-item { flex: 1 1 0; justify-content: center; }

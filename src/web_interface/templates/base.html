@@ -312,8 +312,8 @@
         {% if not embedded_template_editor %}
         {# The status bar (ticket #246): the background tasks running and queued and, for administrators, the CPU, memory and
            disk the tool uses; it opens the panel with every task and the figures of the server. status_bar.js moves it into
-           the lower right corner of the application bar (beside the version where there is no room, in a row of its own on
-           phones); this row holds it only on a page without that bar (app.css). #}
+           the application bar where it does not make it taller; this row holds it only on a page without that bar
+           (app.css). #}
         {%- set status_server = user.role in ['admin', 'super-admin'] %}
         <button type="button" class="status-bar" data-status-bar aria-expanded="false" aria-controls="status-panel" title="Background tasks{% if status_server %}, CPU, memory and disk{% endif %}">
           {%- if status_server %}
