@@ -48,7 +48,7 @@ services:
     profiles: ["postgres"]
     container_name: ${CONTAINER_NAME}-cache
     # Only what can be worked out again is kept in it (see shared_cache): no file on disk, the oldest keys go first.
-    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "2gb", "--maxmemory-policy", "allkeys-lru"]
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "8gb", "--maxmemory-policy", "allkeys-lru"]
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]

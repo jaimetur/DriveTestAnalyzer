@@ -631,6 +631,8 @@
   .scoring-core-nodes-table tr.is-flagged td, .scoring-core-nodes-kpis tr.is-flagged td,
   .scoring-core-nodes-signalling tr.is-flagged td { background: rgba(232, 65, 79, .1); color: #8c1a24; font-weight: 700; }
   .scoring-core-nodes-table td:first-child strong { white-space: nowrap; }
+  /* (All the KPIs the node measured: the figures of its heading.) */
+  .scoring-core-nodes-kpis tr.is-total td { border-top: 2px solid rgba(16, 49, 74, .25); font-weight: 700; }
   .scoring-core-nodes-details { display: grid; gap: .5rem; margin-top: .9rem; }
   .scoring-core-node { border: 1px solid var(--line, rgba(16, 49, 74, .14)); border-radius: 12px; padding: .5rem .8rem; }
   .scoring-core-node.is-flagged { border-color: rgba(196, 50, 47, .5); border-left: 5px solid #c4322f; }
@@ -2662,10 +2664,10 @@
           <label data-scoring-config-key="core_nodes_min_tests">Minimum tests per node
             <input type="number" step="1" min="1" max="100000" value="30" data-scoring-core-nodes-setting="min_tests">
           </label>
-          <label data-scoring-config-key="core_nodes_score_flag_points">Flag: score below the operator (points)
+          <label data-scoring-config-key="core_nodes_score_flag_points">Flag: score below the operator (pp)
             <input type="number" step="0.1" min="0" max="100" value="2" data-scoring-core-nodes-setting="score_flag_points">
           </label>
-          <label data-scoring-config-key="core_nodes_kpi_flag_points">Flag: KPI below the operator (points)
+          <label data-scoring-config-key="core_nodes_kpi_flag_points">Flag: KPI below the operator (pp)
             <input type="number" step="0.1" min="0" max="100" value="15" data-scoring-core-nodes-setting="kpi_flag_points">
           </label>
           <label data-scoring-config-key="core_nodes_signalling_flag_ratio">Flag: signalling failing (× other nodes)
@@ -2682,9 +2684,9 @@
             <dt>Minimum tests per node</dt>
             <dd>A node with fewer tests of the operator in a campaign is not scored on its own (too few tests for a fair score). <b>30</b> by default.</dd>
             <dt>Flag: score below the operator</dt>
-            <dd>A node whose own scoring is this many points (or more) below the operator as a whole is marked <b>To review</b>. <b>2</b> by default.</dd>
+            <dd>A node whose own scoring is this many percentage points (or more) below the operator as a whole is marked <b>To review</b>. <b>2</b> by default.</dd>
             <dt>Flag: KPI below the operator</dt>
-            <dd>A KPI of a node (with 30 samples or more) this many points below the same KPI of the operator as a whole flags the node, naming the KPI. <b>15</b> by default.</dd>
+            <dd>A KPI of a node (with 30 samples or more) this many percentage points below the same KPI of the operator as a whole flags the node, naming the KPI. <b>15</b> by default.</dd>
             <dt>Flag: signalling failing</dt>
             <dd>A signalling rate of a node (failed handovers, service requests, sessions…) this many times the rate of the other nodes, and at least 0.5 points higher, flags the node with its most frequent failure. <b>1.5</b> by default.</dd>
           </dl>

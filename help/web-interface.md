@@ -189,9 +189,9 @@ Select the bar to open its panel (a sheet from the bottom on phones, which keeps
     - **Requests:** how many, the time half of them took at most, the errors and the time the slowest 1 in 100 took.
     - **Slowest, on average:** what the users waited for longest, named by the short name of its module and what it does (*NQ Calls: opening a call*), with its average time and how many times it was asked for (*×8*); its address shows over the name.
   - **Cache:** how many answers of the last 15 minutes came from a cache instead of being worked out again (green from 80%, amber from 50%):
+    - a bar of how full Redis is (what it holds of the memory it may use, 8 GB on the AWS server; red from 90%: once full, it removes the oldest values for room), with its memory, its keys and the share of the values asked for that it had since it started;
     - from the memory of a process, from Redis, from the files of the cache folder, and worked out;
     - the work they saved (the time each answer took to work out, for every time it was given again) and the time spent working answers out;
-    - what Redis holds: its memory, its keys and the share of the values asked for that it had since it started;
     - **Saved the most:** the caches that saved the most, by the short name of their module and what they keep (*NQ Calls: values of every filter*), with the time saved and how many answers.
   - Whether PostgreSQL and Redis answer, with their response time.
 

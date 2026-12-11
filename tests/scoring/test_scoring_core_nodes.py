@@ -53,7 +53,12 @@ def test_each_node_is_scored_apart_against_the_reference_and_a_problem_is_flagge
     worst = nodes[0]
     # The worst GAP first: the node that fails more, flagged with its score, KPIs and handovers.
     assert worst['node'] == 'cPCGGL01' and worst['gap'] < 0 and worst['score'] < worst['operator_score']
-    assert any(flag.startswith('Score ') for flag in worst['flags'])
+    assert any(flag.startswith('Score ') and ' pp below ' in flag for flag in worst['flags'])
+    # Scored on the KPIs it measured (those listed are the furthest below the operator among them): its score and points
+    # lost are those of its KPIs, none lost for a KPI without a sample.
+    assert worst['kpis_measured'] >= len(worst['kpis']) == core_nodes.KPIS_LISTED
+    assert worst['score'] == pytest.approx(100 * worst['points'] / worst['max_points'], abs=.01)
+    assert sum(kpi['lost'] for kpi in worst['kpis']) <= worst['lost'] + .05
     assert worst['kpis'][0]['flagged'] and worst['kpis'][0]['score'] < worst['kpis'][0]['operator_score']
     handovers = next(row for row in worst['signalling'] if row['label'] == 'Handovers failed')
     assert handovers['flagged'] and handovers['rate'] == 20.0 and handovers['others'] == 5.0

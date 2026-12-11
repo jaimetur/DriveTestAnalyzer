@@ -10238,13 +10238,22 @@
       box.className = `scoring-core-node${row.flags?.length ? ' is-flagged' : ''}`;
       box.open = Boolean(row.flags?.length);
       const summary = document.createElement('summary');
-      summary.append(insightStrong(row.node), ` · own scoring ${insightNumber(row.score, 1)}% · GAP ${signedPoints(row.gap)} · where it loses points`);
+      summary.append(insightStrong(row.node), ` · own scoring ${insightNumber(row.score, 1)}% · GAP ${signedPoints(row.gap)} pts · where it loses points`);
       box.append(summary);
-      const kpiTable = insightTable(['KPI', 'Samples', 'Own scoring', item.operator, reference, 'Points lost', 'GAP'],
-        (row.kpis || []).map(kpi => [{text: kpi.kpi, kpiType: null}, insightNumber(kpi.samples), percent(kpi.score),
-          percent(kpi.operator_score), percent(kpi.reference_score), insightNumber(kpi.lost, 1),
-          kpi.gap === null || kpi.gap === undefined ? '—' : {text: signedPoints(kpi.gap), className: `scoring-insight-number ${toneClass(kpi.gap)}`}]),
-        {className: 'scoring-core-nodes-kpis', rowClasses: (row.kpis || []).map(kpi => (kpi.flagged ? 'is-flagged' : ''))});
+      // The KPIs furthest below the operator, then all the KPIs the node measured: the score, points lost and GAP of the
+      // node, those of its heading (each node is scored on the KPIs it measured, ticket #244).
+      const gapCell = value => (value === null || value === undefined ? '—'
+        : {text: signedPoints(value), className: `scoring-insight-number ${toneClass(value)}`});
+      const kpiRows = (row.kpis || []).map(kpi => [{text: kpi.kpi, kpiType: null}, insightNumber(kpi.samples), percent(kpi.score),
+        percent(kpi.operator_score), percent(kpi.reference_score), insightNumber(kpi.lost, 1), gapCell(kpi.gap)]);
+      const kpiClasses = (row.kpis || []).map(kpi => (kpi.flagged ? 'is-flagged' : ''));
+      if (row.kpis_measured) {
+        kpiRows.push([`All its ${row.kpis_measured} KPIs`, '', percent(row.score), percent(row.operator_score),
+          percent(row.reference_score), insightNumber(row.lost, 1), gapCell(row.gap)]);
+        kpiClasses.push('is-total');
+      }
+      const kpiTable = insightTable(['KPI', 'Samples', 'Own scoring', item.operator, reference, 'Points lost', 'GAP (pts)'],
+        kpiRows, {className: 'scoring-core-nodes-kpis', rowClasses: kpiClasses});
       const parts = [kpiTable];
       if (row.signalling?.length) {
         parts.push(insightTable(['Signalling of its tests', 'Failed', 'Events', 'Rate', 'Other nodes'],
@@ -10273,7 +10282,10 @@
       const nodes = rows.map(row => row.node);
       const heading = document.createElement('h5');
       heading.className = 'scoring-core-nodes-subtitle';
-      heading.textContent = 'Tests per node, week by week (share of the tests · failed AMF and SMF events)';
+      // (A campaign whose TMA Logs cover one week only has that week.)
+      heading.textContent = weeks.length === 1
+        ? `Tests per node in the week of ${weeks[0].week} (share of the tests · failed AMF and SMF events)`
+        : 'Tests per node, week by week (share of the tests · failed AMF and SMF events)';
       const failedPeak = Math.max(...weeks.flatMap(week => nodes.map(node => week.nodes?.[node]?.failed_rate ?? 0)), 1);
       const weekTable = insightTable(['Week', 'Tests', ...nodes], weeks.map(week => [week.week, insightNumber(week.tests),
         ...nodes.map(node => {

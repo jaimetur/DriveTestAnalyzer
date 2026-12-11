@@ -1669,10 +1669,12 @@ class Repository:
     _user_access_schema_checked: dict[str, float] = {}
 
     def _ensure_user_access_schema_once(self, conn: sqlite3.Connection) -> None:
-        """_ensure_user_access_schema, unless this process checked the same database less than a minute ago."""
+        """_ensure_user_access_schema, but its tables and columns only once a minute in this process."""
         key = str(self.global_db_path)
         if monotonic() - Repository._user_access_schema_checked.get(key, -self.USER_ACCESS_SCHEMA_SECONDS) \
                 < self.USER_ACCESS_SCHEMA_SECONDS:
+            # (The tables and columns are there: only what a read mends at once.)
+            self._repair_user_access_rows(conn)
             return
         self._ensure_user_access_schema(conn)
         Repository._user_access_schema_checked[key] = monotonic()
@@ -1733,9 +1735,6 @@ class Repository:
         for table in ('users', 'modules_profiles', 'workspace_groups'):
             if 'uid' not in {str(row['name']) for row in conn.execute(f'PRAGMA table_info({table})').fetchall()}:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN uid TEXT NOT NULL DEFAULT ''")
-            # (Looked at first: a write takes the write lock of the database, which every read of the accounts would wait for.)
-            if conn.execute(f"SELECT 1 FROM {table} WHERE uid = '' LIMIT 1").fetchone():
-                conn.execute(f"UPDATE {table} SET uid = lower(hex(randomblob(16))) WHERE uid = ''")
         old_table = conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'user_workspace_access'"
         ).fetchone()
@@ -1756,6 +1755,15 @@ class Repository:
                 )
             conn.execute('DROP TABLE user_workspace_access')
         self._migrate_user_groups(conn)
+        self._repair_user_access_rows(conn)
+
+    def _repair_user_access_rows(self, conn: sqlite3.Connection) -> None:
+        """What every read of the accounts mends at once: an identity for the accounts, Modules Profiles and Workspace
+        Groups written without one, and the Modules Profiles of the accounts."""
+        for table in ('users', 'modules_profiles', 'workspace_groups'):
+            # (Looked at first: a write takes the write lock of the database, which every read of the accounts would wait for.)
+            if conn.execute(f"SELECT 1 FROM {table} WHERE uid = '' LIMIT 1").fetchone():
+                conn.execute(f"UPDATE {table} SET uid = lower(hex(randomblob(16))) WHERE uid = ''")
         self._ensure_modules_profiles(conn)
 
     def _registered_workspace_ids(self) -> set[str] | None:

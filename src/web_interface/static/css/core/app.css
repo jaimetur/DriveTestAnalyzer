@@ -6848,6 +6848,13 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .status-metric-users .status-metric-head .status-users-legend { flex: 0 1 auto; min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-weight: 500; }
 .status-users-legend { color: #8a96a0; font-size: .7rem; }
+/* On narrow screens the line of the users wraps: the count whole on its line and the legend under it, whole too. */
+@media (max-width: 640px) {
+  .status-metric-users .status-metric-head { flex-wrap: wrap; row-gap: .2rem; white-space: normal; }
+  .status-metric-users .status-metric-head > span { flex: 1 1 auto; overflow: visible; white-space: nowrap; }
+  .status-metric-users .status-metric-head .status-users-legend { flex: 1 0 100%; margin-left: 0; overflow: visible;
+    white-space: normal; line-height: 1.5; }
+}
 .status-users-legend[hidden] { display: none; }
 .status-users-legend i { margin-left: .2rem; }
 .status-users-legend i:first-child { margin-left: 0; }
@@ -6856,6 +6863,11 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .status-metric-cpu .status-metric-bar i:last-child { background: #9fe1cb; }
 .status-metric-memory svg { color: #7f77dd; }
 .status-metric-memory .status-metric-bar i:first-child { background: #7f77dd; }
+/* (How full Redis is, in the colour of the Cache; red once nearly full.) */
+.status-metric-cache .status-metric-bar { margin: .15rem 0 .1rem; }
+.status-metric-cache .status-metric-bar[hidden] { display: none; }
+.status-metric-cache .status-metric-bar i { background: #d85a30; }
+.status-metric-cache .status-metric-bar.is-full i { background: #a32d2d; }
 .status-metric-memory .status-metric-bar i:last-child { background: #cecbf6; }
 .status-metric-disk svg { color: #ba7517; }
 .status-metric-disk .status-metric-bar i:first-child { background: #ba7517; }

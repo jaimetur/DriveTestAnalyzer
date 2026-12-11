@@ -368,9 +368,18 @@
         ? `Saved ${duration(cache.saved_ms)} of work · spent ${duration(cache.spent_ms)}`
         : '');
       const redis = cache.server || {};
+      // How full Redis is: what it holds of the memory it may use (once full, it removes the oldest values for room).
+      const usedPercent = Number(redis.max_bytes) ? Math.min(100, 100 * Number(redis.used_bytes || 0) / Number(redis.max_bytes)) : null;
       const redisNote = Number(redis.used_bytes)
-        ? `Redis ${size(redis.used_bytes)}${Number(redis.max_bytes) ? ` of ${size(redis.max_bytes)}` : ''} · ${count(redis.keys)} keys${redis.hit_percent != null ? ` · ${Math.round(Number(redis.hit_percent))}% found` : ''}`
+        ? `Redis ${size(redis.used_bytes)}${Number(redis.max_bytes) ? ` of ${size(redis.max_bytes)} (${Math.round(usedPercent)}% used)` : ''} · ${count(redis.keys)} keys${redis.hit_percent != null ? ` · ${Math.round(Number(redis.hit_percent))}% found` : ''}`
         : '';
+      const cacheBar = panel.querySelector('[data-status-cache-bar]');
+      if (cacheBar instanceof HTMLElement) {
+        cacheBar.hidden = usedPercent === null;
+        cacheBar.classList.toggle('is-full', usedPercent !== null && usedPercent >= 90);
+        cacheBar.title = usedPercent === null ? '' : `Redis: ${size(redis.used_bytes)} of ${size(redis.max_bytes)} used`;
+        width(cacheBar.querySelector('[data-status-bar-cache]'), usedPercent);
+      }
       set('[data-status-note="cache-redis"]', redisNote);
       panel.querySelectorAll('[data-status-note="cache-redis"]').forEach((node) => {
         node.title = redisNote ? `${redisNote}: what Redis holds, and the share of the values asked for that it had since it started (${count(redis.hits)} found, ${count(redis.misses)} not found, ${count(redis.evicted_keys)} removed for room)` : '';

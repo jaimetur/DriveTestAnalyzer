@@ -604,7 +604,7 @@ def add_core_node_slides(presentation, section: dict[str, Any] | None, environme
         rows = view['nodes']
         slide = new_slide(presentation, f'GAP by core node — {label} of {operator} vs {reference}',
                           ' · '.join(part for part in (subtitle, item['campaign']) if part))
-        headers = ['Node', 'Tests', 'Share of tests', 'Own scoring', f'GAP to {reference}', f'Against {operator}',
+        headers = ['Node', 'Tests', 'Share of tests', 'Own scoring', f'GAP to {reference} (pts)', f'Against {operator} (pts)',
                    'Share of points lost']
         flagged = [row for row in rows if row.get('flags')]
         table_height = 3.4 if flagged else 5.6
@@ -636,7 +636,8 @@ def add_core_node_slides(presentation, section: dict[str, Any] | None, environme
             for position, row in enumerate(flagged[:6]):
                 _text(slide, f"{row['node']}: {'; '.join(row['flags'])}", .45, top + .3 + position * line_height, 12.4,
                       line_height, size=8.5, color='#8C1A24')
-        _text(slide, 'Each node scored on its own tests, against the reference in the same categories (Best Network). '
+        _text(slide, 'Each node scored on its own tests and the KPIs it measured, the operator and the reference on the same KPIs '
+                     '(Best Network). '
                      'Red: behind; green: ahead. Only the SIMs of the core network of the TMA Logs have nodes.',
               .45, CONTENT_BOTTOM - .25, 12.4, .25, size=8, color=MUTED)
         # Where each flagged node loses points.
@@ -644,11 +645,16 @@ def add_core_node_slides(presentation, section: dict[str, Any] | None, environme
             slide = new_slide(presentation, f"Where {row['node']} loses points — {label} of {operator}",
                               ' · '.join(part for part in (subtitle, item['campaign']) if part))
             kpis = row.get('kpis') or []
-            headers = ['KPI', 'Samples', 'Own scoring', operator, reference, 'Points lost', 'GAP']
+            # Then all the KPIs the node measured: the figures of the node (ticket #244).
+            total = [f"All its {row['kpis_measured']} KPIs", '',
+                     *('—' if row.get(key) is None else f"{row[key]:.1f}%" for key in ('score', 'operator_score', 'reference_score')),
+                     f"{row.get('lost') or 0:.1f}", _signed(row.get('gap'))] if row.get('kpis_measured') else None
+            lines = len(kpis) + 1 + (1 if total else 0)
+            headers = ['KPI', 'Samples', 'Own scoring', operator, reference, 'Points lost', 'GAP (pts)']
             widths = [4.6, 1.0, 1.2, 1.3, 1.3, 1.2, 1.2]
-            row_height = _fitted_rows(3.6, len(kpis) + 1, largest=.32)
+            row_height = _fitted_rows(3.6, lines, largest=.32)
             size = _font(row_height, 8.5, .32)
-            shape, table = _table(slide, len(kpis) + 1, len(widths), .45, 1.35, sum(widths), row_height, widths)
+            shape, table = _table(slide, lines, len(widths), .45, 1.35, sum(widths), row_height, widths)
             shape.name = 'Scoring Core Node KPIs'
             _header(table, headers, size=size)
             for index, kpi in enumerate(kpis, start=1):
@@ -659,9 +665,13 @@ def add_core_node_slides(presentation, section: dict[str, Any] | None, environme
                 for column, value in enumerate(values):
                     _cell(table.cell(index, column), str(value), size=size, fill=fill, bold=column == 0 and kpi.get('flagged'),
                           align=PP_ALIGN.LEFT if column == 0 else PP_ALIGN.RIGHT)
+            if total:
+                for column, value in enumerate(total):
+                    _cell(table.cell(lines - 1, column), str(value), size=size, fill='#EEF2F5', bold=True,
+                          align=PP_ALIGN.LEFT if column == 0 else PP_ALIGN.RIGHT)
             signalling = row.get('signalling') or []
             if signalling:
-                top = 1.55 + row_height * (len(kpis) + 1)
+                top = 1.55 + row_height * lines
                 widths = [3.4, 1.3, 1.3, 1.2, 1.4]
                 small = _fitted_rows(CONTENT_BOTTOM - top - .4, len(signalling) + 1, largest=.3)
                 size = _font(small, 8.5, .3)

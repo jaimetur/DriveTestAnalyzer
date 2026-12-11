@@ -2959,10 +2959,12 @@ def _core_nodes_signature(repository: Repository, saved_scoring: dict[str, Any])
     from src.modules.cdr import tma_logs
     fields = tma_logs.fields_signature(repository, saved_scoring.get('dataset_ids') or [])
     settings = core_nodes_settings(saved_scoring.get('area_summary'))
-    # (Calculated with the default settings: the signature it had before the step had settings.)
+    # (Calculated with the default settings: the signature it had before the step had settings.) Another version of the
+    # calculation (each node scored on the KPIs it measured since version 2) calculates it again too.
+    version = f'|v{core_nodes_module.VERSION}' if core_nodes_module.VERSION > 1 else ''
     if settings is None or settings == core_nodes_module.normalize_request(True):
-        return fields
-    return f'{fields or ""}|{json.dumps(settings, sort_keys=True)}'
+        return f'{fields}{version}' if fields is not None else None
+    return f'{fields or ""}|{json.dumps(settings, sort_keys=True)}{version}'
 
 
 # The GAP by core node being calculated again, by workspace and Saved Scoring.

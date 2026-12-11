@@ -29,7 +29,8 @@ import pandas as pd
 from src.modules.scoring.scoring import SPREAD_VALUE
 
 KEY = 'core_nodes'
-VERSION = 1
+# 2: each node scored on the KPIs it measured (ticket #244); a result of another version is calculated again.
+VERSION = 2
 # The sources of TMA whose node splits the tests: key, CDR field and label.
 SOURCES = (
     ('PCG', 'TMA_PCG_ME', 'PCG'),
@@ -339,29 +340,37 @@ def _by_key(rows: Iterable[dict[str, Any]], keys: tuple[str, ...]) -> dict[tuple
     return grouped
 
 
-def _points(rows: list[dict[str, Any]], categories: set[str] | None) -> tuple[float, float]:
-    chosen = [row for row in rows if categories is None or str(row.get('category')) in categories]
-    return (sum(float(row.get('total_points') or 0) for row in chosen), sum(float(row.get('max_points') or 0) for row in chosen))
+def _kpi_points(scoring: list[dict[str, Any]], campaign: str, who: str, level: str,
+                environment: str) -> dict[str, dict[str, Any]]:
+    """The points, maximum and samples of each KPI of ``who`` at ``level`` (a node, or All) in an environment (Combined:
+    all of them together), counting only the KPIs with a value: one without a sample neither gives nor loses points."""
+    found: dict[str, dict[str, Any]] = {}
+    for row in scoring:
+        if (str(row.get('campaign')) != campaign or str(row.get('operator')) != who or str(row.get('vendor')) != level
+                or (environment != 'Combined' and str(row.get('environment')) != environment)):
+            continue
+        entry = found.setdefault(str(row['kpi_code']), {'kpi': row.get('kpi'), 'category': row.get('category'),
+                                                        'points': 0.0, 'max': 0.0, 'samples': 0})
+        if row.get('value') is None:
+            continue
+        entry['points'] += float(row.get('weighted_points') or 0)
+        entry['max'] += float(row.get('max_points') or 0)
+        entry['samples'] += int(row.get('sample_count') or 0)
+    return found
+
+
+def _measured_totals(entries: dict[str, dict[str, Any]], codes: Iterable[str]) -> tuple[float, float, set[str]]:
+    """The points and maximum of the KPIs given that ``entries`` measured, and which they are."""
+    measured = {code for code in codes if (entries.get(code) or {}).get('max')}
+    return (sum(entries[code]['points'] for code in measured), sum(entries[code]['max'] for code in measured), measured)
 
 
 def _kpis(scoring: list[dict[str, Any]], campaign: str, operator: str, reference: str, node: str, environment: str,
           reference_level: str, flag_points: float = KPI_FLAG_POINTS) -> tuple[list[dict[str, Any]], list[str]]:
     """The KPIs of a node in an environment (Combined: all of them together), the furthest below the operator first."""
-    def collect(who: str, level: str) -> dict[str, dict[str, Any]]:
-        found: dict[str, dict[str, Any]] = {}
-        for row in scoring:
-            if (str(row.get('campaign')) != campaign or str(row.get('operator')) != who or str(row.get('vendor')) != level
-                    or (environment != 'Combined' and str(row.get('environment')) != environment)):
-                continue
-            entry = found.setdefault(str(row['kpi_code']), {'kpi': row.get('kpi'), 'category': row.get('category'),
-                                                            'points': 0.0, 'max': 0.0, 'samples': 0})
-            if row.get('value') is None:
-                continue
-            entry['points'] += float(row.get('weighted_points') or 0)
-            entry['max'] += float(row.get('max_points') or 0)
-            entry['samples'] += int(row.get('sample_count') or 0)
-        return found
-    mine, whole, theirs = collect(operator, node), collect(operator, ALL), collect(reference, reference_level)
+    mine = _kpi_points(scoring, campaign, operator, node, environment)
+    whole = _kpi_points(scoring, campaign, operator, ALL, environment)
+    theirs = _kpi_points(scoring, campaign, reference, reference_level, environment)
     rows, flags = [], []
     for code, entry in mine.items():
         if not entry['max']:
@@ -394,6 +403,7 @@ def summarize(result: dict[str, Any], frames: dict[str, pd.DataFrame], source: t
     settings = {**SETTINGS, **(settings or {})}
     totals = _by_key((row for row in result.get('totals') or [] if str(row.get('campaign')) == campaign
                       and str(row.get('category')) != 'Overall'), ('operator', 'vendor', 'environment'))
+    scoring_rows = [row for row in result.get('scoring') or [] if str(row.get('campaign')) == campaign]
     tests: dict[tuple, int] = {}
     for row in result.get('test_counts') or []:
         if str(row.get('campaign')) != campaign:
@@ -414,37 +424,42 @@ def summarize(result: dict[str, Any], frames: dict[str, pd.DataFrame], source: t
         whole_tests = tests.get((operator, ALL, environment), 0)
         rows = []
         for node in nodes:
-            node_rows = totals.get((operator, node, environment)) or []
-            categories = {str(row.get('category')) for row in node_rows if int(row.get('sample_count') or 0) > 0}
-            if not categories:
-                continue
-            points, maximum = _points(node_rows, categories)
+            # Scored on the KPIs the node measured, and so the operator as a whole and the reference beside it: a node
+            # with few tests no longer loses the points of the KPIs it has no sample of (63% instead of about 90% for a
+            # node of 56 tests on the AWS server), and its score, GAP and KPIs add up (ticket #244).
+            mine = _kpi_points(scoring_rows, campaign, operator, node, environment)
+            points, maximum, measured = _measured_totals(mine, mine)
             if not maximum:
                 continue
-            whole_points, whole_maximum = _points(totals.get((operator, ALL, environment)) or [], categories)
-            reference_rows = (totals.get((operator, ALL, environment)) if own_reference
-                              else totals.get((reference, node, environment))) or []
-            reference_points, reference_maximum = _points(reference_rows, categories)
+            categories = {str(mine[code]['category']) for code in measured}
+            whole_points, whole_maximum, in_whole = _measured_totals(
+                _kpi_points(scoring_rows, campaign, operator, ALL, environment), measured)
+            reference_entries = _kpi_points(scoring_rows, campaign, operator if own_reference else reference,
+                                            ALL if own_reference else node, environment)
+            reference_points, reference_maximum, in_reference = _measured_totals(reference_entries, measured)
+            # (The GAPs on the KPIs both measured.)
+            node_vs_whole = sum(mine[code]['points'] for code in in_whole)
+            node_vs_reference = sum(mine[code]['points'] for code in in_reference)
             score = 100 * points / maximum
             whole_score = 100 * whole_points / whole_maximum if whole_maximum else None
             node_tests = tests.get((operator, node, environment), 0)
-            kpis, kpi_flags = _kpis(result.get('scoring') or [], campaign, operator, operator if own_reference else reference,
+            kpis, kpi_flags = _kpis(scoring_rows, campaign, operator, operator if own_reference else reference,
                                     node, environment, ALL if own_reference else node, settings['kpi_flag_points'])
             signalling, signalling_flags = (_signalling_rows(stats, node, settings['signalling_flag_ratio'])
                                             if node != NOT_IDENTIFIED else ([], []))
             flags = []
             if whole_score is not None and node != NOT_IDENTIFIED and whole_score - score >= settings['score_flag_points']:
-                flags.append(f'Score {whole_score - score:.1f} points below {operator} as a whole')
+                flags.append(f'Score {whole_score - score:.1f} pp below {operator} as a whole')
             flags.extend(kpi_flags)
             flags.extend(signalling_flags)
             rows.append({
                 'node': node, 'tests': node_tests, 'share': round(100 * node_tests / whole_tests, 1) if whole_tests else None,
                 'score': round(score, 2), 'points': round(points, 2), 'max_points': round(maximum, 2),
                 'operator_score': round(whole_score, 2) if whole_score is not None else None,
-                'gap_operator': round(points - whole_points, 2) if whole_maximum else None,
+                'gap_operator': round(node_vs_whole - whole_points, 2) if whole_maximum else None,
                 'reference_score': round(100 * reference_points / reference_maximum, 2) if reference_maximum else None,
-                'gap': round(points - reference_points, 2) if reference_maximum else None,
-                'lost': round(maximum - points, 2), 'categories': sorted(categories),
+                'gap': round(node_vs_reference - reference_points, 2) if reference_maximum else None,
+                'lost': round(maximum - points, 2), 'categories': sorted(categories), 'kpis_measured': len(measured),
                 'kpis': kpis, 'signalling': signalling, 'flags': flags,
                 'failures': [{'failure': name, 'tests': count} for name, count in sorted(
                     ((stats.get(node) or {}).get('failures') or {}).items(), key=lambda item: (-item[1], item[0]))[:5]],
