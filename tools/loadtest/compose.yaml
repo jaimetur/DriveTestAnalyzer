@@ -6,9 +6,18 @@
 # DTA_NO_IDLE_WORK from starting idle work, and DTA_LOADTEST_COPY lets prepare_copy.py run in it (and only in it).
 name: drivetest-loadtest
 
+# (As the stack of the server in use: logs in local files. The default driver of Docker on the AWS server sends them to
+# CloudWatch, which the role of the machine may not write to.)
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   app:
     image: ${IMAGE}
+    logging: *logging
     container_name: drivetest-loadtest
     environment:
       APP_SECRET_KEY: ${APP_SECRET_KEY}
@@ -46,6 +55,7 @@ services:
 
   db:
     image: postgres:17
+    logging: *logging
     container_name: drivetest-loadtest-db
     environment:
       POSTGRES_DB: drivetest
@@ -66,6 +76,7 @@ services:
 
   cache:
     image: redis:7
+    logging: *logging
     container_name: drivetest-loadtest-cache
     command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "4gb", "--maxmemory-policy", "allkeys-lru"]
     cpus: 0.5
@@ -79,6 +90,7 @@ services:
   # The simulated users (loadtest.py), on 1.5 CPUs: started by run_night.sh with `docker compose run`.
   generator:
     image: ${IMAGE}
+    logging: *logging
     profiles: ["generator"]
     entrypoint: ["python", "/loadtest/loadtest.py"]
     volumes:

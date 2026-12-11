@@ -23,7 +23,7 @@ import uuid
 from threading import Event, Lock, Thread
 from typing import Any, Callable
 
-from src.modules.core import app_database
+from src.modules.core import app_database, leadership
 from src.modules.core.task_processes import json_value
 
 LOGGER = logging.getLogger(__name__)
@@ -238,7 +238,8 @@ def start(on_resumed: Reported | None = None, ready: Callable[[], bool] = lambda
         while True:
             try:
                 heartbeat()
-                if ready():
+                # (Only the leader of the processes of the server takes the jobs of a process that stopped.)
+                if ready() and leadership.is_leader():
                     resume(adopt(), on_resumed)
                 if time.monotonic() - purged_at > 3600:
                     purge()

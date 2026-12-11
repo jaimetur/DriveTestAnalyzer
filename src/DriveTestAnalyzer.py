@@ -80,7 +80,7 @@ from src.modules.core.task_processes import (
 )
 from src.modules.cdr import cdr_store
 from src.modules.ppt_designer import design_slides, ppt_design_cache
-from src.modules.core import cache_stats, control_store, demo_mode as demo_mode_module, idle_work, notifications, online_users, process_notices, request_metrics, shared_cache, workspace_cache, workspace_context, workspace_store
+from src.modules.core import cache_stats, control_store, demo_mode as demo_mode_module, idle_work, leadership, notifications, online_users, process_notices, request_metrics, shared_cache, workspace_cache, workspace_context, workspace_store
 from src.modules.core.auth import AttemptLimiter, SessionUser, password_needs_rehash, verify_password
 from src.modules.mapping.workspace_countries import country_options
 from src.modules.mapping.operator_roles import (
@@ -3188,7 +3188,8 @@ def _prepare_workspace(workspace: Workspace, *, initialize: bool = True) -> None
             'folders': moved_cache_folders, 'cache_folder': workspace_cache.CACHE_FOLDER,
         })
     _startup_step('Recovering the Scoring calculations the last run left unfinished…')
-    recovered_scoring_ids = recover_interrupted_saved_scorings(repository)
+    # (Only the leader of the processes of the server: another one may be calculating them, see leadership.)
+    recovered_scoring_ids = recover_interrupted_saved_scorings(repository) if leadership.is_leader() else []
     if recovered_scoring_ids:
         repository.try_add_log('system', 'recover_interrupted_saved_scorings', json.dumps({
             'saved_scorings': recovered_scoring_ids,
@@ -3251,10 +3252,11 @@ def _prepare_workspace(workspace: Workspace, *, initialize: bool = True) -> None
     except Exception as exc:  # noqa: BLE001 - never blocks opening a workspace
         repository.try_add_log('system', 'assign_unknown_creators_failed', json.dumps({'error': str(exc)}))
     _startup_step('Checking the CDRs and resuming their processing…')
-    inconsistent_ids = repository.fail_inconsistent_ready_datasets()
-    if inconsistent_ids:
-        repository.try_add_log('system', 'recover_inconsistent_datasets', json.dumps({'dataset_ids': inconsistent_ids}))
-    resume_interrupted_dataset_processing(workspace)
+    if leadership.is_leader():
+        inconsistent_ids = repository.fail_inconsistent_ready_datasets()
+        if inconsistent_ids:
+            repository.try_add_log('system', 'recover_inconsistent_datasets', json.dumps({'dataset_ids': inconsistent_ids}))
+        resume_interrupted_dataset_processing(workspace)
     if task_repository.get_workspace_state('calculated_dimensions_need_materialization') in {'1', 'processing'}:
         queue_workspace_dimension_materialization(workspace)
 
@@ -3619,8 +3621,9 @@ def idle_task_loop(stop_event: Event) -> None:
                 # A periodic check must never stop the monitor; it runs again half a minute later.
                 pass
         schedulers_idle = BACKGROUND_TASK_SCHEDULER.is_idle and EXPORT_TASK_SCHEDULER.is_idle
-        # (The copy of a load test runs none: it measures what the users ask for, see tools/loadtest.)
-        if os.environ.get('DTA_NO_IDLE_WORK') == '1':
+        # (The copy of a load test runs none: it measures what the users ask for, see tools/loadtest. Only the leader of
+        # the processes of the server runs it, see leadership.)
+        if os.environ.get('DTA_NO_IDLE_WORK') == '1' or not leadership.is_leader():
             idle_tasks = []
         for idle_seconds, idle_task in idle_tasks:
             if schedulers_idle and monotonic() - activity_at >= idle_seconds:
@@ -3754,7 +3757,9 @@ def _record_application_start(details: dict[str, Any], *, skip_workspace_id: str
             workspace_repository = Repository(workspace.database_path, repository.global_db_path, workspace_registry.registry_path)
             if workspace.id != skip_workspace_id:
                 workspace_repository.try_add_log('system', 'application_started', payload, timeout_seconds=5)
-            _fail_interrupted_design_ppt_jobs(workspace_repository)
+            # (Only the leader: another process of the server may be generating them, see leadership.)
+            if leadership.is_leader():
+                _fail_interrupted_design_ppt_jobs(workspace_repository)
         except Exception as exc:  # One workspace that cannot take it never stops the others.
             print(f'Unable to record the application start in workspace "{workspace.name}": {exc}', file=sys.stderr, flush=True)
 
@@ -3909,7 +3914,8 @@ def _prepare_active_workspace(started_at: float) -> None:
             except Exception as exc:  # The backups stay where they are, and Restore still finds them.
                 print(f'Unable to move the earlier backups into the full folder: {exc}', file=sys.stderr, flush=True)
             _startup_step('Recovering the jobs the last run left unfinished…')
-            interrupted_datasets = repository.fail_interrupted_background_jobs(fail_datasets=False)
+            # (Only the leader of the processes of the server: another one may be running them, see leadership.)
+            interrupted_datasets = repository.fail_interrupted_background_jobs(fail_datasets=False) if leadership.is_leader() else []
             if interrupted_datasets:
                 repository.add_log(
                     'system',
@@ -3937,6 +3943,53 @@ def _prepare_active_workspace(started_at: float) -> None:
 
 # The threads of the recurring backups and of the Reporting schedules, started at startup (none on a mirror).
 SCHEDULER_THREADS: list[Thread] = []
+_SCHEDULE_STOPS: list[Event] = []
+
+
+def start_schedules() -> None:
+    """Start the schedules of the server in this process, its leader (see leadership): the recurring backups, the
+    Reporting schedules, the email summaries, the RadioLogs RCA and the alarms of the server.
+
+    A mirror of another installation (DRIVETEST_ANALYZER_MIRROR_OF, see tools/mirror) keeps none: they run on the
+    installation it is synchronized from, and would be made twice (the emails sent twice) if the mirror ran them on its
+    copy of the data. The demo instance of the demo videos (DTA_DEMO_INSTANCE, src/modules/help/demo_videos.py) keeps
+    none either."""
+    if SCHEDULER_THREADS or mirror_of() or os.environ.get('DTA_DEMO_INSTANCE') == '1' or APP_SHUTTING_DOWN.is_set():
+        return
+    backup_stop, report_stop, summary_stop = Event(), Event(), Event()
+    RADIOLOGS_RCA_STOP.clear()
+    SERVER_ALARMS_STOP.clear()
+    _SCHEDULE_STOPS[:] = [backup_stop, report_stop, summary_stop, RADIOLOGS_RCA_STOP, SERVER_ALARMS_STOP]
+    SCHEDULER_THREADS[:] = [
+        Thread(target=recurring_backup_scheduler_loop, args=(backup_stop,), name='recurring-backup-scheduler', daemon=True),
+        Thread(target=report_task_scheduler_loop, args=(report_stop,), name='reporting-jobs-scheduler', daemon=True),
+        Thread(target=nq_email_summary_loop, args=(summary_stop,), name='nq-email-summaries', daemon=True),
+        Thread(target=radiologs_rca_loop, args=(RADIOLOGS_RCA_STOP,), name='radiologs-rca', daemon=True),
+        Thread(target=server_alarms_loop, args=(SERVER_ALARMS_STOP,), name='server-alarms', daemon=True),
+    ]
+    for scheduler_thread in SCHEDULER_THREADS:
+        scheduler_thread.start()
+
+
+def stop_schedules() -> None:
+    """Stop the schedules of this process (it stops, or is no longer the leader)."""
+    for stop_event in _SCHEDULE_STOPS:
+        stop_event.set()
+    RADIOLOGS_RCA_WAKE.set()
+    for scheduler_thread in SCHEDULER_THREADS:
+        scheduler_thread.join(timeout=1)
+    SCHEDULER_THREADS[:] = []
+
+
+def _leadership_changed(leader: bool) -> None:
+    """A process that becomes the leader starts the schedules; one that stops being it stops them."""
+    if leader and STARTUP_READY.is_set():
+        start_schedules()
+    elif not leader:
+        stop_schedules()
+
+
+leadership.on_change(_leadership_changed)
 
 
 @asynccontextmanager
@@ -4048,35 +4101,25 @@ async def lifespan(_: FastAPI):
     # checkpoints every SQLite database, which can leave startup blocked for
     # minutes on installations with large reporting-row stores.
     export_package_dir().mkdir(parents=True, exist_ok=True)
-    backup_scheduler_stop = Event()
-    report_scheduler_stop = Event()
-    nq_summary_stop = Event()
-    RADIOLOGS_RCA_STOP.clear()
-    # A mirror of another installation (DRIVETEST_ANALYZER_MIRROR_OF, see tools/mirror) keeps no schedules: the
-    # recurring backups and the Reporting schedules run on the installation it is synchronized from, and would be
-    # made twice (the emails sent twice) if the mirror ran them on its copy of the data.
-    SERVER_ALARMS_STOP.clear()
-    SCHEDULER_THREADS[:] = [] if mirror_of() else [
-        Thread(target=recurring_backup_scheduler_loop, args=(backup_scheduler_stop,), name='recurring-backup-scheduler', daemon=True),
-        Thread(target=report_task_scheduler_loop, args=(report_scheduler_stop,), name='reporting-jobs-scheduler', daemon=True),
-        Thread(target=nq_email_summary_loop, args=(nq_summary_stop,), name='nq-email-summaries', daemon=True),
-        Thread(target=radiologs_rca_loop, args=(RADIOLOGS_RCA_STOP,), name='radiologs-rca', daemon=True),
-        Thread(target=server_alarms_loop, args=(SERVER_ALARMS_STOP,), name='server-alarms', daemon=True),
-    ]
-    for scheduler_thread in SCHEDULER_THREADS:
-        scheduler_thread.start()
+    # The schedules of the server run in one of its processes, the leader (phase 7 of the high-concurrency
+    # architecture, see leadership): another process starts them the moment the leader stops.
+    leadership.start()
+    if leadership.is_leader():
+        start_schedules()
     idle_task_stop = Event()
     idle_task_thread = Thread(
         target=idle_task_loop, args=(idle_task_stop,),
         name='idle-tasks', daemon=True,
     )
     idle_task_thread.start()
-    try:
-        _interrupt_stale_transfer_offers()
-    except sqlite3.Error:
-        pass
-    _recover_unimported_transfer_packages()
-    _cleanup_expired_export_packages()
+    # (What a start finds interrupted, only the leader: another process of the server may be doing it.)
+    if leadership.is_leader():
+        try:
+            _interrupt_stale_transfer_offers()
+        except sqlite3.Error:
+            pass
+        _recover_unimported_transfer_packages()
+        _cleanup_expired_export_packages()
     # Opening the active workspace can run one-time database upgrades that take minutes.
     # The server starts answering after a short grace period and shows a preparing page
     # until the workspace is ready, instead of leaving the browser on a blank screen.
@@ -4099,15 +4142,10 @@ async def lifespan(_: FastAPI):
     with QUERY_BUILDER_EXECUTIONS_LOCK:
         for cancellation in QUERY_BUILDER_EXECUTIONS.values():
             cancellation.set()
-    backup_scheduler_stop.set()
     idle_task_stop.set()
-    report_scheduler_stop.set()
-    nq_summary_stop.set()
-    RADIOLOGS_RCA_STOP.set()
-    SERVER_ALARMS_STOP.set()
-    RADIOLOGS_RCA_WAKE.set()
-    for scheduler_thread in SCHEDULER_THREADS:
-        scheduler_thread.join(timeout=1)
+    stop_schedules()
+    # (Another process of the server takes the leadership at once.)
+    leadership.stop()
     idle_task_thread.join(timeout=1)
     BACKGROUND_TASK_SCHEDULER.shutdown(wait=False, cancel_futures=True)
     # (The jobs their workers were running end at once; the calculations are taken up again at the next start.)
@@ -19090,15 +19128,31 @@ _background_tasks_cache_lock = Lock()
 
 
 def _shared_workspace_background_tasks(workspace: Workspace) -> list[dict[str, Any]]:
+    """The tasks of a workspace: those of this process and, through Redis, those of the other processes of the server
+    (phase 7 of the high-concurrency architecture, see shared_tasks), each once."""
+    from src.modules.core import shared_tasks
     now = monotonic()
     with _background_tasks_cache_lock:
         cached = _background_tasks_cache.get(workspace.id)
         if cached is not None and now - cached[0] < BACKGROUND_TASKS_CACHE_SECONDS:
             return copy.deepcopy(cached[1])
-    tasks = _workspace_background_tasks(workspace)
+    own = _workspace_background_tasks(workspace)
+    shared_tasks.publish(workspace.id, own)
+    tasks = shared_tasks.merged(workspace.id, own)
     with _background_tasks_cache_lock:
         _background_tasks_cache[workspace.id] = (monotonic(), tasks)
     return copy.deepcopy(tasks)
+
+
+def _publish_background_tasks() -> None:
+    """(Every few seconds, while Redis is there.) The tasks of this process for every workspace, so the other processes
+    show them and the deployments wait for them."""
+    from src.modules.core import shared_tasks
+    for workspace in workspace_registry.list():
+        try:
+            shared_tasks.publish(workspace.id, _workspace_background_tasks(workspace))
+        except Exception:  # noqa: BLE001 - published at the next round
+            pass
 
 
 @app.get('/api/background-tasks')
@@ -19270,7 +19324,29 @@ def stop_background_task(
     task_id: str = Form(...),
     user: SessionUser = Depends(workspace_editor_user),
 ) -> JSONResponse:
-    """Request cooperative cancellation for a task in an accessible workspace."""
+    """Request cooperative cancellation for a task in an accessible workspace: here, or in the process of the server
+    that runs it (phase 7 of the high-concurrency architecture, see shared_tasks)."""
+    try:
+        return _stop_background_task_here(workspace_id, task_id, user)
+    except HTTPException as exc:
+        from src.modules.core import shared_tasks
+        if exc.status_code not in {400, 409} or not shared_tasks.run_elsewhere(workspace_id, task_id):
+            raise
+        require_workspace_access(user, workspace_id)
+        shared_tasks.ask_to_stop(workspace_id, task_id, user.username, user.role)
+        return JSONResponse({'stopping': task_id})
+
+
+def _heard_stop_request(notice: dict[str, Any]) -> None:
+    """Another process asked to stop a task: this one stops it if it runs it (with the rights of whoever asked)."""
+    try:
+        _stop_background_task_here(str(notice.get('workspace_id') or ''), str(notice.get('task_id') or ''),
+                                   SessionUser(username=str(notice.get('username') or 'system'), role=str(notice.get('role') or '')))
+    except Exception:  # noqa: BLE001 - not a task of this process
+        pass
+
+
+def _stop_background_task_here(workspace_id: str, task_id: str, user: SessionUser) -> JSONResponse:
     workspace = workspace_registry.get(workspace_id)
     if not workspace:
         raise HTTPException(status_code=404, detail='Workspace not found.')
@@ -21568,6 +21644,10 @@ def listen_to_other_processes() -> None:
     # (What each user has open, and the workspaces renamed or removed, as another process changed them.)
     workspace_context.listen()
     process_notices.on(WORKSPACES_CHANGED, lambda _notice: _REGISTRY_WORKSPACES.clear())
+    # (The tasks of this process for the others, and their requests to stop the ones it runs, see shared_tasks.)
+    from src.modules.core import shared_tasks
+    process_notices.on(shared_tasks.STOP_REQUESTED, _heard_stop_request)
+    shared_tasks.start(_publish_background_tasks)
     for kind in (CDR_FRAMES_CHANGED, process_notices.RECONNECTED):
         process_notices.on(kind, _heard_cdr_frames_change)
     process_notices.start()
@@ -24443,9 +24523,11 @@ def deploy_readiness(request: Request, drain_minutes: int = Query(0, ge=0, le=18
         RADIOLOGS_RCA_STATE['drain_until'] = time_module.time() + drain_minutes * 60
     blocking: list[str] = []
     resumable: list[str] = []
+    from src.modules.core import shared_tasks
     for workspace in workspace_registry.list():
         try:
-            tasks = _workspace_background_tasks(workspace)
+            # (Those of every process of the server, see shared_tasks.)
+            tasks = shared_tasks.merged(workspace.id, _workspace_background_tasks(workspace))
         except Exception:  # noqa: BLE001 - a workspace that cannot be read has nothing running
             continue
         for task in tasks:
