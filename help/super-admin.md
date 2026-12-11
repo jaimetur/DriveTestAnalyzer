@@ -113,15 +113,15 @@ A user opens the workspaces of all their groups plus those granted to them indiv
 - **Email address**, prefilled as `first.last@ericsson.com` until another is typed; only Ericsson addresses (`ericsson.com` or a subdomain) are accepted, and an existing user who leaves it empty keeps its own if it is of Ericsson;
 - **Username:** the Ericsson signum, 7 letters starting with E (stored in capitals; sign-in ignores case);
 - **Password**, typed twice;
-- **Tools**: the tools wanted (DT Analyzer by default; the tool the user came from when a tool sent it to sign in), with **Why you need them** for the approvers of the other tools (see [Access per tool](#access-per-tool));
-- **Workspaces**, at least one, only with DT Analyzer: the [Workspace Groups](#workspace-groups) that open workspaces (for example DE or UK), as tiles with their description and workspaces;
-- **Modules Profile**, required with DT Analyzer: one of the [Modules Profiles](#modules-profiles), as tiles with their description and modules.
+- **Tools**: the tools wanted (DT Analyzer by default; the tool the user came from when a tool sent it to sign in), with **Why you need them**, for the administrator and the approvers (it goes in the email of the request and in the request of each other tool; see [Access per tool](#access-per-tool));
+- **Workspaces**, at least one, only for DT Analyzer: the [Workspace Groups](#workspace-groups) that open workspaces (for example DE or UK), as tiles with their description and workspaces;
+- **Modules Profile**, required, only for DT Analyzer: one of the [Modules Profiles](#modules-profiles), as tiles with their description and modules.
 
 **Other tools only:** the user is created inactive and without DT Analyzer (an existing one keeps its access and confirms the request with its password), and each tool is asked to its approvers, who are emailed. Once one of them grants it, the user is activated and enters that tool (and My tools), not DT Analyzer. With DT Analyzer too, the request follows the steps below and the other tools are asked to their approvers as well.
 
 Nothing is preselected, and **Submit Request** is enabled only once every field is valid. It creates the user, inactive, as `user-editor`, in the chosen groups and profile, and says the administrator must activate it.
 
-- **The email** goes to the administrator (the author of the application), copied to the approvers of the deployment and the requester, with the user, name, email, role, workspaces, profile, time of the request and the address of the Super Admin page. With [Email Delivery](administrator-config.md#email-delivery) set up and **Access requests** checked, the tool sends it at once on the requester's behalf (replies go to the requester) and the dialog says so; otherwise, or if it fails, **Request Activation** opens it in the default mail application.
+- **The email** goes to the administrator (the author of the application), copied to the approvers of the deployment and the requester, with the user, name, email, role, workspaces, profile, why the user needs the access (when written), time of the request and the address of the Super Admin page. With [Email Delivery](administrator-config.md#email-delivery) set up and **Access requests** checked, the tool sends it at once on the requester's behalf (replies go to the requester) and the dialog says so; otherwise, or if it fails, **Request Activation** opens it in the default mail application.
   - An **Approval needed** box that stands out (framed by lines, in capitals, in the mail application) asks an approver to approve by replying to all; an **After the approval** box asks the administrator to activate the user then. The tool's email lists the details in a table, each Workspace Group and the profile in bold with what they open, and ends with an **Open Super Admin** button (at the Public address of the server when set).
 - **Activation:** with the user's **Active** switch in [Users](#users) (or **Activate** in its selection bar), where its profile and workspaces can also change. With **Access requests** checked, the user is emailed its activation, profile, Workspace Groups and a sign-in link, copied to the administrator and the approvers.
 - **Existing users:** a signum that already has a user is warned of as soon as it is typed, and the dialog asks for its **Current Password** instead of a new one. The request updates the name, replaces its Workspace Groups and profile with those chosen (groups that open no workspace, individual workspaces and role stay), deactivates it and ends its sessions until reactivated; the email (**Access Changed**) also lists the previous workspaces and profile. Administrator accounts change their access in Super Admin, not with a request.
@@ -152,7 +152,9 @@ DT Analyzer signs its users in to every Ericsson tool (see [Users signing in to 
   - A tool taken away signs the user out of it (its next renewal is refused, and the tool is told at once when it has a sign-out notification address).
   - The tokens of a tool carry only the tools of the user and its role in each (`tools`, `tool_roles`, `tool_role`).
 - **When it starts:** every existing user keeps DT Analyzer, and every account created later gets it too; the other tools start with nobody.
-- **The catalog** (**Integration API → Tools**, super-admins): each tool's title, description, colour, the address **My tools** opens it at, its roles and its **approvers** (usernames), who decide the requests for it besides the super-admins.
+- **The catalog** (**Integration API → Tools**, super-admins): each tool's title, description, colour, its **Launch Address**, its roles and its **approvers**, chosen from a list of the users by first and last name, who decide the requests for it besides the super-admins.
+  - **Launch Address:** the page users open from **My tools** (the home page of the tool). The tool then sends them to DT Analyzer to sign in and gets them back at a **Sign-in Address** of its client: two different addresses, both given by the owners of the tool.
+- **Logos:** each tool shows the logo of its client (see [Integration API](#integration-api)) on **My tools**, the sign-in page of the tool, the page of a tool the user lacks and Super Admin; without one, its initials in its colour.
 - **Check the access to the tools** (same section): off, every active user enters every tool, as before.
 - **Requests:** a user asks for a tool from **My tools**, from the page of a tool it lacks or from [Access Requests](#access-requests); its approvers grant (choosing the role) or refuse it in **My tools → Requests to decide**, and the user is emailed (with Email Delivery and **Access requests** checked). A user can withdraw its own request still waiting.
 - **Transfers:** the catalog and the tools of every user travel with Users & Access (exports, transfers, backups and restores).
@@ -208,17 +210,19 @@ The keys are written to `ai-credentials.json` in the configuration folder, reada
 
 The **Integration API** panel lists the clients of the active testing tools (GenBox, ETNA, ATAS, SPECTRE, AURA), for super-admins only: what a tool may read and change depends on it. Each client signs in to the [Integration API](integration-api.md) and sees only the hand-offs of its own tool.
 
-- **Register A Client:**
+- **Register A Client** (the addresses are given by the owners of the tool, who build them when they connect it to DT Analyzer; only the Sign-in Addresses are needed for its users to sign in):
   - **Tool:** which tool the client is for.
   - **Client ID:** 3 to 40 lowercase letters, digits or hyphens, for example `genbox-prod`.
   - **Name:** optional.
   - **Workspaces:** the workspaces the client may read; none chosen means every one.
-  - **Webhook Address:** optional, `https://` (or `http://` inside the network). See [Webhooks](integration-api.md#catalog-and-events).
-  - **Case Address:** optional, with `{handoff_id}`: where a hand-off opens in the tool (**Open in <tool>**).
-  - **Sign-out Notification Address:** optional: told when a user signs out of DT Analyzer or is deactivated or deleted.
-  - **Sign-in Addresses:** one per line, where DT Analyzer sends the users back after signing them in to the tool with their account (and after signing them out). See [Users signing in to the tools](integration-api.md#users-signing-in-to-the-tools).
+  - **Webhook Address:** optional, `https://` (or `http://` inside the network): where DT Analyzer tells the tool at once of a new or changed case; empty, the tool asks for its cases from time to time. See [Webhooks](integration-api.md#catalog-and-events).
+  - **Case Address:** optional, with `{handoff_id}`: the page of the tool that shows one case, opened by **Open in <tool>**.
+  - **Sign-out Notification Address:** optional: where the tool is told that a user signed out of DT Analyzer, was deactivated or deleted, or lost the tool, to close that user's session at once (else it ends within the hour).
+  - **Sign-in Addresses:** one per line, the address of the tool that receives the users once DT Analyzer has signed them in with their account (and after signing them out); not the page the users open, which is the **Launch Address** of the tool. See [Users signing in to the tools](integration-api.md#users-signing-in-to-the-tools).
+  - **Logo:** optional, PNG, JPEG, GIF, WebP or SVG of at most 512 KB: the logo of its tool on every page (with several clients of a tool, that of the active one registered last).
 - **Secrets:** shown once, after **Register Client** or **New Secret**, each with **Copy**: the client secret (DT Analyzer keeps only its hash; a new one stops the old one at once) and the webhook secret, which checks the signature of its webhooks. Enter them in the configuration of the tool.
 - **Deactivate** / **Activate:** a deactivated client and its tokens stop at once.
+- **Upload Logo** / **Change Logo** / **Remove Logo:** the logo of a client registered (sent as soon as the image is chosen); App Events records it (`integration_client_logo_changed`).
 - **Contract:** buttons at the top of the panel open the **Interactive API Reference (Swagger UI)**, where every call can be tried with **Authorize**, the **API Reference (ReDoc)** and `openapi.json`, to hand to the owners of the tools. What each tool exposes is in [Integration API](integration-api.md#what-each-tool-exposes).
 
 App Events records every client registered, deactivated, activated or given a new secret (`integration_client_registered`, `integration_client_deactivate`, `integration_client_activate`, `integration_client_rotate`), never with the secret.

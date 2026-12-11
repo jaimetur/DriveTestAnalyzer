@@ -14,7 +14,7 @@
   </header>
   {% if no_access %}
   <article class="tools-no-access" data-tools-no-access="{{ no_access.tool }}" style="--tool-color: {{ no_access.color or '#1E61A3' }}">
-    <h3>You do not have access to {{ no_access.title }}</h3>
+    <h3>{% if no_access.logo_url %}<img class="tool-logo" src="{{ no_access.logo_url }}" alt="{{ no_access.title }} logo">{% endif %}You do not have access to {{ no_access.title }}</h3>
     <p>{{ no_access.title }} sent you here to sign in, and your account does not have it yet. Ask for it below: its approvers decide, and you get an email.</p>
   </article>
   {% endif %}

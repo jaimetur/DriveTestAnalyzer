@@ -34,7 +34,7 @@
       <p class="eyebrow">Access</p>
       {% if login_tool %}
       {# Sent by a tool to sign in (ticket #247): its name, and the way back to it once signed in. #}
-      <h3 class="login-tool-title" style="--tool-color: {{ login_tool.color or '#1E61A3' }}">Log in to {{ login_tool.title }}</h3>
+      <h3 class="login-tool-title" style="--tool-color: {{ login_tool.color or '#1E61A3' }}">{% if login_tool.logo_url %}<img class="tool-logo" src="{{ login_tool.logo_url }}" alt="{{ login_tool.title }} logo">{% endif %}Log in to {{ login_tool.title }}</h3>
       <p class="form-note">Sign in with your DT Analyzer account to open {{ login_tool.title }}.</p>
       {% else %}
       <h3>Log in</h3>
@@ -113,16 +113,16 @@
     <section class="access-request-section" aria-labelledby="access-request-tools" data-access-request-tools-section>
       <p class="access-request-section-title" id="access-request-tools"><span aria-hidden="true">2</span>Tools <small>choose the tools you need</small></p>
       <div class="access-request-tiles" data-access-request-tools data-login-tool="{{ login_tool.tool if login_tool else '' }}"></div>
-      <label class="access-request-wide" data-access-request-tool-reason hidden>Why you need them <small>for the approvers of the tools</small>
+      <label class="access-request-wide" data-access-request-tool-reason hidden>Why you need them <small>for the administrator and the approvers: it goes in the email of the request</small>
         <textarea name="tool_reason" rows="2" maxlength="1000" placeholder="Project, team, what you will use them for"></textarea>
       </label>
     </section>
     <section class="access-request-section" aria-labelledby="access-request-workspaces" data-access-request-dta-step>
-      <p class="access-request-section-title" id="access-request-workspaces"><span aria-hidden="true">3</span>Workspaces <small>DT Analyzer · choose at least one</small></p>
+      <p class="access-request-section-title" id="access-request-workspaces"><span aria-hidden="true">3</span>Workspaces <small>only for DT Analyzer · choose at least one</small></p>
       <div class="access-request-tiles" data-access-request-workspaces><p class="form-note">Loading…</p></div>
     </section>
     <section class="access-request-section" aria-labelledby="access-request-profile" data-access-request-dta-step>
-      <p class="access-request-section-title" id="access-request-profile"><span aria-hidden="true">4</span>Modules Profile <small>DT Analyzer · choose one: the modules you need</small></p>
+      <p class="access-request-section-title" id="access-request-profile"><span aria-hidden="true">4</span>Modules Profile <small>only for DT Analyzer · choose one: the modules you need</small></p>
       <div class="access-request-tiles" data-access-request-modules></div>
     </section>
     <div class="access-request-actions">
@@ -324,7 +324,7 @@
   const showToolSteps = () => {
     const tools = chosenTools();
     dialog.querySelectorAll('[data-access-request-dta-step]').forEach((section) => { section.hidden = !tools.includes(DT_ANALYZER); });
-    if (toolReason) toolReason.hidden = !tools.some((tool) => tool !== DT_ANALYZER);
+    if (toolReason) toolReason.hidden = !tools.length;
   };
   const submit = dialog.querySelector('[data-access-request-submit]');
   const warning = dialog.querySelector('[data-access-request-existing]');

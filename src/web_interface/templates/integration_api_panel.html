@@ -35,7 +35,7 @@
         <tbody>
         {% for client in integration.clients %}
           <tr>
-            <td><code>{{ client.client_id }}</code><br><span class="table-help">{{ client.name }}</span></td>
+            <td><span class="integration-client-id">{% if client.logo_url %}<img class="tool-logo" src="{{ client.logo_url }}" alt="Logo of {{ client.client_id }}">{% endif %}<span><code>{{ client.client_id }}</code><br><span class="table-help">{{ client.name }}</span></span></span></td>
             <td>{{ integration.tool_labels.get(client.tool, client.tool) }}</td>
             <td>{{ client.workspaces | join(', ') if client.workspaces else 'All' }}</td>
             <td>{{ client.webhook_url or '—' }}{% if client.redirect_uris %}<br><span class="table-help">Sign-in: {{ client.redirect_uris | join(', ') }}</span>{% endif %}{% if client.case_url_template %}<br><span class="table-help">Case: {{ client.case_url_template }}</span>{% endif %}{% if client.backchannel_logout_uri %}<br><span class="table-help">Sign-out: {{ client.backchannel_logout_uri }}</span>{% endif %}</td>
@@ -50,6 +50,12 @@
                 <button type="submit" name="action" value="activate" class="secondary">Activate</button>
                 {% endif %}
               </form>
+              {# Its logo: shown for its tool on My tools, the sign-in page and here (chosen, it is sent at once). #}
+              <form method="post" action="/admin/integration/clients/{{ client.client_id }}/logo" enctype="multipart/form-data" class="inline-form integration-logo-form">
+                <button type="button" class="secondary" title="PNG, JPEG, GIF, WebP or SVG, at most 512 KB" onclick="this.nextElementSibling.click()">{{ 'Change Logo' if client.logo_url else 'Upload Logo' }}</button>
+                <input type="file" name="logo" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" hidden aria-label="Logo of {{ client.client_id }}" onchange="if (this.files.length) this.form.requestSubmit()">
+                {% if client.logo_url %}<button type="submit" name="remove" value="1" class="secondary">Remove Logo</button>{% endif %}
+              </form>
             </td>
           </tr>
         {% endfor %}
@@ -57,7 +63,7 @@
       </table>
     </div>
     {% endif %}
-    <form method="post" action="/admin/integration/clients" class="configuration-form" autocomplete="off">
+    <form method="post" action="/admin/integration/clients" enctype="multipart/form-data" class="configuration-form" autocomplete="off">
       <section class="configuration-card" data-configuration-card>
         <div class="configuration-card-head"><p class="eyebrow">New</p><h3>Register A Client</h3></div>
         <div class="configuration-field-pair">
@@ -78,20 +84,26 @@
             {% for name in integration.workspaces %}<option value="{{ name }}">{{ name }}</option>{% endfor %}
           </select>
         </label>
+        <label>Logo
+          <input type="file" name="logo" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml">
+          <span class="table-help">Optional: PNG, JPEG, GIF, WebP or SVG, at most 512 KB. Shown for the tool on My tools, its sign-in page and here; without one, its initials in its colour.</span>
+        </label>
+        <p class="table-help integration-addresses-note"><strong>The addresses below are given by the owners of the tool</strong> (they build them in the tool when they connect it to DT Analyzer). Only the Sign-in Addresses are needed for its users to sign in with DT Analyzer; leave empty what they have not given.</p>
         <label>Webhook Address
           <input type="url" name="webhook_address" placeholder="https://tool.example.com/dta/webhook" spellcheck="false">
+          <span class="table-help">Optional. Where DT Analyzer tells the tool at once that it has a new or changed case (hand-off). Empty: the tool asks DT Analyzer for its cases from time to time.</span>
         </label>
         <label>Case Address
           <input type="url" name="case_url_template" placeholder="https://tool.example.com/cases/{handoff_id}" spellcheck="false">
-          <span class="table-help">Where a hand-off opens in the tool ("Open in &lt;tool&gt;"), with <code>{handoff_id}</code> in it.</span>
+          <span class="table-help">Optional. The page of the tool that shows one case, with <code>{handoff_id}</code> where the number of the case goes: the <strong>Open in &lt;tool&gt;</strong> button of each case opens it. Empty: no such button.</span>
         </label>
         <label>Sign-out Notification Address
           <input type="url" name="backchannel_logout_uri" placeholder="https://tool.example.com/oauth/backchannel-logout" spellcheck="false">
-          <span class="table-help">Told when a user signs out of DT Analyzer or is deactivated or deleted (OpenID Connect back-channel logout).</span>
+          <span class="table-help">Optional. Where DT Analyzer tells the tool that a user signed out of DT Analyzer, was deactivated or deleted, or lost the tool, so the tool closes the session of that user at once. Empty: the session ends within the hour.</span>
         </label>
         <label>Sign-in Addresses
           <textarea name="redirect_uris" rows="2" placeholder="https://tool.example.com/oauth/callback" spellcheck="false"></textarea>
-          <span class="table-help">One per line: where DT Analyzer sends the users back after signing them in to the tool (and after signing them out). None: the tool cannot sign users in.</span>
+          <span class="table-help">Needed for the users to enter the tool with their DT Analyzer account, one per line: the address of the tool that receives the users once DT Analyzer has signed them in (also after signing them out). It is not the page the users open: that is the <strong>Launch Address</strong> of the tool, in <strong>Tools</strong> below. Empty: the tool cannot sign users in.</span>
         </label>
       </section>
       <div class="form-actions configuration-field-wide admin-service-actions">
@@ -115,12 +127,19 @@
           <tbody data-tool-catalog-rows><tr><td colspan="7" class="table-help">Reading the tools…</td></tr></tbody>
         </table>
       </div>
-      <p class="table-help">Launch Address: where My tools opens the tool (https://, http:// or a path of DT Analyzer); empty, My tools does not open it (DT Analyzer opens its own pages). Roles and Approvers: separated by commas; approvers are usernames.</p>
+      <p class="table-help"><strong>Launch Address:</strong> the page users open from <strong>My tools</strong> (the home page of the tool, for example <code>https://etna.example.com/</code>); the tool then sends them to DT Analyzer to sign in and gets them back at a <strong>Sign-in Address</strong> of its client (above): two different addresses, both given by the owners of the tool. Empty: My tools does not open it (DT Analyzer opens its own pages). <strong>Roles:</strong> separated by commas. <strong>Approvers:</strong> chosen from the users, by name; none, the super-admins decide its requests.</p>
+      {# The users the approvers are chosen from, by first and last name, as every list of users shows them. #}
+      <script type="application/json" data-tool-catalog-users>{{ user_choices() | tojson }}</script>
     </section>
   </details>
 
 <style>
 .tool-catalog { margin-top: 1.2rem; }
+.integration-client-id { display: inline-flex; align-items: center; gap: .55rem; }
+.integration-client-id code { white-space: nowrap; }
+.integration-logo-form { margin-top: .35rem; }
+/* (The list of the approvers, while open, over the rows under it: not cut by the scroll box of the table.) */
+.tool-catalog-scroll:has(.multiselect-menu:not([hidden])) { overflow: visible; }
 .tool-catalog-note { margin: 0; }
 .tool-catalog-note a { font-weight: 700; }
 .tool-catalog-scroll { overflow-x: auto; }
@@ -157,6 +176,10 @@ document.querySelectorAll('[data-copy-integration-secret]').forEach((button) => 
   // (The colour shown, and offered by the picker, for a tool without a valid one.)
   const NO_COLOUR = '#8a97a3';
   let catalog = [];
+  // The users, by first and last name (the default accounts first and tagged), to choose the approvers from.
+  let users = [];
+  try { users = JSON.parse(section.querySelector('[data-tool-catalog-users]')?.textContent || '[]'); } catch { users = []; }
+  const nameOf = (username) => users.find((user) => user.username.toLowerCase() === String(username).toLowerCase())?.name || username;
 
   const el = (tag, attributes = {}, ...children) => {
     const node = document.createElement(tag);
@@ -203,14 +226,33 @@ document.querySelectorAll('[data-copy-integration-secret]').forEach((button) => 
     swatch.style.background = entry.color || NO_COLOUR;
     return el('tr', {'data-tool': entry.tool},
       el('td', {}, swatch),
-      el('td', {}, el('strong', {text: entry.title}), el('br'), el('code', {class: 'table-help', text: entry.tool})),
+      el('td', {}, el('span', {class: 'integration-client-id'},
+        entry.logo_url ? el('img', {class: 'tool-logo', src: entry.logo_url, alt: `${entry.title} logo`}) : null,
+        el('span', {}, el('strong', {text: entry.title}), el('br'), el('code', {class: 'table-help', text: entry.tool})))),
       el('td', {}, entry.description || muted('—')),
       el('td', {}, entry.launch_url ? el('code', {text: entry.launch_url})
         : muted(entry.tool === DT_ANALYZER ? 'Its own pages' : 'None: My tools does not open it')),
       el('td', {}, entry.roles.length ? entry.roles.join(', ') : muted('None')),
-      el('td', {}, entry.approvers.length ? entry.approvers.join(', ') : muted('Super-admins only')),
+      el('td', {}, entry.approvers.length ? entry.approvers.map(nameOf).join(', ') : muted('Super-admins only')),
       el('td', {}, el('button', {type: 'button', class: 'secondary admin-secondary-button', text: 'Edit', 'aria-label': `Edit ${entry.title}`,
                                  'data-tool-edit': true, onclick: () => draw(entry.tool, true)})));
+  };
+
+  // The approvers: a list of the users by name (the app's own list, opened below the field), those chosen ticked; an
+  // approver that is no user (any longer) stays in it, by its username.
+  const approversField = (entry) => {
+    const chosen = new Set(entry.approvers.map((name) => name.toLowerCase()));
+    const known = new Set(users.map((user) => user.username.toLowerCase()));
+    const select = el('select', {multiple: true, size: '1', class: 'table-input', 'data-tool-field': 'approvers',
+                                 'aria-label': `Approvers of ${entry.title}`, 'data-multiselect-empty-label': 'Super-admins only',
+                                 'data-multiselect-no-values-label': 'No users'});
+    users.forEach((user) => select.append(el('option', {
+      value: user.username, text: user.name, selected: chosen.has(user.username.toLowerCase()), 'data-name': user.name,
+      'data-divider-before': user.divider ? 'true' : false,
+      ...(user.is_default ? {'data-default-user': 'true', 'data-tag': 'default user'} : {})})));
+    entry.approvers.filter((name) => !known.has(name.toLowerCase())).forEach((name) => select.append(el('option', {
+      value: name, text: name, selected: true})));
+    return select;
   };
 
   const editRow = (entry) => {
@@ -226,12 +268,14 @@ document.querySelectorAll('[data-copy-integration-secret]').forEach((button) => 
         maxlength: '500', spellcheck: 'false',
         placeholder: entry.tool === DT_ANALYZER ? 'Empty: its own pages' : 'https://tool.example.com/'})),
       el('td', {}, field('roles', entry.roles.join(', '), 'Roles', {placeholder: 'Viewer, Editor'})),
-      el('td', {}, field('approvers', entry.approvers.join(', '), 'Approvers', {placeholder: 'EUSER01, EUSER02', spellcheck: 'false'})),
+      el('td', {}, approversField(entry)),
       el('td', {}, el('div', {class: 'tool-catalog-actions'},
         el('button', {type: 'button', text: 'Save', 'data-tool-save': true, onclick: () => save(row, entry)}),
         el('button', {type: 'button', class: 'secondary admin-secondary-button', text: 'Cancel', onclick: () => draw(entry.tool)}))));
-    // Enter saves the row and Escape leaves it as it was (in the description, Enter is a new line).
+    // Enter saves the row and Escape leaves it as it was (in the description, Enter is a new line; in the list of the
+    // approvers, both are the list's own).
     row.addEventListener('keydown', (event) => {
+      if (event.target instanceof Element && event.target.closest('.multiselect-shell')) return;
       if (event.key === 'Escape') { event.preventDefault(); draw(entry.tool); }
       else if (event.key === 'Enter' && event.target instanceof HTMLInputElement) { event.preventDefault(); save(row, entry); }
     });
@@ -250,6 +294,9 @@ document.querySelectorAll('[data-copy-integration-secret]').forEach((button) => 
     if (!entry || !row) return;
     const fresh = editing ? editRow(entry) : viewRow(entry);
     row.replaceWith(fresh);
+    // (The list of the approvers becomes the app's own list.)
+    if (editing && typeof window.setupCustomMultiSelects === 'function') window.setupCustomMultiSelects();
+    else if (editing && typeof setupCustomMultiSelects === 'function') setupCustomMultiSelects();
     // (Focused once the autofill guard of Super Admin has made the new fields read-only until focused.)
     window.setTimeout(() => (editing ? fresh.querySelector('[data-tool-field="title"]') : fresh.querySelector('[data-tool-edit]'))?.focus());
   };
@@ -258,7 +305,8 @@ document.querySelectorAll('[data-copy-integration-secret]').forEach((button) => 
     const value = (name) => row.querySelector(`[data-tool-field="${name}"]`)?.value ?? '';
     const wanted = {
       title: value('title').trim(), description: value('description').trim(), launch_url: value('launch_url').trim(),
-      color: value('color').toLowerCase(), roles: names(value('roles')), approvers: names(value('approvers')),
+      color: value('color').toLowerCase(), roles: names(value('roles')),
+      approvers: [...(row.querySelector('[data-tool-field="approvers"]')?.selectedOptions || [])].map((option) => option.value),
     };
     if (!wanted.title) {
       say(`${entry.title}: a tool needs a title.`);
@@ -267,7 +315,11 @@ document.querySelectorAll('[data-copy-integration-secret]').forEach((button) => 
     }
     // Only what changed is sent (an untouched picker keeps a tool without a colour as it is).
     const before = {...entry, color: hex(entry.color)};
-    const payload = Object.fromEntries(Object.entries(wanted).filter(([key, item]) => JSON.stringify(item) !== JSON.stringify(before[key])));
+    // (The approvers as a set: the list gives them in the order of the users.)
+    const same = (key, item) => (key === 'approvers'
+      ? JSON.stringify(item.map((name) => name.toLowerCase()).sort()) === JSON.stringify(before[key].map((name) => name.toLowerCase()).sort())
+      : JSON.stringify(item) === JSON.stringify(before[key]));
+    const payload = Object.fromEntries(Object.entries(wanted).filter(([key, item]) => !same(key, item)));
     if (!Object.keys(payload).length) {
       say('');
       draw(entry.tool);

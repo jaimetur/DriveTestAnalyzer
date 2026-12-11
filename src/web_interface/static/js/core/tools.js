@@ -39,7 +39,9 @@
   const card = (tool) => {
     const opens = tool.has && tool.address;
     const body = [
-      el('span', {class: 'tools-card-mark', text: tool.title.slice(0, 2).toUpperCase()}),
+      // (Its logo, uploaded with its client in Super Admin; else its initials in its colour.)
+      tool.logo_url ? el('img', {class: 'tools-card-mark tools-card-logo', src: tool.logo_url, alt: `${tool.title} logo`})
+        : el('span', {class: 'tools-card-mark', text: tool.title.slice(0, 2).toUpperCase()}),
       el('div', {class: 'tools-card-copy'},
         el('strong', {text: tool.title}),
         el('small', {text: tool.description || ''}),

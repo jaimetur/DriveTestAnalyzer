@@ -148,11 +148,17 @@ def _tool_row(row: Any) -> dict[str, Any]:
 
 
 def catalog(repository: Any) -> list[dict[str, Any]]:
-    """Every tool, in the order of the launcher (DT Analyzer first)."""
+    """Every tool, in the order of the launcher (DT Analyzer first), with the address of its logo: that of its client
+    (Super Admin → Integration API), '' without one."""
     with repository.global_connection() as conn:
         ensure_schema(conn)
         rows = conn.execute('SELECT * FROM tool_catalog ORDER BY position, title').fetchall()
-    return [_tool_row(row) for row in rows]
+    try:
+        from src.modules.integration import store
+        logos = store.tool_logo_urls(repository)
+    except Exception:  # noqa: BLE001 - the tools show their initials
+        logos = {}
+    return [{**_tool_row(row), 'logo_url': logos.get(str(row['tool']), '')} for row in rows]
 
 
 def tool(repository: Any, name: str) -> dict[str, Any] | None:

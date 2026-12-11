@@ -6935,6 +6935,11 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 a.tools-card:hover { border-color: var(--tool-color); box-shadow: 0 6px 18px rgba(18, 32, 43, .12); }
 .tools-card-mark { display: grid; place-items: center; width: 2.6rem; height: 2.6rem; border-radius: 10px; background: var(--tool-color);
   color: #fff; font-weight: 800; letter-spacing: .02em; }
+/* The logo of a tool (uploaded with its client): whole, on white, in the place of its initials. */
+.tools-card-logo, .tool-logo { box-sizing: border-box; object-fit: contain; padding: 3px; border: 1px solid rgba(25, 42, 53, .12); border-radius: 10px;
+  background: #fff; }
+.tool-logo { width: 2rem; height: 2rem; flex: 0 0 auto; vertical-align: middle; }
+.tools-no-access .tool-logo, .login-tool-title .tool-logo { width: 2.4rem; height: 2.4rem; margin-right: .55rem; }
 .tools-card-copy { display: grid; gap: .2rem; min-width: 0; }
 .tools-card-copy small { color: var(--muted); line-height: 1.35; }
 .tools-card-role { justify-self: start; padding: .1rem .5rem; border-radius: 999px; background: #eef2f5; color: #33454f; font-size: .74rem; font-weight: 700; }

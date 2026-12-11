@@ -116,3 +116,51 @@ def test_a_users_and_access_package_of_an_earlier_version_keeps_its_new_accounts
     # The account it creates enters DT Analyzer; the existing one keeps what it had here.
     assert tool_access.granted_tools(core.repository, 'ENEWOLD') == {'dt-analyzer': ''}
     assert tool_access.granted_tools(core.repository, 'EOLDONE') == {}
+
+
+PNG_LOGO = (b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\r'
+            b'IDATx\x9cc\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\xc9\xfe\x92\xef\x00\x00\x00\x00IEND\xaeB`\x82')
+
+
+def test_a_client_carries_the_logo_its_tool_shows_and_without_one_its_initials(client):
+    login(client, 'super', 'super123')
+    form = {'tool': 'etna', 'client_id': 'etna-prod', 'name': 'ETNA', 'redirect_uris': 'https://etna.example.test/callback'}
+    # Not an image: refused, nothing registered.
+    refused = client.post('/admin/integration/clients', data=form, files={'logo': ('logo.txt', b'hello', 'text/plain')},
+                          follow_redirects=False)
+    assert refused.status_code == 303 and 'PNG%2C+JPEG' in refused.headers['location']
+    assert client.post('/admin/integration/clients', data=form, files={'logo': ('etna.png', PNG_LOGO, 'image/png')}).status_code == 200
+    etna = tool_access.tool(core.repository, 'etna')
+    assert etna['logo_url'].startswith('/integration/logos/etna-prod?v=')
+    assert tool_access.tool(core.repository, 'genbox')['logo_url'] == ''
+    # Served to everyone (the sign-in page shows it), kept by browsers, an SVG sandboxed.
+    client.cookies.clear()
+    served = client.get(etna['logo_url'])
+    assert served.status_code == 200 and served.content == PNG_LOGO and served.headers['content-type'] == 'image/png'
+    assert 'immutable' in served.headers['cache-control'] and 'sandbox' in served.headers['content-security-policy']
+    assert f'src="{etna["logo_url"]}"' in client.get('/login?tool=etna').text
+    # Changed and removed from the list of the clients.
+    login(client, 'super', 'super123')
+    svg = b'<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>'
+    assert client.post('/admin/integration/clients/etna-prod/logo', files={'logo': ('etna.svg', svg, 'image/svg+xml')},
+                       follow_redirects=False).status_code == 303
+    changed = tool_access.tool(core.repository, 'etna')['logo_url']
+    assert changed != etna['logo_url'] and client.get(changed).headers['content-type'] == 'image/svg+xml'
+    assert client.post('/admin/integration/clients/etna-prod/logo', data={'remove': '1'}, follow_redirects=False).status_code == 303
+    assert tool_access.tool(core.repository, 'etna')['logo_url'] == '' and client.get(changed).status_code == 404
+    actions = [row['action'] for row in core.repository.list_logs(limit=50)]
+    assert actions.count('integration_client_logo_changed') == 2
+
+
+def test_why_the_user_needs_dt_analyzer_goes_in_the_email_of_the_request(client):
+    options = client.get('/api/access-requests/options').json()
+    if not options['workspace_groups']:
+        return  # (no workspace to ask for in this deployment)
+    asked = client.post('/api/access-requests', json={
+        'username': 'EWHYDTA', 'first_name': 'Why', 'last_name': 'Needed', 'email': 'why.needed@ericsson.com',
+        'password': 'secret123', 'password_confirmation': 'secret123', 'workspace_group_ids': [options['workspace_groups'][0]['id']], 'modules_profile_id': options['modules_profiles'][0]['id'],
+        'tools': ['dt-analyzer'], 'tool_reason': 'Benchmark reports of the UK campaigns'})
+    assert asked.status_code == 201, asked.text
+    assert 'Why I need it: Benchmark reports of the UK campaigns' in asked.json()['email']['body']
+    log = next(row for row in core.repository.list_logs(limit=20) if row['action'] == 'access_request')
+    assert 'Benchmark reports' in log['details']
