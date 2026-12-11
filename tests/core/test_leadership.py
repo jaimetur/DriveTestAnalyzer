@@ -211,3 +211,23 @@ def test_the_emptied_cdr_tables_another_process_changes_are_read_again(monkeypat
     assert forgotten == ['/w.db', '/w.db']
     repository_module._heard_again({})
     assert forgotten[-1] is None
+
+
+def test_the_sessions_a_process_ends_end_in_the_other_processes_at_once(monkeypatch):
+    announced = []
+    monkeypatch.setattr(core.process_notices, 'announce', lambda kind, **fields: announced.append((kind, fields)) or True)
+    monkeypatch.setattr(core.repository, 'end_user_login_sessions', lambda *_args: None)
+    for token, name in (('t-ana-1', 'ana'), ('t-ana-2', 'ana'), ('t-bea', 'bea')):
+        core.SESSIONS[token] = core.SessionUser(username=name, role='user-editor')
+    try:
+        core.end_user_sessions('ana', keep_token='t-ana-2')
+        assert 't-ana-1' not in core.SESSIONS and 't-ana-2' in core.SESSIONS
+        kind, fields = announced[-1]
+        assert kind == core.SESSIONS_ENDED and fields['username'] == 'ana'
+        # Another process hears it: the sessions of the user end there too, but the one kept.
+        core.SESSIONS['t-ana-3'] = core.SessionUser(username='ana', role='user-editor')
+        core._heard_sessions_ended(fields)
+        assert 't-ana-3' not in core.SESSIONS and 't-ana-2' in core.SESSIONS and 't-bea' in core.SESSIONS
+    finally:
+        for token in ('t-ana-1', 't-ana-2', 't-ana-3', 't-bea'):
+            core.SESSIONS.pop(token, None)

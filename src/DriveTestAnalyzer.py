@@ -3571,6 +3571,10 @@ def format_workspace_size(size_bytes: int) -> str:
 IDLE_TASK_POLL_SECONDS = 30
 APPLICATION_ACTIVITY_LOCK = Lock()
 LAST_INTERACTIVE_APPLICATION_ACTIVITY = monotonic()
+# When a user last did something on any process of the server (Redis), written at most every SHARED_ACTIVITY_SECONDS.
+SHARED_ACTIVITY_KEY = 'interactive-activity'
+SHARED_ACTIVITY_SECONDS = 10.0
+_SHARED_ACTIVITY_WRITTEN = float('-inf')
 # Requests pages repeat on their own, which do not mean someone is using the
 # application (see is_interactive_request).
 PASSIVE_APPLICATION_REQUEST_PATHS = {
@@ -3643,6 +3647,10 @@ def idle_task_loop(stop_event: Event) -> None:
         with APPLICATION_ACTIVITY_LOCK:
             activity_at = LAST_INTERACTIVE_APPLICATION_ACTIVITY
             idle_tasks = list(IDLE_TASK_CALLBACKS)
+        # (What the users do on the other processes of the server counts too: idle work never runs while they use it.)
+        shared_at = shared_cache.get_json(SHARED_ACTIVITY_KEY)
+        if isinstance(shared_at, (int, float)):
+            activity_at = max(activity_at, monotonic() - max(0.0, time_module.time() - float(shared_at)))
             periodic_tasks = list(PERIODIC_TASK_CALLBACKS)
         for periodic_task in periodic_tasks:
             try:
@@ -4364,8 +4372,14 @@ async def track_interactive_application_requests(request: Request, call_next):
     if is_interactive_request(request.method, request.url.path, request.headers.get('accept', ''),
                               request.headers.get('x-background-refresh') == '1'):
         with APPLICATION_ACTIVITY_LOCK:
-            global LAST_INTERACTIVE_APPLICATION_ACTIVITY
+            global LAST_INTERACTIVE_APPLICATION_ACTIVITY, _SHARED_ACTIVITY_WRITTEN
             LAST_INTERACTIVE_APPLICATION_ACTIVITY = monotonic()
+            share = LAST_INTERACTIVE_APPLICATION_ACTIVITY - _SHARED_ACTIVITY_WRITTEN >= SHARED_ACTIVITY_SECONDS
+            if share:
+                _SHARED_ACTIVITY_WRITTEN = LAST_INTERACTIVE_APPLICATION_ACTIVITY
+        if share:
+            # (For the leader of the processes of the server, which runs the idle work, see idle_task_loop.)
+            shared_cache.set_json(SHARED_ACTIVITY_KEY, time_module.time(), 3600)
     return await call_next(request)
 
 
@@ -7330,13 +7344,27 @@ def end_session(token: str) -> None:
 
 
 def end_user_sessions(username: str, keep_token: str | None = None) -> None:
-    """End the sessions of a user, on every browser, but the one given."""
+    """End the sessions of a user, on every browser, but the one given: in every process of the server at once (each
+    keeps the sessions it checked in memory, see _heard_sessions_ended)."""
+    keep_hash = _session_hash(keep_token) if keep_token else ''
+    _forget_user_sessions(username, keep_hash)
+    with suppress(sqlite3.Error):
+        repository.end_user_login_sessions(username, keep_hash)
+    process_notices.announce(SESSIONS_ENDED, username=username, keep=keep_hash)
+
+
+SESSIONS_ENDED = 'sessions-ended'
+
+
+def _forget_user_sessions(username: str, keep_hash: str = '') -> None:
     for token, session in list(SESSIONS.items()):
-        if session.username.casefold() == username.casefold() and token != keep_token:
+        if session.username.casefold() == username.casefold() and (not keep_hash or _session_hash(token) != keep_hash):
             SESSIONS.pop(token, None)
             SESSION_CHECKS.pop(token, None)
-    with suppress(sqlite3.Error):
-        repository.end_user_login_sessions(username, _session_hash(keep_token) if keep_token else '')
+
+
+def _heard_sessions_ended(notice: dict[str, Any]) -> None:
+    _forget_user_sessions(str(notice.get('username') or ''), str(notice.get('keep') or ''))
 
 
 def signed_in_usernames() -> set[str]:
@@ -21781,6 +21809,7 @@ def listen_to_other_processes() -> None:
     from src.modules.core import shared_tasks
     process_notices.on(shared_tasks.STOP_REQUESTED, _heard_stop_request)
     process_notices.on(RUNTIME_CONFIGURATION_CHANGED, _heard_runtime_configuration)
+    process_notices.on(SESSIONS_ENDED, _heard_sessions_ended)
     for kind in (CDR_FRAMES_CHANGED, process_notices.RECONNECTED):
         process_notices.on(kind, _heard_cdr_frames_change)
     process_notices.start()
