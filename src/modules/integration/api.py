@@ -706,7 +706,7 @@ signs them and their users in, and hands them the work.
   600 calls a minute per caller (429 + `Retry-After`); v1 only ever gains fields.
 
 The guide of each tool (what it reads, sends and exposes) is the chapter
-[Integration API](/documents/view/help/integration-api.md) of the Help of DT Analyzer."""
+[Integration with Active Testing Suite](/documents/view/help/integration-api.md) of the Help of DT Analyzer."""
 TAGS = [
     {'name': 'Identity', 'description': 'OAuth 2.0 and OpenID Connect: tokens of the tools and sign-in of their users.'},
     {'name': 'Hand-offs', 'description': 'The work handed to each tool: its queue, claim and outcome.'},

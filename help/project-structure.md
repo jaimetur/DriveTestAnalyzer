@@ -9,6 +9,7 @@
 | Know where the data is stored | [Persistent data layout](#persistent-data-layout) |
 | Find the bundled assets and the documentation | [Bundled assets](#bundled-assets) · [Documentation](#documentation) |
 | Run the tests and deliver a release | [Tests, tooling and delivery](#tests-tooling-and-delivery) |
+| Understand the high-concurrency architecture (portal and nodes, PostgreSQL, Redis, worker processes) and its migration plan | [High-Concurrency Architecture](/documents/reports/high-concurrency-architecture), below this chapter in Help Navigation |
 
 ## Repository tree
 
@@ -129,7 +130,7 @@ Runtime `config/` and `data/` directories use project-local defaults but are exc
 - `src/web_interface/static/css/`: the styles, in the same folders: `core` for the application and rich texts, and one folder per module for its own styles.
 - `src/web_interface/static/markdown_renderer.js`: in-app README, Changelog and Help rendering, including cross-document heading anchors.
 - `src/web_interface/static/img/`: brand and interface images.
-- `src/web_interface/static/reports/`: reports kept as pages of their own, in their own design, such as the Umlaut and P3 CDR compatibility reports; the Help shows them below their chapter in Help Navigation (`HELP_REPORTS` in `src/DriveTestAnalyzer.py`, `/documents/reports/<id>`).
+- `src/web_interface/static/reports/`: reports kept as pages of their own, in their own design, such as the Umlaut and P3 CDR compatibility reports, the High-Concurrency Architecture and the Active Testing Tools Integration (each in a folder with its pictures); the Help shows them below their chapter in Help Navigation (`HELP_REPORTS` in `src/DriveTestAnalyzer.py`, `/documents/reports/<id>`).
 
 ## Persistent data layout
 

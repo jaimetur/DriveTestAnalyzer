@@ -20,6 +20,7 @@
 #### 📚 Documentation:
 - **Access per tool:** Super Admin has a new Access per tool section (the tools of each user, My tools, requests and approvers, the catalog with its logos and the switch) and explains each address of a client and the Launch Address; Access Requests describes the Tools step and why the access is needed, written in the email; Integration API the claims `tools`, `tool_roles` and `tool_role` and the page of a tool the user lacks; Web Interface signing in from a tool and My tools ([ticket #247](https://108.132.147.165:8443/tickets/247)).
 - **Status bar:** Web Interface describes where the bar stands at each width, the panel in two columns without a scroll, the users by name with the colour of their role, the goal of 0.5 s, and the application bar kept in sight while it and the tabs take up to half of the window ([ticket #246](https://108.132.147.165:8443/tickets/246)).
+- **Architecture and active testing pages in the Help:** Reference shows the High-Concurrency Architecture (the proposal, its measurements and the status of each phase) below Project Structure, and the Active Testing Tools Integration (the pipeline of the tools and the map of every call between them and DT Analyzer) below Integration API, renamed Integration with Active Testing Suite; both open as pages of their own inside the Help.
 
 ---
 

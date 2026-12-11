@@ -571,7 +571,7 @@ HELP_DOCUMENT_LABELS = {
     'workspace-config.md': 'Workspace Config',
     'app-logs.md': 'App Logs',
     'benchmarking-providers.md': 'Benchmarking Providers',
-    'integration-api.md': 'Integration API',
+    'integration-api.md': 'Integration with Active Testing Suite',
 }
 # Reports kept as pages of their own (static/reports), in their own design, listed in Help Navigation below their chapter.
 HELP_REPORTS = {
@@ -579,6 +579,13 @@ HELP_REPORTS = {
                                  'chapter': 'benchmarking-providers.md'},
     'p3-cdr-compatibility': {'label': 'P3 CDR Compatibility', 'file': 'reports/p3-cdr-compatibility.html',
                              'chapter': 'benchmarking-providers.md'},
+    # (Pages with pictures of their own keep them beside them, in a folder of their own.)
+    'high-concurrency-architecture': {'label': 'High-Concurrency Architecture',
+                                      'file': 'reports/high-concurrency-architecture/index.html',
+                                      'chapter': 'project-structure.md'},
+    'active-testing-integration': {'label': 'Active Testing Tools Integration',
+                                   'file': 'reports/active-testing-integration/index.html',
+                                   'chapter': 'integration-api.md'},
 }
 
 

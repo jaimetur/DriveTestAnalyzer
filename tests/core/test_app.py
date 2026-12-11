@@ -10258,6 +10258,47 @@ def test_help_lists_the_compatibility_reports_below_benchmarking_providers(clien
     assert "children.className = 'help-nav-children'" in template
 
 
+def test_help_shows_the_architecture_and_active_testing_pages_in_reference(client) -> None:
+    # The architecture proposal and the integration of the active testing tools are pages of their own in Reference:
+    # below Project Structure and below the chapter of the Integration API, renamed Integration with Active Testing Suite.
+    documents = {item['relative_path']: item for item in client.get('/api/documents/help-index').json()['documents']}
+    assert documents['project-structure.md']['group'] == documents['integration-api.md']['group'] == 'Reference'
+    assert documents['project-structure.md']['children'] == [
+        {'label': 'High-Concurrency Architecture', 'url': '/documents/reports/high-concurrency-architecture'}]
+    assert documents['integration-api.md']['label'] == 'Integration with Active Testing Suite'
+    assert documents['integration-api.md']['children'][0] == {
+        'label': 'Active Testing Tools Integration', 'url': '/documents/reports/active-testing-integration'}
+    assert [child['label'] for child in documents['integration-api.md']['children'][1:3]] == [
+        'API Reference (Swagger UI)', 'API Reference (ReDoc)']
+    root = Path(__file__).resolve().parents[2]
+    for report, title, pictures in (
+            ('high-concurrency-architecture', 'High-Concurrency Architecture',
+             ('current.png', 'target.png', 'nodes.png', '../active-testing-integration/pipeline.jpg')),
+            ('active-testing-integration', 'Active Testing Tools Integration', ('pipeline.jpg',))):
+        page = client.get(f'/documents/reports/{report}')
+        assert page.status_code == 200
+        assert (f'<iframe class="doc-report-frame" src="/static/reports/{report}/index.html" title="{title}">'
+                in page.text)
+        html = client.get(f'/static/reports/{report}/index.html')
+        assert html.status_code == 200 and html.text.startswith('<!DOCTYPE html>')
+        # Links work on every server (no address of one) and its pictures stand beside it.
+        assert '108.132.147.165' not in html.text and 'claude.ai' not in html.text
+        for picture in pictures:
+            assert f'src="{picture}"' in html.text
+            assert client.get(f'/static/reports/{report}/{picture}').status_code == 200
+    architecture = client.get('/static/reports/high-concurrency-architecture/index.html').text
+    assert 'href="/documents/reports/active-testing-integration" target="_top"' in architecture
+    assert 'href="/api/v1/integration/docs" target="_blank" rel="noopener"' in architecture
+    integration = client.get('/static/reports/active-testing-integration/index.html').text
+    assert ('<a href="/documents/view/help/integration-api.md" target="_top">Integration with Active Testing Suite</a>'
+            in integration)
+    assert (root / 'help/integration-api.md').read_text(encoding='utf-8').startswith('# Integration with Active Testing Suite\n')
+    assert '[Active Testing Tools Integration](/documents/reports/active-testing-integration)' in (
+        root / 'help/integration-api.md').read_text(encoding='utf-8')
+    assert '[High-Concurrency Architecture](/documents/reports/high-concurrency-architecture)' in (
+        root / 'help/project-structure.md').read_text(encoding='utf-8')
+
+
 def test_design_analysis_reuses_cached_result_on_reload(client, monkeypatch) -> None:
     login(client)
     csv_content = b"market,period,score,gap\nES,2026-Q1,91,2.1\nES,2026-Q1,87,3.3\n"

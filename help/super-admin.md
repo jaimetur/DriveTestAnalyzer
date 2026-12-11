@@ -225,7 +225,7 @@ The **Integration API** panel, for super-admins only, has two parts:
   - **Logo:** optional: the logo of its tool (see [Access per tool](#access-per-tool)), which can also be uploaded or changed in **Tools** without registering a client.
 - **Secrets:** shown once, after **Register Client** or **New Secret**, each with **Copy**: the client secret (DT Analyzer keeps only its hash; a new one stops the old one at once) and the webhook secret, which checks the signature of its webhooks. Enter them in the configuration of the tool.
 - **Deactivate** / **Activate:** a deactivated client and its tokens stop at once.
-- **Contract:** buttons at the top of the panel open the **Interactive API Reference (Swagger UI)**, where every call can be tried with **Authorize**, the **API Reference (ReDoc)** and `openapi.json`, to hand to the owners of the tools. What each tool exposes is in [Integration API](integration-api.md#what-each-tool-exposes).
+- **Contract:** buttons at the top of the panel open the **Interactive API Reference (Swagger UI)**, where every call can be tried with **Authorize**, the **API Reference (ReDoc)** and `openapi.json`, to hand to the owners of the tools. What each tool exposes is in [Integration with Active Testing Suite](integration-api.md#what-each-tool-exposes).
 
 App Events records every client registered, deactivated, activated or given a new secret (`integration_client_registered`, `integration_client_deactivate`, `integration_client_activate`, `integration_client_rotate`), never with the secret.
 

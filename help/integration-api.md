@@ -1,9 +1,11 @@
-# Integration API
+# Integration with Active Testing Suite
 
 DT Analyzer is the common platform of the active testing tools: it signs them in and hands them the work.
 - **Tools:** GenBox, ETNA, ATAS, SPECTRE and AURA.
 - **Hand-offs:** each tool reads the hand-offs meant for it, claims one, takes its files and posts back what it concluded.
 - **Chains:** DT Analyzer opens the next step of the chain on its own: a forward to another tool, or an ad hoc drive test for AURA.
+- **Interconnection map:** [Active Testing Tools Integration](/documents/reports/active-testing-integration), below this chapter in Help Navigation: the pipeline of the tools, every call between them and DT Analyzer step by step, what each owner reads, sends and exposes, and an explorer of the calls with examples.
+- **Integration API v1:** the contract every tool uses, described in this chapter.
 
 <span class="api-reference-links"><a class="api-reference-link" href="/api/v1/integration/docs" target="_blank" rel="noopener">Interactive API Reference (Swagger UI)</a> <a class="api-reference-link secondary" href="/api/v1/integration/redoc" target="_blank" rel="noopener">API Reference (ReDoc)</a> <a class="api-reference-link secondary" href="/api/v1/integration/openapi.json" target="_blank" rel="noopener">openapi.json</a></span>
 
