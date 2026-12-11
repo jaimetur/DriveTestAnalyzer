@@ -39,7 +39,7 @@ SAMPLE_RATE = 44100
 FPS = 30
 # The languages of the subtitles, in the order the player lists them.
 # The voices of the narration, in the order the player lists them: Spanish twice, of Latin America and of Spain.
-AUDIO_LABELS = {'en': 'English', 'es': 'Español (Latinoamérica)', 'es-ES': 'Español (España)', 'fr': 'Français',
+AUDIO_LABELS = {'en': 'English', 'es-ES': 'Español (España)', 'es': 'Español (Latinoamérica)', 'fr': 'Français',
                 'it': 'Italiano', 'pt': 'Português'}
 PIPER_ES_MODEL = GENERATOR / 'models' / 'piper' / 'es_ES-sharvard-medium.onnx'
 CAPTION_LANGUAGES = {'en': 'English', 'es': 'Español', 'fr': 'Français', 'de': 'Deutsch', 'it': 'Italiano', 'pt': 'Português'}
@@ -209,7 +209,7 @@ def narration_languages(engine: str | None = None) -> list[str]:
     the phonemes of espeak-ng; the voice of macOS (development only) English alone."""
     engine = speech_engine() if engine is None else engine
     if engine == 'kokoro' and shutil.which('espeak-ng'):
-        return ['en', 'es', *(['es-ES'] if PIPER_ES_MODEL.is_file() else []), 'fr', 'it', 'pt']
+        return ['en', *(['es-ES'] if PIPER_ES_MODEL.is_file() else []), 'es', 'fr', 'it', 'pt']
     return ['en'] if engine else []
 
 
@@ -817,7 +817,9 @@ def video_list() -> dict[str, Any]:
     module_order = {module['presentation']: position for position, module in enumerate(landing.MODULES)}
     videos = {}
     for tour_id, entry in (_GENERATOR.manifest().get('videos') or {}).items():
-        audio = [language for language in entry.get('audio') or [] if _GENERATOR.file(f'{tour_id}.{language}.mp4')]
+        ranks = list(AUDIO_LABELS)
+        audio = sorted((language for language in entry.get('audio') or [] if _GENERATOR.file(f'{tour_id}.{language}.mp4')),
+                       key=lambda language: ranks.index(language) if language in ranks else len(ranks))
         if not audio:
             continue
         version = str(entry.get('key', ''))[:10]

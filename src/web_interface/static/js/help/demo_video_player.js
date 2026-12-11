@@ -34,6 +34,25 @@
   .dv-player button[aria-pressed="true"],.dv-player .dv-primary{background:linear-gradient(135deg,#14b8b0,#2f7df6);color:#fff}
   .dv-player button:disabled{opacity:.4;cursor:default}
   .dv-close{width:40px;height:40px;padding:0;font-size:22px!important}
+  .dv-steps{display:inline-flex;gap:10px;margin-right:6px}
+  .dv-player .dv-step{display:inline-flex;align-items:center;gap:10px;padding:10px 18px 10px 12px;border-radius:14px;
+    background:rgba(255,255,255,.08);box-shadow:inset 0 0 0 1px rgba(255,255,255,.14);text-align:left}
+  .dv-player .dv-step-next{padding:10px 12px 10px 18px;background:linear-gradient(135deg,#14b8b0,#2f7df6);box-shadow:0 10px 26px -10px #2f7df6}
+  .dv-step svg{width:22px;height:22px;flex:none;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+  .dv-step span{display:grid;line-height:1.15}
+  .dv-step small{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;opacity:.75}
+  .dv-step b{font-size:15px}
+  .dv-select{position:relative;display:inline-block}
+  .dv-player .dv-select-button{display:inline-flex;align-items:center;gap:8px;padding:8px 12px 8px 14px;border-radius:12px;
+    background:rgba(255,255,255,.08);box-shadow:inset 0 0 0 1px rgba(255,255,255,.16);min-width:96px;justify-content:space-between}
+  .dv-player .dv-select-button[aria-expanded="true"]{box-shadow:inset 0 0 0 1px #60a5fa,0 0 0 3px rgba(96,165,250,.25)}
+  .dv-select-button svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;opacity:.8}
+  .dv-select-menu{position:absolute;z-index:10;left:0;bottom:calc(100% + 8px);min-width:100%;max-height:300px;overflow:auto;padding:6px;
+    border-radius:14px;background:#0f172a;box-shadow:0 18px 46px -10px rgba(0,0,0,.85),inset 0 0 0 1px rgba(255,255,255,.12);display:grid;gap:2px}
+  .dv-select-menu[hidden]{display:none}
+  .dv-player .dv-select-menu button{border-radius:9px;background:transparent;text-align:left;white-space:nowrap;padding:8px 12px}
+  .dv-player .dv-select-menu button:hover{background:rgba(255,255,255,.09)}
+  .dv-player .dv-select-menu button[aria-selected="true"]{background:linear-gradient(135deg,#14b8b0,#2f7df6);color:#fff}
   .dv-nav{order:-1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:8px;padding-right:4px}
   .dv-nav h3{margin:0 0 4px;font-size:12px;letter-spacing:.18em;text-transform:uppercase;color:#94a3b8}
   .dv-item{display:grid!important;grid-template-columns:96px 1fr;gap:10px;align-items:center;text-align:left;padding:6px!important;border-radius:12px!important;
@@ -93,19 +112,46 @@
     return loaded;
   }
 
+  // A choice of the player (voice, subtitles, speed) as a dropdown of its own: the value chosen on a button, its list
+  // below it; a click elsewhere or Esc closes it.
   function options(box, items, chosen, pick) {
     box.innerHTML = '';
+    box.classList.add('dv-select');
+    const current = items.find((item) => item.value === chosen) || items[0];
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'dv-select-button';
+    button.setAttribute('aria-haspopup', 'listbox');
+    button.setAttribute('aria-expanded', 'false');
+    button.innerHTML = `<span>${esc(current ? current.label : '')}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>`;
+    const menu = document.createElement('div');
+    menu.className = 'dv-select-menu';
+    menu.setAttribute('role', 'listbox');
+    menu.hidden = true;
     items.forEach((item) => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.textContent = item.label;
-      button.setAttribute('aria-pressed', String(item.value === chosen));
-      button.addEventListener('click', () => {
+      const option = document.createElement('button');
+      option.type = 'button';
+      option.setAttribute('role', 'option');
+      option.setAttribute('aria-selected', String(item === current));
+      option.textContent = item.label;
+      option.addEventListener('click', () => {
         pick(item.value);
-        box.querySelectorAll('button').forEach((other) => other.setAttribute('aria-pressed', String(other === button)));
+        button.querySelector('span').textContent = item.label;
+        menu.querySelectorAll('[role="option"]').forEach((other) => other.setAttribute('aria-selected', String(other === option)));
+        close();
       });
-      box.append(button);
+      menu.append(option);
     });
+    const close = () => { menu.hidden = true; button.setAttribute('aria-expanded', 'false'); };
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const opening = menu.hidden;
+      root.querySelectorAll('.dv-select-menu').forEach((other) => { other.hidden = true; });
+      root.querySelectorAll('.dv-select-button').forEach((other) => other.setAttribute('aria-expanded', 'false'));
+      menu.hidden = !opening;
+      button.setAttribute('aria-expanded', String(opening));
+    });
+    box.append(button, menu);
   }
 
   function addStyle() {
@@ -133,10 +179,10 @@
               <span class="dv-count" data-dv-count></span>
               <span><button type="button" class="dv-primary" data-dv-now>Play now</button> <button type="button" data-dv-stay>Stay here</button></span></div></div></div>
           <div class="dv-bar">
-            <span class="dv-opts"><button type="button" data-dv-previous>‹ Previous module</button><button type="button" data-dv-following>Next module ›</button></span>
-            <label>Voice <span class="dv-opts" data-dv-voice></span></label>
-            <label>Subtitles <span class="dv-opts" data-dv-subs></span></label>
-            <label>Speed <span class="dv-opts" data-dv-speed></span></label>
+            <span class="dv-steps"><button type="button" class="dv-step" data-dv-previous><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg><span><small>Previous module</small><b data-dv-previous-name></b></span></button><button type="button" class="dv-step dv-step-next" data-dv-following><span><small>Next module</small><b data-dv-following-name></b></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button></span>
+            <label>Voice <span data-dv-voice></span></label>
+            <label>Subtitles <span data-dv-subs></span></label>
+            <label>Speed <span data-dv-speed></span></label>
             <label><button type="button" data-dv-auto aria-pressed="false">Play every module</button></label>
             <button type="button" data-dv-full-screen title="Full screen, with the voice, subtitles and speed (F)">⛶ Full screen</button>
           </div>
@@ -152,6 +198,11 @@
       previous: root.querySelector('[data-dv-previous]'), following: root.querySelector('[data-dv-following]'),
     };
     root.querySelector('[data-dv-close]').addEventListener('click', close);
+    // (A click anywhere else closes an open dropdown of the bar.)
+    root.addEventListener('click', () => {
+      root.querySelectorAll('.dv-select-menu').forEach((menu) => { menu.hidden = true; });
+      root.querySelectorAll('.dv-select-button').forEach((button) => button.setAttribute('aria-expanded', 'false'));
+    });
     root.addEventListener('click', (event) => { if (event.target === root) close(); });
     // (Esc leaves the full screen first; the next one closes the player.)
     document.addEventListener('keydown', (event) => {
@@ -226,6 +277,8 @@
     el.meta.textContent = `· ${minutes(video.seconds)} · module ${index + 1} of ${list.length}`;
     el.previous.disabled = index === 0;
     el.following.disabled = index === list.length - 1;
+    root.querySelector('[data-dv-previous-name]').textContent = index > 0 ? list[index - 1].title : '—';
+    root.querySelector('[data-dv-following-name]').textContent = index < list.length - 1 ? list[index + 1].title : '—';
     el.video.poster = video.poster;
     el.video.querySelectorAll('track').forEach((track) => track.remove());
     video.captions.forEach((caption) => {
