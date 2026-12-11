@@ -3630,16 +3630,49 @@ def _application_start_details(started_at: float, workspace_name: str = '', work
     }
 
 
+# When this process started: the PPT Designer jobs created before it ran in a process a restart ended.
+PROCESS_STARTED_AT_UTC = datetime.now(timezone.utc).isoformat()
+DESIGN_PPT_INTERRUPTED_MESSAGE = 'PPT export was interrupted by an application restart.'
+
+
+def _fail_interrupted_design_ppt_jobs(workspace_repository: Repository) -> list[int]:
+    """Fail the PPT Designer jobs of a workspace that a restart left queued or processing.
+
+    They run in a thread of the process that queued them, so none survives a restart; without this they stayed
+    "processing" with their elapsed time growing in the background tasks panel, and kept every deployment waiting for
+    them. Only the jobs created before this process started are touched."""
+    with workspace_repository.connection() as connection:
+        if not connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'design_ppt_jobs'").fetchone():
+            return []
+        job_ids = [int(row['id']) for row in connection.execute(
+            "SELECT id FROM design_ppt_jobs WHERE status IN ('queued', 'processing') AND created_at < ?",
+            (PROCESS_STARTED_AT_UTC,)).fetchall()]
+        if job_ids:
+            placeholders = ','.join('?' for _ in job_ids)
+            connection.execute(
+                f"UPDATE design_ppt_jobs SET status = 'failed', progress = 100, last_error = ?, finished_at = ? "
+                f"WHERE id IN ({placeholders})",
+                (DESIGN_PPT_INTERRUPTED_MESSAGE, datetime.now(timezone.utc).isoformat(), *job_ids))
+    if job_ids:
+        workspace_repository.try_add_log('system', 'recover_interrupted_design_ppt_jobs', json.dumps({
+            'design_ppt_jobs': job_ids, 'reason': DESIGN_PPT_INTERRUPTED_MESSAGE}), timeout_seconds=5)
+    return job_ids
+
+
 def _record_application_start(details: dict[str, Any], *, skip_workspace_id: str = '') -> None:
-    """Add the start of the application to the App Events of every workspace but the one that already has it. Each
-    database only gets the event (it is upgraded when opened), and one that is busy or being duplicated is skipped."""
+    """Add the start of the application to the App Events of every workspace but the one that already has it, and fail
+    the PPT Designer jobs the restart interrupted in each. Each database only gets the event (it is upgraded when
+    opened), and one that is busy or being duplicated is skipped."""
     payload = json.dumps(details)
     for workspace in workspace_registry.list():
-        if workspace.id == skip_workspace_id or workspace.status != 'ready' or not workspace_store.exists(workspace.database_path):
+        if workspace.status != 'ready' or not workspace_store.exists(workspace.database_path):
             continue
         try:
-            Repository(workspace.database_path, repository.global_db_path, workspace_registry.registry_path).try_add_log(
-                'system', 'application_started', payload, timeout_seconds=5)
+            workspace_repository = Repository(workspace.database_path, repository.global_db_path, workspace_registry.registry_path)
+            if workspace.id != skip_workspace_id:
+                workspace_repository.try_add_log('system', 'application_started', payload, timeout_seconds=5)
+            _fail_interrupted_design_ppt_jobs(workspace_repository)
         except Exception as exc:  # One workspace that cannot take it never stops the others.
             print(f'Unable to record the application start in workspace "{workspace.name}": {exc}', file=sys.stderr, flush=True)
 
@@ -16077,6 +16110,8 @@ def classify_workspace_log_entry(log: dict[str, Any]) -> str:
     if log.get('action') == 'recover_interrupted_background_jobs' and isinstance(log.get('details'), dict):
         if log['details'].get('reports') or log['details'].get('chart_jobs'):
             return 'Error'
+    if log.get('action') == 'recover_interrupted_design_ppt_jobs':  # PPT Designs a restart left ungenerated.
+        return 'Error'
     if log.get('action') == 'application_started' and isinstance(log.get('details'), dict) and log['details'].get('error'):
         return 'Error'
     return 'Info'

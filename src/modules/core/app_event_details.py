@@ -846,6 +846,7 @@ _SERVER_ACTIONS = {
     'idle': {'precompute_design_charts', 'prewarm_design_cache', 'prewarm_design_cache_failed', 'nq_calls_reindexed',
              'map_area_fill_failed', 'ca_appendix_fields_filled', 'ca_appendix_fill_failed'},
     'startup': {'application_started', 'recover_interrupted_background_jobs', 'recover_interrupted_saved_scorings',
+                'recover_interrupted_design_ppt_jobs',
                 'recover_inconsistent_datasets', 'resume_interrupted_dataset', 'migrate_app_event_users', 'nq_call_keys_upgraded',
                 'assign_unknown_creators', 'assign_unknown_creators_failed', 'resume_reporting_job_run',
                 'stop_interrupted_reporting_job_run', 'fail_interrupted_reporting_job_run', 'workspace_cache_folders_moved',

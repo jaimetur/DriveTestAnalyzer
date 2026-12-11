@@ -683,6 +683,7 @@ Once the job is queued, from the library or the viewer, a progress panel shows i
 - **Cancel Job** stops it, as **Stop export** in [PPT Generation Jobs](#ppt-generation-jobs).
 - **Run in Background** (or ×, <kbd>Esc</kbd>) closes the panel; the job keeps running in PPT Generation Jobs and Background Tasks, and is downloaded from its row there.
 - When the job ends with the panel open, the PPT downloads by itself and the panel says it is ready (or why it failed or was cancelled); **Download Again** downloads it once more.
+- **A restart of the application** ends the jobs it was running: when it starts again it marks them **Failed** (*PPT export was interrupted by an application restart.*, also in App Events), so they leave Background Tasks; generate the PPT again.
 
 ### Presentation contents and files
 

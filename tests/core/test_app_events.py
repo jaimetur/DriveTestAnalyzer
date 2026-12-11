@@ -502,6 +502,34 @@ def test_every_application_start_is_recorded_in_every_workspace(client) -> None:
     assert core.classify_workspace_log_entry({'action': 'application_started', 'details': failed}) == 'Error'
 
 
+def test_application_start_fails_the_ppt_designer_jobs_a_restart_interrupted(client) -> None:
+    from src.modules.core.repository import Repository
+
+    assert core.STARTUP_READY.wait(timeout=30)
+    other = core.workspace_registry.create('Workspace with PPT jobs')
+    other_repository = Repository(other.database_path, core.repository.global_db_path, core.workspace_registry.registry_path)
+    other_repository.initialize()
+    with other_repository.connection() as connection:
+        connection.execute('CREATE TABLE IF NOT EXISTS design_ppt_jobs (id INTEGER PRIMARY KEY, status TEXT, progress INTEGER, '
+                           "created_at TEXT, last_error TEXT NOT NULL DEFAULT '', finished_at TEXT)")
+        connection.executemany('INSERT INTO design_ppt_jobs (id, status, progress, created_at) VALUES (?, ?, ?, ?)', [
+            (1, 'processing', 90, '2000-01-01T00:00:00+00:00'),  # Ran in the process a restart ended.
+            (2, 'queued', 0, '2000-01-01T00:00:00+00:00'),
+            (3, 'ready', 100, '2000-01-01T00:00:00+00:00'),
+            (4, 'processing', 40, '2999-01-01T00:00:00+00:00'),  # Queued by this process: it runs.
+        ])
+    core._record_application_start({'version': core.__version__}, skip_workspace_id=core.active_workspace.id)
+    with other_repository.connection() as connection:
+        jobs = {row['id']: (row['status'], row['last_error']) for row in connection.execute(
+            'SELECT id, status, last_error FROM design_ppt_jobs').fetchall()}
+    assert jobs == {1: ('failed', core.DESIGN_PPT_INTERRUPTED_MESSAGE), 2: ('failed', core.DESIGN_PPT_INTERRUPTED_MESSAGE),
+                    3: ('ready', ''), 4: ('processing', '')}
+    recovered = [json.loads(row['details']) for row in other_repository.list_logs()
+                 if row['action'] == 'recover_interrupted_design_ppt_jobs']
+    assert [item['design_ppt_jobs'] for item in recovered] == [[1, 2]]
+    assert core.classify_workspace_log_entry({'action': 'recover_interrupted_design_ppt_jobs', 'details': recovered[0]}) == 'Error'
+
+
 def test_app_events_filter_lists_are_tall_and_compact() -> None:
     from pathlib import Path
 
