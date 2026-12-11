@@ -6692,6 +6692,8 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .status-bar-figure small { font-size: .7em; font-weight: 700; opacity: .75; }
 .status-bar-gauge { grid-column: 1 / -1; display: block; width: 100%; min-width: 1.4rem; height: 3px; overflow: hidden; border-radius: 2px; background: var(--status-track); }
 .status-bar-gauge i { display: block; width: 0; height: 100%; border-radius: inherit; background: currentColor; transition: width .5s ease; }
+.status-bar-users svg { color: var(--status-users, #d4537e); }
+.status-bar-users b { color: #993556; }
 .status-bar-cpu svg, .status-bar-cpu .status-bar-gauge i { color: var(--status-cpu); }
 .status-bar-cpu b { color: #0f6e56; }
 .status-bar-memory svg, .status-bar-memory .status-bar-gauge i { color: var(--status-memory); }
@@ -6718,6 +6720,8 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .status-bar.is-in-app-bar .status-bar-item { gap: .22rem; padding: .2rem .38rem; }
 .status-bar.is-in-app-bar svg { width: .82rem; height: .82rem; }
 .status-bar.is-in-app-bar .status-bar-gauge { min-width: 1.1rem; }
+.status-bar.is-in-app-bar .status-bar-users svg { color: #ed93b1; }
+.status-bar.is-in-app-bar .status-bar-users b { color: #f4c0d1; }
 .status-bar.is-in-app-bar .status-bar-cpu b { color: #a5ead2; }
 .status-bar.is-in-app-bar .status-bar-memory b { color: #d6d2f8; }
 .status-bar.is-in-app-bar .status-bar-disk b { color: #f8cf86; }
@@ -6782,6 +6786,8 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .status-metric small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #6b7880; font-size: .74rem; line-height: 1.35; }
 .status-metric small:empty { display: none; }
 .status-slowest-title { margin-top: .2rem; color: #44515d !important; font-weight: 700; }
+.status-metric-users svg { color: #d4537e; }
+.status-metric-users .status-metric-head small { margin-left: .3rem; color: #6b7880; font-size: .72rem; font-weight: 600; }
 .status-metric-cpu svg { color: #1d9e75; }
 .status-metric-cpu .status-metric-bar i:first-child { background: #1d9e75; }
 .status-metric-cpu .status-metric-bar i:last-child { background: #9fe1cb; }
@@ -6792,6 +6798,11 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .status-metric-disk .status-metric-bar i:first-child { background: #ba7517; }
 .status-metric-disk .status-metric-bar i:last-child { background: #fac775; }
 .status-metric-requests svg { color: #378add; }
+.status-metric-cache svg { color: #c2410c; }
+.status-metric-cache .status-metric-head small { margin-left: .3rem; color: #6b7880; font-size: .72rem; font-weight: 600; }
+.status-metric-cache strong.is-good { color: #3b6d11; }
+.status-metric-cache strong.is-slow { color: #94560a; }
+.status-metric-cache strong.is-bad { color: #a32d2d; }
 .status-metric-requests .status-metric-head small { margin-left: .3rem; color: #6b7880; font-size: .72rem; font-weight: 600; }
 .status-metric-requests strong.is-good { color: #3b6d11; }
 .status-metric-requests strong.is-slow { color: #94560a; }

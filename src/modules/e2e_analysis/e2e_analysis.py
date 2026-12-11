@@ -532,26 +532,36 @@ def data_fingerprint(repository: Any) -> str:
 
 def kept_view(repository: Any, name: str, selection: Any, build: Callable[[], Any], fingerprint: str | None = None) -> Any:
     """The view ``name`` for ``selection``: kept while what it is made of stays the same, else built now and kept."""
-    from src.modules.core import shared_cache
-    key = 'e2e-view:' + hashlib.sha1(json.dumps([str(Path(str(repository.db_path)).resolve()), name, selection,
-                                                 fingerprint or data_fingerprint(repository)], sort_keys=True,
-                                                default=str).encode('utf-8')).hexdigest()
+    from src.modules.core import cache_stats, shared_cache
+    # (e2e-view2: the view and the time it took to build, counted as saved each time it is given again, cache_stats.)
+    key = 'e2e-view2:' + hashlib.sha1(json.dumps([str(Path(str(repository.db_path)).resolve()), name, selection,
+                                                  fingerprint or data_fingerprint(repository)], sort_keys=True,
+                                                 default=str).encode('utf-8')).hexdigest()
+    kind = f'e2e:{name}'
     with _views_guard:
         if key in _views:
             _views.move_to_end(key)
-            return copy.deepcopy(_views[key])
-    view = shared_cache.get_json(key)
-    if view is None:
-        view = build()
+            view, milliseconds = _views[key]
+            cache_stats.record(kind, 'memory', milliseconds)
+            return copy.deepcopy(view)
+    kept = shared_cache.get_json(key)
+    if isinstance(kept, dict) and 'view' in kept:
+        view, milliseconds = kept['view'], float(kept.get('ms') or 0.0)
+        cache_stats.record(kind, 'redis', milliseconds)
+    else:
+        with cache_stats.Timer() as timer:
+            view = build()
+        milliseconds = timer.milliseconds
+        cache_stats.record(kind, 'worked_out', milliseconds)
         # (In Redis only a view that comes back as it went: one with values JSON cannot hold stays in this process.)
         try:
             text = json.dumps(view, allow_nan=False)
         except (TypeError, ValueError):
             text = None
         if text is not None and json.loads(text) == view:
-            shared_cache.set_json(key, view, VIEWS_REDIS_SECONDS)
+            shared_cache.set_json(key, {'view': view, 'ms': round(milliseconds, 1)}, VIEWS_REDIS_SECONDS)
     with _views_guard:
-        _views[key] = view
+        _views[key] = (view, milliseconds)
         while len(_views) > VIEWS_KEPT:
             _views.popitem(last=False)
     return copy.deepcopy(view)

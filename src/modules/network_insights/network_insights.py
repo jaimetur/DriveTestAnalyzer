@@ -13,6 +13,7 @@ import io
 import math
 import re
 import sqlite3
+import time
 from functools import lru_cache
 from pathlib import Path
 from collections import Counter
@@ -41,7 +42,8 @@ from src.modules.mapping.mapping_order import dimension_order_key, operator_orde
 from src.modules.core.output_layout import NETWORK_INSIGHTS_FOLDER, module_output_dir
 from src.modules.cdr import cdr_store
 from src.modules.cdr.cdr_stage import START_COLUMNS, row_windows
-from src.modules.core import workspace_cache
+from src.modules.core import cache_stats, workspace_cache
+from src.modules.network_insights import insights_cache
 from src.modules.network_insights import inventory_insights as ii
 from src.modules.network_insights import network_insights_favourites as ni_favourites
 from src.modules.network_insights.network_insights_findings import findings_payload, mode_of_test
@@ -1699,12 +1701,14 @@ def install_network_insights_routes(core: Any) -> None:
     from src.modules.cdr_analysis.cdr_reporting import _osm_map_tile_geometry
 
     app = core.app
-    sample_cache: OrderedDict[str, pd.DataFrame] = OrderedDict()
+    # (The samples of a selection with the milliseconds they took to read.)
+    sample_cache: OrderedDict[str, tuple[pd.DataFrame, float]] = OrderedDict()
     sample_cache_lock = Lock()
     analysis_cache: OrderedDict[str, bytes] = OrderedDict()
     analysis_cache_lock = Lock()
     inventory_cache: OrderedDict[tuple, dict[str, Any]] = OrderedDict()
     inventory_cache_lock = Lock()
+    insights_cache.in_memory(sample_cache, analysis_cache, inventory_cache)
 
     class AnalysisRequest(BaseModel):
         nr_mode: str = 'NSA'
@@ -1841,12 +1845,14 @@ def install_network_insights_routes(core: Any) -> None:
         return folder
 
     def write_cache_file(folder: Path, name: str, payload: bytes, keep: int, pattern: str) -> None:
-        """Write atomically and keep only the newest files of one kind."""
+        """Write atomically and keep only the newest files of one kind (those left out are forgotten in Redis too)."""
         temporary = folder / f'.{name}.{uuid4().hex}.tmp'
         temporary.write_bytes(payload)
         temporary.replace(folder / name)
-        for stale in sorted(folder.glob(pattern), key=lambda path: path.stat().st_mtime, reverse=True)[keep:]:
+        stale_files = sorted(folder.glob(pattern), key=lambda path: path.stat().st_mtime, reverse=True)[keep:]
+        for stale in stale_files:
             stale.unlink(missing_ok=True)
+        insights_cache.forget(folder, [stale.name for stale in stale_files])
 
     def with_auto_cdrs(task_repository, request):
         """The selection with its CDRs: those of its NR Mode and Campaigns (see ``cdr_auto_selection``).
@@ -1901,7 +1907,10 @@ def install_network_insights_routes(core: Any) -> None:
             cached = sample_cache.get(key)
             if cached is not None:
                 sample_cache.move_to_end(key)
-                return cached
+        if cached is not None:
+            cache_stats.record(insights_cache.SAMPLES, 'memory', cached[1])
+            return cached[0]
+        started = time.perf_counter()
         # Each CDR's samples are stored on their own, so adding or removing a
         # CDR from the selection only reads the CDRs not analysed before.
         # The CA Appendix fields written in a CDR (see ca_appendix) change its samples too.
@@ -1927,13 +1936,16 @@ def install_network_insights_routes(core: Any) -> None:
         if 'operator' in samples.columns:
             # The operators the Operator Maps exclude are left out of every analysis (the samples of each CDR keep them).
             samples = drop_excluded_operators(samples, excluded_operators(settings), columns=['operator']).reset_index(drop=True)
+        milliseconds = (time.perf_counter() - started) * 1000
+        cache_stats.record(insights_cache.SAMPLES, 'worked_out', milliseconds)
         with sample_cache_lock:
-            sample_cache[key] = samples
+            sample_cache[key] = (samples, milliseconds)
             while len(sample_cache) > 3:
                 sample_cache.popitem(last=False)
         return samples
 
     dataset_sample_cache: OrderedDict[str, pd.DataFrame] = OrderedDict()
+    insights_cache.in_memory(dataset_sample_cache)
 
     def dataset_samples(task_repository, kind: str, dataset_id: int, revision: Any, mappings: Any) -> pd.DataFrame:
         """Normalised samples of one CDR, kept in memory and on disk until it or the Operator mappings change."""
@@ -1945,9 +1957,11 @@ def install_network_insights_routes(core: Any) -> None:
             cached = dataset_sample_cache.get(key)
             if cached is not None:
                 dataset_sample_cache.move_to_end(key)
-                return cached
         folder = cache_directory(task_repository)
         stored = folder / f'samples-cdr-{key}.pkl'
+        if cached is not None:
+            cache_stats.record(insights_cache.CDR_SAMPLES, 'memory', insights_cache.build_time(folder, stored.name, ask_redis=False))
+            return cached
         samples = None
         if stored.is_file():
             try:
@@ -1955,11 +1969,17 @@ def install_network_insights_routes(core: Any) -> None:
                 stored.touch()
             except Exception:
                 stored.unlink(missing_ok=True)
+            else:
+                cache_stats.record(insights_cache.CDR_SAMPLES, 'disk', insights_cache.build_time(folder, stored.name))
         if samples is None:
-            samples = read_samples(task_repository, {kind: [dataset_id]})
+            with cache_stats.Timer() as timer:
+                samples = read_samples(task_repository, {kind: [dataset_id]})
+            cache_stats.record(insights_cache.CDR_SAMPLES, 'worked_out', timer.milliseconds)
             buffer = io.BytesIO()
             samples.to_pickle(buffer, protocol=5)
             write_cache_file(folder, stored.name, buffer.getvalue(), keep=24, pattern='samples-cdr-*.pkl')
+            # (A pickle: only the time it took to read goes to Redis.)
+            insights_cache.keep(folder, stored.name, timer.milliseconds)
             # Samples of whole selections were stored before samples per CDR.
             for legacy in folder.glob('samples-*.pkl'):
                 if not legacy.name.startswith('samples-cdr-'):
@@ -2219,8 +2239,8 @@ def install_network_insights_routes(core: Any) -> None:
         return Response(cached, media_type='application/json')
 
     def stored_analysis(task_repository, request: AnalysisRequest, calculate: bool = True) -> bytes | None:
-        """The stored result of an analysis (kept in memory and in the workspace cache, also after a restart), or its
-        new result stored for the next time; None when it is not stored and ``calculate`` is False."""
+        """The stored result of an analysis (kept in memory, in Redis and in the workspace cache, also after a restart),
+        or its new result stored for the next time; None when it is not stored and ``calculate`` is False."""
         key = analysis_key(task_repository, request)
         with analysis_cache_lock:
             cached = analysis_cache.get(key)
@@ -2228,15 +2248,31 @@ def install_network_insights_routes(core: Any) -> None:
                 analysis_cache.move_to_end(key)
         folder = cache_directory(task_repository)
         stored = folder / f'analysis-{key}.json'
+        if cached is not None:
+            cache_stats.record(insights_cache.ANALYSIS, 'memory', insights_cache.build_time(folder, stored.name, ask_redis=False))
+        else:
+            # Another process of the server, or this one before a restart, may have made it (Redis).
+            cached, milliseconds = insights_cache.read(folder, stored.name)
+            if cached is not None:
+                cache_stats.record(insights_cache.ANALYSIS, 'redis', milliseconds)
+                # (Its file stays among the newest of the folder, as when it is read from there.)
+                if stored.is_file():
+                    stored.touch()
         if cached is None and stored.is_file():
             cached = stored.read_bytes()
             stored.touch()
+            milliseconds = insights_cache.build_time(folder, stored.name)
+            cache_stats.record(insights_cache.ANALYSIS, 'disk', milliseconds)
+            insights_cache.keep(folder, stored.name, milliseconds, cached)
         if cached is None and not calculate:
             return None
         if cached is None:
-            cached = json.dumps(run_analysis(request), ensure_ascii=False, allow_nan=False, separators=(',', ':')).encode('utf-8')
+            with cache_stats.Timer() as timer:
+                cached = json.dumps(run_analysis(request), ensure_ascii=False, allow_nan=False, separators=(',', ':')).encode('utf-8')
+            cache_stats.record(insights_cache.ANALYSIS, 'worked_out', timer.milliseconds)
             # Every analysis made is kept (the newest 500, a few MB each) to show it again at once.
             write_cache_file(folder, stored.name, cached, keep=ANALYSES_KEPT, pattern='analysis-*.json')
+            insights_cache.keep(folder, stored.name, timer.milliseconds, cached)
         with analysis_cache_lock:
             analysis_cache[key] = cached
             while len(analysis_cache) > ANALYSES_IN_MEMORY:
@@ -2646,27 +2682,47 @@ def install_network_insights_routes(core: Any) -> None:
     snapshot_cache: OrderedDict[str, dict[str, Any]] = OrderedDict()
     snapshot_cache_lock = Lock()
     snapshot_warming = Lock()
+    insights_cache.in_memory(snapshot_cache)
 
     def snapshot_file(task_repository, name: str) -> Path:
         return cache_directory(task_repository) / f'snapshot-{name}.json'
 
-    def read_snapshot_file(task_repository, name: str) -> dict[str, Any] | None:
-        """A snapshot payload stored by an earlier run, also after a restart (see snapshot_payload)."""
+    def read_snapshot_file(task_repository, name: str, kind: str) -> dict[str, Any] | None:
+        """A snapshot payload stored by an earlier run (by another process too: Redis), also after a restart (see
+        snapshot_payload); counted as an answer of the cache ``kind``."""
         stored = snapshot_file(task_repository, name)
+        data, milliseconds = insights_cache.read(stored.parent, stored.name)
+        if data is not None:
+            try:
+                payload = json.loads(data)
+            except ValueError:
+                payload = None
+            if payload is not None:
+                cache_stats.record(kind, 'redis', milliseconds)
+                # (Its file stays among the newest of the folder, as when it is read from there.)
+                if stored.is_file():
+                    stored.touch()
+                return payload
         if not stored.is_file():
             return None
         try:
-            payload = json.loads(stored.read_bytes())
+            data = stored.read_bytes()
+            payload = json.loads(data)
         except (OSError, ValueError):
             stored.unlink(missing_ok=True)
             return None
         stored.touch()
+        milliseconds = insights_cache.build_time(stored.parent, stored.name)
+        cache_stats.record(kind, 'disk', milliseconds)
+        insights_cache.keep(stored.parent, stored.name, milliseconds, data)
         return payload
 
-    def write_snapshot_file(task_repository, name: str, payload: dict[str, Any]) -> None:
+    def write_snapshot_file(task_repository, name: str, payload: dict[str, Any], milliseconds: float) -> None:
         data = json.dumps(payload, ensure_ascii=False, separators=(',', ':'),
                           default=lambda value: value.item() if hasattr(value, 'item') else str(value)).encode('utf-8')
-        write_cache_file(cache_directory(task_repository), snapshot_file(task_repository, name).name, data, keep=120, pattern='snapshot-*.json')
+        stored = snapshot_file(task_repository, name)
+        write_cache_file(stored.parent, stored.name, data, keep=120, pattern='snapshot-*.json')
+        insights_cache.keep(stored.parent, stored.name, milliseconds, data)
 
     def warm_snapshots(task_repository) -> None:
         """Prepare, in the background, the payload of the newest snapshots and of every single snapshot, so switching
@@ -2737,16 +2793,25 @@ def install_network_insights_routes(core: Any) -> None:
         base_key = hashlib.sha256(json.dumps([str(task_repository.db_path), snapshots, overview['selection'], in_service_only,
                                               sources, labels], sort_keys=True, default=str).encode()).hexdigest()
         key = f'{base_key}:{group}:{technology}'
+        payload_name = hashlib.sha256(key.encode()).hexdigest()
         with snapshot_cache_lock:
             cached = snapshot_cache.get(key)
             base = snapshot_cache.get(base_key)
-        # Payloads computed before, also before a restart, are read from the workspace cache folder.
-        if cached is None and (cached := read_snapshot_file(task_repository, hashlib.sha256(key.encode()).hexdigest())) is not None:
+        if cached is not None:
+            stored = snapshot_file(task_repository, payload_name)
+            cache_stats.record(insights_cache.SNAPSHOT, 'memory', insights_cache.build_time(stored.parent, stored.name, ask_redis=False))
+        # Payloads computed before, also before a restart or by another process, are read from Redis or from the
+        # workspace cache folder.
+        if cached is None and (cached := read_snapshot_file(task_repository, payload_name, insights_cache.SNAPSHOT)) is not None:
             with snapshot_cache_lock:
                 snapshot_cache[key] = cached
         if cached is not None:
             return with_network_colours(task_repository, cached)
-        if base is None and (base := read_snapshot_file(task_repository, f'base-{base_key}')) is not None:
+        started = time.perf_counter()
+        if base is not None:
+            stored = snapshot_file(task_repository, f'base-{base_key}')
+            cache_stats.record(insights_cache.SNAPSHOT_BASE, 'memory', insights_cache.build_time(stored.parent, stored.name, ask_redis=False))
+        if base is None and (base := read_snapshot_file(task_repository, f'base-{base_key}', insights_cache.SNAPSHOT_BASE)) is not None:
             with snapshot_cache_lock:
                 snapshot_cache[base_key] = base
         cells = ii.load_cells(task_repository, selection)
@@ -2775,7 +2840,9 @@ def install_network_insights_routes(core: Any) -> None:
             }
             with snapshot_cache_lock:
                 snapshot_cache[base_key] = base
-            write_snapshot_file(task_repository, f'base-{base_key}', base)
+            milliseconds = (time.perf_counter() - started) * 1000
+            cache_stats.record(insights_cache.SNAPSHOT_BASE, 'worked_out', milliseconds)
+            write_snapshot_file(task_repository, f'base-{base_key}', base, milliseconds)
 
         def value_names(field: str, frame: pd.DataFrame) -> pd.Series:
             if field in {'region', 'cluster'} and field in base['site_names']:
@@ -2797,7 +2864,9 @@ def install_network_insights_routes(core: Any) -> None:
             snapshot_cache[key] = payload
             while len(snapshot_cache) > 40:
                 snapshot_cache.popitem(last=False)
-        write_snapshot_file(task_repository, hashlib.sha256(key.encode()).hexdigest(), payload)
+        milliseconds = (time.perf_counter() - started) * 1000
+        cache_stats.record(insights_cache.SNAPSHOT, 'worked_out', milliseconds)
+        write_snapshot_file(task_repository, payload_name, payload, milliseconds)
         return with_network_colours(task_repository, payload)
 
     def with_network_colours(task_repository, payload: dict[str, Any]) -> dict[str, Any]:
@@ -2987,18 +3056,23 @@ def install_network_insights_routes(core: Any) -> None:
         # Excel-style column filters: column -> accepted values ('' is blank).
         filters: dict[str, list[str]] = Field(default_factory=dict)
 
-    site_tables_cache: OrderedDict[str, dict[str, Any]] = OrderedDict()
+    # (Each value with the milliseconds it took to build.)
+    site_tables_cache: OrderedDict[str, tuple[dict[str, Any], float]] = OrderedDict()
     site_tables_lock = Lock()
+    insights_cache.in_memory(site_tables_cache)
 
-    def remember(key: str, build) -> dict[str, Any]:
+    def remember(key: str, build, kind: str) -> dict[str, Any]:
+        """The value ``build`` gives (with the milliseconds it took to build), kept in memory; counted as ``kind``."""
         with site_tables_lock:
             cached = site_tables_cache.get(key)
             if cached is not None:
                 site_tables_cache.move_to_end(key)
-                return cached
-        value = build()
+        if cached is not None:
+            cache_stats.record(kind, 'memory', cached[1])
+            return cached[0]
+        value, milliseconds = build()
         with site_tables_lock:
-            site_tables_cache[key] = value
+            site_tables_cache[key] = (value, milliseconds)
             while len(site_tables_cache) > 8:
                 site_tables_cache.popitem(last=False)
         return value
@@ -3022,15 +3096,20 @@ def install_network_insights_routes(core: Any) -> None:
                                sort_keys=True, default=str)
         digest = hashlib.sha256(signature.encode()).hexdigest()
 
-        def build() -> dict[str, Any]:
+        def build() -> tuple[dict[str, Any], float]:
             folder = cache_directory(task_repository)
             stored = folder / f'inventory-index-{digest}.pkl'
             if stored.is_file():
                 try:
                     stored.touch()
-                    return pd.read_pickle(stored)
+                    index = pd.read_pickle(stored)
                 except Exception:
                     stored.unlink(missing_ok=True)
+                else:
+                    milliseconds = insights_cache.build_time(folder, stored.name)
+                    cache_stats.record(insights_cache.INVENTORY_INDEX, 'disk', milliseconds)
+                    return index, milliseconds
+            started = time.perf_counter()
             with task_repository.connection() as connection:
                 query, parameters, columns = prepare_inventory_query(task_repository, connection, datasets, {}, apply_filters=False)
                 quote = task_repository._quote_identifier
@@ -3044,12 +3123,16 @@ def install_network_insights_routes(core: Any) -> None:
             index = {'frame': frame, 'columns': columns,
                      'names': {int(row['id']): str(row['file_name']) for row in datasets},
                      'sources': source_column_map(task_repository, datasets)}
+            milliseconds = (time.perf_counter() - started) * 1000
+            cache_stats.record(insights_cache.INVENTORY_INDEX, 'worked_out', milliseconds)
             buffer = io.BytesIO()
             pd.to_pickle(index, buffer, protocol=5)
             write_cache_file(folder, stored.name, buffer.getvalue(), keep=3, pattern='inventory-index-*.pkl')
-            return index
+            # (A pickle: only the time it took to build goes to Redis.)
+            insights_cache.keep(folder, stored.name, milliseconds)
+            return index, milliseconds
 
-        return remember(f'inventory-index:{digest}', build)
+        return remember(f'inventory-index:{digest}', build, insights_cache.INVENTORY_INDEX)
 
     def source_column_map(task_repository, datasets) -> dict[str, dict[int, str]]:
         """Displayed column -> stored column per inventory, as in the combined query."""
@@ -3166,22 +3249,30 @@ def install_network_insights_routes(core: Any) -> None:
             grouped['Cluster'] = observed_clusters(task_repository, grouped)
             return {'frame': grouped[columns].reset_index(drop=True), 'columns': columns}
 
-        def stored_build() -> dict[str, Any]:
+        def stored_build() -> tuple[dict[str, Any], float]:
             folder = cache_directory(task_repository)
             stored = folder / f'observed-{digest}.pkl'
             if stored.is_file():
                 try:
                     stored.touch()
-                    return pd.read_pickle(stored)
+                    result = pd.read_pickle(stored)
                 except Exception:
                     stored.unlink(missing_ok=True)
-            result = build()
+                else:
+                    milliseconds = insights_cache.build_time(folder, stored.name)
+                    cache_stats.record(insights_cache.OBSERVED, 'disk', milliseconds)
+                    return result, milliseconds
+            with cache_stats.Timer() as timer:
+                result = build()
+            cache_stats.record(insights_cache.OBSERVED, 'worked_out', timer.milliseconds)
             buffer = io.BytesIO()
             pd.to_pickle(result, buffer, protocol=5)
             write_cache_file(folder, stored.name, buffer.getvalue(), keep=12, pattern='observed-*.pkl')
-            return result
+            # (A pickle: only the time it took to build goes to Redis.)
+            insights_cache.keep(folder, stored.name, timer.milliseconds)
+            return result, timer.milliseconds
 
-        return remember(f'observed:{digest}', stored_build)
+        return remember(f'observed:{digest}', stored_build, insights_cache.OBSERVED)
 
     def observed_clusters(task_repository, frame: pd.DataFrame) -> pd.Series:
         """Cluster of each observed cell's mean position, when Clusters polygons are imported."""
@@ -3514,7 +3605,9 @@ def install_network_insights_routes(core: Any) -> None:
             cached = inventory_cache.get(key)
             if cached is not None:
                 inventory_cache.move_to_end(key)
-                return cached
+        if cached is not None:
+            cache_stats.record(insights_cache.INVENTORY, 'memory', cached.get('milliseconds', 0.0))
+            return cached
         folder = cache_directory(task_repository)
         digest = hashlib.sha256(json.dumps([INVENTORY_CACHE_VERSION, *key], default=str).encode()).hexdigest()
         stored = folder / f'inventory-{digest}.pkl'
@@ -3525,13 +3618,21 @@ def install_network_insights_routes(core: Any) -> None:
                 stored.touch()
             except Exception:
                 stored.unlink(missing_ok=True)
+            else:
+                milliseconds = insights_cache.build_time(folder, stored.name)
+                cache_stats.record(insights_cache.INVENTORY, 'disk', milliseconds)
         if frame is None:
-            frame = inventory_projection(task_repository, dataset)
+            with cache_stats.Timer() as timer:
+                frame = inventory_projection(task_repository, dataset)
+            milliseconds = timer.milliseconds
+            cache_stats.record(insights_cache.INVENTORY, 'worked_out', milliseconds)
             buffer = io.BytesIO()
             frame.to_pickle(buffer, protocol=5)
             write_cache_file(folder, stored.name, buffer.getvalue(), keep=8, pattern='inventory-*.pkl')
+            # (A pickle: only the time it took to build goes to Redis.)
+            insights_cache.keep(folder, stored.name, milliseconds)
         with inventory_cache_lock:
-            cached = inventory_cache.setdefault(key, {'frame': frame, 'summaries': {}})
+            cached = inventory_cache.setdefault(key, {'frame': frame, 'summaries': {}, 'milliseconds': milliseconds})
             inventory_cache.move_to_end(key)
             while len(inventory_cache) > 6:
                 inventory_cache.popitem(last=False)
@@ -3552,9 +3653,16 @@ def install_network_insights_routes(core: Any) -> None:
             cached = cached_inventory_projection(task_repository, dataset)
             with inventory_cache_lock:
                 grouping = group if group in DEPLOYMENT_GROUPINGS else None
+                # (The milliseconds each summary took to count, what each answer from memory saves.)
+                times = cached.setdefault('summary_milliseconds', {})
                 if grouping not in cached['summaries']:
-                    cached['summaries'][grouping] = inventory_summary(
-                        task_repository, dataset, grouping, frame=cached['frame'])
+                    with cache_stats.Timer() as timer:
+                        cached['summaries'][grouping] = inventory_summary(
+                            task_repository, dataset, grouping, frame=cached['frame'])
+                    times[grouping] = timer.milliseconds
+                    cache_stats.record(insights_cache.DEPLOYMENT, 'worked_out', timer.milliseconds)
+                else:
+                    cache_stats.record(insights_cache.DEPLOYMENT, 'memory', times.get(grouping, 0.0))
                 summary = cached['summaries'][grouping]
             results.append({**dataset, **summary})
         return {'group': group, 'group_label': DEPLOYMENT_GROUPINGS.get(group, 'All'), 'inventories': results}

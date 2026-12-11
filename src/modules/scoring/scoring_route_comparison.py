@@ -589,6 +589,8 @@ def run_route(repository: Any, prepared: dict[str, Any], username: str) -> None:
     job_queue.started(JOB_KIND, durable_key)
     try:
         update(2, 'Starting')
+        # (The time until it is kept is what each later answer of the scoring cache saves.)
+        scoring_cache.starting(repository, CACHE_KIND, prepared['key'])
         route = (CALCULATE or calculate_route)(repository, prepared, update)
         scoring_cache.write(repository, CACHE_KIND, prepared['key'], route)
     except Exception as exc:  # The section shows why, and the user can try again.

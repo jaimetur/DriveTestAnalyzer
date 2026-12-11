@@ -82,7 +82,7 @@ A round button at the bottom left, in the colour of the current module, appears 
 ## Header controls
 
 - **Logo:** takes the page back to its top. **Name of the application:** opens **About** (logo, version, release date, author and links to the Help, Readme and Changelog). **Version badge:** opens the Changelog.
-- **Status bar:** the background tasks running and queued and, for admins and super-admins, the CPU, memory and disk the tool uses; it opens the panel of [Status bar and background tasks](#status-bar-and-background-tasks).
+- **Status bar:** the background tasks running and queued, the users with a page open and the CPU, memory and disk the tool uses; it opens the panel of [Status bar and background tasks](#status-bar-and-background-tasks).
 - **Active-workspace badge:** switches workspace. The workspace-size badge is recalculated after dataset and report operations.
 - **Username badge:** shows the role and the Modules Profile of the account (Full Access for a super-admin without one), with a left edge in the colour of the role for admins and super-admins and in that of the profile for the other users. Hover or focus it for its menu:
   - **Change password**;
@@ -167,12 +167,13 @@ A super-admin is told on any page, in the same style as an incoming transfer, of
 Every signed-in page has a status bar in its application bar, placed where it does not make the bar taller: at the right end of the line of the workspace and the user (the lower right corner when the bar has two lines), thin in the upper right corner over the user when the bar is one line, at the right of the version where neither has room, and on phones in a row of its own under the workspace and the user. Each figure has its own colour and icon:
 
 - **Tasks:** the background tasks running (green; its arrow turns while work runs) and queued (blue hourglass).
-- **CPU, RAM and Disk** (admins and super-admins): the share of the server's CPU and memory used by the tool (all its processes) and the share of the data disk in use, each with a small gauge. They refresh every 15 seconds, every 5 with the panel open, and not while the tab is hidden.
+- **Users, CPU, RAM and Disk** (every user): how many users have a page open (a request in the last 2 minutes), and the share of the server's CPU and memory used by the tool (all its processes) and the share of the data disk in use, each with a small gauge. They refresh every 15 seconds, every 5 with the panel open, and not while the tab is hidden.
 
 Select the bar to open its panel (a sheet from the bottom on phones, which keeps the page under it still and closes when dragged down by its top); **×**, Escape or a click outside close it.
 
 - **Background tasks:** one card for the open workspace, one for each other accessible workspace (in another colour, under its name) and one for the system tasks, with each task, its current stage and its progress when the job reports one. Changing the active workspace moves each running task to its card.
-- **Server** (admins and super-admins):
+- **Server** (every user):
+  - **Users:** how many have a page open (a page open and shown asks the server something at least every 30 seconds, so a request in the last 2 minutes means a page open); admins and super-admins also see who, the most recent first.
   - **CPU:** the share the tool and the whole server use, and how many cores are busy: on average, how many work or wait for a core in the last minute, the last 5 and the last 15 minutes (*3.1 of 8 cores busy · 2.2 (5 min) · 1.8 (15 min)*). Under the number of cores nothing waits; the programs of the tool running show over the line.
   - **Memory:** the tool and the memory free; the share the tool and the whole server use.
   - **Disk:** free; the data, the backups and the PostgreSQL database (used and total over the line; the sizes of the folders are measured every 10 minutes).
@@ -180,6 +181,11 @@ Select the bar to open its panel (a sheet from the bottom on phones, which keeps
     - **95% under…:** the time within which it answered 95 of every 100 requests, green under 0.3 s (the goal), amber under a second, red above.
     - **Requests:** how many, the time half of them took at most, the errors and the time the slowest 1 in 100 took.
     - **Slowest, on average:** what the users waited for longest, named by the short name of its module and what it does (*NQ Calls: opening a call*), with its average time and how many times it was asked for; its address shows over the name.
+  - **Cache:** how many answers of the last 15 minutes came from a cache instead of being worked out again (green from 80%, amber from 50%):
+    - from the memory of a process, from Redis, from the files of the cache folder, and worked out;
+    - the work they saved (the time each answer took to work out, for every time it was given again) and the time spent working answers out;
+    - what Redis holds: its memory, its keys and the share of the values asked for that it had since it started;
+    - **Saved the most:** the caches that saved the most, by the short name of their module and what they keep (*NQ Calls: values of every filter*), with the time saved and how many answers.
   - Whether PostgreSQL and Redis answer, with their response time.
 
 Every line of the panel stays on one line, on phones too: what does not fit ends in an ellipsis, with the whole text over it.

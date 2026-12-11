@@ -8217,7 +8217,7 @@ def test_queued_dataset_actions_remain_compact_icons_during_live_updates(client)
     assert '.report-jobs-table th:nth-child(12), .report-jobs-table td:nth-child(12) { width: 10%; min-width: 110px;' in styles.text
 
 
-def test_cdr_preview_groups_every_non_source_field_after_source_sheet(tmp_path: Path) -> None:
+def test_cdr_preview_groups_every_non_source_field_after_source_sheet(client, tmp_path: Path) -> None:
     import src.DriveTestAnalyzer as app_module
 
     source = tmp_path / 'source.csv'
@@ -8230,7 +8230,7 @@ def test_cdr_preview_groups_every_non_source_field_after_source_sheet(tmp_path: 
     assert derived == {'source_sheet', 'market', 'vendor'}
 
 
-def test_cdr_preview_uses_clean_duplicate_names_and_orders_vendor_after_operator_vendor(tmp_path: Path) -> None:
+def test_cdr_preview_uses_clean_duplicate_names_and_orders_vendor_after_operator_vendor(client, tmp_path: Path) -> None:
     import src.DriveTestAnalyzer as app_module
     from src.modules.cdr.column_names import clean_column_name
 
@@ -8247,7 +8247,7 @@ def test_cdr_preview_uses_clean_duplicate_names_and_orders_vendor_after_operator
     assert {'Campaign', 'Operator_Vendor', 'Vendor'} <= main
 
 
-def test_cdr_preview_badges_follow_physical_source_columns(tmp_path: Path, monkeypatch) -> None:
+def test_cdr_preview_badges_follow_physical_source_columns(client, tmp_path: Path, monkeypatch) -> None:
     import src.DriveTestAnalyzer as app_module
 
     monkeypatch.setattr(app_module.repository, 'list_calculated_dimensions', lambda: [])

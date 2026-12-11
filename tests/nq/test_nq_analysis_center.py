@@ -1071,7 +1071,7 @@ def test_auto_rca_summary_fills_each_side_combines_rows_and_completes_the_catalo
            '2026-09-03,0xA1,A,Poor Coverage LTE,,Poor Coverage LTE,,-102.3,Weak signal on the A side.\n'
            '2026-09-03,0xB2,Data,Poor Coverage LTE,,Poor Coverage LTE,,-118.0,RSRP below the threshold.\n'
            '2026-09-03,0xB2,Data,DL Interference LTE,,DL Interference LTE,,-101.0,SINR below the threshold.\n'
-           '2026-09-03,0xC3,Data,Other NR,,,,,No NR condition matched.\n'
+           '2026-09-03,0xC3,Data,Backhaul Microwave Fading,,,,,No NR condition matched.\n'
            # The same session again without its measurements: nothing to add.
            '2026-09-03,0xC3,Data,UNKNOWN,,UNKNOWN,,,Anchor Access could not be determined.\n').encode()
     preview = client.post('/api/non-qualified-calls/rca/import', data={'preview': '1'},
@@ -1081,13 +1081,17 @@ def test_auto_rca_summary_fills_each_side_combines_rows_and_completes_the_catalo
             'RadioLogs RCA Evidence'} <= set(preview['columns'])
     # The initial category and subcategory have their own fields; the other columns stay with the call.
     assert {'LTE_Avg_PCell_RSRP', 'Log_Day'} <= set(preview['extra']) and 'RCA_Category' not in preview['extra']
-    # Mobility Issue and the late handover map onto the catalog by keywords; the generic results do not.
-    assert [(item['kind'], item['name'], item['domain']) for item in preview['unmapped']] == [('category', 'Other NR', 'RAN')]
+    # Mobility Issue and the late handover map onto the catalog by keywords, and the generic results (UNKNOWN, Other NR)
+    # onto its Indeterminate category; a category the catalog has no entry for does not, and no domain is guessed for it.
+    taxonomy = nq.list_root_causes(core.repository)
+    assert nq_rca.map_to_catalog('Other NR', '', taxonomy)['category'] == 'Indeterminate'
+    assert [(item['kind'], item['name'], item['domain']) for item in preview['unmapped']] == [
+        ('category', 'Backhaul Microwave Fading', '')]
     imported = client.post('/api/non-qualified-calls/rca/import', data={'add_to_catalog': '1'},
                            files={'file': ('RCA_Summary.csv', io.BytesIO(csv), 'text/csv')}).json()
-    assert [item['name'] for item in imported['added_to_catalog']] == ['Other NR']
+    assert [item['name'] for item in imported['added_to_catalog']] == ['Backhaul Microwave Fading']
     categories = {item['name']: item for item in client.get('/api/non-qualified-calls/state').json()['root_causes']['categories']}
-    assert categories['Other NR']['domain'] == 'RAN'
+    assert 'Backhaul Microwave Fading' in categories
     calls = {item['join_id']: item for item in query(client)['calls']}
     voice = calls['0xA1']['values']
     # Each side fills its own fields with its own diagnosis; the suggestion is the final one of the call.
@@ -1102,7 +1106,7 @@ def test_auto_rca_summary_fills_each_side_combines_rows_and_completes_the_catalo
     assert data['rca_evidence'] == ('1 (Poor Coverage LTE): RSRP below the threshold. | '
                                     '2 (DL Interference LTE): SINR below the threshold.')
     # A row without a final category keeps the preliminary one.
-    assert calls['0xC3']['values']['rca_suggested_category'] == calls['0xC3']['values']['rca_initial_category'] == 'Other NR'
+    assert calls['0xC3']['values']['rca_suggested_category'] == calls['0xC3']['values']['rca_initial_category'] == 'Backhaul Microwave Fading'
     assert calls['0xC3']['values']['rca_evidence'] == 'No NR condition matched.'
     detail = client.get(f"/api/non-qualified-calls/calls/{calls['0xA1']['call_key']}").json()
     assert detail['call']['rca']['extra:LTE_Avg_PCell_RSRP'] == 'A: -102.3 | B: -98.1'

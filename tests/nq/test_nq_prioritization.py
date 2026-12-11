@@ -308,12 +308,15 @@ def test_the_calls_out_of_scope_stay_out_of_the_queues(strategized, monkeypatch)
 def test_nq_calls_in_scope_only_leaves_the_calls_out_of_scope_out_of_the_module(strategized, monkeypatch):
     client = strategized['client']
     region = 'Vendor B'
+    set_nr_modes('Three', ['SA'])
+    # (The latest versions of the calls are rebuilt for the Operator Maps changed now, before their regions are set
+    # below: rebuilt by a later read, they would come back without them.)
+    nq.refresh_latest_calls(core.repository)
     with core.repository.connection() as connection:
         # Some calls without a Region too: out of scope, as the other calls have Regions (ticket #160).
         connection.execute(f"UPDATE {nq.NQ_CALL_LATEST_TABLE} SET region = CASE WHEN rowid % 3 = 0 THEN ? WHEN rowid % 7 = 0 THEN '' "
                            "ELSE 'Vendor A' END", (region,))
         latest = [dict(row) for row in connection.execute(f'SELECT call_key, region, nr_mode, operator FROM {nq.NQ_CALL_LATEST_TABLE}')]
-    set_nr_modes('Three', ['SA'])
     settings = {**nq_prioritization.load_settings(core.repository), 'excluded_regions': [region]}
     nq_prioritization.save_settings(core.repository, settings, 'super')
     # The SQL condition takes the calls scope_of leaves in scope, also with Focus operators.

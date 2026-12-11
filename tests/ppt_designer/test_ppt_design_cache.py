@@ -1,12 +1,15 @@
 import gzip
 import json
 import os
+import shutil
 import sqlite3
 import time
 import zlib
+from collections import OrderedDict
 from contextlib import closing
 from pathlib import Path
 
+from src.modules.core import cache_stats, shared_cache
 from src.modules.ppt_designer import ppt_design_cache
 
 
@@ -113,3 +116,152 @@ def test_what_earlier_versions_kept_in_the_database_moves_to_the_folder(tmp_path
             "SELECT name FROM sqlite_master WHERE name IN ('design_chart_models', 'design_preview_manifests')").fetchall()
     # Nothing left to move.
     assert ppt_design_cache.move_database_rows(database, name) == {'charts': 0, 'preparations': 0, 'bytes': 0}
+
+
+# Redis in front of the folder (ticket #244, phase 6): what one process of the server worked out serves the others.
+class FakeRedis:
+    """Redis as shared_cache gives it, kept in a dict the test reads."""
+
+    def __init__(self, monkeypatch):
+        self.values: dict[str, bytes] = {}
+        monkeypatch.setattr(shared_cache, 'configured', lambda: True)
+        monkeypatch.setattr(shared_cache, 'available', lambda: True)
+        monkeypatch.setattr(shared_cache, 'get_bytes', lambda key: self.values.get(key))
+        monkeypatch.setattr(shared_cache, 'set_bytes', self.set_bytes)
+        monkeypatch.setattr(shared_cache, 'get_json', lambda key: json.loads(self.values[key]) if key in self.values else None)
+        monkeypatch.setattr(shared_cache, 'set_json', self.set_json)
+        monkeypatch.setattr(shared_cache, 'delete', self.delete)
+
+    def set_bytes(self, key, value, _ttl_seconds):
+        if len(value) > shared_cache.MAX_BYTES:
+            return False
+        self.values[key] = bytes(value)
+        return True
+
+    def set_json(self, key, value, _ttl_seconds):
+        self.values[key] = json.dumps(value).encode()
+        return True
+
+    def delete(self, *keys):
+        for key in keys:
+            self.values.pop(key, None)
+        return True
+
+    def kept(self):
+        return {key: value for key, value in self.values.items() if key.startswith('ppt-designer:')}
+
+
+def counted(monkeypatch) -> list[tuple[str, str, float]]:
+    """The answers of the caches counted while the test runs (kind, source, milliseconds)."""
+    answers = []
+    monkeypatch.setattr(cache_stats, 'record', lambda kind, source, milliseconds: answers.append((kind, source, milliseconds)))
+    # (The times this process knows start empty.)
+    monkeypatch.setattr(ppt_design_cache, '_milliseconds', OrderedDict())
+    return answers
+
+
+def test_without_redis_the_files_are_as_before_redis_is_never_asked_and_the_answers_are_counted(tmp_path, monkeypatch):
+    monkeypatch.delenv(shared_cache.REDIS_URL_ENV, raising=False)
+
+    def never(*_args, **_kwargs):
+        raise AssertionError('Redis asked without Redis')
+
+    for name in ('get_bytes', 'set_bytes', 'get_json', 'set_json', 'delete'):
+        monkeypatch.setattr(shared_cache, name, never)
+    answers = counted(monkeypatch)
+    database = workspace_database(tmp_path)
+    path = ppt_design_cache.chart_path(database, 'a1' * 32)
+    assert ppt_design_cache.read(path) is None
+    assert ppt_design_cache.write(path, {'series': [1, 2]}, 250.0)
+    # The file holds the gzip of the compact JSON of the value, as before; nothing else is in its folder.
+    assert gzip.decompress(path.read_bytes()) == b'{"series":[1,2]}'
+    assert [item.name for item in path.parent.iterdir()] == [path.name]
+    assert ppt_design_cache.read(path) == {'series': [1, 2]}
+    # Found in its file, with the time it took to work out; a value not found is not an answer.
+    assert answers == [('ppt:chart-data', 'disk', 250.0)]
+
+    preparation = ppt_design_cache.preparation_path(database, 'design-a', ppt_design_cache.preparation_key(9, 'design-a', 'f'))
+    assert not ppt_design_cache.has_preparation(database, 'design-a')
+    assert ppt_design_cache.write(preparation, {'design_id': 'design-a'})
+    assert ppt_design_cache.read(preparation) == {'design_id': 'design-a'}
+    assert answers[-1] == ('ppt:preparation', 'disk', 0.0)
+    ppt_design_cache.forget(path)
+    assert not path.exists() and ppt_design_cache.read(path) is None
+    assert ppt_design_cache.clear(database) is not None and not ppt_design_cache.has_preparation(database, 'design-a')
+
+
+def test_with_redis_a_value_is_kept_there_too_and_found_after_its_file_is_gone(tmp_path, monkeypatch):
+    redis = FakeRedis(monkeypatch)
+    answers = counted(monkeypatch)
+    database = workspace_database(tmp_path)
+    chart = ppt_design_cache.chart_path(database, 'c1' * 32)
+    assert ppt_design_cache.write(chart, {'series': [7]}, 1500.0)
+    # The same gzip bytes as its file (never a pickle), after a header with the time it took to work out.
+    [packed] = redis.kept().values()
+    header, _, raw = packed.partition(b'\n')
+    assert json.loads(header) == {'ms': 1500.0} and raw == chart.read_bytes()
+
+    # Its file gone (the size kept, or a server without it) and the time unknown to this process (another one): read
+    # from Redis, with the time it saved.
+    chart.unlink()
+    ppt_design_cache._milliseconds.clear()
+    assert ppt_design_cache.read(chart) == {'series': [7]}
+    assert answers == [('ppt:chart-data', 'redis', 1500.0)]
+
+    # A preparation too, and its Design is known to have one kept.
+    preparation = ppt_design_cache.preparation_path(database, 'design-a', ppt_design_cache.preparation_key(9, 'design-a', 'f'))
+    assert ppt_design_cache.write(preparation, {'design_id': 'design-a'}, 30000.0)
+    shutil.rmtree(preparation.parent)
+    assert ppt_design_cache.has_preparation(database, 'design-a')
+    assert not ppt_design_cache.has_preparation(database, 'design-b')
+    assert ppt_design_cache.read(preparation) == {'design_id': 'design-a'}
+    assert answers[-1] == ('ppt:preparation', 'redis', 30000.0)
+    # Another workspace finds nothing of this one.
+    other = workspace_database(tmp_path / 'other')
+    assert ppt_design_cache.read(ppt_design_cache.chart_path(other, 'c1' * 32)) is None
+
+
+def test_a_value_found_in_its_file_goes_to_redis_and_forget_and_clear_leave_nothing_to_read_there(tmp_path, monkeypatch):
+    answers = counted(monkeypatch)
+    database = workspace_database(tmp_path)
+    path = ppt_design_cache.chart_path(database, 'd1' * 32)
+    assert ppt_design_cache.write(path, {'series': [1]}, 800.0)
+    # Redis there now: the value found in its file is put there too.
+    redis = FakeRedis(monkeypatch)
+    assert ppt_design_cache.read(path) == {'series': [1]} and len(redis.kept()) == 1
+    path.unlink()
+    assert ppt_design_cache.read(path) == {'series': [1]}
+    assert answers == [('ppt:chart-data', 'disk', 800.0), ('ppt:chart-data', 'redis', 800.0)]
+
+    # Forgotten (Refresh chart): neither its file nor Redis keeps it.
+    assert ppt_design_cache.write(path, {'series': [1]}, 800.0)
+    ppt_design_cache.forget(path)
+    assert not path.exists() and not redis.kept() and ppt_design_cache.read(path) is None
+
+    # Clear workspace cache: what Redis kept of the workspace is never read again.
+    kept = ppt_design_cache.chart_path(database, 'd2' * 32)
+    preparation = ppt_design_cache.preparation_path(database, 'design-a', ppt_design_cache.preparation_key(9, 'design-a', 'f'))
+    assert ppt_design_cache.write(kept, {'series': [2]}) and ppt_design_cache.write(preparation, {'design_id': 'design-a'})
+    shutil.rmtree(ppt_design_cache.clear(database))
+    assert redis.kept() and ppt_design_cache.read(kept) is None and ppt_design_cache.read(preparation) is None
+    assert not ppt_design_cache.has_preparation(database, 'design-a')
+
+
+def test_the_designer_counts_each_answer_of_its_cache(client, monkeypatch):
+    from tests.ppt_designer.test_design_slides import setup
+
+    answers = counted(monkeypatch)
+    definition = setup(client)
+    prepared = client.post('/api/ppt-designer/prepare?design_id=design-a', json=definition)
+    assert prepared.status_code == 200, prepared.text
+    chart = next(chart for slide in prepared.json()['slides'] for chart in slide['charts'] if chart.get('available'))
+    url = f"/api/ppt-designer/chart/{prepared.json()['token']}/{chart['index']}"
+    assert client.get(url).status_code == 200 and client.get(url).status_code == 200
+    listed = client.get('/api/ppt-designer').json()['design-a']
+    assert client.post('/api/ppt-designer/prefetched/design-a', json=listed).status_code == 200
+    ppt = [answer for answer in answers if answer[0].startswith('ppt:')]
+    # The preparation and the chart worked out once, then given from memory with the time they took.
+    [(_, _, preparation_ms)] = [answer for answer in ppt if answer[:2] == ('ppt:preparation', 'worked_out')]
+    [(_, _, chart_ms)] = [answer for answer in ppt if answer[:2] == ('ppt:chart-data', 'worked_out')]
+    assert preparation_ms > 0 and chart_ms > 0
+    assert ('ppt:chart-data', 'memory', chart_ms) in ppt and ('ppt:preparation', 'memory', preparation_ms) in ppt

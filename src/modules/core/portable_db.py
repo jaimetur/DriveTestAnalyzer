@@ -118,14 +118,21 @@ _TRANSACTION = re.compile(r'^\s*(BEGIN(\s+(DEFERRED|IMMEDIATE|EXCLUSIVE))?(\s+TR
 _SAVEPOINT = re.compile(r'^\s*(SAVEPOINT|RELEASE|ROLLBACK\s+TO)\b', re.IGNORECASE)
 
 
+@lru_cache(maxsize=4096)
+def _name_index(names: tuple[str, ...]) -> dict[str, int]:
+    """The position of each column by its name ignoring case (the first of the same name), shared by every row of the
+    same columns: built once instead of for each of the rows of a large read (3 s for 200,000 rows)."""
+    return {name.casefold(): position for position, name in reversed(list(enumerate(names)))}
+
+
 class PortableRow:
     """A row that reads like ``sqlite3.Row``: by position, by column name (ignoring case), ``keys()``, ``dict(row)``."""
     __slots__ = ('_names', '_values', '_index')
 
     def __init__(self, names: Sequence[str], values: Sequence[Any]) -> None:
-        self._names = tuple(names)
-        self._values = tuple(values)
-        self._index = {name.casefold(): position for position, name in reversed(list(enumerate(self._names)))}
+        self._names = names if type(names) is tuple else tuple(names)
+        self._values = values if type(values) is tuple else tuple(values)
+        self._index = _name_index(self._names)
 
     def __getitem__(self, key: Any) -> Any:
         if isinstance(key, (int, slice)):
@@ -164,8 +171,12 @@ class PortableCursor:
         self._cursor = cursor
         self.lastrowid = lastrowid
         self._rows = rows
+        # (The rows given are read from this position on: taking the first of a list moved every other row, and reading
+        # 150,000 rows one by one took 26 s.)
+        self._next = 0
         self._rowcount = rowcount
         self._description = description
+        self._names: tuple[str, ...] | None = None
 
     @property
     def rowcount(self) -> int:
@@ -175,33 +186,46 @@ class PortableCursor:
     def description(self) -> Any:
         return self._cursor.description if self._cursor is not None else self._description
 
+    def _column_names(self) -> tuple[str, ...]:
+        if self._names is None:
+            self._names = tuple(column.name for column in self._cursor.description)
+        return self._names
+
     def _wrap(self, values: Any) -> PortableRow | None:
         if values is None:
             return None
-        return PortableRow([column.name for column in self._cursor.description], values)
+        return PortableRow(self._column_names(), values)
 
     def fetchone(self) -> PortableRow | None:
         if self._rows is not None:
-            return self._rows.pop(0) if self._rows else None
+            if self._next >= len(self._rows):
+                return None
+            row = self._rows[self._next]
+            self._next += 1
+            return row
         if self._cursor is None or self._cursor.description is None:
             return None
         return self._wrap(self._cursor.fetchone())
 
     def fetchall(self) -> list[PortableRow]:
         if self._rows is not None:
-            rows, self._rows = self._rows, []
+            rows = self._rows[self._next:] if self._next else self._rows
+            self._rows, self._next = [], 0
             return rows
         if self._cursor is None or self._cursor.description is None:
             return []
-        return [self._wrap(values) for values in self._cursor.fetchall()]
+        names = self._column_names()
+        return [PortableRow(names, values) for values in self._cursor.fetchall()]
 
     def fetchmany(self, size: int = 1) -> list[PortableRow]:
         if self._rows is not None:
-            rows, self._rows = self._rows[:size], self._rows[size:]
+            rows = self._rows[self._next:self._next + size]
+            self._next += len(rows)
             return rows
         if self._cursor is None or self._cursor.description is None:
             return []
-        return [self._wrap(values) for values in self._cursor.fetchmany(size)]
+        names = self._column_names()
+        return [PortableRow(names, values) for values in self._cursor.fetchmany(size)]
 
     def __iter__(self) -> Iterator[PortableRow]:
         while (row := self.fetchone()) is not None:
@@ -228,14 +252,19 @@ class _PrefetchedCursor(PortableCursor):
         return self._rest.description
 
     def fetchone(self) -> PortableRow | None:
-        return self._head.pop(0) if self._head else self._rest.fetchone()
+        if self._next < len(self._head):
+            row = self._head[self._next]
+            self._next += 1
+            return row
+        return self._rest.fetchone()
 
     def fetchall(self) -> list[PortableRow]:
-        head, self._head = self._head, []
+        head, self._head, self._next = self._head[self._next:], [], 0
         return head + self._rest.fetchall()
 
     def fetchmany(self, size: int = 1) -> list[PortableRow]:
-        taken, self._head = self._head[:size], self._head[size:]
+        taken = self._head[self._next:self._next + size]
+        self._next += len(taken)
         return taken + self._rest.fetchmany(size - len(taken)) if len(taken) < size else taken
 
     def close(self) -> None:

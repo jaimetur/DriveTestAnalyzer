@@ -12,6 +12,8 @@
     if (!Number.isFinite(value)) return '–';
     return value >= 100 ? `${Math.round(value).toLocaleString('en-GB')} GB` : `${value.toFixed(1)} GB`;
   };
+  // A size under a gigabyte in megabytes (what Redis holds).
+  const size = (bytes) => (Number(bytes) >= 1e9 ? gb(bytes) : `${Math.round(Number(bytes) / 1e6).toLocaleString('en-GB')} MB`);
   const percent = (value) => (Number.isFinite(Number(value)) ? Math.round(Number(value)) : null);
   // A time said as a person reads it: 25 ms, 1.1 s, 16 s, 2 min 31 s.
   const duration = (milliseconds) => {
@@ -215,7 +217,20 @@
     bar.classList.toggle('is-cpu-high', Number(cpu.machine_percent) >= 85);
     bar.classList.toggle('is-memory-high', Number(memory.machine_percent) >= 90);
     bar.classList.toggle('is-disk-high', Number(disk.percent) >= 90);
+    // The users with a page open (a request in the last 2 minutes), of every process of the server.
+    const users = data.users && typeof data.users === 'object' ? data.users : null;
+    set('[data-status-value="users"]', users ? String(Number(users.count || 0)) : '–');
     if (!withServer) return;
+    if (users) {
+      const names = Array.isArray(users.users) ? users.users : [];
+      set('[data-status-detail="users"]', `${Number(users.count || 0)} with a page open`);
+      const note = panel.querySelector('[data-status-note="users"]');
+      if (note instanceof HTMLElement) {
+        // (Who they are is told to administrators only.)
+        note.textContent = names.join(' · ');
+        note.title = names.length ? `Most recent first: ${names.join(', ')}` : '';
+      }
+    }
     set('[data-status-server-summary]', `${cpu.cores || '–'} cores · ${gb(memory.total)} memory · ${gb(disk.total)} disk`);
     set('[data-status-detail="cpu"]', `${toolCpu ?? '–'}% tool · ${percent(cpu.machine_percent) ?? '–'}% server`);
     width(document.querySelector('[data-status-bar-tool="cpu"]'), cpu.tool_percent);
@@ -273,6 +288,54 @@
           const figure = document.createElement('span');
           figure.textContent = `${duration(item.mean_ms)} · ${item.count}×`;
           figure.title = `${item.count} requests, ${duration(item.mean_ms)} on average`;
+          row.append(name, figure);
+          return row;
+        }));
+      }
+    }
+    const cache = data.cache;
+    const cacheBlock = panel.querySelector('[data-status-cache]');
+    if (cacheBlock instanceof HTMLElement && cache && typeof cache === 'object') {
+      cacheBlock.hidden = false;
+      const answers = Number(cache.answers || 0);
+      const hitPercent = Number(cache.hit_percent);
+      const detail = panel.querySelector('[data-status-detail="cache"]');
+      if (detail instanceof HTMLElement) {
+        // How many answers came from a cache instead of being worked out again.
+        detail.textContent = answers ? `${Math.round(hitPercent)}% from cache` : 'not used yet';
+        detail.classList.toggle('is-good', Boolean(answers) && hitPercent >= 80);
+        detail.classList.toggle('is-slow', Boolean(answers) && hitPercent >= 50 && hitPercent < 80);
+        detail.classList.toggle('is-bad', Boolean(answers) && hitPercent < 50);
+      }
+      const count = (value) => Number(value || 0).toLocaleString('en-GB');
+      set('[data-status-note="cache"]', answers
+        ? `${count(cache.memory)} memory · ${count(cache.redis)} Redis${Number(cache.disk) ? ` · ${count(cache.disk)} disk` : ''} · ${count(cache.worked_out)} worked out`
+        : '');
+      set('[data-status-note="cache-saved"]', answers
+        ? `Saved ${duration(cache.saved_ms)} of work · spent ${duration(cache.spent_ms)}`
+        : '');
+      const redis = cache.redis || {};
+      const redisNote = Number(redis.used_bytes)
+        ? `Redis ${size(redis.used_bytes)}${Number(redis.max_bytes) ? ` of ${size(redis.max_bytes)}` : ''} · ${count(redis.keys)} keys${redis.hit_percent != null ? ` · ${Math.round(Number(redis.hit_percent))}% found` : ''}`
+        : '';
+      set('[data-status-note="cache-redis"]', redisNote);
+      panel.querySelectorAll('[data-status-note="cache-redis"]').forEach((node) => {
+        node.title = redisNote ? `${redisNote}: what Redis holds, and the share of the values asked for that it had since it started (${count(redis.hits)} found, ${count(redis.misses)} not found, ${count(redis.evicted_keys)} removed for room)` : '';
+      });
+      const top = Array.isArray(cache.top) ? cache.top : [];
+      const title = panel.querySelector('[data-status-cache-title]');
+      if (title instanceof HTMLElement) title.hidden = !top.length;
+      const list = panel.querySelector('[data-status-cache-top]');
+      if (list instanceof HTMLElement) {
+        list.replaceChildren(...top.map((item) => {
+          const row = document.createElement('li');
+          const name = document.createElement('b');
+          name.textContent = item.label || item.kind;
+          name.title = `${item.label || item.kind} (${item.kind})`;
+          const figure = document.createElement('span');
+          const given = Number(item.memory || 0) + Number(item.redis || 0) + Number(item.disk || 0);
+          figure.textContent = `${duration(item.saved_ms)} · ${given}×`;
+          figure.title = `${given} answers from the cache (${item.memory || 0} memory, ${item.redis || 0} Redis, ${item.disk || 0} disk) saved ${duration(item.saved_ms)}; ${item.worked_out || 0} worked out in ${duration(item.spent_ms)}`;
           row.append(name, figure);
           return row;
         }));

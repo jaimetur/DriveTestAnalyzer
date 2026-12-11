@@ -35,7 +35,7 @@ from typing import Any, Callable
 from src.modules.core import code_signature
 from src.modules.core.idle_work import give_way, idle_work
 from src.modules.reporting import pptx_compose as compose, report_structure
-from src.modules.core import workspace_cache
+from src.modules.core import cache_stats, shared_cache, workspace_cache
 from src.modules.cdr.cdr_auto_selection import (
     ALL_CAMPAIGNS, CAMPAIGN_PRESET_LABELS, campaign_presets, complete_campaign_cdrs, one_campaign, resolve_campaign_filter,
     sort_campaigns,
@@ -2262,6 +2262,16 @@ DOCUMENT_CACHE_VERSION = 7
 CHART_PICTURES_FILE = 'document-chart-pictures.pptx'
 # In the folder of a run: the preview of its report and what the viewer shows (report.json).
 RUN_REPORT_FOLDER = '.report'
+# What the section cache keeps is also kept in Redis, for every process of the server (ticket #244, phase 6): read from
+# Redis first, then from the folder (and put in Redis again), else made. A file larger than Redis takes stays in the
+# folder only. Kept in Redis as long as the folder keeps what nobody uses.
+REDIS_SECONDS = SECTION_CACHE_SECONDS
+# Their kinds in the counts of the caches (cache_stats).
+SECTION_CACHE_KIND = 'report:section'
+DOCUMENT_CACHE_KIND = 'report:document'
+WORD_CACHE_KIND = 'report:word'
+PREVIEW_CACHE_KIND = 'report:preview'
+CHART_PICTURES_CACHE_KIND = 'report:chart-pictures'
 _section_locks: dict[str, Lock] = {}
 _section_locks_guard = Lock()
 
@@ -2352,41 +2362,142 @@ def _section_lock(key: str) -> Lock:
         return _section_locks.setdefault(key, Lock())
 
 
+def _redis_name(root: Path, kind: str, key: str) -> str:
+    """The name in Redis of what the section cache ``root`` keeps under ``key`` (each workspace its own names)."""
+    import hashlib
+    folder = hashlib.sha1(str(Path(root).resolve()).encode('utf-8')).hexdigest()[:20]
+    return f'report:{folder}:{kind}:{key}'
+
+
+def _redis_entry(name: str) -> tuple[dict[str, Any] | None, dict[str, bytes] | None]:
+    """What Redis keeps under ``name``: its description (what the folder writes of it, ``data``, and the time it took to
+    make, ``ms``) and its files, as the folder holds them; the files are None when Redis lacks any of them (one larger
+    than Redis takes, or one Redis forgot)."""
+    kept = shared_cache.get_json(name)
+    if not isinstance(kept, dict):
+        return None, None
+    if not kept.get('whole'):
+        return kept, None
+    files = {}
+    for file_name in kept.get('files') or []:
+        content = shared_cache.get_bytes(f'{name}:{file_name}')
+        if content is None:
+            return kept, None
+        files[str(file_name)] = content
+    return kept, files
+
+
+def _keep_in_redis(name: str, description: dict[str, Any], files: dict[str, bytes]) -> None:
+    """Keep files in Redis, the same bytes the folder holds, then their description, which says whether every file is
+    there: one larger than Redis takes leaves them in the folder only (the description still keeps the time they took
+    to make, counted when the folder gives them)."""
+    if not shared_cache.available():
+        return
+    whole = all(len(content) <= shared_cache.MAX_BYTES for content in files.values())
+    for file_name, content in files.items() if whole else ():
+        if not shared_cache.set_bytes(f'{name}:{file_name}', content, REDIS_SECONDS):
+            whole = False
+            break
+    shared_cache.set_json(name, {**description, 'files': sorted(files) if whole else [], 'whole': whole}, REDIS_SECONDS)
+
+
+def _forget_in_redis(root: Path, key: str, *kinds: str) -> None:
+    """Forget what Redis keeps of ``key`` for each of ``kinds``: its description and its files."""
+    if not shared_cache.available():
+        return
+    names = []
+    for kind in kinds:
+        name = _redis_name(root, kind, key)
+        kept = shared_cache.get_json(name)
+        files = (kept.get('files') or []) if isinstance(kept, dict) else []
+        names += [name, *(f'{name}:{file_name}' for file_name in files)]
+    shared_cache.delete(*names)
+
+
+def _milliseconds(kept: dict[str, Any] | None, field: str = 'ms') -> float:
+    """The time something kept in Redis took to make (0 when not known)."""
+    try:
+        return float((kept or {}).get(field) or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _restore(meta: Path, write: Callable[[], None]) -> None:
+    """After an answer from Redis: what the folder keeps of it is used now (kept for another SECTION_CACHE_DAYS), or
+    written again when the folder lacks it (``write``), so the folder goes on as if it had given the answer."""
+    try:
+        if meta.is_file():
+            os.utime(meta)
+        else:
+            write()
+    except OSError:  # (The folder is a copy: the answer is given without it.)
+        pass
+
+
 def _cached_section(root: Path, key: str) -> SectionDeck | None:
     folder = root / key
     meta = folder / 'section.json'
-    if not meta.is_file() or time.time() - meta.stat().st_mtime > SECTION_CACHE_SECONDS:
-        return None
-    try:
-        data = json.loads(meta.read_text(encoding='utf-8'))
-        decks = [(entry['item'], (folder / entry['file']).read_bytes()) for entry in data['decks']]
-        # (Used now: kept for another SECTION_CACHE_DAYS.)
-        os.utime(meta)
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
-    # Generated by code that changed since (or kept before the code was recorded): generated again.
-    if not code_signature.matches(data.get('code')):
-        return None
+    name = _redis_name(root, 'section', key)
+    # From Redis first (every process of the server); the folder gets it back when it lacks it.
+    kept, files = _redis_entry(name)
+    data = decks = None
+    if files is not None:
+        try:
+            data = kept['data']
+            decks = [(entry['item'], files[entry['file']]) for entry in data['decks']]
+            if not code_signature.matches(data.get('code')):
+                data = decks = None
+        except (KeyError, TypeError, AttributeError):
+            data = decks = None
+    source = 'redis'
+    if decks is not None:
+        _restore(meta, lambda: _write_section(folder, data, files))
+    else:
+        source = 'disk'
+        if not meta.is_file() or time.time() - meta.stat().st_mtime > SECTION_CACHE_SECONDS:
+            return None
+        try:
+            data = json.loads(meta.read_text(encoding='utf-8'))
+            files = {entry['file']: (folder / entry['file']).read_bytes() for entry in data['decks']}
+            decks = [(entry['item'], files[entry['file']]) for entry in data['decks']]
+            # (Used now: kept for another SECTION_CACHE_DAYS.)
+            os.utime(meta)
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        # Generated by code that changed since (or kept before the code was recorded): generated again.
+        if not code_signature.matches(data.get('code')):
+            return None
+        _keep_in_redis(name, {'data': data, 'ms': _milliseconds(kept)}, files)
     deck = SectionDeck(data['key'], '', list(data.get('lines') or []), decks=decks, order=list(data.get('order') or []),
                        item_titles=dict(data.get('item_titles') or {}))
     deck.generated_at = str(data.get('generated_at') or '')
+    cache_stats.record(SECTION_CACHE_KIND, source, _milliseconds(kept))
     return deck
 
 
-def _store_section(root: Path, key: str, deck: SectionDeck, code: dict[str, str] | None = None) -> None:
-    """Keep a generated section, with the code that generated it (code_signature)."""
-    folder = root / key
+def _write_section(folder: Path, data: dict[str, Any], files: dict[str, bytes]) -> None:
+    """Write a section kept in the folder: the files of its decks, then its description (section.json)."""
     folder.mkdir(parents=True, exist_ok=True)
-    entries = []
-    for index, (item, content) in enumerate(deck.decks):
-        (folder / f'deck-{index}.pptx').write_bytes(content)
-        entries.append({'item': item, 'file': f'deck-{index}.pptx'})
+    for file_name, content in files.items():
+        (folder / file_name).write_bytes(content)
     temporary = folder / 'section.json.tmp'
-    deck.generated_at = datetime.now().isoformat(timespec='seconds')
-    temporary.write_text(json.dumps({'key': deck.key, 'lines': deck.lines, 'order': deck.order, 'item_titles': deck.item_titles,
-                                     'decks': entries, 'generated_at': deck.generated_at, 'code': code}),
-                         encoding='utf-8')
+    temporary.write_text(json.dumps(data), encoding='utf-8')
     temporary.replace(folder / 'section.json')
+
+
+def _store_section(root: Path, key: str, deck: SectionDeck, code: dict[str, str] | None = None,
+                   milliseconds: float = 0.0) -> None:
+    """Keep a generated section, with the code that generated it (code_signature), in the folder and in Redis, with the
+    time it took to generate (what each export that reuses it saves)."""
+    files, entries = {}, []
+    for index, (item, content) in enumerate(deck.decks):
+        files[f'deck-{index}.pptx'] = content
+        entries.append({'item': item, 'file': f'deck-{index}.pptx'})
+    deck.generated_at = datetime.now().isoformat(timespec='seconds')
+    data = {'key': deck.key, 'lines': deck.lines, 'order': deck.order, 'item_titles': deck.item_titles,
+            'decks': entries, 'generated_at': deck.generated_at, 'code': code}
+    _write_section(root / key, data, files)
+    _keep_in_redis(_redis_name(root, 'section', key), {'data': data, 'ms': round(float(milliseconds), 1)}, files)
 
 
 def section_cache_root(repository: Any) -> Path:
@@ -2395,7 +2506,7 @@ def section_cache_root(repository: Any) -> Path:
 
 
 def forget_old_sections(root: Path) -> None:
-    """Generated sections and composed documents unused for SECTION_CACHE_DAYS are deleted."""
+    """Generated sections and composed documents unused for SECTION_CACHE_DAYS are deleted (and forgotten in Redis)."""
     if not root.is_dir():
         return
     limit = time.time() - SECTION_CACHE_SECONDS
@@ -2405,10 +2516,13 @@ def forget_old_sections(root: Path) -> None:
                 meta = document / 'document.json'
                 if document.is_dir() and (not meta.is_file() or meta.stat().st_mtime < limit):
                     shutil.rmtree(document, ignore_errors=True)
+                    _forget_in_redis(root, document.name, 'document', 'chart-pictures',
+                                     *(f'preview-{suffix}' for suffix in FORMAT_SUFFIXES.values()))
             continue
         meta = folder / 'section.json'
         if folder.is_dir() and (not meta.is_file() or meta.stat().st_mtime < limit):
             shutil.rmtree(folder, ignore_errors=True)
+            _forget_in_redis(root, folder.name, 'section')
 
 
 def document_key(template: Path, title: str, subtitle: str, filters: list[str], decks: list[SectionDeck],
@@ -2433,33 +2547,80 @@ def document_folder(root: Path, key: str) -> Path:
     return root / DOCUMENT_CACHE_FOLDER / key
 
 
+def _word_kept(data: dict[str, Any]) -> bool:
+    """Whether a composed document kept has its Word pages, packed by the code running now."""
+    return isinstance(data.get('word_navigation'), list) and code_signature.matches(data.get('word_code'))
+
+
+def _document_of(data: dict[str, Any], powerpoint: bytes, word: bytes | None) -> dict[str, Any] | None:
+    """A composed document as kept (``word`` only when _word_kept), None when composed by code that changed since."""
+    document = {'powerpoint': powerpoint, 'outline': list(data['outline']), 'navigation': list(data['navigation']),
+                'covers': list(data.get('covers') or []), 'generated_at': str(data.get('generated_at') or ''),
+                'word': None, 'word_navigation': None}
+    # Composed by code that changed since: composed again (and the Word pages packed by changed code, packed again).
+    if not code_signature.matches(data.get('code')):
+        return None
+    if word is not None:
+        document['word'] = word
+        document['word_navigation'] = data['word_navigation']
+    return document
+
+
 def _cached_document(root: Path, key: str) -> dict[str, Any] | None:
-    """The composed document kept for ``key``: its PowerPoint and outline, and the packed Word when it has one."""
+    """The composed document kept for ``key``: its PowerPoint and outline, and the packed Word when it has one (with
+    where it was found, ``source``, and the time each took to make, ``milliseconds`` and ``word_milliseconds``)."""
     folder = document_folder(root, key)
     meta = folder / 'document.json'
-    if not meta.is_file() or time.time() - meta.stat().st_mtime > SECTION_CACHE_SECONDS:
-        return None
-    try:
-        data = json.loads(meta.read_text(encoding='utf-8'))
-        os.utime(meta)
-        document = {'powerpoint': (folder / 'document.pptx').read_bytes(), 'outline': list(data['outline']),
-                    'navigation': list(data['navigation']), 'covers': list(data.get('covers') or []),
-                    'generated_at': str(data.get('generated_at') or ''), 'word': None, 'word_navigation': None}
-        # Composed by code that changed since: composed again (and the Word pages packed by changed code, packed again).
-        if not code_signature.matches(data.get('code')):
+    name = _redis_name(root, 'document', key)
+    # From Redis first (every process of the server); the folder gets it back when it lacks it.
+    kept, files = _redis_entry(name)
+    document = None
+    if files is not None:
+        try:
+            data = kept['data']
+            document = _document_of(data, files['document.pptx'], files.get('document.docx') if _word_kept(data) else None)
+        except (KeyError, TypeError, ValueError, AttributeError):
+            document = None
+    source = 'redis'
+    if document is not None:
+        _restore(meta, lambda: _write_document(folder, data, files))
+    else:
+        source = 'disk'
+        if not meta.is_file() or time.time() - meta.stat().st_mtime > SECTION_CACHE_SECONDS:
             return None
-        if (folder / 'document.docx').is_file() and isinstance(data.get('word_navigation'), list) \
-                and code_signature.matches(data.get('word_code')):
-            document['word'] = (folder / 'document.docx').read_bytes()
-            document['word_navigation'] = data['word_navigation']
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
+        try:
+            data = json.loads(meta.read_text(encoding='utf-8'))
+            os.utime(meta)
+            files = {'document.pptx': (folder / 'document.pptx').read_bytes()}
+            if (folder / 'document.docx').is_file() and _word_kept(data):
+                files['document.docx'] = (folder / 'document.docx').read_bytes()
+            document = _document_of(data, files['document.pptx'], files.get('document.docx'))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return None
+        if document is None:
+            return None
+        _keep_in_redis(name, {'data': data, 'ms': _milliseconds(kept), 'word_ms': _milliseconds(kept, 'word_ms')}, files)
+    document.update(source=source, milliseconds=_milliseconds(kept), word_milliseconds=_milliseconds(kept, 'word_ms'))
+    cache_stats.record(DOCUMENT_CACHE_KIND, source, document['milliseconds'])
     return document
+
+
+def _write_document(folder: Path, data: dict[str, Any], files: dict[str, bytes]) -> None:
+    """Write a composed document kept in the folder: its PowerPoint (and Word), then its description (document.json)."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for file_name, content in files.items():
+        (folder / file_name).write_bytes(content)
+    temporary = folder / 'document.json.tmp'
+    temporary.write_text(json.dumps(data, default=str), encoding='utf-8')
+    temporary.replace(folder / 'document.json')
 
 
 def _store_document(root: Path, key: str, powerpoint: bytes, outline: list[dict[str, Any]], navigation: list[dict[str, Any]],
                     covers: list[Any], word: bytes | None = None, word_navigation: list[dict[str, Any]] | None = None, *,
-                    code: dict[str, str] | None = None, word_code: dict[str, str] | None = None) -> None:
+                    code: dict[str, str] | None = None, word_code: dict[str, str] | None = None,
+                    milliseconds: float = 0.0, word_milliseconds: float = 0.0) -> None:
+    """Keep a composed document (and its Word pages, once packed) in the folder and in Redis, with the time it took to
+    compose (``milliseconds``) and to pack (``word_milliseconds``)."""
     folder = document_folder(root, key)
     folder.mkdir(parents=True, exist_ok=True)
     meta = folder / 'document.json'
@@ -2479,6 +2640,17 @@ def _store_document(root: Path, key: str, powerpoint: bytes, outline: list[dict[
     temporary = folder / 'document.json.tmp'
     temporary.write_text(json.dumps(data, default=str), encoding='utf-8')
     temporary.replace(meta)
+    if shared_cache.available():
+        # (In Redis with the Word pages the folder keeps, also when only the PowerPoint is composed again.)
+        files = {'document.pptx': powerpoint}
+        try:
+            if word is not None or (folder / 'document.docx').is_file():
+                files['document.docx'] = word if word is not None else (folder / 'document.docx').read_bytes()
+        except OSError:
+            pass
+        _keep_in_redis(_redis_name(root, 'document', key),
+                       {'data': data, 'ms': round(float(milliseconds), 1), 'word_ms': round(float(word_milliseconds), 1)},
+                       files)
 
 
 def cached_preview(root: Path | None, key: str | None, suffix: str) -> tuple[bytes | None, list[bytes]] | None:
@@ -2486,24 +2658,60 @@ def cached_preview(root: Path | None, key: str | None, suffix: str) -> tuple[byt
     if root is None or key is None:
         return None
     folder = document_folder(root, key)
+    name = _redis_name(root, f'preview-{suffix}', key)
+    # From Redis first (every process of the server); the folder of the document gets it back when it lacks it.
+    kept, files = _redis_entry(name)
+    if files is not None:
+        try:
+            pdf = files.get(f'preview-{suffix}.pdf')
+            pages = [files[page] for page in kept['data']['pages']]
+        except (KeyError, TypeError):
+            files = None
+    if files is not None:
+        if folder.is_dir() and not (folder / f'preview-{suffix}.pdf').is_file() \
+                and not any(folder.glob(f'preview-{suffix}-*.png')):
+            try:
+                _write_preview(folder, suffix, pdf, pages)
+            except OSError:  # (The folder is a copy: the preview is given without it.)
+                pass
+        cache_stats.record(PREVIEW_CACHE_KIND, 'redis', _milliseconds(kept))
+        return pdf, pages
     pages = sorted(folder.glob(f'preview-{suffix}-*.png'), key=lambda path: int(path.stem.rsplit('-', 1)[1]))
     pdf = folder / f'preview-{suffix}.pdf'
     if not pages and not pdf.is_file():
         return None
     try:
-        return (pdf.read_bytes() if pdf.is_file() else None), [page.read_bytes() for page in pages]
+        files = {page.name: page.read_bytes() for page in pages}
+        if pdf.is_file():
+            files[pdf.name] = pdf.read_bytes()
     except OSError:
         return None
+    _keep_in_redis(name, {'data': {'pages': [page.name for page in pages]}, 'ms': _milliseconds(kept)}, files)
+    cache_stats.record(PREVIEW_CACHE_KIND, 'disk', _milliseconds(kept))
+    return files.get(pdf.name), [files[page.name] for page in pages]
 
 
-def store_preview(root: Path | None, key: str | None, suffix: str, pdf: bytes | None, pages: list[bytes]) -> None:
-    if root is None or key is None or not document_folder(root, key).is_dir():
-        return
-    folder = document_folder(root, key)
+def _write_preview(folder: Path, suffix: str, pdf: bytes | None, pages: list[bytes]) -> None:
     if pdf:
         (folder / f'preview-{suffix}.pdf').write_bytes(pdf)
     for index, image in enumerate(pages):
         (folder / f'preview-{suffix}-{index}.png').write_bytes(image)
+
+
+def store_preview(root: Path | None, key: str | None, suffix: str, pdf: bytes | None, pages: list[bytes],
+                  milliseconds: float = 0.0) -> None:
+    """Keep the preview of a composed document with it, in the folder and in Redis, with the time it took to render."""
+    if root is None or key is None or not document_folder(root, key).is_dir():
+        return
+    folder = document_folder(root, key)
+    _write_preview(folder, suffix, pdf, pages)
+    if pdf or pages:
+        files = {f'preview-{suffix}-{index}.png': image for index, image in enumerate(pages)}
+        if pdf:
+            files[f'preview-{suffix}.pdf'] = pdf
+        _keep_in_redis(_redis_name(root, f'preview-{suffix}', key),
+                       {'data': {'pages': [f'preview-{suffix}-{index}.png' for index in range(len(pages))]},
+                        'ms': round(float(milliseconds), 1)}, files)
 
 
 def template_path() -> Path:
@@ -2612,10 +2820,11 @@ def build_report(core: Any, repository: Any, user: Any, definition: dict[str, An
                     report(f"Using {titles[section['key']]}{' · ' + label if label else ''} generated at "
                            f"{deck.generated_at.replace('T', ' ')[:16]}")
                 else:
-                    with code_signature.recording() as recorded:
+                    with cache_stats.Timer() as timer, code_signature.recording() as recorded:
                         deck = getattr(generator, section['key'])(run_section)
                     if key:
-                        _store_section(cache_root, key, deck, recorded.signature())
+                        cache_stats.record(SECTION_CACHE_KIND, 'worked_out', timer.milliseconds)
+                        _store_section(cache_root, key, deck, recorded.signature(), timer.milliseconds)
             # (The composed document is that of these sections as generated: a section generated again composes it again.)
             return deck, (f'{key}@{deck.generated_at}' if key else None)
 
@@ -2669,14 +2878,17 @@ def build_report(core: Any, repository: Any, user: Any, definition: dict[str, An
         stamp = document['generated_at'].replace('T', ' ')[:16]
         progress(86, f'Using the PowerPoint composed at {stamp}')
         powerpoint, outline, covers = document['powerpoint'], document['outline'], document['covers']
+        composing_ms = document['milliseconds']
     else:
         progress(86, 'Composing the PowerPoint')
-        with code_signature.recording() as composed:
+        with cache_stats.Timer() as composing, code_signature.recording() as composed:
             powerpoint, outline, covers = compose_powerpoint(template, title, definition['subtitle'], filters, decks, titles,
                                                              datetime.now().strftime('Generated %Y-%m-%d %H:%M'))
+        composing_ms = composing.milliseconds
         if key:
+            cache_stats.record(DOCUMENT_CACHE_KIND, 'worked_out', composing_ms)
             _store_document(cache_root, key, powerpoint, outline, powerpoint_navigation(outline, titles), covers,
-                            code=composed.signature())
+                            code=composed.signature(), milliseconds=composing_ms)
     if on_powerpoint is not None:
         # The PowerPoint is ready (for example to render its preview while the Word pages are packed).
         on_powerpoint(powerpoint, key, document is not None)
@@ -2687,9 +2899,10 @@ def build_report(core: Any, repository: Any, user: Any, definition: dict[str, An
         if document is not None and document['word'] is not None:
             progress(90, f'Using the Word pages packed at {stamp}')
             word, navigation = document['word'], document['word_navigation']
+            cache_stats.record(WORD_CACHE_KIND, document['source'], document['word_milliseconds'])
         else:
             progress(90, 'Packing the Word pages')
-            with code_signature.recording() as packing:
+            with cache_stats.Timer() as packing_time, code_signature.recording() as packing:
                 packed = compose_word(template, powerpoint, decks, covers, theme=definition.get('theme'))
             # Without LibreOffice the Word document has one page per slide: the document composed is still reused.
             reused_document = reused_document and packed is None
@@ -2700,8 +2913,10 @@ def build_report(core: Any, repository: Any, user: Any, definition: dict[str, An
             else:
                 word, navigation = packed
                 if key:
+                    cache_stats.record(WORD_CACHE_KIND, 'worked_out', packing_time.milliseconds)
                     _store_document(cache_root, key, powerpoint, outline, powerpoint_navigation(outline, titles), covers,
-                                    word, navigation, word_code=packing.signature())
+                                    word, navigation, word_code=packing.signature(), milliseconds=composing_ms,
+                                    word_milliseconds=packing_time.milliseconds)
     if definition['chart_pictures']:
         powerpoint = _with_chart_pictures(powerpoint, cache_root, key, document is not None, progress, warnings)
     return BuildResult(powerpoint, word, warnings, outline, navigation, slides_navigation, reused, document_key=key,
@@ -2716,16 +2931,35 @@ def _with_chart_pictures(powerpoint: bytes, cache_root: Path | None, key: str | 
     from src.modules.reporting.chart_pictures import add_chart_pictures
 
     kept = document_folder(cache_root, key) / CHART_PICTURES_FILE if cache_root is not None and key else None
-    if kept is not None and reused and kept.is_file():
-        progress(92, 'Using the charts drawn for the iPhone preview')
-        return kept.read_bytes()
+    name = _redis_name(cache_root, 'chart-pictures', key) if kept is not None else None
+    if kept is not None and reused:
+        # From Redis first (every process of the server); the folder of the document gets them back when it lacks them.
+        held, files = _redis_entry(name)
+        content, source = (files or {}).get(CHART_PICTURES_FILE), 'redis'
+        if content is not None:
+            if kept.parent.is_dir() and not kept.is_file():
+                try:
+                    kept.write_bytes(content)
+                except OSError:  # (The folder is a copy: the pictures are given without it.)
+                    pass
+        elif kept.is_file():
+            content, source = kept.read_bytes(), 'disk'
+            _keep_in_redis(name, {'ms': _milliseconds(held)}, {CHART_PICTURES_FILE: content})
+        if content is not None:
+            cache_stats.record(CHART_PICTURES_CACHE_KIND, source, _milliseconds(held))
+            progress(92, 'Using the charts drawn for the iPhone preview')
+            return content
     progress(92, 'Looking for the charts the iPhone preview draws wrongly')
-    content, drawn, needed = add_chart_pictures(powerpoint, lambda message: progress(92, message))
+    with cache_stats.Timer() as timer:
+        content, drawn, needed = add_chart_pictures(powerpoint, lambda message: progress(92, message))
     if needed and not drawn:
         warnings.append('LibreOffice is not available: the charts have no pictures for the iPhone preview.')
         return powerpoint
+    if kept is not None:
+        cache_stats.record(CHART_PICTURES_CACHE_KIND, 'worked_out', timer.milliseconds)
     if kept is not None and kept.parent.is_dir():
         kept.write_bytes(content)
+        _keep_in_redis(name, {'ms': round(timer.milliseconds, 1)}, {CHART_PICTURES_FILE: content})
     return content
 
 
@@ -3065,9 +3299,12 @@ def _register_reporting_artifact(core: Any) -> None:
             kept = cached_preview(cache_root, key, suffix) if reused else None
             if kept is not None:
                 return kept
-            pdf = document_pdf(content, suffix)
-            pages = pdf_page_images(pdf, PREVIEW_DPI[suffix]) if pdf else []
-            store_preview(cache_root, key, suffix, pdf, pages)
+            with cache_stats.Timer() as timer:
+                pdf = document_pdf(content, suffix)
+                pages = pdf_page_images(pdf, PREVIEW_DPI[suffix]) if pdf else []
+            if key is not None:
+                cache_stats.record(PREVIEW_CACHE_KIND, 'worked_out', timer.milliseconds)
+            store_preview(cache_root, key, suffix, pdf, pages, timer.milliseconds)
             return pdf, pages
 
         for position, favourite in enumerate(favourites):

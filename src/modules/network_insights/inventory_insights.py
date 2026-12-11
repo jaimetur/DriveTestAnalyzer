@@ -11,6 +11,7 @@ import hashlib
 import json
 import math
 import re
+import time
 from collections import OrderedDict
 from pathlib import Path
 from threading import Lock
@@ -24,7 +25,8 @@ from src.modules.network.network_inventory import (
     INVENTORY_CELLS_TABLE, INVENTORY_CELLS_VERSION, NETWORK_FAMILY_LABELS, dataset_revision, inventory_datasets, list_inventory_snapshots,
 )
 from src.modules.network.serving_cells import serving_families
-from src.modules.core import workspace_cache
+from src.modules.core import cache_stats, workspace_cache
+from src.modules.network_insights import insights_cache
 
 # Inventory band labels (LTE800, NR3400…) to their 3GPP band and downlink frequency.
 INVENTORY_BANDS: dict[str, tuple[str, int]] = {
@@ -59,6 +61,9 @@ NR_LEG_METHODS = {'anchor_site': 'On the anchor site', 'only_candidate': 'Only c
 RANK_COLOURS = ('#F08A24', '#F2C230', '#8BC34A', '#2E8B57')
 _cell_cache: OrderedDict[tuple, pd.DataFrame] = OrderedDict()
 _cell_cache_lock = Lock()
+# The milliseconds the cells of each selection kept took to read (what each answer from memory saves, cache_stats).
+_cell_milliseconds: dict[tuple, float] = {}
+insights_cache.in_memory(_cell_cache, _cell_milliseconds)
 # The derived cells kept on disk per snapshot: bump when the derived columns change.
 CELLS_CACHE_VERSION = 1
 
@@ -217,21 +222,30 @@ def _dataset_cells(repository: Any, dataset_id: int, revision: Any) -> pd.DataFr
     stored = folder / f'cells-{int(dataset_id)}-{key}.pkl'
     if stored.is_file():
         try:
-            return pd.read_pickle(stored)
+            cells = pd.read_pickle(stored)
         except Exception:  # A damaged file is built again.
             stored.unlink(missing_ok=True)
+        else:
+            cache_stats.record(insights_cache.SNAPSHOT_CELLS, 'disk', insights_cache.build_time(folder, stored.name))
+            return cells
+    started = time.perf_counter()
     with repository.connection() as connection:
         cells = pd.read_sql_query(f"SELECT {', '.join(CELL_FIELDS)} FROM {INVENTORY_CELLS_TABLE} WHERE dataset_id = ?",
                                   connection, params=[int(dataset_id)])
     cells = _derive_cells(cells)
+    milliseconds = (time.perf_counter() - started) * 1000
+    cache_stats.record(insights_cache.SNAPSHOT_CELLS, 'worked_out', milliseconds)
     temporary = folder / f'.{stored.name}.{uuid4().hex}.tmp'
     try:
         cells.to_pickle(temporary)
         temporary.replace(stored)
+        # (A pickle: only the time it took to read goes to Redis.)
+        insights_cache.keep(folder, stored.name, milliseconds)
         # Older revisions of the same snapshot are of no further use.
-        for stale in folder.glob(f'cells-{int(dataset_id)}-*.pkl'):
-            if stale != stored:
-                stale.unlink(missing_ok=True)
+        stale_files = [stale for stale in folder.glob(f'cells-{int(dataset_id)}-*.pkl') if stale != stored]
+        for stale in stale_files:
+            stale.unlink(missing_ok=True)
+        insights_cache.forget(folder, [stale.name for stale in stale_files])
     except OSError:
         temporary.unlink(missing_ok=True)
     return cells
@@ -248,23 +262,35 @@ def load_cells(repository: Any, selection: dict[str, int]) -> pd.DataFrame:
         cached = _cell_cache.get(key)
         if cached is not None:
             _cell_cache.move_to_end(key)
-            return cached
+            milliseconds = _cell_milliseconds.get(key, 0.0)
+    if cached is not None:
+        cache_stats.record(insights_cache.CELLS, 'memory', milliseconds)
+        return cached
+    started = time.perf_counter()
     # The cells of deleted inventories are of no further use (each large inventory takes up to a few hundred MB).
-    for stale in _cells_cache_folder(repository).glob('cells-*.pkl'):
+    folder = _cells_cache_folder(repository)
+    deleted = []
+    for stale in folder.glob('cells-*.pkl'):
         dataset_id = stale.name.split('-')[1]
         if dataset_id.isdigit() and int(dataset_id) not in revisions:
             stale.unlink(missing_ok=True)
+            deleted.append(stale.name)
+    insights_cache.forget(folder, deleted)
     parts = []
     for dataset_id in sorted(set(selection.values())):
         families = {family for family, chosen in selection.items() if chosen == dataset_id}
         dataset = _dataset_cells(repository, dataset_id, revisions.get(dataset_id, ''))
         parts.append(dataset.loc[dataset['network_family'].isin(families)])
     cells = pd.concat(parts, ignore_index=True) if len(parts) > 1 else parts[0].reset_index(drop=True)
+    milliseconds = (time.perf_counter() - started) * 1000
+    cache_stats.record(insights_cache.CELLS, 'worked_out', milliseconds)
     with _cell_cache_lock:
         _cell_cache[key] = cells
+        _cell_milliseconds[key] = milliseconds
         # The snapshots are read back from disk in a fraction of a second: a couple in memory are enough.
         while len(_cell_cache) > 2:
-            _cell_cache.popitem(last=False)
+            dropped, _cells = _cell_cache.popitem(last=False)
+            _cell_milliseconds.pop(dropped, None)
     return cells
 
 

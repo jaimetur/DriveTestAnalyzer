@@ -1,5 +1,5 @@
-"""Ticket #246: the status bar of the header, with the background tasks and, for administrators, the CPU, memory and disk
-the tool uses, and the panel it opens."""
+"""Ticket #246: the status bar of the header, with the background tasks and, for every user, the users with a page open
+and the CPU, memory and disk the tool uses, and the panel it opens."""
 from pathlib import Path
 
 import src.DriveTestAnalyzer as core
@@ -41,14 +41,21 @@ def test_administrators_see_the_figures_of_the_server(client):
     assert page.count('id="background-task-panels"') == 1
 
 
-def test_other_users_see_only_their_tasks(client):
+def test_every_user_sees_the_figures_of_the_server_and_how_many_users_not_who(client):
     core.repository.create_user('field246', 'field123', 'user-viewer')
     login(client, 'field246', 'field123')
-    assert client.get('/api/server-status').json() == {'visible': False}
-
     page = client.get('/workspace').text
+    figures = client.get('/api/server-status').json()
+    assert figures['visible'] is True and figures['cpu']['cores'] >= 1 and figures['memory']['total'] > 0
+    assert figures['users']['count'] >= 1 and figures['users']['users'] == []
+    assert 'requests' in client.get('/api/server-status?requests=1').json()
     assert 'class="status-bar"' in page and 'data-status-value="running"' in page and 'id="status-panel"' in page
-    assert 'data-status-value="cpu"' not in page and 'data-status-server' not in page and 'has-server' not in page
+    for marker in ('data-status-value="users"', 'data-status-value="cpu"', 'data-status-server', 'has-server'):
+        assert marker in page, marker
+    # Administrators see who they are.
+    login(client)
+    client.get('/workspace')
+    assert {'field246', 'super'} <= set(client.get('/api/server-status').json()['users']['users'])
 
 
 def test_the_page_tells_the_bar_how_many_tasks_run_and_wait():

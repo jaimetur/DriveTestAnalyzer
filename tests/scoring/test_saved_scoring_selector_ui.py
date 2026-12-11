@@ -336,6 +336,8 @@ const selectedGapLayout = () => 'end';
 const selectedEnvironment = 'all';
 const showGapValues = () => false;
 const gapKpiOrder = 'all';
+// (The choices of the insight sections of the page: the Campaign Comparison split goes with the PPT export.)
+const insightSelections = new Map();
 let selectionUnmatched = false;
 ''' + _function_source(script, 'setExportLinks') + r'''
 setExportLinks('21', false);

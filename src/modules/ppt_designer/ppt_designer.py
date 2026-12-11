@@ -28,6 +28,7 @@ from uuid import uuid4
 import pandas as pd
 from src.modules.cdr.column_names import campaign_sort_key, column_identity, compact_campaign_value, sort_vendor_values, vendor_filter_column, vendor_filter_value, vendor_filter_values, vendor_match_values
 from src.modules.ppt_designer import ppt_design_cache
+from src.modules.core import cache_stats
 from src.modules.core.app_event_details import changed_values
 from src.modules.reporting import report_structure
 from src.modules.core.deletion_rights import (
@@ -929,6 +930,8 @@ class Snapshot:
     # The values of each filter field in the selection (as read, before the value maps): the Designer lays out the
     # dynamic grids of a slide set it previews on this same selection.
     options: dict[str, list] = field(default_factory=dict)
+    # The time its preparation took to work out (0 for one restored from the cache), kept with it (ppt_design_cache).
+    built_milliseconds: float = 0.0
 
 
 # The columns a chart of a template row reads (shared by the Designer and Chart Builder).
@@ -6215,9 +6218,16 @@ def install_design_routes(core):
             if callable(progress):
                 progress(percent, detail)
 
-        with cdr_stage.remembered_inclusion():
-            return _build_preview(definition, user, workspace=workspace, cancelled=cancelled, report=report,
-                                  ensure_not_cancelled=ensure_not_cancelled)
+        with cdr_stage.remembered_inclusion(), cache_stats.Timer() as timer:
+            preview = _build_preview(definition, user, workspace=workspace, cancelled=cancelled, report=report,
+                                     ensure_not_cancelled=ensure_not_cancelled)
+        # A preparation worked out (counted by cache_stats), and the time it took, kept with it when it is kept.
+        cache_stats.record(ppt_design_cache.PREPARATION_KIND, 'worked_out', timer.milliseconds)
+        with lock:
+            built = snapshots.get(str(preview.get('token') or ''))
+            if built is not None:
+                built.built_milliseconds = timer.milliseconds
+        return preview
 
     def _build_preview(definition, user, *, workspace, cancelled, report, ensure_not_cancelled):
         workspace = workspace or workspace_key()
@@ -6320,11 +6330,13 @@ def install_design_routes(core):
     # format, the mappings, the renderer).
     def stored_preview_manifest(workspace: str, key: str, design_id: str) -> dict | None:
         """The preparation kept under ``key``, in memory or else in the cache folder (then kept in memory too)."""
+        path = ppt_design_cache.preparation_path(workspace, design_id, key.rsplit(':', 1)[-1])
         with lock:
             manifest = preview_manifests.get(key)
         if manifest is not None:
+            cache_stats.record(ppt_design_cache.PREPARATION_KIND, 'memory', ppt_design_cache.built_milliseconds(path))
             return manifest
-        manifest = ppt_design_cache.read(ppt_design_cache.preparation_path(workspace, design_id, key.rsplit(':', 1)[-1]))
+        manifest = ppt_design_cache.read(path)
         if not isinstance(manifest, dict):
             return None
         with lock:
@@ -6343,8 +6355,9 @@ def install_design_routes(core):
                 canvas_models.popitem(last=False)
         return payload
 
-    def store_chart_model(workspace: str, model_key: str, payload: dict) -> None:
-        ppt_design_cache.write(ppt_design_cache.chart_path(workspace, model_key.rsplit(':', 1)[-1]), payload)
+    def store_chart_model(workspace: str, model_key: str, payload: dict, milliseconds: float) -> None:
+        ppt_design_cache.write(ppt_design_cache.chart_path(workspace, model_key.rsplit(':', 1)[-1]), payload,
+                               milliseconds)
 
     def forget_stored_chart_model(workspace: str, model_key: str) -> None:
         ppt_design_cache.forget(ppt_design_cache.chart_path(workspace, model_key.rsplit(':', 1)[-1]))
@@ -6388,12 +6401,14 @@ def install_design_routes(core):
                 'selection_key': snapshot.selection_key,
                 'payload': snapshot.payload,
             }
+            built_milliseconds = snapshot.built_milliseconds
         key = preview_manifest_key(workspace, design_id, fingerprint)
         with lock:
             preview_manifests[key] = manifest
             while len(preview_manifests) > DESIGN_PREVIEW_MANIFESTS_KEPT:
                 preview_manifests.popitem(last=False)
-        ppt_design_cache.write(ppt_design_cache.preparation_path(workspace, design_id, key.rsplit(':', 1)[-1]), manifest)
+        ppt_design_cache.write(ppt_design_cache.preparation_path(workspace, design_id, key.rsplit(':', 1)[-1]),
+                               manifest, built_milliseconds)
 
     def restore_preview_manifest(
         workspace: str,
@@ -7853,18 +7868,23 @@ def install_design_routes(core):
             if payload is None and model_key in canvas_models:
                 canvas_models.move_to_end(model_key)
                 payload = canvas_models[model_key]
+        if payload is not None:
+            cache_stats.record(ppt_design_cache.CHART_KIND, 'memory', ppt_design_cache.built_milliseconds(
+                ppt_design_cache.chart_path(snapshot.workspace, model_key.rsplit(':', 1)[-1])))
         if payload is None and not force:
             payload = stored_chart_model(snapshot.workspace, model_key)
         if payload is None:
-            snapshot, entry, frame = snapshot_chart(token, index, user, expected_workspace=expected_workspace)
-            payload = catalog_chart_payload(
-                frame, entry, multivendor=snapshot.multivendor, prefiltered=True,
-            )
-            # The format the Designer gave the chart (series colours, legend, labels, axes): the renderer applies it, in
-            # the viewer and in the PPT alike.
-            style = design_slides.row_format(entry).get('style')
-            if isinstance(style, dict) and style:
-                payload = {**payload, 'format_overrides': style}
+            with cache_stats.Timer() as timer:
+                snapshot, entry, frame = snapshot_chart(token, index, user, expected_workspace=expected_workspace)
+                payload = catalog_chart_payload(
+                    frame, entry, multivendor=snapshot.multivendor, prefiltered=True,
+                )
+                # The format the Designer gave the chart (series colours, legend, labels, axes): the renderer applies
+                # it, in the viewer and in the PPT alike.
+                style = design_slides.row_format(entry).get('style')
+                if isinstance(style, dict) and style:
+                    payload = {**payload, 'format_overrides': style}
+            cache_stats.record(ppt_design_cache.CHART_KIND, 'worked_out', timer.milliseconds)
             keep = not (callable(snapshot.cancelled) and snapshot.cancelled())
             with lock:
                 payload = snapshot.chart_payloads.setdefault(index, payload)
@@ -7873,7 +7893,7 @@ def install_design_routes(core):
                     while len(canvas_models) > DESIGN_CHART_MODELS_KEPT:
                         canvas_models.popitem(last=False)
             if keep:
-                store_chart_model(snapshot.workspace, model_key, payload)
+                store_chart_model(snapshot.workspace, model_key, payload, timer.milliseconds)
         with lock:
             snapshot.chart_payloads.setdefault(index, payload)
         return payload

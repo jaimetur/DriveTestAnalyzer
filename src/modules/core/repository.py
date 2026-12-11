@@ -136,6 +136,10 @@ def _count_workspace_write(key: str) -> None:
         return
     with _WORKSPACE_WRITE_LOCKS_GUARD:
         _WORKSPACE_WRITE_COUNTS[key] = _WORKSPACE_WRITE_COUNTS.get(key, 0) + 1
+    # (At once, in Redis too: what any process keeps there of the workspace is told apart from this moment on.)
+    from src.modules.core import shared_cache
+    if shared_cache.configured():
+        shared_cache.bump_workspace_version(key)
     _announce_workspace_write(key)
 
 

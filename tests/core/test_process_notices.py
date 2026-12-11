@@ -75,7 +75,9 @@ def test_the_middleware_counts_requests_by_their_route(client):
         label for (_minute, label) in request_metrics._local}  # noqa: SLF001
     assert 'GET /api/scoring/saved-scorings/{filter_id}' in routes and 'GET (not found)' in routes
     assert figures['count'] >= 3 and figures['scope'] == 'process'
-    assert 'requests' not in client.get('/api/server-status').json()
+    status = client.get('/api/server-status?requests=1').json()
+    assert {'answers', 'memory', 'redis', 'disk', 'worked_out', 'saved_ms', 'top', 'redis'} <= set(status['cache'])
+    assert 'requests' not in client.get('/api/server-status').json() and 'cache' not in client.get('/api/server-status').json()
 
 
 def test_kept_reads_last_longer_while_the_other_processes_are_heard(monkeypatch):
@@ -201,3 +203,114 @@ def test_a_result_another_process_builds_is_waited_for_not_built_again(monkeypat
     finally:
         shared_cache.delete(redis_key, redis_key + '-2')
         shared_cache.close()
+
+
+@pytest.mark.skipif(not REDIS_URL, reason='No Redis server given to the tests (DTA_TEST_REDIS_URL).')
+def test_kept_reads_serve_every_process_from_redis_until_the_workspace_changes(monkeypatch, tmp_path):
+    from src.modules.core import cache_stats
+    from src.modules.core.repository import Repository
+
+    monkeypatch.setenv(shared_cache.REDIS_URL_ENV, REDIS_URL)
+    shared_cache.close()
+    kept_reads.forget()
+    cache_stats.reset()
+    repository = Repository(tmp_path / f'workspace-{os.urandom(4).hex()}.db')
+    repository.initialize()
+    repository.set_workspace_state('kept-test', 'first')
+    reads: list[str] = []
+    name = f'redis_test_{os.getpid()}_{os.urandom(3).hex()}'  # (of this run only: Redis keeps the counts of the others)
+
+    def read() -> dict[str, str]:
+        reads.append('read')
+        return {'value': repository.get_workspace_state('kept-test')}
+
+    try:
+        assert kept_reads.kept(repository, name, ['a'], read) == {'value': 'first'} and len(reads) == 1
+        # Another process (or this one after a restart), with nothing in its memory: from Redis, not read again.
+        kept_reads._kept.clear()  # noqa: SLF001
+        assert kept_reads.kept(repository, name, ['a'], read) == {'value': 'first'} and len(reads) == 1
+        assert kept_reads.kept(repository, name, ['a'], read) == {'value': 'first'} and len(reads) == 1
+        # Bytes go as they are.
+        assert kept_reads.kept(repository, 'redis_bytes', None, lambda: b'{"x":1}', copied=False) == b'{"x":1}'
+        kept_reads._kept.clear()  # noqa: SLF001
+        assert kept_reads.kept(repository, 'redis_bytes', None, lambda: b'other', copied=False) == b'{"x":1}'
+        # A write of any process changes the version every process sees: read again.
+        version = shared_cache.workspace_version(str(repository.db_path.resolve()))
+        repository.set_workspace_state('kept-test', 'second')
+        assert shared_cache.workspace_version(str(repository.db_path.resolve())) != version
+        kept_reads._kept.clear()  # noqa: SLF001
+        assert kept_reads.kept(repository, name, ['a'], read) == {'value': 'second'} and len(reads) == 2
+        summary = cache_stats.summary(5, top=1000)
+        test_kind = next(item for item in summary['top'] if item['kind'] == name)
+        assert (test_kind['memory'], test_kind['redis'], test_kind['worked_out']) == (1, 1, 2)
+        figures = shared_cache.server_figures()
+        assert figures['keys'] > 0 and figures['used_bytes'] > 0
+    finally:
+        kept_reads.forget()
+        shared_cache.close()
+
+
+def test_the_answers_of_the_caches_are_counted_with_the_time_they_saved(monkeypatch):
+    from src.modules.core import cache_stats
+
+    monkeypatch.delenv(shared_cache.REDIS_URL_ENV, raising=False)
+    cache_stats.reset()
+    cache_stats.record('nq_filter_options', 'worked_out', 4800)
+    for source in ('memory', 'memory', 'redis', 'disk'):
+        cache_stats.record('nq_filter_options', source, 4800)
+    cache_stats.record('nq_fields', 'memory', 5)
+    summary = cache_stats.summary(5, describe=lambda kind: {'nq_filter_options': 'NQ Calls: values of every filter'}.get(kind, ''))
+    assert (summary['answers'], summary['memory'], summary['redis'], summary['disk'], summary['worked_out']) == (6, 3, 1, 1, 1)
+    assert summary['hit_percent'] == round(5 * 100 / 6, 1) and summary['saved_ms'] == 4 * 4800 + 5 and summary['spent_ms'] == 4800
+    assert summary['top'][0]['label'] == 'NQ Calls: values of every filter' and summary['top'][0]['saved_ms'] == 19200
+    assert summary['top'][1]['label'] == 'nq_fields'
+    cache_stats.reset()
+
+
+def test_the_pages_of_a_cdr_preview_are_read_once_while_its_copy_stays_the_same(monkeypatch):
+    import src.DriveTestAnalyzer as app
+
+    monkeypatch.delenv(shared_cache.REDIS_URL_ENV, raising=False)
+    app._dataset_preview_pages.clear()  # noqa: SLF001
+    fingerprint = {'value': 'copy-1'}
+    monkeypatch.setattr(app, '_dataset_preview_fingerprint', lambda dataset: fingerprint['value'])
+    reads: list[int] = []
+
+    def read() -> dict:
+        reads.append(1)
+        return {'rows': [{'Operator': 'A'}], 'total': 1, 'page': 0}
+
+    dataset = {'id': 7, 'dataset_kind': 'voice'}
+    assert app._kept_dataset_preview_page(dataset, [['Operator'], {}, 0, None], read)['total'] == 1  # noqa: SLF001
+    given = app._kept_dataset_preview_page(dataset, [['Operator'], {}, 0, None], read)  # noqa: SLF001
+    given['rows'].clear()  # (a copy of its own)
+    assert app._kept_dataset_preview_page(dataset, [['Operator'], {}, 0, None], read)['rows'] == [{'Operator': 'A'}]  # noqa: SLF001
+    assert len(reads) == 1
+    # Another page, or the copy changed: read again; rows still in their table (no copy): read every time.
+    app._kept_dataset_preview_page(dataset, [['Operator'], {}, 1, None], read)  # noqa: SLF001
+    fingerprint['value'] = 'copy-2'
+    app._kept_dataset_preview_page(dataset, [['Operator'], {}, 0, None], read)  # noqa: SLF001
+    fingerprint['value'] = None
+    app._kept_dataset_preview_page(dataset, [['Operator'], {}, 0, None], read)  # noqa: SLF001
+    app._kept_dataset_preview_page(dataset, [['Operator'], {}, 0, None], read)  # noqa: SLF001
+    assert len(reads) == 5
+    app._dataset_preview_pages.clear()  # noqa: SLF001
+
+
+def test_the_users_with_a_page_open_are_counted_for_the_status_bar(client, monkeypatch):
+    from src.modules.core import online_users
+
+    monkeypatch.delenv(shared_cache.REDIS_URL_ENV, raising=False)
+    online_users.reset()
+    online_users.seen('EUSER02')
+    client.post('/login', data={'username': 'super', 'password': 'super123'}, follow_redirects=False)
+    client.get('/api/workspaces/sizes')
+    users = client.get('/api/server-status').json()['users']
+    assert users['scope'] == 'process' and users['count'] == 2 and set(users['users']) == {'super', 'EUSER02'}
+    assert users['users'][0] == 'super'  # (the most recent first)
+    # Nobody seen in the last 2 minutes: none.
+    with online_users._guard:  # noqa: SLF001
+        for name in online_users._seen:  # noqa: SLF001
+            online_users._seen[name] -= online_users.ONLINE_SECONDS + 1  # noqa: SLF001
+    assert online_users.online()['count'] == 0
+    online_users.reset()

@@ -80,7 +80,7 @@ from src.modules.core.task_processes import (
 )
 from src.modules.cdr import cdr_store
 from src.modules.ppt_designer import design_slides, ppt_design_cache
-from src.modules.core import control_store, demo_mode as demo_mode_module, idle_work, notifications, process_notices, request_metrics, shared_cache, workspace_cache, workspace_store
+from src.modules.core import cache_stats, control_store, demo_mode as demo_mode_module, idle_work, notifications, online_users, process_notices, request_metrics, shared_cache, workspace_cache, workspace_store
 from src.modules.core.auth import AttemptLimiter, SessionUser, password_needs_rehash, verify_password
 from src.modules.mapping.workspace_countries import country_options
 from src.modules.mapping.operator_roles import (
@@ -4222,6 +4222,10 @@ async def measure_request_times(request: Request, call_next):
         route = getattr(request.scope.get('route'), 'path', None)
         request_metrics.record(request.method, route or ('(not found)' if status_code == 404 else '(other)'), status_code,
                                monotonic() - started)
+        # Who has a page open (the status bar): the user of the session, as this process knows it
+        # (never a read of the database here).
+        if status_code < 400 and (known := SESSIONS.get(request.cookies.get(SESSION_COOKIE) or '')) is not None:
+            online_users.seen(known.username)
 
 
 @app.get('/api/startup-status')
@@ -16511,6 +16515,9 @@ REQUEST_NAMES = {
     'GET /api/admin/backup-files': 'Backups list',
     'GET /api/mapping-assignments/unassigned': 'Unassigned mappings',
     'GET /api/server-status': 'Server figures',
+    'PATCH /api/non-qualified-calls/calls/{call_key}': 'saving a call',
+    'POST /api/non-qualified-calls/root-causes/stats': 'root cause statistics',
+    'POST /api/non-qualified-calls/prioritization': 'NQ Prioritization',
 }
 
 
@@ -16533,14 +16540,80 @@ def request_name(route: str, labels: dict[str, dict[str, Any]] | None = None) ->
     return f"{module}: {words or method.lower()}"
 
 
+# What each cache counted by cache_stats keeps, by the module it serves and what it is.
+CACHE_NAMES = {
+    'nq_filter_options': ('non-qualified-calls', 'values of every filter'),
+    'nq_fields': ('non-qualified-calls', 'fields of the catalog'),
+    'nq_rca_results_summary': ('non-qualified-calls', 'RCA results imported'),
+    'nq_calls': ('non-qualified-calls', 'list of calls'),
+    'nq_filter_values': ('non-qualified-calls', 'values of the filters'),
+    'nq_lifecycle': ('non-qualified-calls', 'Lifecycle & Phases'),
+    'nq_rca_insights': ('non-qualified-calls', 'RCA Insights'),
+    'nq_failures': ('non-qualified-calls', 'failures'),
+    'nq_root_cause_stats': ('non-qualified-calls', 'root cause statistics'),
+    'nq_progress': ('non-qualified-calls', 'Progress View'),
+    'nq_operator_counts': ('non-qualified-calls', 'calls per operator'),
+    'nq_node_sites': ('non-qualified-calls', 'sites of the nodes'),
+    'nq_rates': ('non-qualified-calls', 'NQ rates'),
+    'nq_prioritization': ('non-qualified-calls', 'NQ Prioritization'),
+    'nq_l3_map_calls': ('non-qualified-calls', 'calls of the NQ Maps'),
+    'nq-map-tests': ('non-qualified-calls', 'tests of the call maps'),
+    'l3-nq-calls-by-dataset': ('workspace', 'NQ calls of the Layer3 Logs'),
+    'e2e:options': ('e2e-analysis', 'selection lists'),
+    'e2e:smart-orchestrator': ('e2e-analysis', 'Smart Orchestrator'),
+    'e2e:tma-logs': ('e2e-analysis', 'TMA Logs'),
+    'scoring-result': ('scoring', 'results as served'),
+    'dataset-preview': ('workspace', 'pages of the CDR previews'),
+    'ni:analysis': ('network-insights', 'analyses'),
+    'ni:snapshot': ('network-insights', 'inventory snapshot panels'),
+    'ni:snapshot-base': ('network-insights', 'spectrum, hosts and density of a snapshot'),
+    'ni:samples': ('network-insights', 'samples of the chosen CDRs'),
+    'ni:cdr-samples': ('network-insights', 'samples of each CDR'),
+    'ni:inventory-index': ('network-insights', 'index of the inventory rows'),
+    'ni:observed': ('network-insights', 'observed sites and cells'),
+    'ni:inventory': ('network-insights', 'identifiers of each inventory'),
+    'ni:deployment': ('network-insights', 'deployment counts of each inventory'),
+    'ni:cells': ('network-insights', 'cells of the chosen snapshots'),
+    'ni:snapshot-cells': ('network-insights', 'cells of each inventory snapshot'),
+    'report:section': ('reporting', 'sections generated'),
+    'report:document': ('reporting', 'PowerPoints composed'),
+    'report:word': ('reporting', 'Word pages packed'),
+    'report:preview': ('reporting', 'previews of the reports'),
+    'report:chart-pictures': ('reporting', 'chart pictures for the iPhone'),
+    'scoring:trends': ('scoring', 'National & Geographical Areas Trends'),
+    'scoring:points-loss': ('scoring', 'Points Lost Maps'),
+    'scoring:points-loss-parts': ('scoring', 'Points Lost Maps of each campaign'),
+    'scoring:nns': ('scoring', 'NNS Break-downs'),
+    'scoring:methodology-impact': ('scoring', 'Methodology Impact'),
+    'scoring:methodology-impact-maps': ('scoring', 'maps of the Methodology Impact'),
+    'scoring:route-comparison': ('datasets-analysis', 'Route Comparisons'),
+    'scoring:route-cells': ('datasets-analysis', 'route cells of each CDR'),
+    'ppt:chart-data': ('ppt-designer', 'chart data'),
+    'ppt:preparation': ('ppt-designer', 'design preparations'),
+}
+
+
+def cache_name(kind: str, labels: dict[str, dict[str, Any]] | None = None) -> str:
+    """A cache of the panel of the status bar as a user would say it: the short name of its module (as Interface
+    Settings names it) and what it keeps (``NQ Calls: values of every filter``), else its kind."""
+    module, what = CACHE_NAMES.get(kind, ('', ''))
+    if not module:
+        return kind
+    short = ((labels or {}).get(module) or MODULE_TABS.get(module) or {}).get('short_title') or module
+    return f'{short}: {what}'
+
+
 @app.get('/api/server-status')
 def server_status(request: Request, user: SessionUser = Depends(current_user)) -> JSONResponse:
-    """The figures of the status bar of the header: the CPU, memory and disk the application uses and the server has
-    (ticket #246), for administrators; the background tasks come with /api/background-tasks."""
-    if user.role not in {'admin', 'super-admin'}:
-        return JSONResponse({'visible': False}, headers={'Cache-Control': 'no-store'})
+    """The figures of the status bar of the header, for every user: the users with a page open, the CPU, memory and
+    disk the application uses and the server has (ticket #246); the background tasks come with /api/background-tasks."""
     from src.modules.core import server_metrics
     figures = {'visible': True, **server_metrics.latest(application_data_dir)}
+    # The users with a page open (a request in the last 2 minutes), of every process of the server through Redis: how
+    # many for everyone, who for administrators.
+    figures['users'] = online_users.online()
+    if user.role not in {'admin', 'super-admin'}:
+        figures['users'] = {**figures['users'], 'users': []}
     # (With the panel open, how long the requests of the last 15 minutes took, phase 7 of ticket #244.)
     if request.query_params.get('requests') == '1':
         try:
@@ -16548,6 +16621,9 @@ def server_status(request: Request, user: SessionUser = Depends(current_user)) -
         except Exception:  # noqa: BLE001 - the default names
             labels = None
         figures['requests'] = request_metrics.summary(15, describe=lambda route: request_name(route, labels))
+        # How much the caches saved in the last 15 minutes, and what Redis holds (phase 6 of ticket #244).
+        figures['cache'] = {**cache_stats.summary(15, describe=lambda kind: cache_name(kind, labels)),
+                            'redis': shared_cache.server_figures()}
     return JSONResponse(figures, headers={'Cache-Control': 'no-store'})
 
 
@@ -20299,20 +20375,87 @@ async def dataset_preview_data(
             media_type='text/csv',
             headers={'Content-Disposition': f'attachment; filename="dataset-{dataset_id}-preview.csv"'},
         )
-    frame, total, filter_values = repository.load_dataset_preview_page(
-        dataset_id, columns, filters, page, 100, filter_column,
-    )
-    max_page = max(0, (total - 1) // 100)
-    if page > max_page:
-        page = max_page
+    def read_page() -> dict[str, Any]:
+        page_read = page
         frame, total, filter_values = repository.load_dataset_preview_page(
-            dataset_id, columns, filters, page, 100, filter_column,
+            dataset_id, columns, filters, page_read, 100, filter_column,
         )
-    return JSONResponse({
-        'columns': columns, 'rows': _preview_rows(frame), 'total': total,
-        'unfiltered_total': repository.dataset_row_count(dataset_id), 'page': page,
-        'page_size': 100, 'filter_values': filter_values,
-    })
+        max_page = max(0, (total - 1) // 100)
+        if page_read > max_page:
+            page_read = max_page
+            frame, total, filter_values = repository.load_dataset_preview_page(
+                dataset_id, columns, filters, page_read, 100, filter_column,
+            )
+        return {'columns': columns, 'rows': _preview_rows(frame), 'total': total, 'page': page_read,
+                'page_size': 100, 'filter_values': filter_values}
+
+    answer = _kept_dataset_preview_page(dataset, [columns, filters, page, filter_column], read_page)
+    return JSONResponse({**answer, 'unfiltered_total': repository.dataset_row_count(dataset_id)})
+
+
+# Pages of the preview of a CDR (ticket #244): each page, filter and column choice read once from the columnar copy
+# while the copy stays as it is, kept in memory and in Redis for every process (paging back and forth, or opening the
+# same CDR again, does not read its rows again).
+DATASET_PREVIEW_PAGES_KEPT = 64
+DATASET_PREVIEW_REDIS_SECONDS = 7 * 24 * 3600
+DATASET_PREVIEW_CACHE_KIND = 'dataset-preview'
+_dataset_preview_pages: OrderedDict[str, tuple[dict[str, Any], float]] = OrderedDict()
+_dataset_preview_pages_lock = Lock()
+
+
+def _dataset_preview_fingerprint(dataset: dict[str, Any]) -> str | None:
+    """What the preview of a CDR is read from: its columnar copy (manifest and side files), when it was processed and
+    the Campaign Map; None while its rows are still in its table (they are read each time then)."""
+    from src.modules.mapping.campaign_maps import load_campaign_map
+
+    def stat(path: Path) -> list[Any]:
+        try:
+            found = path.stat()
+            return [path.name, found.st_size, found.st_mtime_ns]
+        except OSError:
+            return [path.name, None, None]
+
+    kind, dataset_id = str(dataset.get('dataset_kind') or ''), int(dataset['id'])
+    root = cdr_store.store_root(repository.db_path)
+    manifest = cdr_store.manifest_file(root, kind, dataset_id)
+    if not manifest.is_file():
+        return None
+    side = cdr_store.side_folder(root, kind, dataset_id)
+    parts = [str(Path(str(repository.db_path)).resolve()), dataset_id, kind, str(dataset.get('processed_at') or ''),
+             str(dataset.get('stored_path') or ''), stat(manifest),
+             [stat(path) for path in sorted(side.iterdir())] if side.is_dir() else [], load_campaign_map(repository)]
+    return hashlib.sha1(json.dumps(parts, sort_keys=True, default=str).encode('utf-8')).hexdigest()
+
+
+def _kept_dataset_preview_page(dataset: dict[str, Any], request_parts: list[Any], read: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    """A page of the preview of a CDR: kept while its copy stays as it is (see _dataset_preview_fingerprint), in memory
+    and in Redis, each answer counted (cache_stats); read each time while its rows are in its table."""
+    fingerprint = _dataset_preview_fingerprint(dataset)
+    if fingerprint is None:
+        return read()
+    key = 'dataset-preview:' + hashlib.sha1(json.dumps([fingerprint, request_parts], sort_keys=True, default=str)
+                                            .encode('utf-8')).hexdigest()
+    with _dataset_preview_pages_lock:
+        found = _dataset_preview_pages.get(key)
+        if found is not None:
+            _dataset_preview_pages.move_to_end(key)
+            cache_stats.record(DATASET_PREVIEW_CACHE_KIND, 'memory', found[1])
+            return copy.deepcopy(found[0])
+    kept = shared_cache.get_json(key)
+    if isinstance(kept, dict) and isinstance(kept.get('page'), dict):
+        answer, milliseconds = kept['page'], float(kept.get('ms') or 0.0)
+        cache_stats.record(DATASET_PREVIEW_CACHE_KIND, 'redis', milliseconds)
+    else:
+        with cache_stats.Timer() as timer:
+            answer = read()
+        milliseconds = timer.milliseconds
+        cache_stats.record(DATASET_PREVIEW_CACHE_KIND, 'worked_out', milliseconds)
+        shared_cache.set_json(key, {'page': answer, 'ms': round(milliseconds, 1)}, DATASET_PREVIEW_REDIS_SECONDS)
+    with _dataset_preview_pages_lock:
+        _dataset_preview_pages[key] = (answer, milliseconds)
+        while len(_dataset_preview_pages) > DATASET_PREVIEW_PAGES_KEPT:
+            _dataset_preview_pages.popitem(last=False)
+    return copy.deepcopy(answer)
 
 
 @app.get('/workspace/combined/{kind}/preview', response_class=HTMLResponse)
@@ -23318,6 +23461,9 @@ logger = logging.getLogger(__name__)
 # The results of the Saved Scorings, as served (JSON compressed with gzip), so opening one again does not build its
 # views again. A recalculation or a change of the Operator or Vendor Maps gives another key.
 SCORING_RESULTS_CACHE: OrderedDict[tuple, bytes] = OrderedDict()
+# The time each result kept took to build, and their kind in the counts of the caches (cache_stats).
+SCORING_RESULTS_MS: dict[tuple, float] = {}
+SCORING_RESULTS_CACHE_KIND = 'scoring-result'
 SCORING_RESULTS_CACHE_SIZE = 6
 SCORING_RESULTS_CACHE_LOCK = Lock()
 # Building the views of a result takes up to a minute on the server (ticket #168): they are also kept on disk, in the
@@ -23410,6 +23556,7 @@ def _packed_saved_scoring_result(task_repository: Repository, saved_scoring: dic
         packed = SCORING_RESULTS_CACHE.get(key) if key else None
         if packed is not None:
             SCORING_RESULTS_CACHE.move_to_end(key)
+            cache_stats.record(SCORING_RESULTS_CACHE_KIND, 'memory', SCORING_RESULTS_MS.get(key, 0.0))
             return packed
     redis_key = _saved_scoring_result_redis_key(key) if key else None
     # (A result without its own methodology, shown with the one of the workspace, is not kept on disk.)
@@ -23427,17 +23574,29 @@ def _packed_saved_scoring_result(task_repository: Repository, saved_scoring: dic
         return found
 
     packed = kept()
-    if packed is None:
+    # (The time each result took to build, kept beside it: what each answer without building it saves, cache_stats.)
+    milliseconds_key = f'{redis_key}:ms' if redis_key else None
+    if packed is not None:
+        milliseconds = float((shared_cache.get_json(milliseconds_key) if milliseconds_key else None) or 0.0)
+        cache_stats.record(SCORING_RESULTS_CACHE_KIND, 'redis', milliseconds)
+    else:
         try:
-            packed = _built_saved_scoring_result(key, saved_scoring, operator_groups, vendor_groups, fallback, kept=kept,
-                                                 lock=redis_key, path=path)
+            with cache_stats.Timer() as timer:
+                packed = _built_saved_scoring_result(key, saved_scoring, operator_groups, vendor_groups, fallback, kept=kept,
+                                                     lock=redis_key, path=path)
         except ResultViewsError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        milliseconds = timer.milliseconds
+        cache_stats.record(SCORING_RESULTS_CACHE_KIND, 'worked_out', milliseconds)
+        if milliseconds_key:
+            shared_cache.set_json(milliseconds_key, round(milliseconds, 1), SCORING_RESULTS_REDIS_SECONDS)
     if key:
         with SCORING_RESULTS_CACHE_LOCK:
             SCORING_RESULTS_CACHE[key] = packed
+            SCORING_RESULTS_MS[key] = milliseconds
             while len(SCORING_RESULTS_CACHE) > SCORING_RESULTS_CACHE_SIZE:
-                SCORING_RESULTS_CACHE.popitem(last=False)
+                dropped, _packed = SCORING_RESULTS_CACHE.popitem(last=False)
+                SCORING_RESULTS_MS.pop(dropped, None)
         # (The last one served of this Saved Scoring, shown while it is calculated again.)
         if redis_key and shared_cache.get_bytes(redis_key) is not None:
             shared_cache.set_json(_previous_result_pointer(task_repository, int(saved_scoring['id'])),

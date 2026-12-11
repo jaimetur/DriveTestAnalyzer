@@ -9,6 +9,11 @@ workspace (``DRIVETEST_ANALYZER_PPT_CHART_CACHE_MB``), and what nothing has used
 
 A cache: left out of backups, exports and transfers, moved with its workspace when it is renamed, deleted with it, and
 emptied by Clear workspace cache (the folder is set aside at once and deleted in the background).
+
+With Redis (shared_cache, when the deployment gives one) each value is kept there too, for ``REDIS_SECONDS``: the same
+gzip bytes as its file, after a header with the time the value took to work out. A value is looked for in Redis first,
+then in its file (and then put in Redis), so what one process of the server worked out serves the others, and a value
+whose file the size limit removed is still found. Each answer is counted (cache_stats) with the time it saved.
 """
 from __future__ import annotations
 
@@ -20,13 +25,14 @@ import sqlite3
 import threading
 import time
 import zlib
+from collections import OrderedDict
 from contextlib import closing
 from hashlib import sha256
 from pathlib import Path
 from typing import Any, Callable
 from uuid import uuid4
 
-from src.modules.core import workspace_cache, workspace_store
+from src.modules.core import cache_stats, shared_cache, workspace_cache, workspace_store
 
 MODULE_FOLDER = workspace_cache.PPT_DESIGNER
 # The cache folder, relative to the workspace folder.
@@ -43,10 +49,27 @@ STALE_TEMPORARY_SECONDS = 60 * 60
 TOUCH_SECONDS = 60 * 60
 # The tables of the workspace database that held them in earlier versions.
 DATABASE_TABLES = ('design_chart_models', 'design_preview_manifests')
+# The kinds of value cache_stats counts, by the folder that holds them in the cache folder.
+CHART_KIND = 'ppt:chart-data'
+PREPARATION_KIND = 'ppt:preparation'
+KINDS = {'charts': CHART_KIND, 'preparations': PREPARATION_KIND}
+# How long a value stays in Redis, and the largest file kept there too (Redis holds the caches of every module).
+REDIS_SECONDS = 7 * 24 * 3600
+REDIS_MAX_BYTES = 16 * 1024 * 1024
+REDIS_KEY = 'ppt-designer:{hash}'
+# A token of each cache folder in Redis, part of the keys of its values: Clear workspace cache gives it a new one, so
+# what was kept before is never read again (it expires on its own). Kept longer than the values.
+EPOCH_KEY = 'ppt-designer-epoch:{hash}'
+EPOCH_SECONDS = 30 * 24 * 3600
 
 _lock = threading.Lock()
 # What each cache folder holds (path -> (last use, size)), read once and then kept up to date.
 _indexes: dict[str, dict[str, Any]] = {}
+# The time each value took to work out (by the name of its file), as this process knows it: given when it is written,
+# read with it from Redis. The answers from memory and from the files tell it as the time they saved (0 when not known).
+MILLISECONDS_KEPT = 8192
+_milliseconds: OrderedDict[str, float] = OrderedDict()
+_milliseconds_guard = threading.Lock()
 
 
 def limit_bytes() -> int:
@@ -160,21 +183,107 @@ def _touch(path: Path, mtime: float) -> None:
         _noted(path, None)
 
 
+def kind_of(path: Path) -> str:
+    """The kind of the value kept in ``path``, as cache_stats counts it: by its folder (charts/<xx>/<key> or
+    preparations/<design>/<key>)."""
+    return KINDS.get(path.parent.parent.name, CHART_KIND)
+
+
+def built_milliseconds(path: Path) -> float:
+    """The time the value kept in ``path`` took to work out, as this process knows it (0 when not known)."""
+    with _milliseconds_guard:
+        return _milliseconds.get(path.name, 0.0)
+
+
+def _remember(path: Path, milliseconds: float) -> None:
+    if not milliseconds or milliseconds <= 0:
+        return
+    with _milliseconds_guard:
+        _milliseconds[path.name] = float(milliseconds)
+        _milliseconds.move_to_end(path.name)
+        while len(_milliseconds) > MILLISECONDS_KEPT:
+            _milliseconds.popitem(last=False)
+
+
+def _epoch_key(root: Path) -> str:
+    return EPOCH_KEY.format(hash=sha256(str(root).encode()).hexdigest()[:32])
+
+
+def _redis_keys(*paths: Path) -> list[str] | None:
+    """Where ``paths`` (values, or the folder of the preparations of a Design) of one cache folder are kept in Redis:
+    by the folder, its token and their place in it. None without Redis."""
+    if not paths or not shared_cache.available():
+        return None
+    root = _root_of_file(paths[0])
+    if root is None:
+        return None
+    key = _epoch_key(root)
+    epoch = shared_cache.get_json(key)
+    if not isinstance(epoch, str) or not epoch:
+        # (None yet, or Redis lost it: a new one, under which nothing kept before is found.)
+        epoch = uuid4().hex
+        if not shared_cache.set_json(key, epoch, EPOCH_SECONDS):
+            return None
+    return [REDIS_KEY.format(hash=sha256(f'{root}\n{epoch}\n{path.relative_to(root).as_posix()}'.encode()).hexdigest())
+            for path in paths]
+
+
+def _redis_value(key: str) -> tuple[dict | None, float]:
+    """The value kept in Redis under ``key`` and the time it took to work out (None when there is none)."""
+    packed = shared_cache.get_bytes(key)
+    if not packed:
+        return None, 0.0
+    header, _, raw = packed.partition(b'\n')
+    try:
+        milliseconds = float(json.loads(header).get('ms') or 0.0)
+        value = json.loads(gzip.decompress(raw))
+    except (OSError, EOFError, ValueError, TypeError, AttributeError, zlib.error):
+        return None, 0.0
+    return (value, milliseconds) if isinstance(value, dict) else (None, 0.0)
+
+
+def _keep_in_redis(path: Path, keys: list[str], raw: bytes, milliseconds: float) -> None:
+    """Keep the gzip bytes of the file of ``path`` in Redis (``keys`` from _redis_keys of it and, for a preparation, of
+    the folder of its Design, which tells has_preparation that the Design has one kept)."""
+    if len(raw) > REDIS_MAX_BYTES:
+        return
+    packed = json.dumps({'ms': round(float(milliseconds or 0.0), 1)}).encode() + b'\n' + raw
+    if shared_cache.set_bytes(keys[0], packed, REDIS_SECONDS) and len(keys) > 1:
+        shared_cache.set_json(keys[1], 1, REDIS_SECONDS)
+
+
+def _keys_of(path: Path) -> list[str] | None:
+    """The Redis keys _keep_in_redis takes for ``path``."""
+    return _redis_keys(path, path.parent) if kind_of(path) == PREPARATION_KIND else _redis_keys(path)
+
+
 def read(path: Path) -> dict | None:
-    """The value kept in ``path``, or None; a file that cannot be read is deleted."""
+    """The value kept in ``path`` (in Redis, else in its file, then put in Redis too), or None; a file that cannot be
+    read is deleted. Each value found is counted (cache_stats) with the time it saved."""
+    keys = _keys_of(path)
+    if keys is not None:
+        value, milliseconds = _redis_value(keys[0])
+        if value is not None:
+            _remember(path, milliseconds)
+            cache_stats.record(kind_of(path), 'redis', milliseconds)
+            return value
     try:
         mtime = path.stat().st_mtime
-        with gzip.open(path, 'rb') as handle:
-            value = json.loads(handle.read())
+        raw = path.read_bytes()
+        value = json.loads(gzip.decompress(raw))
     except FileNotFoundError:
         return None
     except (OSError, EOFError, ValueError, zlib.error):
-        forget(path)
+        _forget_file(path)
         return None
     if not isinstance(value, dict):
-        forget(path)
+        _forget_file(path)
         return None
     _touch(path, mtime)
+    milliseconds = built_milliseconds(path)
+    cache_stats.record(kind_of(path), 'disk', milliseconds)
+    if keys is not None:
+        _keep_in_redis(path, keys, raw, milliseconds)
     return value
 
 
@@ -187,15 +296,20 @@ def exists(path: Path) -> bool:
     return True
 
 
-def write(path: Path, value: Any) -> bool:
-    """Keep a value (JSON values only): written whole under a temporary name, then renamed. Returns whether it was
-    kept; a failure (a full disk) only leaves it out."""
+def write(path: Path, value: Any, milliseconds: float | None = None) -> bool:
+    """Keep a value (JSON values only): written whole under a temporary name, then renamed, and put in Redis too with
+    the time it took to work out (``milliseconds``, when given). Returns whether it was kept; a failure (a full disk)
+    only leaves it out."""
     temporary = path.with_name(f'.{path.name}.{os.getpid()}.{threading.get_ident()}.tmp')
+    keys = _keys_of(path)
+    raw = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with gzip.open(temporary, 'wb', compresslevel=6) as handle:
             handle.write(json.dumps(value, separators=(',', ':'), default=str).encode())
         size = temporary.stat().st_size
+        if keys is not None and size <= REDIS_MAX_BYTES:
+            raw = temporary.read_bytes()
         os.replace(temporary, path)
     except (OSError, TypeError, ValueError):
         try:
@@ -203,6 +317,9 @@ def write(path: Path, value: Any) -> bool:
         except OSError:
             pass
         return False
+    _remember(path, milliseconds or 0.0)
+    if keys is not None and raw is not None:
+        _keep_in_redis(path, keys, raw, built_milliseconds(path))
     root = _root_of_file(path)
     if root is None:
         return True
@@ -214,6 +331,14 @@ def write(path: Path, value: Any) -> bool:
 
 
 def forget(path: Path) -> None:
+    """Forget the value kept in ``path``: its file and what Redis keeps of it."""
+    keys = _redis_keys(path)
+    if keys is not None:
+        shared_cache.delete(*keys)
+    _forget_file(path)
+
+
+def _forget_file(path: Path) -> None:
     try:
         path.unlink(missing_ok=True)
     except OSError:
@@ -222,10 +347,15 @@ def forget(path: Path) -> None:
 
 
 def has_preparation(workspace: str | Path, design_id: str) -> bool:
+    """Whether a preparation of the Design is kept: in its folder, else (with Redis) in Redis."""
+    folder = _design_folder(workspace, design_id)
     try:
-        return any(_design_folder(workspace, design_id).glob('*.json.gz'))
+        if any(folder.glob('*.json.gz')):
+            return True
     except OSError:
-        return False
+        pass
+    keys = _redis_keys(folder)
+    return keys is not None and shared_cache.get_json(keys[0]) is not None
 
 
 def usage(workspace: str | Path) -> tuple[int, int]:
@@ -245,8 +375,11 @@ def trash_folders(workspace_root: Path) -> list[Path]:
 
 
 def clear(workspace: str | Path) -> Path | None:
-    """Empty the cache of a workspace at once: its folder is set aside (returned) for the caller to delete."""
+    """Empty the cache of a workspace at once: its folder is set aside (returned) for the caller to delete, and what
+    Redis keeps of it is never read again (a new token of the folder)."""
     root = root_of(workspace)
+    if shared_cache.available():
+        shared_cache.set_json(_epoch_key(root), uuid4().hex, EPOCH_SECONDS)
     with _lock:
         _indexes.pop(str(root), None)
         if not root.exists():

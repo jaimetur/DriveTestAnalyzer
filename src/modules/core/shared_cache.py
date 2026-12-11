@@ -182,6 +182,98 @@ def delete(*keys: str) -> bool:
         return False
 
 
+# The version of each workspace every process of the server sees: it changes at every write any of them counts (see
+# repository._count_workspace_write), so what one process works out of a workspace and keeps in Redis serves the others,
+# and the process itself after a restart, while the workspace stays as it was (kept_reads). A hash holds a random epoch
+# and the count: Redis may evict it, and the epoch of the new one never meets values kept under the old one.
+VERSION_KEY = 'ws-version:{workspace}'
+VERSION_KEEP_SECONDS = 30 * 24 * 3600
+_unbumped: set[str] = set()
+_unbumped_guard = Lock()
+
+
+def _version_key(workspace: str) -> str:
+    import hashlib
+    return KEY_PREFIX + VERSION_KEY.format(workspace=hashlib.sha1(workspace.encode('utf-8')).hexdigest()[:20])
+
+
+def bump_workspace_version(workspace: str) -> bool:
+    """Tell every process the workspace changed (whether Redis was told; one it could not tell is told with the next)."""
+    if not configured():
+        return False
+    with _unbumped_guard:
+        waiting = sorted(_unbumped | {workspace})
+    if not available():
+        with _unbumped_guard:
+            _unbumped.add(workspace)
+        return False
+    try:
+        pipe = client().pipeline(transaction=False)
+        for name in waiting:
+            key = _version_key(name)
+            pipe.hsetnx(key, 'epoch', os.urandom(8).hex())
+            pipe.hincrby(key, 'n', 1)
+            pipe.expire(key, VERSION_KEEP_SECONDS)
+        pipe.execute()
+    except Exception:  # noqa: BLE001 - told with the next one
+        _failed()
+        with _unbumped_guard:
+            _unbumped.add(workspace)
+        return False
+    with _unbumped_guard:
+        _unbumped.difference_update(waiting)
+    return True
+
+
+def workspace_version(workspace: str) -> str | None:
+    """The version of the workspace every process sees (None without Redis, or while this process could not tell it
+    of a change: what is kept in Redis is then neither read nor kept)."""
+    if not available():
+        return None
+    with _unbumped_guard:
+        if _unbumped:
+            pending = next(iter(_unbumped))
+        else:
+            pending = None
+    if pending is not None and not bump_workspace_version(pending):
+        return None
+    key = _version_key(workspace)
+    try:
+        epoch, count = client().hmget(key, 'epoch', 'n')
+        if epoch is None:
+            pipe = client().pipeline(transaction=False)
+            pipe.hsetnx(key, 'epoch', os.urandom(8).hex())
+            pipe.expire(key, VERSION_KEEP_SECONDS)
+            pipe.hmget(key, 'epoch', 'n')
+            epoch, count = pipe.execute()[-1]
+    except Exception:  # noqa: BLE001 - nothing read from Redis then
+        _failed()
+        return None
+    decode = lambda value: value.decode() if isinstance(value, bytes) else str(value or 0)  # noqa: E731
+    return f'{decode(epoch)}.{decode(count)}'
+
+
+def server_figures() -> dict[str, Any]:
+    """What the Redis server holds and how it answers: its memory (used, the most it may use), its keys, the keys it
+    evicted for room, and its own count of the keys found and not found since it started."""
+    if not available():
+        return {}
+    try:
+        pipe = client().pipeline(transaction=False)
+        pipe.info('memory')
+        pipe.info('stats')
+        pipe.dbsize()
+        memory, stats, keys = pipe.execute()
+    except Exception:  # noqa: BLE001 - shown without them
+        _failed()
+        return {}
+    hits, misses = int(stats.get('keyspace_hits') or 0), int(stats.get('keyspace_misses') or 0)
+    return {'used_bytes': int(memory.get('used_memory') or 0), 'max_bytes': int(memory.get('maxmemory') or 0),
+            'keys': int(keys or 0), 'evicted_keys': int(stats.get('evicted_keys') or 0),
+            'hits': hits, 'misses': misses,
+            'hit_percent': round(hits * 100 / (hits + misses), 1) if hits + misses else None}
+
+
 # Notices between the processes of the server (phase 6 of the high-concurrency architecture): one channel, each notice a
 # small JSON object with its kind, the process that sent it and when. Every process that subscribes gets the notices of
 # the others (never its own), from a thread of its own that reconnects by itself; without Redis nothing is sent and each

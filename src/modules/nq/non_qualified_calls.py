@@ -6876,7 +6876,12 @@ def _call_payload(row: Any) -> dict[str, Any]:
 def l3_map_calls(task_repository: Any, filters: dict[str, Any], username: str, limit: int = 20000) -> list[dict[str, Any]]:
     """The NQ calls of the filters for NQ Maps: where they failed, their operator, campaign, service, result, root
     cause (the one decided, else that of the DT Analyzer RCA), the site of their CDR and the UEs of their session in the
-    Layer3 Logs."""
+    Layer3 Logs (kept while the workspace stays as it is: every move of the map asks for them again)."""
+    return kept(task_repository, 'nq_l3_map_calls', [filters, username, int(limit)],
+                lambda: _l3_map_calls(task_repository, filters, username, limit))
+
+
+def _l3_map_calls(task_repository: Any, filters: dict[str, Any], username: str, limit: int = 20000) -> list[dict[str, Any]]:
     options = list_options(task_repository)
     definitions = list_fields(task_repository)
     filters = _resolve_key_filters(task_repository, filters if isinstance(filters, dict) else {})
@@ -7574,7 +7579,9 @@ _CELL_NUMBERS = re.compile(r'\d+')
 NODE_TECHNOLOGIES = {'eNB': 'LTE', 'gNB': 'NR'}
 # Node (eNB / gNB, number, owner network family) -> its sites: (site ID, host network, vendor, latitude, longitude).
 NodeSites = dict[tuple[str, int, str], list[tuple[str, str, str, float | None, float | None]]]
-_node_sites_cache: dict[str, tuple[str, NodeSites]] = {}
+_node_sites_cache: dict[str, tuple[str, NodeSites, float]] = {}
+NODE_SITES_CACHE_KIND = 'nq_node_sites'
+NODE_SITES_REDIS_SECONDS = 7 * 24 * 3600
 
 
 def call_type(service: str, test_name: str) -> str:
@@ -7611,9 +7618,23 @@ def node_sites(repository: Any) -> NodeSites:
             f'SELECT dataset_id, version, revision, built_at FROM {INVENTORY_SNAPSHOTS_TABLE} ORDER BY dataset_id')]
     workspace = str(Path(str(repository.db_path)).resolve())
     stamp = json.dumps([built, [item['dataset_id'] for item in snapshots]], default=str)
+    from src.modules.core import cache_stats, shared_cache
     cached = _node_sites_cache.get(workspace)
     if cached and cached[0] == stamp:
+        cache_stats.record(NODE_SITES_CACHE_KIND, 'memory', cached[2])
         return cached[1]
+    # (Kept in Redis too, by the snapshots they come from: the other processes, and this one after a restart, read them
+    # there instead of grouping every inventory cell again, 6.6 s on the UK workspace.)
+    redis_key = 'nq-node-sites:' + hashlib.sha1(json.dumps([workspace, stamp]).encode('utf-8')).hexdigest()
+    kept_sites = shared_cache.get_json(redis_key)
+    if isinstance(kept_sites, dict) and isinstance(kept_sites.get('sites'), list):
+        sites = {(str(kind), int(node), str(family)): [tuple(item) for item in values]
+                 for kind, node, family, values in kept_sites['sites']}
+        milliseconds = float(kept_sites.get('ms') or 0.0)
+        cache_stats.record(NODE_SITES_CACHE_KIND, 'redis', milliseconds)
+        _node_sites_cache[workspace] = (stamp, sites, milliseconds)
+        return sites
+    started = time.perf_counter()
     ranks = {item['dataset_id']: rank for rank, item in enumerate(snapshots)}
     kinds = {technology: kind for kind, technology in NODE_TECHNOLOGIES.items()}
     found: dict[tuple[str, int, str], tuple[int, list[tuple[int, str, str, str, float | None, float | None]]]] = {}
@@ -7635,7 +7656,12 @@ def node_sites(repository: Any) -> NodeSites:
                 entry[1].append((-int(cells), str(site), str(host or ''), str(vendor or ''), latitude, longitude))
     # The site with the most cells of the node first (a node of one network is almost always on one site).
     sites: NodeSites = {key: [item[1:] for item in sorted(values)] for key, (_rank, values) in found.items()}
-    _node_sites_cache[workspace] = (stamp, sites)
+    milliseconds = (time.perf_counter() - started) * 1000
+    cache_stats.record(NODE_SITES_CACHE_KIND, 'worked_out', milliseconds)
+    shared_cache.set_json(redis_key, {'ms': round(milliseconds, 1), 'sites': [[*key, [list(item) for item in values]]
+                                                                              for key, values in sites.items()]},
+                          NODE_SITES_REDIS_SECONDS)
+    _node_sites_cache[workspace] = (stamp, sites, milliseconds)
     return sites
 
 
@@ -12549,8 +12575,14 @@ def install_non_qualified_calls_routes(core: Any) -> None:
         if (nq_prioritization.outdated(repository) and not nq_index_status(repository)['indexing']
                 and not (current and current['status'] in {'queued', 'processing'}) and nq_prioritization.needs_calculation(repository)):
             nq_prioritization.start(repository, core.submit_background_task)
-        with repository.shared_connection():
-            return JSONResponse(nq_prioritization.panel(repository, payload.filters, user.username, payload.view))
+            current = nq_prioritization.job(repository.db_path)
+        if current and current['status'] in {'queued', 'processing'}:
+            # (While it is calculated the panel follows its progress: read each time.)
+            with repository.shared_connection():
+                return JSONResponse(nq_prioritization.panel(repository, payload.filters, user.username, payload.view))
+        return kept_json(repository, 'nq_prioritization', [payload.filters, user.username, payload.view,
+                                                           (current or {}).get('status'), (current or {}).get('error')],
+                         lambda: nq_prioritization.panel(repository, payload.filters, user.username, payload.view))
 
     @core.app.post('/api/non-qualified-calls/prioritization/recalculate')
     def nq_prioritization_recalculate(user=Depends(editor_user)) -> JSONResponse:
@@ -12832,8 +12864,7 @@ def install_non_qualified_calls_routes(core: Any) -> None:
     def nq_rates_route(payload: ExportPayload, user=Depends(core.current_user)) -> JSONResponse:
         """Calls and Non-Qualified Calls of every campaign and operator."""
         repository = workspace_repository(user)
-        with repository.shared_connection():
-            return JSONResponse(nq_rates(repository, payload.filters))
+        return kept_json(repository, 'nq_rates', [payload.filters], lambda: nq_rates(repository, payload.filters))
 
     @core.app.post('/api/non-qualified-calls/failures')
     def nq_failures_route(payload: ExportPayload, user=Depends(core.current_user)) -> Response:

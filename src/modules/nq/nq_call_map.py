@@ -23,6 +23,7 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+import time
 import uuid
 from collections import Counter, OrderedDict
 from pathlib import Path
@@ -102,6 +103,10 @@ OSM_TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
 OSM_ATTRIBUTION = '© OpenStreetMap contributors'
 
 _tests_cache: OrderedDict[tuple[str, int, str], dict[str, Any]] = OrderedDict()
+# The time the tests of each CDR kept took to read (what each answer from memory saves, cache_stats).
+_tests_ms: dict[tuple[str, int, str], float] = {}
+# Their kind in the counts of the caches.
+TESTS_CACHE_KIND = 'nq-map-tests'
 _tests_guard = Lock()
 _tests_locks: dict[tuple[str, int], Lock] = {}
 # The campaign and NR Mode of each CDR by the version of its indexed calls (see _cdr_profiles).
@@ -791,30 +796,36 @@ def nearby_failures(repository: Any, call: dict[str, Any], centre: tuple[float, 
 # ---------------------------------------------------------------------------
 # The tests of the CDRs around it (their RSRP and SINR)
 # ---------------------------------------------------------------------------
-def _pack_tests(entry: dict[str, Any]) -> bytes:
-    """The tests of a CDR as bytes (numpy arrays, never pickled objects)."""
+def _pack_tests(entry: dict[str, Any], milliseconds: float = 0.0) -> bytes:
+    """The tests of a CDR as bytes (numpy arrays, never pickled objects), with the time they took to read."""
     import io
     import json
     buffer = io.BytesIO()
     meta = json.dumps({'version': TESTS_PACK_VERSION, 'kind': entry['kind'], 'operators': entry['operators'],
-                       'tests': entry['tests']}).encode('utf-8')
+                       'tests': entry['tests'], 'ms': round(float(milliseconds), 1)}).encode('utf-8')
     np.savez(buffer, meta=np.frombuffer(meta, dtype=np.uint8), start=np.asarray(entry['start'], dtype=str),
              **{name: entry[name] for name in _TESTS_ARRAYS})
     return buffer.getvalue()
 
 
 def _unpack_tests(packed: bytes) -> dict[str, Any] | None:
+    return _unpacked_tests(packed)[0]
+
+
+def _unpacked_tests(packed: bytes) -> tuple[dict[str, Any] | None, float]:
+    """The tests of a CDR packed by _pack_tests and the time they took to read (None for another version)."""
     import io
     import json
     try:
         with np.load(io.BytesIO(packed), allow_pickle=False) as arrays:
             meta = json.loads(arrays['meta'].tobytes().decode('utf-8'))
             if meta.get('version') != TESTS_PACK_VERSION:
-                return None
-            return {'kind': meta['kind'], 'operators': meta['operators'], 'tests': meta['tests'],
-                    'start': arrays['start'].astype(object), **{name: arrays[name] for name in _TESTS_ARRAYS}}
+                return None, 0.0
+            return ({'kind': meta['kind'], 'operators': meta['operators'], 'tests': meta['tests'],
+                     'start': arrays['start'].astype(object), **{name: arrays[name] for name in _TESTS_ARRAYS}},
+                    float(meta.get('ms') or 0.0))
     except (OSError, ValueError, KeyError):
-        return None
+        return None, 0.0
 
 
 def _dataset_tests(repository: Any, dataset_id: int) -> dict[str, Any] | None:
@@ -827,18 +838,22 @@ def _dataset_tests(repository: Any, dataset_id: int) -> dict[str, Any] | None:
     kind = _text(profile['dataset_kind']) if profile else ''
     if kind not in nq.SERVICES:
         return None
+    from src.modules.core import cache_stats
     workspace = str(repository.db_path)
     key = (workspace, int(dataset_id), _text(source['revision']) if source else '')
     with _tests_guard:
         if key in _tests_cache:
             _tests_cache.move_to_end(key)
+            cache_stats.record(TESTS_CACHE_KIND, 'memory', _tests_ms.get(key, 0.0))
             return _tests_cache[key]
         lock = _tests_locks.setdefault((workspace, int(dataset_id)), Lock())
     with lock:
         with _tests_guard:
             if key in _tests_cache:
+                cache_stats.record(TESTS_CACHE_KIND, 'memory', _tests_ms.get(key, 0.0))
                 return _tests_cache[key]
         from src.modules.core import shared_cache
+        started = time.perf_counter()
         table = f'dataset_rows_{int(dataset_id)}'
         fields_profile = workspace_field_profile(repository)
         # (Kept in Redis by what they are read with too: the fields of the workspace and what a qualified call says.)
@@ -847,12 +862,10 @@ def _dataset_tests(repository: Any, dataset_id: int) -> dict[str, Any] | None:
                                                          fields_profile.nq_qualification_sources,
                                                          fields_profile.nq_qualified_value)).encode('utf-8')).hexdigest()
         packed = shared_cache.get_bytes(redis_key)
-        entry = _unpack_tests(packed) if packed else None
+        entry, milliseconds = _unpacked_tests(packed) if packed else (None, 0.0)
         if entry is not None:
-            with _tests_guard:
-                _tests_cache[key] = entry
-                while len(_tests_cache) > CACHED_CDRS:
-                    _tests_cache.popitem(last=False)
+            cache_stats.record(TESTS_CACHE_KIND, 'redis', milliseconds)
+            _keep_tests(key, entry, milliseconds)
             return entry
         with repository.connection() as connection:
             columns = [str(row[1]) for row in connection.execute(f'PRAGMA table_info({nq._quote(table)})').fetchall()]
@@ -897,12 +910,20 @@ def _dataset_tests(repository: Any, dataset_id: int) -> dict[str, Any] | None:
             'moment': _seconds(frame['start']),
             **metrics,
         }
-        shared_cache.set_bytes(redis_key, _pack_tests(entry), TESTS_REDIS_SECONDS)
-        with _tests_guard:
-            _tests_cache[key] = entry
-            while len(_tests_cache) > CACHED_CDRS:
-                _tests_cache.popitem(last=False)
+        milliseconds = (time.perf_counter() - started) * 1000
+        cache_stats.record(TESTS_CACHE_KIND, 'worked_out', milliseconds)
+        shared_cache.set_bytes(redis_key, _pack_tests(entry, milliseconds), TESTS_REDIS_SECONDS)
+        _keep_tests(key, entry, milliseconds)
         return entry
+
+
+def _keep_tests(key: tuple[str, int, str], entry: dict[str, Any], milliseconds: float) -> None:
+    with _tests_guard:
+        _tests_cache[key] = entry
+        _tests_ms[key] = milliseconds
+        while len(_tests_cache) > CACHED_CDRS:
+            dropped, _entry = _tests_cache.popitem(last=False)
+            _tests_ms.pop(dropped, None)
 
 
 def test_datasets(repository: Any, call: dict[str, Any], scope: str, campaigns: Any = ()) -> list[int]:

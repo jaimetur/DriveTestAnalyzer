@@ -2050,6 +2050,9 @@ def test_an_indexing_puts_back_the_indexes_a_reindex_left_out(client, tmp_path):
     add_cdr(tmp_path, 'voice-2.csv', 'voice', voice_rows().assign(Session_ID_A=[2001, 2002, 2003]))
     index_cdrs()
     assert expected <= population_indexes()
+    # (With the App Events written through the inbox of PostgreSQL, those waiting are moved first, as App Logs does.)
+    from src.modules.core import app_event_inbox
+    app_event_inbox.flush(core.repository.db_path)
     with core.repository.connection() as connection:
         assert not connection.execute("SELECT 1 FROM sqlite_master WHERE name = ?", (nq._POPULATION_OLD,)).fetchone()
         logged = connection.execute("SELECT details FROM audit_logs WHERE action = 'nq_population_indexes_restored'").fetchall()

@@ -199,3 +199,18 @@ def test_datetime_gives_what_sqlite_gives_with_or_without_a_time_zone(connection
             lite.execute('SELECT datetime(?)', (value,)).fetchone()[0], value
     # (A CDR finished at 01:04 in Madrid is not newer than 00:30 UTC.)
     assert connection.execute('SELECT datetime(?) >= datetime(?)', ('2026-12-11T01:04:56+01:00', '2026-12-11T00:30:00')).fetchone()[0] == 0
+
+
+def test_a_large_read_is_walked_in_linear_time():
+    # Ticket #244: the rows given to a cursor were taken from the front of a list, moving every other row: walking the
+    # 150,000 rows of the root cause statistics of NQ took 26 s.
+    import time
+    from src.modules.core.portable_db import PortableCursor, PortableRow
+    rows = [PortableRow(('call_key', 'Status'), (str(index), 'Open')) for index in range(200_000)]
+    cursor = PortableCursor(rows=list(rows), rowcount=0)
+    began = time.perf_counter()
+    assert sum(1 for row in cursor if row['status'] == 'Open') == 200_000
+    assert time.perf_counter() - began < 2
+    cursor = PortableCursor(rows=list(rows[:5]), rowcount=0)
+    assert cursor.fetchone()['CALL_KEY'] == '0' and [row[0] for row in cursor.fetchmany(2)] == ['1', '2']
+    assert [row[0] for row in cursor.fetchall()] == ['3', '4'] and cursor.fetchone() is None and cursor.fetchall() == []
