@@ -3560,6 +3560,9 @@ def idle_task_loop(stop_event: Event) -> None:
                 # A periodic check must never stop the monitor; it runs again half a minute later.
                 pass
         schedulers_idle = BACKGROUND_TASK_SCHEDULER.is_idle and EXPORT_TASK_SCHEDULER.is_idle
+        # (The copy of a load test runs none: it measures what the users ask for, see tools/loadtest.)
+        if os.environ.get('DTA_NO_IDLE_WORK') == '1':
+            idle_tasks = []
         for idle_seconds, idle_task in idle_tasks:
             if schedulers_idle and monotonic() - activity_at >= idle_seconds:
                 try:
@@ -10259,6 +10262,16 @@ def server_alarms_loop(stop_event: Event) -> None:
             if str(exc) != last_error:
                 last_error = str(exc)
                 repository.try_add_log('system', 'server_alarms_failed', json.dumps({'error': last_error}))
+
+
+@app.get('/api/super-admin/alarms')
+def super_admin_alarms(hours: int = 24, user: SessionUser = Depends(super_admin_user)) -> JSONResponse:
+    """Every alarm and the figures of every minute of the last ``hours`` (at most the days kept): for the load tests of
+    the architecture (tools/loadtest) and whoever follows the server (phase 7 of ticket #244)."""
+    from src.modules.core import alarms
+    hours = max(1, min(int(hours), alarms.SAMPLES_DAYS * 24))
+    return JSONResponse({'alarms': alarms.overview(repository), 'samples': alarms.samples(repository, hours=hours)},
+                        headers={'Cache-Control': 'no-store'})
 
 
 def server_alarms_context() -> dict[str, Any]:

@@ -135,3 +135,17 @@ def test_users_who_are_not_administrators_never_see_the_alarms(client):
     core.repository.create_user('alarmviewer', 'viewer123', 'user-viewer', first_name='Alarm', last_name='Viewer')
     login(client, 'alarmviewer', 'viewer123')
     assert 'alarms' not in client.get('/api/server-status').json()
+
+
+def test_super_admins_read_every_minute_for_the_load_tests(client):
+    clear_alarms()
+    alarms.check(core.repository, busy())
+    login(client)
+    figures = client.get('/api/super-admin/alarms', params={'hours': 2}).json()
+    assert len(figures['alarms']) == len(alarms.RULES) and len(figures['samples']) == 1
+    assert figures['samples'][0]['requests']['p95_ms'] == 900
+    core.repository.create_user('alarmadmin', 'admin1234', 'admin', first_name='Alarm', last_name='Admin')
+    login(client, 'alarmadmin', 'admin1234')
+    assert client.get('/api/super-admin/alarms').status_code in (401, 403)
+    clear_alarms()
+
