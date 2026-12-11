@@ -1,0 +1,340 @@
+// The player of the demo videos of the modules (src/modules/help/demo_videos.py), on the landing page and in the Help.
+// window.DemoVideos.open(id) plays the video of a module; window.DemoVideos.openFull() plays the full demo of the tool,
+// every module one after the other with a longer transition between them. Its panel lists every module, to go to the
+// previous or next one, or straight to any of them. The narration language, the subtitles and the speed chosen are
+// remembered by the browser. In the Help, each chapter's ```presentations block gets the card of its module's video,
+// and a ```demo-videos block becomes the cards of every video with the full demo.
+(() => {
+  'use strict';
+
+  const STYLE = `
+  .dv-player{position:fixed;inset:0;z-index:2147483000;display:none;background:rgba(3,7,18,.95);backdrop-filter:blur(8px);color:#e6ebf5;
+    font:14px/1.45 Inter,system-ui,-apple-system,'Segoe UI',sans-serif}
+  .dv-player.on{display:flex;flex-direction:column}
+  .dv-head{display:flex;align-items:center;gap:12px;padding:14px 22px}
+  .dv-head b{font-size:18px}.dv-head small{color:#94a3b8}
+  .dv-head .dv-close{margin-left:auto}
+  .dv-body{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:18px;padding:0 22px 18px}
+  .dv-main{min-width:0;display:flex;flex-direction:column;gap:12px}
+  .dv-stage{position:relative;width:100%;aspect-ratio:16/9;max-height:calc(100vh - 210px);margin:0 auto}
+  .dv-stage video{width:100%;height:100%;border-radius:12px;background:#000;box-shadow:0 40px 90px -30px #000}
+  .dv-stage video::cue{font:500 clamp(14px,1.6vw,22px)/1.35 Inter,system-ui,sans-serif;background:rgba(0,0,0,.72);color:#fff}
+  .dv-next{position:absolute;inset:0;display:none;place-items:center;border-radius:12px;overflow:hidden;text-align:center}
+  .dv-next.on{display:grid}
+  .dv-next img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:blur(6px) brightness(.35);transform:scale(1.05)}
+  .dv-next div{position:relative;display:grid;gap:10px;justify-items:center}
+  .dv-next small{letter-spacing:.24em;text-transform:uppercase;color:#93c5fd;font-weight:700}
+  .dv-next strong{font-size:clamp(26px,4vw,48px);font-weight:800;letter-spacing:-.02em}
+  .dv-next .dv-count{font-size:15px;color:#cbd5e1}
+  .dv-bar{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;color:#94a3b8}
+  .dv-bar label{display:inline-flex;gap:8px;align-items:center}
+  .dv-opts{display:inline-flex;gap:4px;flex-wrap:wrap}
+  .dv-player button{border:0;cursor:pointer;padding:6px 12px;border-radius:999px;background:rgba(255,255,255,.08);color:#e6ebf5;font:600 13px Inter,system-ui,sans-serif}
+  .dv-player button:hover{background:rgba(255,255,255,.14)}
+  .dv-player button[aria-pressed="true"],.dv-player .dv-primary{background:linear-gradient(135deg,#14b8b0,#2f7df6);color:#fff}
+  .dv-player button:disabled{opacity:.4;cursor:default}
+  .dv-close{width:40px;height:40px;padding:0;font-size:22px!important}
+  .dv-nav{min-height:0;overflow:auto;display:flex;flex-direction:column;gap:8px;padding-right:4px}
+  .dv-nav h3{margin:0 0 4px;font-size:12px;letter-spacing:.18em;text-transform:uppercase;color:#94a3b8}
+  .dv-item{display:grid!important;grid-template-columns:96px 1fr;gap:10px;align-items:center;text-align:left;padding:6px!important;border-radius:12px!important;
+    background:rgba(255,255,255,.04)!important;border-left:3px solid var(--k,#2f7df6)!important}
+  .dv-item img{width:96px;aspect-ratio:16/9;object-fit:cover;border-radius:7px;background:#111}
+  .dv-item span{display:grid;gap:2px}.dv-item small{color:#94a3b8;font-weight:500}
+  .dv-item[aria-current="true"]{background:rgba(47,125,246,.22)!important;outline:1px solid rgba(147,197,253,.5)}
+  .dv-main:fullscreen{background:#000;padding:14px 18px;justify-content:center;gap:10px}
+  .dv-main:fullscreen .dv-stage{max-height:calc(100vh - 74px);max-width:calc((100vh - 74px) * 16 / 9);width:100%}
+  .dv-main:fullscreen .dv-stage video{border-radius:0;box-shadow:none}
+  .dv-main:fullscreen video::cue{font-size:clamp(18px,2.2vw,34px)}
+  @media (max-width:900px){.dv-body{grid-template-columns:1fr;overflow:auto}.dv-nav{max-height:none}.dv-stage{max-height:none}}
+  .dv-card .presentation-card-cover{object-fit:cover}
+  .dv-card .dv-play{position:absolute;left:50%;top:38%;transform:translate(-50%,-50%);width:56px;height:56px;border-radius:50%;display:grid;place-items:center;
+    background:rgba(15,23,42,.72);box-shadow:0 10px 30px -8px #000}
+  .dv-card .dv-play svg{width:24px!important;height:24px!important;fill:#fff;margin-left:3px}
+  .dv-card .presentation-card-open{position:relative}`;
+
+  const store = {
+    get: (key, fallback) => { try { return localStorage.getItem(`dta-video-${key}`) || fallback; } catch (error) { return fallback; } },
+    set: (key, value) => { try { localStorage.setItem(`dta-video-${key}`, value); } catch (error) { /* no storage */ } },
+  };
+  const SPEEDS = [0.75, 0.9, 1, 1.1, 1.25, 1.5];
+  const NEXT_SECONDS = 8;
+  const browserLanguage = (navigator.language || 'en').slice(0, 2);
+  const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const minutes = (seconds) => `${Math.max(1, Math.round((Number(seconds) || 0) / 60))} min`;
+
+  let list = [];          // every video, in the order of the modules
+  let loaded = null;
+  let root = null;
+  let el = {};
+  let index = -1;
+  let full = false;
+  let countdown = null;
+
+  function load() {
+    if (!loaded) {
+      loaded = fetch('/api/demo-videos', { headers: { Accept: 'application/json' }, credentials: 'same-origin', cache: 'no-store' })
+        .then((response) => (response.ok ? response.json() : Promise.reject(new Error('No demo videos'))))
+        .then((data) => {
+          list = Object.entries(data.videos || {}).map(([id, video]) => ({ id, ...video }))
+            .sort((a, b) => (a.order || 99) - (b.order || 99));
+          return list;
+        });
+    }
+    return loaded;
+  }
+
+  function options(box, items, chosen, pick) {
+    box.innerHTML = '';
+    items.forEach((item) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = item.label;
+      button.setAttribute('aria-pressed', String(item.value === chosen));
+      button.addEventListener('click', () => {
+        pick(item.value);
+        box.querySelectorAll('button').forEach((other) => other.setAttribute('aria-pressed', String(other === button)));
+      });
+      box.append(button);
+    });
+  }
+
+  function addStyle() {
+    if (document.getElementById('dv-style')) return;
+    const style = document.createElement('style');
+    style.id = 'dv-style';
+    style.textContent = STYLE;
+    document.head.append(style);
+  }
+
+  function build() {
+    addStyle();
+    root = document.createElement('div');
+    root.className = 'dv-player';
+    root.setAttribute('role', 'dialog');
+    root.setAttribute('aria-modal', 'true');
+    root.setAttribute('aria-label', 'Demo video');
+    root.innerHTML = `
+      <div class="dv-head"><b data-dv-title></b><small data-dv-meta></small>
+        <button type="button" class="dv-close" data-dv-close aria-label="Close the video">×</button></div>
+      <div class="dv-body">
+        <div class="dv-main">
+          <div class="dv-stage"><video playsinline controls controlslist="nofullscreen" preload="metadata" crossorigin="anonymous"></video>
+            <div class="dv-next" data-dv-next><img alt=""><div><small>Up next</small><strong data-dv-next-title></strong>
+              <span class="dv-count" data-dv-count></span>
+              <span><button type="button" class="dv-primary" data-dv-now>Play now</button> <button type="button" data-dv-stay>Stay here</button></span></div></div></div>
+          <div class="dv-bar">
+            <span class="dv-opts"><button type="button" data-dv-previous>‹ Previous module</button><button type="button" data-dv-following>Next module ›</button></span>
+            <label>Voice <span class="dv-opts" data-dv-voice></span></label>
+            <label>Subtitles <span class="dv-opts" data-dv-subs></span></label>
+            <label>Speed <span class="dv-opts" data-dv-speed></span></label>
+            <label><button type="button" data-dv-auto aria-pressed="false">Play every module</button></label>
+            <button type="button" data-dv-full-screen title="Full screen, with the voice, subtitles and speed (F)">⛶ Full screen</button>
+          </div>
+        </div>
+        <nav class="dv-nav" aria-label="Modules"><h3>Modules</h3><div data-dv-list></div></nav>
+      </div>`;
+    document.body.append(root);
+    el = {
+      video: root.querySelector('video'), title: root.querySelector('[data-dv-title]'), meta: root.querySelector('[data-dv-meta]'),
+      list: root.querySelector('[data-dv-list]'), voice: root.querySelector('[data-dv-voice]'), subs: root.querySelector('[data-dv-subs]'),
+      speed: root.querySelector('[data-dv-speed]'), auto: root.querySelector('[data-dv-auto]'), next: root.querySelector('[data-dv-next]'),
+      nextTitle: root.querySelector('[data-dv-next-title]'), count: root.querySelector('[data-dv-count]'),
+      previous: root.querySelector('[data-dv-previous]'), following: root.querySelector('[data-dv-following]'),
+    };
+    root.querySelector('[data-dv-close]').addEventListener('click', close);
+    root.addEventListener('click', (event) => { if (event.target === root) close(); });
+    // (Esc leaves the full screen first; the next one closes the player.)
+    document.addEventListener('keydown', (event) => {
+      if (!root.classList.contains('on')) return;
+      if (event.key === 'Escape' && !document.fullscreenElement) close();
+      if ((event.key === 'f' || event.key === 'F') && !event.target.closest('input, textarea')) toggleFullScreen();
+    });
+    // Full screen keeps the bar of the player below the video: the voice, subtitles, speed and modules stay at hand.
+    const fullScreen = root.querySelector('[data-dv-full-screen]');
+    fullScreen.addEventListener('click', toggleFullScreen);
+    el.video.addEventListener('dblclick', (event) => { event.preventDefault(); toggleFullScreen(); });
+    document.addEventListener('fullscreenchange', () => {
+      fullScreen.textContent = document.fullscreenElement ? '✕ Exit full screen' : '⛶ Full screen';
+    });
+    el.previous.addEventListener('click', () => play(index - 1));
+    el.following.addEventListener('click', () => play(index + 1));
+    el.auto.addEventListener('click', () => { full = !full; el.auto.setAttribute('aria-pressed', String(full)); });
+    root.querySelector('[data-dv-now]').addEventListener('click', () => play(index + 1));
+    root.querySelector('[data-dv-stay]').addEventListener('click', stopCountdown);
+    el.video.addEventListener('ended', () => { if (full && index + 1 < list.length) startCountdown(); });
+  }
+
+  function showSubtitles(language) {
+    [...el.video.textTracks].forEach((track) => { track.mode = track.language === language ? 'showing' : 'disabled'; });
+  }
+
+  function setVoice(language, keepTime) {
+    const video = list[index];
+    const source = video.audio.find((audio) => audio.lang === language) || video.audio[0];
+    const time = keepTime ? el.video.currentTime : 0;
+    const playing = !keepTime || !el.video.paused;
+    el.video.src = source.src;
+    el.video.addEventListener('loadedmetadata', () => {
+      el.video.currentTime = time;
+      el.video.playbackRate = Number(store.get('speed', '1'));
+      el.video.preservesPitch = true;
+      showSubtitles(store.get('subs', 'off'));
+      if (playing) el.video.play().catch(() => {});
+    }, { once: true });
+  }
+
+  function startCountdown() {
+    const following = list[index + 1];
+    el.next.querySelector('img').src = following.poster;
+    el.nextTitle.textContent = following.title;
+    el.next.classList.add('on');
+    let left = NEXT_SECONDS;
+    const tick = () => { el.count.textContent = `Starts in ${left} s · ${minutes(following.seconds)}`; };
+    tick();
+    countdown = setInterval(() => { left -= 1; if (left <= 0) play(index + 1); else tick(); }, 1000);
+  }
+
+  function stopCountdown() {
+    clearInterval(countdown);
+    countdown = null;
+    el.next.classList.remove('on');
+  }
+
+  function renderList() {
+    el.list.innerHTML = list.map((video, position) => `
+      <button type="button" class="dv-item" data-dv-go="${position}" style="--k:${esc(video.accent || '#2f7df6')}" aria-current="${position === index}">
+        <img alt="" loading="lazy" src="${esc(video.poster)}"><span><b>${esc(video.title)}</b><small>${minutes(video.seconds)}</small></span></button>`).join('');
+    el.list.querySelectorAll('[data-dv-go]').forEach((button) => button.addEventListener('click', () => play(Number(button.dataset.dvGo))));
+  }
+
+  function play(position) {
+    if (position < 0 || position >= list.length) return;
+    stopCountdown();
+    index = position;
+    const video = list[index];
+    el.title.textContent = video.title;
+    el.meta.textContent = `· ${minutes(video.seconds)} · module ${index + 1} of ${list.length}`;
+    el.previous.disabled = index === 0;
+    el.following.disabled = index === list.length - 1;
+    el.video.poster = video.poster;
+    el.video.querySelectorAll('track').forEach((track) => track.remove());
+    video.captions.forEach((caption) => {
+      const track = document.createElement('track');
+      Object.assign(track, { kind: 'subtitles', srclang: caption.lang, label: caption.label, src: caption.src });
+      el.video.append(track);
+    });
+    const voices = video.audio.map((audio) => audio.lang);
+    // (The voice of the browser's own variant first: Spanish of Spain for es-ES, of Latin America for es-MX…)
+    const voice = [store.get('voice', ''), navigator.language || '', browserLanguage, 'en'].find((language) => voices.includes(language)) || voices[0];
+    // Subtitles: those chosen before; at first, those of the browser's language when the narration is not in it.
+    const subs = store.get('subs', voices.includes(browserLanguage) || browserLanguage === 'en' ? 'off' : browserLanguage);
+    store.set('subs', subs);
+    options(el.voice, video.audio.map((audio) => ({ value: audio.lang, label: audio.label })), voice,
+      (language) => { store.set('voice', language); setVoice(language, true); });
+    options(el.subs, [{ value: 'off', label: 'Off' }, ...video.captions.map((caption) => ({ value: caption.lang, label: caption.label }))], subs,
+      (language) => { store.set('subs', language); showSubtitles(language); });
+    options(el.speed, SPEEDS.map((speed) => ({ value: String(speed), label: `${speed}×` })), store.get('speed', '1'),
+      (speed) => { store.set('speed', speed); el.video.playbackRate = Number(speed); });
+    renderList();
+    setVoice(voice, false);
+  }
+
+  function show() {
+    if (!root) build();
+    el.auto.setAttribute('aria-pressed', String(full));
+    root.classList.add('on');
+    document.documentElement.style.overflow = 'hidden';
+  }
+
+  function toggleFullScreen() {
+    const main = root.querySelector('.dv-main');
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    else if (main.requestFullscreen) main.requestFullscreen().catch(() => {});
+    else if (el.video.webkitEnterFullscreen) el.video.webkitEnterFullscreen();   // (iPhone: the video alone)
+  }
+
+  function close() {
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    stopCountdown();
+    el.video.pause();
+    el.video.removeAttribute('src');
+    el.video.load();
+    root.classList.remove('on');
+    document.documentElement.style.overflow = '';
+  }
+
+  async function open(id) {
+    await load();
+    const position = list.findIndex((video) => video.id === id);
+    if (position < 0) return false;
+    full = false;
+    show();
+    play(position);
+    return true;
+  }
+
+  async function openFull() {
+    await load();
+    if (!list.length) return false;
+    full = true;
+    show();
+    play(0);
+    return true;
+  }
+
+  // -- the Help: a card for the video of a chapter's module, and the cards of every video -----------------------------
+  function videoCard(video, label) {
+    const item = document.createElement('article');
+    item.className = 'presentation-card dv-card';
+    item.innerHTML = `<button type="button" class="presentation-card-open" title="Watch the demo video of ${esc(video.title)}">
+        <img class="presentation-card-cover" alt="" loading="lazy" src="${esc(video.poster)}">
+        <span class="dv-play"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></span>
+        <span class="presentation-card-badge">Video · ${minutes(video.seconds)}</span>
+        <span class="presentation-card-body"><strong class="presentation-card-title">${esc(label || `${video.title} — Demo video`)}</strong>
+        <span class="presentation-card-description">The module used live, narrated in ${video.audio.length} language${video.audio.length === 1 ? '' : 's'}, with subtitles in ${video.captions.length}.</span></span></button>
+      <div class="presentation-card-actions"><button type="button" class="presentation-card-link" data-dv-full>Watch the full demo</button></div>`;
+    item.querySelector('.presentation-card-open').addEventListener('click', () => open(video.id));
+    item.querySelector('[data-dv-full]').addEventListener('click', openFull);
+    return item;
+  }
+
+  function enhanceBlocks(container) {
+    container.querySelectorAll('.presentation-block[data-presentation-ids]:not([data-dv-done])').forEach((block) => {
+      const gallery = block.querySelector('.presentation-gallery');
+      if (!gallery) return;
+      block.dataset.dvDone = '1';
+      const ids = block.dataset.presentationIds.split(/\s+/);
+      // (Only the blocks of a module chapter, the presentation beside its guide: Product Presentations has its own.)
+      if (!ids.some((id) => id.startsWith('guide:'))) return;
+      list.filter((video) => ids.includes(video.id)).forEach((video) => gallery.prepend(videoCard(video)));
+    });
+    container.querySelectorAll('pre > code.language-demo-videos').forEach((code) => {
+      const block = document.createElement('div');
+      block.className = 'presentation-block';
+      const gallery = document.createElement('div');
+      gallery.className = 'presentation-gallery';
+      list.forEach((video) => gallery.append(videoCard(video)));
+      block.append(gallery);
+      if (!list.length) block.innerHTML = '<p class="presentation-updating">The demo videos have not been recorded yet.</p>';
+      code.parentElement.replaceWith(block);
+    });
+  }
+
+  // (The Help draws its chapter after the page loads: the cards come once its blocks are there.)
+  function enhanceHelp() {
+    const content = document.querySelector('main') || document.body;
+    const candidates = () => content.querySelector('pre > code.language-demo-videos, .presentation-block[data-presentation-ids]:not([data-dv-done])');
+    let started = false;
+    const run = () => {
+      if (!candidates()) return;
+      if (!started) { started = true; load().then(() => enhanceBlocks(content)).catch(() => {}); return; }
+      if (list.length) enhanceBlocks(content);
+    };
+    new MutationObserver(run).observe(content, { childList: true, subtree: true });
+    run();
+  }
+
+  window.DemoVideos = { open, openFull, load };
+  addStyle();
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', enhanceHelp); else enhanceHelp();
+})();

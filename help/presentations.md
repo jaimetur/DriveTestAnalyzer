@@ -12,6 +12,14 @@ one-slider
 roadmap
 ```
 
+## Demo videos
+
+Each module used live, as a person would use it, on a demo workspace with fictitious data: narrated in English, Spanish (of Latin America and of Spain), French, Italian and Portuguese, with subtitles in those languages and in German. **Watch the full demo** plays every module one after the other; the panel of the player goes to the previous or next module, or straight to any of them.
+
+```demo-videos
+all
+```
+
 ## Module presentations
 
 Each one also opens its module chapter.

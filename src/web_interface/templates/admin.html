@@ -591,6 +591,15 @@
         }, 4000);
       })();
     </script>
+    {% if demo_videos %}
+    <form class="presentations-form demo-videos-form" action="/super-admin/demo-videos/regenerate" method="post">
+      <h3 class="table-help"><b>Demo Videos</b> <span class="pill" data-demo-videos-status>{% if demo_videos.running %}{{ demo_videos.progress or 'Recording…' }}{% elif demo_videos.generated_at %}{{ demo_videos.videos }} videos · {{ demo_videos.generated_at[:16] | replace('T', ' ') }}{% else %}Not recorded yet{% endif %}</span></h3>
+      <p class="table-help">The videos of <b>Watch Video</b> on the landing page: each module used live on a private demo instance with fictitious data, narrated in several languages, with subtitles. The server records them at startup when one is missing and at night when the tool changed; <b>Regenerate Demo Videos</b> records every one again now (about 5 minutes per module).</p>
+      {% if demo_videos.unavailable %}<p class="alert">{{ demo_videos.unavailable }}</p>
+      {% elif demo_videos.error %}<p class="alert">The last recording failed: {{ demo_videos.error }}</p>{% endif %}
+      <div class="form-actions"><a class="ghost-link" href="/?landing#modules">Open the landing page</a><button type="submit" class="ghost-link" {% if demo_videos.unavailable or demo_videos.running %}disabled{% endif %}>Regenerate Demo Videos</button></div>
+    </form>
+    {% endif %}
   </details>
   {% endif %}
   {% if user.role == 'super-admin' and admin_page == 'super-admin' and comment_writers %}

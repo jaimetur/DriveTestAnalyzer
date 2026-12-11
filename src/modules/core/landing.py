@@ -29,6 +29,12 @@ MODULES: tuple[dict[str, Any], ...] = (
              'kind of test.',
      'points': ('KPI tables and distributions per operator', 'Benchmarks between operators at a glance',
                 'Inspect the rows, export them or schedule them')},
+    {'key': 'ppt-designer', 'title': 'PPT Designer', 'presentation': 'ppt-designer', 'chapter': 'ppt-designer.md',
+     'accent': '#ec4899', 'headline': 'Decks that build themselves',
+     'text': 'Lay a report out like PowerPoint and build its charts like Tableau: one Design, every campaign, with live '
+             'charts and comments that write themselves.',
+     'points': ('Templates that every Design inherits', 'Live, editable charts in the PowerPoint',
+                'Automatic comments and exports that keep the design')},
     {'key': 'scoring', 'title': 'Scoring & GAP Analysis', 'presentation': 'scoring-gap-analysis',
      'chapter': 'scoring-gap-analysis.md', 'accent': '#f59e0b', 'headline': 'Who wins, and where to win the points back',
      'text': 'Score every operator with your methodology, find the GAP to the leader KPI by KPI and see on the map where '
@@ -53,12 +59,6 @@ MODULES: tuple[dict[str, Any], ...] = (
              'your team find the root cause.',
      'points': ('The first rule that holds decides the cause', 'Inter-site distance, overshooting and capacity checks',
                 'Editable rules that travel between workspaces')},
-    {'key': 'ppt-designer', 'title': 'PPT Designer', 'presentation': 'ppt-designer', 'chapter': 'ppt-designer.md',
-     'accent': '#ec4899', 'headline': 'Decks that build themselves',
-     'text': 'Lay a report out like PowerPoint and build its charts like Tableau: one Design, every campaign, with live '
-             'charts and comments that write themselves.',
-     'points': ('Templates that every Design inherits', 'Live, editable charts in the PowerPoint',
-                'Automatic comments and exports that keep the design')},
     {'key': 'reporting', 'title': 'Reporting', 'presentation': 'reporting', 'chapter': 'reporting.md',
      'accent': '#06b6d4', 'headline': 'One report, every module, on time',
      'text': 'Combine Scoring, Network Insights, NQ Calls and Designs in one report, generate it when you want or on a '

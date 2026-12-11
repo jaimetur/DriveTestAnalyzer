@@ -3940,6 +3940,9 @@ def _prepare_active_workspace(started_at: float) -> None:
     # The presentations of the Help, generated in the background when one is missing or they changed.
     from src.modules.help.presentations import generate_at_startup
     generate_at_startup(sys.modules[__name__])
+    # The demo videos of the landing page: those missing now, and at night those the tool changed since.
+    from src.modules.help.demo_videos import keep_up_to_date
+    keep_up_to_date(sys.modules[__name__])
     # In a thread of its own: the server waits for this one at startup, and never for the other workspaces.
     Thread(
         target=_record_application_start,
@@ -16083,6 +16086,7 @@ def render_admin_template(
     """Admin (Import / Export / Transfer and Datasets Management), Super Admin (users, profiles, groups, interface
     settings and databases) or the Workspace Config page."""
     from src.modules.help.presentations import presentation_settings
+    from src.modules.help.demo_videos import demo_video_settings
     from src.modules.ppt_designer.comment_writers import writer_settings_panel
     embedded_template_editor = request.query_params.get('embedded_template_editor') == '1'
     selected_catalogue = request.query_params.get('catalogue_id') or request.query_params.get('catalogue_selection') or None
@@ -16299,6 +16303,7 @@ def render_admin_template(
             'embedded_template_editor': embedded_template_editor,
             # (The figures of the presentations of the Help, in Super Admin.)
             'presentations': presentation_settings(sys.modules[__name__]) if admin_page == 'super-admin' else None,
+            'demo_videos': demo_video_settings() if admin_page == 'super-admin' else None,
             # (The writers of the generated comments of PPT Designer, in Super Admin.)
             'comment_writers': writer_settings_panel(sys.modules[__name__]) if admin_page == 'super-admin' else None,
             'users': admin_users,
@@ -34889,6 +34894,8 @@ install_bundle_report_template_routes(sys.modules[__name__])
 # The presentations of the Help, generated again with the live figures of the workspaces chosen in Super Admin.
 from src.modules.help.presentations import install_presentation_routes
 install_presentation_routes(sys.modules[__name__])
+from src.modules.help.demo_videos import install_demo_video_routes
+install_demo_video_routes(sys.modules[__name__])
 from src.modules.ppt_designer.comment_writers import install_comment_writer_routes
 install_comment_writer_routes(sys.modules[__name__])
 from src.modules.assistant.assistant import install_assistant_routes

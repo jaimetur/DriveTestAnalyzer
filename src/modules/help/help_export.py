@@ -436,7 +436,7 @@ class _Writer:
             add_inline(self.paragraph(container), text, context)
 
     def code(self, container: Any, language: str, body: list[str]) -> None:
-        if language == 'presentations':
+        if language in ('presentations', 'demo-videos'):
             paragraph = self.paragraph(container)
             run = paragraph.add_run(PRESENTATIONS_NOTE)
             run.italic = True

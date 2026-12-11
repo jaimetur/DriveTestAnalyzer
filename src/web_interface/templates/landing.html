@@ -146,7 +146,7 @@ section.sec{padding:100px 0;position:relative}
 .pcard .cv .play{position:absolute;inset:0;display:grid;place-items:center;opacity:0;transition:opacity .3s;background:rgba(6,13,31,.35)}
 .pcard:hover .cv .play{opacity:1}
 .pcard .cv .play b{width:58px;height:58px;border-radius:50%;display:grid;place-items:center;background:var(--k);box-shadow:0 10px 30px -8px var(--k)}
-.pcard .cv .play svg{width:22px;height:22px;fill:#fff;margin-left:3px}
+.pcard .cv .play svg{width:24px;height:24px}
 .pcard .tx{padding:18px 20px 20px;display:flex;flex-direction:column;gap:6px;flex:1}
 .pcard .tx b{font:700 18px/1.25 var(--display)}.pcard .tx small{color:var(--muted);font-size:14px;line-height:1.5;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .pcard .tx .dl{margin-top:auto;padding-top:8px;font-size:13.5px;font-weight:700;color:var(--k)}
@@ -195,6 +195,8 @@ section.sec{padding:100px 0;position:relative}
 footer{border-top:1px solid var(--line);padding:30px 0 50px;color:var(--faint);font-size:14px}
 footer .wrap{display:flex;flex-wrap:wrap;gap:12px 22px;align-items:center}footer a{color:var(--muted);text-decoration:none}footer a:hover{color:var(--ink)}
 /* full-screen slide */
+.acts .btn[data-presentation-link]{background:linear-gradient(135deg,var(--teal),var(--blue));color:#fff}
+.acts .btn[data-video]:not([hidden])~.btn[data-presentation-link]{background:rgba(255,255,255,.06);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}
 .zoom{position:fixed;inset:0;z-index:60;display:none;place-items:center;padding:24px;background:rgba(3,7,18,.92);backdrop-filter:blur(6px);cursor:zoom-out}
 .zoom.on{display:grid}.zoom img{max-width:min(1400px,100%);max-height:88vh;border-radius:10px;box-shadow:0 40px 90px -30px #000}
 .zoom small{position:absolute;bottom:18px;left:0;right:0;text-align:center;color:var(--muted)}
@@ -226,7 +228,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:12px 22px;align-items:center}footer
         <p class="lead">Score every operator, find the GAP to the leader, explain every failed call and deliver the report, in one platform built for drive test teams.</p>
         <div class="cta">
           {% if user %}<a class="btn pri" href="/documents/view/help">Open the app</a>{% else %}<a class="btn pri" href="/login">Sign in</a>{% endif %}
-          <a class="btn hot" href="/presentations/overview?back={{ back }}" data-presentation="overview"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>Watch the overview</a>
+          <button class="btn hot" type="button" data-video-full hidden><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>Watch the full demo</button><a class="btn sec" href="/presentations/overview?back={{ back }}" data-presentation="overview"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M12 16v4M8 20h8"/></svg>Open Overview presentation</a>
           <a class="btn sec" href="#modules">Explore the modules</a>
         </div>
         <div class="chips"><span class="chip">NetCheck methodology</span><span class="chip">NSA &amp; SA</span><span class="chip">Root cause of every call</span><span class="chip">PowerPoint in one click</span><span class="chip">AI Assistant</span></div>
@@ -273,7 +275,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:12px 22px;align-items:center}footer
       </div>
       <div><span class="tag"><i></i>{{ module.title }}</span><h3>{{ module.headline }}</h3><p>{{ module.text }}</p>
         <ul>{% for point in module.points %}<li>{{ point }}</li>{% endfor %}</ul>
-        <div class="acts"><a class="btn pri sm" href="/presentations/{{ module.presentation }}?back={{ back }}" data-presentation="{{ module.presentation }}">Watch the presentation</a><a class="btn sec sm" href="/documents/view/help/{{ module.chapter }}?guide=1&amp;back={{ back }}" data-guide="{{ module.chapter }}">Read the guide</a></div>
+        <div class="acts"><button class="btn pri sm" type="button" data-video="{{ module.presentation }}" data-video-title="{{ module.title }}" hidden><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>Watch Video</button><a class="btn sm" href="/presentations/{{ module.presentation }}?back={{ back }}" data-presentation="{{ module.presentation }}" data-presentation-link>Open presentation</a><a class="btn sec sm" href="/documents/view/help/{{ module.chapter }}?guide=1&amp;back={{ back }}" data-guide="{{ module.chapter }}">Read the guide</a></div>
       </div>
     </div>
     {% endfor %}
@@ -283,7 +285,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:12px 22px;align-items:center}footer
     <div class="sh rv"><span class="kick">Presentations</span><h2>Ready to <span class="grad">present</span></h2><p>Every presentation of the tool, always up to date with the latest release and the figures of this server. Open it in the slide viewer, play it full screen or download the PowerPoint.</p></div>
     <div class="pfeat rv">
       <div><span class="pbadge">Full presentation</span><h3>The whole tool, <span class="grad">in one deck</span></h3><p id="fullText">Every presentation in one deck, each in a section of its own.</p>
-        <div class="cta"><a class="btn hot" href="/presentations/full-presentation?back={{ back }}" data-presentation="full-presentation"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>Play it</a><a class="btn sec" id="fullDownload" href="#">Download PowerPoint</a></div></div>
+        <div class="cta"><button class="btn hot" type="button" data-video-full hidden><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>Watch the full demo</button><a class="btn pri" href="/presentations/full-presentation?back={{ back }}" data-presentation="full-presentation"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M12 16v4M8 20h8"/></svg>Open Full presentation</a><a class="btn sec" id="fullDownload" href="#">Download PowerPoint</a></div></div>
       <div class="mosaic" id="mosaic"></div>
     </div>
     <div class="pgrid" id="pgrid"></div>
@@ -329,7 +331,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:12px 22px;align-items:center}footer
     <img src="{{ static_path('img/brand-mark-192.png') }}" alt="">
     <h2>Win the <span class="grad">next campaign</span></h2>
     <p>Everything your team needs, from the first CDR to the last slide.</p>
-    <div class="cta">{% if user %}<a class="btn pri" href="/documents/view/help">Open the app</a>{% else %}<a class="btn pri" href="/login">Sign in</a>{% endif %}<a class="btn sec" href="/presentations/one-slider?back={{ back }}" data-presentation="one-slider">The tool in one slide</a></div>
+    <div class="cta">{% if user %}<a class="btn pri" href="/documents/view/help">Open the app</a>{% else %}<a class="btn pri" href="/login">Sign in</a>{% endif %}<a class="btn sec" href="/presentations/one-slider?back={{ back }}" data-presentation="one-slider"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M12 16v4M8 20h8"/></svg>Open One-slider presentation</a></div>
   </div></section>
 </main>
 
@@ -341,7 +343,9 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:12px 22px;align-items:center}footer
 
 <div class="zoom" id="zoom" role="dialog" aria-label="Slide"><img alt=""><small></small></div>
 
+
 <script src="{{ static_path('js/help/presentation_viewer.js') }}?v={{ asset_version('js/help/presentation_viewer.js') }}"></script>
+<script src="{{ static_path('js/help/demo_video_player.js') }}?v={{ asset_version('js/help/demo_video_player.js') }}"></script>
 <script>
 // The presentations and guides open in the slide viewer on this page; their links (a new tab, or no viewer) open them
 // in the Help instead.
@@ -449,8 +453,8 @@ document.addEventListener('click', (event) => {
       const n = p.sections.reduce((t, s) => t + s.slides.length, 0);
       const title = String(p.title || '').replace(/^DriveTest Analyzer\s+—\s+/, '');
       return `<a class="pcard rv in" href="/presentations/${encodeURIComponent(p.id)}?back=${back}" data-presentation="${esc(p.id)}" style="--k:${accents[i % accents.length]}">
-        <div class="cv"><img loading="lazy" alt="" src="${preview(p.id, 1, key)}"><div class="play"><b><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></b></div><span>${n} slide${n === 1 ? '' : 's'}</span></div>
-        <div class="tx"><b>${esc(title)}</b><small>${esc(p.description || '')}</small><span class="dl">Open in the slide viewer →</span></div></a>`;
+        <div class="cv"><img loading="lazy" alt="" src="${preview(p.id, 1, key)}"><div class="play"><b><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M12 16v4M8 20h8"/></svg></b></div><span>${n} slide${n === 1 ? '' : 's'}</span></div>
+        <div class="tx"><b>${esc(title)}</b><small>${esc(p.description || '')}</small><span class="dl">Open presentation →</span></div></a>`;
     }).join('');
   }).catch(() => {
     document.querySelectorAll('[data-slides]').forEach(s => s.closest('.feat .media')?.remove());
@@ -472,6 +476,21 @@ document.addEventListener('click', (event) => {
     // The pages stay spread in a fan (spreading them on hover moved them away from the pointer, which closed it again).
     pages.forEach((a, i) => { const d = i - mid; a.style.zIndex = String(100 - Math.abs(Math.round(d))); a.style.transform = `translate(-50%,-50%) translateX(${d * 56}px) rotate(${d * 6}deg) translateY(${Math.abs(d) * 12}px)`; });
   }).catch(() => { document.getElementById('pages').remove(); });
+})();
+
+// The demo video of each module (Watch Video, where the server has recorded one) and the full demo of the tool, in the
+// player of the demo videos (js/help/demo_video_player.js).
+(() => {
+  document.addEventListener('click', e => {
+    const one = e.target.closest('[data-video]'), all = e.target.closest('[data-video-full]');
+    if (one) window.DemoVideos?.open(one.dataset.video);
+    if (all) window.DemoVideos?.openFull();
+  });
+  window.DemoVideos?.load().then(videos => {
+    const ids = new Set(videos.map(v => v.id));
+    document.querySelectorAll('[data-video]').forEach(b => { b.hidden = !ids.has(b.dataset.video); });
+    document.querySelectorAll('[data-video-full]').forEach(b => { b.hidden = !videos.length; });
+  }).catch(() => {});
 })();
 </script>
 </body></html>

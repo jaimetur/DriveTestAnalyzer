@@ -4,6 +4,7 @@ ARG TZ=Europe/Madrid
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    DTA_DEMO_VIDEOS_AUTO=1 \
     DRIVETEST_ANALYZER_REPORT_CHART_RENDERER=canvas \
     TZ=${TZ}
 
@@ -36,6 +37,24 @@ RUN apt-get update \
 COPY tools/presentations/package.json tools/presentations/package-lock.json ./tools/presentations/
 RUN npm ci --prefix tools/presentations --omit=dev --no-audit --no-fund && npm cache clean --force
 
+# The demo videos of the landing page (src/modules/help/demo_videos.py): FFmpeg makes them, espeak-ng gives the phonemes
+# of the narrator's other languages, Inter the font of their cards. The narrator is Kokoro-82M (Apache-2.0), a neural
+# voice that runs offline: its packages and its model are installed here, in layers of their own (onnxruntime-node
+# without its CUDA libraries: the voice runs on the CPU).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg espeak-ng fonts-inter \
+    && rm -rf /var/lib/apt/lists/*
+COPY tools/demo_videos/package.json tools/demo_videos/package-lock.json tools/demo_videos/speak.js ./tools/demo_videos/
+RUN ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci --prefix tools/demo_videos --omit=dev --no-audit --no-fund \
+    && npm cache clean --force \
+    && cd tools/demo_videos && (node speak.js --download || true) \
+    && test -f models/onnx-community/Kokoro-82M-v1.0-ONNX/onnx/model_quantized.onnx
+# Spanish of Spain, beside the Latin American Spanish of Kokoro: a Piper voice (MIT, rhasspy/piper-voices).
+RUN mkdir -p tools/demo_videos/models/piper && cd tools/demo_videos/models/piper \
+    && for ext in onnx onnx.json; do python -c "import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], sys.argv[2])" \
+       "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/es/es_ES/sharvard/medium/es_ES-sharvard-medium.${ext}" \
+       "es_ES-sharvard-medium.${ext}"; done
+
 # The latest-noavx image replaces the official DuckDB wheel (x86-64-v3, AVX2) with the one compiled for x86-64-v2 by the
 # Build DuckDB without AVX workflow. It comes after the heavy layers so both images share them. DUCKDB_WHEEL_URL is a URL
 # or a file of the docker folder of the context, mounted at /tmp/docker-context (the workflow downloads the wheel there,
@@ -61,6 +80,8 @@ RUN printf '%s\n' "${SOURCE_REVISION}" > /app/.source-revision
 COPY src ./src
 # The sources of the presentations of the Help, which the server generates once started (its packages stay those above).
 COPY tools/presentations ./tools/presentations
+# The recorder, the tours and the demo instance of the demo videos (their packages and voice stay those above).
+COPY tools/demo_videos ./tools/demo_videos
 COPY assets ./assets
 COPY help ./help
 COPY README.md ./README.md

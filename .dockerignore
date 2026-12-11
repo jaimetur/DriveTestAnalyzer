@@ -35,3 +35,7 @@ tests/
 
 # Packages of the generator of the Help presentations: the image installs its own (npm ci).
 tools/presentations/node_modules/
+# Packages and voice model of the demo videos: the image installs and downloads its own.
+tools/demo_videos/node_modules/
+tools/demo_videos/models/
+.demo-preview/

@@ -1,0 +1,8 @@
+{
+  "name": "drivetest-analyzer-demo-videos",
+  "private": true,
+  "description": "Records and narrates the demo videos of the main modules of DriveTest Analyzer (see src/modules/help/demo_videos.py).",
+  "dependencies": {
+    "kokoro-js": "1.2.1"
+  }
+}
