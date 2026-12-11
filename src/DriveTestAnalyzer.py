@@ -3683,6 +3683,26 @@ def _move_workspaces_to_postgresql() -> None:
     STARTUP_STATUS['note'] = ''
 
 
+def _index_workspace_rowids() -> None:
+    """Once per start, in the background: the rowid index of the tables of each workspace in PostgreSQL that has none
+    (see workspace_store.index_rowids), said in its App Events."""
+    from src.modules.core import workspace_store
+    for workspace in workspace_registry.list():
+        if not workspace_store.in_postgresql(workspace.database_path):
+            continue
+        try:
+            made = workspace_store.index_rowids(workspace.database_path)
+        except Exception:  # noqa: BLE001 - lookups by rowid stay slower; tried again at the next start
+            logger.exception('The rowid indexes of workspace %s could not be made.', workspace.name)
+            continue
+        if made:
+            logger.info('Rowid indexes made for workspace %s: %s', workspace.name, made)
+            with suppress(Exception):
+                Repository(workspace.database_path, global_db_path=repository.global_db_path,
+                           workspace_registry_db_path=workspace_registry.registry_path).try_add_log(
+                    'system', 'workspace_rowid_indexes_made', json.dumps({'workspace': workspace.name, **made}))
+
+
 def _move_workspaces_back_to_sqlite() -> None:
     """With DTA_WORKSPACES_IN_POSTGRESQL=0, each workspace that lives in PostgreSQL is written into its file again,
     checked table by table (see workspace_store.move_back_to_sqlite), then the registry; one that cannot stays in
@@ -3741,6 +3761,7 @@ def _prepare_active_workspace(started_at: float) -> None:
         # With PostgreSQL and DTA_WORKSPACES_IN_POSTGRESQL, each workspace still in its file moves into its schema first
         # (once; checked table by table; see workspace_store), before anything opens it.
         _move_workspaces_to_postgresql()
+        Thread(target=_index_workspace_rowids, name='workspace-rowid-indexes', daemon=True).start()
         if (workspace_id := workspace_registry.active_id()):
             workspace = workspace_registry.get(workspace_id)
             name = workspace.name if workspace else workspace_id

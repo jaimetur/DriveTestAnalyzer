@@ -282,7 +282,7 @@ A transfer request runs the other way round, for a server that cannot be reached
 
 ## Performance and scale
 
-- **Storage modes:** SQLite (the default) uses WAL mode, a busy timeout and normal synchronous mode; in the databases moved to PostgreSQL, readers never wait for a writer. In both, the writers of a workspace take turns, each waiting 30 seconds at most.
+- **Storage modes:** SQLite (the default) uses WAL mode, a busy timeout and normal synchronous mode; in the databases moved to PostgreSQL, readers never wait for a writer. In both, the writers of a workspace take turns, each waiting 30 seconds at most. In PostgreSQL, a table without an integer key of its own keeps the row number SQLite gives it in a column with an index of the application's own (not shown in the SQLite catalog nor in packages), so finding rows by that number stays a direct lookup; tables moved before it get it in the background at the next start.
 - Processed CDR rows are materialised per dataset and into combined tables by CDR type and, once copied, kept only in the Parquet copies of the CDRs (`.cdr-store`), which every module reads with DuckDB; their tables are emptied and a change rewrites only the affected columns of the copy (see [Columnar Copy of the CDRs](workspace-management.md#columnar-copy-of-the-cdrs)).
 - The application runs on Python 3.15 with pandas 3 and DuckDB 2.
 - PPT Designer filter catalogues normally come from persisted dataset profiles. If an older profile lacks a current default or added field, the application reads only the missing catalogues from combined CDR tables in one grouped pass per CDR type.

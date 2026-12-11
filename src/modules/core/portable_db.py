@@ -31,6 +31,7 @@ import contextvars
 import re
 import sqlite3
 import time
+import uuid
 import warnings
 from contextlib import contextmanager
 from functools import lru_cache
@@ -47,6 +48,18 @@ SCHEMA_FUNCTIONS = (
     "BEGIN IF value IS NULL OR btrim(value) = '' THEN RETURN NULL; END IF; "
     "IF lower(btrim(value)) = 'now' THEN RETURN EXTRACT(EPOCH FROM now()) / 86400.0 + 2440587.5; END IF; "
     "RETURN EXTRACT(EPOCH FROM CAST(value AS TIMESTAMPTZ)) / 86400.0 + 2440587.5; "
+    "EXCEPTION WHEN others THEN RETURN NULL; END $$",
+    # SQLite's datetime(x): 'YYYY-MM-DD HH:MM:SS' in UTC (a time with its zone, +01:00 or Z, is turned to UTC; one
+    # without, as it is), NULL for what is not a date.
+    "CREATE OR REPLACE FUNCTION sqlite_datetime(value TEXT) RETURNS TEXT LANGUAGE plpgsql STABLE AS $$ "
+    "BEGIN IF value IS NULL OR btrim(value) = '' THEN RETURN NULL; END IF; "
+    "IF lower(btrim(value)) = 'now' THEN RETURN to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'); END IF; "
+    # (Only the forms SQLite reads: YYYY-MM-DD, then [T ]HH:MM[:SS[.fff]], then a zone; PostgreSQL would read more.)
+    "IF btrim(value) !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}([T ][0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]+)?)?)?([Zz]|[+-][0-9]{2}:[0-9]{2})?$' "
+    "THEN RETURN NULL; END IF; "
+    "IF btrim(value) ~ '[T ][0-9]{2}:[0-9]{2}.*([Zz]|[+-][0-9]{2}(:?[0-9]{2})?)$' THEN "
+    "RETURN to_char(CAST(btrim(value) AS TIMESTAMPTZ) AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'); END IF; "
+    "RETURN to_char(CAST(btrim(value) AS TIMESTAMP), 'YYYY-MM-DD HH24:MI:SS'); "
     "EXCEPTION WHEN others THEN RETURN NULL; END $$",
     # The JSON functions of SQLite on documents kept as text: a path ($.key, $."key", $[0]) as the keys of PostgreSQL.
     "CREATE OR REPLACE FUNCTION sqlite_json_path(path TEXT) RETURNS TEXT[] LANGUAGE plpgsql IMMUTABLE AS $$ "
@@ -84,9 +97,9 @@ SCHEMA_FUNCTIONS = (
     "SELECT CASE WHEN target IS NULL OR patch IS NULL THEN NULL "
     "ELSE CAST(sqlite_json_merge(CAST(target AS jsonb), CAST(patch AS jsonb)) AS TEXT) END $$",
     # (Which of them the schema has: made again when this number changes.)
-    "CREATE OR REPLACE FUNCTION sqlite_functions_version() RETURNS INTEGER LANGUAGE sql IMMUTABLE AS $$ SELECT 2 $$",
+    "CREATE OR REPLACE FUNCTION sqlite_functions_version() RETURNS INTEGER LANGUAGE sql IMMUTABLE AS $$ SELECT 4 $$",
 )
-SCHEMA_FUNCTIONS_VERSION = 2
+SCHEMA_FUNCTIONS_VERSION = 4
 NOCASE_COLLATION = ("CREATE COLLATION IF NOT EXISTS nocase "
                     "(provider = icu, locale = 'und-u-ks-level2', deterministic = false)")
 # The columns and primary key of each table, by schema (cleared by DDL), and the schemas ready (collation made).
@@ -258,6 +271,17 @@ def request_reads() -> Iterator[None]:
         yield
     finally:
         _REQUEST_READS.reset(token)
+
+
+# Whether the table of the schema named has an index on its rowid column.
+ROWID_INDEXED = ("SELECT EXISTS (SELECT 1 FROM pg_index x JOIN pg_class t ON t.oid = x.indrelid "
+                 "JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = x.indkey[0] "
+                 "WHERE t.relnamespace = to_regnamespace(current_schema()) AND t.relname = %s AND a.attname = 'rowid')")
+# The tables of the schema with a rowid column and no index on it (made before ROWID_INDEX_PREFIX), largest first.
+ROWID_UNINDEXED = ("SELECT t.relname FROM pg_class t JOIN pg_attribute a ON a.attrelid = t.oid AND a.attname = 'rowid' "
+                   "AND NOT a.attisdropped WHERE t.relnamespace = to_regnamespace(current_schema()) AND t.relkind = 'r' "
+                   "AND NOT EXISTS (SELECT 1 FROM pg_index x WHERE x.indrelid = t.oid AND x.indkey[0] = a.attnum AND x.indisvalid) "
+                   "ORDER BY t.reltuples DESC")
 
 
 def _forget_request_reads() -> None:
@@ -703,8 +727,8 @@ def _translate_functions(text: str, literals: Sequence[str] = ()) -> str:
     def datetime_(arguments: str) -> str:
         parts = _split_arguments(arguments)
         if len(parts) == 1 and not re.fullmatch(r'\s*\x00\d+\x00\s*', parts[0]):
-            # (SQLite's datetime(x): the text 'YYYY-MM-DD HH:MM:SS' of an ISO date.)
-            return f"replace(left(CAST({parts[0]} AS TEXT), 19), 'T', ' ')"
+            # (SQLite's datetime(x): 'YYYY-MM-DD HH:MM:SS' in UTC, see sqlite_datetime.)
+            return f'sqlite_datetime(CAST({parts[0]} AS TEXT))'
         return f'datetime({arguments})'
     text = _replace_calls(text, 'datetime', datetime_)
     return text
@@ -716,6 +740,10 @@ _UNTYPED_COLUMN = re.compile(rf'^(\s*(?:\x00\d+\x00|\w+))(\s*$|\s+{_CONSTRAINT_W
 
 
 ROWID_COLUMN = '"rowid"'
+# The index of that rowid column (a lookup by rowid is a seek in SQLite, a scan of the table without it). It is the
+# application's own: SQLite has none, so sqlite_master, PRAGMA index_list and the packages do not show it.
+ROWID_INDEX_PREFIX = 'dta_rowid_'
+_CREATE_TABLE = re.compile(r'^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?("(?:[^"]|"")+"|[\w.]+)', re.IGNORECASE)
 # A plain INSERT of placeholders, which executemany sends with COPY when it has at least FAST_INSERT_ROWS rows.
 _PLAIN_INSERT = re.compile(r'^\s*INSERT\s+INTO\s+((?:"(?:[^"]|"")+"|\w+)(?:\.(?:"(?:[^"]|"")+"|\w+))?)\s*\(([^)]*)\)\s*VALUES\s*\(\s*\?(?:\s*,\s*\?)*\s*\)\s*;?\s*$',
                            re.IGNORECASE)
@@ -865,7 +893,8 @@ def _master_indexes(with_sql: bool) -> str:
             "count(*) FILTER (WHERE x.indisprimary OR con.oid IS NOT NULL) OVER (PARTITION BY x.indrelid ORDER BY x.indexrelid) "
             "AS made_number FROM pg_index x JOIN pg_class ic ON ic.oid = x.indexrelid JOIN pg_class tc ON tc.oid = x.indrelid "
             "LEFT JOIN pg_constraint con ON con.conindid = x.indexrelid AND con.contype = 'u' "
-            "WHERE tc.relnamespace = to_regnamespace(current_schema())) AS i")
+            "WHERE tc.relnamespace = to_regnamespace(current_schema()) "
+            f"AND ic.relname NOT LIKE '{ROWID_INDEX_PREFIX}%') AS i")
 
 
 _MASTER_INDEXES = _master_indexes(True)
@@ -913,7 +942,8 @@ def index_list_query(table: str) -> str:
             "CASE WHEN x.indpred IS NOT NULL THEN 1 ELSE 0 END AS partial FROM pg_index x "
             "JOIN pg_class ic ON ic.oid = x.indexrelid JOIN pg_class tc ON tc.oid = x.indrelid "
             "LEFT JOIN pg_constraint con ON con.conindid = x.indexrelid "
-            f"AND con.contype = 'u' WHERE x.indrelid = {regclass(table)} ORDER BY ic.relname")
+            f"AND con.contype = 'u' WHERE x.indrelid = {regclass(table)} AND ic.relname NOT LIKE '{ROWID_INDEX_PREFIX}%' "
+            "ORDER BY ic.relname")
 
 
 def index_info_query(index: str) -> str:
@@ -1126,6 +1156,14 @@ class PortableConnection:
             return _PrefetchedCursor(head, cursor)
         memo[key] = (now, tuple(head), cursor.rowcount, cursor.description)
         return PortableCursor(rows=head, rowcount=cursor.rowcount, description=cursor.description)
+
+    def _index_rowid(self, table: str) -> None:
+        """The index of the rowid column of a table just made (see ROWID_INDEX_PREFIX), unless it has one."""
+        name = table.strip('"').split('.')[-1].replace('""', '"')
+        with self._connection.transaction():
+            if not self._connection.execute(ROWID_INDEXED, (name,)).fetchone()[0]:
+                self._connection.execute(f'CREATE INDEX "{ROWID_INDEX_PREFIX}{uuid.uuid4().hex[:20]}" '
+                                         f'ON {table} ({ROWID_COLUMN})')
 
     def _creates_what_is_there(self, sql: str) -> bool:
         missing = _CREATE_IF_MISSING_SQL.match(sql)
@@ -1744,6 +1782,9 @@ class PortableConnection:
                     self._connection.execute(f'ALTER TABLE {created_as.group(1)} ADD COLUMN IF NOT EXISTS {ROWID_COLUMN} '
                                              'BIGINT GENERATED BY DEFAULT AS IDENTITY')
                 self._forget_tables()
+                self._index_rowid(created_as.group(1))
+            elif ROWID_COLUMN in translated and (created := _CREATE_TABLE.match(translated)):
+                self._index_rowid(created.group(1))
             if insert is not None and returned and _names_column(translated, returned):
                 self._follow_sequence(table or insert.group(1), returned)
             if wants_id:

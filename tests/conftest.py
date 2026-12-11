@@ -296,14 +296,14 @@ def _copy_client_workspace(template: Path, root: Path) -> None:
         from src.modules.core import control_store
         # (A thread of the test before may still read or write the control state: PostgreSQL ends the deadlock by
         # failing one side, or the row it wrote meanwhile clashes with the copy, and the copy is tried again.)
-        for attempt in range(5):
+        for attempt in range(10):
             try:
                 control_store.load_sqlite(template / CONTROL_SNAPSHOT)
                 break
             except Exception as exc:  # noqa: BLE001 - only those two are tried again
-                if not any(word in str(exc).lower() for word in ('deadlock', 'duplicate key')) or attempt == 4:
+                if not any(word in str(exc).lower() for word in ('deadlock', 'database is locked', 'duplicate key')) or attempt == 9:
                     raise
-                time.sleep(0.2 * (attempt + 1))
+                time.sleep(0.3 * (attempt + 1))
     registry = root / "data" / "workspaces" / "workspace-registry.db"
     with sqlite3.connect(registry) as connection:
         columns = [row[1] for row in connection.execute("PRAGMA table_info(workspaces)")]

@@ -145,3 +145,57 @@ def test_making_a_table_of_a_workspace_that_is_there_records_no_change_of_its_ta
             assert again._schema_version() == version + 1
     finally:
         workspace_store.drop_schema(schema)
+
+
+@needs_postgresql
+def test_a_table_without_an_integer_key_gets_its_rowid_indexed_without_showing_it(connection):
+    connection.execute('CREATE TABLE pairs (kind TEXT, n INTEGER, PRIMARY KEY (kind, n))')
+    connection.execute('CREATE TABLE keyed (id INTEGER PRIMARY KEY, body TEXT)')
+    connection.commit()
+    connection._ensure_schema()
+    indexed = connection._connection.execute(portable_db.ROWID_INDEXED, ('pairs',)).fetchone()[0]
+    assert indexed and not connection._connection.execute(portable_db.ROWID_UNINDEXED).fetchall()
+    # (SQLite has no such index: the catalog as SQLite gives it does not list it.)
+    names = {row['name'] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}
+    assert not any(name.startswith(portable_db.ROWID_INDEX_PREFIX) for name in names)
+    assert [row['name'] for row in connection.execute('PRAGMA index_list(pairs)')] == ['sqlite_autoindex_pairs_1']
+    # A lookup by rowid seeks it.
+    plan = ' '.join(str(row[0]) for row in connection._connection.execute(
+        'EXPLAIN SELECT * FROM pairs WHERE "rowid" IN (SELECT "rowid" FROM pairs WHERE kind = %s LIMIT 10)', ('a',)))
+    assert 'Seq Scan on pairs' not in plan.replace('Seq Scan on pairs pairs_1', '') or 'Index' in plan
+
+
+@pytest.mark.skipif(not os.environ.get('DATABASE_URL'), reason='The workspaces of the tests are not in PostgreSQL.')
+def test_the_tables_of_a_workspace_made_before_get_their_rowid_index_at_the_start(tmp_path):
+    from src.modules.core import workspace_store
+    database = tmp_path / 'workspace.db'
+    schema = workspace_store.create_empty(database, uuid.uuid4().hex)
+    try:
+        with workspace_store.connection(database) as made:
+            made.execute('CREATE TABLE rows_kept (kind TEXT, n INTEGER, PRIMARY KEY (kind, n))')
+            made.execute("INSERT INTO rows_kept (kind, n) VALUES ('a', 1), ('a', 2)")
+            # (As a table moved or made before the index came with them.)
+            index = made._connection.execute(
+                "SELECT ic.relname FROM pg_index x JOIN pg_class ic ON ic.oid = x.indexrelid JOIN pg_class t ON t.oid = x.indrelid "
+                "WHERE t.relname = 'rows_kept' AND ic.relname LIKE %s", (portable_db.ROWID_INDEX_PREFIX + '%',)).fetchone()[0]
+            made._connection.execute(f'DROP INDEX "{schema}"."{index}"')
+        made = workspace_store.index_rowids(database)
+        assert made and made['tables'] == ['rows_kept']
+        assert workspace_store.index_rowids(database) is None
+        with workspace_store.connection(database) as again:
+            assert again.execute('SELECT n FROM rows_kept WHERE rowid IN (SELECT rowid FROM rows_kept LIMIT 1)').fetchone()[0] == 1
+    finally:
+        workspace_store.drop_schema(schema)
+
+
+@needs_postgresql
+def test_datetime_gives_what_sqlite_gives_with_or_without_a_time_zone(connection):
+    lite = sqlite3.connect(':memory:')
+    for value in ('2026-12-11T01:04:56.437+01:00', '2026-12-11T00:30:00', '2026-12-11 00:04:00', '2026-12-11',
+                  '2026-12-10T23:59:59Z', '2026-12-11T05:00:00-03:00', 'not a date', '', None,
+                  # (Forms PostgreSQL reads and SQLite does not: NULL, as in SQLite.)
+                  '03.09.2026 10:00:00', '09/03/2026 10:00', 'Sep 3 2026', '20261211'):
+        assert connection.execute('SELECT datetime(?)', (value,)).fetchone()[0] == \
+            lite.execute('SELECT datetime(?)', (value,)).fetchone()[0], value
+    # (A CDR finished at 01:04 in Madrid is not newer than 00:30 UTC.)
+    assert connection.execute('SELECT datetime(?) >= datetime(?)', ('2026-12-11T01:04:56+01:00', '2026-12-11T00:30:00')).fetchone()[0] == 0

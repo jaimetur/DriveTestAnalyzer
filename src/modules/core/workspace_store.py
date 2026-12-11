@@ -1463,6 +1463,36 @@ def generation(database_path: Any) -> int | None:
     return stat.st_mtime_ns if path != Path(database_path) else stat.st_ino
 
 
+def index_rowids(database_path: Any) -> dict[str, Any] | None:
+    """The index of the rowid column of each table of a workspace in PostgreSQL that has none (tables made before it
+    was made with them, see portable_db.ROWID_INDEX_PREFIX): a lookup by rowid, a seek in SQLite, scanned the whole
+    table without it. Made without blocking the writers (CONCURRENTLY). None when there was nothing to make."""
+    from src.modules.core.portable_db import ROWID_INDEX_PREFIX, ROWID_UNINDEXED
+    schema = schema_of(database_path)
+    if not schema:
+        return None
+    started = time.monotonic()
+    made: list[str] = []
+    with app_database.pool().connection(timeout=app_database.POOL_TIMEOUT_SECONDS) as raw:
+        raw.autocommit = True
+        raw.execute(f'SET search_path TO {q(schema)}, public')
+        tables = [str(row[0]) for row in raw.execute(ROWID_UNINDEXED).fetchall()]
+        for table in tables:
+            # (An index a stopped build left invalid is made again.)
+            for (invalid,) in raw.execute(
+                    "SELECT ic.relname FROM pg_index x JOIN pg_class ic ON ic.oid = x.indexrelid JOIN pg_class t ON "
+                    "t.oid = x.indrelid WHERE t.relnamespace = to_regnamespace(current_schema()) AND t.relname = %s "
+                    "AND NOT x.indisvalid AND ic.relname LIKE %s", (table, f'{ROWID_INDEX_PREFIX}%')).fetchall():
+                raw.execute(f'DROP INDEX CONCURRENTLY IF EXISTS {q(schema)}.{q(invalid)}')
+            raw.execute(f'CREATE INDEX CONCURRENTLY {q(ROWID_INDEX_PREFIX + uuid4().hex[:20])} '
+                        f'ON {q(schema)}.{q(table)} ("rowid")')
+            made.append(table)
+        raw.execute('RESET search_path')
+    if not made:
+        return None
+    return {'tables': made, 'seconds': round(time.monotonic() - started, 1)}
+
+
 def move_back_to_sqlite(database_path: Any) -> dict[str, Any] | None:
     """Once: write the workspace (or the registry) from its schema into its file again, check it table by table and
     remove the marker, so the application reads the file from then on (None when it lives in its file already, or the
