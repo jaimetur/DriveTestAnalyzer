@@ -101,3 +101,18 @@ def test_the_administrators_give_tools_and_the_catalog_is_kept_by_super_admins(c
     assert client.put('/api/admin/tool-access/settings', json={'enforced': False}).status_code == 200
     assert set(tool_access.user_tools(core.repository, 'ETOOLED', 'user-viewer')) == {item['tool'] for item in tool_access.catalog(core.repository)}
     client.put('/api/admin/tool-access/settings', json={'enforced': True})
+
+
+def test_a_users_and_access_package_of_an_earlier_version_keeps_its_new_accounts_in_dt_analyzer(client):
+    import json
+
+    core.repository.create_user('EOLDONE', 'secret123', 'user-viewer')
+    tool_access.revoke(core.repository, 'EOLDONE', tool_access.DT_ANALYZER, 'super')
+    payload = json.loads(core._users_access_archive_payload())
+    payload.pop('tool_access')
+    template = next(item for item in payload['users'] if item['username'] == 'EOLDONE')
+    payload['users'].append({**template, 'username': 'ENEWOLD', 'uid': ''})
+    core.import_users_access(json.dumps(payload).encode('utf-8'), {}, 'super')
+    # The account it creates enters DT Analyzer; the existing one keeps what it had here.
+    assert tool_access.granted_tools(core.repository, 'ENEWOLD') == {'dt-analyzer': ''}
+    assert tool_access.granted_tools(core.repository, 'EOLDONE') == {}

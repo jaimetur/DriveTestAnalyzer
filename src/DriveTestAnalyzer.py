@@ -12945,6 +12945,7 @@ def import_users_access(content: bytes, manifest: dict[str, Any], importing_user
     workspaces = workspace_registry.list()
     shown = configured_display_timezone()
     before = users_access_items(json.loads(_users_access_archive_payload()), shown)
+    known_usernames = {str(row['username']).casefold() for row in repository.list_users()}
     summary = repository.merge_users_access(
         payload, {workspace.name: workspace.id for workspace in workspaces},
         source_workspace_names=source_names, protected_username=importing_user,
@@ -12952,12 +12953,17 @@ def import_users_access(content: bytes, manifest: dict[str, Any], importing_user
         source_workspace_uids=source_uids,
     )
     invalidate_module_access_cache()
+    users = payload.get('users') if isinstance(payload.get('users'), list) else []
+    usernames = [str(item.get('username') or '') for item in users if isinstance(item, dict)]
     if isinstance(payload.get('tool_access'), dict):
         # The tools of the users of the package and the catalog of the tools (ticket #247).
-        users = payload.get('users') if isinstance(payload.get('users'), list) else []
-        usernames = [str(item.get('username') or '') for item in users if isinstance(item, dict)]
         tool_access.import_state(repository, payload['tool_access'], importing_user,
                                  usernames=[name for name in usernames if name and name.casefold() != importing_user.casefold()])
+    else:
+        # A package of an earlier version (no tools): the accounts it creates enter DT Analyzer, as every account did then.
+        for name in usernames:
+            if name and name.casefold() not in known_usernames:
+                tool_access.grant(repository, name, tool_access.DT_ANALYZER, '', 'system')
     after, package = users_access_items(json.loads(_users_access_archive_payload()), shown), users_access_items(payload, shown)
     # Each kind of item: what it is called (one, several) and what the import did to those of the package.
     kinds = [(key, singular, plural, compare(package[key], before[key], after[key]))

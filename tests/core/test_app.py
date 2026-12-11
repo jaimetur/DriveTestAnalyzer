@@ -1304,6 +1304,10 @@ def test_catalogue_editor_offers_declarative_distribution_bucket_fields(client) 
 def test_configuration_access_matches_editor_and_viewer_roles(client) -> None:
     import src.DriveTestAnalyzer as app_module
 
+    from src.modules.integration import tool_access
+
+    # (A user that is no account of the tool: given DT Analyzer, as every account is.)
+    tool_access.grant(app_module.repository, 'viewer', tool_access.DT_ANALYZER, '', 'test')
     app_module.SESSIONS['viewer-config-access'] = app_module.SessionUser(username='viewer', role='user-viewer')
     client.cookies.set(app_module.SESSION_COOKIE, 'viewer-config-access')
     viewer_page = client.get('/workspace')

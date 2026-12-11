@@ -18,6 +18,10 @@ def login(client, username='super', password='super123'):
 
 
 def session(client, username, role):
+    from src.modules.integration import tool_access
+
+    # (Users that may be no account of the tool: given DT Analyzer, as every account is.)
+    tool_access.grant(core.repository, username, tool_access.DT_ANALYZER, '', 'test')
     token = f'presentations-{username}-{role}'
     core.SESSIONS[token] = core.SessionUser(username=username, role=role)
     client.cookies.clear()
