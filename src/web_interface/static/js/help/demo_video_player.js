@@ -26,8 +26,19 @@
   .dv-next small{letter-spacing:.24em;text-transform:uppercase;color:#93c5fd;font-weight:700}
   .dv-next strong{font-size:clamp(26px,4vw,48px);font-weight:800;letter-spacing:-.02em}
   .dv-next .dv-count{font-size:15px;color:#cbd5e1}
-  .dv-bar{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;color:#94a3b8}
-  .dv-bar label{display:inline-flex;gap:8px;align-items:center}
+  /* The bar below the video, in one row: the modules on the left, the choices in the middle, the actions on the right. */
+  .dv-bar{display:flex;flex-wrap:nowrap;gap:14px;align-items:center;justify-content:space-between;color:#94a3b8}
+  .dv-choices{display:flex;gap:12px;align-items:flex-end}
+  .dv-field{display:grid;gap:4px}
+  .dv-field small{font-size:10.5px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:#94a3b8;padding-left:4px}
+  .dv-actions{display:flex;gap:8px;align-items:center}
+  .dv-player .dv-icon{width:42px;height:42px;padding:0;display:grid;place-items:center;border-radius:12px;
+    background:rgba(255,255,255,.08);box-shadow:inset 0 0 0 1px rgba(255,255,255,.16)}
+  .dv-icon svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+  .dv-player .dv-auto{display:inline-flex;align-items:center;gap:8px;height:42px;padding:0 14px;border-radius:12px;
+    background:rgba(255,255,255,.08);box-shadow:inset 0 0 0 1px rgba(255,255,255,.16)}
+  .dv-auto svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+  @media (max-width:1180px){.dv-bar{flex-wrap:wrap}}
   .dv-opts{display:inline-flex;gap:4px;flex-wrap:wrap}
   .dv-player button{border:0;cursor:pointer;padding:6px 12px;border-radius:999px;background:rgba(255,255,255,.08);color:#e6ebf5;font:600 13px Inter,system-ui,sans-serif}
   .dv-player button:hover{background:rgba(255,255,255,.14)}
@@ -180,11 +191,15 @@
               <span><button type="button" class="dv-primary" data-dv-now>Play now</button> <button type="button" data-dv-stay>Stay here</button></span></div></div></div>
           <div class="dv-bar">
             <span class="dv-steps"><button type="button" class="dv-step" data-dv-previous><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg><span><small>Previous module</small><b data-dv-previous-name></b></span></button><button type="button" class="dv-step dv-step-next" data-dv-following><span><small>Next module</small><b data-dv-following-name></b></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button></span>
-            <label>Voice <span data-dv-voice></span></label>
-            <label>Subtitles <span data-dv-subs></span></label>
-            <label>Speed <span data-dv-speed></span></label>
-            <label><button type="button" data-dv-auto aria-pressed="false">Play every module</button></label>
-            <button type="button" data-dv-full-screen title="Full screen, with the voice, subtitles and speed (F)">⛶ Full screen</button>
+            <span class="dv-choices">
+              <label class="dv-field"><small>Voice</small><span data-dv-voice></span></label>
+              <label class="dv-field"><small>Subtitles</small><span data-dv-subs></span></label>
+              <label class="dv-field"><small>Speed</small><span data-dv-speed></span></label>
+            </span>
+            <span class="dv-actions">
+              <button type="button" class="dv-auto" data-dv-auto aria-pressed="false" title="Go on to the next module on its own"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 0 1 14-5.3L20 9"/><path d="M20 4v5h-5"/><path d="M20 12a8 8 0 0 1-14 5.3L4 15"/><path d="M4 20v-5h5"/></svg>Play every module</button>
+              <button type="button" class="dv-icon" data-dv-full-screen title="Full screen (F)" aria-label="Full screen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
+            </span>
           </div>
         </div>
         <nav class="dv-nav" aria-label="Modules"><h3>Modules</h3><div data-dv-list></div></nav>
@@ -215,7 +230,11 @@
     fullScreen.addEventListener('click', toggleFullScreen);
     el.video.addEventListener('dblclick', (event) => { event.preventDefault(); toggleFullScreen(); });
     document.addEventListener('fullscreenchange', () => {
-      fullScreen.textContent = document.fullscreenElement ? '✕ Exit full screen' : '⛶ Full screen';
+      const on = Boolean(document.fullscreenElement);
+      fullScreen.title = on ? 'Exit full screen (F or Esc)' : 'Full screen (F)';
+      fullScreen.setAttribute('aria-label', fullScreen.title);
+      fullScreen.innerHTML = on ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></svg>'
+        : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>';
     });
     el.previous.addEventListener('click', () => play(index - 1));
     el.following.addEventListener('click', () => play(index + 1));
