@@ -4099,9 +4099,25 @@ async def enforce_demo_mode(request: Request, call_next):
     return await call_next(request)
 
 
+# What a user without DT Analyzer (one given only other tools, ticket #247) still reaches: My tools and its requests, the
+# sign-in and sign-out, the sign-in of the tools, the Help, the files of the pages and what every page asks for itself.
+TOOLS_ONLY_OPEN_PATHS = ('/tools', '/api/tools', '/login', '/logout', '/oauth/', '/.well-known/', '/static/', '/documents/',
+                         '/api/access-requests', '/api/account', '/account', '/favicon.ico', '/healthz', '/api/startup-status',
+                         '/api/demo-mode/', '/api/server-status', '/api/background-tasks', '/api/workspaces/sizes', '/api/v1/')
+
+
 @app.middleware('http')
 async def track_interactive_application_requests(request: Request, call_next):
     """Return lightweight unauthenticated responses for passive polling."""
+    path = request.url.path
+    if path != '/' and not path.startswith(TOOLS_ONLY_OPEN_PATHS):
+        signed_in = session_user(request.cookies.get(SESSION_COOKIE))
+        if signed_in is not None and tool_access.DT_ANALYZER not in tool_access.checked_tools(repository, signed_in.username, signed_in.role):
+            # Given other tools but not DT Analyzer: My tools instead of its pages.
+            if path.startswith('/api/'):
+                return JSONResponse({'detail': 'Your account does not have DT Analyzer: ask for it in My tools.'},
+                                    status_code=status.HTTP_403_FORBIDDEN)
+            return RedirectResponse('/tools', status_code=status.HTTP_303_SEE_OTHER)
     feature = feature_for_path(request.url.path)
     if feature:
         user = session_user(request.cookies.get(SESSION_COOKIE))
@@ -12909,7 +12925,10 @@ def _users_access_archive_payload() -> bytes:
     workspaces = workspace_registry.list()
     names = {workspace.id: workspace.name for workspace in workspaces}
     uids = {workspace.id: workspace.uid for workspace in workspaces}
-    return json.dumps(repository.users_access_payload(names, uids), ensure_ascii=False, indent=2).encode('utf-8')
+    payload = repository.users_access_payload(names, uids)
+    # The tools of every user and the catalog of the tools (ticket #247).
+    payload['tool_access'] = tool_access.export_state(repository)
+    return json.dumps(payload, ensure_ascii=False, indent=2).encode('utf-8')
 
 
 def import_users_access(content: bytes, manifest: dict[str, Any], importing_user: str) -> str:
@@ -12933,6 +12952,12 @@ def import_users_access(content: bytes, manifest: dict[str, Any], importing_user
         source_workspace_uids=source_uids,
     )
     invalidate_module_access_cache()
+    if isinstance(payload.get('tool_access'), dict):
+        # The tools of the users of the package and the catalog of the tools (ticket #247).
+        users = payload.get('users') if isinstance(payload.get('users'), list) else []
+        usernames = [str(item.get('username') or '') for item in users if isinstance(item, dict)]
+        tool_access.import_state(repository, payload['tool_access'], importing_user,
+                                 usernames=[name for name in usernames if name and name.casefold() != importing_user.casefold()])
     after, package = users_access_items(json.loads(_users_access_archive_payload()), shown), users_access_items(payload, shown)
     # Each kind of item: what it is called (one, several) and what the import did to those of the package.
     kinds = [(key, singular, plural, compare(package[key], before[key], after[key]))
@@ -15688,6 +15713,7 @@ def render_admin_template(
     from src.modules.smart_orchestrator.cdr_fields import TABLE_TITLES as SO_FIELDS_TABLE_TITLES
     from src.modules.network.master_grid import TABLE_TITLES as MASTER_GRID_TABLE_TITLES
     from src.modules.integration.store import TABLE_TITLES as INTEGRATION_TABLE_TITLES
+    from src.modules.integration.tool_access import TABLE_TITLES as TOOL_ACCESS_TABLE_TITLES
 
     friendly_tables = {
         WORKSPACE_REGISTRY_TABLE: 'Workspace Registry',
@@ -15747,6 +15773,7 @@ def render_admin_template(
         **SO_FIELDS_TABLE_TITLES,
         **MASTER_GRID_TABLE_TITLES,
         **INTEGRATION_TABLE_TITLES,
+        **TOOL_ACCESS_TABLE_TITLES,
     }
     global_database_tables = (set(repository.list_global_database_tables()) - {'report_templates'}) if active_workspace else set()
     for table_name in repository.list_database_tables() if active_workspace else []:
@@ -16516,6 +16543,8 @@ REQUEST_NAMES = {
     'GET /api/mapping-assignments/unassigned': 'Unassigned mappings',
     'GET /api/server-status': 'Server figures',
     'PATCH /api/non-qualified-calls/calls/{call_key}': 'saving a call',
+    'POST /api/non-qualified-calls/calls/{call_key}/copy-to-group': 'copying a call to a group',
+    'GET /api/help/guide': 'Help: guide',
     'POST /api/non-qualified-calls/root-causes/stats': 'root cause statistics',
     'POST /api/non-qualified-calls/prioritization': 'NQ Prioritization',
 }
@@ -16529,7 +16558,15 @@ def request_name(route: str, labels: dict[str, dict[str, Any]] | None = None) ->
     feature = next((item for item in FEATURES if feature_for_path(path) == item['key']), None)
     named = REQUEST_NAMES.get(route)
     if feature is None:
-        return named or route
+        if named or not path.startswith('/'):
+            return named or route
+        # Outside the main modules (Help, Admin, Tickets...): the first part of its address and the rest in words.
+        parts = [part for part in path.removeprefix('/api/').strip('/').split('/') if part and not part.startswith('{')]
+        if not parts:
+            return route
+        area = parts[0].replace('-', ' ').replace('_', ' ').capitalize()
+        rest = ' '.join(part.replace('-', ' ').replace('_', ' ') for part in parts[1:])
+        return f'{area}: {rest}' if rest else (f'{area} page' if not path.startswith('/api/') and method == 'GET' else area)
     module = ((labels or {}).get(feature['key']) or MODULE_TABS.get(feature['key']) or {}).get('short_title') or feature['label']
     if named:
         return f"{module}: {named}"
@@ -16622,8 +16659,9 @@ def server_status(request: Request, user: SessionUser = Depends(current_user)) -
             labels = None
         figures['requests'] = request_metrics.summary(15, describe=lambda route: request_name(route, labels))
         # How much the caches saved in the last 15 minutes, and what Redis holds (phase 6 of ticket #244).
+        # (``server``: the figures of the Redis server, beside the answers the caches gave from Redis, ``redis``.)
         figures['cache'] = {**cache_stats.summary(15, describe=lambda kind: cache_name(kind, labels)),
-                            'redis': shared_cache.server_figures()}
+                            'server': shared_cache.server_figures()}
     return JSONResponse(figures, headers={'Cache-Control': 'no-store'})
 
 
@@ -16672,8 +16710,9 @@ def login_page(request: Request) -> Response:
     reset_token = str(request.query_params.get('reset_token') or '')
     reset_user = password_reset_user(reset_token) if reset_token else None
     # Already signed in (a bookmark, or a tab left on this page): the application opens without signing in again.
-    if session_user(request.cookies.get(SESSION_COOKIE)) and request.query_params.get('reset') != '1' and not reset_token:
-        return RedirectResponse(safe_next_url(request.query_params.get('next')) or '/documents/view/help', status_code=status.HTTP_303_SEE_OTHER)
+    if (signed_in := session_user(request.cookies.get(SESSION_COOKIE))) and request.query_params.get('reset') != '1' and not reset_token:
+        return RedirectResponse(safe_next_url(request.query_params.get('next')) or landing_after_sign_in(signed_in),
+                                status_code=status.HTTP_303_SEE_OTHER)
     workspaces = workspace_registry.list()
     selected_workspace_id = active_workspace.id if active_workspace else workspace_registry.most_recent().id
     return render_template(
@@ -16690,8 +16729,38 @@ def login_page(request: Request) -> Response:
             'next_url': safe_next_url(request.query_params.get('next')),
             'reset_token': reset_token, 'reset_username': reset_user.username if reset_user else '',
             'demo_signed_out': request.query_params.get('demo') == 'signed-out',
+            # Sent by a tool to sign in (ticket #247): the page names it, and goes back to it.
+            'login_tool': login_tool_of(request),
         },
     )
+
+
+def login_tool_of(request: Request) -> dict[str, Any] | None:
+    """The tool a user signs in for, when a tool sent them (its name in ``tool``, or the client of the sign-in it asked)."""
+    name = str(request.query_params.get('tool') or '')
+    if not name:
+        asked = safe_next_url(request.query_params.get('next')) or ''
+        if asked.startswith('/oauth/authorize'):
+            from urllib.parse import parse_qs, urlsplit
+            from src.modules.integration import store as integration_store
+            client_id = (parse_qs(urlsplit(asked).query).get('client_id') or [''])[0]
+            client = integration_store.get_client(repository, client_id) if client_id else None
+            name = str(client['tool']) if client else ''
+    return tool_access.tool(repository, name) if name and name != tool_access.DT_ANALYZER else None
+
+
+def landing_after_sign_in(user: SessionUser) -> str:
+    """Where a user lands after signing in without a page asked for (ticket #247): My tools when it has no DT Analyzer,
+    or another tool it can open from there; else Help, as before."""
+    try:
+        tools = tool_access.user_tools(repository, user.username, user.role)
+        openable = [entry for entry in tool_access.catalog(repository)
+                    if entry['tool'] in tools and entry['tool'] != tool_access.DT_ANALYZER and entry['launch_url']]
+    except sqlite3.Error:
+        return '/documents/view/help'
+    if tool_access.DT_ANALYZER not in tools or openable:
+        return '/tools'
+    return '/documents/view/help'
 
 
 @app.post('/login', response_class=HTMLResponse)
@@ -16773,7 +16842,7 @@ def login(
             }, status_code=503 if database_busy else 400)
 
     user = SessionUser(username=record.username, role=record.role)
-    response = RedirectResponse(next_url or '/documents/view/help', status_code=status.HTTP_303_SEE_OTHER)
+    response = RedirectResponse(next_url or landing_after_sign_in(user), status_code=status.HTTP_303_SEE_OTHER)
     create_session(response, user, secure=request.url.scheme == 'https')
     if record.role == 'super-admin':
         remember_server_address(request)
@@ -16812,6 +16881,9 @@ def access_request_options() -> dict[str, Any]:
         if workspaces:
             workspace_groups.append({'id': int(group['id']), 'name': group['name'], 'description': group['description'], 'workspaces': workspaces})
     return {
+        # The tools that can be asked for (ticket #247): DT Analyzer and the active testing tools, with their roles.
+        'tools': [{key: entry[key] for key in ('tool', 'title', 'description', 'color', 'roles')}
+                  for entry in tool_access.catalog(repository)],
         'workspace_groups': workspace_groups,
         'modules_profiles': [{'id': int(profile['id']), 'name': profile['name'], 'description': profile['description'], 'color': profile['color'],
                              'modules': [labels[key]['title'] for key in labels if key in profile['modules']],
@@ -16831,6 +16903,11 @@ class AccessRequestPayload(BaseModel):
     password_confirmation: str = ''
     workspace_group_ids: list[int] = Field(default_factory=list)
     modules_profile_id: int | None = None
+    # The tools asked for (ticket #247; DT Analyzer alone when none is sent, as before), a role for each that has roles,
+    # and why (for the approvers of the tools).
+    tools: list[str] = Field(default_factory=lambda: ['dt-analyzer'])
+    tool_roles: dict[str, str] = Field(default_factory=dict)
+    tool_reason: str = ''
 
 
 @app.get('/api/access-requests/options')
@@ -16890,6 +16967,12 @@ def create_access_request(request: Request, payload: AccessRequestPayload) -> JS
         raise HTTPException(status_code=400, detail=ACCESS_REQUEST_EMAIL_MESSAGE)
     if not payload.password:
         raise HTTPException(status_code=400, detail='Choose a password.')
+    known_tools = {entry['tool'] for entry in tool_access.catalog(repository)}
+    wanted_tools = list(dict.fromkeys(name for name in (payload.tools or [tool_access.DT_ANALYZER]) if name in known_tools))
+    if not wanted_tools:
+        raise HTTPException(status_code=400, detail='Choose at least one tool.')
+    if tool_access.DT_ANALYZER not in wanted_tools:
+        return create_tools_access_request(request, payload, signum, first_name, last_name, email, wanted_tools)
     options = access_request_options()
     chosen = set(payload.workspace_group_ids)
     workspace_groups = [group for group in options['workspace_groups'] if group['id'] in chosen]
@@ -17033,11 +17116,64 @@ def create_access_request(request: Request, payload: AccessRequestPayload) -> JS
         reply_to=email, subject=subject, actor=username, background=False, switch='notify_access_requests',
         details={'user': username}, html_body=notifications.email_page(
             __app_name__, subject, [f'<div style="max-width:640px">{"".join(email_html)}</div>']))
+    other_tools = ask_for_tools(request, username, [name for name in wanted_tools if name != tool_access.DT_ANALYZER],
+                                payload.tool_roles, payload.tool_reason)
     return JSONResponse({
         'username': username, 'name': f'{first_name} {last_name}', 'role': role, 'existing': record is not None,
-        'workspaces': workspaces, 'modules_profile': profile_text, 'email_sent': sent,
+        'workspaces': workspaces, 'modules_profile': profile_text, 'email_sent': sent, 'tools': other_tools,
         'email': {'to': __author_email__, 'cc': [*approvers_cc, *([email] if email else [])], 'subject': subject_line(subject), 'body': body},
     }, status_code=status.HTTP_201_CREATED)
+
+
+def ask_for_tools(request: Request, username: str, tools: list[str], roles: dict[str, str], reason: str) -> list[str]:
+    """Open a request for each tool (other than DT Analyzer) a user asks for at the sign-in page, telling its approvers;
+    the titles of those asked for."""
+    from src.modules.integration import tool_access_routes
+    titles = []
+    for name in tools:
+        asked = tool_access.request_tool(repository, username, name, roles.get(name, ''), reason)
+        repository.try_add_log(username, 'tool_access_requested', json.dumps(
+            {'request': asked['id'], 'tool': name, 'role': asked['role'], 'reason': asked['reason'], 'from': 'access_request'}))
+        tool_access_routes.notify_approvers(sys.modules[__name__], email_base_url(request), asked)
+        titles.append((tool_access.tool(repository, name) or {'title': name})['title'])
+    return titles
+
+
+def create_tools_access_request(request: Request, payload: AccessRequestPayload, signum: str, first_name: str, last_name: str,
+                                email: str, tools: list[str]) -> JSONResponse:
+    """An access request for other tools than DT Analyzer (ticket #247): a new user is created inactive and without DT
+    Analyzer, and is let in once an approver grants it one of the tools; an existing one keeps its access as it is (its
+    current password confirms it is the user). Each tool is asked to its approvers."""
+    from src.modules.core.repository import local_now_iso
+
+    record = repository.get_user(signum)
+    if record:
+        waiting = SIGN_IN_ATTEMPTS.wait_seconds(record.username)
+        if waiting:
+            raise HTTPException(status_code=429, detail=sign_in_wait_message(waiting))
+        if not verify_password(payload.password, record.password_hash):
+            SIGN_IN_ATTEMPTS.failed(record.username)
+            raise HTTPException(status_code=403, detail=f'The password is not the current password of {record.username}.')
+        SIGN_IN_ATTEMPTS.succeeded(record.username)
+        username = record.username
+    else:
+        if payload.password != payload.password_confirmation:
+            raise HTTPException(status_code=400, detail='The passwords do not match.')
+        if not email:
+            raise HTTPException(status_code=400, detail='Enter your email address.')
+        username = signum.upper()
+        try:
+            user_id = repository.create_user(username, payload.password, 'user-viewer', active=False, first_name=first_name,
+                                             last_name=last_name, email=email)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=f'The user {username} already exists.') from exc
+        # Only the tools asked for: no DT Analyzer.
+        tool_access.revoke(repository, username, tool_access.DT_ANALYZER, 'system')
+        repository.set_access_requested(user_id, local_now_iso())
+        repository.add_log(username, 'access_request', json.dumps({'name': f'{first_name} {last_name}', 'tools': tools}))
+    titles = ask_for_tools(request, username, tools, payload.tool_roles, payload.tool_reason)
+    return JSONResponse({'username': username, 'name': f'{first_name} {last_name}', 'existing': record is not None,
+                         'tools_only': True, 'tools': titles}, status_code=status.HTTP_201_CREATED)
 
 
 # -- password resets from the login page -------------------------------------------------------------------------------
@@ -32626,6 +32762,9 @@ def update_user_account(
             last_name=last_name,
             email=email,
         )
+        if str(target_user['username']) != normalized_username:
+            # The tools of the user and its requests follow its new name (ticket #247).
+            tool_access.rename_user(repository, str(target_user['username']), normalized_username)
         if target_user['active'] and not will_be_active:
             integration_signed_out(request, str(target_user['username']), 'deactivated')
         if password.strip():
@@ -32785,6 +32924,8 @@ def delete_user_account(
         repository.delete_user(target_user_id)
         invalidate_module_access_cache()
         integration_signed_out(request, str(target_user['username']), 'deleted')
+        # Its tools and requests go with it (ticket #247).
+        tool_access.forget_user(repository, str(target_user['username']))
         # The account as it was before it was deleted.
         repository.add_log(
             user.username,
@@ -34112,6 +34253,11 @@ install_non_qualified_calls_routes(sys.modules[__name__])
 # E2E Analysis: the views of the external sources of the CDR tests (Smart Orchestrator, TMA, ETNA, TWAMP).
 from src.modules.e2e_analysis.e2e_analysis import install_e2e_analysis_routes
 install_e2e_analysis_routes(sys.modules[__name__])
+
+# The access to the tools (ticket #247): My tools, the page of a tool the user does not have, the requests and the
+# administration of the tools of every user.
+from src.modules.integration import tool_access, tool_access_routes
+tool_access_routes.install(sys.modules[__name__])
 
 # The Scoring History keeps the KPI components of every CDR, indexed when the server is idle.
 from src.modules.scoring.scoring_history import install_scoring_history

@@ -68,7 +68,8 @@ DT Analyzer is the identity provider of the tools (OpenID Connect): its users si
   - `sub` and `preferred_username` (the username);
   - `name`, `email`, `dta_role`;
   - `workspaces` (those the user may open);
-  - `tools`: until there is Tool access per user, every active user gets every tool with an active client.
+  - `tools`: the tools the user may enter, `tool_roles`: its role in each tool that has roles, and `tool_role`: its role in the tool of the token (see [Access per tool](super-admin.md#access-per-tool)).
+- **Access per tool:** a user who does not have the tool is not sent back to it: DT Analyzer shows a page that says so and offers to ask for it; a renewal is refused once the tool is taken away (`invalid_grant`). The login page names the tool that sent the user.
 - **Scopes:** `openid`, `profile` and `email`, plus `integration:read` and `integration:write` when the client has them.
 - **`/oauth/userinfo`:** the same claims for an access token of a user.
 - **`/oauth/logout`:** signs the user out of DT Analyzer and of every tool (their refresh tokens stop working, and each tool with a sign-out notification address is told), then returns to `post_logout_redirect_uri` when it is a sign-in address of `client_id`.

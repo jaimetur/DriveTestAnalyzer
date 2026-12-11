@@ -1,0 +1,273 @@
+"""The pages and requests of the access to the tools (ticket #247, see tool_access).
+
+- ``/tools`` (My tools): the tools of the user, each opening where it lives (already signed in, through DT Analyzer),
+  those it may ask for, its requests, and for the approvers of a tool the requests waiting for them.
+- ``/tools/no-access``: where a tool sends a user who does not have it (see integration.api.authorize), with the form
+  to ask for it.
+- ``/api/tools``: what those pages show, asking for a tool, withdrawing a request, deciding one.
+- ``/api/admin/tool-access``: the tools of every user (Users & Access, administrators), several users at once, the
+  catalog and the switch of the access (super-admins).
+
+Every change is an App Event; the approvers are told of a request and the user of the decision by email (when Email
+Delivery is set up); a user who loses a tool is signed out of it at once (back-channel logout).
+"""
+from __future__ import annotations
+
+import html
+import json
+from typing import Any
+
+from fastapi import Depends, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from pydantic import BaseModel, Field
+
+from src.modules.integration import tool_access
+
+
+class ToolRequestPayload(BaseModel):
+    tool: str
+    role: str = ''
+    reason: str = ''
+
+
+class DecisionPayload(BaseModel):
+    approve: bool
+    note: str = ''
+    role: str | None = None
+
+
+class UserToolsPayload(BaseModel):
+    tools: dict[str, str] = Field(default_factory=dict)
+
+
+class BulkPayload(BaseModel):
+    usernames: list[str] = Field(default_factory=list)
+    tool: str
+    role: str = ''
+    give: bool = True
+
+
+class CatalogPayload(BaseModel):
+    title: str | None = None
+    description: str | None = None
+    launch_url: str | None = None
+    color: str | None = None
+    roles: list[str] | None = None
+    approvers: list[str] | None = None
+
+
+class SettingsPayload(BaseModel):
+    enforced: bool
+
+
+def install(core: Any) -> None:
+    app = core.app
+
+    def log(username: str, action: str, details: dict[str, Any]) -> None:
+        core.repository.try_add_log(username, action, json.dumps(details, ensure_ascii=False))
+
+    def base_url(request: Request) -> str:
+        return str(request.base_url).rstrip('/')
+
+    def launch_address(entry: dict[str, Any]) -> str:
+        # DT Analyzer opens its own pages; another tool where its address says (none yet: not opened from here).
+        return entry['launch_url'] or ('/documents/view/help' if entry['tool'] == tool_access.DT_ANALYZER else '')
+
+    def overview(user: Any) -> dict[str, Any]:
+        """What My tools shows the user."""
+        mine = tool_access.user_tools(core.repository, user.username, user.role)
+        waiting = {item['tool']: item for item in tool_access.requests(core.repository, status=tool_access.PENDING,
+                                                                       username=user.username)}
+        tools = [{**entry, 'has': entry['tool'] in mine, 'role': mine.get(entry['tool'], ''),
+                  'address': launch_address(entry), 'pending': waiting.get(entry['tool'])}
+                 for entry in tool_access.catalog(core.repository)]
+        approvable = tool_access.approvable_tools(core.repository, user.username, user.role)
+        names = core.person_names()
+        approvals = [{**item, 'name': names.get(item['username'].casefold(), item['username'])}
+                     for item in tool_access.requests(core.repository, status=tool_access.PENDING, tools=approvable)]
+        return {'tools': tools, 'requests': tool_access.requests(core.repository, username=user.username, limit=50),
+                'approvals': approvals, 'approver_of': approvable, 'enforced': tool_access.enforced(core.repository)}
+
+    def page_user(user: Any) -> Any:
+        # The header of DT Analyzer (its modules) for those who have it; the others see the page alone.
+        return user if tool_access.has_tool(core.repository, user.username, user.role, tool_access.DT_ANALYZER) else None
+
+    @app.get('/tools', response_class=HTMLResponse)
+    def tools_page(request: Request, user=Depends(core.current_user)) -> HTMLResponse:
+        """My tools: the launcher of the tools of the user."""
+        return core.render_template(request, 'tools.html', {
+            'user': page_user(user), 'tools_user': user, 'tools_user_name': core.person_name(user.username),
+            'overview': overview(user), 'no_access': None, 'next_url': ''})
+
+    @app.get('/tools/no-access', response_class=HTMLResponse)
+    def no_access_page(request: Request, tool: str = '', next: str = '', user=Depends(core.current_user)) -> HTMLResponse:
+        """Where a tool sends a user who does not have it: the tool named, and the form to ask for it."""
+        entry = tool_access.tool(core.repository, tool)
+        if entry is None:
+            return RedirectResponse('/tools', status_code=303)
+        if tool_access.has_tool(core.repository, user.username, user.role, tool) and next.startswith('/oauth/authorize'):
+            # (Given since: back to the tool.)
+            return RedirectResponse(next, status_code=303)
+        return core.render_template(request, 'tools.html', {
+            'user': page_user(user), 'tools_user': user, 'tools_user_name': core.person_name(user.username),
+            'overview': overview(user), 'no_access': entry, 'next_url': next if next.startswith('/oauth/authorize') else ''})
+
+    @app.get('/api/tools')
+    def tools_api(user=Depends(core.current_user)) -> JSONResponse:
+        return JSONResponse(overview(user), headers={'Cache-Control': 'no-store'})
+
+    @app.post('/api/tools/requests')
+    def ask_for_tool(payload: ToolRequestPayload, request: Request, user=Depends(core.current_user)) -> JSONResponse:
+        if tool_access.has_tool(core.repository, user.username, user.role, payload.tool):
+            raise HTTPException(status_code=400, detail='You already have this tool.')
+        try:
+            asked = tool_access.request_tool(core.repository, user.username, payload.tool, payload.role, payload.reason)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        log(user.username, 'tool_access_requested', {'request': asked['id'], 'tool': asked['tool'], 'role': asked['role'],
+                                                     'reason': asked['reason']})
+        tell_approvers(request, asked)
+        return JSONResponse({'request': asked, **overview(user)})
+
+    @app.post('/api/tools/requests/{request_id}/cancel')
+    def withdraw_request(request_id: int, user=Depends(core.current_user)) -> JSONResponse:
+        try:
+            withdrawn = tool_access.cancel(core.repository, request_id, user.username)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        log(user.username, 'tool_access_request_withdrawn', {'request': request_id, 'tool': withdrawn['tool']})
+        return JSONResponse(overview(user))
+
+    @app.post('/api/tools/requests/{request_id}/decision')
+    def decide_request(request_id: int, payload: DecisionPayload, request: Request, user=Depends(core.current_user)) -> JSONResponse:
+        try:
+            decided = tool_access.decide(core.repository, request_id, payload.approve, user.username, user.role,
+                                         payload.note, payload.role)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        log(user.username, 'tool_access_request_decided', {
+            'request': request_id, 'user': decided['username'], 'tool': decided['tool'], 'role': decided['role'],
+            'decision': decided['status'], 'note': payload.note})
+        row = next((item for item in core.repository.list_users()
+                    if str(item['username']).casefold() == decided['username'].casefold()), None)
+        if decided['status'] == tool_access.APPROVED and row is not None and not row['active'] and row['access_requested_at']:
+            # A new account asked from the sign-in page for this tool: granting it lets the user in (to its tools only).
+            core.repository.update_user(int(row['id']), str(row['username']), str(row['role']), True)
+            log(user.username, 'user_activated_by_tool_approval', {'user': str(row['username']), 'tool': decided['tool']})
+        tell_requester(request, decided, user.username, payload.note)
+        return JSONResponse(overview(user))
+
+    # -- administration ------------------------------------------------------------------------------------------------
+
+    @app.get('/api/admin/tool-access')
+    def tool_access_admin(user=Depends(core.admin_user)) -> JSONResponse:
+        return JSONResponse({'catalog': tool_access.catalog(core.repository), 'access': tool_access.access_of_users(core.repository),
+                             'enforced': tool_access.enforced(core.repository),
+                             'pending': tool_access.requests(core.repository, status=tool_access.PENDING)},
+                            headers={'Cache-Control': 'no-store'})
+
+    @app.put('/api/admin/tool-access/users/{username}')
+    def set_tools_of_user(username: str, payload: UserToolsPayload, request: Request, user=Depends(core.admin_user)) -> JSONResponse:
+        record = core.repository.get_user(username)
+        if record is None:
+            raise HTTPException(status_code=404, detail='Unknown user.')
+        changed = tool_access.set_user_tools(core.repository, record.username, payload.tools, user.username)
+        if changed:
+            log(user.username, 'tool_access_changed', {'user': record.username, 'changed': changed})
+            sign_out_of_lost(request, record.username, {name for name, (_before, after) in changed.items() if after is None})
+        return JSONResponse({'user': record.username, 'tools': tool_access.granted_tools(core.repository, record.username),
+                             'changed': changed})
+
+    @app.post('/api/admin/tool-access/bulk')
+    def bulk_tools(payload: BulkPayload, request: Request, user=Depends(core.admin_user)) -> JSONResponse:
+        if tool_access.tool(core.repository, payload.tool) is None:
+            raise HTTPException(status_code=404, detail='Unknown tool.')
+        known = {row.username.casefold(): row.username for row in (core.repository.get_user(name) for name in payload.usernames) if row}
+        changes = tool_access.bulk(core.repository, known.values(), payload.tool, payload.role, payload.give, user.username)
+        if changes:
+            log(user.username, 'tool_access_bulk_changed', {'tool': payload.tool, 'role': payload.role, 'give': payload.give,
+                                                            'users': sorted(changes)})
+            if not payload.give:
+                for username in changes:
+                    sign_out_of_lost(request, username, {payload.tool})
+        return JSONResponse({'changed': changes, 'access': tool_access.access_of_users(core.repository)})
+
+    @app.put('/api/admin/tool-access/catalog/{tool}')
+    def change_tool(tool: str, payload: CatalogPayload, user=Depends(core.super_admin_user)) -> JSONResponse:
+        try:
+            changed = tool_access.update_tool(core.repository, tool, by=user.username, **payload.model_dump())
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if changed:
+            log(user.username, 'tool_catalog_changed', {'tool': tool, 'changed': changed})
+        return JSONResponse({'tool': tool_access.tool(core.repository, tool), 'changed': changed})
+
+    @app.put('/api/admin/tool-access/settings')
+    def tool_access_settings(payload: SettingsPayload, user=Depends(core.super_admin_user)) -> JSONResponse:
+        before = tool_access.enforced(core.repository)
+        tool_access.set_enforced(core.repository, payload.enforced)
+        if before != payload.enforced:
+            log(user.username, 'tool_access_enforced_changed', {'enforced': [before, payload.enforced]})
+        return JSONResponse({'enforced': payload.enforced})
+
+    # -- emails and sign-outs ----------------------------------------------------------------------------------------
+
+    def tell_approvers(request: Request, asked: dict[str, Any]) -> None:
+        notify_approvers(core, base_url(request), asked)
+
+    def tell_requester(request: Request, decided: dict[str, Any], by: str, note: str) -> None:
+        from src.modules.core import notifications
+        record = core.repository.get_user(decided['username'])
+        if record is None or not record.email:
+            return
+        entry = tool_access.tool(core.repository, decided['tool']) or {'title': decided['tool']}
+        granted = decided['status'] == tool_access.APPROVED
+        verb = 'granted' if granted else 'refused'
+        title = f"Access to {entry['title']} {verb}"
+        role = f" (role {html.escape(decided['role'])})" if granted and decided['role'] else ''
+        greeting = html.escape(getattr(record, 'first_name', '') or record.username)
+        body = notifications.email_page(core.__app_name__, title, [
+            f'<p>Hello {greeting},</p>',
+            f"<p>{html.escape(core.person_name(by))} has {verb} your access to <strong>{html.escape(entry['title'])}</strong>{role}.</p>",
+            *([notifications.callout('Note', html.escape(note))] if note else []),
+        ], link=('Open My tools', f'{base_url(request)}/tools'))
+        notifications.deliver(core.repository, kind='tool_access_decision', recipients=[record.email], subject=title,
+                              html_body=body, actor=by, switch='notify_access_requests',
+                              details={'tool': decided['tool'], 'user': decided['username'], 'decision': decided['status']})
+
+    def sign_out_of_lost(request: Request, username: str, tools: set[str]) -> None:
+        if not tools:
+            return
+        from src.modules.integration import backchannel
+        backchannel.notify_in_background(core.repository, core.application_config_dir, base_url(request), username,
+                                         'tool_access_removed', lambda actor, action, details: log(actor, action, details), tools)
+
+
+def notify_approvers(core: Any, base: str, asked: dict[str, Any]) -> None:
+    """Email the approvers of the tool of a request (when Email Delivery is set up): who asks, the role and why."""
+    from src.modules.core import notifications
+    entry = tool_access.tool(core.repository, asked['tool']) or {'title': asked['tool']}
+    addresses = [record.email for record in (core.repository.get_user(name) for name in tool_access.approvers(core.repository, asked['tool']))
+                 if record and record.active and record.email]
+    if not addresses:
+        return
+    requester = core.repository.get_user(asked['username'])
+    name = core.person_name(asked['username'])
+    body = notifications.email_page(core.__app_name__, f"Access to {entry['title']} requested", [
+        f"<p><strong>{html.escape(name)}</strong> ({html.escape(asked['username'])}) asks for access to "
+        f"<strong>{html.escape(entry['title'])}</strong>. As one of its approvers, please grant or refuse it.</p>",
+        notifications.details_table([('Tool', html.escape(entry['title'])), ('Role', html.escape(asked['role'] or '—')),
+                                     ('Reason', html.escape(asked['reason'] or '—'))], title='Request'),
+    ], link=('Open My tools', f'{base}/tools'))
+    notifications.deliver(core.repository, kind='tool_access_request', recipients=addresses,
+                          subject=f"Access to {entry['title']} requested: {asked['username']}", html_body=body,
+                          reply_to=(requester.email or '') if requester else '', actor=asked['username'],
+                          switch='notify_access_requests', details={'tool': asked['tool'], 'request': asked['id']})

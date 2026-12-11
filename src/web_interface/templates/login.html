@@ -32,8 +32,14 @@
   <article class="panel login-auth-card">
     <div class="login-auth-head">
       <p class="eyebrow">Access</p>
+      {% if login_tool %}
+      {# Sent by a tool to sign in (ticket #247): its name, and the way back to it once signed in. #}
+      <h3 class="login-tool-title" style="--tool-color: {{ login_tool.color or '#1E61A3' }}">Log in to {{ login_tool.title }}</h3>
+      <p class="form-note">Sign in with your DT Analyzer account to open {{ login_tool.title }}.</p>
+      {% else %}
       <h3>Log in</h3>
       <p class="form-note">Select Username, Password and Workspace to open.</p>
+      {% endif %}
     </div>
     <form class="form-stack login-form" method="post" action="/login">
       {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
@@ -53,14 +59,14 @@
           </button>
         </span>
       </label>
-      <label class="login-workspace-field">Workspace
+      <label class="login-workspace-field"{% if login_tool %} hidden{% endif %}>Workspace
         <select name="workspace_id" required>
           {% for workspace in workspaces %}
           <option value="{{ workspace.id }}" {% if workspace.id == selected_workspace_id %}selected{% endif %}>{{ workspace.name }}</option>
           {% endfor %}
         </select>
       </label>
-      <button type="submit">Open workspace</button>
+      <button type="submit">{% if login_tool %}Sign in to {{ login_tool.title }}{% else %}Open workspace{% endif %}</button>
     </form>
     {% if email_delivery_ready() %}<button type="button" class="login-forgot-password" data-password-reset-open>Forgot your password?</button>{% endif %}
     {% if default_access_accounts %}
@@ -104,12 +110,19 @@
         <label data-access-request-confirmation>Confirm Password<input type="password" name="password_confirmation" autocomplete="new-password" required></label>
       </div>
     </section>
-    <section class="access-request-section" aria-labelledby="access-request-workspaces">
-      <p class="access-request-section-title" id="access-request-workspaces"><span aria-hidden="true">2</span>Workspaces <small>choose at least one</small></p>
+    <section class="access-request-section" aria-labelledby="access-request-tools" data-access-request-tools-section>
+      <p class="access-request-section-title" id="access-request-tools"><span aria-hidden="true">2</span>Tools <small>choose the tools you need</small></p>
+      <div class="access-request-tiles" data-access-request-tools data-login-tool="{{ login_tool.tool if login_tool else '' }}"></div>
+      <label class="access-request-wide" data-access-request-tool-reason hidden>Why you need them <small>for the approvers of the tools</small>
+        <textarea name="tool_reason" rows="2" maxlength="1000" placeholder="Project, team, what you will use them for"></textarea>
+      </label>
+    </section>
+    <section class="access-request-section" aria-labelledby="access-request-workspaces" data-access-request-dta-step>
+      <p class="access-request-section-title" id="access-request-workspaces"><span aria-hidden="true">3</span>Workspaces <small>DT Analyzer · choose at least one</small></p>
       <div class="access-request-tiles" data-access-request-workspaces><p class="form-note">Loading…</p></div>
     </section>
-    <section class="access-request-section" aria-labelledby="access-request-profile">
-      <p class="access-request-section-title" id="access-request-profile"><span aria-hidden="true">3</span>Modules Profile <small>choose one: the modules you need</small></p>
+    <section class="access-request-section" aria-labelledby="access-request-profile" data-access-request-dta-step>
+      <p class="access-request-section-title" id="access-request-profile"><span aria-hidden="true">4</span>Modules Profile <small>DT Analyzer · choose one: the modules you need</small></p>
       <div class="access-request-tiles" data-access-request-modules></div>
     </section>
     <div class="access-request-actions">
@@ -301,6 +314,18 @@
   const error = dialog.querySelector('[data-access-request-error]');
   const workspaces = dialog.querySelector('[data-access-request-workspaces]');
   const modules = dialog.querySelector('[data-access-request-modules]');
+  // The tools asked for (ticket #247): DT Analyzer's workspaces and modules profile are asked only when it is chosen.
+  const toolsHost = dialog.querySelector('[data-access-request-tools]');
+  const toolReason = dialog.querySelector('[data-access-request-tool-reason]');
+  const loginTool = toolsHost?.dataset.loginTool || '';
+  const DT_ANALYZER = 'dt-analyzer';
+  let toolRoles = {};
+  const chosenTools = () => [...form.querySelectorAll('input[name="tools"]:checked')].map((input) => input.value);
+  const showToolSteps = () => {
+    const tools = chosenTools();
+    dialog.querySelectorAll('[data-access-request-dta-step]').forEach((section) => { section.hidden = !tools.includes(DT_ANALYZER); });
+    if (toolReason) toolReason.hidden = !tools.some((tool) => tool !== DT_ANALYZER);
+  };
   const submit = dialog.querySelector('[data-access-request-submit]');
   const warning = dialog.querySelector('[data-access-request-existing]');
   const passwordLabel = dialog.querySelector('[data-access-request-password] span');
@@ -371,6 +396,15 @@
       const response = await fetch('/api/access-requests/options', {cache: 'no-store'});
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || 'The options could not be loaded.');
+      const tools = Array.isArray(data.tools) ? data.tools : [];
+      toolRoles = Object.fromEntries(tools.map((tool) => [tool.tool, tool.roles || []]));
+      toolsHost.replaceChildren(...tools.map((tool) => {
+        const tile = option('checkbox', 'tools', tool.tool, tool.title, tool.description, [], tool.color);
+        // Sent by a tool: that tool chosen; else DT Analyzer, as before.
+        tile.querySelector('input').checked = loginTool ? tool.tool === loginTool : tool.tool === DT_ANALYZER;
+        return tile;
+      }));
+      showToolSteps();
       workspaces.replaceChildren(...(data.workspace_groups.length
         ? data.workspace_groups.map((group) => option('checkbox', 'workspace_group_ids', group.id, group.name, group.description, group.workspaces.map((name) => chip(name, '', FOLDER))))
         : [element('p', 'No workspace can be requested yet: ask the administrator.', 'form-note')]));
@@ -386,15 +420,21 @@
   // workspace and the modules.
   const updateSubmit = () => {
     const data = new FormData(form);
+    const tools = chosenTools();
+    const dtAnalyzer = tools.includes(DT_ANALYZER);
     const filled = String(data.get('first_name') || '').trim() && String(data.get('last_name') || '').trim()
       && (existing || String(data.get('email') || '').trim())
       && String(data.get('username') || '').trim() && data.get('password') && (existing || data.get('password_confirmation'))
-      && data.getAll('workspace_group_ids').length && data.get('modules_profile_id') && !existing?.administrator;
+      && tools.length && (!dtAnalyzer || (data.getAll('workspace_group_ids').length && data.get('modules_profile_id')))
+      && !(dtAnalyzer && existing?.administrator);
     submit.disabled = !filled;
     submit.title = filled ? '' : 'Fill in every field to submit the request';
   };
   form.addEventListener('input', updateSubmit);
-  form.addEventListener('change', updateSubmit);
+  form.addEventListener('change', (event) => {
+    if (event.target?.name === 'tools') showToolSteps();
+    updateSubmit();
+  });
   const showExisting = (user) => {
     existing = user;
     warning.hidden = !user;
@@ -458,8 +498,11 @@
     if (!/^[Ee][A-Za-z]{6}$/.test(username)) { showError('The username must be your Ericsson signum: 7 letters starting with E.'); return; }
     if (!data.get('password')) { showError('Choose a password.'); return; }
     if (!existing && data.get('password') !== data.get('password_confirmation')) { showError('The passwords do not match.'); return; }
-    if (!data.getAll('workspace_group_ids').length) { showError('Choose at least one workspace.'); return; }
-    if (!data.get('modules_profile_id')) { showError('Choose a modules profile.'); return; }
+    const tools = chosenTools();
+    if (!tools.length) { showError('Choose at least one tool.'); return; }
+    const dtAnalyzer = tools.includes(DT_ANALYZER);
+    if (dtAnalyzer && !data.getAll('workspace_group_ids').length) { showError('Choose at least one workspace.'); return; }
+    if (dtAnalyzer && !data.get('modules_profile_id')) { showError('Choose a modules profile.'); return; }
     showError('');
     submit.disabled = true;
     try {
@@ -468,14 +511,35 @@
         body: JSON.stringify({
           username, first_name: firstName, last_name: lastName, email: address,
           password: data.get('password'), password_confirmation: data.get('password_confirmation'),
-          workspace_group_ids: data.getAll('workspace_group_ids').map(Number), modules_profile_id: Number(data.get('modules_profile_id')),
+          workspace_group_ids: dtAnalyzer ? data.getAll('workspace_group_ids').map(Number) : [],
+          modules_profile_id: dtAnalyzer ? Number(data.get('modules_profile_id')) : null,
+          tools, tool_reason: String(data.get('tool_reason') || ''),
+          // (Each tool with roles asked with its first role: its approvers choose another one when they grant it.)
+          tool_roles: Object.fromEntries(tools.filter((tool) => (toolRoles[tool] || []).length).map((tool) => [tool, toolRoles[tool][0]])),
         }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.detail || 'The request could not be submitted.');
       email = result.email;
+      if (result.tools_only) {
+        // Other tools only: each one goes to its approvers, who decide it; nothing to send from the mail client.
+        const summaryOnly = dialog.querySelector('[data-access-request-summary]');
+        summaryOnly.replaceChildren(...[['User', result.username], ['Name', result.name], ['Tools asked for', (result.tools || []).join(', ')]]
+          .flatMap(([term, value]) => [element('dt', term), element('dd', value)]));
+        dialog.querySelector('[data-access-request-done-title]').textContent = 'Request Sent';
+        dialog.querySelector('[data-access-request-done-note]').textContent = result.existing
+          ? 'Your request was sent to the approvers of the tools. Your account keeps its access; you get an email when they decide.'
+          : 'Your user has been created and your request sent to the approvers of the tools: you can sign in once one of them grants it, and you get an email.';
+        dialog.querySelector('[data-access-request-mail-note]').textContent = '';
+        dialog.querySelector('[data-access-request-mail]').hidden = true;
+        dialog.querySelectorAll('[data-junk-notice]').forEach((item) => { item.hidden = false; });
+        form.hidden = true;
+        done.hidden = false;
+        return;
+      }
       const summary = dialog.querySelector('[data-access-request-summary]');
-      summary.replaceChildren(...[['User', result.username], ['Name', result.name], ['Role', result.role], ['Workspaces', result.workspaces], ['Modules Profile', result.modules_profile]]
+      summary.replaceChildren(...[['User', result.username], ['Name', result.name], ['Role', result.role], ['Workspaces', result.workspaces], ['Modules Profile', result.modules_profile],
+        ...((result.tools || []).length ? [['Other tools asked for', result.tools.join(', ')]] : [])]
         .flatMap(([term, value]) => [element('dt', term), element('dd', value)]));
       dialog.querySelector('[data-access-request-done-title]').textContent = result.existing ? 'Access Changed' : 'User Created';
       dialog.querySelector('[data-access-request-done-note]').textContent = result.existing

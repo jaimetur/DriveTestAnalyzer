@@ -63,6 +63,10 @@ def test_the_requests_of_the_panel_are_named_as_a_user_says_them():
     assert core.request_name('GET /scoring', {'scoring': {'short_title': 'GAP'}}) == 'GAP page'
     assert core.request_name('GET /api/background-tasks') == 'Background tasks list'
     assert core.request_name('GET (not found)') == 'GET (not found)'
+    # Outside the main modules: by the first part of the address.
+    assert core.request_name('GET /api/help/guide') == 'Help: guide'
+    assert core.request_name('GET /api/admin/backup-status') == 'Backups status'
+    assert core.request_name('POST /api/tickets/{ticket_id}/comments') == 'Tickets: comments'
 
 
 def test_the_middleware_counts_requests_by_their_route(client):
@@ -76,7 +80,9 @@ def test_the_middleware_counts_requests_by_their_route(client):
     assert 'GET /api/scoring/saved-scorings/{filter_id}' in routes and 'GET (not found)' in routes
     assert figures['count'] >= 3 and figures['scope'] == 'process'
     status = client.get('/api/server-status?requests=1').json()
-    assert {'answers', 'memory', 'redis', 'disk', 'worked_out', 'saved_ms', 'top', 'redis'} <= set(status['cache'])
+    assert {'answers', 'memory', 'redis', 'disk', 'worked_out', 'saved_ms', 'top', 'server'} <= set(status['cache'])
+    # (The answers from Redis are a number; the figures of the Redis server come apart.)
+    assert isinstance(status['cache']['redis'], int) and isinstance(status['cache']['server'], dict)
     assert 'requests' not in client.get('/api/server-status').json() and 'cache' not in client.get('/api/server-status').json()
 
 

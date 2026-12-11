@@ -210,6 +210,12 @@ def test_a_user_signs_in_to_a_tool_with_dt_analyzer_and_is_signed_out_of_every_t
     assert 'PKCE' in client.get('/oauth/authorize', params={**query, 'code_challenge_method': 'plain'}, follow_redirects=False).headers['location'].replace('+', ' ')
 
     _login(client)
+    # Without AURA in Users & Access (ticket #247): not back to it, but to the page that says so and asks for it.
+    refused = client.get('/oauth/authorize', params=query, follow_redirects=False)
+    assert refused.status_code == 303 and refused.headers['location'].startswith('/tools/no-access?tool=aura&next=%2Foauth%2Fauthorize')
+    assert 'You do not have access to AURA' in client.get(refused.headers['location']).text
+    from src.modules.integration import tool_access
+    tool_access.grant(core.repository, 'admin', 'aura', '', 'super')
     back = client.get('/oauth/authorize', params=query, follow_redirects=False)
     assert back.status_code == 302 and back.headers['location'].startswith('https://aura.example.com/callback?')
     answer = parse_qs(urlparse(back.headers['location']).query)
@@ -225,7 +231,8 @@ def test_a_user_signs_in_to_a_tool_with_dt_analyzer_and_is_signed_out_of_every_t
     assert granted['scope'] == 'openid profile email integration:read'
     identity = tokens.verify(core.repository, granted['id_token'], audience='aura-web')
     assert identity['sub'] == 'admin' and identity['nonce'] == 'n-1' and identity['dta_role'] == 'admin'
-    assert core.active_workspace.name in identity['workspaces'] and 'aura' in identity['tools']
+    assert core.active_workspace.name in identity['workspaces'] and identity['tools'] == ['aura', 'dt-analyzer']
+    assert identity['tool_role'] == '' and identity['tool_roles'] == {}
 
     client.cookies.clear()
     user = {'Authorization': f"Bearer {granted['access_token']}"}
@@ -238,6 +245,17 @@ def test_a_user_signs_in_to_a_tool_with_dt_analyzer_and_is_signed_out_of_every_t
     assert renewed['access_token'] and renewed['refresh_token'] != granted['refresh_token']
     assert client.post('/oauth/token', data={'grant_type': 'refresh_token', 'client_id': 'aura-web', 'client_secret': secret,
                                              'refresh_token': granted['refresh_token']}).json()['error'] == 'invalid_grant'
+    # AURA taken away: the next renewal is refused (the tool signs the user out); given back, it renews again.
+    tool_access.revoke(core.repository, 'admin', 'aura', 'super')
+    lost = client.post('/oauth/token', data={'grant_type': 'refresh_token', 'client_id': 'aura-web', 'client_secret': secret,
+                                             'refresh_token': renewed['refresh_token']}).json()
+    assert lost['error'] == 'invalid_grant' and 'no access to aura' in lost['error_description']
+    tool_access.grant(core.repository, 'admin', 'aura', '', 'super')
+    _login(client)
+    back = client.get('/oauth/authorize', params=query, follow_redirects=False)
+    exchange['code'] = parse_qs(urlparse(back.headers['location']).query)['code'][0]
+    renewed = client.post('/oauth/token', data={**exchange, 'code_verifier': verifier}).json()
+    client.cookies.clear()
     # Signing out of DT Analyzer signs out of every tool.
     _login(client)
     out = client.get('/oauth/logout', params={'client_id': 'aura-web', 'post_logout_redirect_uri': 'https://aura.example.com/callback',

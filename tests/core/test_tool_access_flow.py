@@ -1,0 +1,103 @@
+"""Ticket #247: the access per tool as the users live it: a request from the sign-in page, its approver deciding it in My
+tools, the account let in to its tools only, and DT Analyzer's pages kept for those who have it."""
+from __future__ import annotations
+
+import src.DriveTestAnalyzer as core
+from src.modules.integration import tool_access
+
+
+def login(client, username: str, password: str) -> None:
+    client.cookies.clear()
+    response = client.post('/login', data={'username': username, 'password': password}, follow_redirects=False)
+    assert response.status_code == 303, response.text
+    return response
+
+
+def test_a_user_asks_for_etna_only_is_let_in_by_its_approver_and_lands_on_my_tools(client):
+    core.repository.create_user('EAPPROV', 'approve123', 'user-viewer', email='approver@ericsson.com')
+    tool_access.update_tool(core.repository, 'etna', roles=['Viewer', 'Editor'], approvers=['EAPPROV'], by='super')
+    options = client.get('/api/access-requests/options').json()
+    assert [tool['tool'] for tool in options['tools']][:3] == ['dt-analyzer', 'genbox', 'etna']
+
+    asked = client.post('/api/access-requests', json={
+        'username': 'ENEWONE', 'first_name': 'New', 'last_name': 'User', 'email': 'new.user@ericsson.com',
+        'password': 'secret123', 'password_confirmation': 'secret123', 'tools': ['etna'], 'tool_reason': 'UK troubleshooting'})
+    assert asked.status_code == 201, asked.text
+    assert asked.json()['tools_only'] is True and asked.json()['tools'] == ['ETNA']
+    # Created inactive, without DT Analyzer, its request waiting for the approvers of ETNA.
+    record = core.repository.get_user('ENEWONE')
+    assert record is not None and not record.active
+    assert tool_access.granted_tools(core.repository, 'ENEWONE') == {}
+    waiting = tool_access.requests(core.repository, status='pending', username='ENEWONE')
+    assert [(item['tool'], item['role'], item['reason']) for item in waiting] == [('etna', 'Viewer', 'UK troubleshooting')]
+
+    # The approver decides it in My tools.
+    login(client, 'EAPPROV', 'approve123')
+    page = client.get('/tools')
+    assert page.status_code == 200 and 'data-tools-page' in page.text
+    overview = client.get('/api/tools').json()
+    assert [item['username'] for item in overview['approvals']] == ['ENEWONE'] and overview['approver_of'] == ['etna']
+    decided = client.post(f"/api/tools/requests/{waiting[0]['id']}/decision", json={'approve': True, 'note': 'Welcome', 'role': 'Editor'})
+    assert decided.status_code == 200, decided.text
+    assert core.repository.get_user('ENEWONE').active
+    assert tool_access.user_tools(core.repository, 'ENEWONE', 'user-viewer') == {'etna': 'Editor'}
+
+    # The user lands on My tools, and DT Analyzer's pages send it there; its API answers that it does not have it.
+    landing = login(client, 'ENEWONE', 'secret123')
+    assert landing.headers['location'] == '/tools'
+    assert client.get('/workspace', follow_redirects=False).headers['location'] == '/tools'
+    assert client.get('/api/scoring/saved-scorings').status_code == 403
+    mine = client.get('/api/tools').json()
+    assert {item['tool']: item['has'] for item in mine['tools']}['etna'] is True
+    # It asks for DT Analyzer too: once more for its approvers (the super-admins here).
+    assert client.post('/api/tools/requests', json={'tool': 'dt-analyzer', 'reason': 'Reports'}).status_code == 200
+    assert client.post('/api/tools/requests', json={'tool': 'etna'}).status_code == 400  # (already has it)
+    events = {row['action'] for row in core.repository.list_logs(limit=100)}
+    assert {'tool_access_requested', 'tool_access_request_decided', 'user_activated_by_tool_approval'} <= events
+
+
+def test_a_request_for_dt_analyzer_and_other_tools_keeps_the_usual_path_and_asks_the_others(client):
+    options = client.get('/api/access-requests/options').json()
+    group = options['workspace_groups'][0]['id'] if options['workspace_groups'] else None
+    profile = options['modules_profiles'][0]['id']
+    if group is None:
+        return  # (no workspace to ask for in this deployment)
+    asked = client.post('/api/access-requests', json={
+        'username': 'EBOTHTO', 'first_name': 'Both', 'last_name': 'Tools', 'email': 'both.tools@ericsson.com',
+        'password': 'secret123', 'password_confirmation': 'secret123', 'workspace_group_ids': [group],
+        'modules_profile_id': profile, 'tools': ['dt-analyzer', 'genbox']})
+    assert asked.status_code == 201, asked.text
+    assert asked.json()['tools'] == ['GenBox']
+    # DT Analyzer as before (the account waits for the administrator), GenBox for its approvers.
+    assert tool_access.granted_tools(core.repository, 'EBOTHTO') == {'dt-analyzer': ''}
+    assert [item['tool'] for item in tool_access.requests(core.repository, status='pending', username='EBOTHTO')] == ['genbox']
+
+
+def test_the_administrators_give_tools_and_the_catalog_is_kept_by_super_admins(client):
+    core.repository.create_user('ETOOLED', 'secret123', 'user-viewer')
+    login(client, 'admin', 'admin123')
+    changed = client.put('/api/admin/tool-access/users/ETOOLED', json={'tools': {'dt-analyzer': '', 'atas': ''}})
+    assert changed.status_code == 200 and changed.json()['changed'] == {'atas': [None, '']}
+    bulk = client.post('/api/admin/tool-access/bulk', json={'usernames': ['ETOOLED', 'admin'], 'tool': 'aura', 'give': True})
+    assert set(bulk.json()['changed']) == {'ETOOLED', 'admin'}
+    assert client.get('/api/admin/tool-access').json()['access']['ETOOLED'] == {'atas': '', 'aura': '', 'dt-analyzer': ''}
+    # A request still waiting is answered by the access given in Users & Access.
+    asked = tool_access.request_tool(core.repository, 'ETOOLED', 'genbox', '', 'Campaigns')
+    client.post('/api/admin/tool-access/bulk', json={'usernames': ['ETOOLED'], 'tool': 'genbox', 'give': True})
+    assert tool_access.requests(core.repository, username='ETOOLED')[0]['id'] == asked['id']
+    assert [item['status'] for item in tool_access.requests(core.repository, username='ETOOLED')] == ['approved']
+    # The catalog and the switch are for super-admins.
+    assert client.put('/api/admin/tool-access/catalog/etna', json={'launch_url': 'https://etna.example.test/'}).status_code == 403
+    login(client, 'super', 'super123')
+    assert client.put('/api/admin/tool-access/catalog/etna', json={'launch_url': 'ftp://bad'}).status_code == 400
+    assert client.put('/api/admin/tool-access/catalog/etna', json={'launch_url': 'https://etna.example.test/'}).status_code == 200
+    # A user with another tool to open lands on My tools; the tool opens from there.
+    tool_access.grant(core.repository, 'ETOOLED', 'etna', '', 'super')
+    assert login(client, 'ETOOLED', 'secret123').headers['location'] == '/tools'
+    cards = {item['tool']: item for item in client.get('/api/tools').json()['tools']}
+    assert cards['etna']['address'] == 'https://etna.example.test/' and cards['dt-analyzer']['has']
+    # Switched off: every user enters every tool, as before.
+    login(client, 'super', 'super123')
+    assert client.put('/api/admin/tool-access/settings', json={'enforced': False}).status_code == 200
+    assert set(tool_access.user_tools(core.repository, 'ETOOLED', 'user-viewer')) == {item['tool'] for item in tool_access.catalog(core.repository)}
+    client.put('/api/admin/tool-access/settings', json={'enforced': True})

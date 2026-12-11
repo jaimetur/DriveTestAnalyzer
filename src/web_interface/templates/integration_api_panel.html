@@ -98,7 +98,41 @@
         <button type="submit">Register Client</button>
       </div>
     </form>
+    {# Tools (ticket #247): the catalog of the tools DT Analyzer signs users in to, and the switch of the access. The rows
+       come from /api/admin/tool-access (script below). #}
+    <section class="configuration-card tool-catalog" id="integration-tools" data-tool-catalog>
+      <div class="configuration-card-head"><p class="eyebrow">Access Per Tool</p><h3>Tools</h3></div>
+      <p class="interface-settings-help tool-catalog-note">The tools of each user are given in <a href="/super-admin#users">Users &amp; Access</a>; the requests for a tool are decided in <a href="/tools">My tools</a> by its approvers (and the super-admins).</p>
+      <label class="interface-setting-toggle tool-access-switch">
+        <span class="interface-setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span>
+        <span class="interface-setting-text"><strong>Check the access to the tools</strong><small>Off: every active user enters every tool, whatever was given to them.</small></span>
+        <span class="toggle-switch"><input type="checkbox" checked disabled data-no-persist data-tool-access-enforced aria-label="Check the access to the tools"><span class="toggle-slider"></span></span>
+      </label>
+      <p class="alert" role="alert" hidden data-tool-catalog-message></p>
+      <div class="table-scroll tool-catalog-scroll">
+        <table class="users-table tool-catalog-table" data-tool-catalog-table>
+          <thead><tr><th>Colour</th><th>Tool</th><th>Description</th><th>Launch Address</th><th>Roles</th><th>Approvers</th><th></th></tr></thead>
+          <tbody data-tool-catalog-rows><tr><td colspan="7" class="table-help">Reading the tools…</td></tr></tbody>
+        </table>
+      </div>
+      <p class="table-help">Launch Address: where My tools opens the tool (https://, http:// or a path of DT Analyzer); empty, My tools does not open it (DT Analyzer opens its own pages). Roles and Approvers: separated by commas; approvers are usernames.</p>
+    </section>
   </details>
+
+<style>
+.tool-catalog { margin-top: 1.2rem; }
+.tool-catalog-note { margin: 0; }
+.tool-catalog-note a { font-weight: 700; }
+.tool-catalog-scroll { overflow-x: auto; }
+.tool-catalog-table td { vertical-align: top; }
+.tool-catalog-table code { font-size: .78rem; overflow-wrap: anywhere; }
+.tool-catalog-swatch { display: inline-block; width: 1.4rem; height: 1.4rem; border: 1px solid rgba(16, 49, 74, .16); border-radius: 50%; }
+.tool-catalog-table tr.is-editing td { background: #f7fbfb; }
+.admin-stack .tool-catalog-table tr.is-editing .table-input { min-width: 8rem; border-color: rgba(16, 49, 74, .18); background: #fff; }
+.tool-catalog-table textarea.table-input { box-sizing: border-box; width: 100%; min-width: 12rem; padding: .32rem .5rem; border: 1px solid rgba(16, 49, 74, .18); border-radius: 8px; font: inherit; font-size: .86rem; resize: vertical; }
+.tool-catalog-table input.mapping-color { width: 2.6rem; height: 2rem; }
+.tool-catalog-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+</style>
 
 <script>
 // (A secret shown after a POST: a reload asks for the panel again, never for another secret.)
@@ -109,5 +143,184 @@ document.querySelectorAll('[data-copy-integration-secret]').forEach((button) => 
     try { await navigator.clipboard.writeText(secret); button.textContent = 'Copied'; } catch (error) { button.textContent = 'Select and copy'; }
   });
 });
+
+// Tools (ticket #247): the tools of the catalog in the order of My tools, each with its colour, title, description, the
+// address My tools opens it at, its roles and its approvers (Edit opens its fields, Save sends what changed), and the
+// switch of the access. Everything comes from /api/admin/tool-access and goes back there.
+(() => {
+  const section = document.querySelector('[data-tool-catalog]');
+  if (!(section instanceof HTMLElement)) return;
+  const rows = section.querySelector('[data-tool-catalog-rows]');
+  const message = section.querySelector('[data-tool-catalog-message]');
+  const enforced = section.querySelector('[data-tool-access-enforced]');
+  const DT_ANALYZER = 'dt-analyzer';
+  // (The colour shown, and offered by the picker, for a tool without a valid one.)
+  const NO_COLOUR = '#8a97a3';
+  let catalog = [];
+
+  const el = (tag, attributes = {}, ...children) => {
+    const node = document.createElement(tag);
+    Object.entries(attributes).forEach(([key, value]) => {
+      if (value === undefined || value === null || value === false) return;
+      if (key === 'class') node.className = value;
+      else if (key === 'text') node.textContent = value;
+      else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+      else node.setAttribute(key, value === true ? '' : value);
+    });
+    children.flat().forEach((child) => { if (child !== null && child !== undefined && child !== false) node.append(child); });
+    return node;
+  };
+  const say = (text, tone = '') => {
+    if (!(message instanceof HTMLElement)) return;
+    message.textContent = text;
+    message.className = `alert${tone ? ` alert-${tone}` : ''}`;
+    message.setAttribute('role', tone === 'success' ? 'status' : 'alert');
+    message.hidden = !text;
+  };
+  const request = async (url, method = 'GET', body = undefined) => {
+    const response = await fetch(url, {
+      method, credentials: 'same-origin',
+      headers: {'Accept': 'application/json', ...(body === undefined ? {} : {'Content-Type': 'application/json'})},
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      // (A refused value says why in `detail`; a malformed request lists its errors.)
+      const detail = Array.isArray(data.detail) ? data.detail.map((item) => item.msg).join(' ') : data.detail;
+      throw new Error(detail || `The server answered ${response.status}.`);
+    }
+    return data;
+  };
+  const confirmAction = (text, options) => (typeof window.showConfirmDialog === 'function'
+    ? window.showConfirmDialog(text, options) : Promise.resolve(window.confirm(text)));
+  const hex = (value) => (/^#[0-9a-f]{6}$/i.test(String(value || '').trim()) ? String(value).trim().toLowerCase() : NO_COLOUR);
+  const names = (text) => String(text || '').split(',').map((item) => item.trim()).filter(Boolean);
+  const muted = (text) => el('span', {class: 'table-help', text});
+  const rowOf = (tool) => [...rows.querySelectorAll('tr[data-tool]')].find((row) => row.dataset.tool === tool);
+
+  const viewRow = (entry) => {
+    const swatch = el('span', {class: 'tool-catalog-swatch', title: entry.color || 'No colour'});
+    swatch.style.background = entry.color || NO_COLOUR;
+    return el('tr', {'data-tool': entry.tool},
+      el('td', {}, swatch),
+      el('td', {}, el('strong', {text: entry.title}), el('br'), el('code', {class: 'table-help', text: entry.tool})),
+      el('td', {}, entry.description || muted('—')),
+      el('td', {}, entry.launch_url ? el('code', {text: entry.launch_url})
+        : muted(entry.tool === DT_ANALYZER ? 'Its own pages' : 'None: My tools does not open it')),
+      el('td', {}, entry.roles.length ? entry.roles.join(', ') : muted('None')),
+      el('td', {}, entry.approvers.length ? entry.approvers.join(', ') : muted('Super-admins only')),
+      el('td', {}, el('button', {type: 'button', class: 'secondary admin-secondary-button', text: 'Edit', 'aria-label': `Edit ${entry.title}`,
+                                 'data-tool-edit': true, onclick: () => draw(entry.tool, true)})));
+  };
+
+  const editRow = (entry) => {
+    const field = (name, value, label, attributes = {}) => el('input', {
+      type: 'text', class: 'table-input', value, 'aria-label': `${label} of ${entry.title}`, 'data-tool-field': name, ...attributes});
+    const row = el('tr', {'data-tool': entry.tool, class: 'is-editing'},
+      el('td', {}, el('input', {type: 'color', class: 'mapping-color', value: hex(entry.color), 'aria-label': `Colour of ${entry.title}`,
+                                'data-tool-field': 'color', 'data-no-hex-field': true})),
+      el('td', {}, field('title', entry.title, 'Title', {maxlength: '80', required: true}), el('code', {class: 'table-help', text: entry.tool})),
+      el('td', {}, el('textarea', {class: 'table-input', rows: '2', maxlength: '400', 'aria-label': `Description of ${entry.title}`,
+                                   'data-tool-field': 'description', text: entry.description})),
+      el('td', {}, field('launch_url', entry.launch_url, 'Launch address', {
+        maxlength: '500', spellcheck: 'false',
+        placeholder: entry.tool === DT_ANALYZER ? 'Empty: its own pages' : 'https://tool.example.com/'})),
+      el('td', {}, field('roles', entry.roles.join(', '), 'Roles', {placeholder: 'Viewer, Editor'})),
+      el('td', {}, field('approvers', entry.approvers.join(', '), 'Approvers', {placeholder: 'EUSER01, EUSER02', spellcheck: 'false'})),
+      el('td', {}, el('div', {class: 'tool-catalog-actions'},
+        el('button', {type: 'button', text: 'Save', 'data-tool-save': true, onclick: () => save(row, entry)}),
+        el('button', {type: 'button', class: 'secondary admin-secondary-button', text: 'Cancel', onclick: () => draw(entry.tool)}))));
+    // Enter saves the row and Escape leaves it as it was (in the description, Enter is a new line).
+    row.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') { event.preventDefault(); draw(entry.tool); }
+      else if (event.key === 'Enter' && event.target instanceof HTMLInputElement) { event.preventDefault(); save(row, entry); }
+    });
+    return row;
+  };
+
+  // One row drawn again, as it is or with its fields open; every row when no tool is named.
+  const draw = (tool = null, editing = false) => {
+    if (tool === null) {
+      rows.replaceChildren(...(catalog.length ? catalog.map(viewRow)
+        : [el('tr', {}, el('td', {colspan: '7', class: 'table-help', text: 'No tools in the catalog.'}))]));
+      return;
+    }
+    const entry = catalog.find((item) => item.tool === tool);
+    const row = rowOf(tool);
+    if (!entry || !row) return;
+    const fresh = editing ? editRow(entry) : viewRow(entry);
+    row.replaceWith(fresh);
+    // (Focused once the autofill guard of Super Admin has made the new fields read-only until focused.)
+    window.setTimeout(() => (editing ? fresh.querySelector('[data-tool-field="title"]') : fresh.querySelector('[data-tool-edit]'))?.focus());
+  };
+
+  const save = async (row, entry) => {
+    const value = (name) => row.querySelector(`[data-tool-field="${name}"]`)?.value ?? '';
+    const wanted = {
+      title: value('title').trim(), description: value('description').trim(), launch_url: value('launch_url').trim(),
+      color: value('color').toLowerCase(), roles: names(value('roles')), approvers: names(value('approvers')),
+    };
+    if (!wanted.title) {
+      say(`${entry.title}: a tool needs a title.`);
+      row.querySelector('[data-tool-field="title"]')?.focus();
+      return;
+    }
+    // Only what changed is sent (an untouched picker keeps a tool without a colour as it is).
+    const before = {...entry, color: hex(entry.color)};
+    const payload = Object.fromEntries(Object.entries(wanted).filter(([key, item]) => JSON.stringify(item) !== JSON.stringify(before[key])));
+    if (!Object.keys(payload).length) {
+      say('');
+      draw(entry.tool);
+      return;
+    }
+    const buttons = [...row.querySelectorAll('button')];
+    buttons.forEach((button) => { button.disabled = true; });
+    try {
+      const data = await request(`/api/admin/tool-access/catalog/${encodeURIComponent(entry.tool)}`, 'PUT', payload);
+      if (data.tool) catalog = catalog.map((item) => (item.tool === entry.tool ? data.tool : item));
+      draw(entry.tool);
+      say(`${(data.tool || entry).title} saved.`, 'success');
+    } catch (error) {
+      buttons.forEach((button) => { button.disabled = false; });
+      say(`${entry.title}: ${error.message}`);
+    }
+  };
+
+  // The switch: asked first, then saved; it shows what the server keeps.
+  enforced?.addEventListener('change', async () => {
+    const wanted = enforced.checked;
+    enforced.checked = !wanted;
+    const accepted = await confirmAction(wanted
+      ? 'Check the access to the tools again? Each user enters only the tools given to them (super-admins every tool) and asks for the others in My tools.'
+      : 'Stop checking the access to the tools? Every active user enters every tool, whatever was given to them, until the check is turned on again.', {
+      title: wanted ? 'Check the access to the tools' : 'Stop checking the access to the tools',
+      confirmLabel: wanted ? 'Turn On' : 'Turn Off'});
+    if (!accepted) return;
+    enforced.disabled = true;
+    try {
+      const data = await request('/api/admin/tool-access/settings', 'PUT', {enforced: wanted});
+      enforced.checked = data.enforced !== false;
+      say(enforced.checked ? 'The access to the tools is checked.' : 'The access to the tools is not checked: every active user enters every tool.', 'success');
+    } catch (error) {
+      say(`The switch was not changed: ${error.message}`);
+    } finally {
+      enforced.disabled = false;
+    }
+  });
+
+  (async () => {
+    try {
+      const data = await request('/api/admin/tool-access');
+      catalog = Array.isArray(data.catalog) ? data.catalog : [];
+      if (enforced) {
+        enforced.checked = data.enforced !== false;
+        enforced.disabled = false;
+      }
+      draw();
+    } catch (error) {
+      rows.replaceChildren(el('tr', {}, el('td', {colspan: '7', class: 'table-help', text: `The tools could not be read: ${error.message}`})));
+    }
+  })();
+})();
 
 </script>

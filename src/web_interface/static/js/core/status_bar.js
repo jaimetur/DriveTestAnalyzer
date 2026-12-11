@@ -12,8 +12,12 @@
     if (!Number.isFinite(value)) return '–';
     return value >= 100 ? `${Math.round(value).toLocaleString('en-GB')} GB` : `${value.toFixed(1)} GB`;
   };
-  // A size under a gigabyte in megabytes (what Redis holds).
-  const size = (bytes) => (Number(bytes) >= 1e9 ? gb(bytes) : `${Math.round(Number(bytes) / 1e6).toLocaleString('en-GB')} MB`);
+  // What Redis holds, in the binary units its limit is set in (2 GB is 2,048 MB).
+  const size = (bytes) => {
+    const value = Number(bytes);
+    if (!Number.isFinite(value)) return '–';
+    return value >= 1024 ** 3 ? `${(value / 1024 ** 3).toFixed(1)} GB` : `${Math.round(value / 1024 ** 2).toLocaleString('en-GB')} MB`;
+  };
   const percent = (value) => (Number.isFinite(Number(value)) ? Math.round(Number(value)) : null);
   // A time said as a person reads it: 25 ms, 1.1 s, 16 s, 2 min 31 s.
   const duration = (milliseconds) => {
@@ -314,7 +318,7 @@
       set('[data-status-note="cache-saved"]', answers
         ? `Saved ${duration(cache.saved_ms)} of work · spent ${duration(cache.spent_ms)}`
         : '');
-      const redis = cache.redis || {};
+      const redis = cache.server || {};
       const redisNote = Number(redis.used_bytes)
         ? `Redis ${size(redis.used_bytes)}${Number(redis.max_bytes) ? ` of ${size(redis.max_bytes)}` : ''} · ${count(redis.keys)} keys${redis.hit_percent != null ? ` · ${Math.round(Number(redis.hit_percent))}% found` : ''}`
         : '';

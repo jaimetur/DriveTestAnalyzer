@@ -1,0 +1,45 @@
+{% extends 'base.html' %}
+{# My tools (ticket #247): the tools the user may enter, each opening where it lives already signed in through DT Analyzer,
+   those it may ask for, its requests and, for the approvers of a tool, the requests waiting for them. A tool sends here
+   (no_access) a user who does not have it. #}
+{% block content %}
+<section class="tools-shell" data-tools-page data-next-url="{{ next_url }}">
+  <header class="tools-head">
+    <div>
+      <p class="eyebrow">{{ tools_user_name }} · {{ tools_user.username }}</p>
+      <h2>My tools</h2>
+      <p class="tools-lede">DT Analyzer signs you in to every Ericsson tool: open the ones you have, ask for the others.</p>
+    </div>
+    {% if not user %}<a class="tools-sign-out" href="/logout">Sign out</a>{% endif %}
+  </header>
+  {% if no_access %}
+  <article class="tools-no-access" data-tools-no-access="{{ no_access.tool }}" style="--tool-color: {{ no_access.color or '#1E61A3' }}">
+    <h3>You do not have access to {{ no_access.title }}</h3>
+    <p>{{ no_access.title }} sent you here to sign in, and your account does not have it yet. Ask for it below: its approvers decide, and you get an email.</p>
+  </article>
+  {% endif %}
+  <div class="alert" role="alert" data-tools-message hidden></div>
+  <section class="tools-section">
+    <h3>Your tools</h3>
+    <div class="tools-grid" data-tools-mine></div>
+    <p class="tools-empty" data-tools-mine-empty hidden>You have no tool yet: ask for one below.</p>
+  </section>
+  <section class="tools-section" data-tools-others-section>
+    <h3>Ask for access</h3>
+    <div class="tools-grid" data-tools-others></div>
+  </section>
+  <section class="tools-section" data-tools-approvals-section hidden>
+    <h3>Requests to decide</h3>
+    <p class="tools-section-note">Requests for the tools you approve. Granting gives the tool at once; the user gets an email.</p>
+    <div class="tools-list" data-tools-approvals></div>
+  </section>
+  <section class="tools-section" data-tools-requests-section hidden>
+    <h3>Your requests</h3>
+    <div class="tools-list" data-tools-requests></div>
+  </section>
+</section>
+<script type="application/json" data-tools-overview>{{ overview | tojson }}</script>
+{% endblock %}
+{% block extra_scripts %}
+<script src="{{ static_path('js/core/tools.js') }}?v={{ asset_version('js/core/tools.js') }}"></script>
+{% endblock %}

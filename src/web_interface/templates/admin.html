@@ -120,6 +120,8 @@
       <select aria-label="Filter users by Modules Profile" data-users-filter="profile"><option value="">All Modules Profiles</option>{% for profile in modules_profiles %}<option value="{{ profile.id }}">{{ profile.name }}</option>{% endfor %}</select>
       <select aria-label="Filter users by Workspace Group" data-users-filter="group"><option value="">All Workspace Groups</option>{% for group in workspace_groups %}<option value="{{ group.id }}">{{ group.name }}</option>{% endfor %}<option value="none">No Workspace Group</option></select>
       <select aria-label="Filter users by status" data-users-filter="active"><option value="">Active and inactive</option><option value="1">Active</option><option value="0">Inactive</option><option value="access-request">Pending access requests</option></select>
+      {# The tools of the catalog come with the tools of the users (one request when the page opens). #}
+      <select aria-label="Filter users by tool" data-users-filter="tool" data-users-tool-filter><option value="">All tools</option></select>
     </div>
     <div class="users-bulk-bar" data-users-bulk hidden>
       <strong data-users-bulk-count>0 selected</strong>
@@ -127,6 +129,12 @@
       <select aria-label="Add the selected users to a Workspace Group" data-users-bulk-action="add_workspace_group"><option value="">Add to group…</option>{% for group in workspace_groups %}<option value="{{ group.id }}">{{ group.name }}</option>{% endfor %}</select>
       <select aria-label="Remove the selected users from a Workspace Group" data-users-bulk-action="remove_workspace_group"><option value="">Remove from group…</option>{% for group in workspace_groups %}<option value="{{ group.id }}">{{ group.name }}</option>{% endfor %}</select>
       <select aria-label="Give the selected users a role" data-users-bulk-action="role"><option value="">Role…</option>{% for role in role_options %}<option value="{{ role }}">{{ role }}</option>{% endfor %}</select>
+      <span class="users-bulk-tools" data-users-bulk-tools hidden>
+        <select aria-label="Tool to give to or take away from the selected users" data-users-bulk-tool><option value="">Tool…</option></select>
+        <select aria-label="Role in the tool given to the selected users" data-users-bulk-tool-role hidden></select>
+        <button type="button" data-users-bulk-tool-button="give">Give tool</button>
+        <button type="button" data-users-bulk-tool-button="take">Take tool away</button>
+      </span>
       <button type="button" data-users-bulk-button="activate">Activate</button>
       <button type="button" data-users-bulk-button="deactivate">Deactivate</button>
       <button type="button" class="users-bulk-clear" data-users-bulk-clear aria-label="Clear selection" title="Clear selection">×</button>
@@ -135,7 +143,7 @@
       {# A column title sorts the users by it; a second click reverses the order. #}
       {% macro users_sort(key, label, first='asc') %}<th aria-sort="none"><button type="button" class="users-sort-button" data-users-sort="{{ key }}"{% if first == 'desc' %} data-users-sort-first="desc"{% endif %} title="Sort the users by {{ label }}">{{ label }}<span aria-hidden="true" data-users-sort-indicator>↕</span></button></th>{% endmacro %}
       <table class="users-table">
-        <thead><tr><th class="user-select-column"><input type="checkbox" aria-label="Select every listed user" data-users-select-all></th>{{ users_sort('user', 'User') }}{{ users_sort('last-login', 'Last Log-in', 'desc') }}<th>Password</th>{{ users_sort('role', 'Role') }}{{ users_sort('profile', 'Modules Profile') }}{{ users_sort('active', 'Active', 'desc') }}{{ users_sort('workspaces', 'Workspaces') }}<th><span class="sr-only">Actions</span></th></tr></thead>
+        <thead><tr><th class="user-select-column"><input type="checkbox" aria-label="Select every listed user" data-users-select-all></th>{{ users_sort('user', 'User') }}{{ users_sort('last-login', 'Last Log-in', 'desc') }}<th>Password</th>{{ users_sort('role', 'Role') }}{{ users_sort('profile', 'Modules Profile') }}{{ users_sort('active', 'Active', 'desc') }}{{ users_sort('workspaces', 'Workspaces') }}<th class="user-tools-column" data-users-tools-heading title="The tools each user may enter, with the role in each">Tools</th><th><span class="sr-only">Actions</span></th></tr></thead>
         <tbody>
           {% for row in users %}
           {% set locked = user.role != 'super-admin' and row['role'] == 'super-admin' %}
@@ -204,8 +212,12 @@
               {% if row['role'] == 'super-admin' %}<span class="user-access-all" title="Super-admins open every workspace">All workspaces</span>
               {% else %}{{ workspace_access_picker('user-update-' ~ row['id'], row['workspace_group_ids'], row['workspace_ids'], row['username']) }}{% endif %}
             </td>
+            <td class="user-tools-column">
+              <div class="user-tools" data-user-tools>{% if row['role'] == 'super-admin' %}<span class="user-access-all" title="Super-admins have every tool">All tools</span>{% else %}<span class="user-tools-none">Loading…</span>{% endif %}</div>
+            </td>
             <td>
               <div class="table-actions user-row-actions">
+                <button type="button" class="user-tools-button user-row-action" data-user-tools-edit aria-label="Tools of {{ row['username'] }}" {% if row['role'] == 'super-admin' %}disabled title="Super-admins have every tool"{% else %}title="Tools"{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><path d="M17 13.5v7M13.5 17h7"/></svg></button>
                 <button type="submit" form="user-password-reset-{{ row['id'] }}" class="user-password-reset user-row-action" aria-label="Reset password of {{ row['username'] }}" {% if locked %}disabled title="Only super-admins can modify super-admin accounts"{% else %}title="Reset password"{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="m11 12 8.5-8.5M16 7l2.5 2.5M18.5 4.5 21 7"/></svg></button>
                 <button type="submit" form="user-delete-{{ row['id'] }}" class="user-delete-button user-row-action" aria-label="Delete {{ row['username'] }}" {% if row['username'] == user.username %}disabled title="You cannot delete the current signed-in admin user"{% elif locked %}disabled title="Only super-admins can modify super-admin accounts"{% else %}title="Delete user"{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg></button>
               </div>
@@ -241,12 +253,27 @@
             <td><select class="table-select user-profile-select" name="modules_profile_id" form="user-create" aria-label="Modules Profile of the new user" {% if default_profile %}style="--profile-color: {{ default_profile.color }}"{% endif %} data-profile-select>{% for profile in modules_profiles %}<option value="{{ profile.id }}" data-color="{{ profile.color }}" {% if profile.is_default %}selected{% endif %}>{{ profile.name }}</option>{% endfor %}</select></td>
             <td></td>
             <td>{{ workspace_access_picker('user-create', [], [], 'the new user') }}</td>
+            <td></td>
             <td><div class="table-actions user-row-actions"><button type="submit" form="user-create" class="users-create-button">Create user</button></div></td>
           </tr>
         </tbody>
       </table>
     </div>
   </details>
+  {# The tools of one user: one box per tool of the catalog and, for a tool with roles, the role in it. #}
+  <dialog class="vendor-mapping-dialog user-tools-dialog" data-user-tools-dialog aria-labelledby="user-tools-title">
+    <form method="dialog" data-user-tools-form>
+      <p class="eyebrow">Access to the tools</p>
+      <h3 id="user-tools-title" data-user-tools-title>Tools</h3>
+      <p class="lede">The tools this user may enter. A user who loses a tool is signed out of it at once.</p>
+      <div class="user-tools-choices" data-user-tools-choices></div>
+      <p class="user-tools-error" role="alert" data-user-tools-error hidden></p>
+      <div class="vendor-mapping-actions">
+        <button type="button" class="ghost-link" data-user-tools-cancel>Cancel</button>
+        <button type="submit" data-user-tools-save>Save</button>
+      </div>
+    </form>
+  </dialog>
   {% endif %}
 
   {% set usernames = {} %}{% for entry in user_choices() %}{% set _ = usernames.update({user_rows[entry.username]['id']: entry.name}) %}{% endfor %}
@@ -2583,7 +2610,9 @@
         || (chosen.role && row.dataset.role !== chosen.role)
         || (chosen.profile && row.dataset.profile !== chosen.profile)
         || (chosen.group === 'none' && groups.length) || (chosen.group && chosen.group !== 'none' && !groups.includes(chosen.group))
-        || (chosen.active === 'access-request' ? row.dataset.accessRequest !== '1' : chosen.active && row.dataset.active !== chosen.active),
+        || (chosen.active === 'access-request' ? row.dataset.accessRequest !== '1' : chosen.active && row.dataset.active !== chosen.active)
+        // (The tools of each row, data-tools, are written once the tools of the users are read.)
+        || (chosen.tool === 'none' ? Boolean(row.dataset.tools) : chosen.tool && !(row.dataset.tools || '').split(',').includes(chosen.tool)),
       );
     });
     filters.forEach((select) => select.classList.toggle('is-filtering', Boolean(select.value)));
@@ -2718,6 +2747,196 @@
     applyUsersSort();
   }));
   applyUsersSort();
+
+  // The tools of each user (ticket #247): chips in the colour of each tool with the role in it, a dialog that changes
+  // the tools of one user, the filter by tool and the selection that gives or takes away a tool to several users at
+  // once. The tools of every user come in one request when the page opens; each change answers with what is given now.
+  const toolsDialog = document.querySelector('[data-user-tools-dialog]');
+  const toolsChoices = toolsDialog?.querySelector('[data-user-tools-choices]');
+  const toolsError = toolsDialog?.querySelector('[data-user-tools-error]');
+  const toolFilter = document.querySelector('[data-users-tool-filter]');
+  const bulkTools = document.querySelector('[data-users-bulk-tools]');
+  const bulkTool = document.querySelector('[data-users-bulk-tool]');
+  const bulkToolRole = document.querySelector('[data-users-bulk-tool-role]');
+  const tools = {catalog: [], access: {}, pending: [], loaded: false};
+  const escapeHtml = (value) => String(value ?? '').replace(/[&<>'"]/g, (character) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;'}[character]));
+  const toolsJson = {'Accept': 'application/json', 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest'};
+  const failure = (payload, fallback) => (typeof payload?.detail === 'string' && payload.detail) || fallback;
+  // (Usernames are compared without case, as the server does.)
+  const userKey = (username) => String(username || '').toLocaleLowerCase();
+  const toolsOf = (username) => tools.access[userKey(username)] || {};
+  const toolEntry = (name) => tools.catalog.find((entry) => entry.tool === name);
+  const keepAccess = (access) => {
+    tools.access = {};
+    Object.entries(access || {}).forEach(([username, given]) => { tools.access[userKey(username)] = {...toolsOf(username), ...given}; });
+  };
+  const toolColor = (entry) => escapeHtml(entry.color || '#0b7a75');
+  const renderUserTools = (row) => {
+    const holder = row.querySelector('[data-user-tools]');
+    if (!holder || !tools.loaded) return;
+    // Super-admins have every tool, whatever they are given.
+    const superAdmin = row.dataset.role === 'super-admin';
+    const given = toolsOf(row.dataset.username);
+    const listed = superAdmin ? tools.catalog : tools.catalog.filter((entry) => entry.tool in given);
+    row.dataset.tools = listed.map((entry) => entry.tool).join(',');
+    const chips = superAdmin ? '<span class="user-access-all" title="Super-admins have every tool">All tools</span>'
+      : listed.map((entry) => `<span class="user-tool-chip" style="--tool-color: ${toolColor(entry)}" title="${escapeHtml(entry.description || entry.title)}">${escapeHtml(entry.title)}${given[entry.tool] ? ` · ${escapeHtml(given[entry.tool])}` : ''}</span>`).join('')
+        || '<span class="user-tools-none">No tools</span>';
+    // The requests of the user still waiting for a decision (decided in My tools).
+    const asked = tools.pending.filter((item) => userKey(item.username) === userKey(row.dataset.username));
+    const waiting = asked.map((item) => `${toolEntry(item.tool)?.title || item.tool}${item.role ? ` (${item.role})` : ''}`).join(', ');
+    holder.innerHTML = chips + (asked.length ? `<a class="user-tools-pending" href="/tools" title="${escapeHtml(`Waiting for a decision: ${waiting}. Decide in My tools.`)}">${asked.length} request${asked.length === 1 ? '' : 's'}</a>` : '');
+    const edit = row.querySelector('[data-user-tools-edit]');
+    if (edit) {
+      edit.disabled = superAdmin;
+      edit.title = superAdmin ? 'Super-admins have every tool' : 'Tools';
+    }
+  };
+  const renderAllTools = () => {
+    userRows.forEach(renderUserTools);
+    applyFilters();
+  };
+
+  let toolsRow = null;
+  const openToolsDialog = (row) => {
+    if (!toolsDialog || !toolsChoices || !tools.loaded) return;
+    toolsRow = row;
+    const given = toolsOf(row.dataset.username);
+    const name = row.querySelector('[data-user-display-name]')?.textContent.trim() || row.dataset.username;
+    toolsDialog.querySelector('[data-user-tools-title]').textContent = `Tools of ${name}`;
+    toolsChoices.innerHTML = tools.catalog.map((entry) => {
+      const has = entry.tool in given;
+      const roles = entry.roles.map((role) => `<option value="${escapeHtml(role)}"${role === given[entry.tool] ? ' selected' : ''}>${escapeHtml(role)}</option>`).join('');
+      return `<div class="user-tools-choice" style="--tool-color: ${toolColor(entry)}">`
+        + `<label><input type="checkbox" value="${escapeHtml(entry.tool)}" data-user-tools-choice${has ? ' checked' : ''}>`
+        + `<span class="user-tools-choice-text"><strong>${escapeHtml(entry.title)}</strong><small>${escapeHtml(entry.description)}</small></span></label>`
+        + (entry.roles.length ? `<select aria-label="Role in ${escapeHtml(entry.title)}" data-user-tools-role${has ? '' : ' disabled'}>${roles}</select>` : '')
+        + '</div>';
+    }).join('');
+    if (toolsError) toolsError.hidden = true;
+    toolsDialog.showModal();
+  };
+  // The role of a tool is chosen only while the tool is checked.
+  toolsChoices?.addEventListener('change', (event) => {
+    const box = event.target.closest('[data-user-tools-choice]');
+    const role = box?.closest('.user-tools-choice')?.querySelector('[data-user-tools-role]');
+    if (role) role.disabled = !box.checked;
+  });
+  userRows.forEach((row) => row.querySelector('[data-user-tools-edit]')?.addEventListener('click', () => openToolsDialog(row)));
+  toolsDialog?.querySelector('[data-user-tools-cancel]')?.addEventListener('click', () => toolsDialog.close());
+  toolsDialog?.addEventListener('click', (event) => { if (event.target === toolsDialog) toolsDialog.close(); });
+  toolsDialog?.querySelector('[data-user-tools-form]')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const row = toolsRow;
+    if (!row) return;
+    const chosen = Object.fromEntries([...toolsChoices.querySelectorAll('[data-user-tools-choice]:checked')].map((box) => [
+      box.value, box.closest('.user-tools-choice')?.querySelector('[data-user-tools-role]')?.value || '']));
+    const save = toolsDialog.querySelector('[data-user-tools-save]');
+    if (save) save.disabled = true;
+    try {
+      const response = await fetch(`/api/admin/tool-access/users/${encodeURIComponent(row.dataset.username)}`, {
+        method: 'PUT', credentials: 'same-origin', headers: toolsJson, body: JSON.stringify({tools: chosen}),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(failure(payload, 'The tools of the user could not be saved.'));
+      tools.access[userKey(payload.user || row.dataset.username)] = payload.tools || {};
+      renderUserTools(row);
+      applyFilters();
+      toolsDialog.close();
+    } catch (error) {
+      // (Shown in the dialog: a message box would open under it.)
+      if (toolsError) {
+        toolsError.textContent = error instanceof Error ? error.message : 'The tools of the user could not be saved.';
+        toolsError.hidden = false;
+      }
+    } finally {
+      if (save) save.disabled = false;
+    }
+  });
+
+  // Several users at once: the tool chosen, its role when it has roles, then Give tool or Take tool away.
+  const fillBulkRoles = () => {
+    if (!bulkToolRole) return;
+    const entry = toolEntry(bulkTool?.value);
+    bulkToolRole.replaceChildren(...(entry?.roles || []).map((role) => new Option(role, role)));
+    bulkToolRole.hidden = !entry?.roles.length;
+  };
+  bulkTool?.addEventListener('change', fillBulkRoles);
+  const runToolBulk = async (give) => {
+    const usernames = selectedIds().map((id) => userRows.find((row) => row.dataset.userId === id)?.dataset.username).filter(Boolean);
+    if (!usernames.length) return;
+    const title = give ? 'Give a tool' : 'Take a tool away';
+    const entry = toolEntry(bulkTool?.value);
+    if (!entry) {
+      showInfoDialog('Choose the tool first.', {title, tone: 'warning'});
+      return;
+    }
+    const role = give && entry.roles.length ? (bulkToolRole?.value || '') : '';
+    const users = `the ${usernames.length} selected user${usernames.length === 1 ? '' : 's'}`;
+    const question = give ? `Give ${entry.title}${role ? ` with the role ${role}` : ''} to ${users}?`
+      : `Take ${entry.title} away from ${users}? They are signed out of it at once.`;
+    const accepted = await showConfirmDialog(question, {title, confirmLabel: give ? 'Give' : 'Take away'});
+    if (!accepted) return;
+    try {
+      const response = await fetch('/api/admin/tool-access/bulk', {
+        method: 'POST', credentials: 'same-origin', headers: toolsJson,
+        body: JSON.stringify({usernames, tool: entry.tool, role, give}),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(failure(payload, 'The tools of the users could not be changed.'));
+      keepAccess(payload.access);
+      renderAllTools();
+      const changed = Object.keys(payload.changed || {}).length;
+      if (changed < usernames.length) {
+        showInfoDialog(`${entry.title} ${give ? 'given to' : 'taken away from'} ${changed} of ${usernames.length} users: the others ${give ? 'already had it' : 'did not have it'}.`, {title});
+      }
+    } catch (error) {
+      showInfoDialog(error instanceof Error ? error.message : 'The tools of the users could not be changed.', {title, tone: 'error'});
+    }
+  };
+  document.querySelectorAll('[data-users-bulk-tool-button]').forEach((button) => {
+    button.addEventListener('click', () => runToolBulk(button.dataset.usersBulkToolButton === 'give'));
+  });
+
+  // A user renamed or given another role in place: its tools follow it (the server moves them with the user).
+  userRows.forEach((row) => new MutationObserver((records) => {
+    records.filter((record) => record.attributeName === 'data-username' && userKey(record.oldValue) !== userKey(row.dataset.username))
+      .forEach((record) => {
+        tools.access[userKey(row.dataset.username)] = toolsOf(record.oldValue);
+        delete tools.access[userKey(record.oldValue)];
+      });
+    renderUserTools(row);
+  }).observe(row, {attributes: true, attributeOldValue: true, attributeFilter: ['data-username', 'data-role']}));
+
+  (async () => {
+    try {
+      const response = await fetch('/api/admin/tool-access', {credentials: 'same-origin', headers: toolsJson});
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(failure(payload, 'The tools of the users could not be read.'));
+      tools.catalog = payload.catalog || [];
+      tools.pending = payload.pending || [];
+      keepAccess(payload.access);
+      tools.loaded = true;
+      toolFilter?.append(...tools.catalog.map((entry) => new Option(entry.title, entry.tool)), new Option('No tools', 'none'));
+      bulkTool?.append(...tools.catalog.map((entry) => new Option(entry.title, entry.tool)));
+      if (bulkTools) bulkTools.hidden = false;
+      // With the access off every active user enters every tool: the column says so.
+      const heading = document.querySelector('[data-users-tools-heading]');
+      if (heading && payload.enforced === false) {
+        heading.classList.add('is-not-enforced');
+        heading.title = 'The access to the tools is not checked: every active user enters every tool. The chips show the tools given.';
+      }
+      renderAllTools();
+    } catch (error) {
+      userRows.forEach((row) => {
+        const edit = row.querySelector('[data-user-tools-edit]');
+        if (edit) edit.disabled = true;
+        if (row.dataset.role === 'super-admin') return;
+        const holder = row.querySelector('[data-user-tools]');
+        if (holder) holder.innerHTML = `<span class="user-tools-none" title="${escapeHtml(error instanceof Error ? error.message : '')}">Not available</span>`;
+      });
+    }
+  })();
 
   document.querySelectorAll('form[data-user-password-reset]').forEach((form) => {
     form.addEventListener('submit', async (event) => {

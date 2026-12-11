@@ -3571,11 +3571,16 @@ class Repository:
             ).fetchone()
             if duplicate:
                 raise ValueError('A user with that username already exists.')
-            return int(conn.execute(
+            user_id = int(conn.execute(
                 "INSERT INTO users (username, password_hash, role, active, created_at, first_name, last_name, email) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (normalized_username, hash_password(password), role, int(active), local_now_iso(), first_name.strip(), last_name.strip(),
                  email.strip()),
             ).lastrowid)
+        # Every account enters DT Analyzer, as before the access per tool (ticket #247); an access request for other tools
+        # only takes it away again.
+        from src.modules.integration import tool_access
+        tool_access.grant(self, normalized_username, tool_access.DT_ANALYZER, '', 'system')
+        return user_id
 
     def update_user(self, user_id: int, username: str, role: str, active: bool, password: str | None = None, *,
                     first_name: str | None = None, last_name: str | None = None, email: str | None = None) -> None:

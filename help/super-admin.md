@@ -19,6 +19,7 @@ guide:super-admin.md
 | Choose the modules each user sees | [Modules Profiles](#modules-profiles) |
 | Choose which workspaces each user sees | [Workspace Groups](#workspace-groups) |
 | Answer access requests | [Access Requests](#access-requests) |
+| Choose which tools each user may enter (DT Analyzer, ETNA, GenBox...) | [Access per tool](#access-per-tool) |
 | <span class="guide-sub">↳ Reset forgotten passwords</span> | <span class="guide-sub">↳ [Forgotten passwords](#forgotten-passwords)</span> |
 | Rename the modules or change the look of the tool | [Interface Settings](#interface-settings) |
 | Choose the figures of the Help presentations | [Presentations](#presentations) |
@@ -112,8 +113,11 @@ A user opens the workspaces of all their groups plus those granted to them indiv
 - **Email address**, prefilled as `first.last@ericsson.com` until another is typed; only Ericsson addresses (`ericsson.com` or a subdomain) are accepted, and an existing user who leaves it empty keeps its own if it is of Ericsson;
 - **Username:** the Ericsson signum, 7 letters starting with E (stored in capitals; sign-in ignores case);
 - **Password**, typed twice;
-- **Workspaces**, at least one: the [Workspace Groups](#workspace-groups) that open workspaces (for example DE or UK), as tiles with their description and workspaces;
-- **Modules Profile**, required: one of the [Modules Profiles](#modules-profiles), as tiles with their description and modules.
+- **Tools**: the tools wanted (DT Analyzer by default; the tool the user came from when a tool sent it to sign in), with **Why you need them** for the approvers of the other tools (see [Access per tool](#access-per-tool));
+- **Workspaces**, at least one, only with DT Analyzer: the [Workspace Groups](#workspace-groups) that open workspaces (for example DE or UK), as tiles with their description and workspaces;
+- **Modules Profile**, required with DT Analyzer: one of the [Modules Profiles](#modules-profiles), as tiles with their description and modules.
+
+**Other tools only:** the user is created inactive and without DT Analyzer (an existing one keeps its access and confirms the request with its password), and each tool is asked to its approvers, who are emailed. Once one of them grants it, the user is activated and enters that tool (and My tools), not DT Analyzer. With DT Analyzer too, the request follows the steps below and the other tools are asked to their approvers as well.
 
 Nothing is preselected, and **Submit Request** is enabled only once every field is valid. It creates the user, inactive, as `user-editor`, in the chosen groups and profile, and says the administrator must activate it.
 
@@ -136,6 +140,23 @@ When [Email Delivery](administrator-config.md#email-delivery) is set up, **Forgo
 - The link works once and for 60 minutes; a new one can be asked for after a minute. It opens the login page with **Choose a new password**, and the new password ends the open sessions of the user.
 - A user without an email address is asked to contact the administrator, who can still reset the password from [Users](#users).
 - App Logs records each link sent (`password_reset_requested`) and each password chosen with one (`password_reset`), as public actions of the sign-in page.
+
+## Access per tool
+
+DT Analyzer signs its users in to every Ericsson tool (see [Users signing in to the tools](integration-api.md#users-signing-in-to-the-tools)) and decides which tools each one may enter.
+
+- **The tools of each user:** in [Users](#users), the **Tools** column shows each user's tools (with the role in each); **Tools** in its row changes them, and selecting several users gives or takes a tool to all at once. Super-admins have every tool.
+- **What it changes:**
+  - A user sent by a tool it does not have is not sent back to it: a page says so and offers to ask for it.
+  - A user without DT Analyzer reaches only **My tools** and the tools it has.
+  - A tool taken away signs the user out of it (its next renewal is refused, and the tool is told at once when it has a sign-out notification address).
+  - The tokens of a tool carry only the tools of the user and its role in each (`tools`, `tool_roles`, `tool_role`).
+- **When it starts:** every existing user keeps DT Analyzer, and every account created later gets it too; the other tools start with nobody.
+- **The catalog** (**Integration API → Tools**, super-admins): each tool's title, description, colour, the address **My tools** opens it at, its roles and its **approvers** (usernames), who decide the requests for it besides the super-admins.
+- **Check the access to the tools** (same section): off, every active user enters every tool, as before.
+- **Requests:** a user asks for a tool from **My tools**, from the page of a tool it lacks or from [Access Requests](#access-requests); its approvers grant (choosing the role) or refuse it in **My tools → Requests to decide**, and the user is emailed (with Email Delivery and **Access requests** checked). A user can withdraw its own request still waiting.
+- **Transfers:** the catalog and the tools of every user travel with Users & Access (exports, transfers, backups and restores).
+- **App Events:** `tool_access_requested`, `tool_access_request_decided`, `tool_access_request_withdrawn`, `tool_access_changed`, `tool_access_bulk_changed`, `tool_catalog_changed`, `tool_access_enforced_changed`, `tool_access_refused`, `user_activated_by_tool_approval`.
 
 ## Interface Settings
 

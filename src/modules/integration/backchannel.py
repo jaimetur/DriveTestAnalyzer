@@ -34,12 +34,12 @@ def _post(url: str, logout_token: str) -> int:
 
 
 def notify(repository: Any, config_dir: Path, issuer: str, username: str, reason: str,
-           log: Callable[[str, str, dict[str, Any]], None] | None = None) -> dict[str, int]:
-    """Tell every active client with a sign-out notification address that ``username`` is signed out; the status each
-    answered (0: not reachable)."""
+           log: Callable[[str, str, dict[str, Any]], None] | None = None, tools: set[str] | None = None) -> dict[str, int]:
+    """Tell every active client with a sign-out notification address (of ``tools`` only, when given: those a user lost)
+    that ``username`` is signed out; the status each answered (0: not reachable)."""
     answers: dict[str, int] = {}
     for client in store.list_clients(repository):
-        if not client['active'] or not client['backchannel_logout_uri']:
+        if not client['active'] or not client['backchannel_logout_uri'] or (tools is not None and client['tool'] not in tools):
             continue
         logout_token = tokens.issue(repository, config_dir, issuer, {
             'sub': username, 'aud': client['client_id'], 'events': {EVENT: {}}}, lifetime=TOKEN_SECONDS)
@@ -53,10 +53,10 @@ def notify(repository: Any, config_dir: Path, issuer: str, username: str, reason
 
 
 def notify_in_background(repository: Any, config_dir: Path, issuer: str, username: str, reason: str,
-                         log: Callable[[str, str, dict[str, Any]], None] | None = None) -> None:
+                         log: Callable[[str, str, dict[str, Any]], None] | None = None, tools: set[str] | None = None) -> None:
     def run() -> None:
         try:
-            notify(repository, config_dir, issuer, username, reason, log)
+            notify(repository, config_dir, issuer, username, reason, log, tools)
         except Exception:  # noqa: BLE001 - the tools end their sessions when their tokens expire anyway
             LOGGER.exception('Integration: the back-channel logout of %s failed.', username)
     Thread(target=run, name='integration-backchannel-logout', daemon=True).start()

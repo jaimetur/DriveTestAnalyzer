@@ -24,7 +24,7 @@ from fastapi.openapi.models import OAuthFlowAuthorizationCode, OAuthFlowClientCr
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.security import APIKeyCookie, OAuth2, SecurityScopes
 
-from src.modules.integration import store, tokens
+from src.modules.integration import store, tokens, tool_access
 from src.modules.integration.models import (
     Catalog, Claim, EventPage, Handoff, HandoffCreate, HandoffPage, Outcome, OutcomeResult, Problem, TokenAnswer,
     TokenError, UploadResult, WebhookEvent, problem_response,
@@ -206,7 +206,8 @@ def discovery(request: Request) -> dict[str, Any]:
         'code_challenge_methods_supported': ['S256'], 'subject_types_supported': ['public'],
         'token_endpoint_auth_methods_supported': ['client_secret_basic', 'client_secret_post'],
         'scopes_supported': [*USER_SCOPES, READ, WRITE], 'id_token_signing_alg_values_supported': ['RS256'],
-        'claims_supported': ['sub', 'preferred_username', 'name', 'email', 'dta_role', 'workspaces', 'tools', 'tool'],
+        'claims_supported': ['sub', 'preferred_username', 'name', 'email', 'dta_role', 'workspaces', 'tools', 'tool_roles',
+                             'tool', 'tool_role'],
     }
 
 
@@ -227,9 +228,12 @@ def _user_claims(username: str, client: dict[str, Any]) -> dict[str, Any] | None
     workspaces = [workspace.name for workspace in core.accessible_workspaces(SessionUser(record.username, record.role))]
     if client['workspaces']:
         workspaces = [name for name in workspaces if name in client['workspaces']]
-    tools = sorted({item['tool'] for item in store.list_clients(core.repository) if item['active']})
+    # The tools the user may enter and the role in each (ticket #247): those given in Users & Access.
+    tools = tool_access.user_tools(core.repository, record.username, record.role)
     return {'sub': record.username, 'preferred_username': record.username, 'name': core.person_name(record.username),
-            'email': record.email or '', 'dta_role': record.role, 'workspaces': workspaces, 'tools': tools}
+            'email': record.email or '', 'dta_role': record.role, 'workspaces': workspaces, 'tools': sorted(tools),
+            'tool_roles': {name: role for name, role in sorted(tools.items()) if role},
+            'tool_role': tools.get(client['tool'], '')}
 
 
 def _user_tokens(request: Request, client: dict[str, Any], username: str, scope: str, nonce: str = '') -> Any:
@@ -237,6 +241,10 @@ def _user_tokens(request: Request, client: dict[str, Any], username: str, scope:
     claims = _user_claims(username, client)
     if claims is None:
         return JSONResponse({'error': 'invalid_grant', 'error_description': 'The account is not active.'}, status_code=400)
+    if client['tool'] not in claims['tools']:
+        # (Taken away since the user signed in: the tool signs them out at its next renewal.)
+        return JSONResponse({'error': 'invalid_grant', 'error_description': f"The user has no access to {client['tool']}."},
+                            status_code=400)
     issuer = _issuer(request)
     access_token = tokens.issue(core.repository, core.application_config_dir, issuer, {
         **claims, 'tool': client['tool'], 'azp': client['client_id'], 'scope': scope})
@@ -281,7 +289,14 @@ def authorize(request: Request, response_type: str = Query(...), client_id: str 
         return back(error='invalid_request', error_description='PKCE with S256 is required.')
     user = core.session_user(request.cookies.get(core.SESSION_COOKIE))
     if user is None:
-        return RedirectResponse('/login?' + urlencode({'next': f'{request.url.path}?{request.url.query}'}), status_code=303)
+        return RedirectResponse('/login?' + urlencode({'next': f'{request.url.path}?{request.url.query}',
+                                                       'tool': client['tool']}), status_code=303)
+    if not tool_access.has_tool(core.repository, user.username, user.role, client['tool']):
+        # Not back to the tool: the page that says so and asks for it (ticket #247).
+        core.repository.try_add_log(user.username, 'tool_access_refused', json.dumps(
+            {'tool': client['tool'], 'client': client['client_id']}))
+        return RedirectResponse('/tools/no-access?' + urlencode({'tool': client['tool'],
+                                                                 'next': f'{request.url.path}?{request.url.query}'}), status_code=303)
     allowed = set(USER_SCOPES) | set(str(client['scopes']).split())
     granted = ' '.join(item for item in dict.fromkeys(scope.split()) if item in allowed) or 'openid'
     code = store.issue_code(core.repository, client_id=client_id, username=user.username, redirect_uri=redirect_uri,

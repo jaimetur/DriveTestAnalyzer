@@ -473,7 +473,7 @@ def test_users_table_sets_profile_workspace_groups_and_names(client):
     page = client.get('/super-admin').text
     header = page.split('<table class="users-table">', 1)[1].split('</thead>', 1)[0]
     assert re.findall(r'<th[^>]*>(?:<button[^>]*>)?([^<]+)', header) == [
-        'User', 'Last Log-in', 'Password', 'Role', 'Modules Profile', 'Active', 'Workspaces']
+        'User', 'Last Log-in', 'Password', 'Role', 'Modules Profile', 'Active', 'Workspaces', 'Tools']
     assert 'name="first_name" value="Ana"' in page and '>AG</span>' in page
     # A form without the workspace selector keeps the memberships, the names and the profile.
     client.post(f'/admin/users/{analyst_id}/update', data={'username': 'analyst', 'role': 'user-viewer', 'active': '1'},
