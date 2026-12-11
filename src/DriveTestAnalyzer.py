@@ -23601,7 +23601,9 @@ def _run_in_task_worker(task_repository: Repository, task: str, payload: dict[st
         else:
             note_workspace_write(database)
     try:
-        result = TASK_PROCESSES.run(task, payload, on_progress=progressed, should_stop=should_stop)
+        # (In the durable queue, the jobs a user waits for on screen go first, see task_queue.)
+        options = {'interactive': BACKGROUND_TASK_SCHEDULER.current_interactive()} if hasattr(TASK_PROCESSES, 'local') else {}
+        result = TASK_PROCESSES.run(task, payload, on_progress=progressed, should_stop=should_stop, **options)
     except TaskFailed as exc:
         _apply_task_followups(task_repository, exc.followups)
         if log_failure:

@@ -147,3 +147,14 @@ def test_without_a_live_worker_the_web_process_runs_the_job_itself(database):
         def run(self, task, payload, should_stop=None, on_progress=None):
             return TaskResult(('here', task), [])
     assert task_queue.QueuedTaskPool(local=Local()).run('saved_scoring.calculate', {}).value == ('here', 'saved_scoring.calculate')
+
+
+@needs_postgresql
+def test_with_only_the_worker_kept_for_awaited_jobs_the_others_run_in_the_web_process(database, monkeypatch):
+    task_queue.heartbeat('kept-for-users', interactive=True, job_id=None)
+
+    class Local:
+        def run(self, task, payload, should_stop=None, on_progress=None):
+            return TaskResult('here', [])
+    assert task_queue.QueuedTaskPool(local=Local()).run('saved_scoring.calculate', {}).value == 'here'
+    assert task_queue.workers_alive(interactive=False) == 0 and task_queue.workers_alive() == 1

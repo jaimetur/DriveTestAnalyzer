@@ -176,6 +176,11 @@ class BackgroundTaskScheduler:
         return {'queued': len(interactive) + len(background), 'interactive_seconds': round(max(interactive, default=0.0), 1),
                 'background_seconds': round(max(background, default=0.0), 1)}
 
+    def current_interactive(self) -> bool:
+        """Whether the job running in the calling worker is one a user waits for on screen."""
+        task = getattr(self._running, 'task', None)
+        return bool(task is not None and task.interactive)
+
     def current_priority(self) -> tuple[int, ...] | None:
         """The priority of the job running in the calling worker (None outside a job)."""
         task = getattr(self._running, 'task', None)

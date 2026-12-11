@@ -152,7 +152,8 @@ class QueuedTaskPool:
 
     def run(self, task: str, payload: dict[str, Any], should_stop: Callable[[], bool] | None = None,
             on_progress: Callable[..., None] | None = None, *, interactive: bool = False) -> TaskResult:
-        if not workers_alive() and self.local is not None:
+        # (Any worker takes a job a user waits for; the others only those not kept for them.)
+        if self.local is not None and not workers_alive(interactive=None if interactive else False):
             return self.local.run(task, payload, should_stop=should_stop, on_progress=on_progress)
         job_id = enqueue(task, payload, workspace=str(payload.get('db_path') or ''), interactive=interactive)
         queued_at, seen, stop_asked = time.monotonic(), 0, False

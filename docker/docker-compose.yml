@@ -21,6 +21,50 @@ services:
       retries: 5
       start_period: 15s
 
+  # The job workers (phase 7 of the high-concurrency architecture, ticket #244): they take the heavy background jobs of
+  # the durable queue in PostgreSQL, so the web process never runs them itself while one is alive. Started with
+  # COMPOSE_PROFILES=postgres,workers and DTA_TASK_QUEUE=1 in .env; the second one takes only the jobs a user waits for
+  # on screen. A worker whose job is asked to stop ends, and is started again here.
+  worker:
+    profiles: ["workers"]
+    image: ${IMAGE_REPOSITORY}:${IMAGE_TAG}
+    pull_policy: always
+    container_name: ${CONTAINER_NAME}-worker
+    command: ["python", "-m", "src.job_worker"]
+    env_file:
+      - .env
+    environment:
+      TZ: ${TZ:-Europe/Madrid}
+    volumes:
+      - ${HOST_CONFIG_DIR}:/app/config
+      - ${HOST_DATA_DIR}:/app/data
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  worker-interactive:
+    profiles: ["workers"]
+    image: ${IMAGE_REPOSITORY}:${IMAGE_TAG}
+    pull_policy: always
+    container_name: ${CONTAINER_NAME}-worker-interactive
+    command: ["python", "-m", "src.job_worker", "--interactive"]
+    env_file:
+      - .env
+    environment:
+      TZ: ${TZ:-Europe/Madrid}
+    volumes:
+      - ${HOST_CONFIG_DIR}:/app/config
+      - ${HOST_DATA_DIR}:/app/data
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
   # The PostgreSQL database and Redis of the application (phase 2 of the high-concurrency architecture, ticket #244).
   # Started only with COMPOSE_PROFILES=postgres in .env, which then also sets POSTGRES_PASSWORD, HOST_POSTGRES_DIR,
   # DATABASE_URL (postgresql://drivetest:<POSTGRES_PASSWORD>@db:5432/drivetest) and REDIS_URL (redis://cache:6379/0) for
