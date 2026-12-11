@@ -724,8 +724,12 @@ def test_the_rows_of_a_cdr_join_and_leave_an_emptied_combined_table_a_batch_per_
                 'SELECT dataset_id, source_row_id, "Operator" FROM reporting_rows_data ORDER BY rowid')]
 
     core.repository.drop_reporting_rows(first, 'data')
-    # Five rows, two per transaction: three transactions (the last one with one row).
-    assert sum(released) >= 3
+    if workspace_store.in_postgresql(core.repository.db_path):
+        # (PostgreSQL lets readers go on while it writes: they leave in one statement, by the index of the CDR.)
+        assert sum(released) >= 1
+    else:
+        # Five rows, two per transaction: three transactions (the last one with one row).
+        assert sum(released) >= 3
     assert rows() == [(second, 1, 'O2')]
     released.clear()
     assert core.repository.copy_dataset_rows_to_reporting(first, 'data', ['Operator']) == 'rows'

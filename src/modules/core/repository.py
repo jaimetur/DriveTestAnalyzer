@@ -3128,7 +3128,10 @@ class Repository:
             # The normalised inventory cells of deleted inventories (see network_inventory).
             for table_name in ('inventory_cells', 'inventory_snapshots', 'multivendor_mapping_cells', 'multivendor_mapping_snapshots'):
                 if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table_name,)).fetchone():
-                    conn.execute(f'DELETE FROM {table_name} WHERE dataset_id NOT IN (SELECT id FROM datasets)')
+                    # (The datasets the table holds, read from its index, instead of a look at every row for each one.)
+                    held = {int(row[0]) for row in conn.execute(f'SELECT DISTINCT dataset_id FROM {table_name}') if row[0] is not None}
+                    for dataset_id in sorted(held - dataset_ids):
+                        conn.execute(f'DELETE FROM {table_name} WHERE dataset_id = ?', (dataset_id,))
         return orphaned
 
     def remove_orphaned_reporting_rows(self) -> int:
