@@ -6906,15 +6906,28 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .status-alarm span { font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* Super Admin › Alarms. */
 .server-alarms-pill-raised { background: #fef3f2 !important; color: #b42318 !important; }
+/* (The alarms: the name and its description take what the three columns of figures leave, so they always show.) */
 .server-alarms-table { width: 100%; border-collapse: collapse; font-size: .84rem; }
-.server-alarms-table th, .server-alarms-table td { padding: .42rem .6rem; border-bottom: 1px solid #e3e8ee; text-align: left; vertical-align: top; }
-.server-alarms-table th { font-size: .74rem; text-transform: uppercase; letter-spacing: .03em; color: #5b6b7a; white-space: nowrap; }
+.server-alarms-table:not(.server-alarms-history) { table-layout: fixed; }
+.server-alarms-table:not(.server-alarms-history) th:nth-child(2) { width: 7.5rem; }
+.server-alarms-table:not(.server-alarms-history) th:nth-child(3) { width: 6.5rem; }
+.server-alarms-table:not(.server-alarms-history) th:nth-child(4) { width: 11rem; }
+.server-alarms-table th, .server-alarms-table td { padding: .42rem .6rem; border-bottom: 1px solid #e3e8ee; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.server-alarms-table th { font-size: .74rem; text-transform: uppercase; letter-spacing: .03em; color: #5b6b7a; }
+.server-alarms-history { font-size: .8rem; }
+.server-alarms-history th, .server-alarms-history td { padding: .36rem .45rem; }
+.server-alarms-history th { font-size: .7rem; vertical-align: bottom; }
+@media (max-width: 640px) {
+  .server-alarms-table:not(.server-alarms-history) th:nth-child(2) { width: 5.5rem; }
+  .server-alarms-table:not(.server-alarms-history) th:nth-child(4) { width: 7rem; }
+  .server-alarms-table td small { display: none; }
+}
 .server-alarms-table .numeric { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .server-alarms-table td small { display: block; color: #6b7785; font-size: .75rem; margin-top: .12rem; }
 .server-alarms-table tr.is-raised.is-warning td { background: #fffaf0; }
 .server-alarms-table tr.is-raised.is-critical td { background: #fff5f4; }
 .server-alarm-state { display: inline-block; padding: .1rem .5rem; border-radius: 999px; font-size: .74rem; font-weight: 700;
-  background: #eef1f4; color: #4b5563; white-space: nowrap; }
+  background: #eef1f4; color: #4b5563; }
 .server-alarm-state.is-normal { background: #eaf3de; color: #3b6d11; }
 .server-alarm-state.is-warning { background: #fff1d6; color: #9a4b05; }
 .server-alarm-state.is-critical { background: #fcebeb; color: #a32d2d; }

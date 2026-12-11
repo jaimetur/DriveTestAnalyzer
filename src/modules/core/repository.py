@@ -128,44 +128,98 @@ def schema_in_place(connection: Any, script: str) -> bool:
 
 # How many times the connections of this process started or finished writing each Workspace database.
 _WORKSPACE_WRITE_COUNTS: dict[str, int] = {}
+# Of the writes finished, how many wrote each table of each database (``*``: a write whose tables are not known), and
+# the writes running now: what is kept of a workspace is given again after writes to tables it never reads (phase 7 of
+# the high-concurrency architecture, ticket #244, see kept_reads).
+_WORKSPACE_TABLE_WRITES: dict[str, dict[str, int]] = {}
+_WORKSPACE_WRITES_RUNNING: dict[str, int] = {}
 _UNCOUNTED_WRITES = threading_local()
 
 
-def _count_workspace_write(key: str) -> None:
+def _tables_written(key: str, tables: Iterable[str] | None) -> None:
+    """(Holding the guard.) A write finished: ``None`` for one whose tables are not known."""
+    _WORKSPACE_WRITE_COUNTS[key] = _WORKSPACE_WRITE_COUNTS.get(key, 0) + 1
+    counts = _WORKSPACE_TABLE_WRITES.setdefault(key, {})
+    for table in ('*',) if tables is None else tables:
+        counts[table] = counts.get(table, 0) + 1
+
+
+def _workspace_write_started(key: str) -> bool:
+    """A connection starts writing ``key``; whether it is counted (see uncounted_workspace_writes)."""
     if getattr(_UNCOUNTED_WRITES, 'on', False):
-        return
+        return False
     with _WORKSPACE_WRITE_LOCKS_GUARD:
         _WORKSPACE_WRITE_COUNTS[key] = _WORKSPACE_WRITE_COUNTS.get(key, 0) + 1
-    # (At once, in Redis too: what any process keeps there of the workspace is told apart from this moment on.)
+        _WORKSPACE_WRITES_RUNNING[key] = _WORKSPACE_WRITES_RUNNING.get(key, 0) + 1
+    # (At once, in Redis too: what any process keeps there of the whole workspace is told apart from this moment on.)
     from src.modules.core import shared_cache
     if shared_cache.configured():
         shared_cache.bump_workspace_version(key)
-    _announce_workspace_write(key)
+    _announce_workspace_write(key, ())
+    return True
 
 
-def note_workspace_write(db_path: Path | str) -> None:
-    """Count a write another process made to a workspace database (a job of a worker process of the server, ticket
-    #244), so what this process kept of it is read again, as after a write of its own (see workspace_data_stamp)."""
+def _workspace_write_finished(key: str, tables: Iterable[str] | None, started: bool) -> None:
+    """A connection finished writing ``key`` (committed or not), the ``tables`` it wrote (None: not known)."""
     with _WORKSPACE_WRITE_LOCKS_GUARD:
-        key = str(Path(db_path).resolve())
-        _WORKSPACE_WRITE_COUNTS[key] = _WORKSPACE_WRITE_COUNTS.get(key, 0) + 1
+        if started:
+            _WORKSPACE_WRITES_RUNNING[key] = max(0, _WORKSPACE_WRITES_RUNNING.get(key, 0) - 1)
+    if not started and getattr(_UNCOUNTED_WRITES, 'on', False):
+        return
+    _count_workspace_write(key, tables, counted=True)
+
+
+def _count_workspace_write(key: str, tables: Iterable[str] | None = None, *, counted: bool = False) -> None:
+    """A write of ``key`` finished: of ``tables`` (None: not known), told to Redis and the other processes."""
+    if not counted and getattr(_UNCOUNTED_WRITES, 'on', False):
+        return
+    tables = None if tables is None else sorted(set(tables))
+    with _WORKSPACE_WRITE_LOCKS_GUARD:
+        _tables_written(key, tables)
+    from src.modules.core import shared_cache
+    if shared_cache.configured():
+        shared_cache.bump_workspace_version(key, ['*'] if tables is None else tables)
+    _announce_workspace_write(key, ['*'] if tables is None else tables)
+
+
+def note_workspace_write(db_path: Path | str, tables: Iterable[str] | None = None) -> None:
+    """Count a write another process made to a workspace database (a job of a worker process of the server, ticket
+    #244), so what this process kept of it is read again, as after a write of its own (see workspace_data_stamp): of
+    ``tables`` (None: not known, every read of it is read again; empty: only the reads of the whole workspace)."""
+    with _WORKSPACE_WRITE_LOCKS_GUARD:
+        _tables_written(str(Path(db_path).resolve()), None if tables is None else sorted(set(tables)))
+
+
+def workspace_write_state(db_path: Path | str) -> tuple[int, int, dict[str, int], int, Any]:
+    """What the reads kept of a workspace by table depend on (see kept_reads): the writes counted, the writes running
+    now, the writes finished by table, the epoch of what this process heard, and the file of the database."""
+    key = str(Path(db_path).resolve())
+    with _WORKSPACE_WRITE_LOCKS_GUARD:
+        state = (_WORKSPACE_WRITE_COUNTS.get(key, 0), _WORKSPACE_WRITES_RUNNING.get(key, 0),
+                 dict(_WORKSPACE_TABLE_WRITES.get(key) or {}), _WORKSPACE_WRITE_EPOCH[0])
+    try:
+        file = os.stat(key).st_ino
+    except OSError:
+        file = None
+    return (*state, file)
 
 
 # The writes of this process are told to the others through Redis (process_notices), gathered every tenth of a second
-# per database, so what they kept of it is read again too (phase 6 of the high-concurrency architecture).
+# per database with the tables they wrote, so what they kept of it is read again too (phase 6 of the high-concurrency
+# architecture; by table since phase 7).
 WORKSPACE_WRITTEN = 'workspace-written'
 _ANNOUNCE_SECONDS = 0.1
-_announced: set[str] = set()
+_announced: dict[str, set[str]] = {}
 _announcer_pid = 0
 
 
-def _announce_workspace_write(key: str) -> None:
+def _announce_workspace_write(key: str, tables: Iterable[str]) -> None:
     global _announcer_pid
     from src.modules.core import shared_cache
     if not shared_cache.configured():
         return
     with _WORKSPACE_WRITE_LOCKS_GUARD:
-        _announced.add(key)
+        _announced.setdefault(key, set()).update(tables)
         if _announcer_pid == os.getpid():
             return
         _announcer_pid = os.getpid()
@@ -181,15 +235,19 @@ def _announce_writes() -> None:
         time.sleep(_ANNOUNCE_SECONDS)
         with _WORKSPACE_WRITE_LOCKS_GUARD:
             keys = sorted(_announced)
+            tables = {key: sorted(_announced[key]) for key in keys}
             _announced.clear()
-        if keys and not process_notices.announce(WORKSPACE_WRITTEN, databases=keys):
+        if keys and not process_notices.announce(WORKSPACE_WRITTEN, databases=keys, tables=tables):
             # (Redis away: the other processes forget everything once they hear the notices again.)
             continue
 
 
 def _heard_workspace_writes(notice: dict[str, Any]) -> None:
+    # (By table; a notice of an earlier version, without them, as a write of any table.)
+    tables = notice.get('tables') if isinstance(notice.get('tables'), dict) else {}
     for key in notice.get('databases') or []:
-        note_workspace_write(str(key))
+        written = tables.get(key)
+        note_workspace_write(str(key), [str(table) for table in written] if isinstance(written, list) else None)
 
 
 def _heard_again(_notice: dict[str, Any]) -> None:
@@ -294,6 +352,8 @@ class _CoordinatedCursor(sqlite3.Cursor):
 
     def execute(self, sql, parameters=()):
         connection = self.connection
+        if connection._workspace_key:
+            connection._note_written(sql)
         if (isinstance(sql, str) and connection._workspace_lock is not None and not connection._workspace_lock_acquired
                 and _BEGIN_WRITING.match(sql)):
             # BEGIN IMMEDIATE takes the write lock of SQLite, which the authorizer does not see: the write lock of the
@@ -311,6 +371,8 @@ class _CoordinatedCursor(sqlite3.Cursor):
             sql, lambda text: super(_CoordinatedCursor, self).execute(text, parameters), parameters)
 
     def executemany(self, sql, seq_of_parameters):
+        if self.connection._workspace_key:
+            self.connection._note_written(sql)
         if 'dataset_rows_' in str(sql).casefold():
             # Read once, to look at the SQL with its first parameters first.
             seq_of_parameters = list(seq_of_parameters)
@@ -338,6 +400,14 @@ class _CoordinatedConnection(sqlite3.Connection):
     _giving = False
     _looking = False
     _open_cursors: Any = None
+    # The tables the statements of the write running wrote (None: none understood yet), and whether it is counted.
+    _written_tables: set[str] | None = None
+    _write_counted = False
+
+    def _note_written(self, sql: Any) -> None:
+        tables = workspace_store.written_tables(sql)
+        if tables is not None:
+            self._written_tables = (self._written_tables or set()) | tables
 
     def configure_workspace_write_coordinator(self, db_path: Path | str) -> None:
         self._workspace_key = str(Path(db_path).resolve())
@@ -378,6 +448,8 @@ class _CoordinatedConnection(sqlite3.Connection):
             if self.in_transaction:
                 sqlite3.Connection.commit(self)
             return self.cursor()
+        if self._workspace_key:
+            self._note_written(sql_script)
         return super().executescript(sql_script)
 
     def _schema_already_in_place(self, sql: Any) -> bool:
@@ -508,7 +580,7 @@ class _CoordinatedConnection(sqlite3.Connection):
         acquired_at = monotonic()
         self._workspace_lock_acquired = True
         self._workspace_lock_acquired_at = acquired_at
-        _count_workspace_write(self._workspace_key)
+        self._write_counted = _workspace_write_started(self._workspace_key)
         waited = acquired_at - wait_started
         if waited >= 1.0:
             logger.warning('Workspace database writer waited %.3fs: %s', waited, self._workspace_key)
@@ -518,7 +590,8 @@ class _CoordinatedConnection(sqlite3.Connection):
             return
         held = monotonic() - self._workspace_lock_acquired_at
         self._workspace_lock_acquired = False
-        _count_workspace_write(self._workspace_key)
+        tables, self._written_tables = self._written_tables, None
+        _workspace_write_finished(self._workspace_key, tables, self._write_counted)
         assert self._workspace_lock is not None
         self._workspace_lock.release()
         if held >= 2.0:
@@ -4362,7 +4435,7 @@ class Repository:
             with closing(workspace_store.connect(self.db_path, timeout=timeout_seconds)) as conn, conn:
                 conn.execute(f"PRAGMA busy_timeout = {max(1, int(timeout_seconds * 1000))}")
                 # Written outside the coordinated connections: counted here for the reads kept of the workspace.
-                _count_workspace_write(str(Path(self.db_path).resolve()))
+                _count_workspace_write(str(Path(self.db_path).resolve()), ['workspace_state'])
                 conn.execute(
                     'INSERT INTO workspace_state (key, value) VALUES (?, ?) '
                     'ON CONFLICT(key) DO UPDATE SET value = excluded.value',

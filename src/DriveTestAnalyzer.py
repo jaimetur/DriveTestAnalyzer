@@ -23185,14 +23185,16 @@ class ScoringCdrSelectionRequest(BaseModel):
 @app.post('/api/scoring/cdr-selection')
 def scoring_cdr_selection(payload: ScoringCdrSelectionRequest, user: SessionUser = Depends(current_user)) -> dict[str, Any]:
     """The CDRs chosen for the NR Mode and Campaign filter, and the cascading values of the context filters."""
-    from src.modules.core.kept_reads import kept
+    from src.modules.core.kept_reads import PAGES_IGNORE, kept
     filters = {str(key): [str(value) for value in (values if isinstance(values, list) else [values]) if value is not None]
                for key, values in (payload.context_filters or {}).items()}
     task_repository = scoring_repository(user)
     # Kept while the workspace stays as it was (in memory and in Redis, for every process): the page asks for it each
     # time it opens and at each change of a filter, about 2 s each on the AWS server (ticket #244).
+    # Kept across the writes of what it never reads (the Non-Qualified Calls, the Saved Scorings, PPT Designer…).
     return kept(task_repository, 'scoring_cdr_selection', [payload.nr_mode, filters, bool(payload.default_campaign)],
-                lambda: scoring_auto_cdrs(task_repository, payload.nr_mode, filters, default_campaign=payload.default_campaign))
+                lambda: scoring_auto_cdrs(task_repository, payload.nr_mode, filters, default_campaign=payload.default_campaign),
+                ignores=(*PAGES_IGNORE, 'nq'))
 
 
 @app.get('/api/scoring/postal-maps')
@@ -23304,6 +23306,15 @@ def task_workers_enabled() -> bool:
     return TASK_PROCESSES is not None and not TASK_WORKERS_IN_PROCESS and not RUNNING_IN_TASK_WORKER
 
 
+# The jobs of the worker processes whose changes outside the database are their results in files, by the table that
+# names them (the others change the copies of the CDRs, read by any page: any table).
+TASK_TABLES_BESIDE_FILES: dict[str, tuple[str, ...]] = {
+    'saved_scoring.calculate': ('saved_scorings',), 'saved_scoring.keep_result': ('saved_scorings',),
+    'saved_scoring.core_nodes': ('saved_scorings',), 'scoring.route_comparison': ('saved_scorings',),
+    'scoring.methodology_impact': ('saved_scorings',), 'scoring_history.sync': ('scoring_history_files',),
+}
+
+
 def _run_in_task_worker(task_repository: Repository, task: str, payload: dict[str, Any],
                         on_progress: Callable[..., None] | None = None, log_failure: bool = True,
                         should_stop: Callable[[], bool] | None = None, writes_as_it_goes: bool = False) -> Any:
@@ -23319,6 +23330,16 @@ def _run_in_task_worker(task_repository: Repository, task: str, payload: dict[st
             note_workspace_write(database)
         if on_progress is not None:
             on_progress(*args)
+
+    def ended() -> None:
+        # With the notices of the other processes heard, the worker told every table it wrote: only what a job changes
+        # outside the database is noted here (the results of the Scoring jobs in their files, ticket #244 phase 7), so a
+        # Saved Scoring calculated again keeps what the pages of Non-Qualified Calls read. Without them, any table.
+        from src.modules.core import process_notices
+        if process_notices.listening() and task in TASK_TABLES_BESIDE_FILES:
+            note_workspace_write(database, TASK_TABLES_BESIDE_FILES[task])
+        else:
+            note_workspace_write(database)
     try:
         result = TASK_PROCESSES.run(task, payload, on_progress=progressed, should_stop=should_stop)
     except TaskFailed as exc:
@@ -23330,7 +23351,7 @@ def _run_in_task_worker(task_repository: Repository, task: str, payload: dict[st
         raise
     finally:
         # (Stopped or ended unexpectedly, it may have written part of it.)
-        note_workspace_write(database)
+        ended()
     _apply_task_followups(task_repository, result.followups)
     return result.value
 

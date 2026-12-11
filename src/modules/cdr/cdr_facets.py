@@ -331,8 +331,10 @@ def cascading_options(repository: Any, dataset_ids: Iterable[int], selections: d
     if given_mapper:
         combined = combine()
     else:
-        from src.modules.core.kept_reads import kept as kept_read
-        combined = kept_read(repository, 'cdr_facet_combinations', [ids, list(mapped_fields)], combine, copied=False)
+        from src.modules.core.kept_reads import PAGES_IGNORE, kept as kept_read
+        # (Kept across the writes of what the CDRs never hold: the Non-Qualified Calls, the Saved Scorings, PPT Designer…)
+        combined = kept_read(repository, 'cdr_facet_combinations', [ids, list(mapped_fields)], combine, copied=False,
+                             ignores=(*PAGES_IGNORE, 'nq'))
     missing = list(combined['missing'])
     # (Out of scope operators again only for the CDRs still without combinations, which offer their catalogue.)
     left_out = _out_of_scope_names(repository, mapper, ids) if missing else {}

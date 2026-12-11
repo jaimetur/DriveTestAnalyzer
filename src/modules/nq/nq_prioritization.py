@@ -60,7 +60,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Any, Callable, Iterable, Iterator
 
-from src.modules.core.kept_reads import kept
+from src.modules.core.kept_reads import PAGES_IGNORE, kept
 from src.modules.core.repository import schema_in_place
 from src.modules.nq import nq_catalog
 from src.modules.nq.nq_catalog import IMPACT_HIGH, NO_RULE, PRIORITIZED, TRACK_ONLY
@@ -2621,7 +2621,7 @@ def _operator_counts(repository: Any) -> list[tuple[Any, ...]]:
 
     try:
         # Asked for several times by every query of the module: counted once while the workspace stays as it is.
-        return list(kept(repository, 'nq_operator_counts', None, read, copied=False))
+        return list(kept(repository, 'nq_operator_counts', None, read, copied=False, ignores=PAGES_IGNORE))
     except Exception:  # noqa: BLE001 - before the calls are indexed.
         return []
 

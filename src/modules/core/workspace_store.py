@@ -171,6 +171,51 @@ def _forget_cdr_sets(database_path: Any) -> None:
         cdr_store.forget_shadow_sets(database_path)
 
 
+# The tables a statement writes (phase 7 of the high-concurrency architecture, ticket #244): what is kept of a workspace
+# is told apart by the tables written since (see kept_reads).
+_NAME = r'(?:"[^"]+"|`[^`]+`|\[[^\]]+\]|\w+)'
+_WRITTEN_TABLE = re.compile(
+    r'\b(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM'
+    r'|CREATE\s+(?:(TEMP|TEMPORARY)\s+)?TABLE(?:\s+IF\s+NOT\s+EXISTS)?|DROP\s+TABLE(?:\s+IF\s+EXISTS)?|ALTER\s+TABLE)'
+    rf'\s+({_NAME}(?:\s*\.\s*{_NAME})?)', re.IGNORECASE)
+# Words after UPDATE that name no table (… ON CONFLICT … DO UPDATE SET …).
+_NOT_TABLES = frozenset({'set', 'select', 'values', 'default', 'where', 'of'})
+# Statements that write no rows: transactions, indexes, triggers, statistics, settings, reads.
+_NO_ROWS = re.compile(r'\s*(?:CREATE\s+(?:UNIQUE\s+)?INDEX|DROP\s+INDEX|CREATE\s+TRIGGER|DROP\s+TRIGGER|REINDEX|ANALYZE|'
+                      r'VACUUM|PRAGMA|BEGIN|COMMIT|END|ROLLBACK|SAVEPOINT|RELEASE|SELECT|EXPLAIN|VALUES|SET|SHOW)\b', re.IGNORECASE)
+
+
+def written_tables(sql: Any) -> set[str] | None:
+    """The tables of the workspace a statement (or a script) writes, in lower case: ``*`` for a write whose tables are
+    not understood (it may write any); an empty set for statements that write no rows (an index, a trigger, a
+    transaction); None for SQL that writes nothing. Temporary tables are no tables of the workspace."""
+    if not isinstance(sql, str):
+        return None
+    tables: set[str] = set()
+    for match in _WRITTEN_TABLE.finditer(sql):
+        if match.group(1):
+            continue
+        parts = [part.strip().strip('"`[]') for part in re.split(r'\s*\.\s*', match.group(2))]
+        if len(parts) > 1 and parts[0].casefold() in {'temp', 'pg_temp'}:
+            continue
+        name = parts[-1].casefold()
+        if name and name not in _NOT_TABLES and not name.startswith(('pg_temp', '_changed_')):
+            tables.add(name)
+    if tables:
+        return tables
+    statements = [statement for statement in sql.split(';') if statement.strip()]
+    writes = False
+    for statement in statements:
+        if _NO_ROWS.match(statement):
+            writes = writes or bool(re.match(r'\s*(?:CREATE|DROP|REINDEX|ANALYZE|VACUUM)\b', statement, re.IGNORECASE))
+            continue
+        # (A statement whose table was understood, and is temporary, writes none of the workspace; a read of WITH …
+        # that calls replace() writes nothing.)
+        if _writes(statement) and not _WRITTEN_TABLE.search(statement):
+            return {'*'}
+    return set() if writes else None
+
+
 def _writes(sql: str) -> Any:
     """Whether a statement writes: its verb, or for WITH … the verb of the statement after its common tables (a function
     such as replace() inside them is no write)."""
@@ -549,6 +594,7 @@ class WorkspaceConnection(PortableConnection):
     def executemany(self, sql: str, seq_of_parameters: Any) -> PortableCursor:
         sql = _workspace_sql(sql, self._schema)
         if _writes(sql) and not _TEMPORARY.match(sql):
+            self._note_written(sql)
             self._take_write_lock()
         return super().executemany(sql, seq_of_parameters)
 
@@ -561,10 +607,16 @@ class WorkspaceConnection(PortableConnection):
         return not any(cdr_store.table_reference(dataset_id).search(sql) for dataset_id in cdr_store.shadow_ids(self._workspace_key, self)) \
             and not any(cdr_store.combined_reference(kind).search(sql) for kind in cdr_store.combined_shadow_kinds(self._workspace_key, self))
 
+    def _note_written(self, sql: Any) -> None:
+        """Note the tables a statement of the write running writes (see written_tables)."""
+        tables = written_tables(sql)
+        if tables is not None:
+            self._written_tables = (getattr(self, '_written_tables', None) or set()) | tables
+
     def _take_write_lock(self) -> None:
         if self._writing:
             return
-        from src.modules.core.repository import _count_workspace_write, workspace_write_lock
+        from src.modules.core.repository import _workspace_write_started, workspace_write_lock
         # The writer of the workspace in this process first, as the connections of SQLite take it (re-entrant: the
         # thread that holds it writes through any of its connections), then the one of every process (PostgreSQL).
         process_lock = workspace_write_lock(self.database_path)
@@ -584,13 +636,14 @@ class WorkspaceConnection(PortableConnection):
             raise
         self._process_lock = process_lock
         self._writing = True
-        _count_workspace_write(self._workspace_key)
+        self._write_counted = _workspace_write_started(self._workspace_key)
 
     def _wrote(self) -> None:
         if self._writing:
-            from src.modules.core.repository import _count_workspace_write
+            from src.modules.core.repository import _workspace_write_finished
             self._writing = False
-            _count_workspace_write(self._workspace_key)
+            tables, self._written_tables = getattr(self, '_written_tables', None), None
+            _workspace_write_finished(self._workspace_key, tables, getattr(self, '_write_counted', False))
             process_lock, self._process_lock = getattr(self, '_process_lock', None), None
             if process_lock is not None:
                 with suppress(RuntimeError):
@@ -699,6 +752,7 @@ class WorkspaceConnection(PortableConnection):
             # every page of NQ records one, and the values of its filters were read again at each visit.)
             pass
         elif _BEGIN_IMMEDIATE.match(sql) or (_writes(sql) and not _TEMPORARY.match(sql)):
+            self._note_written(sql)
             self._take_write_lock()
             if _BEGIN_IMMEDIATE.match(sql):
                 self._explicit = True
@@ -780,6 +834,7 @@ class WorkspaceConnection(PortableConnection):
             if changed:
                 from src.modules.core.portable_db import fit_value
                 import uuid
+                self._note_written(f'UPDATE {q(table)} SET')
                 self._take_write_lock()
                 staged = f'_changed_{uuid.uuid4().hex[:12]}'
                 self._connection._dta_temporary = True

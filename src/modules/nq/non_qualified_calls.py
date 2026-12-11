@@ -54,7 +54,7 @@ from typing import Any, Callable, Iterable, Iterator
 
 from src.modules.cdr import cdr_field_dictionary, l3_dt_logs
 from src.modules.core import idle_work, kept_reads
-from src.modules.core.kept_reads import kept
+from src.modules.core.kept_reads import PAGES_IGNORE, kept
 from src.modules.core.repository import uncounted_workspace_writes, workspace_write_lock
 from src.modules.cdr.cdr_field_profiles import NETCHECK_PROFILE, CdrFieldProfile, workspace_field_profile
 from src.modules.cdr.cdr_stage import CDR_STAGE_LABELS, combined_inclusion, dataset_cdr_stage
@@ -4433,7 +4433,7 @@ MAX_FIELDS = nq_catalog.MAX_FIELDS
 def list_fields(task_repository: Any) -> list[dict[str, Any]]:
     """The fields of the workspace catalog, in order, with their section, source and options."""
     # Every query of the module reads the catalog, several times each: it is read once while the workspace stays as it is.
-    return kept(task_repository, 'nq_fields', None, lambda: _read_fields(task_repository), refresh=True)
+    return kept(task_repository, 'nq_fields', None, lambda: _read_fields(task_repository), refresh=True, ignores=PAGES_IGNORE)
 
 
 def _read_fields(task_repository: Any) -> list[dict[str, Any]]:
@@ -6878,7 +6878,7 @@ def l3_map_calls(task_repository: Any, filters: dict[str, Any], username: str, l
     cause (the one decided, else that of the DT Analyzer RCA), the site of their CDR and the UEs of their session in the
     Layer3 Logs (kept while the workspace stays as it is: every move of the map asks for them again)."""
     return kept(task_repository, 'nq_l3_map_calls', [filters, username, int(limit)],
-                lambda: _l3_map_calls(task_repository, filters, username, limit))
+                lambda: _l3_map_calls(task_repository, filters, username, limit), ignores=PAGES_IGNORE)
 
 
 def _l3_map_calls(task_repository: Any, filters: dict[str, Any], username: str, limit: int = 20000) -> list[dict[str, Any]]:
@@ -7102,7 +7102,8 @@ def query_calls(task_repository: Any, request: dict[str, Any], username: str) ->
 def filter_options(task_repository: Any, layout: dict[str, list[str]] | None = None) -> dict[str, list[str]]:
     """Distinct values of every indexed filter; Operators and Vendors with their mapped labels and the NetCheck RCA
     with the spelling of its values; the column filters of the table ``layout`` (that of the workspace by default)."""
-    return kept(task_repository, 'nq_filter_options', layout, lambda: _read_filter_options(task_repository, layout), refresh=True)
+    return kept(task_repository, 'nq_filter_options', layout, lambda: _read_filter_options(task_repository, layout), refresh=True,
+                ignores=PAGES_IGNORE)
 
 
 def _read_filter_options(task_repository: Any, layout: dict[str, list[str]] | None = None) -> dict[str, list[str]]:
@@ -9199,7 +9200,8 @@ def rca_results_summary(task_repository: Any) -> dict[str, Any]:
     """The imported RCA results: how many, how many match a call, and each imported file."""
     # Counting the results that match a call reads the JOIN_ID of every call, each time the module opens: counted
     # once while the workspace stays as it is.
-    return kept(task_repository, 'nq_rca_results_summary', None, lambda: _read_rca_results_summary(task_repository), refresh=True)
+    return kept(task_repository, 'nq_rca_results_summary', None, lambda: _read_rca_results_summary(task_repository), refresh=True,
+                ignores=PAGES_IGNORE)
 
 
 def _read_rca_results_summary(task_repository: Any) -> dict[str, Any]:
@@ -12085,7 +12087,9 @@ def install_non_qualified_calls_routes(core: Any) -> None:
             with repository.shared_connection():
                 return JSONResponse(read()).body
 
-        return Response(kept(repository, name, key, answer, copied=False, refresh=True), media_type='application/json')
+        # (Kept across the writes of what the calls never read: the Saved Scorings, PPT Designer, the reports, App Events.)
+        return Response(kept(repository, name, key, answer, copied=False, refresh=True, ignores=PAGES_IGNORE),
+                        media_type='application/json')
 
     def can_edit(user) -> bool:
         return user.role in core.WORKSPACE_EDITOR_ROLES

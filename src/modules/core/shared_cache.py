@@ -12,7 +12,7 @@ import os
 import socket
 import time
 from threading import Event, Lock, Thread
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 LOGGER = logging.getLogger(__name__)
 
@@ -197,8 +197,9 @@ def _version_key(workspace: str) -> str:
     return KEY_PREFIX + VERSION_KEY.format(workspace=hashlib.sha1(workspace.encode('utf-8')).hexdigest()[:20])
 
 
-def bump_workspace_version(workspace: str) -> bool:
-    """Tell every process the workspace changed (whether Redis was told; one it could not tell is told with the next)."""
+def bump_workspace_version(workspace: str, tables: Iterable[str] = ()) -> bool:
+    """Tell every process the workspace changed, and the ``tables`` written (whether Redis was told; one it could not
+    tell is told with the next, as a write of any table)."""
     if not configured():
         return False
     with _unbumped_guard:
@@ -213,6 +214,8 @@ def bump_workspace_version(workspace: str) -> bool:
             key = _version_key(name)
             pipe.hsetnx(key, 'epoch', os.urandom(8).hex())
             pipe.hincrby(key, 'n', 1)
+            for table in (tables if name == workspace else ('*',)):
+                pipe.hincrby(key, 't:' + table, 1)
             pipe.expire(key, VERSION_KEEP_SECONDS)
         pipe.execute()
     except Exception:  # noqa: BLE001 - told with the next one
@@ -251,6 +254,23 @@ def workspace_version(workspace: str) -> str | None:
         return None
     decode = lambda value: value.decode() if isinstance(value, bytes) else str(value or 0)  # noqa: E731
     return f'{decode(epoch)}.{decode(count)}'
+
+
+def workspace_table_versions(workspace: str) -> tuple[str, dict[str, int]] | None:
+    """The epoch of the version of the workspace every process sees and how many writes of each table it counted
+    (``*``: writes of tables not known); None as for workspace_version."""
+    if workspace_version(workspace) is None:
+        return None
+    try:
+        fields = client().hgetall(_version_key(workspace))
+    except Exception:  # noqa: BLE001 - nothing read from Redis then
+        _failed()
+        return None
+    decode = lambda value: value.decode() if isinstance(value, bytes) else str(value)  # noqa: E731
+    values = {decode(name): decode(value) for name, value in fields.items()}
+    if 'epoch' not in values:
+        return None
+    return values['epoch'], {name[2:]: int(value) for name, value in values.items() if name.startswith('t:')}
 
 
 def server_figures() -> dict[str, Any]:
