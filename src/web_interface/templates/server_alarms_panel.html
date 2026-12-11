@@ -23,7 +23,7 @@
             <td><strong>{{ alarm.label }}</strong><small>{{ alarm.description }}</small></td>
             <td>{{ alarm.threshold }}</td>
             <td class="numeric">{{ alarm.value }}</td>
-            <td>{% if alarm.raised %}<span class="server-alarm-state is-{{ alarm.severity }}">{{ alarm.severity | capitalize }} since {{ alarm.raised_at[:16] | replace('T', ' ') }} UTC</span>{% elif alarm.checked_at %}<span class="server-alarm-state is-normal">Normal</span>{% if alarm.cleared_at %}<small>Last cleared {{ alarm.cleared_at[:16] | replace('T', ' ') }} UTC</small>{% endif %}{% else %}<span class="server-alarm-state">Not checked yet</span>{% endif %}</td>
+            <td>{% if alarm.raised %}<span class="server-alarm-state is-{{ alarm.severity }}">{{ alarm.severity | capitalize }} since {{ alarm.raised_at[:16] | replace('T', ' ') }} UTC</span>{% if alarm.clearing %}<small>{{ alarm.status }}</small>{% endif %}{% elif alarm.checked_at %}<span class="server-alarm-state is-normal">Normal</span>{% if alarm.cleared_at %}<small>Last cleared {{ alarm.cleared_at[:16] | replace('T', ' ') }} UTC</small>{% endif %}{% else %}<span class="server-alarm-state">Not checked yet</span>{% endif %}</td>
           </tr>
           {% endfor %}
         </tbody>

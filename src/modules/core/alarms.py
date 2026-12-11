@@ -149,6 +149,19 @@ def threshold_text(rule: Rule) -> str:
     return 'not answering' if rule.unit == '' else f'over {value_text(rule, rule.threshold)}'
 
 
+def status_text(rule: Rule, value: float | None, raised: bool, under_count: int) -> str:
+    """What a raised alarm says beside its name: its figure now and the limit, and, once its figure is back under the
+    limit, that it is clearing (it stays raised until CLEAR_AFTER checks in a row under it)."""
+    if value is None:
+        return ''
+    if rule.unit == '':
+        return 'not answering' if value >= rule.threshold else f'answering again: back to normal within {CLEAR_AFTER - under_count} min'
+    figure, limit = value_text(rule, value), value_text(rule, rule.threshold)
+    if raised and value <= rule.threshold:
+        return f'{figure} now, under the limit of {limit}: back to normal within {max(1, CLEAR_AFTER - under_count)} min'
+    return f'{figure} now, over the limit of {limit}'
+
+
 _READY: set[str] = set()
 
 
@@ -288,6 +301,8 @@ def overview(repository: Any) -> list[dict[str, Any]]:
         value = state.get('value')
         rows.append({'key': rule.key, 'label': rule.label, 'severity': rule.severity, 'description': rule.description,
                      'threshold': threshold_text(rule), 'value': value_text(rule, value) if value is not None else '–',
+                     'status': status_text(rule, value, bool(state.get('raised')), int(state.get('under_count') or 0)),
+                     'clearing': bool(state.get('raised')) and value is not None and value <= rule.threshold,
                      'raised': bool(state.get('raised')), 'raised_at': state.get('raised_at') or '',
                      'cleared_at': state.get('cleared_at') or '', 'checked_at': state.get('checked_at') or ''})
     return rows

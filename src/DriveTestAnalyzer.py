@@ -10396,8 +10396,8 @@ def server_alarm_email(events: list[dict[str, Any]]) -> tuple[str, str]:
         if event['event'] == 'raised':
             parts.append(notifications.callout(
                 'Critical' if rule.severity == 'critical' else 'Warning',
-                f"<strong>{html.escape(rule.label)}</strong>: {html.escape(alarms.value_text(rule, event['value']))} "
-                f"({html.escape(alarms.threshold_text(rule))}). {html.escape(rule.description)}",
+                f"<strong>{html.escape(rule.label)}</strong>: {html.escape(alarms.status_text(rule, event['value'], False, 0))}. "
+                f"{html.escape(rule.description)}",
                 colour='#B42318' if rule.severity == 'critical' else '#B45309',
                 background='#FEF3F2' if rule.severity == 'critical' else '#FFF6E5'))
         else:
@@ -17090,7 +17090,8 @@ def server_status(request: Request, user: SessionUser = Depends(current_user)) -
         # The alarms raised now (phase 7 of ticket #244): administrators see them at the top of the server figures.
         try:
             from src.modules.core import alarms
-            figures['alarms'] = [{key: row[key] for key in ('key', 'label', 'severity', 'value', 'threshold', 'raised_at')}
+            figures['alarms'] = [{key: row[key] for key in ('key', 'label', 'severity', 'value', 'threshold', 'status', 'clearing',
+                                                            'raised_at')}
                                  for row in alarms.raised(repository)]
         except Exception:  # noqa: BLE001 - shown without them
             figures['alarms'] = []

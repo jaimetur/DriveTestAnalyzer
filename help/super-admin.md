@@ -250,7 +250,7 @@ The **Alarms** panel, for super-admins only, below **Integration API**, watches 
   - **App Events:** every alarm raised or cleared (`server_alarm_raised`, `server_alarm_cleared`), with its figure and threshold.
   - **Email:** the super-admins with an email address, when Email Delivery is configured and its **Server alarms** switch is on (see [Email Delivery](administrator-config.md#email-delivery)); the same alarm at most once an hour, and its clearing when its raising was emailed.
   - **Status panel:** admins and super-admins see the alarms raised at the top of **Server**, each linking to this panel (see [Status bar and background tasks](web-interface.md#status-bar-and-background-tasks)).
-- **The table of alarms:** each alarm with its threshold, its last figure and its state (since when it is raised, or when it was last cleared).
+- **The table of alarms:** each alarm with its threshold, its last figure and its state (since when it is raised, or when it was last cleared); a raised alarm whose figure is back under its limit says it goes back to normal within the minutes left.
 - **Last 24 Hours:** the figures of the server hour by hour: requests, errors, the worst 95% and 99% response times, the highest CPU and memory, the disk, the longest wait of a job a user waited for and the most users with a page open. The figures of every minute are kept 14 days in the **Server Samples** table, and the state of each alarm in **Server Alarms** (see [Database Viewer](#database-viewer)); they describe this server, so they are not exported, transferred, backed up or restored.
 
 ## Database Management

@@ -6903,7 +6903,8 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .status-alarm.is-critical { border-left-color: #b42318; background: #fef3f2; color: #8a1c12; }
 .status-alarm a { color: inherit; font-weight: 700; text-decoration: none; }
 .status-alarm a:hover { text-decoration: underline; }
-.status-alarm span { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.status-alarm span { font-variant-numeric: tabular-nums; }
+.status-alarm.is-clearing { border-left-color: #3b6d11; background: #f1f8ea; color: #35560f; }
 /* Super Admin › Alarms. */
 .server-alarms-pill-raised { background: #fef3f2 !important; color: #b42318 !important; }
 /* (The alarms: the name and its description take what the three columns of figures leave, so they always show.) */

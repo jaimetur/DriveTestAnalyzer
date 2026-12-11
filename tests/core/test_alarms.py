@@ -149,3 +149,19 @@ def test_super_admins_read_every_minute_for_the_load_tests(client):
     assert client.get('/api/super-admin/alarms').status_code in (401, 403)
     clear_alarms()
 
+
+def test_a_raised_alarm_back_under_its_limit_says_it_is_going_back_to_normal(client):
+    clear_alarms()
+    for _ in range(3):
+        alarms.check(core.repository, busy())
+    alarms.check(core.repository, quiet())
+    row = next(row for row in alarms.raised(core.repository) if row['key'] == 'response_p95')
+    assert row['clearing'] and row['status'] == '0.12 s now, under the limit of 0.50 s: back to normal within 2 min'
+    over = next(row for row in alarms.overview(core.repository) if row['key'] == 'server_errors')
+    assert not over['clearing']
+    for _ in range(3):
+        alarms.check(core.repository, busy())
+    row = next(row for row in alarms.raised(core.repository) if row['key'] == 'response_p95')
+    assert not row['clearing'] and row['status'] == '0.90 s now, over the limit of 0.50 s'
+    clear_alarms()
+
