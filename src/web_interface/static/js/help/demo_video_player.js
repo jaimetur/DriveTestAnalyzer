@@ -14,7 +14,7 @@
   .dv-head{display:flex;align-items:center;gap:12px;padding:14px 22px}
   .dv-head b{font-size:18px}.dv-head small{color:#94a3b8}
   .dv-head .dv-close{margin-left:auto}
-  .dv-body{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:18px;padding:0 22px 18px}
+  .dv-body{flex:1;min-height:0;display:grid;grid-template-columns:300px minmax(0,1fr);gap:18px;padding:0 22px 18px}
   .dv-main{min-width:0;display:flex;flex-direction:column;gap:12px}
   .dv-stage{position:relative;width:100%;aspect-ratio:16/9;max-height:calc(100vh - 210px);margin:0 auto}
   .dv-stage video{width:100%;height:100%;border-radius:12px;background:#000;box-shadow:0 40px 90px -30px #000}
@@ -34,17 +34,27 @@
   .dv-player button[aria-pressed="true"],.dv-player .dv-primary{background:linear-gradient(135deg,#14b8b0,#2f7df6);color:#fff}
   .dv-player button:disabled{opacity:.4;cursor:default}
   .dv-close{width:40px;height:40px;padding:0;font-size:22px!important}
-  .dv-nav{min-height:0;overflow:auto;display:flex;flex-direction:column;gap:8px;padding-right:4px}
+  .dv-nav{order:-1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:8px;padding-right:4px}
   .dv-nav h3{margin:0 0 4px;font-size:12px;letter-spacing:.18em;text-transform:uppercase;color:#94a3b8}
   .dv-item{display:grid!important;grid-template-columns:96px 1fr;gap:10px;align-items:center;text-align:left;padding:6px!important;border-radius:12px!important;
     background:rgba(255,255,255,.04)!important;border-left:3px solid var(--k,#2f7df6)!important}
   .dv-item img{width:96px;aspect-ratio:16/9;object-fit:cover;border-radius:7px;background:#111}
   .dv-item span{display:grid;gap:2px}.dv-item small{color:#94a3b8;font-weight:500}
   .dv-item[aria-current="true"]{background:rgba(47,125,246,.22)!important;outline:1px solid rgba(147,197,253,.5)}
-  .dv-main:fullscreen{background:#000;padding:14px 18px;justify-content:center;gap:10px}
-  .dv-main:fullscreen .dv-stage{max-height:calc(100vh - 74px);max-width:calc((100vh - 74px) * 16 / 9);width:100%}
-  .dv-main:fullscreen .dv-stage video{border-radius:0;box-shadow:none}
-  .dv-main:fullscreen video::cue{font-size:clamp(18px,2.2vw,34px)}
+  /* Full screen: the video and its bar fill the screen; the panel of modules waits at the left edge (a thin tab) and
+     slides in over the video while the pointer is on it. */
+  .dv-body:fullscreen{display:block;position:relative;background:#000;padding:0}
+  .dv-body:fullscreen .dv-main{height:100%;padding:14px 18px 14px 34px;justify-content:center;gap:10px}
+  .dv-body:fullscreen .dv-stage{max-height:calc(100vh - 74px);max-width:calc((100vh - 74px) * 16 / 9);width:100%}
+  .dv-body:fullscreen .dv-stage video{border-radius:0;box-shadow:none}
+  .dv-body:fullscreen video::cue{font-size:clamp(18px,2.2vw,34px)}
+  .dv-body:fullscreen .dv-nav{position:absolute;z-index:5;left:0;top:0;bottom:0;width:320px;padding:18px 14px 18px 16px;
+    background:rgba(6,10,24,.94);box-shadow:12px 0 40px -12px rgba(0,0,0,.8);transform:translateX(calc(-100% + 16px));
+    transition:transform .28s ease}
+  .dv-body:fullscreen .dv-nav::after{content:'';position:absolute;top:50%;right:5px;width:4px;height:64px;margin-top:-32px;
+    border-radius:4px;background:rgba(147,197,253,.55);transition:opacity .2s}
+  .dv-body:fullscreen .dv-nav:hover,.dv-body:fullscreen .dv-nav:focus-within{transform:none}
+  .dv-body:fullscreen .dv-nav:hover::after,.dv-body:fullscreen .dv-nav:focus-within::after{opacity:0}
   @media (max-width:900px){.dv-body{grid-template-columns:1fr;overflow:auto}.dv-nav{max-height:none}.dv-stage{max-height:none}}
   .dv-card .presentation-card-cover{object-fit:cover}
   .dv-card .dv-play{position:absolute;left:50%;top:38%;transform:translate(-50%,-50%);width:56px;height:56px;border-radius:50%;display:grid;place-items:center;
@@ -247,7 +257,8 @@
   }
 
   function toggleFullScreen() {
-    const main = root.querySelector('.dv-main');
+    // (The panel of modules goes full screen too, hidden at the left edge until the pointer comes to it.)
+    const main = root.querySelector('.dv-body');
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     else if (main.requestFullscreen) main.requestFullscreen().catch(() => {});
     else if (el.video.webkitEnterFullscreen) el.video.webkitEnterFullscreen();   // (iPhone: the video alone)
