@@ -7220,6 +7220,16 @@ def _without_filter(filters: dict[str, Any], key: str) -> dict[str, Any]:
     return rest
 
 
+def query_owner(task_repository: Any, filters: Any, username: str, *, layout: bool = False) -> Any:
+    """What of its user a query of the calls depends on: its name only with Mine, and (``layout``) the columns of its
+    table. The users without them share the answer and what is kept of it (300 users each read every call again,
+    load test of the high-concurrency architecture, ticket #244)."""
+    owner = str(username) if isinstance(filters, dict) and filters.get('mine') else ''
+    if layout:
+        return [owner, table_layouts(task_repository, username)['effective']]
+    return owner
+
+
 def available_filter_values(task_repository: Any, filters: Any, username: str) -> dict[str, list[str]]:
     """What the list of every filter offers: the values of the calls that match the other filters ('' for the calls
     without one), so a filter shows only the values left by the others and keeps its own. The CDRs are those with
@@ -12815,13 +12825,13 @@ def install_non_qualified_calls_routes(core: Any) -> None:
     @core.app.post('/api/non-qualified-calls/lifecycle')
     def nq_lifecycle(payload: ExportPayload, user=Depends(core.current_user)) -> Response:
         repository = workspace_repository(user)
-        return kept_json(repository, 'nq_lifecycle', [payload.filters, user.username],
+        return kept_json(repository, 'nq_lifecycle', [payload.filters, query_owner(repository, payload.filters, user.username)],
                          lambda: lifecycle_stats(repository, payload.filters, user.username))
 
     @core.app.post('/api/non-qualified-calls/rca/insights')
     def nq_rca_insights(payload: ExportPayload, user=Depends(core.current_user)) -> Response:
         repository = workspace_repository(user)
-        return kept_json(repository, 'nq_rca_insights', [payload.filters, user.username],
+        return kept_json(repository, 'nq_rca_insights', [payload.filters, query_owner(repository, payload.filters, user.username)],
                          lambda: rca_insights(repository, payload.filters, user.username))
 
     @core.app.put('/api/non-qualified-calls/table-columns')
@@ -12875,7 +12885,7 @@ def install_non_qualified_calls_routes(core: Any) -> None:
     def nq_failures_route(payload: ExportPayload, user=Depends(core.current_user)) -> Response:
         """How and where the filtered calls fail: result, technology, serving Vendor and host network, and sites."""
         repository = workspace_repository(user)
-        return kept_json(repository, 'nq_failures', [payload.filters, user.username],
+        return kept_json(repository, 'nq_failures', [payload.filters, query_owner(repository, payload.filters, user.username)],
                          lambda: failure_breakdowns(repository, payload.filters, user.username))
 
     @core.app.put('/api/non-qualified-calls/filters')
@@ -12892,7 +12902,8 @@ def install_non_qualified_calls_routes(core: Any) -> None:
     def nq_filter_values(payload: QueryPayload, user=Depends(core.current_user)) -> Response:
         """The values each filter offers among the calls of the other filters."""
         repository = workspace_repository(user)
-        return kept_json(repository, 'nq_filter_values', [payload.filters, user.username],
+        return kept_json(repository, 'nq_filter_values',
+                         [payload.filters, query_owner(repository, payload.filters, user.username, layout=True)],
                          lambda: {'values': available_filter_values(repository, payload.filters, user.username)})
 
     @core.app.post('/api/non-qualified-calls/calls')
@@ -13300,13 +13311,14 @@ def install_non_qualified_calls_routes(core: Any) -> None:
     @core.app.post('/api/non-qualified-calls/root-causes/stats')
     def nq_root_cause_stats(payload: RootCauseStatsPayload, user=Depends(core.current_user)) -> Response:
         repository = workspace_repository(user)
-        return kept_json(repository, 'nq_root_cause_stats', [payload.model_dump(), user.username], lambda: root_cause_stats(
+        return kept_json(repository, 'nq_root_cause_stats',
+                         [payload.model_dump(), query_owner(repository, payload.filters, user.username)], lambda: root_cause_stats(
             repository, payload.filters, user.username, payload.include_suggestions, payload.source))
 
     @core.app.post('/api/non-qualified-calls/progress')
     def nq_progress(payload: ProgressPayload, user=Depends(core.current_user)) -> Response:
         repository = workspace_repository(user)
-        return kept_json(repository, 'nq_progress', [payload.model_dump(), user.username],
+        return kept_json(repository, 'nq_progress', [payload.model_dump(), query_owner(repository, payload.filters, user.username)],
                          lambda: progress_stats(repository, payload.filters, user.username, payload.granularity))
 
     @core.app.post('/api/non-qualified-calls/export/{export_format}')

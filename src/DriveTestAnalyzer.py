@@ -358,6 +358,19 @@ def runtime_configuration() -> dict[str, Any]:
     return values
 
 
+RUNTIME_CONFIGURATION_CHANGED = 'runtime-configuration-changed'
+
+
+def _heard_runtime_configuration(_notice: dict[str, Any]) -> None:
+    """Another process of the server saved the Application Runtime: this one applies it too (its time zone, chart
+    renderer, Chromium, the filtering of the event times, how many background tasks run at once)."""
+    try:
+        apply_runtime_configuration(runtime_configuration())
+        reset_canvas_chart_renderer()
+    except Exception:  # noqa: BLE001 - applied at the next start
+        pass
+
+
 def apply_runtime_configuration(values: dict[str, Any]) -> None:
     """Apply persisted application settings above deployment environment defaults."""
     timezone_name = str(values.get('timezone') or '').strip()
@@ -21767,6 +21780,7 @@ def listen_to_other_processes() -> None:
     # (The tasks of this process for the others, and their requests to stop the ones it runs, see shared_tasks.)
     from src.modules.core import shared_tasks
     process_notices.on(shared_tasks.STOP_REQUESTED, _heard_stop_request)
+    process_notices.on(RUNTIME_CONFIGURATION_CHANGED, _heard_runtime_configuration)
     for kind in (CDR_FRAMES_CHANGED, process_notices.RECONNECTED):
         process_notices.on(kind, _heard_cdr_frames_change)
     process_notices.start()
@@ -29634,6 +29648,8 @@ def save_configuration(
     repository.set_application_state(RUNTIME_CONFIGURATION_STATE_KEY, json.dumps(values, sort_keys=True))
     apply_runtime_configuration(values)
     reset_canvas_chart_renderer()
+    # (The other processes of the server apply it too, see _heard_runtime_configuration.)
+    process_notices.announce(RUNTIME_CONFIGURATION_CHANGED)
     repository.try_add_log(user.username, 'save_application_configuration', json.dumps({
         'timezone': timezone_name,
         'report_chart_renderer': renderer,

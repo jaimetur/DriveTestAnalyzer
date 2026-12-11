@@ -2100,3 +2100,15 @@ def test_the_filters_of_the_calls_are_of_each_user(client):
     assert json.loads(core.repository.get_workspace_state(nq.SAVED_FILTERS_STATE_KEY)) == {'operator': ['VF']}
     assert nq.saved_filter_keys(core.repository) == [nq.SAVED_FILTERS_STATE_KEY, nq.user_filters_key('eone'), nq.user_filters_key('etwo')]
 
+
+
+def test_users_without_mine_or_a_table_of_their_own_share_the_answers_of_the_calls(client, monkeypatch):
+    """Load test of the high-concurrency architecture (ticket #244): 300 users each read every call again for the same
+    answer; only Mine and the columns of a user's table make it theirs."""
+    from src.modules.nq import non_qualified_calls as nq
+    layouts = {'ana': {'columns': ['a']}, 'bea': {'columns': ['a']}, 'carl': {'columns': ['b']}}
+    monkeypatch.setattr(nq, 'table_layouts', lambda _repository, username: {'effective': layouts[username]})
+    assert nq.query_owner(None, {'operator': ['EE']}, 'ana') == nq.query_owner(None, {'operator': ['EE']}, 'bea') == ''
+    assert nq.query_owner(None, {'mine': True}, 'ana') == 'ana' != nq.query_owner(None, {'mine': True}, 'bea')
+    assert nq.query_owner(None, {}, 'ana', layout=True) == nq.query_owner(None, {}, 'bea', layout=True)
+    assert nq.query_owner(None, {}, 'ana', layout=True) != nq.query_owner(None, {}, 'carl', layout=True)

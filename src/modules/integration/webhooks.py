@@ -121,7 +121,11 @@ def start(context: Callable[[], tuple[Any, Path]], log: Callable[[str, str, dict
     _stop.clear()
 
     def loop() -> None:
+        from src.modules.core import leadership
         while not _stop.wait(DELIVERY_SECONDS):
+            # (Only the leader of the processes of the server delivers them: each one would send every event again.)
+            if not leadership.is_leader():
+                continue
             try:
                 repository, config_dir = context()
                 deliver_once(repository, config_dir, log)
