@@ -53,7 +53,7 @@ Phase 2 is available too, while Umlaut CDR stays *coming soon* until a multi-ope
 - **CDR Field Dictionary.** A new subpanel of Mappings & Reference Data in [Workspace Config](workspace-config.md#cdr-field-dictionary) shows the columns of every field and lets each workspace change them.
 - **Validated.** The same real NetCheck CDRs processed before and after phase 2 gave the same results (90 of 90 outputs); a real Umlaut export (WindTre, Round 1) was processed with the Umlaut profile in a test workspace.
 
-The common engine of phase 5, the [DT Analyzer RCA](non-qualified-calls.md#dt-analyzer-rca), is available too: it finds the root cause of every Non-Qualified Call from the data of its CDR, read through the field profile of the workspace, with rules each workspace can change.
+The common engine of phase 5, the [DT Analyzer RCA](dt-analyzer-rca.md), is available too: it finds the root cause of every Non-Qualified Call from the data of its CDR, read through the field profile of the workspace, with rules each workspace can change.
 
 ## What is needed to continue
 
@@ -118,7 +118,7 @@ The modules keep a single logic: they read the data through the profile of the w
 ### RCA
 
 - The **NetCheck RCA** source of Non-Qualified Calls suggests a domain and a cause with keywords on Failure_Classification, Failure_Category, Failure_SubCategory and Failure_Comment. Its rule engine is generic; what is specific to NetCheck are its fields and its catalogue.
-- The [DT Analyzer RCA](non-qualified-calls.md#dt-analyzer-rca), available in every workspace, reads the failure fields, the radio and the KPIs of each call through the profile of its provider, and editable rules give its root category and cause (for example RSRP below −110 dBm → coverage, SINR below 0 dB → interference, a DNS or service access failure → protocol or core).
+- The [DT Analyzer RCA](dt-analyzer-rca.md), available in every workspace, reads the failure fields, the radio and the KPIs of each call through the profile of its provider, and editable rules give its root category and cause (for example RSRP below −110 dBm → coverage, SINR below 0 dB → interference, a DNS or service access failure → protocol or core).
 - For Umlaut it reads Failure Indication, Sequence Detailed Status Overall, the status of each phase (network access, DNS, connection, service access, TTFB, transfer) and the radio at the start and the end.
 - In NetCheck workspaces the NetCheck RCA stays as one more source, like the RadioLogs RCA and the DT Analyzer RCA; the RadioLogs RCA will be imported by the provider's call key instead of the NetCheck JOIN_ID.
 

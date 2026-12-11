@@ -133,9 +133,18 @@ ADMINISTRATIVE_ICONS: dict[str, dict[str, str]] = {
     'super-admin': {'d': '<path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z"/><path d="m12 8 1.2 2.4 2.6.4-1.9 1.8.5 2.6L12 14l-2.4 1.2.5-2.6-1.9-1.8 2.6-.4z"/>',
                     'color': '#861919'},
 }
-# Help chapters of their own that belong to the chapter of a main module: listed right after it, in its group and with its
-# icon (RadioLogs RCA, whose results are a root cause source of Non-Qualified Calls).
-HELP_COMPANION_CHAPTERS: dict[str, tuple[str, ...]] = {'non-qualified-calls.md': ('radiologs-rca.md',)}
+# The Root Cause Analysis group of the Help, below Main Modules: what is common to every RCA source, then a chapter per RCA
+# of the tool, each with its icon in the colour of Non-Qualified Calls, whose calls they explain.
+ROOT_CAUSE_HELP_GROUP = 'Root Cause Analysis'
+ROOT_CAUSE_HELP_ICONS: dict[str, str] = {
+    # A magnifying glass over a branching tree.
+    'root-cause-analysis.md': '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m20 20-4.8-4.8M10.5 7.5v3M10.5 10.5l-2.5 2.5M10.5 10.5l2.5 2.5"/>',
+    # A list of rules with a check.
+    'dt-analyzer-rca.md': '<path d="M9 6h11M9 12h11M9 18h11"/><path d="m3.5 6 1.2 1.2L7 5M3.5 12l1.2 1.2L7 11M3.5 18l1.2 1.2L7 17"/>',
+    # A radio wave.
+    'radiologs-rca.md': '<path d="M2 12h3l2.5-6 4 12 3-9 2 3H22"/>',
+}
+ROOT_CAUSE_HELP_COLOR = '#B0234F'
 ADMINISTRATIVE_HELP_ICONS = {'app-logs.md': 'app-logs', 'app-config.md': 'config', 'workspace-config.md': 'config',
                              'administrator-config.md': 'admin', 'super-admin.md': 'super-admin'}
 # Icons of the General and Reference Help chapters, in the colour of Readme and Changelog.
@@ -516,9 +525,8 @@ def module_tabs(labels: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def ordered_help_documents(documents: tuple[str, ...] | list[str], labels: dict[str, dict[str, Any]]) -> list[str]:
-    """Help navigation with the chapters of the main modules in tab order, each followed by its companion chapters."""
-    chapters = [chapter for module in labels for document in MODULE_TABS[module]['docs']
-                for chapter in (document, *HELP_COMPANION_CHAPTERS.get(document, ()))]
+    """Help navigation with the chapters of the main modules in tab order."""
+    chapters = [document for module in labels for document in MODULE_TABS[module]['docs']]
     moved = set(chapters)
     ordered = [document for document in documents if document not in moved]
     first = next((index for index, document in enumerate(documents) if document in moved), len(documents))
@@ -534,8 +542,7 @@ def help_chapter_icons(labels: dict[str, dict[str, Any]]) -> dict[str, dict[str,
               for document, icon in ADMINISTRATIVE_HELP_ICONS.items()}
     icons |= {document: {'icon': TAB_ICONS[label['tab_icon']]['d'], 'icon_color': label['tab_color']}
               for module, label in labels.items() if label['tab_icon'] for document in MODULE_TABS[module]['docs']}
-    return icons | {companion: icons[document] for document, companions in HELP_COMPANION_CHAPTERS.items() if document in icons
-                    for companion in companions}
+    return icons | {document: {'icon': path, 'icon_color': ROOT_CAUSE_HELP_COLOR} for document, path in ROOT_CAUSE_HELP_ICONS.items()}
 
 
 def renamed_help_chapters(labels: dict[str, dict[str, Any]]) -> dict[str, str]:

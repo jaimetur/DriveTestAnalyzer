@@ -82,6 +82,7 @@ full-presentation
 | Calculating NetCheck scores or comparing operator gaps | [Scoring & GAP Analysis](scoring-gap-analysis.md) |
 | Building ad-hoc SQL queries with guided controls | [Query Builder](query-builder.md) |
 | Asking the workspace a question in your own words (scoring, Non-Qualified Calls, how the tool works) | [AI Assistant](assistant.md) |
+| Finding out why the calls fail, and how each RCA decides | [Root Cause Analysis](root-cause-analysis.md), [DT Analyzer RCA](dt-analyzer-rca.md) and [RadioLogs RCA](radiologs-rca.md) |
 | Reporting a bug, suggesting an improvement or asking for a new feature, and following it | [Ticket Center](ticket-center.md) |
 | Authoring templates | [PPT Designer → PPT Templates](ppt-designer.md#ppt-templates), including the [Report Template reference](ppt-designer.md#report-template-reference) |
 | Managing users, their access and the databases | [Super Admin](super-admin.md) |
@@ -107,13 +108,15 @@ full-presentation
 - [CDR Analysis](datasets-analysis.md) — interactive single-dataset analysis and exports.
 - [PPT Designer](ppt-designer.md) — saved Designs, synchronized filters and slide layouts.
 - [Non-Qualified Calls](non-qualified-calls.md) — the NQ Analysis Center: summary, NQ rate by campaign and operator, lifecycle and phases, root cause analysis and sources, drill-down and shared follow-up (status set by rules or by hand, team, analyst, root category and cause recommended from the DT Analyzer RCA, NetCheck, the RadioLogs RCA and previous decisions, fields by section and comments) of every call and test that did not complete, across Daily and Final CDRs.
-- [RadioLogs RCA](radiologs-rca.md) — the root cause of each failed call found in its radio logs: the pipeline of each workspace, its days processed and imported, its settings and rules, and the versions of its RCA logic, compared and edited in the tool.
 - [E2E Analysis](e2e-analysis.md) — what the external sources add to the CDR tests: the radio of each second (Smart Orchestrator), the core network (TMA Logs: PCG reports, AMF mobility and SMF session events, DRA routing), and ETNA KPIs and TWAMP when available.
 - [Reporting](reporting.md) — reports with parts of several modules, generated on demand or on their schedule and emailed, and the History of every report generated.
 - [Chart Builder](chart-builder.md) — temporary ad-hoc chart construction.
 - [Query Builder](query-builder.md) — guided query design, SQL editing, execution and saved queries.
 - [AI Assistant](assistant.md) — a chat that answers questions about the workspace in natural language with the calculations of its modules, the names of operators, vendors, areas and campaigns sent to the AI engine as codes, every figure traced to its calculation, and a glossary of the workspace fed from the chat.
 - [Ticket Center](ticket-center.md) — tickets of bugs, improvements and new features with screenshots and files, the version and date they were opened with, priorities, statuses, a timeline of comments and changes, and a design.
+- [Root Cause Analysis](root-cause-analysis.md) — what every RCA source of the calls has in common: the sources side by side in a call, Root Cause Sources, the Root Cause Analysis panel, the Root Cause Catalog with its suggestion rule, and the recommended root cause.
+- [DT Analyzer RCA](dt-analyzer-rca.md) — the root cause of every call from its CDR, the network around it and its logs: what it reads, its evidence and confidence, and its rules, also learning from the analysts.
+- [RadioLogs RCA](radiologs-rca.md) — the root cause of each failed call found in its radio logs: the pipeline of each workspace, its days processed and imported, its settings and rules, the versions of its RCA logic, compared and edited in the tool, and the import of results by hand.
 - [App Logs](app-logs.md) — workspace events and live server output.
 - [Application Config](app-config.md) — application-wide runtime settings and their effect.
 - [Workspace Config](workspace-config.md) — workspace-owned templates, Main Cities, chart mappings and scoring methodologies.

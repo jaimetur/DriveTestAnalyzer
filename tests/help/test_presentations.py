@@ -241,7 +241,7 @@ def test_every_main_module_has_its_presentation_at_the_start_of_its_chapter():
     chapters = {'workspace-management': 'workspace\nworkspace-config', 'workspace-config': 'workspace-config',
                 'datasets-analysis': 'cdr-analysis', 'ppt-designer': 'ppt-designer',
                 'scoring-gap-analysis': 'scoring-gap-analysis', 'network-insights': 'network-insights',
-                'non-qualified-calls': 'non-qualified-calls\ndt-analyzer-rca', 'reporting': 'reporting', 'chart-builder': 'builders',
+                'non-qualified-calls': 'non-qualified-calls', 'dt-analyzer-rca': 'dt-analyzer-rca', 'reporting': 'reporting', 'chart-builder': 'builders',
                 'query-builder': 'builders', 'assistant': 'assistant', 'ticket-center': 'ticket-center', 'super-admin': 'administration',
                 'administrator-config': 'administration', 'radiologs-rca': 'radiologs-rca'}
     for chapter, blocks in chapters.items():

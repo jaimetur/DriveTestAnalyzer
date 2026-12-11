@@ -6,17 +6,18 @@ Follow up every call and test that did not complete. Non-Qualified Calls brings 
 - **The panels** show which calls to analyse first (the scoring points each one loses, the repeated issues and the strategy that fills their Priority and their Voice and Data queues), the lifecycle and phases of the calls, where they fail and how the root cause sources agree.
 
 > [!NOTE]
-> **The calls need no extra input.** Every ready Voice, Speech and Data CDR of the workspace is indexed in the background, and each call keeps its follow-up by its NetCheck `JOIN_ID`. The [DT Analyzer RCA](#dt-analyzer-rca) finds the root cause of every call from the data of its CDR; the RadioLogs RCA results and the analyses of the previous tool are optional imports.
+> **The calls need no extra input.** Every ready Voice, Speech and Data CDR of the workspace is indexed in the background, and each call keeps its follow-up by its NetCheck `JOIN_ID`. The [DT Analyzer RCA](dt-analyzer-rca.md) finds the root cause of every call from the data of its CDR; the RadioLogs RCA results and the analyses of the previous tool are optional imports.
 
 The module is in development, so its main tab can show a red **ALPHA** label (see Interface Settings). On a new deployment it is in the Non-Qualified Calls and All Modules profiles; super-admins choose who sees it in [Super Admin → Modules Profiles](super-admin.md#modules-profiles).
 
-## Presentations & Guide
+## Presentation & Guide
 
 ```presentations
 non-qualified-calls
-dt-analyzer-rca
 guide:non-qualified-calls.md
 ```
+
+The root causes of the calls, common to every RCA source, are in [Root Cause Analysis](root-cause-analysis.md), with a chapter for the [DT Analyzer RCA](dt-analyzer-rca.md) and one for the [RadioLogs RCA](radiologs-rca.md).
 
 ## Main topics in this guide
 
@@ -27,7 +28,7 @@ guide:non-qualified-calls.md
 | See how many calls fail, where and in which network | [Summary](#summary) · [NQ Maps](#nq-maps) · [NQ Rate by Campaign and Operator](#nq-rate-by-campaign-and-operator) · [Failures by Type, Technology & Serving Cell](#failures-by-type-technology-serving-cell) |
 | Find which calls to analyse first | [NQ Prioritization](#nq-prioritization) |
 | <span class="guide-sub">↳ Prioritize with a strategy and its rules</span> | <span class="guide-sub">↳ [Strategies](#strategies) · [Prioritization Rules](#prioritization-rules)</span> |
-| Find out why the calls fail | [Root Cause Analysis](#root-cause-analysis) · [Root Cause Sources](#root-cause-sources) |
+| Find out why the calls fail | [Root Cause Analysis](root-cause-analysis.md#root-cause-analysis-panel) · [Root Cause Sources](root-cause-analysis.md#root-cause-sources) |
 | Follow up the calls by status, team and analyst | [Lifecycle & Phases](#lifecycle-phases) · [Progress View](#progress-view) |
 | Assign, filter and update the calls | [NQ Calls panel](#nq-calls-panel) |
 | <span class="guide-sub">↳ Change many calls at once</span> | <span class="guide-sub">↳ [Bulk changes](#bulk-changes)</span> |
@@ -35,8 +36,8 @@ guide:non-qualified-calls.md
 | <span class="guide-sub">↳ Look at the map of the call</span> | <span class="guide-sub">↳ [Map of the call](#map-of-the-call)</span> |
 | Set up the module of the workspace | [NQ Analysis Configuration](#nq-analysis-configuration) |
 | <span class="guide-sub">↳ Fields, statuses, teams and their rules</span> | <span class="guide-sub">↳ [Fields and sections](#fields-and-sections) · [Statuses and teams](#statuses-and-teams) · [Status Rules](#status-rules) · [Map Levels](#map-levels)</span> |
-| <span class="guide-sub">↳ Root causes and the DT Analyzer RCA</span> | <span class="guide-sub">↳ [Root Cause Catalog](#root-cause-catalog) · [Root cause recommendation](#root-cause-recommendation) · [DT Analyzer RCA](#dt-analyzer-rca)</span> |
-| <span class="guide-sub">↳ Import the RadioLogs RCA results or earlier analyses</span> | <span class="guide-sub">↳ [RadioLogs RCA results](#ericsson-rca-results) · [Previous NQ Analyses](#previous-nq-analyses) · [Link Analysts to Accounts](#link-analysts-to-accounts)</span> |
+| <span class="guide-sub">↳ Root causes and the DT Analyzer RCA</span> | <span class="guide-sub">↳ [Root Cause Catalog](root-cause-analysis.md#root-cause-catalog) · [Root cause recommendation](root-cause-analysis.md#root-cause-recommendation) · [DT Analyzer RCA](dt-analyzer-rca.md)</span> |
+| <span class="guide-sub">↳ Import the RadioLogs RCA results or earlier analyses</span> | <span class="guide-sub">↳ [RadioLogs RCA results](radiologs-rca.md#import-results-by-hand) · [Previous NQ Analyses](#previous-nq-analyses) · [Link Analysts to Accounts](#link-analysts-to-accounts)</span> |
 | Share the calls in Excel, PowerPoint or Word | [Exports](#exports) · [Scheduled reports](#scheduled-reports) |
 | Keep, transfer and upgrade the analyses | [Storage and portability](#storage-and-portability) · [Workspaces of earlier versions](#workspaces-of-earlier-versions) |
 | Work on a phone or with a large workspace | [On phones](#on-phones) · [Speed with large workspaces](#speed-with-large-workspaces) |
@@ -49,7 +50,7 @@ A Non-Qualified (NQ) call is any Voice or Speech call, or any Data test, whose r
 
 - **Result:** read from the processed `status` field of the CDR, else from `Call_Status`, `Test_Result` or `Test_Status`. Rows without a result are left out.
 - **Umlaut CDRs** (see [Benchmarking Providers](benchmarking-providers.md)): a call or test is Non-Qualified when its Umlaut qualifier (**Qualifier**, or the **Browsing**, **Datastream**, **File Transfer** or **YouTube Qualifier** of its service) is **NOT QUALIFIED**: failed, dropped or below the Umlaut quality thresholds. Ping and DNS tests have no qualifier. A Data test keeps its identity by its `Test_Key` (Filename, Task Name and start), a Voice call and its Speech samples by their `Sequence`.
-- **RCA of the CDR:** named after the provider (**Umlaut RCA** instead of **NetCheck RCA**, also in the exported documents). Umlaut CDRs bring no RCA hierarchy, only the failure of each call (its **Failure Comment**, the Umlaut Failure Indication), so their root causes come from the [DT Analyzer RCA](#dt-analyzer-rca), the RadioLogs RCA and the analysts.
+- **RCA of the CDR:** named after the provider (**Umlaut RCA** instead of **NetCheck RCA**, also in the exported documents). Umlaut CDRs bring no RCA hierarchy, only the failure of each call (its **Failure Comment**, the Umlaut Failure Indication), so their root causes come from the [DT Analyzer RCA](dt-analyzer-rca.md), the RadioLogs RCA and the analysts.
 
 ### Indexing
 
@@ -79,7 +80,7 @@ Each call keeps a stable identity: its NetCheck `JOIN_ID`, the same in the Daily
 
 ### NetCheck RCA values
 
-The NetCheck RCA values (Failure Classification, Category and Subcategory) are written differently from one campaign to another. Values with the same letters and digits, also with a word in singular or plural, are one value in the filters, the table, the panels and the exports, written with spaces for underscores and the words and capitals most of their calls use (RF_Problems, RF Problems and RF problems are RF Problems; E2E traces required is E2E Trace Required). The CDRs keep them as written, and a filter saved with another spelling still selects the value.
+The NetCheck RCA values written differently from one campaign to another are one value in the filters, the table, the panels and the exports: see [Root Cause Analysis → NetCheck RCA](root-cause-analysis.md#netcheck-rca).
 
 ## Daily and Final CDRs
 
@@ -258,7 +259,7 @@ The calls that fail close to each other form three kinds of groups. Every group 
   - AND: the failures of the same cluster and the same time-window issue, where they meet.
   - A step with *Time-Window Issues OR Cluster* takes the failures of the OR hotspots and those whose cluster holds calls of the Cluster period before their campaign (exactly the same with a Cluster period of 0); one with *Time-Window Issues AND Cluster* takes a failure of a time-window issue that is in a cluster too, which an AND hotspot takes only when another failure shares both.
 
-**Distances** follow the network: a city site serves a few hundred metres, a road site several kilometres. They are measured in **inter-site distances (ISD)** of the sites nearest to where the two calls started, the larger of the two (see [The network around the call](#the-network-around-the-call)); the calculation keeps the ISD of each call.
+**Distances** follow the network: a city site serves a few hundred metres, a road site several kilometres. They are measured in **inter-site distances (ISD)** of the sites nearest to where the two calls started, the larger of the two (see [The network around the call](dt-analyzer-rca.md#the-network-around-the-call)); the calculation keeps the ISD of each call.
 
 - **Cluster distance:** 0.5 ISD by default; without an ISD (no Network Inventory, or no site near), 250 m in cities and 1 km on connecting roads (when either call is on one).
 - **Time-window distance:** 0.8 ISD by default, so a car that drove from one city to the next breaks the time-window issue; without an ISD, 500 m in cities and 2 km on connecting roads.
@@ -449,45 +450,11 @@ The shares and rates divide by every call (qualified or not) of the CDR, Service
 
 ## Root Cause Sources
 
-The **Root Cause Sources** panel compares the root cause sources of the filtered calls: the **DT Analyzer RCA** first (as everywhere), then the RCA of the CDR (the **NetCheck RCA**, or the RCA named after the provider, such as the Umlaut RCA), the **RadioLogs RCA** and the **Selected Cause** (the Root Category or Cause chosen by the analysts).
-
-- **Indicators**, in three lines:
-  - how many calls have a **DT Analyzer RCA** root cause, a **NetCheck RCA** classification and **RadioLogs RCA** results;
-  - how many have a Selected Cause and how often each RCA agrees with it (**Selected Cause ↔ DT Analyzer RCA**, **↔ NetCheck RCA**, **↔ RadioLogs RCA**: the category, or the cause when the source maps to no category, proposed by the source on the catalog by its keywords);
-  - how often each pair agrees (**DT Analyzer RCA ↔ NetCheck RCA**, **DT Analyzer RCA ↔ RadioLogs RCA**, **NetCheck RCA ↔ RadioLogs RCA**: the category, or with the DT Analyzer RCA the cause when one gives no category).
-- **→ Root Domain** of each source and **Selected Root Domain**: the calls each covers in each domain, in its colour (**Not classified**: NetCheck or Ericsson values that map onto no domain).
-- **→ Root Category** of each source and **Selected Root Category**: the categories on the [Root Cause Catalog](#root-cause-catalog), each with its domain in a tag (**No catalog category**: values with only a domain or nothing).
-- **→ Root Cause**, four hierarchies side by side: **DT Analyzer RCA** (Root Category → Root Cause), **NetCheck RCA** (Failure Category → Subcategory), **RadioLogs RCA** (Suggested Category → Cause) and **Selected Root Cause**. A category or cause filters by the source's own values (**Category · Cause** in the filters); the tag of a category, in the colour of its domain (the main one and how many more, all on hover), filters the calls of that domain for the source.
-- **RCA → Selected Root Category:** a tab per RCA (DT Analyzer first) relating the categories the source maps to with those the analysts chose; the columns repeat the rows in their order (also those nobody selected) before the other selected categories, so the agreeing cells, outlined, run along the diagonal. **Click a count** to show only the calls of that cell (in every panel and the Calls table): the cell turns solid, a banner above the table names it with **Clear filter**, and the filter shows among the active filters; click the cell again to remove it.
-- A click filters by the domain, category or cause of that source; again to remove it.
-- **RadioLogs RCA:** the panel shows how many results are imported and how many match calls (import them from [RadioLogs RCA results](#ericsson-rca-results)).
-
-**In PowerPoint and Word**, two slides: the root domains and catalog categories of each source in two cards (the first categories that fit) under the calls each source covers; then its hierarchy (the first rows that fit) under the agreement indicators.
+The **Root Cause Sources** panel compares the root cause sources of the filtered calls (the DT Analyzer RCA, the NetCheck RCA, the RadioLogs RCA and the Selected Cause) and how often they agree: see [Root Cause Analysis → Root Cause Sources](root-cause-analysis.md#root-cause-sources).
 
 ## Root Cause Analysis
 
-The **Root Cause Analysis** panel shows where the filtered calls fail, by the root causes of one source chosen in its tabs:
-
-| Tab | Root causes |
-| --- | --- |
-| **DT Analyzer RCA** (when the page opens) | The Root Category, Root Cause and domain the [DT Analyzer RCA](#dt-analyzer-rca) finds from the CDR. |
-| **NetCheck RCA** | What the NetCheck RCA (Failure Classification, Category, Subcategory) gives each call on the [Root Cause Catalog](#root-cause-catalog), by names, keywords and the [suggestion rule](#suggestion-rule) (never the comments). |
-| **RadioLogs RCA** | What the [RadioLogs RCA results](#ericsson-rca-results) give on the catalog: its subcategory, else its category, as the cause by name or keywords, with the category of that cause and the technology it names (*Poor Coverage LTE* → Coverage · DL coverage, *Mobility Issue NR · Missing or Late Handover NR* → Mobility · Missing or late handover; *Other LTE* matches no cause). |
-| **Analysts** | The Root Category and Root Cause the analysts chose, with their domain. |
-
-Each tab shows:
-
-- **Indicators:** the calls, those with a root cause from the source (**Labelled** for the analysts, **With a Root Cause** for the others) and those **Not classified**.
-- **By Root Domain**, **By Root Category** (the technology of the categories tells LTE, NR and 2G/3G apart) and **By Root Cause** bars, in the colour of each domain.
-- **Root Domains by Call Type** (always **Voice**: Voice and Speech calls whose test name does not contain WhatsApp, formerly Classic; **WhatsApp**; **Data**) and **NSA vs SA**, each in a card under the legend they share: a donut per group with its calls in the centre, split by root domain, slices long enough showing their calls (calls and share on hover). On a narrow screen the donuts of a card stay on one row, smaller.
-- **Root Domains by Technology:** a bar per technology split by root domain, with its total.
-- **eNB / gNB with most calls:** the node of the last cell of each call's `Cell_ID` chain (where it ended): identities above 28 bits are NR cells (gNB = NCI / 16384, 22-bit gNodeB IDs), LTE cells give their eNB (ECI / 256), smaller ones are 2G/3G. The site ID, host network and vendor are those most of its calls have in the Network Inventories and cell mappings, found as the [place of a call](#repeated-issues); otherwise the vendor is the call's.
-- **Drill down:** a click on a bar, the domain tag of a category bar, a group name, a donut slice, a domain of a technology bar or an eNB/gNB row filters the calls of the chosen source (the NSA calls of RF, the calls the RadioLogs RCA puts in Coverage); again to remove it.
-
-> [!TIP]
-> **Show Not classified**, below the indicators, is unchecked by default: the charts count only the calls the source gives a root cause (shares and totals of those). Check it to add the Not classified calls. **Export PPT** and **Export Word** follow it, and the reports of [Reporting](reporting.md) have an option of their own, unchecked by default.
-
-**In PowerPoint and Word** (and the Non-Qualified Calls section of [Reporting](reporting.md)), every source, the source in bold in the title (*Root Cause Analysis · **NetCheck RCA***) and what each slide shows in its subtitle: the tables, the donuts by call type and NSA vs SA under one legend, the bars by technology (every technology, thinner when many) and the eNB / gNB with Most Non-Qualified Calls that fit. The reports also choose whether the analysts count the calls without a root cause with their suggested one.
+The **Root Cause Analysis** panel shows where the filtered calls fail by the root causes of one source chosen in its tabs: see [Root Cause Analysis → Root Cause Analysis panel](root-cause-analysis.md#root-cause-analysis-panel).
 
 ## Lifecycle & Phases
 
@@ -570,7 +537,7 @@ Follow up the calls one by one. The **NQ Calls** panel lists one row per call, w
 - **Lists:** each value is a pill in its colour (that of its status, team or root domain: a root category filled with it, a root cause outlined), with a search box for long lists. The status, team, analyst and root cause lists widen with the window.
 - **List fields of the analysts** always have the search box; a value the list lacks is offered as **+ Add “…”**, which adds it to the field and chooses it.
 - **Other list and Yes / No fields** of the analysts shown in the table are chosen in the row too; their other fields are filled in the call. Fields from the CDR, the RadioLogs RCA or derived from the call are read only.
-- **Root Category, Root Cause and Root Technology:** chosen from lists searched by name, the current value ticked, in the order of the [Root Cause Catalog](#root-cause-catalog) (choosing a cause gives its category). In the table the Root Technology is a column of its own, after Root Category / Root Cause. While a call has none, its [recommendation](#root-cause-recommendation) shows below them, small and in light grey (a suggestion, not a value of the call), with the RCA it comes from (every source in its tooltip) and a dot for its confidence (green high, amber medium, grey low); a click accepts it.
+- **Root Category, Root Cause and Root Technology:** chosen from lists searched by name, the current value ticked, in the order of the [Root Cause Catalog](root-cause-analysis.md#root-cause-catalog) (choosing a cause gives its category). In the table the Root Technology is a column of its own, after Root Category / Root Cause. While a call has none, its [recommendation](root-cause-analysis.md#root-cause-recommendation) shows below them, small and in light grey (a suggestion, not a value of the call), with the RCA it comes from (every source in its tooltip) and a dot for its confidence (green high, amber medium, grey low); a click accepts it.
 
 **Analysts** show by the first and last name of their account (else its username), sorted by it, in the table, the call, the bulk bar, the Analyst filter and the Progress View. The lists start with the default users of the application (super, admin and demo), tagged **default user**, then a line. An analyst without account (brought by the [Previous NQ Analyses](#previous-nq-analyses) until [Link Analysts to Accounts](#link-analysts-to-accounts) links it) shows in italics in a dashed pill, tagged **No account**: it counts in the filters and statistics, but only user accounts can be chosen. The lists of users of the module (Analyst, Reviewer, the bulk bar, the queues, the filters, the status rules and Link Analysts to Accounts) offer only the users of the workspace that open Non-Qualified Calls, through their Modules Profile or as an Extra module, and the Analyst and Reviewer lists only those with that role in [Analysts & Reviewers](#analysts-and-reviewers); a team with members offers those of its members. An account already assigned to calls that no longer opens the module keeps its name and colour, and stays in the filters while it has calls.
 
@@ -702,13 +669,7 @@ The tabs follow the steps of the analysis, on one line below the follow-up field
 | **Failure Details**, **Analysis**, **Implementation & Planning** | The fields of each section (Implementation and Planning in their own subpanels), described on hover. Failure Details starts with **Map of the call** (the map larger) and shows the **Last Cell ID** (where the call ended) and the CDR **Failure Comment**. An empty field that proposes a CDR value (Failure Latitude and Longitude…) offers **Use the CDR value**; fields from the CDR, the RCAs or derived are read only. In a call of a hotspot, cluster or time window, **Copy to group** (a small icon inside each field of the analysts) sets its value in the calls of the group you choose (the group first, when the call is in several): not every call of a group has the same problem, so the others keep their value. The calls chosen are remembered for the group, for every analyst, and come chosen the next time (App Event `nq_field_copied_to_group`). |
 | **Call Details** (grey) | **Map of the call**, the CDRs that contain the call (when several), its main fields (`JOIN_ID`, root domain, category and cause), its location (opened in OpenStreetMap) and CDR, then every non-empty field of the original CDR row, filtered by name or value. For a Speech call it starts with its **Speech Samples**: open one to follow it up on its own (status, team, analyst, root cause, fields and comments); **‹ Back to the call** returns. |
 
-**The RCA tab:**
-
-- **Analysts** subpanel:
-  - **Initial Classification:** fields such as Initial Root Category and Initial Root Cause, saved with **Save RCA**.
-  - **Final Root Cause Decision:** the selected Root Category and Root Cause, and the [recommendation](#root-cause-recommendation) with its confidence and sources (**Accept** sets it).
-  - **A card per source** (the DT Analyzer RCA rule first, then NetCheck category → subcategory, RadioLogs RCA category → cause) with the catalog values it maps to and **Use as Final Decision** (green, at its foot). **See the evidence ↓**, just above the footer divider (aligned across the cards), scrolls to its evidence in the subpanel of the source and highlights it.
-- **Values of the RCA sources:** a subpanel per source (**DT Analyzer RCA**, **NetCheck RCA**, **RadioLogs RCA**, in the order of Fields & Sections), four read-only values per row (each RadioLogs RCA pair on one row), last the other columns of the RadioLogs RCA file of the call, named in its colour.
+**The RCA tab** shows the Analysts subpanel (initial classification, final decision and recommendation), a card per source and the values of the RCA sources: see [Root Cause Analysis → The RCA of a call](root-cause-analysis.md#the-rca-of-a-call).
 
 **Comment a call** (Activity tab): write in the box (it reaches the bottom of the panel when there is room) and press **Add Comment**, or <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd>, to share it with every user of the workspace. Up to 5000 characters, written as they read, in the Markdown of the [Ticket Center](ticket-center.md#writing-descriptions-and-comments) (keys in [Tips & shortcuts](#tips-shortcuts)); the table shows the latest one without its Markdown.
 
@@ -839,7 +800,7 @@ A call with a session in the [Layer3 Logs](workspace-management.md#layer3-logs) 
 
 - **This call:** its result, failure, phase, technology, times and serving site (of the cell that served its end, else its start), its cells in order with their site and distance (a click, or <kbd>Enter</kbd>, centres the map on the site), the radio of the call (Min, Avg and Max of each RSRP, RSRQ, SINR, transmit power, BLER, CQI… of the CDR row) and its other cell, handover and serving fields.
 - **Non-Qualified Calls around:** those of its hotspot, cluster and time-window issue, at its site, and the others (of **Campaigns**), with how many each and within the radius (the call included, in a group of 2 calls or more); its groups and site first, then the nearest, each with its tags and **Open**; a click (or <kbd>Enter</kbd>) centres the map on one. The map brings every NQ call of its campaign within the radius, of its groups and its site, and the 600 nearest of the other campaigns (with **Every campaign**, the header tells how many more were left out).
-- **Diagnosis hints:** what the map suggests, each marked *To check*, *Worth a look*, *Fine* or *Note* (the first ones first; a click on one about a site shows it). The ISD is that of [The network around the call](#the-network-around-the-call).
+- **Diagnosis hints:** what the map suggests, each marked *To check*, *Worth a look*, *Fine* or *Note* (the first ones first; a click on one about a site shows it). The ISD is that of [The network around the call](dt-analyzer-rca.md#the-network-around-the-call).
   - **Coverage** and **Interference:** the average RSRP and SINR against the levels of Network Insights (LTE weak below −110 dBm, interfering below 0 dB; NR below −115 dBm and −3 dB). A low SINR with a good RSRP points at interference, with a weak RSRP at coverage. A **Coverage hole** (to check): weak or no RSRP where the nearest serving site is at least 1.5 times its ISD away.
   - **Serving distance:** the site of the end cell flagged from twice its ISD and 1 km (overshooting), or beyond its ISD when a site three times nearer was there (a missing neighbour or overshooting); a site without others of its network within 40 km is judged by 5 km, or 1.5 km with a site three times nearer.
   - **Overshooting cells** (worth a look): a cell that served the call from at least twice the ISD of its site and 1 km (5 km without an ISD), pointing at the call (within half its beamwidth, at least 30°, of its azimuth): its tilt is worth a look.
@@ -881,10 +842,10 @@ The first map of a CDR reads its tests, a few seconds for a large Data CDR; the 
 | [Statuses & Teams](#statuses-and-teams) | The NQ Call Statuses and the teams with their members. |
 | [Analysts & Reviewers](#analysts-and-reviewers) | Which users of the module can be the Analyst and which the Reviewer of a call. |
 | [Status Rules](#status-rules) | How the status follows the Analysis, Implementation and Planning fields. |
-| [Root Cause Catalog](#root-cause-catalog) | Domains, Root Categories and Root Causes with their keywords, and the suggestion rule. |
-| [DT Analyzer RCA Rules](#dt-analyzer-rca-rules) | How the DT Analyzer RCA finds the root cause of every call. |
+| [Root Cause Catalog](root-cause-analysis.md#root-cause-catalog) | Domains, Root Categories and Root Causes with their keywords, and the suggestion rule. |
+| [DT Analyzer RCA Rules](dt-analyzer-rca.md#dt-analyzer-rca-rules) | How the DT Analyzer RCA finds the root cause of every call. |
 | [Map Levels](#map-levels) | The RSRP, RSRQ, SINR and UE Tx Power levels of the maps. |
-| **Import RadioLogs RCA Results** | The RadioLogs RCA results, by `JOIN_ID` (see [RadioLogs RCA results](#ericsson-rca-results)). |
+| **Import RadioLogs RCA Results** | The RadioLogs RCA results, by `JOIN_ID` (see [RadioLogs RCA results](radiologs-rca.md#import-results-by-hand)). |
 | **Import Previous NQ Analyses** | The analyses of the previous tool, by `JOIN_ID` (see [Previous NQ Analyses](#previous-nq-analyses)). |
 | **Link Analysts to Accounts** | The user accounts of the analysts and reviewers without account (see [Link Analysts to Accounts](#link-analysts-to-accounts)). |
 
@@ -905,7 +866,7 @@ The imports and Link Analysts to Accounts come after a line.
 | **Entered by the analysts** | A **List** of values, each with a colour, **Text** (up to 300 characters), **Long text**, **Number**, **Date** (YYYY-MM-DD) or **Yes / No**. **Propose the CDR value of** offers an empty field the value of a call field (*Use the CDR value*; such as Failure Latitude and Longitude, Serving Cell, Band and Vendor 1 when Failure, Host Network when Failure). **When it applies** lists conditions, as those of the Status Rules (a list field, the follow-up or the **Call type**); a call where one does not hold counts the field as filled, **N/A (Auto)**. |
 | **Follow-up of the call** | The NQ Call Status, Team Responsible, Analyst, Date last modification, Comments, Selected Root Category and Selected Root Cause: renamed, moved and reordered, never removed. |
 | **From the CDR** | A call field, the last cell of the Cell ID chain (`last_cell_id`) or a CDR column (`column:<name>`, indexed automatically), read only (such as the NetCheck RCA Failure Classification, Suggested Category and Suggested Cause, the Last Cell ID and the Failure Comment). |
-| **From the RadioLogs RCA** | A column of the [RadioLogs RCA results](#ericsson-rca-results), read only (RadioLogs RCA Category A … RadioLogs RCA Evidence). |
+| **From the RadioLogs RCA** | A column of the [RadioLogs RCA results](radiologs-rca.md#import-results-by-hand), read only (RadioLogs RCA Category A … RadioLogs RCA Evidence). |
 | **From the DT Analyzer RCA** | Its Root Domain, Root Category, Root Cause, Rule or Evidence, read only. |
 | **Derived from the call** | A list whose values have keywords looked for in some call fields; the first value whose keywords appear is the call's (Session Type: WhatsApp, MULTI-RAB, CALL, HTTP Transfer, Browsing & Streaming and Interactivity & Ping from the CDR `Session_Type` and Test Name). |
 | **From the NQ Prioritization** | A value of the [NQ Prioritization](#nq-prioritization), read only, with its own type (the Prioritization Rule's values are the steps of the strategies), shown in the **Prioritization Info** of the call, not in the tab of its section (the group IDs in its header). |
@@ -1011,287 +972,15 @@ Otherwise the call is **Not Attended**. **Default Rules** shows them again, with
 
 ### Root Cause Catalog
 
-**Root Cause Catalog** configures the catalog the Root Category and Root Cause of each call are chosen from, in four tabs with a filter:
-
-| Tab | Content |
-| --- | --- |
-| **Domains** (shown first) | Each with its colour: the technical ones (RF, RAN, CORE/E2E, Protocol, Device, Operational) and those of the calls without a network root cause: **Indeterminate** (cause not known yet) and **Invalid** (not a failure). |
-| **Root Categories** | 18 by default, which group the technologies and directions: Coverage, Interference and Radio Link Quality (RF); Mobility, Radio Signalling, Capacity, Configuration & Planning (RAN); Registration & Authentication, Session & Mobility Management, Fallback & Legacy, Voice Core (IMS), End-to-End (CORE/E2E); Server & Protocol, Data Transport (Protocol); Device & Test Setup (Device); Network Operations (Operational); Indeterminate (Indeterminate: Unclear, Further investigation required) and Invalid (Invalid: Invalid, Normal release). |
-| **Root Causes** | 80 by default, each mapped to its category: why coverage was poor (NLOS due to clutter or terrain profile, LOS but weak signal, Large distance to the nearest site, Coverage hole (no service), Weak signal with low SINR, UL coverage (UE at maximum power)…), the source of the interference (Lack of dominant cell, Overshooting or excessive cell overlap, PCI collision, External or Internal UL interference…), handover, signalling, core, IMS and protocol causes (Missing or late handover, No answer to RRC connection request, TAU reject, No QCI1 established, DNS…). When a source only says which link suffered: **DL coverage**, **DL interference**, **UL interference**. |
-| **Mapping** | Every root cause with its category and domain, and every category with its domain, to map the whole catalog at once (the tab counts the causes mapped). **Apply to Calls** saves the catalog and, after confirming how many, gives the calls with a root cause and no root category the category of their cause (in their history). |
-
-- **Root Technology** (5G - NR, 4G - LTE, 3G - UMTS or 2G - GSM) is chosen beside the Root Category and Root Cause (**Selected Root Technology** in fields, exports and filters), so categories and causes are the same for every technology. The sources propose it: the RadioLogs RCA by its category (*Poor Coverage LTE*); the DT Analyzer RCA by its rule, else by the technology of the radio measured at the failure (the RSRP its rules read, from the Layer3 Log, the RadioLogs RCA or the CDR), else the most recent technology the call failed in; NetCheck by the Failure Technology, the most recent when several (*5G/4G* and *EN-DC* → 5G - NR, *2G/4G* → 4G - LTE). **Use as Final Decision** and **Accept** set it with the category and cause.
-- **Category follows cause:** choosing a cause gives the call its category (also over another category: a call never has a category and a cause of another one), and choosing another category clears a cause that is not one of its causes.
-- **Order of the lists of a call:** first what its sources propose, then (for causes) the causes of its category, then every domain in catalog order, the causes of each domain under each of its categories (*RF · Coverage*, *RF · Interference*…).
-- **Domain:** chosen by hand or **Auto**: a cause without one takes that of its category, otherwise the first domain whose keywords appear in its name or keywords (*Auto · RAN*); a domain chosen by hand ignores the keywords. It gives the colour, groups the lists and gives the call its **Root Domain** (that of its category, else of its cause); a change of the catalog changes the Root Domain of its calls.
-
-> [!TIP]
-> Each value has **keywords**, separated by commas, that map the NetCheck and RadioLogs RCA values and the comments onto the catalog; `a+b` needs both words. A value that names a root cause takes the category of that cause (*DL interference problems* → Interference · DL interference; *DNS* → Server & Protocol · DNS); the keywords of the categories only count when no cause matches (*RRC layer* alone → Radio Signalling).
-
-- **Order** (↑ ↓): values are tried from top to bottom, so it sets the priority when several match.
-- **Add missing defaults** adds the default domains, categories and causes missing, keeping the existing ones with their keywords. **Default Catalog** leaves only the defaults, with their keywords and colours, and clears **Require a root category to close a call**; **Save** applies it (a value with the same name keeps its calls).
-- **Renaming** a value updates every call that uses it; a value used by a call cannot be removed.
-- **DT:** a value a [DT Analyzer RCA rule](#dt-analyzer-rca-rules) gives, enabled or not, shows **DT** in place of its remove button (hover it for the rules): it cannot be removed, nor a root category or cause renamed, until no rule gives it; such a domain can still be renamed.
-
-> [!WARNING]
-> **Require a root category to close a call** refuses closing a call without a root category, whether its status is chosen by hand or a change of its fields makes the rules close it.
-
-#### Suggestion rule
-
-The suggestion rule translates the **NetCheck RCA** of the CDR onto the catalog, and only it: the DT Analyzer RCA follows its own rules, the RadioLogs RCA is matched by name and keywords, and the decisions of the analysts never change. **NetCheck RCA Suggestion Rule** (named after the RCA of the provider), at the top of the catalog and in the Root Cause Analysis panel (while its source is NetCheck RCA), shows it to every user; admins and super-admins change:
-
-- the call fields that choose the domain, and those that choose the category and cause (Failure Classification, Category, Subcategory, Comment, Phase and Technology, Result, Test Name, Technology and Direction);
-- whether the category and cause are looked for only in the domain found (a cause the domain lacks is then looked for in the whole catalog: *RAN Problems · BLER Problems* → Radio Link Quality · High UL BLER);
-- whether the comments are read when the CDR leaves them unresolved, and whether they can choose the domain;
-- whether keywords match whole words or any part of the text (the RadioLogs RCA follows this choice too).
-
-**Default Rule**: a domain keyword in the Failure Classification chooses the domain (*RF Problems* → RF); category keywords in those fields, the Failure Category, Subcategory and Comment and the technology of the call choose the category; cause keywords in the Failure Category, Subcategory and Comment the cause (*DL interference problems* of an NR call → Interference · DL interference, 5G - NR); then the comments. The Failure Comment counts only when the Category and Subcategory give no category or cause, so its free text (a PCI or an RSRP it quotes) never outweighs them. *E2E Trace Required* is not a domain: its category (Packet Loss, Low Throughput, Coverage…) chooses the cause.
-
-The rule applies at once to the suggestions, the Root Cause Analysis and the recommendations, and never changes the root causes already set.
+The catalog the Root Category, Root Cause and Root Technology of each call are chosen from, with its suggestion rule: see [Root Cause Analysis → Root Cause Catalog](root-cause-analysis.md#root-cause-catalog).
 
 ### Root cause recommendation
 
-Every call gets a recommended Root Category, Root Cause and Root Technology, merged from its sources:
-
-| Source | Weight | What it reads |
-| --- | --- | --- |
-| **NetCheck RCA** | 3 | The Failure Classification, Category and Subcategory of the CDR, by the suggestion rule. |
-| **Previous decisions** | 3 | The Root Category and Cause the analysts chose for at least two other calls with the same NetCheck, RadioLogs RCA or DT Analyzer RCA values. |
-| **RadioLogs RCA** | 2 | The Suggested Category and Cause of its [RadioLogs RCA results](#ericsson-rca-results) (else Category A and Subcategory A), by name or keywords. |
-| **DT Analyzer RCA** | 2 | The Root Category and Cause the [DT Analyzer RCA](#dt-analyzer-rca) finds; its card shows the rule and evidence. A call only **Not identified** explains gets no proposal from it. |
-| **Comments** | 1 | The comments of the call, when the CDR leaves the root cause unresolved. |
-
-The category with most weight wins (NetCheck first when it ties with the previous decisions), then the best cause and technology among the sources that agree on it. The confidence is **high** when two or more sources agree; when the DT Analyzer RCA alone proposes it, its own [confidence](#confidence-and-shared-failures); **medium** when only NetCheck or the previous decisions propose it; **low** otherwise.
-
-> [!NOTE]
-> The recommendation shows in the table, the RCA tab and the Excel export. **Accept** (one call) or **Accept recommendations** (selected calls) sets it; the analysts can also use one source or any other value, and their choices teach the next recommendations.
+Every call gets a recommended Root Category, Root Cause and Root Technology merged from its sources: see [Root Cause Analysis → Root cause recommendation](root-cause-analysis.md#root-cause-recommendation).
 
 ### DT Analyzer RCA
 
-The **DT Analyzer RCA** finds the Root Category, Root Cause and root domain of every Non-Qualified call, test and Speech sample from the data of its CDR. It works in every workspace, whatever its CDR type and also when the provider brings an RCA of its own, and comes first wherever the RCA sources are listed: the [Root Cause Sources](#root-cause-sources) and [Root Cause Analysis](#root-cause-analysis) panels and filters, the RCA tab, the [recommendation](#root-cause-recommendation), the fields and the exports.
-
-It reads every call through the field profile of the CDR type of the workspace, and the network around it in the Network Inventory:
-
-| Values | What it reads |
-| --- | --- |
-| Call | Result, Test Name, Technology, Direction and Environment. |
-| Failure | The **failure description** (the Failure Classification, Category, Subcategory and Comment of the provider's RCA, its failure events and SCG failures); the **signalling events** alone (failure events and SCG failures, without the provider's RCA); Failure Phase, Technology and Side; the **technology at the failure** (the Failure Technology, else of the call or those it used); the **RSRP** and **SINR at the failure** (of NR when it failed in NR alone, else of LTE, the anchor), from the most precise source: the Layer3 Log at the failure, else the RadioLogs RCA before it, else the CDR average. |
-| Failed side and other side | **UE A** calls (MO, Mobile Originated), **UE B** is called (MT, Mobile Terminated). The **failed side** is the one the Failure Side of the CDR names (MO = A, MT = B), else the failure description when it names MO or MT alone. For it and the **other side**: the LTE and NR PCell RSRP and SINR, UE Tx Power and how far the strongest LTE and NR neighbour was above the PCell (below when negative), from its Layer3 Log at the failure, else its RadioLogs RCA (for the neighbour, the highest of both: the log measures the channel of the PCell, the RadioLogs RCA other frequencies too). The RSRP and SINR at the failure are then those of the failed side when measured, else the worst of both. Without a known failed side, it stands for the worst of both sides (or the device of a Data test) and the other side has no values. |
-| LTE and NR radio | Average and minimum RSRP, RSRQ, average and minimum SINR, maximum transmit power and BLER of the A side of a call or the playing side of a Speech sample; RSRP and SINR of its B side; the **DL resource blocks used** by a Data test (the average share of its primary LTE or NR carrier, from its bandwidth); and the **radio measured** (LTE, NR or both, when the CDR has their RSRP or SINR). |
-| Mobility | The technologies used and their timeline, the handovers and their types, and the **ping-pong handovers** (back to a cell right after leaving it, A → B → A, a cell repeated in a row counted once). |
-| Network Inventory | The **serving site distance** (from where the call ended to the site of its last cell), the **ISD** of that site and that distance in ISDs, the **nearest site distance** of the serving networks and that in its own ISDs, the **PCI collisions around** (cells within 2 km with the PCI and channel of a cell of the call) and the **cells out of service on its sites** (locked, halted or disabled); see [The network around the call](#the-network-around-the-call). |
-| Layer3 Logs | For a call with a session in the [Layer3 Logs](workspace-management.md#layer3-logs) (by `JOIN_ID`, both UEs of a voice call), worked out once when the log is imported: the LTE and NR PCell RSRP and SINR in its last 5 seconds (**at the failure**) and their minimum, the RAN Configuration at the failure; in its last 10 seconds its RRC re-establishments, SCG failures, handover attempts, inter-RAT moves (IRAT, redirections) and RRC releases, LTE and NR BLER, UE Tx Power samples reaching 22 dBm, how far a neighbour of the serving channel rose above the serving cell (and for how many seconds by 3 dB or more); the rejects of its signalling, its worst **SIP error** (from 400, leaving out 401, 407, 487 and 489 of a normal call or registration), the records without measurements and the **signalling before the failure** (events and L3 messages of its last 10 seconds). The counts of the two UEs add up and the worst radio is kept; each UE's radio is also kept for the failed side and the evidence. |
-| RadioLogs RCA | For a call with [RadioLogs RCA results](#ericsson-rca-results) (by `JOIN_ID`): the LTE and NR PCell RSRP and SINR, the UE Tx Power and how far a stronger neighbour was above the PCell (*RSRP diff*) it measured before the failure, read from its evidence (*LTE PCell RSRP=-82.8 dBm, SINR=5.24, TxPower=-13.0*); with both sides, the worst (lowest RSRP and SINR, highest power and neighbour), each side also kept for the failed side and the evidence. |
-| KPIs | Throughput (Mbit/s), service access time (s), DNS time (ms) and success (%), TCP round-trip time (ms), packet loss (%), latency (ms), call setup time (s), duration (s), speech quality (MOS), RTP packet loss (%) and jitter (ms). |
-| Tests around | The other operators tested at the same moment and place, how many failed too and whether the failure is **shared**, and the tests of the operator at the same place at other times with their median LTE RSRP and SINR; see [Confidence and shared failures](#confidence-and-shared-failures). |
-
-The calls are calculated when indexed, and again when its rules, the [Root Cause Catalog](#root-cause-catalog), the Network Inventory or the [Serving Networks](workspace-config.md#serving-networks) change; importing or deleting RadioLogs RCA results calculates their calls again, and a log imported, processed again or deleted those of its campaign.
-
-The **evidence** of each call has a line per subject, so the values of each source never mix:
-
-| Line | What it says |
-| --- | --- |
-| The rule | The values that met the rule (*LTE RSRP (average) −118.4 dBm (< −110 dBm)*); an RSRP or SINR at the failure names its technology and source (*RSRP at the failure (LTE, RadioLogs RCA, before the failure) −112 dBm (< −105 dBm)*), a failure description only the word it contains. |
-| Provider description | When the rule read it: the provider's Failure Classification, Category, Subcategory and Comment and the failure events, without the averages of its comment. |
-| Radio | The radio before the failure of each source, a line each, the most precise first: the Layer3 Log at the failure (*Radio (Layer3 Log, at the failure): LTE PCell RSRP −82.79 dBm, SINR 5.24 dB · NR PCell RSRP −74.2 dBm, SINR 6.6 dB, UE Tx Power (maximum) −10 dBm*), else the RadioLogs RCA (*Radio (RadioLogs RCA, before the failure): …*). With both sides measured, or a known failed side, each side apart and the failed one marked (*A (failed side): LTE PCell RSRP −108.5 dBm; neighbour 15.5 dB above the PCell \| B: NR PCell RSRP −105.8 dBm, SINR −0.8 dB*). |
-| Call average | The averages of the whole call: those of the provider's failure comment, each technology apart (*ENDC-5G mean RSRP −71.54 dBm, mean SINR 6.77 dB (RSRP ≤ −115 dBm in 0 %, SINR ≤ 0 dB in 12 % of the samples)*), else the CDR's LTE and NR averages. |
-| Network and logs | The sites around the call and what the Layer3 Logs show before the failure (*Layer3 Logs: 5G EN-DC - SCG Failure NR SCG 2.1 s before the end on PCI 997*), when the rule read them (the logs also when it read the radio of the sides). |
-| Tests around | Always, when there are tests around: *Tests around: 2 of 3 other operators failed too within 2 min and 500 m (shared failure) · 6 tests of the operator within 300 m at other times: LTE RSRP median −114 dBm, LTE SINR median 3 dB*. |
-| Confidence | Always last: the [confidence](#confidence-and-shared-failures) and why (*Confidence: High, the radio confirms it: the other operators failed there too; a weak place (LTE RSRP median −114 dBm at other times).*). |
-
-In the RCA tab, the evidence of the DT Analyzer RCA and of the RadioLogs RCA shows a bullet per subject and each side (**UE A**, the caller, MO; **UE B**, the called side, MT) in an indented block, the failed one marked **Failed side**.
-
-**The radio of the sides** (rules 17–38): on the failed side, then on the other side of a voice call, they tell apart weak coverage, a stronger neighbour not handed over to, a weak signal limited by noise, no dominant cell, downlink interference and the UE at high power (uplink coverage or interference). They come after the rejects of the network, a UE attached to a foreign network and the network around the call. The core, identity, IMS, paging, authentication and radio link failure causes the provider reports come after every radio rule and the coverage and interference the provider reports: a poor radio at the failure brings those about more often than they cause it (the analysts mostly chose Coverage or Interference for them), and the setup of a voice call needs both sides (the QCI1 bearer of the caller waits for the answer of the called side), so a poor radio on the other side explains the failure reported on the failed side. The evidence then also gives the provider's description.
-
-> [!NOTE]
-> The averages of the whole call and the radio the logs measured before the failure can differ by several dB: they cover different periods, and the provider's comment may give the NR leg of an EN-DC call while the RadioLogs RCA gives the LTE PCell.
-
-#### Presentation
-
-The DT Analyzer RCA is also a presentation, **DT Analyzer RCA**: its architecture (from the CDR to the Selected Cause), what it reads, how its rules decide, the lack of resources, the network around the call, handovers and service, the result and evidence of each call and how to change the rules. Select it to open it in the slide viewer, play it full screen or download its PowerPoint; it is also in [Product Presentations](presentations.md).
-
-```presentations
-dt-analyzer-rca
-```
-
-#### The network around the call
-
-With a Network Inventory of the networks that serve the operator of the call ([Serving Networks](workspace-config.md#serving-networks)), the DT Analyzer RCA finds, as the [Map of the call](#map-of-the-call) does, the inventory cell of each cell of its trace (its own network first, nearest to where it served the call) and the site of the cell where it ended.
-
-**Inter-site distance (ISD):** a city site serves a few hundred metres, a rural or road site several kilometres, so distances are compared with the ISD of the site: the mean distance to its 3 nearest sites in service of the same network, from the positions of the newest snapshot of the Network Inventory. It needs neither neighbour lists (the inventories lack them) nor Timing Advance (the CDRs lack it). A site without other sites of its network within 40 km has no ISD, so no rule reads its distance. For example, the urban sites of a UK network are about 1 km apart and the rural ones about 3.4 km.
-
-- **Overshooting:** the serving site is at least **twice its ISD** (and 1 km) from where the call ended: with weak coverage (RSRP below −105 dBm) it is **Coverage · Served from a far site**, else with interference (SINR below 3 dB) **Interference · Overshooting**. The evidence names the serving site and the nearest one, a hint of a missing neighbour.
-- **Coverage hole:** the nearest serving site in service is at least **1.5 times its own ISD** away, with weak coverage (RSRP below −110 dBm) or no radio measured: no cell covers the place.
-- **PCI collision:** a cell within 2 km has the technology, PCI and channel of a cell of the call, with interference.
-- **Cells out of service:** cells of the sites of the call are locked, halted or disabled in the inventory, with weak coverage or interference.
-
-#### Confidence and shared failures
-
-The DT Analyzer RCA looks at the **tests around** each call, read from the located tests of the CDRs that hold the latest version of their calls (only data of the CDRs, no third-party RCA):
-
-- **The same moment:** the tests of the other operators in the same campaign, NR Mode and CDR type within **2 minutes** and **500 m** of the call (the same car). When at least **half** of those operators failed too, the failure is **shared**: a hole every operator has, not a problem of the operator alone.
-- **The place at other times:** the tests of the same operator within **300 m**, any campaign, except those of its own campaign within 2 minutes of the call. From **5 tests**, their median LTE RSRP tells a **weak place** (below −110 dBm) and their median LTE SINR an **interfered place** (below 0 dB).
-
-Every result then has a **confidence**, how far the data confirms it:
-
-| Confidence | When |
-| --- | --- |
-| **High** | A **Coverage** root category that the other operators failed at too, at a weak place, or with a SINR below 0 dB at the failure or at the place; an **Interference** one with a SINR below 0 dB at the failure or at the place. |
-| **Medium** | A Coverage or Interference root category nothing in the radio of the call or around it confirms, or another root category that measurements of the call decided (a number condition of its rule held). |
-| **Low** | Another root category that only descriptions decided (the provider's description, the events or the technologies), or a call no rule explains (**Not identified**). |
-| **Learned** | The root cause comes from the analysts ([Learn from the decisions of the analysts](#dt-analyzer-rca-rules)). |
-
-- **Where:** **DT Analyzer RCA Confidence** and **Shared Failure** are fields of the RCA section (filters, columns, the call panel and the Excel export); a shared failure also shows in the header of the call, beside its service and result, as a yellow **⚠ Shared failure · 2/3** label (2 of the 3 other operators tested there failed too; its tooltip says so); the card of the DT Analyzer RCA in the RCA tab shows its confidence and a **Shared failure** label; the last lines of the evidence say why.
-- **Why it matters:** on the UK calls the analysts decided, the Coverage and Interference results the radio confirms matched their choice about 7 times in 10, those nothing confirms about 4 in 10. A shared failure does not lose ground against the other operators: it helps to [prioritize](#nq-prioritization).
-- **Rules:** the tests around are also values the [rules](#dt-analyzer-rca-rules) can read (**Tests around** group); no default rule reads them.
-
-#### Lack of resources
-
-The DT Analyzer RCA finds a lack of resources in three ways:
-
-- **What the provider reports:** insufficient resources of the core (a PDU Session Establishment Reject with the 5GSM cause *Insufficient resources*) or a congestion reject (a CM Service Reject for congestion) give **Session & Mobility Management · Insufficient resources**, before such a reject is taken for an authentication one. Only the provider's RCA tells these causes: the CDR has no NAS cause of its own.
-- **The signalling of the CDR itself:** an access the network rejected (*RRCConnectionReject*, *RRCReject* or *Immediate Assignment Reject* in its failure events), or an RRC Connection Reject the provider reports, gives **Capacity · Access rejected (no resources)**.
-- **The resource blocks of a Data test:** a Cutoff test with its radio measured and good (no radio rule took it) whose primary carrier gave it less than **25 %** of its resource blocks on average gives **Capacity · Cell overload**. A completed test usually gets about two thirds. A server or TCP connection sending little also leaves resource blocks unused, so these rules come after those of the protocols and servers.
-
-#### DT Analyzer RCA Rules
-
-**DT Analyzer RCA Rules** shows the rules to every user; admins and super-admins change them.
-
-- **How they apply:** tried from top to bottom, the first enabled rule of the service of the call (Voice, Speech, Data, or every service when none is checked) whose conditions hold — all of them, or any — gives its Root Category and Root Cause from the catalog, with their domain and the [evidence](#dt-analyzer-rca). A rule without conditions takes every call of its services that reaches it; a disabled rule is skipped. Each rule shows the NQ calls it explains.
-- **Conditions:** a number compared (<, ≤, >, ≥, =, ≠) with a value in the unit shown; a text that contains, or does not contain, one of its words, separated by commas (`a+b` needs both); any value empty or not empty.
-- **Default rules:** the same in every workspace, listed in [Default rules](#default-rules); **Default Rules** fills the dialog with them and **Save** applies them.
-- **Saving** calculates every call again at once (while the CDRs are being indexed, when the indexing ends). The rules travel with the NQ Calls Configuration (export, import, transfers and backups). The values they give stay in the [Root Cause Catalog](#root-cause-catalog).
-
-> [!WARNING]
-> **The order of the rules matters.** A rule only takes the calls the rules above it leave, so a broad rule high in the list hides the rules below it.
-
-**Learn from the decisions of the analysts**, at the top of the dialog and off by default, lets the DT Analyzer RCA learn from the Root Category and Root Cause the analysts choose.
-
-- **Pattern:** calls explained by the same rule, of the same service, whose failure the provider describes the same way (Failure Classification, Category and Subcategory).
-- **What it learns:** a call takes the Root Category and Cause the analysts gave most other calls of its pattern when at least 2 of them, and more than half of those decided, agree (its own decision never counts); also for the calls the rules leave Not identified. The other calls keep what their rule gives.
-- **Shown:** the evidence says what was learned and from how many calls (*Learned from the analysts: 3 of the 3 other calls of the rule “Voice failure with good radio”…*), the card of the source says **Learned from the analysts**, and the dialog counts the calls that learned.
-- **When:** after each new decision of the analysts and each indexing (also **Reindex**); turning it off gives every call the root cause of its rule again. The setting travels with the rules.
-
-#### Default rules
-
-The default rules of the DT Analyzer RCA, in the order they are tried. *All* rules take every service. A text condition holds when the text contains one of its words (`a+b` needs both). *In NR alone* means the technology at the failure is NR without LTE (an SA call); *in 2G or 3G alone*, without LTE nor NR. The domain of each category is in the [Root Cause Catalog](#root-cause-catalog).
-
-> [!NOTE]
-> **Good radio** means that the radio was measured and no radio rule took the call: without radio values neither the Cutoff tests nor the Voice failures with good radio are given a cause.
-
-| # | Rule | Services | When | Root Category · Root Cause (Root Technology) |
-| --- | --- | --- | --- | --- |
-| | **What the provider reports of the device and a foreign network, and the lack of resources** | | | |
-| 1 | Device or test setup | All | Failure description contains `modem`, `device`, `test setup`, `ue crash`, `at command`, `script error`, `battery` | Device & Test Setup · Device or test setup |
-| 2 | No measurements in the drivetest log | All | Records without measurements (log) ≥ 1 and LTE RSRP at the failure (log) is empty and NR RSRP at the failure (log) is empty | Device & Test Setup · No measurements in the log |
-| 3 | Insufficient resources of the core | All | Failure description contains `insufficient resources`, `service reject+congestion` | Session & Mobility Management · Insufficient resources |
-| 4 | Access rejected by the network | All | Signalling events contains `rrcconnectionreject`, `rrcreject`, `immediate assignment reject` or Failure description contains `rrc connection reject` or Signalling before the failure (log) contains `rrcconnectionreject`, `rrcreject` | Capacity · Access rejected (no resources) |
-| 5 | Attached to a foreign network | All | Failure description contains `wrong network`, `wrong plmn`, `foreign plmn`, `foreign network`, `mcc/mnc from` | Interference · DL interference |
-| | **The network around the call (Network Inventory)** | | | |
-| 6 | Cells out of service on its sites | All | Cells out of service on its sites ≥ 1 and RSRP at the failure < −105 dBm | Network Operations · Cell/Site Outage |
-| 7 | Cells out of service on its sites with interference | All | Cells out of service on its sites ≥ 1 and SINR at the failure < 3 dB | Network Operations · Cell/Site Outage |
-| 8 | NR coverage hole | All | Nearest site distance / its ISD ≥ 1.5 × and NR RSRP (average) < −110 dBm, in NR alone | Coverage · Large distance to the nearest site (5G - NR) |
-| 9 | Coverage hole | All | Nearest site distance / its ISD ≥ 1.5 × and LTE RSRP (average) < −110 dBm | Coverage · Large distance to the nearest site (4G - LTE) |
-| 10 | Coverage hole without service | All | Nearest site distance / its ISD ≥ 1.5 × and Radio measured is empty | Coverage · Coverage hole (no service) |
-| 11 | NR overshooting | All | Serving site distance / its ISD ≥ 2 × and Serving site distance ≥ 1 km and NR SINR (average) < 3 dB and NR RSRP (average) ≥ −105 dBm, in NR alone | Interference · Overshooting or excessive cell overlap (5G - NR) |
-| 12 | Overshooting | All | Serving site distance / its ISD ≥ 2 × and Serving site distance ≥ 1 km and LTE SINR (average) < 3 dB and LTE RSRP (average) ≥ −105 dBm | Interference · Overshooting or excessive cell overlap (4G - LTE) |
-| 13 | NR overshooting with weak coverage | All | Serving site distance / its ISD ≥ 2 × and Serving site distance ≥ 1 km and NR RSRP (average) < −105 dBm, in NR alone | Coverage · Served from a far site (overshooting) (5G - NR) |
-| 14 | Overshooting with weak coverage | All | Serving site distance / its ISD ≥ 2 × and Serving site distance ≥ 1 km and LTE RSRP (average) < −105 dBm | Coverage · Served from a far site (overshooting) (4G - LTE) |
-| 15 | NR PCI collision | All | PCI collisions around ≥ 1 and NR SINR (average) < 3 dB, in NR alone | Interference · PCI Collision/PCI MOD 3 Collision (5G - NR) |
-| 16 | PCI collision | All | PCI collisions around ≥ 1 and LTE SINR (average) < 3 dB | Interference · PCI Collision/PCI MOD 3 Collision (4G - LTE) |
-| | **The radio of the failed side, then of the other side of a voice call, at the failure (Layer3 Logs, else RadioLogs RCA)** | | | |
-| 17 | Weak LTE coverage on the failed side | All | LTE RSRP of the failed side < −110 dBm | Coverage · DL coverage (4G - LTE) |
-| 18 | Weak NR coverage on the failed side | All | NR RSRP of the failed side < −110 dBm | Coverage · DL coverage (5G - NR) |
-| 19 | Stronger LTE neighbour on the failed side | All | Strongest LTE neighbour above the PCell of the failed side ≥ 3 dB and LTE SINR of the failed side < 3 dB | Mobility · Missing or late handover (4G - LTE) |
-| 20 | Weak LTE signal with a low SINR on the failed side | All | LTE RSRP of the failed side < −105 dBm and LTE SINR of the failed side < 0 dB | Coverage · Weak signal with low SINR (4G - LTE) |
-| 21 | No dominant LTE cell on the failed side | All | LTE SINR of the failed side < 0 dB and Strongest LTE neighbour above the PCell of the failed side ≥ −3 dB and LTE RSRP of the failed side ≥ −105 dBm | Interference · Lack of dominant cell (4G - LTE) |
-| 22 | LTE interference on the failed side | All | LTE SINR of the failed side < 0 dB and LTE RSRP of the failed side ≥ −105 dBm | Interference · DL interference (4G - LTE) |
-| 23 | Stronger NR neighbour on the failed side | All | Strongest NR neighbour above the PCell of the failed side ≥ 3 dB and NR SINR of the failed side < 3 dB | Mobility · Missing or late handover (5G - NR) |
-| 24 | Weak NR signal with a low SINR on the failed side | All | NR RSRP of the failed side < −105 dBm and NR SINR of the failed side < 0 dB | Coverage · Weak signal with low SINR (5G - NR) |
-| 25 | No dominant NR cell on the failed side | All | NR SINR of the failed side < 0 dB and Strongest NR neighbour above the PCell of the failed side ≥ −3 dB and NR RSRP of the failed side ≥ −105 dBm | Interference · Lack of dominant cell (5G - NR) |
-| 26 | NR interference on the failed side | All | NR SINR of the failed side < 0 dB and NR RSRP of the failed side ≥ −105 dBm | Interference · DL interference (5G - NR) |
-| 27 | UE at high power with weak coverage on the failed side | All | UE Tx Power of the failed side ≥ 21 dBm and LTE RSRP of the failed side < −100 dBm | Coverage · UL coverage (UE at maximum power) (4G - LTE) |
-| 28 | UE at high power with good coverage on the failed side | All | UE Tx Power of the failed side ≥ 21 dBm and LTE RSRP of the failed side ≥ −95 dBm | Interference · UL interference (4G - LTE) |
-| 29 | Weak LTE coverage on the other side | Voice, Speech | LTE RSRP of the other side < −110 dBm | Coverage · DL coverage (4G - LTE) |
-| 30 | Weak NR coverage on the other side | Voice, Speech | NR RSRP of the other side < −110 dBm | Coverage · DL coverage (5G - NR) |
-| 31 | Stronger LTE neighbour on the other side | Voice, Speech | Strongest LTE neighbour above the PCell of the other side ≥ 3 dB and LTE SINR of the other side < 3 dB | Mobility · Missing or late handover (4G - LTE) |
-| 32 | Weak LTE signal with a low SINR on the other side | Voice, Speech | LTE RSRP of the other side < −105 dBm and LTE SINR of the other side < 0 dB | Coverage · Weak signal with low SINR (4G - LTE) |
-| 33 | No dominant LTE cell on the other side | Voice, Speech | LTE SINR of the other side < 0 dB and Strongest LTE neighbour above the PCell of the other side ≥ −3 dB and LTE RSRP of the other side ≥ −105 dBm | Interference · Lack of dominant cell (4G - LTE) |
-| 34 | LTE interference on the other side | Voice, Speech | LTE SINR of the other side < 0 dB and LTE RSRP of the other side ≥ −105 dBm | Interference · DL interference (4G - LTE) |
-| 35 | Stronger NR neighbour on the other side | Voice, Speech | Strongest NR neighbour above the PCell of the other side ≥ 3 dB and NR SINR of the other side < 3 dB | Mobility · Missing or late handover (5G - NR) |
-| 36 | Weak NR signal with a low SINR on the other side | Voice, Speech | NR RSRP of the other side < −105 dBm and NR SINR of the other side < 0 dB | Coverage · Weak signal with low SINR (5G - NR) |
-| 37 | No dominant NR cell on the other side | Voice, Speech | NR SINR of the other side < 0 dB and Strongest NR neighbour above the PCell of the other side ≥ −3 dB and NR RSRP of the other side ≥ −105 dBm | Interference · Lack of dominant cell (5G - NR) |
-| 38 | NR interference on the other side | Voice, Speech | NR SINR of the other side < 0 dB and NR RSRP of the other side ≥ −105 dBm | Interference · DL interference (5G - NR) |
-| | **What its Layer3 Logs show at the failure (calls with a log only)** | | | |
-| 39 | SCG failure with weak NR coverage (drivetest log) | All | SCG failures before the failure (log) ≥ 1 and NR RSRP at the failure (log) < −110 dBm | Coverage · DL coverage (5G - NR) |
-| 40 | Re-establishment with weak LTE coverage (drivetest log) | All | RRC re-establishments before the failure (log) ≥ 1 and LTE RSRP at the failure (log) < −110 dBm | Coverage · DL coverage (4G - LTE) |
-| 41 | Stronger neighbour without a handover (drivetest log) | All | Neighbour of the serving channel above the serving cell (log) ≥ 6 dB and Seconds a neighbour was 3 dB above the serving cell (log) ≥ 3 s and Handovers before the failure (log) = 0 | Mobility · Missing or late handover (4G - LTE) |
-| 42 | Weak LTE coverage at the failure (drivetest log) | All | LTE RSRP at the failure (log) < −115 dBm | Coverage · DL coverage (4G - LTE) |
-| 43 | Weak NR coverage at the failure (drivetest log) | All | NR RSRP at the failure (log) < −115 dBm and RAN Configuration at the failure (log) contains `5g sa` | Coverage · DL coverage (5G - NR) |
-| 44 | UE at maximum power before the failure (drivetest log) | All | UE Tx Power from 22 dBm before the failure (log) ≥ 50 % and LTE RSRP at the failure (log) < −100 dBm | Coverage · UL coverage (UE at maximum power) (4G - LTE) |
-| 45 | LTE interference at the failure (drivetest log) | All | LTE SINR at the failure (log) < −3 dB and LTE RSRP at the failure (log) ≥ −105 dBm | Interference · DL interference (4G - LTE) |
-| 46 | NR interference at the failure (drivetest log) | All | NR SINR at the failure (log) < −3 dB and NR RSRP at the failure (log) ≥ −105 dBm and RAN Configuration at the failure (log) contains `5g` | Interference · DL interference (5G - NR) |
-| 47 | SCG failure before the failure (drivetest log) | All | SCG failures before the failure (log) ≥ 1 | Mobility · SCG failure (5G - NR) |
-| 48 | RRC re-establishment before the failure (drivetest log) | All | RRC re-establishments before the failure (log) ≥ 1 | Radio Signalling · Radio link failure |
-| 49 | High LTE BLER before the failure (drivetest log) | All | LTE BLER before the failure (log) > 30 % | Radio Link Quality · High DL BLER (4G - LTE) |
-| 50 | High NR BLER before the failure (drivetest log) | All | NR BLER before the failure (log) > 30 % | Radio Link Quality · High DL BLER (5G - NR) |
-| | **The radio of the call** | | | |
-| 51 | Poor LTE coverage | All | LTE RSRP (average) < −110 dBm | Coverage · DL coverage (4G - LTE) |
-| 52 | Poor NR coverage | All | NR RSRP (average) < −110 dBm and NR SINR (average) ≥ 0 dB | Coverage · DL coverage (5G - NR) |
-| 53 | LTE uplink at maximum power | All | LTE transmit power (maximum) ≥ 23 dBm and LTE RSRP (average) < −100 dBm and LTE SINR (average) ≥ 0 dB | Coverage · UL coverage (UE at maximum power) (4G - LTE) |
-| 54 | LTE downlink interference | All | LTE SINR (average) < 0 dB | Interference · DL interference (4G - LTE) |
-| 55 | NR downlink interference | All | NR SINR (average) < 0 dB | Interference · DL interference (5G - NR) |
-| 56 | No dominant LTE cell | All | LTE RSRQ (average) < −15 dB | Interference · Lack of dominant cell (4G - LTE) |
-| 57 | Poor LTE coverage of the B side | Voice, Speech | B side LTE RSRP (average) < −110 dBm | Coverage · DL coverage (4G - LTE) |
-| 58 | Poor NR coverage of the B side | Voice, Speech | B side NR RSRP (average) < −110 dBm | Coverage · DL coverage (5G - NR) |
-| 59 | LTE interference on the B side | Voice, Speech | B side LTE SINR (average) < 0 dB | Interference · DL interference (4G - LTE) |
-| 60 | No service (PLMN lost) | All | Failure description contains `no service`, `noservice`, `plmn lost`, `plmn cellsearch` | Coverage · Coverage hole (no service) |
-| 61 | Fallback to 2G or 3G | All | Technologies used contains `gsm`, `umts`, `wcdma`, `hspa`, `2g`, `3g` | Mobility · Inter-RAT transition |
-| 62 | High LTE BLER | All | LTE BLER > 20 % and LTE SINR (average) < 3 dB | Radio Link Quality · High DL BLER (4G - LTE) |
-| 63 | High NR BLER | All | NR BLER > 20 % and NR SINR (average) < 3 dB | Radio Link Quality · High DL BLER (5G - NR) |
-| | **Its handovers** | | | |
-| 64 | NR ping-pong handovers | All | Ping-pong handovers ≥ 1, in NR alone | Mobility · Ping-pong handover (5G - NR) |
-| 65 | Ping-pong handovers | All | Ping-pong handovers ≥ 1 | Mobility · Ping-pong handover (4G - LTE) |
-| 66 | NR handover failure | All | Failure description contains `handover` and Failure Technology contains `5g`, `nr` | Mobility · Handover failure (5G - NR) |
-| 67 | Handover failure | All | Failure description contains `handover` or Signalling before the failure (log) contains `handover failure` | Mobility · Handover failure (4G - LTE) |
-| 68 | Inter-RAT transition | All | Failure description contains `inter-rat`, `irat`, `redirection`, `4g -> 5g`, `5g -> 4g` or Inter-RAT moves before the failure (log) ≥ 1 | Mobility · Inter-RAT transition |
-| | **The coverage and interference the provider reports** | | | |
-| 69 | NR coverage reported by the provider | All | Failure description contains `coverage`, `plmn lost`, `no service`, `out of service`, in NR alone | Coverage · DL coverage |
-| 70 | 2G or 3G coverage reported by the provider | All | Failure description contains `coverage`, `plmn lost`, `no service`, `out of service`, in 2G or 3G alone | Coverage · DL coverage |
-| 71 | Coverage reported by the provider | All | Failure description contains `coverage`, `plmn lost`, `no service`, `out of service` | Coverage · DL coverage |
-| 72 | NR uplink interference reported by the provider | All | Failure description contains `ul interference`, `uplink interference`, in NR alone | Interference · UL interference |
-| 73 | Uplink interference reported by the provider | All | Failure description contains `ul interference`, `uplink interference` | Interference · UL interference |
-| 74 | NR interference reported by the provider | All | Failure description contains `interference`, in NR alone | Interference · DL interference |
-| 75 | 2G or 3G interference reported by the provider | All | Failure description contains `interference`, in 2G or 3G alone | Interference · DL interference |
-| 76 | Interference reported by the provider | All | Failure description contains `interference` | Interference · DL interference |
-| | **The causes the provider reports that a poor radio can also bring about (core, identity, IMS, paging, authentication, radio link)** | | | |
-| 77 | Tracking area update | All | Failure description contains `tracking area update` or Signalling before the failure (log) contains `tracking area update reject` | Session & Mobility Management · TAU reject |
-| 78 | Subscriber identity | All | Failure description contains `imsi`, `ue identity cannot be derived` | Registration & Authentication · Subscriber identity (IMSI) |
-| 79 | Bearer deactivated by the network | All | Failure description contains `bearer deactivation`, `deregistered`, `detach request` | Session & Mobility Management · EPS bearer deactivation |
-| 80 | No QCI1 bearer for the call | Voice, Speech | Failure description contains `qci1`, `qci 1` | Voice Core (IMS) · No QCI1 established |
-| 81 | VoLTE or IMS core | Voice, Speech | Failure description contains `volte core`, `ims core`, `ims registration`, `sip`, `server internal error` or SIP error (log) ≥ 400 | Voice Core (IMS) · VoLTE core |
-| 82 | EPS fallback | Voice, Speech | Failure description contains `epsfb`, `eps fallback` | Fallback & Legacy · EPS fallback failure |
-| 83 | Paging | All | Failure description contains `paging` | Radio Signalling · Paging |
-| 84 | Session in GSM | All | Failure description contains `session in gsm` | Fallback & Legacy · WhatsApp session in GSM |
-| 85 | Authentication or registration rejected | All | Failure description contains `authentication`, `authorization`, `registration reject`, `attach reject`, `pdu session establishment reject` or Signalling before the failure (log) contains `authentication reject`, `registration reject`, `attach reject`, `pdu session establishment reject` | Registration & Authentication · Authentication/Authorization |
-| 86 | Radio link failure | All | Failure description contains `radio link failure`, `t310`, `reestablishment`, `random access`, `rach`, `scg failure`, `scgfailure` or Signalling before the failure (log) contains `radio link failure`, `rlf` | Radio Signalling · Radio link failure |
-| | **The service, once the radio is not the cause** | | | |
-| 87 | DNS | Data | Failure description contains `dns` or DNS success < 100 % or DNS time > 1000 ms | Server & Protocol · DNS |
-| 88 | HTTP or server error | Data | Failure description contains `http`, `server error`, `200 ok` | Server & Protocol · HTTP |
-| 89 | TCP connection | Data | Failure description contains `tcp`, `handshake` or TCP round-trip time > 1000 ms | Server & Protocol · TCP connection errors |
-| 90 | No downlink packets | Data | Failure description contains `no dl packets` | Data Transport · No DL packets |
-| 91 | Packet loss | Data | Failure description contains `packet loss`, `no answer to ping`, `retransmission`, `no answer to hello` or Packet loss > 5 % | Data Transport · Packet loss |
-| 92 | High latency | Data | Failure description contains `latency` or Latency (round-trip time) > 150 ms | Data Transport · Latency |
-| 93 | Data transfer timeout | Data | Failure description contains `timeout` | Data Transport · Data transfer timeout |
-| 94 | NR cell short of resource blocks | Data | Result contains `cutoff` and Radio measured is not empty and NR DL resource blocks used < 25 % | Capacity · Cell overload |
-| 95 | Cell short of resource blocks | Data | Result contains `cutoff` and Radio measured is not empty and LTE DL resource blocks used < 25 % | Capacity · Cell overload |
-| 96 | Low throughput reported by the provider | Data | Failure description contains `low throughput` | Capacity · Low throughput |
-| 97 | Low throughput with good radio | Data | Result contains `cutoff` and Radio measured is not empty | Capacity · Low throughput |
-| 98 | RTP packet loss | Speech | RTP packet loss > 5 % | Data Transport · Packet loss |
-| 99 | Voice failure with good radio | Voice, Speech | Radio measured is not empty | End-to-End · Potential E2E Issue |
-| 100 | End-to-end trace required | All | Failure description contains `e2e` | End-to-End · E2E trace required |
-| | **The calls none of them explains** | | | |
-| 101 | Not identified | All | Every call that reaches it | Indeterminate · Unclear |
+The **DT Analyzer RCA** finds the root cause of every call from the data of its CDR; **DT Analyzer RCA Rules** changes its rules. See [DT Analyzer RCA](dt-analyzer-rca.md).
 
 ### Map Levels
 
@@ -1312,32 +1001,7 @@ The Map Levels travel with [NQ Calls Configuration](#nq-calls-configuration) and
 
 ### RadioLogs RCA results
 
-The [RadioLogs RCA](radiologs-rca.md) pipeline of the workspace imports its results by itself, day by day (see [Where the results show](radiologs-rca.md#where-the-results-show)). **Import RadioLogs RCA Results** (admins and super-admins) imports the results of the RadioLogs RCA: a CSV (comma, semicolon or tab separated) or Excel file with one row per call:
-
-| Column | Content |
-| --- | --- |
-| `JOIN_ID` | The NetCheck identity of the call (required; any case). |
-| `Auto_RCA_Category_A`, `Auto_RCA_Subcategory_A` | Root cause category and subcategory of the A side. |
-| `Auto_RCA_Category_B`, `Auto_RCA_Subcategory_B` | The same for the B side. |
-| `RCA_Category`, `RCA_Subcategory` | The first category and subcategory, before its final checks (**RadioLogs RCA Initial Category** and **Initial Subcategory**). |
-| `RCA_Suggested_Category`, `RCA_Suggested_Cause` | The root category and cause it suggests. |
-| `RCA_Evidence` | Why it chose them (**RadioLogs RCA Evidence**). |
-
-- **Columns** are matched ignoring case, spaces and underscores, with the separator of the header row; at least one RCA column is needed, and any other column (a confidence, the cell measurements…, up to 80) is kept and shown with the call.
-- **`RCA_Summary.csv`** of the Auto RCA output is read as it is: `JoinID` identifies the call, `Final_RCA_Category` and `Final_RCA_Subcategory` are the suggested category and cause, `RCA_Category` and `RCA_Subcategory` the Initial ones (and suggest when a row has no final values), `RCA_Evidence` the evidence, and `UE` puts the rows of the A and B sides in the fields of each side.
-- **Several rows of one `JOIN_ID`** are combined: a row without a result (no category, or *UNKNOWN* without measurements of the session) is left out when its side has another; the suggestion is the first that names a cause (the A side first; *Other …* or *UNKNOWN* only when none does); the evidence and other columns keep each row's value, labelled with its side (or its number and category).
-
-#### Import the results
-
-1. Open **NQ Analysis Configuration → Import RadioLogs RCA Results**. **Download Template** gives an empty file with these columns and an example row.
-2. **Choose File**. The preview tells how many results match a call, the columns found, the rows without a `JOIN_ID`, the `JOIN_IDs` with several rows and the categories and causes no Root Category or Root Cause of the [Root Cause Catalog](#root-cause-catalog) matches by name or keywords, with the domain proposed (*Other* results of a technology in RAN, *UNKNOWN* without a domain).
-3. Keep **Add them to the Root Cause Catalog with the results** (on by default) so the recommendation can use them.
-4. Press **Import**. A new file adds its results and replaces those of the same `JOIN_ID`; results whose `JOIN_ID` is not indexed yet apply as soon as it is.
-
-The dialog lists the imported files with their results, date and user.
-
-> [!WARNING]
-> **Replace the previous results** forgets every result imported before, and **Delete every result** removes them all: the calls lose their RadioLogs RCA values and recommendations, and keep their selected root cause.
+The [RadioLogs RCA](radiologs-rca.md) pipeline of the workspace imports its results by itself; **Import RadioLogs RCA Results** imports a file of results by hand: see [RadioLogs RCA → Import results by hand](radiologs-rca.md#import-results-by-hand).
 
 ### Previous NQ Analyses
 
@@ -1451,8 +1115,8 @@ The module stores its data in the workspace database, visible in [Super Admin �
 | NQ Team Members | The users of each team. |
 | NQ Root Catalog | The domains, root categories and causes with their domains, the category of each cause, colours and keywords. |
 | NQ RCA Results | The imported RadioLogs RCA results, by `JOIN_ID`, with file, date and user. |
-| NQ DT Analyzer RCA Results | The [DT Analyzer RCA](#dt-analyzer-rca) of every indexed call, test and Speech sample: rule, root domain, Root Category, Root Cause and evidence (calculated again automatically). |
-| NQ DT Analyzer RCA Learned | While the DT Analyzer RCA [learns from the analysts](#dt-analyzer-rca-rules), the root cause each row learned, with its evidence and the calls it learned from (calculated again automatically). |
+| NQ DT Analyzer RCA Results | The [DT Analyzer RCA](dt-analyzer-rca.md) of every indexed call, test and Speech sample: rule, root domain, Root Category, Root Cause and evidence (calculated again automatically). |
+| NQ DT Analyzer RCA Learned | While the DT Analyzer RCA [learns from the analysts](dt-analyzer-rca.md#dt-analyzer-rca-rules), the root cause each row learned, with its evidence and the calls it learned from (calculated again automatically). |
 | NQ User Table Layouts | The [table layout](#table-layouts) of each user (columns, Excel, column order) and whether they see it or the workspace layout. |
 | NQ Call Priority | The [NQ Prioritization](#nq-prioritization) of each call: points lost with their KPIs and level, place, repetitions and campaigns, hotspot, drive (the car or file of its CDR), time-window issue and cluster, whether its failure is in a time-window issue, whether its campaign has its Final CDR scored, Expected Gain, prioritization, step or rule, queue, priority and the priority filled (calculated again automatically). |
 | NQ Priority Campaigns | Each campaign and NR Mode of the calls, whether it could be scored (and why not), its methodology, calls and points lost. |
@@ -1482,7 +1146,7 @@ Workspaces, packages and files of earlier versions are completed once, when the 
 - **Call identity:** the follow-up of the indexed calls moves to their `JOIN_ID` identities, each Speech sample's staying with that sample. Packages exported before then use the former identities.
 - **First Analysis Center:** the follow-up is kept and completed: analysis fields join the default catalog (a field named as a default field keeps its values and takes its section and place), root domains and causes become the catalog with the default categories, untouched first default statuses and teams are replaced (Under Investigation → Under Analysis, Pending Information → Open, Resolved and Not Applicable → Closed), statuses chosen before are kept by hand (only Open and the calls not followed up follow the rules), and the default Status Rules are added. Packages of the first version (domains and causes only) are imported into the new catalog.
 - **Layout of the Analysis Center:** Failure Details (formerly Failure Event) red, Implementation and Planning green, the Last Cell ID and Failure Comment fields, Serving Cell when Failure proposing the last cell, the Analysis fields in the order of the call panel; the Findings after the Description.
-- **Fields added after the field they follow:** the RadioLogs RCA Auto RCA fields (Initial Category and Initial Subcategory before Suggested Category, Evidence after Suggested Cause), the NetCheck RCA fields moved before them (descriptions naming the RCA script renamed); the [Previous NQ Analyses](#previous-nq-analyses) fields (Initial Root Category and Cause before Selected Root Category, Priority after NQ Call Status, Analyst, Reviewer and Unique ID after Analyst, Polygon Area and Description before Findings, Implementation Team after Implementation Status, Planned FY after Planned Date); Vendor 2 when Failure after Vendor when Failure, which becomes Vendor 1 when Failure; the [NQ Prioritization](#nq-prioritization) fields after the Priority (Prioritization, Scoring Points Lost and Repeated Issue as columns), the **Prioritization Queue** and **Expected Gain** after the Prioritization Rule; the [DT Analyzer RCA](#dt-analyzer-rca) fields (Root Domain, Root Category, Root Cause, Rule, Evidence), moved before those of the NetCheck RCA once, with its default rules, the 8 Root Categories of its causes (those the catalog lacks, each default cause without a category mapped to its own), and the CDRs indexed again in the background.
+- **Fields added after the field they follow:** the RadioLogs RCA Auto RCA fields (Initial Category and Initial Subcategory before Suggested Category, Evidence after Suggested Cause), the NetCheck RCA fields moved before them (descriptions naming the RCA script renamed); the [Previous NQ Analyses](#previous-nq-analyses) fields (Initial Root Category and Cause before Selected Root Category, Priority after NQ Call Status, Analyst, Reviewer and Unique ID after Analyst, Polygon Area and Description before Findings, Implementation Team after Implementation Status, Planned FY after Planned Date); Vendor 2 when Failure after Vendor when Failure, which becomes Vendor 1 when Failure; the [NQ Prioritization](#nq-prioritization) fields after the Priority (Prioritization, Scoring Points Lost and Repeated Issue as columns), the **Prioritization Queue** and **Expected Gain** after the Prioritization Rule; the [DT Analyzer RCA](dt-analyzer-rca.md) fields (Root Domain, Root Category, Root Cause, Rule, Evidence), moved before those of the NetCheck RCA once, with its default rules, the 8 Root Categories of its causes (those the catalog lacks, each default cause without a category mapped to its own), and the CDRs indexed again in the background.
 - **Renamed:** the NetCheck RCA and RadioLogs RCA fields take the name of their source unless renamed (Netcheck Suggested Cause → NetCheck RCA Suggested Cause, Auto_RCA_Category_A → RadioLogs RCA Category A, RCA Category → RadioLogs RCA Initial Category); priorities 1 to 4 → P1 to P4 (with P5; P6 to P8 added to a list with P1 to P5 when the strategies came); E2E stream → E2E Team (also in Implementation Team) and domain Core 2G/4G/5G → Core, with their calls; Implementation Stream → Implementation Team; Planned FY years and quarters → fiscal years (2030 is FY30), in order. Successful Call-Excluded is no longer a team or Implementation Team (its calls go to No Team).
 - **Table columns:** NetCheck RCA Suggested Cause and RadioLogs RCA Suggested Cause leave the table (**Columns** shows them again), the Implementation Status joins it after the Analysis Status, and the Priority joins the column of the Prioritization, below it. The column order each browser kept before the layouts becomes your own layout the first time you open the page.
 - **Implementation Status** keeps implementation values only: its Planned and Not Planned move to the Planned Status (unless it has another), Invalidated → Not Applicable, Closed → Implemented, Not yet evaluated red.
@@ -1497,7 +1161,7 @@ Workspaces, packages and files of earlier versions are completed once, when the 
 
 ### Catalog of before v0.12.4
 
-Until v0.12.4 the categories joined the problem with its technology and direction (*Poor Coverage LTE*, *DL Interference NR*, *IMS / VoLTE*…) and some causes repeated them (*Coverage*, *DL interference*). Every workspace goes over to the current catalog once: its catalog takes the current domains, categories and causes (its own values stay), and the Root Category and Root Cause of its calls, their Initial Root Category and Cause, its [DT Analyzer RCA rules](#dt-analyzer-rca-rules), status rules, saved filters and reviewed equivalences take the current values, the technology a former category named becoming the Root Technology of the call:
+Until v0.12.4 the categories joined the problem with its technology and direction (*Poor Coverage LTE*, *DL Interference NR*, *IMS / VoLTE*…) and some causes repeated them (*Coverage*, *DL interference*). Every workspace goes over to the current catalog once: its catalog takes the current domains, categories and causes (its own values stay), and the Root Category and Root Cause of its calls, their Initial Root Category and Cause, its [DT Analyzer RCA rules](dt-analyzer-rca.md#dt-analyzer-rca-rules), status rules, saved filters and reviewed equivalences take the current values, the technology a former category named becoming the Root Technology of the call:
 
 | Former | Current |
 | --- | --- |
@@ -1546,9 +1210,9 @@ The page stays quick with tens of thousands of calls, and never waits for the in
 | My change was refused | Another user changed the call after you loaded it: the list reloads with the newer follow-up; make your change again if still needed. |
 | A user is missing from the Analyst list | The team of the call has members and the user is not one of them: add the user in **Statuses & Teams → Members**, or move the call to another team. |
 | RadioLogs RCA results do not appear on a call | Its `JOIN_ID` is not indexed yet: the results apply as soon as it is. Check the import preview for the results that match calls. |
-| The DT Analyzer RCA leaves many calls Not identified | Their CDRs may wait to be indexed again (read the indexing badge), or lack the radio and KPI values of its rules. Read the evidence in the RCA tab and adjust the [rules](#dt-analyzer-rca-rules): each shows the calls it explains. |
+| The DT Analyzer RCA leaves many calls Not identified | Their CDRs may wait to be indexed again (read the indexing badge), or lack the radio and KPI values of its rules. Read the evidence in the RCA tab and adjust the [rules](dt-analyzer-rca.md#dt-analyzer-rca-rules): each shows the calls it explains. |
 | An imported analysis does not appear on a call | The CDR of the call is not loaded yet: the analysis waits with the identity the call will have and appears when the CDR is indexed. |
-| The NetCheck RCA values differ from the CDR | Spellings of one value are shown as one (see [NetCheck RCA values](#netcheck-rca-values)); the CDR keeps them as written. |
+| The NetCheck RCA values differ from the CDR | Spellings of one value are shown as one (see [NetCheck RCA values](root-cause-analysis.md#netcheck-rca)); the CDR keeps them as written. |
 | The Scoring Impact of a call is Not scored | Hover the badge of the NQ Prioritization & Queues panel: its campaign waits for the Scoring History, has no CDR in the combined CDR tables, or the workspace has no methodology. It is scored once solved (or now with **Recalculate**). |
 | The Priority of a call is not filled by its step | The call is closed, someone chose or cleared its Priority by hand, its analysis started with another Priority, it is out of scope or no step of the [strategy](#strategies) takes it, the Priority list lacks the value, or **Fill the Priority of the open calls** is off in the [Prioritization Rules](#prioritization-rules). |
 

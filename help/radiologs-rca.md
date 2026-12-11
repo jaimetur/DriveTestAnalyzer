@@ -1,6 +1,6 @@
 # RadioLogs RCA
 
-**RadioLogs RCA** finds the root cause of each failed or dropped call in the **radio logs** of the drive test (the `.sqc` files of each side), as the DT Analyzer RCA does from the CDR. Its pipeline reads the logs of every failed call, measures the radio each side had right before the failure and classifies the call, and the tool imports what it finds into [Non-Qualified Calls](non-qualified-calls.md), where it is one of the root cause sources, beside the [DT Analyzer RCA](non-qualified-calls.md#dt-analyzer-rca) and the NetCheck RCA.
+**RadioLogs RCA** finds the root cause of each failed or dropped call in the **radio logs** of the drive test (the `.sqc` files of each side), as the DT Analyzer RCA does from the CDR. Its pipeline reads the logs of every failed call, measures the radio each side had right before the failure and classifies the call, and the tool imports what it finds into [Non-Qualified Calls](non-qualified-calls.md), where it is one of the [root cause sources](root-cause-analysis.md#the-rca-sources), beside the [DT Analyzer RCA](dt-analyzer-rca.md) and the NetCheck RCA.
 
 - **Each workspace** sets up its own pipeline in **Workspace Config → RadioLogs RCA**: where it runs (another machine or this server), the server of its logs, its schedule, its campaigns and its RCA rules.
 - **Each day** of logs is downloaded, processed and imported on its own, and the panel shows the state of every day.
@@ -29,7 +29,7 @@ guide:radiologs-rca.md
 | <span class="guide-sub">↳ Make a new version</span> | <span class="guide-sub">↳ [Edit](#edit)</span> |
 | <span class="guide-sub">↳ Compare two versions</span> | <span class="guide-sub">↳ [Compare Two Versions](#compare-two-versions)</span> |
 | <span class="guide-sub">↳ Choose who sees and edits it</span> | <span class="guide-sub">↳ [Access To RCA Logic](#access-to-rca-logic)</span> |
-| Import results by hand | [RadioLogs RCA results in Non-Qualified Calls](non-qualified-calls.md#ericsson-rca-results) |
+| Import results by hand | [Import results by hand](#import-results-by-hand) |
 | Keep the settings in exports and backups | [Storage and portability](#storage-and-portability) |
 | Know what it records and fix problems | [App Events](#app-events) · [Troubleshooting](#troubleshooting) |
 
@@ -51,10 +51,10 @@ The second version of the logic, **V1.2**, also says why a call has no radio roo
 
 | Where | What it shows |
 | --- | --- |
-| **Non-Qualified Calls → RCA of a call** | The card of the **RadioLogs RCA** (category → cause) beside those of the DT Analyzer RCA and the NetCheck RCA, with **Use as Final Decision**, and its values in the **RadioLogs RCA** subpanel: Category and Subcategory of each side, the Initial and Suggested ones and its evidence, with the radio of each side before the failure (*UE A*, *UE B*, the failed side marked). See [Call details and activity](non-qualified-calls.md#call-details-and-activity). |
-| **Root cause recommendation** | The Suggested Category and Cause of the RadioLogs RCA weigh 2 in the [recommendation](non-qualified-calls.md#root-cause-recommendation), matched on the Root Cause Catalog by name or keywords. |
+| **Non-Qualified Calls → RCA of a call** | The card of the **RadioLogs RCA** (category → cause) beside those of the DT Analyzer RCA and the NetCheck RCA, with **Use as Final Decision**, and its values in the **RadioLogs RCA** subpanel: Category and Subcategory of each side, the Initial and Suggested ones and its evidence, with the radio of each side before the failure (*UE A*, *UE B*, the failed side marked). See [The RCA of a call](root-cause-analysis.md#the-rca-of-a-call). |
+| **Root cause recommendation** | The Suggested Category and Cause of the RadioLogs RCA weigh 2 in the [recommendation](root-cause-analysis.md#root-cause-recommendation), matched on the Root Cause Catalog by name or keywords. |
 | **DT Analyzer RCA** | Its rules read the radio the RadioLogs RCA measured before the failure when the call has no Layer3 Log at the failure, and name it in their evidence (*Radio (RadioLogs RCA, before the failure)*). Importing or deleting results calculates their calls again. |
-| **Filters and panels** | The **RadioLogs RCA** filters (its categories and subcategories), the [Root Cause Sources](non-qualified-calls.md#root-cause-sources) (how many calls it explains and how often it agrees with the other sources) and the [Root Cause Analysis](non-qualified-calls.md#root-cause-analysis) with RadioLogs RCA as its source. |
+| **Filters and panels** | The **RadioLogs RCA** filters (its categories and subcategories), the [Root Cause Sources](root-cause-analysis.md#root-cause-sources) (how many calls it explains and how often it agrees with the other sources) and the [Root Cause Analysis panel](root-cause-analysis.md#root-cause-analysis-panel) with RadioLogs RCA as its source. |
 | **Layer3 Logs** | The **Layer3 Logs** dataset of each campaign: the map of a call and the NQ Maps show its events and radio (see [Layer3 Logs on the map](non-qualified-calls.md#layer3-logs-on-the-map)). |
 
 ## The RadioLogs RCA panel
@@ -130,6 +130,35 @@ Admins and super-admins, each only for the users of a lower role than theirs (an
 
 > [!WARNING]
 > **Editing the logic runs its code on the server.** Give **Edit** only to people trusted with it.
+
+## Import results by hand
+
+**Import RadioLogs RCA Results** (admins and super-admins) imports the results of the RadioLogs RCA: a CSV (comma, semicolon or tab separated) or Excel file with one row per call:
+
+| Column | Content |
+| --- | --- |
+| `JOIN_ID` | The NetCheck identity of the call (required; any case). |
+| `Auto_RCA_Category_A`, `Auto_RCA_Subcategory_A` | Root cause category and subcategory of the A side. |
+| `Auto_RCA_Category_B`, `Auto_RCA_Subcategory_B` | The same for the B side. |
+| `RCA_Category`, `RCA_Subcategory` | The first category and subcategory, before its final checks (**RadioLogs RCA Initial Category** and **Initial Subcategory**). |
+| `RCA_Suggested_Category`, `RCA_Suggested_Cause` | The root category and cause it suggests. |
+| `RCA_Evidence` | Why it chose them (**RadioLogs RCA Evidence**). |
+
+- **Columns** are matched ignoring case, spaces and underscores, with the separator of the header row; at least one RCA column is needed, and any other column (a confidence, the cell measurements…, up to 80) is kept and shown with the call.
+- **`RCA_Summary.csv`** of the Auto RCA output is read as it is: `JoinID` identifies the call, `Final_RCA_Category` and `Final_RCA_Subcategory` are the suggested category and cause, `RCA_Category` and `RCA_Subcategory` the Initial ones (and suggest when a row has no final values), `RCA_Evidence` the evidence, and `UE` puts the rows of the A and B sides in the fields of each side.
+- **Several rows of one `JOIN_ID`** are combined: a row without a result (no category, or *UNKNOWN* without measurements of the session) is left out when its side has another; the suggestion is the first that names a cause (the A side first; *Other …* or *UNKNOWN* only when none does); the evidence and other columns keep each row's value, labelled with its side (or its number and category).
+
+### Import the results
+
+1. Open **NQ Analysis Configuration → Import RadioLogs RCA Results**. **Download Template** gives an empty file with these columns and an example row.
+2. **Choose File**. The preview tells how many results match a call, the columns found, the rows without a `JOIN_ID`, the `JOIN_IDs` with several rows and the categories and causes no Root Category or Root Cause of the [Root Cause Catalog](root-cause-analysis.md#root-cause-catalog) matches by name or keywords, with the domain proposed (*Other* results of a technology in RAN, *UNKNOWN* without a domain).
+3. Keep **Add them to the Root Cause Catalog with the results** (on by default) so the recommendation can use them.
+4. Press **Import**. A new file adds its results and replaces those of the same `JOIN_ID`; results whose `JOIN_ID` is not indexed yet apply as soon as it is.
+
+The dialog lists the imported files with their results, date and user.
+
+> [!WARNING]
+> **Replace the previous results** forgets every result imported before, and **Delete every result** removes them all: the calls lose their RadioLogs RCA values and recommendations, and keep their selected root cause.
 
 ## Storage and portability
 

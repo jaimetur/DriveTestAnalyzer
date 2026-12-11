@@ -54,7 +54,7 @@ MODULES: tuple[dict[str, Any], ...] = (
      'points': ('Six sections per call, with its map and its Layer 3 log', 'Every NQ call on one map, with the cells around',
                 'Assign, comment, prioritise and track the progress')},
     {'key': 'dt-analyzer-rca', 'title': 'DT Analyzer RCA', 'presentation': 'dt-analyzer-rca',
-     'chapter': 'non-qualified-calls.md', 'accent': '#f97316', 'headline': 'Every call says why it failed',
+     'chapter': 'dt-analyzer-rca.md', 'accent': '#f97316', 'headline': 'Every call says why it failed',
      'text': 'Four sources, one decision per call: the CDR, the log of the call, the network inventory and the rules of '
              'your team find the root cause.',
      'points': ('The first rule that holds decides the cause', 'Inter-site distance, overshooting and capacity checks',

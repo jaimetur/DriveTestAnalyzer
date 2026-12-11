@@ -19,7 +19,7 @@ To present the tool to an audience, every presentation of DriveTest Analyzer is 
 | Load CDRs into a workspace | [Workspace](#workspace) |
 | Score the operators and find the GAPs | [Scoring & GAP Analysis](#scoring-gap-analysis) |
 | Compare the networks of the operators | [Network Insights](#network-insights) |
-| Follow up the calls that fail | [Non-Qualified Calls](#non-qualified-calls) · [RadioLogs RCA](#radiologs-rca) |
+| Follow up the calls that fail | [Non-Qualified Calls](#non-qualified-calls) · [Root Cause Analysis](#root-cause-analysis) |
 | Build PowerPoint reports and send them | [PPT Designer](#ppt-designer) · [Reporting](#reporting) |
 | Know what each role can do | [Roles at a glance](#roles-at-a-glance) |
 
@@ -205,10 +205,6 @@ The operational guide is [PPT Designer](ppt-designer.md). Template creation, col
 
 Non-Qualified Calls follows Network Insights in the main tabs. It lists every Voice and Speech call and every Data test whose result is not Completed (Failed, Dropped, Cutoff…) in the ready CDRs of the workspace, summarises them by service, result, status, team, failure classification and Operator with drill-down into the calls, shows the NQ rate of each campaign and operator, and is an NQ Analysis Center: the teams follow each call up through its General (activity), RCA, Failure Details, Analysis, Implementation and Planning sections, with a Root Category and Root Cause recommended from the DT Analyzer RCA, the NetCheck RCA, the RadioLogs RCA results and previous decisions, a status that follows the phases by customizable rules or is set by hand, a responsible team, an analyst, the workspace's own customizable fields and lists and a shared, traceable comment thread, while designs follow the lifecycle, the phases and the agreement of the root cause sources. Each call is identified by its `JOIN_ID`, so its analysis is shared by the Daily and Final CDRs that contain it. The follow-up exports to Excel and travels with workspace packages, transfers and backups. On a new deployment it is in the Non-Qualified Calls and All Modules profiles, and Super Admin → Modules Profiles chooses who sees it. See [Non-Qualified Calls](non-qualified-calls.md).
 
-## RadioLogs RCA
-
-RadioLogs RCA finds the root cause of each failed or dropped call in the radio logs of the drive test. Its pipeline, set up per workspace in **Workspace Config → RadioLogs RCA** (on another machine or on this server, every night or as the logs arrive), downloads the logs of the failed calls day by day, measures the radio each side had before the failure, classifies the call and imports the results into Non-Qualified Calls, beside the DT Analyzer RCA and the NetCheck RCA, and its Layer3 Logs into a dataset per campaign. **RadioLogs RCA Logic** keeps the versions of its logic, compares their results on the days already processed and lets its editors publish new ones. See [RadioLogs RCA](radiologs-rca.md).
-
 ## Reporting
 
 **Reporting** keeps **reports**, each one PowerPoint and Word document with the chosen parts of Scoring & GAP Analysis, Network Insights, Non-Qualified Calls, PPT Designer and CDR Analysis, under common filters and with the Campaigns of each section. Its **Reports** tab lists them as cards: **Generate** builds a report now, and its schedule generates it on its own once or on a daily, weekly or monthly schedule and emails its files with a description of each one. Its **History** tab lists every report generated, with its files and its page-by-page preview. It is available to every user whose Modules Profile includes it (Super Admin → Modules Profiles). See [Reporting](reporting.md).
@@ -255,6 +251,18 @@ The AI Assistant answers questions about the active workspace asked in natural l
 ## Ticket Center
 
 Ticket Center collects the bugs, improvements and new features users ask for in the tool. Each ticket has a type (Bug, Improvement or New Feature), a title, the module it is about, a priority from P1 (Critical) to P5 (Trivial), a description and screenshots and files pasted, dropped or chosen, and keeps the version of the tool and the date it was opened with. Its page shows a timeline of comments and changes; its reporter edits it and changes its priority, and only super-admins attend it: its status (New, In Progress, Waiting for Info, Resolved, Closed or Rejected), who handles it and the version that fixes it. Its design counts the tickets by type and status, the open ones by priority and module, and those created and resolved each day, week, month, quarter or year. It opens without a workspace and is in every Modules Profile. See [Ticket Center](ticket-center.md).
+
+## Root Cause Analysis
+
+Every Non-Qualified call gets its root cause from several sources compared side by side: the DT Analyzer RCA, the NetCheck RCA of the CDR, the RadioLogs RCA and the analysts, translated onto one Root Cause Catalog per workspace, with a recommended root cause and the Root Cause Sources and Root Cause Analysis panels of Non-Qualified Calls. See [Root Cause Analysis](root-cause-analysis.md).
+
+### DT Analyzer RCA
+
+The DT Analyzer RCA finds the Root Category, Root Cause and root domain of every call from the data of its CDR, the network around it in the Network Inventory and its Layer3 Logs, by rules each workspace can change (the first that holds decides), with its evidence and confidence, and can learn from the decisions of the analysts. See [DT Analyzer RCA](dt-analyzer-rca.md).
+
+### RadioLogs RCA
+
+RadioLogs RCA finds the root cause of each failed or dropped call in the radio logs of the drive test. Its pipeline, set up per workspace in **Workspace Config → RadioLogs RCA** (on another machine or on this server, every night or as the logs arrive), downloads the logs of the failed calls day by day, measures the radio each side had before the failure, classifies the call and imports the results into Non-Qualified Calls, beside the DT Analyzer RCA and the NetCheck RCA, and its Layer3 Logs into a dataset per campaign. **RadioLogs RCA Logic** keeps the versions of its logic, compares their results on the days already processed and lets its editors publish new ones. See [RadioLogs RCA](radiologs-rca.md).
 
 ## App Logs
 

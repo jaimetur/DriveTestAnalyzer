@@ -166,7 +166,7 @@ from src.modules.core.module_labels import (
     ICONS as MODULE_LABEL_ICONS, MAIN_MODULES, MAX_LABEL_LENGTH as MAX_MODULE_LABEL_LENGTH, MAX_SHORT_TITLE_LENGTH,
     MAX_TITLE_LENGTH, MODULE_LABELS_STATE_KEY, MODULE_TABS, RETIRED_MODULES, SECTION_ICONS, TAB_ICONS, load_module_labels, module_label_badges,
     module_tabs, section_links,
-    ADMINISTRATIVE_ICONS, DOCUMENT_HELP_ICONS, HELP_COMPANION_CHAPTERS, help_chapter_icons, normalize_module_labels, ordered_help_documents, rename_modules_in_help,
+    ADMINISTRATIVE_ICONS, DOCUMENT_HELP_ICONS, ROOT_CAUSE_HELP_GROUP, ROOT_CAUSE_HELP_ICONS, help_chapter_icons, normalize_module_labels, ordered_help_documents, rename_modules_in_help,
     renamed_help_chapters,
 )
 from src.modules.core.output_layout import (
@@ -549,12 +549,15 @@ HELP_NAVIGATION_DOCUMENTS = (
     'scoring-gap-analysis.md',
     'network-insights.md',
     'non-qualified-calls.md',
-    'radiologs-rca.md',
     'reporting.md',
     'chart-builder.md',
     'query-builder.md',
     'assistant.md',
     'ticket-center.md',
+    # (The Root Cause Analysis group, right after the chapters of the main modules.)
+    'root-cause-analysis.md',
+    'dt-analyzer-rca.md',
+    'radiologs-rca.md',
     'app-logs.md',
     'app-config.md',
     'workspace-config.md',
@@ -575,6 +578,8 @@ HELP_DOCUMENT_LABELS = {
     'scoring-gap-analysis.md': 'Scoring & GAP Analysis',
     'network-insights.md': 'Network Insights',
     'non-qualified-calls.md': 'Non-Qualified Calls',
+    'root-cause-analysis.md': 'Root Cause Analysis',
+    'dt-analyzer-rca.md': 'DT Analyzer RCA',
     'radiologs-rca.md': 'RadioLogs RCA',
     'chart-builder.md': 'Chart Builder',
     'query-builder.md': 'Query Builder',
@@ -631,10 +636,11 @@ def help_document_label(relative_path: str) -> str:
 
 def help_document_group(relative_path: str) -> str:
     """The group of a Help chapter in the Help navigation and in the Help menu of the tabs: the chapters of the main
-    modules, then those of the administrative modules, the reference and the others (General)."""
-    if relative_path in {document for tab in MODULE_TABS.values() for document in tab['docs']} | {
-            companion for companions in HELP_COMPANION_CHAPTERS.values() for companion in companions}:
+    modules, then those of Root Cause Analysis, of the administrative modules, the reference and the others (General)."""
+    if relative_path in {document for tab in MODULE_TABS.values() for document in tab['docs']}:
         return 'Main Modules'
+    if relative_path in ROOT_CAUSE_HELP_ICONS:
+        return ROOT_CAUSE_HELP_GROUP
     if relative_path in {'app-logs.md', 'app-config.md', 'workspace-config.md', 'administrator-config.md', 'super-admin.md'}:
         return 'Administrative Modules'
     return 'Reference' if relative_path in {'project-structure.md', 'integration-api.md', 'roadmap.md', 'benchmarking-providers.md'} else 'General'
@@ -7763,7 +7769,7 @@ def _document_headings(path: str, modified: float) -> tuple[tuple[int, str, str]
 
 def document_tab_sections(user: Any, module_settings: dict[str, dict[str, Any]]) -> dict[str, list[Any]]:
     """What the Readme, Changelog and Help tabs list: the Readme chapters, the latest releases and the Help
-    chapters in the groups of the Help navigation (General, Main Modules, Administrative Modules and Reference,
+    chapters in the groups of the Help navigation (General, Main Modules, Root Cause Analysis, Administrative Modules and Reference,
     which adds the Readme and the Changelog)."""
     sections: dict[str, list[Any]] = {'readme': [], 'changelog': [], 'help': []}
     for name in ('readme', 'changelog'):
@@ -7783,7 +7789,7 @@ def document_tab_sections(user: Any, module_settings: dict[str, dict[str, Any]])
     renamed = renamed_help_chapters(module_settings)
     icons = help_chapter_icons(module_settings)
     groups: dict[str, list[tuple[str, str, str, str]]] = {
-        '': [], 'General': [], 'Main Modules': [], 'Administrative Modules': [], 'Reference': [
+        '': [], 'General': [], 'Main Modules': [], ROOT_CAUSE_HELP_GROUP: [], 'Administrative Modules': [], 'Reference': [
             ('/documents/view/readme', 'Readme', ADMINISTRATIVE_ICONS['readme']['d'], ADMINISTRATIVE_ICONS['readme']['color']),
             ('/documents/view/changelog', 'Changelog', ADMINISTRATIVE_ICONS['changelog']['d'], ADMINISTRATIVE_ICONS['changelog']['color']),
         ]}
