@@ -600,6 +600,8 @@
   let environmentDefaultSavedScoringId = null;
   let currentResults = null;
   let currentResultsSavedScoringId = null;
+  // Whether the note of a result shown while its Saved Scoring is calculated again is on the strip.
+  let previousResultNote = false;
   // The NR Mode · operator pairs out of scope of the result being drawn (SA · Three), named beside each pane heading.
   let resultOutOfScope = [];
   // The filters of the Saved Scoring whose results are shown, for the area, operators and vendors in the chart and
@@ -12978,6 +12980,11 @@
       const record = payload.saved_scoring || payload;
       selectedSavedScoring = record;
       const status = normalizeStatus(record);
+      // (The note on the result shown while it was calculated again goes once there is no such result.)
+      if (previousResultNote && !(isActive(record) && payload.previous_result?.url)) {
+        previousResultNote = false;
+        setMessage(selectionStatus.text, selectionStatus.kind);
+      }
       if (isActive(record)) calculatingSavedScorings.set(id, {record, request: ++savedScoringRequests});
       else calculatingSavedScorings.delete(id);
       // A saved result whose CDRs or methodology are gone is shown as it was, saying why.
@@ -13016,6 +13023,36 @@
         currentResultsSavedScoringId = null;
         const error = valueOf(record, ['error', 'error_message', 'last_error'], 'This Saved Scoring failed without an error message.');
         renderNoResult(error);
+      } else if (isActive(record) && payload.previous_result?.url) {
+        // Calculated again: the result it had is shown meanwhile, drawn once (the next looks change only the note with
+        // the progress); the new result takes its place when the calculation ends (phase 6 of ticket #244).
+        const previousUrl = payload.previous_result.url;
+        if (!(currentResultsSavedScoringId === id && currentResults?.previousUrl === previousUrl)) {
+          let previous = null;
+          try {
+            previous = await requestJson(previousUrl);
+          } catch (_error) {
+            previous = null;
+          }
+          if (deletedSavedScoringIds.has(id) || selectedSavedScoringId !== id) return;
+          if (previous) {
+            previous.previousUrl = previousUrl;
+            currentResults = previous;
+            renderResult(previous, record);
+          } else {
+            currentResults = null;
+            currentResultsSavedScoringId = null;
+            renderCalculating(record);
+          }
+        }
+        setExportLinks('', false);
+        if (currentResults?.previousUrl === previousUrl) {
+          const when = formatDate(payload.previous_result.finished_at);
+          const state = normalizeStatus(record) === 'queued' ? 'Waiting to be calculated again' : `Being calculated again (${Math.round(progressValue(record))}%)`;
+          setMessage(`${state}: the results shown are those calculated on ${when}, replaced when the calculation ends.`, '');
+          previousResultNote = true;
+        }
+        if (!timer) timer = window.setInterval(refreshSavedScorings, 3500);
       } else if (isActive(record)) {
         currentResults = null;
         currentResultsSavedScoringId = null;

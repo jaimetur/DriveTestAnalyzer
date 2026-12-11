@@ -23321,6 +23321,37 @@ def _saved_scoring_result_redis_key(key: tuple) -> str:
     return 'scoring-result:' + hashlib.sha1(json.dumps([SCORING_RESULTS_VERSION, *key], default=str).encode('utf-8')).hexdigest()
 
 
+# The last result served of each Saved Scoring, shown while it is calculated again (its result is emptied when it is
+# queued): the result in Redis it points to, else its file in the Scoring cache, kept until the next one replaces it.
+SCORING_PREVIOUS_REDIS_SECONDS = 30 * 24 * 3600
+
+
+def _previous_result_pointer(task_repository: Repository, filter_id: int) -> str:
+    return 'scoring-previous:' + hashlib.sha1(f'{Path(task_repository.db_path).resolve()}:{int(filter_id)}'.encode('utf-8')).hexdigest()
+
+
+def _previous_saved_scoring_result(task_repository: Repository, filter_id: int, *, read: bool = True) -> tuple[bytes | None, str] | None:
+    """The last result served of a Saved Scoring (``read``: its bytes, else None) and when it was calculated; None when
+    there is none."""
+    pointer = shared_cache.get_json(_previous_result_pointer(task_repository, filter_id))
+    if isinstance(pointer, dict) and pointer.get('key'):
+        packed = shared_cache.get_bytes(str(pointer['key'])) if read else b''
+        if packed is not None and (not read or packed):
+            return (packed if read else None), str(pointer.get('finished_at') or '')
+    folder = workspace_cache.of_database(task_repository.db_path, workspace_cache.SCORING) / SCORING_RESULTS_FOLDER
+    try:
+        files = sorted(folder.glob(f'{int(filter_id)}-*.json.gz'), key=lambda path: path.stat().st_mtime, reverse=True)
+    except OSError:
+        files = []
+    for path in files:
+        try:
+            when = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat(timespec='seconds')
+            return (path.read_bytes() if read else None), when
+        except OSError:
+            continue
+    return None
+
+
 def _packed_saved_scoring_result(task_repository: Repository, saved_scoring: dict[str, Any]) -> bytes:
     """The result of a Saved Scoring as served: kept in memory, else in Redis (every process), else on disk, else built
     (and kept in all three)."""
@@ -23361,6 +23392,10 @@ def _packed_saved_scoring_result(task_repository: Repository, saved_scoring: dic
             SCORING_RESULTS_CACHE[key] = packed
             while len(SCORING_RESULTS_CACHE) > SCORING_RESULTS_CACHE_SIZE:
                 SCORING_RESULTS_CACHE.popitem(last=False)
+        # (The last one served of this Saved Scoring, shown while it is calculated again.)
+        if redis_key and shared_cache.get_bytes(redis_key) is not None:
+            shared_cache.set_json(_previous_result_pointer(task_repository, int(saved_scoring['id'])),
+                                  {'key': redis_key, 'finished_at': saved_scoring.get('finished_at') or ''}, SCORING_PREVIOUS_REDIS_SECONDS)
     return packed
 
 
@@ -23552,9 +23587,33 @@ def saved_scorings_result(filter_id: int, request: Request, user: SessionUser = 
     saved_scoring['unavailable'] = unavailable
     _add_jobs_ahead(task_repository, saved_scoring)
     packed = _packed_saved_scoring_result(task_repository, saved_scoring)
+    # Calculated again, without its result meanwhile: the page shows the one it had (phase 6 of ticket #244).
+    if str(saved_scoring.get('status') or '') in {'queued', 'processing'} and not saved_scoring.get('result'):
+        previous = _previous_saved_scoring_result(task_repository, filter_id, read=False)
+        if previous is not None:
+            payload = json.loads(gzip.decompress(packed))
+            payload['previous_result'] = {'url': f'/api/scoring/saved-scorings/{int(filter_id)}/previous', 'finished_at': previous[1]}
+            packed = packed_payload(payload)
     if 'gzip' in request.headers.get('accept-encoding', '').lower():
         return Response(packed, media_type='application/json', headers={'Content-Encoding': 'gzip', 'Vary': 'Accept-Encoding'})
     return Response(gzip.decompress(packed), media_type='application/json')
+
+
+@app.get('/api/scoring/saved-scorings/{filter_id}/previous')
+def saved_scoring_previous_result(filter_id: int, request: Request, user: SessionUser = Depends(current_user)) -> Response:
+    """The last result served of a Saved Scoring, which the page shows while it is calculated again (phase 6 of ticket
+    #244): its result comes back when the calculation ends."""
+    task_repository = scoring_repository(user)
+    if not get_saved_scoring(task_repository, filter_id):
+        raise HTTPException(status_code=404, detail='Saved Scoring not found.')
+    previous = _previous_saved_scoring_result(task_repository, filter_id)
+    if previous is None or not previous[0]:
+        raise HTTPException(status_code=404, detail='This Saved Scoring has no earlier result.')
+    packed = previous[0]
+    headers = {'Cache-Control': 'no-store'}
+    if 'gzip' in request.headers.get('accept-encoding', '').lower():
+        return Response(packed, media_type='application/json', headers={**headers, 'Content-Encoding': 'gzip', 'Vary': 'Accept-Encoding'})
+    return Response(gzip.decompress(packed), media_type='application/json', headers=headers)
 
 
 # The background work a restart takes up again on its own (Scoring calculated again, fields and indexes written again,

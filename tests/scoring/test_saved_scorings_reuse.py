@@ -755,3 +755,25 @@ def test_a_cdr_file_that_only_moved_keeps_its_hash(tmp_path):
     with repository.connection() as connection:
         assert connection.execute(f'SELECT stored_path FROM {HISTORY_FILES_TABLE} WHERE dataset_id = ?',
                                   (dataset_id,)).fetchone()[0] == str(moved)
+
+
+def test_the_result_a_saved_scoring_had_is_found_while_it_is_calculated_again(tmp_path):
+    """Phase 6 of ticket #244: while a Saved Scoring is calculated again (its result emptied), the last result served of
+    it is found (in Redis, else its file in the Scoring cache) for the page to show meanwhile."""
+    from src.modules.core import workspace_cache
+
+    repository = _workspace(tmp_path, 'workspace')
+    ids = _three_cdrs(repository, tmp_path / 'workspace')
+    saved_scoring, _ = saved_scorings.save_saved_scoring(repository, ids, ['Operator'], 'NSA')
+    filter_id = int(saved_scoring['id'])
+    assert app_module._previous_saved_scoring_result(repository, filter_id) is None  # noqa: SLF001
+    folder = workspace_cache.of_database(repository.db_path, workspace_cache.SCORING) / app_module.SCORING_RESULTS_FOLDER
+    folder.mkdir(parents=True, exist_ok=True)
+    packed = gzip.compress(json.dumps({'views': {'operator': ['kept']}}).encode('utf-8'))
+    (folder / f'{filter_id}-0123456789abcdef0123.json.gz').write_bytes(packed)
+    (folder / f'{filter_id + 1}-0123456789abcdef0123.json.gz').write_bytes(b'another scoring')
+    found, when = app_module._previous_saved_scoring_result(repository, filter_id)  # noqa: SLF001
+    assert found == packed and when[:4].isdigit()
+    assert app_module._previous_saved_scoring_result(repository, filter_id, read=False) == (None, when)  # noqa: SLF001
+    script = (Path(__file__).parents[2] / 'src/web_interface/static/js/scoring/scoring.js').read_text(encoding='utf-8')
+    assert "payload.previous_result?.url" in script and 'currentResults?.previousUrl === previousUrl' in script
