@@ -7,10 +7,14 @@ progress, notices to the pages, limits per user): Redis can be restarted at any 
 from __future__ import annotations
 
 import json
+import logging
 import os
+import socket
 import time
-from threading import Lock
-from typing import Any
+from threading import Event, Lock, Thread
+from typing import Any, Callable
+
+LOGGER = logging.getLogger(__name__)
 
 REDIS_URL_ENV = 'REDIS_URL'
 # How long a command waits for Redis before the caller goes on without it.
@@ -98,9 +102,200 @@ def set_json(key: str, value: Any, ttl_seconds: float) -> bool:
         return False
 
 
-def close() -> None:
-    global _client
+# The largest value kept as it is (a result as served, compressed): larger ones are left to the files of each process.
+MAX_BYTES = 48 * 1024 * 1024
+
+
+def get_bytes(key: str) -> bytes | None:
+    """The bytes kept under ``key`` (None when there are none, or Redis is not there)."""
+    if not available():
+        return None
+    try:
+        value = client().get(KEY_PREFIX + key)
+    except Exception:  # noqa: BLE001 - a cache: without it the caller reads or builds the value
+        _failed()
+        return None
+    return bytes(value) if value is not None else None
+
+
+def set_bytes(key: str, value: bytes, ttl_seconds: float) -> bool:
+    """Keep ``value`` under ``key`` for ``ttl_seconds`` (whether it was kept: not when larger than MAX_BYTES)."""
+    if not available() or len(value) > MAX_BYTES:
+        return False
+    try:
+        client().set(KEY_PREFIX + key, value, px=max(1, int(ttl_seconds * 1000)))
+        return True
+    except Exception:  # noqa: BLE001 - a cache: the value is built again when asked for
+        _failed()
+        return False
+
+
+# A lock every process of the server sees (work that one of them does for all, such as building the views of a
+# result): taken for a while, given back by whoever holds it (its token), or left to expire if that process died.
+_RELEASE = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
+
+
+def acquire(key: str, ttl_seconds: float) -> str | None:
+    """Take the lock ``key`` for ``ttl_seconds``: its token, or None when another process holds it. Without Redis the
+    lock is always taken (a token of this process): each process then works on its own, as before."""
+    token = f'{origin()}:{time.monotonic_ns()}'
+    if not available():
+        return token
+    try:
+        taken = client().set(KEY_PREFIX + 'lock:' + key, token, nx=True, px=max(1, int(ttl_seconds * 1000)))
+    except Exception:  # noqa: BLE001 - without Redis each process does its own work
+        _failed()
+        return token
+    return token if taken else None
+
+
+def release(key: str, token: str) -> None:
+    """Give back the lock ``key`` taken with ``token`` (one taken by another process meanwhile is left as it is)."""
+    if not available():
+        return
+    try:
+        client().eval(_RELEASE, 1, KEY_PREFIX + 'lock:' + key, token)
+    except Exception:  # noqa: BLE001 - it expires on its own
+        _failed()
+
+
+def locked(key: str) -> bool:
+    """Whether another process holds the lock ``key`` (False without Redis)."""
+    if not available():
+        return False
+    try:
+        return bool(client().exists(KEY_PREFIX + 'lock:' + key))
+    except Exception:  # noqa: BLE001
+        _failed()
+        return False
+
+
+def delete(*keys: str) -> bool:
+    """Forget the values kept under ``keys`` (whether Redis was told)."""
+    if not keys or not available():
+        return False
+    try:
+        client().delete(*(KEY_PREFIX + key for key in keys))
+        return True
+    except Exception:  # noqa: BLE001 - a cache: an entry left expires on its own
+        _failed()
+        return False
+
+
+# Notices between the processes of the server (phase 6 of the high-concurrency architecture): one channel, each notice a
+# small JSON object with its kind, the process that sent it and when. Every process that subscribes gets the notices of
+# the others (never its own), from a thread of its own that reconnects by itself; without Redis nothing is sent and each
+# process keeps what it knows, as before.
+NOTICES_CHANNEL = 'notices'
+_handlers: list[Callable[[dict[str, Any]], None]] = []
+_listening_callbacks: list[Callable[[], None]] = []
+_listener_pid = 0
+_listener_ready = Event()
+
+
+def origin() -> str:
+    """This process, as notices name it."""
+    return f'{socket.gethostname()}:{os.getpid()}'
+
+
+def publish(kind: str, **fields: Any) -> bool:
+    """Tell the other processes of the server about ``kind`` (whether Redis took the notice)."""
+    if not available():
+        return False
+    notice = {'kind': kind, 'origin': origin(), 'sent_at': time.time(), **fields}
+    try:
+        client().publish(KEY_PREFIX + NOTICES_CHANNEL, json.dumps(notice, default=str, separators=(',', ':')))
+        return True
+    except Exception:  # noqa: BLE001 - a notice: the other processes still find out at their next check
+        _failed()
+        return False
+
+
+def subscribe(handler: Callable[[dict[str, Any]], None]) -> bool:
+    """Call ``handler(notice)`` for every notice another process publishes (whether Redis is there to listen to)."""
+    global _listener_pid
+    if not configured():
+        return False
     with _client_guard:
+        if handler not in _handlers:
+            _handlers.append(handler)
+        if _listener_pid != os.getpid():
+            _listener_pid = os.getpid()
+            _listener_ready.clear()
+            Thread(target=_listen, name='dta-redis-notices', daemon=True).start()
+    return True
+
+
+def on_listening(callback: Callable[[], None]) -> None:
+    """Call ``callback()`` each time this process starts listening to the notices (and again after Redis was away, when
+    notices may have been missed)."""
+    with _client_guard:
+        if callback not in _listening_callbacks:
+            _listening_callbacks.append(callback)
+
+
+def unsubscribe(handler: Callable[[dict[str, Any]], None]) -> None:
+    with _client_guard:
+        if handler in _handlers:
+            _handlers.remove(handler)
+
+
+def listening(timeout: float = 0.0) -> bool:
+    """Whether the thread of this process listens to the notices (waiting up to ``timeout`` seconds for it)."""
+    return _listener_ready.wait(timeout) if timeout else _listener_ready.is_set()
+
+
+def _listen() -> None:
+    pid = os.getpid()
+    pause = 0.5
+    while _listener_pid == pid:
+        pubsub = None
+        try:
+            pubsub = client().pubsub(ignore_subscribe_messages=True)
+            pubsub.subscribe(KEY_PREFIX + NOTICES_CHANNEL)
+            # (Subscribed once Redis confirms it: a notice sent from then on is heard.)
+            while _listener_pid == pid and not pubsub.subscribed:
+                pubsub.get_message(timeout=0.2)
+            for callback in list(_listening_callbacks):
+                try:
+                    callback()
+                except Exception:  # noqa: BLE001
+                    LOGGER.exception('A callback of the Redis notices failed')
+            _listener_ready.set()
+            pause = 0.5
+            while _listener_pid == pid:
+                message = pubsub.get_message(timeout=1.0)
+                if not message or message.get('type') != 'message':
+                    continue
+                try:
+                    notice = json.loads(message['data'])
+                except (TypeError, ValueError):
+                    continue
+                if not isinstance(notice, dict) or notice.get('origin') == origin():
+                    continue
+                for handler in list(_handlers):
+                    try:
+                        handler(notice)
+                    except Exception:  # noqa: BLE001 - one handler that fails leaves the others their notice
+                        LOGGER.exception('A handler of the Redis notices failed (%s)', notice.get('kind'))
+        except Exception as exc:  # noqa: BLE001 - Redis away: listen again once it is back
+            _listener_ready.clear()
+            LOGGER.debug('Redis notices not heard (%s); listening again in %.1f s', type(exc).__name__, pause)
+            time.sleep(pause)
+            pause = min(15.0, pause * 2)
+        finally:
+            if pubsub is not None:
+                try:
+                    pubsub.close()
+                except Exception:  # noqa: BLE001
+                    pass
+
+
+def close() -> None:
+    global _client, _listener_pid
+    with _client_guard:
+        _listener_pid = 0
+        _listener_ready.clear()
         if _client is not None:
             try:
                 _client.close()

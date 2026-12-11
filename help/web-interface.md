@@ -172,7 +172,12 @@ Every signed-in page has a status bar in its application bar, placed where it do
 Select the bar to open its panel (a sheet from the bottom on phones); **×**, Escape or a click outside close it.
 
 - **Background tasks:** one card for the open workspace, one for each other accessible workspace (in another colour, under its name) and one for the system tasks, with each task, its current stage and its progress when the job reports one. Changing the active workspace moves each running task to its card.
-- **Server** (admins and super-admins): **CPU** (the tool and the whole server, cores, load and processes of the tool), **Memory** (the tool, free and total) and **Disk** (free; the data, the backups and the PostgreSQL database; used and total; the sizes of the folders are measured every 10 minutes), and whether PostgreSQL and Redis answer, with their response time.
+- **Server** (admins and super-admins):
+  - **CPU:** the tool and the whole server, cores, load and processes of the tool.
+  - **Memory:** the tool, free and total.
+  - **Disk:** free; the data, the backups and the PostgreSQL database; used and total (the sizes of the folders are measured every 10 minutes).
+  - **Requests:** how long the requests of the last 15 minutes took (median, p95 and p99; green under 300 ms, amber under a second, red above), how many failed and the slowest routes, of every process of the server when Redis is there.
+  - Whether PostgreSQL and Redis answer, with their response time.
 
 While the page is shown, the server sends the tasks through one open connection (Server-Sent Events) each time they change, and the page asks for nothing. A hidden tab, or a browser or network that cannot keep the connection open, asks instead: every 2 seconds while work runs, every 8 seconds otherwise, and every 30 seconds in a hidden tab.
 

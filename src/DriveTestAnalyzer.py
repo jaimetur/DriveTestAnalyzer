@@ -80,7 +80,7 @@ from src.modules.core.task_processes import (
 )
 from src.modules.cdr import cdr_store
 from src.modules.ppt_designer import design_slides, ppt_design_cache
-from src.modules.core import control_store, demo_mode as demo_mode_module, idle_work, notifications, workspace_cache, workspace_store
+from src.modules.core import control_store, demo_mode as demo_mode_module, idle_work, notifications, process_notices, request_metrics, shared_cache, workspace_cache, workspace_store
 from src.modules.core.auth import AttemptLimiter, SessionUser, password_needs_rehash, verify_password
 from src.modules.mapping.workspace_countries import country_options
 from src.modules.mapping.operator_roles import (
@@ -1283,10 +1283,8 @@ def materialize_workspace_calculated_dimensions(
         completed_steps += 1
         if progress_callback:
             progress_callback(min(completed_steps, total_steps), total_steps, f'Rebuilding {dataset["dataset_kind"]} reporting table')
-    DATAFRAME_CACHE.clear()
-    ANALYSIS_CACHE.clear()
-    PREPARED_ANALYSIS_FRAME_CACHE.clear()
-    CHART_PREVIEW_DATA_CACHE.clear()
+    # (Of every process of the server: this runs in a worker process.)
+    forget_cdr_frames()
     if not selected_sources:
         record_materialized_calculated_dimensions(task_repository, dimensions)
     task_repository.set_workspace_state('calculated_dimensions_need_materialization', '0')
@@ -2055,12 +2053,9 @@ def materialize_workspace_auto_fields_incrementally(
                 completed * 1_000, total,
                 f'Completed table {completed} of {max(table_count, 1)} · combined CDR-{kind.upper()}',
             )
-    DATAFRAME_CACHE.clear()
-    ANALYSIS_CACHE.clear()
-    PREPARED_ANALYSIS_FRAME_CACHE.clear()
-    CHART_PREVIEW_DATA_CACHE.clear()
-    # Chart Builder keeps the columns of the copies in memory, which the fields may have changed in place.
-    _clear_chart_preview_caches()
+    # Chart Builder keeps the columns of the copies in memory, which the fields may have changed in place (of every
+    # process of the server: this runs in a worker process).
+    forget_cdr_frames()
     if selected_sources >= {'data', 'voice', 'speech'} or not affected_calculated_dimension_sources(
         materialized_calculated_dimensions(task_repository, previous), current,
     ) - {f'cdr-{source}' for source in selected_sources}:
@@ -2115,6 +2110,10 @@ def _run_materialization(task: str, task_repository: Repository, job_id: str, pa
         raise RuntimeError(str(exc)) from exc
     except TaskStopped as exc:
         raise MaterializationInterrupted(str(exc)) from exc
+    finally:
+        # (The worker cleared its own caches and told the others: the frames this process keeps of the CDRs it changed
+        # go too, also without Redis, finished, stopped or failed half-way, as when the materialization ran here.)
+        forget_cdr_frames(announce=False)
 
 
 def _materialize_auto_fields_job(previous: Iterable[Any], current: Iterable[Any], renames: dict[str, str],
@@ -3895,6 +3894,8 @@ async def lifespan(_: FastAPI):
     # The CPU, memory and disk of the status bar of the header, sampled by the web process only (ticket #246).
     if not RUNNING_IN_TASK_WORKER:
         _start_server_metrics()
+    # What the worker processes change, this one forgets at once (Redis, phase 6 of ticket #244).
+    listen_to_other_processes()
     # With PostgreSQL, the calculations queued only in memory are recorded there, and those a restart interrupted are
     # queued again once the active workspace is ready (see job_queue).
     from src.modules.core import job_queue
@@ -4203,6 +4204,24 @@ async def wait_for_startup(request: Request, call_next):
     page = (STARTUP_PAGE.replace('__MESSAGE__', html.escape(STARTUP_STATUS['message']))
             .replace('__NOTE_HIDDEN__', '' if STARTUP_STATUS['note'] else ' hidden').replace('__NOTE__', html.escape(STARTUP_STATUS['note'])))
     return HTMLResponse(page, status_code=status.HTTP_503_SERVICE_UNAVAILABLE, headers=headers)
+
+
+@app.middleware('http')
+async def measure_request_times(request: Request, call_next):
+    """How long each request takes, by route (request_metrics, phase 7 of ticket #244): the panel of the status bar shows
+    administrators their percentiles, of every process of the server through Redis."""
+    if request_metrics.skipped(request.url.path):
+        return await call_next(request)
+    started = monotonic()
+    status_code = 500
+    try:
+        response = await call_next(request)
+        status_code = response.status_code
+        return response
+    finally:
+        route = getattr(request.scope.get('route'), 'path', None)
+        request_metrics.record(request.method, route or ('(not found)' if status_code == 404 else '(other)'), status_code,
+                               monotonic() - started)
 
 
 @app.get('/api/startup-status')
@@ -16473,14 +16492,17 @@ def _start_server_metrics() -> None:
 
 
 @app.get('/api/server-status')
-def server_status(user: SessionUser = Depends(current_user)) -> JSONResponse:
+def server_status(request: Request, user: SessionUser = Depends(current_user)) -> JSONResponse:
     """The figures of the status bar of the header: the CPU, memory and disk the application uses and the server has
     (ticket #246), for administrators; the background tasks come with /api/background-tasks."""
     if user.role not in {'admin', 'super-admin'}:
         return JSONResponse({'visible': False}, headers={'Cache-Control': 'no-store'})
     from src.modules.core import server_metrics
-    return JSONResponse({'visible': True, **server_metrics.latest(application_data_dir)},
-                        headers={'Cache-Control': 'no-store'})
+    figures = {'visible': True, **server_metrics.latest(application_data_dir)}
+    # (With the panel open, how long the requests of the last 15 minutes took, phase 7 of ticket #244.)
+    if request.query_params.get('requests') == '1':
+        figures['requests'] = request_metrics.summary(15)
+    return JSONResponse(figures, headers={'Cache-Control': 'no-store'})
 
 
 @app.get('/healthz')
@@ -20771,6 +20793,37 @@ def _combined_reporting_frame(
     return combined
 
 
+CDR_FRAMES_CHANGED = 'cdr-frames-changed'
+
+
+def listen_to_other_processes() -> None:
+    """What another process of the server changes (a workspace written, a Campaign Map saved, the columns of the CDRs
+    rewritten), this one forgets at once (Redis, process_notices; phase 6 of ticket #244). Without Redis, nothing."""
+    from src.modules.core.repository import listen_to_workspace_writes
+    from src.modules.mapping.campaign_maps import listen_to_campaign_map_changes
+    listen_to_workspace_writes()
+    listen_to_campaign_map_changes()
+    for kind in (CDR_FRAMES_CHANGED, process_notices.RECONNECTED):
+        process_notices.on(kind, _heard_cdr_frames_change)
+    process_notices.start()
+
+
+def forget_cdr_frames(*, announce: bool = True) -> None:
+    """Forget every frame and analysis this process keeps of the CDRs (their rows or columns changed) and, with
+    ``announce``, have the other processes of the server forget theirs (process_notices)."""
+    DATAFRAME_CACHE.clear()
+    ANALYSIS_CACHE.clear()
+    PREPARED_ANALYSIS_FRAME_CACHE.clear()
+    CHART_PREVIEW_DATA_CACHE.clear()
+    _clear_chart_preview_caches()
+    if announce:
+        process_notices.announce(CDR_FRAMES_CHANGED)
+
+
+def _heard_cdr_frames_change(_notice: dict[str, Any]) -> None:
+    forget_cdr_frames(announce=False)
+
+
 def _clear_chart_preview_caches() -> None:
     """Drop workspace-bound preview frames when their backing data can change."""
     with CHART_PREVIEW_CACHE_LOCK:
@@ -23257,8 +23310,20 @@ def _saved_scoring_result_file(task_repository: Repository, key: tuple) -> Path:
     return workspace_cache.of_database(task_repository.db_path, workspace_cache.SCORING) / SCORING_RESULTS_FOLDER / f'{key[1]}-{digest}.json.gz'
 
 
+# Every process of the server (the web and the workers that keep the results once calculated) shares the results as
+# served through Redis, for a day (the oldest go first when Redis is full), and builds each one once: while one builds
+# it, the others wait for it (phase 6 of ticket #244).
+SCORING_RESULTS_REDIS_SECONDS = 24 * 3600
+SCORING_RESULT_BUILD_LOCK_SECONDS = 600
+
+
+def _saved_scoring_result_redis_key(key: tuple) -> str:
+    return 'scoring-result:' + hashlib.sha1(json.dumps([SCORING_RESULTS_VERSION, *key], default=str).encode('utf-8')).hexdigest()
+
+
 def _packed_saved_scoring_result(task_repository: Repository, saved_scoring: dict[str, Any]) -> bytes:
-    """The result of a Saved Scoring as served: kept in memory, else on disk, else built (and kept in both)."""
+    """The result of a Saved Scoring as served: kept in memory, else in Redis (every process), else on disk, else built
+    (and kept in all three)."""
     operator_groups = task_repository.list_operator_mapping_groups()
     vendor_groups = task_repository.list_vendor_mapping_groups()
     fallback = (task_repository.get_scoring_configuration()
@@ -23269,20 +23334,28 @@ def _packed_saved_scoring_result(task_repository: Repository, saved_scoring: dic
         if packed is not None:
             SCORING_RESULTS_CACHE.move_to_end(key)
             return packed
+    redis_key = _saved_scoring_result_redis_key(key) if key else None
     # (A result without its own methodology, shown with the one of the workspace, is not kept on disk.)
     path = _saved_scoring_result_file(task_repository, key) if key and fallback is None else None
-    if path is not None:
-        try:
-            packed = path.read_bytes()
-        except OSError:
-            packed = None
+
+    def kept() -> bytes | None:
+        found = shared_cache.get_bytes(redis_key) if redis_key else None
+        if found is None and path is not None:
+            try:
+                found = path.read_bytes()
+            except OSError:
+                found = None
+            if found is not None and redis_key:
+                shared_cache.set_bytes(redis_key, found, SCORING_RESULTS_REDIS_SECONDS)
+        return found
+
+    packed = kept()
     if packed is None:
         try:
-            packed = _built_saved_scoring_result(key, saved_scoring, operator_groups, vendor_groups, fallback)
+            packed = _built_saved_scoring_result(key, saved_scoring, operator_groups, vendor_groups, fallback, kept=kept,
+                                                 lock=redis_key, path=path)
         except ResultViewsError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
-        if path is not None:
-            _store_saved_scoring_result(path, packed)
     if key:
         with SCORING_RESULTS_CACHE_LOCK:
             SCORING_RESULTS_CACHE[key] = packed
@@ -23302,9 +23375,17 @@ _scoring_results_building: dict[tuple, Future] = {}
 
 
 def _built_saved_scoring_result(key: tuple | None, saved_scoring: dict[str, Any], operator_groups: list[dict],
-                                vendor_groups: list[dict], fallback: dict[str, Any] | None) -> bytes:
-    """The result of a Saved Scoring as served, built once however many ask for it at the same time."""
+                                vendor_groups: list[dict], fallback: dict[str, Any] | None, *,
+                                kept: Callable[[], bytes | None] | None = None, lock: str | None = None,
+                                path: Path | None = None) -> bytes:
+    """The result of a Saved Scoring as served, built once however many ask for it at the same time: in this process
+    (one builds, the others wait for it) and, with ``lock``, in every process of the server (one built by another
+    process is taken from ``kept`` once it is there)."""
     if key is None:
+        if not saved_scoring.get('result'):
+            # (Queued or being calculated, without a result: there are no views to build, and a process of its own for
+            # each look of the page every few seconds would cost far more than the answer.)
+            return packed_payload(_saved_scoring_payload(saved_scoring, operator_groups, vendor_groups, fallback))
         return _build_saved_scoring_result(saved_scoring, operator_groups, vendor_groups, fallback)
     with SCORING_RESULTS_CACHE_LOCK:
         building = _scoring_results_building.get(key)
@@ -23313,8 +23394,27 @@ def _built_saved_scoring_result(key: tuple | None, saved_scoring: dict[str, Any]
             building = _scoring_results_building[key] = Future()
     if not owner:
         return building.result()
+    token = None
     try:
-        packed = _build_saved_scoring_result(saved_scoring, operator_groups, vendor_groups, fallback)
+        packed = None
+        if lock:
+            token = shared_cache.acquire(lock, SCORING_RESULT_BUILD_LOCK_SECONDS)
+            # (Another process builds it: it is taken once that process keeps it, or built here if that one gave up.)
+            while token is None:
+                time_module.sleep(0.5)
+                packed = kept() if kept else None
+                if packed is not None:
+                    break
+                if not shared_cache.locked(lock):
+                    token = shared_cache.acquire(lock, SCORING_RESULT_BUILD_LOCK_SECONDS)
+            if packed is None and kept is not None:
+                packed = kept()
+        if packed is None:
+            packed = _build_saved_scoring_result(saved_scoring, operator_groups, vendor_groups, fallback)
+            if lock:
+                shared_cache.set_bytes(lock, packed, SCORING_RESULTS_REDIS_SECONDS)
+            if path is not None:
+                _store_saved_scoring_result(path, packed)
     except BaseException as exc:
         building.set_exception(exc)
         raise
@@ -23322,6 +23422,8 @@ def _built_saved_scoring_result(key: tuple | None, saved_scoring: dict[str, Any]
         building.set_result(packed)
         return packed
     finally:
+        if token is not None and lock:
+            shared_cache.release(lock, token)
         with SCORING_RESULTS_CACHE_LOCK:
             _scoring_results_building.pop(key, None)
 

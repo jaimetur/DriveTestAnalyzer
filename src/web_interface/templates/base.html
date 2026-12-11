@@ -254,6 +254,12 @@
             <div class="status-metric-bar"><i data-status-bar-tool="disk"></i><i data-status-bar-other="disk"></i></div>
             <small data-status-note="disk"></small>
           </div>
+          {# How long the requests of the last 15 minutes took, against the goals of the design (p95 < 300 ms, p99 < 1 s). #}
+          <div class="status-metric status-metric-requests" data-status-requests hidden>
+            <div class="status-metric-head"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6M12 2v3"/></svg><span>Requests <small>last 15 min</small></span><strong data-status-detail="requests">–</strong></div>
+            <small data-status-note="requests"></small>
+            <ol class="status-slowest" data-status-slowest></ol>
+          </div>
           <div class="status-services" data-status-services></div>
         </div>
         {% endif %}

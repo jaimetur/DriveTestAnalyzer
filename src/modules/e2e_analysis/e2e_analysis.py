@@ -13,10 +13,15 @@ test (Campaign, Operator…) are those of its CDR.
 """
 from __future__ import annotations
 
+import copy
+import hashlib
+import json
 import math
 import re
+from collections import OrderedDict
 from pathlib import Path
-from typing import Any, Iterable
+from threading import Lock
+from typing import Any, Callable, Iterable
 
 import duckdb
 import pandas as pd
@@ -485,11 +490,95 @@ def tma_view(repository: Any, campaigns: list[str], operators: list[str], test: 
     }
 
 
+# -- the views kept --------------------------------------------------------------------------------------------------
+# A view reads the fields of every test of the CDRs and every second of the enriched logs (half a minute for the UK
+# workspace), so each one is kept by what it is made of: the CDRs, their side files, the files of the Smart Orchestrator
+# and TMA Logs, the Campaign Map and the selection. Kept in this process and in Redis (every process of the server, also
+# after a restart), it is worked out again only when one of them changes.
+VIEWS_KEPT = 32
+VIEWS_REDIS_SECONDS = 7 * 24 * 3600
+_views: 'OrderedDict[str, Any]' = OrderedDict()
+_views_guard = Lock()
+
+
+def _stat(path: Any) -> list[Any]:
+    try:
+        found = Path(path).stat()
+    except (OSError, TypeError):
+        return [str(path), None]
+    return [str(path), found.st_mtime_ns, found.st_size]
+
+
+def data_fingerprint(repository: Any) -> str:
+    """What the views of the page are made of, as a short text that changes whenever any of it changes."""
+    from src.modules.mapping.campaign_maps import load_campaign_map
+    root = cdr_store.store_root(repository.db_path)
+    parts: list[Any] = []
+    for row in repository.list_datasets():
+        kind, status = str(row['dataset_kind'] or ''), str(row['status'] or '')
+        parts.append([int(row['id']), kind, status, str(row['processed_at'] or ''), str(row['stored_path'] or '')])
+        if status == 'ready' and kind in CDR_KINDS:
+            parts.append(_stat(cdr_store.manifest_file(root, kind, int(row['id']))))
+            side = cdr_store.side_folder(root, kind, int(row['id']))
+            if side.is_dir():
+                parts.extend(_stat(path) for path in sorted(side.iterdir()))
+    parts.extend(_stat(path) for _dataset_id, path in so_source.sources(repository))
+    for dataset in tma_logs.ready_datasets(repository):
+        parts.append(_stat(dataset.get('records_path')))
+        parts.extend(_stat(path) for _name, path in sorted((dataset.get('events_paths') or {}).items()))
+    parts.append(load_campaign_map(repository))
+    return hashlib.sha1(json.dumps(parts, sort_keys=True, default=str).encode('utf-8')).hexdigest()
+
+
+def kept_view(repository: Any, name: str, selection: Any, build: Callable[[], Any], fingerprint: str | None = None) -> Any:
+    """The view ``name`` for ``selection``: kept while what it is made of stays the same, else built now and kept."""
+    from src.modules.core import shared_cache
+    key = 'e2e-view:' + hashlib.sha1(json.dumps([str(Path(str(repository.db_path)).resolve()), name, selection,
+                                                 fingerprint or data_fingerprint(repository)], sort_keys=True,
+                                                default=str).encode('utf-8')).hexdigest()
+    with _views_guard:
+        if key in _views:
+            _views.move_to_end(key)
+            return copy.deepcopy(_views[key])
+    view = shared_cache.get_json(key)
+    if view is None:
+        view = build()
+        # (In Redis only a view that comes back as it went: one with values JSON cannot hold stays in this process.)
+        try:
+            text = json.dumps(view, allow_nan=False)
+        except (TypeError, ValueError):
+            text = None
+        if text is not None and json.loads(text) == view:
+            shared_cache.set_json(key, view, VIEWS_REDIS_SECONDS)
+    with _views_guard:
+        _views[key] = view
+        while len(_views) > VIEWS_KEPT:
+            _views.popitem(last=False)
+    return copy.deepcopy(view)
+
+
 # -- the page --------------------------------------------------------------------------------------------------------
+
+# The views the page opens with are worked out while nobody uses the application for this long, so the first visit after a
+# change of the data does not wait for them.
+WARM_IDLE_SECONDS = 120
+
 
 def install_e2e_analysis_routes(core: Any) -> None:
     """Register the E2E Analysis page."""
     app = core.app
+
+    def warm_views_when_idle() -> None:
+        if not core.active_workspace or not core.STARTUP_READY.is_set():
+            return
+        repository = core.Repository(Path(core.repository.db_path), core.repository.global_db_path)
+        fingerprint = data_fingerprint(repository)
+        nothing = [[], [], '']
+        kept_view(repository, 'options', None, lambda: selection_options(repository), fingerprint)
+        kept_view(repository, 'smart-orchestrator', nothing, lambda: smart_orchestrator_view(repository, [], [], ''), fingerprint)
+        kept_view(repository, 'tma-logs', nothing, lambda: tma_view(repository, [], [], ''), fingerprint)
+
+    core.register_idle_task(warm_views_when_idle, WARM_IDLE_SECONDS)
 
     def e2e_user(user=Depends(core.current_user)):
         if not core.active_workspace:
@@ -505,12 +594,18 @@ def install_e2e_analysis_routes(core: Any) -> None:
         tab = tab if tab in {key for key, _label, _state in TABS} else 'smart-orchestrator'
         campaigns = [value for value in campaign if value]
         operators = [value for value in operator if value]
+        # (Each part kept while what it is made of stays the same: see kept_view.)
+        fingerprint = data_fingerprint(task_repository)
         context = {
-            'user': user, 'tabs': TABS, 'tab_domains': TAB_DOMAINS, 'tab': tab, 'options': selection_options(task_repository),
+            'user': user, 'tabs': TABS, 'tab_domains': TAB_DOMAINS, 'tab': tab,
+            'options': kept_view(task_repository, 'options', None, lambda: selection_options(task_repository), fingerprint),
             'campaigns': campaigns, 'operators': operators, 'test': test,
         }
+        selection = [sorted(campaigns), sorted(operators), test]
         if tab == 'smart-orchestrator':
-            context['so'] = smart_orchestrator_view(task_repository, campaigns, operators, test)
+            context['so'] = kept_view(task_repository, 'smart-orchestrator', selection,
+                                      lambda: smart_orchestrator_view(task_repository, campaigns, operators, test), fingerprint)
         elif tab == 'tma-logs':
-            context['tma'] = tma_view(task_repository, campaigns, operators, test)
+            context['tma'] = kept_view(task_repository, 'tma-logs', selection,
+                                       lambda: tma_view(task_repository, campaigns, operators, test), fingerprint)
         return core.render_template(request, 'e2e_analysis.html', context)

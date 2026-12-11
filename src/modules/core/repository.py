@@ -136,6 +136,7 @@ def _count_workspace_write(key: str) -> None:
         return
     with _WORKSPACE_WRITE_LOCKS_GUARD:
         _WORKSPACE_WRITE_COUNTS[key] = _WORKSPACE_WRITE_COUNTS.get(key, 0) + 1
+    _announce_workspace_write(key)
 
 
 def note_workspace_write(db_path: Path | str) -> None:
@@ -144,6 +145,65 @@ def note_workspace_write(db_path: Path | str) -> None:
     with _WORKSPACE_WRITE_LOCKS_GUARD:
         key = str(Path(db_path).resolve())
         _WORKSPACE_WRITE_COUNTS[key] = _WORKSPACE_WRITE_COUNTS.get(key, 0) + 1
+
+
+# The writes of this process are told to the others through Redis (process_notices), gathered every tenth of a second
+# per database, so what they kept of it is read again too (phase 6 of the high-concurrency architecture).
+WORKSPACE_WRITTEN = 'workspace-written'
+_ANNOUNCE_SECONDS = 0.1
+_announced: set[str] = set()
+_announcer_pid = 0
+
+
+def _announce_workspace_write(key: str) -> None:
+    global _announcer_pid
+    from src.modules.core import shared_cache
+    if not shared_cache.configured():
+        return
+    with _WORKSPACE_WRITE_LOCKS_GUARD:
+        _announced.add(key)
+        if _announcer_pid == os.getpid():
+            return
+        _announcer_pid = os.getpid()
+    import threading
+    threading.Thread(target=_announce_writes, name='dta-workspace-writes', daemon=True).start()
+
+
+def _announce_writes() -> None:
+    import time
+    from src.modules.core import process_notices
+    pid = os.getpid()
+    while _announcer_pid == pid:
+        time.sleep(_ANNOUNCE_SECONDS)
+        with _WORKSPACE_WRITE_LOCKS_GUARD:
+            keys = sorted(_announced)
+            _announced.clear()
+        if keys and not process_notices.announce(WORKSPACE_WRITTEN, databases=keys):
+            # (Redis away: the other processes forget everything once they hear the notices again.)
+            continue
+
+
+def _heard_workspace_writes(notice: dict[str, Any]) -> None:
+    for key in notice.get('databases') or []:
+        note_workspace_write(str(key))
+
+
+def _heard_again(_notice: dict[str, Any]) -> None:
+    # (Notices may have been missed: everything kept of every database is read again.)
+    with _WORKSPACE_WRITE_LOCKS_GUARD:
+        for key in list(_WORKSPACE_WRITE_COUNTS):
+            _WORKSPACE_WRITE_COUNTS[key] += 1
+        _WORKSPACE_WRITE_EPOCH[0] += 1
+
+
+_WORKSPACE_WRITE_EPOCH = [0]
+
+
+def listen_to_workspace_writes() -> None:
+    """Read again what this process kept of a workspace database when another process writes to it."""
+    from src.modules.core import process_notices
+    process_notices.on(WORKSPACE_WRITTEN, _heard_workspace_writes)
+    process_notices.on(process_notices.RECONNECTED, _heard_again)
 
 
 @contextmanager
@@ -168,11 +228,12 @@ def workspace_data_stamp(db_path: Path | str) -> tuple[Any, ...]:
     key = str(Path(db_path).resolve())
     with _WORKSPACE_WRITE_LOCKS_GUARD:
         writes = _WORKSPACE_WRITE_COUNTS.get(key, 0)
+        epoch = _WORKSPACE_WRITE_EPOCH[0]
     try:
         file = os.stat(key).st_ino
     except OSError:
         file = None
-    return (writes, file)
+    return (writes, file, epoch)
 
 
 # The table of rows of a CDR, by its dataset id.

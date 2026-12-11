@@ -63,3 +63,38 @@ def test_redis_answers(monkeypatch):
         assert shared_cache.client().get('dta-test-key') == b'value'
     finally:
         shared_cache.close()
+
+
+def test_without_redis_no_notice_is_sent(no_services):
+    assert shared_cache.publish('workspace-changed', workspace='w1') is False
+    assert shared_cache.subscribe(lambda notice: None) is False
+
+
+@pytest.mark.skipif(not REDIS_URL, reason='No Redis server given to the tests (DTA_TEST_REDIS_URL).')
+def test_notices_reach_the_other_processes_only(monkeypatch):
+    import queue
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    monkeypatch.setenv(shared_cache.REDIS_URL_ENV, REDIS_URL)
+    shared_cache.close()
+    heard: queue.Queue = queue.Queue()
+    # (Kinds of this run only: other test processes publish on the same channel meanwhile.)
+    mine = f'test-{os.getpid()}-{os.urandom(4).hex()}'
+    handler = lambda notice: heard.put(notice) if str(notice.get('kind', '')).startswith(mine) else None  # noqa: E731
+    try:
+        assert shared_cache.subscribe(handler) and shared_cache.listening(5)
+        subprocess.run([sys.executable, '-c', f"from src.modules.core import shared_cache as c; assert c.publish('{mine}-notice', workspace='w1')"],
+                       env={**os.environ, shared_cache.REDIS_URL_ENV: REDIS_URL}, cwd=Path(__file__).parents[2], check=True, timeout=60)
+        notice = heard.get(timeout=5)
+        assert notice['kind'] == f'{mine}-notice' and notice['workspace'] == 'w1' and notice['origin'] != shared_cache.origin()
+        assert shared_cache.publish(f'{mine}-own-notice')
+        with pytest.raises(queue.Empty):
+            heard.get(timeout=0.5)
+        # Values kept for every process, and forgotten.
+        assert shared_cache.set_json('test-value', {'a': 1}, 5) and shared_cache.get_json('test-value') == {'a': 1}
+        assert shared_cache.delete('test-value') and shared_cache.get_json('test-value') is None
+    finally:
+        shared_cache.unsubscribe(handler)
+        shared_cache.close()

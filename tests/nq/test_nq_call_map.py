@@ -595,3 +595,23 @@ def test_the_diagnosis_tells_overshooting_cells_and_ping_pong_handovers():
     assert '3.4 times' in checks['overshooting']['detail'] and 'ZE1154' not in checks['overshooting']['detail']
     assert checks['handovers']['level'] == 'bad' and checks['handovers']['title'] == 'Ping-pong handovers'
     assert checks['handovers']['detail'].startswith('4 handovers in 275 m and 30 s, 2 of them back to a cell it had left')
+
+
+def test_the_tests_of_a_cdr_go_through_redis_as_they_were():
+    """Phase 6 of ticket #244: the tests of a CDR kept in Redis come back as they were read (numpy, no pickle)."""
+    import numpy as np
+
+    from src.modules.nq import nq_call_map
+
+    entry = {'kind': 'data', 'operators': ['EE', 'O2'], 'tests': ['Ping', 'Web'],
+             'latitude': np.array([51.5, 52.1]), 'longitude': np.array([-0.1, -1.2]),
+             'operator': np.array([0, 1], dtype=np.int32), 'test': np.array([1, 0], dtype=np.int32),
+             'failed': np.array([True, False]), 'start': np.array(['2026-09-07 13:59:56', ''], dtype=object),
+             'moment': np.array([1.7e9, np.nan]), **{name: np.array([-90.5, np.nan], dtype=np.float32)
+                                                     for name in ('lte_rsrp', 'lte_sinr', 'nr_rsrp', 'nr_sinr')}}
+    back = nq_call_map._unpack_tests(nq_call_map._pack_tests(entry))  # noqa: SLF001
+    assert back['operators'] == ['EE', 'O2'] and back['tests'] == ['Ping', 'Web'] and back['kind'] == 'data'
+    assert list(back['start']) == ['2026-09-07 13:59:56', ''] and back['start'].dtype == object
+    for name in ('latitude', 'longitude', 'operator', 'test', 'failed', 'moment', 'lte_rsrp', 'nr_sinr'):
+        assert back[name].dtype == entry[name].dtype and np.array_equal(back[name], entry[name], equal_nan=name not in ('operator', 'test', 'failed'))
+    assert nq_call_map._unpack_tests(b'not packed tests') is None  # noqa: SLF001

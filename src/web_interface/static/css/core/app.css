@@ -6778,6 +6778,15 @@ body { padding-top: env(safe-area-inset-top, 0px); padding-right: env(safe-area-
 .status-metric-disk svg { color: #ba7517; }
 .status-metric-disk .status-metric-bar i:first-child { background: #ba7517; }
 .status-metric-disk .status-metric-bar i:last-child { background: #fac775; }
+.status-metric-requests svg { color: #378add; }
+.status-metric-requests .status-metric-head small { margin-left: .3rem; color: #6b7880; font-size: .72rem; font-weight: 600; }
+.status-metric-requests strong.is-good { color: #3b6d11; }
+.status-metric-requests strong.is-slow { color: #94560a; }
+.status-metric-requests strong.is-bad { color: #a32d2d; }
+.status-slowest { display: grid; gap: .15rem; margin: 0; padding: 0; list-style: none; font-size: .72rem; color: #44515d; }
+.status-slowest li { display: flex; gap: .5rem; justify-content: space-between; min-width: 0; }
+.status-slowest code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .7rem; }
+.status-slowest span { flex: 0 0 auto; font-variant-numeric: tabular-nums; color: #6b7880; }
 .status-services { display: flex; flex-wrap: wrap; gap: .35rem; }
 .status-service { padding: .16rem .55rem; border-radius: 999px; font-size: .72rem; font-weight: 700; }
 .status-service.is-up { background: #eaf3de; color: #3b6d11; }

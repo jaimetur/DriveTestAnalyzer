@@ -8,6 +8,7 @@ Mappings & Reference Data in Import / Export, transfers and backups.
 from __future__ import annotations
 
 import json
+import time
 from threading import Lock
 from typing import Any
 
@@ -16,29 +17,50 @@ from src.modules.cdr.column_names import (
 )
 
 CAMPAIGN_MAP_STATE_KEY = 'campaign_map'
-_cache: dict[str, dict] = {}
+# A map read is kept by each process of the server until it is saved again: a save in another process is heard through
+# Redis (process_notices); without Redis a process reads it again after this long.
+CAMPAIGN_MAP_CHANGED = 'campaign-map-changed'
+KEPT_SECONDS_ALONE = 10.0
+_cache: dict[str, tuple[dict, float]] = {}
 _cache_lock = Lock()
 
 
 def load_campaign_map(repository: Any) -> dict:
     """The workspace's Campaign Map, or the default one."""
+    from src.modules.core import process_notices
     key = str(getattr(repository, 'db_path', ''))
     with _cache_lock:
-        if key in _cache:
-            return _cache[key]
+        found = _cache.get(key)
+        if found is not None and (process_notices.listening() or time.monotonic() - found[1] < KEPT_SECONDS_ALONE):
+            return found[0]
     try:
         stored = json.loads(repository.get_workspace_state(CAMPAIGN_MAP_STATE_KEY) or 'null')
         config = normalize_campaign_map(stored) if stored else normalize_campaign_map(DEFAULT_CAMPAIGN_MAP)
     except (TypeError, ValueError):
         config = normalize_campaign_map(DEFAULT_CAMPAIGN_MAP)
     with _cache_lock:
-        _cache[key] = config
+        _cache[key] = (config, time.monotonic())
     return config
 
 
-def invalidate_campaign_maps() -> None:
+def invalidate_campaign_maps(*, announce: bool = True) -> None:
+    """Read the Campaign Maps again, in this process and (``announce``) in the other processes of the server."""
     with _cache_lock:
         _cache.clear()
+    if announce:
+        from src.modules.core import process_notices
+        process_notices.announce(CAMPAIGN_MAP_CHANGED)
+
+
+def listen_to_campaign_map_changes() -> None:
+    """Read the Campaign Maps again when another process saves one (or notices may have been missed)."""
+    from src.modules.core import process_notices
+    for kind in (CAMPAIGN_MAP_CHANGED, process_notices.RECONNECTED):
+        process_notices.on(kind, _heard_campaign_map_change)
+
+
+def _heard_campaign_map_change(_notice: dict) -> None:
+    invalidate_campaign_maps(announce=False)
 
 
 def save_campaign_map(repository: Any, config: Any, username: str = '') -> dict:

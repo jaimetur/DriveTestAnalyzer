@@ -62,6 +62,8 @@ def _prepare_worker() -> None:
     app_module._queue_saved_scoring_calculation = (
         lambda repository, filter_id, defer_points_loss=False: _followup('calculate', repository, filter_id,
                                                                          defer_points_loss=bool(defer_points_loss)))
+    # (What the web process and the other workers change, this one forgets at once: Redis, phase 6.)
+    app_module.listen_to_other_processes()
 
 
 def _workspace_repository(payload: dict[str, Any]) -> Repository:

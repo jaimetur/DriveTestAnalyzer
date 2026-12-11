@@ -176,6 +176,34 @@
     width(document.querySelector('[data-status-bar-other="disk"]'), Number(disk.percent) - toolDisk);
     const parts = kept.length ? `Data ${gb(disk.data)} · backups ${gb(disk.backups)}${Number(disk.postgresql) ? ` · PostgreSQL ${gb(disk.postgresql)}` : ''} · ` : 'Sizes being measured · ';
     set('[data-status-note="disk"]', `${parts}used ${gb(disk.used)} of ${gb(disk.total)}`);
+    const requests = data.requests;
+    const requestsBlock = panel.querySelector('[data-status-requests]');
+    if (requestsBlock instanceof HTMLElement && requests && typeof requests === 'object') {
+      requestsBlock.hidden = false;
+      const p95 = Number(requests.p95_ms);
+      const detail = panel.querySelector('[data-status-detail="requests"]');
+      if (detail instanceof HTMLElement) {
+        detail.textContent = requests.count ? `p95 ${p95} ms · p99 ${requests.p99_ms} ms` : 'none yet';
+        // (Against the goals of the design: p95 under 300 ms, a second at most.)
+        detail.classList.toggle('is-good', Boolean(requests.count) && p95 < 300);
+        detail.classList.toggle('is-slow', Boolean(requests.count) && p95 >= 300 && p95 < 1000);
+        detail.classList.toggle('is-bad', Boolean(requests.count) && p95 >= 1000);
+      }
+      set('[data-status-note="requests"]', `${Number(requests.count || 0).toLocaleString('en-GB')} requests · median ${requests.p50_ms ?? '–'} ms · ${requests.errors || 0} errors${requests.scope === 'process' ? ' · this process' : ''}`);
+      const slowest = panel.querySelector('[data-status-slowest]');
+      if (slowest instanceof HTMLElement) {
+        slowest.replaceChildren(...(requests.slowest || []).map((item) => {
+          const row = document.createElement('li');
+          const name = document.createElement('code');
+          name.textContent = item.route;
+          name.title = item.route;
+          const figure = document.createElement('span');
+          figure.textContent = `p95 ${item.p95_ms} ms · ${item.count}×`;
+          row.append(name, figure);
+          return row;
+        }));
+      }
+    }
     const services = panel.querySelector('[data-status-services]');
     if (services instanceof HTMLElement) {
       const chips = Object.entries(data.services || {}).filter(([, item]) => item && item.configured).map(([name, item]) => {
@@ -191,7 +219,7 @@
     if (fetching || !withServer && !document.querySelector('[data-status-value="cpu"]')) return;
     fetching = true;
     try {
-      const response = await fetch('/api/server-status', {credentials: 'same-origin', cache: 'no-store', headers: {Accept: 'application/json'}, priority: 'low'});
+      const response = await fetch(panel.hidden ? '/api/server-status' : '/api/server-status?requests=1', {credentials: 'same-origin', cache: 'no-store', headers: {Accept: 'application/json'}, priority: 'low'});
       if (response.ok) show(await response.json());
     } catch (_error) {
       // A figure that does not come shows the one before.

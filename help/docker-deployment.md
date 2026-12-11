@@ -88,7 +88,7 @@ By default the application keeps its databases in SQLite files. For many users a
 - **Move the data:** `DTA_CONTROL_IN_POSTGRESQL=1` and `DTA_WORKSPACES_IN_POSTGRESQL=1` move the control state, the workspace registry and every workspace at the next start, once, each checked table by table; a large workspace takes minutes and the startup page says which one is moving. New workspaces are made there.
 - **Files left behind:** each moved `.db` file stays as the copy of that moment, beside its `.in-postgresql.json` marker, which must stay.
 - **What stays the same:** the CDR rows stay in their Parquet copies (`.cdr-store`); packages, backups, restores, transfers and duplicates keep carrying SQLite files, so they move between installations of either mode; Query Builder runs its queries as SQLite runs them; Database Management and App Logs work as before.
-- **Redis:** optional; today the application only checks that it answers.
+- **Redis:** optional; it only holds what can be worked out again (2 GB, the least used first out): the notices between the processes of the application, the results of the Saved Scorings as served, the figures of the status bar and the times of the requests (see `REDIS_URL` in [Deployment Configuration](configuration.md#runtime-settings)).
 - **Back to SQLite:** set `DTA_CONTROL_IN_POSTGRESQL=0` and `DTA_WORKSPACES_IN_POSTGRESQL=0` and restart: the next start writes each database back into its file, checked table by table, and the application reads the files from then on. Without the settings nothing moves either way.
 - **Reset Application:** deletes the schemas of the workspaces, of the registry and of the control state in PostgreSQL too; the next start moves the new databases again.
 

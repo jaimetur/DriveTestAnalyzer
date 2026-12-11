@@ -1,0 +1,185 @@
+"""How long the web requests take, per route (ticket #244, phase 7 of the high-concurrency architecture).
+
+Each process counts its requests per minute and route in buckets of response time, and every few seconds adds them to
+Redis, where the counts of every process of the server meet (one hash per minute, kept two hours). Without Redis each
+process answers with its own counts. From the buckets come the percentiles the design measures itself by (a web request
+p95 under 300 ms and p99 under 1 s), shown to administrators in the panel of the status bar.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import threading
+import time
+from collections import defaultdict
+from typing import Any
+
+LOGGER = logging.getLogger(__name__)
+# Upper bounds of the buckets, in milliseconds (the last bucket holds everything slower).
+BUCKETS_MS = (10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 30000)
+KEEP_MINUTES = 120
+FLUSH_SECONDS = 5.0
+KEY = 'requests:{minute}'
+# Requests that are not answers a user waits for: files of the interface, streams kept open, health checks.
+SKIPPED_PREFIXES = ('/static/',)
+SKIPPED_PATHS = frozenset({'/healthz', '/favicon.ico', '/api/background-tasks/stream', '/api/startup-status'})
+
+_guard = threading.Lock()
+# (minute, route) -> [count per bucket..., errors, total milliseconds]
+_local: dict[tuple[int, str], list[float]] = defaultdict(lambda: [0.0] * (len(BUCKETS_MS) + 3))
+_pending: dict[tuple[int, str], list[float]] = defaultdict(lambda: [0.0] * (len(BUCKETS_MS) + 3))
+_flusher_pid = 0
+
+
+def skipped(path: str) -> bool:
+    return path in SKIPPED_PATHS or path.startswith(SKIPPED_PREFIXES)
+
+
+def _bucket(milliseconds: float) -> int:
+    for index, bound in enumerate(BUCKETS_MS):
+        if milliseconds <= bound:
+            return index
+    return len(BUCKETS_MS)
+
+
+def record(method: str, route: str, status: int, seconds: float) -> None:
+    """Count one request of ``route`` (the path template of its handler) that took ``seconds``."""
+    milliseconds = max(0.0, seconds * 1000)
+    minute = int(time.time() // 60)
+    label = f'{method} {route}'
+    errors = len(BUCKETS_MS) + 1
+    with _guard:
+        for store in (_local, _pending):
+            counts = store[(minute, label)]
+            counts[_bucket(milliseconds)] += 1
+            counts[errors] += 1 if status >= 500 else 0
+            counts[errors + 1] += milliseconds
+        _start_flusher()
+    if len(_local) > 20000:
+        _forget_old()
+
+
+def _forget_old() -> None:
+    oldest = int(time.time() // 60) - KEEP_MINUTES
+    with _guard:
+        for key in [key for key in _local if key[0] < oldest]:
+            del _local[key]
+
+
+def _start_flusher() -> None:
+    global _flusher_pid
+    if _flusher_pid == os.getpid():
+        return
+    _flusher_pid = os.getpid()
+    threading.Thread(target=_flush_loop, name='dta-request-metrics', daemon=True).start()
+
+
+def _flush_loop() -> None:
+    pid = os.getpid()
+    while _flusher_pid == pid:
+        time.sleep(FLUSH_SECONDS)
+        try:
+            flush()
+            _forget_old()
+        except Exception:  # noqa: BLE001 - counts of requests: never in the way of the requests themselves
+            LOGGER.debug('Request metrics not added to Redis', exc_info=True)
+
+
+def flush() -> bool:
+    """Add the counts of this process since the last flush to Redis (whether they went)."""
+    from src.modules.core import shared_cache
+    with _guard:
+        if not _pending:
+            return True
+        pending = dict(_pending)
+        _pending.clear()
+    if not shared_cache.available():
+        return False
+    try:
+        pipe = shared_cache.client().pipeline(transaction=False)
+        for (minute, label), counts in pending.items():
+            key = shared_cache.KEY_PREFIX + KEY.format(minute=minute)
+            for index, value in enumerate(counts):
+                if value:
+                    if index == len(counts) - 1:
+                        pipe.hincrbyfloat(key, f'{label}\t{index}', round(value, 3))
+                    else:
+                        pipe.hincrby(key, f'{label}\t{index}', int(value))
+            pipe.expire(key, KEEP_MINUTES * 60)
+        pipe.execute()
+        return True
+    except Exception:  # noqa: BLE001 - lost counts of a few seconds, the local ones stay
+        shared_cache._failed()  # noqa: SLF001
+        return False
+
+
+def _read(minutes: int) -> tuple[dict[str, list[float]], str]:
+    """The counts of the last ``minutes`` per route: of every process (Redis) or of this one."""
+    from src.modules.core import shared_cache
+    now = int(time.time() // 60)
+    wanted = range(now - minutes + 1, now + 1)
+    merged: dict[str, list[float]] = defaultdict(lambda: [0.0] * (len(BUCKETS_MS) + 3))
+    if shared_cache.available():
+        try:
+            flush()
+            pipe = shared_cache.client().pipeline(transaction=False)
+            for minute in wanted:
+                pipe.hgetall(shared_cache.KEY_PREFIX + KEY.format(minute=minute))
+            for values in pipe.execute():
+                for field, value in (values or {}).items():
+                    label, _, index = (field.decode() if isinstance(field, bytes) else field).rpartition('\t')
+                    merged[label][int(index)] += float(value)
+            return merged, 'server'
+        except Exception:  # noqa: BLE001 - the counts of this process instead
+            shared_cache._failed()  # noqa: SLF001
+            merged.clear()
+    with _guard:
+        for (minute, label), counts in _local.items():
+            if minute in wanted:
+                row = merged[label]
+                for index, value in enumerate(counts):
+                    row[index] += value
+    return merged, 'process'
+
+
+def _percentile(counts: list[float], share: float) -> float | None:
+    total = sum(counts[:len(BUCKETS_MS) + 1])
+    if not total:
+        return None
+    target = total * share
+    seen = 0.0
+    for index, count in enumerate(counts[:len(BUCKETS_MS) + 1]):
+        if count and seen + count >= target:
+            low = BUCKETS_MS[index - 1] if index else 0
+            high = BUCKETS_MS[index] if index < len(BUCKETS_MS) else BUCKETS_MS[-1] * 2
+            return round(low + (high - low) * (target - seen) / count)
+        seen += count
+    return float(BUCKETS_MS[-1] * 2)
+
+
+def summary(minutes: int = 15, slowest: int = 6) -> dict[str, Any]:
+    """Requests of the last ``minutes``: how many, their percentiles and errors, and the routes slowest at p95."""
+    merged, scope = _read(max(1, min(KEEP_MINUTES, minutes)))
+    errors = len(BUCKETS_MS) + 1
+    overall = [0.0] * (len(BUCKETS_MS) + 3)
+    routes = []
+    for label, counts in merged.items():
+        for index, value in enumerate(counts):
+            overall[index] += value
+        count = int(sum(counts[:errors]))
+        if count:
+            routes.append({'route': label, 'count': count, 'errors': int(counts[errors]),
+                           'mean_ms': round(counts[errors + 1] / count), 'p95_ms': _percentile(counts, .95)})
+    count = int(sum(overall[:errors]))
+    routes.sort(key=lambda item: (item['p95_ms'] or 0, item['count']), reverse=True)
+    return {'minutes': minutes, 'scope': scope, 'count': count, 'errors': int(overall[errors]),
+            'mean_ms': round(overall[errors + 1] / count) if count else None,
+            'p50_ms': _percentile(overall, .5), 'p95_ms': _percentile(overall, .95), 'p99_ms': _percentile(overall, .99),
+            'slowest': [item for item in routes if item['count'] >= 3][:slowest]}
+
+
+def reset() -> None:
+    """(Tests.) Forget the counts of this process."""
+    with _guard:
+        _local.clear()
+        _pending.clear()

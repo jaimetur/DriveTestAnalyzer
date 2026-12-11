@@ -25,6 +25,7 @@ import math
 import re
 import uuid
 from collections import Counter, OrderedDict
+from pathlib import Path
 from threading import Lock
 from typing import Any, Callable
 
@@ -50,8 +51,13 @@ MAX_FAILURES = 600
 MAX_SITES = 300
 # The NR cell of an NSA call is looked for by its PCI this far from where it failed.
 NR_LEG_KM = 5.0
-# CDRs whose tests are kept in memory (a large Data CDR takes about 15 MB).
-CACHED_CDRS = 6
+# CDRs whose tests are kept in memory (a large Data CDR takes about 15 MB): a map of the selected campaigns reads more
+# than a few. They are also kept in Redis for every process of the server, also after a restart (by the revision of the
+# indexed calls of the CDR, for a week; phase 6 of ticket #244).
+CACHED_CDRS = 16
+TESTS_REDIS_SECONDS = 7 * 24 * 3600
+TESTS_PACK_VERSION = 1
+_TESTS_ARRAYS = ('latitude', 'longitude', 'operator', 'test', 'failed', 'moment', 'lte_rsrp', 'lte_sinr', 'nr_rsrp', 'nr_sinr')
 # The radio columns of the CDR row of a call shown with it (RSRP, SINR, handovers, cells...).
 RADIO_COLUMN = re.compile(
     r'RSRP|RSRQ|SINR|SNR|RxLev|RSCP|EcNo|Ec_No|TxPower|BLER|CQI|Handover|PCI|ARFCN|BAND|Speed|Rank_Index|MIMO|'
@@ -785,6 +791,32 @@ def nearby_failures(repository: Any, call: dict[str, Any], centre: tuple[float, 
 # ---------------------------------------------------------------------------
 # The tests of the CDRs around it (their RSRP and SINR)
 # ---------------------------------------------------------------------------
+def _pack_tests(entry: dict[str, Any]) -> bytes:
+    """The tests of a CDR as bytes (numpy arrays, never pickled objects)."""
+    import io
+    import json
+    buffer = io.BytesIO()
+    meta = json.dumps({'version': TESTS_PACK_VERSION, 'kind': entry['kind'], 'operators': entry['operators'],
+                       'tests': entry['tests']}).encode('utf-8')
+    np.savez(buffer, meta=np.frombuffer(meta, dtype=np.uint8), start=np.asarray(entry['start'], dtype=str),
+             **{name: entry[name] for name in _TESTS_ARRAYS})
+    return buffer.getvalue()
+
+
+def _unpack_tests(packed: bytes) -> dict[str, Any] | None:
+    import io
+    import json
+    try:
+        with np.load(io.BytesIO(packed), allow_pickle=False) as arrays:
+            meta = json.loads(arrays['meta'].tobytes().decode('utf-8'))
+            if meta.get('version') != TESTS_PACK_VERSION:
+                return None
+            return {'kind': meta['kind'], 'operators': meta['operators'], 'tests': meta['tests'],
+                    'start': arrays['start'].astype(object), **{name: arrays[name] for name in _TESTS_ARRAYS}}
+    except (OSError, ValueError, KeyError):
+        return None
+
+
 def _dataset_tests(repository: Any, dataset_id: int) -> dict[str, Any] | None:
     """The located tests of a CDR: position, operator, result, test name and LTE / NR RSRP and SINR (kept in memory)."""
     from src.modules.nq import non_qualified_calls as nq
@@ -806,8 +838,22 @@ def _dataset_tests(repository: Any, dataset_id: int) -> dict[str, Any] | None:
         with _tests_guard:
             if key in _tests_cache:
                 return _tests_cache[key]
+        from src.modules.core import shared_cache
         table = f'dataset_rows_{int(dataset_id)}'
         fields_profile = workspace_field_profile(repository)
+        # (Kept in Redis by what they are read with too: the fields of the workspace and what a qualified call says.)
+        redis_key = 'nq-map-tests:' + hashlib.sha1(repr((str(Path(workspace).resolve()), *key[1:], TESTS_PACK_VERSION,
+                                                         fields_profile.rf_field_aliases, fields_profile.nq_field_sources,
+                                                         fields_profile.nq_qualification_sources,
+                                                         fields_profile.nq_qualified_value)).encode('utf-8')).hexdigest()
+        packed = shared_cache.get_bytes(redis_key)
+        entry = _unpack_tests(packed) if packed else None
+        if entry is not None:
+            with _tests_guard:
+                _tests_cache[key] = entry
+                while len(_tests_cache) > CACHED_CDRS:
+                    _tests_cache.popitem(last=False)
+            return entry
         with repository.connection() as connection:
             columns = [str(row[1]) for row in connection.execute(f'PRAGMA table_info({nq._quote(table)})').fetchall()]
         aliases, sources = fields_profile.rf_field_aliases, fields_profile.nq_field_sources
@@ -851,6 +897,7 @@ def _dataset_tests(repository: Any, dataset_id: int) -> dict[str, Any] | None:
             'moment': _seconds(frame['start']),
             **metrics,
         }
+        shared_cache.set_bytes(redis_key, _pack_tests(entry), TESTS_REDIS_SECONDS)
         with _tests_guard:
             _tests_cache[key] = entry
             while len(_tests_cache) > CACHED_CDRS:

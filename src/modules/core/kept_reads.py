@@ -2,8 +2,10 @@
 
 A read that takes long (the calls of some filters, the values a filter offers) gives the same result until something
 is written to the workspace database, so its result is kept and given again while this process has written nothing to
-the database and the day is the same. Nothing is kept for longer than ``KEPT_SECONDS``: some results depend on the time
-of day (the calls stalled for some days), and what another process writes (a CDR being processed) is not seen.
+the database and the day is the same. Nothing is kept for longer than ``KEPT_SECONDS``: some results depend on the day
+(the calls stalled for some days), and what another process writes (a CDR being processed) is not seen. While the
+writes of the other processes are heard through Redis (process_notices), they count as this process's own and a result
+is kept up to ``KEPT_SECONDS_HEARING_OTHERS``.
 """
 from __future__ import annotations
 
@@ -19,6 +21,15 @@ from typing import Any, Callable
 from src.modules.core.repository import workspace_data_stamp
 
 KEPT_SECONDS = 300.0
+# While the process hears what the others write (Redis, process_notices), a result is kept until the workspace changes,
+# at most this long.
+KEPT_SECONDS_HEARING_OTHERS = 3600.0
+
+
+def kept_seconds() -> float:
+    """How long a result is kept at most: long while the writes of the other processes are heard, else short."""
+    from src.modules.core import process_notices
+    return KEPT_SECONDS_HEARING_OTHERS if process_notices.listening() else KEPT_SECONDS
 KEPT_RESULTS = 384
 
 _kept: OrderedDict[tuple[str, str, str], tuple[Any, float, Any]] = OrderedDict()
@@ -43,7 +54,7 @@ def kept(repository: Any, name: str, key: Any, read: Callable[[], Any], *, copie
     now = time.monotonic()
     with _guard:
         found = _kept.get(entry)
-        if found is not None and found[0] == stamp and now - found[1] < KEPT_SECONDS:
+        if found is not None and found[0] == stamp and now - found[1] < kept_seconds():
             _kept.move_to_end(entry)
             return copy.deepcopy(found[2]) if copied else found[2]
     result = read()
