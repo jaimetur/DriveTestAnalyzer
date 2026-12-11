@@ -265,8 +265,8 @@
       const list = panel.querySelector('[data-status-users]');
       if (list instanceof HTMLElement) {
         // (Who they are is told to administrators only: every one, the most recent first, the username and role over
-        // each name. The dot has the colour of the chip of the user in the header: purple a super-admin, coral an
-        // admin, the colour of its Modules Profile the others, teal without one.)
+        // each name. The mark has the colour of the chip of the user in the header: a purple diamond a super-admin, a
+        // coral diamond an admin, a dot of the colour of its Modules Profile the others, teal without one.)
         const usernames = Array.isArray(users.usernames) ? users.usernames : [];
         const roles = Array.isArray(users.roles) ? users.roles : [];
         const colors = Array.isArray(users.colors) ? users.colors : [];

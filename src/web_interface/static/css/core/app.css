@@ -6830,12 +6830,15 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
   list-style: none; color: #6b7880; font-size: .74rem; line-height: 1.35; }
 .status-users[hidden] { display: none; }
 .status-users li { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The dot of each user has the colour of its chip in the header: purple a super-admin, coral an admin, the colour of its
-   Modules Profile the others (teal without one). */
+/* The mark of each user has the colour of its chip in the header: purple a super-admin, coral an admin, the colour of its
+   Modules Profile the others (teal without one); the administrators a diamond, the others a dot, so a Modules Profile
+   of a colour near theirs never confuses them. */
 .status-users li::before, .status-users-legend i { content: ''; display: inline-block; width: .42rem; height: .42rem; margin-right: .35rem;
   border-radius: 50%; background: var(--user-dot, #1aa29b); vertical-align: .08rem; }
-.status-users li.is-super-admin::before, .status-users-legend i.is-super-admin { background: #a98cf0; }
-.status-users li.is-admin::before, .status-users-legend i.is-admin { background: #f0796c; }
+.status-users li:is(.is-super-admin, .is-admin)::before, .status-users-legend i:is(.is-super-admin, .is-admin) {
+  width: .46rem; height: .46rem; margin-right: .4rem; border-radius: 1px; transform: rotate(45deg); }
+.status-users li.is-super-admin::before, .status-users-legend i.is-super-admin { background: #8b6ce6; }
+.status-users li.is-admin::before, .status-users-legend i.is-admin { background: #ea6a5c; }
 .status-users-legend { color: #8a96a0; font-size: .7rem; }
 .status-users-legend[hidden] { display: none; }
 .status-users-legend i { margin-left: .2rem; }
