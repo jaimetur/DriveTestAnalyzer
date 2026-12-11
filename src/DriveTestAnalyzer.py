@@ -20811,13 +20811,38 @@ def app_logs_data(
     return JSONResponse({**app_events_view(filters, page, excluded), 'execution_logs': execution_logs})
 
 
+# The signature of the App Events, read once every this many seconds for every open App Logs page: each page hears of new
+# events through its stream and only then asks for the list, instead of every page asking every 5 s (ticket #244).
+APP_EVENTS_SIGNATURE_SECONDS = 5.0
+_app_events_signature: dict[str, Any] = {'at': -APP_EVENTS_SIGNATURE_SECONDS, 'workspace': None, 'value': ''}
+_app_events_signature_lock = Lock()
+
+
+def shared_logs_signature() -> str:
+    """The signature of the App Events of the active workspace, shared by every open App Logs page."""
+    workspace_id = active_workspace.id if active_workspace else None
+    with _app_events_signature_lock:
+        kept = _app_events_signature
+        if kept['workspace'] == workspace_id and monotonic() - kept['at'] < APP_EVENTS_SIGNATURE_SECONDS:
+            return kept['value']
+        value = repository.logs_signature() if workspace_id else ''
+        kept.update(at=monotonic(), workspace=workspace_id, value=value)
+        return value
+
+
 @app.get('/api/app-logs/execution-stream')
 async def app_logs_execution_stream(request: Request, user: SessionUser = Depends(current_user)) -> StreamingResponse:
-    """Push execution log changes without repeatedly rebuilding the App Events table."""
+    """Push execution log changes without repeatedly rebuilding the App Events table, and an ``app-events`` event when
+    the App Events change, so the page asks for their list only then."""
     async def stream_execution_logs():
         previous_entries: list[str] | None = None
+        previous_signature: str | None = None
         while not await request.is_disconnected():
             entries = execution_log_entries()
+            signature = await run_in_threadpool(shared_logs_signature)
+            if previous_signature is not None and signature != previous_signature:
+                yield f'event: app-events\ndata: {json.dumps({"signature": signature})}\n\n'
+            previous_signature = signature
             if entries != previous_entries:
                 yield f'data: {json.dumps({"execution_logs": entries})}\n\n'
                 previous_entries = entries

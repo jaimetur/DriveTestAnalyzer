@@ -82,48 +82,64 @@
     {% endif %}
     <details class="integration-register"{% if integration.error %} open{% endif %}>
       <summary>Register A Client</summary>
-    <form method="post" action="/admin/integration/clients" enctype="multipart/form-data" class="configuration-form" autocomplete="off">
-      <section class="configuration-card" data-configuration-card>
-        <div class="configuration-card-head"><p class="eyebrow">New</p><h3>Register A Client</h3></div>
-        <div class="configuration-field-pair">
-          <label>Tool
-            <select name="tool" required>
-              {% for value, label in integration.tool_labels.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
-            </select>
-          </label>
-          <label>Client ID <small class="table-help">required to register; given by the owners of the tool</small>
-            <input type="text" name="client_id" pattern="[a-z0-9][a-z0-9-]{2,39}" placeholder="genbox-prod" spellcheck="false">
-          </label>
+    {# Two groups across the whole panel: the tool, then the addresses its owners give (ticket #247). #}
+    <form method="post" action="/admin/integration/clients" enctype="multipart/form-data" class="configuration-form integration-register-form" autocomplete="off">
+      <section class="configuration-card configuration-field-wide integration-register-card" data-configuration-card>
+        <div class="integration-register-group">
+          <h4>The tool</h4>
+          <div class="integration-register-grid integration-register-tool">
+            <label>Tool
+              <select name="tool" required>
+                {% for value, label in integration.tool_labels.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+              </select>
+            </label>
+            <label>Client ID
+              <input type="text" name="client_id" pattern="[a-z0-9][a-z0-9-]{2,39}" placeholder="genbox-prod" spellcheck="false">
+              <span class="table-help">Required to register; given by the owners of the tool.</span>
+            </label>
+            <label>Name
+              <input type="text" name="name" placeholder="GenBox production">
+              <span class="table-help">Optional. Empty: the name of the tool.</span>
+            </label>
+            <label>Workspaces
+              <select name="workspaces" multiple>
+                {% for name in integration.workspaces %}<option value="{{ name }}">{{ name }}</option>{% endfor %}
+              </select>
+              <span class="table-help">The workspaces whose data it may read; none chosen: every one.</span>
+            </label>
+            <label class="integration-logo-field">Logo
+              <span class="file-picker-shell integration-logo-picker">
+                <span class="integration-logo-preview" data-integration-logo-preview aria-hidden="true"></span>
+                <span class="file-picker-button">Choose Logo</span>
+                <span class="file-picker-text" data-file-picker-text>No logo chosen</span>
+                <input type="file" name="logo" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" data-file-picker-input data-integration-logo-input>
+              </span>
+              <span class="table-help">Optional: PNG, JPEG, GIF, WebP or SVG, up to 512 KB. Also in <strong>Tools</strong> above, with no client. Without one: its initials.</span>
+            </label>
+          </div>
         </div>
-        <label>Name
-          <input type="text" name="name" placeholder="GenBox production">
-        </label>
-        <label>Workspaces
-          <select name="workspaces" multiple>
-            {% for name in integration.workspaces %}<option value="{{ name }}">{{ name }}</option>{% endfor %}
-          </select>
-        </label>
-        <label>Logo
-          <input type="file" name="logo" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml">
-          <span class="table-help">Optional: the logo of the tool (PNG, JPEG, GIF, WebP or SVG, at most 512 KB), shown on My tools, its sign-in page and here; it can also be uploaded or changed in <strong>Tools</strong> below, without registering a client. Without one, its initials in its colour.</span>
-        </label>
-        <p class="table-help integration-addresses-note"><strong>The addresses below are given by the owners of the tool</strong> (they build them in the tool when they connect it to DT Analyzer). Only the Sign-in Addresses are needed for its users to sign in with DT Analyzer; leave empty what they have not given.</p>
-        <label>Webhook Address
-          <input type="url" name="webhook_address" placeholder="https://tool.example.com/dta/webhook" spellcheck="false">
-          <span class="table-help">Optional. Where DT Analyzer tells the tool at once that it has a new or changed case (hand-off). Empty: the tool asks DT Analyzer for its cases from time to time.</span>
-        </label>
-        <label>Case Address
-          <input type="url" name="case_url_template" placeholder="https://tool.example.com/cases/{handoff_id}" spellcheck="false">
-          <span class="table-help">Optional. The page of the tool that shows one case, with <code>{handoff_id}</code> where the number of the case goes: the <strong>Open in &lt;tool&gt;</strong> button of each case opens it. Empty: no such button.</span>
-        </label>
-        <label>Sign-out Notification Address
-          <input type="url" name="backchannel_logout_uri" placeholder="https://tool.example.com/oauth/backchannel-logout" spellcheck="false">
-          <span class="table-help">Optional. Where DT Analyzer tells the tool that a user signed out of DT Analyzer, was deactivated or deleted, or lost the tool, so the tool closes the session of that user at once. Empty: the session ends within the hour.</span>
-        </label>
-        <label>Sign-in Addresses
-          <textarea name="redirect_uris" rows="2" placeholder="https://tool.example.com/oauth/callback" spellcheck="false"></textarea>
-          <span class="table-help">Needed for the users to enter the tool with their DT Analyzer account, one per line: the address of the tool that receives the users once DT Analyzer has signed them in (also after signing them out). It is not the page the users open: that is the <strong>Launch Address</strong> of the tool, in <strong>Tools</strong> below. Empty: the tool cannot sign users in.</span>
-        </label>
+        <div class="integration-register-group">
+          <h4>Addresses given by the owners of the tool</h4>
+          <p class="table-help">They build them in the tool when they connect it to DT Analyzer. Only the Sign-in Addresses are needed for its users to sign in; leave empty what they have not given.</p>
+          <div class="integration-register-grid integration-register-addresses">
+            <label>Sign-in Addresses
+              <textarea name="redirect_uris" rows="2" placeholder="https://tool.example.com/oauth/callback" spellcheck="false"></textarea>
+              <span class="table-help">Needed for its users to sign in with DT Analyzer; one per line. Where the tool receives them once signed in, not the page they open (its <strong>Launch Address</strong>, in <strong>Tools</strong>).</span>
+            </label>
+            <label>Webhook Address
+              <input type="url" name="webhook_address" placeholder="https://tool.example.com/dta/webhook" spellcheck="false">
+              <span class="table-help">Optional. Where DT Analyzer tells the tool of a new or changed case at once. Empty: the tool asks from time to time.</span>
+            </label>
+            <label>Case Address
+              <input type="url" name="case_url_template" placeholder="https://tool.example.com/cases/{handoff_id}" spellcheck="false">
+              <span class="table-help">Optional. The page of one case, with <code>{handoff_id}</code> in it: the <strong>Open in &lt;tool&gt;</strong> button opens it.</span>
+            </label>
+            <label>Sign-out Notification Address
+              <input type="url" name="backchannel_logout_uri" placeholder="https://tool.example.com/oauth/backchannel-logout" spellcheck="false">
+              <span class="table-help">Optional. Where DT Analyzer tells the tool that a user signed out or lost access, to close their session at once. Empty: within the hour.</span>
+            </label>
+          </div>
+        </div>
       </section>
       <div class="form-actions configuration-field-wide admin-service-actions">
         <button type="submit">Register Client</button>
@@ -143,6 +159,37 @@
 .integration-register > summary::before { content: '+'; font-weight: 800; }
 .integration-register[open] > summary::before { content: '−'; }
 .integration-register > form { margin-top: .8rem; }
+/* The card takes the whole panel; its fields go in columns by the width of the card itself. */
+.integration-register-card { container-type: inline-size; gap: 1.1rem; }
+.integration-register-group { display: grid; gap: .55rem; min-width: 0; }
+.integration-register-group + .integration-register-group { padding-top: 1rem; border-top: 1px solid rgba(16, 49, 74, .12); }
+.integration-register-group > h4 { margin: 0; color: #173f4c; font-size: .95rem; }
+.integration-register-group > .table-help { margin: 0; }
+.integration-register-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: .85rem 1rem; align-items: start; }
+.integration-register-grid > label { min-width: 0; }
+.integration-register-grid .table-help { display: block; margin-top: .3rem; line-height: 1.35; }
+@container (min-width: 34rem) {
+  .integration-register-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .integration-register-tool .integration-logo-field { grid-column: 1 / -1; }
+}
+@container (min-width: 52rem) {
+  .integration-register-tool { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .integration-register-tool .integration-logo-field { grid-column: span 2; }
+}
+@container (min-width: 84rem) {
+  .integration-register-tool { grid-template-columns: minmax(0, .8fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1.4fr); }
+  .integration-register-tool .integration-logo-field { grid-column: auto; }
+  .integration-register-addresses { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+/* The logo: the picker of the app (not the one of the browser), as tall as the fields beside it, with a preview. */
+.integration-logo-picker { display: flex; width: 100%; box-sizing: border-box; gap: .6rem; flex-wrap: nowrap; min-height: 0; margin-top: .35rem;
+  padding: .3rem .4rem; border: 1px solid rgba(16, 49, 74, .16); border-radius: 12px; background: rgba(255, 255, 255, .7); }
+.integration-logo-picker input[data-file-picker-input] { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.integration-logo-picker .file-picker-button { flex: none; min-width: 0; padding: .45rem .85rem; font-size: .85rem; box-shadow: none; }
+.integration-logo-picker .file-picker-text { min-width: 0; overflow: hidden; font-size: .85rem; text-overflow: ellipsis; white-space: nowrap; }
+.integration-logo-preview { flex: none; display: grid; place-items: center; width: 2rem; height: 2rem; border: 1px dashed rgba(16, 49, 74, .25);
+  border-radius: 9px; background: #fff center / contain no-repeat; }
+.integration-logo-preview.has-logo { border-style: solid; }
 .integration-client-id { display: inline-flex; align-items: center; gap: .55rem; }
 .integration-client-id code { white-space: nowrap; }
 .tool-catalog-logo { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-top: .45rem; }
@@ -169,6 +216,24 @@
 <script>
 // (A secret shown after a POST: a reload asks for the panel again, never for another secret.)
 if (document.querySelector('[data-integration-new-secret]')) history.replaceState(null, '', '/super-admin#integration-api');
+// The logo chosen to register a client, shown beside its name before it is sent.
+document.querySelectorAll('[data-integration-logo-input]').forEach((input) => {
+  const shell = input.closest('.file-picker-shell');
+  const preview = shell?.querySelector('[data-integration-logo-preview]');
+  const text = shell?.querySelector('[data-file-picker-text]');
+  let shown = '';
+  input.addEventListener('change', () => {
+    if (shown) URL.revokeObjectURL(shown);
+    const file = input.files?.[0];
+    shown = file ? URL.createObjectURL(file) : '';
+    if (preview) {
+      preview.style.backgroundImage = shown ? `url("${shown}")` : '';
+      preview.classList.toggle('has-logo', Boolean(shown));
+    }
+    // (After the picker of the app, which would say No files selected.)
+    if (text && !file) window.setTimeout(() => { text.textContent = 'No logo chosen'; });
+  });
+});
 document.querySelectorAll('[data-copy-integration-secret]').forEach((button) => {
   button.addEventListener('click', async () => {
     const secret = button.closest('p')?.querySelector('[data-integration-secret]')?.textContent || '';

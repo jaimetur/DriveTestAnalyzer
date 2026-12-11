@@ -1,4 +1,5 @@
-"""Run one Reporting Job execution of a workspace that is not open in the server.
+"""Run one Reporting Job execution of a workspace that is not open in the server, or generate in advance the reports
+in use it is given (``--pregenerate``, ticket #244).
 
 The server process keeps the user's active workspace; this interpreter points
 at the job's workspace, generates its artifacts and exits.
@@ -22,7 +23,8 @@ def main() -> None:
         pass
     parser = argparse.ArgumentParser()
     parser.add_argument('--workspace-id', required=True)
-    parser.add_argument('--run-id', type=int, required=True)
+    parser.add_argument('--run-id', type=int)
+    parser.add_argument('--pregenerate', help='The ids of the reports to generate in advance, separated by commas.')
     parser.add_argument('--parent-pid', type=int)
     parser.add_argument('--global-db', type=Path)
     parser.add_argument('--workspace-registry-db', type=Path)
@@ -40,7 +42,12 @@ def main() -> None:
     if workspace is None:
         raise SystemExit(f'Workspace {args.workspace_id} was not found.')
     app_module.use_workspace_for_background_job(workspace)
-    app_module.execute_report_run(str(workspace.database_path.resolve()), args.run_id)
+    if args.pregenerate:
+        app_module.pregenerate_bundle_reports({value for value in args.pregenerate.split(',') if value})
+    elif args.run_id is not None:
+        app_module.execute_report_run(str(workspace.database_path.resolve()), args.run_id)
+    else:
+        raise SystemExit('Give --run-id or --pregenerate.')
 
 
 if __name__ == '__main__':

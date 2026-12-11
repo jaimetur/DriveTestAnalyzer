@@ -10299,6 +10299,29 @@ def test_help_shows_the_architecture_and_active_testing_pages_in_reference(clien
         root / 'help/project-structure.md').read_text(encoding='utf-8')
 
 
+def test_the_pages_ask_for_their_state_when_the_server_says_it_changed(client, monkeypatch) -> None:
+    # Ticket #244: App Logs asks for the list of events when its stream says they changed, from one reading of their
+    # signature shared by every open page; the Auto-calculated Fields card and the CDR queue ask when their tasks change,
+    # as the server sends the background tasks to every page, instead of every few seconds.
+    import src.DriveTestAnalyzer as app_module
+
+    login(client)
+    app_module._app_events_signature.update(at=-1e9, workspace=None, value='')
+    reads = []
+    monkeypatch.setattr(app_module.repository, 'logs_signature', lambda: reads.append(1) or f'signature-{len(reads)}')
+    first = app_module.shared_logs_signature()
+    assert app_module.shared_logs_signature() == first and len(reads) == 1
+    app_module._app_events_signature['at'] -= app_module.APP_EVENTS_SIGNATURE_SECONDS
+    assert app_module.shared_logs_signature() == 'signature-2' and len(reads) == 2
+    script = (Path(__file__).resolve().parents[2] / 'src/web_interface/static/js/core/app.js').read_text(encoding='utf-8')
+    assert "executionLogStream.addEventListener('app-events', () => loadAppLogs({refresh: true}));" in script
+    assert "window.setInterval(() => { if (!executionStreamConnected) loadAppLogs({refresh: true}); }, 5000);" in script
+    assert "window.dispatchEvent(new CustomEvent('drivetest-analyzer:background-tasks', {detail: {groups: serverGroups}}));" in script
+    assert "activeWorkspaceTaskSignature(event.detail?.groups, ['auto-fields'])" in script
+    assert "activeWorkspaceTaskSignature(event.detail?.groups, ['dataset:', 'dataset-management:'])" in script
+    assert 'hasActiveJobs ? 900 : 5000' not in script
+
+
 def test_design_analysis_reuses_cached_result_on_reload(client, monkeypatch) -> None:
     login(client)
     csv_content = b"market,period,score,gap\nES,2026-Q1,91,2.1\nES,2026-Q1,87,3.3\n"
@@ -10832,7 +10855,8 @@ def test_dataset_status_persists_completed_processing_duration(client) -> None:
     processing_html = client.get("/workspace").text
     assert "45%" in processing_html
     assert processing_dataset["elapsed_label"] in processing_html
-    assert 'data-queue-poll-ms="3000"' in processing_html
+    # (The queue follows the processing tasks the server sends; it also asks every 30 s, for the combined tables.)
+    assert 'data-queue-poll-ms="30000"' in processing_html
 
     app_module.repository.update_dataset_profile(
         1,

@@ -415,6 +415,16 @@ document.addEventListener('click', async (event) => {
   }
 });
 
+// What the background tasks of the active workspace whose id starts with one of the prefixes are and how far they got,
+// from the tasks the server sends to every page (ticket #244): it changes when one starts, moves on or ends.
+function activeWorkspaceTaskSignature(groups, prefixes) {
+  const active = (Array.isArray(groups) ? groups : []).find((group) => group && group.is_active);
+  return (active && Array.isArray(active.tasks) ? active.tasks : [])
+    .filter((task) => prefixes.some((prefix) => String(task?.id || '').startsWith(prefix)))
+    .map((task) => [task.id, task.status, task.progress ?? '', task.detail ?? '', task.cancel_requested ? 1 : 0].join(':'))
+    .join('|');
+}
+
 // CDR Tables Updates in Workspace: each update of the CDR tables with its own progress bar while it runs.
 (() => {
   const progressPanel = document.querySelector('[data-auto-calculated-field-progress]');
@@ -578,7 +588,7 @@ document.addEventListener('click', async (event) => {
       }
       activeJobsSignature = signature;
       if (progressTimer) window.clearTimeout(progressTimer);
-      progressTimer = window.setTimeout(refreshMaterializationProgress, hasActiveJobs ? 900 : 5000);
+      progressTimer = null;
     } catch (error) {
       renderMaterializationJobs([{
         status: 'failed', error: error.message || 'Materialization status is temporarily unavailable.',
@@ -588,6 +598,14 @@ document.addEventListener('click', async (event) => {
     }
   };
   window.addEventListener('auto-calculated-field-job-status', refreshMaterializationProgress);
+  // The card asks for its state when the tasks of the Auto-calculated Fields change, as the server sends them to every
+  // page, instead of every 0.9 s while they ran and every 5 s while nothing ran (ticket #244).
+  let tasksSignature = null;
+  window.addEventListener('drivetest-analyzer:background-tasks', (event) => {
+    const signature = activeWorkspaceTaskSignature(event.detail?.groups, ['auto-fields']);
+    if (tasksSignature !== null && signature !== tasksSignature) void refreshMaterializationProgress();
+    tasksSignature = signature;
+  });
   refreshMaterializationProgress();
 })();
 
@@ -12181,10 +12199,13 @@ if (appLogsPanel) {
         // The existing snapshot remains available until the next valid event.
       }
     });
+    // The server says when the App Events changed: the list is asked for only then (ticket #244).
+    executionLogStream.addEventListener('app-events', () => loadAppLogs({refresh: true}));
     executionLogStream.addEventListener('error', () => { executionStreamConnected = false; });
     window.addEventListener('pagehide', () => executionLogStream.close(), {once: true});
   }
-  window.setInterval(() => loadAppLogs({refresh: true}), 5000);
+  // Without the stream (a browser or network that cannot keep it open), the page asks every 5 s as before.
+  window.setInterval(() => { if (!executionStreamConnected) loadAppLogs({refresh: true}); }, 5000);
   // The page shows the first page of every event: the filters saved in the browser ask for theirs.
   if (Object.values(appLogFilters).some((control) => chosenValues(control).length)) loadAppLogs({page: 1, resetMobilePage: true});
   else {
@@ -13020,6 +13041,17 @@ if (queueNode) {
     void pollQueue({scheduleNext: false, suppressReload: true});
   });
 
+  // The queue asks for its state when the processing tasks of the CDRs change, as the server sends them to every page
+  // (ticket #244); while CDRs process it also asks every data-queue-poll-ms, now 30 s, for the combined tables, which
+  // are not tasks.
+  let datasetTasksSignature = null;
+  window.addEventListener('drivetest-analyzer:background-tasks', (event) => {
+    if (!url) return;
+    const signature = activeWorkspaceTaskSignature(event.detail?.groups, ['dataset:', 'dataset-management:']);
+    if (datasetTasksSignature !== null && signature !== datasetTasksSignature) void pollQueue({scheduleNext: false});
+    datasetTasksSignature = signature;
+  });
+
   if (url && delay > 0) {
     window.setTimeout(pollQueue, delay);
   }
@@ -13649,6 +13681,9 @@ if (queueNode) {
     serverGroups = Array.isArray(payload.groups) ? payload.groups : [];
     retainCompletedServerTasks(serverGroups);
     render(mergedGroups());
+    // The panels that follow a kind of task (Auto-calculated Fields, the CDR queue) ask for their state only when its
+    // tasks change, instead of every few seconds (ticket #244).
+    window.dispatchEvent(new CustomEvent('drivetest-analyzer:background-tasks', {detail: {groups: serverGroups}}));
   }
 
   // While the page is shown, the server sends the tasks through one stream (Server-Sent Events) each time they change

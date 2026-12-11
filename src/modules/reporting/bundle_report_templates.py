@@ -3398,19 +3398,28 @@ def _register_reporting_artifact(core: Any) -> None:
                 chosen.append((favourite, task))
         return chosen
 
-    def pregenerate(repository: Any) -> None:
+    def report_run_waiting(repository: Any) -> bool:
+        """A report run of the workspace goes first; the reports are generated in advance at the next quiet moment."""
         from src.modules.reporting.report_tasks import list_runs
 
+        return any(run['status'] in {'queued', 'running', 'stopping'} for run in list_runs(repository, limit=20))
+
+    def due_now(repository: Any, favourite: dict[str, Any]) -> bool:
+        """Whether a report in use is checked now: each one at most every PREGENERATION_RECHECK_SECONDS."""
+        key = (str(repository.db_path), str(favourite['id']))
+        if time.monotonic() - pregeneration['checked'].get(key, -PREGENERATION_RECHECK_SECONDS) < PREGENERATION_RECHECK_SECONDS:
+            return False
+        pregeneration['checked'][key] = time.monotonic()
+        return True
+
+    def pregenerate(repository: Any, only: set[str] | None = None) -> None:
+        """Generate in this process the reports in use that are due, or only those given (chosen by the server, for a
+        worker process)."""
         for favourite, task in reports_in_use(repository):
-            if core.APP_SHUTTING_DOWN.is_set():
+            if core.APP_SHUTTING_DOWN.is_set() or report_run_waiting(repository):
                 return
-            # A report run of the workspace goes first; the report is generated in advance at the next quiet moment.
-            if any(run['status'] in {'queued', 'running', 'stopping'} for run in list_runs(repository, limit=20)):
-                return
-            key = (str(repository.db_path), str(favourite['id']))
-            if time.monotonic() - pregeneration['checked'].get(key, -PREGENERATION_RECHECK_SECONDS) < PREGENERATION_RECHECK_SECONDS:
+            if (str(favourite['id']) not in only) if only is not None else not due_now(repository, favourite):
                 continue
-            pregeneration['checked'][key] = time.monotonic()
             record = core.repository.get_user(task['created_by'])
             if record is None or not getattr(record, 'active', True):
                 continue
@@ -3429,6 +3438,33 @@ def _register_reporting_artifact(core: Any) -> None:
                 'reused': next((line.split(': ', 1)[1] for line in details if line.startswith('Reused from an earlier export: ')), ''),
             }, ensure_ascii=False))
 
+    def pregenerate_reports(only: set[str]) -> None:
+        """What a worker process (src.report_worker --pregenerate) runs: the reports given, of the workspace it points at."""
+        pregenerate(repository_of(None), only)
+
+    core.pregenerate_bundle_reports = pregenerate_reports
+
+    def pregenerate_in_worker(repository: Any) -> None:
+        """Generate the reports due in a worker process, so the process of the pages never builds them: between two points
+        where it gives way to the users, a report holds the interpreter for seconds, and every page waited meanwhile
+        (2 to 5 times slower on the AWS server, ticket #244). This process only chooses them and waits."""
+        import subprocess
+        import sys
+
+        if report_run_waiting(repository) or core.active_workspace is None:
+            return
+        due = [str(favourite['id']) for favourite, _task in reports_in_use(repository) if due_now(repository, favourite)]
+        if not due:
+            return
+        command = [sys.executable, '-m', 'src.report_worker', '--workspace-id', core.active_workspace.id,
+                   '--pregenerate', ','.join(due), '--parent-pid', str(os.getpid()),
+                   '--global-db', str(core.repository.global_db_path),
+                   '--workspace-registry-db', str(core.workspace_registry.registry_path)]
+        exit_code = subprocess.run(command, cwd=core.PROJECT_ROOT, check=False).returncode
+        if exit_code:
+            repository.try_add_log('system', 'report_pregeneration_failed', json.dumps(
+                {'error': f'The report worker stopped unexpectedly (exit code {exit_code}).', 'report_ids': due}))
+
     def pregenerate_when_idle() -> None:
         if not core.active_workspace or core.APP_SHUTTING_DOWN.is_set():
             return
@@ -3438,8 +3474,11 @@ def _register_reporting_artifact(core: Any) -> None:
 
         def work() -> None:
             try:
-                with idle_work():
-                    pregenerate(repository_of(None))
+                if core.task_workers_enabled():
+                    pregenerate_in_worker(repository_of(None))
+                else:
+                    with idle_work():
+                        pregenerate(repository_of(None))
             except Exception as exc:  # noqa: BLE001 - generating in advance is optional; the report generates it when run.
                 core.repository.try_add_log('system', 'report_pregeneration_failed', json.dumps({'error': str(exc)}))
 

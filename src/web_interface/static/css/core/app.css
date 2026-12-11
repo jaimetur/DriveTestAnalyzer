@@ -6840,7 +6840,9 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .status-users li.is-super-admin::before, .status-users-legend i.is-super-admin { background: #8b6ce6; }
 .status-users li.is-admin::before, .status-users-legend i.is-admin { background: #ea6a5c; }
 /* (In the line of Users: how many right after its 2 min, the legend at its right end.) */
-.status-metric-head .status-users-count { margin-left: .55rem; color: #33454f; font-size: .8rem; font-weight: 700; }
+/* "Users: 5 with a page open 2 min": the count right after its name, then the window it counts. */
+.status-metric-head .status-users-count { margin-left: .3rem; color: #33454f; font-size: .8rem; font-weight: 700; }
+.status-metric-users .status-metric-head .status-users-count + small { margin-left: .5rem; }
 .status-metric-users .status-metric-head .status-users-legend { flex: 0 1 auto; min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-weight: 500; }
 .status-users-legend { color: #8a96a0; font-size: .7rem; }
@@ -6869,9 +6871,10 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .status-slowest { display: grid; gap: .15rem; margin: 0; padding: 0; list-style: none; font-size: .72rem; color: #44515d; }
 .status-slowest li { display: flex; gap: .5rem; justify-content: space-between; min-width: 0; }
 .status-slowest b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.status-slowest > li > span { flex: 0 0 auto; display: inline-grid; grid-template-columns: auto 3.4em; column-gap: .45rem; white-space: nowrap;
+.status-slowest > li > span { flex: 0 0 auto; display: inline-grid; grid-template-columns: auto 3.4em; column-gap: .25em; white-space: nowrap;
   font-variant-numeric: tabular-nums; color: #6b7880; }
 .status-slowest-time { text-align: right; }
+/* (One space between the time and the ×N: the gap of the grid is as wide as a space.) */
 .status-slowest-count { text-align: left; }
 .status-services { display: flex; flex-wrap: wrap; gap: .35rem; }
 .status-service { padding: .16rem .55rem; border-radius: 999px; font-size: .72rem; font-weight: 700; }

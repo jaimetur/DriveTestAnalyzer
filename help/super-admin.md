@@ -213,16 +213,16 @@ The **Integration API** panel, for super-admins only, has two parts:
 - **Tools**, first: how each tool shows in **My tools** (its logo, the address it opens at, its roles and approvers) and the switch of the access; see [Access per tool](#access-per-tool). Nothing there needs a client.
 - **Clients**, below: the clients of the active testing tools (GenBox, ETNA, ATAS, SPECTRE, AURA), needed only for a tool that connects to DT Analyzer, to sign its users in or to receive cases. Each client signs in to the [Integration API](integration-api.md) and sees only the hand-offs of its own tool. **Register A Client** opens folded under the list.
 
-- **Register A Client** (the addresses are given by the owners of the tool, who build them when they connect it to DT Analyzer; only the Sign-in Addresses are needed for its users to sign in):
+- **Register A Client**, folded until opened, across the whole panel in two groups. **The tool** (Tool, Client ID, Name, Workspaces and Logo, side by side on wide windows) and **Addresses given by the owners of the tool**, who build them when they connect it to DT Analyzer (only the Sign-in Addresses are needed for its users to sign in):
   - **Tool:** which tool the client is for.
   - **Client ID:** 3 to 40 lowercase letters, digits or hyphens, for example `genbox-prod`.
   - **Name:** optional.
   - **Workspaces:** the workspaces the client may read; none chosen means every one.
+  - **Logo:** optional: the logo of its tool (see [Access per tool](#access-per-tool)), chosen with **Choose Logo** and shown beside it before it is sent; it can also be uploaded or changed in **Tools** without registering a client.
+  - **Sign-in Addresses:** one per line, the address of the tool that receives the users once DT Analyzer has signed them in with their account (and after signing them out); not the page the users open, which is the **Launch Address** of the tool. See [Users signing in to the tools](integration-api.md#users-signing-in-to-the-tools).
   - **Webhook Address:** optional, `https://` (or `http://` inside the network): where DT Analyzer tells the tool at once of a new or changed case; empty, the tool asks for its cases from time to time. See [Webhooks](integration-api.md#catalog-and-events).
   - **Case Address:** optional, with `{handoff_id}`: the page of the tool that shows one case, opened by **Open in <tool>**.
   - **Sign-out Notification Address:** optional: where the tool is told that a user signed out of DT Analyzer, was deactivated or deleted, or lost the tool, to close that user's session at once (else it ends within the hour).
-  - **Sign-in Addresses:** one per line, the address of the tool that receives the users once DT Analyzer has signed them in with their account (and after signing them out); not the page the users open, which is the **Launch Address** of the tool. See [Users signing in to the tools](integration-api.md#users-signing-in-to-the-tools).
-  - **Logo:** optional: the logo of its tool (see [Access per tool](#access-per-tool)), which can also be uploaded or changed in **Tools** without registering a client.
 - **Secrets:** shown once, after **Register Client** or **New Secret**, each with **Copy**: the client secret (DT Analyzer keeps only its hash; a new one stops the old one at once) and the webhook secret, which checks the signature of its webhooks. Enter them in the configuration of the tool.
 - **Deactivate** / **Activate:** a deactivated client and its tokens stop at once.
 - **Contract:** buttons at the top of the panel open the **Interactive API Reference (Swagger UI)**, where every call can be tried with **Authorize**, the **API Reference (ReDoc)** and `openapi.json`, to hand to the owners of the tools. What each tool exposes is in [Integration with Active Testing Suite](integration-api.md#what-each-tool-exposes).
