@@ -37,11 +37,13 @@
   .dv-player .dv-icon{width:42px;height:42px;padding:0;display:grid;place-items:center;border-radius:12px;
     background:rgba(255,255,255,.08);box-shadow:inset 0 0 0 1px rgba(255,255,255,.16)}
   .dv-icon svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
-  /* Play All: orange like every button that plays a video; brighter while it is on. */
+  /* Play All: bright orange, like every button that plays a video, while it is off (to be pressed); toned down while it
+     is on ("Playing All"). */
   .dv-player .dv-auto{display:inline-flex;align-items:center;gap:8px;height:46px;padding:0 16px;border-radius:14px;color:#fff;
-    background:linear-gradient(135deg,rgba(247,136,31,.35),rgba(244,63,94,.35));box-shadow:inset 0 0 0 1px rgba(251,146,60,.7)}
-  .dv-player .dv-auto:hover{background:linear-gradient(135deg,rgba(247,136,31,.55),rgba(244,63,94,.55))}
-  .dv-player .dv-auto[aria-pressed="true"]{background:linear-gradient(135deg,#f7881f,#f43f5e);box-shadow:0 10px 26px -10px #f7881f}
+    background:linear-gradient(135deg,#f7881f,#f43f5e);box-shadow:0 10px 26px -10px #f7881f}
+  .dv-player .dv-auto:hover{filter:brightness(1.08)}
+  .dv-player .dv-auto[aria-pressed="true"]{background:linear-gradient(135deg,rgba(247,136,31,.22),rgba(244,63,94,.22));
+    box-shadow:inset 0 0 0 1px rgba(251,146,60,.65);color:#fed7aa}
   .dv-auto svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
   .dv-auto svg .fill{fill:currentColor;stroke:none}
   @media (max-width:1180px){.dv-bar{flex-wrap:wrap}}
@@ -245,10 +247,16 @@
     });
     el.previous.addEventListener('click', () => play(index - 1));
     el.following.addEventListener('click', () => play(index + 1));
-    el.auto.addEventListener('click', () => { full = !full; el.auto.setAttribute('aria-pressed', String(full)); });
+    el.auto.addEventListener('click', () => { full = !full; setAuto(); });
     root.querySelector('[data-dv-now]').addEventListener('click', () => play(index + 1));
     root.querySelector('[data-dv-stay]').addEventListener('click', stopCountdown);
     el.video.addEventListener('ended', () => { if (full && index + 1 < list.length) startCountdown(); });
+  }
+
+  // (Play All says what it does while off, and that it is on while on.)
+  function setAuto() {
+    el.auto.setAttribute('aria-pressed', String(full));
+    el.auto.lastChild.textContent = full ? 'Playing All' : 'Play All';
   }
 
   function showSubtitles(language) {
@@ -330,7 +338,7 @@
 
   function show() {
     if (!root) build();
-    el.auto.setAttribute('aria-pressed', String(full));
+    setAuto();
     root.classList.add('on');
     document.documentElement.style.overflow = 'hidden';
   }
