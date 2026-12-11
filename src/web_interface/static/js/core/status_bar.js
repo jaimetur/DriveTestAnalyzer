@@ -264,15 +264,24 @@
       set('[data-status-detail="users"]', `${Number(users.count || 0)} with a page open`);
       const list = panel.querySelector('[data-status-users]');
       if (list instanceof HTMLElement) {
-        // (Who they are is told to administrators only: every one, the most recent first, the username over each name.)
+        // (Who they are is told to administrators only: every one, the most recent first, the username and role over
+        // each name. The dot has the colour of the chip of the user in the header: purple a super-admin, coral an
+        // admin, the colour of its Modules Profile the others, teal without one.)
         const usernames = Array.isArray(users.usernames) ? users.usernames : [];
+        const roles = Array.isArray(users.roles) ? users.roles : [];
+        const colors = Array.isArray(users.colors) ? users.colors : [];
         list.replaceChildren(...names.map((name, index) => {
           const item = document.createElement('li');
+          const role = String(roles[index] || '');
           item.textContent = name;
-          item.title = usernames[index] && usernames[index] !== name ? `${name} (${usernames[index]})` : name;
+          item.title = [usernames[index] && usernames[index] !== name ? `${name} (${usernames[index]})` : name, role].filter(Boolean).join(' · ');
+          if (role === 'super-admin' || role === 'admin') item.classList.add(`is-${role}`);
+          else if (/^#[0-9a-f]{3,8}$/i.test(String(colors[index] || ''))) item.style.setProperty('--user-dot', colors[index]);
           return item;
         }));
         list.hidden = !names.length;
+        const legend = panel.querySelector('[data-status-users-legend]');
+        if (legend instanceof HTMLElement) legend.hidden = !names.length;
       }
     }
     set('[data-status-server-summary]', `${cpu.cores || '–'} cores · ${gb(memory.total)} memory · ${gb(disk.total)} disk`);

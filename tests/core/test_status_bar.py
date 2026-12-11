@@ -58,6 +58,9 @@ def test_every_user_sees_the_figures_of_the_server_and_how_many_users_not_who(cl
     users = client.get('/api/server-status').json()['users']
     assert {'Field User', 'super'} <= set(users['users']) and {'field246', 'super'} <= set(users['usernames'])
     assert users['users'][users['usernames'].index('field246')] == 'Field User'
+    # With the role of each and the colour of its Modules Profile: its dot has the colour of its chip in the header.
+    assert users['roles'][users['usernames'].index('super')] == 'super-admin'
+    assert users['roles'][users['usernames'].index('field246')] == 'user-viewer' and len(users['colors']) == len(users['usernames'])
 
 
 def test_the_page_tells_the_bar_how_many_tasks_run_and_wait():

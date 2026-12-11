@@ -6830,8 +6830,16 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
   list-style: none; color: #6b7880; font-size: .74rem; line-height: 1.35; }
 .status-users[hidden] { display: none; }
 .status-users li { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.status-users li::before { content: ''; display: inline-block; width: .38rem; height: .38rem; margin-right: .35rem; border-radius: 50%;
-  background: #d4537e; vertical-align: .08rem; }
+/* The dot of each user has the colour of its chip in the header: purple a super-admin, coral an admin, the colour of its
+   Modules Profile the others (teal without one). */
+.status-users li::before, .status-users-legend i { content: ''; display: inline-block; width: .42rem; height: .42rem; margin-right: .35rem;
+  border-radius: 50%; background: var(--user-dot, #1aa29b); vertical-align: .08rem; }
+.status-users li.is-super-admin::before, .status-users-legend i.is-super-admin { background: #a98cf0; }
+.status-users li.is-admin::before, .status-users-legend i.is-admin { background: #f0796c; }
+.status-users-legend { color: #8a96a0; font-size: .7rem; }
+.status-users-legend[hidden] { display: none; }
+.status-users-legend i { margin-left: .2rem; }
+.status-users-legend i:first-child { margin-left: 0; }
 .status-metric-cpu svg { color: #1d9e75; }
 .status-metric-cpu .status-metric-bar i:first-child { background: #1d9e75; }
 .status-metric-cpu .status-metric-bar i:last-child { background: #9fe1cb; }

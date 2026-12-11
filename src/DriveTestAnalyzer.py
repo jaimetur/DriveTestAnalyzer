@@ -16658,11 +16658,19 @@ def server_status(request: Request, user: SessionUser = Depends(current_user)) -
     if user.role not in {'admin', 'super-admin'}:
         figures['users'] = {**figures['users'], 'users': []}
     else:
-        # Each by its first and last name (its username when it has none), the usernames beside them.
-        names = {key.casefold(): name for key, name in person_names().items()}
+        # Each by its first and last name (its username when it has none), with its username, its role and the colour
+        # of its Modules Profile: the colour of its dot is that of its chip in the header.
+        accounts = {str(row['username']).casefold(): row for row in repository.list_users()}
         usernames = [str(name) for name in figures['users'].get('users') or []]
-        figures['users'] = {**figures['users'], 'users': [names.get(name.casefold(), name) for name in usernames],
-                            'usernames': usernames}
+        names, roles, colors = [], [], []
+        for username in usernames:
+            row = accounts.get(username.casefold())
+            name = ' '.join(part for part in (str(row['first_name'] or '').strip(), str(row['last_name'] or '').strip()) if part) if row else ''
+            role = str(row['role']) if row else ''
+            names.append(name or username)
+            roles.append(role)
+            colors.append(str(user_modules_profile(SessionUser(username=username, role=role)).get('color') or '') if row else '')
+        figures['users'] = {**figures['users'], 'users': names, 'usernames': usernames, 'roles': roles, 'colors': colors}
     # (With the panel open, how long the requests of the last 15 minutes took, phase 7 of ticket #244.)
     if request.query_params.get('requests') == '1':
         try:
