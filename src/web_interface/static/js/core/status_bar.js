@@ -30,6 +30,17 @@
     return `${Math.floor(seconds / 60)} min${seconds % 60 ? ` ${seconds % 60} s` : ''}`;
   };
   const width = (node, value) => { if (node instanceof HTMLElement) node.style.width = `${Math.max(0, Math.min(100, Number(value) || 0))}%`; };
+  // The figures of a line of a list: the time and how many times, each in its column (the times stay aligned whatever
+  // the number of digits of the count).
+  const figures = (node, time, count) => {
+    const timeNode = document.createElement('span');
+    timeNode.className = 'status-slowest-time';
+    timeNode.textContent = time;
+    const countNode = document.createElement('span');
+    countNode.className = 'status-slowest-count';
+    countNode.textContent = `×${count}`;
+    node.replaceChildren(timeNode, countNode);
+  };
 
   // Open and close.
   const place = () => {
@@ -319,7 +330,7 @@
           name.textContent = item.label || item.route;
           name.title = `${item.label || item.route} (${item.route})`;
           const figure = document.createElement('span');
-          figure.textContent = `${duration(item.mean_ms)} · ×${item.count}`;
+          figures(figure, duration(item.mean_ms), item.count);
           figure.title = `${item.count} requests, ${duration(item.mean_ms)} on average`;
           row.append(name, figure);
           return row;
@@ -367,7 +378,7 @@
           name.title = `${item.label || item.kind} (${item.kind})`;
           const figure = document.createElement('span');
           const given = Number(item.memory || 0) + Number(item.redis || 0) + Number(item.disk || 0);
-          figure.textContent = `${duration(item.saved_ms)} · ×${given}`;
+          figures(figure, duration(item.saved_ms), given);
           figure.title = `${given} answers from the cache (${item.memory || 0} memory, ${item.redis || 0} Redis, ${item.disk || 0} disk) saved ${duration(item.saved_ms)}; ${item.worked_out || 0} worked out in ${duration(item.spent_ms)}`;
           row.append(name, figure);
           return row;
