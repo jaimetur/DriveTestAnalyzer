@@ -6868,14 +6868,15 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .status-metric-requests strong.is-good { color: #3b6d11; }
 .status-metric-requests strong.is-slow { color: #94560a; }
 .status-metric-requests strong.is-bad { color: #a32d2d; }
-.status-slowest { display: grid; gap: .15rem; margin: 0; padding: 0; list-style: none; font-size: .72rem; color: #44515d; }
-.status-slowest li { display: flex; gap: .5rem; justify-content: space-between; min-width: 0; }
+/* The lists of the slowest requests and of what the caches saved: the name, then the time and the ×N in columns shared by
+   every line of the list, both right-aligned as figures, one space apart (the gap of the grid is as wide as a space). */
+.status-slowest { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: .25em; row-gap: .15rem; margin: 0;
+  padding: 0; list-style: none; font-size: .72rem; color: #44515d; }
+.status-slowest li { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; min-width: 0; }
 .status-slowest b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.status-slowest > li > span { flex: 0 0 auto; display: inline-grid; grid-template-columns: auto 3.4em; column-gap: .25em; white-space: nowrap;
-  font-variant-numeric: tabular-nums; color: #6b7880; }
-.status-slowest-time { text-align: right; }
-/* (One space between the time and the ×N: the gap of the grid is as wide as a space.) */
-.status-slowest-count { text-align: left; }
+.status-slowest > li > span { display: contents; font-variant-numeric: tabular-nums; color: #6b7880; }
+.status-slowest-time, .status-slowest-count { text-align: right; white-space: nowrap; }
+.status-slowest-time { padding-left: .5rem; }
 .status-services { display: flex; flex-wrap: wrap; gap: .35rem; }
 .status-service { padding: .16rem .55rem; border-radius: 999px; font-size: .72rem; font-weight: 700; }
 .status-service.is-up { background: #eaf3de; color: #3b6d11; }
