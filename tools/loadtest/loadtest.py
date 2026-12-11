@@ -35,6 +35,7 @@ import httpx
 
 STATUS_SECONDS = 15
 RECONNECT_SECONDS = 3.0
+OBSERVE_SECONDS = 60.0
 # (Tests: the transport of every client, instead of the network.)
 TRANSPORT: httpx.AsyncBaseTransport | None = None
 # Goals of the architecture (see Super Admin › Alarms).
@@ -295,27 +296,46 @@ def report(results: Results, args: argparse.Namespace, started: float, held_from
     return '\n'.join(lines)
 
 
-async def server_figures(base_url: str, verify: bool, username: str, password: str, since: float) -> dict[str, Any] | None:
-    """What the server measured every minute of the test (Super Admin › Alarms)."""
-    async with httpx.AsyncClient(base_url=base_url, verify=verify, timeout=60.0, follow_redirects=False,
-                                 transport=TRANSPORT) as client:
-        signed = await client.post('/login', data={'username': username, 'password': password})
-        if signed.status_code not in (302, 303):
-            return None
-        hours = max(1, int((time.time() - since) / 3600) + 1)
-        response = await client.get('/api/super-admin/alarms', params={'hours': hours})
-        if response.status_code != 200:
-            return None
-        start = datetime.fromtimestamp(since, timezone.utc).isoformat(timespec='minutes')[:16]
-        samples = [sample for sample in response.json().get('samples') or [] if str(sample.get('minute') or '') >= start]
+async def observe_server(base_url: str, verify: bool, username: str, password: str, stop: asyncio.Event,
+                         samples: list[dict[str, Any]]) -> None:
+    """Every minute of the test, what the server measures (an administrator's status panel): CPU and memory, the
+    percentiles of its requests of the last 15 minutes and how long its jobs wait. Never ends the test."""
+    async with httpx.AsyncClient(base_url=base_url, verify=verify, timeout=httpx.Timeout(30.0, connect=10.0),
+                                 follow_redirects=False, transport=TRANSPORT) as client:
+        signed = False
+        while not stop.is_set():
+            try:
+                if not signed:
+                    answer = await client.post('/login', data={'username': username, 'password': password})
+                    signed = answer.status_code in (302, 303)
+                if signed:
+                    figures = (await client.get('/api/server-status', params={'requests': '1'})).json()
+                    requests = figures.get('requests') or {}
+                    samples.append({'at': time.time(), 'cpu': (figures.get('cpu') or {}).get('machine_percent'),
+                                    'memory': (figures.get('memory') or {}).get('machine_percent'),
+                                    'p95_ms': requests.get('p95_ms'), 'p99_ms': requests.get('p99_ms'),
+                                    'jobs': figures.get('jobs') or {}})
+            except Exception:  # noqa: BLE001 - a server too busy to answer: the next minute
+                pass
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=OBSERVE_SECONDS)
+            except asyncio.TimeoutError:
+                pass
+
+
+def server_summary(samples: list[dict[str, Any]], since: float) -> dict[str, Any] | None:
+    """The worst of what the server measured while every user worked."""
+    taken = [sample for sample in samples if sample['at'] >= since]
+    if not taken:
+        return None
 
     def most(values: list[Any]) -> Any:
         values = [value for value in values if value is not None]
         return max(values) if values else None
-    return {'interactive_wait_max': most([(s.get('jobs') or {}).get('interactive_seconds') for s in samples]),
-            'background_wait_max': most([(s.get('jobs') or {}).get('background_seconds') for s in samples]),
-            'cpu_max': most([s.get('cpu') for s in samples]), 'memory_max': most([s.get('memory') for s in samples]),
-            'p95_max': most([(s.get('requests') or {}).get('p95_ms') for s in samples]), 'minutes': len(samples)}
+    return {'interactive_wait_max': most([(s.get('jobs') or {}).get('interactive_seconds') for s in taken]),
+            'background_wait_max': most([(s.get('jobs') or {}).get('background_seconds') for s in taken]),
+            'cpu_max': most([s.get('cpu') for s in taken]), 'memory_max': most([s.get('memory') for s in taken]),
+            'p95_max': most([s.get('p95_ms') for s in taken]), 'minutes': len(taken)}
 
 
 async def main(args: argparse.Namespace) -> int:
@@ -338,6 +358,11 @@ async def main(args: argparse.Namespace) -> int:
             await asyncio.sleep(5)
 
     watcher = asyncio.create_task(abort_when_asked())
+    # (The figures of the server, every minute, by an administrator of its own: they never stop the test.)
+    observed: list[dict[str, Any]] = []
+    observer_stop = asyncio.Event()
+    observer = asyncio.create_task(observe_server(args.base_url, verify, args.admin_user, args.admin_password, observer_stop,
+                                                  observed)) if args.admin_user else None
     for index, user in enumerate(users):
         if stop.is_set():
             break
@@ -354,10 +379,10 @@ async def main(args: argparse.Namespace) -> int:
     await asyncio.gather(*tasks, return_exceptions=True)
     watcher.cancel()
     ended = time.time()
-    server = None
-    if args.admin_user:
-        server = await server_figures(args.base_url, verify, args.admin_user, args.admin_password, started)
-    text = report(results, args, started, held_from, ended, server)
+    observer_stop.set()
+    if observer is not None:
+        await asyncio.gather(observer, return_exceptions=True)
+    text = report(results, args, started, held_from, ended, server_summary(observed, held_from))
     if args.report:
         Path(args.report).parent.mkdir(parents=True, exist_ok=True)
         Path(args.report).write_text(text, encoding='utf-8')

@@ -14,8 +14,9 @@ from __future__ import annotations
 import logging
 import os
 import time
+from contextlib import contextmanager
 from threading import Event, Lock, Thread
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 from src.modules.core import app_database
 
@@ -120,6 +121,25 @@ def start() -> bool:
         _thread = Thread(target=_loop, name='dta-leadership', daemon=True)
         _thread.start()
     return is_leader()
+
+
+@contextmanager
+def exclusive(name: str, timeout_seconds: float = 1800.0) -> Iterator[None]:
+    """Work only one process of the server does at a time (several replicas starting at once upgrade a workspace
+    database one after another): a PostgreSQL advisory lock on a connection of its own; nothing without PostgreSQL."""
+    if not app_database.configured():
+        yield
+        return
+    import psycopg
+    connection = psycopg.connect(app_database._conninfo(), autocommit=True,  # noqa: SLF001
+                                 connect_timeout=app_database.CHECK_TIMEOUT_SECONDS)
+    try:
+        connection.execute(f"SET lock_timeout = '{int(timeout_seconds * 1000)}ms'")
+        connection.execute('SELECT pg_advisory_lock(hashtext(%s))', (f'dta:exclusive:{name}',))
+        yield
+    finally:
+        # (Closing the connection releases the lock.)
+        connection.close()
 
 
 def stop() -> None:

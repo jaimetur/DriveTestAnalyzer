@@ -33,10 +33,10 @@ def server(asked: list[str]) -> httpx.MockTransport:
             return httpx.Response(200, json={'calls': [{'call_key': 'k-1'}]})
         if path == '/api/non-qualified-calls/rates':
             return httpx.Response(500, json={'detail': 'boom'})
-        if path == '/api/super-admin/alarms':
-            return httpx.Response(200, json={'samples': [{'minute': '2099-01-01T00:00', 'cpu': 40.0, 'memory': 30.0,
-                                                          'requests': {'p95_ms': 420},
-                                                          'jobs': {'interactive_seconds': 0.5, 'background_seconds': 3.0}}]})
+        if path == '/api/server-status':
+            return httpx.Response(200, json={'cpu': {'machine_percent': 40.0}, 'memory': {'machine_percent': 30.0},
+                                             'requests': {'p95_ms': 420, 'p99_ms': 900},
+                                             'jobs': {'interactive_seconds': 0.5, 'background_seconds': 3.0}})
         return httpx.Response(200, json={})
     return httpx.MockTransport(answer)
 
@@ -47,6 +47,7 @@ def test_the_simulated_users_go_through_every_module_and_the_report_gives_the_go
     tool.TRANSPORT = server(asked)
     tool.STATUS_SECONDS = 0.05
     tool.RECONNECT_SECONDS = 0.05
+    tool.OBSERVE_SECONDS = 0.05
     # Every user in turn: each starts in another module.
     modules = iter(['scoring', 'nq', 'network_insights', 'ppt_designer', 'reporting', 'administration'] * 3)
     tool._choose_module = lambda: next(modules)
@@ -81,3 +82,23 @@ def test_the_report_tells_a_goal_not_met() -> None:
     text = tool.report(results, args, 0.0, 5.0, 65.0, None)
     assert '| 95% of the requests under 0.5 s | 2.00 s | **not met** |' in text
     assert '| Errors under 2% | 0.0% (0) | met |' in text
+
+
+def test_a_server_too_busy_to_answer_its_administrator_never_loses_the_report(tmp_path) -> None:
+    tool = load_tool()
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path == '/login' and request.content and b'ltadmin' in request.content:
+            raise httpx.ReadTimeout('busy', request=request)
+        if request.url.path == '/login':
+            return httpx.Response(303, headers={'location': '/workspace'})
+        return httpx.Response(200, json={})
+    tool.TRANSPORT = httpx.MockTransport(answer)
+    tool.STATUS_SECONDS = tool.RECONNECT_SECONDS = tool.OBSERVE_SECONDS = 0.05
+    report = tmp_path / 'run.md'
+    args = tool.parse_arguments(['--base-url', 'http://copy', '--users', '2', '--ramp', '0.002', '--hold', '0.01',
+                                 '--password', 'x', '--think-min', '0.01', '--think-max', '0.02', '--admin-user', 'ltadmin',
+                                 '--admin-password', 'y', '--report', str(report)])
+    assert asyncio.run(tool.main(args)) == 0
+    assert '## Goals' in report.read_text(encoding='utf-8')
+

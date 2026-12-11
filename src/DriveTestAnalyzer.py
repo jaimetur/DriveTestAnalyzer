@@ -3099,7 +3099,7 @@ def activate_workspace(workspace_id: str, *, initialize: bool = True, user: str 
     with no user, and of the users with none chosen). It is prepared once per process (_prepare_workspace)."""
     with WORKSPACE_ACTIVATION_LOCK:
         workspace = workspace_registry.mark_opened(workspace_id)
-        with workspace_context.using(workspace):
+        with workspace_context.using(workspace), _preparation_lock(workspace, initialize):
             _prepare_workspace(workspace, initialize=initialize)
         # The workspace opened last is that of the server too (of the users with none chosen, and of the work with no
         # user), as the registry remembers it for the next start.
@@ -3146,12 +3146,20 @@ def refresh_open_workspace(workspace_id: str) -> None:
 WORKSPACES_CHANGED = 'workspaces-changed'
 
 
+def _preparation_lock(workspace: Workspace, initialize: bool) -> Any:
+    """While a process of the server prepares a workspace for the first time (upgrading its database), the others wait
+    for it (see leadership.exclusive); nothing when it is prepared already."""
+    if not initialize or _workspace_prepared(workspace):
+        return nullcontext()
+    return leadership.exclusive(f'prepare:{workspace.database_path.resolve()}')
+
+
 def ensure_workspace_prepared(workspace: Workspace) -> None:
     """Prepare ``workspace`` in this process if it was not yet (a user's workspace after a restart, or replaced by an
     import), without opening it for anybody."""
     if _workspace_prepared(workspace):
         return
-    with WORKSPACE_ACTIVATION_LOCK, workspace_context.using(workspace):
+    with WORKSPACE_ACTIVATION_LOCK, workspace_context.using(workspace), _preparation_lock(workspace, True):
         if not _workspace_prepared(workspace):
             _prepare_workspace(workspace, initialize=True)
 
@@ -17077,6 +17085,8 @@ def server_status(request: Request, user: SessionUser = Depends(current_user)) -
             roles.append(role)
             colors.append(str(user_modules_profile(SessionUser(username=username, role=role)).get('color') or '') if row else '')
         figures['users'] = {**figures['users'], 'users': names, 'usernames': usernames, 'roles': roles, 'colors': colors}
+        # How many jobs wait and for how long (the load tests of the architecture read it, see tools/loadtest).
+        figures['jobs'] = BACKGROUND_TASK_SCHEDULER.waiting()
         # The alarms raised now (phase 7 of ticket #244): administrators see them at the top of the server figures.
         try:
             from src.modules.core import alarms

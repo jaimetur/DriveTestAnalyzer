@@ -145,3 +145,33 @@ def test_the_tasks_of_every_process_are_seen_once_and_stopped_where_they_run(mon
     assert shared_tasks.others('ws') == {}
     shared_tasks.publish('ws', [])
     assert 'this-process' not in redis.hashes[shared_cache.KEY_PREFIX + 'tasks:ws']
+
+
+def test_one_process_at_a_time_prepares_a_workspace_for_the_first_time():
+    """Several replicas starting at once upgrade the database of a workspace one after another (PostgreSQL)."""
+    import os
+    import threading
+    import time
+    import pytest
+    url = os.environ.get('DTA_TEST_DATABASE_URL', '')
+    if not url:
+        pytest.skip('No PostgreSQL server given to the tests (DTA_TEST_DATABASE_URL).')
+    os.environ[app_database.DATABASE_URL_ENV] = url
+    try:
+        inside, overlaps = [], []
+
+        def prepare():
+            with leadership.exclusive('prepare:/test/workspace.db'):
+                if inside:
+                    overlaps.append(True)
+                inside.append(True)
+                time.sleep(0.2)
+                inside.pop()
+        threads = [threading.Thread(target=prepare) for _ in range(3)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert not overlaps
+    finally:
+        os.environ.pop(app_database.DATABASE_URL_ENV, None)
