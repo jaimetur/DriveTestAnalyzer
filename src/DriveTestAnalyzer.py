@@ -218,7 +218,7 @@ EXPORT_TASK_SCHEDULER = BackgroundTaskScheduler(max_workers=1, interactive_reser
 TASK_WORKERS_IN_PROCESS = (os.environ.get('DTA_TASK_WORKERS_IN_PROCESS') == '1'
                            or os.environ.get('DTA_TASK_WORKERS', '').strip().casefold() in {'0', 'false', 'no', 'off'})
 RUNNING_IN_TASK_WORKER = False
-TASK_PROCESSES: TaskProcessPool | None = None
+TASK_PROCESSES: Any = None
 HEAVY_DATASET_PROCESSING_THRESHOLD_BYTES = 256 * 1024 * 1024
 HEAVY_DATASET_PROCESSING_LOCKS: dict[str, Lock] = {}
 HEAVY_DATASET_PROCESSING_LOCKS_GUARD = Lock()
@@ -4087,6 +4087,11 @@ async def lifespan(_: FastAPI):
         TASK_PROCESSES = TaskProcessPool(
             lambda: worker_command(repository.global_db_path, workspace_registry.registry_path), PROJECT_ROOT,
             environment=_task_worker_environment)
+        # With the durable queue (DTA_TASK_QUEUE=1, phase 7 of the high-concurrency architecture), the job workers of
+        # the server run them (see task_queue); these worker processes only while none is alive.
+        from src.modules.core import task_queue
+        if task_queue.enabled():
+            TASK_PROCESSES = task_queue.QueuedTaskPool(local=TASK_PROCESSES)
         TASK_PROCESSES.start()
     migrate_workspace_template_registries()
     migrate_ppt_module_names()

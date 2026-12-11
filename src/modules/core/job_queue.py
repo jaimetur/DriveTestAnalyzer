@@ -238,9 +238,13 @@ def start(on_resumed: Reported | None = None, ready: Callable[[], bool] = lambda
         while True:
             try:
                 heartbeat()
-                # (Only the leader of the processes of the server takes the jobs of a process that stopped.)
+                # (Only the leader of the processes of the server takes the jobs of a process that stopped, and puts
+                # back in the durable queue those of a job worker that stopped, see task_queue.)
                 if ready() and leadership.is_leader():
                     resume(adopt(), on_resumed)
+                    from src.modules.core import task_queue
+                    if task_queue.enabled():
+                        task_queue.requeue_abandoned()
                 if time.monotonic() - purged_at > 3600:
                     purge()
                     purged_at = time.monotonic()
