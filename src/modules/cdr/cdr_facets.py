@@ -306,15 +306,30 @@ def cascading_options(repository: Any, dataset_ids: Iterable[int], selections: d
     operator_index = FACET_FIELDS.index('Operator')
     combinations = {combination for dataset_id, items in facets.items() for combination in items
                     if str(combination[operator_index] or '').strip().casefold() not in left_out.get(dataset_id, ())}
+    # (Tens of thousands of combinations share a few values each: whether a value passes the filter chosen and whether an
+    # operator is excluded are worked out once per value, not once per combination, ticket #244.)
+    passes: dict[tuple[str, str, str], bool] = {}
+    excluded: dict[tuple[Any, Any], bool] = {}
+
+    def accepted(field: str, mapped_value: str, raw_value: str) -> bool:
+        key = (field, mapped_value, raw_value)
+        found = passes.get(key)
+        if found is None:
+            found = passes[key] = _chosen(_keys(field, mapped_value, raw_value), chosen[field])
+        return found
+
     for combination in combinations:
         raw = dict(zip(FACET_FIELDS, combination))
         raw['Vendor_Operator'] = raw['Operator_Vendor']
         mapped = {field: mapping(field, raw[field]) for field in mapped_fields}
-        if mapper.excludes_operator(mapped.get('Operator'), raw.get('Operator')):
+        operator = (mapped.get('Operator'), raw.get('Operator'))
+        if operator not in excluded:
+            excluded[operator] = bool(mapper.excludes_operator(*operator))
+        if excluded[operator]:
             # The operators the Operator Maps exclude are left out of every list.
             continue
-        failing = [field for field, keys in chosen.items()
-                   if not _chosen(_keys(field, mapped[field], raw[field] if field != 'Vendor_Operator' else ''), keys)]
+        failing = [field for field in chosen
+                   if not accepted(field, mapped[field], raw[field] if field != 'Vendor_Operator' else '')]
         if len(failing) > 1:
             continue
         for field in wanted:

@@ -6803,6 +6803,8 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .status-panel-server { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-content: start; gap: .85rem 1.4rem;
   padding: .85rem .95rem; border: 1px solid rgba(25, 42, 53, .1); border-radius: 12px; background: #f8fafb; }
 .status-panel-server > h3, .status-panel-server > .status-metric-users { grid-column: 1 / -1; }
+/* (A line between the users and the figures of the server under them.) */
+.status-panel-server > .status-metric-users { padding-bottom: .65rem; border-bottom: 1px solid rgba(16, 49, 74, .12); }
 /* The machine and its activity, side by side on wide windows, one under the other on smaller ones. */
 .status-server-column { display: grid; align-content: start; gap: .85rem; min-width: 0; }
 @media (max-width: 1240px) {

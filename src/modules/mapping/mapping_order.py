@@ -15,6 +15,7 @@ other mixed groups (``Mixed (non-Ericsson)``) come last of all, after the Operat
 """
 from __future__ import annotations
 
+from functools import lru_cache
 import re
 from typing import Any, Iterable
 
@@ -66,16 +67,28 @@ def vendor_order_key(
     return 1, vendor_filter_rank(value), text.casefold()
 
 
+def _operator_labels(operator_groups: Iterable[dict[str, Any]] | None) -> tuple[str, ...]:
+    """The Operator labels (canonical names and aliases), in the order of the Operator Maps."""
+    return tuple(candidate for group in operator_groups or []
+                 for label in [group.get('canonical'), *(group.get('aliases') or [])]
+                 if (candidate := str(label or '').strip()))
+
+
 def split_operator_vendor(value: object, operator_groups: Iterable[dict[str, Any]] | None) -> tuple[str, str]:
     """Split ``<Operator>_<Vendor>`` at the longest Operator label it starts with."""
-    text = _ALL_SUFFIX.sub('', str(value or '').strip())
+    return _split_operator_vendor(_ALL_SUFFIX.sub('', str(value or '').strip()), _operator_labels(operator_groups))
+
+
+# (Each value split once per set of labels: a page lists thousands of Operator_Vendor values, Super Admin 4,470 of them,
+# each compared with every label, ticket #244.)
+@lru_cache(maxsize=16384)
+def _split_operator_vendor(text: str, labels: tuple[str, ...]) -> tuple[str, str]:
+    folded = text.casefold()
     best = ''
-    for group in operator_groups or []:
-        for label in [group.get('canonical'), *(group.get('aliases') or [])]:
-            candidate = str(label or '').strip()
-            if (candidate and len(candidate) > len(best) and text.casefold().startswith(candidate.casefold())
-                    and (len(text) == len(candidate) or _SEPARATOR.match(text[len(candidate):]))):
-                best = candidate
+    for candidate in labels:
+        if (len(candidate) > len(best) and folded.startswith(candidate.casefold())
+                and (len(text) == len(candidate) or _SEPARATOR.match(text[len(candidate):]))):
+            best = candidate
     if not best:
         operator, separator, vendor = text.partition('_')
         return (operator, vendor) if separator else (text, '')

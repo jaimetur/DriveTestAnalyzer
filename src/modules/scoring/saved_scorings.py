@@ -2971,6 +2971,8 @@ _CORE_NODE_JOBS_GUARD = threading.Lock()
 # Those being calculated now (not only waiting), and those asked again meanwhile.
 _CORE_NODE_RUNNING: set[tuple[str, int]] = set()
 _CORE_NODE_AGAIN: set[tuple[str, int]] = set()
+# When each was queued and started, for its card among the background tasks.
+_CORE_NODE_TIMES: dict[tuple[str, int], dict[str, float | None]] = {}
 # Where the application queues the GAP by core node of a Saved Scoring once its scoring is ready (``queue(repository,
 # id)``, with queue_core_nodes, below the users' work): None calculates it with the scoring.
 CORE_NODES_QUEUE: Callable[[Repository, int], None] | None = None
@@ -2991,6 +2993,7 @@ def queue_core_nodes(repository: Repository, filter_id: int, submit: Callable[[R
                 _CORE_NODE_AGAIN.add(key)
             return
         _CORE_NODE_JOBS.add(key)
+        _CORE_NODE_TIMES[key] = {'queued_at': time.time(), 'started_at': None}
     started = time.monotonic()
 
     def run() -> None:
@@ -3004,6 +3007,8 @@ def queue_core_nodes(repository: Repository, filter_id: int, submit: Callable[[R
         with _CORE_NODE_JOBS_GUARD:
             again = key in _CORE_NODE_AGAIN
             _CORE_NODE_AGAIN.discard(key)
+            if key not in _CORE_NODE_JOBS:
+                _CORE_NODE_TIMES.pop(key, None)
         if again:
             queue_core_nodes(repository, filter_id, submit, done)
     try:
@@ -3011,6 +3016,7 @@ def queue_core_nodes(repository: Repository, filter_id: int, submit: Callable[[R
     except BaseException:
         with _CORE_NODE_JOBS_GUARD:
             _CORE_NODE_JOBS.discard(key)
+            _CORE_NODE_TIMES.pop(key, None)
         raise
 
 
@@ -3044,12 +3050,30 @@ def core_nodes_running(repository: Repository, filter_id: int):
     with _CORE_NODE_JOBS_GUARD:
         _CORE_NODE_JOBS.add(key)
         _CORE_NODE_RUNNING.add(key)
+        times = _CORE_NODE_TIMES.setdefault(key, {'queued_at': time.time(), 'started_at': None})
+        times['started_at'] = time.time()
     try:
         yield
     finally:
         with _CORE_NODE_JOBS_GUARD:
             _CORE_NODE_JOBS.discard(key)
             _CORE_NODE_RUNNING.discard(key)
+            _CORE_NODE_TIMES.pop(key, None)
+
+
+def core_nodes_tasks(database_path: Any) -> list[dict[str, Any]]:
+    """The GAP by core node of the Saved Scorings of a workspace waiting or being calculated, as background task cards
+    (its tab says it is being calculated in the background: the panel of the background tasks says it too)."""
+    workspace = str(Path(database_path).resolve())
+    with _CORE_NODE_JOBS_GUARD:
+        jobs = [(filter_id, key in _CORE_NODE_RUNNING, dict(_CORE_NODE_TIMES.get(key) or {}))
+                for key in _CORE_NODE_JOBS for path, filter_id in [key] if path == workspace]
+    return [{
+        'id': f'saved-scoring-core-nodes:{filter_id}', 'label': f'GAP by Core Node #{filter_id}',
+        'detail': 'Calculating the GAP by Core Node' if running else 'Waiting for the calculations before it',
+        'status': 'processing' if running else 'queued', 'progress': None,
+        'queued_at': times.get('queued_at'), 'started_at': times.get('started_at') if running else None, 'completed_at': None,
+    } for filter_id, running, times in sorted(jobs)]
 
 
 def refresh_core_nodes(repository: Repository, filter_id: int) -> bool:

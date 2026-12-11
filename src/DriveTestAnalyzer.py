@@ -8767,6 +8767,13 @@ def backup_file_info(path: Path) -> dict[str, Any]:
     cached = BACKUP_FILE_INFO_CACHE.get(str(path))
     if cached and cached[0] == key:
         return cached[1]
+    # Kept in Redis too, by the file, its size and its time, so a restart or a deploy does not open every ZIP again: the
+    # panel of the scheduled backups took 4.9 s for 505 backups on the AWS server after each one (ticket #244).
+    shared_key = 'backup-info:' + hashlib.sha256(f'{path}|{stat.st_size}|{stat.st_mtime}'.encode()).hexdigest()[:40]
+    shared = shared_cache.get_json(shared_key)
+    if isinstance(shared, dict) and {'origin', 'level', 'incomplete'} <= set(shared):
+        BACKUP_FILE_INFO_CACHE[str(path)] = (key, shared)
+        return shared
     info: dict[str, Any] = {'origin': 'scheduled', 'level': 'full', 'incomplete': False}
     manifest: Any = {}
     try:
@@ -8789,7 +8796,13 @@ def backup_file_info(path: Path) -> dict[str, Any]:
         if manifest.get('backup_level') in {'full', 'light'}:
             info['level'] = manifest['backup_level']
     BACKUP_FILE_INFO_CACHE[str(path)] = (key, info)
+    if not info['incomplete']:
+        # (A ZIP still being written reads as cut short: only a whole one is kept, for a month.)
+        shared_cache.set_json(shared_key, info, BACKUP_INFO_SHARED_SECONDS)
     return info
+
+
+BACKUP_INFO_SHARED_SECONDS = 30 * 86400
 
 
 class BackupSpaceError(RuntimeError):
@@ -16593,6 +16606,7 @@ def request_name(route: str, labels: dict[str, dict[str, Any]] | None = None) ->
 # What each cache counted by cache_stats keeps, by the module it serves and what it is.
 CACHE_NAMES = {
     'nq_filter_options': ('non-qualified-calls', 'values of every filter'),
+    'scoring_cdr_selection': ('scoring', 'CDRs and values of the filters'),
     'nq_fields': ('non-qualified-calls', 'fields of the catalog'),
     'nq_rca_results_summary': ('non-qualified-calls', 'RCA results imported'),
     'nq_calls': ('non-qualified-calls', 'list of calls'),
@@ -18424,6 +18438,15 @@ def _saved_scoring_points_loss_tasks(workspace: Workspace) -> list[dict[str, Any
 
 
 BACKGROUND_TASK_PROVIDERS.append(_saved_scoring_points_loss_tasks)
+
+
+def _saved_scoring_core_nodes_tasks(workspace: Workspace) -> list[dict[str, Any]]:
+    """The GAP by Core Node of the Saved Scorings waiting or being calculated."""
+    from src.modules.scoring.saved_scorings import core_nodes_tasks
+    return core_nodes_tasks(workspace.database_path)
+
+
+BACKGROUND_TASK_PROVIDERS.append(_saved_scoring_core_nodes_tasks)
 
 
 def _map_area_fill_tasks(workspace: Workspace) -> list[dict[str, Any]]:
@@ -22966,9 +22989,14 @@ class ScoringCdrSelectionRequest(BaseModel):
 @app.post('/api/scoring/cdr-selection')
 def scoring_cdr_selection(payload: ScoringCdrSelectionRequest, user: SessionUser = Depends(current_user)) -> dict[str, Any]:
     """The CDRs chosen for the NR Mode and Campaign filter, and the cascading values of the context filters."""
+    from src.modules.core.kept_reads import kept
     filters = {str(key): [str(value) for value in (values if isinstance(values, list) else [values]) if value is not None]
                for key, values in (payload.context_filters or {}).items()}
-    return scoring_auto_cdrs(scoring_repository(user), payload.nr_mode, filters, default_campaign=payload.default_campaign)
+    task_repository = scoring_repository(user)
+    # Kept while the workspace stays as it was (in memory and in Redis, for every process): the page asks for it each
+    # time it opens and at each change of a filter, about 2 s each on the AWS server (ticket #244).
+    return kept(task_repository, 'scoring_cdr_selection', [payload.nr_mode, filters, bool(payload.default_campaign)],
+                lambda: scoring_auto_cdrs(task_repository, payload.nr_mode, filters, default_campaign=payload.default_campaign))
 
 
 @app.get('/api/scoring/postal-maps')

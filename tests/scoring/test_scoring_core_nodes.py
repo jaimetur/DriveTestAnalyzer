@@ -278,6 +278,35 @@ def test_a_gap_by_core_node_asked_while_it_is_being_calculated_is_calculated_aga
     assert not saved_scorings._CORE_NODE_JOBS and not saved_scorings._CORE_NODE_AGAIN
 
 
+def test_the_gap_by_core_node_waiting_or_being_calculated_is_among_the_background_tasks(tmp_path):
+    """Its tab says it is being calculated in the background: the panel of the background tasks shows it too, waiting and
+    then being calculated, and no more once it ends."""
+    import src.DriveTestAnalyzer as app_module
+
+    repository = Repository(tmp_path / 'workspace.db')
+    queued: list = []
+    saved_scorings.queue_core_nodes(repository, 12, lambda _repository, run: queued.append(run))
+    [task] = saved_scorings.core_nodes_tasks(tmp_path / 'workspace.db')
+    assert task['id'] == 'saved-scoring-core-nodes:12' and task['label'] == 'GAP by Core Node #12'
+    assert task['status'] == 'queued' and task['queued_at'] and task['started_at'] is None
+    seen: list = []
+
+    def refresh(_repository, filter_id):
+        with saved_scorings.core_nodes_running(_repository, filter_id):
+            seen.extend(saved_scorings.core_nodes_tasks(tmp_path / 'workspace.db'))
+        return True
+
+    saved_scorings.CORE_NODES_REFRESH, kept = refresh, saved_scorings.CORE_NODES_REFRESH
+    try:
+        queued.pop(0)()
+    finally:
+        saved_scorings.CORE_NODES_REFRESH = kept
+    assert [item['status'] for item in seen] == ['processing'] and seen[0]['started_at']
+    assert seen[0]['detail'] == 'Calculating the GAP by Core Node'
+    assert saved_scorings.core_nodes_tasks(tmp_path / 'workspace.db') == [] and not saved_scorings._CORE_NODE_TIMES
+    assert app_module._saved_scoring_core_nodes_tasks in app_module.BACKGROUND_TASK_PROVIDERS
+
+
 def test_adding_or_removing_an_auto_calculated_field_never_outdates_a_saved_scoring(client, tmp_path, monkeypatch):
     """Ticket #244: the Auto-calculated Fields are no part of the identity of a Saved Scoring (the scoring reads none of
     them; a level or a filter on one names it in the identity of its selection)."""

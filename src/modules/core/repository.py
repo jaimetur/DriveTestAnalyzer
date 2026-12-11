@@ -1662,6 +1662,21 @@ class Repository:
     def _workspace_ids_json(cls, workspace_ids: list[str]) -> str:
         return json.dumps(sorted({str(item).strip() for item in workspace_ids if str(item).strip()}))
 
+    # The tables and columns of the accounts are checked in full when the database is opened (and an imported one before
+    # it is used); a read of the accounts checks them again at most once a minute in a process: Super Admin checked them
+    # once per user, and the background tasks of every open page once a second (ticket #244).
+    USER_ACCESS_SCHEMA_SECONDS = 60.0
+    _user_access_schema_checked: dict[str, float] = {}
+
+    def _ensure_user_access_schema_once(self, conn: sqlite3.Connection) -> None:
+        """_ensure_user_access_schema, unless this process checked the same database less than a minute ago."""
+        key = str(self.global_db_path)
+        if monotonic() - Repository._user_access_schema_checked.get(key, -self.USER_ACCESS_SCHEMA_SECONDS) \
+                < self.USER_ACCESS_SCHEMA_SECONDS:
+            return
+        self._ensure_user_access_schema(conn)
+        Repository._user_access_schema_checked[key] = monotonic()
+
     def _ensure_user_access_schema(self, conn: sqlite3.Connection) -> None:
         """Create the user access tables and columns, and move the access saved by earlier versions to them."""
         # Modules Profiles were first stored as module_profiles, with users.module_profile_id.
@@ -1940,7 +1955,7 @@ class Repository:
 
     def list_user_workspace_ids(self, user_id: int) -> list[str]:
         with self.global_connection() as conn:
-            self._ensure_user_access_schema(conn)
+            self._ensure_user_access_schema_once(conn)
             row = conn.execute('SELECT workspace_ids_json FROM users WHERE id = ?', (user_id,)).fetchone()
             return self._workspace_ids_from_json(row['workspace_ids_json']) if row else []
 
@@ -1961,7 +1976,7 @@ class Repository:
         module unless it is given a profile, so only the super-admins with one belong to a profile.
         """
         with self.global_connection() as conn:
-            self._ensure_user_access_schema(conn)
+            self._ensure_user_access_schema_once(conn)
             rows = conn.execute(
                 'SELECT id, name, description, modules_json, color, is_default, created_at FROM modules_profiles '
                 'ORDER BY name COLLATE NOCASE, id'
@@ -1994,7 +2009,7 @@ class Repository:
         chosen = {str(module) for module in modules}
         selected = [key for key, _name in MAIN_MODULES if key in chosen]
         with self.global_connection() as conn:
-            self._ensure_user_access_schema(conn)
+            self._ensure_user_access_schema_once(conn)
             duplicate = conn.execute('SELECT id FROM modules_profiles WHERE name = ? COLLATE NOCASE', (normalized_name,)).fetchone()
             if duplicate and (profile_id is None or int(duplicate['id']) != int(profile_id)):
                 raise ValueError(f'A profile named {normalized_name} already exists.')
@@ -2015,7 +2030,7 @@ class Repository:
     def set_default_modules_profile(self, profile_id: int) -> None:
         """The profile of the accounts without one."""
         with self.global_connection() as conn:
-            self._ensure_user_access_schema(conn)
+            self._ensure_user_access_schema_once(conn)
             if not conn.execute('SELECT 1 FROM modules_profiles WHERE id = ?', (int(profile_id),)).fetchone():
                 raise ValueError('Profile not found.')
             conn.execute('UPDATE modules_profiles SET is_default = CASE WHEN id = ? THEN 1 ELSE 0 END', (int(profile_id),))
@@ -2023,7 +2038,7 @@ class Repository:
     def delete_modules_profile(self, profile_id: int) -> None:
         """Delete a profile; its accounts get the default profile."""
         with self.global_connection() as conn:
-            self._ensure_user_access_schema(conn)
+            self._ensure_user_access_schema_once(conn)
             row = conn.execute('SELECT is_default FROM modules_profiles WHERE id = ?', (int(profile_id),)).fetchone()
             if not row:
                 raise ValueError('Profile not found.')
@@ -2035,7 +2050,7 @@ class Repository:
     def set_users_modules_profile(self, user_ids: Iterable[int], profile_id: int | None) -> None:
         """Give some accounts a profile; None gives them the default profile, and every module to super-admins."""
         with self.global_connection() as conn:
-            self._ensure_user_access_schema(conn)
+            self._ensure_user_access_schema_once(conn)
             if profile_id is not None and not conn.execute('SELECT 1 FROM modules_profiles WHERE id = ?', (int(profile_id),)).fetchone():
                 raise ValueError('Profile not found.')
             conn.executemany('UPDATE users SET modules_profile_id = ? WHERE id = ?',
@@ -2046,7 +2061,7 @@ class Repository:
         chosen = {str(module) for module in modules}
         selected = [key for key, _name in MAIN_MODULES if key in chosen]
         with self.global_connection() as conn:
-            self._ensure_user_access_schema(conn)
+            self._ensure_user_access_schema_once(conn)
             if conn.execute('UPDATE users SET extra_modules_json = ? WHERE id = ?', (json.dumps(selected), int(user_id))).rowcount == 0:
                 raise ValueError('User not found.')
         return selected
@@ -2079,7 +2094,7 @@ class Repository:
         """Workspace Groups ordered by name, with their workspaces and members. Super-admins open every workspace, so
         they are never members."""
         with self.global_connection() as conn:
-            self._ensure_user_access_schema(conn)
+            self._ensure_user_access_schema_once(conn)
             rows = conn.execute(
                 'SELECT id, name, description, workspace_ids_json, created_at FROM workspace_groups ORDER BY name COLLATE NOCASE, id'
             ).fetchall()
@@ -2104,7 +2119,7 @@ class Repository:
             raise ValueError('Group name cannot be empty.')
         workspaces_json = self._workspace_ids_json(list(workspace_ids))
         with self.global_connection() as conn:
-            self._ensure_user_access_schema(conn)
+            self._ensure_user_access_schema_once(conn)
             duplicate = conn.execute('SELECT id FROM workspace_groups WHERE name = ? COLLATE NOCASE', (normalized_name,)).fetchone()
             if duplicate and (group_id is None or int(duplicate['id']) != int(group_id)):
                 raise ValueError(f'A group named {normalized_name} already exists.')
@@ -2122,7 +2137,7 @@ class Repository:
 
     def delete_workspace_group(self, group_id: int) -> None:
         with self.global_connection() as conn:
-            self._ensure_user_access_schema(conn)
+            self._ensure_user_access_schema_once(conn)
             if conn.execute('DELETE FROM workspace_groups WHERE id = ?', (int(group_id),)).rowcount == 0:
                 raise ValueError('Group not found.')
             conn.execute('DELETE FROM workspace_group_members WHERE group_id = ?', (int(group_id),))
@@ -2130,7 +2145,7 @@ class Repository:
     def set_user_workspace_groups(self, user_id: int, group_ids: Iterable[int]) -> None:
         """Replace the Workspace Groups an account belongs to."""
         with self.global_connection() as conn:
-            self._ensure_user_access_schema(conn)
+            self._ensure_user_access_schema_once(conn)
             known = {int(row['id']) for row in conn.execute('SELECT id FROM workspace_groups').fetchall()}
             conn.execute('DELETE FROM workspace_group_members WHERE user_id = ?', (int(user_id),))
             conn.executemany(
@@ -2141,7 +2156,7 @@ class Repository:
     def change_workspace_group_members(self, group_id: int, *, add: Iterable[int] = (), remove: Iterable[int] = ()) -> None:
         """Add accounts to a Workspace Group and remove others from it."""
         with self.global_connection() as conn:
-            self._ensure_user_access_schema(conn)
+            self._ensure_user_access_schema_once(conn)
             if not conn.execute('SELECT 1 FROM workspace_groups WHERE id = ?', (int(group_id),)).fetchone():
                 raise ValueError('Group not found.')
             known = {int(row['id']) for row in conn.execute('SELECT id FROM users').fetchall()}
@@ -2154,7 +2169,7 @@ class Repository:
         """Make a workspace part of exactly the given Workspace Groups."""
         selected = {int(group_id) for group_id in group_ids}
         with self.global_connection() as conn:
-            self._ensure_user_access_schema(conn)
+            self._ensure_user_access_schema_once(conn)
             for row in conn.execute('SELECT id, workspace_ids_json FROM workspace_groups').fetchall():
                 workspace_ids = [item for item in self._workspace_ids_from_json(row['workspace_ids_json']) if item != str(workspace_id)]
                 if int(row['id']) in selected:
@@ -2165,7 +2180,7 @@ class Repository:
     def user_has_workspace_access(self, username: str, workspace_id: str) -> bool:
         """A user opens a workspace granted to them or to one of their Workspace Groups."""
         with self.global_connection() as conn:
-            self._ensure_user_access_schema(conn)
+            self._ensure_user_access_schema_once(conn)
             row = conn.execute(
                 'SELECT id, workspace_ids_json FROM users WHERE username COLLATE NOCASE = ?',
                 (username.strip(),),
@@ -2184,7 +2199,7 @@ class Repository:
         unique_ids = sorted({str(item).strip() for item in workspace_ids if str(item).strip()})
         with self.global_connection() as conn:
             conn.executescript(GLOBAL_SCHEMA)
-            self._ensure_user_access_schema(conn)
+            self._ensure_user_access_schema_once(conn)
             user = conn.execute('SELECT username FROM users WHERE id = ?', (user_id,)).fetchone()
             if user and str(user['username']).casefold() in {'super', 'admin', 'demo'} and 'default' not in unique_ids:
                 unique_ids.append('default')
@@ -2199,7 +2214,7 @@ class Repository:
             selected_usernames.update({'super', 'admin', 'demo'})
         with self.global_connection() as conn:
             conn.executescript(GLOBAL_SCHEMA)
-            self._ensure_user_access_schema(conn)
+            self._ensure_user_access_schema_once(conn)
             for row in conn.execute('SELECT id, username, workspace_ids_json FROM users').fetchall():
                 workspace_ids = self._workspace_ids_from_json(row['workspace_ids_json'])
                 workspace_ids = [item for item in workspace_ids if item != normalized_workspace_id]
@@ -2213,7 +2228,7 @@ class Repository:
     def grant_all_workspace_access(self, workspace_id: str) -> None:
         with self.global_connection() as conn:
             conn.executescript(GLOBAL_SCHEMA)
-            self._ensure_user_access_schema(conn)
+            self._ensure_user_access_schema_once(conn)
             for row in conn.execute('SELECT id, workspace_ids_json FROM users').fetchall():
                 workspace_ids = self._workspace_ids_from_json(row['workspace_ids_json'])
                 workspace_ids.append(str(workspace_id))
@@ -2222,7 +2237,7 @@ class Repository:
     def has_workspace_access_entries(self) -> bool:
         with self.global_connection() as conn:
             conn.executescript(GLOBAL_SCHEMA)
-            self._ensure_user_access_schema(conn)
+            self._ensure_user_access_schema_once(conn)
             return any(self._workspace_ids_from_json(row['workspace_ids_json']) for row in conn.execute('SELECT workspace_ids_json FROM users'))
 
     def _ensure_cdr_catalogue_columns(self, conn: sqlite3.Connection) -> None:
@@ -3553,7 +3568,7 @@ class Repository:
 
     def get_user_by_id(self, user_id: int) -> sqlite3.Row | None:
         with self.global_connection() as conn:
-            self._ensure_user_access_schema(conn)
+            self._ensure_user_access_schema_once(conn)
             return conn.execute(
                 "SELECT id, username, role, active, created_at, first_name, last_name, email, access_requested_at FROM users WHERE id = ?",
                 (user_id,),
@@ -3564,7 +3579,7 @@ class Repository:
         """Create a user (inactive until an administrator activates it with ``active=False``); returns its ID."""
         normalized_username = username.strip()
         with self.global_connection() as conn:
-            self._ensure_user_access_schema(conn)
+            self._ensure_user_access_schema_once(conn)
             duplicate = conn.execute(
                 "SELECT id FROM users WHERE username COLLATE NOCASE = ?",
                 (normalized_username,),
@@ -3588,7 +3603,7 @@ class Repository:
         request."""
         normalized_username = username.strip()
         with self.global_connection() as conn:
-            self._ensure_user_access_schema(conn)
+            self._ensure_user_access_schema_once(conn)
             existing = conn.execute("SELECT id FROM users WHERE id = ?", (user_id,)).fetchone()
             if not existing:
                 raise ValueError("User not found")
@@ -3617,13 +3632,13 @@ class Repository:
     def set_access_requested(self, user_id: int, requested_at: str) -> None:
         """Record that an inactive account waits for activation after an access request made at ``requested_at``."""
         with self.global_connection() as conn:
-            self._ensure_user_access_schema(conn)
+            self._ensure_user_access_schema_once(conn)
             conn.execute('UPDATE users SET access_requested_at = ? WHERE id = ? AND active = 0', (requested_at, user_id))
 
     def set_user_email(self, username: str, email: str) -> None:
         """The address the emails of the tool (Ticket Center, access requests, password resets) send to the user."""
         with self.global_connection() as conn:
-            self._ensure_user_access_schema(conn)
+            self._ensure_user_access_schema_once(conn)
             if conn.execute('UPDATE users SET email = ? WHERE username COLLATE NOCASE = ?',
                             (email.strip(), username.strip())).rowcount != 1:
                 raise ValueError('User not found')
@@ -3633,7 +3648,7 @@ class Repository:
         (ticket #194), by username in lower case: ``nq_frequency`` and ``ticket_frequency`` are empty for the default."""
         wanted = None if usernames is None else {str(name).strip().casefold() for name in usernames if str(name or '').strip()}
         with self.global_connection() as conn:
-            self._ensure_user_access_schema(conn)
+            self._ensure_user_access_schema_once(conn)
             rows = conn.execute('SELECT username, nq_email_frequency, nq_email_own_changes, ticket_email_frequency FROM users').fetchall()
         return {str(row['username']).casefold(): {'nq_frequency': str(row['nq_email_frequency'] or ''),
                                                   'nq_own_changes': bool(row['nq_email_own_changes']),
@@ -3649,7 +3664,7 @@ class Repository:
         if not values:
             return
         with self.global_connection() as conn:
-            self._ensure_user_access_schema(conn)
+            self._ensure_user_access_schema_once(conn)
             if conn.execute(f"UPDATE users SET {', '.join(f'{column} = ?' for column in values)} WHERE username COLLATE NOCASE = ?",
                             (*values.values(), username.strip())).rowcount != 1:
                 raise ValueError('User not found')
@@ -3660,7 +3675,7 @@ class Repository:
         if not wanted:
             return {}
         with self.global_connection() as conn:
-            self._ensure_user_access_schema(conn)
+            self._ensure_user_access_schema_once(conn)
             rows = conn.execute("SELECT username, email FROM users WHERE active = 1 AND email <> ''").fetchall()
         return {str(row['username']).casefold(): str(row['email']) for row in rows if str(row['username']).casefold() in wanted}
 
@@ -3716,7 +3731,7 @@ class Repository:
 
     def list_users(self) -> list[sqlite3.Row]:
         with self.global_connection() as conn:
-            self._ensure_user_access_schema(conn)
+            self._ensure_user_access_schema_once(conn)
             return list(conn.execute(
                 "SELECT id, username, role, active, created_at, first_name, last_name, access_requested_at, last_login_at, email, "
                 "extra_modules_json FROM users ORDER BY id ASC"
@@ -3725,13 +3740,13 @@ class Repository:
     def record_user_login(self, username: str) -> None:
         """Keep the time of the last sign-in of an account, shown in the Users table."""
         with self.global_connection() as conn:
-            self._ensure_user_access_schema(conn)
+            self._ensure_user_access_schema_once(conn)
             conn.execute('UPDATE users SET last_login_at = ? WHERE username = ?', (local_now_iso(), username))
 
     def fill_user_last_logins(self, last_logins: dict[str, str]) -> None:
         """Give the accounts without a last sign-in the one found in the App Events (username → ISO timestamp)."""
         with self.global_connection() as conn:
-            self._ensure_user_access_schema(conn)
+            self._ensure_user_access_schema_once(conn)
             conn.executemany(
                 "UPDATE users SET last_login_at = ? WHERE username COLLATE NOCASE = ? AND last_login_at = ''",
                 [(timestamp, username) for username, timestamp in last_logins.items()],
@@ -3771,7 +3786,7 @@ class Repository:
         if not normalized and not dropped:
             return
         with self.global_connection() as conn:
-            self._ensure_user_access_schema(conn)
+            self._ensure_user_access_schema_once(conn)
             for table in ('users', 'workspace_groups'):
                 for row in conn.execute(f'SELECT id, workspace_ids_json FROM {table}').fetchall():
                     workspace_ids = [
@@ -3789,7 +3804,7 @@ class Repository:
         selected = {str(workspace_id).strip() for workspace_id in workspace_ids if str(workspace_id).strip()}
         snapshot: dict[str, dict[str, list[str]]] = {'users': {}, 'groups': {}}
         with self.global_connection() as conn:
-            self._ensure_user_access_schema(conn)
+            self._ensure_user_access_schema_once(conn)
             for table, kind, key in (('users', 'users', 'username'), ('workspace_groups', 'groups', 'name')):
                 for row in conn.execute(f'SELECT {key}, workspace_ids_json FROM {table}').fetchall():
                     granted = [workspace_id for workspace_id in self._workspace_ids_from_json(row['workspace_ids_json']) if workspace_id in selected]
@@ -3800,7 +3815,7 @@ class Repository:
     def restore_workspace_access(self, snapshot: dict[str, Any]) -> None:
         """Re-apply a ``workspace_access_snapshot`` to the accounts and Workspace Groups that still exist."""
         with self.global_connection() as conn:
-            self._ensure_user_access_schema(conn)
+            self._ensure_user_access_schema_once(conn)
             for table, kind, key in (('users', 'users', 'username'), ('workspace_groups', 'groups', 'name')):
                 granted_by_name = snapshot.get(kind) or {}
                 if not granted_by_name:
@@ -3828,7 +3843,7 @@ class Repository:
             for user_id in group['member_ids']:
                 groups_by_user.setdefault(user_id, []).append(group['name'])
         with self.global_connection() as conn:
-            self._ensure_user_access_schema(conn)
+            self._ensure_user_access_schema_once(conn)
             users = conn.execute(
                 'SELECT id, uid, username, password_hash, role, active, created_at, workspace_ids_json, first_name, last_name, access_requested_at, '
                 'email, last_login_at, nq_email_frequency, nq_email_own_changes, ticket_email_frequency, extra_modules_json FROM users ORDER BY id'
@@ -3902,7 +3917,7 @@ class Repository:
         summary: dict[str, Any] = {'users_created': 0, 'users_updated': 0, 'modules_profiles': 0, 'workspace_groups': 0,
                                    'renamed': []}
         with self.global_connection() as conn:
-            self._ensure_user_access_schema(conn)
+            self._ensure_user_access_schema_once(conn)
             profile_matcher = ItemMatcher([(int(row['id']), str(row['name']), str(row['uid'])) for row in
                                            conn.execute('SELECT id, name, uid FROM modules_profiles').fetchall()])
             profile_ids: dict[str, int] = {}
