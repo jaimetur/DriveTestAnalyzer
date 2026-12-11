@@ -58,7 +58,9 @@
   .dv-step svg{width:22px;height:22px;flex:none;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
   .dv-step span{display:grid;line-height:1.15}
   .dv-step small{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;opacity:.75}
-  .dv-step b{font-size:14px}
+  /* The module a step goes to stands out from its label. */
+  .dv-step b{font-size:15px;font-weight:800;color:#fcd34d}
+  .dv-step:disabled b{color:inherit}
   .dv-select{position:relative;display:inline-block}
   .dv-player .dv-select-button{display:inline-flex;align-items:center;gap:8px;padding:8px 12px 8px 14px;border-radius:12px;
     background:rgba(255,255,255,.08);box-shadow:inset 0 0 0 1px rgba(255,255,255,.16);min-width:96px;justify-content:space-between}
