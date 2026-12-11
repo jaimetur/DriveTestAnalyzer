@@ -159,6 +159,20 @@ def release(key: str, token: str) -> None:
         _failed()
 
 
+_RENEW = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('pexpire', KEYS[1], ARGV[2]) else return 0 end"
+
+
+def renew(key: str, token: str, ttl_seconds: float) -> bool:
+    """Keep the lock ``key`` ``ttl_seconds`` more, while it is still the one of ``token`` (always, without Redis)."""
+    if not available():
+        return True
+    try:
+        return bool(client().eval(_RENEW, 1, KEY_PREFIX + 'lock:' + key, token, max(1, int(ttl_seconds * 1000))))
+    except Exception:  # noqa: BLE001 - kept until it expires
+        _failed()
+        return True
+
+
 def locked(key: str) -> bool:
     """Whether another process holds the lock ``key`` (False without Redis)."""
     if not available():

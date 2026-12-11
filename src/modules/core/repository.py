@@ -242,20 +242,31 @@ def _announce_writes() -> None:
             continue
 
 
+# The tables that say which CDR tables are emptied (their rows only in their columnar copy, see cdr_store): what this
+# process knows of them is read again when another process writes them.
+_SHADOW_TABLES = frozenset({'cdr_store_shadows', 'cdr_store_combined_shadows', '*'})
+
+
 def _heard_workspace_writes(notice: dict[str, Any]) -> None:
     # (By table; a notice of an earlier version, without them, as a write of any table.)
     tables = notice.get('tables') if isinstance(notice.get('tables'), dict) else {}
     for key in notice.get('databases') or []:
         written = tables.get(key)
-        note_workspace_write(str(key), [str(table) for table in written] if isinstance(written, list) else None)
+        written = [str(table) for table in written] if isinstance(written, list) else None
+        note_workspace_write(str(key), written)
+        if written is None or _SHADOW_TABLES.intersection(written):
+            from src.modules.cdr import cdr_store
+            cdr_store.forget_shadow_sets(str(key))
 
 
 def _heard_again(_notice: dict[str, Any]) -> None:
-    # (Notices may have been missed: everything kept of every database is read again.)
+    # (Notices may have been missed: everything kept of every database is read again, the emptied CDR tables too.)
     with _WORKSPACE_WRITE_LOCKS_GUARD:
         for key in list(_WORKSPACE_WRITE_COUNTS):
             _WORKSPACE_WRITE_COUNTS[key] += 1
         _WORKSPACE_WRITE_EPOCH[0] += 1
+    from src.modules.cdr import cdr_store
+    cdr_store.forget_shadow_sets()
 
 
 _WORKSPACE_WRITE_EPOCH = [0]

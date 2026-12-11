@@ -5161,10 +5161,17 @@ def _dataset_stop_key(dataset_id: int, task_repository: Repository | None = None
     return (str((task_repository or repository).db_path.resolve()), dataset_id)
 
 
+def _dataset_lease(key: tuple[str, int]) -> str:
+    return f'dataset:{key[0]}:{key[1]}'
+
+
 def _register_dataset_processing(dataset_id: int, task_repository: Repository) -> bool:
+    """Whether this process now processes the dataset: not when it does already, nor when another process of the server
+    does (its lease, phase 7 of the high-concurrency architecture, see leases)."""
+    from src.modules.core import leases
     key = _dataset_stop_key(dataset_id, task_repository)
     with ACTIVE_DATASET_PROCESSING_LOCK:
-        if key in ACTIVE_DATASET_PROCESSING:
+        if key in ACTIVE_DATASET_PROCESSING or not leases.take(_dataset_lease(key)):
             return False
         ACTIVE_DATASET_PROCESSING.add(key)
         return True
@@ -5328,10 +5335,12 @@ def _dataset_resource_slot(task_repository: Repository, dataset_path: Path):
 
 
 def _unregister_dataset_processing(dataset_id: int, task_repository: Repository) -> None:
+    from src.modules.core import leases
     with ACTIVE_DATASET_PROCESSING_LOCK:
         key = _dataset_stop_key(dataset_id, task_repository)
         ACTIVE_DATASET_PROCESSING.discard(key)
         QUEUED_DATASET_FUTURES.pop(key, None)
+    leases.release(_dataset_lease(key))
 
 
 def _track_dataset_future(dataset_id: int, task_repository: Repository, future: Future[Any]) -> Future[Any]:
@@ -5344,6 +5353,8 @@ def _track_dataset_future(dataset_id: int, task_repository: Repository, future: 
                 QUEUED_DATASET_FUTURES.pop(key, None)
                 if completed.cancelled():
                     ACTIVE_DATASET_PROCESSING.discard(key)
+                    from src.modules.core import leases
+                    leases.release(_dataset_lease(key))
     future.add_done_callback(forget_finished)
     if stop_requested(dataset_id, task_repository) and future.cancel():
         _unregister_dataset_processing(dataset_id, task_repository)

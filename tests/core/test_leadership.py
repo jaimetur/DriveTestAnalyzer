@@ -175,3 +175,39 @@ def test_one_process_at_a_time_prepares_a_workspace_for_the_first_time():
         assert not overlaps
     finally:
         os.environ.pop(app_database.DATABASE_URL_ENV, None)
+
+
+def test_a_cdr_another_process_is_processing_is_never_processed_here_too(tmp_path, monkeypatch):
+    from src.modules.core import leases
+    from src.modules.core.repository import Repository
+    repository = Repository(tmp_path / 'workspace.db')
+    held_elsewhere = set()
+
+    def acquire(key, ttl):
+        return None if key in held_elsewhere else f'here:{key}'
+    monkeypatch.setattr(shared_cache, 'acquire', acquire)
+    monkeypatch.setattr(shared_cache, 'release', lambda key, token: None)
+    key = core._dataset_stop_key(5, repository)
+    held_elsewhere.add('lease:' + core._dataset_lease(key))
+    assert not core._register_dataset_processing(5, repository)
+    held_elsewhere.clear()
+    assert core._register_dataset_processing(5, repository)
+    assert 'dataset:' + str(key[0]) + ':5' in leases.held()
+    # (Twice in this process: no.)
+    assert not core._register_dataset_processing(5, repository)
+    core._unregister_dataset_processing(5, repository)
+    assert leases.held() == []
+
+
+def test_the_emptied_cdr_tables_another_process_changes_are_read_again(monkeypatch):
+    from src.modules.cdr import cdr_store
+    from src.modules.core import repository as repository_module
+    forgotten = []
+    monkeypatch.setattr(cdr_store, 'forget_shadow_sets', lambda database=None: forgotten.append(database))
+    repository_module._heard_workspace_writes({'databases': ['/w.db'], 'tables': {'/w.db': ['saved_scorings']}})
+    assert forgotten == []
+    repository_module._heard_workspace_writes({'databases': ['/w.db'], 'tables': {'/w.db': ['cdr_store_shadows']}})
+    repository_module._heard_workspace_writes({'databases': ['/w.db']})
+    assert forgotten == ['/w.db', '/w.db']
+    repository_module._heard_again({})
+    assert forgotten[-1] is None
