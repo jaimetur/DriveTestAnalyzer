@@ -544,7 +544,13 @@ def sessions_of_join_ids(repository: Any, join_ids: Iterable[object], *, evidenc
 
 
 def nq_calls_by_dataset(repository: Any) -> dict[int, int]:
-    """How many NQ calls of the workspace have a session in each Layer3 Logs dataset."""
+    """How many NQ calls of the workspace have a session in each Layer3 Logs dataset (kept while the workspace does not
+    change: every visit to Workspace asks for it, and it joins every NQ call with every session)."""
+    from src.modules.core import kept_reads
+    return kept_reads.kept(repository, 'l3-nq-calls-by-dataset', None, lambda: _nq_calls_by_dataset(repository))
+
+
+def _nq_calls_by_dataset(repository: Any) -> dict[int, int]:
     with repository.connection() as connection:
         tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         if SESSIONS_TABLE not in tables or 'nq_calls' not in tables:
