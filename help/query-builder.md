@@ -54,6 +54,7 @@ How the SQL is built:
 
 Enter manual SQL in the **SQL Query** editor: a single read-only `SELECT`, optionally beginning with `WITH`. Select at least one ready source dataset before running or saving it; results work as in [Assistance Mode](#results).
 
+- **SQL of SQLite:** write the SQL of SQLite whether the workspace database lives in SQLite or PostgreSQL: a query runs as SQLite runs it, with the same results.
 - **Views:** `selected_data`, `selected_voice` and `selected_speech` hold the selected source datasets, with their original columns plus `source_dataset_id`, `source_dataset_name` and `source_row_id`.
 - **Columnar copy:** the views read each CDR from its [columnar copy](workspace-management.md#columnar-copy-of-the-cdrs) (a query that names a CDR table, such as `dataset_rows_12`, reads the copy too), with the same values, row ids and order as the CDR tables gave.
 - **Speed:** a query gets only the columns it reads; a page of a query that reads the CDRs in one pass, without sorting, grouping or joining, reads only the rows that page needs; a query that sorts every column of many rows (`SELECT * … ORDER BY`) takes longer than one that selects the columns it needs.

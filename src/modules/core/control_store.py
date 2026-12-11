@@ -192,6 +192,55 @@ def wanted() -> bool:
     return app_database.configured() and os.environ.get(ENABLE_ENV, '').strip().lower() in {'1', 'true', 'yes'}
 
 
+def unwanted() -> bool:
+    """Whether the deployment asks for the control state back in SQLite: DTA_CONTROL_IN_POSTGRESQL=0 (without the
+    setting nothing moves either way, so a .env that lost it never brings it back by mistake)."""
+    return app_database.configured() and os.environ.get(ENABLE_ENV, '').strip().lower() in {'0', 'false', 'no'}
+
+
+def move_back_to_sqlite(sqlite_path: Path) -> dict[str, Any] | None:
+    """Once: write the control state from PostgreSQL into ``application.db`` again, check it table by table and remove
+    the marker, so the application reads the file from then on (None when it is there already, or the deployment does
+    not ask for it: see unwanted). A check that fails leaves it in PostgreSQL, as it was."""
+    if not unwanted() or not marker_path(sqlite_path).is_file():
+        return None
+    started = time.monotonic()
+    kept = sqlite_path.with_name(sqlite_path.name + f'.before-back-to-sqlite-{int(time.time())}')
+    if sqlite_path.exists():
+        sqlite_path.replace(kept)
+    for suffix in ('-wal', '-shm'):
+        Path(f'{sqlite_path}{suffix}').unlink(missing_ok=True)
+    try:
+        sqlite_snapshot(sqlite_path)
+        with closing(sqlite3.connect(f'file:{sqlite_path}?mode=ro', uri=True, timeout=60)) as source, connection() as target:
+            tables, _indexes = _sqlite_objects(source)
+            counts = {name: int(source.execute(f'SELECT COUNT(*) FROM "{name}"').fetchone()[0]) for name, _ddl in tables
+                      if name != META_TABLE}
+            report = _verify(source, target, counts)
+            # (No longer moved: DTA_CONTROL_IN_POSTGRESQL=1 would move it again, replacing what is there.)
+            target.execute(f'DELETE FROM {META_TABLE}')
+    except BaseException:
+        sqlite_path.unlink(missing_ok=True)
+        if kept.exists():
+            kept.replace(sqlite_path)
+        raise
+    marker_path(sqlite_path).unlink(missing_ok=True)
+    forget()
+    return {'moved_at': datetime.now(timezone.utc).isoformat(timespec='seconds'), 'target': str(sqlite_path),
+            'tables': len(counts), 'rows': sum(counts.values()), 'seconds': round(time.monotonic() - started, 1),
+            'checked': all(item['same'] for item in report.values())}
+
+
+def drop() -> None:
+    """Delete the control state kept in PostgreSQL (a reset of the application)."""
+    with app_database.pool().connection(timeout=app_database.POOL_TIMEOUT_SECONDS) as raw:
+        raw.execute(f'DROP SCHEMA IF EXISTS "{schema()}" CASCADE')
+    from src.modules.core.portable_db import forget_schema
+    forget_schema(schema())
+    app_database.forget_lingering('control')
+    forget()
+
+
 def move_from_sqlite(sqlite_path: Path) -> dict[str, Any] | None:
     """Once: copy ``application.db`` into PostgreSQL, check it and record the move (None when it has moved already, or
     when the deployment does not ask for it: see wanted). Everything in one transaction: a copy that fails leaves

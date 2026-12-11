@@ -46,6 +46,7 @@ roadmap
 - The CDR Field Dictionary of Workspace Config, and the Umlaut reader and field profile (Umlaut CDR stays coming soon until a multi-operator export validates it).
 - The columnar store of the CDRs: Parquet copies read with the DuckDB engine by every module, with durable analytical caches (Network Insights 79 times faster, the Points Lost Map more than 300 times, a workspace database 10 times lighter).
 - Tableau connected to the data of the workspace, through PostgreSQL with pg_duckdb.
+- PostgreSQL storage for many users at once, optional: the control state and every workspace, with SQLite as the default and packages that move between both.
 - PPT Designer, whose charts are built as in Tableau, and slide comments written by rules or by GenAI (Kiro or Claude).
 - The Layer3 Logs: the parsed drive test logs of each campaign, whose layers and signalling the maps of the Non-Qualified Calls and NQ Maps draw and the DT Analyzer RCA reads.
 - The AI Assistant: questions on the workspace asked in natural language and answered with the calculations of the tool by the AI engines of the tool (Kiro CLI or Claude), with the names of operators, vendors, areas and campaigns sent as codes (see [AI Assistant](assistant.md)).

@@ -40,6 +40,10 @@ def test_reset_application_starts_as_a_new_deployment(client):
     (data_dir / 'scheduled-backups' / 'drivetest-analyzer-backup-20260101-000000.zip').write_bytes(b'zip')
     (app_module.active_workspace.input_dir / 'UK_Voice.csv').write_text('x\n1\n', encoding='utf-8')
     templates = settings.powerpoint_templates_dir / 'Template_VodafoneThree.pptx'
+    from src.modules.core import control_store, workspace_store
+    schemas = [workspace_store.schema_of(workspace.database_path) for workspace in app_module.workspace_registry.list()]
+    schemas = [schema for schema in schemas + [workspace_store.schema_of(app_module.workspace_registry.registry_path)] if schema]
+    control_in_postgresql = app_module.repository.control_state_in_postgresql()
 
     response = client.post('/admin/reset-application', data={'confirmation': 'RESET APPLICATION'}, follow_redirects=False)
     assert response.status_code == 303 and response.headers['location'] == '/login?reset=1'
@@ -51,6 +55,15 @@ def test_reset_application_starts_as_a_new_deployment(client):
     assert [workspace.name for workspace in app_module.workspace_registry.list()] == ['Default']
     assert sorted(row['username'] for row in app_module.repository.list_users()) == ['admin', 'demo', 'super']
     assert app_module.SESSIONS == {}
+    if schemas or control_in_postgresql:
+        # What lived in PostgreSQL goes too: its schemas, and the control state (moved again at the next start).
+        from src.modules.core import app_database
+        with app_database.pool().connection() as raw:
+            left = {row[0] for row in raw.execute('SELECT nspname FROM pg_namespace WHERE nspname = ANY(%s)',
+                                                  ([*schemas, control_store.schema()],))}
+        assert not left - ({control_store.schema()} if not control_in_postgresql else set()), left
+        control_store.forget()
+        assert not control_store.active()
     assert 'The application was reset' in client.get('/login?reset=1').text
     login(client)
     assert client.get('/admin').status_code == 200

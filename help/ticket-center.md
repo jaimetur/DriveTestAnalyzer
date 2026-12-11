@@ -221,7 +221,7 @@ Screenshots and files take space in the application database and in every backup
 - **Larger than** (10 MB by default) and **Of the tickets** (**Resolved** and **Closed** by default, and **Rejected**) choose the attachments; the list follows as soon as they change, and the browser remembers them.
 - The list shows the largest first: the ticket (its number opens it in another tab) with its status, the attachment (in the description or a comment, and who added it), its size and the day it was added; above it, how many there are and how much they take, with every attachment of the tickets and the size of the application database.
 - Every attachment listed is checked: uncheck those to keep. **Delete** (with the number and size of those checked) asks for confirmation and deletes them; the tickets keep their description, timeline, dates and other attachments, and an attachment of a ticket opened again meanwhile stays.
-- The application database is then compacted to give their space back to the disk, and the message tells its size before and after (a database busy at that moment keeps its size, and new data reuses the space).
+- The application database is then compacted to give their space back to the disk, and the message tells its size before and after (a database busy at that moment keeps its size, and new data reuses the space). With the control state in PostgreSQL there is no compaction: PostgreSQL reuses the space on its own, so the size may not drop at once.
 
 App Events records each cleanup as *Ticket attachments cleaned up*, with the size and statuses chosen and every attachment deleted.
 

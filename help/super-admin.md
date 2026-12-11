@@ -224,8 +224,9 @@ and three cards: **Back up now**, **Restore** and **Scheduled backups**.
 **Backup content** chooses one or more content types and the workspaces they apply to. Each element is the same as its element of [Import / Export / Transfer](administrator-config.md#export-targets), and restoring it works like importing it (replace the items the destination has and add the others, or merge, as described there):
 
 - **Configuration Content:** **Application database** (the shared application configuration, with the Scoring aggregation hierarchy, users, Modules Profiles, Workspace Groups and tickets), **Users & Access** and **Ticket Center**. The last two merge on restore, keeping the other users, settings and tickets.
-- **Workspace Content:** **Workspace Database** (the selected workspace SQLite databases), **Input** (raw dataset files) and **Output** (generated reports and PPT Designer jobs), both opt-in; then by module, as Current Workspace Content in Export: Auto-calculated Fields, Main Cities, Mappings & Reference Data, App Events, Designs, PPT Templates, Scoring & GAP Analysis Methodologies, Scoring & GAP Favourite Scorings (without their results), Scoring & GAP Report Templates, Scoring Export Panels, Scoring Excluded Calls, Network Insights Favourites, NQ Call Tracking, NQ Calls Configuration, Report Definitions and AI Assistant Glossary.
+- **Workspace Content:** **Workspace Database** (the databases of the selected workspaces), **Input** (raw dataset files) and **Output** (generated reports and PPT Designer jobs), both opt-in; then by module, as Current Workspace Content in Export: Auto-calculated Fields, Main Cities, Mappings & Reference Data, App Events, Designs, PPT Templates, Scoring & GAP Analysis Methodologies, Scoring & GAP Favourite Scorings (without their results), Scoring & GAP Report Templates, Scoring Export Panels, Scoring Excluded Calls, Network Insights Favourites, NQ Call Tracking, NQ Calls Configuration, Report Definitions and AI Assistant Glossary.
 - **Selected by default:** Application database, Workspace Database, Designs, PPT Templates, Main Cities, Mappings & Reference Data, Scoring & GAP Analysis Methodologies, Auto-calculated Fields, Scoring Export Panels and Scoring Excluded Calls.
+- **Storage modes:** the databases are carried as SQLite files (`application.db`, `database.sqlite`), written from PostgreSQL when they live there, so a backup restores on an installation that keeps them in SQLite or in PostgreSQL.
 - **Earlier backups:** their methodologies also carry the Favourite Scorings and the report configurations, and restoring them still recovers those, adding the Saved Scorings the workspace does not have yet, each finding its CDRs by the SHA-256 of their files (waiting for those not processed there yet); their **Report Schedules** are restored too.
 - **Workspaces:** the group lists only the workspaces you can access; Workspace Content applies to the selected ones and is left out when none is selected.
 - **Paths:** Design, template and mapping JSON/CSV files use dedicated paths below `workspaces/<workspace name>/` in Backup and Export ZIPs, independent of the internal workspace folder name.
@@ -261,7 +262,7 @@ Backups stay in the chosen folder of this server: copy them to other storage to 
 
 ### Database Viewer
 
-**Database Viewer** shows the global configuration tables, the active workspace database and the materialised combined CDR tables, grouped by ownership:
+**Database Viewer** shows the global configuration tables, the active workspace database and the materialised combined CDR tables, the same whether they live in SQLite or PostgreSQL, grouped by ownership:
 
 - **Config Tables:** global application configuration.
 - **Workspace Tables:** templates, datasets, profiles, logs, workspace state, PPT selections, Design selected rows and PPT Designer jobs.
@@ -293,6 +294,7 @@ The **Table** picker lists the tables of each group by kind (Users & Access, App
 
 - stops background work (dataset processing, queued jobs and Query Builder runs);
 - deletes every workspace, the application database (users, Modules Profiles, Workspace Groups and settings) and the whole config and data folders, scheduled backups and transfer packages included, keeping the code and the shipped assets;
+- with the data in PostgreSQL, deletes the schemas of the workspaces, of the registry and of the control state too (listed in its App Event); the next start moves the new databases again;
 - starts as a new deployment, with an empty **Default** workspace and the default accounts;
 - ends every session and opens the login page, which says the application was reset.
 

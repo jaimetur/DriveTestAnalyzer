@@ -12,6 +12,7 @@ Docker Compose is the recommended service deployment. Production pulls a publish
 | Check what is needed before installing | [Before deployment](#before-deployment) |
 | Run the production service | [Production](#production) |
 | Run a development instance | [Development](#development) |
+| Keep the data in PostgreSQL instead of SQLite | [PostgreSQL and Redis](#postgresql-and-redis) |
 | Keep the data across restarts | [Persistence](#persistence) · [Backup scope](#backup-scope) |
 | Start, stop and check the service | [Operations](#operations) · [Server not answering](#server-not-answering) |
 | Upgrade without losing data | [Safe upgrade](#safe-upgrade) · [Build cache and stale-image checks](#build-cache-and-stale-image-checks) |
@@ -79,12 +80,25 @@ CONTAINER_NAME=drivetest-analyzer
 
 Deployments created while the application was named Dashboard Analytic keep their mounted config and data folders unchanged. To update one, set `IMAGE_REPOSITORY` to `jaimetur/drivetest-analyzer` (the former `jaimetur/dashboard-analytic` image no longer receives new releases) and, optionally, `APP_NAME` and `CONTAINER_NAME` to the new name, then pull and recreate the container.
 
+## PostgreSQL and Redis
+
+By default the application keeps its databases in SQLite files. For many users at once, PostgreSQL can hold them instead (see [Deployment Configuration](configuration.md#runtime-settings) for each variable):
+
+- **Start them:** uncomment the block at the end of `docker/.env`. `COMPOSE_PROFILES=postgres` starts PostgreSQL 17 (`db`) and Redis 7 (`cache`) with the application, reachable only by it; set a long random `POSTGRES_PASSWORD` (also in `DATABASE_URL`), `HOST_POSTGRES_DIR` and `REDIS_URL`.
+- **Move the data:** `DTA_CONTROL_IN_POSTGRESQL=1` and `DTA_WORKSPACES_IN_POSTGRESQL=1` move the control state, the workspace registry and every workspace at the next start, once, each checked table by table; a large workspace takes minutes and the startup page says which one is moving. New workspaces are made there.
+- **Files left behind:** each moved `.db` file stays as the copy of that moment, beside its `.in-postgresql.json` marker, which must stay.
+- **What stays the same:** the CDR rows stay in their Parquet copies (`.cdr-store`); packages, backups, restores, transfers and duplicates keep carrying SQLite files, so they move between installations of either mode; Query Builder runs its queries as SQLite runs them; Database Management and App Logs work as before.
+- **Redis:** optional; today the application only checks that it answers.
+- **Back to SQLite:** set `DTA_CONTROL_IN_POSTGRESQL=0` and `DTA_WORKSPACES_IN_POSTGRESQL=0` and restart: the next start writes each database back into its file, checked table by table, and the application reads the files from then on. Without the settings nothing moves either way.
+- **Reset Application:** deletes the schemas of the workspaces, of the registry and of the control state in PostgreSQL too; the next start moves the new databases again.
+
 ## Persistence
 
-Persist both roots:
+Persist both roots, and the PostgreSQL data when it is used:
 
 - Config: users, permissions, tickets, application settings and transfer offers, and the Kiro CLI that Super Admin installs for the generated comments of PPT Designer (`tools/kiro-cli`) with the keys of the AI writers (`ai-credentials.json`).
 - Data: workspace registry, databases, the Parquet copies of the CDRs (`.cdr-store`), Report Templates, uploads, reports, scheduled backups, the Help presentations and transfer packages.
+- PostgreSQL (with `COMPOSE_PROFILES=postgres`): `HOST_POSTGRES_DIR`, which holds the control state, the registry and the workspace databases once moved there.
 
 Do not rely on the writable container layer. Recreating a container must not remove application state.
 
@@ -134,7 +148,7 @@ docker exec drivetest-analyzer kill -USR1 1
 > [!TIP]
 > **Verify an upgrade.** Pull the intended image and recreate the container. Restarting an existing container alone does not install a newly pulled image.
 
-1. Back up the complete host config and data directories.
+1. Back up the complete host config and data directories (and, with PostgreSQL, its database).
 2. Record the currently running image digest.
 3. Select the intended image tag.
 4. Pull and recreate the service.
@@ -185,7 +199,9 @@ data/workspaces/workspace-registry.db
 data/workspaces/<workspace>/
 ```
 
-Admin Import / Export / Transfer provides portable backups, but infrastructure-level backups are still recommended.
+With PostgreSQL, the moved `.db` files are only the copies of the move: back up its database too (a `pg_dump` of the `drivetest` database, or `HOST_POSTGRES_DIR` with the stack stopped).
+
+Admin Import / Export / Transfer provides portable backups, but infrastructure-level backups are still recommended. The backups of Super Admin carry SQLite files in both storage modes.
 
 On-demand and scheduled backups configured in Super Admin are written below the mounted `data/` directory by default, at `data/scheduled-backups`. The directory picker and Restore ZIP list expose only paths visible inside the container and restricted to that `data/` tree. Ensure the data volume has enough free space for the backups kept (those of the days kept and the full ones of the weeks and months kept) and, while a backup is made, for the snapshot of its largest database: a backup without room is not started.
 

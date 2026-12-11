@@ -38,10 +38,10 @@ DriveTest Analyzer separates application settings, storage roots and Docker depl
 | `SMTP_FROM`, `SMTP_FROM_NAME` | Default sender address and name of the emails. | Not set; `DriveTest Analyzer` |
 | `SMTP_MAX_ATTACHMENTS_MB` | Default limit for the total size of a [Reporting](reporting.md) email's attachments. | `20` |
 | `EMAIL_LINK_DAYS` | Default days the View Online and Download links of the [Reporting](reporting.md) emails work. | `60` |
-| `DATABASE_URL` | PostgreSQL database of the application (`postgresql://user:password@host:5432/database`), for many users at once. With it, the App Events of each workspace are written through it at once and moved into the workspace every 2 seconds, and the Route Comparisons, Methodology Impacts and GAP by Core Node a restart interrupted are queued again. Without it, or while it does not answer, everything stays in SQLite. | Not set |
-| `REDIS_URL` | Redis server shared by the processes of the application (`redis://host:6379/0`). It only keeps what can be worked out again. | Not set |
-| `DTA_CONTROL_IN_POSTGRESQL` | `1` moves the control state of the application to `DATABASE_URL` at the next start: users, access, Ticket Center, notifications and settings, in the schema `control`. It moves once, checked table by table. `config/application.db` stays as the copy of that moment, beside `application.db.in-postgresql.json` (which must stay), and can be moved into the backups folder: the application no longer reads it. Packages and backups keep carrying an `application.db`, written from PostgreSQL. To undo it, stop the application and run `python -m src.modules.core.control_store back-to-sqlite config/application.db`. | Not set (`application.db`) |
-| `DTA_WORKSPACES_IN_POSTGRESQL` | `1` moves every workspace to `DATABASE_URL` at the next start, each into a schema of its own (`ws_` and its identity), and the registry of the workspaces with them; new workspaces are made there. Each moves once, checked table by table, before anything opens it (a large workspace takes minutes; the start shows which one is moving). Its `.db` file stays as the copy of that moment, beside `<workspace>.db.in-postgresql.json` (which must stay), and can be moved into the backups folder: the application no longer reads it. The CDR rows stay in their Parquet copies; packages, backups, transfers and duplicates keep carrying a `database.sqlite` written from PostgreSQL, and Query Builder runs its queries as SQLite runs them. Writers still take turns per workspace, as in SQLite, and wait at most 30 seconds. To undo it for one workspace, stop the application and run `python -m src.modules.core.workspace_store back-to-sqlite <workspace>.db`. | Not set (one `.db` file per workspace) |
+| `DATABASE_URL` | PostgreSQL database of the application (`postgresql://user:password@host:5432/database`), for many users at once. With it, the App Events of each workspace are written through it at once and moved into the workspace every 2 seconds, and the Route Comparisons, Methodology Impacts and GAP by Core Node a restart interrupted are queued again. Without it everything stays in SQLite; while it does not answer, App Events and those jobs go on without it, but what the next two settings moved to it cannot be read until it answers again. | Not set |
+| `REDIS_URL` | Redis server shared by the processes of the application (`redis://host:6379/0`). Optional: today the application only checks that it answers (App Events records when that changes). | Not set |
+| `DTA_CONTROL_IN_POSTGRESQL` | `1` moves the control state of the application to `DATABASE_URL` at the next start: users, access, Ticket Center, notifications and settings, in the schema `control`. It moves once, checked table by table. `config/application.db` stays as the copy of that moment, beside `application.db.in-postgresql.json` (which must stay), and can be moved into the backups folder: the application no longer reads it. Packages and backups keep carrying an `application.db`, written from PostgreSQL. `0` brings it back into `application.db` at the next start, once, checked the same way (the application then reads the file; `1` would move it again). Without the setting nothing moves either way. | Not set (`application.db`) |
+| `DTA_WORKSPACES_IN_POSTGRESQL` | `1` moves every workspace to `DATABASE_URL` at the next start, each into a schema of its own (`ws_` and its identity), and the registry of the workspaces with them; new workspaces are made there. Each moves once, checked table by table, before anything opens it (a large workspace takes minutes; the start shows which one is moving). Its `.db` file stays as the copy of that moment, beside `<workspace>.db.in-postgresql.json` (which must stay), and can be moved into the backups folder: the application no longer reads it. The CDR rows stay in their Parquet copies; packages, backups, transfers and duplicates keep carrying a `database.sqlite` written from PostgreSQL, and Query Builder runs its queries as SQLite runs them. Writers still take turns per workspace, as in SQLite, and wait at most 30 seconds; readers never wait for them. `0` brings every workspace and then the registry back into their files at the next start, once, each checked the same way (one that cannot come back stays in PostgreSQL and says why in App Events); new workspaces are then made in SQLite. Without the setting nothing moves either way, and new workspaces are made in SQLite. | Not set (one `.db` file per workspace) |
 
 Before version 0.6.0 the application was named Dashboard Analytic. Variables with the former `DASHBOARD_ANALYTIC_` prefix are still read when the matching `DRIVETEST_ANALYZER_` variable is not set, and export packages, JSON exports and backups created with the former name (format identifiers and backup files starting with `dashboard-analytic-`) are still imported and restored.
 
@@ -63,8 +63,8 @@ Always replace `APP_SECRET_KEY` outside local development.
 
 | Variable | Contains |
 | --- | --- |
-| `APP_CONFIG_DIR` | Global `application.db`: users, roles, workspace permissions, application state and transfer offers. |
-| `APP_DATA_DIR` | Workspace registry and directories, uploads, generated output, PPT caches, map tiles, backup ZIPs and temporary transfer/export packages. |
+| `APP_CONFIG_DIR` | Global `application.db`: users, roles, workspace permissions, application state and transfer offers (in PostgreSQL once moved there, see [Persistence layout](#persistence-layout)). |
+| `APP_DATA_DIR` | Workspace registry and directories (their databases in PostgreSQL once moved there), uploads, generated output, PPT caches, map tiles, backup ZIPs and temporary transfer/export packages. |
 | `APP_ASSETS_DIR` | Bundled PowerPoint masters used by report and PPT generation. |
 
 Only these three variables are accepted in `storage-paths.conf`:
@@ -79,7 +79,7 @@ Relative paths are resolved from the project root. `~` and environment-variable 
 
 A data folder copied or moved to another place, machine or user (for example from `/Users/<other>/DriveTestAnalyzer/data`) can be used as it is: at startup, a workspace whose folder is missing at the path the registry stored but exists under `APP_DATA_DIR/workspaces/` is pointed at its new place, together with the file and folder paths its database stored (CDRs, scoring history files, PPT jobs and report runs).
 
-The process needs read/write access to `APP_CONFIG_DIR` and `APP_DATA_DIR`, including permission to create SQLite WAL/SHM sidecars and atomic temporary files. `APP_ASSETS_DIR` only needs to be readable during ordinary operation.
+The process needs read/write access to `APP_CONFIG_DIR` and `APP_DATA_DIR`, including permission to create atomic temporary files and, for the databases kept in SQLite, their WAL/SHM sidecars. `APP_ASSETS_DIR` only needs to be readable during ordinary operation.
 
 ## Code asset overrides
 
@@ -130,6 +130,12 @@ APP_ASSETS_DIR/
     └── Template_VodafoneThree.pptx
 ```
 
+Where the databases live depends on the storage mode:
+
+- **SQLite (default):** `application.db`, `workspace-registry.db` and the `<workspace>.db` file of each workspace folder, as above.
+- **PostgreSQL** (`DTA_CONTROL_IN_POSTGRESQL`, `DTA_WORKSPACES_IN_POSTGRESQL`): the control state in the schema `control`, each workspace in a schema of its own (`ws_` and its identity) and the registry in another. Each moved file stays as the copy of the moment it moved, beside its `<file>.in-postgresql.json` marker, which must stay; the file itself can be moved into the backups folder.
+- **Both modes:** the CDR rows (the Parquet copies of `.cdr-store`), uploads, output, caches, backups and packages stay in these folders.
+
 Report Templates are records in each workspace database. CSV files appear in export, transfer and backup ZIPs as their portable representation; no persistent template CSV directory is required.
 
 The starter content of every workspace stays a code asset in the application folder: `assets/autocalculated-fields/default-autocalculated-fields.json` (Auto-calculated Fields), `assets/labels-operators/`, `assets/labels-vendors/`, `assets/labels-campaigns/`, `assets/scoring-methodologies/`, `assets/scoring-report-configurations/`, `assets/ppt-templates/`, `assets/ppt-designs/`, `assets/query-builder-queries/`, `assets/scoring-favourite-scorings/` and `assets/bundle-report-template-favourites/` (see [Workspace Management](workspace-management.md#workspace-lifecycle)), as are the Map Areas included with the application (`assets/map-areas/`); changing `APP_ASSETS_DIR` currently relocates the PowerPoint master lookup only.
@@ -163,4 +169,5 @@ After first login:
 - Workspace Report Templates and PPT definitions remain available.
 - The workspace size and cache size reflect the configured data root.
 - PPT preparation writes nothing in the workspace: its caches are kept in memory.
-- `APP_CONFIG_DIR` and `APP_DATA_DIR` are included in infrastructure backups.
+- With PostgreSQL, after the first start each moved database has its `.in-postgresql.json` marker beside its file and App Events records the move.
+- `APP_CONFIG_DIR` and `APP_DATA_DIR`, and with PostgreSQL its database, are included in infrastructure backups.

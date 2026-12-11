@@ -3645,6 +3645,9 @@ def _move_workspaces_to_postgresql() -> None:
     """Move each registered workspace still in its SQLite file into its PostgreSQL schema (see workspace_store); one
     that cannot move stays in its file and says why in App Events."""
     from src.modules.core import workspace_store
+    if workspace_store.unwanted():
+        _move_workspaces_back_to_sqlite()
+        return
     if not workspace_store.wanted():
         return
     # The registry of the workspaces first: it says which workspaces there are.
@@ -3680,6 +3683,38 @@ def _move_workspaces_to_postgresql() -> None:
     STARTUP_STATUS['note'] = ''
 
 
+def _move_workspaces_back_to_sqlite() -> None:
+    """With DTA_WORKSPACES_IN_POSTGRESQL=0, each workspace that lives in PostgreSQL is written into its file again,
+    checked table by table (see workspace_store.move_back_to_sqlite), then the registry; one that cannot stays in
+    PostgreSQL and says why in App Events."""
+    from src.modules.core import workspace_store
+    for workspace in workspace_registry.list():
+        if not workspace_store.in_postgresql(workspace.database_path):
+            continue
+        STARTUP_STATUS['message'] = f'Bringing workspace "{workspace.name}" back to SQLite…'
+        STARTUP_STATUS['note'] = 'Once per workspace: its tables are written into its file and checked one by one, which can take minutes.'
+        move = {'workspace': workspace.name, 'database_path': str(workspace.database_path), 'direction': 'back_to_sqlite'}
+        try:
+            back = workspace_store.move_back_to_sqlite(workspace.database_path)
+            if back:
+                WORKSPACE_MOVES.append({**move, **back})
+        except Exception as exc:  # noqa: BLE001 - nothing changed: the workspace stays in PostgreSQL
+            logger.exception('Workspace %s could not be brought back to SQLite; it stays in PostgreSQL.', workspace.name)
+            WORKSPACE_MOVES.append({**move, 'error': f'{type(exc).__name__}: {exc}'[:500]})
+    # The registry last: until then it says which workspaces there are.
+    try:
+        back = workspace_store.move_back_to_sqlite(workspace_registry.registry_path)
+        if back:
+            logger.info('The workspace registry came back to SQLite: %s', back)
+            active = workspace_registry.get(workspace_registry.active_id() or '') if workspace_registry.active_id() else None
+            if active is not None:
+                WORKSPACE_MOVES.append({'workspace': 'Workspace registry', 'database_path': str(active.database_path),
+                                        'direction': 'back_to_sqlite', **back})
+    except Exception:  # noqa: BLE001 - nothing changed: the registry stays in PostgreSQL
+        logger.exception('The workspace registry could not be brought back to SQLite; it stays in PostgreSQL.')
+    STARTUP_STATUS['note'] = ''
+
+
 def _record_workspace_moves() -> None:
     """Say in the App Events of each workspace that it moved to PostgreSQL (tables, rows, seconds; never their
     content), or why it could not."""
@@ -3688,8 +3723,11 @@ def _record_workspace_moves() -> None:
         try:
             target = Repository(Path(move['database_path']), global_db_path=repository.global_db_path,
                                 workspace_registry_db_path=workspace_registry.registry_path)
-            target.add_log('system', 'workspace_moved_to_postgresql' if 'error' not in move else 'workspace_move_failed',
-                           json.dumps(move, default=str))
+            if move.get('direction') == 'back_to_sqlite':
+                action = 'workspace_moved_back_to_sqlite' if 'error' not in move else 'workspace_move_back_failed'
+            else:
+                action = 'workspace_moved_to_postgresql' if 'error' not in move else 'workspace_move_failed'
+            target.add_log('system', action, json.dumps(move, default=str))
         except Exception:  # noqa: BLE001 - the server log has the move
             logger.exception('The move of workspace %s could not be recorded in App Events.', move.get('workspace'))
 
@@ -3804,10 +3842,20 @@ async def lifespan(_: FastAPI):
         except Exception as exc:  # noqa: BLE001 - nothing was moved (one transaction): the application goes on with SQLite
             logger.exception('The control state could not be moved to PostgreSQL; it stays in application.db.')
             _control_move_failed = f'{type(exc).__name__}: {exc}'[:500]
-    if _control_moved or _control_move_failed:
+    # With DTA_CONTROL_IN_POSTGRESQL=0 it comes back into application.db once, checked the same way.
+    _control_back = None
+    if not mirror_of() and not _control_moved and not _control_move_failed:
+        try:
+            _control_back = _control_store.move_back_to_sqlite(Path(repository.global_db_path))
+        except Exception as exc:  # noqa: BLE001 - nothing changed: the application goes on with PostgreSQL
+            logger.exception('The control state could not be brought back to application.db; it stays in PostgreSQL.')
+            _control_move_failed = f'{type(exc).__name__}: {exc}'[:500]
+    if _control_moved or _control_move_failed or _control_back:
         # (Tables, rows and seconds of the move, or why it failed, never their content: recorded once the active workspace
         # is open, in a thread of its own so that nothing waits for it.)
-        _control_event = ('control_state_moved', _control_moved) if _control_moved else ('control_state_move_failed', {'error': _control_move_failed})
+        _control_event = (('control_state_moved', _control_moved) if _control_moved
+                          else ('control_state_moved_back_to_sqlite', _control_back) if _control_back
+                          else ('control_state_move_failed', {'error': _control_move_failed}))
 
         def _record_control_move() -> None:
             # (Once the active workspace is ready, however long the moves of the workspaces at this start take.)
@@ -28387,6 +28435,28 @@ def _reset_delete(path: Path) -> None:
         path.unlink(missing_ok=True)
 
 
+def _reset_postgresql_state() -> list[str]:
+    """For a reset: delete the schemas of the workspaces, of the registry and of the control state that live in
+    PostgreSQL. Returns the schemas deleted."""
+    from src.modules.core import workspace_store
+    dropped: list[str] = []
+    schemas = [workspace_store.schema_of(workspace.database_path) for workspace in workspace_registry.list()]
+    schemas.append(workspace_store.schema_of(workspace_registry.registry_path))
+    for schema in dict.fromkeys(item for item in schemas if item):
+        try:
+            workspace_store.drop_schema(schema)
+            dropped.append(schema)
+        except Exception:  # noqa: BLE001 - the reset goes on; the schema is left in PostgreSQL
+            logger.exception('Schema %s could not be deleted by the reset.', schema)
+    if control_store.marker_path(Path(repository.global_db_path)).is_file():
+        try:
+            control_store.drop()
+            dropped.append(control_store.schema())
+        except Exception:  # noqa: BLE001 - the reset goes on; the control state is left in PostgreSQL
+            logger.exception('The control state in PostgreSQL could not be deleted by the reset.')
+    return dropped
+
+
 def reset_application(username: str) -> None:
     """Delete every database, workspace and the whole config and data folders, then start as a new deployment.
 
@@ -28421,6 +28491,8 @@ def reset_application(username: str) -> None:
     roots = application_reset_roots()
     with WORKSPACE_ACTIVATION_LOCK:
         active_workspace = None
+        # The databases that live in PostgreSQL go too (their markers go with the folders below).
+        dropped_schemas = _reset_postgresql_state()
         for root in roots:
             if root.is_dir():
                 for child in root.iterdir():
@@ -28456,7 +28528,8 @@ def reset_application(username: str) -> None:
     apply_runtime_configuration(runtime_configuration())
     export_package_dir().mkdir(parents=True, exist_ok=True)
     activate_workspace(workspace_registry.active_id() or workspace_registry.most_recent().id)
-    repository.try_add_log(username, 'reset_application', json.dumps({'deleted': [str(root) for root in roots]}))
+    repository.try_add_log(username, 'reset_application', json.dumps({'deleted': [str(root) for root in roots],
+                                                                     'dropped_schemas': dropped_schemas}))
 
 
 @app.post('/admin/reset-application')

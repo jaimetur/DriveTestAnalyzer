@@ -88,8 +88,9 @@ Runtime `config/` and `data/` directories use project-local defaults but are exc
 - `src/report_worker.py`: worker process that generates a report on its schedule for a workspace that is not open in the server.
 - `src/version.py`: application version and release date shown by the UI.
 - `src/modules/`: the business modules, one package per module of the application: `core` (storage, workspaces, users, events, transfers and starter content), `cdr` (ingestion, the columnar store, CDR types, fields and the Layer3 Logs), `cdr_analysis`, `mapping` (Operator, Vendor, Region, Cluster and Campaign Maps), `network` (inventory, cells, Map Areas and Postal Codes), `network_insights`, `scoring` (Scoring & GAP Analysis and the Saved Scorings), `nq` (Non-Qualified Calls), `ppt_designer`, `reporting` (the reports with their schedules and runs, Report Templates and the document composer), `builders`, `assistant`, `ticket_center` and `help`.
-- `src/modules/core/repository.py`: global/workspace SQLite schemas, migrations and persistence methods.
-- `src/modules/cdr/cdr_store.py`: the columnar copy of the CDRs, their only store (Parquet files per CDR in `.cdr-store`, kept up to date in the background by the triggers of the CDR tables, which are emptied once copied, as the combined tables), the rows it gives the SQL that reads an emptied table, the compaction of the workspace database and its DuckDB catalog of views; `src/modules/core/disk_space.py` gives the free space it and the backups can use.
+- `src/modules/core/repository.py`: global/workspace schemas, migrations and persistence methods, the same SQL whether the databases live in SQLite or PostgreSQL.
+- `src/modules/core/app_database.py`, `control_store.py`, `workspace_store.py` and `portable_db.py`: the optional PostgreSQL database (`DATABASE_URL`); the move of the control state, the workspace registry and each workspace into it, checked table by table, the SQLite files written from it for packages and backups, and `back-to-sqlite`; and the sqlite3-compatible connection that runs the SQL of SQLite on PostgreSQL. `app_event_inbox.py` and `job_queue.py` write the App Events and keep the background jobs through it.
+- `src/modules/cdr/cdr_store.py`: the columnar copy of the CDRs, their only store (Parquet files per CDR in `.cdr-store`, kept up to date in the background by the triggers of the CDR tables, which are emptied once copied, as the combined tables), the rows it gives the SQL that reads an emptied table, the compaction of a workspace database in SQLite and its DuckDB catalog of views; `src/modules/core/disk_space.py` gives the free space it and the backups can use.
 - `src/modules/core/workspaces.py`: workspace registry, lifecycle, path migration, duplication and deletion.
 - `src/modules/core/output_layout.py`: module folders below `output/reports/` and the one-time move of documents written with the former layout.
 - `src/modules/core/upload_sessions.py`: resumable dataset uploads (chunks kept in `.upload-sessions` of the workspace until the upload ends); `static/js/workspace/background_uploads.js` sends and resumes them on every page.
@@ -132,7 +133,7 @@ Runtime `config/` and `data/` directories use project-local defaults but are exc
 
 ## Persistent data layout
 
-Scoring calculations live in `src/modules/scoring/scoring.py`, with the authoritative rules stored in the workspace database. `saved_scorings.py` keeps the Saved Scorings (every selection used, with its result calculated in the background and saved until its CDRs or methodology change) in `saved_scorings`; `scoring_history.py` keeps the Scoring History; `scoring_config.py` validates workspace KPI settings and GAP priority; `scoring_views.py` projects saved configuration snapshots into comparison matrices and signed GAP views. `scoring_exports.py` uses the CDR PowerPoint master for saved-result exports. The Saved Scorings and their results travel with the workspace SQLite database, and the Favourite Scorings without results as the Scoring & GAP Favourite Scorings element of packages and backups.
+Scoring calculations live in `src/modules/scoring/scoring.py`, with the authoritative rules stored in the workspace database. `saved_scorings.py` keeps the Saved Scorings (every selection used, with its result calculated in the background and saved until its CDRs or methodology change) in `saved_scorings`; `scoring_history.py` keeps the Scoring History; `scoring_config.py` validates workspace KPI settings and GAP priority; `scoring_views.py` projects saved configuration snapshots into comparison matrices and signed GAP views. `scoring_exports.py` uses the CDR PowerPoint master for saved-result exports. The Saved Scorings and their results travel with the workspace database, and the Favourite Scorings without results as the Scoring & GAP Favourite Scorings element of packages and backups.
 
 ```text
 APP_CONFIG_DIR/
@@ -165,11 +166,11 @@ APP_DATA_DIR/
     └── openstreetmap/
 ```
 
-Directories are created when their corresponding feature first needs them, so an unused workspace may contain only its database and basic input/output roots. SQLite can also create temporary `-wal` and `-shm` sidecars beside active databases.
+Directories are created when their corresponding feature first needs them, so an unused workspace may contain only its database and basic input/output roots. SQLite can also create temporary `-wal` and `-shm` sidecars beside active databases. With PostgreSQL, each moved `.db` file is the copy of the moment it moved, beside its `.in-postgresql.json` marker, and the database lives in a schema (see [Persistence layout](configuration.md#persistence-layout)).
 
 ### Global database
 
-`APP_CONFIG_DIR/application.db` owns:
+`APP_CONFIG_DIR/application.db` (with PostgreSQL, the schema `control`) owns:
 
 - users, roles and workspace access lists, Modules Profiles and Workspace Groups;
 - global application state (Application Config, Interface Settings);
@@ -178,11 +179,11 @@ Directories are created when their corresponding feature first needs them, so an
 
 ### Workspace registry
 
-`APP_DATA_DIR/workspaces/workspace-registry.db` owns workspace IDs, display names, registered paths, lifecycle status and the active-workspace pointer. Registry paths are rewritten during portable import instead of preserving absolute paths from another server.
+`APP_DATA_DIR/workspaces/workspace-registry.db` (with PostgreSQL, a schema of its own) owns workspace IDs, display names, registered paths, lifecycle status and the active-workspace pointer. Registry paths are rewritten during portable import instead of preserving absolute paths from another server.
 
 ### Workspace database
 
-Each `<workspace>.db` owns:
+Each `<workspace>.db` (with PostgreSQL, its schema `ws_<uid>`) owns:
 
 - dataset records, processing profiles and audit logs;
 - individual materialised dataset-row tables and combined Data/Voice/Speech reporting tables;

@@ -26,19 +26,19 @@ This article collects rules that affect data interpretation, performance, persis
 
 ## Storage boundaries
 
-DriveTest Analyzer separates global configuration from workspace data.
+DriveTest Analyzer separates global configuration from workspace data. Each database is a SQLite file by default or, with PostgreSQL, a schema of its own (see [Persistence layout](configuration.md#persistence-layout)); everything else stays in the folders below.
 
 ### Global configuration
 
 Stored below `APP_CONFIG_DIR`:
 
-- `application.db`: users, roles, workspace permissions, Modules Profiles, Workspace Groups, Interface Settings and other global application state, the tickets of Ticket Center and server-transfer offers.
+- `application.db` (with PostgreSQL, the schema `control`): users, roles, workspace permissions, Modules Profiles, Workspace Groups, Interface Settings and other global application state, the tickets of Ticket Center and server-transfer offers.
 
 ### Workspace data
 
 Stored below `APP_DATA_DIR/workspaces/<workspace>/`:
 
-- `<workspace>.db`: datasets, profiles, audit events, PPT definitions and selections, Auto-calculated Fields, complete Report Templates in `report_templates`, and materialised reporting rows.
+- `<workspace>.db` (with PostgreSQL, a schema of its own): datasets, profiles, audit events, PPT definitions and selections, Auto-calculated Fields, complete Report Templates in `report_templates`, and materialised reporting rows.
 - `input/`: uploaded source files.
 - `output/reports/ppt-designs/`: PPT Designer jobs and their persistent PNG, tooltip and Canvas-model assets.
 - `output/reports/cdr-analysis/`: CDR Analysis PowerPoint and Word exports.
@@ -71,7 +71,7 @@ Derived preview columns are visually distinguished from source columns. They do 
 
 Auto-calculated Fields are workspace definitions. A field has a name, selected source datasets, a fallback (a fixed value, the value of other fields, or both in that order) and either ordered case-insensitive rules (each one an AND/OR condition and its result, kept as written) or a nested Tableau-style `IF / THEN / ELSEIF / ELSE / END` expression. It is materialised only in the individual and combined CDR tables for its selected sources, and never takes the name of a column the application keeps there (such as `NR_Mode`).
 
-The same parsed decision tree drives in-memory previews and parameterized SQLite materialization (with SQLite functions for case folding, numbers and `MATCHES`) so nested-branch and fallback semantics remain identical. Each update compares the definitions with those the tables hold (recorded in the workspace state `calculated_dimensions_materialized` after each complete update) and rewrites only the changed fields and the fields that read them; a CDR table that already holds them is not touched. For a CDR whose columnar copy is its only store, the fields are worked out on the copy (`cdr_store.change_copy_columns`): the columns they read are read with DuckDB, the fields worked out as when the CDR is processed, and the copy rewritten part by part with their columns, its empty table following with `ALTER TABLE` and its manifest with the new columns, so the copy stays its store and the CDR is never put back in SQLite nor copied again.
+The same parsed decision tree drives in-memory previews and parameterized SQLite materialization (with SQLite functions for case folding, numbers and `MATCHES`; SQLite runs them in memory for a workspace in PostgreSQL) so nested-branch and fallback semantics remain identical. Each update compares the definitions with those the tables hold (recorded in the workspace state `calculated_dimensions_materialized` after each complete update) and rewrites only the changed fields and the fields that read them; a CDR table that already holds them is not touched. For a CDR whose columnar copy is its only store, the fields are worked out on the copy (`cdr_store.change_copy_columns`): the columns they read are read with DuckDB, the fields worked out as when the CDR is processed, and the copy rewritten part by part with their columns, its empty table following with `ALTER TABLE` and its manifest with the new columns, so the copy stays its store and the CDR is never put back in SQLite nor copied again.
 
 Combined reporting tables are intentionally compact. They always retain reporting-core fields, Preview filter fields, source fields required by applicable Auto-calculated Field rules and resulting calculated fields. Other template-requested source fields are added lazily when a chart/report first requires them. This avoids eagerly copying every source column for every template, which would make imports and template changes unnecessarily expensive.
 
@@ -235,7 +235,7 @@ The filtered-data overlay uses the complete chart-filtered dataset, not a fixed 
 
 ## Startup and workspace upgrades
 
-At startup the server opens the active workspace in a background thread. A normal start finishes within a few seconds, as before; when the workspace database needs one-time upgrades after an update (for example the vendor column migration), the server starts answering after three seconds with a page that shows the step being done (checking or upgrading the database of the workspace, emptying the CDR tables its [columnar copies](workspace-management.md#columnar-copy-of-the-cdrs) hold and compacting it, its Output folder, the Scoring calculations and jobs the last run left unfinished, the PPT Templates, the starter content and the creators, and the CDRs) and opens the application as soon as it is ready. Only the first start of another version says that the workspace database is upgraded and can take a few minutes; the version of the last start is kept in the application database. Until then every page answers `503` with that page and every API answers `503` with a JSON message; `/api/startup-status` reports the progress.
+At startup the server opens the active workspace in a background thread. A normal start finishes within a few seconds, as before; when the workspace database needs one-time upgrades after an update (for example the vendor column migration), the server starts answering after three seconds with a page that shows the step being done (with `DTA_WORKSPACES_IN_POSTGRESQL`, moving each workspace still in its file to PostgreSQL, once; checking or upgrading the database of the workspace, emptying the CDR tables its [columnar copies](workspace-management.md#columnar-copy-of-the-cdrs) hold and, in SQLite, compacting it, its Output folder, the Scoring calculations and jobs the last run left unfinished, the PPT Templates, the starter content and the creators, and the CDRs) and opens the application as soon as it is ready. Only the first start of another version says that the workspace database is upgraded and can take a few minutes; the version of the last start is kept in the application database. Until then every page answers `503` with that page and every API answers `503` with a JSON message; `/api/startup-status` reports the progress.
 
 ## Background jobs and output
 
@@ -258,7 +258,7 @@ The Reporting Jobs of a workspace of an earlier version become the schedules of 
 Portable ZIPs can contain Application Config, PPT definitions, Report Templates, Auto-calculated Fields, complete workspaces or a selected Full Environment.
 
 - Large packages are built and processed on disk rather than fully in browser memory.
-- Workspace database snapshots use SQLite-safe copy/backup behaviour, and take the columnar copies of the CDRs (`cdr-store/` beside `database.sqlite`) as they were when the snapshot was made; a copy being written meanwhile takes its place once the snapshot has them.
+- Workspace database snapshots are SQLite files in both storage modes: a consistent copy of the file, or written from its schema for a workspace in PostgreSQL, so packages move between installations of either mode. They take the columnar copies of the CDRs (`cdr-store/` beside `database.sqlite`) as they were when the snapshot was made; a copy being written meanwhile takes its place once the snapshot has them.
 - Backups write each database snapshot to a temporary `drivetest-analyzer-export-*` folder inside the backup folder and delete it when the snapshot is archived. Every finished backup also deletes snapshot folders left by backups that were killed mid-copy, once they have been unchanged for six hours.
 - Workspace replacement closes the target automatically when required.
 - Old workspace files are removed only after the replacement succeeds.
@@ -282,12 +282,12 @@ A transfer request runs the other way round, for a server that cannot be reached
 
 ## Performance and scale
 
-- SQLite uses WAL mode, a busy timeout and normal synchronous mode.
+- **Storage modes:** SQLite (the default) uses WAL mode, a busy timeout and normal synchronous mode; in the databases moved to PostgreSQL, readers never wait for a writer. In both, the writers of a workspace take turns, each waiting 30 seconds at most.
 - Processed CDR rows are materialised per dataset and into combined tables by CDR type and, once copied, kept only in the Parquet copies of the CDRs (`.cdr-store`), which every module reads with DuckDB; their tables are emptied and a change rewrites only the affected columns of the copy (see [Columnar Copy of the CDRs](workspace-management.md#columnar-copy-of-the-cdrs)).
 - The application runs on Python 3.15 with pandas 3 and DuckDB 2.
 - PPT Designer filter catalogues normally come from persisted dataset profiles. If an older profile lacks a current default or added field, the application reads only the missing catalogues from combined CDR tables in one grouped pass per CDR type.
 - Combined CDR tables are queried directly and compact Canvas models persist across restarts after being requested. Live, expanded, historical and exported charts share aggregation, hierarchy, colour, title, legend and semantic-tooltip contracts.
 - Interactive Preview caches combined and filtered frames separately.
-- Database import prefers bulk database/file replacement over row-by-row queries where safe.
+- Database import prefers bulk database/file replacement over row-by-row queries where safe; for a workspace in PostgreSQL, the imported SQLite file is loaded into its schema in one transaction.
 
-SQLite suits the current deployment model, but very large concurrent installations may eventually require an external database and worker queue.
+SQLite suits one server with few users at a time; for many users at once, move the databases to PostgreSQL (see [Deployment Configuration](configuration.md#runtime-settings)).

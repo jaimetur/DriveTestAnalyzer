@@ -55,6 +55,12 @@ def wanted() -> bool:
     return app_database.configured() and os.environ.get(ENABLE_ENV, '').strip().lower() in {'1', 'true', 'yes'}
 
 
+def unwanted() -> bool:
+    """Whether the deployment asks for the workspaces back in SQLite: DTA_WORKSPACES_IN_POSTGRESQL=0 (without the
+    setting nothing moves either way, so a .env that lost it never brings them back by mistake)."""
+    return app_database.configured() and os.environ.get(ENABLE_ENV, '').strip().lower() in {'0', 'false', 'no'}
+
+
 def schema_for(uid: str) -> str:
     """The schema of the workspace with ``uid`` (its registry identity)."""
     clean = re.sub(r'[^0-9a-z]', '', str(uid).lower())[:40] or 'unnamed'
@@ -1455,6 +1461,48 @@ def generation(database_path: Any) -> int | None:
     except OSError:
         return None
     return stat.st_mtime_ns if path != Path(database_path) else stat.st_ino
+
+
+def move_back_to_sqlite(database_path: Any) -> dict[str, Any] | None:
+    """Once: write the workspace (or the registry) from its schema into its file again, check it table by table and
+    remove the marker, so the application reads the file from then on (None when it lives in its file already, or the
+    deployment does not ask for it: see unwanted). The schema is left as it was: a check that fails leaves the
+    workspace where it was, in PostgreSQL."""
+    database_path = Path(database_path)
+    schema = schema_of(database_path)
+    if not unwanted() or schema is None:
+        return None
+    started = time.monotonic()
+    kept = database_path.with_name(database_path.name + f'.before-back-to-sqlite-{int(time.time())}')
+    if database_path.exists():
+        database_path.replace(kept)
+    for suffix in ('-wal', '-shm'):
+        Path(f'{database_path}{suffix}').unlink(missing_ok=True)
+    try:
+        sqlite_snapshot(database_path, database_path)
+        with closing(sqlite3.connect(f'file:{database_path}?mode=ro', uri=True, timeout=120)) as source, \
+                connection(database_path, schema) as target:
+            target.read_snapshot()
+            tables = [str(row[0]) for row in source.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")]
+            counts = {table: int(source.execute(f'SELECT COUNT(*) FROM {q(table)}').fetchone()[0]) for table in tables
+                      if table not in (META_TABLE, DDL_TABLE)}
+            report = verify(source, target, counts)
+    except BaseException:
+        # (Nothing changes: the workspace stays in PostgreSQL, its file as it was.)
+        database_path.unlink(missing_ok=True)
+        if kept.exists():
+            kept.replace(database_path)
+        raise
+    marker_path(database_path).unlink(missing_ok=True)
+    with _markers_guard:
+        _markers.pop(_key(database_path), None)
+    from src.modules.core.portable_db import forget_schema
+    forget_schema(schema)
+    _forget_cdr_sets(database_path)
+    return {'moved_at': datetime.now(timezone.utc).isoformat(timespec='seconds'), 'schema': schema,
+            'target': str(database_path), 'tables': len(counts), 'rows': sum(counts.values()),
+            'seconds': round(time.monotonic() - started, 1), 'checked': all(item['same'] for item in report.values())}
 
 
 def back_to_sqlite(database_path: Any) -> Path:

@@ -57,7 +57,7 @@ After login, the application opens **Help Home** by default.
 - Track meaningful user/system events in App Logs.
 - Follow workspace-scoped background work from floating task cards and stop eligible jobs safely.
 - Export, import or transfer configuration, templates and workspaces.
-- Manage workspace and global SQLite tables, create or schedule scoped ZIP backups, and restore detected backup content from Super Admin.
+- Keep the databases in SQLite (default) or PostgreSQL, manage their workspace and global tables, create or schedule scoped ZIP backups, and restore detected backup content from Super Admin.
 
 ## Modules and sections
 
@@ -228,7 +228,7 @@ When opened from `/Applications`, the launcher asks for the project folder once 
 
 ### A second Mac that follows the checkout
 
-A development Mac that no other device can reach (a managed laptop whose network closes every incoming connection) can keep a second Mac of the network in step with `tools/mirror/mirror-sync.sh`; every connection goes from the development Mac to it over SSH. Its checkout is synchronized within a second or two, every saved change or (`--follow commits`) every commit, and its application restarts when Python sources change. With `--code-only` the second Mac is a server of its own, with its data, backups, report schedules and emails, that always runs the development code; without it, the second Mac also receives the configuration and data folders every few minutes, the SQLite databases as consistent online backups, and serves them in mirror mode (`DRIVETEST_ANALYZER_MIRROR_OF`: no backup or report schedules, no emails, a notice on every page). See [`tools/mirror/README.md`](tools/mirror/README.md).
+A development Mac that no other device can reach (a managed laptop whose network closes every incoming connection) can keep a second Mac of the network in step with `tools/mirror/mirror-sync.sh`; every connection goes from the development Mac to it over SSH. Its checkout is synchronized within a second or two, every saved change or (`--follow commits`) every commit, and its application restarts when Python sources change. With `--code-only` the second Mac is a server of its own, with its data, backups, report schedules and emails, that always runs the development code; without it, the second Mac also receives the configuration and data folders every few minutes, the SQLite databases as consistent online backups (databases moved to PostgreSQL are not sent), and serves them in mirror mode (`DRIVETEST_ANALYZER_MIRROR_OF`: no backup or report schedules, no emails, a notice on every page). See [`tools/mirror/README.md`](tools/mirror/README.md).
 
 Run tests with:
 
@@ -252,6 +252,8 @@ Local storage roots can be set in [`storage-paths.conf`](storage-paths.conf). En
 | `APP_CONFIG_DIR` | Global database, users, permissions and transfer offers. |
 | `APP_DATA_DIR` | Workspace registry, workspaces, Report Templates and transfer packages. |
 | `APP_ASSETS_DIR` | Bundled assets and PowerPoint masters. |
+| `DATABASE_URL`, `REDIS_URL` | Optional PostgreSQL database and Redis server of the application; without them everything stays in SQLite (see [Deployment Configuration](help/configuration.md#runtime-settings)). |
+| `DTA_CONTROL_IN_POSTGRESQL`, `DTA_WORKSPACES_IN_POSTGRESQL` | `1` moves the control state, or every workspace with their registry, to `DATABASE_URL` once at the next start, checked table by table; `0` brings them back into their SQLite files the same way; without them nothing moves. |
 | `DRIVETEST_ANALYZER_REPORT_CHART_RENDERER` | Report and preview renderer. Defaults to `canvas`; set `pil` to use the legacy server-side painter. |
 | `DRIVETEST_ANALYZER_DESIGN_FRAME_CACHE_SNAPSHOTS` | Recently used PPT snapshots that keep chart data frames in memory. Defaults to `3`; lower it on servers with little RAM. |
 | `DRIVETEST_ANALYZER_MIRROR_OF` | Set on a mirror of another installation (see [`tools/mirror/README.md`](tools/mirror/README.md)): it runs no backup or report schedules, sends no emails and says on every page that it is a synchronized copy. |
@@ -262,6 +264,7 @@ Local storage roots can be set in [`storage-paths.conf`](storage-paths.conf). En
 | `IMAGE_REPOSITORY` | Published container repository. |
 | `IMAGE_TAG` | Container tag to deploy. |
 | `CONTAINER_NAME` | Production container name. |
+| `COMPOSE_PROFILES`, `POSTGRES_PASSWORD`, `HOST_POSTGRES_DIR` | `postgres` starts PostgreSQL 17 and Redis 7 with the application; the password of its database and the host folder of its data. |
 
 Before version 0.6.0 the application was named Dashboard Analytic. Variables with the former `DASHBOARD_ANALYTIC_` prefix are still read when the matching `DRIVETEST_ANALYZER_` variable is not set, and export packages, JSON exports and backups created with the former name (format identifiers and backup files starting with `dashboard-analytic-`) are still imported and restored.
 
@@ -297,6 +300,7 @@ Key behaviour:
 - On x86-64 CPUs without AVX, use `IMAGE_TAG=latest-noavx`, with DuckDB compiled for x86-64-v2.
 - Includes `assets/powerpoint-templates/Template_VodafoneThree.pptx` in the image.
 - Mounts configuration and workspace data outside the container.
+- Optionally starts PostgreSQL and Redis beside the application (`COMPOSE_PROFILES=postgres`, see [Docker deployment](help/docker-deployment.md#postgresql-and-redis)).
 - Exposes port `7278` by default.
 
 Check status and logs:
@@ -358,13 +362,13 @@ CONTAINER_NAME=drivetest-analyzer
                     └── reporting-jobs/      # Runs of the reports of Reporting and their files
 ```
 
-In this example `<deployment-root>` is `/volume1/docker/data/drivetest-analyzer`; the Compose files and `.env` live in a separate stack folder such as `/volume1/docker/stacks/drivetest-analyzer`.
+In this example `<deployment-root>` is `/volume1/docker/data/drivetest-analyzer`; the Compose files and `.env` live in a separate stack folder such as `/volume1/docker/stacks/drivetest-analyzer`. With PostgreSQL, `application.db`, `workspace-registry.db` and each `<workspace>.db` stay as the copies of the moment they moved, beside their `.in-postgresql.json` markers, and the databases live in PostgreSQL (`HOST_POSTGRES_DIR`).
 
-Back up both persistent roots. Backing up only the container does not preserve application state.
+Back up both persistent roots, and with PostgreSQL its database. Backing up only the container does not preserve application state.
 
 ### Safe update
 
-1. Back up `HOST_CONFIG_DIR` and `HOST_DATA_DIR`.
+1. Back up `HOST_CONFIG_DIR` and `HOST_DATA_DIR` (and, with PostgreSQL, its database).
 2. Set the intended `IMAGE_TAG`.
 3. Pull and restart the Compose stack.
 4. Sign in and confirm users, workspace access and templates.
@@ -432,8 +436,8 @@ DriveTestAnalyzer/
 
 ## Current limitations
 
-- General analysis caches remain process-local; PPT Designer preview manifests and report-faithful compact chart models persist beside each workspace database and survive application restarts. Design data itself is queried directly from the combined CDR tables.
-- SQLite is the current persistence model and may not suit very large concurrent deployments.
+- General analysis caches remain process-local; PPT Designer preview manifests and report-faithful compact chart models persist in the cache folder of each workspace and survive application restarts. Design data itself is read from the columnar copies of the CDRs.
+- SQLite, the default storage, suits one server with few users at a time; for many users at once, move the databases to PostgreSQL. In both modes the writers of a workspace take turns.
 - Scoring starts from NetCheck 2026 Q2 Drive City/Road rules. Walk is supported at zero initial points with City-derived thresholds that require validation before allocation; custom environments can be configured using supported CDR fields and formula operations.
 
 ## More documentation

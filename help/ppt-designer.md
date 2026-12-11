@@ -324,8 +324,8 @@ The combined CDR tables remain the source for filters and chart data; selection 
 
 **Column cache in memory:**
 
-- Each column a chart needs is read once per CDR, with the PPT filter columns (default filters, custom fields, event date), from the columnar copy when every copy of the selection holds its CDR as it is, else from SQLite; `CDR-All` pools Data, Voice and Speech without rereading the uploaded files.
-- Any combination of CDRs, dates, filters and comparison is assembled in memory with exactly the rows, values, types and (for maps, scatter plots, tables and data views) order SQLite returns; when that order cannot be reproduced (filtering a single City, for example) those charts read SQLite directly. Row counts and distinct filter values are reused until a CDR changes, and charts sharing fields, or source, filters and measure, share one read and one filtering pass.
+- Each column a chart needs is read once per CDR, with the PPT filter columns (default filters, custom fields, event date), from the columnar copy when every copy of the selection holds its CDR as it is, else from the CDR tables; `CDR-All` pools Data, Voice and Speech without rereading the uploaded files.
+- Any combination of CDRs, dates, filters and comparison is assembled in memory with exactly the rows, values, types and (for maps, scatter plots, tables and data views) order the CDR tables return; when that order cannot be reproduced (filtering a single City, for example) those charts read the CDR tables directly. Row counts and distinct filter values are reused until a CDR changes, and charts sharing fields, or source, filters and measure, share one read and one filtering pass.
 - Up to 1 GB by default, least recently used columns removed first (`DRIVETEST_ANALYZER_COLUMN_CACHE_MEMORY_MB`).
 
 **Cache folder of the workspace** (`.cache/ppt-designer`, with `preparations/` and `charts/`):
