@@ -4193,7 +4193,7 @@ body:has(.release-navigator) .help-navigator{top:37%}
 .module-tabs { position: sticky; top: 0; }
 .module-tabs.is-stuck { z-index: 30; background: rgba(243, 241, 236, .97); box-shadow: 0 0 0 100vmax rgba(243, 241, 236, .97); clip-path: inset(0 -100vmax); backdrop-filter: blur(10px); }
 .module-tabs.is-tall { position: relative; }
-/* While the application bar and the tabs take no more than a third of the screen (has-sticky-header, app.js), the bar
+/* While the application bar and the tabs take no more than half of the screen (has-sticky-header, app.js), the bar
    stays at the top of the screen too, above the tabs (--module-tabs-top), and their band also fills the space around it. */
 :root.has-sticky-header .shell > .topbar { position: sticky; top: var(--sticky-header-top, 8px); z-index: 31; }
 :root.has-sticky-header main > :is(.module-tabs, .mobile-menu-bar) { top: var(--module-tabs-top, 0px); }

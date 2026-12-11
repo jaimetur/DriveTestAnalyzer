@@ -122,16 +122,19 @@ PNG_LOGO = (b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x0
             b'IDATx\x9cc\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\xc9\xfe\x92\xef\x00\x00\x00\x00IEND\xaeB`\x82')
 
 
-def test_a_client_carries_the_logo_its_tool_shows_and_without_one_its_initials(client):
+def test_a_tool_has_the_logo_uploaded_in_the_catalog_or_with_its_client_and_without_one_its_initials(client):
     login(client, 'super', 'super123')
-    form = {'tool': 'etna', 'client_id': 'etna-prod', 'name': 'ETNA', 'redirect_uris': 'https://etna.example.test/callback'}
-    # Not an image: refused, nothing registered.
-    refused = client.post('/admin/integration/clients', data=form, files={'logo': ('logo.txt', b'hello', 'text/plain')},
+    # Not an image: refused; a client without its Client ID: said plainly, never a raw error.
+    refused = client.post('/api/admin/tool-access/catalog/etna/logo', files={'logo': ('logo.txt', b'hello', 'text/plain')})
+    assert refused.status_code == 400 and 'PNG, JPEG' in refused.json()['detail']
+    missing = client.post('/admin/integration/clients', data={'tool': 'etna'}, files={'logo': ('etna.png', PNG_LOGO, 'image/png')},
                           follow_redirects=False)
-    assert refused.status_code == 303 and 'PNG%2C+JPEG' in refused.headers['location']
-    assert client.post('/admin/integration/clients', data=form, files={'logo': ('etna.png', PNG_LOGO, 'image/png')}).status_code == 200
+    assert missing.status_code == 303 and 'Client+ID' in missing.headers['location']
+    assert tool_access.tool(core.repository, 'etna')['logo_url'] == ''
+    # Uploaded in the catalog, without any client.
+    saved = client.post('/api/admin/tool-access/catalog/etna/logo', files={'logo': ('etna.png', PNG_LOGO, 'image/png')})
+    assert saved.status_code == 200 and saved.json()['tool']['logo_url'].startswith('/tools/logos/etna?v=')
     etna = tool_access.tool(core.repository, 'etna')
-    assert etna['logo_url'].startswith('/integration/logos/etna-prod?v=')
     assert tool_access.tool(core.repository, 'genbox')['logo_url'] == ''
     # Served to everyone (the sign-in page shows it), kept by browsers, an SVG sandboxed.
     client.cookies.clear()
@@ -139,17 +142,21 @@ def test_a_client_carries_the_logo_its_tool_shows_and_without_one_its_initials(c
     assert served.status_code == 200 and served.content == PNG_LOGO and served.headers['content-type'] == 'image/png'
     assert 'immutable' in served.headers['cache-control'] and 'sandbox' in served.headers['content-security-policy']
     assert f'src="{etna["logo_url"]}"' in client.get('/login?tool=etna').text
-    # Changed and removed from the list of the clients.
+    # With the registration of a client: the logo of its tool; it travels with Users & Access.
     login(client, 'super', 'super123')
     svg = b'<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>'
-    assert client.post('/admin/integration/clients/etna-prod/logo', files={'logo': ('etna.svg', svg, 'image/svg+xml')},
-                       follow_redirects=False).status_code == 303
+    assert client.post('/admin/integration/clients', data={'tool': 'etna', 'client_id': 'etna-prod'},
+                       files={'logo': ('etna.svg', svg, 'image/svg+xml')}).status_code == 200
     changed = tool_access.tool(core.repository, 'etna')['logo_url']
     assert changed != etna['logo_url'] and client.get(changed).headers['content-type'] == 'image/svg+xml'
-    assert client.post('/admin/integration/clients/etna-prod/logo', data={'remove': '1'}, follow_redirects=False).status_code == 303
-    assert tool_access.tool(core.repository, 'etna')['logo_url'] == '' and client.get(changed).status_code == 404
+    exported = tool_access.export_state(core.repository)
+    assert next(item for item in exported['catalog'] if item['tool'] == 'etna')['logo'].startswith('data:image/svg+xml;base64,')
+    assert client.post('/api/admin/tool-access/catalog/etna/logo', data={'remove': '1'}).json()['tool']['logo_url'] == ''
+    assert client.get(changed).status_code == 404
+    tool_access.import_state(core.repository, exported, 'super')
+    assert tool_access.tool(core.repository, 'etna')['logo_url'] == changed
     actions = [row['action'] for row in core.repository.list_logs(limit=50)]
-    assert actions.count('integration_client_logo_changed') == 2
+    assert actions.count('tool_logo_changed') == 3
 
 
 def test_why_the_user_needs_dt_analyzer_goes_in_the_email_of_the_request(client):

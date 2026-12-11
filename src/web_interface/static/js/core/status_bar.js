@@ -105,9 +105,10 @@
 
   // Where it stands, always in the application bar: between the workspace switcher and the user, the user and the
   // buttons at its right always at the right end. On wide windows in the line of the name, the switcher right after the
-  // version (without "Active workspace:" when the whole line has no room); where the user has no room left in that line,
-  // the switcher and the bar stay in it and the user goes to a second line, at its right end; else all three in a second
-  // line, as on medium windows; at the right of the version, in its line, where the line of the user has no room at all;
+  // version (without "Active workspace:" when the whole line has no room); else all three in a second line (the switcher
+  // without "Active workspace:" and the bar smaller when needed); where even that line has no room, the switcher and the
+  // bar in the line of the name and the user alone in the second; at the right of the version, in its line, where the
+  // line of the user has no room at all;
   // else (and on a phone) in a row of its own under the workspace and the user. The row of Help / App Logs / Config holds
   // it only on a page without the application bar (app.css).
   const tabsRow = bar.parentElement;
@@ -150,10 +151,12 @@
   const layouts = [
     {name: 'inline', when: () => oneLine.matches, fits: () => inLineOfUser() && clearOfOthers()},
     {name: 'inline', compact: true, when: () => oneLine.matches, fits: () => inLineOfUser() && clearOfOthers()},
+    {name: 'corner', row: true, when: () => !narrow.matches, fits: () => inLineOfUser() && clearOfOthers()},
+    {name: 'corner', row: true, compact: true, when: () => !narrow.matches, fits: () => inLineOfUser() && clearOfOthers()},
+    {name: 'corner', row: true, compact: true, small: true, when: () => !narrow.matches, fits: () => inLineOfUser() && clearOfOthers()},
     {name: 'lifted', when: () => !narrow.matches, fits: lifted},
     {name: 'lifted', compact: true, when: () => !narrow.matches, fits: lifted},
     {name: 'lifted', compact: true, small: true, when: () => !narrow.matches, fits: lifted},
-    {name: 'corner', row: true, when: () => !narrow.matches, fits: () => inLineOfUser() && clearOfOthers()},
     {name: 'corner', when: () => true, fits: () => inLineOfUser() && clearOfOthers()},
     {name: 'title', when: () => Boolean(titleRow), fits: () => {
       const version = titleRow.querySelector('.title-badge');

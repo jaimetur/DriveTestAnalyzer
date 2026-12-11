@@ -17,7 +17,10 @@ lives there), through ``Repository.global_connection``: the same SQL on both.
 """
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
+import re
 from datetime import datetime, timezone
 from typing import Any, Iterable
 
@@ -33,6 +36,12 @@ DEFAULT_TOOLS = (
     ('spectre', 'SPECTRE', 'Spectrum analysis.', '#4F46E5'),
     ('aura', 'AURA', 'Ad hoc tests and their results.', '#B0234F'),
 )
+# The logo of a tool (Super Admin → Integration API → Tools, or with the registration of its client): shown on My tools,
+# its sign-in page, the page of a tool a user lacks and Super Admin; kept as a data URL, its version (a short hash) in
+# the address it is served at (/tools/logos/<tool>), so browsers keep it until it changes.
+LOGO_MAX_BYTES = 512 * 1024
+# (Columns added after the first version of the catalog.)
+ADDED_CATALOG_COLUMNS = {'logo': "TEXT NOT NULL DEFAULT ''", 'logo_version': "TEXT NOT NULL DEFAULT ''"}
 # Names that are no tools, taken out of the catalog, the access and the requests where the first version of 0.12.11 put
 # them: Golden Cluster is the network cluster where the changes and recommendations of the tools are applied.
 NOT_TOOLS = ('golden_cluster',)
@@ -56,7 +65,9 @@ CREATE TABLE IF NOT EXISTS tool_catalog (
     approvers_json TEXT NOT NULL DEFAULT '[]',
     position INTEGER NOT NULL DEFAULT 0,
     updated_by TEXT NOT NULL DEFAULT '',
-    updated_at TEXT NOT NULL DEFAULT ''
+    updated_at TEXT NOT NULL DEFAULT '',
+    logo TEXT NOT NULL DEFAULT '',
+    logo_version TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS user_tool_access (
     username TEXT NOT NULL,
@@ -113,6 +124,10 @@ def ensure_schema(conn: Any) -> None:
     if key in _READY:
         return
     conn.executescript(SCHEMA_SQL)
+    present = {str(row[1]) for row in conn.execute('PRAGMA table_info(tool_catalog)').fetchall()}
+    for column, definition in ADDED_CATALOG_COLUMNS.items():
+        if column not in present:
+            conn.execute(f'ALTER TABLE tool_catalog ADD COLUMN {column} {definition}')
     for table in ('tool_catalog', 'user_tool_access', 'tool_access_requests'):
         conn.execute(f"DELETE FROM {table} WHERE tool IN ({', '.join('?' for _ in NOT_TOOLS)})", NOT_TOOLS)
     known = {str(row[0]) for row in conn.execute('SELECT tool FROM tool_catalog').fetchall()}
@@ -144,21 +159,68 @@ def _tool_row(row: Any) -> dict[str, Any]:
             'launch_url': str(row['launch_url'] or ''), 'color': str(row['color'] or ''),
             'roles': [str(item) for item in json.loads(row['roles_json'] or '[]')],
             'approvers': [str(item) for item in json.loads(row['approvers_json'] or '[]')],
-            'position': int(row['position'] or 0)}
+            'position': int(row['position'] or 0),
+            'logo_url': f"/tools/logos/{row['tool']}?v={row['logo_version']}" if row['logo_version'] else ''}
 
 
 def catalog(repository: Any) -> list[dict[str, Any]]:
-    """Every tool, in the order of the launcher (DT Analyzer first), with the address of its logo: that of its client
-    (Super Admin → Integration API), '' without one."""
+    """Every tool, in the order of the launcher (DT Analyzer first), with the address of its logo ('' without one)."""
     with repository.global_connection() as conn:
         ensure_schema(conn)
-        rows = conn.execute('SELECT * FROM tool_catalog ORDER BY position, title').fetchall()
-    try:
-        from src.modules.integration import store
-        logos = store.tool_logo_urls(repository)
-    except Exception:  # noqa: BLE001 - the tools show their initials
-        logos = {}
-    return [{**_tool_row(row), 'logo_url': logos.get(str(row['tool']), '')} for row in rows]
+        rows = conn.execute('SELECT tool, title, description, launch_url, color, roles_json, approvers_json, position, logo_version '
+                            'FROM tool_catalog ORDER BY position, title').fetchall()
+    return [_tool_row(row) for row in rows]
+
+
+# -- logos -------------------------------------------------------------------------------------------------------------
+
+def logo_type(content: bytes) -> str:
+    """The type of an uploaded logo, by its first bytes (PNG, JPEG, GIF, WebP or SVG, at most 512 KB)."""
+    if not content:
+        raise ValueError('The logo file is empty.')
+    if len(content) > LOGO_MAX_BYTES:
+        raise ValueError(f'The logo is {len(content) // 1024} KB: at most {LOGO_MAX_BYTES // 1024} KB.')
+    if content.startswith(b'\x89PNG\r\n\x1a\n'):
+        return 'image/png'
+    if content.startswith(b'\xff\xd8\xff'):
+        return 'image/jpeg'
+    if content[:6] in (b'GIF87a', b'GIF89a'):
+        return 'image/gif'
+    if content[:4] == b'RIFF' and content[8:12] == b'WEBP':
+        return 'image/webp'
+    head = content[:4096].decode('utf-8', 'ignore').lstrip('\ufeff \t\r\n').lower()
+    if (head.startswith('<?xml') or head.startswith('<svg') or head.startswith('<!--')) and '<svg' in head:
+        return 'image/svg+xml'
+    raise ValueError('The logo must be a PNG, JPEG, GIF, WebP or SVG image.')
+
+
+def logo_data_url(content: bytes) -> str:
+    """An uploaded logo as it is kept (a data URL); ValueError when it is no image of those taken."""
+    return f'data:{logo_type(content)};base64,{base64.b64encode(content).decode("ascii")}'
+
+
+def _logo_parts(logo: str) -> tuple[str, bytes] | None:
+    found = re.fullmatch(r'data:([a-z+/]+);base64,(.+)', str(logo or ''), flags=re.DOTALL)
+    return (found.group(1), base64.b64decode(found.group(2))) if found else None
+
+
+def tool_logo(repository: Any, name: str) -> tuple[str, bytes] | None:
+    """The logo of a tool: its type and bytes (None without one)."""
+    with repository.global_connection() as conn:
+        ensure_schema(conn)
+        row = conn.execute('SELECT logo FROM tool_catalog WHERE tool = ?', (name,)).fetchone()
+    return _logo_parts(str(row['logo'] or '')) if row else None
+
+
+def set_logo(repository: Any, name: str, logo: str, by: str) -> bool:
+    """Give a tool its logo (a data URL, as logo_data_url gives it), or take it away with ''; whether it changed."""
+    if tool(repository, name) is None:
+        raise LookupError(f'Unknown tool: {name}.')
+    version = hashlib.sha256(logo.encode('utf-8')).hexdigest()[:12] if logo else ''
+    with repository.global_connection() as conn:
+        changed = conn.execute('UPDATE tool_catalog SET logo = ?, logo_version = ?, updated_by = ?, updated_at = ? '
+                               'WHERE tool = ? AND logo_version <> ?', (logo, version, by, now_iso(), name, version)).rowcount
+    return bool(changed)
 
 
 def tool(repository: Any, name: str) -> dict[str, Any] | None:
@@ -452,8 +514,14 @@ def cancel(repository: Any, request_id: int, username: str) -> dict[str, Any]:
 # -- transfers ------------------------------------------------------------------------------------------------------
 
 def export_state(repository: Any) -> dict[str, Any]:
-    """The catalog and the access of every user, for the Users & Access export (the requests are not exported)."""
-    return {'catalog': catalog(repository), 'access': access_of_users(repository), 'enforced': enforced(repository)}
+    """The catalog (with the logos) and the access of every user, for the Users & Access export (the requests are not
+    exported)."""
+    entries = []
+    for entry in catalog(repository):
+        found = tool_logo(repository, entry['tool'])
+        entries.append({**{key: value for key, value in entry.items() if key != 'logo_url'},
+                        'logo': f'data:{found[0]};base64,{base64.b64encode(found[1]).decode("ascii")}' if found else ''})
+    return {'catalog': entries, 'access': access_of_users(repository), 'enforced': enforced(repository)}
 
 
 def import_state(repository: Any, state: dict[str, Any], by: str, usernames: Iterable[str] | None = None) -> dict[str, int]:
@@ -465,10 +533,19 @@ def import_state(repository: Any, state: dict[str, Any], by: str, usernames: Ite
         name = str(entry.get('tool') or '')
         if name not in known:
             continue
-        if update_tool(repository, name, title=entry.get('title'), description=entry.get('description'),
-                       launch_url=entry.get('launch_url'), color=entry.get('color'), roles=entry.get('roles'),
-                       approvers=entry.get('approvers'), by=by):
-            tools_changed += 1
+        changed = bool(update_tool(repository, name, title=entry.get('title'), description=entry.get('description'),
+                                   launch_url=entry.get('launch_url'), color=entry.get('color'), roles=entry.get('roles'),
+                                   approvers=entry.get('approvers'), by=by))
+        # (Its logo, when the package carries the key: checked as an upload is; '' takes it away.)
+        if isinstance(entry.get('logo'), str):
+            parts = _logo_parts(entry['logo'])
+            try:
+                logo = logo_data_url(parts[1]) if parts else ''
+            except ValueError:
+                logo = None
+            if logo is not None and set_logo(repository, name, logo, by):
+                changed = True
+        tools_changed += int(changed)
     wanted = {name.casefold() for name in usernames} if usernames is not None else None
     for username, tools in (state.get('access') or {}).items():
         if wanted is not None and str(username).casefold() not in wanted:

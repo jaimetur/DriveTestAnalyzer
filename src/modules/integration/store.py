@@ -4,11 +4,9 @@ application (``application.db``, or PostgreSQL once the control state lives ther
 """
 from __future__ import annotations
 
-import base64
 import hashlib
 import json
 import os
-import re
 import secrets
 import time
 from datetime import datetime, timedelta, timezone
@@ -127,12 +125,7 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec='seconds')
 
 
-ADDED_CLIENT_COLUMNS = {'case_url_template': "TEXT NOT NULL DEFAULT ''", 'backchannel_logout_uri': "TEXT NOT NULL DEFAULT ''",
-                        'logo': "TEXT NOT NULL DEFAULT ''", 'logo_version': "TEXT NOT NULL DEFAULT ''"}
-# The logo of a client (ticket #247): shown for its tool on My tools, the sign-in page and Super Admin; kept as a data URL
-# (its version: a short hash, which the addresses of the logo carry so browsers keep it until it changes).
-LOGO_MAX_BYTES = 512 * 1024
-LOGO_TYPES = {'image/png': 'PNG', 'image/jpeg': 'JPEG', 'image/gif': 'GIF', 'image/webp': 'WebP', 'image/svg+xml': 'SVG'}
+ADDED_CLIENT_COLUMNS = {'case_url_template': "TEXT NOT NULL DEFAULT ''", 'backchannel_logout_uri': "TEXT NOT NULL DEFAULT ''"}
 # The databases whose tables were made, and when (checked again after a while: a restored control database).
 _SCHEMA_READY: dict[str, float] = {}
 SCHEMA_RECHECK_SECONDS = 60.0
@@ -358,64 +351,9 @@ def hash_secret(secret: str) -> str:
     return hashlib.sha256(secret.encode('utf-8')).hexdigest()
 
 
-def logo_type(content: bytes) -> str:
-    """The type of an uploaded logo, by its first bytes (PNG, JPEG, GIF, WebP or SVG, at most 512 KB)."""
-    if not content:
-        raise ValueError('The logo file is empty.')
-    if len(content) > LOGO_MAX_BYTES:
-        raise ValueError(f'The logo is {len(content) // 1024} KB: at most {LOGO_MAX_BYTES // 1024} KB.')
-    if content.startswith(b'\x89PNG\r\n\x1a\n'):
-        return 'image/png'
-    if content.startswith(b'\xff\xd8\xff'):
-        return 'image/jpeg'
-    if content[:6] in (b'GIF87a', b'GIF89a'):
-        return 'image/gif'
-    if content[:4] == b'RIFF' and content[8:12] == b'WEBP':
-        return 'image/webp'
-    head = content[:4096].decode('utf-8', 'ignore').lstrip('\ufeff \t\r\n').lower()
-    if (head.startswith('<?xml') or head.startswith('<svg') or head.startswith('<!--')) and '<svg' in head:
-        return 'image/svg+xml'
-    raise ValueError('The logo must be a PNG, JPEG, GIF, WebP or SVG image.')
-
-
-def logo_data_url(content: bytes) -> str:
-    """An uploaded logo as it is kept (a data URL); ValueError when it is no image of those taken."""
-    return f'data:{logo_type(content)};base64,{base64.b64encode(content).decode("ascii")}'
-
-
-def _logo_version(logo: str) -> str:
-    return hashlib.sha256(logo.encode('utf-8')).hexdigest()[:12] if logo else ''
-
-
-def logo_url(client_id: str, version: str) -> str:
-    """Where the logo of a client is served (/integration/logos/<client>, with its version)."""
-    return f'/integration/logos/{client_id}?v={version}' if version else ''
-
-
-def client_logo(repository: Any, client_id: str) -> tuple[str, bytes] | None:
-    """The logo of a client: its type and bytes (None without one)."""
-    with repository.global_connection() as conn:
-        ensure_schema(conn)
-        row = conn.execute('SELECT logo FROM integration_clients WHERE client_id = ?', (client_id,)).fetchone()
-    found = re.fullmatch(r'data:([a-z+/]+);base64,(.+)', str(row['logo'] or '') if row else '', flags=re.DOTALL)
-    return (found.group(1), base64.b64decode(found.group(2))) if found else None
-
-
-def tool_logo_urls(repository: Any) -> dict[str, str]:
-    """The logo of each tool: that of its active client with one registered last (no tool without one)."""
-    with repository.global_connection() as conn:
-        ensure_schema(conn)
-        rows = conn.execute("SELECT client_id, tool, logo_version FROM integration_clients WHERE active = 1 AND logo_version <> '' "
-                            'ORDER BY created_at DESC, client_id').fetchall()
-    found: dict[str, str] = {}
-    for row in rows:
-        found.setdefault(str(row['tool']), logo_url(str(row['client_id']), str(row['logo_version'])))
-    return found
-
-
 def create_client(repository: Any, config_dir: Path, *, client_id: str, name: str, tool: str, created_by: str,
                   workspaces: list[str] | None = None, webhook_url: str = '', redirect_uris: list[str] | None = None,
-                  case_url_template: str = '', backchannel_logout_uri: str = '', logo: str = '') -> str:
+                  case_url_template: str = '', backchannel_logout_uri: str = '') -> str:
     """Register the client of a tool; returns its secret (shown once, kept only as a hash). The secret its webhooks are
     signed with is kept encrypted with the key of this server."""
     from src.modules.core import secret_store
@@ -423,11 +361,11 @@ def create_client(repository: Any, config_dir: Path, *, client_id: str, name: st
     with repository.global_connection() as conn:
         ensure_schema(conn)
         conn.execute('INSERT INTO integration_clients (client_id, name, tool, secret_hash, workspaces_json, webhook_url, '
-                     'webhook_secret, redirect_uris_json, case_url_template, backchannel_logout_uri, logo, logo_version, created_by, '
-                     'created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                     'webhook_secret, redirect_uris_json, case_url_template, backchannel_logout_uri, created_by, created_at) '
+                     'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                      (client_id, name, str(tool), hash_secret(secret), json.dumps(workspaces or []), webhook_url,
                       secret_store.encrypt(config_dir, secrets.token_urlsafe(32)), json.dumps(redirect_uris or []),
-                      case_url_template, backchannel_logout_uri, logo, _logo_version(logo), created_by, now_iso()))
+                      case_url_template, backchannel_logout_uri, created_by, now_iso()))
     return secret
 
 
@@ -455,22 +393,17 @@ def list_clients(repository: Any) -> list[dict[str, Any]]:
     with repository.global_connection() as conn:
         ensure_schema(conn)
         rows = conn.execute('SELECT client_id, name, tool, scopes, workspaces_json, webhook_url, redirect_uris_json, '
-                            'case_url_template, backchannel_logout_uri, logo_version, active, created_by, created_at '
+                            'case_url_template, backchannel_logout_uri, active, created_by, created_at '
                             'FROM integration_clients ORDER BY tool, client_id').fetchall()
     return [{**dict(zip(row.keys(), row)), 'workspaces': json.loads(row['workspaces_json'] or '[]'),
-             'redirect_uris': json.loads(row['redirect_uris_json'] or '[]'),
-             'logo_url': logo_url(str(row['client_id']), str(row['logo_version'] or ''))} for row in rows]
+             'redirect_uris': json.loads(row['redirect_uris_json'] or '[]')} for row in rows]
 
 
 def update_client(repository: Any, client_id: str, *, active: bool | None = None, webhook_url: str | None = None,
                   workspaces: list[str] | None = None, redirect_uris: list[str] | None = None,
-                  rotate_secret: bool = False, logo: str | None = None) -> str | None:
-    """Change a client; with ``rotate_secret`` returns its new secret (the old one stops working). ``logo`` '' removes
-    its logo."""
+                  rotate_secret: bool = False) -> str | None:
+    """Change a client; with ``rotate_secret`` returns its new secret (the old one stops working)."""
     changes, values = [], []
-    if logo is not None:
-        changes.append('logo = ?, logo_version = ?')
-        values.extend([logo, _logo_version(logo)])
     if active is not None:
         changes.append('active = ?')
         values.append(1 if active else 0)

@@ -6856,7 +6856,7 @@ function setupDropdownAlignment() {
 
 // The tabs of the modules stay at the top of the screen while a page scrolls (sticky, app.css): --module-tabs-offset,
 // the height they cover, keeps the bars and panels that stick to the top of the page below them. The application bar
-// stays above them too (has-sticky-header) while both take no more than a third of the screen, both where they stand at
+// stays above them too (has-sticky-header) while both take no more than half of the screen, both where they stand at
 // the top of the page so that neither moves when the page scrolls; otherwise only the tabs stay, and tabs that would take
 // more than a third of a small screen do not stay either. On small screens the bar of the menu stands in for the tabs
 // (app.css).
@@ -6880,7 +6880,8 @@ function setupStickyModuleTabs() {
     const headerTop = header ? Math.max(0, pageTop(header.parentElement, header)) : 0;
     const barTop = header ? Math.max(0, pageTop(bar.parentElement, bar)) : 0;
     const third = window.innerHeight / 3;
-    const withHeader = header !== null && barTop + height <= third;
+    // (Half: a bar of two lines above two rows of tabs stays in sight on a laptop too.)
+    const withHeader = header !== null && barTop + height <= window.innerHeight / 2;
     const tall = !withHeader && height > third;
     const top = withHeader ? barTop : 0;
     root.classList.toggle('has-sticky-header', withHeader);

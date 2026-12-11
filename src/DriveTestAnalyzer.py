@@ -4103,8 +4103,7 @@ async def enforce_demo_mode(request: Request, call_next):
 # sign-in and sign-out, the sign-in of the tools, the Help, the files of the pages and what every page asks for itself.
 TOOLS_ONLY_OPEN_PATHS = ('/tools', '/api/tools', '/login', '/logout', '/oauth/', '/.well-known/', '/static/', '/documents/',
                          '/api/access-requests', '/api/account', '/account', '/favicon.ico', '/healthz', '/api/startup-status',
-                         '/api/demo-mode/', '/api/server-status', '/api/background-tasks', '/api/workspaces/sizes', '/api/v1/',
-                         '/integration/logos/')
+                         '/api/demo-mode/', '/api/server-status', '/api/background-tasks', '/api/workspaces/sizes', '/api/v1/')
 
 
 @app.middleware('http')
@@ -28366,6 +28365,7 @@ def integration_admin_context(request: Request) -> dict[str, Any]:
     for client in clients:
         client['created_at'] = format_local_timestamp(client['created_at'])
     return {'clients': clients, 'tool_labels': INTEGRATION_TOOL_LABELS,
+            'tool_logos': {entry['tool']: entry['logo_url'] for entry in tool_access.catalog(repository) if entry['logo_url']},
             'workspaces': sorted(workspace.name for workspace in workspace_registry.list()),
             # (The secret of a client just registered or given a new one: shown once, in this answer only.)
             'new_secret': getattr(request.state, 'integration_new_secret', None),
@@ -28399,55 +28399,22 @@ def _integration_webhook(url: str) -> str:
 
 
 async def _integration_logo(upload: UploadFile | None) -> str:
-    """The logo uploaded for a client, as it is kept ('' when no file was chosen); ValueError when it is no image."""
-    from src.modules.integration import store as integration_store
+    """The logo uploaded with a client, for its tool, as it is kept ('' when no file was chosen); ValueError when it is
+    no image."""
     if upload is None or not upload.filename:
         return ''
-    content = await upload.read(integration_store.LOGO_MAX_BYTES + 1)
-    return integration_store.logo_data_url(content)
-
-
-@app.get('/integration/logos/{client_id}')
-def integration_client_logo(client_id: str) -> Response:
-    """The logo of a client (ticket #247), for everyone, the sign-in page included: kept by browsers until it changes
-    (its address carries its version); an SVG never runs anything (sandboxed)."""
-    from src.modules.integration import store as integration_store
-    found = integration_store.client_logo(repository, client_id)
-    if found is None:
-        raise HTTPException(status_code=404, detail='This client has no logo.')
-    media_type, content = found
-    return Response(content=content, media_type=media_type, headers={
-        'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff',
-        'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox"})
-
-
-@app.post('/admin/integration/clients/{client_id}/logo', response_class=HTMLResponse)
-async def change_integration_client_logo(client_id: str, logo: UploadFile | None = File(None), remove: str = Form(''),
-                                         user: SessionUser = Depends(super_admin_user)) -> Response:
-    """Upload, change or remove the logo of a client (shown for its tool on My tools, the sign-in page and Super Admin)."""
-    from src.modules.integration import store as integration_store
-    try:
-        kept = '' if remove else await _integration_logo(logo)
-        if not remove and not kept:
-            raise ValueError('Choose the image of the logo.')
-        integration_store.update_client(repository, client_id, logo=kept)
-    except (LookupError, ValueError) as exc:
-        return _integration_redirect(error=str(exc))
-    repository.try_add_log(user.username, 'integration_client_logo_changed', json.dumps({
-        'client': client_id, 'logo': 'removed' if remove else {'file': logo.filename if logo else '', 'type': kept.split(';', 1)[0][5:],
-                                                                'kilobytes': round(len(kept) * 3 / 4 / 1024, 1)}}))
-    return _integration_redirect(notice=f"Logo of {client_id} {'removed' if remove else 'saved'}.")
+    return tool_access.logo_data_url(await upload.read(tool_access.LOGO_MAX_BYTES + 1))
 
 
 @app.post('/admin/integration/clients', response_class=HTMLResponse)
 async def register_integration_client(
-    request: Request, tool: str = Form(...), client_id: str = Form(...), name: str = Form(''),
+    request: Request, tool: str = Form(''), client_id: str = Form(''), name: str = Form(''),
     workspaces: list[str] = Form([]), webhook_address: str = Form(''), redirect_uris: str = Form(''),
     case_url_template: str = Form(''), backchannel_logout_uri: str = Form(''), logo: UploadFile | None = File(None),
     user: SessionUser = Depends(super_admin_user),
 ) -> Response:
     from src.modules.integration import store as integration_store
-    client_id = client_id.strip().casefold()
+    client_id = (client_id or '').strip().casefold()
     try:
         kept_logo = await _integration_logo(logo)
         if tool not in INTEGRATION_TOOL_LABELS:
@@ -28466,9 +28433,14 @@ async def register_integration_client(
                                                  name=name.strip() or INTEGRATION_TOOL_LABELS[tool], tool=tool,
                                                  created_by=user.username, workspaces=chosen, webhook_url=_integration_webhook(webhook_address),
                                                  redirect_uris=sign_in, case_url_template=case_url_template,
-                                                 backchannel_logout_uri=_integration_webhook(backchannel_logout_uri), logo=kept_logo)
+                                                 backchannel_logout_uri=_integration_webhook(backchannel_logout_uri))
     except ValueError as exc:
         return _integration_redirect(error=str(exc))
+    # (The logo chosen with it is that of its tool.)
+    if kept_logo and tool_access.set_logo(repository, tool, kept_logo, user.username):
+        repository.try_add_log(user.username, 'tool_logo_changed', json.dumps(
+            {'tool': tool, 'logo': kept_logo.split(';', 1)[0][5:], 'kilobytes': round(len(kept_logo) * 3 / 4 / 1024, 1),
+             'with_client': client_id}))
     # (Never the secret: only who has it.)
     repository.try_add_log(user.username, 'integration_client_registered', json.dumps(
         {'client': client_id, 'tool': tool, 'workspaces': chosen or 'all', 'webhook': bool(webhook_address.strip()),

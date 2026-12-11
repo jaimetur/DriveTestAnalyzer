@@ -17,7 +17,7 @@ import html
 import json
 from typing import Any
 
-from fastapi import Depends, HTTPException, Request
+from fastapi import Depends, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
@@ -209,6 +209,38 @@ def install(core: Any) -> None:
         if changed:
             log(user.username, 'tool_catalog_changed', {'tool': tool, 'changed': changed})
         return JSONResponse({'tool': tool_access.tool(core.repository, tool), 'changed': changed})
+
+    @app.post('/api/admin/tool-access/catalog/{tool}/logo')
+    async def change_tool_logo(tool: str, logo: UploadFile | None = File(None), remove: str = Form(''),
+                               user=Depends(core.super_admin_user)) -> JSONResponse:
+        """Upload, change or remove the logo of a tool (Integration API → Tools)."""
+        try:
+            if remove:
+                kept = ''
+            elif logo is None or not logo.filename:
+                raise ValueError('Choose the image of the logo.')
+            else:
+                kept = tool_access.logo_data_url(await logo.read(tool_access.LOGO_MAX_BYTES + 1))
+            changed = tool_access.set_logo(core.repository, tool, kept, user.username)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if changed:
+            log(user.username, 'tool_logo_changed', {'tool': tool, 'logo': 'removed'} if remove else {
+                'tool': tool, 'file': logo.filename, 'type': kept.split(';', 1)[0][5:], 'kilobytes': round(len(kept) * 3 / 4 / 1024, 1)})
+        return JSONResponse({'tool': tool_access.tool(core.repository, tool), 'changed': changed})
+
+    @app.get('/tools/logos/{tool}')
+    def tool_logo(tool: str) -> Response:
+        """The logo of a tool, for everyone, the sign-in page included: kept by browsers until it changes (its address
+        carries its version); an SVG never runs anything (sandboxed)."""
+        found = tool_access.tool_logo(core.repository, tool)
+        if found is None:
+            raise HTTPException(status_code=404, detail='This tool has no logo.')
+        return Response(content=found[1], media_type=found[0], headers={
+            'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff',
+            'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox"})
 
     @app.put('/api/admin/tool-access/settings')
     def tool_access_settings(payload: SettingsPayload, user=Depends(core.super_admin_user)) -> JSONResponse:

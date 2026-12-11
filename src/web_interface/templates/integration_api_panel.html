@@ -35,7 +35,7 @@
         <tbody>
         {% for client in integration.clients %}
           <tr>
-            <td><span class="integration-client-id">{% if client.logo_url %}<img class="tool-logo" src="{{ client.logo_url }}" alt="Logo of {{ client.client_id }}">{% endif %}<span><code>{{ client.client_id }}</code><br><span class="table-help">{{ client.name }}</span></span></span></td>
+            <td><span class="integration-client-id">{% if integration.tool_logos.get(client.tool) %}<img class="tool-logo" src="{{ integration.tool_logos.get(client.tool) }}" alt="Logo of {{ integration.tool_labels.get(client.tool, client.tool) }}">{% endif %}<span><code>{{ client.client_id }}</code><br><span class="table-help">{{ client.name }}</span></span></span></td>
             <td>{{ integration.tool_labels.get(client.tool, client.tool) }}</td>
             <td>{{ client.workspaces | join(', ') if client.workspaces else 'All' }}</td>
             <td>{{ client.webhook_url or '—' }}{% if client.redirect_uris %}<br><span class="table-help">Sign-in: {{ client.redirect_uris | join(', ') }}</span>{% endif %}{% if client.case_url_template %}<br><span class="table-help">Case: {{ client.case_url_template }}</span>{% endif %}{% if client.backchannel_logout_uri %}<br><span class="table-help">Sign-out: {{ client.backchannel_logout_uri }}</span>{% endif %}</td>
@@ -49,12 +49,6 @@
                 {% else %}
                 <button type="submit" name="action" value="activate" class="secondary">Activate</button>
                 {% endif %}
-              </form>
-              {# Its logo: shown for its tool on My tools, the sign-in page and here (chosen, it is sent at once). #}
-              <form method="post" action="/admin/integration/clients/{{ client.client_id }}/logo" enctype="multipart/form-data" class="inline-form integration-logo-form">
-                <button type="button" class="secondary" title="PNG, JPEG, GIF, WebP or SVG, at most 512 KB" onclick="this.nextElementSibling.click()">{{ 'Change Logo' if client.logo_url else 'Upload Logo' }}</button>
-                <input type="file" name="logo" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" hidden aria-label="Logo of {{ client.client_id }}" onchange="if (this.files.length) this.form.requestSubmit()">
-                {% if client.logo_url %}<button type="submit" name="remove" value="1" class="secondary">Remove Logo</button>{% endif %}
               </form>
             </td>
           </tr>
@@ -86,7 +80,7 @@
         </label>
         <label>Logo
           <input type="file" name="logo" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml">
-          <span class="table-help">Optional: PNG, JPEG, GIF, WebP or SVG, at most 512 KB. Shown for the tool on My tools, its sign-in page and here; without one, its initials in its colour.</span>
+          <span class="table-help">Optional: the logo of the tool (PNG, JPEG, GIF, WebP or SVG, at most 512 KB), shown on My tools, its sign-in page and here; it can also be uploaded or changed in <strong>Tools</strong> below, without registering a client. Without one, its initials in its colour.</span>
         </label>
         <p class="table-help integration-addresses-note"><strong>The addresses below are given by the owners of the tool</strong> (they build them in the tool when they connect it to DT Analyzer). Only the Sign-in Addresses are needed for its users to sign in with DT Analyzer; leave empty what they have not given.</p>
         <label>Webhook Address
@@ -137,7 +131,10 @@
 .tool-catalog { margin-top: 1.2rem; }
 .integration-client-id { display: inline-flex; align-items: center; gap: .55rem; }
 .integration-client-id code { white-space: nowrap; }
-.integration-logo-form { margin-top: .35rem; }
+.tool-catalog-logo { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-top: .45rem; }
+.tool-catalog-logo .tool-catalog-initials { display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 10px; color: #fff;
+  font-size: .72rem; font-weight: 800; }
+.tool-catalog-logo button { padding: .25rem .6rem; font-size: .78rem; white-space: nowrap; }
 /* (The list of the approvers, while open, over the rows and the panels under it: not cut by the scroll box of the table
    nor by the panel, which hides what goes past its rounded corners.) */
 .tool-catalog-scroll:has(.multiselect-menu:not([hidden])) { overflow: visible; }
@@ -257,13 +254,52 @@ document.querySelectorAll('[data-copy-integration-secret]').forEach((button) => 
     return select;
   };
 
+  // The logo of the tool, in its row while it is edited: chosen, it is sent at once (the other fields wait for Save);
+  // Remove takes it away. My tools, the sign-in page of the tool and Super Admin show it; without one, its initials.
+  const logoControls = (entry) => {
+    const box = el('div', {class: 'tool-catalog-logo', 'data-tool-logo': entry.tool});
+    const paint = () => {
+      const picker = el('input', {type: 'file', hidden: true, accept: 'image/png,image/jpeg,image/gif,image/webp,image/svg+xml',
+                                  'aria-label': `Logo of ${entry.title}`, onchange: () => { if (picker.files.length) send(picker.files[0]); }});
+      const mark = entry.logo_url ? el('img', {class: 'tool-logo', src: entry.logo_url, alt: `${entry.title} logo`})
+        : el('span', {class: 'tool-catalog-initials', text: entry.title.slice(0, 2).toUpperCase()});
+      if (!entry.logo_url) mark.style.background = entry.color || NO_COLOUR;
+      box.replaceChildren(mark,
+        el('button', {type: 'button', class: 'secondary admin-secondary-button', title: 'PNG, JPEG, GIF, WebP or SVG, at most 512 KB',
+                      text: entry.logo_url ? 'Change Logo' : 'Upload Logo', onclick: () => picker.click()}),
+        entry.logo_url ? el('button', {type: 'button', class: 'secondary admin-secondary-button', text: 'Remove Logo', onclick: () => send(null)}) : null,
+        picker);
+    };
+    const send = async (file) => {
+      const body = new FormData();
+      if (file) body.append('logo', file); else body.append('remove', '1');
+      box.querySelectorAll('button').forEach((button) => { button.disabled = true; });
+      try {
+        const response = await fetch(`/api/admin/tool-access/catalog/${encodeURIComponent(entry.tool)}/logo`, {
+          method: 'POST', credentials: 'same-origin', headers: {'Accept': 'application/json'}, body});
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error((Array.isArray(data.detail) ? data.detail.map((item) => item.msg).join(' ') : data.detail)
+          || `The server answered ${response.status}.`);
+        entry.logo_url = data.tool?.logo_url || '';
+        catalog = catalog.map((item) => (item.tool === entry.tool ? {...item, logo_url: entry.logo_url} : item));
+        say(`${entry.title}: logo ${file ? 'saved' : 'removed'}.`, 'success');
+      } catch (error) {
+        say(`${entry.title}: ${error.message}`);
+      }
+      paint();
+    };
+    paint();
+    return box;
+  };
+
   const editRow = (entry) => {
     const field = (name, value, label, attributes = {}) => el('input', {
       type: 'text', class: 'table-input', value, 'aria-label': `${label} of ${entry.title}`, 'data-tool-field': name, ...attributes});
     const row = el('tr', {'data-tool': entry.tool, class: 'is-editing'},
       el('td', {}, el('input', {type: 'color', class: 'mapping-color', value: hex(entry.color), 'aria-label': `Colour of ${entry.title}`,
                                 'data-tool-field': 'color', 'data-no-hex-field': true})),
-      el('td', {}, field('title', entry.title, 'Title', {maxlength: '80', required: true}), el('code', {class: 'table-help', text: entry.tool})),
+      el('td', {}, field('title', entry.title, 'Title', {maxlength: '80', required: true}), el('code', {class: 'table-help', text: entry.tool}),
+        logoControls(entry)),
       el('td', {}, el('textarea', {class: 'table-input', rows: '2', maxlength: '400', 'aria-label': `Description of ${entry.title}`,
                                    'data-tool-field': 'description', text: entry.description})),
       el('td', {}, field('launch_url', entry.launch_url, 'Launch address', {
