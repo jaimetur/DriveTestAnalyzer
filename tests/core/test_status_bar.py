@@ -29,8 +29,8 @@ def test_administrators_see_the_figures_of_the_server(client):
                    'data-status-value="running"', 'data-status-value="queued"', 'id="status-panel"',
                    'class="status-panel-body has-server"', 'data-status-server', 'js/core/status_bar.js'):
         assert marker in page, marker
-    # It ends the row of Help / App Logs / Config (status_bar.js moves it beside the version on tablets and phones), and
-    # the application bar keeps its links as they were.
+    # The page brings it at the end of the row of Help / App Logs / Config, and status_bar.js moves it into the corner of
+    # the application bar, whose links stay as they were.
     secondary = page.index('class="module-tabs-secondary"')
     assert secondary < page.index('class="status-bar"') < page.index('class="module-tabs-primary"')
     topnav = page[page.index('<nav class="topnav">'):page.index('</header>')]

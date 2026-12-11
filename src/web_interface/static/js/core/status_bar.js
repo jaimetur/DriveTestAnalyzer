@@ -38,19 +38,44 @@
   window.addEventListener('resize', () => { if (!panel.hidden) place(); });
   window.addEventListener('scroll', () => { if (!panel.hidden) place(); }, {passive: true});
 
-  // Where it stands: at the end of the row of Help / App Logs / Config, or beside the version in the application bar
-  // where the rows of tabs give way to the bar of the modules (the widths app.css uses for that).
+  // Where it stands, always in the application bar: in its lower right corner, at the end of the line of the user (under
+  // the user where the bar is one line, on wide windows); beside the version where that line has no room; on a phone, in a
+  // row of its own under the workspace and the user. The row of Help / App Logs / Config holds it only on a page without
+  // the application bar (app.css).
   const tabsRow = bar.parentElement;
+  const titleBlock = document.querySelector('.topbar .title-block');
   const titleRow = document.querySelector('.topbar .title-row');
-  const narrow = window.matchMedia('(max-width: 900px), (orientation: landscape) and (max-width: 1024px) and (max-height: 600px)');
+  const appNav = document.querySelector('.topbar .topnav');
+  const phone = window.matchMedia('(max-width: 640px)');
+  const wide = window.matchMedia('(min-width: 1361px)');
+  const lastLink = () => [...(appNav?.children || [])].filter((node) => node !== bar && node instanceof HTMLElement
+    && node.getBoundingClientRect().width > 0).pop();
+  const fitsInCorner = () => {
+    if (wide.matches) return !titleBlock || appNav.getBoundingClientRect().height <= titleBlock.getBoundingClientRect().height + 4;
+    const link = lastLink();
+    if (!link) return true;
+    const middle = (box) => box.top + box.height / 2;
+    return Math.abs(middle(bar.getBoundingClientRect()) - middle(link.getBoundingClientRect())) < 6;
+  };
   const settle = () => {
-    const home = narrow.matches && titleRow ? titleRow : tabsRow;
+    let where = 'tabs';
+    if (appNav) {
+      appNav.append(bar);
+      where = phone.matches ? 'row' : 'corner';
+      bar.dataset.place = where;
+      if (where === 'corner' && titleRow && !fitsInCorner()) where = 'title';
+    }
+    const home = {tabs: tabsRow, row: appNav, corner: appNav, title: titleRow}[where];
     if (home && bar.parentElement !== home) home.append(bar);
-    bar.classList.toggle('is-in-app-bar', Boolean(titleRow) && bar.parentElement === titleRow);
+    bar.dataset.place = where;
+    bar.classList.toggle('is-in-app-bar', where !== 'tabs');
     bar.dataset.placed = 'true';
     if (!panel.hidden) place();
   };
-  if (typeof narrow.addEventListener === 'function') narrow.addEventListener('change', settle);
+  let settling = 0;
+  const settleSoon = () => { window.cancelAnimationFrame(settling); settling = window.requestAnimationFrame(settle); };
+  [phone, wide].forEach((query) => { if (typeof query.addEventListener === 'function') query.addEventListener('change', settleSoon); });
+  window.addEventListener('resize', settleSoon);
   settle();
 
   // The tasks (app.js tells how many run and wait each time it draws them).

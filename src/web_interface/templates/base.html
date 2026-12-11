@@ -311,9 +311,9 @@
           {{ sections_menu('super-admin', 'Super Admin', tab_sections['super-admin'], administrative_icons['super-admin'].color) }}{% endif %}
         {% if not embedded_template_editor %}
         {# The status bar (ticket #246): the background tasks running and queued and, for administrators, the CPU, memory and
-           disk the tool uses; it opens the panel with every task and the figures of the server. It stands at the end of this
-           row, and beside the version in the application bar where the rows of tabs give way to the bar of the modules
-           (app.css, status_bar.js). #}
+           disk the tool uses; it opens the panel with every task and the figures of the server. status_bar.js moves it into
+           the lower right corner of the application bar (beside the version where there is no room, in a row of its own on
+           phones); this row holds it only on a page without that bar (app.css). #}
         {%- set status_server = user.role in ['admin', 'super-admin'] %}
         <button type="button" class="status-bar" data-status-bar aria-expanded="false" aria-controls="status-panel" title="Background tasks{% if status_server %}, CPU, memory and disk{% endif %}">
           {%- if status_server %}

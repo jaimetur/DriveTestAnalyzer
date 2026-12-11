@@ -164,7 +164,7 @@ A super-admin is told on any page, in the same style as an incoming transfer, of
 
 ## Status bar and background tasks
 
-Every signed-in page has a status bar in its header: at the end of the row of **Help**, **App Logs** and **Config**, and beside the version in the application bar on tablets and phones. Each figure has its own colour and icon:
+Every signed-in page has a status bar in the lower right corner of its application bar (under the user when the bar is one line). Where that line has no room it stands at the right of the version, and on phones in a row of its own under the workspace and the user. Each figure has its own colour and icon:
 
 - **Tasks:** the background tasks running (green; its arrow turns while work runs) and queued (blue hourglass).
 - **CPU, RAM and Disk** (admins and super-admins): the share of the server's CPU and memory used by the tool (all its processes) and the share of the data disk in use, each with a small gauge. They refresh every 15 seconds, every 5 with the panel open, and not while the tab is hidden.
@@ -203,7 +203,7 @@ On a short screen (a 13" to 15" laptop, about 860 px of height or less in the br
 
 The interface targets compact screens around the iPhone 17 base viewport (`402 × 874`). Use portrait for forms and landscape for very wide tables.
 
-- **Header:** two short lines (the tool, the version and the [status bar](#status-bar-and-background-tasks); the workspace, the user and **Logout**). Module headers show a panel-size title and two lines of description (the Help chapter has it whole).
+- **Header:** three short lines (the tool and version; the workspace, the user and **Logout**; the [status bar](#status-bar-and-background-tasks)). Module headers show a panel-size title and two lines of description (the Help chapter has it whole).
 - **Bar of the modules:** on phones (up to 640 px wide, and in landscape) a bar at the bottom replaces the tabs, with large buttons: your main modules in tab order (the open one in its colour), **Config**, **App Logs**, **Help**, **Changes** (Changelog), **Readme**, **Slides** ([Product Presentations](presentations.md)), **Roadmap** and **Menu**.
   - When they do not fit, they form one row that scrolls sideways (fading on the side where more wait, the open module in sight), **Menu** fixed at its end. Swipe up on the bar, or tap its handle, for rows of six; swipe down (or tap the handle) for one row. A vertical swipe on the bar never scrolls the page, and each page starts with one row.
   - **Builders** opens its builders above the bar, **Config** the configuration pages of your role (Application Config, Workspace Config, Administrator Config for admins, Super Admin for super-admins), each in its colour; without any, there is no **Config**.
