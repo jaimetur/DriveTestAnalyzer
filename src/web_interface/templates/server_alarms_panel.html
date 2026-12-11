@@ -33,7 +33,7 @@
     {% if server_alarms.hours %}
     <div class="table-wrap server-alarms-table-wrap">
       <table class="server-alarms-table server-alarms-history">
-        <thead><tr><th>Hour (UTC)</th><th class="numeric">Requests</th><th class="numeric">Errors</th><th class="numeric" title="The worst 5-minute figure of the hour">95% under</th><th class="numeric" title="The worst 5-minute figure of the hour">99% under</th><th class="numeric">CPU max</th><th class="numeric">Memory max</th><th class="numeric">Disk</th><th class="numeric" title="The longest wait of a job a user waits for on screen">Job wait max</th><th class="numeric">Users max</th></tr></thead>
+        <thead><tr><th>Hour (UTC)</th><th class="numeric">Requests</th><th class="numeric">Errors</th><th class="numeric" title="The time within which 95 of every 100 requests answered: the worst 5-minute figure of the hour">p95 max</th><th class="numeric" title="The time within which 99 of every 100 requests answered: the worst 5-minute figure of the hour">p99 max</th><th class="numeric">CPU max</th><th class="numeric">Memory max</th><th class="numeric">Disk</th><th class="numeric" title="The longest wait of a job a user waits for on screen">Job wait max</th><th class="numeric">Users max</th></tr></thead>
         <tbody>
           {% for hour in server_alarms.hours %}
           <tr>

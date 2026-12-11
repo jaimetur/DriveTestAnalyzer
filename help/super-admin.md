@@ -236,8 +236,8 @@ The **Alarms** panel, for super-admins only, below **Integration API**, watches 
 
 | Alarm | Raised when | Severity |
 | --- | --- | --- |
-| Response times (95% of the requests) | the slowest 5% of the requests of the last 5 minutes took over 0.5 s | Warning |
-| Response times (99% of the requests) | the slowest 1% took over 1 s | Warning |
+| Response times (p95) | the p95 of the requests of the last 5 minutes (the time within which 95 of every 100 answered) is over 0.5 s | Warning |
+| Response times (p99) | their p99 (within which 99 of every 100 answered) is over 1 s | Warning |
 | Server errors | over 2% of the requests of the last 5 minutes ended in a server error | Critical |
 | A job a user waits for is waiting | a calculation a user asked for on screen has not started after 2 s | Warning |
 | A background calculation is waiting | a calculation in the background has not started after 15 minutes | Warning |
@@ -251,7 +251,7 @@ The **Alarms** panel, for super-admins only, below **Integration API**, watches 
   - **Email:** the super-admins with an email address, when Email Delivery is configured and its **Server alarms** switch is on (see [Email Delivery](administrator-config.md#email-delivery)); the same alarm at most once an hour, and its clearing when its raising was emailed.
   - **Status panel:** admins and super-admins see the alarms raised at the top of **Server**, each linking to this panel (see [Status bar and background tasks](web-interface.md#status-bar-and-background-tasks)).
 - **The table of alarms:** each alarm with its threshold, its last figure and its state (since when it is raised, or when it was last cleared); a raised alarm whose figure is back under its limit says it goes back to normal within the minutes left.
-- **Last 24 Hours:** the figures of the server hour by hour: requests, errors, the worst 95% and 99% response times, the highest CPU and memory, the disk, the longest wait of a job a user waited for and the most users with a page open. The figures of every minute are kept 14 days in the **Server Samples** table, and the state of each alarm in **Server Alarms** (see [Database Viewer](#database-viewer)); they describe this server, so they are not exported, transferred, backed up or restored.
+- **Last 24 Hours:** the figures of the server hour by hour: requests, errors, the worst p95 and p99 of the response times, the highest CPU and memory, the disk, the longest wait of a job a user waited for and the most users with a page open. The figures of every minute are kept 14 days in the **Server Samples** table, and the state of each alarm in **Server Alarms** (see [Database Viewer](#database-viewer)); they describe this server, so they are not exported, transferred, backed up or restored.
 
 ## Database Management
 

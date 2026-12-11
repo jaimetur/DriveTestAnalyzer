@@ -101,10 +101,12 @@ def _evicted(figures: dict[str, Any]) -> float | None:
 
 
 RULES: tuple[Rule, ...] = (
-    Rule('response_p95', 'Response times (95% of the requests)', 0.5, 's', 'warning', lambda f: _seconds(f, 'p95_ms'),
-         f'The slowest 5% of the requests of the last {WINDOW_MINUTES} minutes took more than the goal of the architecture.'),
-    Rule('response_p99', 'Response times (99% of the requests)', 1.0, 's', 'warning', lambda f: _seconds(f, 'p99_ms'),
-         f'The slowest 1% of the requests of the last {WINDOW_MINUTES} minutes took more than the goal of the architecture.'),
+    Rule('response_p95', 'Response times (p95)', 0.5, 's', 'warning', lambda f: _seconds(f, 'p95_ms'),
+         f'The p95 of the requests of the last {WINDOW_MINUTES} minutes (the time within which 95 of every 100 answered) is '
+         'over the goal of the architecture.'),
+    Rule('response_p99', 'Response times (p99)', 1.0, 's', 'warning', lambda f: _seconds(f, 'p99_ms'),
+         f'The p99 of the requests of the last {WINDOW_MINUTES} minutes (the time within which 99 of every 100 answered) is '
+         'over the goal of the architecture.'),
     Rule('server_errors', 'Server errors', 2.0, '%', 'critical', _errors,
          f'Requests of the last {WINDOW_MINUTES} minutes that ended in a server error.'),
     Rule('interactive_wait', 'A job a user waits for is waiting', 2.0, 's', 'warning',

@@ -126,7 +126,7 @@ def test_raised_alarms_are_recorded_emailed_and_shown(client, monkeypatch):
     status = client.get('/api/server-status').json()
     assert {alarm['key'] for alarm in status['alarms']} == {'response_p95', 'response_p99'}
     page = client.get('/super-admin').text
-    assert 'id="server-alarms"' in page and 'Response times (95% of the requests)' in page and '2 raised' in page
+    assert 'id="server-alarms"' in page and 'Response times (p95)' in page and '2 raised' in page
     assert 'data-status-alarms' in client.get('/workspace').text
     clear_alarms()
 

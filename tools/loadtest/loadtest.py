@@ -263,8 +263,8 @@ def report(results: Results, args: argparse.Namespace, started: float, held_from
         '',
         '| Goal | Measured | |',
         '| --- | --- | --- |',
-        f'| 95% of the requests under 0.5 s | {_ms(steady["p95"])} | {_goal(None if steady["p95"] is None else steady["p95"] < GOAL_P95_MS)} |',
-        f'| 99% of the requests under 1 s | {_ms(steady["p99"])} | {_goal(None if steady["p99"] is None else steady["p99"] < GOAL_P99_MS)} |',
+        f'| p95 of the requests under 0.5 s | {_ms(steady["p95"])} | {_goal(None if steady["p95"] is None else steady["p95"] < GOAL_P95_MS)} |',
+        f'| p99 of the requests under 1 s | {_ms(steady["p99"])} | {_goal(None if steady["p99"] is None else steady["p99"] < GOAL_P99_MS)} |',
         f'| Errors under 2% | {steady["errors_percent"]}% ({steady["errors"]}) | {_goal(steady["errors_percent"] < GOAL_ERRORS_PERCENT)} |',
     ]
     if server:
@@ -274,13 +274,13 @@ def report(results: Results, args: argparse.Namespace, started: float, held_from
             f'| A background job started within 15 min | {background if background is not None else "–"} s at most | {_goal(None if background is None else background <= GOAL_BACKGROUND_WAIT_S)} |',
             '',
             f'Server (Super Admin › Alarms, every minute of the test): CPU up to {server.get("cpu_max", "–")}%, memory up to '
-            f'{server.get("memory_max", "–")}%, the server measured 95% of its requests under {_ms(server.get("p95_max"))} at worst.',
+            f'{server.get("memory_max", "–")}%, its p95 was {_ms(server.get("p95_max"))} at worst.',
         ]
     else:
         lines += ['| A job a user waits for started within 2 s | – (without --admin-user) | – |',
                   '| A background job started within 15 min | – (without --admin-user) | – |']
     lines += ['', '## Each request (while every user worked), slowest first', '',
-              '| Request | Requests | Errors | 50% under | 95% under | 99% under |', '| --- | ---: | ---: | ---: | ---: | ---: |']
+              '| Request | Requests | Errors | p50 | p95 | p99 |', '| --- | ---: | ---: | ---: | ---: | ---: |']
     by_route: dict[str, list[Sample]] = defaultdict(list)
     for sample in held:
         by_route[sample.route].append(sample)
@@ -291,7 +291,7 @@ def report(results: Results, args: argparse.Namespace, started: float, held_from
         lines += ['', '## Errors', '', '| Request and error | Times |', '| --- | ---: |']
         for name, count in sorted(results.failures.items(), key=lambda item: -item[1])[:30]:
             lines.append(f'| `{name}` | {count} |')
-    lines += ['', f'Whole test, the ramp included: 95% under {_ms(whole["p95"])}, 99% under {_ms(whole["p99"])}, '
+    lines += ['', f'Whole test, the ramp included: p95 {_ms(whole["p95"])}, p99 {_ms(whole["p99"])}, '
               f'{whole["errors"]} errors ({whole["errors_percent"]}%).', '']
     return '\n'.join(lines)
 

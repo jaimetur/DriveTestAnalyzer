@@ -62,7 +62,7 @@ def test_the_simulated_users_go_through_every_module_and_the_report_gives_the_go
                     'GET /api/server-status', 'GET /api/background-tasks/stream'):
         assert any(item.startswith(request) for item in asked), request
     text = report.read_text(encoding='utf-8')
-    assert '6 signed in' in text and '## Goals' in text and '95% of the requests under 0.5 s' in text
+    assert '6 signed in' in text and '## Goals' in text and 'p95 of the requests under 0.5 s' in text
     # The errors of the server are counted and listed; the figures it measured come from Super Admin › Alarms.
     assert '`POST /api/non-qualified-calls/rates: HTTP 500`' in text
     assert 'CPU up to 40.0%' in text and '0.5 s at most | met' in text
@@ -80,7 +80,7 @@ def test_the_report_tells_a_goal_not_met() -> None:
         sample.at = 10.0
     args = tool.parse_arguments(['--base-url', 'http://copy', '--password', 'x', '--users', '1'])
     text = tool.report(results, args, 0.0, 5.0, 65.0, None)
-    assert '| 95% of the requests under 0.5 s | 2.00 s | **not met** |' in text
+    assert '| p95 of the requests under 0.5 s | 2.00 s | **not met** |' in text
     assert '| Errors under 2% | 0.0% (0) | met |' in text
 
 
