@@ -6859,10 +6859,32 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
    room between them, the user and the buttons at its right always at the right end; as tall as the buttons of the bar.
    On wide windows in the line of the name, the switcher right after the version (.has-status-inline); on medium windows
    in the line of the user, the second line of the bar (.has-status-row) ... */
-.topnav > .status-bar:is([data-place="inline"], [data-place="corner"]) { align-self: stretch; margin-inline: auto; font-size: .86rem; }
-.topnav > .status-bar:is([data-place="inline"], [data-place="corner"]) .status-bar-item { gap: .34rem; padding: .22rem .62rem; }
-.topnav > .status-bar:is([data-place="inline"], [data-place="corner"]) svg { width: 1.02rem; height: 1.02rem; }
-.topnav > .status-bar:is([data-place="inline"], [data-place="corner"]) .status-bar-gauge { min-width: 1.6rem; height: 3px; }
+.topbar:not(.has-status-small) .topnav > .status-bar:is([data-place="inline"], [data-place="corner"], [data-place="lifted"]) { align-self: stretch; margin-inline: auto; font-size: .86rem; }
+.topbar:not(.has-status-small) .topnav > .status-bar:is([data-place="inline"], [data-place="corner"], [data-place="lifted"]) .status-bar-item { gap: .34rem; padding: .22rem .62rem; }
+.topbar:not(.has-status-small) .topnav > .status-bar:is([data-place="inline"], [data-place="corner"], [data-place="lifted"]) svg { width: 1.02rem; height: 1.02rem; }
+.topbar:not(.has-status-small) .topnav > .status-bar:is([data-place="inline"], [data-place="corner"], [data-place="lifted"]) .status-bar-gauge { min-width: 1.6rem; height: 3px; }
+/* ... where the user has no room left in the line of the name, the switcher and the bar stay in it and the user and its
+   buttons go to a second line, at its right end (.has-status-lifted: the items of the user's row join the bar's own
+   rows, a break before the user) ... */
+.topbar.has-status-lifted { flex-wrap: wrap; column-gap: .5rem; row-gap: .5rem; }
+.topbar.has-status-lifted .title-block { margin-right: .5rem; }
+.topbar.has-status-lifted .topnav { display: contents; }
+.topbar.has-status-lifted .topnav > * { order: 4; }
+.topbar.has-status-lifted .topnav > .topnav-workspace-switcher { order: 1; position: relative; top: auto; left: auto; transform: none; align-self: flex-end; margin-bottom: 3px; }
+.topbar.has-status-lifted .topnav > .status-bar[data-place] { order: 2; height: 34px; align-self: flex-end; margin-bottom: 3px; }
+.topbar.has-status-lifted .topnav::before { content: ""; order: 3; flex: 0 0 100%; height: 0; }
+.topbar.has-status-lifted .topnav-user-control { margin-left: auto; }
+.topbar.has-status-lifted .title-block, .topbar.has-status-lifted .topnav > * { flex-shrink: 0; }
+.topbar.has-status-lifted .title-row { flex-wrap: nowrap; white-space: nowrap; }
+.topbar.has-status-lifted.has-status-small .topnav > .status-bar[data-place] { height: auto; margin-bottom: 7px; }
+/* ... at the right of the version, in its line, where the line of the user has no room, else in a row of its own under
+   the workspace and the user; the switcher, the user and its buttons in a line under the name, the user at its right
+   end. */
+.topbar.has-status-title { flex-wrap: wrap; }
+.topbar.has-status-title .topnav { width: 100%; justify-content: flex-start; }
+.topbar.has-status-title .topnav-workspace-switcher { position: relative; top: auto; left: auto; transform: none; }
+.topbar.has-status-title .topnav .topnav-workspace-badge { min-width: 0; }
+.topbar.has-status-title .topnav-user-control { margin-left: auto; }
 .topbar.has-status-inline .topnav { flex: 1 1 auto; flex-wrap: nowrap; justify-content: flex-start; align-self: flex-end; }
 .topbar.has-status-inline .topnav-workspace-switcher { position: relative; top: auto; left: auto; transform: none; }
 /* (Nothing shrinks or wraps in that line: when it has no room, status_bar.js sees it go past the end of the bar.) */
@@ -6872,6 +6894,7 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .topbar.has-status-row .topnav { flex: 1 1 100%; justify-content: flex-start; }
 .topbar.has-status-row .topnav-workspace-switcher { position: relative; top: auto; left: auto; transform: none; }
 /* ... (a line of the name without room for "Active workspace:" shows the name and size of the workspace only) ... */
+.topbar.has-status-compact .topnav .topnav-workspace-badge { min-width: 0; }
 .topbar.has-status-compact .topnav .topnav-workspace-badge > span:first-child { font-size: 0; }
 .topbar.has-status-compact .topnav .topnav-workspace-badge > span:first-child > span { font-size: .9rem; }
 /* ... at the right of the version where the line of the user has no room, and on a phone in a row of its own under the

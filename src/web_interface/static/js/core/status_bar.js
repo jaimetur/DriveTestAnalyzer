@@ -105,10 +105,11 @@
 
   // Where it stands, always in the application bar: between the workspace switcher and the user, the user and the
   // buttons at its right always at the right end. On wide windows in the line of the name, the switcher right after the
-  // version (without "Active workspace:" when the whole line has no room); else in a second line with the switcher and
-  // the user, as on medium windows; at the right of the version where the line of the user has no room at all; on a
-  // phone, in a row of its own under the workspace and the user. The row of Help / App Logs / Config holds it only on a
-  // page without the application bar (app.css).
+  // version (without "Active workspace:" when the whole line has no room); where the user has no room left in that line,
+  // the switcher and the bar stay in it and the user goes to a second line, at its right end; else all three in a second
+  // line, as on medium windows; at the right of the version, in its line, where the line of the user has no room at all;
+  // else (and on a phone) in a row of its own under the workspace and the user. The row of Help / App Logs / Config holds
+  // it only on a page without the application bar (app.css).
   const tabsRow = bar.parentElement;
   const topbar = document.querySelector('.topbar');
   const titleBlock = document.querySelector('.topbar .title-block');
@@ -136,18 +137,38 @@
     const middle = (rect) => rect.top + rect.height / 2;
     return !last || Math.abs(middle(bar.getBoundingClientRect()) - middle(last.getBoundingClientRect())) <= 6;
   };
+  const middle = (node) => { const rect = node.getBoundingClientRect(); return rect.top + rect.height / 2; };
+  // (The switcher and the bar in the line of the name, the user and its buttons in one line under it.)
+  const lifted = () => {
+    const name = titleRow?.getBoundingClientRect();
+    const user = appNav.querySelector('.topnav-user-control');
+    const last = items().pop();
+    return Boolean(name && switcher && shown(switcher) && shown(user) && last)
+      && middle(switcher) > name.top && middle(switcher) < name.bottom && Math.abs(middle(bar) - middle(switcher)) <= 6
+      && user.getBoundingClientRect().top >= name.bottom && Math.abs(middle(last) - middle(user)) <= 6 && clearOfOthers();
+  };
   const layouts = [
     {name: 'inline', when: () => oneLine.matches, fits: () => inLineOfUser() && clearOfOthers()},
     {name: 'inline', compact: true, when: () => oneLine.matches, fits: () => inLineOfUser() && clearOfOthers()},
+    {name: 'lifted', when: () => !narrow.matches, fits: lifted},
+    {name: 'lifted', compact: true, when: () => !narrow.matches, fits: lifted},
+    {name: 'lifted', compact: true, small: true, when: () => !narrow.matches, fits: lifted},
     {name: 'corner', row: true, when: () => !narrow.matches, fits: () => inLineOfUser() && clearOfOthers()},
     {name: 'corner', when: () => true, fits: () => inLineOfUser() && clearOfOthers()},
-    {name: 'title', when: () => Boolean(titleRow), fits: () => clearOfOthers()},
+    {name: 'title', when: () => Boolean(titleRow), fits: () => {
+      const version = titleRow.querySelector('.title-badge');
+      return (!shown(version) || Math.abs(middle(bar) - middle(version)) <= 6) && clearOfOthers();
+    }},
   ];
   const apply = (layout) => {
     topbar.classList.toggle('has-status-row', Boolean(layout.row));
     topbar.classList.toggle('has-status-inline', layout.name === 'inline');
+    topbar.classList.toggle('has-status-lifted', layout.name === 'lifted');
+    topbar.classList.toggle('has-status-title', layout.name === 'title' || layout.name === 'row');
     topbar.classList.toggle('has-status-compact', Boolean(layout.compact));
+    topbar.classList.toggle('has-status-small', Boolean(layout.small));
     if (layout.name === 'title') titleRow.append(bar);
+    else if (layout.name === 'row') appNav.append(bar);
     else if (switcher) switcher.after(bar);
     else appNav.prepend(bar);
     bar.dataset.place = layout.name;
@@ -155,14 +176,14 @@
   const settle = () => {
     let where = 'tabs';
     if (appNav && topbar && phone.matches) {
-      topbar.classList.remove('has-status-row', 'has-status-inline', 'has-status-compact');
+      topbar.classList.remove('has-status-row', 'has-status-inline', 'has-status-lifted', 'has-status-title', 'has-status-compact', 'has-status-small');
       appNav.append(bar);
       where = 'row';
     } else if (appNav && topbar) {
       // The first layout, in that order, that fits.
       const chosen = layouts.filter((layout) => layout.when()).find((layout) => { apply(layout); return layout.fits(); })
-        // (None fits: beside the version, the bar taking two lines if it must.)
-        || {name: 'title', row: !narrow.matches};
+        // (None fits: in a row of its own under the workspace and the user, as on a phone.)
+        || {name: 'row'};
       apply(chosen);
       where = chosen.name;
     }
@@ -290,7 +311,7 @@
           name.textContent = item.label || item.route;
           name.title = `${item.label || item.route} (${item.route})`;
           const figure = document.createElement('span');
-          figure.textContent = `${duration(item.mean_ms)} · ${item.count}×`;
+          figure.textContent = `${duration(item.mean_ms)} · ×${item.count}`;
           figure.title = `${item.count} requests, ${duration(item.mean_ms)} on average`;
           row.append(name, figure);
           return row;
@@ -338,7 +359,7 @@
           name.title = `${item.label || item.kind} (${item.kind})`;
           const figure = document.createElement('span');
           const given = Number(item.memory || 0) + Number(item.redis || 0) + Number(item.disk || 0);
-          figure.textContent = `${duration(item.saved_ms)} · ${given}×`;
+          figure.textContent = `${duration(item.saved_ms)} · ×${given}`;
           figure.title = `${given} answers from the cache (${item.memory || 0} memory, ${item.redis || 0} Redis, ${item.disk || 0} disk) saved ${duration(item.saved_ms)}; ${item.worked_out || 0} worked out in ${duration(item.spent_ms)}`;
           row.append(name, figure);
           return row;

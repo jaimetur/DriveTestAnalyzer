@@ -167,8 +167,8 @@ A super-admin is told on any page, in the same style as an incoming transfer, of
 Every signed-in page has a status bar in its application bar, between the workspace and the user, in the middle of the room between them, as tall as the buttons of the bar; the user, **Home** and **Logout** always stay at the right end.
 
 - **Wide windows:** one line, the workspace right after the version (only its name and size when the line has no room for "Active workspace:").
-- **Medium windows**, and wide ones without room for one line: in the second line, with the workspace and the user.
-- **Tablets:** at the right of the version, when the line of the user has no room.
+- **Without room for the user in that line:** the workspace and the bar stay in the line of the name (the workspace by its name and size, and the bar smaller, when needed), and the user, **Home** and **Logout** go to a second line.
+- **Smaller windows:** the bar at the right of the version, in its line, or else in a row of its own under the workspace and the user, as on phones; the workspace at the left of its line and the user at the right.
 - **Phones:** in a row of its own under the workspace and the user.
 
 Each figure has its own colour and icon:
@@ -187,7 +187,7 @@ Select the bar to open its panel (a sheet from the bottom on phones, which keeps
   - **Response times:** how long the server took to answer the pages in the last 15 minutes, of every process of the server when Redis is there:
     - **95% under…:** the time within which it answered 95 of every 100 requests, green under 0.5 s (the goal), amber under a second, red above.
     - **Requests:** how many, the time half of them took at most, the errors and the time the slowest 1 in 100 took.
-    - **Slowest, on average:** what the users waited for longest, named by the short name of its module and what it does (*NQ Calls: opening a call*), with its average time and how many times it was asked for; its address shows over the name.
+    - **Slowest, on average:** what the users waited for longest, named by the short name of its module and what it does (*NQ Calls: opening a call*), with its average time and how many times it was asked for (*×8*); its address shows over the name.
   - **Cache:** how many answers of the last 15 minutes came from a cache instead of being worked out again (green from 80%, amber from 50%):
     - from the memory of a process, from Redis, from the files of the cache folder, and worked out;
     - the work they saved (the time each answer took to work out, for every time it was given again) and the time spent working answers out;
