@@ -3412,9 +3412,12 @@ def _register_reporting_artifact(core: Any) -> None:
         pregeneration['checked'][key] = time.monotonic()
         return True
 
-    def pregenerate(repository: Any, only: set[str] | None = None) -> None:
+    def pregenerate(repository: Any, only: set[str] | None = None, *, whole_process: bool = False) -> None:
         """Generate in this process the reports in use that are due, or only those given (chosen by the server, for a
-        worker process)."""
+        worker process, ``whole_process``). What the generation records in App Events (the PPT Designs exported...) is
+        the system's, on behalf of the owner of the report, not something the owner did (ticket #244)."""
+        from src.modules.core.repository import app_events_on_behalf_of
+
         for favourite, task in reports_in_use(repository):
             if core.APP_SHUTTING_DOWN.is_set() or report_run_waiting(repository):
                 return
@@ -3427,7 +3430,8 @@ def _register_reporting_artifact(core: Any) -> None:
             module = ((task.get('definition') or {}).get('modules') or {}).get('bundle_report_template') or {}
             formats = [value for value in (module.get('formats') or []) if value in FORMATS] or ['powerpoint', 'word']
             started = time.monotonic()
-            with tempfile.TemporaryDirectory(prefix='report-pregeneration-') as folder:
+            with app_events_on_behalf_of(owner.username, whole_process=whole_process), \
+                    tempfile.TemporaryDirectory(prefix='report-pregeneration-') as folder:
                 artifacts = generate({'options': {'filters': {'favourites': [str(favourite['id'])]}}, 'formats': formats, 'reuse': True},
                                      Path(folder), datetime.now().strftime('%Y%m%d_%H%M%S'), owner)
             failed = [item.get('error') for item in artifacts if item.get('status') != 'ready']
@@ -3440,7 +3444,7 @@ def _register_reporting_artifact(core: Any) -> None:
 
     def pregenerate_reports(only: set[str]) -> None:
         """What a worker process (src.report_worker --pregenerate) runs: the reports given, of the workspace it points at."""
-        pregenerate(repository_of(None), only)
+        pregenerate(repository_of(None), only, whole_process=True)
 
     core.pregenerate_bundle_reports = pregenerate_reports
 

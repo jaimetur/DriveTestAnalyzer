@@ -16612,6 +16612,7 @@ def request_name(route: str, labels: dict[str, dict[str, Any]] | None = None) ->
 CACHE_NAMES = {
     'nq_filter_options': ('non-qualified-calls', 'values of every filter'),
     'scoring_cdr_selection': ('scoring', 'CDRs and values of the filters'),
+    'cdr_facet_combinations': ('workspace', 'values of the CDRs for the filters'),
     'nq_fields': ('non-qualified-calls', 'fields of the catalog'),
     'nq_rca_results_summary': ('non-qualified-calls', 'RCA results imported'),
     'nq_calls': ('non-qualified-calls', 'list of calls'),

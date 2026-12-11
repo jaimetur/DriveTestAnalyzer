@@ -1678,3 +1678,23 @@ def test_a_scoring_section_calculates_only_what_it_shows(client, monkeypatch, tm
         area = report['scenarios'][0]['area_summary']
         assert {part: area[part] for part in ('country_areas', 'trends') if part in area} == parts
         assert base['points_loss'] is points_loss
+
+
+def test_what_the_reports_generated_in_advance_record_is_the_systems_on_behalf_of_their_owner(client):
+    # Ticket #244: a report generated in advance is built with the rights of its owner, but its owner did nothing: the
+    # PPT Designs it exports and the rest it records are the system's, the owner named in their details.
+    from src.modules.core.repository import app_events_on_behalf_of
+
+    repository = core.repository
+    with app_events_on_behalf_of('EJAITUR'):
+        repository.add_log('EJAITUR', 'export_design_ppt', json.dumps({'design_id': 'd1'}))
+        repository.try_add_log('ejaitur', 'export_word', 'plain text')
+        repository.add_log('EUSER02', 'save_filter', '{}')
+        repository.add_log('system', 'report_pregenerated', '{}')
+    repository.add_log('EJAITUR', 'export_design_ppt', json.dumps({'design_id': 'd2'}))
+    events = {row['action'] + ':' + str(row['username']): row['details'] for row in repository.list_logs(limit=10)}
+    assert json.loads(events['export_design_ppt:system']) == {'design_id': 'd1', 'on_behalf_of': 'EJAITUR'}
+    assert events['export_word:system'] == 'plain text (on behalf of EJAITUR)'
+    assert 'save_filter:EUSER02' in events and 'report_pregenerated:system' in events
+    # Outside the work done on behalf of the user, the user's own events stay theirs.
+    assert json.loads(events['export_design_ppt:EJAITUR']) == {'design_id': 'd2'}

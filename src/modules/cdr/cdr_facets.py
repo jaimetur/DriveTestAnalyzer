@@ -283,6 +283,7 @@ def cascading_options(repository: Any, dataset_ids: Iterable[int], selections: d
     follow the order of the Maps; Campaigns are in chronological order; the rest alphabetically.
     """
     ids = list(dict.fromkeys(int(value) for value in dataset_ids))
+    given_mapper = mapper is not None
     mapper = mapper or ValueMapper.from_repository(repository)
     mapping = _Mapping(mapper)
     wanted = [field for field in fields if field in FILTER_FIELDS or field in OPTIONAL_FILTER_FIELDS]
@@ -300,16 +301,44 @@ def cascading_options(repository: Any, dataset_ids: Iterable[int], selections: d
         if value and field in values:
             values[field].setdefault(value if field == 'Campaign' else value.casefold(), value)
 
-    facets, missing = stored_facets(repository, ids)
-    # The operators out of scope in the NR Mode of each CDR (the NR Modes of the Operator Maps) are left out of its values.
-    left_out = _out_of_scope_names(repository, mapper, ids)
-    operator_index = FACET_FIELDS.index('Operator')
-    combinations = {combination for dataset_id, items in facets.items() for combination in items
-                    if str(combination[operator_index] or '').strip().casefold() not in left_out.get(dataset_id, ())}
-    # (Tens of thousands of combinations share a few values each: whether a value passes the filter chosen and whether an
-    # operator is excluded are worked out once per value, not once per combination, ticket #244.)
+    def combine() -> dict[str, Any]:
+        """The combinations of values of the CDRs with their Maps labels, without the operators the Operator Maps exclude
+        or leave out of the NR Mode of their CDR: what every choice of the filters filters."""
+        facets, missing = stored_facets(repository, ids)
+        # The operators out of scope in the NR Mode of each CDR (the NR Modes of the Operator Maps) are left out of its values.
+        left_out = _out_of_scope_names(repository, mapper, ids)
+        operator_index = FACET_FIELDS.index('Operator')
+        combinations = {combination for dataset_id, items in facets.items() for combination in items
+                        if str(combination[operator_index] or '').strip().casefold() not in left_out.get(dataset_id, ())}
+        excluded: dict[tuple[Any, Any], bool] = {}
+        rows = []
+        for combination in combinations:
+            raw = dict(zip(FACET_FIELDS, combination))
+            raw['Vendor_Operator'] = raw['Operator_Vendor']
+            mapped = {field: mapping(field, raw[field]) for field in mapped_fields}
+            operator = (mapped.get('Operator'), raw.get('Operator'))
+            if operator not in excluded:
+                excluded[operator] = bool(mapper.excludes_operator(*operator))
+            if not excluded[operator]:
+                # (The operators the Operator Maps exclude are left out of every list.)
+                rows.append([raw, mapped])
+        return {'rows': rows, 'missing': sorted(int(value) for value in missing)}
+
+    # The combinations are the same whatever the filters chosen: kept while the workspace stays as it was (in memory and
+    # in Redis), each request of the filters of Scoring, PPT Designer or Network Insights only filters them. They were
+    # read and mapped again at every request: about 2 s each, and Scoring asks for them several times as it opens
+    # (ticket #244). A mapper given by the caller is its own: nothing is kept for it.
+    if given_mapper:
+        combined = combine()
+    else:
+        from src.modules.core.kept_reads import kept as kept_read
+        combined = kept_read(repository, 'cdr_facet_combinations', [ids, list(mapped_fields)], combine, copied=False)
+    missing = list(combined['missing'])
+    # (Out of scope operators again only for the CDRs still without combinations, which offer their catalogue.)
+    left_out = _out_of_scope_names(repository, mapper, ids) if missing else {}
+    # (Tens of thousands of combinations share a few values each: whether a value passes the filter chosen is worked out
+    # once per value, not once per combination.)
     passes: dict[tuple[str, str, str], bool] = {}
-    excluded: dict[tuple[Any, Any], bool] = {}
 
     def accepted(field: str, mapped_value: str, raw_value: str) -> bool:
         key = (field, mapped_value, raw_value)
@@ -318,16 +347,7 @@ def cascading_options(repository: Any, dataset_ids: Iterable[int], selections: d
             found = passes[key] = _chosen(_keys(field, mapped_value, raw_value), chosen[field])
         return found
 
-    for combination in combinations:
-        raw = dict(zip(FACET_FIELDS, combination))
-        raw['Vendor_Operator'] = raw['Operator_Vendor']
-        mapped = {field: mapping(field, raw[field]) for field in mapped_fields}
-        operator = (mapped.get('Operator'), raw.get('Operator'))
-        if operator not in excluded:
-            excluded[operator] = bool(mapper.excludes_operator(*operator))
-        if excluded[operator]:
-            # The operators the Operator Maps exclude are left out of every list.
-            continue
+    for raw, mapped in combined['rows']:
         failing = [field for field in chosen
                    if not accepted(field, mapped[field], raw[field] if field != 'Vendor_Operator' else '')]
         if len(failing) > 1:

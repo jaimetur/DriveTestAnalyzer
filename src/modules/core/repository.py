@@ -210,6 +210,42 @@ def listen_to_workspace_writes() -> None:
     process_notices.on(process_notices.RECONNECTED, _heard_again)
 
 
+# The App Events of work the application does on behalf of a user (the reports in use generated in advance, built with
+# the rights of their owner): recorded as the system's, the user named in their details, so nobody reads them as done
+# by that user (ticket #244). In a worker process that does only that work, it holds for the whole process (the work may
+# use several threads); in the server process, only for the work in this context.
+_ON_BEHALF_OF: ContextVar[str | None] = ContextVar('dta_app_events_on_behalf_of', default=None)
+_ON_BEHALF_OF_PROCESS: list[str | None] = [None]
+
+
+@contextmanager
+def app_events_on_behalf_of(username: str, *, whole_process: bool = False) -> Iterator[None]:
+    """The App Events of ``username`` meanwhile are the system's, on behalf of ``username``."""
+    token = _ON_BEHALF_OF.set(username)
+    previous = _ON_BEHALF_OF_PROCESS[0]
+    if whole_process:
+        _ON_BEHALF_OF_PROCESS[0] = username
+    try:
+        yield
+    finally:
+        _ON_BEHALF_OF.reset(token)
+        _ON_BEHALF_OF_PROCESS[0] = previous
+
+
+def _app_event_author(username: str, details: str) -> tuple[str, str]:
+    """Who an App Event is recorded for: the system, on behalf of the user, while the application works for that user."""
+    owner = _ON_BEHALF_OF.get() or _ON_BEHALF_OF_PROCESS[0]
+    if not owner or str(username or '').casefold() != owner.casefold():
+        return username, details
+    try:
+        payload = json.loads(details) if details else {}
+    except (TypeError, ValueError):
+        payload = None
+    if isinstance(payload, dict):
+        return 'system', json.dumps({**payload, 'on_behalf_of': owner}, ensure_ascii=False)
+    return 'system', f'{details} (on behalf of {owner})'
+
+
 @contextmanager
 def uncounted_workspace_writes() -> Iterator[None]:
     """Writes of this thread that change nothing the reads kept of a workspace depend on (the last selection of a
@@ -6531,6 +6567,7 @@ class Repository:
 
     def add_log(self, username: str, action: str, details: str) -> None:
         # (With PostgreSQL, through its inbox: it never waits for the workspace, see app_event_inbox.)
+        username, details = _app_event_author(username, details)
         created_at, origin = local_now_iso(), current_app_event_origin()
         if app_event_inbox.add(self.db_path, username, action, details, created_at, origin):
             return
@@ -6544,6 +6581,7 @@ class Repository:
     def try_add_log(self, username: str, action: str, details: str, *, timeout_seconds: float = 0.25) -> bool:
         """Write non-critical diagnostics without waiting behind a long-running writer (with PostgreSQL, through its
         inbox, which never waits for the workspace and loses nothing, see app_event_inbox)."""
+        username, details = _app_event_author(username, details)
         if app_event_inbox.add(self.db_path, username, action, details, local_now_iso(), current_app_event_origin()):
             return True
         try:
