@@ -6839,6 +6839,10 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
   width: .46rem; height: .46rem; margin-right: .4rem; border-radius: 1px; transform: rotate(45deg); }
 .status-users li.is-super-admin::before, .status-users-legend i.is-super-admin { background: #8b6ce6; }
 .status-users li.is-admin::before, .status-users-legend i.is-admin { background: #ea6a5c; }
+/* (In the line of Users: how many right after its 2 min, the legend at its right end.) */
+.status-metric-head .status-users-count { margin-left: .55rem; color: #33454f; font-size: .8rem; font-weight: 700; }
+.status-metric-users .status-metric-head .status-users-legend { flex: 0 1 auto; min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-weight: 500; }
 .status-users-legend { color: #8a96a0; font-size: .7rem; }
 .status-users-legend[hidden] { display: none; }
 .status-users-legend i { margin-left: .2rem; }
