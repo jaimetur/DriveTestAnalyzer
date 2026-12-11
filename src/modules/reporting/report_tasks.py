@@ -41,6 +41,7 @@ from src.modules.core.repository import schema_in_place
 from src.modules.core import workspace_store
 from src.modules.core.email_delivery import DEFAULT_LINK_DAYS, EmailTooLarge, attachments_fit
 from src.modules.scoring.scoring_themes import DEFAULT_THEME, normalize_theme, themes_payload
+from src.modules.core import workspace_context
 
 REPORT_TASKS_TABLE = 'report_tasks'
 REPORT_TASK_RUNS_TABLE = 'report_task_runs'
@@ -1504,7 +1505,7 @@ def install_report_task_routes(core: Any) -> None:
                 with catalogue_backfills_lock:
                     catalogue_backfills.discard(key)
 
-        Thread(target=run, name='reporting-catalogue-backfill', daemon=True).start()
+        Thread(target=workspace_context.bind(run), name='reporting-catalogue-backfill', daemon=True).start()
         return True
 
     @app.get('/api/reporting/options')
@@ -1720,7 +1721,7 @@ def install_report_task_routes(core: Any) -> None:
             return link_page('This link does not open a report online.', 404, actions=(('Open Reporting', '/reporting'),))
         if not core.active_workspace or core.active_workspace.id != workspace:
             try:
-                opened = core.activate_workspace(workspace)
+                opened = core.activate_workspace(workspace, user=user.username)
             except Exception as exc:  # A workspace that is gone or busy: said as it is.
                 return link_page(f'The workspace of this report cannot be opened: {exc}', 409)
             core.repository.try_add_log(user.username, 'open_workspace', json.dumps({

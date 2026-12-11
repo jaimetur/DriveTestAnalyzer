@@ -887,7 +887,7 @@ def test_query_builder_run_returns_offset_pages_and_rejects_invalid_offsets(clie
     ])
     monkeypatch.setattr(app_module, 'MAX_PREVIEW_ROWS', 2)
     database_path = tmp_path / 'query-builder-api.sqlite'
-    monkeypatch.setattr(app_module, 'active_workspace', replace(app_module.active_workspace, database_path=database_path))
+    monkeypatch.setattr(app_module.workspace_context, '_SERVER', [replace(app_module.active_workspace, database_path=database_path)])
     with sqlite3.connect(database_path) as connection:
         connection.execute('CREATE TABLE dataset_rows_1 (Value INTEGER)')
         connection.executemany('INSERT INTO dataset_rows_1 VALUES (?)', [(1,), (2,), (3,), (4,), (5,)])
@@ -944,7 +944,7 @@ def test_query_builder_column_filters_cover_complete_results_pages_and_csv(clien
     ])
     monkeypatch.setattr(app_module, 'MAX_PREVIEW_ROWS', 2)
     database_path = tmp_path / 'query-builder-column-filters.sqlite'
-    monkeypatch.setattr(app_module, 'active_workspace', replace(app_module.active_workspace, database_path=database_path))
+    monkeypatch.setattr(app_module.workspace_context, '_SERVER', [replace(app_module.active_workspace, database_path=database_path)])
     with sqlite3.connect(database_path) as connection:
         connection.execute('CREATE TABLE dataset_rows_1 (Category TEXT, Score INTEGER)')
         connection.executemany(
@@ -997,7 +997,7 @@ def test_query_builder_filter_values_are_distinct_faceted_searchable_and_typed(c
         {'id': 1, 'file_name': 'filter-values.csv', 'dataset_kind': 'data', 'status': 'ready'},
     ])
     database_path = tmp_path / 'query-builder-filter-values.sqlite'
-    monkeypatch.setattr(app_module, 'active_workspace', replace(app_module.active_workspace, database_path=database_path))
+    monkeypatch.setattr(app_module.workspace_context, '_SERVER', [replace(app_module.active_workspace, database_path=database_path)])
     with sqlite3.connect(database_path) as connection:
         connection.execute('CREATE TABLE dataset_rows_1 (Region TEXT, Score INTEGER)')
         connection.executemany(
@@ -1108,7 +1108,7 @@ def test_login_does_not_reinitialize_the_active_workspace(client, monkeypatch) -
 def test_login_reports_a_busy_workspace_without_an_internal_server_error(client, monkeypatch) -> None:
     import src.DriveTestAnalyzer as app_module
 
-    def fail_activation(_workspace_id: str) -> None:
+    def fail_activation(_workspace_id: str, **_options) -> None:
         raise sqlite3.OperationalError('database is locked')
 
     monkeypatch.setattr(app_module, 'activate_workspace', fail_activation)

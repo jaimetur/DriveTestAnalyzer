@@ -93,6 +93,7 @@ from src.modules.mapping.operator_roles import (
 from src.modules.ppt_designer import comment_writers, design_comments
 from src.modules.ppt_designer import design_images, design_slides
 from src.modules.ppt_designer import so_source
+from src.modules.core import workspace_context
 
 KINDS = ('data', 'voice', 'speech')
 
@@ -6019,7 +6020,7 @@ def install_design_routes(core):
                 with lock:
                     campaign_backfills.difference_update((database, dataset_id) for dataset_id in pending)
 
-        Thread(target=run, name='design-campaign-backfill', daemon=True).start()
+        Thread(target=workspace_context.bind(run), name='design-campaign-backfill', daemon=True).start()
 
     def design_campaign_values(
         definition, selected_by_kind, task_repository, *, wait: bool = True,
@@ -6682,7 +6683,7 @@ def install_design_routes(core):
                 result = {'status': 'failed', 'code': 500, 'detail': f'PPT preparation failed: {exc}'}
             remember_preparation_result(preparation_id, workspace, user.username, result)
 
-        Thread(target=execute_in_background, name='design-preparation', daemon=True).start()
+        Thread(target=workspace_context.bind(execute_in_background), name='design-preparation', daemon=True).start()
         return JSONResponse({'preparation_id': preparation_id, 'status': 'queued'}, status_code=202)
 
     @app.post('/api/ppt-designer/filter-options')

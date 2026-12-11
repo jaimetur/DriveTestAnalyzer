@@ -729,6 +729,9 @@ _DESCRIBERS: dict[str, Callable[[Any], str]] = {
     'background_jobs_resumed': lambda details: '; '.join(
         [f"{len(details.get('resumed') or [])} interrupted background jobs queued again"]
         + [f"{item.get('job')} not resumed: {item.get('error')}" for item in details.get('not_resumed') or []]) + '.',
+    'user_open_workspaces_seeded': lambda details: (
+        f"Each of the {details.get('accounts')} accounts keeps workspace {details.get('name') or details.get('workspace')} "
+        "open: another user opening one no longer changes it."),
     'server_alarm_raised': lambda details: (
         f"Server alarm raised ({details.get('severity')}): {details.get('label')} {details.get('value')} "
         f"({details.get('threshold')})."),
@@ -851,7 +854,7 @@ _SERVER_ACTIONS = {
     'scheduler': {'reporting_scheduler_error', 'server_alarm_raised', 'server_alarm_cleared', 'server_alarms_failed'},
     'idle': {'precompute_design_charts', 'prewarm_design_cache', 'prewarm_design_cache_failed', 'nq_calls_reindexed',
              'map_area_fill_failed', 'ca_appendix_fields_filled', 'ca_appendix_fill_failed'},
-    'startup': {'application_started', 'recover_interrupted_background_jobs', 'recover_interrupted_saved_scorings',
+    'startup': {'application_started', 'user_open_workspaces_seeded', 'recover_interrupted_background_jobs', 'recover_interrupted_saved_scorings',
                 'recover_interrupted_design_ppt_jobs',
                 'recover_inconsistent_datasets', 'resume_interrupted_dataset', 'migrate_app_event_users', 'nq_call_keys_upgraded',
                 'assign_unknown_creators', 'assign_unknown_creators_failed', 'resume_reporting_job_run',

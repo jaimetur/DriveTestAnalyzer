@@ -80,7 +80,7 @@ from src.modules.core.task_processes import (
 )
 from src.modules.cdr import cdr_store
 from src.modules.ppt_designer import design_slides, ppt_design_cache
-from src.modules.core import cache_stats, control_store, demo_mode as demo_mode_module, idle_work, notifications, online_users, process_notices, request_metrics, shared_cache, workspace_cache, workspace_store
+from src.modules.core import cache_stats, control_store, demo_mode as demo_mode_module, idle_work, notifications, online_users, process_notices, request_metrics, shared_cache, workspace_cache, workspace_context, workspace_store
 from src.modules.core.auth import AttemptLimiter, SessionUser, password_needs_rehash, verify_password
 from src.modules.mapping.workspace_countries import country_options
 from src.modules.mapping.operator_roles import (
@@ -395,6 +395,9 @@ def legacy_workspace_registry_path() -> Path:
 
 
 repository = Repository(settings.database_path)
+# The paths of the workspace in ``settings`` and the database of ``repository`` are those of the workspace of each
+# request (that of its user, phase 7 of the high-concurrency architecture, see workspace_context).
+workspace_context.follow(settings, repository)
 workspace_registry = WorkspaceRegistry(
     settings.input_dir.parent / 'workspaces' / 'workspace-registry.db',
     settings.input_dir.parent,
@@ -402,14 +405,25 @@ workspace_registry = WorkspaceRegistry(
     legacy_workspace_registry_path(),
 )
 repository.set_workspace_registry_database(workspace_registry.registry_path)
-active_workspace: Workspace | None = None
+# The workspace each request works on: that of its user, else that of the server (phase 7 of the high-concurrency
+# architecture, ticket #244, see workspace_context). ``core.active_workspace`` of the other modules gives it too.
+def current_workspace() -> Workspace | None:
+    return workspace_context.current()
+
+
+def __getattr__(name: str) -> Any:
+    if name == 'active_workspace':
+        return workspace_context.current()
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
+
+
 
 
 def _active_campaign_map() -> dict | None:
     """The Campaign Map of the active workspace, used by every campaign label and order."""
     from src.modules.mapping.campaign_maps import load_campaign_map
 
-    return load_campaign_map(repository) if active_workspace else None
+    return load_campaign_map(repository) if current_workspace() else None
 
 
 set_campaign_map_resolver(_active_campaign_map)
@@ -814,7 +828,7 @@ def default_calculated_dimensions() -> list[dict[str, object]]:
 
 def load_workspace_calculated_dimensions(*, create: bool = True):
     """Load the active workspace definitions, migrating the former template sidecars once."""
-    if not active_workspace:
+    if not current_workspace():
         return ()
     if create and repository.get_workspace_state('calculated_dimensions_initialized') != '1':
         migrated: dict[str, dict[str, object]] = {}
@@ -2785,8 +2799,8 @@ def persist_report_template(
 ) -> None:
     """Persist Report Template CSV content in the workspace database."""
     repository.set_report_template_content(name, content, updated_by=updated_by)
-    if active_workspace:
-        queue_workspace_dimension_materialization(active_workspace)
+    if current_workspace():
+        queue_workspace_dimension_materialization(current_workspace())
 
 
 def persist_report_template_for_request(
@@ -3073,132 +3087,176 @@ def synchronize_reporting_row_store() -> None:
         repository.copy_dataset_rows_to_reporting(dataset_id, kind)
 
 
-def activate_workspace(workspace_id: str, *, initialize: bool = True) -> Workspace:
-    """Make one isolated workspace the target for all dataset operations."""
-    global active_workspace
+def _workspace_prepared(workspace: Workspace) -> bool:
+    """Whether this process prepared the database of ``workspace`` as it is now (see _prepare_workspace)."""
+    database_path = workspace.database_path.resolve()
+    return (str(database_path), workspace_store.generation(database_path)) in INITIALIZED_WORKSPACE_DATABASES
+
+
+def activate_workspace(workspace_id: str, *, initialize: bool = True, user: str | None = None) -> Workspace:
+    """Open a workspace: for ``user``, whose requests then work on it while the other users keep theirs (phase 7 of the
+    high-concurrency architecture, see workspace_context), or for the server (``user`` None: the workspace of the work
+    with no user, and of the users with none chosen). It is prepared once per process (_prepare_workspace)."""
     with WORKSPACE_ACTIVATION_LOCK:
         workspace = workspace_registry.mark_opened(workspace_id)
-        database_path = workspace.database_path.resolve()
-        database_inode = workspace_store.generation(database_path)
-        database_key = (str(database_path), database_inode)
-        already_active = (
-            active_workspace is not None
-            and active_workspace.id == workspace.id
-            and active_workspace.database_path.resolve() == workspace.database_path.resolve()
-            and (not initialize or database_key in INITIALIZED_WORKSPACE_DATABASES)
-        )
-        if already_active:
-            active_workspace = workspace
-            clear_outdated_workspace_caches(workspace)
-            resume_interrupted_dataset_processing(workspace)
-            if repository.get_workspace_state('calculated_dimensions_need_materialization') in {'1', 'processing'}:
-                queue_workspace_dimension_materialization(workspace)
-            return workspace
+        with workspace_context.using(workspace):
+            _prepare_workspace(workspace, initialize=initialize)
+        # The workspace opened last is that of the server too (of the users with none chosen, and of the work with no
+        # user), as the registry remembers it for the next start.
+        _make_server_workspace(workspace)
+        if user is not None:
+            workspace_context.set_open_workspace(repository, user, workspace.id)
+            # (The rest of this request works on it.)
+            workspace_context.set_for_request(workspace)
+        return workspace
 
-        # Authentication remains global; template files and metadata are workspace-owned.
-        repository.set_global_database(application_config_dir / 'application.db')
-        for path in (workspace.database_path.parent, workspace.input_dir, workspace.output_dir, workspace.export_dir):
-            path.mkdir(parents=True, exist_ok=True)
-        object.__setattr__(settings, 'database_path', workspace.database_path)
-        object.__setattr__(settings, 'input_dir', workspace.input_dir)
-        object.__setattr__(settings, 'output_dir', workspace.output_dir)
-        object.__setattr__(settings, 'export_dir', workspace.export_dir)
-        object.__setattr__(settings, 'slides_templates_dir', workspace.slides_templates_dir)
-        repository.db_path = workspace.database_path
+
+def _make_server_workspace(workspace: Workspace) -> None:
+    """The workspace of the work with no user (the start, the schedules, idle work) and of the users with none chosen:
+    the paths of ``settings`` and the database of ``repository`` outside the requests."""
+    for path in (workspace.database_path.parent, workspace.input_dir, workspace.output_dir, workspace.export_dir):
+        path.mkdir(parents=True, exist_ok=True)
+    previous = workspace_context.server_workspace()
+    object.__setattr__(settings, 'database_path', workspace.database_path)
+    object.__setattr__(settings, 'input_dir', workspace.input_dir)
+    object.__setattr__(settings, 'output_dir', workspace.output_dir)
+    object.__setattr__(settings, 'export_dir', workspace.export_dir)
+    object.__setattr__(settings, 'slides_templates_dir', workspace.slides_templates_dir)
+    repository.db_path = workspace.database_path
+    if previous is None or previous.id != workspace.id:
         ANALYSIS_CACHE.clear()
         PREPARED_ANALYSIS_FRAME_CACHE.clear()
         DATAFRAME_CACHE.clear()
         _clear_chart_preview_caches()
-        active_workspace = workspace
-        if initialize:
-            first_initialization = database_key not in INITIALIZED_WORKSPACE_DATABASES
-            if first_initialization:
-                _startup_step(f'{"Upgrading" if STARTUP_STATUS["note"] else "Checking"} the database of workspace "{workspace.name}"…')
-                # A workspace restored or transferred from a server with the former module names.
-                from src.modules.ppt_designer.ppt_naming import migrate_workspace_database
-                migrate_workspace_database(workspace.database_path)
-                repository.initialize()
-                _startup_step(f'Checking the Output folder of workspace "{workspace.name}"…')
-                migrate_output_layout(workspace.output_dir, workspace.database_path)
-                # The cache folders of earlier versions move to the cache folder of the workspace (.cache).
-                moved_cache_folders = workspace_cache.move_legacy_folders(workspace.database_path.parent)
-                if moved_cache_folders:
-                    add_workspace_audit_log(workspace, 'system', 'workspace_cache_folders_moved', {
-                        'folders': moved_cache_folders, 'cache_folder': workspace_cache.CACHE_FOLDER,
-                    })
-                _startup_step('Recovering the Scoring calculations the last run left unfinished…')
-                recovered_scoring_ids = recover_interrupted_saved_scorings(repository)
-                if recovered_scoring_ids:
-                    repository.try_add_log('system', 'recover_interrupted_saved_scorings', json.dumps({
-                        'saved_scorings': recovered_scoring_ids,
-                    }))
-                    # They are calculated again in the background (working out their identity takes a while each).
-                    submit_background_task(_resume_interrupted_saved_scorings, Repository(
-                        repository.db_path, global_db_path=repository.global_db_path,
-                        workspace_registry_db_path=repository.workspace_registry_db_path), recovered_scoring_ids)
-                _move_cdr_rows_to_copies(workspace)
-                # The CDRs the Scoring History does not hold yet are indexed in the background, and copied to the
-                # columnar store.
-                queue_scoring_history(repository)
-                queue_cdr_store(repository)
-                # The TMA fields a restart left unwritten in its CDRs go on at once, not only once the users are gone.
-                Thread(target=_resume_tma_logs_fill, args=(repository,), daemon=True, name='tma-logs-fill-resume').start()
-                initialized_inode = workspace_store.generation(database_path)
-                INITIALIZED_WORKSPACE_DATABASES.add((str(database_path), initialized_inode))
-            clear_outdated_workspace_caches(workspace)
-            migration_marker = workspace.slides_templates_dir / '.migrate-library'
-            if migration_marker.exists():
-                register_workspace_template_files(workspace)
-                shutil.rmtree(workspace.slides_templates_dir, ignore_errors=True)
-            # The workspace database is self-contained.  In particular, a
-            # duplicate already includes its reporting-row store, so rebuilding
-            # every ready CDR here can take minutes and make opening the copied
-            # workspace look like a server failure.  Reporting materialises the
-            # exact columns it needs lazily in ``_combined_reporting_frame``.
-            _startup_step('Checking the PPT Templates…')
-            synchronize_template_file_names()
-            # A new workspace (and every existing one, once) starts with the shipped methodology, Report
-            # Templates, PPT Designs and Auto-calculated Fields it does not have yet.
-            _startup_step('Checking the starter content and the creators of the shared items…')
-            try:
-                from src.modules.core.starter_content import seed_starter_content
-                seed_starter_content(repository)
-            except Exception as exc:  # noqa: BLE001 - starter content never blocks opening a workspace
-                repository.try_add_log('system', 'starter_content_failed', json.dumps({'error': str(exc)}))
-            # Once: the NR Mode · operator pairs out of scope of the NQ Calls become NR Modes of the Operator Maps, which
-            # leave them out of every module.
-            try:
-                from src.modules.nq.nq_prioritization import migrate_excluded_modes
-                if migrate_excluded_modes(repository)['changed']:
-                    ANALYSIS_CACHE.clear()
-                    PREPARED_ANALYSIS_FRAME_CACHE.clear()
-                    DATAFRAME_CACHE.clear()
-                    _clear_chart_preview_caches()
-            except Exception as exc:  # noqa: BLE001 - never blocks opening a workspace
-                repository.try_add_log('system', 'operator_nr_modes_migration_failed', json.dumps({'error': str(exc)}))
-            # Once: the levels shared by every strategy of the NQ Prioritization take the recommended configuration.
-            try:
-                from src.modules.nq.nq_prioritization import migrate_recommended_levels
-                migrate_recommended_levels(repository)
-            except Exception as exc:  # noqa: BLE001 - never blocks opening a workspace
-                repository.try_add_log('system', 'nq_recommended_levels_migration_failed', json.dumps({'error': str(exc)}))
-            # What has no known creator, or was created by the application, belongs to UNKNOWN_CREATOR_OWNER.
-            try:
-                from src.modules.core.deletion_rights import UNKNOWN_CREATOR_OWNER, assign_unknown_creators
-                assigned = assign_unknown_creators(repository)
-                if assigned:
-                    repository.try_add_log('system', 'assign_unknown_creators', json.dumps(
-                        {'owner': UNKNOWN_CREATOR_OWNER, 'items': assigned}))
-            except Exception as exc:  # noqa: BLE001 - never blocks opening a workspace
-                repository.try_add_log('system', 'assign_unknown_creators_failed', json.dumps({'error': str(exc)}))
-        _startup_step('Checking the CDRs and resuming their processing…')
-        inconsistent_ids = repository.fail_inconsistent_ready_datasets()
-        if inconsistent_ids:
-            repository.try_add_log('system', 'recover_inconsistent_datasets', json.dumps({'dataset_ids': inconsistent_ids}))
+    workspace_context.set_server_workspace(workspace)
+
+
+def refresh_open_workspace(workspace_id: str) -> None:
+    """A workspace renamed or changed: the server, this request and the other processes take its new values."""
+    _REGISTRY_WORKSPACES.pop(workspace_id, None)
+    process_notices.announce(WORKSPACES_CHANGED)
+    server = workspace_context.server_workspace()
+    if server is not None and server.id == workspace_id:
+        activate_workspace(workspace_id)
+    in_request = workspace_context.in_context()
+    if in_request is not None and in_request.id == workspace_id and (refreshed := workspace_registry.get(workspace_id)):
+        workspace_context.set_for_request(refreshed)
+
+
+WORKSPACES_CHANGED = 'workspaces-changed'
+
+
+def ensure_workspace_prepared(workspace: Workspace) -> None:
+    """Prepare ``workspace`` in this process if it was not yet (a user's workspace after a restart, or replaced by an
+    import), without opening it for anybody."""
+    if _workspace_prepared(workspace):
+        return
+    with WORKSPACE_ACTIVATION_LOCK, workspace_context.using(workspace):
+        if not _workspace_prepared(workspace):
+            _prepare_workspace(workspace, initialize=True)
+
+
+def _prepare_workspace(workspace: Workspace, *, initialize: bool = True) -> None:
+    """(In the context of ``workspace``.) Its folders, its database upgraded, what the last run left unfinished resumed:
+    once per process (and again when its database is replaced); later, only what a new opening checks."""
+    database_path = workspace.database_path.resolve()
+    database_key = (str(database_path), workspace_store.generation(database_path))
+    # (The work queued here works on this workspace whatever the request or process: a repository of its own.)
+    task_repository = Repository(workspace.database_path, global_db_path=repository.global_db_path,
+                                 workspace_registry_db_path=repository.workspace_registry_db_path)
+    if not initialize or database_key in INITIALIZED_WORKSPACE_DATABASES:
+        clear_outdated_workspace_caches(workspace)
         resume_interrupted_dataset_processing(workspace)
-        if repository.get_workspace_state('calculated_dimensions_need_materialization') in {'1', 'processing'}:
+        if task_repository.get_workspace_state('calculated_dimensions_need_materialization') in {'1', 'processing'}:
             queue_workspace_dimension_materialization(workspace)
-        return workspace
+        return
+    # Authentication remains global; template files and metadata are workspace-owned.
+    repository.set_global_database(application_config_dir / 'application.db')
+    for path in (workspace.database_path.parent, workspace.input_dir, workspace.output_dir, workspace.export_dir):
+        path.mkdir(parents=True, exist_ok=True)
+    _startup_step(f'{"Upgrading" if STARTUP_STATUS["note"] else "Checking"} the database of workspace "{workspace.name}"…')
+    # A workspace restored or transferred from a server with the former module names.
+    from src.modules.ppt_designer.ppt_naming import migrate_workspace_database
+    migrate_workspace_database(workspace.database_path)
+    repository.initialize()
+    _startup_step(f'Checking the Output folder of workspace "{workspace.name}"…')
+    migrate_output_layout(workspace.output_dir, workspace.database_path)
+    # The cache folders of earlier versions move to the cache folder of the workspace (.cache).
+    moved_cache_folders = workspace_cache.move_legacy_folders(workspace.database_path.parent)
+    if moved_cache_folders:
+        add_workspace_audit_log(workspace, 'system', 'workspace_cache_folders_moved', {
+            'folders': moved_cache_folders, 'cache_folder': workspace_cache.CACHE_FOLDER,
+        })
+    _startup_step('Recovering the Scoring calculations the last run left unfinished…')
+    recovered_scoring_ids = recover_interrupted_saved_scorings(repository)
+    if recovered_scoring_ids:
+        repository.try_add_log('system', 'recover_interrupted_saved_scorings', json.dumps({
+            'saved_scorings': recovered_scoring_ids,
+        }))
+        # They are calculated again in the background (working out their identity takes a while each).
+        submit_background_task(_resume_interrupted_saved_scorings, task_repository, recovered_scoring_ids)
+    _move_cdr_rows_to_copies(workspace)
+    # The CDRs the Scoring History does not hold yet are indexed in the background, and copied to the
+    # columnar store.
+    queue_scoring_history(task_repository)
+    queue_cdr_store(task_repository)
+    # The TMA fields a restart left unwritten in its CDRs go on at once, not only once the users are gone.
+    Thread(target=_resume_tma_logs_fill, args=(task_repository,), daemon=True, name='tma-logs-fill-resume').start()
+    initialized_inode = workspace_store.generation(database_path)
+    INITIALIZED_WORKSPACE_DATABASES.add((str(database_path), initialized_inode))
+    clear_outdated_workspace_caches(workspace)
+    migration_marker = workspace.slides_templates_dir / '.migrate-library'
+    if migration_marker.exists():
+        register_workspace_template_files(workspace)
+        shutil.rmtree(workspace.slides_templates_dir, ignore_errors=True)
+    # The workspace database is self-contained.  In particular, a
+    # duplicate already includes its reporting-row store, so rebuilding
+    # every ready CDR here can take minutes and make opening the copied
+    # workspace look like a server failure.  Reporting materialises the
+    # exact columns it needs lazily in ``_combined_reporting_frame``.
+    _startup_step('Checking the PPT Templates…')
+    synchronize_template_file_names()
+    # A new workspace (and every existing one, once) starts with the shipped methodology, Report
+    # Templates, PPT Designs and Auto-calculated Fields it does not have yet.
+    _startup_step('Checking the starter content and the creators of the shared items…')
+    try:
+        from src.modules.core.starter_content import seed_starter_content
+        seed_starter_content(repository)
+    except Exception as exc:  # noqa: BLE001 - starter content never blocks opening a workspace
+        repository.try_add_log('system', 'starter_content_failed', json.dumps({'error': str(exc)}))
+    # Once: the NR Mode · operator pairs out of scope of the NQ Calls become NR Modes of the Operator Maps, which
+    # leave them out of every module.
+    try:
+        from src.modules.nq.nq_prioritization import migrate_excluded_modes
+        if migrate_excluded_modes(repository)['changed']:
+            ANALYSIS_CACHE.clear()
+            PREPARED_ANALYSIS_FRAME_CACHE.clear()
+            DATAFRAME_CACHE.clear()
+            _clear_chart_preview_caches()
+    except Exception as exc:  # noqa: BLE001 - never blocks opening a workspace
+        repository.try_add_log('system', 'operator_nr_modes_migration_failed', json.dumps({'error': str(exc)}))
+    # Once: the levels shared by every strategy of the NQ Prioritization take the recommended configuration.
+    try:
+        from src.modules.nq.nq_prioritization import migrate_recommended_levels
+        migrate_recommended_levels(repository)
+    except Exception as exc:  # noqa: BLE001 - never blocks opening a workspace
+        repository.try_add_log('system', 'nq_recommended_levels_migration_failed', json.dumps({'error': str(exc)}))
+    # What has no known creator, or was created by the application, belongs to UNKNOWN_CREATOR_OWNER.
+    try:
+        from src.modules.core.deletion_rights import UNKNOWN_CREATOR_OWNER, assign_unknown_creators
+        assigned = assign_unknown_creators(repository)
+        if assigned:
+            repository.try_add_log('system', 'assign_unknown_creators', json.dumps(
+                {'owner': UNKNOWN_CREATOR_OWNER, 'items': assigned}))
+    except Exception as exc:  # noqa: BLE001 - never blocks opening a workspace
+        repository.try_add_log('system', 'assign_unknown_creators_failed', json.dumps({'error': str(exc)}))
+    _startup_step('Checking the CDRs and resuming their processing…')
+    inconsistent_ids = repository.fail_inconsistent_ready_datasets()
+    if inconsistent_ids:
+        repository.try_add_log('system', 'recover_inconsistent_datasets', json.dumps({'dataset_ids': inconsistent_ids}))
+    resume_interrupted_dataset_processing(workspace)
+    if task_repository.get_workspace_state('calculated_dimensions_need_materialization') in {'1', 'processing'}:
+        queue_workspace_dimension_materialization(workspace)
 
 
 def _move_cdr_rows_to_copies(workspace: Workspace) -> None:
@@ -3231,27 +3289,28 @@ def use_workspace_for_background_job(workspace: Workspace) -> None:
     Unlike ``activate_workspace`` this neither marks the workspace as opened
     nor resumes its dataset processing, which belongs to the server process.
     """
-    global active_workspace
-    for path in (workspace.database_path.parent, workspace.input_dir, workspace.output_dir, workspace.export_dir):
-        path.mkdir(parents=True, exist_ok=True)
-    object.__setattr__(settings, 'database_path', workspace.database_path)
-    object.__setattr__(settings, 'input_dir', workspace.input_dir)
-    object.__setattr__(settings, 'output_dir', workspace.output_dir)
-    object.__setattr__(settings, 'export_dir', workspace.export_dir)
-    object.__setattr__(settings, 'slides_templates_dir', workspace.slides_templates_dir)
-    repository.db_path = workspace.database_path
-    active_workspace = workspace
+    _make_server_workspace(workspace)
 
 
-def close_active_workspace() -> None:
-    global active_workspace
-    if active_workspace:
-        workspace_registry.close_active(active_workspace.id)
+def close_active_workspace(user: str | None = None) -> None:
+    """Close the open workspace: that of ``user`` (it then has none open until it opens one; the server's too when it is
+    the same), or that of the server."""
+    if user is not None:
+        closed = workspace_context.current()
+        workspace_context.set_open_workspace(repository, user, workspace_context.CLOSED_ID)
+        workspace_context.set_for_request(workspace_context.CLOSED)
+        server = workspace_context.server_workspace()
+        # (Closed for the users with none chosen too when it is the workspace of the server.)
+        if server is None or closed is None or server.id != closed.id:
+            return
+    workspace = workspace_context.server_workspace()
+    if workspace:
+        workspace_registry.close_active(workspace.id)
     ANALYSIS_CACHE.clear()
     PREPARED_ANALYSIS_FRAME_CACHE.clear()
     DATAFRAME_CACHE.clear()
     _clear_chart_preview_caches()
-    active_workspace = None
+    workspace_context.set_server_workspace(None)
 
 
 def _directory_disk_usage(root: Path) -> int:
@@ -3392,7 +3451,7 @@ def workspace_cache_disk_usage(workspace: Workspace, *, wait: bool = False) -> i
 
 def invalidate_workspace_size_cache(workspace_root: Path | None = None) -> None:
     """Discard a workspace-size snapshot after changing files on its disk."""
-    root = workspace_root or (active_workspace.database_path.parent if active_workspace else None)
+    root = workspace_root or (current_workspace().database_path.parent if current_workspace() else None)
     if root is None:
         return
     try:
@@ -3565,12 +3624,32 @@ def idle_task_loop(stop_event: Event) -> None:
             idle_tasks = []
         for idle_seconds, idle_task in idle_tasks:
             if schedulers_idle and monotonic() - activity_at >= idle_seconds:
-                try:
-                    with idle_work.idle_work():
-                        idle_task()
-                except Exception:
-                    # Idle work is optional and must never stop the monitor.
-                    pass
+                # Each workspace in use gets its idle work: that of the server, then those its users have open.
+                for workspace in _idle_workspaces():
+                    if not (BACKGROUND_TASK_SCHEDULER.is_idle and EXPORT_TASK_SCHEDULER.is_idle):
+                        break
+                    try:
+                        with idle_work.idle_work(), workspace_context.using(workspace):
+                            idle_task()
+                    except Exception:
+                        # Idle work is optional and must never stop the monitor.
+                        pass
+
+
+def _idle_workspaces() -> list[Any]:
+    """The workspaces idle work runs for: that of the server and those its users have open and this process prepared
+    (phase 7 of the high-concurrency architecture: each user has its own, see workspace_context)."""
+    server = workspace_context.server_workspace()
+    workspaces: list[Any] = [server] if server is not None else [None]
+    try:
+        for workspace_id in sorted(workspace_context.workspaces_in_use(repository)):
+            workspace = _registry_workspace(workspace_id) if workspace_id else None
+            if workspace is not None and all(item is None or item.id != workspace.id for item in workspaces) \
+                    and _workspace_prepared(workspace):
+                workspaces.append(workspace)
+    except Exception:  # noqa: BLE001 - that of the server alone
+        pass
+    return workspaces
 
 
 # After a failed update of the CDR tables, the next try waits this long (a failing update is not repeated every half minute).
@@ -3581,7 +3660,7 @@ def reconcile_pending_auto_fields() -> None:
     """Start the update of the CDR tables the active workspace has pending (fields saved, imported, restored or changed
     while an update ran, or an update a restart cut), as opening Workspace starts it, without waiting for anyone to open
     it. Nothing while one runs or is queued, nor for a while after one failed; a stopped one waits for the user."""
-    workspace = active_workspace
+    workspace = current_workspace()
     if not workspace or not STARTUP_READY.is_set():
         return
     if repository.get_workspace_state('calculated_dimensions_need_materialization') not in {'1', 'processing'}:
@@ -3814,6 +3893,12 @@ def _prepare_active_workspace(started_at: float) -> None:
                                           'which can take a few minutes.')
             STARTUP_STATUS['message'] = f'Opening workspace "{name}"…'
             activate_workspace(workspace_id)
+            # Once, each account keeps this workspace open: another user opening one never changes it for it (phase 7
+            # of the high-concurrency architecture, see workspace_context).
+            seeded = workspace_context.seed_once(repository, workspace_id)
+            if seeded:
+                repository.try_add_log('system', 'user_open_workspaces_seeded', json.dumps(
+                    {'workspace': workspace_id, 'name': name, 'accounts': seeded}), timeout_seconds=5)
             repository.set_application_state(LAST_STARTED_VERSION_STATE_KEY, __version__)
             # The workspace opened has the start before what its opening recovers; the others once the application is ready.
             start_details = _application_start_details(started_at, name, workspace_id)
@@ -4098,7 +4183,7 @@ def needs_open_workspace(path: str) -> bool:
 
 def may_use_open_workspace(user: SessionUser | None) -> bool:
     """Whether a signed-in user may use the workspace that is open (checked every few seconds, not on every request)."""
-    workspace = active_workspace
+    workspace = current_workspace()
     if user is None or workspace is None or user.role == 'super-admin':
         return True
     key = (user.username.casefold(), str(workspace.id))
@@ -4173,10 +4258,10 @@ async def track_interactive_application_requests(request: Request, call_next):
             if request.url.path.startswith('/api/'):
                 return JSONResponse({'detail': detail}, status_code=status.HTTP_403_FORBIDDEN)
             return HTMLResponse(detail, status_code=status.HTTP_403_FORBIDDEN)
-    if active_workspace is not None and needs_open_workspace(request.url.path):
+    if current_workspace() is not None and needs_open_workspace(request.url.path):
         user = session_user(request.cookies.get(SESSION_COOKIE))
         if not may_use_open_workspace(user):
-            detail = (f'You do not have access to the open workspace ({active_workspace.name}). '
+            detail = (f'You do not have access to the open workspace ({current_workspace().name}). '
                       'Open one of your workspaces in Workspace.')
             if request.method == 'GET' and not request.url.path.startswith('/api/') and 'text/html' in request.headers.get('accept', ''):
                 return RedirectResponse('/workspace?' + urlencode({'workspace_error': detail}), status_code=status.HTTP_303_SEE_OTHER)
@@ -4288,6 +4373,58 @@ async def measure_request_times(request: Request, call_next):
         # (never a read of the database here).
         if status_code < 400 and (known := SESSIONS.get(request.cookies.get(SESSION_COOKIE) or '')) is not None:
             online_users.seen(known.username)
+
+
+# The workspaces of the registry by id, read again after a few seconds (a rename, a workspace deleted).
+_REGISTRY_WORKSPACES: dict[str, tuple[float, Workspace | None]] = {}
+_REGISTRY_WORKSPACES_SECONDS = 10.0
+
+
+def _registry_workspace(workspace_id: str) -> Workspace | None:
+    now = monotonic()
+    found = _REGISTRY_WORKSPACES.get(workspace_id)
+    if found is not None and now - found[0] < _REGISTRY_WORKSPACES_SECONDS:
+        return found[1]
+    workspace = workspace_registry.get(workspace_id)
+    _REGISTRY_WORKSPACES[workspace_id] = (now, workspace)
+    return workspace
+
+
+def open_workspace_of(username: str) -> Any:
+    """The workspace ``username`` works on: the one it opened (prepared in this process if it was not yet), CLOSED when
+    it closed it, None when it chose none or its workspace is gone (the workspace of the server then)."""
+    workspace_id = workspace_context.open_workspace_id(repository, username)
+    if workspace_id is None:
+        return None
+    if workspace_id == workspace_context.CLOSED_ID or workspace_context.closed_by_server(workspace_id):
+        return workspace_context.CLOSED
+    workspace = _registry_workspace(workspace_id)
+    if workspace is None:
+        return None
+    server = workspace_context.server_workspace()
+    if server is None or server.id != workspace.id:
+        ensure_workspace_prepared(workspace)
+    return workspace
+
+
+@app.middleware('http')
+async def work_on_the_workspace_of_the_user(request: Request, call_next):
+    """Each request works on the workspace its user has open, the others on theirs (phase 7 of the high-concurrency
+    architecture, ticket #244, see workspace_context)."""
+    token_value = request.cookies.get(SESSION_COOKIE)
+    if not token_value or request.url.path.startswith('/static/') or not STARTUP_READY.is_set():
+        return await call_next(request)
+    user = SESSIONS.get(token_value) or await run_in_threadpool(session_user, token_value)
+    workspace = await run_in_threadpool(open_workspace_of, user.username) if user is not None else None
+    server = workspace_context.server_workspace()
+    # (The workspace of the server needs nothing: the paths and the repository of the server are its own.)
+    if workspace is None or (workspace is not workspace_context.CLOSED and server is not None and server.id == workspace.id):
+        return await call_next(request)
+    token = workspace_context.set_for_request(workspace)
+    try:
+        return await call_next(request)
+    finally:
+        workspace_context.reset(token)
 
 
 @app.get('/api/startup-status')
@@ -4791,7 +4928,7 @@ def flex_area_names() -> list[str]:
     from src.modules.cdr.flex_detection import name_areas
 
     try:
-        return name_areas(repository) if active_workspace else []
+        return name_areas(repository) if current_workspace() else []
     except Exception:  # noqa: BLE001 - the review then suggests Flex only from the word Flex.
         return []
 
@@ -7301,7 +7438,7 @@ def config_editor_user(user: SessionUser = Depends(current_user)) -> SessionUser
 def ppt_template_user(user: SessionUser = Depends(current_user)) -> SessionUser:
     """The PPT Templates are managed in PPT Designer and follow its rights: whoever opens the active workspace sees and
     exports them."""
-    if active_workspace and user.role != 'super-admin' and not repository.user_has_workspace_access(user.username, active_workspace.id):
+    if current_workspace() and user.role != 'super-admin' and not repository.user_has_workspace_access(user.username, current_workspace().id):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='You do not have access to the active workspace.')
     return user
 
@@ -7323,7 +7460,7 @@ def super_admin_user(user: SessionUser = Depends(current_user)) -> SessionUser:
 def spectrum_holdings_context(request: Request) -> dict[str, Any]:
     from src.modules.network_insights.network_insights import BAND_CLASSES, licensed_spectrum_summary, load_spectrum_holdings, spectrum_holdings_csv
 
-    holdings = load_spectrum_holdings(repository) if active_workspace else []
+    holdings = load_spectrum_holdings(repository) if current_workspace() else []
     return {
         'spectrum_holdings': holdings,
         'spectrum_holdings_csv': spectrum_holdings_csv(holdings),
@@ -7344,14 +7481,14 @@ def serving_networks_context(request: Request) -> dict[str, Any]:
     from src.modules.network.network_inventory import list_inventory_snapshots
     from src.modules.network.serving_cells import load_serving_networks, serving_networks_csv, serving_networks_editor
 
-    config = load_serving_networks(repository) if active_workspace else {'rows': [], 'max_distance_km': 30.0}
+    config = load_serving_networks(repository) if current_workspace() else {'rows': [], 'max_distance_km': 30.0}
     # The networks of the inventory snapshots, offered beside the known ones.
     inventory_networks: dict[str, str] = {}
-    for snapshot in list_inventory_snapshots(repository) if active_workspace else []:
+    for snapshot in list_inventory_snapshots(repository) if current_workspace() else []:
         for family, summary in (snapshot.get('families') or {}).items():
             inventory_networks.setdefault(str(family), str(((summary or {}).get('networks') or [family])[0]))
     return {
-        'serving_networks_editor': serving_networks_editor(config, operator_options(), inventory_networks) if active_workspace else {},
+        'serving_networks_editor': serving_networks_editor(config, operator_options(), inventory_networks) if current_workspace() else {},
         'serving_networks_csv': serving_networks_csv(config['rows']) if config['rows'] else '',
         'serving_networks_distance': config['max_distance_km'],
         'serving_networks_notice': request.query_params.get('serving_networks_notice') or None,
@@ -7364,7 +7501,7 @@ def cdr_field_dictionary_context(request: Request) -> dict[str, Any]:
     from src.modules.cdr import cdr_field_dictionary
     from src.modules.cdr.cdr_field_profiles import field_profile
 
-    if not active_workspace:
+    if not current_workspace():
         return {'cdr_field_dictionary': {}}
     # The columns of the processed CDRs (their own, those the tool derives and its internal fields).
     columns: list[str] = []
@@ -7422,10 +7559,10 @@ def render_template(request: Request, template_name: str, context: dict[str, Any
         'in_combined_options': [(value, IN_COMBINED_LABELS[value]) for value in IN_COMBINED_VALUES],
         'asset_version': asset_version,
         'static_path': lambda asset_path: str(request.app.url_path_for('static', path=asset_path)),
-        'active_workspace': active_workspace,
+        'active_workspace': current_workspace(),
         # Campaign labels and order of the active workspace, for every page script.
         'campaign_map': _active_campaign_map() or DEFAULT_CAMPAIGN_MAP,
-        'active_workspace_size': format_workspace_size(workspace_disk_usage(active_workspace)) if active_workspace and not embedded_template_editor else None,
+        'active_workspace_size': format_workspace_size(workspace_disk_usage(current_workspace())) if current_workspace() and not embedded_template_editor else None,
         'header_workspaces': header_workspaces,
         'header_workspace_access': header_workspace_access,
         'header_workspace_sizes': {item.id: format_workspace_size(workspace_disk_usage(item)) for item in header_workspaces},
@@ -7446,7 +7583,7 @@ def render_template(request: Request, template_name: str, context: dict[str, Any
         },
         'section_icons': SECTION_ICONS,
         # Analyses of the active workspace are slower while its Auto-calculated Fields are materialized.
-        'workspace_materializing': bool(active_workspace) and isinstance(template_user, SessionUser) and not embedded_template_editor
+        'workspace_materializing': bool(current_workspace()) and isinstance(template_user, SessionUser) and not embedded_template_editor
         and repository.get_workspace_state('calculated_dimensions_need_materialization') == 'processing',
         'administrative_icons': ADMINISTRATIVE_ICONS,
         # Demo Mode: the pill and the menu of the app bar, the notices of the users being signed out, the sign-in page.
@@ -7478,11 +7615,11 @@ def render_template(request: Request, template_name: str, context: dict[str, Any
             # The canonical labels in map order (object keys such as "3" would be reordered by browsers).
             'operator_order': [str(group['canonical']) for group in repository.list_operator_mapping_groups()],
             'vendor_order': [str(group['canonical']) for group in repository.list_vendor_mapping_groups()],
-        } if active_workspace and isinstance(template_user, SessionUser) else {},
+        } if current_workspace() and isinstance(template_user, SessionUser) else {},
         # The NR Mode · operator pairs out of scope (the NR Modes of the Operator Maps): every module names them beside a
         # selection that reads CDRs of those NR Modes.
         'operator_out_of_scope': out_of_scope_pairs(repository.list_operator_mapping_groups())
-        if active_workspace and isinstance(template_user, SessionUser) else [],
+        if current_workspace() and isinstance(template_user, SessionUser) else [],
         **context,
     }
     response = templates.TemplateResponse(request, template_name, payload, status_code=status_code)
@@ -7825,7 +7962,7 @@ def queue_combined_cdr_inclusion_sync(username: str, task_repository: Repository
     The change runs in the background and is listed in the CDR Tables Updates card; a job that is
     still queued already reads the latest choices, so further changes join it.
     """
-    workspace = active_workspace
+    workspace = current_workspace()
     if workspace is None:
         try_sync_combined_cdr_inclusion(task_repository)
         return None
@@ -8149,7 +8286,7 @@ async def save_upload_file(upload_file: UploadFile, destination: Path) -> None:
 def build_default_access_accounts() -> list[dict[str, str]]:
     # Credentials are stored per workspace. Once it is closed the repository
     # still points at its former path, which may have been moved or removed.
-    if not active_workspace:
+    if not current_workspace():
         return []
     defaults = [
         {'username': 'super', 'password': 'super123'},
@@ -8394,7 +8531,7 @@ def normalize_export_targets(targets: str | Iterable[str], *, active_workspace_i
     if 'full-environment' in selected:
         return ['full-environment']
     if active_workspace_id is None:
-        active_workspace_id = active_workspace.id if active_workspace else ''
+        active_workspace_id = current_workspace().id if current_workspace() else ''
     if active_workspace_id and f'workspace:{active_workspace_id}' in selected:
         selected = [target for target in selected if target not in WORKSPACE_ELEMENT_EXPORT_TARGETS]
     return selected
@@ -9460,11 +9597,11 @@ def run_recurring_backup_scheduler() -> None:
         SCHEDULED_BACKUP_JOBS[job_id] = job
     audit_repository = (
         Repository(
-            active_workspace.database_path,
+            current_workspace().database_path,
             global_db_path=repository.global_db_path,
             workspace_registry_db_path=workspace_registry.registry_path,
         )
-        if active_workspace else None
+        if current_workspace() else None
     )
     if audit_repository:
         audit_repository.try_add_log('system', 'scheduled_database_backup_started', json.dumps({
@@ -9581,11 +9718,11 @@ def start_manual_database_backup(config: dict[str, Any], username: str, level: s
         MANUAL_BACKUP_JOBS[job_id] = job
     audit_repository = (
         Repository(
-            active_workspace.database_path,
+            current_workspace().database_path,
             global_db_path=repository.global_db_path,
             workspace_registry_db_path=workspace_registry.registry_path,
         )
-        if active_workspace else None
+        if current_workspace() else None
     )
 
     def run() -> None:
@@ -10529,7 +10666,7 @@ def _restore_workspace_mappings_reference_data(workspace: Workspace, payload: by
             import_postal_layers_document(task_repository, document['postal_areas'], 'system')
         except ValueError as exc:
             raise ValueError(f'Postal Codes for "{workspace.name}" are invalid: {exc}') from exc
-    if active_workspace and workspace.id == active_workspace.id:
+    if current_workspace() and workspace.id == current_workspace().id:
         ANALYSIS_CACHE.clear()
         PREPARED_ANALYSIS_FRAME_CACHE.clear()
         DATAFRAME_CACHE.clear()
@@ -11572,58 +11709,58 @@ def export_archive_filename(target: str | Iterable[str]) -> str:
     if target == 'ticket-center':
         return f'drivetest-analyzer-ticket-center_{generated_at}.zip'
     if target == 'ppt-templates':
-        workspace_name = active_workspace.name if active_workspace else 'workspace'
+        workspace_name = current_workspace().name if current_workspace() else 'workspace'
         return f'{workspace_name}_ppt-templates_{generated_at}.zip'
     if target == 'auto-calculated-fields':
-        workspace_name = active_workspace.name if active_workspace else 'workspace'
+        workspace_name = current_workspace().name if current_workspace() else 'workspace'
         return f'{workspace_name}_auto-calculated-fields_{generated_at}.zip'
     if target == 'designs':
-        workspace_name = active_workspace.name if active_workspace else 'workspace'
+        workspace_name = current_workspace().name if current_workspace() else 'workspace'
         return f'{workspace_name}_designs_{generated_at}.zip'
     if target == 'mappings-reference-data':
-        workspace_name = active_workspace.name if active_workspace else 'workspace'
+        workspace_name = current_workspace().name if current_workspace() else 'workspace'
         return f'{workspace_name}_mappings-reference-data_{generated_at}.zip'
     if target == 'main-cities':
-        workspace_name = active_workspace.name if active_workspace else 'workspace'
+        workspace_name = current_workspace().name if current_workspace() else 'workspace'
         return f'{workspace_name}_main-cities_{generated_at}.zip'
     if target == 'scoring-configuration':
-        workspace_name = active_workspace.name if active_workspace else 'workspace'
+        workspace_name = current_workspace().name if current_workspace() else 'workspace'
         return f'{workspace_name}_scoring-configuration_{generated_at}.zip'
     if target == 'query-builder-queries':
-        workspace_name = active_workspace.name if active_workspace else 'workspace'
+        workspace_name = current_workspace().name if current_workspace() else 'workspace'
         return f'{workspace_name}_query-builder-queries_{generated_at}.zip'
     if target == 'network-insights-favourites':
-        workspace_name = active_workspace.name if active_workspace else 'workspace'
+        workspace_name = current_workspace().name if current_workspace() else 'workspace'
         return f'{workspace_name}_network-insights-favourites_{generated_at}.zip'
     if target == 'assistant-glossary':
-        workspace_name = active_workspace.name if active_workspace else 'workspace'
+        workspace_name = current_workspace().name if current_workspace() else 'workspace'
         return f'{workspace_name}_assistant-glossary_{generated_at}.zip'
     if target == 'bundle-report-template-favourites':
-        workspace_name = active_workspace.name if active_workspace else 'workspace'
+        workspace_name = current_workspace().name if current_workspace() else 'workspace'
         return f'{workspace_name}_bundle-report-template-favourites_{generated_at}.zip'
     if target == 'scoring-favourite-scorings':
-        workspace_name = active_workspace.name if active_workspace else 'workspace'
+        workspace_name = current_workspace().name if current_workspace() else 'workspace'
         return f'{workspace_name}_scoring-favourite-scorings_{generated_at}.zip'
     if target == 'scoring-report-templates':
-        workspace_name = active_workspace.name if active_workspace else 'workspace'
+        workspace_name = current_workspace().name if current_workspace() else 'workspace'
         return f'{workspace_name}_scoring-report-templates_{generated_at}.zip'
     if target == 'scoring-export-panels':
-        workspace_name = active_workspace.name if active_workspace else 'workspace'
+        workspace_name = current_workspace().name if current_workspace() else 'workspace'
         return f'{workspace_name}_scoring-export-panels_{generated_at}.zip'
     if target == 'scoring-excluded-calls':
-        workspace_name = active_workspace.name if active_workspace else 'workspace'
+        workspace_name = current_workspace().name if current_workspace() else 'workspace'
         return f'{workspace_name}_scoring-excluded-calls_{generated_at}.zip'
     if target == 'reporting-jobs':
-        workspace_name = active_workspace.name if active_workspace else 'workspace'
+        workspace_name = current_workspace().name if current_workspace() else 'workspace'
         return f'{workspace_name}_reporting-jobs_{generated_at}.zip'
     if target == 'nq-call-tracking':
-        workspace_name = active_workspace.name if active_workspace else 'workspace'
+        workspace_name = current_workspace().name if current_workspace() else 'workspace'
         return f'{workspace_name}_nq-call-tracking_{generated_at}.zip'
     if target == 'nq-calls-configuration':
-        workspace_name = active_workspace.name if active_workspace else 'workspace'
+        workspace_name = current_workspace().name if current_workspace() else 'workspace'
         return f'{workspace_name}_nq-calls-configuration_{generated_at}.zip'
     if target == 'app-events':
-        workspace_name = active_workspace.name if active_workspace else 'workspace'
+        workspace_name = current_workspace().name if current_workspace() else 'workspace'
         return f'{workspace_name}_app-events_{generated_at}.zip'
     if target == 'config-with-templates':
         return f'drivetest-analyzer-config-with-ppt-templates_{generated_at}.zip'
@@ -11723,7 +11860,7 @@ def _build_single_export_archive_file(
                 if progress_callback:
                     progress_callback(len(content))
         elif target == 'ppt-templates':
-            source_id = next(iter(workspace_ids or ()), active_workspace.id if active_workspace else '')
+            source_id = next(iter(workspace_ids or ()), current_workspace().id if current_workspace() else '')
             source_workspace = workspace_registry.get(source_id) if source_id else None
             if not source_workspace:
                 raise ValueError('Open a workspace before exporting PPT Templates.')
@@ -11737,7 +11874,7 @@ def _build_single_export_archive_file(
             archive.writestr('manifest.json', json.dumps(manifest, indent=2, sort_keys=True))
             _archive_workspace_report_templates(archive, source_workspace, archive_path, progress_callback)
         elif target == 'designs':
-            source_workspace_id = next(iter(workspace_ids or ()), active_workspace.id if active_workspace else '')
+            source_workspace_id = next(iter(workspace_ids or ()), current_workspace().id if current_workspace() else '')
             source_workspace = workspace_registry.get(source_workspace_id) if source_workspace_id else None
             if not source_workspace:
                 raise ValueError('Open a workspace before exporting PPT Designs.')
@@ -11749,7 +11886,7 @@ def _build_single_export_archive_file(
             archive.writestr('manifest.json', json.dumps(manifest, indent=2, sort_keys=True))
             _archive_workspace_designs(archive, source_workspace, f'workspaces/{source_workspace.name}', progress_callback)
         elif target == 'mappings-reference-data':
-            source_workspace_id = next(iter(workspace_ids or ()), active_workspace.id if active_workspace else '')
+            source_workspace_id = next(iter(workspace_ids or ()), current_workspace().id if current_workspace() else '')
             source_workspace = workspace_registry.get(source_workspace_id) if source_workspace_id else None
             if not source_workspace:
                 raise ValueError('Open a workspace before exporting Mappings & Reference Data.')
@@ -11765,7 +11902,7 @@ def _build_single_export_archive_file(
                 archive, source_workspace, f'workspaces/{source_workspace.name}', progress_callback,
             )
         elif target == 'main-cities':
-            source_workspace_id = next(iter(workspace_ids or ()), active_workspace.id if active_workspace else '')
+            source_workspace_id = next(iter(workspace_ids or ()), current_workspace().id if current_workspace() else '')
             source_workspace = workspace_registry.get(source_workspace_id) if source_workspace_id else None
             if not source_workspace:
                 raise ValueError('Open a workspace before exporting Main Cities.')
@@ -11781,7 +11918,7 @@ def _build_single_export_archive_file(
                 archive, source_workspace, f'workspaces/{source_workspace.name}', progress_callback,
             )
         elif target == 'scoring-configuration':
-            source_workspace_id = next(iter(workspace_ids or ()), active_workspace.id if active_workspace else '')
+            source_workspace_id = next(iter(workspace_ids or ()), current_workspace().id if current_workspace() else '')
             source_workspace = workspace_registry.get(source_workspace_id) if source_workspace_id else None
             if not source_workspace:
                 raise ValueError('Open a workspace before exporting Scoring & GAP Analysis Methodologies.')
@@ -11797,7 +11934,7 @@ def _build_single_export_archive_file(
                 archive, source_workspace, f'workspaces/{source_workspace.name}', progress_callback,
             )
         elif target == 'auto-calculated-fields':
-            source_workspace_id = next(iter(workspace_ids or ()), active_workspace.id if active_workspace else '')
+            source_workspace_id = next(iter(workspace_ids or ()), current_workspace().id if current_workspace() else '')
             source_workspace = workspace_registry.get(source_workspace_id) if source_workspace_id else None
             if not source_workspace:
                 raise ValueError('Open a workspace before exporting auto-calculated fields.')
@@ -11814,7 +11951,7 @@ def _build_single_export_archive_file(
             if progress_callback:
                 progress_callback(len(payload))
         elif target == 'query-builder-queries':
-            source_workspace_id = next(iter(workspace_ids or ()), active_workspace.id if active_workspace else '')
+            source_workspace_id = next(iter(workspace_ids or ()), current_workspace().id if current_workspace() else '')
             source_workspace = workspace_registry.get(source_workspace_id) if source_workspace_id else None
             if not source_workspace:
                 raise ValueError('Open a workspace before exporting Query Builder queries.')
@@ -11826,7 +11963,7 @@ def _build_single_export_archive_file(
             archive.writestr('manifest.json', json.dumps(manifest, indent=2, sort_keys=True))
             _archive_workspace_query_builder_queries(archive, source_workspace, f'workspaces/{source_workspace.name}', progress_callback)
         elif target == 'network-insights-favourites':
-            source_workspace_id = next(iter(workspace_ids or ()), active_workspace.id if active_workspace else '')
+            source_workspace_id = next(iter(workspace_ids or ()), current_workspace().id if current_workspace() else '')
             source_workspace = workspace_registry.get(source_workspace_id) if source_workspace_id else None
             if not source_workspace:
                 raise ValueError('Open a workspace before exporting Network Insights Favourites.')
@@ -11838,7 +11975,7 @@ def _build_single_export_archive_file(
             archive.writestr('manifest.json', json.dumps(manifest, indent=2, sort_keys=True))
             _archive_workspace_network_insights_favourites(archive, source_workspace, f'workspaces/{source_workspace.name}', progress_callback)
         elif target == 'assistant-glossary':
-            source_workspace_id = next(iter(workspace_ids or ()), active_workspace.id if active_workspace else '')
+            source_workspace_id = next(iter(workspace_ids or ()), current_workspace().id if current_workspace() else '')
             source_workspace = workspace_registry.get(source_workspace_id) if source_workspace_id else None
             if not source_workspace:
                 raise ValueError('Open a workspace before exporting the AI Assistant Glossary.')
@@ -11851,7 +11988,7 @@ def _build_single_export_archive_file(
             _archive_workspace_assistant_glossary(archive, source_workspace, f'workspaces/{source_workspace.name}', progress_callback)
         elif target in {'bundle-report-template-favourites', 'scoring-favourite-scorings', 'scoring-report-templates', 'scoring-export-panels',
                        'scoring-excluded-calls'}:
-            source_workspace_id = next(iter(workspace_ids or ()), active_workspace.id if active_workspace else '')
+            source_workspace_id = next(iter(workspace_ids or ()), current_workspace().id if current_workspace() else '')
             source_workspace = workspace_registry.get(source_workspace_id) if source_workspace_id else None
             label, archive_name, write = {
                 'bundle-report-template-favourites': ('Report Definitions', BRT_FAVOURITES_ARCHIVE_NAME,
@@ -11874,7 +12011,7 @@ def _build_single_export_archive_file(
             archive.writestr('manifest.json', json.dumps(manifest, indent=2, sort_keys=True))
             write(archive, source_workspace, f'workspaces/{source_workspace.name}', progress_callback)
         elif target == 'reporting-jobs':
-            source_workspace_id = next(iter(workspace_ids or ()), active_workspace.id if active_workspace else '')
+            source_workspace_id = next(iter(workspace_ids or ()), current_workspace().id if current_workspace() else '')
             source_workspace = workspace_registry.get(source_workspace_id) if source_workspace_id else None
             if not source_workspace:
                 raise ValueError('Open a workspace before exporting Report Schedules.')
@@ -11886,7 +12023,7 @@ def _build_single_export_archive_file(
             archive.writestr('manifest.json', json.dumps(manifest, indent=2, sort_keys=True))
             _archive_workspace_reporting_jobs(archive, source_workspace, f'workspaces/{source_workspace.name}', progress_callback)
         elif target == 'nq-call-tracking':
-            source_workspace_id = next(iter(workspace_ids or ()), active_workspace.id if active_workspace else '')
+            source_workspace_id = next(iter(workspace_ids or ()), current_workspace().id if current_workspace() else '')
             source_workspace = workspace_registry.get(source_workspace_id) if source_workspace_id else None
             if not source_workspace:
                 raise ValueError('Open a workspace before exporting NQ Call Tracking.')
@@ -11898,7 +12035,7 @@ def _build_single_export_archive_file(
             archive.writestr('manifest.json', json.dumps(manifest, indent=2, sort_keys=True))
             _archive_workspace_nq_call_tracking(archive, source_workspace, f'workspaces/{source_workspace.name}', progress_callback)
         elif target == 'nq-calls-configuration':
-            source_workspace_id = next(iter(workspace_ids or ()), active_workspace.id if active_workspace else '')
+            source_workspace_id = next(iter(workspace_ids or ()), current_workspace().id if current_workspace() else '')
             source_workspace = workspace_registry.get(source_workspace_id) if source_workspace_id else None
             if not source_workspace:
                 raise ValueError('Open a workspace before exporting NQ Calls Configuration.')
@@ -11910,7 +12047,7 @@ def _build_single_export_archive_file(
             archive.writestr('manifest.json', json.dumps(manifest, indent=2, sort_keys=True))
             _archive_workspace_nq_calls_configuration(archive, source_workspace, f'workspaces/{source_workspace.name}', progress_callback)
         elif target == 'app-events':
-            source_workspace_id = next(iter(workspace_ids or ()), active_workspace.id if active_workspace else '')
+            source_workspace_id = next(iter(workspace_ids or ()), current_workspace().id if current_workspace() else '')
             source_workspace = workspace_registry.get(source_workspace_id) if source_workspace_id else None
             if not source_workspace:
                 raise ValueError('Open a workspace before exporting App Events.')
@@ -11996,8 +12133,8 @@ def build_export_archive_file(
         for index, selected_target in enumerate(targets, start=1):
             package_path = temporary_root / f'{index:03d}.zip'
             package_workspace_ids = workspace_ids
-            if selected_target in WORKSPACE_ELEMENT_EXPORT_TARGETS and active_workspace:
-                package_workspace_ids = [active_workspace.id]
+            if selected_target in WORKSPACE_ELEMENT_EXPORT_TARGETS and current_workspace():
+                package_workspace_ids = [current_workspace().id]
             package_phase = None
             if phase_callback:
                 selection = f'{_transfer_content_label(selected_target)} ({index} of {len(targets)})'
@@ -12102,7 +12239,7 @@ def estimate_export_bytes(
     elif target == 'ticket-center':
         total = sum(size for _, size, _ in _ticket_center_archive_files())
     elif target == 'ppt-templates':
-        source_id = next(iter(workspace_ids or ()), active_workspace.id if active_workspace else '')
+        source_id = next(iter(workspace_ids or ()), current_workspace().id if current_workspace() else '')
         source_workspace = workspace_registry.get(source_id) if source_id else None
         if source_workspace:
             source_repository = Repository(
@@ -12115,33 +12252,33 @@ def estimate_export_bytes(
                 for row in source_repository.list_report_templates()
             )
     elif target == 'designs':
-        source_workspace_id = next(iter(workspace_ids or ()), active_workspace.id if active_workspace else '')
+        source_workspace_id = next(iter(workspace_ids or ()), current_workspace().id if current_workspace() else '')
         source_workspace = workspace_registry.get(source_workspace_id) if source_workspace_id else None
         total = len(_design_archive_payload(source_workspace)) if source_workspace else 0
     elif target == 'auto-calculated-fields':
-        source_workspace_id = next(iter(workspace_ids or ()), active_workspace.id if active_workspace else '')
+        source_workspace_id = next(iter(workspace_ids or ()), current_workspace().id if current_workspace() else '')
         source_workspace = workspace_registry.get(source_workspace_id) if source_workspace_id else None
         if source_workspace:
             total = len(json.dumps(_exported_calculated_dimensions(source_workspace)).encode('utf-8'))
     elif target == 'mappings-reference-data':
-        source_workspace_id = next(iter(workspace_ids or ()), active_workspace.id if active_workspace else '')
+        source_workspace_id = next(iter(workspace_ids or ()), current_workspace().id if current_workspace() else '')
         source_workspace = workspace_registry.get(source_workspace_id) if source_workspace_id else None
         total = len(_mappings_reference_data_archive_payload(source_workspace)) if source_workspace else 0
     elif target == 'main-cities':
-        source_workspace_id = next(iter(workspace_ids or ()), active_workspace.id if active_workspace else '')
+        source_workspace_id = next(iter(workspace_ids or ()), current_workspace().id if current_workspace() else '')
         source_workspace = workspace_registry.get(source_workspace_id) if source_workspace_id else None
         total = len(_main_cities_archive_payload(source_workspace)) if source_workspace else 0
     elif target == 'scoring-configuration':
-        source_workspace_id = next(iter(workspace_ids or ()), active_workspace.id if active_workspace else '')
+        source_workspace_id = next(iter(workspace_ids or ()), current_workspace().id if current_workspace() else '')
         source_workspace = workspace_registry.get(source_workspace_id) if source_workspace_id else None
         total = (len(_scoring_configuration_archive_payload(source_workspace))
                  + len(_scoring_report_templates_archive_payload(source_workspace))) if source_workspace else 0
     elif target == 'scoring-export-panels':
-        source_workspace_id = next(iter(workspace_ids or ()), active_workspace.id if active_workspace else '')
+        source_workspace_id = next(iter(workspace_ids or ()), current_workspace().id if current_workspace() else '')
         source_workspace = workspace_registry.get(source_workspace_id) if source_workspace_id else None
         total = len(_scoring_export_panels_archive_payload(source_workspace)) if source_workspace else 0
     elif target == 'scoring-excluded-calls':
-        source_workspace_id = next(iter(workspace_ids or ()), active_workspace.id if active_workspace else '')
+        source_workspace_id = next(iter(workspace_ids or ()), current_workspace().id if current_workspace() else '')
         source_workspace = workspace_registry.get(source_workspace_id) if source_workspace_id else None
         total = len(_scoring_excluded_calls_archive_payload(source_workspace)) if source_workspace else 0
     elif target.startswith('workspace:'):
@@ -12495,9 +12632,9 @@ def start_export_job(
     destination = package_dir / f'{job_id}.zip'
     selected_workspace_ids = list(workspace_ids) if workspace_ids is not None else None
     if any(selected_target in WORKSPACE_ELEMENT_EXPORT_TARGETS for selected_target in targets):
-        if not active_workspace:
+        if not current_workspace():
             raise ValueError('Open a workspace before exporting workspace templates or fields.')
-        selected_workspace_ids = [active_workspace.id]
+        selected_workspace_ids = [current_workspace().id]
     elif any(selected_target.startswith('workspace:') for selected_target in targets):
         selected_workspace_ids = [
             selected_target.removeprefix('workspace:')
@@ -12604,7 +12741,9 @@ def _replace_workspace_from_staging(
     # staging workspace, if the import fails.)
     replaced_schema, staged_schema = workspace_store.schema_of(existing.database_path), workspace_store.schema_of(staging.database_path)
     staged_database_name = staging.database_path.name
-    was_active = bool(active_workspace and active_workspace.id == existing.id)
+    # (The users that have it open find it prepared again at their next request: its database is another one.)
+    server = workspace_context.server_workspace()
+    was_active = bool(server and server.id == existing.id)
     moved_folders: list[tuple[Path, Path]] = []
 
     if was_active:
@@ -12841,8 +12980,7 @@ def _rename_replaced_workspace(workspace: Workspace, requested_name: str, summar
         if summary is not None:
             summary.append(summary_section('Workspaces', [f'"{workspace.name}" keeps its name: {exc}'], f'Workspace "{workspace.name}" keeps its name: {exc}'))
         return workspace
-    if active_workspace and active_workspace.id == renamed.id:
-        activate_workspace(renamed.id)
+    refresh_open_workspace(renamed.id)
     if summary is not None:
         summary.append(summary_section('Workspaces', [f'"{previous}" renamed "{renamed.name}"'], f'Workspace "{previous}" renamed "{renamed.name}".'))
     return renamed
@@ -15393,9 +15531,9 @@ def start_transfer_job(
     _cleanup_expired_export_packages()
     selected_workspace_ids = list(workspace_ids) if workspace_ids is not None else None
     if any(selected_target in WORKSPACE_ELEMENT_EXPORT_TARGETS for selected_target in targets):
-        if not active_workspace:
+        if not current_workspace():
             raise ValueError('Open a workspace before transferring workspace templates or fields.')
-        selected_workspace_ids = [active_workspace.id]
+        selected_workspace_ids = [current_workspace().id]
     elif any(selected_target.startswith('workspace:') for selected_target in targets):
         selected_workspace_ids = [
             selected_target.removeprefix('workspace:')
@@ -15512,9 +15650,9 @@ def start_transfer_request_job(
     destinations = list(dict.fromkeys(str(value) for value in destination_workspace_ids or () if str(value)))
     if any(selected_target in WORKSPACE_ELEMENT_EXPORT_TARGETS for selected_target in targets):
         if not destinations:
-            if not active_workspace:
+            if not current_workspace():
                 raise ValueError('Open the workspace to receive the workspace elements into first.')
-            destinations = [active_workspace.id]
+            destinations = [current_workspace().id]
         if any(workspace_registry.get(workspace_id) is None for workspace_id in destinations):
             raise ValueError('One or more destination workspaces no longer exist.')
     else:
@@ -15843,7 +15981,7 @@ def require_export_permission(user: SessionUser, target: str) -> None:
     if user.role == 'super-admin':
         return
     if target in {'auto-calculated-fields', 'ppt-templates', 'designs', 'mappings-reference-data', 'main-cities', 'scoring-configuration', 'query-builder-queries', 'reporting-jobs', 'nq-call-tracking', 'nq-calls-configuration', 'app-events', 'network-insights-favourites', 'bundle-report-template-favourites', 'scoring-favourite-scorings', 'scoring-report-templates', 'scoring-export-panels', 'scoring-excluded-calls', 'assistant-glossary'}:
-        if active_workspace and repository.user_has_workspace_access(user.username, active_workspace.id):
+        if current_workspace() and repository.user_has_workspace_access(user.username, current_workspace().id):
             return
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='Open a workspace you can access first.')
     if target.startswith('workspace:'):
@@ -15890,7 +16028,7 @@ def render_admin_template(
     if selected_catalogue and selected_catalogue.split(':', 1)[0] in {'nsa', 'sa'} and ':' in selected_catalogue \
             and not request.query_params.get('catalogue_id'):
         selected_catalogue = selected_catalogue.split(':', 1)[1]
-    report_catalogues = report_catalogue_options() if active_workspace else []
+    report_catalogues = report_catalogue_options() if current_workspace() else []
     workspace_catalogues = sorted((
         {
             **catalogue,
@@ -15903,7 +16041,7 @@ def render_admin_template(
         [serialize_dataset_row(dataset) for dataset in repository.list_datasets()],
         key=lambda dataset: int(dataset['id']),
         reverse=True,
-    ) if active_workspace else []
+    ) if current_workspace() else []
     add_workspace_vendor_capabilities(admin_datasets)
     ready_admin_datasets = [dataset for dataset in admin_datasets if dataset['is_ready']]
     main_city_dataset_ids = [
@@ -15915,8 +16053,8 @@ def render_admin_template(
         all_main_cities = repository.cdr_catalogue_values(main_city_dataset_ids)['cities']
     else:
         all_main_cities = []
-    selected_main_cities = repository.list_main_cities() if active_workspace else []
-    workspace_campaigns = workspace_campaign_values() if active_workspace else []
+    selected_main_cities = repository.list_main_cities() if current_workspace() else []
+    workspace_campaigns = workspace_campaign_values() if current_workspace() else []
     from src.modules.scoring.scoring_methodologies import campaign_quarters
     dataset_names = {
         int(dataset['id']): str(dataset['file_name'])
@@ -15937,6 +16075,7 @@ def render_admin_template(
     from src.modules.integration.store import TABLE_TITLES as INTEGRATION_TABLE_TITLES
     from src.modules.integration.tool_access import TABLE_TITLES as TOOL_ACCESS_TABLE_TITLES
     from src.modules.core.alarms import TABLE_TITLES as ALARM_TABLE_TITLES
+    from src.modules.core.workspace_context import TABLE_TITLES as OPEN_WORKSPACE_TABLE_TITLES
 
     friendly_tables = {
         WORKSPACE_REGISTRY_TABLE: 'Workspace Registry',
@@ -15998,9 +16137,10 @@ def render_admin_template(
         **INTEGRATION_TABLE_TITLES,
         **TOOL_ACCESS_TABLE_TITLES,
         **ALARM_TABLE_TITLES,
+        **OPEN_WORKSPACE_TABLE_TITLES,
     }
-    global_database_tables = (set(repository.list_global_database_tables()) - {'report_templates'}) if active_workspace else set()
-    for table_name in repository.list_database_tables() if active_workspace else []:
+    global_database_tables = (set(repository.list_global_database_tables()) - {'report_templates'}) if current_workspace() else set()
+    for table_name in repository.list_database_tables() if current_workspace() else []:
         dataset_match = re.fullmatch(r'dataset_rows_(\d+)', table_name)
         reporting_match = re.fullmatch(r'reporting_rows_(data|voice|speech)', table_name)
         if dataset_match:
@@ -16035,23 +16175,23 @@ def render_admin_template(
         {'value': 'config', 'label': 'Application Config', 'tag': 'Whole application database', 'tag_class': 'user-choice-tag-database'},
         {'value': 'users-access', 'label': 'Users & Access'},
         {'value': 'ticket-center', 'label': 'Ticket Center'},
-        {'value': 'designs', 'label': 'PPT Designs (from active workspace)', 'disabled': not active_workspace},
-        {'value': 'ppt-templates', 'label': 'PPT Templates (from active workspace)', 'disabled': not active_workspace},
-        {'value': 'main-cities', 'label': 'Main Cities (from active workspace)', 'disabled': not active_workspace},
-        {'value': 'mappings-reference-data', 'label': 'Mappings & Reference Data (from active workspace)', 'disabled': not active_workspace},
-        {'value': 'scoring-configuration', 'label': 'Scoring & GAP Analysis Methodologies (from active workspace)', 'disabled': not active_workspace},
-        {'value': 'auto-calculated-fields', 'label': 'Auto-calculated Fields (from active workspace)', 'disabled': not active_workspace},
-        {'value': 'query-builder-queries', 'label': 'Query Builder Queries (from active workspace)', 'disabled': not active_workspace},
-        {'value': 'network-insights-favourites', 'label': 'Network Insights Favourites (from active workspace)', 'disabled': not active_workspace},
-        {'value': 'bundle-report-template-favourites', 'label': 'Report Definitions (from active workspace)', 'disabled': not active_workspace},
-        {'value': 'scoring-favourite-scorings', 'label': 'Scoring & GAP Favourite Scorings (from active workspace)', 'disabled': not active_workspace},
-        {'value': 'scoring-report-templates', 'label': 'Scoring & GAP Report Templates (from active workspace)', 'disabled': not active_workspace},
-        {'value': 'scoring-export-panels', 'label': 'Scoring Export Panels (from active workspace)', 'disabled': not active_workspace},
-        {'value': 'scoring-excluded-calls', 'label': 'Scoring Excluded Calls (from active workspace)', 'disabled': not active_workspace},
-        {'value': 'nq-call-tracking', 'label': 'NQ Call Tracking (from active workspace)', 'disabled': not active_workspace},
-        {'value': 'nq-calls-configuration', 'label': 'NQ Calls Configuration (from active workspace)', 'disabled': not active_workspace},
-        {'value': 'app-events', 'label': 'App Events (from active workspace)', 'disabled': not active_workspace},
-        {'value': 'assistant-glossary', 'label': 'AI Assistant Glossary (from active workspace)', 'disabled': not active_workspace},
+        {'value': 'designs', 'label': 'PPT Designs (from active workspace)', 'disabled': not current_workspace()},
+        {'value': 'ppt-templates', 'label': 'PPT Templates (from active workspace)', 'disabled': not current_workspace()},
+        {'value': 'main-cities', 'label': 'Main Cities (from active workspace)', 'disabled': not current_workspace()},
+        {'value': 'mappings-reference-data', 'label': 'Mappings & Reference Data (from active workspace)', 'disabled': not current_workspace()},
+        {'value': 'scoring-configuration', 'label': 'Scoring & GAP Analysis Methodologies (from active workspace)', 'disabled': not current_workspace()},
+        {'value': 'auto-calculated-fields', 'label': 'Auto-calculated Fields (from active workspace)', 'disabled': not current_workspace()},
+        {'value': 'query-builder-queries', 'label': 'Query Builder Queries (from active workspace)', 'disabled': not current_workspace()},
+        {'value': 'network-insights-favourites', 'label': 'Network Insights Favourites (from active workspace)', 'disabled': not current_workspace()},
+        {'value': 'bundle-report-template-favourites', 'label': 'Report Definitions (from active workspace)', 'disabled': not current_workspace()},
+        {'value': 'scoring-favourite-scorings', 'label': 'Scoring & GAP Favourite Scorings (from active workspace)', 'disabled': not current_workspace()},
+        {'value': 'scoring-report-templates', 'label': 'Scoring & GAP Report Templates (from active workspace)', 'disabled': not current_workspace()},
+        {'value': 'scoring-export-panels', 'label': 'Scoring Export Panels (from active workspace)', 'disabled': not current_workspace()},
+        {'value': 'scoring-excluded-calls', 'label': 'Scoring Excluded Calls (from active workspace)', 'disabled': not current_workspace()},
+        {'value': 'nq-call-tracking', 'label': 'NQ Call Tracking (from active workspace)', 'disabled': not current_workspace()},
+        {'value': 'nq-calls-configuration', 'label': 'NQ Calls Configuration (from active workspace)', 'disabled': not current_workspace()},
+        {'value': 'app-events', 'label': 'App Events (from active workspace)', 'disabled': not current_workspace()},
+        {'value': 'assistant-glossary', 'label': 'AI Assistant Glossary (from active workspace)', 'disabled': not current_workspace()},
         {'value': 'full-environment', 'label': 'Full Environment (Application Config + PPT Designs + PPT Templates + Main Cities + Mappings & Reference Data + Scoring & GAP Analysis Methodologies + Auto-calculated Fields + Query Builder Queries + Network Insights Favourites + Report Definitions + Scoring & GAP Favourite Scorings + Scoring & GAP Report Templates + Scoring Export Panels + Scoring Excluded Calls + NQ Call Tracking + AI Assistant Glossary + Selected Workspaces)',
          'tag': 'Whole application and workspace databases', 'tag_class': 'user-choice-tag-database'},
         *[
@@ -16115,27 +16255,27 @@ def render_admin_template(
             'template_names': [str(catalogue['name']) for catalogue in report_catalogues],
             'workspace_catalogues': workspace_catalogues,
             'database_table_groups': database_table_groups,
-            'operator_mapping_groups': repository.list_operator_mapping_groups() if active_workspace else [],
+            'operator_mapping_groups': repository.list_operator_mapping_groups() if current_workspace() else [],
             # The NR Modes suggested for the labels from their NQ calls, never applied on their own.
-            'operator_nr_mode_suggestions': operator_nr_mode_suggestions() if active_workspace else {},
+            'operator_nr_mode_suggestions': operator_nr_mode_suggestions() if current_workspace() else {},
             # What is out of scope in the workspace, in every module and in the Non-Qualified Calls alone.
-            'operator_scope': operator_scope_summary() if active_workspace else None,
+            'operator_scope': operator_scope_summary() if current_workspace() else None,
             'operator_mapping_notice': request.query_params.get('operator_mapping_notice') or None,
             'cdr_type_options': cdr_type_options(),
             'country_options': country_options(),
-            'workspace_cdr_type': workspace_cdr_type(repository) if active_workspace else DEFAULT_CDR_TYPE,
+            'workspace_cdr_type': workspace_cdr_type(repository) if current_workspace() else DEFAULT_CDR_TYPE,
             'cdr_type_notice': request.query_params.get('cdr_type_notice') or None,
             'operator_mapping_error': request.query_params.get('operator_mapping_error') or None,
             'all_main_cities': all_main_cities,
             'selected_main_cities': selected_main_cities,
             'main_cities_notice': request.query_params.get('main_cities_notice') or None,
             'main_cities_error': request.query_params.get('main_cities_error') or None,
-            'scoring_export_panels': export_panel_catalogue(load_export_panels(repository)) if active_workspace else [],
+            'scoring_export_panels': export_panel_catalogue(load_export_panels(repository)) if current_workspace() else [],
             'scoring_export_modes': OPERATOR_MODES,
             'scoring_export_panels_notice': request.query_params.get('scoring_export_panels_notice') or None,
             'scoring_export_panels_error': request.query_params.get('scoring_export_panels_error') or None,
-            'vendor_mapping_groups': repository.list_vendor_mapping_groups() if active_workspace else [],
-            'mapping_assignments': mapping_assignment_rows() if active_workspace else {},
+            'vendor_mapping_groups': repository.list_vendor_mapping_groups() if current_workspace() else [],
+            'mapping_assignments': mapping_assignment_rows() if current_workspace() else {},
             'vendor_mapping_notice': request.query_params.get('vendor_mapping_notice') or None,
             'workspace_campaigns': workspace_campaigns,
             'methodology_campaign_quarters': campaign_quarters(workspace_campaigns),
@@ -16155,7 +16295,7 @@ def render_admin_template(
             'recurring_backup_status': recurring_backup_status(recurring_backup_settings()),
             'database_notice': database_notice,
             'backup_notice': backup_notice,
-            'catalogue_editor': catalogue_editor_payload(selected_catalogue) if active_workspace else None,
+            'catalogue_editor': catalogue_editor_payload(selected_catalogue) if current_workspace() else None,
             'catalogue_notice': request.query_params.get('catalogue_notice') or None,
             'catalogue_error': request.query_params.get('catalogue_error') or None,
             'export_options': export_options,
@@ -16281,7 +16421,7 @@ def classify_workspace_log_entry(log: dict[str, Any]) -> str:
 def build_app_logs(rows: Iterable[Any] | None = None) -> list[dict[str, Any]]:
     """Format the audit trail for the App Logs view: the newest APP_EVENTS_LIMIT events (every one is kept), or the
     ``rows`` given (the events added since the view was built)."""
-    if not active_workspace:
+    if not current_workspace():
         return []
     logs: list[dict[str, Any]] = []
     # The people by their first and last name, looked up once (an account without a name, or deleted since, has none).
@@ -16378,7 +16518,7 @@ def _signature_parts(signature: str) -> tuple[int, int, int, int] | None:
 def cached_app_logs() -> tuple[str, list[dict[str, Any]]]:
     """The App Events of the active workspace with their signature, built again only when they change: the events only
     added since are built alone and join the list in their place (an edit, deletion or import builds it all again)."""
-    if not active_workspace:
+    if not current_workspace():
         return '', []
     signature = repository.logs_signature()
     key = str(repository.db_path)
@@ -16964,7 +17104,7 @@ def login_page(request: Request) -> Response:
         return RedirectResponse(safe_next_url(request.query_params.get('next')) or landing_after_sign_in(signed_in),
                                 status_code=status.HTTP_303_SEE_OTHER)
     workspaces = workspace_registry.list()
-    selected_workspace_id = active_workspace.id if active_workspace else workspace_registry.most_recent().id
+    selected_workspace_id = current_workspace().id if current_workspace() else workspace_registry.most_recent().id
     return render_template(
         request, 'login.html',
         {
@@ -16974,7 +17114,7 @@ def login_page(request: Request) -> Response:
             'error_tone': 'warning',
             'default_access_accounts': build_default_access_accounts(),
             'workspaces': workspaces,
-            'active_workspace': active_workspace,
+            'active_workspace': current_workspace(),
             'selected_workspace_id': selected_workspace_id,
             'next_url': safe_next_url(request.query_params.get('next')),
             'reset_token': reset_token, 'reset_username': reset_user.username if reset_user else '',
@@ -17035,8 +17175,8 @@ def login(
             'login.html',
             {
                 'error': message, 'default_access_accounts': build_default_access_accounts(),
-                'workspaces': workspace_registry.list(), 'active_workspace': active_workspace, 'next_url': next_url,
-                'selected_workspace_id': active_workspace.id if active_workspace else workspace_registry.most_recent().id,
+                'workspaces': workspace_registry.list(), 'active_workspace': current_workspace(), 'next_url': next_url,
+                'selected_workspace_id': current_workspace().id if current_workspace() else workspace_registry.most_recent().id,
             },
             status_code=status_code,
         )
@@ -17071,11 +17211,11 @@ def login(
                 'error': 'You do not have access to that workspace.',
                 'error_tone': 'warning',
                 'default_access_accounts': build_default_access_accounts(),
-                'workspaces': workspace_registry.list(), 'active_workspace': active_workspace,
+                'workspaces': workspace_registry.list(), 'active_workspace': current_workspace(),
                 'selected_workspace_id': workspace_id, 'next_url': next_url,
             }, status_code=403)
         try:
-            activate_workspace(workspace_id)
+            activate_workspace(workspace_id, user=record.username)
         except (ValueError, sqlite3.OperationalError) as exc:
             repository.try_add_log(record.username, 'login', json.dumps({
                 'success': False, 'result': 'failed', 'reason': 'workspace_activation_failed',
@@ -17087,7 +17227,7 @@ def login(
                     'The selected Workspace database is busy. Please try signing in again in a moment.'
                     if database_busy else str(exc)
                 ), 'default_access_accounts': build_default_access_accounts(),
-                'workspaces': workspace_registry.list(), 'active_workspace': active_workspace,
+                'workspaces': workspace_registry.list(), 'active_workspace': current_workspace(),
                 'selected_workspace_id': workspace_id, 'next_url': next_url,
             }, status_code=503 if database_busy else 400)
 
@@ -17102,8 +17242,8 @@ def login(
         pass
     repository.try_add_log(record.username, 'login', json.dumps({
         'success': True, 'result': 'successful', 'role': record.role,
-        'workspace_id': active_workspace.id if active_workspace else '',
-        'workspace': active_workspace.name if active_workspace else '',
+        'workspace_id': current_workspace().id if current_workspace() else '',
+        'workspace': current_workspace().name if current_workspace() else '',
     }))
     return response
 
@@ -18062,7 +18202,7 @@ def workspace_table_status(workspace: Workspace, lifecycle_jobs: list[dict[str, 
         status_key = 'error'
     elif not workspace_store.exists(workspace.database_path):
         status_key = 'unavailable'
-    elif active_workspace and active_workspace.id == workspace.id:
+    elif current_workspace() and current_workspace().id == workspace.id:
         status_key = 'active'
     else:
         status_key = 'ready'
@@ -18091,7 +18231,7 @@ def workspace(
         item.id: workspace_table_status(item, workspace_lifecycle_jobs) for item in workspaces
     }
     # (A user the open workspace was not given to sees the page as with none open: the workspaces to open.)
-    if not active_workspace or not workspace_access.get(active_workspace.id, user.role == 'super-admin'):
+    if not current_workspace() or not workspace_access.get(current_workspace().id, user.role == 'super-admin'):
         return render_template(
             request,
             'workspace.html',
@@ -18122,7 +18262,7 @@ def workspace(
          'multi_network': repository.resolve_dataset_row_column_name(int(dataset['id']), 'Network') is not None}
         for dataset in ready_datasets if dataset.get('dataset_kind') == 'network_inventory'
     ]
-    mapping_snapshots = {item['dataset_id']: item for item in list_mapping_snapshots(repository)} if active_workspace else {}
+    mapping_snapshots = {item['dataset_id']: item for item in list_mapping_snapshots(repository)} if current_workspace() else {}
     multivendor_mapping_datasets = [
         {**dataset, 'mapping_technologies': mapping_snapshots.get(int(dataset['id']), {}).get('technologies', {})}
         for dataset in ready_datasets if dataset.get('dataset_kind') == MULTIVENDOR_MAPPING_KIND
@@ -18149,7 +18289,7 @@ def workspace(
     mappable_region_cdr_datasets = []
     clearable_region_cdr_datasets = []
     calculated_dimensions = calculated_dimensions_json(load_workspace_calculated_dimensions())
-    combined_tables = workspace_combined_tables(workspace_id=active_workspace.id)
+    combined_tables = workspace_combined_tables(workspace_id=current_workspace().id)
 
     return render_template(
         request,
@@ -18173,7 +18313,7 @@ def workspace(
             'multivendor_mapping_datasets': multivendor_mapping_datasets,
             'ca_appendix_matches': ca_appendix_matches(),
             'tma_logs_matches': tma_logs_matches(),
-            'tma_logs_settings': tma_logs.settings(repository) if active_workspace else {},
+            'tma_logs_settings': tma_logs.settings(repository) if current_workspace() else {},
             'smart_orchestrator_connections': smart_orchestrator_connection_choices(),
             'vendor_source_operators': vendor_source_operators(
                 vodafone_mapping_datasets, three_mapping_datasets, network_inventory_datasets, vendor_polygon_datasets,
@@ -18196,7 +18336,7 @@ def workspace(
             'workspace_cdr_types': workspace_cdr_types(workspace_registry.list()),
             'workspace_countries': workspace_countries(workspace_registry.list()),
             'workspace_groups': repository.list_workspace_groups(),
-            'active_workspace': active_workspace,
+            'active_workspace': current_workspace(),
             'workspace_notice': request.query_params.get('workspace_notice'),
             'workspace_warning': request.query_params.get('workspace_warning'),
             'workspace_error': request.query_params.get('workspace_error'),
@@ -18211,8 +18351,8 @@ def workspace_sizes_status(user: SessionUser = Depends(current_user)) -> JSONRes
     access = workspace_access_map(user, workspaces)
     visible = [item for item in workspaces if access.get(item.id, False)]
     return JSONResponse({
-        'active_workspace_id': active_workspace.id if active_workspace else None,
-        'active_workspace_name': active_workspace.name if active_workspace else 'None',
+        'active_workspace_id': current_workspace().id if current_workspace() else None,
+        'active_workspace_name': current_workspace().name if current_workspace() else 'None',
         'sizes': {item.id: format_workspace_size(workspace_disk_usage(item)) for item in visible},
         'cache_sizes': {item.id: format_workspace_size(workspace_cache_disk_usage(item)) for item in visible},
     })
@@ -18222,15 +18362,15 @@ def workspace_sizes_status(user: SessionUser = Depends(current_user)) -> JSONRes
 def recreate_combined_cdr(
     kind: str, user: SessionUser = Depends(workspace_editor_user),
 ) -> JSONResponse:
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=400, detail='Open a workspace before recreating combined tables.')
     normalized_kind = str(kind).casefold()
     if normalized_kind not in CDR_DATASET_KINDS:
         raise HTTPException(status_code=404, detail='Unknown combined CDR table.')
-    require_workspace_access(user, active_workspace.id)
-    job = start_combined_cdr_recreation_job(active_workspace, normalized_kind, user.username)
+    require_workspace_access(user, current_workspace().id)
+    job = start_combined_cdr_recreation_job(current_workspace(), normalized_kind, user.username)
     repository.try_add_log(user.username, 'recreate_combined_cdr_table', json.dumps({
-        'workspace': active_workspace.id, 'kind': normalized_kind, 'materialization_job': job['id'],
+        'workspace': current_workspace().id, 'kind': normalized_kind, 'materialization_job': job['id'],
         'restarted_job_ids': job.get('restarted_job_ids', []),
     }))
     restarting = bool(job.get('restarted_job_ids'))
@@ -18251,9 +18391,9 @@ def recreate_combined_cdr(
 def combined_cdr_integrity_status(
     kind: str, user: SessionUser = Depends(current_user),
 ) -> JSONResponse:
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=400, detail='Open a workspace before checking combined tables.')
-    require_workspace_access(user, active_workspace.id)
+    require_workspace_access(user, current_workspace().id)
     try:
         return JSONResponse(combined_cdr_integrity(kind))
     except ValueError as exc:
@@ -18669,10 +18809,10 @@ BACKGROUND_TASK_PROVIDERS.append(_map_area_fill_tasks)
 
 def _place_tests_when_idle() -> None:
     """Place the tests of the active workspace's CDRs not placed with its current Map Areas."""
-    if not active_workspace or APP_SHUTTING_DOWN.is_set():
+    if not current_workspace() or APP_SHUTTING_DOWN.is_set():
         return
     from src.modules.network.map_area_columns import stale_datasets
-    task_repository = Repository(active_workspace.database_path, global_db_path=repository.global_db_path,
+    task_repository = Repository(current_workspace().database_path, global_db_path=repository.global_db_path,
                                  workspace_registry_db_path=workspace_registry.registry_path)
     if stale_datasets(task_repository):
         queue_map_area_fill(task_repository)
@@ -18709,9 +18849,9 @@ BACKGROUND_TASK_PROVIDERS.append(_so_fields_fill_tasks)
 def _fill_tma_fields_when_idle() -> None:
     """Write the TMA fields of the active workspace's CDRs whose fields are not those of its TMA Logs (a CDR processed
     again, or copied after it was processed, included)."""
-    if not active_workspace or APP_SHUTTING_DOWN.is_set():
+    if not current_workspace() or APP_SHUTTING_DOWN.is_set():
         return
-    task_repository = Repository(active_workspace.database_path, global_db_path=repository.global_db_path,
+    task_repository = Repository(current_workspace().database_path, global_db_path=repository.global_db_path,
                                  workspace_registry_db_path=workspace_registry.registry_path)
     if tma_logs.stale_datasets(task_repository):
         queue_tma_logs_fill(task_repository)
@@ -18723,9 +18863,9 @@ register_idle_task(_fill_tma_fields_when_idle, MAP_AREA_FILL_IDLE_SECONDS)
 def _fill_so_fields_when_idle() -> None:
     """Write the Smart Orchestrator fields of the active workspace's Data CDRs whose fields are not those of its Smart
     Orchestrator Logs (a CDR processed again, or copied after it was enriched, included)."""
-    if not active_workspace or APP_SHUTTING_DOWN.is_set():
+    if not current_workspace() or APP_SHUTTING_DOWN.is_set():
         return
-    task_repository = Repository(active_workspace.database_path, global_db_path=repository.global_db_path,
+    task_repository = Repository(current_workspace().database_path, global_db_path=repository.global_db_path,
                                  workspace_registry_db_path=workspace_registry.registry_path)
     if so_fields.stale_datasets(task_repository):
         queue_so_fields_fill(task_repository)
@@ -18737,10 +18877,10 @@ register_idle_task(_fill_so_fields_when_idle, MAP_AREA_FILL_IDLE_SECONDS)
 def _fill_ca_fields_when_idle() -> None:
     """Write the CA Appendix fields of the active workspace's CDRs whose fields are not those of its CA Appendices
     (a CDR processed again, or copied after it was processed, included)."""
-    if not active_workspace or APP_SHUTTING_DOWN.is_set():
+    if not current_workspace() or APP_SHUTTING_DOWN.is_set():
         return
     from src.modules.cdr.ca_appendix import stale_datasets
-    task_repository = Repository(active_workspace.database_path, global_db_path=repository.global_db_path,
+    task_repository = Repository(current_workspace().database_path, global_db_path=repository.global_db_path,
                                  workspace_registry_db_path=workspace_registry.registry_path)
     if stale_datasets(task_repository):
         queue_ca_appendix_fill(task_repository)
@@ -18751,9 +18891,9 @@ register_idle_task(_fill_ca_fields_when_idle, MAP_AREA_FILL_IDLE_SECONDS)
 
 def _fill_cdr_facets_when_idle() -> None:
     """Read the cascading filter values of the active workspace's CDRs that do not have them (see ``cdr_facets``)."""
-    if not active_workspace or APP_SHUTTING_DOWN.is_set():
+    if not current_workspace() or APP_SHUTTING_DOWN.is_set():
         return
-    fill_missing_facets(Repository(active_workspace.database_path, global_db_path=repository.global_db_path,
+    fill_missing_facets(Repository(current_workspace().database_path, global_db_path=repository.global_db_path,
                                    workspace_registry_db_path=workspace_registry.registry_path), max_seconds=20)
 
 
@@ -18762,11 +18902,11 @@ register_idle_task(_fill_cdr_facets_when_idle, MAP_AREA_FILL_IDLE_SECONDS)
 
 def _read_local_coverage_when_idle(max_seconds: float = 20) -> None:
     """Read what the active workspace's Final CDRs cover (see ``flex_detection``) for those not read yet."""
-    if not active_workspace or APP_SHUTTING_DOWN.is_set():
+    if not current_workspace() or APP_SHUTTING_DOWN.is_set():
         return
     from src.modules.cdr.flex_detection import final_cdrs_to_read, local_facts
 
-    task_repository = Repository(active_workspace.database_path, global_db_path=repository.global_db_path,
+    task_repository = Repository(current_workspace().database_path, global_db_path=repository.global_db_path,
                                  workspace_registry_db_path=workspace_registry.registry_path)
     started = monotonic()
     for dataset in final_cdrs_to_read(task_repository):
@@ -19015,7 +19155,7 @@ def background_tasks_payload(user: SessionUser) -> dict[str, Any]:
             grouped[workspace.id] = {
                 'workspace_id': workspace.id,
                 'workspace_name': workspace.name,
-                'is_active': bool(active_workspace and active_workspace.id == workspace.id),
+                'is_active': bool(current_workspace() and current_workspace().id == workspace.id),
                 'tasks': workspace_tasks,
             }
 
@@ -19035,7 +19175,7 @@ def background_tasks_payload(user: SessionUser) -> dict[str, Any]:
         grouped[workspace_id] = {
             'workspace_id': workspace_id,
             'workspace_name': str(job.get('workspace_name') or 'Workspace'),
-            'is_active': bool(active_workspace and active_workspace.id == workspace_id),
+            'is_active': bool(current_workspace() and current_workspace().id == workspace_id),
             'tasks': [{
                 'id': f'workspace-{job.get("operation")}:{job.get("id")}',
                 'label': 'Clearing workspace cache' if clearing_cache else 'Deleting workspace',
@@ -19066,7 +19206,7 @@ def background_tasks_payload(user: SessionUser) -> dict[str, Any]:
         group = grouped.setdefault(workspace_id, {
             'workspace_id': workspace_id,
             'workspace_name': str(job.get('workspace_name') or workspace_names.get(workspace_id) or 'Workspace'),
-            'is_active': bool(active_workspace and active_workspace.id == workspace_id),
+            'is_active': bool(current_workspace() and current_workspace().id == workspace_id),
             'tasks': [],
         })
         job_task_id = f'auto-fields:{job.get("id")}'
@@ -19112,14 +19252,14 @@ def background_tasks_payload(user: SessionUser) -> dict[str, Any]:
             group = grouped.setdefault(workspace_id, {
                 'workspace_id': workspace_id,
                 'workspace_name': workspace_names.get(workspace_id, 'Workspace'),
-                'is_active': bool(active_workspace and active_workspace.id == workspace_id),
+                'is_active': bool(current_workspace() and current_workspace().id == workspace_id),
                 'tasks': [],
             })
         group['tasks'].append(task)
 
     groups = sorted(grouped.values(), key=lambda group: (not group['is_active'], str(group['workspace_name']).casefold()))
     return {
-        'active_workspace_id': active_workspace.id if active_workspace else None,
+        'active_workspace_id': current_workspace().id if current_workspace() else None,
         'groups': groups,
     }
 
@@ -19293,8 +19433,8 @@ def stop_background_task(
         task_repository.try_add_log(user.username, 'stop_background_task', json.dumps({'task_id': task_id}))
     elif prefix == 'workspace-delete':
         # The workspace being removed loses its own events: the stop is written to the open one, or to the application.
-        if active_workspace and active_workspace.id != workspace_id:
-            add_workspace_audit_log(active_workspace, user.username, 'stop_background_task', {'task_id': task_id})
+        if current_workspace() and current_workspace().id != workspace_id:
+            add_workspace_audit_log(current_workspace(), user.username, 'stop_background_task', {'task_id': task_id})
         else:
             repository.try_add_log(user.username, 'stop_background_task', json.dumps({'task_id': task_id}))
     return JSONResponse({'stopping': task_id})
@@ -19560,7 +19700,7 @@ def select_workspace(
     if user.role != 'super-admin' and not repository.user_has_workspace_access(user.username, workspace_id):
         return RedirectResponse(f'{target}?workspace_error=You+do+not+have+access+to+that+workspace.', status_code=status.HTTP_303_SEE_OTHER)
     try:
-        workspace = activate_workspace(workspace_id)
+        workspace = activate_workspace(workspace_id, user=user.username)
     except Exception as exc:
         return RedirectResponse(
             f'{target}?{urlencode({"workspace_error": f"Unable to open the selected workspace: {exc}"})}',
@@ -19574,12 +19714,12 @@ def select_workspace(
 
 @app.post('/workspace/close')
 def close_workspace(workspace_id: str = Form(...), user: SessionUser = Depends(current_user)) -> Response:
-    if not active_workspace or active_workspace.id != workspace_id:
+    if not current_workspace() or current_workspace().id != workspace_id:
         return RedirectResponse('/workspace?workspace_warning=Only+the+open+workspace+can+be+closed.', status_code=status.HTTP_303_SEE_OTHER)
     repository.try_add_log(user.username, 'close_workspace', json.dumps({
-        'workspace': active_workspace.id, 'name': active_workspace.name,
+        'workspace': current_workspace().id, 'name': current_workspace().name,
     }))
-    close_active_workspace()
+    close_active_workspace(user=user.username)
     return RedirectResponse('/workspace?workspace_notice=Workspace+closed.', status_code=status.HTTP_303_SEE_OTHER)
 
 
@@ -19607,7 +19747,7 @@ def create_workspace(
                 )
         if user.role == 'super-admin':
             repository.set_workspace_groups_of_workspace(workspace.id, workspace_group_ids)
-        activate_workspace(workspace.id)
+        activate_workspace(workspace.id, user=user.username)
         set_workspace_cdr_type(repository, cdr_type)
         # The Operator Maps of its country; without a country the workspace has none.
         _country, operators_added = set_workspace_country(repository, country)
@@ -19629,8 +19769,7 @@ def rename_workspace(workspace_id: str = Form(...), name: str = Form(...), user:
     require_workspace_access(user, workspace_id)
     try:
         workspace = workspace_registry.rename(workspace_id, name)
-        if active_workspace and active_workspace.id == workspace.id:
-            activate_workspace(workspace.id)
+        refresh_open_workspace(workspace.id)
     except ValueError as exc:
         return RedirectResponse(f'/workspace?{urlencode({"workspace_error": str(exc)})}', status_code=status.HTTP_303_SEE_OTHER)
     add_workspace_audit_log(workspace, user.username, 'rename_workspace', {
@@ -19676,8 +19815,7 @@ def save_workspace(
                 workspace.database_path, global_db_path=repository.global_db_path,
                 workspace_registry_db_path=workspace_registry.registry_path,
             ), country)
-        if active_workspace and active_workspace.id == workspace.id:
-            activate_workspace(workspace.id)
+        refresh_open_workspace(workspace.id)
     except ValueError as exc:
         if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
             return JSONResponse({'detail': str(exc)}, status_code=400)
@@ -19812,7 +19950,7 @@ def delete_workspace(
     if registered_workspace is None:
         return RedirectResponse('/workspace?workspace_error=Workspace+not+found.', status_code=status.HTTP_303_SEE_OTHER)
     require_workspace_access(user, workspace_id)
-    if active_workspace and active_workspace.id == workspace_id:
+    if current_workspace() and current_workspace().id == workspace_id:
         return RedirectResponse('/workspace?workspace_warning=Close+the+workspace+before+removing+it.', status_code=status.HTTP_303_SEE_OTHER)
     try:
         workspace_root = workspace_registry._managed_workspace_root(registered_workspace)
@@ -19820,6 +19958,17 @@ def delete_workspace(
         repository.remove_workspace_access(workspace_id)
     except ValueError as exc:
         return RedirectResponse(f'/workspace?{urlencode({"workspace_error": str(exc)})}', status_code=status.HTTP_303_SEE_OTHER)
+    # The users that had it open work on the workspace of the server again; the server opens another one if it was its.
+    _REGISTRY_WORKSPACES.pop(workspace_id, None)
+    workspace_context.drop_workspace(repository, workspace_id)
+    process_notices.announce(WORKSPACES_CHANGED)
+    server = workspace_context.server_workspace()
+    if server is not None and server.id == workspace_id:
+        remaining = [item for item in workspace_registry.list() if item.id != workspace_id]
+        if remaining:
+            activate_workspace(max(remaining, key=lambda item: str(getattr(item, 'last_opened_at', '') or '')).id)
+        else:
+            close_active_workspace()
     # The folder is named after the workspace: it moves to the trash at once, so a new workspace with the
     # same name never has its files removed by this deletion.
     removed_root = workspace_root
@@ -19879,9 +20028,9 @@ def delete_workspace(
 
     submit_background_task(run_deletion)
     deletion = {'workspace': workspace_id, 'name': registered_workspace.name, 'delete_files': delete_workspace_files}
-    if active_workspace:
+    if current_workspace():
         # The removed workspace loses its own events: the deletion is written to the open one.
-        add_workspace_audit_log(active_workspace, user.username, 'delete_workspace', deletion)
+        add_workspace_audit_log(current_workspace(), user.username, 'delete_workspace', deletion)
     else:
         # (With no workspace open, to the events of the application.)
         repository.try_add_log(user.username, 'delete_workspace', json.dumps(deletion, ensure_ascii=False))
@@ -19914,7 +20063,7 @@ def delete_workspace_cache(
     clear_design_caches = getattr(sys.modules[__name__], 'ppt_design_clear_workspace_caches', None)
     if callable(clear_design_caches):
         clear_design_caches(workspace.database_path)
-    if active_workspace and active_workspace.id == workspace_id:
+    if current_workspace() and current_workspace().id == workspace_id:
         ANALYSIS_CACHE.clear()
         PREPARED_ANALYSIS_FRAME_CACHE.clear()
         DATAFRAME_CACHE.clear()
@@ -20509,16 +20658,16 @@ def iter_dataset_csv(task_repository: Repository, dataset: dict[str, Any], sourc
 def export_dataset_csv(dataset_id: int, source_sheet: str | None = Query(default=None),
                        user: SessionUser = Depends(current_user)) -> Response:
     """Every row and column of a dataset (the file chosen, for Smart Orchestrator Exports), as CSV, sent as it is read."""
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=400, detail='Open a workspace first')
-    require_workspace_access(user, active_workspace.id)
+    require_workspace_access(user, current_workspace().id)
     dataset_row = repository.get_dataset(dataset_id)
     if not dataset_row:
         raise HTTPException(status_code=404, detail='Dataset not found')
     dataset = serialize_dataset_row(dataset_row)
     if not dataset['is_ready']:
         raise HTTPException(status_code=400, detail='Only processed datasets can be exported.')
-    task_repository = Repository(active_workspace.database_path, global_db_path=repository.global_db_path,
+    task_repository = Repository(current_workspace().database_path, global_db_path=repository.global_db_path,
                                  workspace_registry_db_path=workspace_registry.registry_path)
     sheet = (source_sheet if (so_exports.is_kind(dataset['dataset_kind']) or tma_logs.is_kind(dataset['dataset_kind']))
              and source_sheet else '')
@@ -21036,7 +21185,7 @@ def app_logs_data(
     repeated for several values; ``exclude`` names the filters whose values are left out). A refresh that sends the
     signature it knows gets ``unchanged`` while no event changed."""
     execution_logs = execution_log_entries()
-    if known and active_workspace and known == repository.logs_signature():
+    if known and current_workspace() and known == repository.logs_signature():
         return JSONResponse({'unchanged': True, 'signature': known, 'execution_logs': execution_logs})
     filters = {name: request.query_params.getlist(name) for name in APP_EVENT_FILTER_FIELDS}
     excluded = [name for name in request.query_params.getlist('exclude') if name in APP_EVENT_FILTER_FIELDS]
@@ -21052,7 +21201,7 @@ _app_events_signature_lock = Lock()
 
 def shared_logs_signature() -> str:
     """The signature of the App Events of the active workspace, shared by every open App Logs page."""
-    workspace_id = active_workspace.id if active_workspace else None
+    workspace_id = current_workspace().id if current_workspace() else None
     with _app_events_signature_lock:
         kept = _app_events_signature
         if kept['workspace'] == workspace_id and monotonic() - kept['at'] < APP_EVENTS_SIGNATURE_SECONDS:
@@ -21102,7 +21251,7 @@ def datasets_analysis(
     input_kind: str | None = Query(default=None),
     user: SessionUser = Depends(current_user),
 ) -> HTMLResponse:
-    if not active_workspace:
+    if not current_workspace():
         return RedirectResponse('/workspace?workspace_warning=Open+a+workspace+before+using+Datasets+Analysis.', status_code=status.HTTP_303_SEE_OTHER)
     # The Adaptive Filters are shared by every user of the workspace and restored in every session.
     saved_selection = datasets_analysis_saved_selection()
@@ -21145,7 +21294,7 @@ def datasets_analysis(
         'datasets_analysis.html',
         {
             **datasets_analysis_view_context(request, selected_dataset, filter_options),
-            'summary_datasets': dataset_summary_candidates() if active_workspace else [],
+            'summary_datasets': dataset_summary_candidates() if current_workspace() else [],
             'user': user,
             'datasets': datasets,
             'ready_datasets': ready_datasets,
@@ -21162,7 +21311,7 @@ def datasets_analysis(
             'restored_address': restored_address,
             # The colour theme of the charts and tables of the page and of the PowerPoint and Word exports.
             'cdr_analysis_themes': themes_payload()['themes'],
-            'cdr_analysis_theme': load_user_theme(repository, user.username, CDR_ANALYSIS_THEME_MODULE) if active_workspace else None,
+            'cdr_analysis_theme': load_user_theme(repository, user.username, CDR_ANALYSIS_THEME_MODULE) if current_workspace() else None,
             'cdr_analysis_chart_tokens': {key: cdr_analysis_chart_tokens(theme) for key, theme in SCORING_THEMES.items()},
         },
     )
@@ -21196,7 +21345,7 @@ def datasets_analysis_metrics(
     user: SessionUser = Depends(current_user),
 ) -> HTMLResponse:
     """Render the metric panels (and the Processed Metrics table) the CDR Analysis page left pending."""
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=400, detail='Open a workspace before using CDR Analysis.')
     _datasets, _ready, _options, selected_dataset = build_dataset_view_state(dataset_id, input_kind, CDR_DATASET_KINDS)
     selected_dataset = enrich_selected_dataset_for_analysis(refresh_selected_dataset_if_stale(selected_dataset))
@@ -21416,6 +21565,9 @@ def listen_to_other_processes() -> None:
     from src.modules.mapping.campaign_maps import listen_to_campaign_map_changes
     listen_to_workspace_writes()
     listen_to_campaign_map_changes()
+    # (What each user has open, and the workspaces renamed or removed, as another process changed them.)
+    workspace_context.listen()
+    process_notices.on(WORKSPACES_CHANGED, lambda _notice: _REGISTRY_WORKSPACES.clear())
     for kind in (CDR_FRAMES_CHANGED, process_notices.RECONNECTED):
         process_notices.on(kind, _heard_cdr_frames_change)
     process_notices.start()
@@ -21455,12 +21607,12 @@ def _clear_chart_preview_caches() -> None:
     # models so the current PPT Design token remains usable and repaints with
     # the newly saved Operator/Vendor order.
     invalidate_design_models = globals().get('ppt_design_invalidate_chart_models')
-    if active_workspace and callable(invalidate_design_models):
-        invalidate_design_models(active_workspace.database_path)
+    if current_workspace() and callable(invalidate_design_models):
+        invalidate_design_models(current_workspace().database_path)
 
 
 def _chart_preview_cache_key(scope: str, material: dict[str, Any]) -> str:
-    workspace = str(active_workspace.database_path.resolve()) if active_workspace else ''
+    workspace = str(current_workspace().database_path.resolve()) if current_workspace() else ''
     encoded = json.dumps({'scope': scope, 'workspace': workspace, **material}, sort_keys=True, default=str)
     return hashlib.sha256(encoded.encode('utf-8')).hexdigest()
 
@@ -22418,12 +22570,12 @@ def _chart_builder_read_ahead(dataset_ids: Iterable[int]) -> None:
                     _chart_builder_dataset_columns(int(item['id']), _chart_builder_version(item), [column])
         except Exception:  # noqa: BLE001 - reading ahead never gets in the way of the page: the chart reads them itself
             pass
-    Thread(target=read, name='chart-builder-read-ahead', daemon=True).start()
+    Thread(target=workspace_context.bind(read), name='chart-builder-read-ahead', daemon=True).start()
 
 
 @app.get('/chart-builder', response_class=HTMLResponse)
 def chart_builder(request: Request, user: SessionUser = Depends(current_user)) -> HTMLResponse:
-    if not active_workspace:
+    if not current_workspace():
         return RedirectResponse('/workspace?workspace_warning=Open+a+workspace+before+using+Chart+Builder.', status_code=status.HTTP_303_SEE_OTHER)
     datasets = []
     for row in repository.list_datasets():
@@ -22447,7 +22599,7 @@ def _query_builder_datasets(dataset_ids: Iterable[object]) -> list[dict[str, Any
 
 @app.get('/query-builder', response_class=HTMLResponse)
 def query_builder(request: Request, user: SessionUser = Depends(current_user)) -> HTMLResponse:
-    if not active_workspace:
+    if not current_workspace():
         return RedirectResponse('/workspace?workspace_warning=Open+a+workspace+before+using+Query+Builder.', status_code=status.HTTP_303_SEE_OTHER)
     ready = [dict(row) for row in repository.list_datasets()
              if row['status'] == 'ready' and row['dataset_kind'] in {'data', 'voice', 'speech'}]
@@ -22557,7 +22709,7 @@ def _run_query_builder_job(
 
 @app.post('/api/query-builder/run')
 async def run_query_builder(request: Request, user: SessionUser = Depends(current_user)) -> JSONResponse:
-    workspace = active_workspace
+    workspace = current_workspace()
     if not workspace:
         raise HTTPException(status_code=400, detail='Open a workspace before running Query Builder.')
     payload = await json_object(request)
@@ -22619,7 +22771,7 @@ def query_builder_run_status(execution_id: str, user: SessionUser = Depends(curr
     with QUERY_BUILDER_EXECUTIONS_LOCK:
         _prune_query_builder_jobs()
         job = QUERY_BUILDER_JOBS.get(execution_id)
-        if not job or job['session_marker'] != user.session_marker or not active_workspace or job['workspace_id'] != active_workspace.id:
+        if not job or job['session_marker'] != user.session_marker or not current_workspace() or job['workspace_id'] != current_workspace().id:
             raise HTTPException(status_code=404, detail='Query execution not found.')
         payload = {'status': job['status']}
         if job['status'] == 'completed':
@@ -22631,7 +22783,7 @@ def query_builder_run_status(execution_id: str, user: SessionUser = Depends(curr
 
 @app.post('/api/query-builder/filter-values')
 async def query_builder_filter_values(request: Request, user: SessionUser = Depends(current_user)) -> JSONResponse:
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=400, detail='Open a workspace before filtering Query Builder results.')
     payload = await json_object(request)
     datasets, query_sql = _query_builder_payload(payload)
@@ -22641,7 +22793,7 @@ async def query_builder_filter_values(request: Request, user: SessionUser = Depe
     try:
         values, truncated = await run_in_threadpool(
             query_column_values,
-            active_workspace.database_path,
+            current_workspace().database_path,
             datasets,
             query_sql,
             column_index,
@@ -22660,8 +22812,8 @@ def cancel_query_builder_run(execution_id: str, user: SessionUser = Depends(curr
         job = QUERY_BUILDER_JOBS.get(execution_id)
         if job and (
             job['session_marker'] != user.session_marker
-            or not active_workspace
-            or job['workspace_id'] != active_workspace.id
+            or not current_workspace()
+            or job['workspace_id'] != current_workspace().id
         ):
             raise HTTPException(status_code=404, detail='Query execution is no longer active.')
         if not cancellation:
@@ -22673,7 +22825,7 @@ def cancel_query_builder_run(execution_id: str, user: SessionUser = Depends(curr
 
 @app.post('/api/query-builder/save')
 async def save_query_builder(request: Request, user: SessionUser = Depends(workspace_editor_user)) -> JSONResponse:
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=400, detail='Open a workspace before saving a query.')
     payload = await json_object(request)
     datasets, query_sql = _query_builder_payload(payload)
@@ -22681,7 +22833,7 @@ async def save_query_builder(request: Request, user: SessionUser = Depends(works
     if not name:
         raise HTTPException(status_code=400, detail='Enter a name before saving the query.')
     try:
-        validate_query(active_workspace.database_path, datasets, query_sql)
+        validate_query(current_workspace().database_path, datasets, query_sql)
         repository.save_query_builder_query(name, str(payload.get('description') or '').strip(), query_sql, [item['id'] for item in datasets], user.username)
     except (ValueError, sqlite3.Error) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -22691,7 +22843,7 @@ async def save_query_builder(request: Request, user: SessionUser = Depends(works
 
 @app.post('/api/query-builder/saved/{query_id}')
 async def update_saved_query_builder_query(query_id: int, request: Request, user: SessionUser = Depends(workspace_editor_user)) -> JSONResponse:
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=400, detail='Open a workspace before editing a saved query.')
     payload = await json_object(request)
     existing = repository.get_query_builder_query(query_id)
@@ -22703,7 +22855,7 @@ async def update_saved_query_builder_query(query_id: int, request: Request, user
         raise HTTPException(status_code=400, detail='Enter a name before saving the query.')
     query_sql = str(existing['query_sql'])
     try:
-        validate_query(active_workspace.database_path, datasets, query_sql)
+        validate_query(current_workspace().database_path, datasets, query_sql)
         if not repository.update_query_builder_query(
             query_id, name, str(payload.get('description') or '').strip(), query_sql,
             [item['id'] for item in datasets], user.username,
@@ -22719,7 +22871,7 @@ async def update_saved_query_builder_query(query_id: int, request: Request, user
 
 @app.delete('/api/query-builder/saved/{query_id}')
 def delete_saved_query_builder_query(query_id: int, user: SessionUser = Depends(workspace_editor_user)) -> JSONResponse:
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=400, detail='Open a workspace before deleting a saved query.')
     if not repository.delete_query_builder_query(query_id):
         raise HTTPException(status_code=404, detail='Saved query not found.')
@@ -22729,13 +22881,13 @@ def delete_saved_query_builder_query(query_id: int, user: SessionUser = Depends(
 
 @app.post('/api/query-builder/export')
 async def export_query_builder(request: Request, user: SessionUser = Depends(current_user)) -> StreamingResponse:
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=400, detail='Open a workspace before exporting Query Builder results.')
     payload = await json_object(request)
     datasets, query_sql = _query_builder_payload(payload)
     column_filters = payload.get('column_filters')
     try:
-        await run_in_threadpool(execute_query, active_workspace.database_path, datasets, query_sql, 1, None, 0, False, column_filters)
+        await run_in_threadpool(execute_query, current_workspace().database_path, datasets, query_sql, 1, None, 0, False, column_filters)
     except (ValueError, sqlite3.Error) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     dataset_ids = [item['id'] for item in datasets]
@@ -22744,7 +22896,7 @@ async def export_query_builder(request: Request, user: SessionUser = Depends(cur
             'dataset_ids': dataset_ids, 'rows': row_count, 'truncated': False,
         }))
     return StreamingResponse(iter_query_csv(
-        active_workspace.database_path, datasets, query_sql, on_complete=log_export, column_filters=column_filters,
+        current_workspace().database_path, datasets, query_sql, on_complete=log_export, column_filters=column_filters,
     ), media_type='text/csv', headers={
         'Content-Disposition': 'attachment; filename="query-builder-results.csv"',
     })
@@ -22752,7 +22904,7 @@ async def export_query_builder(request: Request, user: SessionUser = Depends(cur
 
 @app.get('/api/query-builder/saved/{query_id}/export')
 def export_saved_query_builder_query(query_id: int, user: SessionUser = Depends(current_user)) -> Response:
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=400, detail='Open a workspace before exporting a saved query.')
     query = repository.get_query_builder_query(query_id)
     if not query:
@@ -22914,11 +23066,11 @@ class ScoringSelectionRequest(BaseModel):
 
 
 def scoring_repository(user: SessionUser) -> Repository:
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=409, detail='Open a workspace before using Scoring & GAP Analysis.')
-    require_workspace_access(user, active_workspace.id)
+    require_workspace_access(user, current_workspace().id)
     return Repository(
-        active_workspace.database_path, global_db_path=repository.global_db_path,
+        current_workspace().database_path, global_db_path=repository.global_db_path,
         workspace_registry_db_path=workspace_registry.registry_path,
     )
 
@@ -23623,7 +23775,7 @@ _favourite_scorings_check: dict[str, Any] = {'workspace': '', 'at': None, 'busy'
 
 
 def _calculate_favourite_scorings_when_idle() -> None:
-    workspace = active_workspace
+    workspace = current_workspace()
     if not workspace:
         return
     check = _favourite_scorings_check
@@ -23671,7 +23823,7 @@ def _resume_stopped_points_loss_maps_when_idle() -> None:
     """Draw again, one at a time, the Points Lost Maps of the open workspace a user stopped, once nobody uses the
     application."""
     from src.modules.scoring.saved_scorings import queue_points_loss, resume_stopped_points_loss, stopped_points_loss_ids
-    workspace = active_workspace
+    workspace = current_workspace()
     if not workspace:
         return
     task_repository = Repository(workspace.database_path, global_db_path=repository.global_db_path,
@@ -23695,7 +23847,7 @@ SCORING_RESULTS_IDLE_SECONDS = 60
 
 def _move_scoring_results_when_idle() -> None:
     from src.modules.scoring import result_files
-    workspace = active_workspace
+    workspace = current_workspace()
     if not workspace or not STARTUP_READY.is_set():
         return
     started = monotonic()
@@ -24529,7 +24681,7 @@ def _cdr_route_source(near: int | None = None, loose_cells: int | None = None, l
 @app.get('/datasets-analysis/route-comparison', response_class=HTMLResponse)
 def cdr_route_comparison_page(request: Request, user: SessionUser = Depends(current_user)) -> HTMLResponse:
     """CDR Analysis in Route Comparison mode: where two campaigns drove, operator by operator."""
-    if not active_workspace:
+    if not current_workspace():
         return RedirectResponse('/workspace?workspace_warning=Open+a+workspace+before+using+Datasets+Analysis.', status_code=status.HTTP_303_SEE_OTHER)
     from src.modules.scoring.scoring_route_comparison import ROUTE_OPTIONS
     return render_template(request, 'cdr_route_comparison.html', {'user': user, 'route_option_ranges': ROUTE_OPTIONS})
@@ -24835,9 +24987,9 @@ def image_export(payload: ImageExportRequest, user: SessionUser = Depends(curren
         raise HTTPException(status_code=400, detail='The images of this module are not recorded.')
     if not user_has_feature(user, payload.module):
         raise HTTPException(status_code=403, detail='This module is not activated for your account.')
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=409, detail='Open a workspace before downloading images.')
-    require_workspace_access(user, active_workspace.id)
+    require_workspace_access(user, current_workspace().id)
     context = {str(name)[:40]: value[:200] if isinstance(value, str) else value
                for name, value in list(payload.context.items())[:12] if value not in (None, '')}
     repository.try_add_log(user.username, f'{action}_failed' if payload.error else action, json.dumps({
@@ -25466,9 +25618,9 @@ def dataset_status(user: SessionUser = Depends(current_user)) -> dict[str, Any]:
     add_workspace_mapping_capabilities(datasets)
     add_combined_inclusion(datasets)
     combined_tables: list[dict[str, Any]] = []
-    if active_workspace:
-        require_workspace_access(user, active_workspace.id)
-        combined_tables = workspace_combined_tables(workspace_id=active_workspace.id)
+    if current_workspace():
+        require_workspace_access(user, current_workspace().id)
+        combined_tables = workspace_combined_tables(workspace_id=current_workspace().id)
     return {'datasets': datasets, 'combined_tables': combined_tables}
 
 
@@ -26298,8 +26450,8 @@ def update_dataset_nr_mode(
     dataset_id: int, payload: DatasetNrModeUpdate, user: SessionUser = Depends(workspace_editor_user),
 ) -> JSONResponse:
     """Correct the NR Mode of one CDR without reprocessing it."""
-    if active_workspace:
-        require_workspace_access(user, active_workspace.id)
+    if current_workspace():
+        require_workspace_access(user, current_workspace().id)
     dataset = repository.get_dataset(dataset_id)
     if not dataset:
         raise HTTPException(status_code=404, detail='Dataset not found')
@@ -26351,8 +26503,8 @@ def update_dataset_campaign(
     dataset_id: int, payload: DatasetCampaignUpdate, user: SessionUser = Depends(workspace_editor_user),
 ) -> JSONResponse:
     """Change the Campaign of one CDR (2026-Q2); blank leaves the CDR without a campaign."""
-    if active_workspace:
-        require_workspace_access(user, active_workspace.id)
+    if current_workspace():
+        require_workspace_access(user, current_workspace().id)
     dataset = repository.get_dataset(dataset_id)
     if not dataset:
         raise HTTPException(status_code=404, detail='Dataset not found')
@@ -26384,8 +26536,8 @@ def update_dataset_cdr_type(
     user: SessionUser = Depends(workspace_editor_user),
 ) -> JSONResponse:
     """Change a CDR between Data, Voice and Speech and reprocess it from its source file as that type."""
-    if active_workspace:
-        require_workspace_access(user, active_workspace.id)
+    if current_workspace():
+        require_workspace_access(user, current_workspace().id)
     dataset = repository.get_dataset(dataset_id)
     if not dataset:
         raise HTTPException(status_code=404, detail='Dataset not found')
@@ -26430,8 +26582,8 @@ def update_dataset_cdr_type(
         vendor_polygon_dataset_ids=processing_options.get('vendor_polygon_dataset_ids'),
         network_inventory_dataset_ids=processing_options.get('network_inventory_dataset_ids'),
     )
-    if active_workspace:
-        resume_interrupted_dataset_processing(active_workspace)
+    if current_workspace():
+        resume_interrupted_dataset_processing(current_workspace())
     repository.add_log(user.username, 'update_dataset_cdr_type', json.dumps({
         'dataset_id': dataset_id, 'file': dataset['file_name'], 'previous_cdr_type': previous, 'cdr_type': cdr_type,
         'combined_rows_removed': int(removed or 0), 'reprocessing': future is not None,
@@ -26448,8 +26600,8 @@ def update_dataset_cdr_stage(
     dataset_id: int, payload: DatasetCdrStageUpdate, user: SessionUser = Depends(workspace_editor_user),
 ) -> JSONResponse:
     """Mark one CDR as Final, Weekly or Daily without reprocessing it."""
-    if active_workspace:
-        require_workspace_access(user, active_workspace.id)
+    if current_workspace():
+        require_workspace_access(user, current_workspace().id)
     dataset = repository.get_dataset(dataset_id)
     if not dataset:
         raise HTTPException(status_code=404, detail='Dataset not found')
@@ -26477,8 +26629,8 @@ def update_dataset_operator(
     dataset_id: int, payload: DatasetOperatorUpdate, user: SessionUser = Depends(workspace_editor_user),
 ) -> JSONResponse:
     """Change the Operator of Vendor polygons or of a Network Inventory, or make them Multi-operator; map the CDRs again to apply it."""
-    if active_workspace:
-        require_workspace_access(user, active_workspace.id)
+    if current_workspace():
+        require_workspace_access(user, current_workspace().id)
     dataset = repository.get_dataset(dataset_id)
     if not dataset:
         raise HTTPException(status_code=404, detail='Dataset not found')
@@ -26505,7 +26657,7 @@ def workspace_serving_networks_save(
     def redirect(key: str, message: str) -> RedirectResponse:
         return RedirectResponse(f'/workspace-config?{urlencode({key: message})}#serving-networks', status_code=status.HTTP_303_SEE_OTHER)
 
-    if not active_workspace:
+    if not current_workspace():
         return redirect('serving_networks_error', 'Open a workspace before editing the Serving Networks.')
     try:
         rows = parse_serving_networks_csv(serving_networks_csv)
@@ -26527,9 +26679,9 @@ async def workspace_cdr_field_dictionary_save(request: Request, user: SessionUse
     def redirect(key: str, message: str) -> RedirectResponse:
         return RedirectResponse(f'/workspace-config?{urlencode({key: message})}#cdr-field-dictionary', status_code=status.HTTP_303_SEE_OTHER)
 
-    if not active_workspace:
+    if not current_workspace():
         return redirect('cdr_field_dictionary_error', 'Open a workspace before editing the CDR Field Dictionary.')
-    require_workspace_access(user, active_workspace.id)
+    require_workspace_access(user, current_workspace().id)
     form = await request.form()
     fields = {str(name)[len('field:'):]: str(value) for name, value in form.multi_items() if str(name).startswith('field:')}
     profile = field_profile(workspace_cdr_type(repository))
@@ -26541,7 +26693,7 @@ async def workspace_cdr_field_dictionary_save(request: Request, user: SessionUse
     changes = {key: {'before': previous.get(key, 'default'), 'after': saved.get(key, 'default')}
                for key in sorted({*previous, *saved}) if previous.get(key) != saved.get(key)}
     repository.try_add_log(user.username, 'cdr_field_dictionary_saved', json.dumps({
-        'workspace': active_workspace.name, 'cdr_type': profile.cdr_type, 'changed_fields': len(saved), 'changes': changes,
+        'workspace': current_workspace().name, 'cdr_type': profile.cdr_type, 'changed_fields': len(saved), 'changes': changes,
     }, ensure_ascii=False))
     if not changes:
         return redirect('cdr_field_dictionary_notice', 'The CDR Field Dictionary has no changes.')
@@ -26558,8 +26710,8 @@ def update_dataset_mapping_operators(
     dataset_id: int, payload: DatasetMappingOperatorsUpdate, user: SessionUser = Depends(workspace_editor_user),
 ) -> JSONResponse:
     """Choose the Operators a Multivendor Mapping applies to; the CDRs take them when they are mapped again."""
-    if active_workspace:
-        require_workspace_access(user, active_workspace.id)
+    if current_workspace():
+        require_workspace_access(user, current_workspace().id)
     dataset = repository.get_dataset(dataset_id)
     if not dataset:
         raise HTTPException(status_code=404, detail='Dataset not found')
@@ -26593,8 +26745,8 @@ def update_dataset_snapshot_date(
     dataset_id: int, payload: DatasetSnapshotDateUpdate, user: SessionUser = Depends(workspace_editor_user),
 ) -> JSONResponse:
     """Change the date of the network an inventory describes; blank returns to the date of its name or upload."""
-    if active_workspace:
-        require_workspace_access(user, active_workspace.id)
+    if current_workspace():
+        require_workspace_access(user, current_workspace().id)
     dataset = repository.get_dataset(dataset_id)
     if not dataset:
         raise HTTPException(status_code=404, detail='Dataset not found')
@@ -26625,8 +26777,8 @@ def update_dataset_in_combined(
     dataset_id: int, payload: DatasetInCombinedUpdate, user: SessionUser = Depends(combined_choice_user),
 ) -> JSONResponse:
     """Choose whether the combined CDR tables include one CDR: Auto, Yes or No."""
-    if active_workspace:
-        require_workspace_access(user, active_workspace.id)
+    if current_workspace():
+        require_workspace_access(user, current_workspace().id)
     dataset = repository.get_dataset(dataset_id)
     if not dataset:
         raise HTTPException(status_code=404, detail='Dataset not found')
@@ -26652,8 +26804,8 @@ def update_datasets_in_combined(
     user: SessionUser = Depends(combined_choice_user),
 ) -> JSONResponse:
     """Choose Active? (Auto, Yes or No) for the CDRs selected in the Workspace tables, with one update of the combined tables."""
-    if active_workspace:
-        require_workspace_access(user, active_workspace.id)
+    if current_workspace():
+        require_workspace_access(user, current_workspace().id)
     choice = normalize_in_combined(in_combined)
     if choice is None:
         raise HTTPException(status_code=422, detail='Choose Auto, Yes or No.')
@@ -26693,9 +26845,9 @@ def update_dataset_flex(
     suggestion; ``dismiss`` hides the suggestion until the CDR changes."""
     from src.modules.cdr.flex_detection import dismiss, flex_suggestions, mark_cdr_as_flex, proposed_label
 
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=409, detail='Open a workspace before changing its CDRs.')
-    require_workspace_access(user, active_workspace.id)
+    require_workspace_access(user, current_workspace().id)
     dataset = repository.get_dataset(dataset_id)
     if not dataset:
         raise HTTPException(status_code=404, detail='Dataset not found')
@@ -26787,8 +26939,8 @@ def retry_dataset(
     )
     if future is None:
         raise HTTPException(status_code=409, detail='This dataset is already queued or processing.')
-    if active_workspace:
-        resume_interrupted_dataset_processing(active_workspace)
+    if current_workspace():
+        resume_interrupted_dataset_processing(current_workspace())
     repository.add_log(user.username, 'reprocess_dataset' if previous_status == 'ready' else 'retry_dataset', json.dumps({
         'dataset_id': dataset_id,
         'file': dataset_payload['file_name'],
@@ -26808,9 +26960,9 @@ def reprocess_workspace_datasets(
     return_to: str = Form(''),
     user: SessionUser = Depends(workspace_editor_user),
 ) -> Response:
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=400, detail='Open a workspace before reprocessing datasets')
-    require_workspace_access(user, active_workspace.id)
+    require_workspace_access(user, current_workspace().id)
     selected_ids = list(dict.fromkeys(dataset_ids or []))
     if not selected_ids:
         raise HTTPException(status_code=400, detail='Select at least one dataset to reprocess')
@@ -27249,9 +27401,9 @@ def stop_workspace_datasets(
 ) -> Response:
     """Stop every queued or processing dataset or, with ``dataset_ids``, those of the datasets selected in the Workspace
     (or of a tab of it: ``scoped`` never takes an empty list for every dataset)."""
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=400, detail='Open a workspace before stopping datasets')
-    require_workspace_access(user, active_workspace.id)
+    require_workspace_access(user, current_workspace().id)
     selected_ids = set(dataset_ids or [])
     if scoped and not selected_ids:
         raise HTTPException(status_code=409, detail='No datasets of this tab are queued or processing')
@@ -27303,9 +27455,9 @@ def delete_workspace_datasets(
 ) -> Response:
     """Remove every dataset of the workspace or, with ``dataset_ids``, the datasets selected in the Workspace (or of a
     tab of it: ``scoped`` never takes an empty list for every dataset)."""
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=400, detail='Open a workspace before removing datasets')
-    require_workspace_access(user, active_workspace.id)
+    require_workspace_access(user, current_workspace().id)
     selected_ids = set(dataset_ids or [])
     if scoped and not selected_ids:
         raise HTTPException(status_code=409, detail='This tab has no datasets to remove')
@@ -27346,10 +27498,10 @@ def delete_workspace_datasets(
     # The derived files of deleted CA Appendices; the CDRs that had their fields lose them in the background.
     ca_forget_datasets(repository)
     queue_ca_appendix_fill(repository)
-    tma_logs.forget_datasets(repository, active_workspace.input_dir if active_workspace else None)
+    tma_logs.forget_datasets(repository, current_workspace().input_dir if current_workspace() else None)
     # (The Parquet files of deleted Smart Orchestrator Exports, beside their ZIP.)
-    if active_workspace:
-        so_exports.forget_datasets(repository, active_workspace.input_dir)
+    if current_workspace():
+        so_exports.forget_datasets(repository, current_workspace().input_dir)
     so_fields.forget_datasets(repository)
     queue_so_fields_fill(repository)
     queue_tma_logs_fill(repository)
@@ -27398,10 +27550,10 @@ def delete_dataset(dataset_id: int, return_to: str = Form(''), user: SessionUser
     # The derived files of deleted CA Appendices; the CDRs that had their fields lose them in the background.
     ca_forget_datasets(repository)
     queue_ca_appendix_fill(repository)
-    tma_logs.forget_datasets(repository, active_workspace.input_dir if active_workspace else None)
+    tma_logs.forget_datasets(repository, current_workspace().input_dir if current_workspace() else None)
     # (The Parquet files of deleted Smart Orchestrator Exports, beside their ZIP.)
-    if active_workspace:
-        so_exports.forget_datasets(repository, active_workspace.input_dir)
+    if current_workspace():
+        so_exports.forget_datasets(repository, current_workspace().input_dir)
     so_fields.forget_datasets(repository)
     queue_so_fields_fill(repository)
     queue_tma_logs_fill(repository)
@@ -27547,14 +27699,14 @@ def cdr_analysis_chart_tokens(theme: dict[str, Any]) -> dict[str, str]:
 @app.get('/api/cdr-analysis/theme')
 def cdr_analysis_theme_get(user: SessionUser = Depends(current_user)) -> dict[str, Any]:
     """The colour theme the user chose for the CDR Analysis charts, tables and exports, with every theme."""
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=409, detail='Open a workspace before using CDR Analysis.')
     return {'theme': load_user_theme(repository, user.username, CDR_ANALYSIS_THEME_MODULE), **themes_payload()}
 
 
 @app.put('/api/cdr-analysis/theme')
 def cdr_analysis_theme_put(payload: ScoringThemeRequest, user: SessionUser = Depends(current_user)) -> dict[str, Any]:
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=409, detail='Open a workspace before using CDR Analysis.')
     if payload.theme.strip().casefold() not in SCORING_THEMES:
         raise HTTPException(status_code=400, detail=f'Unknown theme: {payload.theme}.')
@@ -28123,9 +28275,9 @@ def radiologs_rca_compare_paths() -> dict[str, Any]:
     from src.modules.radiologs_rca_integration import local_runner
     from src.modules.radiologs_rca_integration import settings as radiologs_rca_settings
 
-    if not active_workspace:
+    if not current_workspace():
         return {}
-    paths = local_runner.folders(application_data_dir, radiologs_rca_settings.stored(repository), active_workspace.id)
+    paths = local_runner.folders(application_data_dir, radiologs_rca_settings.stored(repository), current_workspace().id)
     from src.modules.radiologs_rca_integration import logic
 
     return {'paths': paths, 'days': logic.comparable_days(paths['output'])}
@@ -28298,10 +28450,10 @@ async def radiologs_rca_logic_dry_run(request: Request, user: SessionUser = Depe
                             status_code=400)
     paths = compare['paths']
     rules_file = local_runner.write_rules_file(repository, application_config_dir, paths['work'])
-    job = logic.start_compare(f'dry-run:{active_workspace.id}', data_dir=application_data_dir, output_dir=paths['output'],
+    job = logic.start_compare(f'dry-run:{current_workspace().id}', data_dir=application_data_dir, output_dir=paths['output'],
                               rules_file=rules_file, days=days[:31], old=current['meta']['base'], new='draft',
                               new_label=current['meta']['name'],
-                              work_dir=logic.root(application_data_dir) / 'dry-run' / str(active_workspace.id))
+                              work_dir=logic.root(application_data_dir) / 'dry-run' / str(current_workspace().id))
     repository.try_add_log(user.username, 'radiologs_rca_logic_dry_run', json.dumps(
         {'version': current['meta']['name'], 'base': current['meta']['base'], 'days': days[:31]}))
     return JSONResponse({key: value for key, value in job.items() if key != 'result'})
@@ -28311,7 +28463,7 @@ async def radiologs_rca_logic_dry_run(request: Request, user: SessionUser = Depe
 def radiologs_rca_logic_dry_run_status(user: SessionUser = Depends(radiologs_rca_logic_editor)) -> JSONResponse:
     from src.modules.radiologs_rca_integration import logic
 
-    return JSONResponse(logic.COMPARE_JOBS.get(f"dry-run:{active_workspace.id if active_workspace else ''}") or {'state': 'none'})
+    return JSONResponse(logic.COMPARE_JOBS.get(f"dry-run:{current_workspace().id if current_workspace() else ''}") or {'state': 'none'})
 
 
 @app.post('/radiologs-rca/logic/publish')
@@ -28375,9 +28527,9 @@ async def radiologs_rca_logic_compare(request: Request, user: SessionUser = Depe
         return JSONResponse({'error': 'Choose one or more days processed in this workspace.'}, status_code=400)
     paths = compare['paths']
     rules_file = local_runner.write_rules_file(repository, application_config_dir, paths['work'])
-    job = logic.start_compare(active_workspace.id, data_dir=application_data_dir, output_dir=paths['output'],
+    job = logic.start_compare(current_workspace().id, data_dir=application_data_dir, output_dir=paths['output'],
                               rules_file=rules_file, days=days[:31], old=old, new=new,
-                              work_dir=logic.root(application_data_dir) / 'compare' / str(active_workspace.id))
+                              work_dir=logic.root(application_data_dir) / 'compare' / str(current_workspace().id))
     repository.try_add_log(user.username, 'radiologs_rca_logic_compare', json.dumps({'old': old, 'new': new, 'days': days[:31]}))
     return JSONResponse({key: value for key, value in job.items() if key != 'result'})
 
@@ -28386,7 +28538,7 @@ async def radiologs_rca_logic_compare(request: Request, user: SessionUser = Depe
 def radiologs_rca_logic_compare_status(user: SessionUser = Depends(radiologs_rca_logic_viewer)) -> JSONResponse:
     from src.modules.radiologs_rca_integration import logic
 
-    job = logic.COMPARE_JOBS.get(active_workspace.id if active_workspace else '') or {'state': 'none'}
+    job = logic.COMPARE_JOBS.get(current_workspace().id if current_workspace() else '') or {'state': 'none'}
     return JSONResponse(job)
 
 
@@ -28427,7 +28579,7 @@ async def save_workspace_radiologs_rca(request: Request, user: SessionUser = Dep
     """The RadioLogs RCA of the active workspace: its source, download server, schedule, campaigns and inputs (admins)."""
     from src.modules.radiologs_rca_integration import settings as radiologs_rca_settings
 
-    if not active_workspace:
+    if not current_workspace():
         return workspace_radiologs_rca_redirect({'radiologs_rca_error': 'Open a workspace first.'})
     radiologs_rca_migrate()
     try:
@@ -28435,9 +28587,9 @@ async def save_workspace_radiologs_rca(request: Request, user: SessionUser = Dep
     except ValueError as exc:
         return workspace_radiologs_rca_redirect({'radiologs_rca_error': str(exc)})
     repository.try_add_log(user.username, 'save_workspace_radiologs_rca',
-                           json.dumps({'workspace': active_workspace.name, 'changes': changes}, ensure_ascii=False, default=str))
+                           json.dumps({'workspace': current_workspace().name, 'changes': changes}, ensure_ascii=False, default=str))
     if radiologs_rca_settings.workspace_settings(repository)['mode'] != 'off':
-        RADIOLOGS_RCA_STATE['requests'].add(('import', active_workspace.id))
+        RADIOLOGS_RCA_STATE['requests'].add(('import', current_workspace().id))
         RADIOLOGS_RCA_WAKE.set()
     return workspace_radiologs_rca_redirect({'radiologs_rca_notice': 'RadioLogs RCA of this workspace saved.'})
 
@@ -28447,14 +28599,14 @@ async def save_workspace_radiologs_rca_rules(request: Request, user: SessionUser
     """The RCA rules (thresholds of radiologs_rca_config.json) the pipeline of this server uses for the active workspace."""
     from src.modules.radiologs_rca_integration import local_runner
 
-    if not active_workspace:
+    if not current_workspace():
         return workspace_radiologs_rca_redirect({'radiologs_rca_error': 'Open a workspace first.'})
     try:
         changes = local_runner.save_rules(repository, application_config_dir, radiologs_rca_form(await request.form()))
     except ValueError as exc:
         return workspace_radiologs_rca_redirect({'radiologs_rca_error': str(exc)})
     repository.try_add_log(user.username, 'save_radiologs_rca_rules',
-                           json.dumps({'workspace': active_workspace.name, 'changes': changes}, ensure_ascii=False))
+                           json.dumps({'workspace': current_workspace().name, 'changes': changes}, ensure_ascii=False))
     notice = (f'RCA rules saved ({len(changes)} changed): the days are processed again with them at the next run.'
               if changes else 'RCA rules unchanged.')
     return workspace_radiologs_rca_redirect({'radiologs_rca_notice': notice})
@@ -28467,7 +28619,7 @@ def test_workspace_radiologs_rca(user: SessionUser = Depends(admin_user)) -> JSO
     from src.modules.radiologs_rca_integration import local_runner, sources
     from src.modules.radiologs_rca_integration import settings as radiologs_rca_settings
 
-    if not active_workspace:
+    if not current_workspace():
         return JSONResponse({'ok': False, 'text': 'Open a workspace first.'})
     settings = radiologs_rca_settings.workspace_settings(repository)
     try:
@@ -28477,7 +28629,7 @@ def test_workspace_radiologs_rca(user: SessionUser = Depends(admin_user)) -> JSO
             return JSONResponse({'ok': True, 'text': text})
         if settings['mode'] == 'local':
             engine = radiologs_rca_settings.stored(repository)
-            paths = local_runner.folders(application_data_dir, engine, active_workspace.id)
+            paths = local_runner.folders(application_data_dir, engine, current_workspace().id)
             rules_file = local_runner.write_rules_file(repository, application_config_dir, paths['work'])
             result = local_runner.run(paths, settings, int(settings['poll_minutes']), rules_file,
                                       radiologs_rca_download_password(repository, settings), '--check', timeout_s=180,
@@ -28492,11 +28644,11 @@ def test_workspace_radiologs_rca(user: SessionUser = Depends(admin_user)) -> JSO
 @app.post('/workspace-config/radiologs-rca/run')
 def run_workspace_radiologs_rca(action: str = Form('run'), user: SessionUser = Depends(admin_user)) -> RedirectResponse:
     """Run Now: the pipeline of this server for the active workspace, then the import, in the background."""
-    if not active_workspace:
+    if not current_workspace():
         return workspace_radiologs_rca_redirect({'radiologs_rca_error': 'Open a workspace first.'})
-    RADIOLOGS_RCA_STATE['requests'].add(('run', active_workspace.id))
+    RADIOLOGS_RCA_STATE['requests'].add(('run', current_workspace().id))
     RADIOLOGS_RCA_WAKE.set()
-    repository.try_add_log(user.username, 'radiologs_rca_requested', json.dumps({'action': 'run', 'workspace': active_workspace.name}))
+    repository.try_add_log(user.username, 'radiologs_rca_requested', json.dumps({'action': 'run', 'workspace': current_workspace().name}))
     return workspace_radiologs_rca_redirect({'radiologs_rca_notice': 'The pipeline runs now in the background (one day at a time, '
                                                            'taking turns with the other workspaces); each run is imported when it ends.'})
 
@@ -28509,14 +28661,14 @@ async def workspace_radiologs_rca_days(request: Request, user: SessionUser = Dep
     from src.modules.radiologs_rca_integration import importer, local_runner
     from src.modules.radiologs_rca_integration import settings as radiologs_rca_settings
 
-    if not active_workspace:
+    if not current_workspace():
         return workspace_radiologs_rca_redirect({'radiologs_rca_error': 'Open a workspace first.'})
     form = await request.form()
     action = str(form.get('action') or '')
     days = sorted({str(day) for day in form.getlist('days') if re.fullmatch(r'\d{4}-\d{2}-\d{2}', str(day))})
     if not days or action not in ('delete', 'again'):
         return workspace_radiologs_rca_redirect({'radiologs_rca_error': 'Choose one or more days first.'})
-    workspace = active_workspace
+    workspace = current_workspace()
     settings = radiologs_rca_settings.workspace_settings(repository)
     runs = radiologs_rca_settings.imported_runs(repository)
     chosen = set(days)
@@ -28574,13 +28726,13 @@ async def workspace_radiologs_rca_days(request: Request, user: SessionUser = Dep
 @app.post('/workspace-config/radiologs-rca/import')
 def import_workspace_radiologs_rca(user: SessionUser = Depends(admin_user)) -> RedirectResponse:
     """Import New Runs Now: the complete runs of the source of the active workspace not imported yet."""
-    if not active_workspace:
+    if not current_workspace():
         return workspace_radiologs_rca_redirect({'radiologs_rca_error': 'Open a workspace first.'})
-    done = import_radiologs_rca_runs({active_workspace.id})
-    error = radiologs_rca_workspace_state(active_workspace.id).get('error')
+    done = import_radiologs_rca_runs({current_workspace().id})
+    error = radiologs_rca_workspace_state(current_workspace().id).get('error')
     query = {'radiologs_rca_error': f'Import failed: {error}'} if error else {
-        'radiologs_rca_notice': f'{done.get(active_workspace.id, 0)} new RadioLogs RCA runs imported.'}
-    repository.try_add_log(user.username, 'radiologs_rca_import_now', json.dumps({'workspace': active_workspace.name, **query}, ensure_ascii=False))
+        'radiologs_rca_notice': f'{done.get(current_workspace().id, 0)} new RadioLogs RCA runs imported.'}
+    repository.try_add_log(user.username, 'radiologs_rca_import_now', json.dumps({'workspace': current_workspace().name, **query}, ensure_ascii=False))
     return workspace_radiologs_rca_redirect(query)
 
 
@@ -28590,10 +28742,10 @@ def workspace_radiologs_rca_overview(request: Request, user: SessionUser = Depen
     from src.modules.radiologs_rca_integration import local_runner, overview
     from src.modules.radiologs_rca_integration import settings as radiologs_rca_settings
 
-    if not active_workspace:
+    if not current_workspace():
         return HTMLResponse('')
     view = radiologs_rca_settings.workspace_settings(repository)
-    paths = local_runner.folders(application_data_dir, radiologs_rca_settings.stored(repository), active_workspace.id)
+    paths = local_runner.folders(application_data_dir, radiologs_rca_settings.stored(repository), current_workspace().id)
     local_status = local_runner.status(paths) if view['mode'] == 'local' else {}
     data = overview.days(local_status, radiologs_rca_settings.imported_runs(repository))
     response = templates.TemplateResponse(request, 'radiologs_rca_overview.html', {'workspace_radiologs_rca_overview': data, 'user': user})
@@ -28606,13 +28758,13 @@ def workspace_radiologs_rca_context(request: Request) -> dict[str, Any]:
     from src.modules.radiologs_rca_integration import local_runner, sources
     from src.modules.radiologs_rca_integration import settings as radiologs_rca_settings
 
-    if not active_workspace:
+    if not current_workspace():
         return {}
     radiologs_rca_migrate()
     engine = radiologs_rca_settings.stored(repository)
     view = radiologs_rca_settings.workspace_view(repository, application_config_dir)
-    paths = local_runner.folders(application_data_dir, engine, active_workspace.id)
-    state = RADIOLOGS_RCA_STATE['workspaces'].get(active_workspace.id, {})
+    paths = local_runner.folders(application_data_dir, engine, current_workspace().id)
+    state = RADIOLOGS_RCA_STATE['workspaces'].get(current_workspace().id, {})
     source_runs: list[dict[str, Any]] = state.get('runs', [])
     if view['mode'] == 'local':
         try:
@@ -28928,7 +29080,7 @@ def workspace_smart_orchestrator_context(request: Request) -> dict[str, Any]:
     from src.modules.smart_orchestrator import connector as smart_orchestrator_connector
     from src.modules.smart_orchestrator import settings as smart_orchestrator_settings
 
-    if not active_workspace:
+    if not current_workspace():
         return {}
     smart_orchestrator_migrate()
     return {
@@ -29024,9 +29176,9 @@ def save_tma_logs_settings(apns: str | None = Form(None), window_seconds: str | 
                            user: SessionUser = Depends(dataset_upload_user)) -> RedirectResponse:
     """The APNs of the drive test SIMs and the largest time difference of the TMA matching of the open workspace; the
     TMA fields of its CDRs are written again in the background."""
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=400, detail='Open a workspace first')
-    require_workspace_access(user, active_workspace.id)
+    require_workspace_access(user, current_workspace().id)
     before = tma_logs.settings(repository)
     try:
         saved = tma_logs.save_settings(repository, re.split(r'[,;\n]+', apns or ''), window_seconds,
@@ -29034,7 +29186,7 @@ def save_tma_logs_settings(apns: str | None = Form(None), window_seconds: str | 
     except ValueError as exc:
         return RedirectResponse('/workspace?' + urlencode({'workspace_error': str(exc)}) + '#tma-logs', status_code=status.HTTP_303_SEE_OTHER)
     repository.add_log(user.username, 'tma_logs_settings_saved', json.dumps({**saved, 'changes': changed_values(before, saved)}))
-    queue_tma_logs_fill(Repository(active_workspace.database_path, global_db_path=repository.global_db_path,
+    queue_tma_logs_fill(Repository(current_workspace().database_path, global_db_path=repository.global_db_path,
                                    workspace_registry_db_path=workspace_registry.registry_path))
     return RedirectResponse('/workspace?' + urlencode({'workspace_notice': 'TMA matching settings saved: the TMA fields of the CDRs are written again.'})
                             + '#tma-logs', status_code=status.HTTP_303_SEE_OTHER)
@@ -29123,9 +29275,9 @@ def enrich_with_smart_orchestrator(
     (admins and super-admins, who add the datasets of a workspace)."""
     from src.modules.smart_orchestrator import settings as smart_orchestrator_settings
 
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=400, detail='Open a workspace first')
-    require_workspace_access(user, active_workspace.id)
+    require_workspace_access(user, current_workspace().id)
 
     def back(**query: str) -> RedirectResponse:
         return RedirectResponse('/workspace?' + urlencode(query) + '#smart-orchestrator-logs', status_code=status.HTTP_303_SEE_OTHER)
@@ -29153,7 +29305,7 @@ def enrich_with_smart_orchestrator(
     if error:
         repository.try_add_log(user.username, 'smart_orchestrator_logs_refused', json.dumps({'cdr_ids': chosen, 'profile_id': profile_id or '', 'error': error}))
         return back(workspace_error=error)
-    task_repository = Repository(active_workspace.database_path, global_db_path=repository.global_db_path,
+    task_repository = Repository(current_workspace().database_path, global_db_path=repository.global_db_path,
                                  workspace_registry_db_path=workspace_registry.registry_path)
     if export_row is not None:
         # The exports keep the seconds of their CDRs in their own dataset: the CDRs chosen join those they had.
@@ -29164,7 +29316,7 @@ def enrich_with_smart_orchestrator(
     source = str(connection['id'])
     source_name = connection['database']
     _dataset_id, name = start_smart_orchestrator_enrichment(
-        task_repository, active_workspace.input_dir, cdrs, source, source_name, user.username, dataset_name=dataset_name,
+        task_repository, current_workspace().input_dir, cdrs, source, source_name, user.username, dataset_name=dataset_name,
         details={'connection': connection['name'], 'database': connection['database']} if connection else
         {'exports_dataset_id': int(export_row['id']), 'exports': str(export_row['file_name'])})
     return back(workspace_notice=f'Enrich with Smart Orchestrator started: {name}.')
@@ -29364,7 +29516,7 @@ def reset_application(username: str) -> None:
     Background work is stopped first and every session ends; the application then opens a new
     Default workspace with the bootstrap accounts, as on its first start.
     """
-    global BACKGROUND_TASK_SCHEDULER, EXPORT_TASK_SCHEDULER, active_workspace, workspace_registry, application_config_dir
+    global BACKGROUND_TASK_SCHEDULER, EXPORT_TASK_SCHEDULER, workspace_registry, application_config_dir
     with QUERY_BUILDER_EXECUTIONS_LOCK:
         for cancellation in QUERY_BUILDER_EXECUTIONS.values():
             cancellation.set()
@@ -29391,7 +29543,11 @@ def reset_application(username: str) -> None:
     workspace_roots = [workspace.database_path.parent for workspace in workspace_registry.list()]
     roots = application_reset_roots()
     with WORKSPACE_ACTIVATION_LOCK:
-        active_workspace = None
+        workspace_context.set_server_workspace(None)
+        workspace_context.forget()
+        workspace_context.forget_schemas()
+        from src.modules.core import alarms as alarms_module
+        alarms_module.forget_schemas()
         # The databases that live in PostgreSQL go too (their markers go with the folders below).
         dropped_schemas = _reset_postgresql_state()
         for root in roots:
@@ -29458,7 +29614,7 @@ def workspace_configuration_panel(
 def save_workspace_cdr_type(
     request: Request, cdr_type: str = Form(...), user: SessionUser = Depends(config_editor_user),
 ) -> Response:
-    if not active_workspace:
+    if not current_workspace():
         return render_workspace_config_template(request, user, error='Open a workspace before choosing its CDR type.', status_code=400)
     try:
         saved = set_workspace_cdr_type(repository, cdr_type)
@@ -29474,7 +29630,7 @@ def save_workspace_main_cities(
     selected_cities: list[str] = Form(default=[]),
     user: SessionUser = Depends(config_editor_user),
 ) -> Response:
-    if not active_workspace:
+    if not current_workspace():
         return RedirectResponse(
             f'/workspace-config?{urlencode({"main_cities_error": "Open a workspace before editing Main Cities."})}',
             status_code=status.HTTP_303_SEE_OTHER,
@@ -29502,7 +29658,7 @@ async def save_workspace_scoring_export_panels(
     )
 
     target = '/workspace-config?{}#scoring-export-panels'
-    if not active_workspace:
+    if not current_workspace():
         return RedirectResponse(target.format(urlencode({'scoring_export_panels_error': 'Open a workspace before editing the Scoring Export Panels.'})),
                                 status_code=status.HTTP_303_SEE_OTHER)
     form = await request.form()
@@ -30710,7 +30866,7 @@ def list_pending_transfer_offers(user: SessionUser = Depends(super_admin_user)) 
         'offers': sorted(offers, key=lambda offer: float(offer.get('created_at') or 0)),
         'requests': sorted(requests, key=lambda record: float(record.get('created_at') or 0)),
         # Workspace elements requested by another server come from the active workspace, as an export does.
-        'active_workspace': {'id': active_workspace.id, 'name': active_workspace.name} if active_workspace else None,
+        'active_workspace': {'id': current_workspace().id, 'name': current_workspace().name} if current_workspace() else None,
         'active_imports': active_imports,
         'reviews': reviews,
         # The access requests and tickets the super-admin has not been told about ride on this poll.
@@ -30986,7 +31142,7 @@ def accept_transfer_request(
             targets.append(target)
             environment_workspace_ids = chosen
         else:
-            if target in WORKSPACE_ELEMENT_EXPORT_TARGETS and not active_workspace:
+            if target in WORKSPACE_ELEMENT_EXPORT_TARGETS and not current_workspace():
                 raise HTTPException(status_code=400, detail='Open the workspace to send the workspace elements from first.')
             targets.append(target)
     try:
@@ -31002,8 +31158,8 @@ def accept_transfer_request(
     kind = 'bundle' if len(targets) > 1 else 'full-environment' if target == 'full-environment' else 'workspace' if target.startswith('workspace:') else 'config' if target in {'config', 'config-with-templates'} else target
     if chosen:
         sent_workspaces = [available[workspace_id].name for workspace_id in chosen]
-    elif active_workspace and any(selected_target in WORKSPACE_ELEMENT_EXPORT_TARGETS for selected_target in targets):
-        sent_workspaces = [active_workspace.name]
+    elif current_workspace() and any(selected_target in WORKSPACE_ELEMENT_EXPORT_TARGETS for selected_target in targets):
+        sent_workspaces = [current_workspace().name]
     else:
         sent_workspaces = []
     with TRANSFER_LOCK:
@@ -31495,7 +31651,7 @@ async def import_admin_package(
 
 @app.post('/admin/database/cleanup')
 def cleanup_admin_database(user: SessionUser = Depends(super_admin_user)) -> Response:
-    if not active_workspace:
+    if not current_workspace():
         return RedirectResponse(
             f'/super-admin?{urlencode({"database_notice": "Open a workspace before cleaning its database."})}',
             status_code=status.HTTP_303_SEE_OTHER,
@@ -31520,7 +31676,7 @@ def admin_database_table(
     filters: str = Query('{}'),
     user: SessionUser = Depends(super_admin_user),
 ) -> JSONResponse:
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=409, detail='Open a workspace before viewing its database.')
     try:
         parsed_filters = json.loads(filters)
@@ -31536,7 +31692,7 @@ def admin_database_table(
 
 @app.post('/admin/database/table/query')
 async def query_admin_database_table(request: Request, user: SessionUser = Depends(super_admin_user)) -> JSONResponse:
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=409, detail='Open a workspace before viewing its database.')
     try:
         payload = await request.json()
@@ -31569,7 +31725,7 @@ def admin_database_table_values(
     search: str = Query(''),
     user: SessionUser = Depends(super_admin_user),
 ) -> JSONResponse:
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=409, detail='Open a workspace before viewing its database.')
     try:
         parsed_filters = json.loads(filters)
@@ -31593,7 +31749,7 @@ def database_cell_text(value: Any) -> str:
 
 @app.post('/admin/database/table')
 async def update_admin_database_table(request: Request, user: SessionUser = Depends(super_admin_user)) -> JSONResponse:
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=409, detail='Open a workspace before editing its database.')
     try:
         payload = await request.json()
@@ -31637,7 +31793,7 @@ def save_admin_operator_mapping_group(
     nr_modes: str | None = Form(None),
     user: SessionUser = Depends(config_editor_user),
 ) -> Response:
-    if not active_workspace:
+    if not current_workspace():
         return RedirectResponse(
             f'/workspace-config?{urlencode({"operator_mapping_error": "Open a workspace before editing Operator Mappings."})}',
             status_code=status.HTTP_303_SEE_OTHER,
@@ -31766,7 +31922,7 @@ def unassigned_mapping_values() -> dict[str, list[str]]:
     """The values of the ready CDRs that no Operator, Vendor or Campaign Map assigns (none without a workspace)."""
     from src.modules.mapping.mapping_assignments import unassigned_values
 
-    if not active_workspace:
+    if not current_workspace():
         return {}
     try:
         return unassigned_values(mapping_assignment_rows())
@@ -31794,7 +31950,7 @@ def preview_mapping_assignments(
 
     if mapping_type not in {'operator', 'vendor'}:
         raise HTTPException(status_code=404, detail='Unknown mapping type.')
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=409, detail='Open a workspace before editing its maps.')
     settings = repository.chart_mapping_settings()
     rows = mapping_assignment_rows()[mapping_type]
@@ -31826,7 +31982,7 @@ def assign_admin_mapping_values(
     if mapping_type not in {'operator', 'vendor'}:
         raise HTTPException(status_code=404, detail='Unknown mapping type.')
     error_parameter, notice_parameter = f'{mapping_type}_mapping_error', f'{mapping_type}_mapping_notice'
-    if not active_workspace:
+    if not current_workspace():
         return RedirectResponse(f'/workspace-config?{urlencode({error_parameter: "Open a workspace before editing its maps."})}',
                                 status_code=status.HTTP_303_SEE_OTHER)
     assignments = [(value.strip(), name.strip()) for value, name in zip(source, label) if value.strip() and name.strip()]
@@ -31883,7 +32039,7 @@ class CampaignMapPayload(BaseModel):
 def get_campaign_map(user: SessionUser = Depends(current_user)) -> dict[str, Any]:
     from src.modules.mapping.campaign_maps import campaign_map_preview, load_campaign_map
 
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=409, detail='Open a workspace before editing Campaign Maps.')
     config = load_campaign_map(repository)
     return {'campaign_map': config, 'default': DEFAULT_CAMPAIGN_MAP,
@@ -31895,7 +32051,7 @@ def preview_campaign_map(payload: CampaignMapPayload, user: SessionUser = Depend
     """The workspace campaigns with the labels and order of a map being edited."""
     from src.modules.mapping.campaign_maps import campaign_map_preview
 
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=409, detail='Open a workspace before editing Campaign Maps.')
     try:
         config = normalize_campaign_map(payload.campaign_map or DEFAULT_CAMPAIGN_MAP)
@@ -31909,7 +32065,7 @@ def save_workspace_campaign_map(payload: CampaignMapPayload, user: SessionUser =
     """Save the Campaign Map of the active workspace; no map restores the default one."""
     from src.modules.mapping.campaign_maps import campaign_map_preview, save_campaign_map
 
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=409, detail='Open a workspace before editing Campaign Maps.')
     try:
         config = save_campaign_map(repository, payload.campaign_map, user.username)
@@ -31924,7 +32080,7 @@ def save_workspace_campaign_map(payload: CampaignMapPayload, user: SessionUser =
 
 
 def _map_areas_workspace() -> None:
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=409, detail='Open a workspace before editing Map Areas.')
 
 
@@ -32064,7 +32220,7 @@ def save_admin_vendor_mapping_group(
     color: str = Form(''),
     user: SessionUser = Depends(config_editor_user),
 ) -> Response:
-    if not active_workspace:
+    if not current_workspace():
         return RedirectResponse(
             f'/workspace-config?{urlencode({"vendor_mapping_error": "Open a workspace before editing Vendor Mappings."})}',
             status_code=status.HTTP_303_SEE_OTHER,
@@ -32125,7 +32281,7 @@ def delete_admin_operator_mapping_group(
     canonical_value: str = Form(...),
     user: SessionUser = Depends(config_editor_user),
 ) -> Response:
-    if not active_workspace:
+    if not current_workspace():
         return RedirectResponse(
             f'/workspace-config?{urlencode({"operator_mapping_error": "Open a workspace before editing Operator Mappings."})}',
             status_code=status.HTTP_303_SEE_OTHER,
@@ -32153,7 +32309,7 @@ def delete_admin_vendor_mapping_group(
     canonical_value: str = Form(...),
     user: SessionUser = Depends(config_editor_user),
 ) -> Response:
-    if not active_workspace:
+    if not current_workspace():
         return RedirectResponse(
             f'/workspace-config?{urlencode({"vendor_mapping_error": "Open a workspace before editing Vendor Mappings."})}',
             status_code=status.HTTP_303_SEE_OTHER,
@@ -32208,7 +32364,7 @@ def move_admin_chart_mapping_group(
 
 @app.post('/admin/database/table/delete')
 async def delete_admin_database_table_row(request: Request, user: SessionUser = Depends(super_admin_user)) -> JSONResponse:
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=409, detail='Open a workspace before editing its database.')
     try:
         payload = await request.json()
@@ -32341,8 +32497,8 @@ def _import_report_catalogue(
         else:
             repository.add_report_template(identifier, content, updated_by=user.username)
             promote_report_template_to_default(identifier, updated_by=user.username)
-            if active_workspace:
-                queue_workspace_dimension_materialization(active_workspace)
+            if current_workspace():
+                queue_workspace_dimension_materialization(current_workspace())
         # Keep the registry aligned with the files promoted by this import.
         # This is intentionally limited to the template library; it no longer
         # rebuilds the PowerPoint help document.
@@ -32559,8 +32715,8 @@ def delete_report_catalogue(
     detached = detach_designs(str(catalogue['name']), user.username) if callable(detach_designs) else 0
     repository.delete_report_template(catalogue_id)
     repository.add_log(user.username, 'delete_report_template', json.dumps({'template': catalogue['name'], 'detached_designs': detached}))
-    if active_workspace:
-        background_tasks.add_task(queue_workspace_dimension_materialization, active_workspace)
+    if current_workspace():
+        background_tasks.add_task(queue_workspace_dimension_materialization, current_workspace())
     return ppt_templates_redirect(request)
 
 
@@ -32701,8 +32857,8 @@ def save_report_catalogue(
             return JSONResponse({'detail': detail}, status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
         return render_workspace_config_template(request, user, error=detail, status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
     chart_rows = sum(1 for entry in entries if entry.source_kind)
-    if active_workspace:
-        submit_background_task(queue_workspace_dimension_materialization, active_workspace)
+    if current_workspace():
+        submit_background_task(queue_workspace_dimension_materialization, current_workspace())
     submit_background_task(finalize_template_save, task_repository, user.username, template_name, chart_rows)
     if wants_json:
         return JSONResponse({
@@ -32739,7 +32895,7 @@ async def preview_report_template_chart(
     user: SessionUser = Depends(ppt_template_editor_user),
 ) -> Response:
     """Preview one unsaved editor chart against the ready CDRs of the NR Mode chosen in the editor."""
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=400, detail='Open a workspace before previewing chart data.')
     catalogue = _named_catalogue(catalogue_id)
     if not catalogue:
@@ -32772,7 +32928,7 @@ async def preview_report_template_chart(
             for column, values in raw_column_filters.items() if isinstance(values, list)
         }
         cache_material = json.dumps({
-            'workspace': str(active_workspace.database_path), 'catalogue': str(payload.get('catalogue_content') or ''),
+            'workspace': str(current_workspace().database_path), 'catalogue': str(payload.get('catalogue_content') or ''),
             'row': row_index, 'definition': editable, 'nr_mode': nr_mode,
         }, sort_keys=True, default=str)
         selected_datasets = template_preview_datasets(entry.source_kind, nr_mode)
@@ -32855,7 +33011,7 @@ async def preview_report_template_chart_image(
 ) -> Response:
     """Render one unsaved editor chart using the regular report renderer, with the CDRs of the NR Mode chosen in the
     editor."""
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=400, detail='Open a workspace before previewing a chart.')
     catalogue = _named_catalogue(catalogue_id)
     if not catalogue:
@@ -33613,9 +33769,9 @@ def _auto_field_save_payload(dimensions: Iterable[Any], renamed: dict[str, int],
 
 
 async def _save_workspace_dimensions(request: Request, user: SessionUser) -> JSONResponse:
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=400, detail='Open a workspace before managing auto-calculated fields.')
-    workspace = active_workspace
+    workspace = current_workspace()
     try:
         payload = await json_object(request)
 
@@ -33659,7 +33815,7 @@ def get_workspace_calculated_dimensions(
     user: SessionUser = Depends(current_user),
 ) -> JSONResponse:
     """Return the current definitions so long-lived editors never use a stale snapshot."""
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=400, detail='Open a workspace first.')
     dimensions = load_workspace_calculated_dimensions()
     return JSONResponse({
@@ -33696,15 +33852,15 @@ def auto_calculated_field_materialization_status(
 def latest_auto_calculated_field_materialization(
     user: SessionUser = Depends(current_user),
 ) -> JSONResponse:
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=400, detail='Open a workspace first.')
     with AUTO_CALCULATED_FIELD_JOBS_LOCK:
         workspace_jobs = [
             dict(job) for job in AUTO_CALCULATED_FIELD_JOBS.values()
-            if job.get('workspace_id') == active_workspace.id
+            if job.get('workspace_id') == current_workspace().id
         ]
     workspace_state = repository.get_workspace_state('calculated_dimensions_need_materialization')
-    persisted_job = read_persisted_auto_field_progress(active_workspace.id)
+    persisted_job = read_persisted_auto_field_progress(current_workspace().id)
     if (
         workspace_state in {'1', 'processing'}
         and not any(job.get('status') in {'queued', 'processing'} for job in workspace_jobs)
@@ -33712,11 +33868,11 @@ def latest_auto_calculated_field_materialization(
     ):
         # A pass nobody queued, such as the first Auto-calculated Fields of a new workspace
         # without CDRs, starts now instead of showing an update that never runs.
-        queue_workspace_dimension_materialization(active_workspace)
+        queue_workspace_dimension_materialization(current_workspace())
         with AUTO_CALCULATED_FIELD_JOBS_LOCK:
             workspace_jobs = [
                 dict(job) for job in AUTO_CALCULATED_FIELD_JOBS.values()
-                if job.get('workspace_id') == active_workspace.id
+                if job.get('workspace_id') == current_workspace().id
             ]
         workspace_state = repository.get_workspace_state('calculated_dimensions_need_materialization')
     if (
@@ -33727,7 +33883,7 @@ def latest_auto_calculated_field_materialization(
         workspace_jobs.append(persisted_job)
     active_jobs = [job for job in workspace_jobs if job.get('status') in {'queued', 'processing'}]
     if active_jobs:
-        stopping = any_persisted_auto_field_stop_requested(active_workspace.id)
+        stopping = any_persisted_auto_field_stop_requested(current_workspace().id)
         for active_job in active_jobs:
             if stopping:
                 active_job['cancel_requested'] = True
@@ -33752,10 +33908,10 @@ def latest_auto_calculated_field_materialization(
         ]
         return JSONResponse(public_job)
     if workspace_state in {'1', 'processing'}:
-        stopping = any_persisted_auto_field_stop_requested(active_workspace.id)
+        stopping = any_persisted_auto_field_stop_requested(current_workspace().id)
         return JSONResponse({
             'status': 'processing', 'completed': 0, 'total': 0,
-            'message': 'Updating CDR tables', 'workspace_id': active_workspace.id,
+            'message': 'Updating CDR tables', 'workspace_id': current_workspace().id,
             'cancel_requested': stopping,
         })
     if workspace_state == 'stopped':
@@ -33770,13 +33926,13 @@ def latest_auto_calculated_field_materialization(
             return JSONResponse(public_job)
         return JSONResponse({
             'status': 'stopped', 'completed': 0, 'total': 0,
-            'message': 'Materialization stopped by user.', 'workspace_id': active_workspace.id,
+            'message': 'Materialization stopped by user.', 'workspace_id': current_workspace().id,
         })
     if workspace_state == 'saved':
         return JSONResponse({
             'status': 'pending', 'completed': 0, 'total': 0,
             'message': 'Field changes are saved and waiting for materialization.',
-            'workspace_id': active_workspace.id,
+            'workspace_id': current_workspace().id,
         })
     if workspace_jobs:
         job = max(workspace_jobs, key=lambda item: float(item.get('created_at') or 0))
@@ -33788,7 +33944,7 @@ def latest_auto_calculated_field_materialization(
         return JSONResponse(public_job)
     return JSONResponse({
         'status': 'idle', 'completed': 0, 'total': 0,
-        'message': 'All CDR tables are up to date', 'workspace_id': active_workspace.id,
+        'message': 'All CDR tables are up to date', 'workspace_id': current_workspace().id,
     })
 
 
@@ -33796,14 +33952,14 @@ def latest_auto_calculated_field_materialization(
 def rematerialize_workspace_auto_calculated_fields(
     user: SessionUser = Depends(workspace_editor_user),
 ) -> JSONResponse:
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=400, detail='Open a workspace before rematerializing auto-calculated fields.')
     current = list(load_workspace_calculated_dimensions())
     job = start_auto_calculated_field_job(
-        active_workspace, (), current, {}, user.username, rebuild_all=True,
+        current_workspace(), (), current, {}, user.username, rebuild_all=True,
         before_submit=lambda pending_job: repository.add_log(
             user.username, 'rematerialize_workspace_auto_calculated_fields', json.dumps({
-                'workspace': active_workspace.id, 'count': len(current),
+                'workspace': current_workspace().id, 'count': len(current),
                 'materialization_job': pending_job['id'],
             }),
         ),
@@ -33819,7 +33975,7 @@ def rematerialize_workspace_auto_calculated_fields(
 def export_workspace_calculated_dimensions(
     name: str = '', user: SessionUser = Depends(current_user),
 ) -> Response:
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=400, detail='Open a workspace before exporting auto-calculated fields.')
     dimensions = list(load_workspace_calculated_dimensions())
     if name.strip():
@@ -33829,9 +33985,9 @@ def export_workspace_calculated_dimensions(
             raise HTTPException(status_code=404, detail='Auto-calculated field not found.')
     content = json.dumps(calculated_dimensions_json(dimensions), indent=2, ensure_ascii=False).encode('utf-8')
     suffix = re.sub(r'[^A-Za-z0-9_-]+', '-', name.strip()).strip('-') if name.strip() else 'all'
-    filename = f'{active_workspace.name}-auto-calculated-fields-{suffix}.json'.replace('"', '')
+    filename = f'{current_workspace().name}-auto-calculated-fields-{suffix}.json'.replace('"', '')
     repository.add_log(user.username, 'export_workspace_calculated_dimensions', json.dumps({
-        'workspace': active_workspace.id, 'count': len(dimensions),
+        'workspace': current_workspace().id, 'count': len(dimensions),
     }))
     return Response(content, media_type='application/json', headers={'Content-Disposition': f'attachment; filename="{filename}"'})
 
@@ -33841,7 +33997,7 @@ async def import_workspace_calculated_dimensions(
     dimensions_file: UploadFile = File(...),
     user: SessionUser = Depends(workspace_editor_user),
 ) -> RedirectResponse:
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=400, detail='Open a workspace before importing auto-calculated fields.')
     try:
         payload = json.loads((await dimensions_file.read()).decode('utf-8-sig'))
@@ -33853,10 +34009,10 @@ async def import_workspace_calculated_dimensions(
         saved = write_workspace_calculated_dimensions(calculated_dimensions_json(merged.values()))
         affected_sources = affected_calculated_dimension_sources(previous, saved)
         job = start_auto_calculated_field_job(
-            active_workspace, previous, saved, {}, user.username,
+            current_workspace(), previous, saved, {}, user.username,
             before_submit=lambda _pending_job: repository.add_log(
                 user.username, 'import_workspace_calculated_dimensions', json.dumps({
-                    'workspace': active_workspace.id, 'imported': len(imported), 'count': len(saved),
+                    'workspace': current_workspace().id, 'imported': len(imported), 'count': len(saved),
                 }),
             ),
         )
@@ -33918,7 +34074,7 @@ def auto_field_sample_rows(kind: str, columns: Iterable[str]) -> tuple[pd.DataFr
     datasets = _auto_field_ready_cdrs(kind)
     wanted = sorted(dict.fromkeys(str(column) for column in columns if str(column).strip()), key=str.casefold)
     key = (
-        str(active_workspace.id if active_workspace else ''), kind, tuple(wanted),
+        str(current_workspace().id if current_workspace() else ''), kind, tuple(wanted),
         tuple((int(row['id']), str(row['updated_at'] or ''), int(row['row_count'] or 0)) for row in datasets),
     )
     now = time_module.monotonic()
@@ -34064,7 +34220,7 @@ def _auto_field_public(checked: dict[str, Any]) -> dict[str, Any]:
 def auto_calculated_fields_editor(user: SessionUser = Depends(current_user)) -> JSONResponse:
     """The fields of the workspace for the editor: each one as it edits it, the fields of the CDRs of each type, the
     operators and whether the user can change them."""
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=400, detail='Open a workspace first.')
     dimensions = load_workspace_calculated_dimensions()
     return JSONResponse({
@@ -34073,7 +34229,7 @@ def auto_calculated_fields_editor(user: SessionUser = Depends(current_user)) -> 
         'operators': [{'key': key, **details} for key, details in CALCULATED_FIELD_OPERATORS.items()],
         'functions': [{'key': key, **details} for key, details in CALCULATED_FIELD_FUNCTIONS.items()],
         'can_edit': user.role in WORKSPACE_EDITOR_ROLES,
-        'workspace': active_workspace.name,
+        'workspace': current_workspace().name,
     }, headers={'Cache-Control': 'no-store'})
 
 
@@ -34118,8 +34274,8 @@ def auto_field_states(dimensions: tuple[Any, ...]) -> dict[str, str]:
     changed = calculated_dimension_changes(held, dimensions)
     with AUTO_CALCULATED_FIELD_JOBS_LOCK:
         active = [dict(job) for job in AUTO_CALCULATED_FIELD_JOBS.values()
-                  if job.get('workspace_id') == active_workspace.id and job.get('status') in {'queued', 'processing'}]
-    persisted = read_persisted_auto_field_progress(active_workspace.id)
+                  if job.get('workspace_id') == current_workspace().id and job.get('status') in {'queued', 'processing'}]
+    persisted = read_persisted_auto_field_progress(current_workspace().id)
     if persisted.get('status') in {'queued', 'processing'}:
         active.append(persisted)
     running = bool(active) or repository.get_workspace_state('calculated_dimensions_need_materialization') in {'1', 'processing'}
@@ -34201,7 +34357,7 @@ def auto_field_value_shares(dimensions: tuple[Any, ...]) -> dict[str, dict[str, 
     keys = {normalize(item.name) for item in dimensions}
     datasets = tuple((int(row['id']), str(row['updated_at'] or ''), int(row['row_count'] or 0), str(row['dataset_kind'] or ''))
                      for source in AUTO_FIELD_CDR_SOURCES for row in _auto_field_ready_cdrs(source.removeprefix('cdr-')))
-    cache_key = (str(active_workspace.id), json.dumps(calculated_dimensions_json(dimensions), sort_keys=True), datasets)
+    cache_key = (str(current_workspace().id), json.dumps(calculated_dimensions_json(dimensions), sort_keys=True), datasets)
     with AUTO_FIELD_VALUE_SHARES_LOCK:
         if cache_key in AUTO_FIELD_VALUE_SHARES:
             AUTO_FIELD_VALUE_SHARES.move_to_end(cache_key)
@@ -34239,7 +34395,7 @@ def auto_field_value_shares(dimensions: tuple[Any, ...]) -> dict[str, dict[str, 
 def auto_calculated_fields_context(request: Request) -> dict[str, Any]:
     """The Auto-calculated Fields panel of Workspace Config: the card of each field of the active workspace."""
     return {
-        'auto_field_cards': auto_field_cards(load_workspace_calculated_dimensions()) if active_workspace else [],
+        'auto_field_cards': auto_field_cards(load_workspace_calculated_dimensions()) if current_workspace() else [],
         'auto_fields_notice': request.query_params.get('auto_fields_notice') or None,
         'auto_fields_error': request.query_params.get('auto_fields_error') or None,
     }
@@ -34248,7 +34404,7 @@ def auto_calculated_fields_context(request: Request) -> dict[str, Any]:
 @app.get('/api/workspace/auto-calculated-fields/cards')
 def auto_calculated_field_cards(user: SessionUser = Depends(current_user)) -> JSONResponse:
     """The cards of the panel: each field as it is now, with the state of its CDR tables."""
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=400, detail='Open a workspace first.')
     return JSONResponse({'fields': auto_field_cards(load_workspace_calculated_dimensions())}, headers={'Cache-Control': 'no-store'})
 
@@ -34256,7 +34412,7 @@ def auto_calculated_field_cards(user: SessionUser = Depends(current_user)) -> JS
 @app.get('/api/workspace/auto-calculated-fields/insights')
 async def auto_calculated_field_insights(user: SessionUser = Depends(current_user)) -> JSONResponse:
     """What the cards read after the page is shown: where each field is used and the values it gives in the CDRs."""
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=400, detail='Open a workspace first.')
 
     def worked_out() -> dict[str, Any]:
@@ -34266,7 +34422,7 @@ async def auto_calculated_field_insights(user: SessionUser = Depends(current_use
         except (ValueError, TypeError, KeyError, OSError, sqlite3.Error) as exc:
             # The cards then say the values could not be read; the rest of the panel still works.
             repository.try_add_log(user.username, 'auto_calculated_field_values_failed', json.dumps({
-                'workspace': active_workspace.id, 'error': str(exc)}))
+                'workspace': current_workspace().id, 'error': str(exc)}))
             shares = None
         return {'usage': auto_field_usage(dimensions), 'shares': shares}
 
@@ -34280,7 +34436,7 @@ async def auto_calculated_field_insights(user: SessionUser = Depends(current_use
 @app.post('/api/workspace/auto-calculated-fields/check')
 async def check_auto_calculated_field(request: Request, user: SessionUser = Depends(current_user)) -> JSONResponse:
     """Check a field as it is being edited, without saving it: as it would be saved, with its errors and warnings."""
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=400, detail='Open a workspace first.')
     try:
         payload = await request.json()
@@ -34293,7 +34449,7 @@ async def check_auto_calculated_field(request: Request, user: SessionUser = Depe
 @app.post('/api/workspace/auto-calculated-fields/preview')
 async def preview_auto_calculated_field(request: Request, user: SessionUser = Depends(current_user)) -> JSONResponse:
     """Try a field on the CDRs of each type it applies to, without saving it (see calculated_dimension_preview)."""
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=400, detail='Open a workspace first.')
     try:
         payload = await json_object(request)
@@ -34341,7 +34497,7 @@ async def preview_auto_calculated_field(request: Request, user: SessionUser = De
 @app.post('/api/workspace/auto-calculated-fields/values')
 async def auto_calculated_field_values(request: Request, user: SessionUser = Depends(current_user)) -> JSONResponse:
     """The values a field of the CDRs takes (most rows first), for the value suggestions of the rule builder."""
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=400, detail='Open a workspace first.')
     payload = await json_object(request)
     fields = [str(item).strip() for item in payload.get('fields') or [] if str(item).strip()]
@@ -34392,9 +34548,9 @@ def _auto_field_save_response(task: Callable[[], tuple[tuple[Any, ...], dict[str
 async def save_auto_calculated_field(request: Request, user: SessionUser = Depends(workspace_editor_user)) -> JSONResponse:
     """Save one field (new, or in place of ``original_name``) and update the CDR tables it applies to in the
     background: only its column, and those of the fields that read it."""
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=400, detail='Open a workspace before managing auto-calculated fields.')
-    workspace = active_workspace
+    workspace = current_workspace()
     payload = await json_object(request)
 
     def save() -> tuple[tuple[Any, ...], dict[str, int], dict[str, Any] | None, dict[str, Any]]:
@@ -34426,9 +34582,9 @@ async def save_auto_calculated_field(request: Request, user: SessionUser = Depen
 @app.post('/api/workspace/auto-calculated-fields/delete')
 async def delete_auto_calculated_field(request: Request, user: SessionUser = Depends(workspace_editor_user)) -> JSONResponse:
     """Delete one field: its column leaves the CDR tables in the background. A field another one reads stays."""
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=400, detail='Open a workspace before managing auto-calculated fields.')
-    workspace = active_workspace
+    workspace = current_workspace()
     payload = await json_object(request)
     name = str(payload.get('name') or '').strip()
 
@@ -34455,9 +34611,9 @@ async def delete_auto_calculated_field(request: Request, user: SessionUser = Dep
 @app.post('/api/workspace/auto-calculated-fields/reorder')
 async def reorder_auto_calculated_fields(request: Request, user: SessionUser = Depends(workspace_editor_user)) -> JSONResponse:
     """Put the fields in a new order (the order they are worked out in: a field reads only those above it)."""
-    if not active_workspace:
+    if not current_workspace():
         raise HTTPException(status_code=400, detail='Open a workspace before managing auto-calculated fields.')
-    workspace = active_workspace
+    workspace = current_workspace()
     payload = await json_object(request)
     names = [str(item or '').strip() for item in payload.get('names') or []]
 

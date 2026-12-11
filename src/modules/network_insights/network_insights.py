@@ -52,6 +52,7 @@ from src.modules.network.network_inventory import (DEFAULT_NETWORK_BY_KIND, data
                                            list_inventory_snapshots, network_family, resolve_fields, row_network_family)
 from src.modules.network.network_inventory import inventory_datasets as snapshot_datasets
 from src.modules.network.serving_cells import load_serving_networks, serving_families
+from src.modules.core import workspace_context
 
 
 NETWORK_INSIGHTS_KINDS = ('data', 'voice', 'speech')
@@ -2739,7 +2740,7 @@ def install_network_insights_routes(core: Any) -> None:
             finally:
                 snapshot_warming.release()
 
-        Thread(target=run, name='network-insights-snapshots', daemon=True).start()
+        Thread(target=workspace_context.bind(run), name='network-insights-snapshots', daemon=True).start()
 
     def polygon_names(task_repository, longitude: pd.Series, latitude: pd.Series, dimension: str) -> pd.Series | None:
         """The imported Region or Cluster polygon of each position (newest upload first), or None without polygons."""

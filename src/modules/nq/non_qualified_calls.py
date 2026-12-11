@@ -73,6 +73,7 @@ from src.modules.nq import nq_app_events
 from src.modules.nq import (nq_analyses, nq_analyses_rules, nq_call_map, nq_dta_rca, nq_map_levels, nq_people_roles, nq_prioritization, nq_rca,
                             nq_root_migration, nq_tests_around)
 from src.modules.nq.non_qualified_calls_visuals import series_colours
+from src.modules.core import workspace_context
 
 logger = logging.getLogger(__name__)
 NQ_CALLS_TABLE = 'nq_calls'
@@ -12752,7 +12753,7 @@ def install_non_qualified_calls_routes(core: Any) -> None:
             finally:
                 events.put(None)
 
-        threading.Thread(target=run, name='nq-analyses-import', daemon=True).start()
+        threading.Thread(target=workspace_context.bind(run), name='nq-analyses-import', daemon=True).start()
 
         def lines() -> Any:
             while (event := events.get()) is not None:

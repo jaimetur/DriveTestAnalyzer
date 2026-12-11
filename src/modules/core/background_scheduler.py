@@ -26,6 +26,8 @@ from dataclasses import dataclass, field
 from threading import Condition, Thread, local
 from typing import Any, Callable
 
+from src.modules.core import workspace_context
+
 # A calculation waiting this long goes before those queued after it, whatever their priority.
 AGING_SECONDS = 5 * 60
 # Slots kept for the work the users wait for on screen, above the slots of the background work.
@@ -55,6 +57,8 @@ class _ScheduledTask:
     after: Future[Any] | None = None
     queued_at: float = field(default_factory=time.monotonic)
     slot: str = ''
+    # The workspace of the request that queued it, which it works on (see workspace_context).
+    workspace: Any = field(default_factory=workspace_context.in_context)
 
     @property
     def changes_data(self) -> bool:
@@ -304,7 +308,8 @@ class BackgroundTaskScheduler:
                         self._exclusive_workspaces.add(task.workspace_key)
             self._running.task = task
             try:
-                task.future.set_result(task.callback(*task.args, **task.kwargs))
+                with workspace_context.using(task.workspace):
+                    task.future.set_result(task.callback(*task.args, **task.kwargs))
             except BaseException as exc:
                 task.future.set_exception(exc)
             finally:

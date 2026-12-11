@@ -333,6 +333,9 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client_workspace_tem
     app_module.SIGN_IN_ATTEMPTS.clear()
     app_module._open_workspace_access.clear()
     app_module.demo_mode.forget()
+    # (What each user had open in the test before, as this process kept it.)
+    app_module.workspace_context.forget()
+    app_module._REGISTRY_WORKSPACES.clear()
 
     with TestClient(app_module.app) as test_client:
         # The workspace is ready before the test starts, also on a busy machine (see client_workspace_template).
@@ -365,7 +368,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client_workspace_tem
             time.sleep(0.01)
     # The next test of this process starts without the workspace of this one: a test without a workspace reads the
     # labels and maps the application ships, not those this test saved.
-    app_module.active_workspace = None
+    app_module.workspace_context.set_server_workspace(None)
 
 
 def remove_starter_favourites(repository) -> None:

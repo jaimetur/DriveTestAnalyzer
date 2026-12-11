@@ -83,7 +83,7 @@ A round button at the bottom left, in the colour of the current module, appears 
 
 - **Logo:** takes the page back to its top. **Name of the application:** opens **About** (logo, version, release date, author and links to the Help, Readme and Changelog). **Version badge:** opens the Changelog.
 - **Status bar:** the background tasks running and queued, the users with a page open and the CPU, memory and disk the tool uses; it opens the panel of [Status bar and background tasks](#status-bar-and-background-tasks).
-- **Active-workspace badge:** switches workspace. The workspace-size badge is recalculated after dataset and report operations.
+- **Active-workspace badge:** switches workspace, for you only: each user has its own workspace open, and the others keep theirs (see [Workspace Lifecycle](workspace-management.md#workspace-lifecycle)). The workspace-size badge is recalculated after dataset and report operations.
 - **Username badge:** shows the role and the Modules Profile of the account (Full Access for a super-admin without one), with a left edge in the colour of the role for admins and super-admins and in that of the profile for the other users. Hover or focus it for its menu:
   - **Change password**;
   - **Email preferences**, where the emails of the tool go (empty: none) and how often you get the emails of your tickets and, apart, those of the NQ calls (see [Email Delivery](administrator-config.md#email-delivery));

@@ -951,7 +951,8 @@ def test_inventory_endpoints_require_workspace_access(client, monkeypatch, path)
     _login(client)
     monkeypatch.setattr(app_module.repository, 'user_has_workspace_access', lambda *_args: False)
     assert client.get(path).status_code == 403
-    monkeypatch.setattr(app_module, 'active_workspace', None)
+    # (The user closed its workspace: it has none open.)
+    monkeypatch.setattr(app_module, 'open_workspace_of', lambda _username: app_module.workspace_context.CLOSED)
     assert client.get(path).status_code == 400
 
 
@@ -1071,7 +1072,8 @@ def test_combined_inventory_endpoints_require_workspace_access(client, monkeypat
     monkeypatch.setattr(app_module.repository, 'user_has_workspace_access', lambda *_args: False)
     for path in ['/api/network-insights/inventory', '/api/network-insights/inventory/export']:
         assert client.post(path, json={}).status_code == 403
-    monkeypatch.setattr(app_module, 'active_workspace', None)
+    # (The user closed its workspace: it has none open.)
+    monkeypatch.setattr(app_module, 'open_workspace_of', lambda _username: app_module.workspace_context.CLOSED)
     for path in ['/api/network-insights/inventory', '/api/network-insights/inventory/export']:
         assert client.post(path, json={}).status_code == 400
 

@@ -27,6 +27,7 @@ from src.modules.cdr.column_names import column_identity
 from src.modules.mapping.mapping_order import dimension_order_key
 from src.modules.mapping.value_maps import ValueMapper
 from src.modules.cdr.value_patterns import ValueSet, is_pattern
+from src.modules.core import workspace_context
 
 FACETS_TABLE = 'cdr_filter_facets'
 FACETS_VERSION = 2
@@ -207,7 +208,7 @@ def request_missing_facets(repository: Any, dataset_ids: Iterable[int]) -> None:
             with _MEMORY_LOCK:
                 _FILLING.discard(database)
 
-    Thread(target=fill, name='cdr-filter-facets', daemon=True).start()
+    Thread(target=workspace_context.bind(fill), name='cdr-filter-facets', daemon=True).start()
 
 
 def normalize_selections(selections: dict[str, Iterable[object]] | None) -> dict[str, set[str]]:

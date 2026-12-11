@@ -31,6 +31,7 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from src.modules.core import workspace_context
 
 STATE_KEY = 'radiologs_rca_logic_v1'
 PACKAGE_VERSIONS = Path(__file__).resolve().parent.parent / 'radiologs_rca' / 'radiologs_rca'
@@ -620,7 +621,7 @@ def start_compare(key: str, **kwargs: Any) -> dict[str, Any]:
         except Exception as exc:  # noqa: BLE001 - shown on the page
             job.update(state='failed', step='', error=str(exc), finished_at=now())
 
-    threading.Thread(target=work, name='radiologs-rca-compare', daemon=True).start()
+    threading.Thread(target=workspace_context.bind(work), name='radiologs-rca-compare', daemon=True).start()
     return job
 
 

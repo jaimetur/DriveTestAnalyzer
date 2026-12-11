@@ -158,6 +158,11 @@ def _key(conn: Any) -> str:
     return f"{getattr(conn, 'dialect', '')}:{getattr(conn, '_schema', '')}"
 
 
+def forget_schemas() -> None:
+    """(The databases of the application deleted, by Reset Application.) Their tables are made again when used."""
+    _READY.clear()
+
+
 def ensure_schema(conn: Any) -> None:
     key = _key(conn)
     if key in _READY:

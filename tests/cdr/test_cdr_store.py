@@ -913,6 +913,9 @@ def test_the_copies_become_the_only_store_and_the_database_gives_back_the_room(c
 
 def test_the_query_builder_pages_need_only_the_first_rows_of_the_copies(client, tmp_path, monkeypatch):
     from src.modules.builders import query_builder
+    # (No idle work meanwhile: on a busy machine the test outlasts the minute after which the tests of the CDRs are
+    # placed in the Map Areas, which adds their columns to the copies between two reads.)
+    monkeypatch.setenv('DTA_NO_IDLE_WORK', '1')
 
     first = add_cdr(tmp_path, 'first.csv', 'data', pd.DataFrame({
         'Operator': (['EE', 'O2', 'EE', 'Three', 'EE', 'O2'] * 5)[:28], 'Rate': range(28)}))

@@ -110,7 +110,7 @@ def test_query_builder_filter_values_ignores_own_filter_and_supports_search(clie
     ])
     monkeypatch.setattr(app_module, 'MAX_PREVIEW_ROWS', 1)
     database_path = tmp_path / 'query-builder-filter-values.sqlite'
-    monkeypatch.setattr(app_module, 'active_workspace', replace(app_module.active_workspace, database_path=database_path))
+    monkeypatch.setattr(app_module.workspace_context, '_SERVER', [replace(app_module.active_workspace, database_path=database_path)])
     _database_with_query_rows(database_path)
 
     response = client.post('/api/query-builder/filter-values', json={
