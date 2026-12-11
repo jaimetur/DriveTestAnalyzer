@@ -164,21 +164,28 @@ A super-admin is told on any page, in the same style as an incoming transfer, of
 
 ## Status bar and background tasks
 
-Every signed-in page has a status bar in its application bar, placed where it does not make the bar taller: at the right end of the line of the workspace and the user (the lower right corner when the bar has two lines), thin in the upper right corner over the user when the bar is one line, at the right of the version where neither has room, and on phones in a row of its own under the workspace and the user. Each figure has its own colour and icon:
+Every signed-in page has a status bar in its application bar, between the workspace and the user, in the middle of the room between them, as tall as the buttons of the bar; the user, **Home** and **Logout** always stay at the right end.
+
+- **Wide windows:** one line, the workspace right after the version (only its name and size when the line has no room for "Active workspace:").
+- **Medium windows**, and wide ones without room for one line: in the second line, with the workspace and the user.
+- **Tablets:** at the right of the version, when the line of the user has no room.
+- **Phones:** in a row of its own under the workspace and the user.
+
+Each figure has its own colour and icon:
 
 - **Tasks:** the background tasks running (green; its arrow turns while work runs) and queued (blue hourglass).
 - **Users, CPU, RAM and Disk** (every user): how many users have a page open (a request in the last 2 minutes), and the share of the server's CPU and memory used by the tool (all its processes) and the share of the data disk in use, each with a small gauge. They refresh every 15 seconds, every 5 with the panel open, and not while the tab is hidden.
 
-Select the bar to open its panel (a sheet from the bottom on phones, which keeps the page under it still and closes when dragged down by its top); **×**, Escape or a click outside close it.
+Select the bar to open its panel (a sheet from the bottom on phones, which keeps the page under it still and closes when dragged down by its top); **×**, Escape or a click outside close it. On wide windows it shows everything without a scroll: the tasks, then the server in two columns (the machine; its response times and cache), as tall as the window allows.
 
 - **Background tasks:** one card for the open workspace, one for each other accessible workspace (in another colour, under its name) and one for the system tasks, with each task, its current stage and its progress when the job reports one. Changing the active workspace moves each running task to its card.
 - **Server** (every user):
-  - **Users:** how many have a page open (a page open and shown asks the server something at least every 30 seconds, so a request in the last 2 minutes means a page open); admins and super-admins also see who, the most recent first.
+  - **Users:** how many have a page open (a page open and shown asks the server something at least every 30 seconds, so a request in the last 2 minutes means a page open); admins and super-admins also see who, by first and last name (the username over it, or alone for an account without a name), the most recent first.
   - **CPU:** the share the tool and the whole server use, and how many cores are busy: on average, how many work or wait for a core in the last minute, the last 5 and the last 15 minutes (*3.1 of 8 cores busy · 2.2 (5 min) · 1.8 (15 min)*). Under the number of cores nothing waits; the programs of the tool running show over the line.
   - **Memory:** the tool and the memory free; the share the tool and the whole server use.
   - **Disk:** free; the data, the backups and the PostgreSQL database (used and total over the line; the sizes of the folders are measured every 10 minutes).
   - **Response times:** how long the server took to answer the pages in the last 15 minutes, of every process of the server when Redis is there:
-    - **95% under…:** the time within which it answered 95 of every 100 requests, green under 0.3 s (the goal), amber under a second, red above.
+    - **95% under…:** the time within which it answered 95 of every 100 requests, green under 0.5 s (the goal), amber under a second, red above.
     - **Requests:** how many, the time half of them took at most, the errors and the time the slowest 1 in 100 took.
     - **Slowest, on average:** what the users waited for longest, named by the short name of its module and what it does (*NQ Calls: opening a call*), with its average time and how many times it was asked for; its address shows over the name.
   - **Cache:** how many answers of the last 15 minutes came from a cache instead of being worked out again (green from 80%, amber from 50%):

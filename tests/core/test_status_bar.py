@@ -42,7 +42,7 @@ def test_administrators_see_the_figures_of_the_server(client):
 
 
 def test_every_user_sees_the_figures_of_the_server_and_how_many_users_not_who(client):
-    core.repository.create_user('field246', 'field123', 'user-viewer')
+    core.repository.create_user('field246', 'field123', 'user-viewer', first_name='Field', last_name='User')
     login(client, 'field246', 'field123')
     page = client.get('/workspace').text
     figures = client.get('/api/server-status').json()
@@ -52,10 +52,12 @@ def test_every_user_sees_the_figures_of_the_server_and_how_many_users_not_who(cl
     assert 'class="status-bar"' in page and 'data-status-value="running"' in page and 'id="status-panel"' in page
     for marker in ('data-status-value="users"', 'data-status-value="cpu"', 'data-status-server', 'has-server'):
         assert marker in page, marker
-    # Administrators see who they are.
+    # Administrators see who they are: by first and last name (the username of an account without them).
     login(client)
     client.get('/workspace')
-    assert {'field246', 'super'} <= set(client.get('/api/server-status').json()['users']['users'])
+    users = client.get('/api/server-status').json()['users']
+    assert {'Field User', 'super'} <= set(users['users']) and {'field246', 'super'} <= set(users['usernames'])
+    assert users['users'][users['usernames'].index('field246')] == 'Field User'
 
 
 def test_the_page_tells_the_bar_how_many_tasks_run_and_wait():

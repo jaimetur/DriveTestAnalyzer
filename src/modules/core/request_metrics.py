@@ -3,7 +3,7 @@
 Each process counts its requests per minute and route in buckets of response time, and every few seconds adds them to
 Redis, where the counts of every process of the server meet (one hash per minute, kept two hours). Without Redis each
 process answers with its own counts. From the buckets come the percentiles the design measures itself by (a web request
-p95 under 300 ms and p99 under 1 s), shown to administrators in the panel of the status bar.
+p95 under 500 ms and p99 under 1 s), shown to administrators in the panel of the status bar.
 """
 from __future__ import annotations
 

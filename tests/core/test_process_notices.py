@@ -313,7 +313,7 @@ def test_the_users_with_a_page_open_are_counted_for_the_status_bar(client, monke
     client.get('/api/workspaces/sizes')
     users = client.get('/api/server-status').json()['users']
     assert users['scope'] == 'process' and users['count'] == 2 and set(users['users']) == {'super', 'EUSER02'}
-    assert users['users'][0] == 'super'  # (the most recent first)
+    assert users['users'][0] == 'super' and users['usernames'] == users['users']  # (the most recent first; no names)
     # Nobody seen in the last 2 minutes: none.
     with online_users._guard:  # noqa: SLF001
         for name in online_users._seen:  # noqa: SLF001

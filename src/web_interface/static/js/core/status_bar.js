@@ -33,9 +33,13 @@
 
   // Open and close.
   const place = () => {
+    // Under the bar, its right edge with the bar's, moved left no further than the window lets it (the bar stands in the
+    // middle of the application bar, and the panel is wider than the room at its left on smaller windows).
     const box = bar.getBoundingClientRect();
+    const wide = panel.hidden ? 0 : panel.getBoundingClientRect().width;
+    const right = Math.round(window.innerWidth - box.right);
     panel.style.setProperty('--status-panel-top', `${Math.round(box.bottom + 8)}px`);
-    panel.style.setProperty('--status-panel-right', `${Math.max(8, Math.round(window.innerWidth - box.right))}px`);
+    panel.style.setProperty('--status-panel-right', `${Math.max(8, Math.min(right, Math.round(window.innerWidth - wide - 8)))}px`);
   };
   // On a phone the panel is a sheet over the page: the page under it stays still while it is open (app.css,
   // .status-panel-open: a scroll that reached the end of the panel moved the page), and dragging the sheet down closes it.
@@ -99,11 +103,12 @@
   window.addEventListener('resize', () => { if (!panel.hidden) place(); });
   window.addEventListener('scroll', () => { if (!panel.hidden) place(); }, {passive: true});
 
-  // Where it stands, always in the application bar and without growing it when it can: at the right end of the line of
-  // the user (the lower right corner of a bar of two lines); in a bar of one line where that line has no room, thin, in
-  // its upper right corner, on the line above the name; else the bar takes two lines as on medium windows; at the right
-  // of the version where the line of the user has no room at all; on a phone, in a row of its own under the workspace and
-  // the user. The row of Help / App Logs / Config holds it only on a page without the application bar (app.css).
+  // Where it stands, always in the application bar: between the workspace switcher and the user, the user and the
+  // buttons at its right always at the right end. On wide windows in the line of the name, the switcher right after the
+  // version (without "Active workspace:" when the whole line has no room); else in a second line with the switcher and
+  // the user, as on medium windows; at the right of the version where the line of the user has no room at all; on a
+  // phone, in a row of its own under the workspace and the user. The row of Help / App Logs / Config holds it only on a
+  // page without the application bar (app.css).
   const tabsRow = bar.parentElement;
   const topbar = document.querySelector('.topbar');
   const titleBlock = document.querySelector('.topbar .title-block');
@@ -132,40 +137,34 @@
     return !last || Math.abs(middle(bar.getBoundingClientRect()) - middle(last.getBoundingClientRect())) <= 6;
   };
   const layouts = [
+    {name: 'inline', when: () => oneLine.matches, fits: () => inLineOfUser() && clearOfOthers()},
+    {name: 'inline', compact: true, when: () => oneLine.matches, fits: () => inLineOfUser() && clearOfOthers()},
     {name: 'corner', row: true, when: () => !narrow.matches, fits: () => inLineOfUser() && clearOfOthers()},
     {name: 'corner', when: () => true, fits: () => inLineOfUser() && clearOfOthers()},
-    {name: 'strip', when: () => oneLine.matches, fits: () => clearOfOthers()},
     {name: 'title', when: () => Boolean(titleRow), fits: () => clearOfOthers()},
   ];
   const apply = (layout) => {
     topbar.classList.toggle('has-status-row', Boolean(layout.row));
-    topbar.classList.toggle('has-status-strip', layout.name === 'strip');
-    (layout.name === 'title' ? titleRow : appNav).append(bar);
+    topbar.classList.toggle('has-status-inline', layout.name === 'inline');
+    topbar.classList.toggle('has-status-compact', Boolean(layout.compact));
+    if (layout.name === 'title') titleRow.append(bar);
+    else if (switcher) switcher.after(bar);
+    else appNav.prepend(bar);
     bar.dataset.place = layout.name;
-    // (The switcher, centred over a bar of one line, stays on the line of the user.)
-    const user = appNav.querySelector('.topnav-user-control');
-    if (switcher) switcher.style.top = layout.name === 'strip' && shown(user) ? `${user.offsetTop}px` : '';
   };
   const settle = () => {
     let where = 'tabs';
     if (appNav && topbar && phone.matches) {
-      topbar.classList.remove('has-status-row', 'has-status-strip');
-      if (switcher) switcher.style.top = '';
+      topbar.classList.remove('has-status-row', 'has-status-inline', 'has-status-compact');
       appNav.append(bar);
       where = 'row';
     } else if (appNav && topbar) {
-      // The first layout that fits with the lowest bar.
-      let best = null;
-      layouts.filter((layout) => layout.when()).forEach((layout) => {
-        apply(layout);
-        if (!layout.fits()) return;
-        const height = Math.round(topbar.getBoundingClientRect().height);
-        if (!best || height < best.height) best = {layout, height};
-      });
-      // (None fits: beside the version, the bar taking two lines if it must.)
-      if (!best) best = {layout: {name: 'title', row: !narrow.matches}};
-      apply(best.layout);
-      where = best.layout.name;
+      // The first layout, in that order, that fits.
+      const chosen = layouts.filter((layout) => layout.when()).find((layout) => { apply(layout); return layout.fits(); })
+        // (None fits: beside the version, the bar taking two lines if it must.)
+        || {name: 'title', row: !narrow.matches};
+      apply(chosen);
+      where = chosen.name;
     }
     if (where === 'tabs' && bar.parentElement !== tabsRow) tabsRow?.append(bar);
     bar.dataset.place = where;
@@ -232,7 +231,8 @@
       if (note instanceof HTMLElement) {
         // (Who they are is told to administrators only.)
         note.textContent = names.join(' · ');
-        note.title = names.length ? `Most recent first: ${names.join(', ')}` : '';
+        const usernames = Array.isArray(users.usernames) ? users.usernames : [];
+        note.title = names.length ? `Most recent first: ${names.map((name, index) => (usernames[index] && usernames[index] !== name ? `${name} (${usernames[index]})` : name)).join(', ')}` : '';
       }
     }
     set('[data-status-server-summary]', `${cpu.cores || '–'} cores · ${gb(memory.total)} memory · ${gb(disk.total)} disk`);
@@ -267,18 +267,18 @@
       const p95 = Number(requests.p95_ms);
       const detail = panel.querySelector('[data-status-detail="requests"]');
       if (detail instanceof HTMLElement) {
-        // 95 of every 100 requests answered within this time, against the goals of the design: under 0.3 s, a second
+        // 95 of every 100 requests answered within this time, against the goals of the design: under 0.5 s, a second
         // at most.
         detail.textContent = count ? `95% under ${duration(p95)}` : 'no requests yet';
-        detail.classList.toggle('is-good', Boolean(count) && p95 < 300);
-        detail.classList.toggle('is-slow', Boolean(count) && p95 >= 300 && p95 < 1000);
+        detail.classList.toggle('is-good', Boolean(count) && p95 < 500);
+        detail.classList.toggle('is-slow', Boolean(count) && p95 >= 500 && p95 < 1000);
         detail.classList.toggle('is-bad', Boolean(count) && p95 >= 1000);
       }
       const errors = Number(requests.errors || 0);
       set('[data-status-note="requests"]', count
         ? `${count.toLocaleString('en-GB')} requests · half under ${duration(requests.p50_ms)} · ${errors ? `${errors} errors` : 'no errors'}`
         : '');
-      set('[data-status-note="requests-tail"]', count ? `1 in 100 over ${duration(requests.p99_ms)} · goal: 95% under 0.3 s` : '');
+      set('[data-status-note="requests-tail"]', count ? `1 in 100 over ${duration(requests.p99_ms)} · goal: 95% under 0.5 s` : '');
       const slowest = panel.querySelector('[data-status-slowest]');
       const items = Array.isArray(requests.slowest) ? requests.slowest : [];
       const title = panel.querySelector('[data-status-slowest-title]');

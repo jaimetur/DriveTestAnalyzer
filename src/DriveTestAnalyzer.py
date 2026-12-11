@@ -16657,6 +16657,12 @@ def server_status(request: Request, user: SessionUser = Depends(current_user)) -
     figures['users'] = online_users.online()
     if user.role not in {'admin', 'super-admin'}:
         figures['users'] = {**figures['users'], 'users': []}
+    else:
+        # Each by its first and last name (its username when it has none), the usernames beside them.
+        names = {key.casefold(): name for key, name in person_names().items()}
+        usernames = [str(name) for name in figures['users'].get('users') or []]
+        figures['users'] = {**figures['users'], 'users': [names.get(name.casefold(), name) for name in usernames],
+                            'usernames': usernames}
     # (With the panel open, how long the requests of the last 15 minutes took, phase 7 of ticket #244.)
     if request.query_params.get('requests') == '1':
         try:
