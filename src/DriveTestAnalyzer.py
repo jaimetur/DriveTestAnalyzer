@@ -166,7 +166,7 @@ from src.modules.core.module_labels import (
     ICONS as MODULE_LABEL_ICONS, MAIN_MODULES, MAX_LABEL_LENGTH as MAX_MODULE_LABEL_LENGTH, MAX_SHORT_TITLE_LENGTH,
     MAX_TITLE_LENGTH, MODULE_LABELS_STATE_KEY, MODULE_TABS, RETIRED_MODULES, SECTION_ICONS, TAB_ICONS, load_module_labels, module_label_badges,
     module_tabs, section_links,
-    ADMINISTRATIVE_ICONS, DOCUMENT_HELP_ICONS, help_chapter_icons, normalize_module_labels, ordered_help_documents, rename_modules_in_help,
+    ADMINISTRATIVE_ICONS, DOCUMENT_HELP_ICONS, HELP_COMPANION_CHAPTERS, help_chapter_icons, normalize_module_labels, ordered_help_documents, rename_modules_in_help,
     renamed_help_chapters,
 )
 from src.modules.core.output_layout import (
@@ -549,6 +549,7 @@ HELP_NAVIGATION_DOCUMENTS = (
     'scoring-gap-analysis.md',
     'network-insights.md',
     'non-qualified-calls.md',
+    'radiologs-rca.md',
     'reporting.md',
     'chart-builder.md',
     'query-builder.md',
@@ -574,6 +575,7 @@ HELP_DOCUMENT_LABELS = {
     'scoring-gap-analysis.md': 'Scoring & GAP Analysis',
     'network-insights.md': 'Network Insights',
     'non-qualified-calls.md': 'Non-Qualified Calls',
+    'radiologs-rca.md': 'RadioLogs RCA',
     'chart-builder.md': 'Chart Builder',
     'query-builder.md': 'Query Builder',
     'ticket-center.md': 'Ticket Center',
@@ -630,7 +632,8 @@ def help_document_label(relative_path: str) -> str:
 def help_document_group(relative_path: str) -> str:
     """The group of a Help chapter in the Help navigation and in the Help menu of the tabs: the chapters of the main
     modules, then those of the administrative modules, the reference and the others (General)."""
-    if relative_path in {document for tab in MODULE_TABS.values() for document in tab['docs']}:
+    if relative_path in {document for tab in MODULE_TABS.values() for document in tab['docs']} | {
+            companion for companions in HELP_COMPANION_CHAPTERS.values() for companion in companions}:
         return 'Main Modules'
     if relative_path in {'app-logs.md', 'app-config.md', 'workspace-config.md', 'administrator-config.md', 'super-admin.md'}:
         return 'Administrative Modules'

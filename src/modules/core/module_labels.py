@@ -133,6 +133,9 @@ ADMINISTRATIVE_ICONS: dict[str, dict[str, str]] = {
     'super-admin': {'d': '<path d="M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6z"/><path d="m12 8 1.2 2.4 2.6.4-1.9 1.8.5 2.6L12 14l-2.4 1.2.5-2.6-1.9-1.8 2.6-.4z"/>',
                     'color': '#861919'},
 }
+# Help chapters of their own that belong to the chapter of a main module: listed right after it, in its group and with its
+# icon (RadioLogs RCA, whose results are a root cause source of Non-Qualified Calls).
+HELP_COMPANION_CHAPTERS: dict[str, tuple[str, ...]] = {'non-qualified-calls.md': ('radiologs-rca.md',)}
 ADMINISTRATIVE_HELP_ICONS = {'app-logs.md': 'app-logs', 'app-config.md': 'config', 'workspace-config.md': 'config',
                              'administrator-config.md': 'admin', 'super-admin.md': 'super-admin'}
 # Icons of the General and Reference Help chapters, in the colour of Readme and Changelog.
@@ -513,8 +516,9 @@ def module_tabs(labels: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def ordered_help_documents(documents: tuple[str, ...] | list[str], labels: dict[str, dict[str, Any]]) -> list[str]:
-    """Help navigation with the chapters of the main modules in tab order."""
-    chapters = [document for module in labels for document in MODULE_TABS[module]['docs']]
+    """Help navigation with the chapters of the main modules in tab order, each followed by its companion chapters."""
+    chapters = [chapter for module in labels for document in MODULE_TABS[module]['docs']
+                for chapter in (document, *HELP_COMPANION_CHAPTERS.get(document, ()))]
     moved = set(chapters)
     ordered = [document for document in documents if document not in moved]
     first = next((index for index, document in enumerate(documents) if document in moved), len(documents))
@@ -528,8 +532,10 @@ def help_chapter_icons(labels: dict[str, dict[str, Any]]) -> dict[str, dict[str,
              for document, icon in DOCUMENT_HELP_ICONS.items()}
     icons |= {document: {'icon': ADMINISTRATIVE_ICONS[icon]['d'], 'icon_color': ADMINISTRATIVE_ICONS[icon]['color']}
               for document, icon in ADMINISTRATIVE_HELP_ICONS.items()}
-    return icons | {document: {'icon': TAB_ICONS[label['tab_icon']]['d'], 'icon_color': label['tab_color']}
-                    for module, label in labels.items() if label['tab_icon'] for document in MODULE_TABS[module]['docs']}
+    icons |= {document: {'icon': TAB_ICONS[label['tab_icon']]['d'], 'icon_color': label['tab_color']}
+              for module, label in labels.items() if label['tab_icon'] for document in MODULE_TABS[module]['docs']}
+    return icons | {companion: icons[document] for document, companions in HELP_COMPANION_CHAPTERS.items() if document in icons
+                    for companion in companions}
 
 
 def renamed_help_chapters(labels: dict[str, dict[str, Any]]) -> dict[str, str]:

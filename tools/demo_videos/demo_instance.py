@@ -478,6 +478,16 @@ def _settle_cdrs(core) -> None:
         deadline = time.monotonic() + 600
         while core._server_busy() and time.monotonic() < deadline:
             time.sleep(1)
+    # The filter catalogues of the CDRs and their cascading values (Reporting, PPT Designer, Scoring…), complete: the idle
+    # work only fills them while nobody uses the instance, which never happens while it is recorded.
+    from src.modules.cdr import cdr_facets
+
+    repository = core.repository
+    cdr_ids = [int(row['id']) for row in repository.list_datasets()
+               if str(dict(row).get('dataset_kind') or '').casefold() in core.CDR_DATASET_KINDS]
+    if (missing := repository.missing_cdr_catalogue_ids(cdr_ids)):
+        core.backfill_cdr_catalogues(missing, repository)
+    cdr_facets.fill_missing_facets(repository, cdr_ids)
 
 
 def _calculate_favourites(repository) -> None:

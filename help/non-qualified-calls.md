@@ -1312,7 +1312,7 @@ The Map Levels travel with [NQ Calls Configuration](#nq-calls-configuration) and
 
 ### RadioLogs RCA results
 
-**Import RadioLogs RCA Results** (admins and super-admins) imports the results of the RadioLogs RCA: a CSV (comma, semicolon or tab separated) or Excel file with one row per call:
+The [RadioLogs RCA](radiologs-rca.md) pipeline of the workspace imports its results by itself, day by day (see [Where the results show](radiologs-rca.md#where-the-results-show)). **Import RadioLogs RCA Results** (admins and super-admins) imports the results of the RadioLogs RCA: a CSV (comma, semicolon or tab separated) or Excel file with one row per call:
 
 | Column | Content |
 | --- | --- |

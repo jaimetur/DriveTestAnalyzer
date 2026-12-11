@@ -17,15 +17,17 @@ const ReactDOMServer = require('react-dom/server');
 const tb = require('react-icons/tb');
 
 // The decks in the order of the tabs of the tool, Workspace Config after Workspace and the
-// administration (Admin and Super Admin) after them, and those drawn from a slides.html.
+// administration (Admin and Super Admin) after them, and those of no main tab: the DT Analyzer RCA, drawn from its
+// slides.html, and RadioLogs RCA.
 const DECKS = ['workspace', 'workspace-config', 'cdr-analysis', 'ppt-designer', 'scoring-gap-analysis', 'network-insights', 'non-qualified-calls', 'reporting',
   'builders', 'assistant', 'ticket-center', 'administration'];
-const DRAWN = [...DECKS, 'dt-analyzer-rca'];
+const DRAWN = [...DECKS, 'dt-analyzer-rca', 'radiologs-rca'];
 // The colour of each module, that of its tab (module_labels.MODULE_TABS), for the chips naming the other modules.
 const MODULES = {
   'Workspace': '#08736D', 'Workspace Config': '#0369A1', 'CDR Analysis': '#1F6FBF', 'PPT Designer': '#7751B9',
   'Scoring & GAP Analysis': '#176E77', 'Network Insights': '#4F46E5', 'Non-Qualified Calls': '#B0234F', 'Reporting': '#2E8C58',
-  'Builders': '#B85B20', 'AI Assistant': '#0E7490', 'Ticket Center': '#DC2626', 'DT Analyzer RCA': '#7C3AED', 'Admin': '#B84343',
+  'Builders': '#B85B20', 'AI Assistant': '#0E7490', 'Ticket Center': '#DC2626', 'DT Analyzer RCA': '#7C3AED', 'RadioLogs RCA': '#B45309',
+  'Admin': '#B84343',
 };
 // The Ericsson logo at the top right of every slide, as in the other decks of the Help.
 const LOGO = `data:image/png;base64,${fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'web_interface', 'static', 'img', 'ericsson-logo-white.png')).toString('base64')}`;
@@ -1397,6 +1399,130 @@ const VISUALS = {
         + `<circle cx="${node.x}" cy="150" r="58" fill="${index === 4 ? '#1f9d55' : p.accent}"/><g transform="translate(${node.x - 30} 120)">${icon(node.icon, '#ffffff', 60)}</g>`
         + t(node.x, 272, node.title, 26, '#ffffff', 800) + t(node.x, 306, node.lines[0], 19, '#c9d4e6') + t(node.x, 332, node.lines[1], 19, '#c9d4e6');
     });
+    return out;
+  },
+  // -- RadioLogs RCA: the radio of both sides before the failure, the sources of a call, the days of the pipeline, the
+  // versions of the logic and two versions compared on days already processed ------------------------------------------
+  rlogsRadio(p) {
+    const t = (x, y, value, size, fill, weight = 400, anchor = 'start') => `<text x="${x}" y="${y}" font-size="${size}" font-weight="${weight}" fill="${fill}" text-anchor="${anchor}">${escape(value)}</text>`;
+    let out = `<rect x="20" y="20" width="780" height="300" rx="18" fill="#16213a" stroke="#2a3a5c" stroke-width="2"/>`
+      + t(44, 58, 'The last seconds before the failure', 20, '#9fb0cc');
+    // RSRP of both sides over time, the failed one falling below the coverage threshold.
+    out += `<line x1="60" y1="260" x2="770" y2="260" stroke="#2a3a5c" stroke-width="2"/><line x1="60" y1="200" x2="770" y2="200" stroke="#e0533d" stroke-width="2" stroke-dasharray="8 7"/>`
+      + t(770, 192, '−110 dBm', 16, '#f29a8b', 700, 'end');
+    const line = (points, colour, width) => `<polyline points="${points.map(([x, y]) => `${x},${y}`).join(' ')}" fill="none" stroke="${colour}" stroke-width="${width}" stroke-linejoin="round" stroke-linecap="round"/>`;
+    out += line([[60, 120], [160, 118], [260, 126], [360, 122], [460, 128], [560, 124], [660, 130], [740, 126]], p.light, 5);
+    out += line([[60, 138], [160, 146], [260, 160], [360, 176], [460, 194], [560, 214], [660, 232], [740, 246]], '#e0533d', 6);
+    out += `<rect x="560" y="84" width="200" height="186" rx="10" fill="${p.accent}" opacity=".16" stroke="${p.accent}" stroke-width="2" stroke-dasharray="6 6"/>`
+      + t(660, 104, 'Window', 16, p.light, 800, 'middle') + `<line x1="760" y1="70" x2="760" y2="290" stroke="#ffffff" stroke-width="3"/>`
+      + `<g transform="translate(744 284)">${icon('TbPhoneX', '#ffffff', 30)}</g>`
+      + t(76, 110, 'UE B · other side', 17, p.light, 700) + t(76, 300, 'UE A · failed side', 17, '#f29a8b', 700);
+    // The values of each side and the category they give.
+    [['UE A · failed side', '#e0533d', ['RSRP −121 dBm', 'SINR −4 dB', 'Tx 23 dBm']], ['UE B', p.light, ['RSRP −94 dBm', 'SINR 12 dB', 'Tx 4 dBm']]].forEach(([name, colour, values], row) => {
+      const y = 342 + row * 64;
+      out += `<rect x="20" y="${y}" width="780" height="54" rx="12" fill="#16213a" stroke="${row ? '#2a3a5c' : colour}" stroke-width="2"/>`
+        + `<circle cx="46" cy="${y + 27}" r="9" fill="${colour}"/>` + t(66, y + 34, name, 19, '#ffffff', 800);
+      values.forEach((value, index) => { out += `<rect x="${290 + index * 170}" y="${y + 10}" width="158" height="34" rx="17" fill="#22304f"/>` + t(369 + index * 170, y + 33, value, 17, '#ffffff', 700, 'middle'); });
+    });
+    out += `<rect x="20" y="478" width="780" height="62" rx="14" fill="${p.accent}"/>` + `<g transform="translate(40 492)">${icon('TbRadar2', '#ffffff', 34)}</g>`
+      + t(88, 517, 'Poor Coverage LTE', 23, '#ffffff', 800) + t(780, 517, 'with its evidence', 19, '#ffffff', 500, 'end');
+    return out;
+  },
+  rlogsSources(p) {
+    const t = (x, y, value, size, fill, weight = 400, anchor = 'start') => `<text x="${x}" y="${y}" font-size="${size}" font-weight="${weight}" fill="${fill}" text-anchor="${anchor}">${escape(value)}</text>`;
+    let out = `<rect x="20" y="20" width="780" height="70" rx="16" fill="#16213a" stroke="#2a3a5c" stroke-width="2"/>`
+      + `<g transform="translate(40 37)">${icon('TbPhoneX', '#f29a8b', 36)}</g>` + t(92, 52, 'Call 2026Q3V1460 · Dropped', 21, '#ffffff', 800) + t(92, 76, 'Operator B · RCA step', 17, '#9fb0cc');
+    [['DT Analyzer RCA', '#7C3AED', 'Coverage', 'Weak LTE coverage on the failed side'], ['NetCheck RCA', '#3a7fc1', 'RF Problems', 'Coverage problem'],
+      ['RadioLogs RCA', p.accent, 'Poor Coverage LTE', 'Weak signal with low SINR']].forEach(([name, colour, category, cause], index) => {
+      const x = 20 + index * 264;
+      out += `<rect x="${x}" y="110" width="252" height="270" rx="16" fill="#16213a" stroke="${index === 2 ? p.accent : '#2a3a5c'}" stroke-width="${index === 2 ? 4 : 2}"/>`
+        + `<rect x="${x}" y="110" width="252" height="10" rx="5" fill="${colour}"/>` + t(x + 20, 156, name, 20, '#ffffff', 800)
+        + t(x + 20, 196, category, 18, colour === p.accent ? p.light : mix(colour, '#ffffff', 0.4), 800);
+      cause.match(/.{1,22}(\s|$)/g).forEach((part, line) => { out += t(x + 20, 226 + line * 26, part.trim(), 17, '#c9d4e6'); });
+      out += `<rect x="${x + 20}" y="318" width="212" height="40" rx="20" fill="#1f9d55"/>` + t(x + 126, 344, 'Use as Final Decision', 16, '#ffffff', 800, 'middle');
+    });
+    out += `<rect x="20" y="400" width="780" height="140" rx="16" fill="#16213a" stroke="#2a3a5c" stroke-width="2"/>` + t(44, 436, 'Recommended root cause', 19, '#9fb0cc')
+      + `<rect x="44" y="452" width="420" height="64" rx="14" fill="${p.soft}" stroke="${p.accent}" stroke-width="2"/>` + t(64, 492, 'Coverage · Weak signal', 23, '#ffffff', 800)
+      + `<rect x="486" y="460" width="126" height="48" rx="24" fill="#1f9d55"/>` + t(549, 491, 'High', 20, '#ffffff', 800, 'middle')
+      + t(776, 482, 'three sources', 17, '#c9d4e6', 600, 'end') + t(776, 506, 'agree', 17, '#c9d4e6', 600, 'end');
+    return out;
+  },
+  rlogsDays(p) {
+    const t = (x, y, value, size, fill, weight = 400, anchor = 'start') => `<text x="${x}" y="${y}" font-size="${size}" font-weight="${weight}" fill="${fill}" text-anchor="${anchor}">${escape(value)}</text>`;
+    const states = { imported: ['Imported', '#1f9d55'], processed: ['Processed', '#3a7fc1'], failed: ['Failed', '#e0533d'], waiting: ['Waiting', '#7d8aa3'] };
+    let out = '';
+    [['imported', 17], ['failed', 1], ['waiting', 1]].forEach(([state, count], index) => {
+      const x = 24 + index * 214;
+      out += `<rect x="${x}" y="20" width="198" height="96" rx="16" fill="#16213a" stroke="${states[state][1]}" stroke-width="3"/>`
+        + t(x + 24, 78, String(count), 44, '#ffffff', 900) + t(x + 46 + String(count).length * 26, 76, states[state][0], 22, states[state][1] === '#7d8aa3' ? '#c9d4e6' : mix(states[state][1], '#ffffff', 0.35), 800);
+    });
+    out += `<rect x="680" y="20" width="952" height="96" rx="16" fill="#16213a" stroke="#2a3a5c" stroke-width="2"/>` + t(704, 52, 'Every day in its colour', 17, '#9fb0cc');
+    for (let day = 3; day <= 21; day += 1) {
+      const state = day === 21 ? 'waiting' : day === 20 ? 'failed' : 'imported';
+      const x = 704 + (day - 3) * 48;
+      out += `<rect x="${x}" y="62" width="42" height="44" rx="9" fill="${states[state][1]}" opacity="${state === 'imported' ? 0.85 : 1}"/>` + t(x + 21, 90, String(day).padStart(2, '0'), 16, '#ffffff', 800, 'middle');
+    }
+    const columns = [['Day', 24], ['Result', 190], ['NQ Calls', 380], ['Found In Logs', 510], ['RadioLogs RCA Results', 680], ['Layer3 Rows', 920], ['Version', 1060], ['Note', 1170]];
+    out += `<rect x="20" y="136" width="1616" height="408" rx="18" fill="#16213a" stroke="#2a3a5c" stroke-width="2"/><rect x="20" y="136" width="1616" height="52" rx="18" fill="${p.deep}"/>`;
+    columns.forEach(([name, x]) => { out += t(x + 20, 170, name, 18, '#ffffff', 800); });
+    [['2026-08-21', 'waiting', '26', '–', '–', '–', '–', 'Its logs are not on the download server yet.'],
+      ['2026-08-20', 'failed', '25', '–', '–', '–', '–', 'Stage 1 failed: tried again once a day.'],
+      ['2026-08-19', 'imported', '22', '18', '8', '30,240', 'V1.2', 'Imported 2026-08-20 02:22'],
+      ['2026-08-18', 'imported', '24', '19', '20', '36,138', 'V1.2', 'Imported 2026-08-19 02:21'],
+      ['2026-08-17', 'imported', '28', '22', '24', '35,002', 'V1.2', 'Imported 2026-08-18 02:20'],
+      ['2026-08-09', 'imported', '22', '18', '16', '31,266', 'V1.1', 'Imported 2026-08-10 02:21']].forEach((row, index) => {
+      const y = 196 + index * 56;
+      if (index % 2) out += `<rect x="22" y="${y}" width="1612" height="56" fill="#1a2742"/>`;
+      row.forEach((value, column) => {
+        const x = columns[column][1] + 20;
+        if (column === 1) out += `<rect x="${x}" y="${y + 12}" width="130" height="32" rx="16" fill="${states[value][1]}"/>` + t(x + 65, y + 34, states[value][0], 16, '#ffffff', 800, 'middle');
+        else out += t(x, y + 35, value, column === 7 ? 17 : 19, column === 0 ? '#ffffff' : column === 7 ? '#9fb0cc' : '#e8eef7', column === 0 || column === 6 ? 800 : 500);
+      });
+    });
+    return out;
+  },
+  rlogicVersions(p) {
+    const t = (x, y, value, size, fill, weight = 400, anchor = 'start') => `<text x="${x}" y="${y}" font-size="${size}" font-weight="${weight}" fill="${fill}" text-anchor="${anchor}">${escape(value)}</text>`;
+    let out = '';
+    [['V1.3', 'This server', 'from V1.2 · User C', 'Demo Workspace', true], ['V1.2', 'Package', 'says why no radio cause', '', false], ['V1.1', 'Package', 'the first version', '', false]].forEach(([name, where, note, runBy, latest], index) => {
+      const y = 20 + index * 116;
+      out += `<rect x="20" y="${y}" width="780" height="100" rx="16" fill="#16213a" stroke="${latest ? p.accent : '#2a3a5c'}" stroke-width="${latest ? 4 : 2}"/>`
+        + t(44, y + 46, name, 30, '#ffffff', 900) + (latest ? `<rect x="134" y="${y + 22}" width="84" height="30" rx="15" fill="${p.accent}"/>${t(176, y + 43, 'Latest', 16, '#ffffff', 800, 'middle')}` : '')
+        + `<rect x="${latest ? 230 : 134}" y="${y + 22}" width="${where.length * 10 + 28}" height="30" rx="15" fill="${where === 'Package' ? '#22304f' : p.deep}" stroke="${p.light}" stroke-width="1.5"/>`
+        + t((latest ? 230 : 134) + (where.length * 10 + 28) / 2, y + 43, where, 16, '#ffffff', 700, 'middle')
+        + t(44, y + 82, note, 18, '#c9d4e6') + (runBy ? t(776, y + 82, `Run by ${runBy}`, 17, p.light, 700, 'end') : '');
+      ['Browse', 'Changes', 'Download'].forEach((label, button) => { out += `<rect x="${532 + button * 88}" y="${y + 18}" width="80" height="34" rx="10" fill="#22304f"/>` + t(572 + button * 88, y + 41, label, 14, '#ffffff', 700, 'middle'); });
+    });
+    // A file of the version, as the editor shows it.
+    out += `<rect x="20" y="370" width="780" height="170" rx="16" fill="#0f172a" stroke="#2a3a5c" stroke-width="2"/>` + t(44, 402, 'radiologs_rca_engine.py', 18, p.light, 800);
+    [['12', 'def poor_coverage(radio, rules):', '#e8eef7'], ['13', "    return radio.rsrp < rules['RSRP_Poor']", '#9fe0b5'], ['14', "        and radio.sinr < rules['SINR_Poor']", '#9fe0b5']].forEach(([number, code, colour], index) => {
+      out += `<text x="56" y="${440 + index * 32}" font-family="Menlo, monospace" font-size="19" fill="#55627c">${number}</text><text x="100" y="${440 + index * 32}" font-family="Menlo, monospace" font-size="19" fill="${colour}" xml:space="preserve">${escape(code)}</text>`;
+    });
+    return out;
+  },
+  rlogicCompare(p) {
+    const t = (x, y, value, size, fill, weight = 400, anchor = 'start') => `<text x="${x}" y="${y}" font-size="${size}" font-weight="${weight}" fill="${fill}" text-anchor="${anchor}">${escape(value)}</text>`;
+    let out = `<rect x="20" y="20" width="500" height="520" rx="18" fill="#16213a" stroke="#2a3a5c" stroke-width="2"/>` + t(44, 60, 'Days already processed', 20, '#9fb0cc');
+    [['V1.1', 'From'], ['V1.2', 'To']].forEach(([name, label], index) => {
+      const y = 86 + index * 96;
+      out += `<rect x="44" y="${y}" width="452" height="76" rx="14" fill="${index ? p.soft : '#22304f'}" stroke="${index ? p.accent : '#3a4d75'}" stroke-width="2"/>` + t(68, y + 31, label, 17, '#9fb0cc', 700) + t(68, y + 60, name, 26, '#ffffff', 900);
+    });
+    [['2026-08-19', 8, 4], ['2026-08-18', 20, 14], ['2026-08-17', 24, 15]].forEach(([day, calls, changed], index) => {
+      const y = 300 + index * 76;
+      out += t(44, y + 26, day, 21, '#ffffff', 800) + t(496, y + 26, `${changed} of ${calls} changed`, 18, p.light, 700, 'end')
+        + `<rect x="44" y="${y + 40}" width="452" height="16" rx="8" fill="#22304f"/><rect x="44" y="${y + 40}" width="${452 * changed / calls}" height="16" rx="8" fill="${p.accent}"/>`;
+    });
+    out += `<rect x="544" y="20" width="1092" height="520" rx="18" fill="#16213a" stroke="#2a3a5c" stroke-width="2"/>` + t(568, 60, 'From what to what', 20, '#9fb0cc');
+    [['Other LTE', 'Other LTE · RSRP not available', 15, false], ['Other LTE', 'Other LTE · No radio rule matched', 18, false],
+      ['DL Interference LTE', 'DL Interference LTE', 9, true], ['Poor Coverage LTE', 'Poor Coverage LTE', 10, true]].forEach(([from, to, count, same], index) => {
+      const y = 86 + index * 84;
+      out += `<rect x="568" y="${y}" width="300" height="60" rx="12" fill="#22304f"/>` + t(588, y + 38, from, 19, '#ffffff', 700)
+        + `<path d="M880 ${y + 30} H930" stroke="${same ? '#55627c' : p.light}" stroke-width="4"/><path d="M926 ${y + 20} L942 ${y + 30} L926 ${y + 40} Z" fill="${same ? '#55627c' : p.light}"/>`
+        + `<rect x="954" y="${y}" width="500" height="60" rx="12" fill="${same ? '#22304f' : p.soft}" stroke="${same ? '#2a3a5c' : p.accent}" stroke-width="2"/>` + t(974, y + 38, to, 19, '#ffffff', 700)
+        + t(1612, y + 40, String(count), 26, same ? '#9fb0cc' : '#ffffff', 900, 'end') + t(1560, y + 40, same ? 'same' : 'changed', 15, same ? '#9fb0cc' : p.light, 700, 'end');
+    });
+    out += `<rect x="568" y="432" width="1044" height="88" rx="14" fill="#0f172a" stroke="#2a3a5c" stroke-width="2"/>` + t(592, 466, 'Call 2026Q3SV88 · UE A', 18, p.light, 800)
+      + t(592, 500, 'LTE PCell RSRP=-91.0 dBm, SINR=13.0, TxPower=2.0; none of the radio conditions matched.', 18, '#c9d4e6');
     return out;
   },
 };

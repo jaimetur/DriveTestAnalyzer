@@ -1007,8 +1007,8 @@
         const mode = panel?.querySelector('[data-radiologs-rca-mode]');
         if (!mode) return;
         const show = () => {
-          panel.querySelectorAll('[data-radiologs-rca-show]').forEach((node) => { const off = node.dataset.logsRcaShow !== mode.value; node.hidden = off; node.style.display = off ? 'none' : ''; });
-          panel.querySelectorAll('[data-radiologs-rca-hide]').forEach((node) => { const off = node.dataset.logsRcaHide === mode.value; node.hidden = off; node.style.display = off ? 'none' : ''; });
+          panel.querySelectorAll('[data-radiologs-rca-show]').forEach((node) => { const off = node.dataset.radiologsRcaShow !== mode.value; node.hidden = off; node.style.display = off ? 'none' : ''; });
+          panel.querySelectorAll('[data-radiologs-rca-hide]').forEach((node) => { const off = node.dataset.radiologsRcaHide === mode.value; node.hidden = off; node.style.display = off ? 'none' : ''; });
         };
         mode.addEventListener('change', show);
         show();

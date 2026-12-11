@@ -33,6 +33,7 @@ ppt-designer
 scoring-gap-analysis
 non-qualified-calls
 dt-analyzer-rca
+radiologs-rca
 reporting
 builders
 assistant

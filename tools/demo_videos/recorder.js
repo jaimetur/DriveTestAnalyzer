@@ -47,7 +47,11 @@ class Browser {
       '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--hide-scrollbars', '--mute-audio',
       '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--force-color-profile=srgb',
       '--lang=en-GB', '--no-sandbox', '--disable-dev-shm-usage', 'about:blank',
-    ], { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] });
+    ], {
+      stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'],
+      // (English everywhere the browser writes text of its own: dates, the file picker…, whatever the machine's locale.)
+      env: { ...process.env, LANG: 'en_GB.UTF-8', LANGUAGE: 'en_GB:en', LC_ALL: 'en_GB.UTF-8' },
+    });
     this.process.stderr.on('data', () => {});
     this.writer = this.process.stdio[3];
     this.reader = this.process.stdio[4];

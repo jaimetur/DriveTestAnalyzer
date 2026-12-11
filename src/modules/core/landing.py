@@ -59,6 +59,13 @@ MODULES: tuple[dict[str, Any], ...] = (
              'your team find the root cause.',
      'points': ('The first rule that holds decides the cause', 'Inter-site distance, overshooting and capacity checks',
                 'Editable rules that travel between workspaces')},
+    {'key': 'radiologs-rca', 'title': 'RadioLogs RCA', 'presentation': 'radiologs-rca', 'chapter': 'radiologs-rca.md',
+     'accent': '#6366f1', 'headline': 'The radio logs explain the failure',
+     'text': 'Every night the pipeline of each workspace reads the logs of its failed calls, measures the radio of both '
+             'sides before the failure and brings the cause to every call.',
+     'points': ('Day by day, from the logs to the call, on its own',
+                'The radio of each side, next to the other RCA sources',
+                'Versions of the logic compared on real days before publishing')},
     {'key': 'reporting', 'title': 'Reporting', 'presentation': 'reporting', 'chapter': 'reporting.md',
      'accent': '#06b6d4', 'headline': 'One report, every module, on time',
      'text': 'Combine Scoring, Network Insights, NQ Calls and Designs in one report, generate it when you want or on a '

@@ -1660,16 +1660,16 @@ async function writeImageDeck(deck, id, subject) {
   return target;
 }
 
-// The presentations in the order the Help lists them: the decks of the main modules with the DT Analyzer RCA after that
-// of Non-Qualified Calls, and the full presentation last.
+// The presentations in the order the Help lists them: the decks of the main modules with the DT Analyzer RCA and
+// RadioLogs RCA after that of Non-Qualified Calls, and the full presentation last.
 const IDS = ['overview', 'architecture', 'one-slider', 'roadmap', 'benchmarking-providers',
-  ...MODULE_DECK_IDS.flatMap((id) => (id === 'non-qualified-calls' ? [id, 'dt-analyzer-rca'] : [id])), 'full-presentation'];
+  ...MODULE_DECK_IDS.flatMap((id) => (id === 'non-qualified-calls' ? [id, 'dt-analyzer-rca', 'radiologs-rca'] : [id])), 'full-presentation'];
 // The parts of the full presentation, in the order of the cards of the Help: the Overview, the Benchmarking Providers
-// Roadmap, the deck of every main module (Network Insights after CDR Analysis), the DT Analyzer RCA and the Roadmap one
-// after the other, with the slides they have.
+// Roadmap, the deck of every main module (Network Insights after CDR Analysis), the DT Analyzer RCA, RadioLogs RCA and
+// the Roadmap one after the other, with the slides they have.
 const FULL_MODULE_IDS = MODULE_DECK_IDS.filter((id) => id !== 'network-insights')
   .flatMap((id) => (id === 'cdr-analysis' ? [id, 'network-insights'] : [id]));
-const FULL_PARTS = ['overview', 'benchmarking-providers', ...FULL_MODULE_IDS, 'dt-analyzer-rca', 'roadmap'];
+const FULL_PARTS = ['overview', 'benchmarking-providers', ...FULL_MODULE_IDS, 'dt-analyzer-rca', 'radiologs-rca', 'roadmap'];
 
 // The presentations as the Help lists them (presentations.json): their file and the title of each slide by section, which
 // the slide viewer shows on its left (`drawn` those whose pictures build.js writes); `decks` are the decks of their own
@@ -1709,12 +1709,15 @@ function presentationsOf(decks) {
       ...(id === 'non-qualified-calls' ? [{ id: 'dt-analyzer-rca', title: decks['dt-analyzer-rca'].title, file: 'dt-analyzer-rca.pptx',
         drawn: true, download: 'DriveTest Analyzer - DT Analyzer RCA.pptx',
         description: 'How the DT Analyzer RCA finds the root cause of every Non-Qualified Call: its architecture, what it reads, its rules, the lack of resources, the network around the call and the evidence it gives.',
-        sections: imageSections(decks['dt-analyzer-rca']) }] : []),
+        sections: imageSections(decks['dt-analyzer-rca']) },
+      { id: 'radiologs-rca', title: decks['radiologs-rca'].title, file: 'radiologs-rca.pptx', drawn: true,
+        download: 'DriveTest Analyzer - RadioLogs RCA.pptx', description: decks['radiologs-rca'].description,
+        sections: imageSections(decks['radiologs-rca']) }] : []),
     ]),
   ];
   presentations.push({ id: 'full-presentation', title: 'DriveTest Analyzer — Full Presentation', file: 'full-presentation.pptx',
     download: 'DriveTest Analyzer - Full Presentation.pptx',
-    description: 'Every presentation in one: the Overview, the Benchmarking Providers Roadmap, the presentation of every main module (the AI Assistant too), of Workspace Config and of Administration, the DT Analyzer RCA and the Roadmap.',
+    description: 'Every presentation in one: the Overview, the Benchmarking Providers Roadmap, the presentation of every main module (the AI Assistant too), of Workspace Config and of Administration, the DT Analyzer RCA, RadioLogs RCA and the Roadmap.',
     sections: FULL_PARTS.map((id) => {
       const part = presentations.find((item) => item.id === id);
       return { title: part.title.replace('DriveTest Analyzer — ', ''), presentation: id, slides: part.sections.flatMap((section) => section.slides) };
@@ -1827,6 +1830,7 @@ async function main() {
   const providersFile = await writeImageDeck(decks['benchmarking-providers'], 'benchmarking-providers',
     'Adaptation of DriveTest Analyzer to other benchmarking providers');
   const dtaFile = await writeImageDeck(decks['dt-analyzer-rca'], 'dt-analyzer-rca', 'The DT Analyzer RCA of Non-Qualified Calls');
+  const radiologsFile = await writeImageDeck(decks['radiologs-rca'], 'radiologs-rca', 'The RadioLogs RCA of the radio logs of the failed calls');
   const moduleFiles = [];
   for (const id of MODULE_DECK_IDS) moduleFiles.push(await writeImageDeck(decks[id], id, `The ${decks[id].name} module of DriveTest Analyzer`));
 
@@ -1843,7 +1847,7 @@ async function main() {
   await applyTheme(fullFile, THEME);
   fs.writeFileSync(path.join(OUT, 'presentations.json'), `${JSON.stringify({ presentations: PRESENTATIONS, figures: FIGURES }, null, 2)}\n`);
   fs.rmSync(work, { recursive: true, force: true });
-  console.log(deckFile); console.log(architectureFile); console.log(singleFile); console.log(planFile); console.log(providersFile); console.log(dtaFile);
+  console.log(deckFile); console.log(architectureFile); console.log(singleFile); console.log(planFile); console.log(providersFile); console.log(dtaFile); console.log(radiologsFile);
   moduleFiles.forEach((file) => console.log(file)); console.log(fullFile);
 }
 

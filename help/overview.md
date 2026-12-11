@@ -19,7 +19,7 @@ To present the tool to an audience, every presentation of DriveTest Analyzer is 
 | Load CDRs into a workspace | [Workspace](#workspace) |
 | Score the operators and find the GAPs | [Scoring & GAP Analysis](#scoring-gap-analysis) |
 | Compare the networks of the operators | [Network Insights](#network-insights) |
-| Follow up the calls that fail | [Non-Qualified Calls](#non-qualified-calls) |
+| Follow up the calls that fail | [Non-Qualified Calls](#non-qualified-calls) · [RadioLogs RCA](#radiologs-rca) |
 | Build PowerPoint reports and send them | [PPT Designer](#ppt-designer) · [Reporting](#reporting) |
 | Know what each role can do | [Roles at a glance](#roles-at-a-glance) |
 
@@ -204,6 +204,10 @@ The operational guide is [PPT Designer](ppt-designer.md). Template creation, col
 ## Non-Qualified Calls
 
 Non-Qualified Calls follows Network Insights in the main tabs. It lists every Voice and Speech call and every Data test whose result is not Completed (Failed, Dropped, Cutoff…) in the ready CDRs of the workspace, summarises them by service, result, status, team, failure classification and Operator with drill-down into the calls, shows the NQ rate of each campaign and operator, and is an NQ Analysis Center: the teams follow each call up through its General (activity), RCA, Failure Details, Analysis, Implementation and Planning sections, with a Root Category and Root Cause recommended from the DT Analyzer RCA, the NetCheck RCA, the RadioLogs RCA results and previous decisions, a status that follows the phases by customizable rules or is set by hand, a responsible team, an analyst, the workspace's own customizable fields and lists and a shared, traceable comment thread, while designs follow the lifecycle, the phases and the agreement of the root cause sources. Each call is identified by its `JOIN_ID`, so its analysis is shared by the Daily and Final CDRs that contain it. The follow-up exports to Excel and travels with workspace packages, transfers and backups. On a new deployment it is in the Non-Qualified Calls and All Modules profiles, and Super Admin → Modules Profiles chooses who sees it. See [Non-Qualified Calls](non-qualified-calls.md).
+
+## RadioLogs RCA
+
+RadioLogs RCA finds the root cause of each failed or dropped call in the radio logs of the drive test. Its pipeline, set up per workspace in **Workspace Config → RadioLogs RCA** (on another machine or on this server, every night or as the logs arrive), downloads the logs of the failed calls day by day, measures the radio each side had before the failure, classifies the call and imports the results into Non-Qualified Calls, beside the DT Analyzer RCA and the NetCheck RCA, and its Layer3 Logs into a dataset per campaign. **RadioLogs RCA Logic** keeps the versions of its logic, compares their results on the days already processed and lets its editors publish new ones. See [RadioLogs RCA](radiologs-rca.md).
 
 ## Reporting
 

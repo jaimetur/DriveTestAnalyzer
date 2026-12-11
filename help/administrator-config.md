@@ -25,7 +25,7 @@ guide:administrator-config.md
 | Manage the datasets | [Datasets Management](#datasets-management) |
 | Set up the email delivery | [Email Delivery](#email-delivery) |
 | Connect a workspace to the database of Smart Orchestrator | [Workspace Config → Smart Orchestrator](workspace-config.md#smart-orchestrator) |
-| Set up the RadioLogs RCA of a workspace | [Workspace Config → RadioLogs RCA](workspace-config.md#radiologs-rca) |
+| Set up the RadioLogs RCA of a workspace | [RadioLogs RCA](radiologs-rca.md#the-radiologs-rca-panel) |
 
 ## Import / Export / Transfer
 

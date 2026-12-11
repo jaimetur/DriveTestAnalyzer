@@ -236,14 +236,14 @@ def test_every_main_module_has_its_presentation_at_the_start_of_its_chapter():
     help_folder = Path(__file__).resolve().parents[2] / 'help'
     ids = presentations.expected_ids()
     assert ids == ['overview', 'architecture', 'one-slider', 'roadmap', 'benchmarking-providers', 'workspace', 'workspace-config', 'cdr-analysis', 'ppt-designer',
-                   'scoring-gap-analysis', 'network-insights', 'non-qualified-calls', 'dt-analyzer-rca', 'reporting', 'builders',
+                   'scoring-gap-analysis', 'network-insights', 'non-qualified-calls', 'dt-analyzer-rca', 'radiologs-rca', 'reporting', 'builders',
                    'assistant', 'ticket-center', 'administration', 'full-presentation']
     chapters = {'workspace-management': 'workspace\nworkspace-config', 'workspace-config': 'workspace-config',
                 'datasets-analysis': 'cdr-analysis', 'ppt-designer': 'ppt-designer',
                 'scoring-gap-analysis': 'scoring-gap-analysis', 'network-insights': 'network-insights',
                 'non-qualified-calls': 'non-qualified-calls\ndt-analyzer-rca', 'reporting': 'reporting', 'chart-builder': 'builders',
                 'query-builder': 'builders', 'assistant': 'assistant', 'ticket-center': 'ticket-center', 'super-admin': 'administration',
-                'administrator-config': 'administration'}
+                'administrator-config': 'administration', 'radiologs-rca': 'radiologs-rca'}
     for chapter, blocks in chapters.items():
         text = (help_folder / f'{chapter}.md').read_text(encoding='utf-8')
         # The presentations of the module and, beside them, the card of the guide of the chapter (Presentation & Guide).
@@ -253,9 +253,11 @@ def test_every_main_module_has_its_presentation_at_the_start_of_its_chapter():
         assert 0 <= block < tasks, chapter
     # A module without a presentation shows its guide alone (Guide).
     assert '## Guide\n\n```presentations\nguide:app-logs.md\n```' in (help_folder / 'app-logs.md').read_text(encoding='utf-8')
-    # Every slide of a deck drawn from its content.js has its title, section (one after the other) and notes.
-    decks = node_json("const { DECKS } = require('./module_decks.js'); console.log(JSON.stringify(DECKS.map((id) => [id, require(`./${id}/content.js`)])));")
-    assert [deck_id for deck_id, _deck in decks] == [item for item in ids[5:-1] if item != 'dt-analyzer-rca']
+    # Every slide of a deck drawn from its content.js (those of the main modules, then RadioLogs RCA) has its title,
+    # section (one after the other) and notes.
+    decks = node_json("const fs = require('fs'); const { DRAWN } = require('./module_decks.js'); console.log(JSON.stringify("
+                      "DRAWN.filter((id) => fs.existsSync(`./${id}/content.js`)).map((id) => [id, require(`./${id}/content.js`)])));")
+    assert [deck_id for deck_id, _deck in decks] == [item for item in ids[5:-1] if item not in ('dt-analyzer-rca', 'radiologs-rca')] + ['radiologs-rca']
     for deck_id, deck in decks:
         assert deck['name'] and deck['description'] and deck['slides'], deck_id
         assert all(slide['id'] and slide['title'] and slide['notes'] and slide['section'] for slide in deck['slides']), deck_id
@@ -281,7 +283,7 @@ def test_every_main_module_has_its_presentation_at_the_start_of_its_chapter():
     # presentation, each in their own section; Product Overview points to Product Presentations.
     general = ['overview', 'architecture', 'benchmarking-providers', 'one-slider', 'roadmap']
     modules_order = ['workspace', 'workspace-config', 'cdr-analysis', 'network-insights', 'ppt-designer', 'scoring-gap-analysis',
-                     'non-qualified-calls', 'dt-analyzer-rca', 'reporting', 'builders', 'assistant', 'ticket-center', 'administration']
+                     'non-qualified-calls', 'dt-analyzer-rca', 'radiologs-rca', 'reporting', 'builders', 'assistant', 'ticket-center', 'administration']
     assert sorted(general + modules_order + ['full-presentation']) == sorted(ids)
     for chapter, level in (('help', '###'), ('presentations', '##')):
         text = (help_folder / f'{chapter}.md').read_text(encoding='utf-8')
@@ -337,7 +339,7 @@ def test_the_server_generates_every_presentation_with_the_pictures_of_their_slid
     full = by_id['full-presentation']
     assert [section['presentation'] for section in full['sections']] == [
         'overview', 'benchmarking-providers', 'workspace', 'workspace-config', 'cdr-analysis', 'network-insights', 'ppt-designer',
-        'scoring-gap-analysis', 'non-qualified-calls', 'reporting', 'builders', 'assistant', 'ticket-center', 'administration', 'dt-analyzer-rca', 'roadmap']
+        'scoring-gap-analysis', 'non-qualified-calls', 'reporting', 'builders', 'assistant', 'ticket-center', 'administration', 'dt-analyzer-rca', 'radiologs-rca', 'roadmap']
     for section in full['sections']:
         part = by_id[section['presentation']]
         assert section['title'] == part['title'].removeprefix('DriveTest Analyzer — ')

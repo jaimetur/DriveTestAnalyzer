@@ -40,7 +40,7 @@ guide:workspace-config.md
 | <span class="guide-sub">↳ Teach the AI Assistant the workspace words</span> | <span class="guide-sub">↳ [AI Assistant Glossary](#ai-assistant-glossary)</span> |
 | Connect this workspace to Smart Orchestrator (admins) | [Smart Orchestrator](#smart-orchestrator) |
 | <span class="guide-sub">↳ When Test Connection fails</span> | <span class="guide-sub">↳ [When Test Connection fails](#when-test-connection-fails)</span> |
-| Set up the RadioLogs RCA of this workspace (admins) | [RadioLogs RCA](#radiologs-rca) |
+| Set up the RadioLogs RCA of this workspace (admins) | [RadioLogs RCA](radiologs-rca.md#the-radiologs-rca-panel) |
 | Learn the tips and shortcuts | [Tips & shortcuts](#tips-shortcuts) |
 
 ## Access and active workspace
@@ -429,88 +429,11 @@ See [Deployment Configuration](configuration.md) for environment variables, stor
 
 ## RadioLogs RCA
 
-**Workspace Config → RadioLogs RCA** (admins and super-admins only; other roles do not see it) sets up the team's RCA
-pipeline for this workspace: it reads the drive test logs and the CDRs and writes the **RadioLogs RCA results** (root causes
-by JOIN_ID) and the **Layer3 Logs**. Each workspace has its own settings, so each country can use its own servers, and
-every setting of RadioLogs RCA is here.
-
-- **Mode:**
-  - **Off:** nothing is imported.
-  - **Remote server:** the pipeline runs on another machine (for example the Smart Orchestrator server of the country,
-    with the RadioLogsRCA package of `src/modules/radiologs_rca`, which has its own settings window) and writes each run to a SQL
-    Server database (`DT_RCA`, user `dt-analyzer` by default). Give its host, port, database, user and password;
-    **Test Connection** reads its runs.
-  - **In this server:** the tool runs the package for this workspace with its own Python. It downloads from the server
-    of the workspace, by FTP and SFTP when FTP fails, the day folders of the logs: with **Remote Base Folder** `/` it
-    finds the campaigns of the server by itself (`/2026 Q4/Logs/2026-11-19/`, whatever the name of their folder of logs)
-    and keeps each day under `LOGFILES/<campaign>/<day>`. It goes through the days with failed or dropped calls in the
-    CDRs of the last **Days Back To Process** days (60 by default) that are not processed yet, the oldest first (the CDRs of the latest days may not be complete yet),
-    downloading only the `.sqc` holding their failed calls (**Download only the logfiles of the failed calls**, on by
-    default; a whole day is 30 to 40 GB), processing the day (stage 1, stage 2, merge), importing its run and deleting
-    its downloaded logs (on by default). The CDRs are not given by hand: before each run the tool exports the failed and
-    dropped calls (and the failed and cut-off data sessions) of the CDRs of this workspace, of its chosen campaigns (a
-    Final CDR replaces the Daily and Weekly ones of its days). The pipelines of all the workspaces run one at a time,
-    one day each in turn, so a workspace with many days does not hold back the others. **Check** runs the checks of the
-    pipeline, **Run Now** runs it at once.
-- **Check For New Runs Every (minutes):** how often the new runs are imported (15 by default) and, with the **Watch**
-  schedule, how often the pipeline of this server looks for new logs and CDRs.
-- **Schedule** (in this server): **Watch** looks for new logs and CDRs at every check, **Nightly**
-  once a day at its time, **Manual** only with **Run Now**. A day that failed is tried again once a day; with
-  **Process a day again** on, a day is processed again when its CDR rows or the RCA rules change.
-- **Campaigns:** the Campaign values the workspace takes (and, in this server, whose failed calls it analyses),
-  separated by commas; empty takes every campaign.
-- **RadioLogs RCA results:** the `RCA_Summary` of each run goes to the root cause source **RadioLogs RCA** of
-  [Non-Qualified Calls](non-qualified-calls.md), by JOIN_ID: a call takes the result of its latest run, and the DT
-  Analyzer RCA reads it again.
-- **Layer3 Logs:** the `Consolidated_Dataset` of each run joins the delivery `RadioLogs RCA - Layer3 Logs.csv` of the
-  workspace, replacing the rows it had of the same campaign and day, and is processed again as the **Layer3 Logs**
-  dataset of each campaign (the same datasets every time).
-- **RCA Rules** (in this server): the thresholds of `radiologs_rca_config.json` for this workspace; a new workspace starts
-  from the rules of the package.
-- **RCA Logic Version** (in this server, in Settings): the version of the RCA logic the pipeline of the workspace runs
-  for the days processed from then on: **Latest** (the highest version, by default) or one of them (`V1.1`, Yuri's
-  version as he sent it; `V1.2`, which says why a call has no radio root cause, as its subcategory: *No logfile
-  matched*, *No radio measurements*, *RSRP not available*, *No radio rule matched*, *GSM not analysed*). The days
-  already processed keep theirs until processed again (**Process & Import Again**); the table of the days shows the
-  version of each.
-- **Days, Runs Of The Source and Runs Imported:** the state of each day (waiting for its CDR, not on the server yet,
-  done, failed), the complete runs read and the runs imported, with their days, rows and matching NQ calls.
-- **Folders:** each workspace has its own folder, `radiologs-rca/<workspace id>/{CDR, LOGFILES, work, OUTPUT}` in the data
-  folder of the server; only the logs of the day being processed are on the disk.
-- **Passwords:** each workspace keeps its own passwords (the download server and the database), stored encrypted with the key of this server, never shown; an empty field keeps the saved one, and a workspace without one does not sign in. A workspace using the download server of the RadioLogs RCA package got the password of the package saved in it once.
+**Workspace Config → RadioLogs RCA** (admins and super-admins) sets up the RadioLogs RCA pipeline of this workspace: where it runs, the server of its logs, its schedule, its campaigns and its RCA rules, with the state of every day processed and imported. See [RadioLogs RCA](radiologs-rca.md#the-radiologs-rca-panel).
 
 ### RCA Logic
 
-**Config → RadioLogs RCA Logic** (also the link at the top of the RadioLogs RCA panel; admins, super-admins and the editors of the RCA logic, who see it in their Config menu whatever their role)
-keeps every version of the RCA logic (the panels: Versions, Edit, Compare and Access) (Yuri's scripts: stage 1 reads the logs, stage 2 classifies), one folder per
-version (`src/modules/radiologs_rca/radiologs_rca/V1.1`, `V1.2`…). Versions are never changed: an edit is a new version.
-
-- **Versions:** each one with where it is (**Package**: every deployment and new server has it; **This server**:
-  published or imported here), the version it was made from, its author, note and the workspaces that run it. **Browse**
-  shows its files, **Changes From …** its differences with the version before, **Download** gives it as a ZIP.
-- **Compare Two Versions:** **Code** shows what changed in the scripts, file by file; **Results On Days** runs stage 2
-  (the classification) of both versions again on days this workspace already processed (on what stage 1 kept of each
-  day, with the RCA rules of the workspace) and shows how many calls each version classifies differently, from what
-  to what, and the calls one by one. A change of stage 1 (how the logs are read) needs the days processed again.
-- **Edit** (the super-admins and the users given Edit in **Access To RCA Logic**): **Create New Version** gives its
-  number (the next one by default, changed at any time in its card) and the version it is made from; its files are
-  edited in the browser (line numbers, Python colours, Tab, Ctrl+S to save); **Validate** checks that every script
-  compiles and the pipeline starts; **Show Changes** compares it with its version; **Publish** (with a note of what
-  changed) makes it a version that runs at once for the workspaces on **Latest**; **Discard This Version** drops it.
-- **Where the versions are kept:** those of the package (every deployment has them) and those published or imported on
-  the server, in its data (with its backups). **Download** gives a version as a ZIP and **Import A Version** adds one,
-  to take it to another server; `tools/sync_radiologs_rca_versions.sh` (run by the developers) brings the versions of
-  the server into the repository, so the next deployments have them in the package. The server never writes to GitHub.
-- **Access To RCA Logic** (admins and super-admins, each only for the users of a lower role than theirs: an admin for the user-editors and user-viewers, a super-admin also for the admins; nobody for the super-admins, who always edit): each user with access and theirs, changed or taken away in place: **Edit**
-  (create, validate, dry-run and publish versions) or **View** (see the versions and compare them); **Add A User** gives
-  it to another user, whatever their role (they find **RadioLogs RCA Logic** in their Config menu). The super-admins
-  always edit; the admins view unless given another access. Editing the logic runs its code on the server: give it
-  only to people trusted with it.
-
-The settings and RCA rules are kept in the workspace, so they travel with its Full Workspace exports, transfers and
-backups; its passwords must be given again on another server. The first start of v0.12.9 with these settings gave the
-RadioLogs RCA settings of the whole server to the workspaces that imported its runs (60 days back instead of 30), and the
-folders of its pipeline to the first of them.
+**Config → RadioLogs RCA Logic** keeps the versions of the RCA logic of the pipeline, compares them and lets its editors make new ones. See [RadioLogs RCA → RCA Logic](radiologs-rca.md#rca-logic).
 
 ## Tips & shortcuts
 

@@ -10158,6 +10158,7 @@ def test_docs_routes_expose_readme_changelog_and_help(client) -> None:
         'scoring-gap-analysis.md',
         'network-insights.md',
         'non-qualified-calls.md',
+        'radiologs-rca.md',
         'reporting.md',
         'chart-builder.md',
         'query-builder.md',
