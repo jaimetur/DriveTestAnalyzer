@@ -247,8 +247,8 @@ The **Alarms** panel, for super-admins only, below **Integration API**, watches 
 
 | Alarm | Raised when | Severity |
 | --- | --- | --- |
-| Response times (p95) | the p95 of the requests of the last 5 minutes (the time within which 95 of every 100 answered) is over 0.5 s | Warning |
-| Response times (p99) | their p99 (within which 99 of every 100 answered) is over 1 s | Warning |
+| Response times (p95) | the p95 of the requests of the last 5 minutes (the time within which 95 of every 100 answered) is over 2 s, 4 times the goal of 0.5 s (the goal is what is wanted; the alarm, pages clearly slow) | Critical |
+| Response times (p99) | their p99 (within which 99 of every 100 answered) is over 4 s, 4 times the goal of 1 s | Critical |
 | Server errors | over 2% of the requests of the last 5 minutes ended in a server error | Critical |
 | A job a user waits for is waiting | a calculation a user asked for on screen has not started after 2 s | Warning |
 | A background calculation is waiting | a calculation in the background has not started after 15 minutes | Warning |

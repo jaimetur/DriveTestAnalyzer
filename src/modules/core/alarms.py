@@ -100,13 +100,17 @@ def _evicted(figures: dict[str, Any]) -> float | None:
     return None if 'evicted_per_minute' not in redis else float(redis['evicted_per_minute'])
 
 
+RESPONSE_ALARM_FACTOR = 4
+
 RULES: tuple[Rule, ...] = (
-    Rule('response_p95', 'Response times (p95)', 0.5, 's', 'warning', lambda f: _seconds(f, 'p95_ms'),
+    # (The goals of the architecture, 0.5 s for the p95 and 1 s for the p99, are what is wanted, not an emergency: the
+    # alarms are raised at 4 times the goal, when the pages are clearly slow.)
+    Rule('response_p95', 'Response times (p95)', 0.5 * RESPONSE_ALARM_FACTOR, 's', 'critical', lambda f: _seconds(f, 'p95_ms'),
          f'The p95 of the requests of the last {WINDOW_MINUTES} minutes (the time within which 95 of every 100 answered) is '
-         'over the goal of the architecture.'),
-    Rule('response_p99', 'Response times (p99)', 1.0, 's', 'warning', lambda f: _seconds(f, 'p99_ms'),
+         f'over {RESPONSE_ALARM_FACTOR} times the goal of the architecture (0.5 s).'),
+    Rule('response_p99', 'Response times (p99)', 1.0 * RESPONSE_ALARM_FACTOR, 's', 'critical', lambda f: _seconds(f, 'p99_ms'),
          f'The p99 of the requests of the last {WINDOW_MINUTES} minutes (the time within which 99 of every 100 answered) is '
-         'over the goal of the architecture.'),
+         f'over {RESPONSE_ALARM_FACTOR} times the goal of the architecture (1 s).'),
     Rule('server_errors', 'Server errors', 2.0, '%', 'critical', _errors,
          f'Requests of the last {WINDOW_MINUTES} minutes that ended in a server error.'),
     Rule('interactive_wait', 'A job a user waits for is waiting', 2.0, 's', 'warning',

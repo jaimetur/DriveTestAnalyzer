@@ -14,7 +14,7 @@ def login(client, username='super', password='super123'):
     assert response.status_code == 303
 
 
-def busy(p95_ms=900, p99_ms=1500, count=200, errors=0):
+def busy(p95_ms=2400, p99_ms=4500, count=200, errors=0):
     return {'requests': {'count': count, 'errors': errors, 'p50_ms': 80, 'p95_ms': p95_ms, 'p99_ms': p99_ms},
             'services': {'postgresql': {'configured': True, 'available': True}, 'redis': {'configured': False}},
             'disk': {'percent': 40.0}, 'memory': {'machine_percent': 50.0}, 'jobs': {'interactive_seconds': 0.0, 'background_seconds': 0.0}}
@@ -50,7 +50,7 @@ def test_an_alarm_is_raised_and_cleared_only_after_minutes_in_a_row():
 
 def test_the_figures_are_judged_against_the_goals_of_the_architecture():
     rules = alarms.RULES_BY_KEY
-    assert rules['response_p95'].value(busy()) == 0.9 and rules['response_p99'].value(busy()) == 1.5
+    assert rules['response_p95'].value(busy()) == 2.4 and rules['response_p99'].value(busy()) == 4.5
     # A few requests of a quiet server are no alarm.
     assert rules['response_p95'].value(busy(count=5)) is None
     assert rules['server_errors'].value(busy(errors=10)) == 5.0
@@ -60,7 +60,7 @@ def test_the_figures_are_judged_against_the_goals_of_the_architecture():
     assert rules['postgresql'].value(down) == 1.0
     assert alarms.value_text(rules['postgresql'], 1.0) == 'down' and alarms.threshold_text(rules['postgresql']) == 'not answering'
     assert alarms.value_text(rules['background_wait'], 1200) == '20.0 min'
-    assert alarms.threshold_text(rules['response_p95']) == 'over 0.50 s'
+    assert alarms.threshold_text(rules['response_p95']) == 'over 2.00 s'
 
 
 def test_the_check_keeps_the_state_and_a_sample_and_tells_what_changed(client):
@@ -143,7 +143,7 @@ def test_super_admins_read_every_minute_for_the_load_tests(client):
     login(client)
     figures = client.get('/api/super-admin/alarms', params={'hours': 2}).json()
     assert len(figures['alarms']) == len(alarms.RULES) and len(figures['samples']) == 1
-    assert figures['samples'][0]['requests']['p95_ms'] == 900
+    assert figures['samples'][0]['requests']['p95_ms'] == 2400
     core.repository.create_user('alarmadmin', 'admin1234', 'admin', first_name='Alarm', last_name='Admin')
     login(client, 'alarmadmin', 'admin1234')
     assert client.get('/api/super-admin/alarms').status_code in (401, 403)
@@ -156,12 +156,12 @@ def test_a_raised_alarm_back_under_its_limit_says_it_is_going_back_to_normal(cli
         alarms.check(core.repository, busy())
     alarms.check(core.repository, quiet())
     row = next(row for row in alarms.raised(core.repository) if row['key'] == 'response_p95')
-    assert row['clearing'] and row['status'] == '0.12 s now, under the limit of 0.50 s: back to normal within 2 min'
+    assert row['clearing'] and row['status'] == '0.12 s now, under the limit of 2.00 s: back to normal within 2 min'
     over = next(row for row in alarms.overview(core.repository) if row['key'] == 'server_errors')
     assert not over['clearing']
     for _ in range(3):
         alarms.check(core.repository, busy())
     row = next(row for row in alarms.raised(core.repository) if row['key'] == 'response_p95')
-    assert not row['clearing'] and row['status'] == '0.90 s now, over the limit of 0.50 s'
+    assert not row['clearing'] and row['status'] == '2.40 s now, over the limit of 2.00 s'
     clear_alarms()
 
