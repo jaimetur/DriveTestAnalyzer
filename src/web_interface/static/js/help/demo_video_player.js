@@ -23,7 +23,7 @@
     background:radial-gradient(120% 140% at 15% 10%,#f59e0b 0%,#ea580c 32%,#be123c 66%,#4c0519 100%)}
   .dv-next.on{display:grid;animation:dvNextIn .45s ease-out}
   @keyframes dvNextIn{from{opacity:0;transform:scale(1.02)}to{opacity:1;transform:none}}
-  .dv-next img{position:absolute;right:6%;bottom:10%;width:34%;aspect-ratio:16/9;object-fit:cover;border-radius:10px;opacity:.9;
+  .dv-next img{position:absolute;right:4%;bottom:9%;width:24%;aspect-ratio:16/9;object-fit:cover;border-radius:10px;opacity:.9;
     box-shadow:0 18px 40px rgba(0,0,0,.45);border:2px solid rgba(255,255,255,.65);transform:rotate(-2deg)}
   .dv-next div{position:relative;display:grid;gap:10px;justify-items:center;padding:0 4%}
   .dv-next small{letter-spacing:.24em;text-transform:uppercase;color:#fde68a;font-weight:800}
