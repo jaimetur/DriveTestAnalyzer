@@ -19,11 +19,19 @@
   .dv-stage{position:relative;width:100%;aspect-ratio:16/9;max-height:calc(100vh - 210px);margin:0 auto}
   .dv-stage video{width:100%;height:100%;border-radius:12px;background:#000;box-shadow:0 40px 90px -30px #000}
   .dv-stage video::cue{font:500 clamp(14px,1.6vw,22px)/1.35 Inter,system-ui,sans-serif;background:rgba(0,0,0,.72);color:#fff}
-  .dv-next{position:absolute;inset:0;display:none;place-items:center;border-radius:12px;overflow:hidden;text-align:center}
-  .dv-next.on{display:grid}
-  .dv-next img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:blur(6px) brightness(.35);transform:scale(1.05)}
-  .dv-next div{position:relative;display:grid;gap:10px;justify-items:center}
-  .dv-next small{letter-spacing:.24em;text-transform:uppercase;color:#93c5fd;font-weight:700}
+  .dv-next{position:absolute;inset:0;display:none;place-items:center;border-radius:12px;overflow:hidden;text-align:center;
+    background:radial-gradient(120% 140% at 15% 10%,#f59e0b 0%,#ea580c 32%,#be123c 66%,#4c0519 100%)}
+  .dv-next.on{display:grid;animation:dvNextIn .45s ease-out}
+  @keyframes dvNextIn{from{opacity:0;transform:scale(1.02)}to{opacity:1;transform:none}}
+  .dv-next img{position:absolute;right:6%;bottom:10%;width:34%;aspect-ratio:16/9;object-fit:cover;border-radius:10px;opacity:.9;
+    box-shadow:0 18px 40px rgba(0,0,0,.45);border:2px solid rgba(255,255,255,.65);transform:rotate(-2deg)}
+  .dv-next div{position:relative;display:grid;gap:10px;justify-items:center;padding:0 4%}
+  .dv-next small{letter-spacing:.24em;text-transform:uppercase;color:#fde68a;font-weight:800}
+  .dv-next .dv-module-n{font-size:13px;color:#ffe4e6;letter-spacing:.08em}
+  .dv-next .dv-wipe{position:absolute;left:0;bottom:0;height:5px;background:#fde68a;width:0}
+  .dv-next.on .dv-wipe{animation:dvWipe var(--dv-wait,5s) linear forwards}
+  @keyframes dvWipe{to{width:100%}}
+  @media (max-width:640px){.dv-next img{display:none}}
   .dv-next strong{font-size:clamp(26px,4vw,48px);font-weight:800;letter-spacing:-.02em}
   .dv-next .dv-count{font-size:15px;color:#cbd5e1}
   /* The bar below the video, in one row: the modules on the left, the choices in the middle, the actions on the right. */
@@ -110,7 +118,7 @@
     set: (key, value) => { try { localStorage.setItem(`dta-video-${key}`, value); } catch (error) { /* no storage */ } },
   };
   const SPEEDS = [0.75, 0.9, 1, 1.1, 1.25, 1.5];
-  const NEXT_SECONDS = 8;
+  const NEXT_SECONDS = 5;
   const browserLanguage = (navigator.language || 'en').slice(0, 2);
   const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const minutes = (seconds) => `${Math.max(1, Math.round((Number(seconds) || 0) / 60))} min`;
@@ -199,9 +207,9 @@
       <div class="dv-body">
         <div class="dv-main">
           <div class="dv-stage"><video playsinline controls preload="metadata"></video>
-            <div class="dv-next" data-dv-next><img alt=""><div><small>Up next</small><strong data-dv-next-title></strong>
+            <div class="dv-next" data-dv-next><img alt=""><div><small>Next module</small><span class="dv-module-n" data-dv-next-n></span><strong data-dv-next-title></strong>
               <span class="dv-count" data-dv-count></span>
-              <span><button type="button" class="dv-primary" data-dv-now>Play now</button> <button type="button" data-dv-stay>Stay here</button></span></div></div></div>
+              <span><button type="button" class="dv-primary" data-dv-now>Play now</button> <button type="button" data-dv-stay>Stay here</button></span></div><i class="dv-wipe"></i></div></div>
           <div class="dv-bar">
             <span class="dv-steps"><button type="button" class="dv-auto" data-dv-auto aria-pressed="false" title="Play every module, one after the other"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h11M3 11h11M3 16h7"/><path class="fill" d="M15 13.5v7l6-3.5z"/></svg>Play All</button><button type="button" class="dv-step" data-dv-previous><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg><span><small>Previous module</small><b data-dv-previous-name></b></span></button><button type="button" class="dv-step dv-step-next" data-dv-following><span><small>Next module</small><b data-dv-following-name></b></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button></span>
             <span class="dv-choices">
@@ -226,6 +234,8 @@
     };
     root.querySelector('[data-dv-close]').addEventListener('click', close);
     // (A click anywhere else closes an open dropdown of the bar.)
+    // (Browsers play sound only after a click: the first click in the player opens the sound of the change of module.)
+    root.addEventListener('pointerdown', unlockAudio, { capture: true });
     root.addEventListener('click', () => {
       root.querySelectorAll('.dv-select-menu').forEach((menu) => { menu.hidden = true; });
       root.querySelectorAll('.dv-select-button').forEach((button) => button.setAttribute('aria-expanded', 'false'));
@@ -333,11 +343,49 @@
     }, { once: true });
   }
 
+  // The change of module, in the full demo: a card of its own colour (warm, unlike the dark title cards inside a video)
+  // with a short tune of its own, so that whoever watches notices that another module starts.
+  let audio = null;
+  const unlockAudio = () => {
+    const Context = window.AudioContext || window.webkitAudioContext;
+    if (!Context) return;
+    audio = audio || new Context();
+    if (audio.state === 'suspended') audio.resume().catch(() => {});
+  };
+  function transitionTune(seconds) {
+    if (!audio || audio.state !== 'running') return;
+    const start = audio.currentTime + 0.05;
+    const out = audio.createGain();
+    out.gain.setValueAtTime(0.0001, start);
+    out.gain.exponentialRampToValueAtTime(0.16, start + 0.4);
+    out.gain.setValueAtTime(0.16, start + seconds - 1.2);
+    out.gain.exponentialRampToValueAtTime(0.0001, start + seconds);
+    out.connect(audio.destination);
+    // A rising arpeggio of bells over a soft pad (A major, brighter than the music of the videos).
+    [220, 277.18, 329.63].forEach((frequency) => {
+      const pad = audio.createOscillator(); const gain = audio.createGain();
+      pad.type = 'sine'; pad.frequency.value = frequency; gain.gain.value = 0.22;
+      pad.connect(gain).connect(out); pad.start(start); pad.stop(start + seconds);
+    });
+    [440, 554.37, 659.25, 880, 1108.73, 1318.51].forEach((frequency, step) => {
+      const at = start + 0.15 + step * 0.32;
+      const bell = audio.createOscillator(); const gain = audio.createGain();
+      bell.type = 'triangle'; bell.frequency.value = frequency;
+      gain.gain.setValueAtTime(0.0001, at);
+      gain.gain.exponentialRampToValueAtTime(0.5, at + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, at + 1.4);
+      bell.connect(gain).connect(out); bell.start(at); bell.stop(at + 1.5);
+    });
+  }
+
   function startCountdown() {
     const following = list[index + 1];
     el.next.querySelector('img').src = following.poster;
     el.nextTitle.textContent = following.title;
+    root.querySelector('[data-dv-next-n]').textContent = `Module ${index + 2} of ${list.length}`;
+    el.next.style.setProperty('--dv-wait', `${NEXT_SECONDS}s`);
     el.next.classList.add('on');
+    transitionTune(NEXT_SECONDS);
     let left = NEXT_SECONDS;
     const tick = () => { el.count.textContent = `Starts in ${left} s · ${minutes(following.seconds)}`; };
     tick();
