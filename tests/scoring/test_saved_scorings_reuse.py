@@ -654,7 +654,7 @@ def test_the_favourite_scorings_calculated_while_idle_draw_their_maps_after_ever
     app_module._calculate_favourite_scorings_when_idle()
     assert queued_maps == [first['id']] and app_module._favourite_scorings_check['busy']
     # Opened meanwhile, the map of another one is queued at once.
-    monkeypatch.setattr(app_module, '_packed_saved_scoring_result', lambda *_args: gzip.compress(b'{}'))
+    monkeypatch.setattr(app_module, '_packed_saved_scoring_result', lambda *_args, **_options: gzip.compress(b'{}'))
     assert client.get(f"/api/scoring/saved-scorings/{second['id']}").status_code == 200
     assert queued_maps == [first['id'], second['id']] and saved_scorings.deferred_points_loss_ids(repository) == []
     assert any('"opened": true' in row['details'] for row in repository.list_logs(limit=20)

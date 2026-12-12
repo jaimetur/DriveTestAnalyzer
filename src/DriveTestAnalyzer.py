@@ -4815,7 +4815,13 @@ def analysis_metric_columns(columns: Iterable[object], dataset_kind: str | None 
     CDRs with recognised radio and service measurements offer only those; other
     datasets offer every candidate column that is not an identifier, a time or a count.
     """
-    names = list(dict.fromkeys(str(column) for column in columns))
+    return list(_analysis_metric_columns(tuple(dict.fromkeys(str(column) for column in columns)), dataset_kind))
+
+
+# (The same columns give the same metrics: the CDRs of a kind share their columns, and Reporting asks this of every CDR at
+# each visit, ticket #244.)
+@lru_cache(maxsize=256)
+def _analysis_metric_columns(names: tuple[str, ...], dataset_kind: str | None) -> tuple[str, ...]:
     by_lower = {name.lower(): name for name in names}
     ordered = [by_lower[metric.lower()] for metric in ANALYSIS_KPI_METRICS if metric.lower() in by_lower]
     candidates = [
@@ -4824,7 +4830,7 @@ def analysis_metric_columns(columns: Iterable[object], dataset_kind: str | None 
     ]
     measurements = [name for name in candidates if ANALYSIS_MEASUREMENT_PATTERN.search(name)]
     ordered.extend(measurements if dataset_kind in {'data', 'voice', 'speech'} and measurements else candidates)
-    return ordered[:MAX_ANALYSIS_METRICS]
+    return tuple(ordered[:MAX_ANALYSIS_METRICS])
 
 
 def derive_available_metrics(df, dataset_kind: str | None = None) -> list[str]:
@@ -16720,6 +16726,56 @@ def cached_app_logs() -> tuple[str, list[dict[str, Any]]]:
     return _APP_EVENTS_CACHE[key]
 
 
+# The events that match some filters and the values each filter offers, by signature and filters: every visit of App
+# Events (and each refresh of its page) asks the same of the same events (ticket #244).
+_APP_EVENTS_MATCHING: OrderedDict[tuple, tuple[list[dict[str, Any]], dict[str, list[str]]]] = OrderedDict()
+_APP_EVENTS_MATCHING_SIZE = 32
+_APP_EVENTS_MATCHING_LOCK = Lock()
+
+
+def _app_events_matching(signature: str, logs: list[dict[str, Any]], chosen: dict[str, set[str]],
+                         leaving_out: set[str]) -> tuple[list[dict[str, Any]], dict[str, list[str]]]:
+    """The events that match the filters, and the values each filter offers among the events the other filters leave
+    (the Date filter: every date): in one pass over the events, each field read once."""
+    key = (signature, id(logs), tuple((name, tuple(sorted(values))) for name, values in chosen.items()),
+           tuple(sorted(leaving_out)))
+    with _APP_EVENTS_MATCHING_LOCK:
+        found = _APP_EVENTS_MATCHING.get(key)
+        if found is not None:
+            _APP_EVENTS_MATCHING.move_to_end(key)
+            return found
+    names = list(APP_EVENT_FILTER_FIELDS)
+    fields = list(APP_EVENT_FILTER_FIELDS.values())
+    tests = [(index, chosen[name], name in leaving_out) for index, name in enumerate(names) if chosen[name]]
+    offered: list[set[str]] = [set() for _name in names]
+    every: list[set[str]] = [set() for _name in names]
+    matching = []
+    for log in logs:
+        values = [field(log) for field in fields]
+        failed = [index for index, wanted, leave in tests if (values[index] in wanted) == leave]
+        for index, value in enumerate(values):
+            every[index].add(value)
+        if not failed:
+            matching.append(log)
+            for index, value in enumerate(values):
+                offered[index].add(value)
+        elif len(failed) == 1:
+            # (Only its own filter leaves it out: it counts for the values that filter offers.)
+            offered[failed[0]].add(values[failed[0]])
+    facets = {}
+    for index, name in enumerate(names):
+        values = every[index] if name == 'date' else offered[index]
+        if name in leaving_out:
+            # The values a filter leaves out stay in its list while an event has them, whatever the other filters.
+            values = values | (chosen[name] & every[index])
+        facets[name] = sorted(values - {''}, key=str.casefold, reverse=name == 'date')
+    with _APP_EVENTS_MATCHING_LOCK:
+        _APP_EVENTS_MATCHING[key] = (matching, facets)
+        while len(_APP_EVENTS_MATCHING) > _APP_EVENTS_MATCHING_SIZE:
+            _APP_EVENTS_MATCHING.popitem(last=False)
+    return matching, facets
+
+
 def app_events_view(filters: dict[str, Iterable[str]] | None = None, page: int = 1,
                     excluded: Iterable[str] = ()) -> dict[str, Any]:
     """One page of the App Events that match the filters (each a list of values; none chosen matches every event),
@@ -16734,20 +16790,7 @@ def app_events_view(filters: dict[str, Iterable[str]] | None = None, page: int =
         newest = max((APP_EVENT_FILTER_FIELDS['date'](log) for log in logs), default='')
         chosen['date'] = {newest} if newest else set()
     leaving_out = set(excluded or ())
-
-    def matches(log: dict[str, Any], skipped: str = '') -> bool:
-        return all(not values or (APP_EVENT_FILTER_FIELDS[name](log) in values) != (name in leaving_out)
-                   for name, values in chosen.items() if name != skipped)
-
-    def facet(name: str, field: Callable[[dict[str, Any]], str]) -> list[str]:
-        values = {field(log) for log in logs if name == 'date' or matches(log, name)}
-        if name in leaving_out:
-            # The values a filter leaves out stay in its list while an event has them, whatever the other filters.
-            values |= chosen[name] & {field(log) for log in logs}
-        return sorted(values - {''}, key=str.casefold, reverse=name == 'date')
-
-    matching = [log for log in logs if matches(log)]
-    facets = {name: facet(name, field) for name, field in APP_EVENT_FILTER_FIELDS.items()}
+    matching, facets = _app_events_matching(signature, logs, chosen, leaving_out)
     pages = max(1, math.ceil(len(matching) / APP_EVENTS_PAGE_SIZE))
     page = min(max(1, int(page or 1)), pages)
     # The places of the Executed by filter: the server first, then other servers, public pages and the modules in
@@ -24419,14 +24462,20 @@ def _previous_saved_scoring_result(task_repository: Repository, filter_id: int, 
     return None
 
 
-def _packed_saved_scoring_result(task_repository: Repository, saved_scoring: dict[str, Any]) -> bytes:
+def _packed_saved_scoring_result(task_repository: Repository, saved_scoring: dict[str, Any], *,
+                                 only_kept: bool = False) -> bytes | None:
     """The result of a Saved Scoring as served: kept in memory, else in Redis (every process), else on disk, else built
-    (and kept in all three)."""
+    (and kept in all three). With ``only_kept`` (a Saved Scoring read without its result, with its own methodology) only
+    the one kept is given, or None: its result is not read nor decoded to serve the one kept (phase 7 of ticket #244)."""
     operator_groups = task_repository.list_operator_mapping_groups()
     vendor_groups = task_repository.list_vendor_mapping_groups()
+    if only_kept and not saved_scoring.get('configuration'):
+        return None
     fallback = (task_repository.get_scoring_configuration()
                 if not (saved_scoring.get('result') or {}).get('configuration') and not saved_scoring.get('configuration') else None)
     key = _saved_scoring_result_key(task_repository, saved_scoring, operator_groups, vendor_groups, fallback)
+    if only_kept and key is None:
+        return None
     with SCORING_RESULTS_CACHE_LOCK:
         packed = SCORING_RESULTS_CACHE.get(key) if key else None
         if packed is not None:
@@ -24449,6 +24498,8 @@ def _packed_saved_scoring_result(task_repository: Repository, saved_scoring: dic
         return found
 
     packed = kept()
+    if packed is None and only_kept:
+        return None
     # (The time each result took to build, kept beside it: what each answer without building it saves, cache_stats.)
     milliseconds_key = f'{redis_key}:ms' if redis_key else None
     if packed is not None:
@@ -24660,13 +24711,20 @@ def saved_scorings_result(filter_id: int, request: Request, user: SessionUser = 
         # (Opened while its Points Lost Map waits for the other Favourite Scorings: it is drawn now.)
         _queue_deferred_points_loss(task_repository, filter_id, user.username)
     _prioritize_saved_scoring(task_repository, filter_id)
-    saved_scoring = get_saved_scoring(task_repository, filter_id, include_result=True)
+    # A result kept as served is given without reading its result (megabytes of JSON decoded at each opening).
+    saved_scoring = get_saved_scoring(task_repository, filter_id)
     if not saved_scoring:
         raise HTTPException(status_code=404, detail='Saved Scoring not found.')
     # Why a saved result is shown as it was (its CDRs or methodology are gone).
     saved_scoring['unavailable'] = unavailable
-    _add_jobs_ahead(task_repository, saved_scoring)
-    packed = _packed_saved_scoring_result(task_repository, saved_scoring)
+    packed = _packed_saved_scoring_result(task_repository, saved_scoring, only_kept=True)
+    if packed is None:
+        saved_scoring = get_saved_scoring(task_repository, filter_id, include_result=True)
+        if not saved_scoring:
+            raise HTTPException(status_code=404, detail='Saved Scoring not found.')
+        saved_scoring['unavailable'] = unavailable
+        _add_jobs_ahead(task_repository, saved_scoring)
+        packed = _packed_saved_scoring_result(task_repository, saved_scoring)
     # Calculated again, without its result meanwhile: the page shows the one it had (phase 6 of ticket #244).
     if str(saved_scoring.get('status') or '') in {'queued', 'processing'} and not saved_scoring.get('result'):
         previous = _previous_saved_scoring_result(task_repository, filter_id, read=False)

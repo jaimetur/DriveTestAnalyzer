@@ -94,6 +94,15 @@ services:
   app-3:
     <<: *replica
 
+  # With --web 5 (run_night.sh): two more, for a machine of 8 CPUs.
+  app-4:
+    <<: *replica
+    profiles: ["replicas5"]
+
+  app-5:
+    <<: *replica
+    profiles: ["replicas5"]
+
   worker:
     image: ${IMAGE}
     logging: *logging
@@ -132,6 +141,8 @@ services:
     image: caddy:2
     logging: *logging
     profiles: ["replicas"]
+    environment:
+      WEB_UPSTREAMS: ${WEB_UPSTREAMS:-app:7278 app-2:7278 app-3:7278}
     volumes:
       - ${COPY_DIR}/tools/Caddyfile:/etc/caddy/Caddyfile:ro
     cpus: 0.5

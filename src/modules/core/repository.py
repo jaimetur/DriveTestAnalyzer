@@ -2323,6 +2323,22 @@ class Repository:
             ).fetchall()
         return any(str(workspace_id) in self._workspace_ids_from_json(group['workspace_ids_json']) for group in groups)
 
+    def users_with_workspace_access(self, workspace_id: str) -> set[str]:
+        """The usernames (casefolded) that open a workspace granted to them or to one of their Workspace Groups: what
+        ``user_has_workspace_access`` tells of each user, for every user in two reads (a list of users asked it of each one,
+        two reads per user, ticket #244)."""
+        wanted = str(workspace_id)
+        with self.global_connection() as conn:
+            self._ensure_user_access_schema_once(conn)
+            users = conn.execute('SELECT id, username, workspace_ids_json FROM users').fetchall()
+            groups = conn.execute(
+                'SELECT m.user_id, g.workspace_ids_json FROM workspace_groups g '
+                'JOIN workspace_group_members m ON m.group_id = g.id').fetchall()
+        by_group = {int(row['user_id']) for row in groups
+                    if wanted in self._workspace_ids_from_json(row['workspace_ids_json'])}
+        return {str(row['username']).strip().casefold() for row in users
+                if int(row['id']) in by_group or wanted in self._workspace_ids_from_json(row['workspace_ids_json'])}
+
     def set_user_workspace_access(self, user_id: int, workspace_ids: list[str]) -> None:
         unique_ids = sorted({str(item).strip() for item in workspace_ids if str(item).strip()})
         with self.global_connection() as conn:

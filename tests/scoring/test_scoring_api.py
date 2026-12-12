@@ -1019,6 +1019,9 @@ def test_a_favourite_scoring_opens_from_its_result_kept_on_disk(scoring_api, mon
     # After a restart (nothing in memory) it opens from the disk, without building its views again.
     app_module.SCORING_RESULTS_CACHE.clear()
     monkeypatch.setattr(app_module, '_saved_scoring_payload', lambda *args: pytest.fail('The views were built again.'))
+    # Nor is its result read and decoded (megabytes of JSON at each opening, ticket #244).
+    from src.modules.scoring import result_files
+    monkeypatch.setattr(result_files, 'load', lambda *args, **kwargs: pytest.fail('The result was decoded again.'))
     opened = client.get(f'/api/scoring/saved-scorings/{job_id}')
     assert opened.status_code == 200 and opened.json()['saved_scoring']['status'] == 'completed'
     assert opened.json()['scoring'][0]['weighted_points'] == 4.2

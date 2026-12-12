@@ -93,11 +93,22 @@ def run_job(job: dict[str, Any]) -> None:
         task_worker._current_followups = None
 
 
+WORKER_NICE = 10
+WORKER_NICE_INTERACTIVE = 5
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     parser.add_argument('--interactive', action='store_true', help='only the jobs a user waits for on screen')
     parser.add_argument('--max-jobs', type=int, default=200)
     args = parser.parse_args(argv)
+    # Below the web processes for the CPU: while users and jobs ask for the same cores, the requests are served first and
+    # the jobs take what is left (nothing is lost while the machine is quiet). The worker of the jobs a user waits for
+    # less so (phase 7 of the high-concurrency architecture, ticket #244). DTA_WORKER_NICE changes it (0: as the web).
+    try:
+        os.nice(int(os.environ.get('DTA_WORKER_NICE', '') or (WORKER_NICE_INTERACTIVE if args.interactive else WORKER_NICE)))
+    except (OSError, ValueError):
+        pass
     app = task_worker.app_module
     task_worker.use_parent_databases(SimpleNamespace(global_db=app.application_config_dir / 'application.db',
                                                      workspace_registry_db=app.workspace_registry.registry_path))

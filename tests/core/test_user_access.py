@@ -77,6 +77,11 @@ def test_former_user_groups_become_modules_profiles_and_workspace_groups(client)
     # The workspaces granted to a role become grants of its accounts.
     assert uk.id in core.repository.list_user_workspace_ids(ids['admin'])
     assert core.repository.user_has_workspace_access('viewer', uk.id) and not core.repository.user_has_workspace_access('viewer', de.id)
+    # Every user at once (the lists of users of a workspace) tells the same as each user alone.
+    for workspace in (uk, de):
+        assert core.repository.users_with_workspace_access(workspace.id) == {
+            str(row['username']).casefold() for row in core.repository.list_users()
+            if core.repository.user_has_workspace_access(str(row['username']), workspace.id)}
     assert core.user_has_feature(core.SessionUser(username='viewer', role='user-viewer'), 'non-qualified-calls')
     assert not core.user_has_feature(core.SessionUser(username='viewer', role='user-viewer'), 'scoring')
     with core.repository.global_connection() as conn:

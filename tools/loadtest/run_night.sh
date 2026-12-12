@@ -10,9 +10,11 @@
 #      slowly for 90 s (95% of its requests of the last 5 minutes over 1 s, with at least 20 of them, 3 checks in a row);
 #   5. writes the report in /data/drivetest-loadtest/results and stops the copy (its folders stay for the next run).
 #
-#   tools/loadtest/run_night.sh [--users 300] [--ramp 10] [--hold 30] [--skip-copy] [--replicas]
+#   tools/loadtest/run_night.sh [--users 300] [--ramp 10] [--hold 30] [--skip-copy] [--replicas] [--web 5] [--uncapped]
 #
 # --replicas: three web processes behind a proxy and two job workers (6 CPUs), as the server in use runs them.
+# --web 5: five web processes instead of three (with --replicas). --uncapped: no CPU limit for the web processes and
+# the workers (what the whole machine gives, to measure how many users a machine of its size serves).
 set -euo pipefail
 
 USERS=300
@@ -20,6 +22,8 @@ RAMP=10
 HOLD=30
 SKIP_COPY=0
 REPLICAS=0
+WEB=3
+UNCAPPED=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --users) USERS="$2"; shift ;;
@@ -27,6 +31,8 @@ while [ $# -gt 0 ]; do
     --hold) HOLD="$2"; shift ;;
     --skip-copy) SKIP_COPY=1 ;;
     --replicas) REPLICAS=1 ;;
+    --web) WEB="$2"; REPLICAS=1; shift ;;
+    --uncapped) UNCAPPED=1 ;;
     *) echo "Unknown option $1" >&2; exit 2 ;;
   esac
   shift
@@ -61,6 +67,7 @@ COMPOSE=(docker compose -p drivetest-loadtest -f "$COPY_DIR/tools/compose.yaml")
 free_gb=$(df -BG --output=avail /data | tail -1 | tr -dc '0-9')
 if [ "$free_gb" -lt 60 ]; then say "Not started: only ${free_gb} GB free on /data."; exit 3; fi
 say "Load test of $USERS users ($RAMP min to start them, $HOLD min more), image $IMAGE"
+[ "$REPLICAS" = 1 ] && say "$WEB web processes and two job workers$([ "$UNCAPPED" = 1 ] && echo ', no CPU limit')"
 
 if [ "$SKIP_COPY" = 0 ]; then
   say 'Copying the configuration and the data the pages read'
@@ -83,8 +90,15 @@ fi
 TARGET=http://app:7278
 if [ "$REPLICAS" = 1 ]; then
   # Three web processes behind a proxy and two job workers, as the server in use: 6 CPUs in all.
-  export APP_CPUS=1.5 REPLICA_CPUS=1.5 TASK_QUEUE=1
+  export APP_CPUS=1.5 REPLICA_CPUS=1.5 TASK_QUEUE=1 WEB_UPSTREAMS='app:7278 app-2:7278 app-3:7278'
   COMPOSE+=(--profile replicas)
+  if [ "$WEB" = 5 ]; then
+    COMPOSE+=(--profile replicas5)
+    WEB_UPSTREAMS="$WEB_UPSTREAMS app-4:7278 app-5:7278"
+  fi
+  if [ "$UNCAPPED" = 1 ]; then
+    APP_CPUS=$(nproc); REPLICA_CPUS=$(nproc)
+  fi
   TARGET=http://lb:8080
 fi
 say 'Starting the copy'
@@ -94,8 +108,10 @@ say 'Preparing the copy'
 docker exec -w /app drivetest-loadtest python /loadtest/prepare_copy.py --users "$USERS" --password "$LOADTEST_PASSWORD" \
   --admin-user ltadmin --admin-password "$LOADTEST_ADMIN_PASSWORD"
 if [ "$REPLICAS" = 1 ]; then
-  "${COMPOSE[@]}" up -d app-2 app-3 worker worker-interactive lb
-  until [ "$(docker inspect -f '{{.State.Health.Status}}' drivetest-loadtest-app-3-1 2>/dev/null)" = healthy ]; do sleep 10; done
+  WEB_SERVICES=(app-2 app-3)
+  [ "$WEB" = 5 ] && WEB_SERVICES+=(app-4 app-5)
+  "${COMPOSE[@]}" up -d "${WEB_SERVICES[@]}" worker worker-interactive lb
+  until [ "$(docker inspect -f '{{.State.Health.Status}}' "drivetest-loadtest-${WEB_SERVICES[-1]}-1" 2>/dev/null)" = healthy ]; do sleep 10; done
   sleep 10
 fi
 

@@ -16,6 +16,7 @@ import os
 import sqlite3
 import threading
 import time
+from collections import OrderedDict
 from contextlib import contextmanager
 from datetime import date, datetime
 from functools import partial
@@ -1536,6 +1537,32 @@ def refresh_saved_scoring(repository: Repository, filter_id: int, username: str 
     return True, ''
 
 
+# The Saved Scorings as listed, by their row: a row read again as it was is not decoded again (its JSON took most of the
+# time of the list, read at every visit of Scoring, ticket #244). Each one is given as a copy of its first level.
+_LISTED: OrderedDict[tuple[str, tuple[Any, ...]], dict[str, Any]] = OrderedDict()
+_LISTED_SIZE = 1024
+_LISTED_LOCK = threading.Lock()
+
+
+def _listed_saved_scoring(repository: Repository, row: Any) -> dict[str, Any]:
+    try:
+        key = (str(repository.db_path), tuple(row[index] for index in range(len(row.keys()))))
+        hash(key)
+    except TypeError:
+        return _row_to_saved_scoring(row, include_snapshot=False)
+    with _LISTED_LOCK:
+        found = _LISTED.get(key)
+        if found is not None:
+            _LISTED.move_to_end(key)
+            return dict(found)
+    listed = _row_to_saved_scoring(row, include_snapshot=False)
+    with _LISTED_LOCK:
+        _LISTED[key] = listed
+        while len(_LISTED) > _LISTED_SIZE:
+            _LISTED.popitem(last=False)
+    return dict(listed)
+
+
 def list_saved_scorings(repository: Repository) -> list[dict[str, Any]]:
     """Every Saved Scoring, the starred ones first in their place and then the latest used, without their results.
 
@@ -1552,7 +1579,7 @@ def list_saved_scorings(repository: Repository) -> list[dict[str, Any]]:
             f'updated_at, finished_at FROM {SAVED_SCORINGS_TABLE} '
             'ORDER BY pinned DESC, position IS NULL, position, julianday(last_used_at) DESC, id DESC'
         ).fetchall()
-    saved_scorings = [_row_to_saved_scoring(row, include_snapshot=False) for row in rows]
+    saved_scorings = [_listed_saved_scoring(repository, row) for row in rows]
     replacements = _replaced_cdrs(repository) if saved_scorings else {}
     for saved_scoring in saved_scorings:
         # One with an automatic Campaign choice takes the newer CDRs on its own the next time it is opened.

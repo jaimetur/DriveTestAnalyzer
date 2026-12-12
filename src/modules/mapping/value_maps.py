@@ -41,6 +41,11 @@ class ValueMapper:
         # The operators the Operator Maps exclude (their labels and the names of the CDRs they stand for): no list offers them.
         from src.modules.mapping.operator_roles import excluded_operators
         self.excluded_operators = {name.casefold() for name in excluded_operators(self.operator_groups)}
+        # (Each value mapped, ordered and swapped once per mapper: a page maps the same values for each of its CDRs, Scoring
+        # thousands of times per visit, ticket #244.)
+        self._mapped: dict[tuple[str | None, Any], Any] = {}
+        self._order_keys: dict[tuple[str, Any], Any] = {}
+        self._swapped: dict[Any, str] = {}
 
     @classmethod
     def from_settings(cls, settings: dict[str, Any]) -> 'ValueMapper':
@@ -55,6 +60,16 @@ class ValueMapper:
         """The canonical label of one value; blanks and unmapped kinds stay as they are."""
         if value is None or not str(value).strip() or kind is None:
             return value
+        try:
+            return self._mapped[kind, value]
+        except KeyError:
+            pass
+        except TypeError:
+            return self._map(kind, value)
+        mapped = self._mapped[kind, value] = self._map(kind, value)
+        return mapped
+
+    def _map(self, kind: str, value: Any) -> Any:
         if kind == 'operator':
             return _normalise_operator_label(value, self.operator_mappings)
         if kind == 'vendor_operator':
@@ -71,8 +86,17 @@ class ValueMapper:
 
     def vendor_operators(self, operator_vendors: Iterable[Any]) -> list[str]:
         """The Vendor_Operator values of some Operator_Vendor values (the same identities the other way round)."""
-        return [swap_operator_vendor(value, self.operator_groups) for value in operator_vendors
-                if value is not None and str(value).strip()]
+        swapped = []
+        for value in operator_vendors:
+            if value is None or not str(value).strip():
+                continue
+            try:
+                swapped.append(self._swapped[value])
+            except KeyError:
+                swapped.append(self._swapped.setdefault(value, swap_operator_vendor(value, self.operator_groups)))
+            except TypeError:
+                swapped.append(swap_operator_vendor(value, self.operator_groups))
+        return swapped
 
     def operator_vendors(self, vendor_operators: Iterable[Any]) -> list[str]:
         """The Operator_Vendor values a Vendor_Operator selection stands for."""
@@ -107,7 +131,16 @@ class ValueMapper:
         if kind is None:
             return mapped
         mapped = [value for value in mapped if not self.excluded_value(kind, value)]
-        return sorted(mapped, key=lambda value: dimension_order_key(kind, value, self.operator_groups, self.vendor_groups))
+        return sorted(mapped, key=lambda value: self._order_key(kind, value))
+
+    def _order_key(self, kind: str, value: Any) -> Any:
+        try:
+            return self._order_keys[kind, value]
+        except KeyError:
+            key = self._order_keys[kind, value] = dimension_order_key(kind, value, self.operator_groups, self.vendor_groups)
+            return key
+        except TypeError:
+            return dimension_order_key(kind, value, self.operator_groups, self.vendor_groups)
 
     def expand(self, kind: str | None, selected: Iterable[Any], source_values: Iterable[Any]) -> list[Any]:
         """The source values a mapped selection stands for (the selection itself is kept too); a pattern (VF*) stands for

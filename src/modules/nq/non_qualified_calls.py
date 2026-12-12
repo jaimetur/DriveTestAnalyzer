@@ -12181,11 +12181,12 @@ def install_non_qualified_calls_routes(core: Any) -> None:
     def workspace_users() -> list[str]:
         """Active accounts that can open the active workspace: the assignable users."""
         names = []
+        granted = core.repository.users_with_workspace_access(core.active_workspace.id)
         for row in core.repository.list_users():
             if not row['active']:
                 continue
             username = str(row['username'])
-            if row['role'] == 'super-admin' or core.repository.user_has_workspace_access(username, core.active_workspace.id):
+            if row['role'] == 'super-admin' or username.strip().casefold() in granted:
                 names.append(username)
         return sorted(names, key=str.casefold)
 
