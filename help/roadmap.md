@@ -60,7 +60,7 @@ roadmap
 
 - E2E Analysis: the new module that puts the radio, core and transport of each test together.
 - ETNA KPIs: the core network KPIs of each test (TCP RTT, losses, retransmissions, jitter, DNS and handshake times).
-- GenVox: its integration, with its voice tests in the tool, and the GenVox RCA.
+- GenVox: its integration, with its voice tests in the tool, and the GenVox RCA, its GenAI Root Cause Analysis.
 - E2E RCA: the root causes of the tests across the whole path, radio, core and transport.
 - Umlaut CDRs: workspaces that keep its field names and values, with its own Scoring methodologies, PPT templates and Non-Qualified Calls rules. [Benchmarking Providers](benchmarking-providers.md) describes the status and time plan of each phase.
 

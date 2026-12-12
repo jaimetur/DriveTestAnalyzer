@@ -1403,7 +1403,7 @@ async function roadmap(pres, files, masterName = 'CONTENT') {
     { label: 'TODAY', color: '0C9B5B', pin: 'TbCircleCheck', x: 1.5, y: 4.5, card: [0.6, 1.5, 10.3, 2.56], columns: 4, compact: true, items: [
       ['TbCircleCheck', `${MODULE_COUNT} modules live`, `${names}, ${plural(FIGURES.campaigns, 'campaign')}`],
       ['TbTrophy', 'Scoring Analysis', 'Scores & GAP by city & road'],
-      ['TbPhoneCheck', 'NQ Calls live', 'In production for every team'],
+      ['TbPhoneCheck', 'NQ Calls Analysis', 'In production for every team'],
       ['TbAntennaBars5', 'Network Insights', 'The network behind the scores'],
       ['TbPresentationAnalytics', 'PPT Designer', 'Charts as in Tableau'],
       ['TbMessageChatbot', 'AI Assistant', 'GenAI chat & comments'],
@@ -1425,7 +1425,7 @@ async function roadmap(pres, files, masterName = 'CONTENT') {
       ['TbTopologyStar3', 'E2E Analysis', 'Radio, core & transport of tests'],
       ['TbGauge', 'ETNA KPIs', 'Core network KPIs of each test'],
       ['TbHeadset', 'GenVox integration', 'Its voice tests in the tool'],
-      ['TbMicrophone2', 'GenVox RCA', 'Root causes of its voice tests'],
+      ['TbMicrophone2', 'GenVox RCA', 'GenAI Root Cause Analysis'],
       ['TbBinaryTree', 'E2E RCA', 'Causes across the whole path'],
       ['TbArrowsExchange', 'Umlaut CDRs', 'Ingest & score with its own fields'],
     ] },
@@ -1472,7 +1472,7 @@ async function roadmap(pres, files, masterName = 'CONTENT') {
     + 'the Core Logs of TMA, its PCG reports and mobility and session events; automatic emails (reports, tickets and alarms); '
     + 'health monitoring of the server and its alarms, checked every minute; the architecture for many users at once, with '
     + 'the workspaces migrated to PostgreSQL and the Redis cache shared by every process; and the platform of the Active Testing suite, its sign-in and hand-off hub. Next: the ETNA KPIs '
-    + 'of the core network of each test, the new E2E Analysis module (radio, core and transport of the tests), the integration of GenVox and its RCA, the E2E RCA across radio, core and transport, '
+    + 'of the core network of each test, the new E2E Analysis module (radio, core and transport of the tests), the integration of GenVox and the GenVox RCA, its GenAI Root Cause Analysis, the E2E RCA across radio, core and transport, '
     + 'and Umlaut CDRs. Later: P3 and RootMetrics CDRs, the deployment for Vodafone Germany, the Active Tests community and '
     + 'its KPI and Scoring reports, the integration of every tool of the Active Testing Tools suite, and TEMS logs with their '
     + 'reports. These are intentions, not dated commitments.');
