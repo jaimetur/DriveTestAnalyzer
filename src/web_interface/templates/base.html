@@ -268,6 +268,12 @@
             <small data-status-note="disk"></small>
           </div>
           <div class="status-services" data-status-services></div>
+          {# The CPU and memory of the server minute by minute over the last hour. #}
+          <div class="status-metric status-metric-history" data-status-history hidden>
+            <div class="status-metric-head"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg><span>CPU &amp; Memory history <small>60 min</small></span></div>
+            <div class="status-history-chart is-cpu"><div><span>CPU</span><b data-status-history-value="cpu">–</b></div><svg viewBox="0 0 300 48" preserveAspectRatio="none" aria-hidden="true" focusable="false" data-status-history-chart="cpu"></svg></div>
+            <div class="status-history-chart is-memory"><div><span>Memory</span><b data-status-history-value="memory">–</b></div><svg viewBox="0 0 300 48" preserveAspectRatio="none" aria-hidden="true" focusable="false" data-status-history-chart="memory"></svg></div>
+          </div>
           </div>
           <div class="status-server-column status-server-activity">
           {# How long the requests of the last 15 minutes took, against the goals of the design (p95 < 500 ms, p99 < 1 s). #}

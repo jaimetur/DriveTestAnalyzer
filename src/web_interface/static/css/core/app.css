@@ -6893,6 +6893,20 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .status-slowest-time, .status-slowest-count { text-align: right; white-space: nowrap; }
 .status-slowest-time { padding-left: .5rem; }
 .status-services { display: flex; flex-wrap: wrap; gap: .35rem; }
+/* The CPU and memory of the server over the last hour, under its figures (an area per figure, its value now at its right). */
+.status-metric-history { margin-top: .7rem; }
+.status-metric-history[hidden] { display: none; }
+.status-metric-history .status-metric-head small { margin-left: .3rem; color: #6b7880; font-size: .72rem; font-weight: 600; }
+.status-metric-history > .status-metric-head svg { color: #5f6b76; }
+.status-history-chart { margin-top: .35rem; }
+.status-history-chart > div { display: flex; justify-content: space-between; color: #5f6b76; font-size: .74rem; }
+.status-history-chart > div b { color: #24323c; font-variant-numeric: tabular-nums; }
+.status-history-chart svg { display: block; width: 100%; height: 2.6rem; margin-top: .15rem; }
+.status-history-chart path.is-line { fill: none; stroke-width: 1.6; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.status-history-chart.is-cpu path.is-area { fill: #c5ead9; }
+.status-history-chart.is-cpu path.is-line { stroke: #1d9e75; }
+.status-history-chart.is-memory path.is-area { fill: #dcd9f8; }
+.status-history-chart.is-memory path.is-line { stroke: #7f77dd; }
 .status-service { padding: .16rem .55rem; border-radius: 999px; font-size: .72rem; font-weight: 700; }
 .status-service.is-up { background: #eaf3de; color: #3b6d11; }
 .status-service.is-down { background: #fcebeb; color: #a32d2d; }

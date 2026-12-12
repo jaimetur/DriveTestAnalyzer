@@ -17275,7 +17275,32 @@ def server_status(request: Request, user: SessionUser = Depends(current_user)) -
         # (``server``: the figures of the Redis server, beside the answers the caches gave from Redis, ``redis``.)
         figures['cache'] = {**cache_stats.summary(15, describe=lambda kind: cache_name(kind, labels)),
                             'server': shared_cache.server_figures()}
+        # The CPU and memory of the server minute by minute over the last hour, drawn under its figures.
+        figures['history'] = server_history()
     return JSONResponse(figures, headers={'Cache-Control': 'no-store'})
+
+
+SERVER_HISTORY_MINUTES = 60
+SERVER_HISTORY_SECONDS = 30.0
+_server_history: list[Any] = [0.0, None]
+
+
+def server_history() -> dict[str, Any]:
+    """The CPU and memory of the whole server in each of the last SERVER_HISTORY_MINUTES minutes (the samples the
+    server keeps every minute, Super Admin › Alarms), oldest first; read again at most every SERVER_HISTORY_SECONDS (the
+    open panel asks every 5 seconds)."""
+    now = monotonic()
+    if _server_history[1] is not None and now - _server_history[0] < SERVER_HISTORY_SECONDS:
+        return _server_history[1]
+    try:
+        from src.modules.core import alarms
+        rows = alarms.samples(repository, hours=1)[-SERVER_HISTORY_MINUTES:]
+    except Exception:  # noqa: BLE001 - the panel shows no history
+        rows = []
+    history = {'minutes': [row['minute'] for row in rows], 'cpu': [row.get('cpu') for row in rows],
+               'memory': [row.get('memory') for row in rows]}
+    _server_history[:] = [now, history]
+    return history
 
 
 @app.get('/healthz')

@@ -196,6 +196,7 @@ Select the bar to open its panel (a sheet from the bottom on phones, which keeps
     - the work they saved (the time each answer took to work out, for every time it was given again) and the time spent working answers out;
     - **Saved the most:** the caches that saved the most, by the short name of their module and what they keep (*NQ Calls: values of every filter*), with the time saved and how many answers.
   - Whether PostgreSQL and Redis answer, with their response time.
+  - **CPU & Memory history:** two charts under them, with the CPU and the memory the whole server used minute by minute in the last 60 minutes (the samples of Super Admin › [Alarms](super-admin.md#alarms)), each with its figure now at its right; the time each chart covers shows over it.
 
 Every line of the panel stays on one line, on phones too: what does not fit ends in an ellipsis, with the whole text over it.
 

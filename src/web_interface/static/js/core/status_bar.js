@@ -442,6 +442,29 @@
       });
       services.replaceChildren(...chips);
     }
+    // The CPU and memory of the server over the last hour: an area per figure (0–100%), its value now at its right.
+    const history = panel.querySelector('[data-status-history]');
+    if (history instanceof HTMLElement && data.history) {
+      const minutes = (data.history.minutes || []).length;
+      history.hidden = minutes < 2;
+      const draw = (name, now, label) => {
+        const values = (data.history[name] || []).map((value) => Math.min(100, Math.max(0, Number(value) || 0)));
+        const chart = history.querySelector(`[data-status-history-chart="${name}"]`);
+        if (chart && values.length > 1) {
+          const step = 300 / (values.length - 1);
+          const points = values.map((value, index) => `${(index * step).toFixed(1)},${(46 - value * 0.44).toFixed(1)}`);
+          chart.innerHTML = `<path class="is-area" d="M0,48 L${points.join(' L')} L300,48 Z"/><path class="is-line" d="M${points.join(' L')}"/>`;
+          const first = String(data.history.minutes[0] || '').slice(11, 16);
+          const last = String(data.history.minutes[values.length - 1] || '').slice(11, 16);
+          chart.parentElement.title = `${label} of the server from ${first} to ${last} UTC, minute by minute`;
+        }
+        set(`[data-status-history-value="${name}"]`, now ?? '–');
+      };
+      const cpuNow = percent((data.cpu || {}).machine_percent);
+      const memoryNow = percent((data.memory || {}).machine_percent);
+      draw('cpu', cpuNow === null ? null : `${cpuNow}%`, 'CPU');
+      draw('memory', memoryNow === null ? null : `${memoryNow}% (${gb((data.memory || {}).used ?? (Number((data.memory || {}).total) - Number((data.memory || {}).available)))})`, 'Memory');
+    }
   };
   const refresh = async () => {
     if (fetching || !withServer && !document.querySelector('[data-status-value="cpu"]')) return;

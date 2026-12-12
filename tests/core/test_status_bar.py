@@ -49,6 +49,17 @@ def test_every_user_sees_the_figures_of_the_server_and_how_many_users_not_who(cl
     assert figures['visible'] is True and figures['cpu']['cores'] >= 1 and figures['memory']['total'] > 0
     assert figures['users']['count'] >= 1 and figures['users']['users'] == []
     assert 'requests' in client.get('/api/server-status?requests=1').json()
+    # With the panel open, the CPU and memory of the server minute by minute over the last hour (the samples it keeps).
+    from datetime import datetime, timedelta, timezone
+    from src.modules.core import alarms
+    now = datetime.now(timezone.utc)
+    for minutes_ago, cpu, memory in ((2, 40.0, 25.0), (1, 96.3, 25.4)):
+        alarms.check(core.repository, {'cpu': {'machine_percent': cpu}, 'memory': {'machine_percent': memory}},
+                     moment=now - timedelta(minutes=minutes_ago))
+    core._server_history[:] = [0.0, None]
+    history = client.get('/api/server-status?requests=1').json()['history']
+    assert history['cpu'][-2:] == [40.0, 96.3] and history['memory'][-2:] == [25.0, 25.4] and len(history['minutes']) >= 2
+    assert 'data-status-history' in page and 'data-status-history-chart="cpu"' in page
     assert 'class="status-bar"' in page and 'data-status-value="running"' in page and 'id="status-panel"' in page
     for marker in ('data-status-value="users"', 'data-status-value="cpu"', 'data-status-server', 'has-server'):
         assert marker in page, marker
