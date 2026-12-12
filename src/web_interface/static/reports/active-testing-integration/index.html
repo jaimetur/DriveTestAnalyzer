@@ -306,7 +306,7 @@ const topo=document.getElementById('toposvg');
 const DEPS=[['UK-VF','AWS eu-west-2','UK'],['SP-TF','AWS eu-south-2','SP']];
 const TOOLS_ROW1=['GenBox','ETNA','ATAS','SPECTRE'],TOOLS_ROW2=['AURA','Smart Orch.','TMA'];
 function drawTopo(){const W=topo.clientWidth;if(!W)return;const narrow=W<720;
-const wantH=narrow?topoHeight(W):560;if(Math.abs(topo.clientHeight-wantH)>1){topo.style.height=wantH+'px'}
+const wantH=narrow?topoHeight(W):560;const holder=topo.parentElement;if(Math.abs(holder.clientHeight-wantH)>1){holder.style.height=wantH+'px'}
 const H=wantH;
 let s='<defs><marker id="ta" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="context-stroke"/></marker><marker id="tb" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="var(--blue2)"/></marker></defs>';
 const T=(x,y,t,{size=13,w=400,c='var(--ink)',a='middle',bg=true}={})=>`<text x="${x}" y="${y}" text-anchor="${a}" font-size="${size}" font-weight="${w}" fill="${c}" ${bg?'style="paint-order:stroke;stroke:var(--panel);stroke-width:5px;stroke-linejoin:round"':''}>${esc(t)}</text>`;
