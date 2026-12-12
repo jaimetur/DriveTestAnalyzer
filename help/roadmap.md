@@ -50,7 +50,7 @@ roadmap
 - Health monitoring and server alarms: the CPU, memory, disk and services of the server in the status panel, with their last hour, and alarms checked every minute and emailed to the super-admins (see [Super Admin](super-admin.md)).
 - PPT Designer, whose charts are built as in Tableau, and slide comments written by rules or by GenAI (Kiro or Claude).
 - The Radio Logs (Layer3 Logs): the parsed drive test logs of each campaign, whose layers and signalling the maps of the Non-Qualified Calls and NQ Maps draw and the DT Analyzer RCA reads, and the RadioLogs RCA, which finds root causes in them.
-- The Smart Orchestrator logs (the radio of every second of the capacity tests) and the Core Logs of TMA (PCG reports, mobility and session events), matched with the CDR tests.
+- The Smart Orchestrator logs (the radio of every second of the capacity tests) and the Core Logs of TMA (PCG reports, mobility and session events), matched with the CDR tests and shown in the E2E Analysis module (see [E2E Analysis](e2e-analysis.md)).
 - The platform of the Active Testing suite: DT Analyzer as the sign-in and hand-off hub of the active testing tools (see [Integration with Active Testing Suite](integration-api.md)).
 - The AI Assistant: questions on the workspace asked in natural language and answered with the calculations of the tool by the AI engines of the tool (Kiro CLI or Claude), with the names of operators, vendors, areas and campaigns sent as codes (see [AI Assistant](assistant.md)).
 
@@ -58,7 +58,7 @@ roadmap
 
 **Next:**
 
-- E2E Analysis: the new module that puts the radio, core and transport of each test together.
+- E2E Analysis: its views still to come, the ETNA KPIs of the core network and TWAMP for the transport, next to the radio and core it shows today.
 - ETNA KPIs: the core network KPIs of each test (TCP RTT, losses, retransmissions, jitter, DNS and handshake times).
 - GenVox: its integration, with its voice tests in the tool, and the GenVox RCA, its GenAI Root Cause Analysis.
 - E2E RCA: the root causes of the tests across the whole path, radio, core and transport.

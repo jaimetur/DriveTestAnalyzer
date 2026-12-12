@@ -45,9 +45,10 @@ const M = {
   builders: { name: 'Builders', short: 'Builders', color: '0082F0', icon: 'TbCode', desc: 'Ad-hoc charts & SQL' },
   cdr: { name: 'CDR Analysis', short: 'CDR Analysis', color: '4D4D4D', icon: 'TbFileAnalytics', desc: 'Deep dive into one CDR' },
   dash: { name: 'PPT Designer', short: 'PPT Designer', color: 'E07800', icon: 'TbPresentationAnalytics', desc: 'Template-driven KPI decks' },
+  e2e: { name: 'E2E Analysis', short: 'E2E Analysis', color: 'B0367C', icon: 'TbTopologyStar3', desc: 'Radio, core & transport' },
 };
 // The modules in the order of the tabs of the tool.
-const TOOL_ORDER = ['cdr', 'dash', 'scoring', 'ni', 'nq', 'reporting', 'builders', 'assistant', 'tickets'];
+const TOOL_ORDER = ['cdr', 'dash', 'scoring', 'ni', 'nq', 'e2e', 'reporting', 'builders', 'assistant', 'tickets'];
 // How many modules there are, in words for the titles.
 const MODULE_COUNT = TOOL_ORDER.length;
 const MODULE_WORD = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve'][MODULE_COUNT] || String(MODULE_COUNT);
@@ -231,7 +232,7 @@ async function modules(pres) {
   }
   slide.addNotes(`${MODULE_WORD} modules around one workspace, in the order of the tool: CDR Analysis, the template-driven `
     + 'PPT Designs, the scores and GAPs of Scoring & GAP Analysis, the radio and network view of Network Insights, the '
-    + 'follow-up of every Non-Qualified Call, Reporting, the Chart and Query Builders, the AI Assistant, which answers '
+    + 'follow-up of every Non-Qualified Call, E2E Analysis, the radio, core and transport of each test, Reporting, the Chart and Query Builders, the AI Assistant, which answers '
     + 'questions on the workspace in natural language without sending a customer name to the AI engine, and the Ticket '
     + 'Center. They all read the same processed CDRs.');
 }
@@ -242,8 +243,8 @@ async function teams(pres) {
   const columns = TOOL_ORDER.filter((key) => key !== 'tickets');
   const rows = [
     ['TbScale', 'Benchmarking', 'Who wins, by how much, city by city', { scoring: 2, dash: 2, reporting: 2, ni: 1, cdr: 1, builders: 1, assistant: 1 }],
-    ['TbPhoneX', 'NQ Calls', 'Every failed call root-caused and closed', { nq: 2, cdr: 1, reporting: 1, ni: 1, builders: 1, assistant: 1 }],
-    ['TbStethoscope', 'Troubleshooting', 'Where coverage and cells hurt the KPIs', { ni: 2, cdr: 2, builders: 2, nq: 1, scoring: 1, assistant: 1 }],
+    ['TbPhoneX', 'NQ Calls', 'Every failed call root-caused and closed', { nq: 2, cdr: 1, reporting: 1, ni: 1, e2e: 1, builders: 1, assistant: 1 }],
+    ['TbStethoscope', 'Troubleshooting', 'Where coverage and cells hurt the KPIs', { ni: 2, cdr: 2, builders: 2, e2e: 2, nq: 1, scoring: 1, assistant: 1 }],
     ['TbChartDots3', 'Technical reporting', 'Template-driven KPI decks in minutes', { dash: 2, reporting: 2, scoring: 1, ni: 1, cdr: 1 }],
     ['TbBriefcase', 'Executive reporting', 'One scheduled story for the leadership', { reporting: 2, scoring: 2, ni: 1, dash: 1, assistant: 2 }],
   ];
@@ -1116,7 +1117,7 @@ async function solutionArchitecture(pres, sectionTitle = 'Platform') {
   await pxBadge(slide, pres, 'TbLayoutGrid', 1152, 344, 44, '004E8F');
   text(slide, 'Analysis modules', { x: px(1206), y: px(344), w: px(200), h: px(44), fontSize: 10.5, bold: true, color: K.black, valign: 'middle' });
   const modules = [['CDR Analysis', M.cdr.color], ['PPT Designer', M.dash.color], ['Scoring & GAP', M.scoring.color], ['Network Insights', M.ni.color],
-    ['NQ Calls', M.nq.color], ['DT Analyzer RCA', RCA_COLOR, true], ['E2E Analysis', '0E7490'], ['Builders', M.builders.color], ['AI Assistant', M.assistant.color]];
+    ['NQ Calls', M.nq.color], ['DT Analyzer RCA', RCA_COLOR, true], ['E2E Analysis', M.e2e.color], ['Builders', M.builders.color], ['AI Assistant', M.assistant.color]];
   for (const [index, [label, color, part]] of modules.entries()) {
     const x = 1154 + (part ? 22 : 0);
     const y = 398 + index * 21.5;
@@ -1514,7 +1515,7 @@ async function oneSlider(pres, files, masterName = 'SINGLE', sectionTitle = 'Dri
   // The modules around the workspace, each with what it does.
   const modules = [
     ['cdr', 'KPIs per CDR'], ['dash', 'Template KPI decks'], ['scoring', 'Best Network · GAP'], ['ni', 'RSRP · SINR · 5G'],
-    ['nq', `${STATS.nq} NQ calls`], ['reporting', 'PPT · Word · email'], ['builders', 'Charts · SQL'], ['assistant', 'Ask your data'],
+    ['nq', `${STATS.nq} NQ calls`], ['e2e', 'Radio · core · transport'], ['reporting', 'PPT · Word · email'], ['builders', 'Charts · SQL'], ['assistant', 'Ask your data'],
     ['tickets', 'Bugs & requests'],
   ];
   // No module sits at the ends of the ring, where the arrows come in and go out: the modules share its upper and lower
@@ -1591,7 +1592,7 @@ async function oneSlider(pres, files, masterName = 'SINGLE', sectionTitle = 'Dri
   slide.addNotes(`DriveTest Analyzer in one slide. Data in: CDRs (${STATS.calls} Data and Voice calls in ${STATS.cdrs} CDRs of `
     + `${plural(FIGURES.campaigns, 'campaign')} of ${STATS.where}), network inventories, vendor mappings and regions and clusters. `
     + `On one shared workspace, ${MODULE_WORD.toLowerCase()} modules: CDR Analysis, PPT Designer, Scoring & GAP Analysis, Network Insights, `
-    + `Non-Qualified Calls (${STATS.nqExact} NQ calls), Reporting, the Builders, the AI Assistant and the Ticket Center. They serve `
+    + `Non-Qualified Calls (${STATS.nqExact} NQ calls), E2E Analysis, Reporting, the Builders, the AI Assistant and the Ticket Center. They serve `
     + 'benchmarking, the NQ team, troubleshooting and technical and executive reporting, on an enterprise platform on AWS with '
     + `roles, isolated workspaces, automated backups, a Ticket Center, a ${STATS.chapters}-chapter Help and ${STATS.tests} `
     + 'automated tests. Roadmap: today, besides the modules, the Radio Logs and the RadioLogs RCA, the Smart Orchestrator and Core '
