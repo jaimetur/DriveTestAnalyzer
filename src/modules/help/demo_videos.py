@@ -546,8 +546,11 @@ def encode_video(recording: Path, target: Path) -> float:
     first = float(frames[0]['t'])
     subprocess.run([
         ffmpeg_executable(), '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', str(listing),
-        '-vf', f'tpad=start_duration={first:.3f}:start_mode=clone,fps={FPS},format=yuv420p', '-an',
-        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-tune', 'animation', '-movflags', '+faststart', str(target),
+        # (The frames are JPEGs, of full range: the video is turned to the limited range of video, which the iPhone and
+        # Safari need; a full-range video, yuvj420p, does not play there.)
+        '-vf', f'tpad=start_duration={first:.3f}:start_mode=clone,fps={FPS},scale=in_range=pc:out_range=tv,format=yuv420p', '-an',
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-tune', 'animation', '-profile:v', 'high', '-color_range', 'tv',
+        '-movflags', '+faststart', str(target),
     ], check=True, timeout=3600)
     return float(timeline['end'])
 
