@@ -33,26 +33,43 @@ function wav(samples, rate) {
 
 // A phrase in the Piper voice: its phonemes (with their punctuation and the English names already given English
 // phonemes) as the ids of the model.
+// (The voice barely pauses at a comma said in one go: each clause is said on its own, with a real pause after it.)
+const PIPER_PAUSES = [[/[.!?…]+$/, 0.42], [/[,;:—]+$/, 0.24]];
 async function piper(phonemes, file, speed) {
   const ort = require('onnxruntime-node');
   const config = JSON.parse(fs.readFileSync(`${PIPER_ES.model}.json`, 'utf8'));
   piper.session = piper.session || await ort.InferenceSession.create(PIPER_ES.model);
   const map = config.phoneme_id_map;
-  const ids = [...map['^'], ...map._];
-  for (const symbol of phonemes) {
-    if (map[symbol]) ids.push(...map[symbol], ...map._);
-  }
-  ids.push(...map.$);
   const inference = config.inference || {};
-  const feeds = {
-    input: new ort.Tensor('int64', BigInt64Array.from(ids.map(BigInt)), [1, ids.length]),
-    input_lengths: new ort.Tensor('int64', BigInt64Array.from([BigInt(ids.length)]), [1]),
-    scales: new ort.Tensor('float32', Float32Array.from([inference.noise_scale ?? 0.667, (inference.length_scale ?? 1) / (speed || 1),
-      inference.noise_w ?? 0.8]), [3]),
+  const rate = config.audio.sample_rate;
+  const say = async (part) => {
+    const ids = [...map['^'], ...map._];
+    for (const symbol of part) {
+      if (map[symbol]) ids.push(...map[symbol], ...map._);
+    }
+    ids.push(...map.$);
+    const feeds = {
+      input: new ort.Tensor('int64', BigInt64Array.from(ids.map(BigInt)), [1, ids.length]),
+      input_lengths: new ort.Tensor('int64', BigInt64Array.from([BigInt(ids.length)]), [1]),
+      scales: new ort.Tensor('float32', Float32Array.from([inference.noise_scale ?? 0.667, (inference.length_scale ?? 1) / (speed || 1),
+        inference.noise_w ?? 0.8]), [3]),
+    };
+    if ((config.num_speakers || 1) > 1) feeds.sid = new ort.Tensor('int64', BigInt64Array.from([BigInt(PIPER_ES.speaker)]), [1]);
+    return Array.from((await piper.session.run(feeds)).output.data);
   };
-  if ((config.num_speakers || 1) > 1) feeds.sid = new ort.Tensor('int64', BigInt64Array.from([BigInt(PIPER_ES.speaker)]), [1]);
-  const result = await piper.session.run(feeds);
-  fs.writeFileSync(file, wav(Array.from(result.output.data), config.audio.sample_rate));
+  const parts = phonemes.match(/[^,;:—.!?…]+[,;:—.!?…]*/g) || [phonemes];
+  const samples = [];
+  for (const raw of parts) {
+    const part = raw.trim();
+    if (!part.replace(/[,;:—.!?…\s]/g, '')) continue;
+    samples.push(...await say(part));
+    const pause = (PIPER_PAUSES.find(([pattern]) => pattern.test(part)) || [null, 0])[1];
+    for (let index = 0; index < Math.round(pause * rate); index += 1) samples.push(0);
+  }
+  // (The last pause is the line's own: the video adds its own between lines.)
+  let last = samples.length;
+  while (last > 0 && samples[last - 1] === 0) last -= 1;
+  fs.writeFileSync(file, wav(samples.slice(0, last), rate));
 }
 
 async function load() {
