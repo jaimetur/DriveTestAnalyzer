@@ -246,11 +246,14 @@
     const toolMemory = percent(memory.tool_percent);
     const kept = ['data', 'backups', 'postgresql'].map((key) => Number(disk[key])).filter(Number.isFinite);
     const toolDisk = kept.length && disk.total ? kept.reduce((sum, value) => sum + value, 0) / disk.total * 100 : Number(disk.percent);
-    set('[data-status-value="cpu"]', toolCpu === null ? '–' : String(toolCpu));
-    set('[data-status-value="memory"]', toolMemory === null ? '–' : String(toolMemory));
+    // The bar shows how loaded the whole server is (the tool and everything else it runs); the panel splits it.
+    const serverCpu = percent(cpu.machine_percent);
+    const serverMemory = percent(memory.machine_percent);
+    set('[data-status-value="cpu"]', serverCpu === null ? '–' : String(serverCpu));
+    set('[data-status-value="memory"]', serverMemory === null ? '–' : String(serverMemory));
     set('[data-status-value="disk"]', percent(toolDisk) === null ? '–' : String(percent(toolDisk)));
-    document.querySelectorAll('[data-status-gauge="cpu"]').forEach((node) => width(node, cpu.tool_percent));
-    document.querySelectorAll('[data-status-gauge="memory"]').forEach((node) => width(node, memory.tool_percent));
+    document.querySelectorAll('[data-status-gauge="cpu"]').forEach((node) => width(node, cpu.machine_percent));
+    document.querySelectorAll('[data-status-gauge="memory"]').forEach((node) => width(node, memory.machine_percent));
     document.querySelectorAll('[data-status-gauge="disk"]').forEach((node) => width(node, toolDisk));
     bar.classList.toggle('is-cpu-high', Number(cpu.machine_percent) >= 85);
     bar.classList.toggle('is-memory-high', Number(memory.machine_percent) >= 90);

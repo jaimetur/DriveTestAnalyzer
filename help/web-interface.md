@@ -83,7 +83,7 @@ A round button at the bottom left, in the colour of the current module, appears 
 ## Header controls
 
 - **Logo:** takes the page back to its top. **Name of the application:** opens **About** (logo, version, release date, author and links to the Help, Readme and Changelog). **Version badge:** opens the Changelog.
-- **Status bar:** the background tasks running and queued, the users with a page open and the CPU, memory and disk the tool uses; it opens the panel of [Status bar and background tasks](#status-bar-and-background-tasks).
+- **Status bar:** the background tasks running and queued, the users with a page open and the CPU, memory and disk the server uses; it opens the panel of [Status bar and background tasks](#status-bar-and-background-tasks).
 - **Active-workspace badge:** switches workspace, for you only: each user has its own workspace open, and the others keep theirs (see [Workspace Lifecycle](workspace-management.md#workspace-lifecycle)). The workspace-size badge is recalculated after dataset and report operations.
 - **Username badge:** shows the role and the Modules Profile of the account (Full Access for a super-admin without one), with a left edge in the colour of the role for admins and super-admins and in that of the profile for the other users. Hover or focus it for its menu:
   - **Change password**;
@@ -175,7 +175,7 @@ Every signed-in page has a status bar in its application bar, between the worksp
 Each figure has its own colour and icon:
 
 - **Tasks:** the background tasks running (green; its arrow turns while work runs) and queued (blue hourglass).
-- **Users, CPU, RAM and Disk** (every user): how many users have a page open (a request in the last 2 minutes), and the share of the server's CPU and memory used by the tool (all its processes) and the share of the data disk in use, each with a small gauge. They refresh every 15 seconds, every 5 with the panel open, and not while the tab is hidden.
+- **Users, CPU, RAM and Disk** (every user): how many users have a page open (a request in the last 2 minutes), the share of the CPU and memory of the whole server in use (the tool and everything else it runs: the panel splits the share of the tool) and the share of the data disk in use, each with a small gauge. They refresh every 15 seconds, every 5 with the panel open, and not while the tab is hidden.
 
 Select the bar to open its panel (a sheet from the bottom on phones, which keeps the page under it still and closes when dragged down by its top); **×**, Escape or a click outside close it. On wide windows it shows everything without a scroll: the tasks, then the server in two columns (the machine; its response times and cache), as tall as the window allows.
 
