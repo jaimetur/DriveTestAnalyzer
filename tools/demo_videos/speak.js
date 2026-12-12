@@ -35,7 +35,7 @@ function wav(samples, rate) {
 // phonemes) as the ids of the model.
 // (Said in one go, the voice runs its sentences together: each sentence is said on its own, with a real pause after it.
 // Its commas stay inside the sentence, where the voice pauses briefly on its own: said apart, it spoke in bursts.)
-const PIPER_PAUSES = [[/[.!?…]+$/, 0.4]];
+const PIPER_PAUSES = [[/[.!?…]+$/, 0.4], [/[,;:—]+$/, 0.17]];
 async function piper(phonemes, file, speed) {
   const ort = require('onnxruntime-node');
   const config = JSON.parse(fs.readFileSync(`${PIPER_ES.model}.json`, 'utf8'));
@@ -58,7 +58,22 @@ async function piper(phonemes, file, speed) {
     if ((config.num_speakers || 1) > 1) feeds.sid = new ort.Tensor('int64', BigInt64Array.from([BigInt(PIPER_ES.speaker)]), [1]);
     return Array.from((await piper.session.run(feeds)).output.data);
   };
-  const parts = phonemes.match(/[^.!?…]+[.!?…]*/g) || [phonemes];
+  // (A comma between two clauses of three words or more is a pause of its own; the commas of a list, "los CDR, ajustes,
+  // diseños", stay inside the clause, which the voice says whole.)
+  const words = (text) => text.replace(/[,;:—.!?…¡¿]/g, ' ').trim().split(/\s+/).filter(Boolean).length;
+  const parts = [];
+  for (const sentence of phonemes.match(/[^.!?…]+[.!?…]*/g) || [phonemes]) {
+    const clauses = sentence.match(/[^,;:—]+[,;:—]*/g) || [sentence];
+    let current = '';
+    clauses.forEach((clause, index) => {
+      current += clause;
+      const rest = clauses.slice(index + 1).join('');
+      if (index === clauses.length - 1 || (words(current) >= 3 && words(clauses[index + 1]) >= 3 && words(rest) >= 3)) {
+        parts.push(current);
+        current = '';
+      }
+    });
+  }
   const samples = [];
   for (const raw of parts) {
     const part = raw.trim();

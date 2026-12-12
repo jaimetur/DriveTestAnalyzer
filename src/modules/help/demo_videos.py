@@ -314,6 +314,8 @@ def synthesize_lines(texts: list[str], language: str, cache: Path, engine: str,
 
     cache.mkdir(parents=True, exist_ok=True)
     voice = VOICES.get(language, '') if engine == 'kokoro' else engine
+    # (A phrase said again when the narrator changes how it says it, not only when its words change.)
+    voice += '|' + hashlib.sha256((GENERATOR / 'speak.js').read_bytes()).hexdigest()[:8]
     # (The voice of Spain says the names in Spanish, and each sentence whole: said clause by clause it spoke in bursts.)
     spain = language == 'es-ES'
     if spain:
