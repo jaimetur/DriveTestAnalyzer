@@ -102,3 +102,21 @@ def test_a_server_too_busy_to_answer_its_administrator_never_loses_the_report(tm
     assert asyncio.run(tool.main(args)) == 0
     assert '## Goals' in report.read_text(encoding='utf-8')
 
+
+
+def test_the_capacity_is_the_most_users_of_a_minute_within_the_goals():
+    """Ticket #244: minute by minute of a ramp, the users working and the times of the requests started then."""
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location('capacity', Path(__file__).resolve().parents[2] / 'tools' / 'loadtest' / 'capacity.py')
+    capacity = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(capacity)
+    samples = []
+    for minute, ms in enumerate((100, 200, 400, 900, 300)):
+        for second in range(0, 60, 2):
+            samples.append({'route': 'GET /scoring', 'status': 200, 'ms': ms, 'at': 1000 + minute * 60 + second + ms / 1000})
+    rows = capacity.minutes(samples, 100, 5)
+    assert [row['users'] for row in rows] == [20, 40, 60, 80, 100]
+    assert [row['met'] for row in rows] == [True, True, True, False, True]
+    # The minute after one that failed does not count: the capacity is the last before it.
+    assert capacity.capacity(rows) == 60

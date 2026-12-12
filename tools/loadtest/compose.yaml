@@ -94,14 +94,32 @@ services:
   app-3:
     <<: *replica
 
-  # With --web 5 (run_night.sh): two more, for a machine of 8 CPUs.
+  # With --web N (run_night.sh): up to nine web processes (app-4 with profile web4, and so on), to measure how many users
+  # a machine serves with each number of them.
+
   app-4:
     <<: *replica
-    profiles: ["replicas5"]
+    profiles: ["web4"]
 
   app-5:
     <<: *replica
-    profiles: ["replicas5"]
+    profiles: ["web5"]
+
+  app-6:
+    <<: *replica
+    profiles: ["web6"]
+
+  app-7:
+    <<: *replica
+    profiles: ["web7"]
+
+  app-8:
+    <<: *replica
+    profiles: ["web8"]
+
+  app-9:
+    <<: *replica
+    profiles: ["web9"]
 
   worker:
     image: ${IMAGE}

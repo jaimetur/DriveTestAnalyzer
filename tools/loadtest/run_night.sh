@@ -13,7 +13,7 @@
 #   tools/loadtest/run_night.sh [--users 300] [--ramp 10] [--hold 30] [--skip-copy] [--replicas] [--web 5] [--uncapped]
 #
 # --replicas: three web processes behind a proxy and two job workers (6 CPUs), as the server in use runs them.
-# --web 5: five web processes instead of three (with --replicas). --uncapped: no CPU limit for the web processes and
+# --web N: N web processes instead of three, up to 9 (with --replicas). --uncapped: no CPU limit for the web processes and
 # the workers (what the whole machine gives, to measure how many users a machine of its size serves).
 set -euo pipefail
 
@@ -92,10 +92,10 @@ if [ "$REPLICAS" = 1 ]; then
   # Three web processes behind a proxy and two job workers, as the server in use: 6 CPUs in all.
   export APP_CPUS=1.5 REPLICA_CPUS=1.5 TASK_QUEUE=1 WEB_UPSTREAMS='app:7278 app-2:7278 app-3:7278'
   COMPOSE+=(--profile replicas)
-  if [ "$WEB" = 5 ]; then
-    COMPOSE+=(--profile replicas5)
-    WEB_UPSTREAMS="$WEB_UPSTREAMS app-4:7278 app-5:7278"
-  fi
+  for n in $(seq 4 "$WEB"); do
+    COMPOSE+=(--profile "web$n")
+    WEB_UPSTREAMS="$WEB_UPSTREAMS app-$n:7278"
+  done
   if [ "$UNCAPPED" = 1 ]; then
     APP_CPUS=$(nproc); REPLICA_CPUS=$(nproc)
   fi
@@ -109,7 +109,7 @@ docker exec -w /app drivetest-loadtest python /loadtest/prepare_copy.py --users 
   --admin-user ltadmin --admin-password "$LOADTEST_ADMIN_PASSWORD"
 if [ "$REPLICAS" = 1 ]; then
   WEB_SERVICES=(app-2 app-3)
-  [ "$WEB" = 5 ] && WEB_SERVICES+=(app-4 app-5)
+  for n in $(seq 4 "$WEB"); do WEB_SERVICES+=("app-$n"); done
   "${COMPOSE[@]}" up -d "${WEB_SERVICES[@]}" worker worker-interactive lb
   until [ "$(docker inspect -f '{{.State.Health.Status}}' "drivetest-loadtest-${WEB_SERVICES[-1]}-1" 2>/dev/null)" = healthy ]; do sleep 10; done
   sleep 10
