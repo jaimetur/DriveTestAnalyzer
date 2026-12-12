@@ -489,4 +489,7 @@ async function main() {
   }
 }
 
-main().then(() => process.exit(0)).catch((error) => { console.error(error.stack || String(error)); process.exit(1); });
+// (Exit only once everything written is out: on Linux a pipe is written asynchronously, and exiting at once cut the
+// narration of a tour at 8 KB.)
+main().then(() => process.stdout.write('', () => process.exit(0)))
+  .catch((error) => { console.error(error.stack || String(error)); process.stderr.write('', () => process.exit(1)); });

@@ -45,7 +45,7 @@ PIPER_ES_MODEL = GENERATOR / 'models' / 'piper' / 'es_ES-sharvard-medium.onnx'
 CAPTION_LANGUAGES = {'en': 'English', 'es': 'Español', 'fr': 'Français', 'de': 'Deutsch', 'it': 'Italiano', 'pt': 'Português'}
 # The night hours (server time) when videos out of date are made again.
 NIGHT_HOURS = range(1, 6)
-TOUR_TIMEOUT_SECONDS = 900
+TOUR_TIMEOUT_SECONDS = 2700  # (a tour of 9 minutes on a busy server, with its waits)
 GENERATE_AT_STARTUP = True
 
 # Music: how loud the bed is over the cards (cover and sections), between lines, and under the narrator.
@@ -580,6 +580,17 @@ def produce(tour: dict[str, Any], base_url: str, username: str, password: str, w
             'captions': list(tracks), 'engine': engine, 'generated_at': datetime.now().astimezone().isoformat(timespec='seconds')}
 
 
+def _brief(text: str, limit: int = 1500) -> str:
+    """An error as App Events keeps it: its last lines, where the exception says what failed, whole."""
+    lines = [line for line in str(text or '').strip().splitlines() if line.strip()]
+    kept: list[str] = []
+    for line in reversed(lines):
+        if sum(len(item) + 1 for item in kept) + len(line) > limit:
+            break
+        kept.insert(0, line)
+    return '\n'.join(kept)
+
+
 # -- the demo instance -----------------------------------------------------------------------------------------------
 
 def _free_port() -> int:
@@ -613,8 +624,17 @@ class DemoInstance:
     def _start(self) -> 'DemoInstance':
         command = [sys.executable, '-m', 'tools.demo_videos.demo_instance']
         environment = {**os.environ, 'PYTHONPATH': str(PROJECT_ROOT)}
-        subprocess.run([*command, 'seed', str(self.root), self.password], cwd=PROJECT_ROOT, check=True, capture_output=True,
-                       timeout=900, env=environment)
+        # (Seeded again from scratch once when it fails: a seed is a few minutes, a night without videos is not.)
+        for attempt in (1, 2):
+            try:
+                subprocess.run([*command, 'seed', str(self.root), self.password], cwd=PROJECT_ROOT, check=True,
+                               capture_output=True, timeout=1800, env=environment)
+                break
+            except subprocess.CalledProcessError:
+                if attempt == 2:
+                    raise
+                shutil.rmtree(self.root, ignore_errors=True)
+                self.root.mkdir(parents=True, exist_ok=True)
         self.process = subprocess.Popen([*command, 'serve', str(self.root), str(self.port)], cwd=PROJECT_ROOT, env=environment,
                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         deadline = time.monotonic() + 300
@@ -742,14 +762,15 @@ class DemoVideoGenerator:
                         made.append(tour_id)
                     except Exception as exc:  # noqa: BLE001 - the last video of the module stays; App Events tells why.
                         detail = getattr(exc, 'stderr', '') or ''
-                        failed[tour_id] = (detail.decode('utf-8', 'replace') if isinstance(detail, bytes) else str(detail))[-600:] or str(exc)
+                        failed[tour_id] = _brief(detail.decode('utf-8', 'replace') if isinstance(detail, bytes) else str(detail)) or str(exc)
             shutil.rmtree(work, ignore_errors=True)
             self.error = '; '.join(f'{tour_id}: {error}' for tour_id, error in failed.items())
             self.log('system', 'generate_demo_videos' if not failed else 'generate_demo_videos_failed', json.dumps({
                 'videos': made, 'failed': failed, 'seconds': round(time.monotonic() - started, 1), 'requested_by': requested_by,
                 'reason': reason, 'voice': speech_engine()}, ensure_ascii=False))
         except Exception as exc:  # noqa: BLE001 - the landing page keeps the last videos.
-            self.error = str(getattr(exc, 'stderr', b'') or exc)[-600:]
+            detail = getattr(exc, 'stderr', b'') or b''
+            self.error = _brief(detail.decode('utf-8', 'replace') if isinstance(detail, bytes) else str(detail)) or str(exc)
             self.log('system', 'generate_demo_videos_failed', json.dumps({
                 'videos': made, 'error': self.error, 'requested_by': requested_by, 'reason': reason}, ensure_ascii=False))
         finally:

@@ -351,6 +351,10 @@ def seed(root: Path, password: str) -> None:
     from src.modules.ticket_center import ticket_center
 
     with TestClient(core.app):
+        # (The workspace is prepared in a thread of its own once the application starts: nothing is written before it ends,
+        # or both write the same tables — on a slower server the seed failed with UNIQUE constraint errors.)
+        core.STARTUP_READY.wait(900)
+        _wait_until_idle(core)
         repository = core.repository
         # Demo User is the only account that shows: the shipped ones are taken away.
         for row in repository.list_users():
@@ -501,6 +505,14 @@ def _calculate_favourites(repository) -> None:
             saved_scorings.calculate_saved_scoring(repository, item['id'])
         except Exception as exc:  # noqa: BLE001 - one that cannot be calculated stays to calculate
             print(f'demo seed: Favourite Scoring {item["id"]} not calculated: {exc}', file=sys.stderr, flush=True)
+
+
+def _wait_until_idle(core, timeout: float = 600) -> None:
+    import time
+
+    deadline = time.monotonic() + timeout
+    while core._server_busy() and time.monotonic() < deadline:
+        time.sleep(1)
 
 
 _STARTED = [0.0]
