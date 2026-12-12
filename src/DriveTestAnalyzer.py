@@ -3657,11 +3657,11 @@ def idle_task_loop(stop_event: Event) -> None:
         with APPLICATION_ACTIVITY_LOCK:
             activity_at = LAST_INTERACTIVE_APPLICATION_ACTIVITY
             idle_tasks = list(IDLE_TASK_CALLBACKS)
+            periodic_tasks = list(PERIODIC_TASK_CALLBACKS)
         # (What the users do on the other processes of the server counts too: idle work never runs while they use it.)
         shared_at = shared_cache.get_json(SHARED_ACTIVITY_KEY)
         if isinstance(shared_at, (int, float)):
             activity_at = max(activity_at, monotonic() - max(0.0, time_module.time() - float(shared_at)))
-            periodic_tasks = list(PERIODIC_TASK_CALLBACKS)
         for periodic_task in periodic_tasks:
             try:
                 periodic_task()
