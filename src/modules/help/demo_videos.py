@@ -201,7 +201,7 @@ def _to_wav(source: Path, target: Path) -> None:
 
 # The voice of each language (as tools/demo_videos/speak.js chooses it): a phrase said before by another voice is said again.
 # (Version 4 of the other languages: their punctuation, & as their word, GAP said as a word and the English names of the interface.)
-VOICES = {'en': 'kokoro:bf_emma', 'es': 'kokoro:ef_dora#4', 'es-ES': 'piper:es_ES-sharvard#0#4', 'fr': 'kokoro:ff_siwis#4', 'it': 'kokoro:if_sara#4', 'pt': 'kokoro:pf_dora#4'}
+VOICES = {'en': 'kokoro:bm_george', 'es': 'kokoro:ef_dora#4', 'es-ES': 'piper:es_ES-sharvard#0#4', 'fr': 'kokoro:ff_siwis#4', 'it': 'kokoro:if_sara#4', 'pt': 'kokoro:pf_dora#4'}
 
 
 def narration_languages(engine: str | None = None) -> list[str]:
@@ -221,6 +221,16 @@ ENGLISH_NAME_WORDS = frozenset({
     'fields', 'view', 'views', 'map', 'maps', 'report', 'reports', 'filter', 'filters', 'settings', 'page', 'list', 'up',
     'in', 'on', 'out', 'off', 'per', 'from', 'at', 'city', 'cities', 'roads', 'areas', 'trends', 'lost', 'points', 'button',
     'favourite', 'favourites', 'saved', 'latest', 'previous', 'insights', 'logs', 'events', 'config', 'workspace',
+})
+
+
+# English words the other languages keep as they are, also in lower case (el workspace activo, los tickets): said in
+# English too. (Not those a language shares with English, such as radio, panel, total or editor.)
+ENGLISH_LOANWORDS = frozenset({
+    'workspace', 'workspaces', 'dataset', 'datasets', 'scoring', 'scorings', 'ticket', 'tickets', 'test', 'tests', 'logs',
+    'vendor', 'vendors', 'pipeline', 'admin', 'admins', 'backlog', 'mappings', 'mapping', 'scripts', 'glossary', 'hotspot',
+    'hotspots', 'login', 'query', 'queries', 'dashboard', 'dashboards', 'drive', 'cluster', 'clusters', 'user', 'users',
+    'default', 'export', 'exports', 'upload', 'download', 'backup', 'backups', 'template', 'templates', 'super',
 })
 
 
@@ -249,6 +259,11 @@ def english_terms(text: str, reference: str) -> list[str]:
         if (end - index > 1 or len(term) > 3) and re.search(rf'(?<!\w){re.escape(term)}(?!\w)', text):
             found.append(term)
         index = end
+    # (And the English words kept as they are, in any case, when the English line says them too.)
+    for word in words:
+        if word.casefold() in ENGLISH_LOANWORDS and re.search(rf'(?<!\w){re.escape(word.casefold())}(?!\w)', reference.casefold()):
+            if not any(re.search(rf'(?<!\w){re.escape(word)}(?!\w)', term) for term in found):
+                found.append(word)
     return list(dict.fromkeys(found))
 
 

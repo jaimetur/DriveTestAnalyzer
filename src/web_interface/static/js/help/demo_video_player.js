@@ -97,8 +97,8 @@
   .dv-body:fullscreen .dv-nav:hover::after,.dv-body:fullscreen .dv-nav:focus-within::after{opacity:0}
   @media (max-width:900px){.dv-body{grid-template-columns:1fr;overflow:auto}.dv-nav{max-height:none}.dv-stage{max-height:none}}
   .dv-card .presentation-card-cover{object-fit:cover}
-  .presentation-card-link.dv-watch{display:inline-flex;align-items:center;gap:6px;background:linear-gradient(135deg,#2563eb,#1d4ed8);color:#fff;border-color:transparent}
-  .presentation-card-link.dv-watch:hover{filter:brightness(1.08)}
+  .presentation-card-link.dv-watch{display:inline-flex;align-items:center;gap:6px;background:linear-gradient(135deg,#2563eb,#1d4ed8)!important;color:#fff!important;border-color:transparent!important}
+  .presentation-card-link.dv-watch:hover,.presentation-card-link.dv-watch:focus-visible{background:linear-gradient(135deg,#1d4ed8,#1e40af)!important;color:#fff!important;border-color:transparent!important}
   .presentation-card-link.dv-watch svg{width:14px;height:14px;fill:currentColor;flex:none}
   .dv-card .dv-play{position:absolute;left:50%;top:38%;transform:translate(-50%,-50%);width:56px;height:56px;border-radius:50%;display:grid;place-items:center;
     background:rgba(15,23,42,.72);box-shadow:0 10px 30px -8px #000}
@@ -198,7 +198,7 @@
         <button type="button" class="dv-close" data-dv-close aria-label="Close the video">×</button></div>
       <div class="dv-body">
         <div class="dv-main">
-          <div class="dv-stage"><video playsinline controls controlslist="nofullscreen" preload="metadata" crossorigin="anonymous"></video>
+          <div class="dv-stage"><video playsinline controls preload="metadata" crossorigin="anonymous"></video>
             <div class="dv-next" data-dv-next><img alt=""><div><small>Up next</small><strong data-dv-next-title></strong>
               <span class="dv-count" data-dv-count></span>
               <span><button type="button" class="dv-primary" data-dv-now>Play now</button> <button type="button" data-dv-stay>Stay here</button></span></div></div></div>
@@ -240,8 +240,28 @@
     // Full screen keeps the bar of the player below the video: the voice, subtitles, speed and modules stay at hand.
     const fullScreen = root.querySelector('[data-dv-full-screen]');
     fullScreen.addEventListener('click', toggleFullScreen);
-    el.video.addEventListener('dblclick', (event) => { event.preventDefault(); toggleFullScreen(); });
+    // A click on the picture pauses or resumes it (a double click goes full screen). The browser may toggle it itself on a
+    // click: it is toggled here only if it has not changed by then, and never from the controls at the bottom.
+    let clickTimer = null;
+    el.video.addEventListener('click', (event) => {
+      const box = el.video.getBoundingClientRect();
+      if (event.clientY > box.bottom - 64) return;
+      const wasPaused = el.video.paused;
+      clearTimeout(clickTimer);
+      clickTimer = setTimeout(() => {
+        if (el.video.paused !== wasPaused) return;
+        if (el.video.paused) el.video.play().catch(() => {}); else el.video.pause();
+      }, 260);
+    });
+    el.video.addEventListener('dblclick', (event) => { event.preventDefault(); clearTimeout(clickTimer); toggleFullScreen(); });
     document.addEventListener('fullscreenchange', () => {
+      // (The full screen button of the video itself opens the full screen of the player, with its bar and modules.)
+      if (document.fullscreenElement === el.video) {
+        // (If the browser refuses the switch, the video stays full screen on its own.)
+        const main = root.querySelector('.dv-body');
+        if (main.requestFullscreen) main.requestFullscreen().catch(() => {});
+        return;
+      }
       const on = Boolean(document.fullscreenElement);
       fullScreen.title = on ? 'Exit full screen (F or Esc)' : 'Full screen (F)';
       fullScreen.setAttribute('aria-label', fullScreen.title);

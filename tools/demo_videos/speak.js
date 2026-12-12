@@ -9,7 +9,7 @@ const path = require('path');
 const MODEL = 'onnx-community/Kokoro-82M-v1.0-ONNX';
 // The voice of each language (all of Kokoro's own, shipped with kokoro-js) and the espeak language of its phonemes.
 const VOICES = {
-  en: { voice: process.env.DTA_DEMO_VOICE || 'bf_emma' },
+  en: { voice: process.env.DTA_DEMO_VOICE || 'bm_george' },
   es: { voice: 'ef_dora', espeak: 'es' },
   fr: { voice: 'ff_siwis', espeak: 'fr-fr' },
   it: { voice: 'if_sara', espeak: 'it' },
@@ -85,24 +85,38 @@ async function main() {
     if (PUNCTUATION.test(part) && part.replace(PUNCTUATION, '') === '') return part.trim();
     return espeak(part, voice);
   }).filter(Boolean).join(' ').replace(/\s+([,;:.!?…])/g, '$1');
-  const phonemize = (text, voice, terms = []) => {
+  // An English name said by a voice of another language: its English phonemes with the sounds that voice has, as a
+  // speaker of that language says it (Workspace: "uórkspeis"), not the English vowels it would read as letters. (Spanish
+  // takes the American phonemes, which keep their r: Center is "sénter".)
+  const ACCENT = [['e\u200dɪ', 'ei'], ['a\u200dɪ', 'ai'], ['ə\u200dʊ', 'ou'], ['a\u200dʊ', 'au'], ['ɔ\u200dɪ', 'oi'], ['eə', 'eɾ'], ['ɪə', 'iɾ'],
+    ['ɚ', 'eɾ'], ['ɜː', 'oɾ'], ['ɑː', 'a'], ['ɔː', 'o'], ['iː', 'i'], ['uː', 'u'], ['ː', ''], ['\u200d', ''], ['ɪ', 'i'], ['æ', 'a'], ['ʌ', 'a'],
+    ['ɒ', 'o'], ['ʊ', 'u'], ['ɐ', 'a'], ['ə', 'e'], ['ɛ', 'e'], ['ɹ', 'ɾ'], ['ɡ', 'g'], ['ŋ', 'n'], ['ʒ', 'ʝ'], ['dʒ', 'ʝ'],
+    ['ð', 'd'], ['z', 's'], ['v', 'b'], ['h', 'x'], ['ɾɾ', 'ɾ']];
+  // (The Piper voice learnt the diphthongs as espeak writes them in Spanish, eɪ, aɪ, aʊ, oɪ: "ei" it says "i".)
+  const PIPER_DIPHTHONGS = [['ei', 'eɪ'], ['ai', 'aɪ'], ['au', 'aʊ'], ['oi', 'oɪ'], ['ou', 'oʊ']];
+  const accented = (phonemes, voice, isPiper = false) => {
+    if (voice !== 'es') return phonemes;
+    const said = ACCENT.reduce((text, [from, to]) => text.split(from).join(to), phonemes);
+    return isPiper ? PIPER_DIPHTHONGS.reduce((text, [from, to]) => text.split(from).join(to), said) : said;
+  };
+  const phonemize = (text, voice, terms = [], isPiper = false) => {
     const wanted = [...terms].filter(Boolean).sort((a, b) => b.length - a.length);
     if (!wanted.length) return [clauses(text.replace(/\s*&\s*/g, { es: ' y ', 'fr-fr': ' et ', it: ' e ', 'pt-br': ' e ' }[voice] || ' and '), voice)];
     const pattern = new RegExp(`(${wanted.map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`);
     // ("&" is said "and" in an English name, and as the word of the language elsewhere.)
     const AND = { es: ' y ', 'fr-fr': ' et ', it: ' e ', 'pt-br': ' e ' };
-    return [text.split(pattern).map((part) => (wanted.includes(part) ? espeak(part.replace(/\s*&\s*/g, ' and '), 'en-gb')
+    return [text.split(pattern).map((part) => (wanted.includes(part) ? accented(espeak(part.replace(/\s*&\s*/g, ' and '), voice === 'es' ? 'en-us' : 'en-gb'), voice, isPiper)
       : clauses(part.replace(/\s*&\s*/g, AND[voice] || ' and '), voice)))
       .filter(Boolean).join(' ')];
   };
   // (`node speak.js --phonemes`: the phonemes each phrase would be said with, to check its pauses and English names.)
   if (process.argv.includes('--phonemes')) {
-    for (const item of items) console.log(JSON.stringify(phonemize(item.text, (VOICES[item.lang === 'es-ES' ? 'es' : item.lang] || {}).espeak || 'en-gb', item.terms || []).join(' ')));
+    for (const item of items) console.log(JSON.stringify(phonemize(item.text, (VOICES[item.lang === 'es-ES' ? 'es' : item.lang] || {}).espeak || 'en-gb', item.terms || [], item.lang === 'es-ES').join(' ')));
     return;
   }
   for (const item of items) {
     if (item.lang === 'es-ES') {
-      await piper(phonemize(item.text, 'es', item.terms || []).join(' '), item.file, item.speed);
+      await piper(phonemize(item.text, 'es', item.terms || [], true).join(' '), item.file, item.speed);
       continue;
     }
     const language = VOICES[item.lang || 'en'] || VOICES.en;
