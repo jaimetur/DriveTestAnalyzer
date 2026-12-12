@@ -87,9 +87,18 @@ class Browser {
 
   on(listener) { this.listeners.push(listener); }
 
-  close() {
+  // (Chromium may still be writing its profile while it dies: its folder is removed once it has exited, retried, and a
+  // folder left behind never fails a video already recorded.)
+  async close() {
+    const exited = this.process.exitCode !== null || this.process.signalCode !== null ? Promise.resolve()
+      : new Promise((resolve) => { this.process.once('exit', resolve); setTimeout(resolve, 5000); });
     try { this.process.kill('SIGKILL'); } catch (error) { /* gone */ }
-    fs.rmSync(this.profile, { recursive: true, force: true });
+    await exited;
+    try {
+      fs.rmSync(this.profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+    } catch (error) {
+      console.error(`The profile of the browser was left in ${this.profile}: ${error.message}`);
+    }
   }
 }
 
@@ -471,7 +480,7 @@ async function record(tourId, base, out) {
     await recorder.stop();
     fs.writeFileSync(path.join(out, 'timeline.json'), `${JSON.stringify(recorder.timeline(), null, 1)}\n`);
   } finally {
-    browser.close();
+    await browser.close();
   }
 }
 
