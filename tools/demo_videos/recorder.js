@@ -46,7 +46,10 @@ class Browser {
       '--headless=new', '--remote-debugging-pipe', `--user-data-dir=${this.profile}`, `--window-size=${WIDTH},${HEIGHT}`,
       '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--hide-scrollbars', '--mute-audio',
       '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--force-color-profile=srgb',
-      '--lang=en-GB', '--no-sandbox', '--disable-dev-shm-usage', 'about:blank',
+      '--lang=en-GB', '--no-sandbox', '--disable-dev-shm-usage',
+      // (A server has no mouse: without it the pages take the browser for a touch screen and open the browser's own
+      // lists instead of the application's, which only a pointer that hovers gets.)
+      '--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2', 'about:blank',
     ], {
       stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'],
       // (English everywhere the browser writes text of its own: dates, the file picker…, whatever the machine's locale.)
