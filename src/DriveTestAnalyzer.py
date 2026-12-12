@@ -7364,6 +7364,22 @@ def end_user_sessions(username: str, keep_token: str | None = None) -> None:
 
 
 SESSIONS_ENDED = 'sessions-ended'
+# A restore or Reset Application replaced every database: the processes that only serve pages (DTA_LEADER=0) start
+# again, as a deployment does, rather than keep in memory what the data was before (phase 7 of ticket #244).
+DATA_REPLACED = 'data-replaced'
+DATA_REPLACED_EXIT_CODE = 0
+
+
+def _heard_data_replaced(_notice: dict[str, Any]) -> None:
+    from src.modules.core import leadership
+    if leadership.may_lead():
+        return
+    logger.warning('The data of the server was replaced (a restore, Reset Application): this process starts again.')
+
+    def leave() -> None:
+        time_module.sleep(2.0)
+        os._exit(DATA_REPLACED_EXIT_CODE)
+    Thread(target=leave, name='data-replaced-restart', daemon=True).start()
 
 
 def _forget_user_sessions(username: str, keep_hash: str = '') -> None:
@@ -10427,6 +10443,8 @@ def start_manual_database_restore(
             with MANUAL_RESTORE_JOBS_LOCK:
                 job.update(status='ready', message='Backup restored', progress=100, finished_at=datetime.now(timezone.utc).timestamp())
             repository.try_add_log(username, 'manual_database_restore_completed', json.dumps({'job_id': job_id}))
+            # (The other processes of the server start again, with the data restored, see _heard_data_replaced.)
+            process_notices.announce(DATA_REPLACED, by='restore')
         except Exception as exc:
             with MANUAL_RESTORE_JOBS_LOCK:
                 job.update(status='failed', message='Backup restore failed', error=str(exc), finished_at=datetime.now(timezone.utc).timestamp())
@@ -21820,6 +21838,7 @@ def listen_to_other_processes() -> None:
     process_notices.on(shared_tasks.STOP_REQUESTED, _heard_stop_request)
     process_notices.on(RUNTIME_CONFIGURATION_CHANGED, _heard_runtime_configuration)
     process_notices.on(SESSIONS_ENDED, _heard_sessions_ended)
+    process_notices.on(DATA_REPLACED, _heard_data_replaced)
     for kind in (CDR_FRAMES_CHANGED, process_notices.RECONNECTED):
         process_notices.on(kind, _heard_cdr_frames_change)
     process_notices.start()
@@ -29843,6 +29862,7 @@ def reset_application(username: str) -> None:
     apply_runtime_configuration(runtime_configuration())
     export_package_dir().mkdir(parents=True, exist_ok=True)
     activate_workspace(workspace_registry.active_id() or workspace_registry.most_recent().id)
+    process_notices.announce(DATA_REPLACED, by='reset')
     repository.try_add_log(username, 'reset_application', json.dumps({'deleted': [str(root) for root in roots],
                                                                      'dropped_schemas': dropped_schemas}))
 
