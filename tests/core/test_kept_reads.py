@@ -154,3 +154,34 @@ def test_the_reads_kept_to_refresh_are_read_again_once_the_workspace_changed(tmp
     # The next visit finds it ready.
     assert kept(repository, 'test', 'a', read, refresh=True) == 'second' and reads.count('refreshed') == 2
     kept_reads.forget()
+
+
+def test_the_same_read_asked_for_at_once_is_read_once(tmp_path) -> None:
+    """Ticket #244: under load a dozen requests worked out the same answer at once; those that ask meanwhile wait for
+    the one being read."""
+    import threading
+    import time
+    repository = workspace(tmp_path)
+    kept_reads.forget()
+    reads, started = [], threading.Event()
+
+    def read():
+        reads.append(1)
+        started.set()
+        time.sleep(0.3)
+        return {'calls': 7}
+
+    results = []
+    first = threading.Thread(target=lambda: results.append(kept(repository, 'stats', {'filters': {}}, read)))
+    first.start()
+    started.wait(5)
+    others = [threading.Thread(target=lambda: results.append(kept(repository, 'stats', {'filters': {}}, read)))
+              for _ in range(5)]
+    for thread in others:
+        thread.start()
+    for thread in [first, *others]:
+        thread.join(5)
+    assert reads == [1] and results == [{'calls': 7}] * 6
+    # Each one its own copy.
+    results[0]['calls'] = 0
+    assert results[1] == {'calls': 7}

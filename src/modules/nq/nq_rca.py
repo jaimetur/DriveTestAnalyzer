@@ -281,18 +281,23 @@ def _first_match(items: list[dict[str, Any]], text: str, match: str, domain: str
 # The results of the catalog and the rule of one request, by their text: many calls share the same NetCheck and
 # script values, so each combination is matched once. The catalog and rule objects themselves are the key.
 _MEMO_SIZE = 8
-_memos: list[tuple[Any, Any, dict[Any, Any]]] = []
+# (Read without the lock: a request asks for it once per call, thousands of times, and under load its threads queued on
+# the lock; the tuple is only ever replaced whole, ticket #244.)
+_memos: tuple[tuple[Any, Any, dict[Any, Any]], ...] = ()
 _memos_guard = Lock()
 
 
 def _memo(root: Any, rule: Any) -> dict[Any, Any]:
+    global _memos
+    for entry in _memos:
+        if entry[0] is root and entry[1] is rule:
+            return entry[2]
     with _memos_guard:
         for entry in _memos:
             if entry[0] is root and entry[1] is rule:
                 return entry[2]
         memo: dict[Any, Any] = {}
-        _memos.insert(0, (root, rule, memo))
-        del _memos[_MEMO_SIZE:]
+        _memos = ((root, rule, memo), *_memos)[:_MEMO_SIZE]
         return memo
 
 

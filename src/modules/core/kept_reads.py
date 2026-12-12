@@ -26,6 +26,7 @@ import copy
 import json
 import time
 from collections import OrderedDict
+from concurrent.futures import Future
 from datetime import date
 from pathlib import Path
 from threading import Lock
@@ -156,10 +157,37 @@ def _current(entry: tuple[str, str, str], repository: Any) -> tuple[bool, Any]:
     return False, None
 
 
+# The reads being made now, by entry and stamp: whoever asks for the same meanwhile waits for it instead of reading it
+# again (under load, a dozen requests worked out the same answer at once, each slower for the others, ticket #244).
+_reading: dict[tuple[Any, str], Future] = {}
+
+
 def _read_and_keep(entry: tuple[str, str, str], repository: Any, read: Callable[[], Any]) -> Any:
-    from src.modules.core import cache_stats
     # The stamps are read before the data: a result read while something was being written is never given later.
     stamp = data_stamp(repository, _ignores(entry))
+    flight = (entry, json.dumps(stamp, sort_keys=True, default=str))
+    with _guard:
+        reading = _reading.get(flight)
+        owner = reading is None
+        if owner:
+            reading = _reading[flight] = Future()
+    if not owner:
+        return reading.result()
+    try:
+        result = _read_now(entry, stamp, read)
+    except BaseException as exc:
+        reading.set_exception(exc)
+        raise
+    else:
+        reading.set_result(result)
+        return result
+    finally:
+        with _guard:
+            _reading.pop(flight, None)
+
+
+def _read_now(entry: tuple[str, str, str], stamp: Any, read: Callable[[], Any]) -> Any:
+    from src.modules.core import cache_stats
     key = _redis_key(entry, stamp)
     now = time.monotonic()
     started = time.perf_counter()
