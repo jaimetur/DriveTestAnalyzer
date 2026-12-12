@@ -106,14 +106,16 @@ async function main() {
   // speaker of that language says it (Workspace: "uórkspeis"), not the English vowels it would read as letters. (Spanish
   // takes the American phonemes, which keep their r: Center is "sénter".)
   const ACCENT = [['ɾ', 't'], ['ᵻ', 'e'], ['e\u200dɪ', 'ei'], ['a\u200dɪ', 'ai'], ['ə\u200dʊ', 'ou'], ['a\u200dʊ', 'au'], ['ɔ\u200dɪ', 'oi'], ['eə', 'eɾ'], ['ɪə', 'iɾ'],
-    ['ɚ', 'eɾ'], ['ɜː', 'oɾ'], ['ɑː', 'a'], ['ɔː', 'o'], ['iː', 'i'], ['uː', 'u'], ['ː', ''], ['\u200d', ''], ['ɪ', 'i'], ['æ', 'a'], ['ʌ', 'a'],
-    ['ɒ', 'o'], ['ʊ', 'u'], ['ɐ', 'a'], ['ə', 'e'], ['ɛ', 'e'], ['ɹ', 'ɾ'], ['ɡ', 'g'], ['ŋ', 'n'], ['ʒ', 'ʝ'], ['dʒ', 'ʝ'],
+    ['ɚ', 'eɾ'], ['ɜː', 'eɾ'], ['ɑː', 'a'], ['ɔː', 'o'], ['iː', 'i'], ['uː', 'u'], ['ː', ''], ['\u200d', ''], ['ɪ', 'i'], ['æ', 'a'], ['ʌ', 'a'],
+    ['ɒ', 'o'], ['ʊ', 'u'], ['ɐ', 'a'], ['ə', 'a'], ['ɛ', 'e'], ['ɹ', 'ɾ'], ['ɡ', 'g'], ['ŋ', 'n'], ['dʒ', 'tʃ'], ['ʒ', 'ʃ'], ['ɔ', 'o'],
     ['ð', 'd'], ['z', 's'], ['v', 'b'], ['h', 'x'], ['ɾɾ', 'ɾ']];
   // (The Piper voice learnt the diphthongs as espeak writes them in Spanish, eɪ, aɪ, aʊ, oɪ: "ei" it says "i".)
   const PIPER_DIPHTHONGS = [['ei', 'eɪ'], ['ai', 'aɪ'], ['au', 'aʊ'], ['oi', 'oɪ'], ['ou', 'oʊ']];
   const accented = (phonemes, voice, isPiper = false) => {
     if (voice !== 'es') return phonemes;
-    const said = ACCENT.reduce((text, [from, to]) => text.split(from).join(to), phonemes);
+    // (A word starting with the j of "generate" says it as the y of "yo"; elsewhere as the ch of "manage". The er of
+    // "work" is "or", elsewhere "er": "version".)
+    const said = ACCENT.reduce((text, [from, to]) => text.split(from).join(to), phonemes.replace(/(^|[\s,ˈˌ])d\u200d?ʒ/g, '$1ʝ').replace(/w([ˈˌ]?)ɜː/g, 'w$1oɹ'));
     return isPiper ? PIPER_DIPHTHONGS.reduce((text, [from, to]) => text.split(from).join(to), said) : said;
   };
   const phonemize = (text, voice, terms = [], isPiper = false) => {
