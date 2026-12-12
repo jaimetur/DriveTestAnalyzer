@@ -129,7 +129,7 @@ def signature() -> str:
     digest = hashlib.sha256(str(version).encode())
     web = PROJECT_ROOT / 'src' / 'web_interface'
     shown = [*web.glob('templates/**/*'), *web.glob('static/js/**/*'), *web.glob('static/css/**/*'), *web.glob('static/img/**/*')]
-    made = [*GENERATOR.glob('*.js'), *GENERATOR.glob('*.py'), *GENERATOR.glob('tours/*.js'), *GENERATOR.glob('seeds/*.py')]
+    made = [*GENERATOR.glob('*.js'), *GENERATOR.glob('*.py'), *GENERATOR.glob('spanish_of_spain.json'), *GENERATOR.glob('tours/*.js'), *GENERATOR.glob('seeds/*.py')]
     for path in sorted(shown):
         if path.is_file():
             digest.update(str(path.relative_to(web)).encode() + path.read_bytes())
@@ -292,6 +292,20 @@ def _synthesize(items: list[tuple[str, str, Path]], engine: str, terms: dict[str
             os.replace(partial, target)
 
 
+def spain_spoken(text: str) -> str:
+    """A Spanish line as the voice of Spain says it: the English names of the interface in Spanish (spanish_of_spain.json),
+    which its model mispronounces. (The subtitles keep the names as the screen shows them.)"""
+    glossary = getattr(spain_spoken, 'glossary', None)
+    if glossary is None:
+        loaded = json.loads((GENERATOR / 'spanish_of_spain.json').read_text(encoding='utf-8'))
+        glossary = spain_spoken.glossary = sorted(((key, value) for key, value in loaded.items() if not key.startswith('_')),
+                                                  key=lambda item: -len(item[0]))
+    for english, spanish in glossary:
+        text = re.sub(rf'(?<![\w-]){re.escape(english)}(?![\w-])', spanish, text)
+    # (An acronym keeps its letters in the plural, as Spanish writes it: los CDR, not "ce de erre ese".)
+    return re.sub(r'\b([A-Z0-9]*[A-Z][A-Z0-9]+)s\b', r'\1', text)
+
+
 def synthesize_lines(texts: list[str], language: str, cache: Path, engine: str,
                      references: list[str] | None = None) -> list[tuple[Path, list[dict[str, Any]]]]:
     """Narration lines in a language, each as one WAV (its phrases with their pauses) with when each phrase starts and
@@ -300,18 +314,23 @@ def synthesize_lines(texts: list[str], language: str, cache: Path, engine: str,
 
     cache.mkdir(parents=True, exist_ok=True)
     voice = VOICES.get(language, '') if engine == 'kokoro' else engine
+    # (The voice of Spain says the names in Spanish, and each sentence whole: said clause by clause it spoke in bursts.)
+    spain = language == 'es-ES'
+    if spain:
+        texts = [spain_spoken(text) for text in texts]
+    phrases_of = lambda text: phrases(text, clauses=False if spain else None)  # noqa: E731
     phrase_path = lambda phrase: cache / f"{hashlib.sha256(f'{voice}|{language}|{phrase}'.encode()).hexdigest()[:20]}.wav"  # noqa: E731
-    wanted = {phrase: phrase_path(phrase) for text in texts for phrase, _pause in phrases(text)}
+    wanted = {phrase: phrase_path(phrase) for text in texts for phrase, _pause in phrases_of(text)}
     terms = {}
     if language != 'en' and references:
         for text, reference in zip(texts, references):
-            for phrase, _pause in phrases(text):
+            for phrase, _pause in phrases_of(text):
                 terms[phrase] = english_terms(phrase, reference)
     _synthesize([(language, phrase, path) for phrase, path in wanted.items() if not path.is_file()], engine, terms)
     result = []
     for text in texts:
         pieces, timing, position = [], [], 0.0
-        for phrase, pause in phrases(text):
+        for phrase, pause in phrases_of(text):
             audio = _trim(_read_wav(wanted[phrase]))
             timing.append({'start': position, 'end': position + len(audio) / SAMPLE_RATE, 'text': phrase})
             pieces += [audio, np.zeros(int(pause * SAMPLE_RATE), dtype='float32')]

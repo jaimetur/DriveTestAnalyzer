@@ -33,8 +33,9 @@ function wav(samples, rate) {
 
 // A phrase in the Piper voice: its phonemes (with their punctuation and the English names already given English
 // phonemes) as the ids of the model.
-// (The voice barely pauses at a comma said in one go: each clause is said on its own, with a real pause after it.)
-const PIPER_PAUSES = [[/[.!?…]+$/, 0.42], [/[,;:—]+$/, 0.24]];
+// (Said in one go, the voice runs its sentences together: each sentence is said on its own, with a real pause after it.
+// Its commas stay inside the sentence, where the voice pauses briefly on its own: said apart, it spoke in bursts.)
+const PIPER_PAUSES = [[/[.!?…]+$/, 0.4]];
 async function piper(phonemes, file, speed) {
   const ort = require('onnxruntime-node');
   const config = JSON.parse(fs.readFileSync(`${PIPER_ES.model}.json`, 'utf8'));
@@ -57,12 +58,12 @@ async function piper(phonemes, file, speed) {
     if ((config.num_speakers || 1) > 1) feeds.sid = new ort.Tensor('int64', BigInt64Array.from([BigInt(PIPER_ES.speaker)]), [1]);
     return Array.from((await piper.session.run(feeds)).output.data);
   };
-  const parts = phonemes.match(/[^,;:—.!?…]+[,;:—.!?…]*/g) || [phonemes];
+  const parts = phonemes.match(/[^.!?…]+[.!?…]*/g) || [phonemes];
   const samples = [];
   for (const raw of parts) {
     const part = raw.trim();
-    if (!part.replace(/[,;:—.!?…\s]/g, '')) continue;
-    samples.push(...await say(part));
+    if (!part.replace(/[,;:—.!?…¡¿\s]/g, '')) continue;
+    for (const sample of await say(part)) samples.push(sample);  // (a long sentence overflows push(...))
     const pause = (PIPER_PAUSES.find(([pattern]) => pattern.test(part)) || [null, 0])[1];
     for (let index = 0; index < Math.round(pause * rate); index += 1) samples.push(0);
   }
