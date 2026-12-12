@@ -391,12 +391,12 @@ CDR catalogue caches keep the `Operator_Vendor`, `Vendor`, `Region`, `Cluster`, 
 
 - **One connection per database:** each campaign has its own database (for example `VFUK_DB_5`). Add a connection per database you use; the **Default** one is used unless another is chosen.
 - **Connection Name:** how the tool lists it, for example `VF3 UK · VFUK_DB_5`.
-- **Host Name Or IP Address**, **Port:** the SQL Server as the server of the tool reaches it, usually the private IP address of the Smart Orchestrator machine (or its Windows name when the DNS of the domain resolves it) and port `1433`.
+- **Host Name Or IP Address**, **Port:** the SQL Server as the server of the tool (and its job workers, which read it) reaches it, usually the private IP address of the Smart Orchestrator machine (or its Windows name when the DNS of the domain resolves it) and port `1433`.
 - **Database:** the name of the database of the campaign.
 - **User**, **Password:** a SQL Server login (SQL Server Authentication).
   - Best a login of its own with read access only (`db_datareader` on the Smart Orchestrator databases): **Test Connection** warns when the login is a `sysadmin`.
   - The password is stored encrypted with a key of this server and is never shown again. Empty keeps the saved one; **Remove the saved password** deletes it.
-  - The connections are kept in the workspace: its Full Workspace exports, transfers and backups carry the password encrypted without the key: restored on another server, the connection shows **Enter the password again**. The key is the `secrets.key` file of the configuration folder, or the `DRIVETEST_ANALYZER_SECRETS_KEY` deployment variable.
+  - The connections are kept in the workspace: its Full Workspace exports, transfers and backups carry the password encrypted without the key: restored on another server, the connection shows **Enter the password again**. The key is the `secrets.key` file of the configuration folder, or the `DRIVETEST_ANALYZER_SECRETS_KEY` deployment variable; the job workers of the server use the same one (the same configuration folder or variable).
 - **Encrypt:** **Mandatory** encrypts the whole connection; **Optional** only the sign-in.
 - **Trust Server Certificate:** accepts the certificate of SQL Server without checking it, needed with its usual self-signed certificate (as the same option of SQL Server Management Studio). Off, the certificate must be issued by a known authority for the host name entered.
 - **Login Timeout**, **Query Timeout (seconds):** how long the tool waits for the sign-in (15 by default) and for each query (600 by default) before it stops.

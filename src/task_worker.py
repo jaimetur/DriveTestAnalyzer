@@ -118,6 +118,14 @@ def _history_sync(payload: dict[str, Any]) -> Any:
     return sync_history(_workspace_repository(payload), _progress)
 
 
+def _smart_orchestrator_enrich(payload: dict[str, Any]) -> Any:
+    """Read Smart Orchestrator (a connection of the workspace, its password decrypted here, or Smart Orchestrator Exports
+    uploaded) for the rows of a dataset of Smart Orchestrator Logs; asked to stop, this process is ended."""
+    return app_module.make_smart_orchestrator_logs(
+        _workspace_repository(payload), int(payload['dataset_id']), [int(value) for value in payload.get('cdr_ids') or []],
+        str(payload.get('source') or ''), str(payload.get('username') or ''), lambda: False)
+
+
 def _fill_task(module_name: str) -> Callable[[dict[str, Any]], Any]:
     def run(payload: dict[str, Any]) -> Any:
         module = importlib.import_module(module_name)
@@ -166,6 +174,7 @@ TASKS: dict[str, Callable[[dict[str, Any]], Any]] = {
     'saved_scoring.core_nodes': _saved_scoring_core_nodes,
     'scoring.route_comparison': _route_calculate,
     'scoring.methodology_impact': _impact_calculate,
+    app_module.SMART_ORCHESTRATOR_ENRICH_TASK: _smart_orchestrator_enrich,
 }
 
 

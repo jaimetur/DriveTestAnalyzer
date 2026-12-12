@@ -630,7 +630,7 @@
         {% if is_new %}<strong>Add Connection</strong>
         {% else %}<strong>{{ profile.name }}</strong><span>{{ profile.host }}:{{ profile.port }} · {{ profile.database }} · {{ profile.username }}</span>{% if profile.is_default %}<span class="pill">Default</span>{% endif %}{% if profile.password_configured and not profile.password_readable %}<span class="pill so-pill-alert">Enter the password again</span>{% endif %}<span class="so-connection-actions"><button type="submit" class="so-summary-button" form="so-duplicate-{{ key }}" title="Duplicate this connection, its password included">Duplicate</button><button type="submit" class="so-summary-button is-danger" form="so-delete-{{ key }}" title="Delete this connection">Delete</button></span>{% endif %}
       </summary>
-      <form method="post" action="/admin/smart-orchestrator" class="configuration-form" autocomplete="off" data-so-form>
+      <form method="post" action="/workspace-config/smart-orchestrator" class="configuration-form" autocomplete="off" data-so-form>
         {% if not is_new %}<input type="hidden" name="profile_id" value="{{ profile.id }}">{% endif %}
         <section class="configuration-card" data-configuration-card>
           <div class="configuration-card-head"><p class="eyebrow">Server</p><h3>Database Of Smart Orchestrator</h3></div>
@@ -697,8 +697,8 @@
         </div>
         <div class="configuration-field-wide so-test-result" data-so-test-result hidden aria-live="polite"></div>
       </form>
-      {% if not is_new %}<form id="so-duplicate-{{ key }}" method="post" action="/admin/smart-orchestrator/duplicate"><input type="hidden" name="profile_id" value="{{ profile.id }}"></form>{% endif %}
-      {% if not is_new %}<form id="so-delete-{{ key }}" method="post" action="/admin/smart-orchestrator/delete" data-confirm="Delete the connection {{ profile.name }}? Its saved password is deleted with it."><input type="hidden" name="profile_id" value="{{ profile.id }}"></form>{% endif %}
+      {% if not is_new %}<form id="so-duplicate-{{ key }}" method="post" action="/workspace-config/smart-orchestrator/duplicate"><input type="hidden" name="profile_id" value="{{ profile.id }}"></form>{% endif %}
+      {% if not is_new %}<form id="so-delete-{{ key }}" method="post" action="/workspace-config/smart-orchestrator/delete" data-confirm="Delete the connection {{ profile.name }}? Its saved password is deleted with it."><input type="hidden" name="profile_id" value="{{ profile.id }}"></form>{% endif %}
     </details>
     {% endfor %}
   </details>
@@ -728,7 +728,7 @@
       result.hidden = false;
       result.innerHTML = '<p class="table-help">Connecting to Smart Orchestrator…</p>';
       try {
-        const response = await fetch('/admin/smart-orchestrator/test', {method: 'POST', body: new FormData(form), credentials: 'same-origin'});
+        const response = await fetch('/workspace-config/smart-orchestrator/test', {method: 'POST', body: new FormData(form), credentials: 'same-origin'});
         if (!response.ok) throw new Error(`The server answered ${response.status}.`);
         const data = await response.json();
         if (data.error) {

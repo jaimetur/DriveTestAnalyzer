@@ -29292,7 +29292,7 @@ def smart_orchestrator_form_values(
 SMART_ORCHESTRATOR_ANCHOR = '#smart-orchestrator'
 
 
-@app.post('/admin/smart-orchestrator')
+@app.post('/workspace-config/smart-orchestrator')
 def save_smart_orchestrator_connection(
     profile_id: str | None = Form(None), name: str | None = Form(None), host: str | None = Form(None),
     port: str | None = Form(None), database: str | None = Form(None), username: str | None = Form(None),
@@ -29387,43 +29387,80 @@ def smart_orchestrator_connection_choices() -> list[dict[str, Any]]:
 SO_EXPORTS_SOURCE_PREFIX = 'exports:'
 
 
+# The job of the worker processes that reads Smart Orchestrator for an Enrich with Smart Orchestrator (see task_worker).
+SMART_ORCHESTRATOR_ENRICH_TASK = 'smart_orchestrator.enrich'
+
+
+def _smart_orchestrator_source_details(task_repository: Repository, profile_id: str) -> dict[str, Any]:
+    """What an Enrich with Smart Orchestrator reads, for its App Events: the connection (never its password) or the
+    Smart Orchestrator Exports uploaded."""
+    from src.modules.smart_orchestrator import settings as smart_orchestrator_settings
+
+    try:
+        if profile_id.startswith(SO_EXPORTS_SOURCE_PREFIX):
+            export_row = task_repository.get_dataset(int(profile_id.removeprefix(SO_EXPORTS_SOURCE_PREFIX)))
+            return {'exports_dataset_id': int(export_row['id']), 'exports': str(export_row['file_name'])} if export_row else {}
+        # (Without a connection chosen, the default one: the first of the list.)
+        profile = (smart_orchestrator_settings.profile(task_repository, application_config_dir, profile_id) if profile_id
+                   else next(iter(smart_orchestrator_settings.profiles(task_repository, application_config_dir)), None))
+    except (ValueError, sqlite3.Error, OSError):
+        return {}
+    return {'connection': profile['name'], 'host': profile['host'], 'database': profile['database']} if profile else {}
+
+
+def make_smart_orchestrator_logs(task_repository: Repository, dataset_id: int, cdr_ids: list[int], profile_id: str,
+                                 username: str, should_stop: Callable[[], bool]) -> dict[str, Any]:
+    """The rows of a dataset of Smart Orchestrator Logs, read from the source chosen: a connection of the workspace or
+    Smart Orchestrator Exports uploaded (``exports:<dataset id>``). Returns its summary. Run by a worker process of the
+    server that holds the workspace (task smart_orchestrator.enrich), which reads the connection and decrypts its
+    password itself: the job carries neither."""
+    from src.modules.smart_orchestrator import settings as smart_orchestrator_settings
+
+    if profile_id.startswith(SO_EXPORTS_SOURCE_PREFIX):
+        # Read from Smart Orchestrator Exports uploaded, not from the database.
+        export_row = task_repository.get_dataset(int(profile_id.removeprefix(SO_EXPORTS_SOURCE_PREFIX)))
+        # (The exports enriching their own seconds are queued or processing themselves.)
+        usable = {'ready', 'queued', 'processing'} if export_row and int(export_row['id']) == int(dataset_id) else {'ready'}
+        if not export_row or not so_exports.is_kind(export_row['dataset_kind']) or str(export_row['status']) not in usable:
+            raise ValueError('The Smart Orchestrator Exports chosen are no longer ready in this workspace.')
+        export = {'name': str(export_row['file_name']), 'summary': so_exports.dataset_summary(dict(export_row))}
+        # (The exports keep the seconds they give in their own dataset: one row in Workspace, its preview the seconds.)
+        return so_logs.run_enrichment(
+            task_repository, dataset_id, cdr_ids, None, profile_name=so_exports.LABEL, username=username,
+            should_stop=should_stop, now=now_iso, extractor=so_exports.extractor(so_exports.folder_of(Path(str(export_row['stored_path'])))),
+            export=export,
+            target=so_exports.seconds_path(Path(str(export_row['stored_path']))) if int(export_row['id']) == int(dataset_id) else None)
+    profile = smart_orchestrator_settings.profile(task_repository, application_config_dir, profile_id) or {}
+    settings = smart_orchestrator_settings.connection_settings(task_repository, application_config_dir, profile_id)
+    return so_logs.run_enrichment(task_repository, dataset_id, cdr_ids, settings,
+                                  profile_name=str(profile.get('name') or settings.name), username=username,
+                                  should_stop=should_stop, now=now_iso)
+
+
 def _run_smart_orchestrator_enrichment(task_repository: Repository, dataset_id: int, cdr_ids: list[int], profile_id: str,
                                        username: str) -> None:
-    """Make a dataset of Smart Orchestrator Logs (Enrich with Smart Orchestrator), in the background."""
+    """Make a dataset of Smart Orchestrator Logs (Enrich with Smart Orchestrator), in the background: read in a worker
+    process (the job workers of the durable queue when there are), never in the web process, which only waits for it."""
     from src.modules.smart_orchestrator import pipeline as smart_orchestrator_pipeline
-    from src.modules.smart_orchestrator import settings as smart_orchestrator_settings
 
     def stopped() -> bool:
         return stop_requested(dataset_id, task_repository) or APP_SHUTTING_DOWN.is_set()
 
-    details = {'dataset_id': dataset_id, 'cdr_ids': cdr_ids, 'profile_id': profile_id}
+    details = {'dataset_id': dataset_id, 'cdr_ids': cdr_ids, 'profile_id': profile_id,
+               **_smart_orchestrator_source_details(task_repository, profile_id)}
     started = monotonic()
     try:
         if stopped():
             raise smart_orchestrator_pipeline.Stopped()
-        if profile_id.startswith(SO_EXPORTS_SOURCE_PREFIX):
-            # Read from Smart Orchestrator Exports uploaded, not from the database.
-            export_row = task_repository.get_dataset(int(profile_id.removeprefix(SO_EXPORTS_SOURCE_PREFIX)))
-            # (The exports enriching their own seconds are queued or processing themselves.)
-            usable = {'ready', 'queued', 'processing'} if export_row and int(export_row['id']) == int(dataset_id) else {'ready'}
-            if not export_row or not so_exports.is_kind(export_row['dataset_kind']) or str(export_row['status']) not in usable:
-                raise ValueError('The Smart Orchestrator Exports chosen are no longer ready in this workspace.')
-            export = {'name': str(export_row['file_name']), 'summary': so_exports.dataset_summary(dict(export_row))}
-            details.update(exports_dataset_id=int(export_row['id']), exports=export['name'])
-            # (The exports keep the seconds they give in their own dataset: one row in Workspace, its preview the seconds.)
-            summary = so_logs.run_enrichment(
-                task_repository, dataset_id, cdr_ids, None, profile_name=so_exports.LABEL, username=username,
-                should_stop=stopped, now=now_iso, extractor=so_exports.extractor(so_exports.folder_of(Path(str(export_row['stored_path'])))),
-                export=export,
-                target=so_exports.seconds_path(Path(str(export_row['stored_path']))) if int(export_row['id']) == int(dataset_id) else None)
+        if task_workers_enabled():
+            # (Asked to stop, its worker is ended: TaskStopped.)
+            summary = _run_in_task_worker(task_repository, SMART_ORCHESTRATOR_ENRICH_TASK, {
+                'db_path': str(task_repository.db_path.resolve()), 'dataset_id': int(dataset_id),
+                'cdr_ids': [int(value) for value in cdr_ids], 'source': profile_id, 'username': username,
+            }, log_failure=False, should_stop=stopped)
         else:
-            profile = smart_orchestrator_settings.profile(task_repository, application_config_dir, profile_id) or {}
-            settings = smart_orchestrator_settings.connection_settings(task_repository, application_config_dir, profile_id)
-            details.update(connection=profile.get('name') or settings.name, host=settings.host, database=settings.database)
-            summary = so_logs.run_enrichment(task_repository, dataset_id, cdr_ids, settings,
-                                             profile_name=str(profile.get('name') or settings.name), username=username,
-                                             should_stop=stopped, now=now_iso)
-    except smart_orchestrator_pipeline.Stopped:
+            summary = make_smart_orchestrator_logs(task_repository, dataset_id, cdr_ids, profile_id, username, stopped)
+    except (smart_orchestrator_pipeline.Stopped, TaskStopped):
         task_repository.update_dataset_profile(dataset_id, status='stopped', processing_step='Stopped',
                                                last_error='Processing stopped by user.', processed_at=now_iso())
         task_repository.try_add_log(username, 'smart_orchestrator_logs_stopped', json.dumps(details))
@@ -29432,7 +29469,9 @@ def _run_smart_orchestrator_enrichment(task_repository: Repository, dataset_id: 
         task_repository.update_dataset_profile(dataset_id, status='failed', processing_step='Failed',
                                                last_error=f'Enrich with Smart Orchestrator failed: {message}'[:1000],
                                                processed_at=now_iso())
-        task_repository.try_add_log(username, 'smart_orchestrator_logs_failed', json.dumps({**details, 'error': message[:1000]}))
+        # (Failed in its worker process: where, to find out later.)
+        where = {'error_type': exc.error_type, 'location': exc.trace[-1500:]} if isinstance(exc, TaskFailed) else {}
+        task_repository.try_add_log(username, 'smart_orchestrator_logs_failed', json.dumps({**details, 'error': message[:1000], **where}))
     else:
         # The Data CDRs take the summary per test of the seconds (the Smart Orchestrator fields of the Data source).
         queue_so_fields_fill(task_repository)
@@ -29597,7 +29636,7 @@ def enrich_with_smart_orchestrator(
     return back(workspace_notice=f'Enrich with Smart Orchestrator started: {name}.')
 
 
-@app.post('/admin/smart-orchestrator/duplicate')
+@app.post('/workspace-config/smart-orchestrator/duplicate')
 def duplicate_smart_orchestrator_connection(profile_id: str | None = Form(None), user: SessionUser = Depends(admin_user)) -> RedirectResponse:
     from src.modules.smart_orchestrator import settings as smart_orchestrator_settings
 
@@ -29612,7 +29651,7 @@ def duplicate_smart_orchestrator_connection(profile_id: str | None = Form(None),
     return RedirectResponse('/workspace-config?' + urlencode({'so_notice': f'Smart Orchestrator connection duplicated as {copy["name"]}: change its database and save it.', 'profile': copy['id']}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
 
 
-@app.post('/admin/smart-orchestrator/delete')
+@app.post('/workspace-config/smart-orchestrator/delete')
 def delete_smart_orchestrator_connection(profile_id: str | None = Form(None), user: SessionUser = Depends(admin_user)) -> RedirectResponse:
     from src.modules.smart_orchestrator import settings as smart_orchestrator_settings
 
@@ -29624,7 +29663,7 @@ def delete_smart_orchestrator_connection(profile_id: str | None = Form(None), us
     return RedirectResponse('/workspace-config?' + urlencode({'so_notice': f'Smart Orchestrator connection {removed} deleted.'}) + SMART_ORCHESTRATOR_ANCHOR, status_code=status.HTTP_303_SEE_OTHER)
 
 
-@app.post('/admin/smart-orchestrator/test')
+@app.post('/workspace-config/smart-orchestrator/test')
 def test_smart_orchestrator_connection(
     profile_id: str | None = Form(None), name: str | None = Form(None), host: str | None = Form(None),
     port: str | None = Form(None), database: str | None = Form(None), username: str | None = Form(None),

@@ -61,7 +61,7 @@ def run_inline(monkeypatch):
 
 def test_enrich_with_smart_orchestrator_keeps_each_second_of_the_cdr_tests_with_its_join_id(client, tmp_path, monkeypatch):
     login(client)
-    client.post('/admin/smart-orchestrator', data=FORM)
+    client.post('/workspace-config/smart-orchestrator', data=FORM)
     cdr_id = data_cdr(tmp_path)
     run_inline(monkeypatch)
     monkeypatch.setattr(pipeline, 'extract', fake_extraction)
@@ -93,7 +93,7 @@ def test_enrich_with_smart_orchestrator_keeps_each_second_of_the_cdr_tests_with_
 
 def test_an_enrichment_that_fails_or_is_stopped_says_why_and_a_restart_does_not_resume_it(client, tmp_path, monkeypatch):
     login(client)
-    client.post('/admin/smart-orchestrator', data=FORM)
+    client.post('/workspace-config/smart-orchestrator', data=FORM)
     cdr_id = data_cdr(tmp_path)
     run_inline(monkeypatch)
 
@@ -135,7 +135,7 @@ def test_enrich_needs_ready_data_cdrs_a_usable_connection_and_an_admin(client, t
     run_inline(monkeypatch)
     refused = client.post('/workspace/smart-orchestrator/enrich', data={'cdr_ids': [str(cdr_id)]}, follow_redirects=False)
     assert 'Add+a+connection' in refused.headers['location']
-    client.post('/admin/smart-orchestrator', data=FORM)
+    client.post('/workspace-config/smart-orchestrator', data=FORM)
     refused = client.post('/workspace/smart-orchestrator/enrich', data={'cdr_ids': ['999']}, follow_redirects=False)
     assert 'Choose+one+or+more+ready+Data+CDRs' in refused.headers['location']
     assert not [row for row in core.repository.list_datasets() if row['dataset_kind'] == logs.KIND]
@@ -146,3 +146,49 @@ def test_enrich_needs_ready_data_cdrs_a_usable_connection_and_an_admin(client, t
     assert client.post('/workspace/smart-orchestrator/enrich', data={'cdr_ids': [str(cdr_id)]},
                        follow_redirects=False).status_code == 403
     assert settings.profiles(core.repository, core.application_config_dir)
+
+
+def test_the_enrichment_is_read_by_a_worker_process_that_takes_the_connection_from_the_workspace(client, tmp_path, monkeypatch):
+    """Read in a worker process (a job worker of the durable queue), never in the web process: the job names the
+    workspace, the dataset and the connection chosen, never the host nor the password, which the worker reads itself."""
+    import src.task_worker as task_worker
+
+    login(client)
+    client.post('/workspace-config/smart-orchestrator', data=FORM)
+    cdr_id = data_cdr(tmp_path)
+    run_inline(monkeypatch)
+    monkeypatch.setattr(pipeline, 'extract', fake_extraction)
+    jobs = []
+
+    def in_worker(_repository, task, payload, **options):
+        jobs.append((task, json.dumps(payload), options))
+        return task_worker.TASKS[task](json.loads(json.dumps(payload)))
+
+    monkeypatch.setattr(core, 'task_workers_enabled', lambda: True)
+    monkeypatch.setattr(core, '_run_in_task_worker', in_worker)
+    client.post('/workspace/smart-orchestrator/enrich', data={'cdr_ids': [str(cdr_id)]})
+    dataset = next(row for row in core.repository.list_datasets() if row['dataset_kind'] == logs.KIND)
+    assert dataset['status'] == 'ready', dataset['last_error']
+    [(task, payload, options)] = jobs
+    assert task == 'smart_orchestrator.enrich' and options['should_stop'] and not options['log_failure']
+    assert json.loads(payload)['cdr_ids'] == [cdr_id] and 'secret' not in payload and '10.1.1.45' not in payload
+    event = logged('smart_orchestrator_logs_processed')[0]
+    assert event['connection'] == 'VF3 UK' and event['database'] == 'VFUK_DB_5' and event['cdr_tests'] == 2
+
+    # Failed in its worker: the message for the user, and where for App Events.
+    def failed(*_args, **_kwargs):
+        raise core.TaskFailed('No answer from 10.1.1.45:1433', 'TimeoutError', 'Traceback … pipeline.py line 80')
+
+    monkeypatch.setattr(core, '_run_in_task_worker', failed)
+    client.post('/workspace/smart-orchestrator/enrich', data={'cdr_ids': [str(cdr_id)], 'dataset_name': 'Worker failed'})
+    failed_row = next(row for row in core.repository.list_datasets() if row['file_name'] == 'Worker failed')
+    assert failed_row['status'] == 'failed' and 'No answer from 10.1.1.45:1433' in failed_row['last_error']
+    assert logged('smart_orchestrator_logs_failed')[0]['error_type'] == 'TimeoutError'
+
+    # Asked to stop, its worker is ended.
+    def stopped(*_args, **_kwargs):
+        raise core.TaskStopped('stopped')
+
+    monkeypatch.setattr(core, '_run_in_task_worker', stopped)
+    client.post('/workspace/smart-orchestrator/enrich', data={'cdr_ids': [str(cdr_id)], 'dataset_name': 'Worker stopped'})
+    assert next(row for row in core.repository.list_datasets() if row['file_name'] == 'Worker stopped')['status'] == 'stopped'
