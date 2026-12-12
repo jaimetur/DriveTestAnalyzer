@@ -6902,6 +6902,9 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .status-history-chart > div { display: flex; justify-content: space-between; color: #5f6b76; font-size: .74rem; }
 .status-history-chart > div b { color: #24323c; font-variant-numeric: tabular-nums; }
 .status-history-chart svg { display: block; width: 100%; height: 2.6rem; margin-top: .15rem; }
+/* (Memory apart from the CPU, and taller: it moves little, about a quarter of the server, and looked flat.) */
+.status-history-chart.is-memory { margin-top: .9rem; }
+.status-history-chart.is-memory svg { height: 3.6rem; }
 .status-history-chart path.is-line { fill: none; stroke-width: 1.6; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
 .status-history-chart.is-cpu path.is-area { fill: #c5ead9; }
 .status-history-chart.is-cpu path.is-line { stroke: #1d9e75; }
