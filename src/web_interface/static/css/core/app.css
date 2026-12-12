@@ -6913,6 +6913,7 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .status-history-chart.is-memory path.is-line { stroke: #7f77dd; }
 /* (The minute under the pointer: a line across both charts, whose figures show that minute.) */
 .status-history-chart { cursor: crosshair; }
+.status-history-chart svg { touch-action: pan-y; }
 .status-history-chart path.is-cursor { stroke: #24323c; stroke-width: 1; stroke-dasharray: 3 2; vector-effect: non-scaling-stroke; }
 .status-service { padding: .16rem .55rem; border-radius: 999px; font-size: .72rem; font-weight: 700; }
 .status-service.is-up { background: #eaf3de; color: #3b6d11; }

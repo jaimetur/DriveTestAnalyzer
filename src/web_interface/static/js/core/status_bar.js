@@ -526,11 +526,17 @@
       label('memory', 'Memory');
       charts().forEach((chart) => chart.querySelector('.is-cursor')?.remove());
     };
+    // (On a phone a tap, or a finger sliding along a chart, shows that minute and keeps it until a tap elsewhere: a
+    // touch ends with a pointerleave, which would hide it at once.)
     charts().forEach((chart) => {
       const area = chart.parentElement;
-      area.addEventListener('pointermove', show);
-      area.addEventListener('pointerleave', hide);
+      area.addEventListener('pointerdown', show);
+      area.addEventListener('pointermove', (event) => { if (event.pointerType !== 'touch' || event.buttons) show(event); });
+      area.addEventListener('pointerleave', (event) => { if (event.pointerType !== 'touch') hide(); });
     });
+    document.addEventListener('pointerdown', (event) => {
+      if (event.pointerType === 'touch' && history.statusPointer && !(event.target instanceof Element && event.target.closest('.status-history-chart'))) hide();
+    }, true);
   };
   const refresh = async () => {
     if (fetching || !withServer && !document.querySelector('[data-status-value="cpu"]')) return;
