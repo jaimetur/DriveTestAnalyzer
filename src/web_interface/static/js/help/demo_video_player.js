@@ -97,6 +97,9 @@
   .dv-body:fullscreen .dv-nav:hover::after,.dv-body:fullscreen .dv-nav:focus-within::after{opacity:0}
   @media (max-width:900px){.dv-body{grid-template-columns:1fr;overflow:auto}.dv-nav{max-height:none}.dv-stage{max-height:none}}
   .dv-card .presentation-card-cover{object-fit:cover}
+  .presentation-card-link.dv-watch{display:inline-flex;align-items:center;gap:6px;background:linear-gradient(135deg,#2563eb,#1d4ed8);color:#fff;border-color:transparent}
+  .presentation-card-link.dv-watch:hover{filter:brightness(1.08)}
+  .presentation-card-link.dv-watch svg{width:14px;height:14px;fill:currentColor;flex:none}
   .dv-card .dv-play{position:absolute;left:50%;top:38%;transform:translate(-50%,-50%);width:56px;height:56px;border-radius:50%;display:grid;place-items:center;
     background:rgba(15,23,42,.72);box-shadow:0 10px 30px -8px #000}
   .dv-card .dv-play svg{width:24px!important;height:24px!important;fill:#fff;margin-left:3px}
@@ -413,6 +416,20 @@
       if (!ids.some((id) => id.startsWith('guide:'))) return;
       list.filter((video) => ids.includes(video.id)).forEach((video) => gallery.prepend(videoCard(video)));
     });
+    // Every presentation card of a module with a video (Product Presentations, Help Home, the chapters): Watch video first.
+    container.querySelectorAll('.presentation-card[data-presentation-id]:not([data-dv-watch])').forEach((item) => {
+      const video = list.find((entry) => entry.id === item.dataset.presentationId);
+      const actions = item.querySelector('.presentation-card-actions');
+      if (!video || !actions) return;
+      item.dataset.dvWatch = '1';
+      const watch = document.createElement('button');
+      watch.type = 'button';
+      watch.className = 'presentation-card-link dv-watch';
+      watch.title = `Watch the demo video of ${video.title}`;
+      watch.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>Watch video · ${minutes(video.seconds)}`;
+      watch.addEventListener('click', () => open(video.id));
+      actions.prepend(watch);
+    });
     container.querySelectorAll('pre > code.language-demo-videos').forEach((code) => {
       const block = document.createElement('div');
       block.className = 'presentation-block';
@@ -428,7 +445,7 @@
   // (The Help draws its chapter after the page loads: the cards come once its blocks are there.)
   function enhanceHelp() {
     const content = document.querySelector('main') || document.body;
-    const candidates = () => content.querySelector('pre > code.language-demo-videos, .presentation-block[data-presentation-ids]:not([data-dv-done])');
+    const candidates = () => content.querySelector('pre > code.language-demo-videos, .presentation-block[data-presentation-ids]:not([data-dv-done]), .presentation-card[data-presentation-id]:not([data-dv-watch])');
     let started = false;
     const run = () => {
       if (!candidates()) return;

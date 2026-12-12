@@ -122,6 +122,7 @@
   function card(presentation) {
     const total = slidesOf(presentation).length;
     const item = node('article', undefined, 'presentation-card');
+    item.dataset.presentationId = presentation.id;  // (the demo video player adds Watch video to the cards with a video)
     const open = node('button', undefined, 'presentation-card-open');
     open.type = 'button';
     open.title = `Open ${presentation.title} in the slide viewer`;
