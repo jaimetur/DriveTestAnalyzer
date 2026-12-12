@@ -120,21 +120,20 @@ def narration(tour_id: str) -> list[dict[str, Any]]:
 
 
 def signature() -> str:
-    """What the videos show: the version and revision of the tool (or its pages, without a revision), the tours and
-    the recorder. A change makes them again."""
+    """What the videos show: the version of the tool, its pages (templates, scripts, styles and pictures), the tours, the
+    demo instance with its seeds, the recorder and the voices. Only a change of these makes them again: a deployment
+    that changes only the server (most of them) leaves the videos as they are."""
     from src.version import __version__ as version
 
     digest = hashlib.sha256(str(version).encode())
-    revision = PROJECT_ROOT / '.source-revision'
-    if revision.is_file():
-        digest.update(revision.read_bytes())
-    else:
-        web = PROJECT_ROOT / 'src' / 'web_interface'
-        for path in sorted([*web.glob('templates/**/*'), *web.glob('static/js/**/*'), *web.glob('static/css/**/*')]):
-            if path.is_file():
-                digest.update(str(path.relative_to(web)).encode() + path.read_bytes())
-    for path in sorted([*GENERATOR.glob('*.js'), *GENERATOR.glob('*.py'), *GENERATOR.glob('tours/*.js')]):
-        digest.update(path.name.encode() + path.read_bytes())
+    web = PROJECT_ROOT / 'src' / 'web_interface'
+    shown = [*web.glob('templates/**/*'), *web.glob('static/js/**/*'), *web.glob('static/css/**/*'), *web.glob('static/img/**/*')]
+    made = [*GENERATOR.glob('*.js'), *GENERATOR.glob('*.py'), *GENERATOR.glob('tours/*.js'), *GENERATOR.glob('seeds/*.py')]
+    for path in sorted(shown):
+        if path.is_file():
+            digest.update(str(path.relative_to(web)).encode() + path.read_bytes())
+    for path in sorted(made):
+        digest.update(str(path.relative_to(GENERATOR)).encode() + path.read_bytes())
     digest.update((speech_engine() + json.dumps(VOICES, sort_keys=True)).encode())
     return digest.hexdigest()[:24]
 
