@@ -152,3 +152,22 @@ def test_each_request_finds_the_workspace_of_its_user_in_memory(client):
     assert known and workspace.id == second
     workspace_context.forget('super')
     assert core._open_workspace_in_memory('super') == (False, None)
+
+
+def test_a_workspace_another_process_closes_is_closed_for_the_users_here_until_it_opens_again(monkeypatch):
+    announced = []
+    monkeypatch.setattr(workspace_context, '_announce', lambda kind, **fields: announced.append((kind, fields)))
+    monkeypatch.setattr(workspace_context, '_SERVER', [None])
+    monkeypatch.setattr(workspace_context, '_SERVER_CLOSED', [None])
+    from types import SimpleNamespace
+    uk = SimpleNamespace(id='uk')
+    workspace_context.set_server_workspace(uk)
+    workspace_context.set_server_workspace(None)
+    assert announced == [(workspace_context.SERVER_CLOSED, {'workspace_id': 'uk'})]
+    workspace_context.set_server_workspace(uk)
+    assert announced[-1] == (workspace_context.SERVER_REOPENED, {'workspace_id': 'uk'})
+    # Heard by another process.
+    workspace_context._heard_closed({'workspace_id': 'uk'})
+    assert workspace_context.closed_by_server('uk')
+    workspace_context._heard_reopened({'workspace_id': 'uk'})
+    assert not workspace_context.closed_by_server('uk')

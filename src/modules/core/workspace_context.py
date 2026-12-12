@@ -68,9 +68,35 @@ def set_server_workspace(workspace: Any) -> None:
     previous = _SERVER[0]
     _SERVER[0] = workspace
     if workspace is not None:
+        if _SERVER_CLOSED[0] is not None:
+            # (Open again: the other processes of the server let their users work on it again.)
+            _announce(SERVER_REOPENED, workspace_id=_SERVER_CLOSED[0])
         _SERVER_CLOSED[0] = None
     elif previous is not None:
         _SERVER_CLOSED[0] = str(previous.id)
+        # (Closed by an import replacing it, for instance: closed for the users of every process meanwhile.)
+        _announce(SERVER_CLOSED, workspace_id=str(previous.id))
+
+
+SERVER_CLOSED = 'server-workspace-closed'
+SERVER_REOPENED = 'server-workspace-reopened'
+
+
+def _announce(kind: str, **fields: Any) -> None:
+    try:
+        from src.modules.core import process_notices
+        process_notices.announce(kind, **fields)
+    except Exception:  # noqa: BLE001 - without Redis there is one process
+        pass
+
+
+def _heard_closed(notice: dict[str, Any]) -> None:
+    _SERVER_CLOSED[0] = str(notice.get('workspace_id') or '') or None
+
+
+def _heard_reopened(notice: dict[str, Any]) -> None:
+    if _SERVER_CLOSED[0] is not None and _SERVER_CLOSED[0] == str(notice.get('workspace_id') or ''):
+        _SERVER_CLOSED[0] = None
 
 
 def closed_by_server(workspace_id: str) -> bool:
@@ -263,6 +289,9 @@ def _heard_opened(notice: dict[str, Any]) -> None:
 
 
 def listen() -> None:
-    """Forget what another process tells a user opened."""
+    """Forget what another process tells a user opened; close for the users of this process what another process closed
+    (an import replacing a workspace), until it opens it again."""
     from src.modules.core import process_notices
     process_notices.on(OPENED, _heard_opened)
+    process_notices.on(SERVER_CLOSED, _heard_closed)
+    process_notices.on(SERVER_REOPENED, _heard_reopened)
