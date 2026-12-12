@@ -6870,6 +6870,7 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .status-metric-cache .status-metric-bar i { background: #d85a30; }
 .status-metric-cache .status-metric-bar.is-full i { background: #a32d2d; }
 .status-metric-memory .status-metric-bar i:last-child { background: #cecbf6; }
+.status-metric-memory .status-metric-bar i[data-status-bar-redis] { background: #a9a3ec; }
 .status-metric-disk svg { color: #ba7517; }
 .status-metric-disk .status-metric-bar i:first-child { background: #ba7517; }
 .status-metric-disk .status-metric-bar i:last-child { background: #fac775; }

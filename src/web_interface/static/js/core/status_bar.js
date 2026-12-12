@@ -308,10 +308,15 @@
           : `${load[0]} of ${cores || '–'} cores busy · ${load[1]} (5 min) · ${load[2]} (15 min)`;
       cpuNote.title = `${lastMinute !== null ? `Load of the server, on average: ${load[0]} in the last minute, ${load[1]} in the last 5 minutes and ${load[2]} in the last 15 minutes: the programs working plus those waiting for a core or for the disk. Up to ${cores || 'the number of cores'} nothing waits; above it, the rest wait their turn. The bar above is the share of time the cores spent working, so a load above the cores with the bar below 100% means programs waiting mostly for the disk. ` : ''}${cpu.processes || 0} programs of the tool running.`;
     }
-    set('[data-status-detail="memory"]', `${gb(memory.tool)} tool · ${gb(memory.available)} free`);
+    // Redis, the shared cache of the tool, runs apart from its processes: its memory has a segment of its own after theirs,
+    // as PostgreSQL in the disk.
+    const redisBytes = Number(((data.cache || {}).server || {}).used_bytes) || 0;
+    const redisPercent = redisBytes && Number(memory.total) ? Math.min(100, 100 * redisBytes / Number(memory.total)) : 0;
+    set('[data-status-detail="memory"]', `${gb(memory.tool)} tool${redisBytes ? ` · ${gb(redisBytes)} Redis` : ''} · ${gb(memory.available)} free`);
     width(document.querySelector('[data-status-bar-tool="memory"]'), memory.tool_percent);
-    width(document.querySelector('[data-status-bar-other="memory"]'), Number(memory.machine_percent) - Number(memory.tool_percent));
-    set('[data-status-note="memory"]', `Tool ${toolMemory ?? '–'}% · server ${percent(memory.machine_percent) ?? '–'}% used`);
+    width(document.querySelector('[data-status-bar-redis="memory"]'), redisPercent);
+    width(document.querySelector('[data-status-bar-other="memory"]'), Number(memory.machine_percent) - Number(memory.tool_percent) - redisPercent);
+    set('[data-status-note="memory"]', `Tool ${toolMemory ?? '–'}%${redisBytes ? ` · Redis ${Math.round(redisPercent)}%` : ''} · server ${percent(memory.machine_percent) ?? '–'}% used`);
     set('[data-status-detail="disk"]', `${gb(disk.free)} free`);
     width(document.querySelector('[data-status-bar-tool="disk"]'), toolDisk);
     width(document.querySelector('[data-status-bar-other="disk"]'), Number(disk.percent) - toolDisk);
