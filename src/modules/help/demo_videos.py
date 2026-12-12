@@ -45,6 +45,7 @@ PIPER_ES_MODEL = GENERATOR / 'models' / 'piper' / 'es_ES-sharvard-medium.onnx'
 CAPTION_LANGUAGES = {'en': 'English', 'es': 'Español', 'fr': 'Français', 'de': 'Deutsch', 'it': 'Italiano', 'pt': 'Português'}
 # The night hours (server time) when videos out of date are made again.
 NIGHT_HOURS = range(1, 6)
+SPEECH_PROCESSES = 3
 TOUR_TIMEOUT_SECONDS = 2700  # (a tour of 9 minutes on a busy server, with its waits)
 GENERATE_AT_STARTUP = True
 
@@ -510,7 +511,7 @@ def encode_video(recording: Path, target: Path) -> float:
     subprocess.run([
         ffmpeg_executable(), '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', str(listing),
         '-vf', f'tpad=start_duration={first:.3f}:start_mode=clone,fps={FPS},format=yuv420p', '-an',
-        '-c:v', 'libx264', '-preset', 'medium', '-crf', '22', '-tune', 'animation', '-movflags', '+faststart', str(target),
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-tune', 'animation', '-movflags', '+faststart', str(target),
     ], check=True, timeout=3600)
     return float(timeline['end'])
 
@@ -539,13 +540,22 @@ def produce(tour: dict[str, Any], base_url: str, username: str, password: str, w
     languages = narration_languages(engine)
     lines = narration(tour['id'])
     spoken_lines: dict[str, dict[str, tuple[Path, list[dict[str, Any]]]]] = {}
-    for language in languages:
-        # (Both Spanish voices say the Spanish text.)
-        texts = [str((line.get('captions') or {}).get(language.split('-')[0]) or (line['text'] if language == 'en' else '')).strip()
-                 for line in lines]
-        if language != 'en' and not all(texts):
-            continue  # a tour without this language in every line is narrated in the others
-        for line, said in zip(lines, synthesize_lines(texts, language, speech_cache, engine, [line['text'] for line in lines])):
+    # The languages are said three at a time (each voice runs on the CPU, one model per process): the narration of a tour
+    # of 9 minutes in six voices took longer than its recording.
+    from concurrent.futures import ThreadPoolExecutor
+
+    references = [line['text'] for line in lines]
+    jobs = {}
+    with ThreadPoolExecutor(max_workers=SPEECH_PROCESSES) as pool:
+        for language in languages:
+            # (Both Spanish voices say the Spanish text.)
+            texts = [str((line.get('captions') or {}).get(language.split('-')[0]) or (line['text'] if language == 'en' else '')).strip()
+                     for line in lines]
+            if language != 'en' and not all(texts):
+                continue  # a tour without this language in every line is narrated in the others
+            jobs[language] = pool.submit(synthesize_lines, texts, language, speech_cache, engine, references)
+    for language, job in jobs.items():
+        for line, said in zip(lines, job.result()):
             spoken_lines.setdefault(language, {})[line['id']] = said
     durations = {line['id']: round(max(said[line['id']][1][-1]['end'] for said in spoken_lines.values()), 3) for line in lines}
     recording = work / tour['id']
