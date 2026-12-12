@@ -296,10 +296,17 @@
     const load = Array.isArray(cpu.load) ? cpu.load.map((value) => Number(value).toFixed(1)) : [];
     const cpuNote = panel.querySelector('[data-status-note="cpu"]');
     if (cpuNote instanceof HTMLElement) {
-      cpuNote.textContent = load.length === 3
-        ? `${load[0]} of ${cpu.cores || '–'} cores busy · ${load[1]} (5 min) · ${load[2]} (15 min)`
-        : `${cpu.processes || 0} programs of the tool running`;
-      cpuNote.title = `${load.length === 3 ? `Cores working or waiting for one, on average: ${load[0]} in the last minute, ${load[1]} in the last 5 minutes and ${load[2]} in the last 15 minutes. Below ${cpu.cores || 'the number of cores'} nothing waits. ` : ''}${cpu.processes || 0} programs of the tool running.`;
+      // (The load counts the programs working and those waiting for a core or for the disk: above the number of cores, the
+      // rest wait. Said as busy cores and programs waiting, never "12 of 8 cores".)
+      const cores = Number(cpu.cores) || 0;
+      const lastMinute = load.length === 3 ? Number(load[0]) : null;
+      const waiting = lastMinute !== null && cores ? Math.max(0, lastMinute - cores) : 0;
+      cpuNote.textContent = lastMinute === null
+        ? `${cpu.processes || 0} programs of the tool running`
+        : waiting >= 0.05
+          ? `${cores} of ${cores} cores busy · ${waiting.toFixed(1)} waiting · load ${load[1]} (5 min) · ${load[2]} (15 min)`
+          : `${load[0]} of ${cores || '–'} cores busy · ${load[1]} (5 min) · ${load[2]} (15 min)`;
+      cpuNote.title = `${lastMinute !== null ? `Load of the server, on average: ${load[0]} in the last minute, ${load[1]} in the last 5 minutes and ${load[2]} in the last 15 minutes: the programs working plus those waiting for a core or for the disk. Up to ${cores || 'the number of cores'} nothing waits; above it, the rest wait their turn. The bar above is the share of time the cores spent working, so a load above the cores with the bar below 100% means programs waiting mostly for the disk. ` : ''}${cpu.processes || 0} programs of the tool running.`;
     }
     set('[data-status-detail="memory"]', `${gb(memory.tool)} tool · ${gb(memory.available)} free`);
     width(document.querySelector('[data-status-bar-tool="memory"]'), memory.tool_percent);
