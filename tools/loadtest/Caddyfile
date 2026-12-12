@@ -1,0 +1,18 @@
+# The proxy of the copy with several web processes (phase 7 of the high-concurrency architecture): as the server in
+# use, the first one serves what is of the whole server, and every user always reaches the same one for the rest.
+:8080 {
+  @primary path /admin* /super-admin* /api/admin* /api/super-admin* /api/import-export* /api/demo-mode* /api/server-background-tasks* /radiologs-rca* /workspace-config/radiologs-rca* /api/v1/* /oauth/* /application-config* /api/admin-notices*
+  handle @primary {
+    reverse_proxy app:7278 {
+      flush_interval -1
+    }
+  }
+  handle {
+    reverse_proxy app:7278 app-2:7278 app-3:7278 {
+      lb_policy cookie dta_replica
+      health_uri /healthz
+      health_interval 10s
+      flush_interval -1
+    }
+  }
+}

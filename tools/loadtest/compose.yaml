@@ -33,13 +33,14 @@ services:
       DTA_LOADTEST_COPY: "1"
       # (No idle work started while the copy waits for the users: the test measures what they ask for.)
       DTA_NO_IDLE_WORK: "1"
+      DTA_TASK_QUEUE: ${TASK_QUEUE:-0}
       PYTHONPATH: /app
     volumes:
       - ${COPY_DIR}/config:/app/config
       - ${COPY_DIR}/data:/app/data
       - ${COPY_DIR}/tools:/loadtest:ro
       - ${COPY_DIR}/results:/results
-    cpus: 4
+    cpus: ${APP_CPUS:-4}
     mem_limit: 24g
     depends_on:
       db:
@@ -52,6 +53,93 @@ services:
       timeout: 5s
       retries: 40
       start_period: 30s
+
+  # With --replicas (run_night.sh): two more web processes, the job workers and the proxy before them, as the server
+  # in use runs them; the users reach the proxy.
+  app-2: &replica
+    image: ${IMAGE}
+    logging: *logging
+    profiles: ["replicas"]
+    environment: &replica_environment
+      APP_SECRET_KEY: ${APP_SECRET_KEY}
+      APP_NAME: DriveTest Analyzer (load test)
+      APP_CONFIG_DIR: /app/config
+      APP_DATA_DIR: /app/data
+      TZ: ${TZ:-UTC}
+      DATABASE_URL: postgresql://drivetest:${POSTGRES_PASSWORD}@db:5432/drivetest
+      REDIS_URL: redis://cache:6379/0
+      DTA_CONTROL_IN_POSTGRESQL: "1"
+      DTA_WORKSPACES_IN_POSTGRESQL: "1"
+      DRIVETEST_ANALYZER_MIRROR_OF: load test copy
+      DTA_LOADTEST_COPY: "1"
+      DTA_NO_IDLE_WORK: "1"
+      DTA_TASK_QUEUE: "1"
+      DTA_LEADER: "0"
+      PYTHONPATH: /app
+    volumes:
+      - ${COPY_DIR}/config:/app/config
+      - ${COPY_DIR}/data:/app/data
+    cpus: ${REPLICA_CPUS:-1.5}
+    mem_limit: 12g
+    depends_on:
+      app:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7278/healthz', timeout=5)"]
+      interval: 15s
+      timeout: 5s
+      retries: 40
+      start_period: 30s
+
+  app-3:
+    <<: *replica
+
+  worker:
+    image: ${IMAGE}
+    logging: *logging
+    profiles: ["replicas"]
+    command: ["python", "-m", "src.job_worker"]
+    environment:
+      <<: *replica_environment
+    volumes:
+      - ${COPY_DIR}/config:/app/config
+      - ${COPY_DIR}/data:/app/data
+    cpus: 0.75
+    mem_limit: 8g
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+
+  worker-interactive:
+    image: ${IMAGE}
+    logging: *logging
+    profiles: ["replicas"]
+    command: ["python", "-m", "src.job_worker", "--interactive"]
+    environment:
+      <<: *replica_environment
+    volumes:
+      - ${COPY_DIR}/config:/app/config
+      - ${COPY_DIR}/data:/app/data
+    cpus: 0.75
+    mem_limit: 8g
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+
+  lb:
+    image: caddy:2
+    logging: *logging
+    profiles: ["replicas"]
+    volumes:
+      - ${COPY_DIR}/tools/Caddyfile:/etc/caddy/Caddyfile:ro
+    cpus: 0.5
+    depends_on:
+      app-2:
+        condition: service_healthy
+      app-3:
+        condition: service_healthy
 
   db:
     image: postgres:17

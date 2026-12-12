@@ -21,6 +21,68 @@ services:
       retries: 5
       start_period: 15s
 
+  # Two more web processes (phase 7 of the high-concurrency architecture, ticket #244), behind the reverse proxy with
+  # the first one (see Docker Deployment in the Help): they only serve the pages of the modules, each user always on
+  # the same one (a cookie of the proxy); the first one leads (schedules, idle work) and serves the administration,
+  # the transfers, Demo Mode, RadioLogs RCA and the Integration API. Started with the profile "replicas".
+  app-2:
+    profiles: ["replicas"]
+    image: ${IMAGE_REPOSITORY}:${IMAGE_TAG}
+    pull_policy: always
+    container_name: ${CONTAINER_NAME}-2
+    env_file:
+      - .env
+    environment:
+      TZ: ${TZ:-Europe/Madrid}
+      DRIVETEST_ANALYZER_BIND_PORT: "7278"
+      DTA_LEADER: "0"
+    ports:
+      - "${APP_PORT_2:-7279}:7278"
+    volumes:
+      - ${HOST_CONFIG_DIR}:/app/config
+      - ${HOST_DATA_DIR}:/app/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7278/healthz', timeout=5)"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  app-3:
+    profiles: ["replicas"]
+    image: ${IMAGE_REPOSITORY}:${IMAGE_TAG}
+    pull_policy: always
+    container_name: ${CONTAINER_NAME}-3
+    env_file:
+      - .env
+    environment:
+      TZ: ${TZ:-Europe/Madrid}
+      DRIVETEST_ANALYZER_BIND_PORT: "7278"
+      DTA_LEADER: "0"
+    ports:
+      - "${APP_PORT_3:-7280}:7278"
+    volumes:
+      - ${HOST_CONFIG_DIR}:/app/config
+      - ${HOST_DATA_DIR}:/app/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7278/healthz', timeout=5)"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
   # The job workers (phase 7 of the high-concurrency architecture, ticket #244): they take the heavy background jobs of
   # the durable queue in PostgreSQL, so the web process never runs them itself while one is alive. Started with
   # COMPOSE_PROFILES=postgres,workers and DTA_TASK_QUEUE=1 in .env; the second one takes only the jobs a user waits for
