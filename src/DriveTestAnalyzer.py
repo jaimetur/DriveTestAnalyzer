@@ -2683,8 +2683,11 @@ def queue_workspace_dimension_materialization(workspace: Workspace) -> None:
             for job in AUTO_CALCULATED_FIELD_JOBS.values()
         ):
             return
+    from src.modules.core import leases
+    # (One process of the server at a time rewrites them: the one holding the lease of the workspace, see leases.)
+    lease = f'materialize:{workspace.database_path.resolve()}'
     with WORKSPACE_DIMENSION_MATERIALIZATION_THREADS_LOCK:
-        if workspace.id in WORKSPACE_DIMENSION_MATERIALIZATION_THREADS:
+        if workspace.id in WORKSPACE_DIMENSION_MATERIALIZATION_THREADS or not leases.take(lease):
             return
         WORKSPACE_DIMENSION_MATERIALIZATION_THREADS.add(workspace.id)
     job_id = uuid4().hex
@@ -2807,8 +2810,15 @@ def queue_workspace_dimension_materialization(workspace: Workspace) -> None:
         finally:
             with WORKSPACE_DIMENSION_MATERIALIZATION_THREADS_LOCK:
                 WORKSPACE_DIMENSION_MATERIALIZATION_THREADS.discard(workspace.id)
+            leases.release(lease)
 
-    _submit_workspace_job(task_repository, run, phase=3)
+    try:
+        _submit_workspace_job(task_repository, run, phase=3)
+    except BaseException:
+        with WORKSPACE_DIMENSION_MATERIALIZATION_THREADS_LOCK:
+            WORKSPACE_DIMENSION_MATERIALIZATION_THREADS.discard(workspace.id)
+        leases.release(lease)
+        raise
 
 
 def _template_row_content(row: Any) -> bytes:

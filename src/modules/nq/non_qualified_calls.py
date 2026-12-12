@@ -5950,9 +5950,42 @@ DTA_JOINED_JSON_SQL = (
     "'dta_confidence', dr.confidence, 'dta_shared_failure', dr.shared_failure) END)")
 
 
-def _sync_lock(task_repository: Any) -> Lock:
+class _ClusterLock:
+    """The lock of the indexing of the calls of a workspace for every process of the server (phase 7 of the
+    high-concurrency architecture): this process's lock, then the lease of the workspace in Redis (see leases). A
+    process that cannot take the lease waits for it, or gives up when it does not wait."""
+
+    def __init__(self, local: Lock, name: str) -> None:
+        self.local, self.name = local, name
+
+    def acquire(self, blocking: bool = True) -> bool:
+        from src.modules.core import leases
+        if not self.local.acquire(blocking):
+            return False
+        while not leases.take(self.name):
+            if not blocking:
+                self.local.release()
+                return False
+            time.sleep(1.0)
+        return True
+
+    def release(self) -> None:
+        from src.modules.core import leases
+        leases.release(self.name)
+        self.local.release()
+
+    def __enter__(self) -> '_ClusterLock':
+        self.acquire()
+        return self
+
+    def __exit__(self, *_exc: Any) -> None:
+        self.release()
+
+
+def _sync_lock(task_repository: Any) -> _ClusterLock:
     with _sync_locks_guard:
-        return _sync_locks.setdefault(str(task_repository.db_path), Lock())
+        local = _sync_locks.setdefault(str(task_repository.db_path), Lock())
+    return _ClusterLock(local, f'nq-sync:{Path(str(task_repository.db_path)).resolve()}')
 
 
 def _dta_network_signature(task_repository: Any) -> str:
