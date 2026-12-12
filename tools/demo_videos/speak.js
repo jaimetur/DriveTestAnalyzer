@@ -124,7 +124,7 @@ async function main() {
     const AND = { es: ' y ', 'fr-fr': ' et ', it: ' e ', 'pt-br': ' e ' };
     return [text.split(pattern).map((part) => (wanted.includes(part) ? accented(espeak(part.replace(/\s*&\s*/g, ' and '), voice === 'es' ? 'en-us' : 'en-gb'), voice, isPiper)
       : clauses(part.replace(/\s*&\s*/g, AND[voice] || ' and '), voice)))
-      .filter(Boolean).join(' ')];
+      .filter(Boolean).join(' ').replace(/\s+([,;:.!?…])/g, '$1')];  // (a name right before a comma ends with it, as one word)
   };
   // (`node speak.js --phonemes`: the phonemes each phrase would be said with, to check its pauses and English names.)
   if (process.argv.includes('--phonemes')) {
