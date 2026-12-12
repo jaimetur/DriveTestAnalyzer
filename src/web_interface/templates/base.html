@@ -443,8 +443,8 @@
     {%- endif %}
     {%- set open = path == '/app-logs' %}
     <a href="/app-logs" class="{% if open %}is-active{% endif %}" style="--tab-accent: {{ administrative_icons['app-logs'].color }}" title="App Logs"{% if open %} aria-current="page"{% endif %}>{{ tab_icon('app-logs', '') }}<span>App Logs</span></a>
-    {#- Short labels in the bar, where the titles do not fit: Changes (Changelog) and Slides (Presentations). -#}
-    {%- set documents = [('/documents/view/changelog', 'Changes', 'Changelog', administrative_icons['changelog'].d), ('/documents/view/readme', 'Readme', 'Readme', administrative_icons['readme'].d), ('/documents/view/help/presentations.md', 'Slides', 'Presentations', document_help_icons['presentations.md']), ('/documents/view/help/roadmap.md', 'Roadmap', 'Roadmap', document_help_icons['roadmap.md'])] %}
+    {#- Short labels in the bar, where the titles do not fit: Changes (Changelog) and Slides (Presentations). (No Readme on phones: the Help and the menus of the Help reach it.) -#}
+    {%- set documents = [('/documents/view/changelog', 'Changes', 'Changelog', administrative_icons['changelog'].d), ('/documents/view/help/presentations.md', 'Slides', 'Presentations', document_help_icons['presentations.md']), ('/documents/view/help/roadmap.md', 'Roadmap', 'Roadmap', document_help_icons['roadmap.md'])] %}
     {%- set open = path.startswith('/documents/view/help') and path not in documents | map(attribute=0) | list %}
     <a href="/documents/view/help" class="{% if open %}is-active{% endif %}" style="--tab-accent: {{ administrative_icons['help'].color }}" title="Help"{% if open %} aria-current="page"{% endif %}>{{ tab_icon('help', '') }}<span>Help</span></a>
     {%- for href, label, title, icon in documents %}
