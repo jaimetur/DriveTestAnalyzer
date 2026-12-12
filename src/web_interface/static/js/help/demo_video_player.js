@@ -289,8 +289,33 @@
     el.auto.lastChild.textContent = full ? 'Playing All' : 'Play All';
   }
 
+  // The subtitles of the video shown: read by the player and added as tracks of cues. (A video with <track> elements
+  // does not play on the iPhone, error 4: the tracks are made here instead, and those of a video left behind stay off.)
+  let captionTracks = [];
+  let captionsOf = 0;
+  const seconds = (stamp) => stamp.split(':').reduce((total, part) => total * 60 + Number(part), 0);
+  const cues = (text) => text.replace(/\r/g, '').split(/\n{2,}/).map((block) => {
+    const match = block.match(/(\d+:\d{2}:\d{2}\.\d{3}) --> (\d+:\d{2}:\d{2}\.\d{3})[^\n]*\n([\s\S]+)/);
+    return match ? [seconds(match[1]), seconds(match[2]), match[3].trim()] : null;
+  }).filter(Boolean);
+
+  function loadCaptions(video) {
+    const turn = ++captionsOf;
+    captionTracks.forEach((entry) => { entry.track.mode = 'disabled'; });
+    captionTracks = [];
+    video.captions.forEach((caption) => {
+      fetch(caption.src, { credentials: 'same-origin' }).then((response) => (response.ok ? response.text() : '')).then((text) => {
+        if (turn !== captionsOf || !text) return;
+        const track = el.video.addTextTrack('subtitles', caption.label, caption.lang);
+        cues(text).forEach(([start, end, line]) => track.addCue(new VTTCue(start, end, line)));
+        captionTracks.push({ lang: caption.lang, track });
+        showSubtitles(store.get('subs', 'off'));
+      }).catch(() => {});
+    });
+  }
+
   function showSubtitles(language) {
-    [...el.video.textTracks].forEach((track) => { track.mode = track.language === language ? 'showing' : 'disabled'; });
+    captionTracks.forEach((entry) => { entry.track.mode = entry.lang === language ? 'showing' : 'disabled'; });
   }
 
   function setVoice(language, keepTime) {
@@ -344,12 +369,7 @@
     root.querySelector('[data-dv-previous-name]').textContent = index > 0 ? list[index - 1].title : '—';
     root.querySelector('[data-dv-following-name]').textContent = index < list.length - 1 ? list[index + 1].title : '—';
     el.video.poster = video.poster;
-    el.video.querySelectorAll('track').forEach((track) => track.remove());
-    video.captions.forEach((caption) => {
-      const track = document.createElement('track');
-      Object.assign(track, { kind: 'subtitles', srclang: caption.lang, label: caption.label, src: caption.src });
-      el.video.append(track);
-    });
+    loadCaptions(video);
     const voices = video.audio.map((audio) => audio.lang);
     // (The voice of the browser's own variant first: Spanish of Spain for es-ES, of Latin America for es-MX…)
     const voice = [store.get('voice', ''), navigator.language || '', browserLanguage, 'en'].find((language) => voices.includes(language)) || voices[0];
