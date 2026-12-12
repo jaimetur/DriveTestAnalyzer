@@ -1402,6 +1402,7 @@ async function roadmap(pres, files, masterName = 'CONTENT') {
   const phases = [
     { label: 'TODAY', color: '0C9B5B', pin: 'TbCircleCheck', x: 1.5, y: 4.5, card: [0.6, 1.5, 10.3, 2.56], columns: 4, compact: true, items: [
       ['TbCircleCheck', `${MODULE_COUNT} modules live`, `${names}, ${plural(FIGURES.campaigns, 'campaign')}`],
+      ['TbTrophy', 'Scoring Analysis', 'Scores & GAP by city & road'],
       ['TbPhoneCheck', 'NQ Calls live', 'In production for every team'],
       ['TbAntennaBars5', 'Network Insights', 'The network behind the scores'],
       ['TbPresentationAnalytics', 'PPT Designer', 'Charts as in Tableau'],
@@ -1463,7 +1464,7 @@ async function roadmap(pres, files, masterName = 'CONTENT') {
     await badge(slide, pres, phase.pin, phase.x - 0.28, phase.y - 0.28, 0.56, phase.color);
   }
   slide.addNotes(`Today: ${MODULE_WORD.toLowerCase()} modules in production on ${STATS.where}, Non-Qualified Calls among them, in `
-    + 'production for every team, and Network Insights, the network behind the measured performance; PPT Designer, which '
+    + 'production for every team, Scoring Analysis, the scores and GAP of each operator by city and road, and Network Insights, the network behind the measured performance; PPT Designer, which '
     + 'builds its charts as Tableau does; the AI Assistant and slide comments written by GenAI (Kiro or Claude); the Parquet '
     + 'columnar store of the CDRs, Parquet copies read with the DuckDB engine, 79 to more than 300 times faster; Tableau connected to '
     + 'the workspace database; the Radio Logs (Layer3), whose signalling the maps of the Non-Qualified Calls draw, and the '

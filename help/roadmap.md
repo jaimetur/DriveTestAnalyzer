@@ -37,7 +37,7 @@ roadmap
 - App Logs with user/system execution identity.
 - Portable and server-to-server environment transfer.
 - Responsive layouts for compact mobile screens.
-- Network Insights, Non-Qualified Calls (in production for every team) and the Ticket Center.
+- Scoring Analysis (Scoring & GAP Analysis: the scores and GAP of each operator by city and road), Network Insights, Non-Qualified Calls (in production for every team) and the Ticket Center.
 - Reporting: reports with their own schedule, in PowerPoint and Word, emailed to their recipients, with a History of every run.
 - Automatic emails through Email Delivery: reports, password resets, access requests, Ticket Center updates and server alarms.
 - Request content from another server, for a server that cannot be reached from outside.
