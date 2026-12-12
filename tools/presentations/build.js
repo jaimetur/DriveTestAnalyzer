@@ -1400,30 +1400,41 @@ async function roadmap(pres, files, masterName = 'CONTENT') {
   // Each phase: its milestone on the road, and a card above or below it with what it brings, in one column or more (the
   // items fill a column before the next one).
   const phases = [
-    { label: 'TODAY', color: '0C9B5B', pin: 'TbCircleCheck', x: 1.5, y: 4.5, card: [0.6, 1.58, 5.3, 2.44], columns: 2, items: [
+    { label: 'TODAY', color: '0C9B5B', pin: 'TbCircleCheck', x: 1.5, y: 4.5, card: [0.6, 1.5, 10.3, 2.56], columns: 4, compact: true, items: [
       ['TbCircleCheck', `${MODULE_COUNT} modules live`, `${names}, ${plural(FIGURES.campaigns, 'campaign')}`],
-      ['TbPresentationAnalytics', 'PPT Designer', 'Charts built as in Tableau'],
-      ['TbMessageChatbot', 'AI Assistant', 'GenAI chat & slide comments'],
-      ['TbColumns3', 'Columnar store', '79–300× faster, 10× lighter'],
-      ['TbDatabaseSearch', 'DuckDB engine', 'SQL on the Parquet copies'],
-      ['TbBolt', 'Fast at any size', 'Durable analytical caches'],
-      ['TbPlugConnected', 'Tableau connected', 'To the Workspace database'],
-      ['TbTimeline', 'Layer3 Logs', 'Signalling on NQ maps & RCA'],
+      ['TbPhoneCheck', 'NQ Calls live', 'In production for every team'],
+      ['TbAntennaBars5', 'Network Insights', 'The network behind the scores'],
+      ['TbPresentationAnalytics', 'PPT Designer', 'Charts as in Tableau'],
+      ['TbMessageChatbot', 'AI Assistant', 'GenAI chat & comments'],
+      ['TbColumns3', 'Parquet columnar store', 'DuckDB, 79–300× faster'],
+      ['TbPlugConnected', 'Tableau connected', 'To the workspaces'],
+      ['TbTimeline', 'Radio Logs (L3)', 'Signalling on NQ maps'],
+      ['TbStethoscope', 'RadioLogs RCA', 'Causes in radio logs'],
+      ['TbBroadcast', 'Smart Orchestrator', 'Radio of each second'],
+      ['TbServer2', 'Core Logs (TMA)', 'PCG, mobility, session'],
+      ['TbMailForward', 'Automatic emails', 'Reports, tickets, alarms'],
+      ['TbHeartbeat', 'Health monitoring', 'CPU, memory, disk'],
+      ['TbBellRinging', 'Server alarms', 'Checked every minute'],
+      ['TbUsers', 'High concurrency', 'Many users at once'],
+      ['TbDatabase', 'PostgreSQL', 'Workspaces migrated'],
+      ['TbBolt', 'Redis cache', 'Shared by every process'],
+      ['TbApps', 'Active Testing hub', 'Sign-in of the suite'],
     ] },
-    { label: 'NEXT', color: K.blue, pin: 'TbRocket', x: 4.5, y: 4.45, card: [2.7, 5.02, 5.9, 1.52], columns: 2, items: [
-      ['TbFlag', 'Germany pilot', 'First DE test campaign'],
+    { label: 'NEXT', color: K.blue, pin: 'TbRocket', x: 4.5, y: 4.45, card: [1.6, 5.02, 5.4, 1.98], columns: 2, items: [
+      ['TbTopologyStar3', 'E2E Analysis', 'Radio, core & transport of tests'],
+      ['TbGauge', 'ETNA KPIs', 'Core network KPIs of each test'],
+      ['TbHeadset', 'GenVox integration', 'Its voice tests in the tool'],
+      ['TbMicrophone2', 'GenVox RCA', 'Root causes of its voice tests'],
+      ['TbBinaryTree', 'E2E RCA', 'Causes across the whole path'],
       ['TbArrowsExchange', 'Umlaut CDRs', 'Ingest & score with its own fields'],
+    ] },
+    { label: 'LATER', color: 'E07800', pin: 'TbClock', x: 9.2, y: 4.45, card: [7.2, 5.02, 5.5, 1.98], columns: 2, items: [
+      ['TbChartDots3', 'P3 CDRs', 'The next benchmarking provider'],
+      ['TbChartBar', 'RootMetrics CDRs', 'And the one after it'],
+      ['TbFlag', 'VF-Germany deployment', 'The tool for the German team'],
       ['TbUsersGroup', 'Active Tests community', 'Their KPI & Scoring reports'],
-      ['TbPhoneCheck', 'NQ Calls out of Beta', 'From Beta to every team'],
-    ] },
-    { label: 'SOON', color: '8C60A8', pin: 'TbTrendingUp', x: 7.6, y: 4.5, card: [6.35, 1.58, 3.6, 1.52], items: [
-      ['TbAntennaBars5', 'Network Insights', 'Improvements to the module'],
-      ['TbMailForward', 'Automatic emails', 'Reports sent by email on their own'],
-    ] },
-    { label: 'LATER', color: 'E07800', pin: 'TbClock', x: 10.7, y: 4.2, card: [8.95, 4.8, 3.5, 1.98], items: [
-      ['TbRoute', 'TEMS logs', 'Drive test logs and their reports'],
-      ['TbHeartbeat', 'Health monitoring', 'Alerts & checks after each deploy'],
-      ['TbChartDots3', 'P3 & RootMetrics CDRs', 'The next benchmarking providers'],
+      ['TbSitemap', 'Active Testing Tools', 'The whole suite integrated'],
+      ['TbRoute', 'TEMS logs', 'Drive test logs & their reports'],
     ] },
   ];
   for (const phase of phases) {
@@ -1437,30 +1448,33 @@ async function roadmap(pres, files, masterName = 'CONTENT') {
     shape(slide, pres.shapes.ROUNDED_RECTANGLE, { x: x + 0.2, y: y + 0.16, w: pillW, h: 0.28, rectRadius: 0.14, fill: { color: phase.color }, line: { color: phase.color, width: 0 } });
     text(slide, phase.label, { x: x + 0.2, y: y + 0.16, w: pillW, h: 0.28, fontSize: 10.5, bold: true, color: K.white, align: 'center', valign: 'middle', charSpacing: 1.5 });
     const columns = phase.columns || 1; const rows = Math.ceil(phase.items.length / columns); const columnW = (w - 0.2) / columns;
+    // (A compact card, Today with everything already done, has smaller rows to keep each name on one line.)
+    const size = phase.compact ? { step: 0.4, icon: 0.32, gap: 0.42, title: 11.5, desc: 8.5, titleH: 0.22, descH: 0.17 }
+      : { step: 0.46, icon: 0.38, gap: 0.5, title: 12.5, desc: 9.5, titleH: 0.24, descH: 0.2 };
     for (const [index, [name, title, desc]] of phase.items.entries()) {
-      const rowX = x + 0.2 + Math.floor(index / rows) * columnW; const rowY = y + 0.54 + (index % rows) * 0.46;
-      await badge(slide, pres, name, rowX, rowY + 0.03, 0.38, phase.color);
-      text(slide, title, { x: rowX + 0.5, y: rowY, w: columnW - 0.55, h: 0.24, fontSize: 12.5, bold: true });
-      text(slide, desc, { x: rowX + 0.5, y: rowY + 0.24, w: columnW - 0.55, h: 0.2, fontSize: 9.5, color: K.grey });
+      const rowX = x + 0.2 + Math.floor(index / rows) * columnW; const rowY = y + 0.54 + (index % rows) * size.step;
+      await badge(slide, pres, name, rowX, rowY + 0.03, size.icon, phase.color);
+      text(slide, title, { x: rowX + size.gap, y: rowY, w: columnW - size.gap - 0.05, h: size.titleH, fontSize: size.title, bold: true });
+      text(slide, desc, { x: rowX + size.gap, y: rowY + size.titleH, w: columnW - size.gap - 0.05, h: size.descH, fontSize: size.desc, color: K.grey });
     }
     // The milestone: the icon of the phase on the road, ringed in white.
     shape(slide, pres.shapes.OVAL, { x: phase.x - 0.34, y: phase.y - 0.34, w: 0.68, h: 0.68, fill: { color: K.white }, line: { color: K.white, width: 0 },
       shadow: { type: 'outer', color: '000000', opacity: 0.25, blur: 6, offset: 1.5, angle: 90 } });
     await badge(slide, pres, phase.pin, phase.x - 0.28, phase.y - 0.28, 0.56, phase.color);
   }
-  slide.addNotes(`Today: ${MODULE_WORD.toLowerCase()} modules in production on ${STATS.where}; PPT Designer, which builds its charts as Tableau does; `
-    + 'the AI Assistant, which answers questions on the workspace without sending a customer name to the AI engine, and slide '
-    + 'comments written by GenAI (Kiro or Claude); the columnar store of the CDRs, Parquet copies read with the DuckDB '
-    + 'engine, which made the analyses 79 to more than 300 times faster and the workspace database 10 times lighter; durable '
-    + 'analytical caches, fast at any size; Tableau connected to the workspace database; and the Layer3 Logs, the parsed '
-    + 'drive test logs of each campaign, whose signalling the maps of the Non-Qualified Calls, NQ Maps and the DT Analyzer RCA '
-    + 'read. Next: a first pilot campaign in '
-    + 'Germany, the adaptation of the ingestion and scoring to Umlaut CDRs, the Active Tests community, so that the tool '
-    + 'builds the KPI and Scoring reports they produce today, and Non-Qualified Calls out of Beta. Soon: improvements to '
-    + 'Network Insights and automatic emails. Later: TEMS logs with their reports, health '
-    + 'monitoring: alerts on runs that take too long and automatic checks after every deployment, and P3 and RootMetrics CDRs, '
-    + 'the next benchmarking providers, brought in with the same model as Umlaut. These are intentions, not '
-    + 'dated commitments.');
+  slide.addNotes(`Today: ${MODULE_WORD.toLowerCase()} modules in production on ${STATS.where}, Non-Qualified Calls among them, in `
+    + 'production for every team, and Network Insights, the network behind the measured performance; PPT Designer, which '
+    + 'builds its charts as Tableau does; the AI Assistant and slide comments written by GenAI (Kiro or Claude); the Parquet '
+    + 'columnar store of the CDRs, Parquet copies read with the DuckDB engine, 79 to more than 300 times faster; Tableau connected to '
+    + 'the workspace database; the Radio Logs (Layer3), whose signalling the maps of the Non-Qualified Calls draw, and the '
+    + 'RadioLogs RCA that finds root causes in them; the Smart Orchestrator logs, the radio of every second of the tests, and '
+    + 'the Core Logs of TMA, its PCG reports and mobility and session events; automatic emails (reports, tickets and alarms); '
+    + 'health monitoring of the server and its alarms, checked every minute; the architecture for many users at once, with '
+    + 'the workspaces migrated to PostgreSQL and the Redis cache shared by every process; and the platform of the Active Testing suite, its sign-in and hand-off hub. Next: the ETNA KPIs '
+    + 'of the core network of each test, the new E2E Analysis module (radio, core and transport of the tests), the integration of GenVox and its RCA, the E2E RCA across radio, core and transport, '
+    + 'and Umlaut CDRs. Later: P3 and RootMetrics CDRs, the deployment for Vodafone Germany, the Active Tests community and '
+    + 'its KPI and Scoring reports, the integration of every tool of the Active Testing Tools suite, and TEMS logs with their '
+    + 'reports. These are intentions, not dated commitments.');
 }
 
 // ---------------------------------------------------------------------------------------------------------- one-slider
@@ -1563,16 +1577,15 @@ async function oneSlider(pres, files, masterName = 'SINGLE', sectionTitle = 'Dri
   // The roadmap on its small road: each milestone with its phase above and what it brings below.
   label('ROADMAP', 8.15, 5.72);
   const milestones = [
-    { x: 8.5, y: 6.36, color: '0C9B5B', phase: 'TODAY', pin: 'TbCircleCheck', text: `${MODULE_COUNT} modules, AI Assistant` },
-    { x: 9.75, y: 6.42, color: K.blue, phase: 'NEXT', pin: 'TbRocket', text: 'Germany, Umlaut' },
-    { x: 11.0, y: 6.4, color: '8C60A8', phase: 'SOON', pin: 'TbTrendingUp', text: 'Network Insights, emails' },
-    { x: 12.2, y: 6.4, color: 'E07800', phase: 'LATER', pin: 'TbClock', text: 'TEMS, health, P3, RootMetrics' },
+    { x: 8.5, y: 6.36, color: '0C9B5B', phase: 'TODAY', pin: 'TbCircleCheck', text: `${MODULE_COUNT} modules, RCA, alarms` },
+    { x: 10.4, y: 6.34, color: K.blue, phase: 'NEXT', pin: 'TbRocket', text: 'E2E, ETNA, GenVox, Umlaut' },
+    { x: 12.2, y: 6.4, color: 'E07800', phase: 'LATER', pin: 'TbClock', text: 'P3, RootMetrics, Germany, TEMS' },
   ];
   for (const milestone of milestones) {
     text(slide, milestone.phase, { x: milestone.x - 0.6, y: 6.0, w: 1.2, h: 0.2, fontSize: 9.5, bold: true, color: milestone.color, align: 'center', charSpacing: 1 });
     shape(slide, pres.shapes.OVAL, { x: milestone.x - 0.2, y: milestone.y - 0.2, w: 0.4, h: 0.4, fill: { color: K.white }, line: { color: K.white, width: 0 } });
     await badge(slide, pres, milestone.pin, milestone.x - 0.16, milestone.y - 0.16, 0.32, milestone.color);
-    text(slide, milestone.text, { x: milestone.x - 0.6, y: 6.66, w: 1.2, h: 0.4, fontSize: 10, bold: true, align: 'center', valign: 'top' });
+    text(slide, milestone.text, { x: milestone.x - 0.85, y: 6.66, w: 1.7, h: 0.4, fontSize: 10, bold: true, align: 'center', valign: 'top' });
   }
   slide.addNotes(`DriveTest Analyzer in one slide. Data in: CDRs (${STATS.calls} Data and Voice calls in ${STATS.cdrs} CDRs of `
     + `${plural(FIGURES.campaigns, 'campaign')} of ${STATS.where}), network inventories, vendor mappings and regions and clusters. `
@@ -1580,9 +1593,10 @@ async function oneSlider(pres, files, masterName = 'SINGLE', sectionTitle = 'Dri
     + `Non-Qualified Calls (${STATS.nqExact} NQ calls), Reporting, the Builders, the AI Assistant and the Ticket Center. They serve `
     + 'benchmarking, the NQ team, troubleshooting and technical and executive reporting, on an enterprise platform on AWS with '
     + `roles, isolated workspaces, automated backups, a Ticket Center, a ${STATS.chapters}-chapter Help and ${STATS.tests} `
-    + 'automated tests. Roadmap: today the columnar store on DuckDB, Tableau connected, the AI Assistant and GenAI slide comments and the Layer3 '
-    + 'Logs on the maps and the RCA of the Non-Qualified Calls; next the Germany pilot, Umlaut CDRs and the Active '
-    + 'Tests community; then Network Insights and automatic emails; later TEMS logs, health monitoring and P3 and RootMetrics CDRs.');
+    + 'automated tests. Roadmap: today, besides the modules, the Radio Logs and the RadioLogs RCA, the Smart Orchestrator and Core '
+    + 'Logs, automatic emails, health monitoring and alarms, the architecture for many users at once and the platform of the '
+    + 'Active Testing suite; next the E2E Analysis module, ETNA KPIs, GenVox and its RCA, the E2E RCA and Umlaut CDRs; later P3 and RootMetrics CDRs, '
+    + 'the Vodafone Germany deployment, the Active Tests community, the whole Active Testing Tools suite and TEMS logs.');
 }
 
 // The colours and fonts of the theme of a written deck (pptxgenjs writes Office's own).
@@ -1697,7 +1711,7 @@ function presentationsOf(decks) {
       description: 'The most important of the tool in a single slide: figures, modules, teams, platform and what comes next.',
       sections: [{ title: 'In one slide', slides: ['DriveTest Analyzer in one slide'] }] },
     { id: 'roadmap', title: 'DriveTest Analyzer — Roadmap', file: 'roadmap.pptx', download: 'DriveTest Analyzer - Roadmap.pptx',
-      description: 'What comes next: the Germany pilot, Umlaut CDRs, the Active Tests community, Network Insights improvements, automatic emails, TEMS logs, health monitoring and P3 and RootMetrics CDRs.',
+      description: 'What the tool does today and what comes next: the E2E Analysis module, ETNA KPIs, GenVox and its RCA, the E2E RCA and Umlaut CDRs; later P3 and RootMetrics CDRs, the Vodafone Germany deployment, the Active Tests community, the Active Testing Tools suite and TEMS logs.',
       sections: [{ title: 'Roadmap', slides: ['Roadmap — what comes next'] }] },
     { id: 'benchmarking-providers', title: decks['benchmarking-providers'].title, file: 'benchmarking-providers.pptx', drawn: true,
       download: 'DriveTest Analyzer - Benchmarking Providers Roadmap.pptx',
