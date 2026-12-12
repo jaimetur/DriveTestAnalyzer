@@ -105,7 +105,7 @@ async function main() {
   // An English name said by a voice of another language: its English phonemes with the sounds that voice has, as a
   // speaker of that language says it (Workspace: "uórkspeis"), not the English vowels it would read as letters. (Spanish
   // takes the American phonemes, which keep their r: Center is "sénter".)
-  const ACCENT = [['e\u200dɪ', 'ei'], ['a\u200dɪ', 'ai'], ['ə\u200dʊ', 'ou'], ['a\u200dʊ', 'au'], ['ɔ\u200dɪ', 'oi'], ['eə', 'eɾ'], ['ɪə', 'iɾ'],
+  const ACCENT = [['ɾ', 't'], ['ᵻ', 'e'], ['e\u200dɪ', 'ei'], ['a\u200dɪ', 'ai'], ['ə\u200dʊ', 'ou'], ['a\u200dʊ', 'au'], ['ɔ\u200dɪ', 'oi'], ['eə', 'eɾ'], ['ɪə', 'iɾ'],
     ['ɚ', 'eɾ'], ['ɜː', 'oɾ'], ['ɑː', 'a'], ['ɔː', 'o'], ['iː', 'i'], ['uː', 'u'], ['ː', ''], ['\u200d', ''], ['ɪ', 'i'], ['æ', 'a'], ['ʌ', 'a'],
     ['ɒ', 'o'], ['ʊ', 'u'], ['ɐ', 'a'], ['ə', 'e'], ['ɛ', 'e'], ['ɹ', 'ɾ'], ['ɡ', 'g'], ['ŋ', 'n'], ['ʒ', 'ʝ'], ['dʒ', 'ʝ'],
     ['ð', 'd'], ['z', 's'], ['v', 'b'], ['h', 'x'], ['ɾɾ', 'ɾ']];
