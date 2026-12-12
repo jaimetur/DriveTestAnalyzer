@@ -198,7 +198,7 @@
         <button type="button" class="dv-close" data-dv-close aria-label="Close the video">×</button></div>
       <div class="dv-body">
         <div class="dv-main">
-          <div class="dv-stage"><video playsinline controls preload="metadata" crossorigin="anonymous"></video>
+          <div class="dv-stage"><video playsinline controls preload="metadata"></video>
             <div class="dv-next" data-dv-next><img alt=""><div><small>Up next</small><strong data-dv-next-title></strong>
               <span class="dv-count" data-dv-count></span>
               <span><button type="button" class="dv-primary" data-dv-now>Play now</button> <button type="button" data-dv-stay>Stay here</button></span></div></div></div>

@@ -892,14 +892,22 @@ def video_list() -> dict[str, Any]:
         if not audio:
             continue
         version = str(entry.get('key', ''))[:10]
+
+        # (Each file's address changes with the file itself, not only with the recording: a video encoded again, as
+        # those turned into the range the iPhone plays, is not taken from what a browser kept of the one before.)
+        def src(name: str) -> str:
+            path = _GENERATOR.file(name)
+            stamp = f'{int(path.stat().st_mtime):x}' if path else ''
+            return f'/demo-videos/files/{name}?v={version}{stamp}'
+
         videos[tour_id] = {
             'title': entry.get('title', ''), 'seconds': entry.get('seconds', 0), 'generated_at': entry.get('generated_at', ''),
             'order': module_order.get(tour_id, 100 + float(entry.get('order', 99))), 'accent': entry.get('accent', ''),
-            'poster': f'/demo-videos/files/{tour_id}.jpg?v={version}',
+            'poster': src(f'{tour_id}.jpg'),
             'audio': [{'lang': language, 'label': AUDIO_LABELS.get(language, language),
-                       'src': f'/demo-videos/files/{tour_id}.{language}.mp4?v={version}'} for language in audio],
+                       'src': src(f'{tour_id}.{language}.mp4')} for language in audio],
             'captions': [{'lang': language, 'label': CAPTION_LANGUAGES.get(language, language),
-                          'src': f'/demo-videos/files/{tour_id}.{language}.vtt?v={version}'}
+                          'src': src(f'{tour_id}.{language}.vtt')}
                          for language in entry.get('captions') or [] if _GENERATOR.file(f'{tour_id}.{language}.vtt')],
         }
     return {'videos': videos, 'updating': _GENERATOR.running}
