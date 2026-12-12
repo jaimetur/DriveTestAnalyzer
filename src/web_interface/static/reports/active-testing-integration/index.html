@@ -8,12 +8,12 @@
 <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
 /* VOICE work: an interface control document handed to each tool owner
-   IDEA the wiring diagram of a control room: one hub, every cable labelled with what runs on it
-   PICTURE the pipeline slide, then a full-width interconnection diagram with DT Analyzer's four APIs and each tool's calls on its cables
-   COLOUR white ground, black ink, Ericsson blue for DT Analyzer and its APIs, one colour per tool
+   IDEA the wiring diagram of a control room: one control desk, one data room per country, every cable labelled
+   PICTURE the pipeline slide, the topology of portal and deployments, then the interconnection diagram of one deployment
+   COLOUR white ground, black ink, Ericsson blue for DT Analyzer and data, grey for control, one colour per tool
    TYPE Hanken Grotesk, JetBrains Mono for endpoints
-   LAYOUT pipeline, tool selector, diagram across the page, then the matrix and the selected tool's sheet; stacked cards on a phone */
-:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1114);--ink:light-dark(#111214,#eceef1);--mute:light-dark(#5c6068,#a2a7b0);--line:light-dark(#d9dce1,#2f343c);--panel:light-dark(#f4f6f8,#171a1f);--code:light-dark(#0f1720,#0a0c0f);--codeink:#dfe7ef;--blue:light-dark(#0068bf,#5cb2ff);--blue2:light-dark(#0082f0,#4aa8ff);--soft:light-dark(#e6f2fd,#14263a);--genbox:#0e9c9c;--etna:#d9485f;--atas:#e07800;--aura:light-dark(#3d434c,#c9ced6);--gc:#b8860b;--users:light-dark(#5c6068,#a2a7b0);--purple:#8c60a8;--orange:#e07800;--red:#d92b2b}
+   LAYOUT pipeline, topology, tool selector, diagram across the page, then the matrix and the selected tool's sheet; stacked cards on a phone */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1114);--ink:light-dark(#111214,#eceef1);--mute:light-dark(#5c6068,#a2a7b0);--line:light-dark(#d9dce1,#2f343c);--panel:light-dark(#f4f6f8,#171a1f);--code:light-dark(#0f1720,#0a0c0f);--codeink:#dfe7ef;--blue:light-dark(#0068bf,#5cb2ff);--blue2:light-dark(#0082f0,#4aa8ff);--soft:light-dark(#e6f2fd,#14263a);--genbox:#0e9c9c;--etna:#d9485f;--atas:#e07800;--aura:light-dark(#3d434c,#c9ced6);--gc:#b8860b;--users:light-dark(#5c6068,#a2a7b0);--purple:#8c60a8;--orange:#e07800;--red:#d92b2b;--ctl:light-dark(#6b7280,#9aa1ab)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0}
@@ -34,6 +34,14 @@ code{overflow-wrap:anywhere;background:var(--panel);padding:1px 5px;border-radiu
 .flows{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:10px;margin-top:14px}
 .flows div{border-left:4px solid var(--c);padding:4px 0 4px 12px;font-size:15px}
 .flows b{display:block}
+.topo{position:relative;height:560px;background:var(--panel);border-radius:14px;margin-top:16px}
+.topo>svg{position:absolute;inset:0;width:100%;height:100%}
+.topocards{display:none;gap:12px;margin-top:16px}
+.planes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:16px}
+@media(max-width:820px){.planes{grid-template-columns:minmax(0,1fr)}}
+.plane{border-radius:12px;padding:14px 16px;background:var(--panel);border-top:4px solid var(--c)}
+.plane ul{margin:6px 0 0;padding-left:20px;font-size:15px}
+.plane li{margin-bottom:4px}
 .picker{position:sticky;top:0;z-index:6;background:var(--bg);display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
 .picker span{font-size:14px;color:var(--mute);margin-right:4px}
 .picker button{font:600 15px "Hanken Grotesk",sans-serif;min-height:44px;padding:0 14px;border-radius:999px;border:2px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;gap:8px}
@@ -44,7 +52,7 @@ button:focus-visible{outline:3px solid var(--blue2);outline-offset:2px}
 .fig>svg{position:absolute;inset:0;width:100%;height:100%}
 .legend{display:flex;flex-wrap:wrap;gap:8px 22px;margin-top:10px;font-size:14px;color:var(--mute)}
 .legend b{display:inline-block;width:34px;height:0;border-top:3px solid var(--blue2);vertical-align:middle;margin-right:6px}
-.legend b.d{border-top-style:dashed}.legend b.p{border-top:2px dashed var(--purple)}.legend b.r{border-top:2px dashed var(--red)}.legend b.g{border-top-color:var(--users);border-top-width:2px}.legend b.o{border-top:2px dotted var(--genbox)}
+.legend b.d{border-top-style:dashed}.legend b.p{border-top:2px dashed var(--purple)}.legend b.r{border-top:2px dashed var(--red)}.legend b.g{border-top-color:var(--users);border-top-width:2px}.legend b.o{border-top:2px dotted var(--genbox)}.legend b.c{border-top:2px dashed var(--ctl)}
 .stepper{margin-top:16px;border:1px solid var(--line);border-radius:12px;padding:14px}
 .steps{display:flex;gap:6px;flex-wrap:wrap;margin:14px 0 0}
 .steps button{font:600 14px "Hanken Grotesk",sans-serif;min-width:44px;min-height:44px;padding:0 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
@@ -58,7 +66,7 @@ button:focus-visible{outline:3px solid var(--blue2);outline-offset:2px}
 .board th,.board td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
 .board th{font-size:13px;color:var(--mute);font-weight:600}
 .chip{display:inline-block;font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;white-space:nowrap;border:1px solid currentColor}
-.s-ready{color:var(--blue)}.s-claimed{color:var(--atas)}.s-forwarded,.s-requested{color:var(--purple)}.s-inconclusive{color:var(--etna)}.s-done,.s-processing{color:#0c7a4a}
+.s-ready{color:var(--blue)}.s-claimed{color:var(--atas)}.s-done{color:#0c7a4a}
 .stackmap{display:none;margin-top:16px;gap:12px}
 .card{border:2px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--bg)}
 .card h3{display:flex;align-items:center;gap:8px}
@@ -84,10 +92,6 @@ table.t tr.sel td{background:var(--soft)}
 .fields{margin-top:16px}
 .qs{margin:14px 0 0;padding-left:20px}
 .qs li{margin-bottom:6px}
-.chain{list-style:none;padding:0;margin:14px 0 0;display:grid;gap:8px}
-.chain li{display:grid;grid-template-columns:2.2em 9em minmax(0,1fr);gap:10px;align-items:baseline;padding:10px 12px;border-radius:10px;background:var(--panel)}
-.chain li b:first-child{font-size:18px;color:var(--blue)}
-@media(max-width:600px){.chain li{grid-template-columns:2em minmax(0,1fr)}.chain li .who,.chain li .what{grid-column:2}}
 .explorer{display:grid;grid-template-columns:minmax(0,360px) minmax(0,1fr);gap:20px;margin-top:14px}
 @media(max-width:820px){.explorer{grid-template-columns:minmax(0,1fr)}}
 .eps{display:flex;flex-direction:column;gap:2px}
@@ -111,26 +115,62 @@ pre{margin:0;background:var(--code);color:var(--codeink);border-radius:10px;padd
 .rules div{background:var(--panel);border-radius:10px;padding:12px 14px;font-size:15px}
 .rules b{display:block}
 footer{padding:26px 0 48px}
-@media(max-width:820px){.fig{display:none}.stackmap{display:grid}}
+.figwrap{overflow-x:auto}
+@media(max-width:1000px){.fig{min-width:1000px}.figwrap::after{content:"Swipe sideways to see the whole map";display:block;font-size:13px;color:var(--mute);padding-top:6px}}
+@media(max-width:820px){.stackmap{display:grid}}
 @media(max-width:600px){table.t{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{border:0;padding:4px 0}.stack td::before{content:attr(data-l);display:block;color:var(--mute);font-size:12px;font-weight:600}}
 </style>
 </head>
 <body>
 <div class="wrap">
 <h1>Active testing tools: how they connect to DT Analyzer</h1>
-<p class="lead"><b>Proposal for the tool owners.</b> DT Analyzer signs every user in (OpenID Connect) and is the hub of the pipeline: it publishes the inputs of GenBox, ETNA and ATAS, collects their outcomes and sends ad hoc test requests to AURA, whose CDRs come back to it. Each tool builds <b>one</b> interface, the one with DT Analyzer; SPECTRE, which gets its cases from ATAS, uses DT Analyzer only to sign its users in. <b>Choose your tool</b> below the pipeline to see what you read, what you send and what you expose.</p>
+<p class="lead"><b>Proposal for the tool owners.</b> A <b>portal</b> signs every user in (OpenID Connect) and keeps access, the registry and the audit. Each <b>deployment</b> (a country or operator, such as UK-VF or SP-TF) runs its DT Analyzer node and its tools in one region, and there the data goes <b>directly</b> between the node and the tools, never through the portal. DT Analyzer publishes the inputs of GenBox, ETNA and ATAS, collects their outcomes and sends ad hoc test requests to AURA, whose CDRs come back to it. <b>Choose your tool</b> below to see what you read, what you send and what you expose.</p>
 
 <section id="pipeline" style="padding-top:12px">
 <h2>The pipeline these interfaces serve</h2>
 <p>The planned flow between the tools. Each coloured flow becomes calls to one API of DT Analyzer.</p>
 <div class="slide"><img src="pipeline.jpg" width="1921" height="1080" alt="Active testing tools, one pipeline: DT Analyzer stages on the left; the problem type routes each analysis to GenBox, ETNA or ATAS, ATAS to SPECTRE; RAN RCA and actions go to Golden Cluster, inconclusive analyses to AURA, whose output returns to the reception of CDRs"></div>
 <div class="flows">
-  <div style="--c:var(--blue2)"><b>Sign-in of DT Analyzer, reused</b>Identity (OIDC) API</div>
-  <div style="--c:var(--purple)"><b>Problem type and hand-offs</b>Hand-offs API: GenBox, ETNA, ATAS read their inputs and post outcomes; forwards between tools pass through it</div>
+  <div style="--c:var(--blue2)"><b>Sign-in of DT Analyzer, reused</b>Identity (OIDC) on the portal</div>
+  <div style="--c:var(--purple)"><b>Problem type and hand-offs</b>Hand-offs API of the node: GenBox, ETNA, ATAS read their inputs and post outcomes; forwards between tools pass through it</div>
   <div style="--c:var(--genbox)"><b>RAN RCA → Golden Cluster</b>The tools' own interface; they post the RCA as their outcome so the chain closes</div>
   <div style="--c:var(--red)"><b>Inconclusive → AURA</b>An inconclusive outcome opens a hand-off of kind adhoc_test for AURA</div>
-  <div style="--c:var(--orange)"><b>AURA → new CDRs</b>AURA uploads its CDRs as files of its hand-off; processing them in DT Analyzer is planned</div>
+  <div style="--c:var(--orange)"><b>AURA → new CDRs</b>AURA uploads its CDRs as files of its hand-off, to the node of its deployment; processing them is planned</div>
 </div>
+</section>
+
+<section id="where">
+<h2>Control on the portal, data inside each deployment</h2>
+<p>The portal only issues tokens, knows where each workspace and tool is, and receives light status and audit. Files, rows and results go between the DT Analyzer node and the tools of the same deployment, in the same AWS region or account: faster, and with no cost of transfer between regions. Only users with access to a workspace see its data, in every tool.</p>
+<div class="topo" id="topo" role="img" aria-label="Topology: one portal at the top with sign-in, access, registry and audit; two deployments below, UK-VF and SP-TF, each with its DT Analyzer node and its tools exchanging data directly; only control lines go up to the portal; no data between deployments"><svg id="toposvg"></svg></div>
+<div class="topocards" id="topocards"></div>
+<div class="legend"><span><b></b>Data: hand-offs, files, results, inside the deployment</span><span><b class="c"></b>Control: sign-in, tokens and keys, registry, status and audit</span></div>
+<div class="planes">
+  <div class="plane" style="--c:var(--ctl)"><h3>Portal · control plane (one or more)</h3><ul>
+    <li><b>Sign-in:</b> OpenID Connect for users, client credentials for tool back ends; tokens signed RS256, keys at <code>/oauth/jwks</code>.</li>
+    <li><b>Access:</b> who may use which tool and which workspace; the token carries the <code>workspaces</code> and the role in each tool.</li>
+    <li><b>Registry:</b> the deployment and the node of each workspace, and the address of each tool there.</li>
+    <li><b>Status and audit:</b> a light index of every hand-off (id, tool, status, chain) and the events of every call, sent by the nodes.</li>
+    <li><b>Launcher and administration:</b> the list of workspaces, Admin, Super Admin, Ticket Center; it sends the browser on to the node of the workspace chosen and never relays a workspace's pages or data.</li>
+  </ul></div>
+  <div class="plane" style="--c:var(--blue2)"><h3>Deployment · data plane (one per country or operator)</h3><ul>
+    <li><b>DT Analyzer node:</b> one more tool of the suite, an OIDC client of the portal on its own address. It serves the web pages of its workspaces (uploads of datasets, processing, maps, downloads of reports) and the Integration API: hand-offs, files, catalog, events.</li>
+    <li><b>Tools:</b> GenBox, ETNA, ATAS, SPECTRE, AURA, and the sources the node reads (Smart Orchestrator, TMA).</li>
+    <li><b>Tokens checked locally:</b> the node and every tool validate the portal's tokens with its keys, cached; no call to the portal per request.</li>
+    <li><b>Signed links and webhooks</b> come from the node; a tool that serves data to another checks the same tokens.</li>
+    <li><b>One address, as many servers as needed:</b> a node is the address of the deployment, not a machine. Behind a load balancer it can run several servers for a busy workspace (sharing the files of the workspace, one leader for webhooks and schedules), or the deployment can spread its workspaces over several nodes; the registry gives each workspace its address, so tools and the portal never see the difference.</li>
+<li><b>Keeps working</b> while the portal is briefly away: tokens already issued stay valid until they expire, status and audit wait in the node's queue.</li>
+  </ul></div>
+</div>
+<h3 style="margin-top:20px">What this means for a tool</h3>
+<ul class="qs">
+<li><b>Where to call:</b> the Integration API of the node of your deployment (for example <code>https://dta.uk-vf…/api/v1/integration</code>), given by the registry or set once in your configuration. The paths and the envelope are the same as on this page.</li>
+<li><b>Tokens:</b> from the portal, as before; ask with <code>resource</code> = the node (or the tool) you will call. The token says your workspaces; the node refuses any other.</li>
+<li><b>Files:</b> the signed links point at the node, never at the portal.</li>
+<li><b>Webhooks:</b> sent by the node; check them with the same secret and signature.</li>
+<li><b>Users:</b> they reach a workspace through the portal, which sends them on to its node, or straight at the node's address, which sends them to sign in on the portal and back. Either way the portal decides who may enter, and the uploads and downloads go between their browser and the node of the workspace, in its country.</li>
+<li><b>All-in-one</b> (today's single server): portal and node are the same server, so nothing changes for a tool.</li>
+</ul>
 </section>
 
 <div class="picker" role="group" aria-label="Show the interfaces of one tool">
@@ -145,12 +185,12 @@ footer{padding:26px 0 48px}
 </div>
 
 <section id="map" style="padding-top:18px">
-<h2>The interconnection map</h2>
-<p>Solid and dashed lines are HTTPS calls between a tool and DT Analyzer. The thinner coloured lines are the flows of the pipeline between the tools: GenBox → ETNA, ETNA ↔ ATAS and ETNA → AURA travel <b>through</b> DT Analyzer (the tool posts its outcome, DT Analyzer opens the next hand-off). <b>Step through one case</b> with the buttons 1–8: each step lights only the calls it makes, explained under the map. API paths are under <code>https://dt-analyzer…:8443/api/v1/integration</code>.</p>
+<h2>The interconnection map of one deployment</h2>
+<p>Inside one deployment: solid and dashed lines are HTTPS calls between a tool and the DT Analyzer node. The thinner coloured lines are the flows of the pipeline between the tools: GenBox → ETNA, ETNA ↔ ATAS and ETNA → AURA travel <b>through</b> the node (the tool posts its outcome, the node opens the next hand-off). Only sign-in goes to the portal. <b>Step through one case</b> with the buttons 1–8: each step lights only the calls it makes, explained under the map.</p>
 <div class="steps" id="steps" role="tablist" aria-label="Steps of one case"></div>
-<div class="fig" id="fig" role="img" aria-label="Interconnection diagram: DT Analyzer in the centre with its Identity, Hand-offs, Catalog and Events APIs and its webhooks; Users on the left; GenBox, ETNA, ATAS and SPECTRE in a column with the pipeline flows between them; Golden Cluster and AURA on the right"><svg id="svg"></svg></div>
+<div class="figwrap"><div class="fig" id="fig" role="img" aria-label="Interconnection diagram of one deployment: the DT Analyzer node in the centre with the Identity of the portal and its Hand-offs, Catalog and Events APIs and its webhooks; Users on the left; GenBox, ETNA, ATAS and SPECTRE in a column with the pipeline flows between them; Golden Cluster and AURA on the right"><svg id="svg"></svg></div></div>
 <div class="stackmap" id="stackmap"></div>
-<div class="legend"><span><b></b>Tool calls an API of DT Analyzer</span><span><b class="d"></b>DT Analyzer webhook to the tool</span><span><b class="p"></b>Pipeline flow between tools: sent as an outcome to DT Analyzer, which opens the next hand-off</span><span><b class="o"></b>RAN RCA to Golden Cluster: the tools' own interface</span><span><b class="r"></b>To AURA: a hand-off of kind adhoc_test</span></div>
+<div class="legend"><span><b></b>Tool calls an API of the node</span><span><b class="d"></b>Node webhook to the tool</span><span><b class="p"></b>Pipeline flow between tools: sent as an outcome to the node, which opens the next hand-off</span><span><b class="o"></b>RAN RCA to Golden Cluster: the tools' own interface</span><span><b class="r"></b>To AURA: a hand-off of kind adhoc_test</span></div>
 <div class="stepper" id="stepper">
   <div class="stepbody">
     <div><div class="who" id="stepWho"></div><div class="stepTitle" id="stepTitle"></div><p id="stepText"></p></div>
@@ -162,7 +202,7 @@ footer{padding:26px 0 48px}
 
 <section id="matrix">
 <h2>Who does what</h2>
-<p>One row per tool. The first two columns are calls the tool makes to DT Analyzer; the last is what the tool itself must offer.</p>
+<p>One row per tool. The first two columns are calls the tool makes to the DT Analyzer node of its deployment; the last is what the tool itself must offer.</p>
 <div class="scroll"><table class="t stack"><thead><tr><th>Tool</th><th>Reads from DT Analyzer</th><th>Sends to DT Analyzer</th><th>Exposes</th></tr></thead><tbody id="mrows"></tbody></table></div>
 </section>
 
@@ -174,26 +214,26 @@ footer{padding:26px 0 48px}
 <div id="sheetQs"></div>
 </section>
 
-
 <section id="expose">
 <h2>What your tool must expose</h2>
-<p>Three small endpoints on each tool (GenBox, ETNA, ATAS, AURA; SPECTRE only the first). DT Analyzer registers their URLs when it registers the tool as an OIDC client.</p>
+<p>Three small endpoints on each tool (GenBox, ETNA, ATAS, AURA; SPECTRE only the first). A super-admin registers their addresses on the portal when it registers the tool's client.</p>
 <div class="expose">
 <div class="col">
 <h3>1 · Sign-in return: <code>GET /callback</code></h3>
 <ol class="qs">
-<li><b>Register</b> the exact URI with DT Analyzer (one per environment, e.g. <code>https://genbox…/callback</code>); any other URI is refused.</li>
-<li><b>Start</b> the sign-in by sending the browser to <code>/oauth/authorize</code> with <code>state</code>, <code>nonce</code> and a PKCE <code>code_challenge</code>, kept in the tool's session.</li>
-<li><b>On return</b> (<code>?code=…&amp;state=…</code>), check that <code>state</code> matches, then <code>POST /oauth/token</code> with the code and the <code>code_verifier</code>.</li>
-<li><b>Validate the ID token</b>: signature with the keys of <code>/oauth/jwks</code>, <code>iss</code> = DT Analyzer, <code>aud</code> = your client_id, <code>exp</code>, <code>nonce</code>.</li>
-<li><b>Create or update the user</b> from the claims (<code>sub</code>, name, email, <code>tools.&lt;your tool&gt;</code> = its role); no role for your tool means no access.</li>
-<li><b>Sign-out</b>: send the browser to <code>/oauth/logout</code>; DT Analyzer also calls your back-channel logout URL when a user is disabled.</li>
+<li><b>Register</b> the exact URI on the portal (one per environment, e.g. <code>https://genbox…/callback</code>); any other URI is refused.</li>
+<li><b>Start</b> the sign-in by sending the browser to the portal's <code>/oauth/authorize</code> with <code>state</code>, <code>nonce</code> and a PKCE <code>code_challenge</code>, kept in the tool's session.</li>
+<li><b>On return</b> (<code>?code=…&amp;state=…</code>), check that <code>state</code> matches, then <code>POST /oauth/token</code> on the portal with the code and the <code>code_verifier</code>.</li>
+<li><b>Validate the ID token</b> locally: signature with the cached keys of <code>/oauth/jwks</code>, <code>iss</code> = the portal, <code>aud</code> = your client_id, <code>exp</code>, <code>nonce</code>.</li>
+<li><b>Create or update the user</b> from the claims (<code>sub</code>, name, email, <code>workspaces</code>, <code>tools</code>); show only the data of the workspaces in the token.</li>
+<li><b>Sign-out</b>: send the browser to <code>/oauth/logout</code>; the portal also calls your back-channel logout URL when a user is disabled.</li>
 </ol>
 <p class="note">Any OIDC library does steps 2–4 (Authlib, Spring Security, openid-client, MSAL…).</p>
 </div>
 <div class="col">
 <h3>2 · Webhook receiver: <code>POST /hooks/dta</code></h3>
 <ul class="qs">
+<li><b>From</b> the DT Analyzer node of your deployment, never from the portal.</li>
 <li><b>Headers</b>: <code>X-DTA-Event</code> (handoff.created, handoff.updated, handoff.cancelled), <code>X-DTA-Delivery</code> (unique id), <code>X-DTA-Timestamp</code> (Unix seconds), <code>X-DTA-Signature: sha256=&lt;hex&gt;</code>.</li>
 <li><b>Signature</b>: HMAC-SHA256 with the tool's webhook secret (shown once, with the client secret, when the client is registered or given New Secret) over <code>timestamp + "." + raw body</code>. Compare in constant time; reject if the timestamp is more than 5 minutes old.</li>
 <li><b>Answer</b> 2xx within 10 seconds and do the work afterwards (GET the hand-off). Any other answer or a timeout is sent again from the same event, waiting longer each time (at most 10 minutes apart), until it is delivered; <code>GET /events</code> always has them too.</li>
@@ -215,7 +255,7 @@ def verify(secret: bytes, headers, raw_body: bytes) -&gt; bool:
 <h3>3 · Deep link to the case: <code>GET /cases/{handoff_id}</code></h3>
 <ul class="qs">
 <li><b>Register</b> a URL template containing <code>{handoff_id}</code>, e.g. <code>https://genbox…/cases/{handoff_id}</code>; every hand-off then carries its <code>case_url</code>, and DT Analyzer shows it as <b>Open in GenBox</b> beside the hand-off and the NQ call.</li>
-<li><b>No session</b> in the tool: start the OIDC sign-in (step 1) and come back to the same case; the user is usually already signed in to DT Analyzer, so it takes no typing.</li>
+<li><b>No session</b> in the tool: start the OIDC sign-in (step 1) and come back to the same case; the user is usually already signed in on the portal, so it takes no typing.</li>
 <li><b>Open the case</b> of that hand-off, claiming it if the tool claims on opening.</li>
 <li><b>No access</b> (no role for the tool, or the workspace is not in the user's claims): answer 403 with a clear message; an unknown id answers 404.</li>
 <li><b>AURA</b> exposes the same as <code>/tests/{handoff_id}</code>.</li>
@@ -226,7 +266,7 @@ def verify(secret: bytes, headers, raw_body: bytes) -&gt; bool:
 
 <section id="api">
 <h2>Endpoint reference</h2>
-<p>Nine endpoints plus OIDC, all on the portal under <code>/api/v1/integration</code>. REST over HTTPS, JSON, described in OpenAPI 3.1 generated from the code: <a href="/api/v1/integration/docs" target="_blank" rel="noopener">Swagger</a>, <a href="/api/v1/integration/redoc" target="_blank" rel="noopener">ReDoc</a> and <a href="/api/v1/integration/openapi.json" target="_blank" rel="noopener">openapi.json</a> on the server (sign-in needed for the Help). The guide of each tool is in the Help of DT Analyzer: <a href="/documents/view/help/integration-api.md" target="_top">Integration with Active Testing Suite</a> → Integration guides per tool. Large data never travels in JSON: it is in Parquet files (CSV on request) behind signed links.</p>
+<p>Sign-in and the registry are on the <b>portal</b>; the nine Integration API endpoints are on the <b>node of each deployment</b>, under <code>/api/v1/integration</code>. REST over HTTPS, JSON, described in OpenAPI 3.1 generated from the code: <a href="/api/v1/integration/docs" target="_blank" rel="noopener">Swagger</a>, <a href="/api/v1/integration/redoc" target="_blank" rel="noopener">ReDoc</a> and <a href="/api/v1/integration/openapi.json" target="_blank" rel="noopener">openapi.json</a> on this server. The guide of each tool is in the Help of DT Analyzer: <a href="/documents/view/help/integration-api.md" target="_top">Integration with Active Testing Suite</a> → Integration guides per tool. Large data never travels in JSON: it is in Parquet files (CSV on request) behind signed links.</p>
 <div class="explorer">
   <div class="eps" id="eps" role="listbox" aria-label="Endpoints"></div>
   <div class="detail">
@@ -242,14 +282,17 @@ def verify(secret: bytes, headers, raw_body: bytes) -&gt; bool:
 <section id="rules">
 <h2>Rules every tool follows once</h2>
 <div class="rules">
-<div><b>Sign-in</b>OIDC Authorization Code + PKCE for users; client credentials for back ends with two scopes, <code>integration:read</code> and <code>integration:write</code>; the client decides which queue it sees. Roles per tool come in the token (<code>tools</code> claim), granted in DT Analyzer → Users & Access → Tool access.</div>
-<div><b>Webhooks or polling</b>Thin webhooks (<code>handoff.created</code>, <code>handoff.updated</code>, <code>handoff.cancelled</code>) carry only identifiers, signed with HMAC-SHA256 (<code>X-DTA-Signature</code>, see <a href="#expose">What your tool must expose</a>) and sent again until delivered (at most 10 minutes apart). A tool that cannot receive them reads <code>GET /events?after=</code>.</div><div><b>Expiry and limits</b>A ready hand-off not claimed in 14 days (<code>expires_at</code>) is cancelled as expired. Calls are limited per client (429 + <code>Retry-After</code>) and every call is recorded in the App Events Log.</div>
-<div><b>Data</b>Parquet behind signed portal links valid 24 h, with row count and SHA-256; uploads are resumable (<code>Upload-Offset</code>). Tools only ever call the portal, never a workspace node. Rows keyed by <code>JOIN_ID</code>; operators and customers as codes.</div>
+<div><b>Where to call</b>Tokens and the registry on the portal; everything else on the node of your deployment. Data never goes through the portal and never leaves the deployment.</div>
+<div><b>Sign-in</b>OIDC Authorization Code + PKCE for users; client credentials for back ends with two scopes, <code>integration:read</code> and <code>integration:write</code>; the client decides which queue it sees. The token carries <code>workspaces</code> and the role in each tool (<code>tools</code>), granted on the portal.</div>
+<div><b>Tokens checked locally</b>The node and every tool validate tokens with the portal's keys (<code>/oauth/jwks</code>, cached, refreshed on an unknown <code>kid</code>), its <code>aud</code> and its <code>workspaces</code>. Tokens last 1 hour; a disabled user or client stops at the next token.</div>
+<div><b>Webhooks or polling</b>Thin webhooks from the node (<code>handoff.created</code>, <code>handoff.updated</code>, <code>handoff.cancelled</code>) carry only identifiers, signed with HMAC-SHA256 (<code>X-DTA-Signature</code>, see <a href="#expose">What your tool must expose</a>) and sent again until delivered (at most 10 minutes apart). A tool that cannot receive them reads <code>GET /events?after=</code>.</div>
+<div><b>Expiry and limits</b>A ready hand-off not claimed in 14 days (<code>expires_at</code>) is cancelled as expired. Calls are limited per client (429 + <code>Retry-After</code>) and every call is recorded in the App Events Log and sent to the portal's audit.</div>
+<div><b>Data</b>Parquet behind links signed by the node, valid 24 h, with row count and SHA-256; uploads are resumable (<code>Upload-Offset</code>). Rows keyed by <code>JOIN_ID</code>; operators and customers as codes.</div>
 <div><b>Retries</b>Every POST carries <code>Idempotency-Key</code>: repeating it never duplicates a hand-off, a claim or an outcome. A file PUT is safe to repeat through <code>Upload-Offset</code>.</div>
-<div><b>Traceability</b><code>chain_id</code> and <code>parent_id</code> on every hand-off; DT Analyzer shows the chain beside the NQ call and logs each call in its App Events Log.</div>
+<div><b>Traceability</b><code>chain_id</code> and <code>parent_id</code> on every hand-off; DT Analyzer shows the chain beside the NQ call; the portal keeps a light index of every chain across deployments.</div>
 <div><b>Versions</b><code>schema: dta.handoff/v1</code>; v1 only gains fields, anything else becomes v2, with both served during the change.</div>
 </div>
-<p class="note" style="margin-top:14px">Phases: 0 · agree these contracts → 1 · sign-in → 2 · GenBox, ETNA and ATAS hand-offs → 3 · AURA requests and results. Nothing on this page is built yet; identifiers, users and figures are samples.</p>
+<p class="note" style="margin-top:14px">Phases: 0 · agree these contracts → 1 · sign-in → 2 · GenBox, ETNA and ATAS hand-offs → 3 · AURA requests and results → 4 · one node per deployment, with the registry on the portal. Today everything runs on one all-in-one server; the files per tool, “Send to …” and the deployments are not built yet. Identifiers, users and figures are samples.</p>
 </section>
 <footer class="note">Draft for discussion with the tool owners.</footer>
 </div>
@@ -257,22 +300,93 @@ def verify(secret: bytes, headers, raw_body: bytes) -&gt; bool:
 <script>
 {
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const HOOKS=[['LINK','GET /callback','OIDC redirect URI: where DT Analyzer returns the signed-in user'],['HOOK','POST /hooks/dta','Webhook receiver (optional: poll instead)'],['LINK','GET /cases/{handoff_id}','Deep link DT Analyzer shows as “Open in …”']];
+
+// ---- topology: portal and deployments
+const topo=document.getElementById('toposvg');
+const DEPS=[['UK-VF','AWS eu-west-2','UK'],['SP-TF','AWS eu-south-2','SP']];
+const TOOLS_ROW1=['GenBox','ETNA','ATAS','SPECTRE'],TOOLS_ROW2=['AURA','Smart Orch.','TMA'];
+function drawTopo(){const W=topo.clientWidth;if(!W)return;const narrow=W<720;
+const wantH=narrow?topoHeight(W):560;if(Math.abs(topo.clientHeight-wantH)>1){topo.style.height=wantH+'px'}
+const H=wantH;
+let s='<defs><marker id="ta" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="context-stroke"/></marker><marker id="tb" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="var(--blue2)"/></marker></defs>';
+const T=(x,y,t,{size=13,w=400,c='var(--ink)',a='middle',bg=true}={})=>`<text x="${x}" y="${y}" text-anchor="${a}" font-size="${size}" font-weight="${w}" fill="${c}" ${bg?'style="paint-order:stroke;stroke:var(--panel);stroke-width:5px;stroke-linejoin:round"':''}>${esc(t)}</text>`;
+const box=(x,y,w,h,{stroke='var(--line)',sw=1.5,fill='var(--bg)',dash='',rx=12}={})=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" ${dash?`stroke-dasharray="${dash}"`:''}/>`;
+const ctl=(x1,y1,x2,y2)=>`<path d="M${x1},${y1} L${x2},${y2}" stroke="var(--ctl)" stroke-width="2" stroke-dasharray="6 4" fill="none" marker-end="url(#ta)" marker-start="url(#ta)"/>`;
+const data=(x,y1,y2)=>`<path d="M${x},${y1+3} L${x},${y2-3}" stroke="var(--blue2)" stroke-width="3" fill="none" marker-end="url(#tb)" marker-start="url(#tb)"/>`;
+const chipsList=['Sign-in · OIDC · JWKS','Access: tool × workspace','Registry: where each is','Status, audit, chains'];
+const deployment=(x0,y0,x1,name,region,ws,compact)=>{const cx=(x0+x1)/2;let o='';const h=compact?DEP_H_NARROW:H-16-y0;
+ o+=box(x0,y0,x1-x0,h,{stroke:'var(--blue2)',sw:1.6,fill:'none',dash:'8 6',rx:16});
+ o+=T(x0+14,y0+26,`Deployment ${name}`,{size:16,w:700,a:'start'})+T(x0+14,y0+44,`${region} · its own data stays here`,{size:12,c:'var(--mute)',a:'start'});
+ const nw=Math.min(340,(x1-x0)*.8),ny0=y0+58,ny1=ny0+66;
+ o+=box(cx-nw/2,ny0,nw,ny1-ny0,{stroke:'var(--blue2)',sw:2.5})+`<rect x="${cx-nw/2+10}" y="${ny0}" width="${nw-20}" height="5" fill="var(--blue2)"/>`;
+ o+=T(cx,ny0+28,'DT Analyzer node',{size:16,w:700})+T(cx,ny0+48,compact?`workspaces ${ws}-… · API · files`:`workspaces ${ws}-… · Integration API · files · webhooks`,{size:12,c:'var(--mute)'});
+ const ty0=ny1+58,ty1=compact?y0+h-12:H-32;
+ const ax=cx-nw/2+40;o+=data(ax,ny1,ty0);
+ o+=T(ax+16,ny1+25,'data, direct:',{size:13,w:700,c:'var(--blue)',a:'start'})+T(ax+16,ny1+42,'hand-offs, files, results',{size:12.5,c:'var(--blue)',a:'start'});
+ o+=box(x0+12,ty0,x1-x0-24,ty1-ty0);
+ o+=T(x0+24,ty0+22,'Tools of the deployment',{size:12,c:'var(--mute)',a:'start'});
+ const tools=['GenBox','ETNA','ATAS','SPECTRE','AURA','Smart Orch.','TMA'];
+ const cols=compact?2:4,cw=(x1-x0-48-(cols-1)*8)/cols;
+ tools.forEach((t,j)=>{let r=Math.floor(j/cols),c=j%cols,ww=cw,xx;
+   if(!compact&&j>=4){const c2=3,w2=(x1-x0-48-(c2-1)*8)/c2;ww=w2;c=j-4;r=1;xx=x0+24+c*(w2+8)}else xx=x0+24+c*(cw+8);
+   const yy=ty0+34+r*42;o+=box(xx,yy,ww,34,{fill:'var(--panel)',rx:8})+T(xx+ww/2,yy+22,t,{size:compact?12.5:(W<1000?11.5:13),w:600,bg:false})});
+ return {svg:o,nodeTop:ny0,boxTop:y0,boxBottom:y0+h}};
+if(!narrow){
+ const px0=W*.2,px1=W*.8,py0=16,py1=150;
+ s+=box(14,40,W*.13,70,{stroke:'var(--users)',sw:2})+T(14+W*.065,70,'Users',{size:16,w:700})+T(14+W*.065,90,'browser',{size:12,c:'var(--mute)'});
+ s+=ctl(14+W*.13+2,75,px0-2,75)+T((14+W*.13+px0)/2,64,'sign in once',{size:12,c:'var(--mute)'});
+ s+=box(px0,py0,px1-px0,py1-py0,{stroke:'var(--ctl)',sw:2.5,rx:14});
+ s+=T(px0+18,py0+30,'Portal · control plane',{size:18,w:700,a:'start'})+T(px0+18,py0+48,'one or more · no data between tools passes here',{size:12.5,c:'var(--mute)',a:'start'});
+ const cw=(px1-px0-36-3*10)/4;chipsList.forEach((c,i)=>{const x=px0+18+i*(cw+10);s+=box(x,py0+66,cw,50,{fill:'var(--panel)',rx:9})+T(x+cw/2,py0+96,c,{size:W<1000?11:12.5,w:600,bg:false})});
+ [['UK-VF','AWS eu-west-2','UK'],['SP-TF','AWS eu-south-2','SP']].forEach(([n,r,ws],i)=>{const x0=i?W*.51:14,x1=i?W-14:W*.49;const d=deployment(x0,220,x1,n,r,ws,false);s+=d.svg;
+  const cx=(x0+x1)/2,ux=i?Math.min(x1-30,px1-60):Math.max(x0+30,px0+60);
+  s+=ctl(ux,d.nodeTop-2,ux,py1+2);
+  s+=T(ux+(i?-10:10),(py1+d.nodeTop)/2-6,'keys (cached) · registry',{size:11.5,c:'var(--mute)',a:i?'end':'start'})+T(ux+(i?-10:10),(py1+d.nodeTop)/2+10,'status · audit (light)',{size:11.5,c:'var(--mute)',a:i?'end':'start'});});
+ const mx=W/2,my=220+(H-236)/2;
+ s+=box(mx-64,my-26,128,52,{stroke:'var(--red)',rx:10})+T(mx,my-4,'✕ no data',{size:12.5,w:700,c:'var(--red)',bg:false})+T(mx,my+13,'between deployments',{size:11,c:'var(--red)',bg:false});
+}else{
+ const m=12,ux0=m,ux1=W-m;let y=12;
+ const uw=Math.min(240,W-2*m);s+=box(W/2-uw/2,y,uw,54,{stroke:'var(--users)',sw:2})+T(W/2,y+24,'Users',{size:16,w:700})+T(W/2,y+42,'browser',{size:12,c:'var(--mute)'});
+ s+=ctl(W/2,y+56,W/2,y+92)+T(W/2+10,y+78,'sign in once',{size:12,c:'var(--mute)',a:'start'});y+=94;
+ const pTop=y;const pH=56+2*40+8+14;s+=box(ux0,y,ux1-ux0,pH,{stroke:'var(--ctl)',sw:2.5,rx:14});
+ s+=T(ux0+14,y+26,'Portal · control plane',{size:17,w:700,a:'start'})+T(ux0+14,y+44,'no data between tools passes here',{size:12,c:'var(--mute)',a:'start'});
+ const cw=(ux1-ux0-28-8)/2;chipsList.forEach((c,i)=>{const x=ux0+14+(i%2)*(cw+8),yy=y+56+Math.floor(i/2)*48;s+=box(x,yy,cw,40,{fill:'var(--panel)',rx:9})+T(x+cw/2,yy+25,c,{size:W<420?10.5:12,w:600,bg:false})});
+ y+=pH;const pBot=y;
+ [['UK-VF','AWS eu-west-2','UK'],['SP-TF','AWS eu-south-2','SP']].forEach(([n,r,ws],i)=>{
+  if(i){s+=box(W/2-90,y+12,180,40,{stroke:'var(--red)',rx:10})+T(W/2,y+37,'✕ no data between deployments',{size:12,w:700,c:'var(--red)',bg:false});y+=64}else y+=74;
+  const d=deployment(ux0,y,ux1-22,n,r,ws,true);s+=d.svg;
+  const lx=i?ux1-8:W*.72;s+=ctl(lx,(i?d.boxTop+30:d.boxTop)-2,lx,pBot+2);
+  if(!i)s+=T(lx-8,pBot+30,'keys · registry',{size:11.5,c:'var(--mute)',a:'end'})+T(lx-8,pBot+46,'status · audit',{size:11.5,c:'var(--mute)',a:'end'});
+  else s+=`<path d="M${lx},${d.boxTop+30} L${ux1-22+2},${d.boxTop+30}" stroke="var(--ctl)" stroke-width="2" stroke-dasharray="6 4" fill="none"/>`;
+  y=d.boxBottom});
+}
+topo.innerHTML=s}
+const DEP_H_NARROW=58+66+58+34+4*42+20;
+function topoHeight(W){return 12+94+(56+2*40+8+14)+74+DEP_H_NARROW+64+DEP_H_NARROW+16}
+const roT=new ResizeObserver(drawTopo);roT.observe(topo);
+document.getElementById('topocards').innerHTML=[
+ ['Portal · control plane','var(--ctl)',['Sign-in (OIDC), tokens and keys','Access per tool and workspace','Registry: deployment and node of each workspace, address of each tool','Light status and audit sent by the nodes']],
+ ['Deployment UK-VF · AWS eu-west-2','var(--blue2)',['DT Analyzer node: workspaces, Integration API, files, webhooks','Tools: GenBox, ETNA, ATAS, SPECTRE, AURA, Smart Orchestrator, TMA','Data goes directly between the node and the tools']],
+ ['Deployment SP-TF · AWS eu-south-2','var(--blue2)',['Its own node and tools, the same way','No data between deployments']]
+].map(([t,c,l])=>`<div class="card" style="border-color:${c}"><h3><i style="background:${c}"></i>${esc(t)}</h3><ul>${l.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>`).join('');
+
+// ---- tools
+const HOOKS=[['LINK','GET /callback','OIDC redirect URI: where the portal returns the signed-in user'],['HOOK','POST /hooks/dta','Webhook receiver, called by the node (optional: poll instead)'],['LINK','GET /cases/{handoff_id}','Deep link DT Analyzer shows as “Open in …”']];
 const T={
 genbox:{name:'GenBox',role:'Non-qualifier KPIs analysis',c:'var(--genbox)',
- lead:'GenBox receives the non-qualified calls DT Analyzer sends it, analyses them and says whether the root cause is found, the case goes to ETNA, or it is inconclusive.',
+ lead:'GenBox receives the non-qualified calls the DT Analyzer node of its deployment sends it, analyses them and says whether the root cause is found, the case goes to ETNA, or it is inconclusive.',
  reads:[['GET','/handoffs?status=ready','Its queue of hand-offs'],['GET','/handoffs/{id}','The envelope: scope, problem type, tests'],['GET','/handoffs/{id}/files/nq_calls.parquet','The NQ calls'],['GET','/handoffs/{id}/files/layer3_summary.parquet','Layer3 messages before each failure'],['GET','/catalog','Workspaces, campaigns, operator codes']],
  sends:[['POST','/handoffs/{id}/claim','Taken, with the analyst'],['POST','/handoffs/{id}/outcome','rca_defined · forward to ETNA · inconclusive']],
  hookEvents:'handoff.created, handoff.cancelled',
  fields:[['nq_calls.parquet','JOIN_ID, Campaign, Operator (code), NR Mode, service, failure type and time, latitude and longitude, serving cell (ECI/NCI, PCI, band, channel), DT Analyzer RCA category and cause, RSRP, RSRQ and SINR at the failure'],['layer3_summary.parquet','JOIN_ID, last Layer3 messages before the failure, their cause codes']],
- qs:['Which fields of the NQ call it needs beyond these.','Whether it reads the Layer3 messages or only their summary.']},
+ qs:['Which fields of the NQ call it needs beyond these.','Whether it reads the Layer3 messages or only their summary.','Where its instance of each deployment runs, so it calls that deployment\'s node.']},
 etna:{name:'ETNA',role:'E2E analysis',c:'var(--etna)',
- lead:'ETNA receives tests with their core network fields (TMA) from DT Analyzer, or cases forwarded by GenBox, and looks for the end-to-end cause.',
+ lead:'ETNA receives tests with their core network fields (TMA) from the DT Analyzer node, or cases forwarded by GenBox, and looks for the end-to-end cause.',
  reads:[['GET','/handoffs?status=ready','Its queue of hand-offs'],['GET','/handoffs/{id}','The envelope'],['GET','/handoffs/{id}/files/tests.parquet','The tests and their times'],['GET','/handoffs/{id}/files/tma_fields.parquet','Core network fields of each test'],['GET','/handoffs/{id}/files/so_throughput.parquet','Smart Orchestrator seconds, if any'],['GET','/catalog','Workspaces, campaigns, operator codes']],
  sends:[['POST','/handoffs/{id}/claim','Taken, with the analyst'],['POST','/handoffs/{id}/outcome','rca_defined · forward to ATAS · inconclusive with an ad hoc request for AURA']],
  hookEvents:'handoff.created, handoff.cancelled',
  fields:[['tests.parquet','JOIN_ID, Campaign, Operator (code), test start and end, service, Source_IP and IMSI only if agreed'],['tma_fields.parquet','JOIN_ID, TMA_PCG_ (match, RTT, retransmissions, nodes), TMA_AMF_ and TMA_SMF_ (events, failures, causes, state at the end)'],['so_throughput.parquet','JOIN_ID, second, carrier, DL/UL throughput, radio KPIs']],
- qs:['Whether it needs IMSI and UE IP in clear or can match on pseudonymised values.','Which TMA sources it uses: PCG, AMF, SMF.']},
+ qs:['Whether it needs IMSI and UE IP in clear or can match on pseudonymised values.','Which TMA sources it uses: PCG, AMF, SMF.','Whether it reads TMA itself in the deployment (then it checks the same tokens) or only the fields the node gives.']},
 atas:{name:'ATAS',role:'Differentiator KPIs analysis',c:'var(--atas)',
  lead:'ATAS receives the GAPs of the scoring against the reference operator and the KPIs behind them, and finds the RAN cause; a defined RAN RCA goes on to Golden Cluster through ATAS\'s own interface, and low-level RAN questions to SPECTRE.',
  reads:[['GET','/handoffs?status=ready','Its queue of hand-offs'],['GET','/handoffs/{id}','The envelope'],['GET','/handoffs/{id}/files/kpis.parquet','KPI values per operator'],['GET','/handoffs/{id}/files/gaps.parquet','GAP and points lost per area'],['GET','/handoffs/{id}/files/tests.parquet','The tests behind each value'],['GET','/catalog','Workspaces, campaigns, operator codes']],
@@ -281,31 +395,31 @@ atas:{name:'ATAS',role:'Differentiator KPIs analysis',c:'var(--atas)',
  fields:[['kpis.parquet','Campaign, Operator (code), reference operator, KPI, value, reference value, GAP, Region, Cluster'],['gaps.parquet','Region, Cluster or area, points lost, KPIs that explain them'],['tests.parquet','JOIN_ID of the tests behind each KPI value']],
  qs:['Which differentiator KPIs it analyses.','Whether it needs the scoring methodology or only the values per operator.']},
 aura:{name:'AURA',role:'Ad hoc drive testing',c:'var(--aura)',
- lead:'AURA receives the ad hoc test requests DT Analyzer opens when an analysis is inconclusive, runs the drive test and uploads its CDRs to the hand-off; processing them as an Ad hoc campaign is planned.',
+ lead:'AURA receives the ad hoc test requests the node opens when an analysis is inconclusive, runs the drive test and uploads its CDRs to the hand-off, on the node of its deployment; processing them as an Ad hoc campaign is planned.',
  reads:[['GET','/handoffs?status=ready','Its queue: hand-offs of kind adhoc_test'],['GET','/handoffs/{id}','What to test, where and why'],['GET','/handoffs/{id}/files/area.geojson','The area of the test'],['GET','/handoffs/{id}/files/tests_to_repeat.parquet','The tests to repeat'],['GET','/handoffs/{id}','Processing state of its CDRs (dataset_id: planned)']],
- sends:[['POST','/handoffs/{id}/claim','Accepted, with its planned date'],['PUT','/handoffs/{id}/files/cdrs.zip','Its CDRs, resumable (also logs.zip, summary.json)'],['POST','/handoffs/{id}/outcome','verdict completed, with its conclusion']],
+ sends:[['POST','/handoffs/{id}/claim','Accepted, with its planned date'],['PUT','/handoffs/{id}/files/cdrs.zip','Its CDRs, resumable, straight to the node (also logs.zip, summary.json)'],['POST','/handoffs/{id}/outcome','verdict completed, with its conclusion']],
  hookEvents:'handoff.created, handoff.updated, handoff.cancelled',
  fields:[['area.geojson','Polygon of the area, its Region and Cluster'],['tests_to_repeat.parquet','JOIN_ID, service, operator code, route and time of the original test'],['results (it uploads)','CDRs in the format of the benchmarking provider, optional logs, summary of what was run and its conclusion']],
  qs:['The format of its CDRs: the benchmarking provider\'s or its own.','Whether it uploads logs with the CDRs.']},
 spectre:{name:'SPECTRE',role:'RAN drive-test slot-level analysis',c:'var(--purple)',
- lead:'SPECTRE gets its cases from ATAS through their own interface, not from DT Analyzer. It uses DT Analyzer only to sign its users in, like every tool. Optionally it can report to DT Analyzer so the case keeps one chain from the NQ call to Golden Cluster or AURA.',
- reads:[['GET','/oauth/userinfo','Who the user is and their SPECTRE role (sign-in only)']],
- sends:[['POST','/handoffs/{id}/outcome','Optional: its RCA or an inconclusive verdict, if ATAS forwards the case through DT Analyzer'],['POST','/handoffs','Optional: ask AURA for an ad hoc test (kind adhoc_test, tool aura)']],
- exposes:[['LINK','GET /callback','OIDC redirect URI: where DT Analyzer returns the signed-in user'],['HOOK','POST /hooks/dta','Only if it joins the hand-offs: receives handoff.created']],
- fields:[['From ATAS (own interface)','The slot-level RAN data of the cases ATAS hands to it: not part of this API'],['ID token claims','sub, preferred_username, name, email, workspaces, tools.spectre (its role)']],
- qs:['Whether ATAS → SPECTRE stays a direct interface or also goes through DT Analyzer, as GenBox → ETNA does.','How SPECTRE asks AURA for a test today: its own interface, or a hand-off for AURA through DT Analyzer.','Whether SPECTRE posts its RAN RCA to DT Analyzer so the chain closes there.']},
-dta:{name:'DT Analyzer',role:'Identity provider and hub',c:'var(--blue2)',
- lead:'DT Analyzer exposes the four APIs, sends the webhooks and keeps every chain. In the tool it adds “Send to GenBox / ETNA / ATAS”, the chain beside each NQ call and Tool access per user.',
- reads:[['HOOK','/hooks/dta (each tool)','Webhooks it sends: handoff.created, handoff.updated, handoff.cancelled'],['LINK','/cases/{handoff_id} (each tool)','Deep links it shows as “Open in …”']],
-  exposes:[['GET','/oauth/authorize · /oauth/token · /oauth/jwks · /oauth/userinfo · /oauth/logout','Identity (OIDC)'],['GET','/handoffs · POST /handoffs · /handoffs/{id} · …/claim · …/outcome · …/files/{name}','Hand-offs (ad hoc tests for AURA included)'],['GET','/catalog','Catalog'],['GET','/events?after=','Events, the polling fallback of the webhooks']],
- fields:[['ID token claims','sub, preferred_username, name, email, dta_role, workspace_groups, workspaces, tools (role in each tool)'],['Hand-off envelope','schema, id, chain_id, parent_id, tool, problem_type, description, scope (workspace, campaign, NR Mode, operator, Region, period), tests count, files (name, direction, rows, sha256, url) and expires_at, outcome']],
- qs:['Golden Cluster: whether the tools post their RCA here so the chain closes in DT Analyzer.','Which network each tool runs in, so webhooks can reach it.']}};
+ lead:'SPECTRE gets its cases from ATAS through their own interface, directly inside the deployment. It uses the portal only to sign its users in, like every tool, and checks the same tokens if ATAS calls it with one. Optionally it can report to the node so the case keeps one chain from the NQ call to Golden Cluster or AURA.',
+ reads:[['GET','/oauth/userinfo','Who the user is and their SPECTRE role (sign-in only, on the portal)']],
+ sends:[['POST','/handoffs/{id}/outcome','Optional: its RCA or an inconclusive verdict, if ATAS forwards the case through the node'],['POST','/handoffs','Optional: ask AURA for an ad hoc test (kind adhoc_test, tool aura)']],
+ exposes:[['LINK','GET /callback','OIDC redirect URI: where the portal returns the signed-in user'],['HOOK','POST /hooks/dta','Only if it joins the hand-offs: receives handoff.created']],
+ fields:[['From ATAS (own interface)','The slot-level RAN data of the cases ATAS hands to it, inside the deployment: not part of this API'],['ID token claims','sub, preferred_username, name, email, workspaces, tools.spectre (its role)']],
+ qs:['Whether ATAS → SPECTRE stays a direct interface or also goes through the node, as GenBox → ETNA does.','How SPECTRE asks AURA for a test today: its own interface, or a hand-off for AURA through the node.','Whether SPECTRE posts its RAN RCA to the node so the chain closes there.']},
+dta:{name:'DT Analyzer',role:'Portal (identity, registry) and one node per deployment',c:'var(--blue2)',
+ lead:'The portal signs users in, issues the tokens and keeps the registry and the audit. The node of each deployment exposes the Integration API, sends the webhooks and keeps every chain of its workspaces. In the tool it adds “Send to GenBox / ETNA / ATAS”, the chain beside each NQ call and Tool access per user.',
+ reads:[['HOOK','/hooks/dta (each tool)','Webhooks the node sends: handoff.created, handoff.updated, handoff.cancelled'],['LINK','/cases/{handoff_id} (each tool)','Deep links it shows as “Open in …”']],
+  exposes:[['GET','/oauth/authorize · /oauth/token · /oauth/jwks · /oauth/userinfo · /oauth/logout','Identity (OIDC), on the portal'],['GET','/api/v1/registry/workspaces/{name}','Registry, on the portal: the node of a workspace and the tools of its deployment'],['GET','/handoffs · POST /handoffs · /handoffs/{id} · …/claim · …/outcome · …/files/{name}','Hand-offs, on the node (ad hoc tests for AURA included)'],['GET','/catalog · /events?after=','Catalog and events, on the node']],
+ fields:[['Token claims','iss (portal), aud (node or tool called), sub, tool, scope, workspaces, tools (role in each tool)'],['Hand-off envelope','schema, id, chain_id, parent_id, tool, problem_type, description, scope (workspace, campaign, NR Mode, operator, Region, period), files (name, direction, rows, sha256, url on the node), case_url, expires_at, outcome']],
+ qs:['Golden Cluster: whether the tools post their RCA so the chain closes in DT Analyzer.','Which network each tool runs in inside its deployment (same VPC, peering), so node and tool reach each other.']}};
 for(const k of ['genbox','etna','atas','aura'])T[k].exposes=HOOKS.map(([m,p,w])=>[m,p,p.includes('hooks')?w+': '+T[k].hookEvents:w]);
 const ORDER=['genbox','etna','atas','spectre','aura','dta'];
 let sel='all';
 
 const svg=document.getElementById('svg');
-const API=[['identity','Identity (OIDC)',['/oauth/authorize','/oauth/token','/oauth/jwks · /userinfo']],['handoffs','Hand-offs',['GET · POST /handoffs','GET /handoffs/{id}','POST …/claim · …/outcome','GET · PUT …/files/{name}']],['catalog','Catalog',['GET /catalog']],['hooks','Webhooks (outgoing)',['POST {tool}/hooks/dta']],['events','Events (polling)',['GET /events?after=']]];
+const API=[['identity','Identity (portal)',['/oauth/authorize','/oauth/token','/oauth/jwks · /userinfo']],['handoffs','Hand-offs',['GET · POST /handoffs','GET /handoffs/{id}','POST …/claim · …/outcome','GET · PUT …/files/{name}']],['catalog','Catalog',['GET /catalog']],['hooks','Webhooks (outgoing)',['POST {tool}/hooks/dta']],['events','Events (polling)',['GET /events?after=']]];
 const BASE=['dta','users','l_users'];
 const TOOLSET={genbox:['genbox','l_genbox_call','l_genbox_hook','b_identity','b_handoffs','b_catalog','b_hooks','f_genbox_etna','f_genbox_gc'],etna:['etna','l_etna_call','l_etna_hook','b_identity','b_handoffs','b_catalog','b_hooks','f_genbox_etna','f_etna_atas','f_etna_aura'],atas:['atas','l_atas_call','l_atas_hook','b_identity','b_handoffs','b_catalog','b_hooks','f_etna_atas','f_atas_spectre','f_atas_gc'],spectre:['spectre','atas','b_identity','f_atas_spectre','f_spectre_gc','f_spectre_aura','gc','aura'],aura:['aura','l_aura_call','l_aura_hook','b_identity','b_handoffs','b_hooks','f_etna_aura','f_spectre_aura','f_gc_aura']};
 let step=0;
@@ -319,12 +433,10 @@ for(const[id,,lines]of API){const h=40+lines.length*lh;blocks[id]=[y,y+h];y+=h+1
 let s='<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="context-stroke"/></marker></defs>';
 const g=(id,inner)=>`<g opacity="${on(id)?1:.13}">${inner}</g>`;
 const path=(id,pts,c,{dash='',w=2.2,start=false,end=true}={})=>{const ww=hot(id)?w+1.8:w;s+=g(id,`<path d="M${pts.map(p=>p.join(',')).join(' L')}" stroke="${c}" stroke-width="${ww}" fill="none" ${dash?`stroke-dasharray="${dash}"`:''} ${end?'marker-end="url(#a)"':''} ${start?'marker-start="url(#a)"':''}/>`)};
-const label=(id,x,y,t,{anchor='middle',c='var(--ink)',mono=true,size=12}={})=>{s+=g(id,`<text x="${x}" y="${y}" text-anchor="${anchor}" font-size="${size}" ${mono?'font-family="JetBrains Mono,monospace"':''} fill="${c}" font-weight="${hot(id)?700:400}">${esc(t)}</text>`)};
-// DT Analyzer and its APIs
-s+=g('dta',`<rect x="${dx0}" y="${dy0}" width="${dx1-dx0}" height="${dy1-dy0}" rx="16" fill="var(--bg)" stroke="var(--blue2)" stroke-width="${hot('dta')?4:2.5}"/><text x="${dx0+18}" y="${dy0+32}" font-size="19" font-weight="700" fill="var(--ink)">DT Analyzer</text><text x="${dx0+18}" y="${dy0+50}" font-size="13" fill="var(--mute)">identity provider + hub · /api/v1/integration</text>`);
-for(const[id,t,lines]of API){const[a,b]=blocks[id];const bid='b_'+id,out=id==='hooks';
-s+=g(bid,`<rect x="${dx0+14}" y="${a}" width="${dx1-dx0-28}" height="${b-a}" rx="10" fill="${hot(bid)?'var(--blue2)':out?'var(--bg)':'var(--soft)'}" stroke="var(--blue2)" stroke-width="1.2" ${out?'stroke-dasharray="6 4"':''}/><text x="${dx0+28}" y="${a+21}" font-size="15" font-weight="700" fill="${hot(bid)?'#fff':'var(--blue)'}">${esc(t)}</text>`+lines.map((l,i)=>`<text x="${dx0+28}" y="${a+40+i*lh}" font-size="12.5" font-family="JetBrains Mono,monospace" fill="${hot(bid)?'#fff':'var(--ink)'}">${esc(l)}</text>`).join(''))}
-// boxes
+const label=(id,x,y,t,{anchor='middle',c='var(--ink)',mono=true,size=12}={})=>{s+=g(id,`<text x="${x}" y="${y}" text-anchor="${anchor}" font-size="${size}" ${mono?'font-family="JetBrains Mono,monospace"':''} fill="${c}" font-weight="${hot(id)?700:400}" style="paint-order:stroke;stroke:var(--panel);stroke-width:4px">${esc(t)}</text>`)};
+s+=g('dta',`<rect x="${dx0}" y="${dy0}" width="${dx1-dx0}" height="${dy1-dy0}" rx="16" fill="var(--bg)" stroke="var(--blue2)" stroke-width="${hot('dta')?4:2.5}"/><text x="${dx0+18}" y="${dy0+32}" font-size="19" font-weight="700" fill="var(--ink)">DT Analyzer node</text><text x="${dx0+18}" y="${dy0+50}" font-size="13" fill="var(--mute)">of the deployment · /api/v1/integration</text>`);
+for(const[id,t,lines]of API){const[a,b]=blocks[id];const bid='b_'+id,out=id==='hooks',portal=id==='identity';
+s+=g(bid,`<rect x="${dx0+14}" y="${a}" width="${dx1-dx0-28}" height="${b-a}" rx="10" fill="${hot(bid)?'var(--blue2)':out||portal?'var(--bg)':'var(--soft)'}" stroke="${portal?'var(--ctl)':'var(--blue2)'}" stroke-width="1.2" ${out||portal?'stroke-dasharray="6 4"':''}/><text x="${dx0+28}" y="${a+21}" font-size="15" font-weight="700" fill="${hot(bid)?'#fff':portal?'var(--ctl)':'var(--blue)'}">${esc(t)}</text>`+lines.map((l,i)=>`<text x="${dx0+28}" y="${a+40+i*lh}" font-size="12.5" font-family="JetBrains Mono,monospace" fill="${hot(bid)?'#fff':'var(--ink)'}">${esc(l)}</text>`).join(''))}
 const box=(id,x0,x1,[a,b],title,sub,c,extra=[],dash=false)=>{s+=g(id,`<rect x="${x0}" y="${a}" width="${x1-x0}" height="${b-a}" rx="12" fill="var(--bg)" stroke="${c}" stroke-width="${hot(id)||sel===id?3.5:2}" ${dash?'stroke-dasharray="6 4"':''}/><rect x="${x0+10}" y="${a}" width="${x1-x0-20}" height="5" fill="${c}"/><text x="${x0+12}" y="${a+27}" font-size="17" font-weight="700" fill="var(--ink)">${esc(title)}</text><text x="${x0+12}" y="${a+45}" font-size="13" fill="var(--mute)">${esc(sub)}</text>`+extra.map((l,i)=>`<text x="${x0+12}" y="${a+67+i*16}" font-size="11.5" font-family="JetBrains Mono,monospace" fill="var(--mute)">${esc(l)}</text>`).join(''))};
 const ex=['exposes /callback','/hooks/dta · /cases/{id}'];
 box('genbox',tx0,tx1,R.genbox,'GenBox','Non-qualifier KPIs',T.genbox.c,ex);
@@ -333,19 +445,15 @@ box('atas',tx0,tx1,R.atas,'ATAS','Differentiator KPIs',T.atas.c,ex);
 box('spectre',tx0,tx1,R.spectre,'SPECTRE','RAN slot-level analysis','var(--purple)',['sign-in only (OIDC)','data from ATAS'],true);
 box('gc',fx0,fx1,R.gc,'Golden Cluster','RAN solutions','var(--gc)',['outside this API'],true);
 box('aura',fx0,fx1,R.aura,'AURA','Ad hoc drive tests',T.aura.c,['exposes /callback','/hooks/dta','/tests/{id}']);
-box('users',lx0,lx1,[60,150],'Users','sign in once','var(--users)',['for every tool']);
-// sign-in
+box('users',lx0,lx1,[60,150],'Users','sign in once','var(--users)',['on the portal']);
 const uy=100;path('l_users',[[lx1+2,uy],[dx0-2,uy]],'var(--users)',{start:true,w:2});
-// API calls of GenBox, ETNA, ATAS
 for(const k of ['genbox','etna','atas']){const[a,b]=R[k],c=T[k].c,mx=(dx1+tx0)/2;
  path('l_'+k+'_call',[[tx0-2,a+42],[dx1+2,a+42]],c);label('l_'+k+'_call',mx,a+18,'GET inputs');label('l_'+k+'_call',mx,a+33,'POST outcome');
  path('l_'+k+'_hook',[[dx1+2,b-26],[tx0-2,b-26]],c,{dash:'7 5'});label('l_'+k+'_hook',mx,b-33,'webhook')}
-// AURA: under everything into the bottom of DT Analyzer
 const ax=(fx0+fx1)/2,gx1=dx1-50,gx2=dx1-90;
 path('l_aura_call',[[ax+20,R.aura[1]+2],[ax+20,H-40],[gx1,H-40],[gx1,dy1+2]],T.aura.c);
 path('l_aura_hook',[[gx2,dy1+2],[gx2,H-20],[ax-20,H-20],[ax-20,R.aura[1]+2]],T.aura.c,{dash:'7 5'});
 label('l_aura_call',(tx0+tx1)/2,H-46,'GET hand-offs · POST claim · PUT files');label('l_aura_hook',(tx0+tx1)/2,H-26,'webhook handoff.created');
-// pipeline flows between the tools (logical)
 const fx=tx0+34,P='var(--purple)';
 path('f_genbox_etna',[[fx,R.genbox[1]+2],[fx,R.etna[0]-2]],P,{dash:'5 4',w:2});label('f_genbox_etna',fx+10,(R.genbox[1]+R.etna[0])/2+4,'suspected E2E',{anchor:'start',mono:false,c:'var(--purple)'});
 path('f_etna_atas',[[fx,R.etna[1]+2],[fx,R.atas[0]-2]],P,{dash:'5 4',w:2,start:true});label('f_etna_atas',fx+10,(R.etna[1]+R.atas[0])/2+4,'RAN ↔ E2E investigation',{anchor:'start',mono:false,c:'var(--purple)'});
@@ -354,45 +462,45 @@ const TL='var(--genbox)',RD='var(--red)';
 path('f_genbox_gc',[[tx1+2,95],[fx0-2,95]],TL,{dash:'2 5',w:2});label('f_genbox_gc',(tx1+fx0)/2,86,'RAN RCA',{mono:false,c:'var(--genbox)'});
 path('f_atas_gc',[[tx1+2,445],[bT,445],[bT,97]],TL,{dash:'2 5',w:2,end:false});
 path('f_spectre_gc',[[tx1+2,580],[bT,580],[bT,445]],TL,{dash:'2 5',w:2,end:false});
-path('f_etna_aura',[[tx1+2,290],[bR,290],[bR,485],[fx0-2,485]],RD,{dash:'5 4',w:2});label('f_etna_aura',bR+6,300,'done',{anchor:'start',mono:false,c:'var(--red)',size:11});
+path('f_etna_aura',[[tx1+2,290],[bR,290],[bR,485],[fx0-2,485]],RD,{dash:'5 4',w:2});label('f_etna_aura',bR+6,300,'inconclusive',{anchor:'start',mono:false,c:'var(--red)',size:11});
 path('f_spectre_aura',[[tx1+2,625],[bR,625],[bR,487]],RD,{dash:'5 4',w:2,end:false});
 path('f_gc_aura',[[ax,R.gc[1]+2],[ax,R.aura[0]-2]],RD,{dash:'5 4',w:2});label('f_gc_aura',ax+8,(R.gc[1]+R.aura[0])/2,'not solved',{anchor:'start',mono:false,c:'var(--red)'});
 svg.innerHTML=s}
 const ro=new ResizeObserver(draw);ro.observe(svg);
 
 function stackmap(){const card=(k,title,c,lines)=>`<div class="card" style="opacity:${sel==='all'||sel===k||sel==='dta'?1:.35};border-color:${sel===k?c:'var(--line)'}"><h3><i style="background:${c}"></i>${esc(title)}</h3><ul>${lines.map(l=>`<li>${l}</li>`).join('')}</ul></div>`;
-let h=card('dta','DT Analyzer: identity provider + hub','var(--blue2)',API.map(([,t,l])=>`<b>${esc(t)}</b>: <span class="mono">${esc(l.join(' · '))}</span>`));
-for(const k of ['genbox','etna','atas','aura'])h+=card(k,T[k].name+' · '+T[k].role,T[k].c,[`<b>Calls</b> ${esc(k==='aura'?'GET hand-offs, POST claim, PUT files':'GET hand-offs and files, POST claim and outcome')}`,`<b>Receives</b> webhook ${esc(T[k].hookEvents)}`,`<b>Exposes</b> <span class="mono">/callback · /hooks/dta · /cases/{id}</span>`]);
-h+=card('spectre','SPECTRE · RAN slot-level analysis','var(--purple)',['<b>Calls</b> sign-in only (Identity API)','<b>Receives</b> its cases from ATAS (own interface)','<b>Exposes</b> <span class="mono">/callback</span>']);
+let h=card('dta','DT Analyzer node of the deployment (identity on the portal)','var(--blue2)',API.map(([,t,l])=>`<b>${esc(t)}</b>: <span class="mono">${esc(l.join(' · '))}</span>`));
+for(const k of ['genbox','etna','atas','aura'])h+=card(k,T[k].name+' · '+T[k].role,T[k].c,[`<b>Calls the node</b> ${esc(k==='aura'?'GET hand-offs, POST claim, PUT files':'GET hand-offs and files, POST claim and outcome')}`,`<b>Receives</b> webhook ${esc(T[k].hookEvents)}`,`<b>Exposes</b> <span class="mono">/callback · /hooks/dta · /cases/{id}</span>`]);
+h+=card('spectre','SPECTRE · RAN slot-level analysis','var(--purple)',['<b>Calls</b> sign-in only (portal)','<b>Receives</b> its cases from ATAS (own interface, in the deployment)','<b>Exposes</b> <span class="mono">/callback</span>']);
 h+=card('gc','Golden Cluster · outside this API','var(--gc)',['Receives RAN RCA and actions from the tools through their own interface']);
 document.getElementById('stackmap').innerHTML=h}
 
 const epl=a=>a.map(([m,p])=>`<li><span class="mono">${m&&m!=='—'?esc(m)+' ':''}${esc(p)}</span></li>`).join('');
-function matrix(){document.getElementById('mrows').innerHTML=ORDER.map(k=>{const t=T[k];return `<tr class="${sel===k?'sel':''}"><td data-l="Tool"><span class="tn"><i style="background:${t.c}"></i>${esc(t.name)}</span><span class="note">${esc(t.role)}</span></td><td data-l="Reads from DT Analyzer"><ul>${k==='dta'?'<li>Nothing: it is the source</li>':epl(t.reads)}</ul></td><td data-l="Sends to DT Analyzer"><ul>${k==='dta'?'<li>Webhooks to the tools</li>':epl(t.sends)}</ul></td><td data-l="Exposes"><ul>${epl(t.exposes)}</ul></td></tr>`}).join('')}
+function matrix(){document.getElementById('mrows').innerHTML=ORDER.map(k=>{const t=T[k];return `<tr class="${sel===k?'sel':''}"><td data-l="Tool"><span class="tn"><i style="background:${t.c}"></i>${esc(t.name)}</span><span class="note">${esc(t.role)}</span></td><td data-l="Reads from DT Analyzer"><ul>${k==='dta'?'<li>Nothing: it is the source</li>':epl(t.reads)}</ul></td><td data-l="Sends to DT Analyzer"><ul>${k==='dta'?'<li>Webhooks to the tools (node); status and audit to the portal</li>':epl(t.sends)}</ul></td><td data-l="Exposes"><ul>${epl(t.exposes)}</ul></td></tr>`}).join('')}
 const epItem=([m,p,w])=>`<span class="ep">${m?`<span class="m ${m}">${m}</span>`:''}<span class="p">${esc(p)}</span><span class="w">${esc(w)}</span></span>`;
 function sheet(){const k=sel==='all'?'genbox':sel;const t=T[k];
 document.getElementById('sheetTitle').textContent=sel==='all'?'Sheet of a tool: GenBox (choose yours above)':'Sheet for the owner of '+t.name;
 document.getElementById('sheetLead').textContent=t.lead;
 const col=(title,note,items)=>`<div class="col"><h3>${esc(title)}</h3><div class="note">${esc(note)}</div>${items.map(epItem).join('')}</div>`;
 document.getElementById('sheetCols').innerHTML=k==='dta'
- ?col('Exposes: its APIs','What every tool calls',t.exposes)+col('Calls on the tools','Webhooks and links',t.reads)+col('Receives','Through its own APIs',[['','Outcomes of GenBox, ETNA, ATAS','Kept on the chain beside the NQ call'],['','Results of AURA','Processed as an Ad hoc campaign']])
- :col('1 · Read from DT Analyzer','Calls you make to get your inputs',t.reads)+col('2 · Send to DT Analyzer','Calls you make to report back',t.sends)+col('3 · Expose','What you offer DT Analyzer and your users',t.exposes);
+ ?col('Exposes: its APIs','Portal (identity, registry) and node (the rest)',t.exposes)+col('Calls on the tools','Webhooks and links, from the node',t.reads)+col('Receives','On the node, through its own APIs',[['','Outcomes of GenBox, ETNA, ATAS','Kept on the chain beside the NQ call'],['','Results of AURA','Processed as an Ad hoc campaign (planned)']])
+ :col('1 · Read from DT Analyzer','Calls you make to the node of your deployment',t.reads)+col('2 · Send to DT Analyzer','Calls you make to report back, to the same node',t.sends)+col('3 · Expose','What you offer DT Analyzer and your users',t.exposes);
 document.getElementById('sheetFields').innerHTML=`<h3>${k==='dta'?'Shared formats':'The data you read'}</h3>${k==='dta'?'':'<p class="note">Proposed files, to agree with the owner: they are not produced yet and come with “Send to '+esc(t.name)+'”.'+(k==='aura'?' Today an adhoc_test hand-off lists request.json (its request_adhoc); area.geojson and tests_to_repeat.parquet replace it once agreed.':'')+'</p>'}<div class="scroll"><table class="t stack"><thead><tr><th>File</th><th>Fields</th></tr></thead><tbody>${t.fields.map(([f,d])=>`<tr><td data-l="File"><code>${esc(f)}</code></td><td data-l="Fields">${esc(d)}</td></tr>`).join('')}</tbody></table></div>`;
 document.getElementById('sheetQs').innerHTML=`<h3 style="margin-top:18px">To agree with ${k==='dta'?'every owner':'the owner of '+esc(t.name)}</h3><ul class="qs">${t.qs.map(q=>`<li>${esc(q)}</li>`).join('')}</ul>`}
 
-function pick(k){sel=k;step=0;if(typeof showStep==='function')document.querySelectorAll('#steps button[data-s]').forEach(b=>b.setAttribute('aria-current',b.dataset.s==='0'));document.querySelectorAll('.picker button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.t===k));draw();stackmap();matrix();sheet()}
+function pick(k){sel=k;step=0;document.querySelectorAll('#steps button[data-s]').forEach(b=>b.setAttribute('aria-current',b.dataset.s==='0'));document.querySelectorAll('.picker button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.t===k));draw();stackmap();matrix();sheet()}
 document.querySelector('.picker').addEventListener('click',e=>{const b=e.target.closest('button');if(b)pick(b.dataset.t)});
 
-const H1='ho_7Q3K',H2='ho_7Q9M',H3='ho_7R2B',AD='ho_7S1A';
+const H1='ho_7Q3K',H2='ho_7Q9M',H3='ho_7R2B',AD='ho_7S1A',NODE='https://dta.uk-vf.example',PORTAL='https://portal.example';
 const STEPS=[
-{who:'User · GenBox',title:'The analyst signs in to GenBox with DT Analyzer',on:['users','l_users','b_identity','dta','genbox'],text:'GenBox sends the browser to DT Analyzer\'s Identity API; the analyst is already signed in there, so the browser returns to GenBox /callback with a code that GenBox exchanges for the tokens.',code:[['302','GET /oauth/authorize?client_id=genbox&response_type=code&scope=openid profile dta.tools&code_challenge=…'],['302','→ https://genbox…/callback?code=…'],['POST','POST /oauth/token  grant_type=authorization_code&code=…&code_verifier=…\n→ { "id_token": "eyJ…", "access_token": "eyJ…" }']],board:[]},
-{who:'DT Analyzer',title:'“Send to GenBox” on NQ calls: DT Analyzer notifies GenBox',on:['dta','b_hooks','l_genbox_hook','genbox'],text:'DT Analyzer writes the files, opens hand-off '+H1+' and calls GenBox\'s webhook. Nothing travels yet but the identifier.',code:[['HOOK','POST https://genbox…/hooks/dta   X-DTA-Signature: sha256=…\n{ "event": "handoff.created", "handoff_id": "'+H1+'", "chain_id": "ch_2F8D" }']],board:[[H1,'GenBox','non_qualifier','ready','']]},
-{who:'GenBox',title:'GenBox reads the hand-off and its data',on:['genbox','l_genbox_call','b_handoffs','dta'],text:'GenBox calls the Hand-offs API: the envelope, then the Parquet files behind their signed links, then claims it.',code:[['GET','GET /handoffs/'+H1],['GET','GET /handoffs/'+H1+'/files/nq_calls.parquet  → 412 rows'],['POST','POST /handoffs/'+H1+'/claim  { "analyst": "EUSER02" }']],board:[[H1,'GenBox','non_qualifier','claimed','']]},
-{who:'GenBox → DT Analyzer → ETNA',title:'GenBox suspects an E2E problem: the case goes to ETNA through DT Analyzer',on:['genbox','l_genbox_call','b_handoffs','b_hooks','l_etna_hook','etna','f_genbox_etna','dta'],text:'GenBox posts a forward outcome. DT Analyzer opens child hand-off '+H2+' for ETNA, with the TMA fields of those tests, and calls ETNA\'s webhook. GenBox never calls ETNA itself.',code:[['POST','POST /handoffs/'+H1+'/outcome\n{ "verdict": "forward", "forward_to": "etna", "problem_type": "suspected_e2e" }\n→ { "child_id": "'+H2+'" }'],['HOOK','POST https://etna…/hooks/dta  { "event": "handoff.created", "handoff_id": "'+H2+'" }']],board:[[H1,'GenBox','non_qualifier','done','forward → ETNA'],[H2,'ETNA','suspected_e2e','ready','']]},
-{who:'ETNA',title:'ETNA reads its hand-off and claims it',on:['etna','l_etna_call','b_handoffs','dta'],text:'Same calls as GenBox, on its own hand-off: the tests and their TMA fields.',code:[['GET','GET /handoffs/'+H2],['GET','GET /handoffs/'+H2+'/files/tma_fields.parquet'],['POST','POST /handoffs/'+H2+'/claim']],board:[[H1,'GenBox','non_qualifier','done','forward → ETNA'],[H2,'ETNA','suspected_e2e','claimed','']]},
-{who:'ETNA → DT Analyzer → AURA',title:'ETNA is inconclusive: DT Analyzer opens a hand-off for AURA',on:['etna','l_etna_call','b_handoffs','b_hooks','l_aura_hook','aura','f_etna_aura','dta'],text:'The inconclusive outcome carries request_adhoc. DT Analyzer opens child hand-off '+AD+' of kind adhoc_test for AURA and calls AURA\'s webhook: the ad hoc test is just another hand-off.',code:[['POST','POST /handoffs/'+H2+'/outcome   Idempotency-Key: …\n{ "verdict": "inconclusive", "reason": "insufficient_benchmark_logs",\n  "request_adhoc": { "services": ["Data"], "area_file": "area.geojson", "repeat_tests": 37 } }\n→ { "status": "done", "child_id": "'+AD+'" }'],['HOOK','POST https://aura…/hooks/dta  { "event": "handoff.created", "id": "'+AD+'", "tool": "aura" }']],board:[[H1,'GenBox','non_qualifier','done','forward → ETNA'],[H2,'ETNA','suspected_e2e','done','inconclusive → AURA'],[AD,'AURA','adhoc_test','ready','']]},
-{who:'AURA',title:'AURA runs the test and uploads its CDRs to its hand-off',on:['aura','l_aura_call','b_handoffs','dta'],text:'AURA reads its hand-off and files, claims it, drives the test and uploads the CDRs as a file of the same hand-off (resumable). AURA closes with verdict completed. Planned: the node of the workspace processes the CDRs as campaign “Ad hoc '+AD+'”.',code:[['GET','GET /handoffs/'+AD+'  and …/files/area.geojson, …/files/tests_to_repeat.parquet'],['POST','POST /handoffs/'+AD+'/claim  { "planned_for": "2026-12-15" }'],['PUT','PUT /handoffs/'+AD+'/files/cdrs.zip   Upload-Offset: 0  Upload-Length: 734003200\n→ { "complete": true }   (processing as an Ad hoc campaign, with its dataset_id: planned)'],['POST','POST /handoffs/'+AD+'/outcome  { "verdict": "completed", "summary": "37 tests repeated" }']],board:[[H1,'GenBox','non_qualifier','done','forward → ETNA'],[H2,'ETNA','suspected_e2e','done','inconclusive → AURA'],[AD,'AURA','adhoc_test','done','completed: campaign Ad hoc '+AD]]},
-{who:'ATAS · another case',title:'ATAS defines a RAN RCA: Golden Cluster through its own interface',on:['atas','l_atas_hook','l_atas_call','b_hooks','b_handoffs','f_atas_gc','gc','dta'],text:'A Scoring GAP sent to ATAS (webhook, then the same reads) ends with a RAN root cause. ATAS hands it to Golden Cluster as today and posts the outcome, so the case closes in DT Analyzer too.',code:[['HOOK','POST https://atas…/hooks/dta  { "event": "handoff.created", "handoff_id": "'+H3+'" }'],['POST','POST /handoffs/'+H3+'/outcome\n{ "verdict": "rca_defined", "root_cause": { "domain": "RAN", "category": "Coverage" },\n  "golden_cluster_ref": "GC-2026-118" }']],board:[[H3,'ATAS','differentiator_ran','done','RAN RCA → Golden Cluster GC-2026-118']]}];
+{who:'User · GenBox',title:'The analyst signs in to GenBox on the portal',on:['users','l_users','b_identity','dta','genbox'],text:'GenBox sends the browser to the portal; the analyst is already signed in there, so the browser returns to GenBox /callback with a code that GenBox exchanges for the tokens. GenBox checks them with the portal\'s cached keys; the only data here is who the user is and their workspaces.',code:[['302','GET '+PORTAL+'/oauth/authorize?client_id=genbox-uk-vf&response_type=code&scope=openid profile&code_challenge=…'],['302','→ https://genbox.uk-vf…/callback?code=…'],['POST','POST '+PORTAL+'/oauth/token  grant_type=authorization_code&code=…&code_verifier=…&resource='+NODE+'\n→ { "id_token": "eyJ…", "access_token": "eyJ… (aud: node UK-VF, workspaces: [UK])" }']],board:[]},
+{who:'DT Analyzer node',title:'“Send to GenBox” on NQ calls: the node notifies GenBox',on:['dta','b_hooks','l_genbox_hook','genbox'],text:'The node of UK-VF writes the files, opens hand-off '+H1+' and calls GenBox\'s webhook, inside the deployment. It sends only the identifier, and a light status to the portal.',code:[['HOOK','POST https://genbox.uk-vf…/hooks/dta   X-DTA-Signature: sha256=…\n{ "event": "handoff.created", "id": "'+H1+'", "chain_id": "ch_2F8D" }']],board:[[H1,'GenBox','non_qualifier','ready','']]},
+{who:'GenBox',title:'GenBox reads the hand-off and its data from the node',on:['genbox','l_genbox_call','b_handoffs','dta'],text:'GenBox calls the Hand-offs API of the node of its deployment: the envelope, then the Parquet files behind links signed by the node, then claims it. Nothing goes through the portal.',code:[['GET','GET '+NODE+'/api/v1/integration/handoffs/'+H1],['GET','GET …/handoffs/'+H1+'/files/nq_calls.parquet\n→ 302 '+NODE+'/api/v1/integration/files/tk_…  (412 rows)'],['POST','POST …/handoffs/'+H1+'/claim  { "analyst": "EUSER02" }']],board:[[H1,'GenBox','non_qualifier','claimed','']]},
+{who:'GenBox → node → ETNA',title:'GenBox suspects an E2E problem: the case goes to ETNA through the node',on:['genbox','l_genbox_call','b_handoffs','b_hooks','l_etna_hook','etna','f_genbox_etna','dta'],text:'GenBox posts a forward outcome. The node opens child hand-off '+H2+' for ETNA, with the TMA fields of those tests, and calls ETNA\'s webhook. GenBox never calls ETNA itself, and the data stays in UK-VF.',code:[['POST','POST '+NODE+'/api/v1/integration/handoffs/'+H1+'/outcome\n{ "verdict": "forward", "forward_to": "etna", "problem_type": "suspected_e2e" }\n→ { "child_id": "'+H2+'" }'],['HOOK','POST https://etna.uk-vf…/hooks/dta  { "event": "handoff.created", "id": "'+H2+'" }']],board:[[H1,'GenBox','non_qualifier','done','forward → ETNA'],[H2,'ETNA','suspected_e2e','ready','']]},
+{who:'ETNA',title:'ETNA reads its hand-off and claims it',on:['etna','l_etna_call','b_handoffs','dta'],text:'Same calls as GenBox, on its own hand-off and the same node: the tests and their TMA fields.',code:[['GET','GET '+NODE+'/api/v1/integration/handoffs/'+H2],['GET','GET …/handoffs/'+H2+'/files/tma_fields.parquet'],['POST','POST …/handoffs/'+H2+'/claim']],board:[[H1,'GenBox','non_qualifier','done','forward → ETNA'],[H2,'ETNA','suspected_e2e','claimed','']]},
+{who:'ETNA → node → AURA',title:'ETNA is inconclusive: the node opens a hand-off for AURA',on:['etna','l_etna_call','b_handoffs','b_hooks','l_aura_hook','aura','f_etna_aura','dta'],text:'The inconclusive outcome carries request_adhoc. The node opens child hand-off '+AD+' of kind adhoc_test for AURA and calls AURA\'s webhook: the ad hoc test is just another hand-off.',code:[['POST','POST '+NODE+'/api/v1/integration/handoffs/'+H2+'/outcome   Idempotency-Key: …\n{ "verdict": "inconclusive", "reason": "insufficient_benchmark_logs",\n  "request_adhoc": { "services": ["Data"], "area_file": "area.geojson", "repeat_tests": 37 } }\n→ { "status": "done", "child_id": "'+AD+'" }'],['HOOK','POST https://aura.uk-vf…/hooks/dta  { "event": "handoff.created", "id": "'+AD+'", "tool": "aura" }']],board:[[H1,'GenBox','non_qualifier','done','forward → ETNA'],[H2,'ETNA','suspected_e2e','done','inconclusive → AURA'],[AD,'AURA','adhoc_test','ready','']]},
+{who:'AURA',title:'AURA runs the test and uploads its CDRs straight to the node',on:['aura','l_aura_call','b_handoffs','dta'],text:'AURA reads its hand-off and files, claims it, drives the test and uploads the CDRs as a file of the same hand-off (resumable), directly to the node of UK-VF. AURA closes with verdict completed. Planned: the node processes the CDRs as campaign “Ad hoc '+AD+'”.',code:[['GET','GET '+NODE+'/api/v1/integration/handoffs/'+AD+'  and …/files/area.geojson, …/files/tests_to_repeat.parquet'],['POST','POST …/handoffs/'+AD+'/claim  { "planned_for": "2026-12-15" }'],['PUT','PUT …/handoffs/'+AD+'/files/cdrs.zip   Upload-Offset: 0  Upload-Length: 734003200\n→ { "complete": true }   (processing as an Ad hoc campaign, with its dataset_id: planned)'],['POST','POST …/handoffs/'+AD+'/outcome  { "verdict": "completed", "summary": "37 tests repeated" }']],board:[[H1,'GenBox','non_qualifier','done','forward → ETNA'],[H2,'ETNA','suspected_e2e','done','inconclusive → AURA'],[AD,'AURA','adhoc_test','done','completed: campaign Ad hoc '+AD]]},
+{who:'ATAS · another case',title:'ATAS defines a RAN RCA: Golden Cluster through its own interface',on:['atas','l_atas_hook','l_atas_call','b_hooks','b_handoffs','f_atas_gc','gc','dta'],text:'A Scoring GAP sent to ATAS (webhook, then the same reads on the node) ends with a RAN root cause. ATAS hands it to Golden Cluster as today and posts the outcome, so the case closes in DT Analyzer too.',code:[['HOOK','POST https://atas.uk-vf…/hooks/dta  { "event": "handoff.created", "id": "'+H3+'" }'],['POST','POST '+NODE+'/api/v1/integration/handoffs/'+H3+'/outcome\n{ "verdict": "rca_defined", "root_cause": { "domain": "RAN", "category": "Coverage" },\n  "golden_cluster_ref": "GC-2026-118" }']],board:[[H3,'ATAS','differentiator_ran','done','RAN RCA → Golden Cluster GC-2026-118']]}];
 const stepsEl=document.getElementById('steps');
 stepsEl.innerHTML='<button data-s="0" aria-label="Whole map">Map</button>'+STEPS.map((x,i)=>`<button data-s="${i+1}" aria-label="Step ${i+1}: ${esc(x.title)}">${i+1}</button>`).join('')+'<button data-s="next" class="nx">Next →</button>';
 function showStep(n){step=Math.max(0,Math.min(STEPS.length,n));stepsEl.querySelectorAll('button[data-s]').forEach(b=>b.setAttribute('aria-current',b.dataset.s===String(step)));
@@ -407,21 +515,22 @@ stepsEl.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)re
 document.getElementById('map').addEventListener('keydown',e=>{if(e.key==='ArrowRight')showStep(step+1);if(e.key==='ArrowLeft')showStep(step-1)});
 
 const J=o=>JSON.stringify(o,null,2);
-const ENV={schema:'dta.handoff/v1',id:'01JEXK7Q3KZ8',chain_id:'01JEXK7P9D2F',parent_id:null,tool:'genbox',kind:'analysis',problem_type:'non_qualifier',status:'ready',expires_at:'2026-12-24T09:12:44+01:00',description:'Data NQ calls of OP-A in Region R-02, 2026 Q4 Final',scope:{workspace:'UK',campaign:'2026 Q4 Final',nr_mode:'NSA',operator:'OP-A',region:'R-02',period:{from:'2026-11-03',to:'2026-11-28'}},files:[{name:'nq_calls.parquet',direction:'in',rows:412,sha256:'9f1c…',url:'/api/v1/integration/handoffs/01JEXK7Q3KZ8/files/nq_calls.parquet'}],outcome:null,claimed_by:null,case_url:'https://genbox.example/cases/01JEXK7Q3KZ8',created_by:'EUSER01',created_at:'2026-12-10T09:12:44+01:00',updated_at:'2026-12-10T09:12:44+01:00'};
+const ENV={schema:'dta.handoff/v1',id:'01JEXK7Q3KZ8',chain_id:'01JEXK7P9D2F',parent_id:null,tool:'genbox',kind:'analysis',problem_type:'non_qualifier',status:'ready',expires_at:'2026-12-24T09:12:44+01:00',description:'Data NQ calls of OP-A in Region R-02, 2026 Q4 Final',scope:{workspace:'UK',campaign:'2026 Q4 Final',nr_mode:'NSA',operator:'OP-A',region:'R-02',period:{from:'2026-11-03',to:'2026-11-28'}},files:[{name:'nq_calls.parquet',direction:'in',rows:412,sha256:'9f1c…',url:NODE+'/api/v1/integration/handoffs/01JEXK7Q3KZ8/files/nq_calls.parquet'}],outcome:null,claimed_by:null,case_url:'https://genbox.uk-vf.example/cases/01JEXK7Q3KZ8',created_by:'EUSER01',created_at:'2026-12-10T09:12:44+01:00',updated_at:'2026-12-10T09:12:44+01:00'};
 const EPS=[
-['Identity (OIDC)','GET','/.well-known/openid-configuration','public','Discovery document: every OIDC library starts here.','',J({issuer:'https://dt-analyzer.example:8443',authorization_endpoint:'…/oauth/authorize',token_endpoint:'…/oauth/token',jwks_uri:'…/oauth/jwks',userinfo_endpoint:'…/oauth/userinfo',end_session_endpoint:'…/oauth/logout',scopes_supported:['openid','profile','email','integration:read','integration:write']})],
-['Identity (OIDC)','POST','/oauth/token','client','Tokens for a user (authorization code + PKCE, refresh) or a tool back end (client credentials). Two scopes only: integration:read and integration:write; the client decides which queue it sees.','grant_type=client_credentials\nclient_id=etna\nclient_secret=…\nscope=integration:read integration:write',J({access_token:'eyJhbGciOiJSUzI1NiJ9…',token_type:'Bearer',expires_in:3600,scope:'integration:read integration:write'})],
-['Identity (OIDC)','GET','/oauth/userinfo','user token','Who the user is and what they may do in each tool. A tool may call the API with this user token: the action is then attributed to that analyst.','Authorization: Bearer eyJ…',J({sub:'u_8f2c41',preferred_username:'EUSER01',name:'User A',email:'user.a@example.com',dta_role:'user-editor',workspaces:['UK'],tools:{genbox:'analyst',etna:'viewer',atas:'analyst',spectre:'viewer',aura:'requester'}})],
-['Hand-offs','GET','/handoffs','integration:read','The queue of the calling tool (only hand-offs addressed to it), cursor-paginated.','GET /handoffs?status=ready&cursor=…',J({items:[{id:'01JEXK7Q3KZ8',chain_id:'01JEXK7P9D2F',kind:'analysis',problem_type:'non_qualifier',status:'ready',expires_at:'2026-12-24T09:12:44+01:00'}],next_cursor:null})],
-['Hand-offs','POST','/handoffs','integration:write','Opens a hand-off: DT Analyzer\'s “Send to …”, or a tool asking AURA for an ad hoc test (kind adhoc_test, tool aura).','Idempotency-Key: 6b1e…\n'+J({tool:'aura',kind:'adhoc_test',problem_type:'adhoc_test',chain_id:'01JEXK7P9D2F',scope:{workspace:'UK',operator:'OP-A',region:'R-02'},description:'Repeat 37 Data tests: insufficient benchmark logs'}),J({id:'01JEXM2S1A7Q',status:'ready',expires_at:'2026-12-24T11:02:10+01:00'})],
-['Hand-offs','GET','/handoffs/{id}','integration:read','The envelope: scope, files, outcome. A ready hand-off not claimed by expires_at (14 days) becomes cancelled with reason expired.','',J(ENV)],
-['Hand-offs','POST','/handoffs/{id}/claim','integration:write','The tool takes the hand-off, with the analyst.','Idempotency-Key: 41c2…\n'+J({analyst:'EUSER02'}),J({id:'01JEXK7Q3KZ8',status:'claimed',claimed_by:'genbox'})],
-['Hand-offs','POST','/handoffs/{id}/outcome','integration:write','Closes the tool\'s part (status done). verdict: rca_defined, forward (DT Analyzer opens the child for forward_to), inconclusive (request_adhoc opens a child for AURA) or completed (AURA).','Idempotency-Key: 9d07…\n'+J({verdict:'forward',forward_to:'etna',problem_type:'suspected_e2e',summary:'Failures cluster after attach; radio KPIs normal',join_ids:'file:suspects.parquet'}),J({id:'01JEXK7Q3KZ8',status:'done',child_id:'01JEXK9M4T0B'})],
-['Hand-offs','GET','/handoffs/{id}/files/{name}','integration:read','302 to a signed portal link valid 24 h; the portal streams the file from the node that built it. Parquet by default, CSV with Accept: text/csv.','GET /handoffs/01JEXK7Q3KZ8/files/nq_calls.parquet','302 Found\nLocation: /api/v1/integration/files/tk_Z2x9…   (valid 24 h)\n\n→ 200 application/vnd.apache.parquet  X-Rows: 412  Digest: sha-256=9f1c…'],
-['Hand-offs','PUT','/handoffs/{id}/files/{name}','integration:write','Resumable upload, streamed to the node of the workspace. Planned: AURA\'s cdrs.zip will start its processing as an Ad hoc campaign, and the file will then get dataset_id.','PUT /handoffs/01JEXM2S1A7Q/files/cdrs.zip\nUpload-Offset: 0\nUpload-Length: 734003200\nContent-Digest: sha-256=…\n\n<first chunk>',J({name:'cdrs.zip',received:734003200,complete:true,sha256:'5e0b…'})],
-['Catalog','GET','/catalog','integration:read','Workspaces, campaigns and operator codes of the workspaces in the caller\'s token (or configured for its client).','',J({workspaces:[{name:'UK',campaigns:['2026 Q3 Final','2026 Q4 Final'],operators:['OP-A','OP-B','OP-C','OP-D'],regions:[],clusters:[]}]})],
-['Events','GET','/events','integration:read','The same events as the webhooks, after a cursor: the polling fallback for a tool that cannot receive webhooks.','GET /events?after=evt_01JEXK…',J({items:[{event:'handoff.created',id:'01JEXK7Q3KZ8',chain_id:'01JEXK7P9D2F',tool:'genbox',cursor:'evt_01JEXK8…'}],next_cursor:'evt_01JEXK8…'})],
-['Exposed by each tool','HOOK','POST {tool}/hooks/dta','HMAC signature','Thin webhook: only the identifiers, the tool then GETs the hand-off. Headers X-DTA-Event, X-DTA-Delivery, X-DTA-Timestamp and X-DTA-Signature = sha256 HMAC of timestamp.body; answer 2xx within 10 s; otherwise sent again from the same event, at most 10 minutes apart. X-DTA-Delivery is the cursor of the event.',J({event:'handoff.created',id:'01JEXK7Q3KZ8',chain_id:'01JEXK7P9D2F',tool:'genbox',created_at:'2026-12-10T09:12:45+01:00'}),'204 No Content'],
+['Identity (portal)','GET','/.well-known/openid-configuration','public','Discovery document of the portal: every OIDC library starts here. Nodes and tools cache its keys.','',J({issuer:PORTAL,authorization_endpoint:'…/oauth/authorize',token_endpoint:'…/oauth/token',jwks_uri:'…/oauth/jwks',userinfo_endpoint:'…/oauth/userinfo',end_session_endpoint:'…/oauth/logout',scopes_supported:['openid','profile','email','integration:read','integration:write']})],
+['Identity (portal)','POST','/oauth/token','client','Tokens for a user (authorization code + PKCE, refresh) or a tool back end (client credentials). resource names the node or tool the token is for: it becomes aud, and the node or tool checks it. Two scopes only: integration:read and integration:write.','grant_type=client_credentials\nclient_id=etna-uk-vf\nclient_secret=…\nscope=integration:read integration:write\nresource='+NODE,J({access_token:'eyJhbGciOiJSUzI1NiJ9…',token_type:'Bearer',expires_in:3600,scope:'integration:read integration:write','claims (decoded)':{iss:PORTAL,aud:NODE,sub:'etna-uk-vf',tool:'etna',workspaces:['UK']}})],
+['Identity (portal)','GET','/oauth/userinfo','user token','Who the user is and what they may do in each tool. A tool may call the node with this user token: the action is then attributed to that analyst.','Authorization: Bearer eyJ…',J({sub:'u_8f2c41',preferred_username:'EUSER01',name:'User A',email:'user.a@example.com',dta_role:'user-editor',workspaces:['UK'],tools:{genbox:'analyst',etna:'viewer',atas:'analyst',spectre:'viewer',aura:'requester'}})],
+['Registry (portal)','GET','/api/v1/registry/workspaces/{name}','integration:read','Where a workspace lives: its deployment, the node to call and the tools of that deployment. Light metadata, cacheable for hours.','GET '+PORTAL+'/api/v1/registry/workspaces/UK',J({workspace:'UK',deployment:'uk-vf',region:'eu-west-2',node_url:NODE,tools:{genbox:'https://genbox.uk-vf.example',etna:'https://etna.uk-vf.example',atas:'https://atas.uk-vf.example',aura:'https://aura.uk-vf.example'}})],
+['Hand-offs (node)','GET','/handoffs','integration:read','The queue of the calling tool (only hand-offs addressed to it), cursor-paginated.','GET '+NODE+'/api/v1/integration/handoffs?status=ready&cursor=…',J({items:[{id:'01JEXK7Q3KZ8',chain_id:'01JEXK7P9D2F',kind:'analysis',problem_type:'non_qualifier',status:'ready',expires_at:'2026-12-24T09:12:44+01:00'}],next_cursor:null})],
+['Hand-offs (node)','POST','/handoffs','integration:write','Opens a hand-off: DT Analyzer\'s “Send to …”, or a tool asking AURA for an ad hoc test (kind adhoc_test, tool aura).','Idempotency-Key: 6b1e…\n'+J({tool:'aura',kind:'adhoc_test',problem_type:'adhoc_test',chain_id:'01JEXK7P9D2F',scope:{workspace:'UK',operator:'OP-A',region:'R-02'},description:'Repeat 37 Data tests: insufficient benchmark logs'}),J({id:'01JEXM2S1A7Q',status:'ready',expires_at:'2026-12-24T11:02:10+01:00'})],
+['Hand-offs (node)','GET','/handoffs/{id}','integration:read','The envelope: scope, files, outcome. A ready hand-off not claimed by expires_at (14 days) becomes cancelled with reason expired.','',J(ENV)],
+['Hand-offs (node)','POST','/handoffs/{id}/claim','integration:write','The tool takes the hand-off, with the analyst.','Idempotency-Key: 41c2…\n'+J({analyst:'EUSER02'}),J({id:'01JEXK7Q3KZ8',status:'claimed',claimed_by:'genbox'})],
+['Hand-offs (node)','POST','/handoffs/{id}/outcome','integration:write','Closes the tool\'s part (status done). verdict: rca_defined, forward (the node opens the child for forward_to), inconclusive (request_adhoc opens a child for AURA) or completed (AURA).','Idempotency-Key: 9d07…\n'+J({verdict:'forward',forward_to:'etna',problem_type:'suspected_e2e',summary:'Failures cluster after attach; radio KPIs normal',join_ids:'file:suspects.parquet'}),J({id:'01JEXK7Q3KZ8',status:'done',child_id:'01JEXK9M4T0B'})],
+['Files (node)','GET','/handoffs/{id}/files/{name}','integration:read','302 to a link signed by the node, valid 24 h; the file comes from the node itself, never through the portal. Parquet by default, CSV with Accept: text/csv.','GET '+NODE+'/api/v1/integration/handoffs/01JEXK7Q3KZ8/files/nq_calls.parquet','302 Found\nLocation: '+NODE+'/api/v1/integration/files/tk_Z2x9…   (valid 24 h)\n\n→ 200 application/vnd.apache.parquet  X-Rows: 412  Digest: sha-256=9f1c…'],
+['Files (node)','PUT','/handoffs/{id}/files/{name}','integration:write','Resumable upload, straight to the node of the workspace. Planned: AURA\'s cdrs.zip will start its processing as an Ad hoc campaign, and the file will then get dataset_id.','PUT '+NODE+'/api/v1/integration/handoffs/01JEXM2S1A7Q/files/cdrs.zip\nUpload-Offset: 0\nUpload-Length: 734003200\nContent-Digest: sha-256=…\n\n<first chunk>',J({name:'cdrs.zip',received:734003200,complete:true,sha256:'5e0b…'})],
+['Catalog (node)','GET','/catalog','integration:read','Workspaces, campaigns and operator codes of the workspaces in the caller\'s token, on this node.','',J({workspaces:[{name:'UK',campaigns:['2026 Q3 Final','2026 Q4 Final'],operators:['OP-A','OP-B','OP-C','OP-D'],regions:[],clusters:[]}]})],
+['Events (node)','GET','/events','integration:read','The same events as the webhooks, after a cursor: the polling fallback for a tool that cannot receive webhooks.','GET '+NODE+'/api/v1/integration/events?after=evt_01JEXK…',J({items:[{event:'handoff.created',id:'01JEXK7Q3KZ8',chain_id:'01JEXK7P9D2F',tool:'genbox',cursor:'evt_01JEXK8…'}],next_cursor:'evt_01JEXK8…'})],
+['Exposed by each tool','HOOK','POST {tool}/hooks/dta','HMAC signature','Thin webhook from the node of the deployment: only the identifiers, the tool then GETs the hand-off. Headers X-DTA-Event, X-DTA-Delivery, X-DTA-Timestamp and X-DTA-Signature = sha256 HMAC of timestamp.body; answer 2xx within 10 s; otherwise sent again from the same event, at most 10 minutes apart. X-DTA-Delivery is the cursor of the event.',J({event:'handoff.created',id:'01JEXK7Q3KZ8',chain_id:'01JEXK7P9D2F',tool:'genbox',created_at:'2026-12-10T09:12:45+01:00'}),'204 No Content'],
 ];
 const epsEl=document.getElementById('eps');let es=4,tab='res',lastG='';
 epsEl.innerHTML=EPS.map((e,i)=>{const g=e[0]!==lastG?`<div class="group">${esc(e[0])}</div>`:'';lastG=e[0];return g+`<button class="eb" role="option" data-i="${i}"><span class="m ${e[1]}">${e[1]}</span>${esc(e[2])}</button>`}).join('');
