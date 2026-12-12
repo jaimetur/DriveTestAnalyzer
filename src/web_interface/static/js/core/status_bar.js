@@ -462,9 +462,70 @@
       };
       const cpuNow = percent((data.cpu || {}).machine_percent);
       const memoryNow = percent((data.memory || {}).machine_percent);
-      draw('cpu', cpuNow === null ? null : `${cpuNow}%`, 'CPU');
-      draw('memory', memoryNow === null ? null : `${memoryNow}% (${gb((data.memory || {}).used ?? (Number((data.memory || {}).total) - Number((data.memory || {}).available)))})`, 'Memory');
+      const cpuText = cpuNow === null ? null : `${cpuNow}%`;
+      const memoryText = memoryNow === null ? null : `${memoryNow}% (${gb((data.memory || {}).used ?? (Number((data.memory || {}).total) - Number((data.memory || {}).available)))})`;
+      draw('cpu', cpuText, 'CPU');
+      draw('memory', memoryText, 'Memory');
+      history.statusHistory = { data: data.history, total: Number((data.memory || {}).total) || 0, cpuText, memoryText };
+      hoverHistory(history);
+      // (A refresh while the pointer is on a chart keeps showing the minute under it.)
+      if (history.statusPointer) history.statusPointer();
     }
+  };
+  // The pointer over the charts shows the CPU and memory of that minute (and its time) in place of those of now, with a
+  // line across both charts; leaving them shows now again. (Set once; the figures come from the last refresh.)
+  const hoverHistory = (history) => {
+    if (history.dataset.statusHover) return;
+    history.dataset.statusHover = '1';
+    const charts = () => [...history.querySelectorAll('[data-status-history-chart]')];
+    const label = (name, text) => {
+      const head = history.querySelector(`.status-history-chart.is-${name} > div > span`);
+      if (head) head.textContent = text;
+    };
+    const show = (event) => {
+      const area = event.currentTarget;
+      const clientX = event.clientX;
+      history.statusPointer = () => show({ currentTarget: area, clientX });
+      const state = history.statusHistory;
+      const box = area.querySelector('svg').getBoundingClientRect();
+      const minutes = (state && state.data && state.data.minutes) || [];
+      if (!box.width || minutes.length < 2) return;
+      const index = Math.round(Math.min(1, Math.max(0, (clientX - box.left) / box.width)) * (minutes.length - 1));
+      const x = (index * 300 / (minutes.length - 1)).toFixed(1);
+      const at = new Date(`${String(minutes[index]).slice(0, 16)}Z`);
+      const time = Number.isNaN(at.getTime()) ? String(minutes[index]).slice(11, 16) : at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const value = (name) => { const raw = Number((state.data[name] || [])[index]); return Number.isFinite(raw) ? raw : null; };
+      const cpu = value('cpu');
+      const memory = value('memory');
+      set('[data-status-history-value="cpu"]', cpu === null ? '–' : `${Math.round(cpu)}%`);
+      set('[data-status-history-value="memory"]', memory === null ? '–'
+        : `${Math.round(memory)}%${state.total ? ` (${gb(state.total * memory / 100)})` : ''}`);
+      label('cpu', `CPU at ${time}`);
+      label('memory', `Memory at ${time}`);
+      charts().forEach((chart) => {
+        let cursor = chart.querySelector('.is-cursor');
+        if (!cursor) {
+          cursor = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          cursor.setAttribute('class', 'is-cursor');
+          chart.append(cursor);
+        }
+        cursor.setAttribute('d', `M${x},0 L${x},48`);
+      });
+    };
+    const hide = () => {
+      history.statusPointer = null;
+      const state = history.statusHistory || {};
+      set('[data-status-history-value="cpu"]', state.cpuText ?? '–');
+      set('[data-status-history-value="memory"]', state.memoryText ?? '–');
+      label('cpu', 'CPU');
+      label('memory', 'Memory');
+      charts().forEach((chart) => chart.querySelector('.is-cursor')?.remove());
+    };
+    charts().forEach((chart) => {
+      const area = chart.parentElement;
+      area.addEventListener('pointermove', show);
+      area.addEventListener('pointerleave', hide);
+    });
   };
   const refresh = async () => {
     if (fetching || !withServer && !document.querySelector('[data-status-value="cpu"]')) return;
