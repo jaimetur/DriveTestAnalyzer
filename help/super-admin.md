@@ -247,8 +247,8 @@ The **Alarms** panel, for super-admins only, below **Integration API**, watches 
 
 | Alarm | Raised when | Severity |
 | --- | --- | --- |
-| Response times (p95) | the p95 of the requests of the last 5 minutes (the time within which 95 of every 100 answered) is over 2 s, 4 times the goal of 0.5 s (the goal is what is wanted; the alarm, pages clearly slow) | Critical |
-| Response times (p99) | their p99 (within which 99 of every 100 answered) is over 4 s, 4 times the goal of 1 s | Critical |
+| Response times (p95) | the p95 of the requests of the last 5 minutes (the time within which 95 of every 100 answered) is over 3 s, 6 times the goal of 0.5 s (the goal is what is wanted; the alarm, pages clearly slow) | Critical |
+| Response times (p99) | their p99 (within which 99 of every 100 answered) is over 6 s, 6 times the goal of 1 s | Critical |
 | Server errors | over 2% of the requests of the last 5 minutes ended in a server error | Critical |
 | A job a user waits for is waiting | a calculation a user asked for on screen has not started after 2 s | Warning |
 | A background calculation is waiting | a calculation in the background has not started after 15 minutes | Warning |
@@ -259,7 +259,7 @@ The **Alarms** panel, for super-admins only, below **Integration API**, watches 
 - **When:** every minute. An alarm is raised once its figure stays over its threshold 3 minutes in a row, and cleared once it stays under it 3 minutes in a row, so a single slow moment never warns. The response times are judged only with at least 20 requests in the 5 minutes.
 - **Who is told:**
   - **App Events:** every alarm raised or cleared (`server_alarm_raised`, `server_alarm_cleared`), with its figure and threshold.
-  - **Email:** the super-admins with an email address, when Email Delivery is configured and its **Server alarms** switch is on (see [Email Delivery](administrator-config.md#email-delivery)); the same alarm at most once an hour, and its clearing when its raising was emailed.
+  - **Email:** the super-admins with an email address, when Email Delivery is configured and its **Server alarms** switch is on (see [Email Delivery](administrator-config.md#email-delivery)); the same alarm at most once an hour, and its clearing when its raising was emailed. The email of an alarm raised also says who used the tool and what made it slow: the users with a page open in the last 5 minutes and the slowest requests of those minutes (2 s or more), each with its time, what it was, its address, how long it took and the user who asked for it.
   - **Status panel:** admins and super-admins see the alarms raised at the top of **Server**, each linking to this panel (see [Status bar and background tasks](web-interface.md#status-bar-and-background-tasks)).
 - **The table of alarms:** each alarm with its threshold, its last figure and its state (since when it is raised, or when it was last cleared); a raised alarm whose figure is back under its limit says it goes back to normal within the minutes left.
 - **Last 24 Hours:** the figures of the server hour by hour: requests, errors, the worst p95 and p99 of the response times, the highest CPU and memory, the disk, the longest wait of a job a user waited for and the most users with a page open. The figures of every minute are kept 14 days in the **Server Samples** table, and the state of each alarm in **Server Alarms** (see [Database Viewer](#database-viewer)); they describe this server, so they are not exported, transferred, backed up or restored.

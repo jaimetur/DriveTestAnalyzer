@@ -7,11 +7,12 @@ p95 under 500 ms and p99 under 1 s), shown to administrators in the panel of the
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import threading
 import time
-from collections import defaultdict
+from collections import defaultdict, deque
 from typing import Any, Callable
 
 LOGGER = logging.getLogger(__name__)
@@ -33,6 +34,13 @@ _guard = threading.Lock()
 _local: dict[tuple[int, str], list[float]] = defaultdict(lambda: [0.0] * (len(BUCKETS_MS) + 3))
 _pending: dict[tuple[int, str], list[float]] = defaultdict(lambda: [0.0] * (len(BUCKETS_MS) + 3))
 _flusher_pid = 0
+# The slow requests one by one (from SLOW_MS): when, which, how long and who asked, so that an alarm on the response
+# times says what made them slow. Kept in Redis for every process (the latest SLOW_KEEP), else in this process.
+SLOW_MS = 2000
+SLOW_KEEP = 500
+SLOW_KEY = 'requests-slow'
+_slow_local: deque[dict[str, Any]] = deque(maxlen=SLOW_KEEP)
+_slow_pending: list[dict[str, Any]] = []
 
 
 def skipped(path: str) -> bool:
@@ -46,9 +54,16 @@ def _bucket(milliseconds: float) -> int:
     return len(BUCKETS_MS)
 
 
-def record(method: str, route: str, status: int, seconds: float) -> None:
-    """Count one request of ``route`` (the path template of its handler) that took ``seconds``."""
+def record(method: str, route: str, status: int, seconds: float, *, path: str = '', username: str = '') -> None:
+    """Count one request of ``route`` (the path template of its handler) that took ``seconds``; a slow one is also kept
+    with its address and the user who asked for it."""
     milliseconds = max(0.0, seconds * 1000)
+    if milliseconds >= SLOW_MS:
+        slow = {'at': round(time.time(), 1), 'route': f'{method} {route}', 'path': path[:300], 'ms': round(milliseconds),
+                'status': status, 'user': username}
+        with _guard:
+            _slow_local.append(slow)
+            _slow_pending.append(slow)
     minute = int(time.time() // 60)
     label = f'{method} {route}'
     errors = len(BUCKETS_MS) + 1
@@ -93,14 +108,21 @@ def flush() -> bool:
     """Add the counts of this process since the last flush to Redis (whether they went)."""
     from src.modules.core import shared_cache
     with _guard:
-        if not _pending:
+        if not _pending and not _slow_pending:
             return True
         pending = dict(_pending)
         _pending.clear()
+        slow = list(_slow_pending)
+        _slow_pending.clear()
     if not shared_cache.available():
         return False
     try:
         pipe = shared_cache.client().pipeline(transaction=False)
+        if slow:
+            slow_key = shared_cache.KEY_PREFIX + SLOW_KEY
+            pipe.lpush(slow_key, *[json.dumps(item) for item in slow])
+            pipe.ltrim(slow_key, 0, SLOW_KEEP - 1)
+            pipe.expire(slow_key, KEEP_MINUTES * 60)
         for (minute, label), counts in pending.items():
             key = shared_cache.KEY_PREFIX + KEY.format(minute=minute)
             for index, value in enumerate(counts):
@@ -115,6 +137,28 @@ def flush() -> bool:
     except Exception:  # noqa: BLE001 - lost counts of a few seconds, the local ones stay
         shared_cache._failed()  # noqa: SLF001
         return False
+
+
+def slowest(minutes: int, limit: int = 8) -> list[dict[str, Any]]:
+    """The slowest requests of the last ``minutes`` (from SLOW_MS), slowest first: of every process (Redis) or of this one."""
+    from src.modules.core import shared_cache
+    since = time.time() - minutes * 60
+    found: list[dict[str, Any]] = []
+    if shared_cache.available():
+        try:
+            flush()
+            for raw in shared_cache.client().lrange(shared_cache.KEY_PREFIX + SLOW_KEY, 0, SLOW_KEEP - 1):
+                item = json.loads(raw)
+                if float(item.get('at') or 0) >= since:
+                    found.append(item)
+        except Exception:  # noqa: BLE001 - those of this process instead
+            shared_cache._failed()  # noqa: SLF001
+            found = []
+    if not found:
+        with _guard:
+            found = [dict(item) for item in _slow_local if item['at'] >= since]
+    found.sort(key=lambda item: -float(item.get('ms') or 0))
+    return found[:limit]
 
 
 def _read(minutes: int) -> tuple[dict[str, list[float]], str]:
@@ -197,3 +241,5 @@ def reset() -> None:
     with _guard:
         _local.clear()
         _pending.clear()
+        _slow_local.clear()
+        _slow_pending.clear()

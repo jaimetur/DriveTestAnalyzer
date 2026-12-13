@@ -100,11 +100,11 @@ def _evicted(figures: dict[str, Any]) -> float | None:
     return None if 'evicted_per_minute' not in redis else float(redis['evicted_per_minute'])
 
 
-RESPONSE_ALARM_FACTOR = 4
+RESPONSE_ALARM_FACTOR = 6
 
 RULES: tuple[Rule, ...] = (
     # (The goals of the architecture, 0.5 s for the p95 and 1 s for the p99, are what is wanted, not an emergency: the
-    # alarms are raised at 4 times the goal, when the pages are clearly slow.)
+    # alarms are raised at 6 times the goal, when the pages are clearly slow.)
     Rule('response_p95', 'Response times (p95)', 0.5 * RESPONSE_ALARM_FACTOR, 's', 'critical', lambda f: _seconds(f, 'p95_ms'),
          f'The p95 of the requests of the last {WINDOW_MINUTES} minutes (the time within which 95 of every 100 answered) is '
          f'over {RESPONSE_ALARM_FACTOR} times the goal of the architecture (0.5 s).'),

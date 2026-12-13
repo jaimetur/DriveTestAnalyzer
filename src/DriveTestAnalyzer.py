@@ -4476,11 +4476,12 @@ async def measure_request_times(request: Request, call_next):
         return response
     finally:
         route = getattr(request.scope.get('route'), 'path', None)
+        # (The user of the session, as this process knows it: never a read of the database here.)
+        known = SESSIONS.get(request.cookies.get(SESSION_COOKIE) or '')
         request_metrics.record(request.method, route or ('(not found)' if status_code == 404 else '(other)'), status_code,
-                               monotonic() - started)
-        # Who has a page open (the status bar): the user of the session, as this process knows it
-        # (never a read of the database here).
-        if status_code < 400 and (known := SESSIONS.get(request.cookies.get(SESSION_COOKIE) or '')) is not None:
+                               monotonic() - started, path=request.url.path, username=known.username if known else '')
+        # Who has a page open (the status bar).
+        if status_code < 400 and known is not None:
             online_users.seen(known.username)
 
 
@@ -10514,6 +10515,44 @@ def server_alarm_base_url() -> str:
     return known[0] if known else ''
 
 
+def server_alarm_context_html(minutes: int) -> str:
+    """What the server did while an alarm was raised, for its email: the users with a page open in the last ``minutes``
+    and the slowest requests of those minutes, each with who asked for it (the requests of 2 s or more, request_metrics)."""
+    try:
+        accounts = {str(row['username']): ' '.join(part for part in (str(row['first_name'] or ''), str(row['last_name'] or '')) if part)
+                    or str(row['username']) for row in repository.list_users()}
+    except Exception:  # noqa: BLE001 - usernames only
+        accounts = {}
+    who = lambda username: f"{accounts.get(username, username)} ({username})" if username and accounts.get(username, username) != username else (username or 'not signed in')  # noqa: E731
+    cell = 'padding:6px 8px;border-bottom:1px solid #e5e7eb;text-align:left;vertical-align:top'
+    parts = []
+    online = online_users.online(seconds=minutes * 60)
+    names = ', '.join(html.escape(who(name)) for name in online.get('users') or [])
+    parts.append(f'<p style="margin:14px 0 6px"><strong>Users with a page open</strong> in the last {minutes} minutes: '
+                 f'{int(online.get("count") or 0)}{f" — {names}" if names else ""}.</p>')
+    try:
+        labels = load_module_labels(repository)
+    except Exception:  # noqa: BLE001 - the default names
+        labels = None
+    slow = request_metrics.slowest(minutes, limit=8)
+    if slow:
+        rows = ''.join(
+            f'<tr><td style="{cell}">{datetime.fromtimestamp(float(item["at"])).astimezone().strftime("%H:%M:%S")}</td>'
+            f'<td style="{cell}">{html.escape(request_name(item["route"], labels))}<br><span style="color:#6b7280;font-size:12px">'
+            f'{html.escape(str(item.get("path") or ""))}</span></td>'
+            f'<td style="{cell};white-space:nowrap">{float(item["ms"]) / 1000:.1f} s</td>'
+            f'<td style="{cell}">{html.escape(who(str(item.get("user") or "")))}</td></tr>' for item in slow)
+        parts.append(f'<p style="margin:14px 0 6px"><strong>Slowest requests</strong> of the last {minutes} minutes '
+                     f'({request_metrics.SLOW_MS / 1000:.0f} s or more), slowest first:</p>'
+                     f'<table style="border-collapse:collapse;width:100%;font-size:13px"><tr>'
+                     f'<th style="{cell}">Time</th><th style="{cell}">Request</th><th style="{cell}">Took</th><th style="{cell}">User</th></tr>'
+                     f'{rows}</table>')
+    else:
+        parts.append(f'<p style="margin:14px 0 6px;color:#4b5563">No request took {request_metrics.SLOW_MS / 1000:.0f} s or more '
+                     f'in the last {minutes} minutes.</p>')
+    return ''.join(parts)
+
+
 def server_alarm_email(events: list[dict[str, Any]]) -> tuple[str, str]:
     """The subject and body of the email of the alarms raised or cleared in one check."""
     from src.modules.core import alarms
@@ -10534,6 +10573,12 @@ def server_alarm_email(events: list[dict[str, Any]]) -> tuple[str, str]:
             parts.append(notifications.callout(
                 'Cleared', f"<strong>{html.escape(rule.label)}</strong> is back to normal: "
                 f"{html.escape(alarms.value_text(rule, event['value']))}.", colour='#027A48', background='#ECFDF3'))
+    # (While an alarm is raised, who used the tool and what made it slow.)
+    if raised:
+        try:
+            parts.append(server_alarm_context_html(alarms.WINDOW_MINUTES))
+        except Exception:  # noqa: BLE001 - the email goes without it
+            pass
     parts.append('<p style="color:#4b5563">An alarm is raised when its figure stays over its threshold for '
                  f'{alarms.RAISE_AFTER} minutes in a row, and cleared when it stays under it for {alarms.CLEAR_AFTER} minutes. '
                  'Super Admin › Alarms shows every alarm and the figures of the last hours.</p>')
