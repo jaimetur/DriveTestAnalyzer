@@ -632,7 +632,7 @@ DESIGN_CHART_MODEL_CACHE_VERSION = 25
 DESIGN_CHART_MODELS_KEPT = 2000
 DESIGN_PREVIEW_MANIFESTS_KEPT = 256
 DESIGN_CHART_RENDER_WORKERS = max(1, min(2, (os.cpu_count() or 2) - 1))
-DESIGN_PREVIEW_MANIFEST_VERSION = 10
+DESIGN_PREVIEW_MANIFEST_VERSION = 11
 DESIGN_DATE_BOUNDS_CACHE_VERSION = 1
 
 
@@ -6218,11 +6218,35 @@ def install_design_routes(core):
                                           format=design_slides.format_cell({**data, 'rect': part, 'repeat_value': value})))
         return result
 
+    def quarterly_layout(entries, definition, task_repository, selected_by_kind):
+        from src.modules.ppt_designer import quarterly_pages
+        if definition.template != quarterly_pages.TEMPLATE or definition.scope != 'single':
+            return entries
+        fields = {quarterly_pages.breakdown(row) for row in entries} - {''}
+        if not fields:
+            return entries
+        columns = task_repository.list_reporting_row_columns('data')
+        lookup = {resolve_sql_column(columns, key): key for key in [*sorted(fields), 'Operator', 'Test_Name', 'Test_Result']}
+        lookup.pop(None, None)
+        if not lookup:
+            return entries
+        frames = {}
+        for mode in nr_modes_of(design_nr_mode(definition)):
+            ids = [row['id'] for row in selected_by_kind.get('data', []) if dataset_matches_nr_mode(row, mode)]
+            if not ids:
+                continue
+            where, params = selection_where(task_repository, 'data', ids, definition, columns=columns)
+            frames[mode] = load_reporting_frame(
+                Path(task_repository.db_path), task_repository.reporting_rows_table_name('data'), columns,
+                list(lookup), where, params, aggregation_columns=list(lookup)).rename(columns=lookup)
+        return quarterly_pages.paginate(entries, frames)
+
     def laid_out_slides(entries, definition, options, task_repository, selected_by_kind, deck):
         """The rows of a Design with its dynamic layouts expanded, and its slides as the viewer shows them: their
         charts, positions on the layout and whether each chart has CDRs to read."""
         slides = OrderedDict()
         entries = expand_design_layouts(entries, definition, options, task_repository)
+        entries = quarterly_layout(entries, definition, task_repository, selected_by_kind)
         entries = expand_repeated_elements(entries, definition, options, deck)
         slide_entries_by_number: dict[int, list] = defaultdict(list)
         for entry in entries:
@@ -6544,6 +6568,7 @@ def install_design_routes(core):
                 return None
             payload = manifest['payload']
             entries = expand_design_layouts(entries, definition, payload.get('options', {}), task_repository)
+            entries = quarterly_layout(entries, definition, task_repository, selected_by_kind)
             entries = expand_repeated_elements(entries, definition, payload.get('options', {}), None)
             if not isinstance(payload, dict) or not isinstance(payload.get('slides'), list):
                 return None

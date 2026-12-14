@@ -4062,3 +4062,33 @@ def test_generate_ppt_opens_a_progress_panel_that_downloads_cancels_or_runs_in_b
     assert '/stop' not in close and "overlay('ds-ppt-progress-overlay', false);" in close
     stylesheet = (Path(__file__).parents[2] / 'src/web_interface/static/css/ppt_designer/ppt_designer.css').read_text(encoding='utf-8')
     assert '#ds-ppt-progress-overlay.ds-overlay { z-index: 9300 !important; }' in stylesheet
+
+
+def test_quarterly_rat_pages_keep_every_series_and_kpi(client):
+    from src.modules.ppt_designer.quarterly_pages import TEMPLATE
+    client.post('/login', data={'username': 'super', 'password': 'super123'})
+    rows = ['Operator,City,Mean_Data_Rate,Test_Name,Test_Start_Time,Test_Result,RAT,Campaign,Transfer_Duration,TCP_RTT_Service_Access_Delay,DNS_Service_Access_Delay']
+    for op in ('VF', 'Three', 'O2', 'EE'):
+        for rat in ('LTE', 'EN-DC', 'LTE/GSM', 'GSM', 'NR SA/LTE'):
+            rows.append(f'{op},London,10,FDFS HTTP DL ST,2026-09-01,Completed,{rat},Q3,2,1,1')
+    upload = client.post('/datasets-analysis/upload', data={'dataset_kinds': 'data'}, files={
+        'dataset_files': ('sample.csv', BytesIO(('\n'.join(rows)+'\n').encode()), 'text/csv')})
+    assert upload.status_code == 200
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline and core.repository.get_dataset(1)['status'] != 'ready':
+        time.sleep(.05)
+    payload = definition(nr_mode='NSA+SA').model_dump(mode='json')
+    payload['template'] = TEMPLATE
+    prepared = client.post('/api/ppt-designer/prepare', json=payload)
+    assert prepared.status_code == 200, prepared.text[:300]
+    data = prepared.json()
+    pages = [slide for slide in data['slides'] if 'Radio technology' in slide['title'] and 'FDFS HTTP DL ST' in slide['title']]
+    assert len(pages) == 5, [page['title'] for page in pages]
+    series = set()
+    for page in pages:
+        assert len(page['charts']) == 4
+        index = page['charts'][0]['index']
+        model = client.get(f"/api/ppt-designer/chart/{data['token']}/{index}").json()
+        assert len(model['series']) == 4
+        series.update(item['label'] for item in model['legend']['items'] if item.get('colour'))
+    assert len(series) == 20
