@@ -30,7 +30,7 @@
   <details id="ep-advanced"><summary>Advanced comparison</summary>
   <div class="ep-tools" id="ep-settings">
     <div class="e2-field">Group charts by<select id="ep-split" aria-label="Compare by" multiple data-multiselect-single="true">{% for key,label in performance.dimensions.items() %}<option value="{{ key }}" {% if key == 'Operator' %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
-    <div class="e2-field">Operator breakdown<select id="ep-pair" data-e2-direct aria-label="Series"><option value="single">One per group</option><option value="pair">Split by operator</option></select></div>
+    <fieldset class="e2-field" id="ep-breakdown-controls" disabled><legend>Operator breakdown</legend><select id="ep-pair" data-e2-direct aria-label="Series"><option value="single">One per group</option><option value="pair">Split by operator</option></select><small id="ep-pair-hint">To compare campaigns per operator, group by Campaign and select Split by operator.</small></fieldset>
     <div class="e2-field">Include tests with<select id="ep-population" aria-label="Population" multiple data-multiselect-single="true">
       <option value="All" selected>All CDR tests</option><option>TMA</option><option>ETNA</option><option>TWAMP</option>
       <option>TMA &amp; ETNA</option><option value="Common">Common across available KPIs</option>

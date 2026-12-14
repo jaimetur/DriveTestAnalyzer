@@ -359,6 +359,17 @@
   }
   const gallery = Array.from($('gallery').querySelectorAll('button'));
   const explorer = 'Test Explorer';
+  function syncBreakdown() {
+    const locked = $('split').value === 'Operator';
+    $('breakdown-controls').disabled = locked;
+    $('pair-hint').hidden = !locked;
+    if (locked && $('pair').value !== 'single') {
+      $('pair').value = 'single';
+      $('pair').dispatchEvent(new Event('change'));
+    }
+  }
+  $('split').addEventListener('change',syncBreakdown);
+  syncBreakdown();
   function choose(view, saved = null) {
     if (busy) return;
     $('view').value = view;

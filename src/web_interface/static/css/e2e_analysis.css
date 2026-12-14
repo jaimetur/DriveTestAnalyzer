@@ -269,3 +269,10 @@ html:has(.ep-zoom[open]) {overflow:hidden}
 #ep-charts .ep-percentiles :is(th,td):first-child {width:26%; text-align:left}
 #ep-charts .ep-percentiles small {display:block; color:#526682}
 #ep-charts .ep-percentiles td:nth-child(4) {font-weight:700; color:var(--tone)}
+
+#ep-breakdown-controls {border:0; padding:0; margin:0; min-width:0}
+#ep-breakdown-controls legend {padding:0; margin-bottom:.3rem}
+#ep-breakdown-controls:disabled .e2-direct {opacity:.55}
+#ep-breakdown-controls button:disabled {cursor:not-allowed}
+#ep-pair-hint {font-size:.76rem; font-weight:400; color:#526682}
+#ep-settings {align-items:start}

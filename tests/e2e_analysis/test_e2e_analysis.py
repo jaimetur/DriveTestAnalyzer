@@ -340,7 +340,8 @@ def test_presets_count_quarters_once_and_nr_mode_selects_the_cdr(client, tmp_pat
     implicit = client.post('/api/e2e-analysis/performance/view', json={
         'filters': {'Campaign': ['@latest-2-campaigns']}, 'view': 'CDR Performance',
         'split': 'Operator', 'by_operator': True}).json()
-    assert implicit['split'] == 'Campaign' and implicit['charts'][0]['series'] == curves
+    assert implicit['split'] == 'Operator'
+    assert [(s['label'], s['n']) for s in implicit['charts'][0]['series']] == [('EE', 3)]
     assert tests('@latest-campaign', ['SA']) == {('26-Q2', 'SA')}
     assert tests('@previous-campaign', ['SA']) == set()
     assert tests('@latest-2-campaigns', []) == {('26-Q2', 'NSA'), ('26-Q2', 'SA'), ('26-Q3', 'NSA')}
