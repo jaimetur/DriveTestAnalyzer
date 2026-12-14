@@ -89,6 +89,7 @@
         stretches: true},
       nns: {ranks: true},
       core_nodes: {nodes: true},
+      node_impact: {overview:true, scores:true, gaps:true, contributions:true, details:true},
     };
   }
 
@@ -433,7 +434,9 @@
     // (The individual GAP comparisons of the PowerPoint and Word are those of the Focus operators of the Operator Maps.)
     const gap = group('GAP Analysis', GAP_OPTIONS, 'gap');
     body.append(gap, group('Points Lost', POINTS_OPTIONS, 'points'), group('NNS Break-down', NNS_OPTIONS, 'nns'),
-      group('GAP by Core Node', CORE_NODES_OPTIONS, 'core_nodes'));
+      group('GAP by Core Node', CORE_NODES_OPTIONS, 'core_nodes'),
+      group('Node Impact Analysis', [['overview','Executive summary'], ['scores','Scoring comparison'],
+        ['gaps','GAP comparison'], ['contributions','KPI contributions'], ['details','Node coverage']], 'node_impact'));
     panel.append(body);
     return panel;
   }

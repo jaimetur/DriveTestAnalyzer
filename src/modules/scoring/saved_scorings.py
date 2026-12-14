@@ -994,6 +994,9 @@ def _prepare_saved_scoring_once(
     # The result changes with the CDRs and methodologies of the campaigns of the trends too.
     # (The optional steps are calculated apart: switching them on or off keeps the result.)
     key_area_summary = without_optional_pages(normalized_area_summary)
+    if normalized_area_summary.get('node_impact'):
+        from src.modules.cdr import tma_logs
+        key_area_summary['node_fields'] = tma_logs.fields_signature(repository, normalized_ids)
     key_area_summary = key_area_summary if area_trends is None else {**key_area_summary, 'trends': {
         'campaigns': area_trends['campaigns'], 'source_fingerprint': area_trends['source_fingerprint'],
         'methodologies': area_trends.get('configuration_hash', '')}}
@@ -2059,7 +2062,10 @@ def saved_scorings_document(repository: Repository, *, favourites_only: bool = F
             # Who it belongs to (who starred it, or who calculates it), for Import / Export and Transfer.
             'created_by': saved_scoring['created_by'],
         })
-    return {'format': SAVED_SCORINGS_FORMAT, 'version': SAVED_SCORINGS_VERSION, 'saved_scorings': entries}
+    from src.modules.scoring import node_impact
+    library = node_impact.lists(repository)
+    return {'format': SAVED_SCORINGS_FORMAT, 'version': SAVED_SCORINGS_VERSION, 'saved_scorings': entries,
+            **({'node_lists': list(library.values())} if library else {})}
 
 
 def import_saved_scorings(repository: Repository, document: Any,
@@ -2078,6 +2084,9 @@ def import_saved_scorings(repository: Repository, document: Any,
     if (not isinstance(document, dict) or document.get('format') != SAVED_SCORINGS_FORMAT
             or document.get('version') != SAVED_SCORINGS_VERSION or not isinstance(document.get('saved_scorings'), list)):
         raise ValueError('The Saved Scorings are invalid.')
+    if document.get('node_lists'):
+        from src.modules.scoring import node_impact
+        node_impact.merge(repository, document['node_lists'])
     added = 0
     package_keys: list[str] = []
     now = local_now_iso()
@@ -2662,6 +2671,14 @@ def calculate_saved_scoring(repository: Repository, filter_id: int,
         # The GAP by core node, when its CDRs have the nodes of the core network of TMA (see scoring_core_nodes): in the
         # background once the scoring is ready, where the application queues it (CORE_NODES_QUEUE), so the scoring
         # never waits for it.
+        impact = (saved_scoring.get('area_summary') or {}).get('node_impact')
+        if impact:
+            result['node_impact'] = _core_nodes(repository, saved_scoring, sources, groups, configuration,
+                                                 context_filters, engine, update_progress, impact=impact)
+            repository.try_add_log(saved_scoring.get('created_by') or 'system', 'scoring_node_impact', json.dumps({
+                'id': saved_scoring.get('id'), 'name': impact['name'], 'source': impact['source'],
+                'operator': impact['operator'], 'nodes': len(impact['nodes']),
+                'views': len((result['node_impact'] or {}).get('items', []))}))
         core_nodes = None
         if CORE_NODES_QUEUE is None and core_nodes_settings(saved_scoring.get('area_summary')):
             try:
@@ -2917,7 +2934,7 @@ def _nns_scenarios(repository: Repository, inventory: dict[str, Any] | None) -> 
 
 def _core_nodes(repository: Repository, saved_scoring: dict[str, Any], sources: list[dict[str, Any]],
                 groups: list[dict[str, Any]], configuration: dict[str, Any], context_filters: dict[str, list[str]],
-                engine: Any, update_progress: Callable[[int, str], None]) -> dict[str, Any] | None:
+                engine: Any, update_progress: Callable[[int, str], None], *, impact=None) -> dict[str, Any] | None:
     """The GAP by core node of a job: the tests of the operators with nodes of the core network of TMA, scored apart by
     node (see scoring_core_nodes), with its filters and methodology (that of each campaign, By campaign)."""
     calculate = getattr(engine, 'calculate_scoring', None)
@@ -2933,10 +2950,12 @@ def _core_nodes(repository: Repository, saved_scoring: dict[str, Any], sources: 
     if not any(str(column).casefold() in node_fields for source in sources
                for column in repository.list_dataset_row_columns(int(source['metadata']['dataset_id']))):
         return None
+    from src.modules.scoring import node_impact
+    fields = [node_impact.FIELDS[impact['source']]] if impact else core_nodes_module.fields()
     for source in sources:
-        source['levels'] = ['Operator', 'Campaign', *core_nodes_module.fields()]
-    frames = _load_source_frames(repository, sources, lambda value, message: update_progress(96, f'GAP by core node: {message}'),
-                                 required_columns, context_filters)
+        source['levels'] = ['Operator', 'Campaign', *fields]
+    frames = _load_source_frames(repository, sources, lambda value, message: update_progress(96, message),
+                                 required_columns, context_filters, columnar=bool(impact))
     if not core_nodes_module.has_nodes(frames):
         return None
     parameters = inspect.signature(calculate).parameters
@@ -2958,6 +2977,10 @@ def _core_nodes(repository: Repository, saved_scoring: dict[str, Any], sources: 
                     mask = frame[column].astype(object).astype(str).str.strip().isin(campaigns).to_numpy(dtype=bool)
                     if mask.any():
                         chosen[kind] = frame[mask]
+        if impact:
+            update_progress(97, 'Comparing all, selected and remaining nodes')
+            items.extend(node_impact.build(chosen, calculate, kwargs, impact))
+            continue
         # (The rows grouped once with their nodes, each ranking added up from those groups: ticket #241.)
         part = core_nodes_module.build_grouped(repository, chosen, kwargs, saved_scoring['baseline_operator'],
                                                lambda _index, message: update_progress(97, message),
@@ -2965,6 +2988,8 @@ def _core_nodes(repository: Repository, saved_scoring: dict[str, Any], sources: 
         if part:
             items.extend(part['items'])
             warnings.extend(part['warnings'])
+    if impact:
+        return {'settings': impact, 'items': items}
     return {'version': core_nodes_module.VERSION, 'reference': saved_scoring['baseline_operator'], 'items': items,
             'warnings': warnings, 'signature': _core_nodes_signature(repository, saved_scoring)}
 

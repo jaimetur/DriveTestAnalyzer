@@ -17,6 +17,7 @@
     ('spectrum-holdings', 'Spectrum Holdings', true, 'spectrum'), ('serving-networks', 'Serving Networks', true, 'link'), ('cdr-field-dictionary', 'CDR Field Dictionary', true, 'book'),
     ('auto-calculated-fields', 'Auto-calculated Fields', false, 'function'),
     ('scoring-gap-analysis-setup', 'Scoring & GAP Analysis Setup', false, 'sliders'),
+    ('node-lists', 'Node Lists', false, 'gap'),
     ('scoring-export-panels', 'Scoring Export Panels', false, 'presentation'),
     ('assistant-glossary', 'AI Assistant Glossary', false, 'sparkle')] + ([('smart-orchestrator', 'Smart Orchestrator', false, 'link')] if user is defined and user and user.role in ['admin', 'super-admin'] else [])
     + ([('radiologs-rca', 'RadioLogs RCA', false, 'search')] if user is defined and user and (user.role in ['admin', 'super-admin'] or radiologs_rca_logic_editor) else [])),

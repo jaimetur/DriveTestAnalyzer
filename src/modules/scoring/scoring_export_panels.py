@@ -69,6 +69,12 @@ EXPORT_PANELS: tuple[tuple[str, str, tuple[tuple[str, str, str], ...]], ...] = (
     # GAP Analysis: see LEGACY_PANELS).
     ('core_nodes', 'GAP by Core Node', (
         ('nodes', 'GAP by core node (PCG / User Plane with data coverage, AMF / Mobility, SMF / Session Management) · Saved results with step 7 and TMA Logs', FOCUS_OPERATORS),)),
+    ('node_impact', 'Node Impact Analysis', (
+        ('overview', 'Executive summary and exclusion impact', ALL_OPERATORS),
+        ('scores', 'Scoring comparison by category', ALL_OPERATORS),
+        ('gaps', 'GAP comparison against the fixed reference', ALL_OPERATORS),
+        ('contributions', 'KPI contribution to the change in points', ALL_OPERATORS),
+        ('details', 'Node matching and test coverage', ALL_OPERATORS))),
     # The documents of the Methodology Impact tab (see scoring_impact_exports).
     ('impact', 'Methodology Impact', (
         ('changes', 'What changed in the methodology', ALL_OPERATORS),

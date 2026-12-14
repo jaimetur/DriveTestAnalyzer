@@ -169,7 +169,7 @@
     encodeURIComponent(document.body.dataset.authenticatedUser || 'anonymous'),
     encodeURIComponent(root.dataset.scoringWorkspaceId || 'unknown'),
   ].join(':');
-  const resultTabNames = new Set(['summary', 'charts', 'scoring', 'geographical-areas', 'trends', 'nns', 'gap', 'points', 'nodes', 'impact']);
+  const resultTabNames = new Set(['summary', 'charts', 'scoring', 'geographical-areas', 'trends', 'nns', 'gap', 'points', 'nodes', 'comparison', 'impact']);
   function readScoringViewState() {
     try {
       const stored = JSON.parse(window.sessionStorage.getItem(scoringViewStorageKey) || 'null');
@@ -466,6 +466,8 @@
   // The optional steps calculated apart from the scoring, each in its own tab (off by default).
   const impactEnabled = root.querySelector('[data-scoring-impact-enabled]');
   // The GAP by Core Node (ticket #241): off by default, with its nodes and the thresholds of its flags.
+  const comparisonEnabled = root.querySelector('[data-comparison-enabled]');
+  const nodeLibrary = root.querySelector('[data-node-library]')?.nodeList;
   const coreNodesEnabled = root.querySelector('[data-scoring-core-nodes-enabled]');
   const coreNodesSources = [...root.querySelectorAll('[data-scoring-core-nodes-source]')];
   const coreNodesSettings = [...root.querySelectorAll('[data-scoring-core-nodes-setting]')];
@@ -1401,6 +1403,7 @@
       ...(typeof selectedTrendAreas === 'function' ? selectedTrendAreas() : {}),
       ...(typeof selectedNnsBreakdown === 'function' && selectedNnsBreakdown() ? {nns_breakdown: selectedNnsBreakdown()} : {}),
       ...(typeof impactEnabled !== 'undefined' && impactEnabled?.checked ? {methodology_impact: true} : {}),
+      ...(typeof comparisonEnabled !== 'undefined' && comparisonEnabled?.checked && nodeLibrary ? {node_impact:nodeLibrary.read()} : {}),
       ...(typeof selectedCoreNodes === 'function' && selectedCoreNodes() ? {core_nodes: selectedCoreNodes()} : {}),
     };
   }
@@ -1712,6 +1715,7 @@
         country_areas: countryAreas !== false, trends: trends !== false,
         trend_areas: Array.isArray(selection?.area_summary?.trend_cities) ? [String(selection.area_summary.trend_breakdown || ''),
           selection.area_summary.trend_cities.map(String), Boolean(selection.area_summary.trend_main_cities)] : null,
+        node_impact: selection?.area_summary?.node_impact || null,
         nns_breakdown: nnsSignature(selection?.area_summary?.nns_breakdown),
       }))(selection?.area_summary || {}),
     });
@@ -2380,6 +2384,10 @@
       if (typeof trendsEnabled !== 'undefined' && trendsEnabled) trendsEnabled.checked = summary.trends !== false;
       if (typeof applyNnsBreakdown === 'function') applyNnsBreakdown(summary.nns_breakdown);
       if (typeof impactEnabled !== 'undefined' && impactEnabled) impactEnabled.checked = summary.methodology_impact === true;
+      if (typeof comparisonEnabled !== 'undefined' && comparisonEnabled) {
+        comparisonEnabled.checked = Boolean(summary.node_impact);
+        nodeLibrary?.apply(summary.node_impact);
+      }
       if (typeof applyCoreNodes === 'function') applyCoreNodes(summary.core_nodes);
       if (areaSummaryPostalMap) areaSummaryPostalMap.value = summary.postal_map || 'full';
       if (typeof applyRegionGroups === 'function') applyRegionGroups(summary.region_groups);
@@ -2470,6 +2478,7 @@
           country_areas: savedScoring.area_summary?.country_areas, trends: savedScoring.area_summary?.trends,
           ...(savedScoring.area_summary?.nns_breakdown ? {nns_breakdown: savedScoring.area_summary.nns_breakdown} : {}),
           ...(savedScoring.area_summary?.methodology_impact ? {methodology_impact: true} : {}),
+          ...(savedScoring.area_summary?.node_impact ? {node_impact:savedScoring.area_summary.node_impact} : {}),
           ...(savedScoring.area_summary?.core_nodes ? {core_nodes: savedScoring.area_summary.core_nodes} : {}),
           ...(Array.isArray(savedScoring.area_summary?.trend_cities) ? {trend_breakdown: savedScoring.area_summary.trend_breakdown,
             trend_cities: savedScoring.area_summary.trend_cities, trend_main_cities: savedScoring.area_summary.trend_main_cities} : {}),
@@ -2752,6 +2761,7 @@
       ...(summary.country_areas === false ? {country_areas: false} : {}), ...(summary.trends === false ? {trends: false} : {}),
       ...(summary.nns_breakdown ? {nns_breakdown: summary.nns_breakdown} : {}),
       ...(summary.methodology_impact ? {methodology_impact: true} : {}),
+      ...(summary.node_impact ? {node_impact:summary.node_impact} : {}),
       ...(summary.core_nodes ? {core_nodes: summary.core_nodes} : {}),
       ...('trend_cities' in summary ? {trend_breakdown: summary.trend_breakdown, trend_cities: summary.trend_cities,
         ...(summary.trend_main_cities ? {trend_main_cities: true} : {}),
@@ -10168,6 +10178,94 @@
     check();
   }
 
+  function renderNodeImpact(pane, section, environment) {
+    pane.replaceChildren();
+    const env = !environment || environment === 'all' ? 'Combined' : environment;
+    const items = section?.items?.filter(item => item.environment === env) || [];
+    const add = (parent, tag, text, cls) => {
+      const element = document.createElement(tag);
+      if (text != null) element.textContent = text;
+      if (cls) element.className = cls;
+      parent.append(element);
+      return element;
+    };
+    if (!items.length) {
+      add(pane,'p','No applicable tests. Check the operator, environment, campaign and TMA fields.', 'scoring-empty');
+      return;
+    }
+    const list = section.settings;
+    const header = add(pane,'div',null,'ni-card');
+    add(header,'h3',`${list.name} · ${list.operator} · ${list.source} · Best Network`);
+    const select = add(header,'select');
+    select.setAttribute('aria-label','Campaign');
+    items.forEach((item,i) => select.add(new Option(item.campaign, String(i))));
+    select.selectedIndex = items.length - 1;
+    const body = add(pane,'div');
+    const fmt = n => n == null ? 'N/A' : n.toFixed(2);
+    function draw() {
+      body.replaceChildren();
+      const item = items[select.selectedIndex];
+      const {tables, kpis, categories} = item;
+      const overall = categories.find(row => row.label === 'Overall');
+      const stats = add(body,'div',null,'ni-stats');
+      for (const [i,row] of tables.gaps.slice(1).entries()) {
+        const card = add(stats,'div',row[0],'ni-card');
+        card.style.borderTop = '4px solid ' + ['#2563eb','#d97706','#0f9488'][i];
+        add(card,'strong',row[1]);
+        add(card,'span',`GAP to ${item.reference} · ${row[3]}`);
+      }
+      const impact = add(stats,'div','Exclusion impact','ni-card');
+      add(impact,'strong',tables.overview[4][1] + ' pts');
+      add(impact,'span','GAP reduction (%) · ' + tables.overview[5][1]);
+      add(body,'p',`${tables.overview[1][1]} nodes matched · ${tables.overview[2][1]} applicable tests selected · ${item.unidentified} unidentified tests ${list.identified_only ? 'removed throughout' : 'retained outside the selection'}.`);
+      add(body,'p','Exclusion changes the sample. It does not predict recovery. Missing KPIs can change coverage.' +
+        (list.source === 'PCG' ? ' Only Data is filtered. Voice and Speech stay in the overall score.' : ''));
+      if (!item.selected || item.total === item.selected) add(body,'strong','One sample is empty. Its score and impact are unavailable.');
+      function table(title, rows) {
+        const card = add(body,'div',null,'ni-card');
+        add(card,'h3',title);
+        const grid = add(card,'table');
+        rows.forEach((values,index) => {
+          const tr = add(grid,'tr');
+          values.forEach(value => add(tr,index ? 'td' : 'th',value));
+        });
+      }
+      table('Scoring comparison · points',tables.scores);
+      table('GAP comparison · fixed reference',tables.gaps);
+      if (overall && overall.values[0] != null && overall.values[2] != null) {
+        const card = add(body,'div',null,'ni-card');
+        add(card,'h3','KPI contributions · exclusion waterfall');
+        let sum = overall.values[0];
+        const steps = [['All nodes',sum,sum]];
+        for (const kpi of kpis) {
+          const change = (kpi.values[2] || 0) - (kpi.values[0] || 0);
+          if (Math.abs(change) >= .005) {
+            steps.push([kpi.label,sum,sum + change]);
+            sum += change;
+          }
+        }
+        const end = overall.values[2];
+        if (Math.abs(end-sum) >= .005) steps.push(['Scaling and rounding',sum,end]);
+        steps.push(['Excluding selected',end,end]);
+        const values = steps.flatMap(row => row.slice(1));
+        const low = Math.min(...values), span = Math.max(.01,Math.max(...values)-low);
+        for (const [name,start,finish] of steps) {
+          const line = add(card,'div');
+          line.style.cssText = 'display:grid;grid-template-columns:30% 1fr 6rem;gap:1rem;align-items:center;margin:.45rem 0';
+          add(line,'span',name);
+          const bar = add(add(line,'div'),'div');
+          bar.style.cssText = `height:.85rem;min-width:3px;border-radius:3px;background:${start === finish ? '#2563eb' : start < finish ? '#0d9488' : '#dc5247'};margin-left:${100*(Math.min(start,finish)-low)/span}%;width:${100*Math.abs(finish-start)/span}%`;
+          add(line,'b',fmt(start === finish ? finish : finish-start));
+        }
+      }
+      table('KPI points · sample counts in parentheses',tables.contributions.map((row,i) => !i ? row :
+        row.map((value,j) => j > 0 && j < 4 ? `${value} (${kpis[i-1].samples[j-1]})` : value)));
+      table('Node coverage',tables.details);
+    }
+    select.onchange = draw;
+    draw();
+  }
+
   function renderCoreNodes(pane, payload, environment, refreshed = false) {
     const section = payload?.core_nodes;
     const items = Array.isArray(section?.items) ? section.items : [];
@@ -12480,7 +12578,7 @@
     // (The Methodology Impact and the Route Comparison compare one NR Mode at a time, chosen in their tab.)
     // (The GAP by Core Node lists the campaigns of both NR Modes: drawn once.)
     const whole = panesToRender.filter(name => (sameOperator && name === 'gap') || (together && name === 'charts') || name === 'impact'
-      || name === 'nodes');
+      || name === 'nodes' || name === 'comparison');
     const merged = together ? panesToRender.filter(name => name === 'trends') : [];
     const split = panesToRender.filter(name => !whole.includes(name) && !merged.includes(name));
     const bodies = new Map(parts.map(part => [part.nr_mode, new Map()]));
@@ -12801,6 +12899,9 @@
       const nodesPane = paneOf('nodes');
       nodesPane.replaceChildren();
       renderCoreNodes(nodesPane, savedPayload?.core_nodes ? savedPayload : payload, effectiveEnvironment);
+    }
+    if (shouldRenderPane('comparison')) {
+      renderNodeImpact(paneOf('comparison'), savedPayload?.node_impact || payload.node_impact, effectiveEnvironment);
     }
     if (shouldRenderPane('impact')) {
       window.ScoringImpact?.render(paneOf('impact'), {
@@ -13388,14 +13489,14 @@
     const partSwitch = event.target.closest?.('[data-scoring-part-switch]');
     if (partSwitch) {
       const input = {country_areas: countryAreasEnabled, trends: trendsEnabled, nns_breakdown: nnsEnabled,
-        methodology_impact: impactEnabled, core_nodes: coreNodesEnabled}[partSwitch.dataset.scoringPartSwitch];
+        node_impact: comparisonEnabled, methodology_impact: impactEnabled, core_nodes: coreNodesEnabled}[partSwitch.dataset.scoringPartSwitch];
       if (input) input.checked = partSwitch.checked;
       syncAreaSummary();
       updateSelection();
       scheduleSelectionSave();
       return;
     }
-    if (event.target.matches?.('[data-scoring-area-summary] select, [data-scoring-area-summary] input[data-region-group-name], [data-scoring-area-postal-codes], [data-scoring-area-time-split], [data-scoring-trend-campaigns], [data-scoring-country-areas-enabled], [data-scoring-trends-enabled], [data-scoring-nns-enabled], [data-scoring-impact-enabled], [data-scoring-core-nodes-enabled], [data-scoring-core-nodes-source], [data-scoring-core-nodes-setting], [data-scoring-route-enabled], [data-scoring-route-option], [data-scoring-nns-campaigns], [data-scoring-nns-regions], [data-scoring-nns-roads], [data-scoring-nns-growth], [data-scoring-trend-areas-same], [data-scoring-trend-breakdown], [data-scoring-trend-cities], [data-scoring-trend-shown-areas]')) {
+    if (event.target.matches?.('[data-comparison-enabled], [data-nl], [data-scoring-area-summary] select, [data-scoring-area-summary] input[data-region-group-name], [data-scoring-area-postal-codes], [data-scoring-area-time-split], [data-scoring-trend-campaigns], [data-scoring-country-areas-enabled], [data-scoring-trends-enabled], [data-scoring-nns-enabled], [data-scoring-impact-enabled], [data-scoring-core-nodes-enabled], [data-scoring-core-nodes-source], [data-scoring-core-nodes-setting], [data-scoring-route-enabled], [data-scoring-route-option], [data-scoring-nns-campaigns], [data-scoring-nns-regions], [data-scoring-nns-roads], [data-scoring-nns-growth], [data-scoring-trend-areas-same], [data-scoring-trend-breakdown], [data-scoring-trend-cities], [data-scoring-trend-shown-areas]')) {
       if (typeof refreshShownAreaChoices === 'function') refreshShownAreaChoices();
       syncAreaSummary();
       updateSelection();
@@ -14321,7 +14422,7 @@
     const name = {'scoring-results-summary': 'summary', 'scoring-results-charts': 'charts', 'scoring-results-tables': 'scoring',
       'scoring-results-geographical-areas': 'geographical-areas', 'scoring-results-locations': 'geographical-areas',
       'scoring-results-trends': 'trends', 'scoring-results-nns': 'nns', 'scoring-results-gap': 'gap',
-      'scoring-results-points-lost': 'points', 'scoring-results-core-nodes': 'nodes', 'scoring-results-methodology-impact': 'impact'}[
+      'scoring-results-points-lost': 'points', 'scoring-results-core-nodes': 'nodes', 'scoring-results-node-impact': 'comparison', 'scoring-results-methodology-impact': 'impact'}[
       decodeURIComponent(window.location.hash.slice(1))];
     if (!name) return;
     // A tab hidden for the scoring shown (Country Areas or Scoring Trends switched off) opens Summary instead.
@@ -14462,7 +14563,8 @@
     trends: {step: 5, title: 'Scoring Trends', eyebrow: 'Scoring Trends tab only', color: 'trends'},
     nns: {step: 6, title: 'NNS Break-down', eyebrow: 'NNS Break-down tab only', color: 'nns'},
     nodes: {step: 7, title: 'GAP by Core Node', eyebrow: 'GAP by Core Node tab only', color: 'nodes'},
-    impact: {step: 8, title: 'Methodology Impact', eyebrow: 'Methodology Impact tab only', color: 'impact'},
+    comparison: {step: 8, title: 'Node Impact Analysis', eyebrow: 'Node Impact tab only', color: 'comparison'},
+    impact: {step: 9, title: 'Methodology Impact', eyebrow: 'Methodology Impact tab only', color: 'impact'},
   };
   let configOpenBlock = null;
   let configBefore = null;
@@ -14488,6 +14590,7 @@
           summary.trend_region_groups || []] : null},
       nns: {nns_breakdown: nnsSignature(summary.nns_breakdown)},
       nodes: {core_nodes: coreNodesSignature(summary.core_nodes)},
+      comparison: summary.node_impact || null,
       impact: {methodology_impact: summary.methodology_impact === true},
     };
   }
@@ -14612,6 +14715,10 @@
           ['Minimum tests', String(settings.min_tests ?? '')],
           ['Flags', `score ${settings.score_flag_points} · KPI ${settings.kpi_flag_points} · signalling ×${settings.signalling_flag_ratio}`]];
       })(),
+      comparison: comparisonEnabled?.checked && nodeLibrary ? (() => {
+        const list = nodeLibrary.read();
+        return [['List', list.name || 'Choose a list'], ['Operator', list.operator || 'Choose an operator'], [list.source, String(list.nodes.length) + ' nodes']];
+      })() : [['Node Impact Analysis','Off: not calculated']],
       impact: [['Methodology Impact', impactEnabled?.checked ? 'On' : 'Off: tab hidden']]};
     return Object.fromEntries(Object.entries(blocks).map(([key, lines]) => [key, lines.filter(([, value]) => value)]));
   }
@@ -14684,7 +14791,7 @@
     renderShowing(pending);
     // The fields of Country Areas and of the Scoring Trends fade while they are switched off.
     for (const [input, part] of [[countryAreasEnabled, 'country_areas'], [trendsEnabled, 'trends'], [nnsEnabled, 'nns_breakdown'],
-      [coreNodesEnabled, 'core_nodes'], [impactEnabled, 'methodology_impact']]) {
+      [coreNodesEnabled, 'core_nodes'], [comparisonEnabled, 'node_impact'], [impactEnabled, 'methodology_impact']]) {
       // (Country Areas switched off: the trends keep areas of their own, so its fields fade too.)
       const off = Boolean(input) && !input.checked;
       for (const fields of root.querySelectorAll(`[data-scoring-part-fields="${part}"]`)) fields.classList.toggle('is-part-off', off);
@@ -14695,11 +14802,11 @@
     // The tabs of Country Areas and of the Scoring Trends hide when the scoring shown has them switched off.
     const shownSummary = shownSavedScoringId() && selectedSavedScoring?.area_summary ? selectedSavedScoring.area_summary : {};
     for (const [tab, part] of [['geographical-areas', 'country_areas'], ['trends', 'trends'], ['nns', 'nns_breakdown'],
-      ['nodes', 'core_nodes'], ['impact', 'methodology_impact']]) {
+      ['nodes', 'core_nodes'], ['comparison','node_impact'], ['impact', 'methodology_impact']]) {
       const button = root.querySelector(`[data-result-tab="${tab}"]`);
       if (!button) continue;
       // (The NNS Break-down, the GAP by Core Node and the Methodology Impact are off unless the scoring shown has them.)
-      const hide = ['nns_breakdown', 'core_nodes', 'methodology_impact'].includes(part) ? !shownSummary[part]
+      const hide = ['nns_breakdown', 'core_nodes', 'node_impact', 'methodology_impact'].includes(part) ? !shownSummary[part]
         : shownSummary[part] === false;
       button.hidden = hide;
       // Their entries in the sections menus (the tab menu, Modules & Sections, the sections bar) hide with them.

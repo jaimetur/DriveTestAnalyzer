@@ -476,6 +476,10 @@
 
   {% include 'scoring_config_panels.html' %}
 
+  <details id="node-lists" class="panel collapsible-panel scoring-config-panel">
+    <summary class="collapsible-summary"><h2>Node Lists</h2></summary>
+    {% include 'node_lists.html' %}
+  </details>
   <details id="scoring-export-panels" class="panel collapsible-panel scoring-config-panel scoring-export-panels-panel" open data-panel-state-key="workspace-config:scoring-export-panels">
     <summary class="collapsible-summary">
       <div><p class="eyebrow">Scoring &amp; GAP Analysis exports</p><h2>Scoring Export Panels</h2></div>

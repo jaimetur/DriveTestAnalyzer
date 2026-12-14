@@ -84,7 +84,8 @@ Everything happens in the **Scoring & GAP Analysis** panel, with the results bel
 | **5 Trends** | Campaigns, Time split and areas of the Scoring Trends tab |
 | **6 NNS Break-down** | Campaigns, Regions and connecting roads of the NNS Break-down tab (off by default) |
 | **7 GAP by Core Node** | Nodes and flag thresholds of the GAP by Core Node tab (off by default) |
-| **8 Methodology Impact** | Whether the Methodology Impact tab shows (off by default) |
+| **8 Node Impact Analysis** | Compare all nodes, an uploaded node list and the remaining tests |
+| **9 Methodology Impact** | Whether the Methodology Impact tab shows (off by default) |
 
 - **Environment** is not a block: it is a view option beside **Scoring** above the results, applied without calculating.
 - **Switching Country Areas or Trends off:** each card has a switch in its top right corner (on by default), and its block the same one. Off, it is not calculated (with both off, the rows of the whole country are not read either), its card says *Off* and its tab hides from that scoring. When the same scoring with them on is already calculated and up to date, its result is used at once (without the tabs switched off), nothing is calculated again; switched on again, a part already calculated for the same scoring (the Favourite Scoring with the other part off, up to date) is taken from it and only the other part is calculated. See [Country Areas & Scoring Trends](#country-areas-scoring-trends).
@@ -739,7 +740,7 @@ Where two campaigns drove, operator by operator, is a mode of [CDR Analysis](dat
 
 ### GAP by Core Node
 
-**GAP by Core Node** (step 7, off by default) has its own tab, before Methodology Impact. Switched on, it is calculated when the CDRs of the Saved Scoring have the nodes of the core network of the [TMA Logs](workspace-management.md#tma-logs) (`TMA_PCG_ME`, `TMA_AMF_Node`, `TMA_SMF_Node`; only the SIMs of that core, Vodafone in the UK). The tests of the operator are scored apart by the node that served them, with the methodology of the Saved Scoring, beside the tests of every other operator.
+**GAP by Core Node** (step 7, off by default) has its own tab, before Node Impact. Switched on, it is calculated when the CDRs of the Saved Scoring have the nodes of the core network of the [TMA Logs](workspace-management.md#tma-logs) (`TMA_PCG_ME`, `TMA_AMF_Node`, `TMA_SMF_Node`; only the SIMs of that core, Vodafone in the UK). The tests of the operator are scored apart by the node that served them, with the methodology of the Saved Scoring, beside the tests of every other operator.
 
 - **Core node tooltips.** Hover over the selected log or its label to see the related 4G and 5G functions. PCG (Packet Core Gateway) carries user traffic through the 5G UPF or 4G PGW-U and SGW-U. AMF manages 5G access and mobility, like the 4G MME. SMF manages 5G sessions, with the related 4G gateway control functions PGW-C and SGW-C. U means user plane and C means control plane.
 - **PCG identification coverage** counts all applicable Data tests, including small nodes below the display threshold. Voice and Speech are **Not applicable** for both operators. AMF / Mobility and SMF / Session Management still include calls. **Not identified** shows missing matches by reason and never triggers node alerts. The PowerPoint ranking includes coverage and excluded counts.
@@ -756,9 +757,18 @@ Where two campaigns drove, operator by operator, is a mode of [CDR Analysis](dat
 - **Calculated as the Scoring History calculates:** the rows of the CDRs are grouped once with their nodes and each ranking adds those groups up again, so medians and 90th percentiles are those of the sketches (within 0.25 %, as in every scoring from the history).
 - **Kept apart from the scores:** it is calculated in the background once the scoring is ready (the scoring never waits for it; the tab says it is being calculated meanwhile, and the background tasks of the status bar list it as **GAP by Core Node #<id>**, waiting or being calculated, from a few seconds to about a minute for four UK campaigns of NSA and SA), and the tests of the other operators are calculated once for every node. Switched on later, with other settings, when the TMA fields of its CDRs change or when its calculation changes (a Saved Scoring calculated before each node was scored on the KPIs it measured), it is calculated again on its own as soon as the scoring is opened: only the GAP by Core Node, in the background, and the tab loads the finished node results directly without reopening the scoring. If the check fails, choose **Retry**. If the task ends without a current result, choose **Calculate GAP by core node**. App Events records the calculation. Switched off, it is neither calculated nor shown nor exported.
 
+### Node Impact Analysis
+
+In step 8, turn on **Node Impact Analysis**, choose a saved [node list](workspace-config.md#node-lists) or paste or upload one, enter its operator and choose PCG, AMF or SMF. Calculate the scoring. The **Node Impact** tab follows Environment and has its own Campaign selector. The other tabs keep the full scoring. The Saved Scoring keeps a copy of the list. Editing the library does not change it.
+
+- **All nodes**, **Selected only** and **Excluding selected** recalculate Best Network by operator and campaign with the same methodology and context. Only the chosen operator is filtered. PCG filters Data only, keeping Voice and Speech in the total. AMF and SMF also filter calls.
+- Tests without an identified node remain in All nodes and Excluding selected unless **Only compare tests with an identified node** is checked. Coverage shows unmatched names and counts before individual KPI exclusions. Empty samples show N/A. Check KPI sample counts before comparing partial scores.
+- The GAP uses the reference points of All nodes for all three scenarios. Impact is Excluding selected minus All nodes. GAP reduction divides the impact by the original deficit when behind the reference. Exclusion changes the sample and does not forecast recovery.
+- The waterfall breaks down the change by KPI including changes in coverage. Choose the executive summary, category points, GAPs, KPI contributions and node coverage in Scoring Export Panels for PowerPoint and Word.
+
 ### Methodology Impact
 
-**Methodology Impact** scores the same tests with two methodologies, so every difference comes from the methodology and none from the network. It is **off by default**; switch it on in block **8 Methodology Impact** (the scoring is not calculated again). It keeps the scope of the open Saved Scoring (NR Mode, filters, GAP reference) and follows the **Scoring**, **Environment** and **Operators** of the page; Break down by does not matter and every operator starts enabled.
+**Methodology Impact** scores the same tests with two methodologies, so every difference comes from the methodology and none from the network. It is **off by default**; switch it on in block **9 Methodology Impact** (the scoring is not calculated again). It keeps the scope of the open Saved Scoring (NR Mode, filters, GAP reference) and follows the **Scoring**, **Environment** and **Operators** of the page; Break down by does not matter and every operator starts enabled.
 
 **Choose what to compare:**
 

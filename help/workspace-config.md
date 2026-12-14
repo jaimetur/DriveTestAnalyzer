@@ -353,13 +353,19 @@ Maintain the transferable KPI priority list with up/down, first/last or specific
 
 Web and PowerPoint GAP tables include a final sum for each comparison column. Individual PPT comparisons show Average KPI GAP and the average of the column GAP totals; these are distinct statistics (see the [complete Scoring & GAP Analysis guide](scoring-gap-analysis.md) for examples, coverage rules and JSON formats).
 
+### Node Lists
+
+Store named PCG, AMF and SMF lists for [Node Impact Analysis](scoring-gap-analysis.md#node-impact-analysis). Paste names or upload UTF-8 CSV/TXT or the first sheet of an XLSX file (2 MB, up to 10,000 rows). Use a Node column or a single column without a heading. Other columns are ignored. Matching trims spaces and ignores case and duplicates.
+
+Configuration editors can save, replace and delete lists. To duplicate one, change its name and save as new. Download TXT for individual lists. Workspace exports, transfers and backups include the library with Favourite Scorings. Import replaces lists by name and retains unrelated ones.
+
 ### Scoring Export Panels
 
 Campaign browsing filters and folded CDR groups only change the selector view. Exported results follow the campaigns and NR mode selected for the calculation.
 
 The **GAP by core node** export includes PCG identification coverage for Data tests and the number of excluded Voice and Speech records.
 
-The **Scoring Export Panels** panel, after the Scoring & GAP Analysis Setup, lists every panel of the Scoring & GAP Analysis results that the PowerPoint and Word documents can include, in a card per results tab (Summary, Scoring Charts, Scoring Tables, Country Areas, Scoring Trends, GAP Analysis, Points Lost, [NNS Break-down](scoring-gap-analysis.md#nns-break-down) (its ranks per operator, for a Saved Scoring with it), [GAP by Core Node](scoring-gap-analysis.md#gap-by-core-node) (for a Saved Scoring with it switched on; it was a panel of GAP Analysis, and its setting is kept) and [Methodology Impact](scoring-gap-analysis.md#methodology-impact), whose panels are those of the documents of its own tab), with the colour and icon of the tab, in page order. For each panel:
+The **Scoring Export Panels** panel, after Node Lists, lists every panel of the Scoring & GAP Analysis results that the PowerPoint and Word documents can include, in a card per results tab (Summary, Scoring Charts, Scoring Tables, Country Areas, Scoring Trends, GAP Analysis, Points Lost, [NNS Break-down](scoring-gap-analysis.md#nns-break-down) (its ranks per operator, for a Saved Scoring with it), [GAP by Core Node](scoring-gap-analysis.md#gap-by-core-node) (for a Saved Scoring with it switched on; it was a panel of GAP Analysis, and its setting is kept) and [Methodology Impact](scoring-gap-analysis.md#methodology-impact), whose panels are those of the documents of its own tab), with the colour and icon of the tab, in page order. For each panel:
 
 - The **Exportable** switch includes it in the documents (a panel switched off is struck through). A panel that is not exportable is left out of **Export Selected Scoring Report**, **Generate Scoring Report** and the Scoring section of the reports of [Reporting](reporting.md), and their editors do not list it.
 - **What to Export** chooses its operators: **All Operators** (the reference included) or **Focus Operators**, those with the **Focus** role in the [Operator Maps](#operator-maps) (every operator when no label has it; the reference only when it is one of them). The default of each panel is marked with a dot: Focus Operators in Where to act, Where to act by performance owner, Biggest levers, Cities, Towns, Roads and Railways ranked, the route that loses most, Campaign comparison, Country Areas ranked, Each operator against the reference, the individual GAP tables, GAP by part, KPI GAP Profile, GAP by core node (Saved Scorings with the GAP by Core Node switched on and the nodes of the TMA Logs) and every Points Lost panel but Where the points go; All Operators in the others.

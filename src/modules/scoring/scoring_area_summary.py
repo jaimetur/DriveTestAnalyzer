@@ -228,6 +228,9 @@ def normalize_area_summary_request(area_summary: Any, context_filters: dict[str,
     # The GAP by Core Node, with its settings, only when switched on.
     from src.modules.scoring.scoring_core_nodes import normalize_request as normalize_core_nodes_request
     core_nodes = normalize_core_nodes_request(area_summary.get('core_nodes'))
+    if area_summary.get('node_impact'):
+        from src.modules.scoring.node_impact import normalize
+        normalized['node_impact'] = normalize(area_summary['node_impact'])
     if core_nodes:
         normalized['core_nodes'] = core_nodes
     return normalized

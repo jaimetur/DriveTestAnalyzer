@@ -436,6 +436,7 @@ MODULE_SECTIONS: dict[str, list[tuple[Any, ...] | None]] = {
                     ('scoring-results-geographical-areas', 'Country Areas', 'pin'),
                     ('scoring-results-trends', 'Scoring Trends', 'activity'), ('scoring-results-nns', 'NNS Break-down', 'table'),
                     ('scoring-results-core-nodes', 'GAP by Core Node', 'gap'),
+                    ('scoring-results-node-impact', 'Node Impact', 'gap'),
                     ('scoring-results-methodology-impact', 'Methodology Impact', 'sliders')]),
                 ('Excluded Calls', 'Excluded Calls', 'ban'),
                 ('Manage Favourites', 'Favourite Scorings', 'filter')],

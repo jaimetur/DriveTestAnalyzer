@@ -64,6 +64,7 @@ _OPTION_DEFAULTS = {
     'nns': {'ranks': True},
     # The GAP by Core Node (an optional step: only for a Saved Scoring with it on).
     'core_nodes': {'nodes': True},
+    'node_impact': dict.fromkeys(('overview', 'scores', 'gaps', 'contributions', 'details'), True),
 }
 # Options of configurations saved before that are now in another group: the location cards and the scoring trend were
 # Scoring Charts and the Points Lost Map was GAP Analysis.
@@ -96,7 +97,7 @@ def _normalize_options(raw: Any) -> dict[str, Any]:
     names = _strings(raw.get('environment_names'))
     if names:
         options['environment_names'] = names
-    for group in ('summary', 'charts', 'tables', 'geographical_areas', 'trends', 'gap', 'points', 'core_nodes'):
+    for group in ('summary', 'charts', 'tables', 'geographical_areas', 'trends', 'gap', 'points', 'core_nodes', 'node_impact'):
         supplied = raw.get(group) if isinstance(raw.get(group), dict) else {}
         if not supplied and isinstance(raw.get(_RENAMED_GROUPS.get(group, '')), dict):
             supplied = raw[_RENAMED_GROUPS[group]]
@@ -127,6 +128,7 @@ def _normalize_area_summary(raw: Any) -> dict[str, Any]:
         'time_split': next((name for name in AREA_SUMMARY_TIME_SPLITS if name.casefold() == time_split), 'Campaign'),
         'breakdown': next((name for name in AREA_SUMMARY_BREAKDOWNS if name.casefold() == breakdown), 'None'),
         'cities': _strings(raw.get('cities')),
+        **({'node_impact': raw['node_impact']} if raw.get('node_impact') else {}),
         'main_cities': bool(raw.get('main_cities')),
         # (Only when asked: every other selection keeps the form it had.)
         **({'postal_codes': True} if raw.get('postal_codes') else {}),

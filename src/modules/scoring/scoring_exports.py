@@ -3043,6 +3043,41 @@ def _add_insight_slides(presentation, views: dict, environment: str, scoring: st
                                        environment_labels=environment_labels)
 
 
+def _node_impact_slides(presentation, section, environment, options):
+    """Paginate the comparison tables for the shared PowerPoint and Word pipeline."""
+    settings = section['settings']
+    titles = {'overview': 'Executive summary', 'scores': 'Scoring comparison', 'gaps': 'GAP comparison',
+              'contributions': 'KPI contributions', 'details': 'Node coverage'}
+    key = 'Combined' if environment.casefold() in ('all environments', 'combined', 'all') else environment
+    for item in section['items']:
+        if item['environment'] != key:
+            continue
+        subtitle = ' · '.join([settings['name'], settings['source'], settings['operator'], item['campaign'], key])
+        for panel, rows in item['tables'].items():
+            if not _option(options, 'node_impact', panel):
+                continue
+            for start in range(1, len(rows), 10):
+                page = [rows[0], *rows[start:start+10]]
+                slide = _slide(presentation, 'Node Impact — ' + titles[panel], subtitle)
+                width = presentation.slide_width - Inches(1)
+                table = slide.shapes.add_table(len(page), len(page[0]), Inches(.5), Inches(1.55),
+                                               width, Inches(.39 * len(page))).table
+                table.columns[0].width = int(width * .36)
+                for col in list(table.columns)[1:]:
+                    col.width = int(width * .64 / (len(page[0]) - 1))
+                for i, row in enumerate(page):
+                    for j, value in enumerate(row):
+                        cell = table.cell(i, j)
+                        cell.text = value
+                        cell.fill.solid()
+                        cell.fill.fore_color.rgb = RGBColor.from_string('155E75' if not i else 'EDF5F8' if i % 2 else 'FFFFFF')
+                        for paragraph in cell.text_frame.paragraphs:
+                            paragraph.font.size = Pt(11)
+                            paragraph.font.bold = not i
+                            paragraph.font.color.rgb = RGBColor.from_string('FFFFFF' if not i else '15364A')
+                            paragraph.alignment = PP_ALIGN.LEFT if not j else PP_ALIGN.RIGHT
+
+
 def _add_scoring_block(presentation, job: dict[str, Any], result: dict[str, Any],
                        operator_mapping_groups: list[dict[str, Any]] | None, *, scoring: str | None,
                        table_mode: str, gap_layout: str, environment: str, show_gap_values: bool,
@@ -3230,6 +3265,9 @@ def _add_scoring_block(presentation, job: dict[str, Any], result: dict[str, Any]
         _add_insight_slides(presentation, views, environment_name, scoring, configuration, stage='core_nodes',
                             options=options, focus=focus)
         section('core_nodes')
+        if result.get('node_impact') and scoring in (None, BEST_NETWORK_SCORING):
+            _node_impact_slides(presentation, result['node_impact'], environment_name, options)
+        section('node_impact')
 
     def score_tables(matrix: dict, render, environment_name: str) -> None:
         for mode, title, key in (('summary', 'Scoring Tables — Summary', 'summary'),
@@ -3338,8 +3376,8 @@ def _add_scoring_block(presentation, job: dict[str, Any], result: dict[str, Any]
 NR_MODE_COLORS = {'NSA': '#1D4ED8', 'SA': '#BE185D'}
 # The results tabs in the order of a scoring block (see _add_scoring_block) and the content groups of a report scenario.
 _SECTION_ORDER = ('summary', 'charts', 'tables', 'comparison', 'geographical_areas', 'trends', 'gap', 'points', 'nns',
-                  'core_nodes')
-_OPTION_GROUPS = ('summary', 'charts', 'tables', 'geographical_areas', 'trends', 'gap', 'points', 'nns', 'core_nodes')
+                  'core_nodes', 'node_impact')
+_OPTION_GROUPS = ('summary', 'charts', 'tables', 'geographical_areas', 'trends', 'gap', 'points', 'nns', 'core_nodes', 'node_impact')
 _NR_MODE_TOKEN = re.compile(r'(^|[_\- ])(NSA|SA)(?=$|[_\- ])', re.IGNORECASE)
 
 

@@ -388,3 +388,49 @@ def test_unidentified_data_is_counted_without_node_alerts():
     assert not unknown['flags'] and not any(kpi['flagged'] for kpi in unknown['kpis'])
     assert view['coverage']['reasons'] == {'Multiple PCG nodes': unknown['tests']}
     assert view['coverage']['identified'] + unknown['tests'] == view['tests']
+
+
+def test_node_impact_list_scoring_and_export(client, tmp_path):
+    from io import BytesIO
+
+    from pptx import Presentation
+    from src.modules.scoring import node_impact
+    from src.modules.scoring.scoring_exports import export_scoring_powerpoint
+    from tests.support.scoring_fixtures import export_panels_only
+
+    client.post('/login', data={'username': 'admin', 'password': 'admin123'})
+    repository = Repository(app_module.active_workspace.database_path, global_db_path=app_module.repository.db_path,
+                            workspace_registry_db_path=app_module.workspace_registry.registry_path)
+    repository.initialize()
+    method = _methodology('NetCheck_2026-Q3')
+    repository.replace_scoring_profiles({'active_profile_id': method['id'], 'profiles': [method]})
+    data = with_core_nodes(synthetic_cdr_frames(campaigns=('2026-Q3',), repeats=1))
+    ids = _add_cdrs(repository, tmp_path, data, '2026-Q3')
+    url = '/api/scoring/node-lists'
+    upload = client.post(url + '/read', files={'file': ('pcg.csv', b'Issue,Node\np,a\np,A\np,cPCGGL01\n')})
+    assert upload.json()['nodes'] == ['A', 'CPCGGL01']
+    settings = node_impact.normalize(dict(name='London', operator='Vodafone UK', source='PCG', nodes=upload.json()['nodes']))
+    assert client.post(url, json=settings).json() == [settings]
+    saved, _ = saved_scorings.save_saved_scoring(repository, ids, ['Operator', 'Campaign'], 'NSA', username='admin',
+                                                baseline_operator='EE', area_summary={'node_impact': settings})
+    saved_scorings.calculate_saved_scoring(repository, saved['id'])
+    job = saved_scorings.get_saved_scoring(repository, saved['id'], include_result=True)
+    assert job['status'] == 'completed', job.get('last_error')
+    section = job['result']['node_impact']
+    item = next(i for i in section['items'] if i['environment'] == 'Combined')
+    assert item['selected'] == int(data['data']['TMA_PCG_ME'].eq(NODES[0]).sum())
+    assert item['total'] == int(data['data']['Operator'].eq('Vodafone UK').sum())
+    assert item['tables']['overview'][1][1] == '1 / 2'
+    assert item['tables']['gaps'][1][2] != 'N/A'
+    overall = next(row for row in item['categories'] if row['label'] == 'Overall')
+    assert overall['values'][1] < overall['values'][0] < overall['values'][2]
+    job['_export_panels'] = export_panels_only('node_impact.overview')
+    deck = Presentation(BytesIO(export_scoring_powerpoint(job, job['result'], TEMPLATE, environments=['Combined'])))
+    assert any('Node Impact' in slide.shapes.title.text for slide in deck.slides if slide.shapes.title is not None)
+    document = saved_scorings.saved_scorings_document(repository)
+    assert document['node_lists'] == [settings]
+    client.post(url, json={'name': 'London', 'action': 'delete'})
+    assert client.get(url).json() == []
+    saved_scorings.import_saved_scorings(repository, document)
+    assert client.get(url).json() == [settings]
+    assert section['settings'] == settings

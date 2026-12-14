@@ -25146,6 +25146,50 @@ _app_event_inbox_module.WORKSPACE_DATABASES = lambda: [workspace.database_path f
 _saved_scorings_module.CALCULATION_CALLBACKS.add(_calculate_saved_scoring_job)
 
 
+@app.get('/api/scoring/node-lists')
+def scoring_node_lists(user: SessionUser = Depends(current_user)):
+    from src.modules.scoring import node_impact
+    return JSONResponse(list(node_impact.lists(scoring_repository(user)).values()), headers={'Cache-Control': 'no-store'})
+
+
+@app.post('/api/scoring/node-lists/read')
+async def read_scoring_nodes(file: UploadFile = File(...), user: SessionUser = Depends(current_user)):
+    from src.modules.scoring import node_impact
+    target = scoring_repository(user)
+    try:
+        nodes = node_impact.read_nodes(await file.read(2000001), file.filename or '')
+    except Exception as exc:
+        target.try_add_log(user.username, 'scoring_nodes_invalid', str(exc)[:200])
+        raise HTTPException(400, detail='Check the Node column, file format and size (2 MB, 10,000 rows).') from exc
+    target.try_add_log(user.username, 'scoring_nodes_read', json.dumps({'file': file.filename, 'nodes': len(nodes)}))
+    return {'nodes': nodes}
+
+
+@app.post('/api/scoring/node-lists')
+def change_scoring_nodes(payload: dict, user: SessionUser = Depends(config_editor_user)):
+    from src.modules.scoring import node_impact
+    target = scoring_repository(user)
+    library = node_impact.lists(target)
+    name = str(payload.get('name') or '').strip()
+    action = payload.get('action')
+    try:
+        if action == 'delete':
+            if name not in library:
+                raise ValueError('Choose an existing list.')
+            del library[name]
+        else:
+            if name in library and action != 'replace':
+                raise ValueError('This list exists. Choose Replace to update it.')
+            library[name] = node_impact.normalize(payload)
+    except ValueError as exc:
+        target.try_add_log(user.username, 'scoring_node_list_error', str(exc))
+        raise HTTPException(400, detail=str(exc)) from exc
+    target.set_workspace_state(node_impact.STATE, json.dumps(library))
+    target.try_add_log(user.username, 'scoring_node_list_changed', json.dumps({
+        'name': name, 'action': action, 'count': len(library.get(name, {}).get('nodes', []))}))
+    return list(library.values())
+
+
 @app.get('/api/scoring/saved-scorings/{filter_id}/core-nodes')
 def saved_scoring_core_nodes_state(filter_id: int, user: SessionUser = Depends(current_user),
                                    include_section: bool = False, poll: bool = False) -> JSONResponse:
