@@ -1740,7 +1740,7 @@ def test_quarterly_bundle_generates_each_main_city_and_http_test(client, tmp_pat
     for city in cities:
         for test in TESTS:
             assert any(test in title and city in title for title in titles), titles
-    assert not any('Bristol' in title or 'TCP by' in title for title in titles)
+    assert not any('Bristol' in title or 'TCP by' in title or '{Cities}' in title for title in titles)
     assert sum('· RAT ·' in title for title in titles) == 6
     assert core.design_reporting.list_designs(repository) == before
 

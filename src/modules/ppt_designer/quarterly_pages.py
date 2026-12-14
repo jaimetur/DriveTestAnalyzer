@@ -134,7 +134,8 @@ def benchmark_pages(slides, frames, profile):
                 raise ValueError('Unsupported separator in benchmark campaign name.')
             base = next((g for g in groups if 'Transfer performance' in g[0].slide_title), [])
             tcp = next((g for g in groups if 'TCP performance' in g[0].slide_title), [])
-            prefix = f'{{Cities}} – {test} · {mode}'
+            city = groups[0][0].slide_title.rsplit(' · ', 1)[-1]
+            prefix = f'{city} – {test} · {mode}'
 
             def scope(comparison):
                 selected = labels[-comparison:]
