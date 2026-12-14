@@ -40,6 +40,12 @@ KPI = {
     'NR_PCell_RSRP_Avg': 'NR RSRP (dBm)', 'LTE_PCell_SINR_Avg': 'LTE SINR (dB)',
     'NR_PCell_SINR_Avg': 'NR SINR (dB)', 'LTE_UL_Retransmission_Rate': 'LTE UL retransmission rate',
     'NR_UL_Retransmission_Rate': 'NR UL retransmission rate',
+    'Transfer_Access_Duration': 'Transfer access time (s)',
+    'IP_Service_Access_Delay': 'IP service access delay',
+    'DNS_Avg_Resolution_Time': 'Mean DNS resolution time',
+    'DNS_Resolution_Success_Ratio': 'DNS resolution success ratio',
+    'TCP_Throughput': 'TCP throughput (CDR)',
+    'packet_loss_pct': 'Packet loss (%)', 'jitter_ms': 'Jitter (ms)',
     'TMA_PCG_TCP_IRTT_User': 'Initial TCP RTT · user (ms)', 'TMA_PCG_TCP_IRTT_Server': 'Initial TCP RTT · server (ms)',
     'TMA_PCG_IRTT_User': 'Initial RTT · user (ms)', 'TMA_PCG_IRTT_Server': 'Initial RTT · server (ms)',
     'TMA_PCG_Max_DL_Throughput': 'PCG peak DL (source units)', 'TMA_PCG_Max_UL_Throughput': 'PCG peak UL (source units)',
@@ -74,12 +80,18 @@ def metrics(origin):
 OVERVIEW = [RATE, TIME, *metrics('ETNA')[:6]]
 TCP = [*metrics('ETNA'), (GAP, RATE), (GAP, RTT), (FLIGHT, RATE), (RTT, RATE),
        ('ETNA_Retransmitted_Bytes_Ratio', RATE), ('ETNA_Max_RX_Window_KB', RATE), ('ETNA_RTT_Latency_ms', TIME)]
-CORE = [RATE, TIME, *metrics('TMA')]
+ACCESS = ['Transfer_Access_Duration', 'IP_Service_Access_Delay', 'TCP_RTT_Service_Access_Delay',
+          'DNS_Service_Access_Delay', 'DNS_Avg_Resolution_Time', 'DNS_Resolution_Success_Ratio', 'TCP_Throughput']
+CORE = [*metrics('TMA'), RATE, TIME, *ACCESS, (TIME, RATE),
+        ('Transfer_Access_Duration', RATE), ('TCP_RTT_Service_Access_Delay', RATE),
+        ('TMA_PCG_TCP_IRTT_Server', RATE), ('TMA_PCG_TCP_IRTT_User', RATE),
+        ('TMA_AMF_Handovers', RATE), ('TMA_DL_Segment_Ratio', RATE)]
 RADIO = [(key, RATE) for key in metrics('CDR')[4:8]] + [('TMA_AMF_Handovers', GAP),
          ('NR_UL_Retransmission_Rate', 'TMA_UL_Segment_Ratio'), ('LTE_UL_Retransmission_Rate', 'TMA_UL_Segment_Ratio'),
          ('NR_PCell_SINR_Avg', 'TMA_PCG_TCP_IRTT_User'), ('NR_PCell_SINR_Avg', FLIGHT)]
-VIEWS = {'E2E Overview': OVERVIEW, 'CDR Performance': metrics('CDR'), 'TCP Performance': TCP,
-         'Core Network': CORE, 'Transport': [RTT, GAP, 'ETNA_One_Way_Delay_P50_ms', *metrics('TWAMP')],
+ALL_CHARTS = list(dict.fromkeys([*OVERVIEW, *CORE, *KPI, *TCP, *RADIO]))
+VIEWS = {'E2E Overview': ALL_CHARTS, 'CDR Performance': metrics('CDR'), 'TCP Performance': TCP,
+         'Core Network': CORE, 'Transport': [RTT, GAP, 'ETNA_One_Way_Delay_P50_ms', *metrics('TWAMP'), 'packet_loss_pct', 'jitter_ms'],
          'Radio & Core Correlation': RADIO, 'Campaign Comparison': OVERVIEW + metrics('TMA')[:2], 'Test Explorer': []}
 REPORTS = {
     'Executive Summary': [('Operator', [RATE, TIME, *metrics('TMA')[:2], RTT, GAP])],
@@ -237,7 +249,7 @@ def dashboard(data, s, counts, coverage):
     charts = []
     if data[s.split].nunique(dropna=False) > 60 and VIEWS[s.view]:
         raise HTTPException(422, 'More than 60 series. Narrow the selection or change the comparison.')
-    measures = {key for chart in VIEWS[s.view] for key in axes(chart)}
+    measures = {key for chart in VIEWS[s.view] for key in axes(chart) if coverage[key]}
     labels = data[s.split].astype('string').replace('', pd.NA).fillna('Unmatched')
     if s.by_operator and s.split != 'Operator':
         labels = data.Operator.astype('string').fillna('Unmatched') + ' · ' + labels
@@ -249,6 +261,8 @@ def dashboard(data, s, counts, coverage):
         keys = axes(chart)
         item = {'index': index, 'keys': keys, 'series': []}
         charts.append(item)
+        if any(not coverage[key] for key in keys):
+            continue
         for label, group in groups:
             values = group[keys].dropna()
             if values.empty:
@@ -266,7 +280,7 @@ def dashboard(data, s, counts, coverage):
                 sample = values.sample(limit, random_state=0) if len(values) > limit else values
                 series['points'] = [[x, y, int(i)] for i, x, y in sample.itertuples(name=None)]
             item['series'].append(series)
-    return dict(charts=charts, count=len(data), counts=counts, coverage=coverage, page=s.page,
+    return dict(charts=charts, split=s.split, count=len(data), counts=counts, coverage=coverage, page=s.page,
                 rows=rows(data.iloc[s.page * 50:s.page * 50 + 50]) if s.view == 'Test Explorer' else [])
 
 
@@ -425,14 +439,28 @@ def install(core, dependency):
             if values:
                 filters[field] = [raw for label in values for raw in groups.get(label, [label])]
         selection = selection.model_copy(update={'filters': filters})
-        data, counts, coverage = load(repository, selection, campaign_choices=campaigns)
-        if action == 'csv':
-            return csv_response(data)
-        if action == 'design':
-            return design(data, selection, coverage)
-        data = mapped_fields(repository, data).reset_index(drop=True)
-        if action == 'detail':
-            if selection.page >= len(data):
-                raise HTTPException(404, 'Test unavailable. Refresh the dashboard.')
-            return inspect_test(repository, data, selection.page)
-        return dict(dashboard(data, selection, counts, coverage), fingerprint=fingerprint)
+        def calculate():
+            data, counts, coverage = load(repository, selection, campaign_choices=campaigns)
+            return respond(data, counts, coverage, selection)
+
+        def respond(data, counts, coverage, selection):
+            if selection.view == 'Core Network' and selection.split == 'TMA_PCG_ME' and not available(data.TMA_PCG_ME).any():
+                # Never present a single Unmatched series as a comparison of gateways.
+                fallback = next((field for field in ('TMA_SMF_PGW_IP', 'TMA_SMF_Node', 'TMA_AMF_Node')
+                                 if available(data[field]).any() and data[field].nunique() <= 60), 'Operator')
+                selection = selection.model_copy(update={'split': fallback})
+            if action == 'csv':
+                return csv_response(data)
+            if action == 'design':
+                return design(data, selection, coverage)
+            data = mapped_fields(repository, data).reset_index(drop=True)
+            if action == 'detail':
+                if selection.page >= len(data):
+                    raise HTTPException(404, 'Test unavailable. Refresh the dashboard.')
+                return inspect_test(repository, data, selection.page)
+            return dict(dashboard(data, selection, counts, coverage), fingerprint=fingerprint)
+
+        if action == 'view' and selection.view != 'Test Explorer' and not selection.search:
+            key = [selection.model_dump(mode='json', exclude={'fingerprint', 'charts', 'name', 'report'}), campaigns]
+            return kept_view(repository, 'dashboard', key, calculate, fingerprint)
+        return calculate()

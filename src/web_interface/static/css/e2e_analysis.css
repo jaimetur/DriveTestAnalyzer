@@ -182,3 +182,32 @@
  .ep-grid td:before {content:attr(data-label);font:600 .75rem system-ui;color:#576a80}
  .ep-grid progress {grid-column:2}
 }
+#e2e-analysis #ep-form {padding:.7rem 1rem}
+#ep-toggle {display:inline-flex;align-items:center;gap:.45rem;background:#efeffe;color:#413c9e;box-shadow:none;padding:.62rem .85rem;font-size:.88rem}
+#ep-toggle:after {content:'⌄'}
+#ep-toggle[aria-expanded=true]:after {content:'⌃'}
+#ep-active {flex:1}
+#ep-gallery button {display:flex;align-items:center;gap:.5rem;padding:.7rem .8rem;justify-content:flex-start}
+#ep-gallery button span,#ep-gallery button small {display:none}
+#ep-gallery button strong {font-size:.87rem}
+#ep-gallery button[aria-pressed=true] {background:var(--tone);color:white;box-shadow:none}
+#ep-gallery button[aria-pressed=true] :is(svg,strong) {color:white}
+#ep-charts:empty {display:none}
+#ep-context .ep-jump strong {font-size:.8rem;color:var(--tone)}
+#ep-context #ep-coverage {border-top:none;margin:.4rem 0 0}
+#ep-context #ep-coverage summary {margin:.3rem 0;font-weight:500;color:#526682}
+#ep-controls .e2-shortcuts {border:0;padding:0}
+#ep-controls .multiselect-menu {min-width:min(100%,24rem)}
+#ep-controls .multiselect-group-action,.e2e-selection .multiselect-group-action {border:0}
+@media(min-width:1450px){
+  #ep-gallery {grid-template-columns:repeat(8,minmax(0,1fr))}
+  #ep-gallery button {justify-content:center;text-align:center;flex-direction:column;gap:.35rem}
+}
+@media(max-width:700px){
+  #ep-rows .ep-grid {display:block;min-width:0;width:100%}
+  #ep-rows .ep-grid tbody {width:100%;min-width:0}
+  #ep-active {flex-basis:100%;order:3}
+  #ep-gallery button {padding:.5rem}
+  #ep-gallery button strong {font-size:.78rem}
+  #ep-gallery svg {flex:none;width:1rem}
+}

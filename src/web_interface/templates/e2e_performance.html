@@ -1,10 +1,10 @@
 <script type="application/json" id="ep-config">{{ performance | tojson }}</script>
 {% set guides = [
- ('#4948af','M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z','How fast are transfers?','Speed, duration and TCP delays','Compare typical performance and the slowest transfers. Each curve shows the share of tests at or below a value.'),
+ ('#4948af','M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z','What do the available measurements show?','All available charts','All charts with measurements for the selected tests. Use the section links to jump to a topic.'),
  ('#00786e','M4 3v18h17M8 16v-4m5 4V5m5 11V9','What did the device measure?','Access times, signal and speed','Read transfer and setup times alongside LTE and NR signal quality. These measurements come directly from the Data CDR.'),
  ('#ae5017','M2 12h5l3-9 4 18 3-9h5','What limits TCP?','Flight size, gaps and retransmissions','Inspect TCP distributions and compare delivery gaps against speed and round-trip time. These charts require ETNA measurements.'),
- ('#175ca2','M9 2h6v5H9zM12 7v5M5 16v-4h14v4M3 16h5v5H3zM16 16h5v5h-5z','Do gateways differ?','PCG speed, initial RTT and events','Compare gateways with matched TMA records. Unmatched tests have no value for the selected grouping and cannot identify a gateway.'),
- ('#834296','M3 7h18l-5-5M21 17H3l5 5','Where is delay visible?','Delay, packet loss and jitter','Separate TCP observations from active probes. TWAMP values are attached to tests and do not count independent probe windows.'),
+ ('#175ca2','M9 2h6v5H9zM12 7v5M5 16v-4h14v4M3 16h5v5H3zM16 16h5v5h-5z','Do gateways differ?','PCG speed, initial RTT and events','TMA charts describe the core network. CDR charts show end-to-end transfer and access times measured by the device.'),
+ ('#834296','M3 7h18l-5-5M21 17H3l5 5','Where is delay visible?','Delay, packet loss and jitter','Device loss and jitter, TCP delays and active probes are shown separately. TWAMP values describe matched tests.'),
  ('#a13968','M3 3v18h18M7 15h.8M10 10h.8M12 14h.8M16 6h.8M18 10h.8M8 8h.8','Does signal track speed?','Signal vs speed and TCP behaviour','Each point represents a test. Select it to inspect the radio and core evidence. Spearman ρ measures association, not causation.'),
  ('#21688b','M3 5h18v16H3zM3 10h18M8 3v4m8-4v4M7 17l3-3 3 2 4-4','What changed over time?','Campaign medians and distributions','Compare the median and spread for each campaign. Operator comparison keeps networks separate. Check the sample counts before comparing periods.'),
  ('#496629','M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6M7 10h6M10 7v6','What happened in one test?','Search tests, radio and core events','Find a test by JOIN_ID, sort the selected records and open a row to inspect measurements and matched events.')
@@ -13,38 +13,43 @@
 <nav id="ep-gallery" aria-label="Choose a dashboard">
 {% for view in performance.views %}
   {% set color,path,question,caption,guide = guides[loop.index0] %}
-  <button type="button" disabled data-view="{{ view }}" data-guide="{{ guide }}" style="--tone:{{ color }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">
+  <button type="button" disabled data-view="{{ view }}" data-guide="{{ guide }}" style="--tone:{{ color }}" title="{{ question }} {{ caption }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ path }}"/></svg>
     <strong>{{ view }}</strong><span>{{ question }}</span><small>{{ caption }}</small>
   </button>
 {% endfor %}
 </nav>
 <form id="ep-form" class="panel">
-  <div class="e2-line"><h3 class="e2-title">{{ icon('filter') }} Analysis settings</h3>
+  <div class="e2-line">
+    <button id="ep-toggle" type="button" aria-expanded="false" aria-controls="ep-controls">{{ icon('filter') }} Filters &amp; comparison</button>
+    <div id="ep-active" aria-label="Applied filters"></div>
     <button id="ep-reset" type="button" class="e2-reset">Reset filters</button>
   </div>
+  <div id="ep-controls" hidden>
+  <div class="ep-tools" id="ep-primary"></div>
+  <details><summary>Advanced comparison</summary>
   <div class="ep-tools" id="ep-settings">
-    <div class="e2-field">Compare by<select id="ep-split" aria-label="Compare by" multiple data-multiselect-single="true">{% for key,label in performance.dimensions.items() %}<option value="{{ key }}" {% if key == 'Operator' %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
-    <div class="e2-field">Series<select id="ep-pair" data-e2-direct aria-label="Series"><option value="single">One per group</option><option value="pair">Split by operator</option></select></div>
-    <div class="e2-field">Population<select id="ep-population" aria-label="Population" multiple data-multiselect-single="true">
+    <div class="e2-field">Group charts by<select id="ep-split" aria-label="Compare by" multiple data-multiselect-single="true">{% for key,label in performance.dimensions.items() %}<option value="{{ key }}" {% if key == 'Operator' %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+    <div class="e2-field">Operator breakdown<select id="ep-pair" data-e2-direct aria-label="Series"><option value="single">One per group</option><option value="pair">Split by operator</option></select></div>
+    <div class="e2-field">Include tests with<select id="ep-population" aria-label="Population" multiple data-multiselect-single="true">
       <option value="All" selected>All CDR tests</option><option>TMA</option><option>ETNA</option><option>TWAMP</option>
       <option>TMA &amp; ETNA</option><option value="Common">Common across available KPIs</option>
     </select></div>
 
   </div>
-  <div class="ep-tools" id="ep-primary"></div>
-  <div class="e2-shortcuts">
-  <button type="button" class="secondary" id="ep-http">{{ icon('etna-kpis') }} Quarterly HTTP tests</button>
-  <button type="button" class="secondary" id="ep-city-drive">{{ icon('city') }} Main Cities · City Drive</button>
-  <button id="ep-apply" disabled>Apply filters</button>
-  </div>
+  </details>
   <details><summary>Geography, radio, core and test filters</summary>
     <div class="ep-tools" id="ep-extra">
       <label>From<input type="date" id="ep-start"></label><label>Through<input type="date" id="ep-end"></label>
       <label>Minimum NR SINR (dB)<input type="number" step="any" id="ep-sinr"></label>
     </div>
   </details>
-  <div id="ep-active" aria-label="Applied filters"></div>
+  <div class="e2-shortcuts">
+  <button type="button" class="secondary" id="ep-http">{{ icon('etna-kpis') }} Quarterly HTTP tests</button>
+  <button type="button" class="secondary" id="ep-city-drive">{{ icon('city') }} Main Cities · City Drive</button>
+  <button id="ep-apply" disabled>Apply filters</button>
+  </div>
+  </div>
 </form>
 <p id="ep-status" role="status">Reading Data CDR filters…</p>
 <div id="ep-results" hidden>

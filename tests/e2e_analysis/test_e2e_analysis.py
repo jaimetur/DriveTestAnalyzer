@@ -79,11 +79,11 @@ def test_the_page_has_its_four_sub_modules(client, tmp_path):
     login(client)
     data_cdr(tmp_path)
     so_dataset(tmp_path)
-    page = client.get('/e2e-analysis').text
+    page = client.get('/e2e-analysis?tab=smart-orchestrator').text
     assert 'Smart Orchestrator' in page and 'TMA Logs' in page and 'ETNA KPIs' in page and 'TWAMP' in page
     assert 'Not available yet' in page and 'e2-loading' in page and 'Data Sources &amp; Statistics' in page
     assert 'Each Second By Operator And Direction' not in page
-    assert 'Each Second By Operator And Direction' in client.get('/e2e-analysis?panels=true').text
+    assert 'Each Second By Operator And Direction' in client.get('/e2e-analysis?tab=smart-orchestrator&panels=true').text
     assert 'No TMA Logs yet' in client.get('/e2e-analysis?tab=tma-logs&panels=true').text
     assert 'ETNA KPIs: not available yet' in client.get('/e2e-analysis?tab=etna-kpis').text
     detail = client.get('/e2e-analysis?tab=smart-orchestrator&test=J1').text
@@ -104,7 +104,7 @@ def test_performance_dashboard_and_reusable_report(client, tmp_path):
         'TMA_PCG_RTX_DL_TCP_Segments': [1, None, 0], 'NR_PCell_SINR_Avg': [10, 20, 5],
     })
     core.repository.replace_dataset_rows(dataset_id, frame)
-    page = client.get('/e2e-analysis?tab=performance').text
+    page = client.get('/e2e-analysis').text
     assert 'Performance Dashboards' in page and page.count('data-guide=') == 8
     assert 'Create PowerPoint' in page and 'ep-explorer' in page
     assert client.get('/api/e2e-analysis/options').json()['city'] == ['Leeds', 'London']
@@ -113,6 +113,12 @@ def test_performance_dashboard_and_reusable_report(client, tmp_path):
     view = client.post(url + 'view', json=selection).json()
     assert view['counts']['PCG'] == 1 and view['count'] == 2
     assert not view['rows']
+    assert any(c['keys'] == ['NR_PCell_SINR_Avg', 'Mean_Data_Rate'] and c['series'] for c in view['charts'])
+    assert any(c['keys'] == ['TMA_DL_Segment_Ratio'] and c['series'] for c in view['charts'])
+    no_pcg = client.post(url + 'view', json={'filters': {'city': ['London']}, 'search': 'J2',
+                                              'view': 'Core Network', 'split': 'TMA_PCG_ME'}).json()
+    assert no_pcg['split'] == 'Operator'
+    assert any(c['keys'] == ['Transfer_Duration', 'Mean_Data_Rate'] and c['series'] for c in no_pcg['charts'])
     explore = dict(selection, view='Test Explorer', order='fast')
     listed = client.post(url + 'view', json=explore).json()
     assert [row['JOIN_ID'] for row in listed['rows']] == ['J2', 'J1']
@@ -207,7 +213,7 @@ def test_mapped_filters_merge_aliases_and_keep_raw_design_references(client, tmp
     assert set(design['filters']['Campaign']) == {'UK_Q3_NSA_2026', 'UK_Q3_SA_2026'}
     assert set(design['filters']['Operator']) == {'Alias A', 'Alias B'}
     assert 'Alias B' in client.post(url + 'performance/csv', json=selection).text
-    page = client.get('/e2e-analysis?operator=Alias%20A').text
+    page = client.get('/e2e-analysis?tab=smart-orchestrator&operator=Alias%20A').text
     assert 'Network A' in page and 'Wave 3 2026' in page and 'e2-art' in page
     assert 'data-mapped-labels' in page and 'data-campaign-preset' not in page
 
@@ -225,7 +231,7 @@ def test_campaign_stages_are_distinct_in_source_and_performance_filters(client, 
                                                nr_mode='NSA', row_count=1, column_count=3, processed_at=local_now_iso())
     groups = e2e_analysis.selection_options(core.repository)['groups']
     assert [g['name'] for g in groups] == ['Standard · Final', 'Standard · Weekly', 'Standard · Daily', 'Flex · Final']
-    page = client.get('/e2e-analysis').text
+    page = client.get('/e2e-analysis?tab=smart-orchestrator').text
     for group, count in zip(groups, [3, 1, 1, 1]):
         assert group['name'] in page
         result = client.post('/api/e2e-analysis/performance/view', json={

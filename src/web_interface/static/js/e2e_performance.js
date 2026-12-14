@@ -3,6 +3,10 @@
   const $ = key => document.getElementById('ep-' + key);
   const config = JSON.parse($('config').textContent);
   const filters = new Map();
+  $('toggle').onclick = () => {
+    $('controls').hidden = !$('controls').hidden;
+    $('toggle').setAttribute('aria-expanded',String(!$('controls').hidden));
+  };
   const status = text => { $('status').textContent = text; };
   const error = e => status(e.message);
   const fmt = n => typeof n === 'number' ? n.toLocaleString('en', {maximumFractionDigits: 4}) : n ?? '—';
@@ -266,6 +270,7 @@
   async function choose(view) {
     if (busy) return;
     $('view').value = view;
+    if (!$('controls').hidden) $('toggle').click();
     $('pair').value = view === 'Campaign Comparison' ? 'pair' : 'single';
     $('split').value = ({'Campaign Comparison':'Campaign','Core Network':'TMA_PCG_ME'})[view] || 'Operator';
     for (const key of ['split','pair']) $(key).dispatchEvent(new Event('change'));
@@ -333,7 +338,7 @@
     }
     if (tests) return;
     if (next.view === 'Core Network' && !result.counts.PCG)
-      add(insight,'p','No PCG match. Check TMA Logs for this campaign. CDR curves alone cannot compare gateways.','ep-note');
+      add(insight,'p','No matched PCG in this selection. Showing available measurements by '+config.dimensions[next.split]+'. Gateway comparisons require TMA reports.','ep-note');
     if (!charts.length) {
       $('ppt').hidden = true;
       add(insight,'p',next.view === 'TCP Performance' ? 'TCP analysis requires ETNA. Use CDR Performance for measured transfer and access times.' :
@@ -345,16 +350,19 @@
     for (const chart of charts) {
       const key = chart.keys[0];
       const category = chart.keys.length === 2 ? 'Relationships · scatter plots' :
+        ['TCP_RTT_Service_Access_Delay','DNS_Service_Access_Delay','IP_Service_Access_Delay','DNS_Avg_Resolution_Time','DNS_Resolution_Success_Ratio'].includes(key) ? 'TCP, IP and DNS access · CDR' :
         key.startsWith('TWAMP') ? 'Active transport probes' :
         key.startsWith('TMA_PCG') ? 'User plane · gateway measurements' :
         key.startsWith('TMA_AMF') || key.startsWith('TMA_SMF') ? 'Mobility and sessions' :
         key.startsWith('TMA') ? 'TCP segment retransmissions' :
         key.startsWith('ETNA') ? 'TCP analysis · ETNA' :
-        /^(NR|LTE)_/.test(key) ? 'Radio conditions' : 'Transfer and access';
+        ['packet_loss_pct','jitter_ms'].includes(key) ? 'Device packet measurements · CDR' :
+        /^(NR|LTE)_/.test(key) ? 'Radio conditions' : 'Transfer and access · CDR';
       if (!groups.has(category)) groups.set(category,[]);
       groups.get(category).push(chart);
     }
     const jump = add(insight,'nav','','ep-jump');
+    add(jump,'strong',charts.length+' charts');
     jump.setAttribute('aria-label','Chart groups');
     let index = 0;
     for (const [name,items] of groups) {
@@ -364,8 +372,8 @@
       heading.id = anchor;
       items.forEach(chart => renderChart(chart,seriesColors));
     }
-    if (['Campaign Comparison','Core Network','Radio & Core Correlation'].includes(next.view)) {
-      const first = charts[0];
+    if (['Campaign Comparison','Core Network','Radio & Core Correlation'].includes(next.view) && charts.some(c => c.series.length > 1 || c.keys.length === 2)) {
+      const first = charts.find(c => c.series.length > 1 && c.keys[0] === 'Mean_Data_Rate') || charts.find(c => c.series.length > 1 || c.keys.length === 2);
       const scatter = first.keys.length === 2;
       const summary = add(insight,'div','','ep-breakdown');
       add(summary,'strong',scatter ? 'Spearman ρ · '+first.keys.map(k => config.labels[k]).join(' vs ') :
@@ -432,9 +440,12 @@
     gallery.forEach(card => { card.disabled = true; });
     $('apply').disabled = true;
     $('results').inert = true;
-    status('Calculating distributions…');
+    status(next.view === explorer ? 'Loading tests…' : 'Loading available charts…');
     try {
       const result = await api('view',next);
+      if (result.split && result.split !== next.split) {
+        next = {...next,split:result.split};
+      }
       const same = applied && next.page !== applied.page && next.filters === applied.filters;
       applied = {...next,fingerprint:result.fingerprint};
       showSelection(next);
@@ -565,7 +576,12 @@
     tests.dispatchEvent(new Event('change', {bubbles:true}));
     refresh(selection());
   };
-  $('form').onsubmit = e => { e.preventDefault(); refresh(selection()); };
+  $('form').onsubmit = e => {
+    e.preventDefault();
+    if (busy) return;
+    if (!$('controls').hidden) $('toggle').click();
+    refresh(selection());
+  };
   $('form').onchange = () => {
     if (applied) status('Filters changed. Apply to update charts and exports.');
   };

@@ -690,6 +690,7 @@ def install_e2e_analysis_routes(core: Any) -> None:
         fingerprint = data_fingerprint(repository)
         nothing = [[], [], '']
         kept_view(repository, 'options', None, lambda: selection_options(repository), fingerprint)
+        kept_view(repository, 'performance-options', None, lambda: performance.load(repository, performance.Selection(), True), fingerprint)
         kept_view(repository, 'smart-orchestrator', nothing, lambda: smart_orchestrator_view(repository, [], [], ''), fingerprint)
         kept_view(repository, 'tma-logs', nothing, lambda: tma_view(repository, [], [], ''), fingerprint)
 
@@ -706,7 +707,7 @@ def install_e2e_analysis_routes(core: Any) -> None:
     performance.install(core, e2e_user)
 
     @app.get('/e2e-analysis', response_class=HTMLResponse)
-    def e2e_analysis_page(request: Request, tab: str = 'smart-orchestrator', campaign: list[str] = Query(default=[]),
+    def e2e_analysis_page(request: Request, tab: str = 'performance', campaign: list[str] = Query(default=[]),
                           operator: list[str] = Query(default=[]), test: str = '', panels: bool = False, user=Depends(e2e_user)):
         task_repository = core.Repository(Path(core.repository.db_path), core.repository.global_db_path)
         tab = tab if tab in {key for key, _label, _state in TABS} | {'performance'} else 'smart-orchestrator'
