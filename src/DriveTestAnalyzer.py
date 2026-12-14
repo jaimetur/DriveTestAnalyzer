@@ -115,7 +115,7 @@ from src.modules.cdr.cdr_campaign import campaign_of_rows, catalogued_campaigns,
 from src.modules.core.disk_space import available_disk_space
 from src.modules.cdr.cdr_stage import (
     CDR_STAGE_LABELS, CDR_STAGES, IN_COMBINED_LABELS, IN_COMBINED_VALUES, combined_dataset_ids, combined_inclusion,
-    dataset_cdr_stage, infer_cdr_stage, normalize_cdr_stage, normalize_in_combined,
+    cdr_source_facts, dataset_cdr_stage, infer_cdr_stage, normalize_cdr_stage, normalize_in_combined,
 )
 from src.modules.scoring.scoring_themes import THEMES as SCORING_THEMES, load_user_theme, normalize_theme, save_user_theme, themes_payload, use_theme
 from src.modules.scoring.scoring_vendors import normalize_scoring_vendor_result, scoring_vendor_name, scoring_vendor_names, scoring_vendor_operators
@@ -23091,14 +23091,16 @@ def _cdr_source_datasets(ready):
 def _cdr_source_rows(ready, datasets=None):
     if datasets is None:
         datasets = _cdr_source_datasets(ready)
-    add_combined_inclusion(ready)
+    facts = cdr_source_facts(repository, ready)
     sources = []
     for item, row in zip(datasets, ready):
-        campaigns = item['campaigns']
+        cached = facts.get(item['id'], {})
+        campaigns = item['campaigns'] or cached.get('campaigns') or []
         campaign = dataset_campaign(item['kind'], row.get('campaign'), item['name']) or campaign_of_rows(campaigns)
         family = 'flex' if is_flex_cdr(campaigns, campaign) else 'standard'
         title = campaign or ', '.join(str(compact_campaign_value(value) or value) for value in campaigns)
-        first, last = row['cdr_first_date'], row['cdr_last_date']
+        first = str(cached.get('first_date') or '')[:10]
+        last = str(cached.get('data_date') or '')[:10]
         period = ' – '.join(dict.fromkeys(day for day in (first, last) if day))
         if item['cdr_stage'] == 'weekly' and last:
             try:

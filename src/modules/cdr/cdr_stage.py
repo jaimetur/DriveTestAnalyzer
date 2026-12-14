@@ -180,6 +180,12 @@ def _facts(repository: Any, datasets: list[Any]) -> dict[int, dict[str, Any]]:
     return facts
 
 
+def cdr_source_facts(repository: Any, datasets: list[Any]) -> dict[int, dict[str, Any]]:
+    """Cached campaigns and call dates for a complete workspace list, independent of combined inclusion."""
+    return _facts(repository, [row for row in datasets if _row(row, 'status', '') == 'ready'
+                               and _row(row, 'dataset_kind', '') in CDR_STAGE_KINDS])
+
+
 def cdr_data_dates(repository: Any) -> dict[int, str]:
     """The newest call date of every ready CDR (its "data date")."""
     datasets = [dataset for dataset in repository.list_datasets()
