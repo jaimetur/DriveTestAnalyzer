@@ -157,6 +157,7 @@ from src.modules.scoring.scoring_selection import (
 from src.modules.scoring.scoring_export_panels import OPERATOR_MODES, export_panel_catalogue, load_export_panels
 from src.modules.core.repository import APP_EVENT_ORIGIN, APP_EVENTS_LIMIT, Repository, SCORING_CONFIGURATION_STATE_KEY, USER_ROLES, WORKSPACE_REGISTRY_TABLE, workspace_write_lock
 from src.modules.core.runtime_config import IGNORE_EVENT_TIME_FILTERING_ENV, env_flag, ignore_event_time_filtering
+from src.modules.builders import query_exports
 from src.modules.builders.query_builder import MAX_PREVIEW_ROWS, execute_query, iter_query_csv, query_column_values, validate_query
 from src.runtime_logs import execution_log_entries
 from src.modules.core.workspaces import Workspace, WorkspaceRegistry
@@ -12573,6 +12574,7 @@ def estimate_export_bytes(
 
 
 def _cleanup_expired_export_packages() -> None:
+    query_exports.cleanup(application_data_dir / '.query-exports')
     package_dir = export_package_dir()
     if not package_dir.exists():
         return
@@ -23342,13 +23344,71 @@ def delete_saved_query_builder_query(query_id: int, user: SessionUser = Depends(
     return JSONResponse({'deleted': True})
 
 
+def _csv_folder(token, user):
+    workspace = current_workspace()
+    if workspace:
+        try:
+            folder = query_exports.location(application_data_dir / '.query-exports', workspace, user, token)
+            if time_module.time() - folder.stat().st_mtime > query_exports.TTL:
+                raise FileNotFoundError
+            state = json.loads((folder / 'status.json').read_text(encoding='utf-8'))
+            return folder, state
+        except FileNotFoundError:
+            pass
+    raise HTTPException(404, 'CSV export not found or expired.')
+
+
+@app.get('/api/query-builder/export/{token}')
+def query_csv_status(token: str, user: SessionUser = Depends(current_user)):
+    _, state = _csv_folder(token, user)
+    return JSONResponse(state, headers={'Cache-Control': 'no-store'})
+
+
+@app.post('/api/query-builder/export/{token}/cancel')
+def cancel_query_csv(token: str, user: SessionUser = Depends(current_user)):
+    folder, state = _csv_folder(token, user)
+    if state['status'] == 'running':
+        (folder / 'cancel').touch()
+        repository.try_add_log(user.username, 'cancel_query_builder_csv', json.dumps({'rows': state['rows']}))
+    return {'status': state['status']}
+
+
+@app.get('/api/query-builder/export/{token}/download')
+def download_query_csv(token: str, user: SessionUser = Depends(current_user)):
+    folder, state = _csv_folder(token, user)
+    if state['status'] != 'ready':
+        raise HTTPException(409, 'CSV export is not ready.')
+    repository.try_add_log(user.username, 'download_query_builder_csv', json.dumps({'rows': state['rows']}))
+    return FileResponse(folder / 'results.csv', filename='query-builder-results.csv', media_type='text/csv',
+                        headers={'Cache-Control': 'private, no-store'})
+
+
 @app.post('/api/query-builder/export')
-async def export_query_builder(request: Request, user: SessionUser = Depends(current_user)) -> StreamingResponse:
+async def export_query_builder(request: Request, user: SessionUser = Depends(current_user)) -> Response:
     if not current_workspace():
         raise HTTPException(status_code=400, detail='Open a workspace before exporting Query Builder results.')
     payload = await json_object(request)
     datasets, query_sql = _query_builder_payload(payload)
     column_filters = payload.get('column_filters')
+    if payload.get('background') is True:
+        expected = payload.get('expected_rows')
+        if type(expected) is not int or expected < 0:
+            raise HTTPException(400, 'A result row count is required.')
+        workspace = current_workspace()
+        target = Repository(workspace.database_path, repository.global_db_path, workspace_registry.registry_path)
+        ids = [row['id'] for row in datasets]
+
+        def record(state, details):
+            action = 'export_query_builder_csv' if state == 'ready' else 'export_query_builder_csv_' + state
+            target.try_add_log(user.username, action, json.dumps(dict(details, dataset_ids=ids, truncated=False)))
+
+        try:
+            token = query_exports.start(application_data_dir / '.query-exports', workspace, user, datasets,
+                                        query_sql, column_filters, expected, record)
+        except RuntimeError as exc:
+            raise HTTPException(429, str(exc)) from exc
+        repository.try_add_log(user.username, 'start_query_builder_csv', json.dumps({'dataset_ids': ids, 'expected': expected}))
+        return JSONResponse({'token': token}, status_code=202)
     try:
         await run_in_threadpool(execute_query, current_workspace().database_path, datasets, query_sql, 1, None, 0, False, column_filters)
     except (ValueError, sqlite3.Error) as exc:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -178,6 +179,26 @@ def test_query_builder_filter_values_ignores_own_filter_and_supports_search(clie
     assert export_response.status_code == 200
     assert export_response.text == 'Value,Category\r\n2,Alpha\r\n,Beta\r\n'
 
+    monkeypatch.setattr(app_module, 'application_data_dir', tmp_path)
+
+    def prepare(expected):
+        started = client.post('/api/query-builder/export', json={**run_payload, 'background': True, 'expected_rows': expected})
+        assert started.status_code == 202
+        url = '/api/query-builder/export/' + started.json()['token']
+        for _ in range(100):
+            state = client.get(url).json()
+            if state['status'] != 'running':
+                return url, state
+            time.sleep(.02)
+        pytest.fail('Export did not finish')
+
+    url, state = prepare(2)
+    assert state['status'] == 'ready' and state['rows'] == 2
+    assert client.get(url + '/download').content == export_response.content
+    url, state = prepare(3)
+    assert state['status'] == 'failed' and 'instead of 3' in state['detail']
+    assert client.get(url + '/download').status_code == 409
+
     empty_filter = client.post('/api/query-builder/filter-values', json={
         'dataset_ids': [1],
         'query_sql': 'SELECT Value, Category FROM selected_data ORDER BY source_row_id',
@@ -226,3 +247,42 @@ def test_renamed_columns_are_renamed_in_saved_sql_but_not_in_strings_or_comments
         "SELECT \"Area type\", \"Area type\", \"Zone 2\", t.new_col, old_col2, 3G, 'old_col' -- old_col\n"
         "FROM t /* Zone */ WHERE \"Zone 2\" = 'Zone' AND \"x\"\"y\" = 1")
     assert rename_identifiers(query, {}) == query
+
+
+def test_assisted_csv_projects_union_columns_and_preserves_filters(tmp_path, monkeypatch):
+    from src.modules.builders import query_builder as qb
+
+    database = tmp_path / 'sources.db'
+    datasets = [dict(id=i, name=f'file-{i}', kind='data') for i in range(1, 5)]
+    with sqlite3.connect(database) as conn:
+        for i in range(1, 5):
+            conn.execute(f'CREATE TABLE dataset_rows_{i} (Operator TEXT, Region TEXT, Unused{i} TEXT)')
+    monkeypatch.setattr(qb.cdr_store, 'shadow_ids', lambda path: {1, 2, 3, 4})
+    reads = []
+
+    def supply(conn, dataset_id, columns, name, **kwargs):
+        reads.append(set(columns))
+        conn.execute(f'CREATE TEMP TABLE "{name}" (Operator TEXT, Region TEXT)')
+        conn.executemany(f'INSERT INTO "{name}" VALUES (?, ?)', [('Vodafone', 'UK'), ('EE', 'UK')])
+
+    monkeypatch.setattr(qb.cdr_store, 'provide_rows', supply)
+    query = """SELECT source_dataset_name, cdr_type, Operator, Region
+               FROM (SELECT source_dataset_name, Operator, Region, 'DATA' AS cdr_type FROM selected_data)
+               WHERE Operator = 'vodafone' COLLATE NOCASE"""
+    result = ''.join(qb.iter_query_csv(database, datasets, query, column_filters=[{'index': 3, 'values': ['UK']}]))
+    assert result.splitlines()[1:] == [f'file-{i},DATA,Vodafone,UK' for i in range(1, 5)]
+    assert reads == [{'operator', 'region'}] * 4
+
+
+def test_cancelled_csv_is_never_published(tmp_path):
+    from src.modules.builders import query_exports
+
+    database = tmp_path / 'cancel.db'
+    _database_with_query_rows(database)
+    (tmp_path / 'cancel').touch()
+    events = []
+    assert query_exports._slots.acquire(blocking=False)
+    query_exports._write(tmp_path, database, [dict(id=1, name='file', kind='data')],
+                         'SELECT * FROM selected_data', [], 5, lambda state, details: events.append(state))
+    assert events == ['cancelled']
+    assert not (tmp_path / 'results.csv').exists()

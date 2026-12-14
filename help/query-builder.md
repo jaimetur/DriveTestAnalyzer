@@ -47,7 +47,7 @@ How the SQL is built:
 - **Pages:** up to 50 rows each, with First, Previous, Next and Last above and below the table; the panel reports the page's rows and columns and the total of matching rows. With **All rows** the pages cover every matching row.
 - **Column filters:** the filter button of a column header searches its distinct values (up to 200 shown at a time; search to find more); select the values to keep and apply or clear. Filters of several columns combine, apply to the whole result, later pages included, and reset with a new run.
 - **Copy:** the column headers and rows of the visible filtered page, as tab-separated text.
-- **Export CSV:** every row and column of the filtered result, without a row cap.
+- **Export CSV** prepares every row and column of the filtered result in the background without a row cap. Follow the row count beside the results or choose **Cancel export**. When the written count matches the preview total, the download starts automatically. Use **Download CSV** in the same session and workspace if the browser blocks it. Temporary files expire after 30 minutes. If the total changes, run the query again before exporting.
 - **Vendor columns:** CDR rows have **`Operator_Vendor`** (`<Operator>_<Vendor>`) and **`Vendor`** (the vendor alone). A column filter on the former `Vendor_Only` name targets `Vendor`, and one on `OP_Vendor` targets `Operator_Vendor`; include that column in the result to use it. Saved SQL that names `Vendor_Only` must be updated to `Vendor`; manually written SQL is kept as authored.
 
 ## SQL Mode

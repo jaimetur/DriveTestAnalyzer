@@ -56,6 +56,11 @@
   </article>
   <article class="panel" data-page-panel-label="Results">
     <div class="section-head"><div><p class="eyebrow">Results</p><h2>Query output</h2><p class="form-note" data-sql-result-count>0 rows · 0 columns</p></div><div class="inline-actions query-builder-result-actions"><button type="button" class="query-builder-secondary-action" data-sql-copy disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-3M5 8h9a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2Z"/></svg>Copy</button><button type="button" class="query-builder-secondary-action" data-sql-export disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 17v4h14v-4"/></svg>Export CSV</button></div></div>
+    <div class="inline-actions">
+      <span class="form-note" data-export-note role="status"></span>
+      <button type="button" class="query-builder-secondary-action" data-export-cancel hidden>Cancel export</button>
+      <a data-export-download hidden download="query-builder-results.csv">Download CSV</a>
+    </div>
     <div class="query-builder-pagination app-pager" data-sql-pagination hidden><button type="button" data-sql-first aria-label="First page" title="First page" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5v14M18 6l-6 6 6 6M12 6l-6 6 6 6"/></svg></button><button type="button" data-sql-previous aria-label="Previous page" title="Previous page" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button><span data-sql-page>Page 1 of 1</span><button type="button" data-sql-next aria-label="Next page" title="Next page" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button><button type="button" data-sql-last aria-label="Last page" title="Last page" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 5v14M6 6l6 6-6 6M12 6l6 6-6 6"/></svg></button></div>
     <div class="table-wrap" data-sql-results><p class="empty-state">Run a query to see its results.</p></div>
     <div class="query-builder-pagination app-pager" data-sql-pagination hidden><button type="button" data-sql-first aria-label="First page" title="First page" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5v14M18 6l-6 6 6 6M12 6l-6 6 6 6"/></svg></button><button type="button" data-sql-previous aria-label="Previous page" title="Previous page" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button><span data-sql-page>Page 1 of 1</span><button type="button" data-sql-next aria-label="Next page" title="Next page" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button><button type="button" data-sql-last aria-label="Last page" title="Last page" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 5v14M6 6l6 6-6 6M12 6l6 6-6 6"/></svg></button></div>
@@ -654,7 +659,81 @@
     catch (_error) { if (querySignature() === copiedSignature) status.textContent = 'Could not copy results to the clipboard. Check browser clipboard permissions and try again.'; }
   });
   cancelRunButton.addEventListener('click', async () => { if (!activeExecutionId) return; cancelRunButton.disabled=true; status.textContent='Cancelling query…'; try { await fetch(`/api/query-builder/run/${activeExecutionId}/cancel`, {method:'POST', credentials:'same-origin'}); } catch (_error) { status.textContent='The query could not be cancelled.'; cancelRunButton.disabled=false; } });
-  exportButton.addEventListener('click', async () => { if ((mode === 'assisted' && !assistantValid) || !hasCurrentResults) return; const exportSignature=resultSignature(); const exportToken=++activeExportToken; status.textContent='Preparing CSV…'; isExporting=true; syncActionAvailability(); try { const {response} = await request('/api/query-builder/export', {column_filters:serializeColumnFilters()}); if (resultSignature() !== exportSignature || activeExportToken !== exportToken) return; const blob=await response.blob(); if (resultSignature() !== exportSignature || activeExportToken !== exportToken) return; const url=URL.createObjectURL(blob); const link=document.createElement('a'); link.href=url; link.download='query-builder-results.csv'; link.click(); URL.revokeObjectURL(url); status.textContent='CSV exported.'; } catch (error) { if (resultSignature() === exportSignature && activeExportToken === exportToken) status.textContent=error.message; } finally { if (activeExportToken === exportToken) { isExporting=false; syncActionAvailability(); } } });
+  const exportNote = document.querySelector('[data-export-note]');
+  const cancelExport = document.querySelector('[data-export-cancel]');
+  const downloadExport = document.querySelector('[data-export-download]');
+  let currentExport = null;
+  const stopExport = async job => {
+    job.cancelled = true;
+    if (!job.url || job.sent) return;
+    job.sent = true;
+    const response = await fetch(job.url + '/cancel', {method:'POST', credentials:'same-origin'});
+    if (!response.ok) throw new Error('Unable to cancel CSV export.');
+  };
+  cancelExport.addEventListener('click', async () => {
+    const job = currentExport;
+    if (!job) return;
+    cancelExport.disabled = true;
+    exportNote.textContent = 'Cancelling CSV export…';
+    try { await stopExport(job); }
+    catch (error) {
+      if (currentExport === job) {
+        job.sent = false;
+        job.cancelled = false;
+        cancelExport.disabled = false;
+        exportNote.textContent = error.message;
+      }
+    }
+  });
+  exportButton.addEventListener('click', async () => {
+    if (isExporting || (mode === 'assisted' && !assistantValid) || !hasCurrentResults) return;
+    const job = {signature:resultSignature(), expected:totalRows, cancelled:false, token:++activeExportToken};
+    currentExport = job;
+    isExporting = true;
+    syncActionAvailability();
+    downloadExport.hidden = true;
+    cancelExport.hidden = false;
+    cancelExport.disabled = false;
+    exportNote.textContent = 'Preparing CSV…';
+    try {
+      const {body} = await request('/api/query-builder/export', {
+        background:true, expected_rows:job.expected, column_filters:serializeColumnFilters()
+      });
+      if (!body?.token) throw new Error('CSV export could not start.');
+      job.url = '/api/query-builder/export/' + encodeURIComponent(body.token);
+      while (true) {
+        if (job.cancelled || job.token !== activeExportToken || resultSignature() !== job.signature) {
+          await stopExport(job);
+          if (currentExport === job) exportNote.textContent = 'CSV export cancelled.';
+          return;
+        }
+        const response = await fetch(job.url, {cache:'no-store', credentials:'same-origin'});
+        const state = await response.json();
+        if (job.cancelled || job.token !== activeExportToken || resultSignature() !== job.signature) continue;
+        if (!response.ok || !['running','ready'].includes(state.status)) {
+          throw new Error(state.detail || 'CSV export failed.');
+        }
+        if (state.status === 'ready') {
+          exportNote.textContent = 'CSV ready · ' + state.rows.toLocaleString() + ' rows';
+          downloadExport.href = job.url + '/download';
+          downloadExport.hidden = false;
+          downloadExport.click();
+          return;
+        }
+        exportNote.textContent = 'Preparing CSV · ' + state.rows.toLocaleString() + ' / ' + job.expected.toLocaleString() + ' rows';
+        await new Promise(resolve => setTimeout(resolve, 1000));
+      }
+    } catch (error) {
+      if (currentExport === job) exportNote.textContent = error.message;
+    } finally {
+      if (currentExport === job) {
+        currentExport = null;
+        isExporting = false;
+        cancelExport.hidden = true;
+        syncActionAvailability();
+      }
+    }
+  });
   saveButton.addEventListener('click', async () => { if (mode === 'assisted' && !assistantValid) return; try { await request('/api/query-builder/save', {name:document.querySelector('[data-sql-name]').value, description:document.querySelector('[data-sql-description]').value}); window.location.reload(); } catch (error) { status.textContent=error.message; } });
   const restoreAssistedQuery = (savedSql) => {
     const state = globalThis.QueryBuilderAssistantState?.parseGeneratedSql(savedSql);

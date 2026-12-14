@@ -239,6 +239,34 @@ def _give_rows(connection: sqlite3.Connection, datasets: list[dict[str, Any]], s
     return sql
 
 
+def _project_view_reads(connection, sql, parameters, reads):
+    """SQLite can compile a UNION view as a coroutine emitting every field.
+    Ask SQLite which view fields the outer statement actually references.
+    Keep the full plan for implicit join keys and direct physical table reads.
+    """
+    if re.search(r'\b(?:NATURAL|USING|dataset_rows_\d+)\b', sql, re.I):
+        return
+    columns = set()
+    direct = set()
+
+    def observe(action, table, column, database, source):
+        if action == sqlite3.SQLITE_READ:
+            if database == 'temp' and table in ('selected_data', 'selected_voice', 'selected_speech') and column:
+                columns.add(column.casefold())
+            elif table and table.startswith('dataset_rows_') and source not in ('selected_data', 'selected_voice', 'selected_speech'):
+                direct.add(table)
+        return _read_only_authorizer(action, table, column, database, source)
+
+    connection.set_authorizer(observe)
+    try:
+        connection.execute('EXPLAIN ' + sql, parameters).close()
+    finally:
+        connection.set_authorizer(None)
+    if columns and not direct:
+        for fields in reads.values():
+            fields.intersection_update(columns)
+
+
 def _execute(connection: sqlite3.Connection, database_path: Path, datasets: list[dict[str, Any]], sql: str,
              parameters: Any = (), first: int | None = None,
              choosing: tuple[str, Any] | None = None) -> tuple[sqlite3.Cursor, list[Any] | None]:
@@ -257,11 +285,10 @@ def _execute(connection: sqlite3.Connection, database_path: Path, datasets: list
     order: list[int] = []
     if emptied:
         _give_rows(connection, datasets, sql, [], {})
-        try:
-            reads, order, one_pass = _cdr_reads(connection, sql, parameters)
-        except sqlite3.Error:
-            # The statement fails as it is when it runs.
-            order = []
+        # A failed plan must never fall through to the empty physical CDR tables.
+        reads, order, one_pass = _cdr_reads(connection, sql, parameters)
+        if first is None and one_pass:
+            _project_view_reads(connection, sql, parameters, reads)
     given_ids = [dataset_id for dataset_id in order if dataset_id in emptied]
     text = sql
     # (Only the views note the rows they give: not a statement that names the table of a CDR itself.)
@@ -466,12 +493,16 @@ def iter_query_csv(
     database_path: Path, datasets: list[dict[str, Any]], query: str,
     on_complete: Callable[[int], None] | None = None,
     column_filters: Any = None,
+    *, progress: Callable[[int], None] | None = None,
+    cancelled: Callable[[], bool] | None = None,
 ) -> Iterator[str]:
     query = normalize_query(query)
     if not datasets:
         raise ValueError('Select at least one ready CDR source.')
     connection = _connect(database_path, datasets, query, check_same_thread=False)
     try:
+        if cancelled:
+            connection.set_progress_handler(lambda: int(cancelled()), 20000)
         _selected_views(connection, datasets)
         connection.set_authorizer(_read_only_authorizer)
         columns = _result_columns(connection, query) if column_filters is not None else []
@@ -491,6 +522,8 @@ def iter_query_csv(
             output.truncate(0)
             writer.writerows(rows)
             row_count += len(rows)
+            if progress:
+                progress(row_count)
             yield output.getvalue()
         if on_complete:
             on_complete(row_count)
