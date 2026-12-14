@@ -1764,3 +1764,20 @@ def test_quarterly_profiles_split_modes_and_keep_category_strokes():
     assert len(model['series']) == 4
     assert len({tuple(s['dash']) for s in model['series']}) == 2
     assert len({tuple(s['dash']) for s in model['legend']['items']}) == 2
+
+
+def test_quarterly_baseline_history_and_mode_comparison_have_distinct_populations():
+    import pandas as pd
+    from src.modules.cdr_analysis.cdr_reporting import parse_catalog_csv
+    from src.modules.ppt_designer.quarterly_pages import paginate
+    from src.modules.reporting.report_template_modes import entry_for_nr_mode
+
+    entries = parse_catalog_csv((TEMPLATE.parents[1] / 'ppt-templates/NetCheck E2E Quarterly.csv').read_bytes())
+    entries = [entry_for_nr_mode(e, 'NSA+SA') for e in entries if e.slide in (2, 3, 4)]
+    frames = {'NSA': pd.DataFrame({'Campaign': ['UK_Q2_2026', 'UK_Q3_NSA_2026']}),
+              'SA': pd.DataFrame({'Campaign': ['UK_Q3_SA_2026']})}
+    pages = paginate(entries, frames, 'qbm3')
+    assert len(pages) == 12
+    assert 'NR Mode IN (SA)' in pages[0].filters and 'UK_Q3_NSA' not in pages[0].filters
+    assert 'NR Mode IN (NSA)' in pages[4].filters and 'Campaign IN' not in pages[4].filters
+    assert 'UK_Q3_NSA_2026' in pages[8].filters and 'UK_Q3_SA_2026' in pages[8].filters

@@ -45,24 +45,34 @@ def report_rows(rows, frames, profile):
     if profile == 'qbm3' and field in {'Vendor', 'Serving_eMOCN_Scenario', 'TMA_SMF_PGW_IP'}:
         return []
     filters = {c.column: c.values[0] for c in parse_catalog_filters(first.filters) if c.operator == '='}
-    blocks = []
-    for frame in frames.values():
+    blocks = {}
+    for mode, frame in frames.items():
         for key in ('Test_Name', 'Test_Result'):
             if key in filters and key in frame:
                 frame = frame.loc[frame[key] == filters[key]]
         if not frame.empty:
-            blocks.append(frame)
+            blocks[mode] = frame
     if not blocks or (first.columns_split == 'NR Mode' and len(blocks) < 2):
         return []
     if any('ETNA_' in row.kpi for row in rows):
         metric = 'ETNA_Max_Gap_Time_ms' if first.kpi.startswith('ETNA_') else 'ETNA_Flight_Size_P50_KB'
-        if not any(metric in block and block[metric].notna().any() for block in blocks):
+        if not any(metric in block and block[metric].notna().any() for block in blocks.values()):
             return []
     if first.columns_split == 'Campaign':
-        return rows
+        mode = 'NSA' if 'NSA' in blocks else 'SA'
+        if 'Campaign' not in blocks[mode] or blocks[mode].Campaign.nunique() < 2:
+            return []
+        return [replace(row, filters=f'{row.filters}; NR Mode IN ({mode})',
+                        slide_subtitle=f'{mode} · Campaign evolution') for row in rows]
+    if not field and first.columns_split != 'NR Mode' and first.chart_type == 'CDF Line' and len(blocks) > 1:
+        # The QBM3 baseline is SA only. The adjacent mode comparison already includes both.
+        blocks = {'SA': blocks['SA']}
+        rows = [replace(row, filters=f'{row.filters}; NR Mode IN (SA)', columns_split='', legend='Operator',
+                        slide_title=row.slide_title.replace('Transfer performance', 'SA transfer').replace('TCP performance', 'SA TCP'))
+                for row in rows]
     # Keep one most recent campaign per mode outside the evolution charts.
     latest = []
-    for block in blocks:
+    for block in blocks.values():
         if 'Campaign' in block:
             labels = [str(x) for x in block.Campaign.dropna().unique() if str(x).strip()]
             if labels:
@@ -118,13 +128,17 @@ def paginate(entries, frames, profile=None):
             if any(set(value) & set(';\r\n') for value in batch):
                 raise ValueError(f'Unsupported separator in {field} filter.')
             condition = f'{field} = {batch[0]}' if len(batch) == 1 else f'{field} IN ({", ".join(batch)})'
+            subtitle = first.slide_subtitle.split(" · ")[0]
+            if profile and 'Campaign' in frames[mode]:
+                labels = set(frames[mode].Campaign.dropna().astype(str))
+                subtitle = ', '.join(label for label in first.slide_subtitle.split(' · ') if label in labels) or mode
             caption = ', '.join(batch)
             if len(caption) > 40:
                 caption = caption[:39] + '…'
             for row in rows:
                 result.append(replace(row, slide=number + offset + index,
                                       slide_title=row.slide_title.replace('Radio technology', 'RAT').replace('FDFS HTTP ', 'FDFS ').replace('FDTT http ', 'FDTT '),
-                                      slide_subtitle=f'{mode} · {caption} · {index + 1}/{len(pages)} · {row.slide_subtitle if profile else row.slide_subtitle.split(" · ")[0]}',
+                                      slide_subtitle=f'{mode} · {caption} · {index + 1}/{len(pages)} · {subtitle}',
                                       filters=f'{row.filters}; NR Mode IN ({mode}); {condition}',
                                       columns_split=field, legend=f'Operator, {field}'))
         offset += len(pages) - 1
