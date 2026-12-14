@@ -560,6 +560,8 @@ def install(core, dependency):
         labels = kept_view(repository, 'options', None, lambda: selection_options(repository), fingerprint)
         filters = dict(selection.filters)
         campaigns = resolved_campaigns(labels, filters.get('Campaign', []), filters.get('NR Mode'))
+        if selection.by_operator and selection.split == 'Operator' and len(campaigns) > 1:
+            selection = selection.model_copy(update={'split': 'Campaign'})
         filters['Campaign'] = campaigns
         for field, groups in labels['aliases'].items():
             values = mapped_selection(labels, field, filters.get(field, []))

@@ -261,3 +261,11 @@ html:has(.ep-zoom[open]) {overflow:hidden}
 #ep-builder #ep-dashboards input {width:1rem; height:1rem; margin:0; accent-color:var(--indigo)}
 #ep-builder #ep-dashboards button {background:#edf2f8; color:#284760; padding:.45rem .8rem}
 #ep-preview summary {cursor:pointer; padding:.25rem 0}
+
+#ep-charts .ep-percentiles table {width:100%; min-width:0; table-layout:fixed; font-variant-numeric:tabular-nums}
+#ep-charts .ep-percentiles :is(th,td) {
+  min-width:0; padding:.45rem .12rem; white-space:normal; overflow-wrap:anywhere; text-align:right; font-size:.75rem;
+}
+#ep-charts .ep-percentiles :is(th,td):first-child {width:26%; text-align:left}
+#ep-charts .ep-percentiles small {display:block; color:#526682}
+#ep-charts .ep-percentiles td:nth-child(4) {font-weight:700; color:var(--tone)}

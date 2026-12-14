@@ -266,8 +266,23 @@
     draw();
     const details = add(card,'details');
     add(details,'summary',scatter ? 'Spearman correlation' : 'Percentiles');
-    table(details,scatter ? ['Series','N','ρ'] : ['Series','N','P5','P10','P25','P50','P75','P90','P95'],
-      chart.series.map(s => [s.label,s.n,...(scatter ? [s.rho] : s.percentiles)]));
+    if (scatter) {
+      table(details,['Series','N','ρ'],chart.series.map(s => [s.label,s.n,s.rho]));
+    } else {
+      details.className = 'ep-percentiles';
+      table(details,['Series','P5','P10','P50','P90','P95'],chart.series.map(s => {
+        const name = document.createElement('span');
+        name.textContent = s.label;
+        add(name,'small','n = '+fmt(s.n));
+        return [name,...[0,1,3,5,6].map(i => {
+          const value = s.percentiles[i];
+          const cell = document.createElement('span');
+          cell.title = String(value);
+          cell.textContent = value == null ? '—' : Number(value.toPrecision(4)).toString();
+          return cell;
+        })];
+      }));
+    }
     if (chart.trimmed) add(card,'p','Auto scale · Converged tail hidden. Percentiles include all observations.','form-note');
     if (chart.series.some(s => s.sampled ?? (s.points.length < s.n)))
       add(card,'p','Plot sampled for display. Statistics use all valid observations.','form-note');
