@@ -78,7 +78,7 @@ Open **E2E NetCheck BMP Report · Main Cities** and choose **Generate** for a si
 
 Choose the profile under PPT Designer in the Modules step.
 
-- **NSA** and **SA** each have a dedicated Main Cities report. The original **Main Cities** report covers both modes in separate chapters per city. All three share one Design. Each test opens with the latest campaign, followed by a comparison with the previous campaign when available. Solid lines show current results and thinner dashed lines show prior results. PCG, PGW, RAN vendor, RAT and FDTT MOCN pages use recorded categories per operator. Matched ETNA measurements extend the overview to eight charts.
+- **NSA** and **SA** each have a dedicated Main Cities report. The original **Main Cities** report covers both modes in separate chapters per city. All three share one Design. Each test opens with the latest campaign, followed by a comparison with the previous campaign when available. Solid lines show current results and thinner dashed lines show prior results. PCG, PGW, RAN vendor, RAT and FDTT MOCN pages use recorded categories per operator. Matched ETNA measurements extend the overview to eight charts. A side panel shows available commentary or throughput medians and sample counts.
 - **QBM2** uses NSA, vendor, MOCN and gateway comparisons. With the default campaign preset it takes the latest two campaigns.
 - **QBM3** compares NSA and SA, radio technology and PCG. The three-campaign preset uses three NSA campaigns and the latest SA campaign.
 

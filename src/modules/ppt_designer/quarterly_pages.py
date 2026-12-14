@@ -287,6 +287,20 @@ def distinguish_categories(payload, entry):
             item.update({k: curve[k] for k in ('width', 'dash', 'colour')})
 
 
+def benchmark_summary(charts, models):
+    """Show measured medians and sample counts without inferring a cause."""
+    lines = []
+    for index, entry in charts:
+        if entry.kpi != 'Mean_Data_Rate':
+            continue
+        for curve in (models.get(index) or {}).get('series', []):
+            stats = curve.get('stats') or {}
+            if stats.get('p50') is None or not stats.get('n'):
+                continue
+            lines.append(f"{curve['legend_name']}   {stats['p50']:.1f} Mbps  (n={stats['n']:,})")
+    return ['Median throughput', *lines] if lines else []
+
+
 def benchmark_layout(slide, presentation, placements):
     """Reserve a left-hand commentary column beside the KPI grid."""
     from pptx.dml.color import RGBColor
@@ -306,7 +320,7 @@ def benchmark_layout(slide, presentation, placements):
     for paragraph in note.text_frame.paragraphs:
         for run in paragraph.runs:
             run.font.color.rgb = RGBColor.from_string('FFFFFF')
-            run.font.size = Pt(15)
+            run.font.size = Pt(12 if len(note.text_frame.paragraphs) > 8 else 15)
     x0 = min(x for x, y, w, h in placements)
     y0 = min(y for x, y, w, h in placements)
     sx = width * .65 / (max(x+w for x, y, w, h in placements) - x0)

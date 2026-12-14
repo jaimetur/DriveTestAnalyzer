@@ -2027,12 +2027,17 @@ def install_design_routes(core):
                     if merged != comments:
                         comments = merged
                         auto_written[comment_key] = merged
+                benchmark = snapshot.definition.slide_overrides.get('quarterly_profile') in ('combined', 'sa', 'nsa')
+                if benchmark:
+                    from src.modules.ppt_designer.quarterly_pages import benchmark_summary, benchmark_layout
+                    summary = benchmark_summary(chart_entries, auto_models)
+                    if summary and (not comments or all('samples' in line.casefold() for line in comments)):
+                        comments = summary
                 _clear_commentary(slide)
                 _set_commentary(slide, comments)
                 if comments_area is not None:
                     move_commentary(slide, comments_frame)
-                if snapshot.definition.slide_overrides.get('quarterly_profile') in ('combined', 'sa', 'nsa'):
-                    from src.modules.ppt_designer.quarterly_pages import benchmark_layout
+                if benchmark:
                     placements = benchmark_layout(slide, presentation, placements)
                 else:
                     show_empty_commentary(slide)

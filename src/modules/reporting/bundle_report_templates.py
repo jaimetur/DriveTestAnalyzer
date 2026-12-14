@@ -298,6 +298,8 @@ def _normalize_options(section: str, raw: Any, legacy_campaigns: Any = None) -> 
     elif section == 'designs':
         if raw.get('quarterly') in ('combined', 'nsa', 'sa', 'qbm2', 'qbm3'):
             options['quarterly'] = raw['quarterly']
+            if raw['quarterly'] in ('combined', 'sa', 'nsa') and options.get('campaigns') == ['@latest-3-campaigns']:
+                options['campaigns'] = ['@latest-2-campaigns']
         options['auto_comments'] = raw['auto_comments'] if raw.get('auto_comments') in DESIGN_COMMENTS else 'off'
     elif section == 'dataset_analysis':
         kinds, aggregations, cdf_groupings = _cdr_analysis_choices()
