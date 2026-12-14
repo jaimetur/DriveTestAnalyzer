@@ -183,7 +183,7 @@
         const row = {kind:'other',title:name,name,...source,input,label,box};
         label.title = row.name;
         box.setAttribute('aria-label',row.name);
-        box.addEventListener('change', () => change([row],box.checked));
+        box.addEventListener(single ? 'click' : 'change', () => change([row],box.checked));
         const note = select ? '' : input.closest('label').querySelector('small, em')?.textContent;
         const warning = select ? '' : input.closest('label').querySelector('em')?.textContent;
         copy.append(element('strong','',row.title),element('small','',[...new Set([row.period,note,warning].filter(Boolean))].join(' · ')));
