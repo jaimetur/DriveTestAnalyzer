@@ -25152,6 +25152,20 @@ def scoring_node_lists(user: SessionUser = Depends(current_user)):
     return JSONResponse(list(node_impact.lists(scoring_repository(user)).values()), headers={'Cache-Control': 'no-store'})
 
 
+@app.post('/api/scoring/node-lists/preview')
+def preview_scoring_nodes(payload: SavedScoringRequest, user: SessionUser = Depends(current_user)):
+    from src.modules.scoring.saved_scorings import node_impact_preview
+    target = scoring_repository(user)
+    try:
+        result = node_impact_preview(target, payload)
+    except ValueError as exc:
+        target.try_add_log(user.username, 'scoring_nodes_preview_error', str(exc))
+        raise HTTPException(400, detail=str(exc)) from exc
+    target.try_add_log(user.username, 'scoring_nodes_preview', json.dumps({
+        **result, 'missing': len(result['missing']), 'datasets': payload.dataset_ids}))
+    return result
+
+
 @app.post('/api/scoring/node-lists/read')
 async def read_scoring_nodes(file: UploadFile = File(...), user: SessionUser = Depends(current_user)):
     from src.modules.scoring import node_impact

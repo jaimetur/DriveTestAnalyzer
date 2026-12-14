@@ -2932,9 +2932,28 @@ def _nns_scenarios(repository: Repository, inventory: dict[str, Any] | None) -> 
     return nb.scenario_lookup(tuple(row) for row in rows)
 
 
+def node_impact_preview(repository, payload):
+    """Match the pending scoring selection without reading KPI columns or running the scoring engine."""
+    prepared = _prepare_saved_scoring(repository, payload.dataset_ids, payload.aggregation_levels, payload.nr_mode,
+                                      baseline_operator=payload.baseline_operator, context_filters=payload.context_filters,
+                                      scoring_profile_id=payload.scoring_profile_id, area_summary=payload.area_summary)
+    snapshot = prepared['snapshot']
+    impact = snapshot['area_summary'].get('node_impact')
+    if not impact:
+        raise ValueError('Switch on Node Impact Analysis and select a list.')
+    sources, _, _ = _source_snapshot(repository, prepared['dataset_ids'], expected_nr_mode=prepared['nr_mode'])
+    section = _core_nodes(repository, {**prepared, **snapshot}, sources, snapshot.get('methodology_groups', []),
+                          snapshot['configuration'], snapshot['resolved_context_filters'], _scoring_engine(),
+                          lambda *_: None, impact=impact, preview=True)
+    items = (section or {}).get('items', [])
+    matched = {node for item in items for node in item['hits']}
+    return {'missing': [node for node in impact['nodes'] if node not in matched],
+            **{k: sum(item[k] for item in items) for k in ('selected', 'unidentified', 'total')}}
+
+
 def _core_nodes(repository: Repository, saved_scoring: dict[str, Any], sources: list[dict[str, Any]],
                 groups: list[dict[str, Any]], configuration: dict[str, Any], context_filters: dict[str, list[str]],
-                engine: Any, update_progress: Callable[[int, str], None], *, impact=None) -> dict[str, Any] | None:
+                engine: Any, update_progress: Callable[[int, str], None], *, impact=None, preview=False) -> dict[str, Any] | None:
     """The GAP by core node of a job: the tests of the operators with nodes of the core network of TMA, scored apart by
     node (see scoring_core_nodes), with its filters and methodology (that of each campaign, By campaign)."""
     calculate = getattr(engine, 'calculate_scoring', None)
@@ -2943,6 +2962,8 @@ def _core_nodes(repository: Repository, saved_scoring: dict[str, Any], sources: 
         return None
 
     def required_columns(kind: str, levels: Iterable[str] = ()) -> list[str]:
+        if preview:
+            return [*levels, 'G_Level_1', 'G_Level_2']
         # Only what the scoring of the nodes, their signalling and their weeks read (not the columns of the maps).
         return list(dict.fromkeys([*scoring_columns(kind, levels), *core_nodes_module.TIME_COLUMNS]))
     sources = [dict(source) for source in sources]
@@ -2979,7 +3000,7 @@ def _core_nodes(repository: Repository, saved_scoring: dict[str, Any], sources: 
                         chosen[kind] = frame[mask]
         if impact:
             update_progress(97, 'Comparing all, selected and remaining nodes')
-            items.extend(node_impact.build(chosen, calculate, kwargs, impact))
+            items.extend(node_impact.build(chosen, calculate, kwargs, impact, preview=preview))
             continue
         # (The rows grouped once with their nodes, each ranking added up from those groups: ticket #241.)
         part = core_nodes_module.build_grouped(repository, chosen, kwargs, saved_scoring['baseline_operator'],

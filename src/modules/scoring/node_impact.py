@@ -68,7 +68,7 @@ def merge(repository, entries):
     repository.set_workspace_state(STATE, json.dumps(current))
 
 
-def build(frames, calculate, kwargs, settings):
+def build(frames, calculate, kwargs, settings, *, preview=False):
     """Keep other operators and inapplicable services intact. Freeze reference points at the full run."""
     field = FIELDS[settings['source']]
     aliases = {k.strip().casefold(): v.strip() for k, v in kwargs.get('operator_mappings', {}).items()}
@@ -96,8 +96,9 @@ def build(frames, calculate, kwargs, settings):
         nodes = values(field).str.upper()
         selected = nodes.isin(settings['nodes'])
         eligible = nodes.ne('') if settings['identified_only'] else own
-        for scenario, mask in zip(scenarios, (eligible, selected, eligible & ~selected)):
-            scenario[kind] = frame[~own | mask]
+        if not preview:
+            for scenario, mask in zip(scenarios, (eligible, selected, eligible & ~selected)):
+                scenario[kind] = frame[~own | mask]
         area = pd.Series('', index=frame.index)
         for name, context in environments.items():
             mask = own.copy()
@@ -109,6 +110,11 @@ def build(frames, calculate, kwargs, settings):
             for key in (env, 'Combined'):
                 coverage[campaign, key][node] += int(count)
 
+    if preview:
+        return [dict(hits=[n for n in settings['nodes'] if counts[n]],
+                     selected=sum(counts[n] for n in settings['nodes']), unidentified=counts[''],
+                     total=sum(counts.values()) - (counts[''] if settings['identified_only'] else 0))
+                for (_, env), counts in coverage.items() if env == 'Combined']
     if not coverage:
         return []
     results = [calculate(data, ['Operator', 'Campaign'], **kwargs) if any(len(f) for f in data.values()) else {}
@@ -124,7 +130,7 @@ def build(frames, calculate, kwargs, settings):
             return str(row['operator']).casefold() == who.casefold() and str(row['campaign']) == campaign
 
         def metrics(result, who):
-            return {r['category']: r['weighted_points'] for r in result.get('totals', [])
+            return {r['category']: r['weighted_points'] if r.get('available_points') else None for r in result.get('totals', [])
                     if matches(r, who) and r['environment'] == env}
 
         scores = [metrics(r, operator) if count else {} for r, count in zip(results, (total, size, total-size))]
@@ -143,6 +149,14 @@ def build(frames, calculate, kwargs, settings):
                 if row.get('weighted_points') is not None:
                     entry['values'][i] = (entry['values'][i] or 0) + row['weighted_points']
                     entry['samples'][i] += int(row.get('sample_count') or 0)
+        for i, result in enumerate(results):
+            if env != 'Combined':
+                continue
+            factor = next((r.get('scale_factor', 1) for r in result.get('totals', [])
+                           if matches(r, operator) and r['environment'] == env and r['category'] == 'Overall'), 1)
+            for entry in kpis.values():
+                if entry['values'][i] is not None:
+                    entry['values'][i] *= factor
         items.append(dict(campaign=campaign, environment=env, total=total, selected=size, unidentified=counts[''],
                           hits=hits, reference=reference, categories=categories, kpis=list(kpis.values())))
     for item in items:

@@ -2711,7 +2711,11 @@
     <section class="scoring-config-section" data-scoring-config-section="comparison">
       <h3 class="scoring-config-section-title">Node Impact Analysis</h3>
       <label class="scoring-config-switch is-toggle" data-part="comparison" data-scoring-config-key="node_impact"><input type="checkbox" role="switch" data-comparison-enabled><i class="scoring-config-toggle"></i><span>Include Node Impact Analysis</span></label>
-      <div data-scoring-part-fields="node_impact">{% include 'node_lists.html' %}</div>
+      <div data-scoring-part-fields="node_impact">
+        {% include 'node_lists.html' %}
+        <button type="button" data-node-preview>Preview matches</button>
+        <p data-node-matches role="status" style="overflow-wrap:anywhere"></p>
+      </div>
     </section>
     <section class="scoring-config-section" data-scoring-config-section="impact" aria-labelledby="scoring-config-impact-title">
       <h3 class="scoring-config-section-title" id="scoring-config-impact-title">Methodology Impact</h3>

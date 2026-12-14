@@ -468,6 +468,24 @@
   // The GAP by Core Node (ticket #241): off by default, with its nodes and the thresholds of its flags.
   const comparisonEnabled = root.querySelector('[data-comparison-enabled]');
   const nodeLibrary = root.querySelector('[data-node-library]')?.nodeList;
+  const nodePreview = root.querySelector('[data-node-preview]');
+  const nodeMatches = root.querySelector('[data-node-matches]');
+  nodePreview?.addEventListener('click', async () => {
+    const payload = calculationPayload();
+    const settings = payload.area_summary.node_impact;
+    nodePreview.disabled = true;
+    nodeMatches.textContent = 'Matching tests…';
+    try {
+      if (!settings) throw new Error('Switch on Node Impact Analysis first.');
+      const result = await requestJson('/api/scoring/node-lists/preview', {method:'POST',body:JSON.stringify(payload)});
+      const share = result.total ? (100 * result.selected / result.total).toFixed(1) + '%' : 'N/A';
+      nodeMatches.textContent = JSON.stringify(calculationPayload()) !== JSON.stringify(payload) ? 'Selection changed. Preview again.' :
+        `${settings.nodes.length-result.missing.length} of ${settings.nodes.length} nodes matched · ${result.selected} of ${result.total} tests (${share}) · ${result.unidentified} unidentified.` +
+        (result.missing.length ? ' Not found: ' + result.missing.join(', ') : '');
+    } catch (error) { nodeMatches.textContent = error.message; }
+    finally { nodePreview.disabled = false; }
+  });
+  nodePreview?.parentElement.addEventListener('change', () => { nodeMatches.textContent = ''; });
   const coreNodesEnabled = root.querySelector('[data-scoring-core-nodes-enabled]');
   const coreNodesSources = [...root.querySelectorAll('[data-scoring-core-nodes-source]')];
   const coreNodesSettings = [...root.querySelectorAll('[data-scoring-core-nodes-setting]')];
@@ -10230,6 +10248,26 @@
           values.forEach(value => add(tr,index ? 'td' : 'th',value));
         });
       }
+      const bars = add(body,'div',null,'ni-card');
+      add(bars,'h3','Score and GAP to ' + item.reference);
+      const scores = overall?.values || [];
+      const scale = Math.max(1,...scores.map(value => Math.abs(value || 0)));
+      const gapScale = Math.max(1,...scores.map(value => Math.abs((value ?? overall.reference) - overall.reference)));
+      scores.forEach((value,i) => {
+        if (value == null) return;
+        const line = add(bars,'div');
+        line.style.cssText = 'display:grid;grid-template-columns:22% 1fr 1fr;align-items:center;gap:1rem;margin:.5rem 0';
+        add(line,'span',tables.gaps[i+1][0]);
+        const score = add(line,'div',fmt(value));
+        score.style.borderBottom = '8px solid ' + ['#2563eb','#d97706','#0f9488'][i];
+        score.style.width = 100*value/scale + '%';
+        if (overall.reference == null) return;
+        const gap = value - overall.reference;
+        const track = add(line,'div',fmt(gap));
+        track.style.textAlign = 'center';
+        const bar = add(track,'div');
+        bar.style.cssText = `height:8px;width:${50*Math.abs(gap)/gapScale}%;margin-left:${50+50*Math.min(gap,0)/gapScale}%;background:${gap < 0 ? '#dc5247' : '#0d9488'}`;
+      });
       table('Scoring comparison · points',tables.scores);
       table('GAP comparison · fixed reference',tables.gaps);
       if (overall && overall.values[0] != null && overall.values[2] != null) {
@@ -10308,7 +10346,7 @@
     card.append(insightParagraph('scoring-insight-note',
       sourceLabel, ' · Each node of ', insightStrong(item.operator), ` scored on its own tests (`,
       `${insightNumber(view.tests)} tests in ${item.campaign}), against `, insightStrong(reference),
-      ' in the same categories. Best Network scoring; red: behind, green: ahead. Only the SIMs of the core network of the TMA Logs have nodes.'));
+      ' on shared KPIs and environments, using the node’s point weights. Best Network scoring; red: behind, green: ahead. Only the SIMs of the core network of the TMA Logs have nodes.'));
     if (view.coverage) {
       const c = view.coverage;
       card.append(insightParagraph('scoring-insight-note',
@@ -14608,6 +14646,7 @@
     if (key === 'country_areas' || key === 'trends') return summary[key] !== false;
     if (key === 'trend_same') return !Array.isArray(summary.trend_cities);
     if (key === 'nns_breakdown') return Boolean(summary.nns_breakdown);
+    if (key === 'node_impact') return summary.node_impact || null;
     if (key === 'methodology_impact') return summary[key] === true;
     if (key === 'core_nodes') return Boolean(summary.core_nodes);
     if (key.startsWith('core_nodes_')) {
@@ -15014,6 +15053,7 @@
     if (!section || !block || !configDialog || !configDialogBody || editingSavedScoring) return;
     // (The groups of Regions of the user, offered in Country Areas.)
     if ((key === 'areas' || key === 'trends') && typeof loadUserRegionGroups === 'function') loadUserRegionGroups();
+    if (key === 'comparison' && nodeMatches) nodeMatches.textContent = '';
     if (key === 'trends' && typeof renderTrendRegionGroupOffer === 'function') renderTrendRegionGroupOffer();
     if (configDialog.open) closeConfigBlock('cancel');
     for (const selector of savedScoringSelectors) selector.open = false;

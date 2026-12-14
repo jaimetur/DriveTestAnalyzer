@@ -407,10 +407,21 @@ def test_node_impact_list_scoring_and_export(client, tmp_path):
     data = with_core_nodes(synthetic_cdr_frames(campaigns=('2026-Q3',), repeats=1))
     ids = _add_cdrs(repository, tmp_path, data, '2026-Q3')
     url = '/api/scoring/node-lists'
+    page = client.get('/scoring').text
+    assert page.index('data-scoring-config-open="nodes"') < page.index('data-scoring-config-open="comparison"') < page.index('data-scoring-config-open="impact"')
+    from openpyxl import Workbook
+    workbook = Workbook()
+    workbook.active.append(['Node'])
+    workbook.active.append(['cPCGGL01'])
+    buffer = BytesIO()
+    workbook.save(buffer)
+    assert node_impact.read_nodes(buffer.getvalue(), 'nodes.xlsx') == ['CPCGGL01']
     upload = client.post(url + '/read', files={'file': ('pcg.csv', b'Issue,Node\np,a\np,A\np,cPCGGL01\n')})
     assert upload.json()['nodes'] == ['A', 'CPCGGL01']
     settings = node_impact.normalize(dict(name='London', operator='Vodafone UK', source='PCG', nodes=upload.json()['nodes']))
     assert client.post(url, json=settings).json() == [settings]
+    preview = client.post(url + '/preview', json={'dataset_ids': ids, 'area_summary': {'node_impact': settings}})
+    assert preview.json()['missing'] == ['A']
     saved, _ = saved_scorings.save_saved_scoring(repository, ids, ['Operator', 'Campaign'], 'NSA', username='admin',
                                                 baseline_operator='EE', area_summary={'node_impact': settings})
     saved_scorings.calculate_saved_scoring(repository, saved['id'])
@@ -418,6 +429,7 @@ def test_node_impact_list_scoring_and_export(client, tmp_path):
     assert job['status'] == 'completed', job.get('last_error')
     section = job['result']['node_impact']
     item = next(i for i in section['items'] if i['environment'] == 'Combined')
+    assert item['selected'] == preview.json()['selected']
     assert item['selected'] == int(data['data']['TMA_PCG_ME'].eq(NODES[0]).sum())
     assert item['total'] == int(data['data']['Operator'].eq('Vodafone UK').sum())
     assert item['tables']['overview'][1][1] == '1 / 2'
