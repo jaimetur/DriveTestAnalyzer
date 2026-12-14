@@ -32,6 +32,8 @@ from src.modules.cdr import cdr_store, tma_logs
 from src.modules.cdr.column_names import campaign_sort_key, format_campaign, resolve_column_name
 from src.modules.mapping.campaign_maps import load_campaign_map
 from src.modules.mapping.value_maps import ValueMapper
+from src.modules.mapping.operator_roles import drop_excluded_operators, excluded_operators, out_of_scope_operators
+from src.modules.cdr.nr_mode import dataset_nr_mode
 from src.modules.ppt_designer import so_source
 
 TABS = (
@@ -59,7 +61,8 @@ def _quote(name: str) -> str:
 
 def ready_cdrs(repository: Any, kinds: Iterable[str] = CDR_KINDS) -> list[dict[str, Any]]:
     wanted = set(kinds)
-    return [{'id': int(row['id']), 'kind': str(row['dataset_kind']), 'file_name': str(row['file_name'] or '')}
+    return [{'id': int(row['id']), 'kind': str(row['dataset_kind']), 'file_name': str(row['file_name'] or ''),
+             'nr_mode': dataset_nr_mode(row['dataset_kind'], row['nr_mode'], row['file_name'])}
             for row in repository.list_datasets()
             if str(row['dataset_kind'] or '') in wanted and str(row['status'] or '') == 'ready']
 
@@ -95,6 +98,10 @@ def cdr_fields(repository: Any, cdr: dict[str, Any], fields: Iterable[str], *, f
     if not sparse:
         result = result.reindex(columns=list(fields))
     result['CDR'] = cdr['file_name']
+    if 'Operator' in result:
+        groups = repository.list_operator_mapping_groups()
+        excluded = [*excluded_operators(groups), *out_of_scope_operators(groups, cdr.get('nr_mode'))]
+        result = drop_excluded_operators(result, excluded, ['Operator'])
     return result
 
 
@@ -109,8 +116,6 @@ def mapped_fields(repository, frame):
         labels = {v: format_campaign(v, config) if field == 'Campaign' else mapper.map('operator', v)
                   for v in result[field].dropna().unique()}
         result[field] = result[field].map(labels)
-    if mapper.excluded_operators and 'Operator' in result:
-        result = result.loc[~result.Operator.astype('string').str.casefold().isin(mapper.excluded_operators)]
     return result
 
 

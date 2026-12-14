@@ -256,7 +256,7 @@
       for (const [label,n] of Object.entries(result.counts)) {
         const item = add($('counts'),'div');
         add(item,'strong',fmt(n));
-        add(item,'span',label + (label === 'CDR' ? ' tests' : ' · '+fmt(result.counts.CDR ? 100*n/result.counts.CDR : 0)+'%'));
+        add(item,'span',label + (label === 'CDR' ? ' tests' : ' · '+fmt(result.counts.CDR ? Math.round(1000*n/result.counts.CDR)/10 : 0)+'%'));
       }
       if (!same) {
         $('charts').replaceChildren();

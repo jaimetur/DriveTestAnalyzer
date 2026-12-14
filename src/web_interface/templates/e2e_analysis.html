@@ -12,8 +12,8 @@
     <h3 class="e2-title">{{ icon('filter') }} Test selection</h3>
     <input type="hidden" name="tab" value="{{ tab }}">
     <label>Campaign
-      <select name="campaign" multiple size="1" data-multiselect-empty-label="Every campaign" aria-label="Campaigns">
-        {% for value in options.campaigns %}<option data-campaign-preset="true" value="{{ value }}" {% if value in campaigns %}selected{% endif %}>{{ value }}</option>{% endfor %}
+      <select name="campaign" data-mapped-labels multiple size="1" data-multiselect-empty-label="Every campaign" aria-label="Campaigns">
+        {% for value in options.campaigns %}<option value="{{ value }}" {% if value in campaigns %}selected{% endif %}>{{ value }}</option>{% endfor %}
       </select>
     </label>
     <label>Operator

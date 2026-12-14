@@ -5274,7 +5274,7 @@ function setupCustomMultiSelects() {
         return option;
       }));
     }
-    if (isCampaignSelect(select, filterField)) labelCampaignOptions(select);
+    if (!select.hasAttribute('data-mapped-labels') && isCampaignSelect(select, filterField)) labelCampaignOptions(select);
 
     const shell = document.createElement('div');
     shell.className = 'multiselect-shell';

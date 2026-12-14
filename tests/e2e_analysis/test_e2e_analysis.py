@@ -51,7 +51,7 @@ def test_the_smart_orchestrator_view_gives_coverage_kpis_carriers_and_every_seco
     so_dataset(tmp_path)
     view = e2e_analysis.smart_orchestrator_view(core.repository, [], [], 'j1')
     assert (view['tests'], view['enriched'], view['seconds']) == (3, 1, 3)
-    assert {(row['operator'], row['tests'], row['enriched']) for row in view['coverage']} == {('EE', 2, 1), ('O2 (UK)', 1, 0)}
+    assert {(row['operator'], row['tests'], row['enriched']) for row in view['coverage']} == {('EE', 2, 1), ('O2', 1, 0)}
     kpi = view['kpis'][0]
     # 150 Mbps of LTE each second, and 300 more of NR in 2 of them: 350 on average.
     assert (kpi['operator'], kpi['direction'], kpi['throughput'], kpi['nr_share'], kpi['lte_rsrp']) == ('EE', 'DL', 350.0, 66.7, -90.0)
@@ -81,7 +81,7 @@ def test_the_page_has_its_four_sub_modules(client, tmp_path):
     so_dataset(tmp_path)
     page = client.get('/e2e-analysis').text
     assert 'Smart Orchestrator' in page and 'TMA Logs' in page and 'ETNA KPIs' in page and 'TWAMP' in page
-    assert 'Not available yet' in page and 'Each Second By Operator And Direction' in page and 'Data Sources & Statistics' in page
+    assert 'Not available yet' in page and 'Each Second By Operator And Direction' in page and 'Data Sources &amp; Statistics' in page
     assert 'No TMA Logs yet' in client.get('/e2e-analysis?tab=tma-logs').text
     assert 'ETNA KPIs: not available yet' in client.get('/e2e-analysis?tab=etna-kpis').text
     detail = client.get('/e2e-analysis?tab=smart-orchestrator&test=J1').text
@@ -199,3 +199,4 @@ def test_mapped_filters_merge_aliases_and_keep_raw_design_references(client, tmp
     assert 'Alias B' in client.post(url + 'performance/csv', json=selection).text
     page = client.get('/e2e-analysis?operator=Alias%20A').text
     assert 'Network A' in page and 'Wave 3 2026' in page and 'e2-art' in page
+    assert 'data-mapped-labels' in page and 'data-campaign-preset' not in page

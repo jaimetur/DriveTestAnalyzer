@@ -16,7 +16,6 @@ from src.modules.cdr_analysis.analytics import compute_cdf
 from src.modules.e2e_analysis.e2e_analysis import (
     cdr_fields, kept_view, mapped_fields, mapped_selection, selection_options,
 )
-from src.modules.mapping.operator_roles import drop_out_of_scope_operators
 from src.modules.reporting.report_layouts import grid_layout_name
 
 TESTS = ('FDFS HTTP DL ST', 'FDTT http DL MT', 'FDFS HTTP UL ST')
@@ -135,11 +134,10 @@ def load(repository, selection, options=False):
         mode = dataset_nr_mode('data', dict(row).get('nr_mode'), row['file_name'])
         if not options and s.filters.get('NR Mode') and mode not in s.filters['NR Mode']:
             continue
-        cdr = dict(id=row['id'], file_name=row['file_name'], kind='data')
+        cdr = dict(id=row['id'], file_name=row['file_name'], kind='data', nr_mode=mode)
         frame = cdr_fields(repository, cdr, fields, filters=None if options else s.filters, sparse=True)
         if frame.empty:
             continue
-        frame = drop_out_of_scope_operators(frame, repository.list_operator_mapping_groups(), mode, ['Operator'])
         frame['NR Mode'] = mode
         frame['_dataset'] = row['id']
         if options:
