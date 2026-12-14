@@ -632,7 +632,7 @@ DESIGN_CHART_MODEL_CACHE_VERSION = 25
 DESIGN_CHART_MODELS_KEPT = 2000
 DESIGN_PREVIEW_MANIFESTS_KEPT = 256
 DESIGN_CHART_RENDER_WORKERS = max(1, min(2, (os.cpu_count() or 2) - 1))
-DESIGN_PREVIEW_MANIFEST_VERSION = 11
+DESIGN_PREVIEW_MANIFEST_VERSION = 12
 DESIGN_DATE_BOUNDS_CACHE_VERSION = 1
 
 
@@ -2027,9 +2027,9 @@ def install_design_routes(core):
                     if merged != comments:
                         comments = merged
                         auto_written[comment_key] = merged
-                benchmark = snapshot.definition.slide_overrides.get('quarterly_profile') in ('combined', 'sa', 'nsa')
+                benchmark = snapshot.definition.slide_overrides.get('iteration', {}).get('summary')
                 if benchmark:
-                    from src.modules.ppt_designer.quarterly_pages import benchmark_summary, benchmark_layout
+                    from src.modules.ppt_designer.bundle_pages import benchmark_summary, benchmark_layout
                     summary = benchmark_summary(chart_entries, auto_models)
                     if summary and (not comments or all('samples' in line.casefold() for line in comments)):
                         comments = summary
@@ -2664,6 +2664,12 @@ def install_design_routes(core):
         # The titles name the NR Mode as each chart shows it (entry_for_nr_mode); a text box names that of the Design.
         mode_texts = {token.strip('{}').casefold(): text for token, text in NR_MODE_TOKEN_VALUES[design_nr_mode_value(nr_mode)].items()}
         entries = design_slides.apply_tokens(entries, mode_texts, titles=False)
+        plan = definition.slide_overrides.get('iteration', {})
+        if plan.get('separate'):
+            # Only repeated pages will acquire a mode filter.
+            return [entry if any(not rule['slides'] or design_slides.row_format(entry).get('slide') in rule['slides']
+                                 for rule in plan['rules']) and not entry.structural_type
+                    else entry_for_nr_mode(entry, nr_mode) for entry in entries]
         return [entry_for_nr_mode(entry, nr_mode) for entry in entries]
 
     # The field behind each selection token of the titles and text boxes, and what it reads when not filtered.
@@ -3033,7 +3039,7 @@ def install_design_routes(core):
         preparation_token: str | None = None, selected_operators: list[str] | None = None,
         selected_vendors: list[str] | None = None, selected_regions: list[str] | None = None,
         selected_cities: list[str] | None = None, legend_visibility: dict | None = None, theme: str | None = None,
-        auto_comments: str | None = None, auto_comments_engine: str | None = None, quarterly_profile=None,
+        auto_comments: str | None = None, auto_comments_engine: str | None = None, iteration=None,
     ):
         """Create the export job immediately; all preparation runs in the background job (``theme``: the colour theme
         of a report generating it, else the user's PPT Designer theme; ``auto_comments``: the Auto comments mode, kept
@@ -3055,12 +3061,12 @@ def install_design_routes(core):
             # Its slide set is the one saved (the Designer saves it), whatever the viewer sends.
             raw_definition.update({key: copy.deepcopy(stored_definition.get(key, default))
                                    for key, default in (('slide_overrides', {}), ('own_slides', None))})
-            from src.modules.ppt_designer.quarterly_pages import TEMPLATES
-            if quarterly_profile and raw_definition.get('template') in TEMPLATES:
-                # Resolve optional chapters for this job only. Leave the user's slide set untouched.
+            if iteration:
                 overrides = raw_definition['slide_overrides']
-                overrides['quarterly_profile'] = quarterly_profile
-                overrides['shown_optional'] = [f'e2e{i}' for i in range(2, 43)]
+                overrides['iteration'] = iteration
+                overrides['shown_optional'] = list(dict.fromkeys([
+                    *overrides.get('shown_optional', []), *(key for rule in iteration['rules'] for key in rule['slides'])
+                ]))
             if design_nr_mode(raw_definition) != design_nr_mode(stored_definition):
                 # The comments of a Design were written for the CDRs of its own NR Mode: generated in another one (by a
                 # Reporting Job or a Bundle Report Template), its slides go without them, unless auto comments write them.
@@ -3171,10 +3177,11 @@ def install_design_routes(core):
     # Reporting Jobs and Bundle Report Templates generate Design PPTs through the PPT jobs.
     core.design_reporting = SimpleNamespace(
         definition_model=DesignDefinition,
+        slide_catalogue=lambda raw, repo: design_slides_state(DesignDefinition.model_validate(raw), repo)[1]['slides'],
         list_designs=lambda task_repository: read_designs(task_repository),
-        queue_export=lambda design_id, user, definition=None, theme=None, auto_comments=None, auto_comments_engine=None, quarterly_profile=None: queue_design_ppt_export(
+        queue_export=lambda design_id, user, definition=None, theme=None, auto_comments=None, auto_comments_engine=None, iteration=None: queue_design_ppt_export(
             design_id, user, export_definition=DesignDefinition.model_validate(definition) if definition is not None else None,
-            theme=theme, auto_comments=auto_comments, auto_comments_engine=auto_comments_engine, quarterly_profile=quarterly_profile,
+            theme=theme, auto_comments=auto_comments, auto_comments_engine=auto_comments_engine, iteration=iteration,
         ),
         queue_e2e=lambda user, definition: queue_design_ppt_export(
             e2e_prefix + uuid4().hex, user, transient=True, export_definition=DesignDefinition.model_validate(definition),
@@ -5567,9 +5574,10 @@ def install_design_routes(core):
                 requested.update(core.reporting_query_columns(
                     kind, chart_entries, definition.scope == 'multivendor',
                 ))
-            if kind == 'data' and definition.slide_overrides.get('quarterly_profile'):
-                from src.modules.ppt_designer.quarterly_pages import BREAKDOWNS
-                requested.update(BREAKDOWNS | {'ETNA_Time_To_First_MB_s', 'TMA_PCG_TCP_IRTT_Server', 'TMA_PCG_TCP_IRTT_User'})
+            if chart_entries and definition.slide_overrides.get('iteration'):
+                from src.modules.ppt_designer.bundle_pages import required_fields
+                requested.update(required_fields(definition.slide_overrides['iteration'],
+                                                 [e for e in chart_entries if e.source_kind == kind]))
             current = {identity(column) for column in task_repository.list_reporting_row_columns(kind)}
             wanted = {identity(column) for column in requested}
             # Columns asked for that no CDR of the type has stay missing: until the combined table changes they are not
@@ -6236,39 +6244,41 @@ def install_design_routes(core):
                                           format=design_slides.format_cell({**data, 'rect': part, 'repeat_value': value})))
         return result
 
-    def quarterly_layout(entries, definition, task_repository, selected_by_kind):
-        from src.modules.ppt_designer import quarterly_pages
-        if definition.template not in quarterly_pages.TEMPLATES or definition.scope != 'single':
+    def bundle_layout(entries, definition, task_repository, selected_by_kind):
+        plan = definition.slide_overrides.get('iteration')
+        if not plan:
             return entries
-        fields = {quarterly_pages.breakdown(row) for row in entries} - {''}
-        profile = definition.slide_overrides.get('quarterly_profile')
-        if profile:
-            fields.update({'Campaign', 'ETNA_Time_To_First_MB_s'})
-            fields.update(row.kpi for row in entries if row.kpi.startswith('ETNA_') and ' vs ' not in row.kpi)
-        if not fields:
-            return entries
-        columns = task_repository.list_reporting_row_columns('data')
-        lookup = {resolve_sql_column(columns, key): key for key in [*sorted(fields), 'Operator', 'Test_Name', 'Test_Result']}
-        lookup.pop(None, None)
-        if not lookup:
-            return entries
+        from src.modules.ppt_designer import bundle_pages
         frames = {}
-        for mode in nr_modes_of(design_nr_mode(definition)):
-            ids = [row['id'] for row in selected_by_kind.get('data', []) if dataset_matches_nr_mode(row, mode)]
-            if not ids:
+        for kind in ('data', 'voice', 'speech'):
+            source = [e for e in entries if e.source_kind == kind]
+            if not source:
                 continue
-            where, params = selection_where(task_repository, 'data', ids, definition, columns=columns)
-            frames[mode] = load_reporting_frame(
-                Path(task_repository.db_path), task_repository.reporting_rows_table_name('data'), columns,
-                list(lookup), where, params, aggregation_columns=list(lookup)).rename(columns=lookup)
-        return quarterly_pages.paginate(entries, frames, profile)
+            fields = bundle_pages.required_fields(plan, source)
+            columns = task_repository.list_reporting_row_columns(kind)
+            lookup = {resolve_sql_column(columns, key): key for key in sorted(fields)}
+            lookup.pop(None, None)
+            if not lookup:
+                lookup['dataset_id'] = 'dataset_id'
+            frames[kind] = {}
+            for mode in nr_modes_of(design_nr_mode(definition)):
+                ids = [row['id'] for row in selected_by_kind.get(kind, []) if dataset_matches_nr_mode(row, mode)]
+                if not ids:
+                    continue
+                where, params = selection_where(task_repository, kind, ids, definition, columns=columns)
+                frame = load_reporting_frame(
+                    Path(task_repository.db_path), task_repository.reporting_rows_table_name(kind), columns,
+                    list(lookup), where, params, aggregation_columns=list(lookup)).rename(columns=lookup)
+                frame['NR Mode'] = mode
+                frames[kind][mode] = frame
+        return bundle_pages.paginate(entries, frames, plan)
 
     def laid_out_slides(entries, definition, options, task_repository, selected_by_kind, deck):
         """The rows of a Design with its dynamic layouts expanded, and its slides as the viewer shows them: their
         charts, positions on the layout and whether each chart has CDRs to read."""
         slides = OrderedDict()
         entries = expand_design_layouts(entries, definition, options, task_repository)
-        entries = quarterly_layout(entries, definition, task_repository, selected_by_kind)
+        entries = bundle_layout(entries, definition, task_repository, selected_by_kind)
         entries = expand_repeated_elements(entries, definition, options, deck)
         slide_entries_by_number: dict[int, list] = defaultdict(list)
         for entry in entries:
@@ -6391,7 +6401,7 @@ def install_design_routes(core):
                     requested = [column for column in available if identity(column) in {identity(field) for field in rf_source_columns(kind)}]
                     task_repository.copy_dataset_rows_to_reporting(int(dataset['id']), kind, requested)
         # (A chart of Smart Orchestrator Logs needs the JOIN_ID and its fields of the Data CDRs in their combined table.)
-        if definition.slide_overrides.get("quarterly_profile") or definition.own_slides or any(any(entry_dynamic_fields(entry)) or entry_uses_nr_mode(entry) or entry.source_kind == so_source.SOURCE_KIND
+        if definition.slide_overrides.get("iteration") or definition.own_slides or any(any(entry_dynamic_fields(entry)) or entry_uses_nr_mode(entry) or entry.source_kind == so_source.SOURCE_KIND
                for entry in entries):
             report(10, 'Checking the fields of the charts in the combined CDR tables')
             ensure_combined_filter_columns(definition, task_repository, dimensions, selected_by_kind, chart_entries=entries)
@@ -6590,7 +6600,7 @@ def install_design_routes(core):
                 return None
             payload = manifest['payload']
             entries = expand_design_layouts(entries, definition, payload.get('options', {}), task_repository)
-            entries = quarterly_layout(entries, definition, task_repository, selected_by_kind)
+            entries = bundle_layout(entries, definition, task_repository, selected_by_kind)
             entries = expand_repeated_elements(entries, definition, payload.get('options', {}), None)
             if not isinstance(payload, dict) or not isinstance(payload.get('slides'), list):
                 return None
@@ -8023,8 +8033,8 @@ def install_design_routes(core):
                 payload = catalog_chart_payload(
                     frame, entry, multivendor=snapshot.multivendor, prefiltered=True,
                 )
-                if snapshot.definition.slide_overrides.get('quarterly_profile'):
-                    from src.modules.ppt_designer.quarterly_pages import distinguish_categories
+                if snapshot.definition.slide_overrides.get('iteration'):
+                    from src.modules.ppt_designer.bundle_pages import distinguish_categories
                     distinguish_categories(payload, entry)
                 # The format the Designer gave the chart (series colours, legend, labels, axes): the renderer applies
                 # it, in the viewer and in the PPT alike.
@@ -8048,8 +8058,8 @@ def install_design_routes(core):
     def canvas_model_key(snapshot, entry, operator_mapping_key: str | None = None) -> str:
         """The key of the Canvas model of one chart entry (see canvas_models)."""
         entry_key = sha256(repr(entry).encode()).hexdigest()
-        if snapshot.definition.slide_overrides.get('quarterly_profile'):
-            entry_key += '-quarterly-v3'
+        if snapshot.definition.slide_overrides.get('iteration'):
+            entry_key += '-iteration-v1'
         if operator_mapping_key is None:
             task_repository = Repository(Path(snapshot.workspace), core.repository.global_db_path)
             operator_mapping_key = sha256(json.dumps(
@@ -9114,8 +9124,8 @@ def install_design_routes(core):
     def chart(token: str, index: int, user=Depends(design_user)):
         snapshot, entry, _ = snapshot_chart(token, index, user, include_frame=False)
         entry_key = sha256(repr(entry).encode()).hexdigest()
-        if snapshot.definition.slide_overrides.get('quarterly_profile'):
-            entry_key += '-quarterly-v3'
+        if snapshot.definition.slide_overrides.get('iteration'):
+            entry_key += '-iteration-v1'
         task_repository = Repository(Path(snapshot.workspace), core.repository.global_db_path)
         operator_mapping_key = sha256(json.dumps(
             task_repository.chart_mapping_settings(), sort_keys=True,

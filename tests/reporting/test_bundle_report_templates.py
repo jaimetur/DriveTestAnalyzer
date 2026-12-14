@@ -1714,10 +1714,12 @@ def test_quarterly_bundle_generates_each_main_city_and_http_test(client, tmp_pat
     report = next(item for item in bundle_report_templates.list_favourites(repository)
                   if item['name'] == 'E2E NetCheck BMP Report · Main Cities')
     section, = bundle_report_templates.enabled_sections(report['definition'])
-    assert section['options']['quarterly'] == 'combined'
+    assert section['options']['iteration']['mode'] == 'NSA+SA'
+    guide = client.get('/api/reporting/design-repetitions', params={'design': section['items'][0]['key']})
+    assert guide.status_code == 200 and any('e2e6 ·' in slide for slide in guide.json()['slides'])
     assert section['items'][0]['key'] in bundle_report_templates.workspace_designs(repository)
     portable = json.loads(bundle_report_templates.export_favourites_document(repository))
-    assert 'combined' in json.dumps(portable)
+    assert 'iteration' in json.dumps(portable)
     cities = ['London', 'Leeds']
     repository.set_main_cities(cities)
     rows = ['Operator,City,Mean_Data_Rate,Test_Name,Test_Start_Time,Test_Result,RAT,Campaign,Transfer_Duration,TCP_RTT_Service_Access_Delay,DNS_Service_Access_Delay,G_Level_1,G_Level_2']
@@ -1741,49 +1743,9 @@ def test_quarterly_bundle_generates_each_main_city_and_http_test(client, tmp_pat
         for test in TESTS:
             assert any(test in title and city in title for title in titles), titles
     assert not any('Bristol' in title or 'TCP by' in title or '{Cities}' in title for title in titles)
-    assert sum('· RAT ·' in title for title in titles) == 6
+    assert sum('Radio technology' in title for title in titles) == 6
     assert any('Median throughput' in title and '2.0 Mbps' in title for title in titles)
     assert core.design_reporting.list_designs(repository) == before
-
-
-def test_quarterly_profiles_split_modes_and_keep_category_strokes():
-    import pandas as pd
-    from src.modules.ppt_designer.quarterly_pages import paginate, distinguish_categories
-    from src.modules.cdr_analysis.cdr_reporting import parse_catalog_csv, catalog_chart_payload
-
-    entries = parse_catalog_csv((TEMPLATE.parents[1] / 'ppt-templates/E2E - NetCheck BMP Report.csv').read_bytes())
-    frame = pd.DataFrame([dict(Operator=op, RAT=rat, Vendor='Ericsson', Mean_Data_Rate=rate,
-                               Test_Name='FDFS HTTP DL ST', Test_Result='Completed', NR_Mode='NSA')
-                          for op in ('A', 'B') for rat in ('LTE', 'EN-DC') for rate in range(1, 5)])
-    frames = {'NSA': frame}
-    old = paginate(entries, frames, 'qbm2')
-    new = paginate(entries, frames, 'qbm3')
-    assert any(row.columns_split == 'Vendor' for row in old)
-    assert not any(row.columns_split == 'RAT' for row in old)
-    assert not any(row.columns_split == 'Vendor' for row in new)
-    rate, = [row for row in new if row.columns_split == 'RAT' and row.kpi == 'Mean_Data_Rate']
-    model = catalog_chart_payload(frame, rate)
-    distinguish_categories(model, rate)
-    assert len(model['series']) == 4
-    assert len({tuple(s['dash']) for s in model['series']}) == 2
-    assert len({tuple(s['dash']) for s in model['legend']['items']}) == 2
-
-
-def test_quarterly_baseline_history_and_mode_comparison_have_distinct_populations():
-    import pandas as pd
-    from src.modules.cdr_analysis.cdr_reporting import parse_catalog_csv
-    from src.modules.ppt_designer.quarterly_pages import paginate
-    from src.modules.reporting.report_template_modes import entry_for_nr_mode
-
-    entries = parse_catalog_csv((TEMPLATE.parents[1] / 'ppt-templates/E2E - NetCheck BMP Report.csv').read_bytes())
-    entries = [entry_for_nr_mode(e, 'NSA+SA') for e in entries if e.slide in (2, 3, 4)]
-    frames = {'NSA': pd.DataFrame({'Campaign': ['UK_Q2_2026', 'UK_Q3_NSA_2026']}),
-              'SA': pd.DataFrame({'Campaign': ['UK_Q3_SA_2026']})}
-    pages = paginate(entries, frames, 'qbm3')
-    assert len(pages) == 12
-    assert 'NR Mode IN (SA)' in pages[0].filters and 'UK_Q3_NSA' not in pages[0].filters
-    assert 'NR Mode IN (NSA)' in pages[4].filters and 'Campaign IN' not in pages[4].filters
-    assert 'UK_Q3_NSA_2026' in pages[8].filters and 'UK_Q3_SA_2026' in pages[8].filters
 
 
 def test_quarterly_design_import_matches_previous_names_in_both_directions():
@@ -1797,27 +1759,24 @@ def test_quarterly_design_import_matches_previous_names_in_both_directions():
             assert item['key'] == 'destination'
 
 
-def test_quarterly_london_mode_and_campaign_pages():
+def test_quarterly_repetition_uses_configured_fields_and_filters():
     import pandas as pd
-    from src.modules.cdr_analysis.cdr_reporting import parse_catalog_csv, catalog_chart_payload
-    from src.modules.ppt_designer.quarterly_pages import paginate, distinguish_categories
-    from src.modules.reporting.report_template_modes import entry_for_nr_mode
+    from src.modules.cdr_analysis.cdr_reporting import parse_catalog_csv
+    from src.modules.ppt_designer.bundle_pages import paginate
 
     entries = parse_catalog_csv((TEMPLATE.parents[1] / 'ppt-templates/E2E - NetCheck BMP Report.csv').read_bytes())
-    entries = [entry_for_nr_mode(e, 'NSA+SA') for e in entries]
-    frames = {mode: pd.DataFrame([dict(Operator='VF', Test_Name='FDFS HTTP DL ST', Test_Result='Completed',
-                                       Campaign=f'UK_Q{q}_{mode}_2026', Mean_Data_Rate=q+i, NR_Mode=mode,
-                                       TMA_PCG_ME='PCG1', Vendor='Ericsson', TMA_SMF_PGW_IP='PGW1')
-                                  for q in (1, 2, 3) for i in range(5)]) for mode in ('NSA', 'SA')}
-    for mode in frames:
-        pages = [e for e in paginate(entries, frames, mode.lower()) if not e.structural_type]
-        assert all(f'NR Mode IN ({mode})' in e.filters and 'UK_Q1' not in e.filters for e in pages)
-        assert 'UK_Q2' not in pages[0].filters and 'UK_Q2' in pages[4].filters
-        for split in ('PCG split', 'PGW split', 'RAN vendor split'):
-            assert any(split in e.slide_title for e in pages)
-        for row in (pages[0], pages[4]):
-            model = catalog_chart_payload(frames[mode], row)
-            distinguish_categories(model, row)
-            assert any(not s['dash'] for s in model['series'])
-            if row.columns_split:
-                assert {s['width'] for s in model['series']} == {2, 5}
+    entries = [e for e in entries if e.slide == 6]
+    frame = pd.DataFrame([dict(Operator=op, CustomField=vendor, Test_Name='FDFS HTTP DL ST',
+                               Test_Result='Completed', Campaign=f'UK_Q{q}_2026')
+                          for op, vendor in [('A','X'), ('B','Y')] for q in (1, 2, 3)])
+    options = bundle_report_templates._normalize_options('designs', {'iteration': {
+        'separate': True, 'filters': 'Operator = B',
+        'rules': [{'fields': ['CustomField'], 'campaigns': 'both'}]}})
+    frames = {'data': {'NSA': frame, 'SA': frame}}
+    pages = paginate(entries, frames, options['iteration'])
+    assert len(pages) == 16
+    assert all('CustomField = Y' in row.filters and 'UK_Q1' not in row.filters for row in pages)
+    assert 'UK_Q2' not in pages[0].filters and 'UK_Q2' in pages[4].filters
+    assert 'NR Mode IN (NSA)' in pages[0].filters and 'NR Mode IN (SA)' in pages[8].filters
+    options['iteration'].update(filters='', separate=False, rules=[])
+    assert paginate(entries, frames, options['iteration'])[0].filters == entries[0].filters

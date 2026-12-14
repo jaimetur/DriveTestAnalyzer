@@ -76,13 +76,18 @@ A report can open and close with slides of your own, such as an executive summar
 
 Open **E2E NetCheck BMP Report · Main Cities** and choose **Generate** for a single PowerPoint. The report uses the [E2E - NetCheck BMP Report Design](ppt-designer.md#e2e-performance-designs). It reads the workspace Main Cities on each run. Each city gets a chapter for completed City Drive tests, covering FDFS HTTP DL ST, FDTT HTTP DL MT and FDFS HTTP UL ST. To restrict the run, clear Main Cities and select individual cities. Explicit Areas on the Design take precedence.
 
-Choose the profile under PPT Designer in the Modules step.
+The NSA, SA and combined reports share one Design. Each report stores its own editable rules. Older quarterly profiles open as editable rules too. Review these settings before running a historical report.
 
-- **NSA** and **SA** each have a dedicated Main Cities report. The original **Main Cities** report covers both modes in separate chapters per city. All three share one Design. Each test opens with the latest campaign, followed by a comparison with the previous campaign when available. Solid lines show current results and thinner dashed lines show prior results. PCG, PGW, RAN vendor, RAT and FDTT MOCN pages use recorded categories per operator. Matched ETNA measurements extend the overview to eight charts. A side panel shows available commentary or throughput medians and sample counts.
-- **QBM2** uses NSA, vendor, MOCN and gateway comparisons. With the default campaign preset it takes the latest two campaigns.
-- **QBM3** compares NSA and SA, radio technology and PCG. The three-campaign preset uses three NSA campaigns and the latest SA campaign.
+### Repeating PPT Design slides
 
-Choose explicit campaigns for a historical benchmark. In the legacy QBM3 profile, the baseline shows SA, the evolution charts compare selected NSA campaigns and the mode charts compare NSA and SA. Evolution requires two campaigns. Other charts use the most recent selected campaign per mode with matching tests. Radio and gateway pages identify the mode and categories. A page groups up to four categories with different line styles, aiming for at most eight series while keeping a category together. Chapters depend on recorded measurements. ETNA requires matched TCP data. Review sample exclusions, automatic comments and any skipped cities before distribution. The report starts without a schedule. Use **Use saved Design** to return to the ordinary slide selection.
+In **Modules → PPT Designer → Options**, enable **Configure page repetitions and filters**. The settings apply to the selected Designs in this section. Disable the option to use the ordinary Design slide set and common report filters.
+
+- Choose NR Mode and optionally repeat by selected city. Explicit Areas take precedence. **Separate NR modes** creates separate pages for the modes available to each rule.
+- **Additional chart filters** accepts the same conditions as the Designer, for example `G_Level_1 = Drive; G_Level_2 = City`. Clear the field to remove these conditions. The source chart filters still apply.
+- Open **Look up slide IDs and CDR fields**. Add a rule and enter comma-separated slide IDs, including any optional slides to enable for this run. An empty list targets visible content slides. Keep **Include only slides with rules** unchecked to retain other slides.
+- Enter CDR fields in repetition order. For example, `Operator, Vendor` produces one group per operator and batches the observed vendors using **Values per page of last field**. Use `RAT`, `Campaign`, or any available field of the slide's Data, Voice or Speech CDR. Blank values are skipped. A rule requires one CDR source per slide. **Require data in field** skips pages without that measurement.
+- Choose **As selected**, **Latest only**, **Latest vs previous** or **Latest, then comparison**. Comparisons need two matching campaigns. The latest CDF uses a solid line and the previous one a thinner dashed line. Page subtitles identify the generated selection.
+- **Side comments and throughput summary** places commentary or measured throughput medians beside the charts. Save the report to use these settings in scheduled runs and transfers.
 
 ## Areas
 

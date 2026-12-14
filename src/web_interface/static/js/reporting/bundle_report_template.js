@@ -583,11 +583,87 @@
       + 'on the slides without comments, in place of the generated ones or in place of every comment. A PPT Design repeated for an area '
       + 'leaves its saved comments out.';
     comments.input.addEventListener('change', changed);
-    const quarterly = selectField('E2E - NetCheck BMP Report', [['', 'Use saved Design'],
-      ['combined', 'NSA & SA · separate chapters'], ['nsa', 'NSA · each city'], ['sa', 'SA · each city'], ['qbm2', 'QBM2 · NSA · each city'], ['qbm3', 'QBM3 · NSA & SA · each city']], saved.quarterly || '');
-    quarterly.input.addEventListener('change', changed);
-    box.append(comments,quarterly);
-    box.collect = () => ({auto_comments: comments.input.value, ...(quarterly.input.value ? {quarterly:quarterly.input.value} : {})});
+    const plan = saved.iteration || {};
+    const enabled = check('Configure page repetitions and filters', !!saved.iteration);
+    const panel = node('div', undefined, 'brt-option-grid');
+    panel.style.gridColumn = '1 / -1';
+    const mode = selectField('NR Mode', [['', 'Use report and Design settings'], ['NSA','NSA'], ['SA','SA'], ['NSA+SA','NSA & SA']], plan.mode || '');
+    const cities = check('One chapter per selected city', plan.cities);
+    const separate = check('Separate NR modes on repeated pages', plan.separate);
+    const only = check('Include only slides with rules and structural slides', plan.only);
+    const summary = check('Side comments and throughput summary', plan.summary);
+    const textField = (label, value, hint = '') => {
+      const field = node('label', label, 'brt-field');
+      field.input = node('input');
+      field.input.value = value || '';
+      field.input.placeholder = hint;
+      field.append(field.input);
+      return field;
+    };
+    const filters = textField('Additional chart filters', plan.filters, 'Field = value; Field IN (a, b)');
+    filters.style.gridColumn = '1 / -1';
+    const rules = node('div');
+    rules.style.gridColumn = '1 / -1';
+    const split = field => field.input.value.split(',').map(v => v.trim()).filter(Boolean);
+    const addRule = rule => {
+      const line = node('fieldset', undefined, 'brt-option-grid');
+      line.style.cssText = 'min-width:0;margin:8px 0;padding:12px;border:1px solid #cad8df;border-radius:10px';
+      const label = textField('Page label', rule.label);
+      const slides = textField('Slide IDs, comma separated', (rule.slides || []).join(', '), 'All visible slides');
+      const fields = textField('Repeat by fields, in order', (rule.fields || []).join(', '), 'Operator, Vendor');
+      const size = numberField('Values per page of last field', rule.size || 1, 1);
+      size.input.min = 1;
+      size.input.max = 100;
+      const window = selectField('Campaigns on each page', [['all','As selected'], ['latest','Latest only'],
+        ['compare','Latest vs previous'], ['both','Latest, then comparison']], rule.campaigns || 'all');
+      const requires = textField('Require data in field', rule.requires, 'Optional');
+      const remove = node('button', 'Remove rule');
+      remove.type = 'button';
+      remove.onclick = () => { line.remove(); changed(); };
+      line.append(label, slides, fields, size, window, requires, remove);
+      line.collect = () => ({label:label.input.value, slides:split(slides), fields:split(fields),
+        size:Number(size.input.value), campaigns:window.input.value, requires:requires.input.value});
+      rules.append(line);
+    };
+    (plan.rules || []).forEach(addRule);
+    const add = node('button', 'Add repetition rule');
+    add.type = 'button';
+    add.onclick = () => { addRule({}); changed(); };
+    const guide = node('details');
+    guide.style.gridColumn = '1 / -1';
+    guide.append(node('summary', 'Look up slide IDs and CDR fields'));
+    guide.addEventListener('toggle', async () => {
+      if (!guide.open || guide.childElementCount > 1) return;
+      const result = node('div', 'Loading…');
+      guide.append(result);
+      try {
+        const ids = [...box.closest('.brt-section').querySelectorAll('.brt-item:not(.is-off)')].map(row => row.dataset.key);
+        const query = new URLSearchParams(ids.map(id => ['design', id]));
+        const response = await fetch('/api/reporting/design-repetitions?' + query);
+        if (!response.ok) throw new Error();
+        const data = await response.json();
+        result.replaceChildren(...data.slides.map(s => node('p', s)), node('p', data.fields.join(', ')));
+        result.style.cssText = 'max-height:250px;overflow:auto;overflow-wrap:anywhere';
+      } catch {
+        result.textContent = 'Could not load the selected Designs.';
+      }
+    });
+    const hint = node('p', 'Rules apply to selected Designs. Listed IDs also enable optional slides. Leave fields blank for a single page. Only observed, non-empty combinations are repeated.', 'form-note');
+    hint.style.gridColumn = '1 / -1';
+    panel.append(mode,cities,separate,only,summary,filters,hint,guide,rules,add);
+    box.append(comments,enabled,panel);
+    const refresh = () => { panel.style.display = enabled.box.checked ? 'grid' : 'none'; };
+    refresh();
+    box.nrMode = () => enabled.box.checked && mode.input.value ? mode.input.value : nrMode();
+    box.addEventListener('change', e => {
+      refresh();
+      if (e.target === mode.input || e.target === enabled.box) box.onNrModeChange?.();
+      changed();
+    });
+    box.collect = () => ({auto_comments: comments.input.value, ...(enabled.box.checked ? {iteration:{
+      mode:mode.input.value, cities:cities.box.checked, separate:separate.box.checked, only:only.box.checked,
+      summary:summary.box.checked, filters:filters.input.value, rules:[...rules.children].map(line => line.collect())
+    }} : {})});
     return box;
   }
 

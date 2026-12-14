@@ -4065,7 +4065,7 @@ def test_generate_ppt_opens_a_progress_panel_that_downloads_cancels_or_runs_in_b
 
 
 def test_quarterly_rat_pages_keep_every_series_and_kpi(client):
-    from src.modules.ppt_designer.quarterly_pages import TEMPLATE
+    TEMPLATE = 'E2E - NetCheck BMP Report'
     client.post('/login', data={'username': 'super', 'password': 'super123'})
     rows = ['Operator,City,Mean_Data_Rate,Test_Name,Test_Start_Time,Test_Result,RAT,Campaign,Transfer_Duration,TCP_RTT_Service_Access_Delay,DNS_Service_Access_Delay']
     for op in ('VF', 'Three', 'O2', 'EE'):
@@ -4082,13 +4082,13 @@ def test_quarterly_rat_pages_keep_every_series_and_kpi(client):
     prepared = client.post('/api/ppt-designer/prepare', json=payload)
     assert prepared.status_code == 200, prepared.text[:300]
     data = prepared.json()
-    pages = [slide for slide in data['slides'] if '· RAT ·' in slide['title'] and 'FDFS DL ST' in slide['title']]
-    assert len(pages) == 5, [page['title'] for page in pages]
+    pages = [slide for slide in data['slides'] if 'Radio technology' in slide['title'] and 'FDFS HTTP DL ST' in slide['title']]
+    assert len(pages) == 1, [page['title'] for page in pages]
     series = set()
     for page in pages:
         assert len(page['charts']) == 4
         index = page['charts'][0]['index']
         model = client.get(f"/api/ppt-designer/chart/{data['token']}/{index}").json()
-        assert len(model['series']) == 4
+        assert len(model['series']) == 20
         series.update(item['label'] for item in model['legend']['items'] if item.get('colour'))
     assert len(series) == 20

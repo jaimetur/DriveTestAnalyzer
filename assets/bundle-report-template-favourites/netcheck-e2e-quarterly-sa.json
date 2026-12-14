@@ -4,20 +4,176 @@
     "title": "E2E - NetCheck BMP Report",
     "subtitle": "SA · City Drive · HTTP transfers",
     "theme": "ericsson",
-    "filters": {"nr_mode": "SA", "main_cities": true},
+    "filters": {
+      "nr_mode": "SA",
+      "main_cities": true
+    },
     "sections": [
-      {"key": "scoring", "enabled": false},
-      {"key": "network_insights", "enabled": false},
-      {"key": "non_qualified_calls", "enabled": false},
+      {
+        "key": "scoring",
+        "enabled": false
+      },
+      {
+        "key": "network_insights",
+        "enabled": false
+      },
+      {
+        "key": "non_qualified_calls",
+        "enabled": false
+      },
       {
         "key": "designs",
         "enabled": true,
-        "options": {"campaigns": ["@latest-2-campaigns"], "auto_comments": "empty", "quarterly": "sa"},
+        "options": {
+          "campaigns": [
+            "@latest-2-campaigns"
+          ],
+          "auto_comments": "empty",
+          "iteration": {
+            "mode": "SA",
+            "cities": true,
+            "separate": true,
+            "summary": true,
+            "filters": "G_Level_1 = Drive; G_Level_2 = City",
+            "only": true,
+            "rules": [
+              {
+                "slides": [
+                  "e2e2",
+                  "e2e16",
+                  "e2e30"
+                ],
+                "fields": [],
+                "campaigns": "latest",
+                "size": 4,
+                "label": "Latest campaign",
+                "requires": ""
+              },
+              {
+                "slides": [
+                  "e2e3",
+                  "e2e17",
+                  "e2e31"
+                ],
+                "fields": [],
+                "campaigns": "compare",
+                "size": 4,
+                "label": "Campaign evolution",
+                "requires": ""
+              },
+              {
+                "slides": [
+                  "e2e5",
+                  "e2e19",
+                  "e2e33"
+                ],
+                "fields": [
+                  "Operator",
+                  "RAT"
+                ],
+                "campaigns": "both",
+                "size": 4,
+                "label": "RAT",
+                "requires": "RAT"
+              },
+              {
+                "slides": [
+                  "e2e6",
+                  "e2e20",
+                  "e2e34"
+                ],
+                "fields": [
+                  "Operator",
+                  "Vendor"
+                ],
+                "campaigns": "both",
+                "size": 4,
+                "label": "RAN vendor split",
+                "requires": "Vendor"
+              },
+              {
+                "slides": [
+                  "e2e7",
+                  "e2e22",
+                  "e2e35"
+                ],
+                "fields": [
+                  "Operator",
+                  "TMA_PCG_ME"
+                ],
+                "campaigns": "both",
+                "size": 4,
+                "label": "PCG split",
+                "requires": "TMA_PCG_ME"
+              },
+              {
+                "slides": [
+                  "e2e8",
+                  "e2e23",
+                  "e2e36"
+                ],
+                "fields": [
+                  "Operator",
+                  "TMA_SMF_PGW_IP"
+                ],
+                "campaigns": "both",
+                "size": 4,
+                "label": "PGW split",
+                "requires": "TMA_SMF_PGW_IP"
+              },
+              {
+                "slides": [
+                  "e2e21"
+                ],
+                "fields": [
+                  "Operator",
+                  "Serving_eMOCN_Scenario"
+                ],
+                "campaigns": "both",
+                "size": 4,
+                "label": "MOCN split",
+                "requires": "Serving_eMOCN_Scenario"
+              },
+              {
+                "slides": [
+                  "e2e9",
+                  "e2e24",
+                  "e2e37"
+                ],
+                "fields": [],
+                "campaigns": "latest",
+                "size": 4,
+                "label": "TCP performance",
+                "requires": "ETNA_Flight_Size_P50_KB"
+              },
+              {
+                "slides": [
+                  "e2e10",
+                  "e2e25",
+                  "e2e38"
+                ],
+                "fields": [],
+                "campaigns": "compare",
+                "size": 4,
+                "label": "TCP comparison",
+                "requires": "ETNA_Flight_Size_P50_KB"
+              }
+            ]
+          }
+        },
         "items": [
-          {"key": "netcheck-e2e-quarterly", "label": "E2E - NetCheck BMP Report", "nr_mode": "NSA+SA", "enabled": true}
+          {
+            "key": "netcheck-e2e-quarterly",
+            "label": "E2E - NetCheck BMP Report",
+            "nr_mode": "NSA+SA",
+            "enabled": true
+          }
         ]
       },
-      {"key": "dataset_analysis", "enabled": false}
+      {
+        "key": "dataset_analysis",
+        "enabled": false
+      }
     ]
   }
 }

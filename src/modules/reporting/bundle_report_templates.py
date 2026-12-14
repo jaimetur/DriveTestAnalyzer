@@ -296,10 +296,30 @@ def _normalize_options(section: str, raw: Any, legacy_campaigns: Any = None) -> 
             'show_not_classified': bool(raw.get('show_not_classified')), 'show_empty': bool(raw.get('show_empty')),
         })
     elif section == 'designs':
-        if raw.get('quarterly') in ('combined', 'nsa', 'sa', 'qbm2', 'qbm3'):
-            options['quarterly'] = raw['quarterly']
-            if raw['quarterly'] in ('combined', 'sa', 'nsa') and options.get('campaigns') == ['@latest-3-campaigns']:
+        plan = raw.get('iteration')
+        legacy = raw.get('quarterly')
+        if plan is None and legacy in ('combined', 'nsa', 'sa', 'qbm2', 'qbm3'):
+            # Translate the retired presets into ordinary editable options, including on import.
+            from src.modules.core.starter_content import ASSETS
+            suffix = {'nsa': '-nsa', 'sa': '-sa', 'qbm2': '-nsa'}.get(legacy, '')
+            path = ASSETS / 'bundle-report-template-favourites' / f'netcheck-e2e-quarterly{suffix}.json'
+            sections = json.loads(path.read_text(encoding='utf-8'))['definition']['sections']
+            plan = next(item['options']['iteration'] for item in sections if item['key'] == 'designs')
+            if options['campaigns'] == ['@latest-3-campaigns'] and legacy != 'qbm3':
                 options['campaigns'] = ['@latest-2-campaigns']
+        if isinstance(plan, dict):
+            rules = []
+            for rule in plan.get('rules') or []:
+                if isinstance(rule, dict):
+                    policy = rule.get('campaigns')
+                    rules.append({'slides': _strings(rule.get('slides')), 'fields': _strings(rule.get('fields')),
+                                  'campaigns': policy if policy in ('latest', 'compare', 'both') else 'all',
+                                  'size': int(_number(rule.get('size'), 1, 1, 100)),
+                                  'requires': str(rule.get('requires') or '').strip(),
+                                  'label': str(rule.get('label') or '').strip()})
+            options['iteration'] = {**{k: bool(plan.get(k)) for k in ('cities', 'separate', 'summary', 'only')},
+                                    'mode': plan.get('mode') if plan.get('mode') in ('NSA', 'SA', NSA_VS_SA) else '',
+                                    'filters': str(plan.get('filters') or '').strip(), 'rules': rules}
         options['auto_comments'] = raw['auto_comments'] if raw.get('auto_comments') in DESIGN_COMMENTS else 'off'
     elif section == 'dataset_analysis':
         kinds, aggregations, cdf_groupings = _cdr_analysis_choices()
@@ -559,8 +579,10 @@ def _filter_values_text(values: list[str]) -> str:
 
 def report_mode_label(definition):
     sections = enabled_sections(definition) if 'sections' in definition else []
-    if len(sections) == 1 and sections[0]['key'] == 'designs' and sections[0]['options'].get('quarterly'):
-        return {'nsa': 'NSA', 'sa': 'SA', 'qbm2': 'NSA'}.get(sections[0]['options']['quarterly'], 'NSA & SA')
+    if len(sections) == 1 and sections[0]['key'] == 'designs':
+        mode = sections[0]['options'].get('iteration', {}).get('mode')
+        if mode:
+            return 'NSA & SA' if mode == NSA_VS_SA else mode
     return definition['filters']['nr_mode']
 
 
@@ -606,9 +628,11 @@ def _option_lines(section: dict[str, Any], design_names: dict[str, str] | None,
     options = section['options']
     if section['key'] == 'designs':
         names = [item.get('label') or (design_names or {}).get(item['key'], item['key']) for item in section['items']]
-        profile = options.get('quarterly', '')
-        if profile:
-            names.append(f'NetCheck {profile.upper()} · City Drive · one chapter per city')
+        plan = options.get('iteration', {})
+        if plan.get('cities'):
+            names.append('One chapter per city')
+        if plan.get('filters'):
+            names.append(plan['filters'])
         comments = options.get('auto_comments', 'off')
         return [f"PPT Designs: {', '.join(names)}",
                 *([f'Generated comments: {DESIGN_COMMENTS[comments]}'] if comments != 'off' else [])]
@@ -901,8 +925,8 @@ def _told_options(section: str, options: dict[str, Any]) -> dict[str, Any]:
     elif section == 'non_qualified_calls':
         told['granularity'] = NQ_GRANULARITIES.get(options['granularity'], options['granularity'])
     elif section == 'designs':
-        if options.get('quarterly'):
-            told['quarterly'] = options['quarterly']
+        if options.get('iteration'):
+            told['iteration'] = options['iteration']
         told['auto_comments'] = DESIGN_COMMENTS.get(options.get('auto_comments', 'off'), 'Off')
     elif section == 'dataset_analysis':
         kinds, aggregations, cdf_groupings = _cdr_analysis_choices()
@@ -1952,18 +1976,12 @@ class SectionGenerator:
             if parameter_values != (design.get('parameter_values') or {}) or self.definition.get('area'):
                 # (Repeated for an area, its saved comments, written for its own selection, stay out too.)
                 definition.update(parameter_values=parameter_values, slide_comments={}, slide_comment_meta={})
-            profile = section['options'].get('quarterly')
+            plan = section['options'].get('iteration')
             extra = {}
-            from src.modules.ppt_designer.quarterly_pages import TEMPLATES
-            if profile and design.get('template') in TEMPLATES:
-                filters.update(G_Level_1=['Drive'], G_Level_2=['City'])
-                definition['custom_fields'] = list(dict.fromkeys([*definition.get('custom_fields', []), 'G_Level_1', 'G_Level_2']))
-                definition['nr_mode'] = {'nsa': 'NSA', 'sa': 'SA', 'qbm2': 'NSA'}.get(profile, NSA_VS_SA)
-                if profile != 'qbm3' and filters.get('Campaign') == ['@latest-3-campaigns']:
-                    filters['Campaign'] = ['@latest-2-campaigns']
-                if filters.get('Campaign') == ['@latest-3-campaigns'] and profile != 'qbm2':
-                    definition['sa_campaigns'] = ['@latest-campaign']
-                extra['quarterly_profile'] = profile
+            if plan:
+                if plan['mode']:
+                    definition['nr_mode'] = plan['mode']
+                extra['iteration'] = plan
             comments = section['options'].get('auto_comments', 'off')
             job_id = tools.queue_export(item['key'], self.user, definition, theme=self.definition.get('theme'),
                                         **extra, **({'auto_comments': comments} if comments != 'off' else {}))
@@ -2815,9 +2833,8 @@ def _repeated_section(definition: dict[str, Any], section: dict[str, Any], title
     return merged, identity
 
 
-def quarterly_areas(definition, section, repository, designs):
-    """Expand only the quarterly Design at generation, keeping saved area assignments and other Designs intact."""
-    from src.modules.ppt_designer.quarterly_pages import TEMPLATES
+def iteration_areas(definition, section, repository, designs):
+    """Repeat selected Designs by city, preserving explicit area assignments."""
     cities = list(definition['filters']['cities'])
     if definition['filters']['main_cities']:
         cities.extend(repository.list_main_cities())
@@ -2826,18 +2843,18 @@ def quarterly_areas(definition, section, repository, designs):
     items = []
     for item in section['items']:
         design = designs.get(item['key'], {})
-        if design.get('template') in TEMPLATES:
+        if design:
             item = {**item, 'label': design.get('name') or item.get('label')}
-        if item.get('areas') or design.get('template') not in TEMPLATES:
+        if item.get('areas'):
             items.append(item)
             continue
         if not cities:
-            raise BundleReportTemplateError('Choose cities or configure Main Cities for E2E - NetCheck BMP Report.')
+            raise BundleReportTemplateError('Choose cities or configure Main Cities to repeat by city.')
         names = []
         for city in cities:
             name = city
             while any(area['name'] == name for area in areas):
-                name += ' · City Drive'
+                name += ' · City'
             names.append(name)
             areas.append({'name': name, 'cities': [city], 'main_cities': False,
                           'regions': definition['filters']['regions'], 'clusters': definition['filters']['clusters']})
@@ -2900,8 +2917,8 @@ def build_report(core: Any, repository: Any, user: Any, definition: dict[str, An
 
         try:
             scope = definition
-            if section['key'] == 'designs' and section['options'].get('quarterly'):
-                scope, section = quarterly_areas(definition, section, repository, core.design_reporting.list_designs(repository))
+            if section['key'] == 'designs' and section['options'].get('iteration', {}).get('cities'):
+                scope, section = iteration_areas(definition, section, repository, core.design_reporting.list_designs(repository))
             if any(item.get('areas') for item in section['items']):
                 deck, key = _repeated_section(scope, section, titles, generate, warnings, template_path())
             else:
@@ -3109,6 +3126,24 @@ def install_bundle_report_template_routes(core: Any) -> None:
             pass
         return [{'value': name, 'label': label} for name, label in environments.items()]
 
+    @app.get('/api/reporting/design-repetitions')
+    def design_repetitions(request: core.Request, user=Depends(reporting_user)):
+        if not core.user_has_feature(user, SECTION_FEATURES['designs']):
+            raise HTTPException(403, 'PPT Designer access is required.')
+        repo = repository_for(user)
+        tools = core.design_reporting
+        designs = tools.list_designs(repo)
+        slides = []
+        for key in dict.fromkeys(request.query_params.getlist('design')):
+            design = designs.get(key)
+            if design:
+                for slide in tools.slide_catalogue(design, repo):
+                    slides.append(f"{slide['id']} · {design['name']} · {slide.get('title', '')}")
+        fields = {field for dataset in repo.list_datasets()
+                  if dataset['dataset_kind'] in ('data', 'voice', 'speech') and dataset['status'] == 'ready'
+                  for field in repo.list_dataset_row_columns(dataset['id'])}
+        return {'slides': slides, 'fields': sorted(fields, key=str.casefold)}
+
     @app.get('/api/reporting/bundle-report-template/options')
     def bundle_report_template_options(user=Depends(reporting_user)):
         repository = repository_for(user)
@@ -3154,6 +3189,13 @@ def install_bundle_report_template_routes(core: Any) -> None:
         from src.modules.reporting.report_tasks import save_report_schedule
         schedule = checked_schedule(payload.schedule)
         try:
+            from src.modules.cdr_analysis.cdr_reporting import parse_catalog_filters
+            for section in enabled_sections(normalize_definition(payload.definition)):
+                plan = section['options'].get('iteration')
+                if plan:
+                    parse_catalog_filters(plan['filters'])
+                    if plan['only'] and not plan['rules']:
+                        raise ValueError('Add a rule or turn off the option to include only slides with rules.')
             favourite = save_favourite(repository, favourite_id, payload.name, payload.definition, user.username)
         except LookupError as exc:
             raise HTTPException(404, str(exc)) from exc
