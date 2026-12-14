@@ -247,8 +247,10 @@ The **Alarms** panel, for super-admins only, below **Integration API**, watches 
 
 | Alarm | Raised when | Severity |
 | --- | --- | --- |
-| Response times (p95) | the p95 of the requests of the last 5 minutes (the time within which 95 of every 100 answered) is over 3 s, 6 times the goal of 0.5 s (the goal is what is wanted; the alarm, pages clearly slow) | Critical |
-| Response times (p99) | their p99 (within which 99 of every 100 answered) is over 6 s, 6 times the goal of 1 s | Critical |
+| Interactive p95 | over 3 s with at least 20 interactive requests | Critical |
+| Interactive p99 | over 3 / 6 s with at least 100 interactive requests and 5 above the respective limit | Warning / Critical |
+| Analytical p99 | over 15 / 30 s with at least 20 analytical requests and 3 above the respective limit | Warning / Critical |
+| Heavy processing | at least 2 requests over 120 / 300 s | Warning / Critical |
 | Server errors | over 2% of the requests of the last 5 minutes ended in a server error | Critical |
 | A job a user waits for is waiting | a calculation a user asked for on screen has not started after 2 s | Warning |
 | A background calculation is waiting | a calculation in the background has not started after 15 minutes | Warning |
@@ -256,10 +258,12 @@ The **Alarms** panel, for super-admins only, below **Integration API**, watches 
 | Disk used / Memory used | the data disk is over 85% full, or the memory of the server over 90% used | Critical |
 | Redis removing values for room | Redis removes over 100 values a minute to keep new ones: the cache is too small | Warning |
 
-- **When:** every minute. An alarm is raised once its figure stays over its threshold 3 minutes in a row, and cleared once it stays under it 3 minutes in a row, so a single slow moment never warns. The response times are judged only with at least 20 requests in the 5 minutes.
+- **Alarm settings** controls the defaults above for response times. Each minute the server checks the last five minutes. Latency alarms require five consecutive qualifying checks, other alarms three. Recovery requires three checks without a breach. Insufficient latency traffic breaks a streak and counts towards recovery. Global percentiles remain visible for diagnosis.
+- **Route overrides** apply top to bottom before built-in rules. Enter one per line, for example `heavy /api/ppt-designer/chart/*` or `interactive GET /api/scoring/theme`. Patterns match route templates, including placeholders such as `{index}`. The first match wins. Chart and data rendering, slide previews, report generation and exports are heavy. Scoring calculations, analytical queries and maps are analytical. Status checks and unmatched routes are interactive.
+- **Save alarm settings** applies changes at the next check and records them in App Events. Durations use the available histogram boundaries. The policy belongs to this server because workloads and notification rules differ between deployments. It is not a workspace template and does not travel with workspace exports, transfers or restores.
 - **Who is told:**
   - **App Events:** every alarm raised or cleared (`server_alarm_raised`, `server_alarm_cleared`), with its figure and threshold.
-  - **Email:** the super-admins with an email address, when Email Delivery is configured and its **Server alarms** switch is on (see [Email Delivery](administrator-config.md#email-delivery)); the same alarm at most once an hour, and its clearing when its raising was emailed. The email of an alarm raised also says who used the tool and what made it slow: the users with a page open in the last 5 minutes and the slowest requests of those minutes (2 s or more), each with its time, what it was, its address, how long it took and the user who asked for it.
+  - **Email:** enable **Server alarms** in [Email Delivery](administrator-config.md#email-delivery) and select individual critical alarms. Warnings stay in the application. Super-admins receive the active users and slowest requests with each alert. Reminders default to every 120 minutes. Only notified incidents receive a recovery email, after a 15-minute delay to group recurrences. The optional daily summary reports peak five-minute global and category percentiles over the last 24 hours at 08:00 UTC.
   - **Status panel:** admins and super-admins see the alarms raised at the top of **Server**, each linking to this panel (see [Status bar and background tasks](web-interface.md#status-bar-and-background-tasks)).
 - **The table of alarms:** each alarm with its threshold, its last figure and its state (since when it is raised, or when it was last cleared); a raised alarm whose figure is back under its limit says it goes back to normal within the minutes left.
 - **Last 24 Hours:** the figures of the server hour by hour: requests, errors, the worst p95 and p99 of the response times, the highest CPU and memory, the disk, the longest wait of a job a user waited for and the most users with a page open. The figures of every minute are kept 14 days in the **Server Samples** table, and the state of each alarm in **Server Alarms** (see [Database Viewer](#database-viewer)); they describe this server, so they are not exported, transferred, backed up or restored.

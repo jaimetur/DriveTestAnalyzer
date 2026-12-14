@@ -16,13 +16,14 @@ from collections import defaultdict, deque
 from typing import Any, Callable
 
 LOGGER = logging.getLogger(__name__)
-# Upper bounds of the buckets, in milliseconds (the last bucket holds everything slower): up to 5 minutes, so a request
+# Upper bounds of the buckets, in milliseconds (the last bucket holds everything slower): up to 15 minutes, so a request
 # that keeps a user waiting minutes is told from one of 30 s.
-BUCKETS_MS = (10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 30000, 60000, 120000, 300000)
+BUCKETS_MS = (10, 25, 50, 100, 250, 500, 1000, 2000, 2500, 3000, 4000, 5000, 6000, 8000, 10000, 15000, 20000,
+              30000, 45000, 60000, 90000, 120000, 180000, 240000, 300000, 450000, 600000, 900000)
 KEEP_MINUTES = 120
 FLUSH_SECONDS = 5.0
-# (requests2: the buckets of before ended at 30 s, and their counts would be read in the wrong buckets.)
-KEY = 'requests2:{minute}'
+# (requests3: older histograms had different boundaries, and their counts would be read in the wrong buckets.)
+KEY = 'requests3:{minute}'
 # The slowest routes listed need this many requests in the period (a single one may be a file being downloaded).
 SLOWEST_MIN_COUNT = 2
 # Requests that are not answers a user waits for: files of the interface, streams kept open, health checks.
@@ -205,7 +206,46 @@ def _percentile(counts: list[float], share: float) -> float | None:
     return float(BUCKETS_MS[-1] * 2)
 
 
-def summary(minutes: int = 15, slowest: int = 6, describe: Callable[[str], str] | None = None) -> dict[str, Any]:
+def category(route: str, overrides: str = '') -> str:
+    from fnmatch import fnmatchcase
+    method, _, path = route.partition(' ')
+    for line in overrides.splitlines():
+        if line.strip():
+            group, pattern = line.split(maxsplit=1)
+            if fnmatchcase(path if pattern.startswith('/') else route, pattern):
+                return group
+    if path.endswith(('/status', '/progress', '/settings', '/theme', '/selection')) or (
+            method == 'GET' and path.startswith(('/api/query-builder/run/', '/api/ppt-designer/chart-preview-jobs/'))):
+        return 'interactive'
+    if (path.startswith(('/api/ppt-designer/chart/', '/api/ppt-designer/charts/', '/api/ppt-designer/data/',
+                         '/api/ppt-designer/slides/preview', '/api/scoring/report/'))
+            or (path.startswith('/api/reporting/runs/') and ('/preview/' in path or path.endswith(('/report', '/download', '/rerun'))))
+            or 'export' in path.split('/') or path.endswith(('-export', '/chart-preview', '/chart-image-preview'))
+            or (method == 'POST' and path.startswith(('/api/reporting/', '/reporting/'))
+                and path.endswith(('/generate', '/run', '/render')))):
+        return 'heavy'
+    if path.endswith('/map') or path.startswith(('/api/scoring/', '/api/network-insights/', '/api/maps/', '/api/gap/', '/api/query-builder/run')):
+        return 'analytical'
+    return 'interactive'
+
+
+def grouped(merged, overrides):
+    groups = {name: [0.0] * (len(BUCKETS_MS) + 3) for name in ('interactive', 'analytical', 'heavy')}
+    for route, counts in merged.items():
+        bucket = groups[category(route, overrides)]
+        for index, count in enumerate(counts):
+            bucket[index] += count
+    return {name: {'count': int(sum(counts[:-2])), 'p95_ms': _percentile(counts, .95),
+                   'p99_ms': _percentile(counts, .99), 'histogram': counts[:-2]}
+            for name, counts in groups.items()}
+
+
+def above(group, seconds):
+    return int(sum(group['histogram'][BUCKETS_MS.index(seconds * 1000) + 1:]))
+
+
+def summary(minutes: int = 15, slowest: int = 6, describe: Callable[[str], str] | None = None,
+            *, overrides: str | None = None) -> dict[str, Any]:
     """Requests of the last ``minutes``: how many, their percentiles and errors, and the routes slowest on average, each
     with a name a person reads (``describe`` gives it from the route; the route itself without it)."""
     merged, scope = _read(max(1, min(KEEP_MINUTES, minutes)))
@@ -221,7 +261,8 @@ def summary(minutes: int = 15, slowest: int = 6, describe: Callable[[str], str] 
                            'mean_ms': round(counts[errors + 1] / count), 'p95_ms': _percentile(counts, .95)})
     count = int(sum(overall[:errors]))
     routes.sort(key=lambda item: (item['mean_ms'], item['count']), reverse=True)
-    return {'minutes': minutes, 'scope': scope, 'count': count, 'errors': int(overall[errors]),
+    return {**({'groups': grouped(merged, overrides)} if overrides is not None else {}),
+            'minutes': minutes, 'scope': scope, 'count': count, 'errors': int(overall[errors]),
             'mean_ms': round(overall[errors + 1] / count) if count else None,
             'p50_ms': _percentile(overall, .5), 'p95_ms': _percentile(overall, .95), 'p99_ms': _percentile(overall, .99),
             'slowest': [item for item in routes if item['count'] >= SLOWEST_MIN_COUNT][:slowest]}

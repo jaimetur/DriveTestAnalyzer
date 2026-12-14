@@ -10488,7 +10488,8 @@ def server_alarm_figures() -> dict[str, Any]:
     open."""
     from src.modules.core import alarms, server_metrics
     figures: dict[str, Any] = dict(server_metrics.latest(application_data_dir))
-    figures['requests'] = request_metrics.summary(alarms.WINDOW_MINUTES, slowest=0)
+    figures['policy'] = alarms.policy(repository)
+    figures['requests'] = request_metrics.summary(alarms.WINDOW_MINUTES, slowest=0, overrides=figures['policy']['overrides'])
     figures['services'] = shared_services_status()
     figures['jobs'] = BACKGROUND_TASK_SCHEDULER.waiting()
     redis = shared_cache.server_figures()
@@ -10556,15 +10557,15 @@ def server_alarm_context_html(minutes: int) -> str:
 def server_alarm_email(events: list[dict[str, Any]]) -> tuple[str, str]:
     """The subject and body of the email of the alarms raised or cleared in one check."""
     from src.modules.core import alarms
-    raised = [event for event in events if event['event'] == 'raised']
+    raised = [event for event in events if event['event'] in ('raised', 'reminder')]
     rule_names = ', '.join(event['rule'].label for event in events)
     subject = (f"Server alarm: {rule_names}" if raised else f"Server alarm cleared: {rule_names}")
     parts = []
     for event in events:
         rule = event['rule']
-        if event['event'] == 'raised':
+        if event['event'] in ('raised', 'reminder'):
             parts.append(notifications.callout(
-                'Critical' if rule.severity == 'critical' else 'Warning',
+                'Reminder' if event['event'] == 'reminder' else 'Critical',
                 f"<strong>{html.escape(rule.label)}</strong>: {html.escape(alarms.status_text(rule, event['value'], False, 0))}. "
                 f"{html.escape(rule.description)}",
                 colour='#B42318' if rule.severity == 'critical' else '#B45309',
@@ -10579,9 +10580,7 @@ def server_alarm_email(events: list[dict[str, Any]]) -> tuple[str, str]:
             parts.append(server_alarm_context_html(alarms.WINDOW_MINUTES))
         except Exception:  # noqa: BLE001 - the email goes without it
             pass
-    parts.append('<p style="color:#4b5563">An alarm is raised when its figure stays over its threshold for '
-                 f'{alarms.RAISE_AFTER} minutes in a row, and cleared when it stays under it for {alarms.CLEAR_AFTER} minutes. '
-                 'Super Admin › Alarms shows every alarm and the figures of the last hours.</p>')
+    parts.append('<p>See Super Admin › Alarms for the configured limits and recent history.</p>')
     base = server_alarm_base_url()
     if base:
         parts.append(notifications.button('Open Super Admin › Alarms', f'{base}/super-admin#server-alarms'))
@@ -10594,23 +10593,70 @@ def server_alarms_check() -> list[dict[str, Any]]:
     from src.modules.core import alarms
     if shared_cache.acquire('alarms', alarms.CHECK_SECONDS - 5) is None:
         return []
-    events = alarms.check(repository, server_alarm_figures())
-    if not events:
-        return []
+    figures = server_alarm_figures()
+    events = alarms.check(repository, figures)
     for event in events:
         rule = event['rule']
         repository.try_add_log('system', f"server_alarm_{event['event']}", json.dumps({
             'alarm': rule.key, 'label': rule.label, 'severity': rule.severity, 'value': alarms.value_text(rule, event['value']),
             'threshold': alarms.threshold_text(rule)}, ensure_ascii=False))
-    emailed = [event for event in events if alarms.due_for_email(event)]
+    emailed = [event for event in events if event['send']]
     if emailed:
         super_admins = [str(row['username']) for row in repository.list_users() if str(row['role']) == 'super-admin']
         recipients = list(repository.user_emails(super_admins).values())
         subject, body = server_alarm_email(emailed)
         if notifications.deliver(repository, kind='server_alarm', recipients=recipients, subject=subject, html_body=body,
-                                 switch='notify_server_alarms', details={'alarms': [event['key'] for event in emailed]}):
-            alarms.mark_emailed(repository, [event['key'] for event in emailed if event['event'] == 'raised'])
+                                 switch='notify_server_alarms', background=False, details={'alarms': [event['key'] for event in emailed]}):
+            alarms.mark_emailed(repository, [event['key'] for event in emailed if event['event'] in ('raised', 'reminder')])
+            alarms.mark_emailed(repository, [event['key'] for event in emailed if event['event'] == 'recovery'], recovered=True)
+    server_alarm_digest(figures.get('policy') or alarms.policy(repository))
     return events
+
+
+def server_alarm_digest(config):
+    """Send one opt-in summary after 08:00 UTC, using the last 24 hours of samples."""
+    from src.modules.core import alarms
+    now = datetime.now(timezone.utc)
+    day = now.date().isoformat()
+    key = 'server_alarm_digest_day'
+    if not config['daily'] or now.hour < 8 or repository.get_application_state(key) == day:
+        return
+    settings = email_delivery_settings(repository)
+    if not settings['configured'] or not settings.get('notify_server_alarms'):
+        return
+    users = [row['username'] for row in repository.list_users() if row['role'] == 'super-admin']
+    recipients = list(repository.user_emails(users).values())
+    if not recipients:
+        return
+    samples = alarms.samples(repository, hours=24)
+    subject = 'Server performance · ' + day
+    parts = ['<h2>Last 24 hours</h2><p>Peak five-minute response times across available samples.</p>']
+    for group in ('global', *alarms.THRESHOLDS):
+        rows = [sample['requests'] if group == 'global' else sample.get('groups', {}).get(group, {}) for sample in samples]
+        peaks = []
+        for metric in ('p95', 'p99'):
+            values = [row[metric + '_ms'] for row in rows if row.get(metric + '_ms') is not None]
+            peaks.append(f'{metric} {max(values) / 1000:.2f} s' if values else f'{metric} unavailable')
+        parts.append(f'<p><strong>{group.title()}</strong> {" · ".join(peaks)}</p>')
+    if notifications.deliver(repository, kind='server_alarm', recipients=recipients, subject=subject,
+                             html_body=notifications.email_page(__app_name__, subject, parts),
+                             switch='notify_server_alarms', background=False):
+        repository.set_application_state(key, day)
+
+
+@app.post('/super-admin/alarms')
+async def save_server_alarms(request: Request, user: SessionUser = Depends(super_admin_user)):
+    from src.modules.core import alarms
+    data = await request.form()
+    try:
+        config = alarms.parse_policy(data)
+    except ValueError as exc:
+        repository.try_add_log(user.username, 'server_alarm_policy_invalid', json.dumps({'error': str(exc)}))
+        raise HTTPException(422, str(exc)) from exc
+    before = alarms.policy(repository)
+    repository.set_application_state(alarms.POLICY_KEY, json.dumps(config))
+    repository.try_add_log(user.username, 'server_alarm_policy_saved', json.dumps({'changes': changed_values(before, config)}))
+    return RedirectResponse('/super-admin?panel=server-alarms&services_notice=Alarm+settings+saved.#server-alarms', status_code=303)
 
 
 def server_alarms_loop(stop_event: Event) -> None:
@@ -10668,8 +10714,8 @@ def server_alarms_context() -> dict[str, Any]:
             'hours': [dict(hour, requests=round(hour['requests'] / alarms.WINDOW_MINUTES), errors=round(hour['errors'] / alarms.WINDOW_MINUTES))
                       for _, hour in sorted(hours.items(), reverse=True)],
             'emailed': bool(settings['configured'] and settings.get('notify_server_alarms')),
-            'recipients': len(repository.user_emails(super_admins)), 'raise_after': alarms.RAISE_AFTER,
-            'clear_after': alarms.CLEAR_AFTER, 'samples_days': alarms.SAMPLES_DAYS}
+            'recipients': len(repository.user_emails(super_admins)), 'policy': alarms.policy(repository),
+            'fields': alarms.FIELDS, 'limits': alarms.LIMITS, 'samples_days': alarms.SAMPLES_DAYS}
 
 
 def recurring_backup_scheduler_loop(stop_event: Event) -> None:

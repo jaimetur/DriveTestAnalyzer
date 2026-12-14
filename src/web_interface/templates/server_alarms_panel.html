@@ -9,11 +9,50 @@
       <span class="collapse-chip">Collapse</span>
     </summary>
     {% if server_alarms.error %}<p class="alert" role="alert">The alarms could not be read: {{ server_alarms.error }}</p>{% endif %}
-    <ul class="table-help configuration-help-list">
-      <li><strong>Checked every minute:</strong> an alarm is raised when its figure stays over its threshold {{ server_alarms.raise_after }} minutes in a row, and cleared when it stays under it {{ server_alarms.clear_after }} minutes in a row.</li>
-      <li><strong>Who is told:</strong> {% if server_alarms.emailed %}the super-admins with an email address ({{ server_alarms.recipients }}), once an hour at most for the same alarm, and{% else %}nobody by email (Email Delivery is not configured or its <a href="/admin?panel=email-delivery#email-delivery">Server alarms</a> switch is off);{% endif %} the administrators in the status panel of the header. Every alarm raised or cleared is recorded in App Events.</li>
-      <li><strong>History:</strong> the figures of every minute are kept {{ server_alarms.samples_days }} days; the table below sums up the last 24 hours.</li>
-    </ul>
+    {% set cfg = server_alarms.policy %}
+    {% if cfg %}
+    <p class="table-help">Checked every minute. Warnings stay in the application. Critical alerts
+      {% if server_alarms.emailed %}can reach {{ server_alarms.recipients }} super-admins{% else %}are disabled in <a href="/admin?panel=email-delivery#email-delivery">Email Delivery</a>{% endif %}.
+      App Events records every change of alarm state. Global percentiles are for diagnosis only.</p>
+    <details>
+      <summary><strong>Alarm settings</strong></summary>
+      <form method="post" action="/super-admin/alarms">
+        <h3>Response times</h3>
+        <p>Five-minute windows. Interactive and analytical alerts use p99. Heavy processing counts requests above each duration.</p>
+        {% macro duration(key) %}
+          <select name="{{ key }}" aria-label="{{ key|replace('_',' ') }}">
+            {% for n in server_alarms.limits %}<option value="{{ n }}" {% if cfg[key] == n %}selected{% endif %}>{{ n }} s</option>{% endfor %}
+          </select>
+        {% endmacro %}
+        <table class="server-alarms-table">
+          <thead><tr><th>Category</th><th>Warning</th><th>Critical</th></tr></thead>
+          <tbody>{% for name in ['interactive','analytical','heavy'] %}
+            <tr><td>{{ name|title }}</td><td>{{ duration(name ~ '_warning') }}</td><td>{{ duration(name ~ '_critical') }}</td></tr>
+          {% endfor %}</tbody>
+        </table>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin:16px 0">
+          {% for key, field in server_alarms.fields.items() %}
+          <label>{{ field[0] }}
+            {% if key == 'p95' %}{{ duration(key) }}{% else %}
+            <input type="number" required min="1" max="{{ 100000 if key.endswith(('_min','_slow')) else 1440 }}" name="{{ key }}" value="{{ cfg[key] }}">
+            {% endif %}
+          </label>
+          {% endfor %}
+        </div>
+        <label>Route overrides · first match wins
+          <textarea name="overrides" rows="4" maxlength="4000" style="width:100%" placeholder="heavy /api/ppt-designer/chart/*&#10;interactive GET /api/scoring/theme">{{ cfg.overrides }}</textarea>
+        </label>
+        <p class="table-help">One per line. Use interactive, analytical or heavy followed by an optional HTTP method and a route template. * matches any text.</p>
+        <h3>Email notifications</h3>
+        <p>Recovery emails wait for the recurrence interval. Only notified incidents receive a recovery email.</p>
+        {% for alarm in server_alarms.alarms if alarm.severity == 'critical' %}
+          <label style="display:block"><input type="checkbox" name="email_{{ alarm.key }}" {% if alarm.key not in cfg.muted %}checked{% endif %}> {{ alarm.label }}</label>
+        {% endfor %}
+        <p><label><input type="checkbox" name="daily" {% if cfg.daily %}checked{% endif %}> Daily performance summary at 08:00 UTC</label></p>
+        <button type="submit" class="primary-button">Save alarm settings</button>
+      </form>
+    </details>
+    {% endif %}
     <div class="table-wrap server-alarms-table-wrap">
       <table class="server-alarms-table">
         <thead><tr><th>Alarm</th><th>Raised when</th><th class="numeric">Last figure</th><th>State</th></tr></thead>

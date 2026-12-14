@@ -3,11 +3,8 @@
 Every minute one process of the server (it holds the lock ``alarms``) checks the figures of the server against the goals
 of the architecture and keeps a sample of them:
 
-- an alarm is raised once its figure is over its threshold ``RAISE_AFTER`` checks in a row, and cleared once it is back
-  under it ``CLEAR_AFTER`` checks in a row, so a single moment over it never warns;
-- raised and cleared alarms are recorded in App Events and emailed to the super-admins (Email Delivery, its Server
-  alarms switch; an alarm is emailed again at most every ``EMAIL_EVERY_SECONDS``), and the status panel shows those
-  raised;
+- thresholds, persistence and delivery are set in Super Admin;
+- warnings stay in the application and only critical incidents can send alerts;
 - a sample of the figures is kept every minute for ``SAMPLES_DAYS`` days.
 
 The state of the alarms and the samples are the server's own (in the database of the application, or the control schema
@@ -21,9 +18,10 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Iterable
 
+from src.modules.core import request_metrics
+
 RAISE_AFTER = 3
 CLEAR_AFTER = 3
-EMAIL_EVERY_SECONDS = 3600
 SAMPLES_DAYS = 14
 CHECK_SECONDS = 60
 # The response times are judged over the requests of the last WINDOW_MINUTES, only when there are at least MIN_REQUESTS
@@ -60,16 +58,13 @@ class Rule:
     severity: str
     value: Callable[[dict[str, Any]], float | None]
     description: str
+    group: str = ''
+    slow: int = 0
 
 
 def _requests(figures: dict[str, Any]) -> dict[str, Any]:
     requests = figures.get('requests') or {}
     return requests if int(requests.get('count') or 0) >= MIN_REQUESTS else {}
-
-
-def _seconds(figures: dict[str, Any], key: str) -> float | None:
-    value = _requests(figures).get(key)
-    return None if value is None else round(float(value) / 1000, 3)
 
 
 def _errors(figures: dict[str, Any]) -> float | None:
@@ -100,17 +95,7 @@ def _evicted(figures: dict[str, Any]) -> float | None:
     return None if 'evicted_per_minute' not in redis else float(redis['evicted_per_minute'])
 
 
-RESPONSE_ALARM_FACTOR = 6
-
-RULES: tuple[Rule, ...] = (
-    # (The goals of the architecture, 0.5 s for the p95 and 1 s for the p99, are what is wanted, not an emergency: the
-    # alarms are raised at 6 times the goal, when the pages are clearly slow.)
-    Rule('response_p95', 'Response times (p95)', 0.5 * RESPONSE_ALARM_FACTOR, 's', 'critical', lambda f: _seconds(f, 'p95_ms'),
-         f'The p95 of the requests of the last {WINDOW_MINUTES} minutes (the time within which 95 of every 100 answered) is '
-         f'over {RESPONSE_ALARM_FACTOR} times the goal of the architecture (0.5 s).'),
-    Rule('response_p99', 'Response times (p99)', 1.0 * RESPONSE_ALARM_FACTOR, 's', 'critical', lambda f: _seconds(f, 'p99_ms'),
-         f'The p99 of the requests of the last {WINDOW_MINUTES} minutes (the time within which 99 of every 100 answered) is '
-         f'over {RESPONSE_ALARM_FACTOR} times the goal of the architecture (1 s).'),
+SERVICE_RULES = (
     Rule('server_errors', 'Server errors', 2.0, '%', 'critical', _errors,
          f'Requests of the last {WINDOW_MINUTES} minutes that ended in a server error.'),
     Rule('interactive_wait', 'A job a user waits for is waiting', 2.0, 's', 'warning',
@@ -130,6 +115,96 @@ RULES: tuple[Rule, ...] = (
     Rule('redis_evictions', 'Redis removing values for room', 100.0, '/min', 'warning', _evicted,
          'Redis is full and removes the oldest values to keep new ones: the cache is too small for what is kept.'),
 )
+
+POLICY_KEY = 'server_alarm_policy_v1'
+LIMITS = [ms // 1000 for ms in request_metrics.BUCKETS_MS if ms % 1000 == 0]
+THRESHOLDS = {'interactive': (3, 6), 'analytical': (15, 30), 'heavy': (120, 300)}
+FIELDS = {
+    'p95': ('Interactive p95 critical (s)', 3),
+    'p95_min': ('Minimum interactive p95 requests', 20),
+    'interactive_min': ('Minimum interactive p99 requests', 100),
+    'analytical_min': ('Minimum analytical p99 requests', 20),
+    'interactive_slow': ('Minimum slow interactive requests for p99', 5),
+    'analytical_slow': ('Minimum slow analytical requests', 3),
+    'heavy_slow': ('Minimum slow heavy requests', 2),
+    'persistence': ('Latency checks to raise', 5),
+    'other': ('Other checks to raise', 3),
+    'recovery': ('Checks to clear', 3),
+    'reminder': ('Reminder interval (minutes)', 120),
+    'grouping': ('Group recurrences within (minutes)', 15),
+}
+DEFAULTS = {key: value for key, (_, value) in FIELDS.items()}
+for group, pair in THRESHOLDS.items():
+    DEFAULTS.update({group + '_warning': pair[0], group + '_critical': pair[1]})
+
+
+def policy(repository):
+    return {**DEFAULTS, 'daily': False, 'muted': [], 'overrides': '',
+            **json.loads(repository.get_application_state(POLICY_KEY) or '{}')}
+
+
+def parse_policy(data):
+    result = {}
+    for key in DEFAULTS:
+        value = int(data.get(key, ''))
+        if key not in FIELDS or key == 'p95':
+            if value not in LIMITS:
+                raise ValueError('Select a supported duration.')
+        elif not 1 <= value <= (100000 if key.endswith(('_min', '_slow')) else 1440):
+            raise ValueError(f'{FIELDS[key][0]} is outside the allowed range.')
+        result[key] = value
+    for name in THRESHOLDS:
+        if result[name + '_warning'] >= result[name + '_critical']:
+            raise ValueError('Warning must be lower than critical for ' + name + '.')
+    overrides = str(data.get('overrides', '')).strip()
+    if len(overrides) > 4000:
+        raise ValueError('Route overrides exceed 4000 characters.')
+    for line in overrides.splitlines():
+        if line.strip():
+            parts = line.split(maxsplit=1)
+            if len(parts) != 2 or parts[0] not in THRESHOLDS or not parts[1].startswith(('/', 'GET /', 'POST /', 'PUT /', 'DELETE /', 'PATCH /')):
+                raise ValueError('Use a category followed by a path or method and path.')
+    return dict(result, overrides=overrides, daily=bool(data.get('daily')),
+                muted=[r.key for r in RULES if r.severity == 'critical' and not data.get('email_' + r.key)])
+
+
+def latency_rule(config, group, severity, metric='p99'):
+    limit = config['p95' if metric == 'p95' else group + '_' + severity]
+    heavy = group == 'heavy'
+    minimum = config['p95_min' if metric == 'p95' else group + '_min'] if not heavy else 0
+    slow = config[group + '_slow']
+    key = 'response_' + metric if group == 'interactive' else group + '_' + metric
+    if severity == 'warning':
+        key += '_warning'
+    label = 'Heavy processing' if heavy else f'Response times ({metric}) · {group.title()}'
+    description = f'Last 5 minutes. At least {minimum} requests'
+    if metric != 'p95':
+        description += f', including {slow} above the limit'
+    if heavy:
+        description = f'Last 5 minutes. Requests taking over {limit} s'
+
+    def measure(figures):
+        stats = figures.get('requests', {}).get('groups', {}).get(group)
+        if not stats:
+            return None
+        if heavy:
+            return request_metrics.above(stats, limit)
+        if stats['count'] < minimum:
+            return None
+        return stats[metric + '_ms'] / 1000
+
+    return Rule(key, label + ' · ' + severity.title(), slow - 1 if heavy else limit,
+                'requests' if heavy else 's', severity, measure, description + '.',
+                group, slow if metric == 'p99' and not heavy else 0)
+
+
+def rules(config):
+    return (latency_rule(config, 'interactive', 'critical', 'p95'),
+            *(latency_rule(config, group, level) for group in THRESHOLDS for level in ('critical', 'warning')),
+            *SERVICE_RULES)
+
+
+RULES = rules(DEFAULTS)
 RULES_BY_KEY = {rule.key: rule for rule in RULES}
 
 
@@ -152,19 +227,21 @@ def value_text(rule: Rule, value: float | None) -> str:
 
 
 def threshold_text(rule: Rule) -> str:
+    if rule.unit == 'requests':
+        return f'at least {rule.threshold + 1} requests'
     return 'not answering' if rule.unit == '' else f'over {value_text(rule, rule.threshold)}'
 
 
-def status_text(rule: Rule, value: float | None, raised: bool, under_count: int) -> str:
+def status_text(rule: Rule, value: float | None, raised: bool, under_count: int, recovery: int = CLEAR_AFTER) -> str:
     """What a raised alarm says beside its name: its figure now and the limit, and, once its figure is back under the
     limit, that it is clearing (it stays raised until CLEAR_AFTER checks in a row under it)."""
     if value is None:
         return ''
     if rule.unit == '':
-        return 'not answering' if value >= rule.threshold else f'answering again: back to normal within {CLEAR_AFTER - under_count} min'
+        return 'not answering' if value >= rule.threshold else f'answering again: back to normal within {recovery - under_count} min'
     figure, limit = value_text(rule, value), value_text(rule, rule.threshold)
     if raised and value <= rule.threshold:
-        return f'{figure} now, under the limit of {limit}: back to normal within {max(1, CLEAR_AFTER - under_count)} min'
+        return f'{figure} now, under the limit of {limit}: back to normal within {max(1, recovery - under_count)} min'
     return f'{figure} now, over the limit of {limit}'
 
 
@@ -190,7 +267,7 @@ def ensure_schema(conn: Any) -> None:
     _READY.add(key)
 
 
-def step(state: dict[str, Any], value: float | None, threshold: float) -> tuple[dict[str, Any], str]:
+def step(state: dict[str, Any], value: float | None, threshold: float, *, persistence=RAISE_AFTER, recovery=CLEAR_AFTER, eligible=True) -> tuple[dict[str, Any], str]:
     """One check of an alarm: its new state and what happened ('raised', 'cleared' or '').
 
     Over its threshold RAISE_AFTER checks in a row it is raised; raised, it is cleared once under it CLEAR_AFTER checks in a
@@ -200,16 +277,16 @@ def step(state: dict[str, Any], value: float | None, threshold: float) -> tuple[
         return state, ''
     state['value'] = value
     # (A service down is 1 against a threshold of 0.5; up, 0.)
-    if value > threshold:
+    if eligible and value > threshold:
         state['over_count'] = int(state.get('over_count') or 0) + 1
         state['under_count'] = 0
     else:
         state['under_count'] = int(state.get('under_count') or 0) + 1
         state['over_count'] = 0
-    if not state.get('raised') and state['over_count'] >= RAISE_AFTER:
+    if not state.get('raised') and state['over_count'] >= persistence:
         state['raised'] = 1
         return state, 'raised'
-    if state.get('raised') and state['under_count'] >= CLEAR_AFTER:
+    if state.get('raised') and state['under_count'] >= recovery:
         state['raised'] = 0
         return state, 'cleared'
     return state, ''
@@ -221,18 +298,49 @@ def _states(conn: Any) -> dict[str, dict[str, Any]]:
     return {str(row[0]): dict(zip(columns, tuple(row))) for row in rows}
 
 
+def elapsed(now, previous):
+    return (datetime.fromisoformat(now) - datetime.fromisoformat(previous)).total_seconds()
+
+
 def check(repository: Any, figures: dict[str, Any], *, moment: datetime | None = None) -> list[dict[str, Any]]:
     """Check every alarm against ``figures``, keep their state and a sample of the figures, and return the alarms raised
     or cleared now (each with its rule, value and what happened)."""
     when = now_iso(moment)
+    config = figures.get("policy") or policy(repository)
     events = []
     with repository.global_connection() as conn:
         ensure_schema(conn)
         states = _states(conn)
-        for rule in RULES:
+        # Older versions kept emailed_at even after sending the recovery.
+        if 'response_p99_warning' not in states:
+            for key, old in states.items():
+                if not old['raised']:
+                    old['emailed_at'] = ''
+                if key in ('response_p95', 'response_p99'):
+                    old.update(over_count=0, under_count=0)
+        for rule in rules(config):
             previous = states.get(rule.key) or {'key': rule.key, 'raised': 0, 'over_count': 0, 'under_count': 0}
             value = rule.value(figures)
-            state, happened = step(previous, value, rule.threshold)
+            eligible = value is None or not rule.slow or request_metrics.above(
+                figures['requests']['groups'][rule.group], rule.threshold) >= rule.slow
+            if rule.group and previous.get('checked_at') and elapsed(when, previous['checked_at']) > 90:
+                previous.update(over_count=0, under_count=0)
+            state, happened = step(previous, 0 if rule.group and value is None else value, rule.threshold,
+                                   persistence=config['persistence' if rule.group else 'other'],
+                                   recovery=config['recovery'], eligible=eligible)
+            state['value'] = value
+            notified = state.get('emailed_at') or ''
+            if happened == 'raised' and notified and state.get('cleared_at') and elapsed(
+                    when, state['cleared_at']) >= (config['grouping'] + state['over_count'] - 1) * 60:
+                notified = state['emailed_at'] = ''
+            notify = rule.severity == 'critical' and rule.key not in config['muted']
+            if notified and not state['raised'] and not notify:
+                state['emailed_at'] = ''
+            if not happened and notified and notify:
+                if state['raised'] and value is not None and state['over_count'] and elapsed(when, notified) >= config['reminder'] * 60:
+                    happened = 'reminder'
+                elif not state['raised'] and not state['over_count'] and state.get('cleared_at') and elapsed(when, state['cleared_at']) >= config['grouping'] * 60:
+                    happened = 'recovery'
             state['checked_at'] = when
             if happened == 'raised':
                 state['raised_at'] = when
@@ -242,12 +350,13 @@ def check(repository: Any, figures: dict[str, Any], *, moment: datetime | None =
                 'INSERT INTO server_alarms (key, raised, over_count, under_count, value, raised_at, cleared_at, emailed_at, checked_at) '
                 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET raised = excluded.raised, '
                 'over_count = excluded.over_count, under_count = excluded.under_count, value = excluded.value, '
-                'raised_at = excluded.raised_at, cleared_at = excluded.cleared_at, checked_at = excluded.checked_at',
+                'raised_at = excluded.raised_at, cleared_at = excluded.cleared_at, emailed_at = excluded.emailed_at, checked_at = excluded.checked_at',
                 (rule.key, int(state.get('raised') or 0), int(state.get('over_count') or 0), int(state.get('under_count') or 0),
                  state.get('value'), state.get('raised_at') or '', state.get('cleared_at') or '', state.get('emailed_at') or '',
                  when))
             if happened:
                 events.append({'key': rule.key, 'rule': rule, 'event': happened, 'value': state.get('value'),
+                               'send': notify and (happened in ('reminder', 'recovery') or (happened == 'raised' and not notified)),
                                'emailed_at': state.get('emailed_at') or '', 'raised_at': state.get('raised_at') or ''})
         minute = when[:16]
         conn.execute('INSERT INTO server_samples (sampled_at, figures) VALUES (?, ?) ON CONFLICT(sampled_at) DO UPDATE SET figures = excluded.figures',
@@ -262,6 +371,8 @@ def sample_of(figures: dict[str, Any]) -> dict[str, Any]:
     requests = figures.get('requests') or {}
     return {
         'requests': {key: requests.get(key) for key in ('count', 'errors', 'p50_ms', 'p95_ms', 'p99_ms')},
+        'groups': {name: {k: v for k, v in stats.items() if k != 'histogram'}
+                   for name, stats in requests.get('groups', {}).items()},
         'cpu': (figures.get('cpu') or {}).get('machine_percent'),
         'memory': (figures.get('memory') or {}).get('machine_percent'),
         'disk': (figures.get('disk') or {}).get('percent'),
@@ -271,29 +382,14 @@ def sample_of(figures: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def mark_emailed(repository: Any, keys: Iterable[str], *, moment: datetime | None = None) -> None:
+def mark_emailed(repository: Any, keys: Iterable[str], *, recovered=False, moment: datetime | None = None) -> None:
     keys = list(keys)
     if not keys:
         return
     with repository.global_connection() as conn:
         ensure_schema(conn)
         conn.execute(f"UPDATE server_alarms SET emailed_at = ? WHERE key IN ({', '.join('?' for _ in keys)})",
-                     (now_iso(moment), *keys))
-
-
-def due_for_email(event: dict[str, Any], *, moment: datetime | None = None) -> bool:
-    """Whether an alarm raised now is emailed: not when it was emailed less than EMAIL_EVERY_SECONDS ago. A clearing is
-    emailed when its raising was."""
-    if event['event'] == 'cleared':
-        return bool(event.get('emailed_at'))
-    emailed = event.get('emailed_at') or ''
-    if not emailed:
-        return True
-    try:
-        last = datetime.fromisoformat(emailed)
-    except ValueError:
-        return True
-    return ((moment or datetime.now(timezone.utc)) - last).total_seconds() >= EMAIL_EVERY_SECONDS
+                     ('' if recovered else now_iso(moment), *keys))
 
 
 def overview(repository: Any) -> list[dict[str, Any]]:
@@ -301,14 +397,19 @@ def overview(repository: Any) -> list[dict[str, Any]]:
     with repository.global_connection() as conn:
         ensure_schema(conn)
         states = _states(conn)
+    config = policy(repository)
     rows = []
-    for rule in RULES:
+    for rule in rules(config):
         state = states.get(rule.key) or {}
         value = state.get('value')
+        clearing = bool(state.get('raised') and state.get('under_count'))
+        status = status_text(rule, value, bool(state.get('raised')), int(state.get('under_count') or 0), config['recovery'])
+        if clearing and (value is None or value > rule.threshold):
+            status = 'Insufficient qualifying requests to sustain this alarm'
         rows.append({'key': rule.key, 'label': rule.label, 'severity': rule.severity, 'description': rule.description,
                      'threshold': threshold_text(rule), 'value': value_text(rule, value) if value is not None else '–',
-                     'status': status_text(rule, value, bool(state.get('raised')), int(state.get('under_count') or 0)),
-                     'clearing': bool(state.get('raised')) and value is not None and value <= rule.threshold,
+                     'status': status,
+                     'clearing': clearing,
                      'raised': bool(state.get('raised')), 'raised_at': state.get('raised_at') or '',
                      'cleared_at': state.get('cleared_at') or '', 'checked_at': state.get('checked_at') or ''})
     return rows

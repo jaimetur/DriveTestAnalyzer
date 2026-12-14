@@ -87,7 +87,7 @@
         </label>
         <label class="configuration-toggle">
           <input type="checkbox" name="notify_server_alarms" value="true" {% if email_delivery.notify_server_alarms %}checked{% endif %}>
-          <span><strong>Server alarms</strong><small>The super-admins are told when an alarm of Super Admin › Alarms is raised (slow pages, server errors, jobs waiting, PostgreSQL or Redis not answering, disk or memory nearly full) and when it is back to normal; the same alarm is emailed again at most once an hour.</small></span>
+          <span><strong>Server alarms</strong><small>Send selected critical alerts, reminders, recoveries and the optional daily summary to super-admins. Configure them in Super Admin › Alarms.</small></span>
         </label>
       </section>
       <div class="form-actions configuration-field-wide admin-service-actions">

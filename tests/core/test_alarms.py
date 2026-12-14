@@ -15,7 +15,10 @@ def login(client, username='super', password='super123'):
 
 
 def busy(p95_ms=3600, p99_ms=6500, count=200, errors=0):
-    return {'requests': {'count': count, 'errors': errors, 'p50_ms': 80, 'p95_ms': p95_ms, 'p99_ms': p99_ms},
+    histogram = [0] * (len(core.request_metrics.BUCKETS_MS) + 1)
+    histogram[core.request_metrics._bucket(p99_ms)] = count
+    group = dict(count=count, p95_ms=p95_ms, p99_ms=p99_ms, histogram=histogram)
+    return {'requests': {'groups': {'interactive': group}, 'count': count, 'errors': errors, 'p50_ms': 80, 'p95_ms': p95_ms, 'p99_ms': p99_ms},
             'services': {'postgresql': {'configured': True, 'available': True}, 'redis': {'configured': False}},
             'disk': {'percent': 40.0}, 'memory': {'machine_percent': 50.0}, 'jobs': {'interactive_seconds': 0.0, 'background_seconds': 0.0}}
 
@@ -67,23 +70,24 @@ def test_the_check_keeps_the_state_and_a_sample_and_tells_what_changed(client):
     clear_alarms()
     start = datetime(2026, 12, 11, 10, 0, tzinfo=timezone.utc)
     events = []
-    for minute in range(3):
+    for minute in range(5):
         events = alarms.check(core.repository, busy(), moment=start + timedelta(minutes=minute))
-    assert sorted(event['key'] for event in events) == ['response_p95', 'response_p99']
+    assert sorted(event['key'] for event in events) == ['response_p95', 'response_p99', 'response_p99_warning']
     assert all(event['event'] == 'raised' for event in events)
-    assert {row['key'] for row in alarms.raised(core.repository)} == {'response_p95', 'response_p99'}
-    # Raised again an hour later only when not emailed in the last hour.
-    assert alarms.due_for_email(events[0], moment=start)
+    assert {row['key'] for row in alarms.raised(core.repository)} == {'response_p95', 'response_p99', 'response_p99_warning'}
+    assert {e['key'] for e in events if e['send']} == {'response_p95', 'response_p99'}
     alarms.mark_emailed(core.repository, ['response_p95'], moment=start)
-    for minute in range(3, 6):
+    for minute in range(5, 8):
         events = alarms.check(core.repository, quiet(), moment=start + timedelta(minutes=minute))
     cleared = {event['key']: event for event in events}
-    assert set(cleared) == {'response_p95', 'response_p99'}
+    assert set(cleared) == {'response_p95', 'response_p99', 'response_p99_warning'}
     # Its clearing is emailed when its raising was, not otherwise.
-    assert alarms.due_for_email(cleared['response_p95']) and not alarms.due_for_email(cleared['response_p99'])
+    assert not any(e['send'] for e in events)
+    recovery = alarms.check(core.repository, quiet(), moment=start + timedelta(minutes=22))
+    assert [(e['key'], e['event']) for e in recovery if e['send']] == [('response_p95', 'recovery')]
     assert not alarms.raised(core.repository)
     with core.repository.global_connection() as conn:
-        assert conn.execute('SELECT COUNT(*) FROM server_samples').fetchone()[0] == 6
+        assert conn.execute('SELECT COUNT(*) FROM server_samples').fetchone()[0] == 9
     # Samples older than SAMPLES_DAYS days are removed.
     alarms.check(core.repository, quiet(), moment=start + timedelta(days=alarms.SAMPLES_DAYS, minutes=10))
     with core.repository.global_connection() as conn:
@@ -112,27 +116,27 @@ def test_raised_alarms_are_recorded_emailed_and_shown(client, monkeypatch):
     core.request_metrics.reset()
     core.request_metrics.record('GET', '/api/scoring/results', 200, 7.5, path='/api/scoring/results', username='admin')
     monkeypatch.setattr(core.shared_cache, 'available', lambda: False)
-    for _ in range(3):
+    for _ in range(5):
         events = core.server_alarms_check()
-    assert {event['key'] for event in events} == {'response_p95', 'response_p99'}
+    assert {event['key'] for event in events} == {'response_p95', 'response_p99', 'response_p99_warning'}
     assert len(sent) == 1 and sent[0]['kind'] == 'server_alarm' and sent[0]['switch'] == 'notify_server_alarms'
     assert sent[0]['subject'].startswith('Server alarm: ') and 'Response times' in sent[0]['html_body']
     assert 'Users with a page open' in sent[0]['html_body'] and 'Slowest requests' in sent[0]['html_body']
     assert '/api/scoring/results' in sent[0]['html_body'] and '7.5 s' in sent[0]['html_body'] and '>admin<' in sent[0]['html_body']
     logged = [row for row in core.repository.list_logs(limit=20) if row['action'] == 'server_alarm_raised']
-    assert {json.loads(row['details'])['alarm'] for row in logged} >= {'response_p95', 'response_p99'}
-    # The same alarm raised again within the hour is not emailed again.
+    assert {json.loads(row['details'])['alarm'] for row in logged} >= {'response_p95', 'response_p99', 'response_p99_warning'}
+    # A recurrence inside the grouping window sends no second email.
     sent.clear()
-    with core.repository.global_connection() as conn:
-        conn.execute("UPDATE server_alarms SET raised = 0, over_count = 0")
     for _ in range(3):
+        alarms.check(core.repository, quiet())
+    for _ in range(5):
         core.server_alarms_check()
     assert sent == []
 
     status = client.get('/api/server-status').json()
-    assert {alarm['key'] for alarm in status['alarms']} == {'response_p95', 'response_p99'}
+    assert {alarm['key'] for alarm in status['alarms']} == {'response_p95', 'response_p99', 'response_p99_warning'}
     page = client.get('/super-admin').text
-    assert 'id="server-alarms"' in page and 'Response times (p95)' in page and '2 raised' in page
+    assert 'id="server-alarms"' in page and 'Response times (p95)' in page and '3 raised' in page
     assert 'data-status-alarms' in client.get('/workspace').text
     clear_alarms()
 
@@ -158,16 +162,65 @@ def test_super_admins_read_every_minute_for_the_load_tests(client):
 
 def test_a_raised_alarm_back_under_its_limit_says_it_is_going_back_to_normal(client):
     clear_alarms()
-    for _ in range(3):
+    for _ in range(5):
         alarms.check(core.repository, busy())
     alarms.check(core.repository, quiet())
     row = next(row for row in alarms.raised(core.repository) if row['key'] == 'response_p95')
     assert row['clearing'] and row['status'] == '0.12 s now, under the limit of 3.00 s: back to normal within 2 min'
     over = next(row for row in alarms.overview(core.repository) if row['key'] == 'server_errors')
     assert not over['clearing']
-    for _ in range(3):
+    for _ in range(5):
         alarms.check(core.repository, busy())
     row = next(row for row in alarms.raised(core.repository) if row['key'] == 'response_p95')
     assert not row['clearing'] and row['status'] == '3.60 s now, over the limit of 3.00 s'
     clear_alarms()
 
+
+def test_designer_and_route_exceptions(client, monkeypatch):
+    metrics = core.request_metrics
+    monkeypatch.setattr(core.shared_cache, 'available', lambda: False)
+    metrics.reset()
+    for seconds in (137.7, 112.8, 62.6, 44.4, 23.1, 21.2):
+        metrics.record('GET', '/api/ppt-designer/chart/{token}/{index}', 200, seconds)
+    metrics.record('GET', '/api/scoring/results', 200, 21)
+    metrics.record('GET', '/api/scoring/results/status', 200, .12)
+    summary = metrics.summary(5, overrides='')
+    assert summary['p99_ms'] > 6000
+    assert summary['groups']['interactive']['count'] == 1
+    assert summary['groups']['analytical']['count'] == 1
+    assert metrics.above(summary['groups']['heavy'], 120) == 1
+    clear_alarms()
+    for _ in range(5):
+        assert not alarms.check(core.repository, {'requests': summary})
+    assert metrics.summary(5, overrides='analytical GET /api/ppt-designer/*')['groups']['analytical']['count'] == 7
+    metrics.reset()
+    clear_alarms()
+
+
+def test_policy_access_validation_and_email_selection(client):
+    login(client)
+    data = {**alarms.DEFAULTS, 'daily': 'on', 'email_disk': 'on', 'overrides': 'heavy /api/custom/*'}
+    url = '/super-admin/alarms'
+    try:
+        assert client.post(url, data={**data, 'heavy_warning': 300}).status_code == 422
+        assert client.post(url, data=data, follow_redirects=False).status_code == 303
+        cfg = alarms.policy(core.repository)
+        assert cfg['daily'] and 'disk' not in cfg['muted'] and 'response_p95' in cfg['muted']
+        assert 'heavy /api/custom/*' in client.get('/super-admin').text
+        login(client, 'admin', 'admin123')
+        assert client.post(url, data=data).status_code in (401, 403)
+    finally:
+        core.repository.delete_application_state(alarms.POLICY_KEY)
+
+
+def test_p99_needs_volume_and_slow_requests(client):
+    clear_alarms()
+    for count, slow in ((99, 6), (100, 4), (100, 5)):
+        figures = busy(p95_ms=100, count=count)
+        histogram = figures['requests']['groups']['interactive']['histogram']
+        histogram[core.request_metrics._bucket(6500)] = slow
+        histogram[0] = count - slow
+        for _ in range(5):
+            events = alarms.check(core.repository, figures)
+        assert any(e['send'] for e in events) == (count == 100 and slow >= 5)
+    clear_alarms()
