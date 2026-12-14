@@ -50,12 +50,19 @@
       [key, Array.from(select.selectedOptions, opt => opt.value)])),
       view:$('view').value, by_operator:$('pair').value === 'pair', split:$('split').value, population:$('population').value,
       start:$('start').value || null, end:$('end').value || null, sinr:$('sinr').value || null,
-      search:$('search').value.trim(), page:0};
+      search:$('view').value === 'Test Explorer' ? $('search').value.trim() : '', order:$('order').value, page:0};
   }
   function detail(row) {
     const panel = $('test');
     panel.replaceChildren();
     add(panel, 'h3', row.Test_Name || 'CDR test');
+    add(panel,'p',[row.Operator,row.Campaign,row.city,row['NR Mode']].filter(Boolean).join(' · '));
+    const facts = add(panel,'div','','ep-facts');
+    for (const [title,value] of [['Throughput (Mbps)',row.Mean_Data_Rate],['Duration (s)',row.Transfer_Duration],['Packet gateway',row.TMA_PCG_ME]]) {
+      const item = add(facts,'div');
+      add(item,'small',title);
+      add(item,'strong',fmt(value));
+    }
     if (row.JOIN_ID != null) {
       for (const [tab, title] of [['smart-orchestrator','Radio timeline'],['tma-logs','Core events']]) {
         const link = add(panel, 'a', title + ' ↗');
@@ -86,8 +93,20 @@
     }
     delete row.radio;
     delete row.core;
-    table(panel, ['Field','Value'], Object.entries(row).filter(([,v]) => v != null)
-      .map(([k,v]) => [config.labels[k] || config.dimensions[k] || k, v]));
+    const sections = new Map();
+    for (const [key,value] of Object.entries(row)) {
+      if (value == null) continue;
+      const name = key.startsWith('TMA_') ? 'Core network' : /^(LTE|NR)_/.test(key) ? 'Radio' :
+        /^(ETNA|TWAMP)_/.test(key) ? 'Transport and TCP' : 'Test information';
+      if (!sections.has(name)) sections.set(name,[]);
+      sections.get(name).push([config.labels[key] || config.dimensions[key] || key,value]);
+    }
+    for (const [name,items] of sections) {
+      const section = add(panel,'details');
+      section.open = name === 'Test information';
+      add(section,'summary',name+' · '+items.length);
+      table(section,['Field','Value'],items);
+    }
     $('detail').showModal();
   }
   function renderChart(chart, colors) {
@@ -100,7 +119,8 @@
     check.value = chart.index;
     check.checked = !!chart.series.length;
     check.disabled = !check.checked;
-    add(title, 'strong', label);
+    add(title, 'small', 'Include in PPT');
+    add(card, 'h4', label);
     const sources = [...new Set(chart.keys.map(k => /^(ETNA|TWAMP|TMA)_/.exec(k)?.[1] || 'CDR'))].join(' · ');
     add(card, 'p', sources + ' · ' + (scatter ? 'Scatter' : 'Cumulative distribution'), 'eyebrow');
     if (!chart.series.length) {
@@ -241,10 +261,161 @@
     }
     link.href = url.href;
   }
+  const gallery = Array.from($('gallery').querySelectorAll('button'));
+  const explorer = 'Test Explorer';
+  async function choose(view) {
+    if (busy) return;
+    $('view').value = view;
+    $('pair').value = view === 'Campaign Comparison' ? 'pair' : 'single';
+    $('split').value = ({'Campaign Comparison':'Campaign','Core Network':'TMA_PCG_ME'})[view] || 'Operator';
+    for (const card of gallery) card.setAttribute('aria-pressed',String(card.dataset.view === view));
+    for (const field of ['split','pair']) $(field).parentElement.hidden = view === explorer;
+    if (view === explorer && $('population').value === 'Common') $('population').value = 'All';
+    $('population').querySelector('[value="Common"]').disabled = view === explorer;
+    refresh(selection());
+  }
+  gallery.forEach(card => { card.onclick = () => choose(card.dataset.view); });
+  $('explore').onclick = () => {
+    choose(explorer);
+    $('explorer').scrollIntoView({block:'nearest'});
+  };
+  $('find').onclick = $('order').onchange = () => refresh(selection());
+  $('search').onkeydown = event => { if (event.key === 'Enter') refresh(selection()); };
+  $('search').onsearch = () => refresh(selection());
+
+  function showContext(result, next) {
+    const card = gallery.find(el => el.dataset.view === next.view);
+    const tests = next.view === explorer;
+    $('results').style.setProperty('--tone',card.style.getPropertyValue('--tone'));
+    $('heading').textContent = next.view+' · '+fmt(result.count)+' tests';
+    $('guide').textContent = card.dataset.guide;
+    if (!tests) {
+      const by = (next.by_operator && next.split !== 'Operator' ? 'Operator × ' : '') + config.dimensions[next.split];
+      add($('guide'),'strong',' Grouped by '+by+'.');
+    }
+    $('explore').hidden = tests;
+    $('explorer').hidden = !tests;
+    $('ppt').hidden = tests;
+    $('csv').disabled = $('ppt').disabled = !result.count;
+    $('counts').replaceChildren();
+    const descriptions = {TMA:'Core measurements or events',PCG:'Identified packet gateway',
+      ETNA:'TCP measurements',TWAMP:'Active transport probes'};
+    for (const [source,description] of Object.entries(descriptions)) {
+      const n = result.counts[source] || 0;
+      const item = add($('counts'),'div');
+      add(item,'strong',source+' · '+description);
+      add(item,'span',n ? fmt(n)+' of '+fmt(result.counts.CDR)+' tests' :
+        (['ETNA','TWAMP'].includes(source) ? 'Integration pending' : 'No matches in this selection'));
+      const bar = add(item,'progress');
+      bar.max = result.counts.CDR || 1;
+      bar.value = n;
+    }
+    const insight = $('insight');
+    insight.replaceChildren();
+    const charts = result.charts.filter(c => c.series.length);
+    const unavailable = result.charts.filter(c => !c.series.length);
+    $('missing').hidden = !unavailable.length || !result.count;
+    $('missing').querySelector('summary').textContent = unavailable.length+' charts without measurements · View requirements';
+    const list = $('missing').querySelector('div');
+    list.replaceChildren();
+    for (const chart of unavailable) {
+      const name = [...chart.keys].reverse().map(k => config.labels[k]).join(' vs ');
+      const fields = chart.keys.filter(k => !result.coverage?.[k]);
+      const sources = [...new Set(fields.map(field => /^(ETNA|TWAMP|TMA)_/.exec(field)?.[1] || 'CDR'))];
+      const message = sources.length ? 'Requires '+sources.join(' and ')+' measurements' : 'No tests with all required values';
+      add(list,'p',name+' — '+message).title = fields.join(', ');
+    }
+    if (!result.count) {
+      add(insight,'p','No tests match this selection. Clear a filter or choose All CDR tests.');
+      return;
+    }
+    if (tests) return;
+    if (next.view === 'Core Network' && !result.counts.PCG)
+      add(insight,'p','No PCG match. Check TMA Logs for this campaign. CDR curves alone cannot compare gateways.','ep-note');
+    if (!charts.length) {
+      $('ppt').hidden = true;
+      add(insight,'p',next.view === 'TCP Performance' ? 'TCP analysis requires ETNA. Use CDR Performance for measured transfer and access times.' :
+        next.view === 'Transport' ? 'No ETNA or TWAMP measurements are available. See the required fields below.' :
+        'No measurements for these charts. Check source coverage or broaden the filters.','ep-note');
+      return;
+    }
+    const groups = new Map();
+    for (const chart of charts) {
+      const key = chart.keys[0];
+      const category = chart.keys.length === 2 ? 'Relationships · scatter plots' :
+        key.startsWith('TWAMP') ? 'Active transport probes' :
+        key.startsWith('TMA_PCG') ? 'User plane · gateway measurements' :
+        key.startsWith('TMA_AMF') || key.startsWith('TMA_SMF') ? 'Mobility and sessions' :
+        key.startsWith('TMA') ? 'TCP segment retransmissions' :
+        key.startsWith('ETNA') ? 'TCP analysis · ETNA' :
+        /^(NR|LTE)_/.test(key) ? 'Radio conditions' : 'Transfer and access';
+      if (!groups.has(category)) groups.set(category,[]);
+      groups.get(category).push(chart);
+    }
+    const jump = add(insight,'nav','','ep-jump');
+    jump.setAttribute('aria-label','Chart groups');
+    let index = 0;
+    for (const [name,items] of groups) {
+      const anchor = 'ep-group-'+index++;
+      add(jump,'a',name+' ('+items.length+')').href = '#'+anchor;
+      const heading = add($('charts'),'h3',name);
+      heading.id = anchor;
+      items.forEach(chart => renderChart(chart,seriesColors));
+    }
+    if (['Campaign Comparison','Core Network','Radio & Core Correlation'].includes(next.view)) {
+      const first = charts[0];
+      const scatter = first.keys.length === 2;
+      const summary = add(insight,'div','','ep-breakdown');
+      add(summary,'strong',scatter ? 'Spearman ρ · '+first.keys.map(k => config.labels[k]).join(' vs ') :
+        'Median '+config.labels[first.keys[0]]+' · '+config.dimensions[next.split]);
+      const maximum = scatter ? 1 : Math.max(...first.series.map(s => Math.abs(s.percentiles[3])),1);
+      for (const s of first.series) {
+        const value = scatter ? s.rho : s.percentiles[3];
+        const line = add(summary,'div');
+        add(line,'span',s.label);
+        const bar = add(line,'i');
+        bar.style.width = 100*Math.abs(value || 0)/maximum+'%';
+        bar.style.background = seriesColors.get(s.label);
+        add(line,'b',fmt(value));
+        add(line,'small',fmt(s.n)+' tests');
+      }
+    }
+  }
+  const seriesColors = new Map();
+  function showTests(result,next) {
+    $('rows').replaceChildren();
+    if (next.view !== explorer) return;
+    const maximum = Math.max(1,...result.rows.map(row => row.Mean_Data_Rate || 0));
+    result.rows.forEach((row,index) => {
+      const button = add($('rows'),'button','','ep-record');
+      const identity = add(button,'span');
+      add(identity,'strong',row.Operator || 'Unknown operator');
+      add(identity,'small',[row.Campaign,row['NR Mode'],row.city].filter(Boolean).join(' · '));
+      const info = add(button,'span');
+      add(info,'strong',row.Test_Name || 'CDR test');
+      add(info,'small',row.JOIN_ID || 'No JOIN_ID');
+      const speed = add(button,'span');
+      add(speed,'strong',row.Mean_Data_Rate == null ? '—' : fmt(row.Mean_Data_Rate)+' Mbps');
+      const meter = add(speed,'progress');
+      meter.max = maximum;
+      meter.value = row.Mean_Data_Rate || 0;
+      const context = add(button,'span');
+      add(context,'strong',row.Transfer_Duration == null ? '—' : fmt(row.Transfer_Duration)+' s');
+      add(context,'small',row.TMA_PCG_ME || 'No PCG match');
+      add(button,'span','›');
+      button.onclick = () => api('detail',{...applied,page:next.page*50+index}).then(detail).catch(error);
+    });
+    $('prev').disabled = !next.page;
+    $('next').disabled = (next.page+1)*50 >= result.count;
+    $('page').textContent = 'Page '+(next.page+1)+' of '+Math.max(1,Math.ceil(result.count/50));
+    $('rows').scrollTop = 0;
+  }
   async function refresh(next) {
     if (busy) return;
     busy = true;
+    gallery.forEach(card => { card.disabled = true; });
     $('apply').disabled = true;
+    $('results').inert = true;
     status('Calculating distributions…');
     try {
       const result = await api('view',next);
@@ -252,46 +423,84 @@
       applied = {...next,fingerprint:result.fingerprint};
       showSelection(next);
       $('results').hidden = false;
-      $('counts').replaceChildren();
-      for (const [label,n] of Object.entries(result.counts)) {
-        const item = add($('counts'),'div');
-        add(item,'strong',fmt(n));
-        add(item,'span',label + (label === 'CDR' ? ' tests' : ' · '+fmt(result.counts.CDR ? Math.round(1000*n/result.counts.CDR)/10 : 0)+'%'));
-      }
       if (!same) {
         $('charts').replaceChildren();
-        const colors = new Map();
+        const colors = seriesColors;
+        colors.clear();
         const palette = ['#006b70','#bf4630','#3458ba','#9557a0','#ae7400','#32823e'];
         const names = [...new Set(result.charts.flatMap(c => c.series.map(s => s.label)))].sort();
         names.forEach((v,i) => {
           const mapped = next.split === 'Operator' && config.colors[v];
           colors.set(v,/^#[0-9a-f]{6}$/i.test(mapped) ? mapped : palette[i] || 'hsl('+(i*137.5%360)+' 65% 38%)');
         });
-        result.charts.forEach(chart => renderChart(chart,colors));
+        showContext(result,next);
       }
-      $('rows').replaceChildren();
-      table($('rows'),['JOIN_ID','Campaign','Operator','Mode','City','Test','PCG','Mbps','Seconds'],
-        result.rows.map((row,index) => {
-          const button = document.createElement('button');
-          button.textContent = row.JOIN_ID || 'Inspect';
-          button.onclick = () => api('detail',{...applied,page:next.page*50+index}).then(detail).catch(error);
-          return [button,row.Campaign,row.Operator,row['NR Mode'],row.city,row.Test_Name,row.TMA_PCG_ME,row.Mean_Data_Rate,row.Transfer_Duration];
-        }));
-      $('prev').disabled = !next.page;
-      $('next').disabled = (next.page+1)*50 >= result.count;
-      $('page').textContent = (next.page+1)+' / '+Math.max(1,Math.ceil(result.count/50));
-      status(next.view+' · '+fmt(result.count)+' selected tests · grouped by '+config.dimensions[next.split]);
+      showTests(result,next);
+      status('');
     } catch (e) { error(e); $('results').hidden = true; }
-    finally { busy = false; $('apply').disabled = false; }
+    finally {
+      busy = false;
+      $('apply').disabled = false;
+      $('results').inert = false;
+      gallery.forEach(card => { card.disabled = false; });
+    }
   }
-  async function save(generate) {
+  let preview, revision = 0;
+  const reports = {
+    'Executive Summary':'All selected cities together, with an overview for each test type.',
+    'City Performance':'Transfer performance by operator for each city and test.',
+    'SA vs NSA':'Compare network modes within each operator.',
+    'Campaign Evolution':'Compare campaigns within each operator.',
+    'Core Network Split':'Separate matched gateways, routes and access points.',
+    'RAT & Vendor Split':'Compare radio technologies, vendors and shared networks.',
+    'TCP Deep Dive':'Explore retransmissions, delays, gaps and their correlations using ETNA.',
+    'CDR Performance':'Show device throughput, transfer duration, access delays and radio quality.',
+    'Radio & Core Correlation':'Compare radio conditions and core events with test performance.',
+    'Transport':'Show available TCP delay and active probe distributions.',
+    'Full Quarterly Report':'Include every available section for the selected cities and test types.'
+  };
+  async function prepareSlides() {
+    const token = ++revision;
+    const report = $('report').value;
+    const charts = Array.from($('charts').querySelectorAll('input:checked'), el => Number(el.value));
+    const name = 'E2E - '+(report === config.reports[0] ? applied.view : report)+' '+new Date().toISOString().slice(0,19);
+    $('name').placeholder = name;
+    $('description').textContent = reports[report] ?
+      reports[report]+' Missing measurements are skipped.' :
+      'Use the '+charts.length+' charts marked “Include in PPT” on this dashboard. Close this window to change them.';
     $('save').disabled = $('export').disabled = true;
-    $('saved').textContent = 'Preparing slides…';
+    $('preview').textContent = 'Checking available slides…';
+    $('saved').replaceChildren();
+    preview = null;
     try {
-      const report = $('report').value;
-      const name = $('name').value.trim() || 'E2E - '+(report === config.reports[0] ? applied.view : report)+' '+new Date().toISOString().slice(0,19);
-      const charts = Array.from($('charts').querySelectorAll('input:checked'), el => Number(el.value));
-      const definition = await api('design',{...applied,charts,report,name});
+      const result = await api('design',{...applied,charts,report,name});
+      if (token !== revision) return;
+      preview = result;
+      const slides = result.own_slides.slides;
+      $('preview').replaceChildren();
+      add($('preview'),'strong',slides.length+' slides · '+slides.reduce((n,s) => n+s.elements.length,0)+' charts');
+      const list = add($('preview'),'ol');
+      for (const slide of slides.slice(1)) add(list,'li',slide.title+' · '+slide.elements.length+' charts');
+      list.start = 2;
+      $('save').disabled = $('export').disabled = false;
+    } catch (e) { if (token === revision) $('preview').textContent = e.message; }
+  }
+  $('ppt').onclick = () => {
+    $('scope').textContent = $('heading').textContent+' · Uses the applied filters.';
+    $('report').selectedIndex = 0;
+    $('name').value = '';
+    $('builder').showModal();
+    prepareSlides();
+  };
+  $('report').onchange = prepareSlides;
+  async function save(generate) {
+    if (!preview) return;
+    $('report').disabled = $('save').disabled = $('export').disabled = true;
+    $('saved').textContent = 'Saving design…';
+    const name = $('name').value.trim() || preview.name;
+    const definition = {...preview,name};
+    definition.own_slides.slides[0].title = name;
+    try {
       const id = 'e2e-'+Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
       const path = '/api/ppt-designer/'+id;
       await request(path,definition,'PUT');
@@ -302,7 +511,7 @@
       const job = await request(path+'/export-ppt',{auto_comments:'empty',auto_comments_engine:'rules'});
       add($('saved'),'span','PPT job #'+job.job_id+' queued. Follow it in PPT Designer.');
     } catch (e) { add($('saved'),'p',e.message); }
-    finally { $('save').disabled = $('export').disabled = false; }
+    finally { $('report').disabled = $('save').disabled = $('export').disabled = false; }
   }
   $('save').onclick = () => save(false);
   $('export').onclick = () => save(true);
@@ -340,12 +549,10 @@
     tests.dispatchEvent(new Event('change', {bubbles:true}));
     refresh(selection());
   };
-  $('view').onchange = () => {
-    $('pair').value = $('view').value === 'Campaign Comparison' ? 'pair' : 'single';
-    $('split').value = ({'Campaign Comparison':'Campaign','Core Network':'TMA_PCG_ME'})[$('view').value] || 'Operator';
-  };
   $('form').onsubmit = e => { e.preventDefault(); refresh(selection()); };
-  $('form').onchange = () => { if (applied) status('Filters changed. Apply to update charts and exports.'); };
+  $('form').onchange = () => {
+    if (applied) status('Filters changed. Apply to update charts and exports.');
+  };
   request('/api/e2e-analysis/options').then(options => {
     const defaults = {Campaign:config.campaigns,Operator:config.operators,
       Test_Name:[config.tests[0]],Test_Result:['Completed']};

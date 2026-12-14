@@ -102,12 +102,20 @@ def test_performance_dashboard_and_reusable_report(client, tmp_path):
         'TMA_PCG_RTX_DL_TCP_Segments': [1, None, 0], 'NR_PCell_SINR_Avg': [10, 20, 5],
     })
     core.repository.replace_dataset_rows(dataset_id, frame)
-    assert 'Performance Dashboards' in client.get('/e2e-analysis?tab=performance').text
+    page = client.get('/e2e-analysis?tab=performance').text
+    assert 'Performance Dashboards' in page and page.count('data-guide=') == 8
+    assert 'Create PowerPoint' in page and 'ep-explorer' in page
     assert client.get('/api/e2e-analysis/options').json()['city'] == ['Leeds', 'London']
     url = '/api/e2e-analysis/performance/'
     selection = {'filters': {'city': ['London'], 'NR Mode': ['NSA']}}
     view = client.post(url + 'view', json=selection).json()
     assert view['counts']['PCG'] == 1 and view['count'] == 2
+    assert not view['rows']
+    explore = dict(selection, view='Test Explorer', order='fast')
+    listed = client.post(url + 'view', json=explore).json()
+    assert [row['JOIN_ID'] for row in listed['rows']] == ['J2', 'J1']
+    assert client.post(url + 'detail', json=explore).json()['JOIN_ID'] == 'J2'
+    assert client.post(url + 'view', json=dict(explore, search='j1')).json()['count'] == 1
     assert view['charts'][0]['series'][0]['percentiles'][3] == 30
     assert not view['charts'][2]['series']
     assert client.post(url + 'detail', json=selection).json()['radio']['seconds'] == 3

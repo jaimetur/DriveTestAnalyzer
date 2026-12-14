@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import math
 from datetime import date
+from typing import Literal
 
 import numpy as np
 import pandas as pd
@@ -99,6 +100,7 @@ class Selection(BaseModel):
     start: date | None = None
     end: date | None = None
     sinr: float | None = Field(None, allow_inf_nan=False)
+    order: Literal['source', 'slow', 'fast', 'long', 'recent'] = 'source'
     page: int = Field(0, ge=0)
     search: str = Field('', max_length=150)
     charts: list[int] | None = None
@@ -185,6 +187,10 @@ def load(repository, selection, options=False):
             data = data.loc[masks[origin].loc[data.index]]
     if s.search:
         data = data.loc[data.JOIN_ID.astype('string').str.contains(s.search, case=False, regex=False, na=False)]
+    if s.view == 'Test Explorer' and s.order != 'source':
+        field = {'slow': RATE, 'fast': RATE, 'long': TIME, 'recent': 'Test_Start_Time'}[s.order]
+        key = (lambda values: pd.to_datetime(values, errors='coerce')) if s.order == 'recent' else None
+        data = data.sort_values(field, ascending=s.order == 'slow', kind='stable', key=key)
     return data.reset_index(drop=True), counts, coverage
 
 
@@ -256,7 +262,7 @@ def dashboard(data, s, counts, coverage):
                 series['points'] = [[x, y, int(i)] for i, x, y in sample.itertuples(name=None)]
             item['series'].append(series)
     return dict(charts=charts, count=len(data), counts=counts, coverage=coverage, page=s.page,
-                rows=rows(data.iloc[s.page * 50:s.page * 50 + 50]))
+                rows=rows(data.iloc[s.page * 50:s.page * 50 + 50]) if s.view == 'Test Explorer' else [])
 
 
 def csv_response(data):
