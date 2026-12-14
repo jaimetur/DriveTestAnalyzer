@@ -285,6 +285,10 @@ def test_presets_count_quarters_once_and_nr_mode_selects_the_cdr(client, tmp_pat
             assert 'value="@latest-campaign" selected' not in cleared
         else:
             assert '"campaigns": ["@latest-campaign"]' in page
+            assert '"scope":' in page
+            manual = client.get('/e2e-analysis?campaign=26-Q2').text
+            assert '"campaigns": ["26-Q2"]' in manual
+            assert '"campaigns": ["@latest-campaign"]' in client.get('/e2e-analysis').text
 
     curves = client.post('/api/e2e-analysis/performance/view', json={
         'filters': {'Campaign': ['@latest-2-campaigns']}, 'view': 'CDR Performance',

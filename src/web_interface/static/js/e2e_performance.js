@@ -343,19 +343,19 @@
   }
   const gallery = Array.from($('gallery').querySelectorAll('button'));
   const explorer = 'Test Explorer';
-  async function choose(view) {
+  function choose(view, saved = null) {
     if (busy) return;
     $('view').value = view;
     if (!$('controls').hidden) $('toggle').click();
-    $('pair').value = view === 'Campaign Comparison' ? 'pair' : 'single';
-    $('split').value = ({'Campaign Comparison':'Campaign','Core Network':'TMA_PCG_ME'})[view] || 'Operator';
+    $('pair').value = saved ? (saved.by_operator ? 'pair' : 'single') : (view === 'Campaign Comparison' ? 'pair' : 'single');
+    $('split').value = saved?.split || ({'Campaign Comparison':'Campaign','Core Network':'TMA_PCG_ME'})[view] || 'Operator';
     for (const key of ['split','pair']) $(key).dispatchEvent(new Event('change'));
     for (const card of gallery) card.setAttribute('aria-pressed',String(card.dataset.view === view));
     for (const field of ['split','pair']) $(field).parentElement.hidden = view === explorer;
     if (view === explorer && $('population').value === 'Common') $('population').value = 'All';
     $('population').querySelector('[value="Common"]').disabled = view === explorer;
     $('population').dispatchEvent(new Event('multiselect:options-updated'));
-    refresh(selection());
+    refresh({...selection(),page:saved?.page || 0});
   }
   gallery.forEach(card => { card.onclick = () => choose(card.dataset.view); });
   $('explore').onclick = () => {
@@ -495,6 +495,19 @@
     $('page').textContent = 'Page '+(next.page+1)+' of '+Math.max(1,Math.ceil(result.count/50));
     $('rows').scrollTop = 0;
   }
+  // A reload belongs to this history entry. A new module visit starts with server defaults.
+  function rememberSelection(requested) {
+    const url = new URL(location.href);
+    for (const param of ['campaign','operator','nr_mode']) url.searchParams.delete(param);
+    const state = {...history.state, e2eSelection:{scope:config.scope, requested}};
+    try {
+      history.replaceState(state, '', url.href);
+    } catch {
+      // Some embedded browsers restrict URL changes.
+      try { history.replaceState(state, ''); } catch { /* History disabled. */ }
+    }
+  }
+
   async function refresh(next) {
     if (busy) return;
     busy = true;
@@ -508,6 +521,7 @@
     $('loading-label').textContent = 'Loading '+next.view+'…';
     loading.hidden = false;
     try {
+      const {fingerprint: ignored, ...requested} = next;
       const result = await api('view',next);
       if (result.split && result.split !== next.split) {
         next = {...next,split:result.split};
@@ -531,6 +545,7 @@
         showContext(result,next);
       }
       showTests(result,next);
+      rememberSelection(requested);
       $('results').hidden = false;
       status('');
     } catch (e) { error(e); $('results').hidden = true; }
@@ -668,7 +683,10 @@
   gallery.forEach(card => { card.disabled = true; });
   $('apply').disabled = true;
   request('/api/e2e-analysis/options').then(options => {
-    const defaults = {Campaign:config.campaigns,Operator:config.operators,'NR Mode':config.modes,
+    const entry = history.state?.e2eSelection;
+    const saved = entry?.scope === config.scope && config.views.includes(entry?.requested?.view)
+      ? entry.requested : null;
+    const defaults = saved?.filters || {Campaign:config.campaigns,Operator:config.operators,'NR Mode':config.modes,
       Test_Name:[config.tests[0]],Test_Result:['Completed']};
     for (const [key,label] of Object.entries(config.dimensions)) {
       const primary = ['Campaign','Operator','city','Test_Name','NR Mode'].includes(key);
@@ -714,6 +732,14 @@
       $('population').dispatchEvent(new Event('change'));
       refresh(selection());
     };
-    refresh(selection());
+    if (saved) {
+      for (const key of ['start','end','sinr','search','order','population']) {
+        $(key).value = saved[key] ?? '';
+        if (key === 'population') $(key).dispatchEvent(new Event('change'));
+      }
+      choose(saved.view, saved);
+    } else {
+      refresh(selection());
+    }
   }).catch(e => { $('loading').hidden = true; error(e); });
 })();

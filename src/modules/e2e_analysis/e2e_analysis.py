@@ -763,7 +763,8 @@ def install_e2e_analysis_routes(core: Any) -> None:
             campaigns = resolved_campaigns(context['options'], campaigns, modes)
         selection = [sorted(campaigns), sorted(operators), test, sorted(modes)]
         if tab == 'performance':
-            context['performance'] = dict(dimensions=performance.DIMENSIONS, labels=performance.KPI,
+            scope = hashlib.sha256(f'{user.username}:{task_repository.db_path}'.encode()).hexdigest()
+            context['performance'] = dict(scope=scope, dimensions=performance.DIMENSIONS, labels=performance.KPI,
                                           presets=CAMPAIGN_PRESET_LABELS, preset_order=list(CAMPAIGN_PRESET_LABELS), groups=context['options']['groups'], cities=task_repository.list_main_cities(), colors=context['options']['colors'],
                                           campaigns=campaigns, operators=operators, modes=modes,
                                           views=list(performance.VIEWS), tests=performance.TESTS,
