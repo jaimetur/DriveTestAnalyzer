@@ -556,6 +556,7 @@
       const same = applied && next.page !== applied.page && next.filters === applied.filters;
       applied = {...next,fingerprint:result.fingerprint};
       showSelection(next);
+      showShortcuts(next.filters);
       if (!same) {
         $('charts').replaceChildren();
         const colors = seriesColors;
@@ -692,37 +693,44 @@
   function mainCities(values) {
     return values.filter(value => workspaceCities.has(cityKey(value)));
   }
-  $('city-drive').onclick = () => {
-    const choices = {city:mainCities(Array.from(filters.get('city').options, option => option.value)), G_Level_1:['Drive'], G_Level_2:['City']};
-    const selected = new Map();
-    for (const [field,values] of Object.entries(choices)) {
-      const wanted = values.map(v => v.toLowerCase());
-      const options = Array.from(filters.get(field)?.options || []);
-      const matches = options.filter(opt => wanted.includes(opt.value.toLowerCase()));
-      if (!matches.length) {
-        status('No matching '+config.dimensions[field]+' values. Check the workspace Main Cities and CDR geography.');
-        return;
-      }
-      selected.set(field,matches);
+  const shortcuts = new Map();
+  function configureShortcuts(options) {
+    const types = options.Type_of_Test || [];
+    const families = {streaming:/streaming/i, browsing:/brows(?:er|ing)/i, interactivity:/interactivity/i};
+    for (const button of document.querySelectorAll('#ep-form [data-test-family]')) {
+      const key = button.dataset.testFamily;
+      const pattern = families[key];
+      const matchingTypes = pattern ? types.filter(v => pattern.test(v)) : [];
+      const names = matchingTypes.length ? [] : options.Test_Name.filter(name =>
+        pattern ? pattern.test(name) : name.toLowerCase().split(/[^a-z0-9]+/).includes(key));
+      shortcuts.set(button, {Test_Name:names, Type_of_Test:matchingTypes});
+      button.disabled = !names.length && !matchingTypes.length;
+      button.title = button.disabled ? 'No matching tests in this workspace.' :
+        'Apply '+[...matchingTypes,...names].join(', ')+'. Keep geography and other filters.';
     }
-    for (const [field,matches] of selected) {
-      const select = filters.get(field);
-      for (const opt of select.options) opt.selected = matches.includes(opt);
-      select.dispatchEvent(new Event('change', {bubbles:true}));
+    const geography = {city:mainCities(options.city), G_Level_1:options.G_Level_1.filter(v => cityKey(v)==='drive'),
+      G_Level_2:options.G_Level_2.filter(v => cityKey(v)==='city')};
+    shortcuts.set($('city-drive'),geography);
+    $('city-drive').disabled = Object.values(geography).some(values => !values.length);
+    for (const [button,choices] of shortcuts) {
+      button.onclick = () => {
+        if (busy) return;
+        for (const [key,values] of Object.entries(choices)) {
+          const field = filters.get(key);
+          for (const option of field.options) option.selected = values.includes(option.value);
+          field.dispatchEvent(new Event('change', {bubbles:true}));
+        }
+        refresh(selection());
+      };
     }
-    refresh(selection());
-  };
-  $('http').onclick = () => {
-    const wanted = config.tests.map(value => value.toLowerCase());
-    const tests = filters.get('Test_Name');
-    if (!tests || !Array.from(tests.options).some(opt => wanted.includes(opt.value.toLowerCase()))) {
-      status('No quarterly HTTP tests available.');
-      return;
+  }
+  function showShortcuts(values) {
+    for (const [button,choices] of shortcuts) {
+      const active = !button.disabled && Object.entries(choices).every(([key,wanted]) =>
+        values[key]?.length === wanted.length && wanted.every(value => values[key].includes(value)));
+      button.setAttribute('aria-pressed',String(active));
     }
-    for (const opt of tests.options) opt.selected = wanted.includes(opt.value.toLowerCase());
-    tests.dispatchEvent(new Event('change', {bubbles:true}));
-    refresh(selection());
-  };
+  }
   $('form').onsubmit = e => {
     e.preventDefault();
     if (busy) return;
@@ -785,6 +793,7 @@
       filters.set(key,select);
     }
     setupCustomMultiSelects();
+    configureShortcuts(options);
     $('reset').onclick = () => {
       if (busy) return;
       for (const field of filters.values()) {

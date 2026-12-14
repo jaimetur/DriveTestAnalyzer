@@ -44,7 +44,7 @@
 .e2-shortcuts {flex-wrap:wrap;padding:.3rem 0 .75rem;border-bottom:1px solid #e8edf2}
 #e2e-analysis button:not(.multiselect-trigger,.multiselect-option) {border-radius:10px}
 #e2e-analysis .e2-shortcuts button {display:inline-flex;align-items:center;gap:.5rem;font-size:.86rem;padding:.7rem 1rem}
-#e2e-analysis #ep-http {background:#e8f4ff;color:#185895;border:0;box-shadow:none}
+#e2e-analysis [data-test-family] {background:#e8f4ff;color:#185895;border:0;box-shadow:none}
 #e2e-analysis #ep-city-drive {background:#e0f6ee;color:#08665d;border:0;box-shadow:none}
 #e2e-analysis #ep-apply {margin-left:auto;background:var(--indigo);color:white}
 #e2e-analysis #ep-apply {padding-inline:1.65rem}
@@ -278,3 +278,8 @@ html:has(.ep-zoom[open]) {overflow:hidden}
 #ep-settings {align-items:start}
 
 #ep-extra {align-items:end}
+
+#e2e-analysis [data-test-family][aria-pressed=true] {background:#155895; color:white}
+#e2e-analysis #ep-city-drive[aria-pressed=true] {background:#056655; color:white}
+#e2e-analysis .e2-shortcuts button[aria-pressed=true]::before {content:'✓'; font-weight:800}
+#e2e-analysis .e2-shortcuts button[disabled] {opacity:.55; cursor:not-allowed}

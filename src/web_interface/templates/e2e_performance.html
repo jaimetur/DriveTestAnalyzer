@@ -45,8 +45,10 @@
   </details>
   <div class="e2-shortcuts">
   <strong>Quick filters</strong>
-  <button type="button" class="secondary" id="ep-http" title="Apply {{ performance.tests | join(', ') }}. Keep other filters.">{{ icon('etna-kpis') }} Quarterly HTTP tests</button>
-  <button type="button" class="secondary" id="ep-city-drive" title="Apply workspace Main Cities, Environment = Drive and Area type = City. Keep other filters.">{{ icon('city') }} Main Cities · City Drive</button>
+  {% for key, title in [('http','HTTP Tests'), ('https','HTTPS Tests'), ('udp','UDP Tests'), ('streaming','Streaming'), ('browsing','Browsing'), ('interactivity','Interactivity')] %}
+  <button type="button" class="secondary" data-test-family="{{ key }}" id="ep-{{ key }}" aria-pressed="false">{{ title }}</button>
+  {% endfor %}
+  <button type="button" class="secondary" id="ep-city-drive" aria-pressed="false" title="Apply workspace Main Cities, Environment = Drive and Area type = City. Keep other filters.">{{ icon('city') }} Main Cities · City Drive</button>
   <button id="ep-apply" disabled>Apply filters</button>
   </div>
   </div>

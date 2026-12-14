@@ -27,7 +27,7 @@ DIMENSIONS = {
     'Campaign': 'Campaign', 'Operator': 'Operator', 'NR Mode': 'NR mode', 'region': 'Region', 'city': 'City',
     'G_Level_1': 'Environment (G Level 1)', 'G_Level_2': 'Area type (G Level 2)',
     'G_Level_3': 'Area class (G Level 3)', 'G_Level_4': 'Location (G Level 4)',
-    'Cluster': 'Cluster', 'Map_Area': 'Map area', 'Test_Name': 'Test', 'Direction': 'Direction',
+    'Cluster': 'Cluster', 'Map_Area': 'Map area', 'Test_Name': 'Test', 'Type_of_Test': 'Test type', 'Direction': 'Direction',
     'Thread_Info': 'Threads', 'Test_Result': 'Result', 'RAT': 'RAT', 'Vendor': 'RAN vendor',
     'Serving_Network': 'Serving network', 'Serving_Host_Network': 'Host network',
     'Serving_eMOCN_Scenario': 'MOCN', 'TMA_PCG_ME': 'PCG', 'TMA_SMF_PGW_IP': 'PGW IP',
