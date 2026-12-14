@@ -123,6 +123,9 @@
     add(title, 'small', caption);
   }
 
+  // The Designer rank determines emphasis, independent of the SVG viewport size.
+  const curveWidth = series => [1.8, 1, 1.35, 1.7, 2.2][series.width || 0];
+
   function renderChart(chart, colors, sharedPoints = null, parent = $('charts')) {
     const scatter = chart.keys.length === 2;
     const label = [...chart.keys].reverse().map(k => config.labels[k]).join(' vs ');
@@ -223,7 +226,8 @@
           else path.push((path.length ? 'L' : 'M')+px+','+py);
         }
         shape('path',{d:path.join(' '),fill:'none',stroke:color,opacity:scatter ? .6 : 1,
-          'stroke-width':scatter ? 5 : (s.width || 2.3),'stroke-linecap':'round'});
+          'stroke-width':scatter ? 5 : curveWidth(s),'stroke-linecap':'round',
+          'vector-effect':scatter ? 'none' : 'non-scaling-stroke'});
       }
       const marker = shape('circle',{r:5,fill:'none',stroke:'white','pointer-events':'none',visibility:'hidden'});
       function closest(e) {
@@ -255,7 +259,7 @@
     }
     for (const s of chart.series) {
       const toggle = add(legend,'button',s.label + ' · ' + fmt(s.n));
-      toggle.style.borderBottom = (s.width || 4)+'px solid ' + colors.get(s.label);
+      toggle.style.borderBottom = (scatter ? 4 : curveWidth(s))+'px solid ' + colors.get(s.label);
       toggle.setAttribute('aria-pressed','true');
       toggle.onclick = () => {
         if (hidden.has(s.label)) hidden.delete(s.label); else hidden.add(s.label);
