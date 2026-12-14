@@ -500,8 +500,13 @@
     busy = true;
     gallery.forEach(card => { card.disabled = true; });
     $('apply').disabled = true;
-    $('results').inert = true;
-    status(next.view === explorer ? 'Loading tests…' : 'Loading available charts…');
+    $('results').hidden = true;
+    $('results').setAttribute('aria-busy','true');
+    status('');
+    const loading = $('loading');
+    loading.style.setProperty('--tone',gallery.find(el => el.dataset.view === next.view).style.getPropertyValue('--tone'));
+    $('loading-label').textContent = 'Loading '+next.view+'…';
+    loading.hidden = false;
     try {
       const result = await api('view',next);
       if (result.split && result.split !== next.split) {
@@ -510,7 +515,6 @@
       const same = applied && next.page !== applied.page && next.filters === applied.filters;
       applied = {...next,fingerprint:result.fingerprint};
       showSelection(next);
-      $('results').hidden = false;
       if (!same) {
         $('charts').replaceChildren();
         const colors = seriesColors;
@@ -527,12 +531,14 @@
         showContext(result,next);
       }
       showTests(result,next);
+      $('results').hidden = false;
       status('');
     } catch (e) { error(e); $('results').hidden = true; }
     finally {
       busy = false;
       $('apply').disabled = false;
-      $('results').inert = false;
+      loading.hidden = true;
+      $('results').setAttribute('aria-busy','false');
       gallery.forEach(card => { card.disabled = false; });
     }
   }
@@ -659,6 +665,8 @@
   $('form').onchange = () => {
     if (applied) status('Filters changed. Apply to update charts and exports.');
   };
+  gallery.forEach(card => { card.disabled = true; });
+  $('apply').disabled = true;
   request('/api/e2e-analysis/options').then(options => {
     const defaults = {Campaign:config.campaigns,Operator:config.operators,'NR Mode':config.modes,
       Test_Name:[config.tests[0]],Test_Result:['Completed']};
@@ -707,5 +715,5 @@
       refresh(selection());
     };
     refresh(selection());
-  }).catch(error);
+  }).catch(e => { $('loading').hidden = true; error(e); });
 })();
