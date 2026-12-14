@@ -631,6 +631,15 @@
   .scoring-core-nodes-alerts li { margin: .15rem 0; font-size: .86rem; }
   .scoring-core-nodes-table tr.is-flagged td, .scoring-core-nodes-kpis tr.is-flagged td,
   .scoring-core-nodes-signalling tr.is-flagged td { background: rgba(232, 65, 79, .1); color: #8c1a24; font-weight: 700; }
+  .scoring-node-value { display: inline-grid; gap: .16rem; font-variant-numeric: tabular-nums; }
+  .scoring-node-value small { font-size: .7rem; font-weight: 500; }
+  .scoring-node-scale { display: inline-flex; gap: .55rem; align-items: center; cursor: pointer; font-size: .85rem; font-weight: 650; }
+  .scoring-node-scale input[type="checkbox"] { appearance: none; flex: none; cursor: pointer; margin: 0; padding: 2px;
+    box-sizing: border-box; width: 2.45rem; height: 1.4rem; border-radius: 2rem; background: #64748b; border: 0; }
+  .scoring-node-scale input::before { content: ''; display: block; border-radius: 50%; width: calc(1.4rem - 4px); height: 100%; background: white; }
+  .scoring-node-scale input:checked { background: #087c72; }
+  .scoring-node-scale input:checked::before { transform: translateX(1.05rem); }
+  .scoring-node-scale input:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
   .scoring-core-nodes-table td:first-child strong { white-space: nowrap; }
   /* (All the KPIs the node measured: the figures of its heading.) */
   .scoring-core-nodes-kpis tr.is-total td { border-top: 2px solid rgba(16, 49, 74, .25); font-weight: 700; }

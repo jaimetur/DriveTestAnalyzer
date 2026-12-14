@@ -10335,6 +10335,29 @@
     });
   }
 
+  let scaleCoreNodes = false;
+
+  function displayedNode(raw, target) {
+    // Separate denominators: a peer may lack a measured KPI or environment.
+    const factor = maximum => target && maximum > 0 ? target / maximum : 1;
+    const own = factor(raw.raw_max ?? raw.max_points);
+    const ref = factor(raw.reference_max);
+    const operator = factor(raw.operator_max);
+    const multiply = (value, by) => value == null ? null : value * by;
+    const convert = entry => ({
+      ...entry, points: multiply(entry.raw_points ?? entry.points, own), max_points: multiply(entry.raw_max ?? entry.max_points, own),
+      lost: entry.points == null ? entry.lost : ((entry.raw_max ?? entry.max_points) - (entry.raw_points ?? entry.points)) * own,
+      gap: multiply(entry.raw_gap ?? entry.gap, ref), gap_operator: multiply(entry.raw_gap_operator ?? entry.gap_operator, operator),
+      reference_max: multiply(entry.reference_max, ref), operator_max: multiply(entry.operator_max, operator),
+    });
+    return {...convert(raw), raw,
+      gap: raw.reference_max ? (raw.node_vs_reference - raw.reference_points) * ref : raw.gap,
+      gap_operator: raw.operator_max ? (raw.node_vs_operator - raw.operator_points) * operator : raw.gap_operator,
+      kpis: (raw.kpis || []).map(convert),
+      reference_points: multiply(raw.reference_points, ref), node_vs_reference: multiply(raw.node_vs_reference, ref),
+      operator_points: multiply(raw.operator_points, operator), node_vs_operator: multiply(raw.node_vs_operator, operator)};
+  }
+
   function renderCoreNodes(pane, payload, environment, refreshed = false) {
     const section = payload?.core_nodes;
     const items = Array.isArray(section?.items) ? section.items : [];
@@ -10373,6 +10396,45 @@
       return;
     }
     const reference = item.reference_is_operator ? `${item.operator} as a whole` : item.reference;
+    const maximum = Number(item.methodology_max);
+    const target = scaleCoreNodes && maximum > 0 ? maximum : null;
+    const pts = value => value == null ? '—' : insightNumber(value, 2);
+    if (maximum > 0) {
+      const label = document.createElement('label');
+      label.className = 'scoring-node-scale';
+      const toggle = document.createElement('input');
+      toggle.type = 'checkbox';
+      toggle.setAttribute('role', 'switch');
+      toggle.checked = Boolean(target);
+      label.append(toggle, `Scale to methodology maximum (${insightNumber(maximum)} pts)`);
+      card.append(label, insightParagraph('scoring-insight-note',
+        item.source === 'PCG' ? 'PCG uses data KPIs only. Voice and Speech are excluded. ' : '',
+        target ? 'Scaled equivalent. Each GAP uses its shared maximum. Percentages, sample counts and loss shares stay unchanged.'
+          : 'Measured points. Each GAP compares only shared KPIs and environments. Points lost are measured against the node maximum.'));
+      toggle.addEventListener('change', () => {
+        scaleCoreNodes = toggle.checked;
+        const id = currentResultsSavedScoringId || selectedSavedScoringId;
+        if (id) {
+          const query = new URLSearchParams({scaled: String(scaleCoreNodes), source: item.source,
+            campaign: item.campaign, environment: environmentKey});
+          requestJson(`${savedScoringsUrl}/${encodeURIComponent(id)}/core-nodes/scale?${query}`, {method: 'POST'})
+            .catch(error => console.warn('Could not log core node scale', error));
+        }
+        const previous = new Map([...card.querySelectorAll('.scoring-core-node')].map(box =>
+          [box.dataset.node, {open: box.open, selects: [...box.querySelectorAll('select')].map(el => el.value)}]));
+        pane.replaceChildren();
+        renderCoreNodes(pane, payload, environment, refreshed);
+        for (const box of pane.querySelectorAll('.scoring-core-node')) {
+          const state = previous.get(box.dataset.node);
+          if (!state) continue;
+          box.open = state.open;
+          const selects = box.querySelectorAll('select');
+          selects.forEach((el, i) => { el.value = state.selects[i]; });
+          selects[0]?.dispatchEvent(new Event('change'));
+        }
+        pane.querySelector('.scoring-node-scale input')?.focus({preventScroll: true});
+      });
+    }
     const sourceLabel = insightStrong(CORE_NODE_SOURCES[item.source]);
     sourceLabel.title = coreNodeTips[item.source];
     card.append(insightParagraph('scoring-insight-note',
@@ -10391,7 +10453,7 @@
       }
     }
     const order = sortSelect.value;
-    const rows = [...view.nodes].sort((a, b) => (a.node === 'Not identified') - (b.node === 'Not identified') || (
+    const rows = view.nodes.map(row => displayedNode(row, target)).sort((a, b) => (a.node === 'Not identified') - (b.node === 'Not identified') || (
       order === 'score' ? a.score - b.score : order === 'lost' ? (b.lost_share ?? -1) - (a.lost_share ?? -1)
         : order === 'tests' ? b.tests - a.tests : (a.gap ?? a.score) - (b.gap ?? b.score)));
     // The nodes with a problem, at a glance.
@@ -10412,14 +10474,26 @@
     const gapScale = Math.max(...rows.map(row => Math.abs(row.gap ?? 0)), 1);
     const operatorScale = Math.max(...rows.map(row => Math.abs(row.gap_operator ?? 0)), 1);
     const percent = value => (value === null || value === undefined ? '—' : `${insightNumber(value, 1)}%`);
+    function nodeValue(content, caption) {
+      const value = document.createElement('span');
+      value.className = 'scoring-node-value';
+      value.append(content);
+      if (caption) {
+        const small = document.createElement('small');
+        small.textContent = caption;
+        value.append(small);
+      }
+      return value;
+    }
+    const basis = value => value == null ? '' : `Max ${pts(value)} pts`;
     const table = insightTable(
       ['Node', 'Tests', 'Share of tests', 'Own scoring', `GAP to ${item.reference_is_operator ? 'the operator' : item.reference}`,
         `Against ${item.operator}`, 'Share of points lost', 'Flags'],
       rows.map(row => [
         insightStrong(row.node), insightNumber(row.tests), percent(row.share),
-        {text: `${insightNumber(row.score, 1)}%`, className: 'scoring-insight-number'},
-        row.gap === null || row.gap === undefined ? '—' : divergingBar(row.gap, gapScale),
-        row.gap_operator === null || row.gap_operator === undefined ? '—' : divergingBar(row.gap_operator, operatorScale),
+        nodeValue(percent(row.score), `${pts(row.points)} / ${pts(row.max_points)} pts`),
+        row.gap === null || row.gap === undefined ? '—' : nodeValue(divergingBar(row.gap, gapScale), basis(row.reference_max)),
+        row.gap_operator === null || row.gap_operator === undefined ? '—' : nodeValue(divergingBar(row.gap_operator, operatorScale), basis(row.operator_max)),
         {text: percent(row.lost_share), className: `scoring-insight-number${row.lost_share !== null && row.share !== null
           && row.lost_share - row.share >= 3 ? ' is-loss' : ''}`},
         row.flags?.length ? insightStrong(`⚠ ${row.flags.length}`) : '']),
@@ -10434,14 +10508,31 @@
     for (const row of rows) {
       const box = document.createElement('details');
       box.className = `scoring-core-node${row.flags?.length ? ' is-flagged' : ''}`;
+      box.dataset.node = row.node;
       box.open = Boolean(row.flags?.length);
       const summary = document.createElement('summary');
       summary.append(insightStrong(row.node), ` · own scoring ${insightNumber(row.score, 1)}% · GAP ${signedPoints(row.gap)} pts · where it loses points`);
       box.append(summary);
+      box.append(insightParagraph('scoring-insight-note', insightStrong(`${pts(row.points)} / ${pts(row.max_points)} pts`),
+        ` · Points lost: ${pts(row.max_points)} − ${pts(row.points)} = ${pts(row.lost)} pts`,
+        target ? ` · Original: ${pts(row.raw.points)} / ${pts(row.raw.max_points)} pts` : ''));
+      for (const [peer, own, other, max, gap, original] of [
+        [reference, row.node_vs_reference, row.reference_points, row.reference_max, row.gap, row.raw.reference_max],
+        ...(!item.reference_is_operator ? [[item.operator, row.node_vs_operator, row.operator_points, row.operator_max,
+          row.gap_operator, row.raw.operator_max]] : []),
+      ]) {
+        if (max > 0) box.append(insightParagraph('scoring-insight-note', insightStrong(`GAP to ${peer} · `),
+          `${pts(own)} − ${pts(other)} = ${signedPoints(gap, 2)} pts · Max ${pts(max)} pts`,
+          target ? ` (original ${pts(original)} pts)` : ''));
+      }
       // The KPIs furthest below the operator, then all the KPIs the node measured: the score, points lost and GAP of the
       // node, those of its heading (each node is scored on the KPIs it measured, ticket #244).
-      const gapCell = value => (value === null || value === undefined ? '—'
-        : {text: signedPoints(value), className: `scoring-insight-number ${toneClass(value)}`});
+      const gapCell = (value, max, ownMax) => {
+        if (value == null) return '—';
+        const text = signedPoints(value);
+        return {text: max && Math.abs(max - ownMax) > .005 ? `${text} (max ${pts(max)})` : text,
+          className: `scoring-insight-number ${toneClass(value)}`};
+      };
       const kpis = row.kpis || [];
       const controls = document.createElement('div');
       controls.className = 'scoring-loss-controls';
@@ -10464,18 +10555,21 @@
       const sort = choice('Order by', [...orderOptions, ['lost', 'Points lost'], ['samples', 'Samples']]);
       function drawKpis() {
         const selected = nodeKpiRows(kpis, limit.value, sort.value);
-        const headers = ['KPI', 'Samples', 'Own scoring', item.operator, reference, 'Points lost', `GAP to ${reference} (pts)`];
-        const values = selected.map(kpi => [{text: kpi.kpi, kpiType: null}, insightNumber(kpi.samples), percent(kpi.score),
-          percent(kpi.operator_score), percent(kpi.reference_score), insightNumber(kpi.lost, 1), gapCell(kpi.gap)]);
+        const headers = ['KPI', 'Samples', 'Max pts', 'Own scoring', item.operator, reference, 'Points lost', `GAP to ${reference} (pts)`];
+        const values = selected.map(kpi => [{text: kpi.kpi, kpiType: null}, insightNumber(kpi.samples), pts(kpi.max_points), percent(kpi.score),
+          percent(kpi.operator_score), percent(kpi.reference_score), insightNumber(kpi.lost, 1), gapCell(kpi.gap, kpi.reference_max, kpi.max_points)]);
         const classes = selected.map(kpi => kpi.flagged ? 'is-flagged' : '');
         if (row.kpis_measured) {
-          values.push([`All its ${row.kpis_measured} KPIs`, '', percent(row.score), percent(row.operator_score),
-            percent(row.reference_score), insightNumber(row.lost, 1), gapCell(row.gap)]);
+          values.push([`All its ${row.kpis_measured} KPIs`, '', pts(row.max_points), percent(row.score), percent(row.operator_score),
+            percent(row.reference_score), insightNumber(row.lost, 1), gapCell(row.gap, row.reference_max, row.max_points)]);
           classes.push('is-total');
         }
         if (!item.reference_is_operator && kpis.some(kpi => 'gap_operator' in kpi)) {
           headers.push(`GAP to ${item.operator} (pts)`);
-          values.forEach((cells, index) => cells.push(gapCell((selected[index] || row).gap_operator)));
+          values.forEach((cells, index) => {
+            const entry = selected[index] || row;
+            cells.push(gapCell(entry.gap_operator, entry.operator_max, entry.max_points));
+          });
         }
         const table = insightTable(headers, values, {className: 'scoring-core-nodes-kpis', rowClasses: classes});
         for (const tr of table.tBodies[0].rows) {

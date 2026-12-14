@@ -613,7 +613,7 @@ def add_core_node_slides(presentation, section: dict[str, Any] | None, environme
             summary = f"{shown}/{len(item['node_tests'])} nodes · min {item['min_tests']} tests" + (f" · {summary}" if summary else '')
         slide = new_slide(presentation, f'GAP by core node — {label} of {operator} vs {reference}',
                           ' · '.join(part for part in (subtitle, item['campaign'], summary) if part))
-        headers = ['Node', 'Tests', 'Share of tests', 'Own scoring', f'GAP to {reference} (pts)', f'Against {operator} (pts)',
+        headers = ['Node', 'Tests', 'Share of tests', 'Score / max', f'GAP to {reference} (pts)', f'Against {operator} (pts)',
                    'Share of points lost']
         flagged = [row for row in rows if row.get('flags')]
         table_height = 3.4 if flagged else 5.6
@@ -631,7 +631,10 @@ def add_core_node_slides(presentation, section: dict[str, Any] | None, environme
             _cell(table.cell(index, 0), row['node'], size=size, bold=True, fill=fill)
             _cell(table.cell(index, 1), f"{row['tests']:,}", size=size, fill=fill, align=PP_ALIGN.RIGHT)
             _cell(table.cell(index, 2), percent(row.get('share')), size=size, fill=fill, align=PP_ALIGN.RIGHT)
-            _cell(table.cell(index, 3), percent(row.get('score')), size=size, fill=fill, align=PP_ALIGN.RIGHT)
+            score = percent(row.get('score'))
+            if row.get('max_points'):
+                score += f" / {row['max_points']:g} pts"
+            _cell(table.cell(index, 3), score, size=size, fill=fill, align=PP_ALIGN.RIGHT)
             for column, value, top in ((4, row.get('gap'), scale), (5, row.get('gap_operator'), whole)):
                 _cell(table.cell(index, column), _signed(value), size=size, fill=_blend(LOSS_COLOR if (value or 0) < 0 else GAIN_COLOR,
                                                                                          min(1, abs(value or 0) / top) * .5) if value is not None else fill,
@@ -651,8 +654,11 @@ def add_core_node_slides(presentation, section: dict[str, Any] | None, environme
               .45, CONTENT_BOTTOM - .25, 12.4, .25, size=8, color=MUTED)
         # Where each flagged node loses points.
         for row in flagged[:max_detail]:
+            basis = (f"Measured {row['points']:g} / {row['max_points']:g} pts" if row.get('max_points') else '')
+            if row.get('reference_max'):
+                basis += f" · vs {reference} out of {row['reference_max']:g} pts"
             slide = new_slide(presentation, f"Where {row['node']} loses points — {label} of {operator}",
-                              ' · '.join(part for part in (subtitle, item['campaign']) if part))
+                              ' · '.join(part for part in (subtitle, item['campaign'], basis) if part))
             kpis = (row.get('kpis') or [])[:KPIS_LISTED]
             # Then all the KPIs the node measured: the figures of the node (ticket #244).
             total = [f"All its {row['kpis_measured']} KPIs", '',

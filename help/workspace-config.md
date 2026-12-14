@@ -363,7 +363,7 @@ Configuration editors can save, replace and delete lists. To duplicate one, chan
 
 Campaign browsing filters and folded CDR groups only change the selector view. Exported results follow the campaigns and NR mode selected for the calculation.
 
-The **GAP by core node** export includes PCG identification coverage for Data tests and the number of excluded Voice and Speech records. Rankings include the visible and identified node counts and minimum tests. PowerPoint details keep the ten worst KPIs and the full total regardless of the interactive sorting.
+The **GAP by core node** export includes PCG identification coverage for Data tests and the number of excluded Voice and Speech records. Rankings include the visible and identified node counts, minimum tests and measured point maxima. The interactive methodology scale does not change the exported points. PowerPoint details keep the ten worst KPIs and the full total regardless of the interactive sorting.
 
 The **Scoring Export Panels** panel, after Node Lists, lists every panel of the Scoring & GAP Analysis results that the PowerPoint and Word documents can include, in a card per results tab (Summary, Scoring Charts, Scoring Tables, Country Areas, Scoring Trends, GAP Analysis, Points Lost, [NNS Break-down](scoring-gap-analysis.md#nns-break-down) (its ranks per operator, for a Saved Scoring with it), [GAP by Core Node](scoring-gap-analysis.md#gap-by-core-node) (for a Saved Scoring with it switched on; it was a panel of GAP Analysis, and its setting is kept) and [Methodology Impact](scoring-gap-analysis.md#methodology-impact), whose panels are those of the documents of its own tab), with the colour and icon of the tab, in page order. For each panel:
 

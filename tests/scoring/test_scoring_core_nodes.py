@@ -57,6 +57,9 @@ def test_each_node_is_scored_apart_against_the_reference_and_a_problem_is_flagge
     # Scored on the KPIs it measured (those listed are the furthest below the operator among them): its score and points
     # lost are those of its KPIs, none lost for a KPI without a sample.
     assert worst['kpis_measured'] == len(worst['kpis']) > core_nodes.KPIS_LISTED
+    assert pcg['methodology_max'] == kwargs['configuration']['scope']['total_max_points']
+    assert worst['max_points'] == pytest.approx(sum(kpi['max_points'] for kpi in worst['kpis']), abs=.01)
+    assert worst['gap'] == pytest.approx(worst['node_vs_reference'] - worst['reference_points'], abs=.01)
     assert set(pcg['node_tests']) == set(NODES)
     assert sum(kpi['gap_operator'] for kpi in worst['kpis'] if kpi['gap_operator'] is not None) == pytest.approx(
         worst['gap_operator'], abs=.01 * len(worst['kpis']))
@@ -116,6 +119,8 @@ def test_a_saved_scoring_of_cdrs_with_nodes_has_its_gap_by_core_node(client, tmp
     section = result['result'][core_nodes.KEY]
     url = f"/api/scoring/saved-scorings/{saved['id']}/core-nodes"
     assert client.get(url).json() == {'state': 'fresh'}
+    assert client.post(url + '/scale?source=PCG&campaign=Q4&environment=Combined&scaled=true').status_code == 200
+    assert any(event['action'] == 'scoring_core_nodes_scale' for event in repository.list_logs())
     assert client.get(url + '?poll=true&include_section=true').json() == {'state': 'fresh', 'core_nodes': section}
     assert section['reference'] == 'EE' and {item['source'] for item in section['items']} >= {'PCG', 'AMF'}
     assert section['items'][0]['environments']['Combined']['nodes'][0]['node'] in {'cPCGGL01', 'cPCCGL01-MM'}
@@ -470,6 +475,7 @@ def test_combined_node_gaps_pair_each_kpi_with_the_same_environments_and_weights
     totals = [*rows, dict(rows[-1], environment='Combined')]
     item = core_nodes.summarize({'scoring': rows, 'totals': totals}, {}, core_nodes.SOURCES[0], 'VF', 'EE', 'Q4', ['N'])
     combined = item['environments']['Combined']['nodes'][0]
+    assert combined['reference_max'] == combined['operator_max'] == 49
     assert combined['gap'] == 1.5 and combined['gap_operator'] == 2
     assert {k['code']: k['gap'] for k in combined['kpis']} == {'K26': 0, 'K20': 1.5}
     assert combined['gap'] == item['environments']['City']['nodes'][0]['gap']

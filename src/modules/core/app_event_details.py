@@ -716,6 +716,9 @@ _DESCRIBERS: dict[str, Callable[[Any], str]] = {
         f"Points Lost Map of Saved Scoring {details.get('saved_scoring_id')} queued "
         f"{'as it was opened' if details.get('opened') else 'once every Favourite Scoring had its scores'} (it waited for "
         "the other Favourite Scorings)."),
+    'scoring_core_nodes_scale': lambda details: _sentence('GAP by Core Node', [
+        f"Saved Scoring #{details.get('saved_scoring_id')}", details.get('source'), details.get('campaign'),
+        details.get('environment'), 'methodology scale' if details.get('scaled') else 'measured points']),
     'scoring_core_nodes_requested': lambda details: (
         f"GAP by core node of Saved Scoring {details.get('saved_scoring_id')} "
         f"{'queued on its own (its step switched on and not calculated yet' if details.get('automatic') else 'asked to be calculated again ('}"

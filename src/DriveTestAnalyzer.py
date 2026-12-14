@@ -25221,6 +25221,16 @@ def saved_scoring_core_nodes_state(filter_id: int, user: SessionUser = Depends(c
     return JSONResponse(state)
 
 
+@app.post('/api/scoring/saved-scorings/{filter_id}/core-nodes/scale')
+def log_core_node_scale(filter_id: int, scaled: bool, source: str, campaign: str, environment: str,
+                        user: SessionUser = Depends(current_user)) -> dict[str, bool]:
+    '''Record the display choice without changing the saved result or its methodology.'''
+    scoring_repository(user).try_add_log(user.username, 'scoring_core_nodes_scale', json.dumps({
+        'saved_scoring_id': filter_id, 'scaled': scaled, 'source': source[:12],
+        'campaign': campaign[:160], 'environment': environment[:100]}, ensure_ascii=False))
+    return {'ok': True}
+
+
 @app.post('/api/scoring/saved-scorings/{filter_id}/core-nodes')
 def calculate_saved_scoring_core_nodes(filter_id: int, user: SessionUser = Depends(current_user)) -> JSONResponse:
     """Calculate again, in the background, the GAP by core node of a Saved Scoring alone (its scores stay as they are)."""

@@ -30,7 +30,7 @@ from src.modules.scoring.scoring import SPREAD_VALUE
 
 KEY = 'core_nodes'
 # 2: each node scored on the KPIs it measured (ticket #244); a result of another version is calculated again.
-VERSION = 5
+VERSION = 6
 PCG_REASON = 'TMA_PCG_Unmatched_Reason'
 # The sources of TMA whose node splits the tests: key, CDR field and label.
 SOURCES = (
@@ -405,6 +405,10 @@ def _kpis(mine: dict, whole: dict, theirs: dict, operator: str, node: str,
         row = {'code': code, 'kpi': entry['kpi'], 'category': entry['category'], 'samples': entry['samples'],
                'score': round(score, 1), 'operator_score': round(operator_score, 1) if operator_score is not None else None,
                'reference_score': round(reference_score, 1) if reference_score is not None else None,
+               'max_points': entry['max'], 'points': entry['points'],
+               'reference_max': reference_entry.get('max'), 'operator_max': operator_entry.get('max'),
+               'raw_gap': reference_entry['own'] - reference_entry['points'] if reference_entry else None,
+               'raw_gap_operator': operator_entry['own'] - operator_entry['points'] if operator_entry else None,
                'lost': round(entry['max'] - entry['points'], 2),
                'gap_operator': round(operator_entry['own'] - operator_entry['points'], 2) if operator_entry else None,
                'gap': round(reference_entry['own'] - reference_entry['points'], 2) if reference_entry.get('max') else None}
@@ -455,11 +459,12 @@ def _pcg_coverage(frames, operator, campaign, environments):
             for name, counts in totals.items()}
 
 
-def _node_inventory(source, operator, campaign, sizes, settings):
+def _node_inventory(source, operator, campaign, sizes, settings, configuration):
     """Keep campaign counts even if no node passes the minimum or has a score in this environment."""
     key, field, label = source
     return {'campaign': campaign, 'source': key, 'label': label, 'field': field, 'operator': operator,
             'min_tests': int(settings['min_tests']), 'environments': {}, 'weeks': [],
+            'methodology_max': (configuration or {}).get('scope', {}).get('total_max_points'),
             'node_tests': {name: int(count) for name, count in sorted(sizes.items()) if name != NOT_IDENTIFIED}}
 
 
@@ -526,6 +531,12 @@ def summarize(result: dict[str, Any], frames: dict[str, pd.DataFrame], source: t
             rows.append({
                 'node': node, 'tests': node_tests, 'share': round(100 * node_tests / whole_tests, 1) if whole_tests else None,
                 'score': round(score, 2), 'points': round(points, 2), 'max_points': round(maximum, 2),
+                'raw_points': points, 'raw_max': maximum,
+                'reference_max': reference_maximum or None, 'operator_max': whole_maximum or None,
+                'reference_points': reference_points if reference_maximum else None,
+                'operator_points': whole_points if whole_maximum else None,
+                'node_vs_reference': node_vs_reference if reference_maximum else None,
+                'node_vs_operator': node_vs_whole if whole_maximum else None,
                 'operator_score': round(whole_score, 2) if whole_score is not None else None,
                 'gap_operator': round(node_vs_whole - whole_points, 2) if whole_maximum else None,
                 'reference_score': round(100 * reference_points / reference_maximum, 2) if reference_maximum else None,
@@ -607,7 +618,7 @@ def _build(frames: dict[str, pd.DataFrame], calculate: Callable[..., dict[str, A
                 progress(index, f'GAP by core node: {label} of {operator} in {campaign}')
                 scored, nodes, sizes = node_frames(frames, field, operator, [campaign], reference, spread,
                                                     int(settings['min_tests']))
-                inventory = _node_inventory(source, mapped(operator), campaign, sizes, settings)
+                inventory = _node_inventory(source, mapped(operator), campaign, sizes, settings, kwargs.get('configuration'))
                 if not scored or not nodes:
                     items.append(inventory)
                     continue
@@ -691,7 +702,7 @@ def build_grouped(repository: Any, frames: dict[str, pd.DataFrame], kwargs: dict
                                    if count >= int(settings['min_tests']) and node != NOT_IDENTIFIED)
                     if sizes.get(NOT_IDENTIFIED, 0) >= int(settings['min_tests']):
                         nodes.append(NOT_IDENTIFIED)
-                    inventory = _node_inventory(source, mapped(operator), campaign, sizes, settings)
+                    inventory = _node_inventory(source, mapped(operator), campaign, sizes, settings, configuration)
                     if not nodes:
                         items.append(inventory)
                         continue
