@@ -1,0 +1,13 @@
+{% set names = {'PCG': 'PCG / User Plane', 'AMF': 'AMF / Mobility', 'SMF': 'SMF / Session Management'} %}
+{% set tips = {
+  'PCG': 'Packet Core Gateway carries user traffic. 4G: PGW-U and SGW-U (user plane). 5G: UPF (User Plane Function).',
+  'AMF': 'Network access and mobility. 4G: MME (Mobility Management Entity). 5G: AMF (Access and Mobility Management Function).',
+  'SMF': 'Data session management. 4G: PGW-C and SGW-C (gateway control plane). 5G: SMF (Session Management Function).'
+} %}
+{% macro label(source) -%}
+  {%- if source in names -%}
+    <span title="{{ tips[source] }}" aria-description="{{ tips[source] }}">{{ names[source] }}</span>
+  {%- else -%}
+    {{ source }}
+  {%- endif -%}
+{%- endmacro %}

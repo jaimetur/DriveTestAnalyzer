@@ -327,7 +327,9 @@ def test_e2e_analysis_shows_the_sources_of_tma(client, tmp_path):
     client.post('/login', data={'username': 'super', 'password': 'super123'})
     page = client.get('/e2e-analysis?tab=tma-logs&test=0xAA01')
     assert page.status_code == 200
-    for text in ('PCG / UPF, PGW-U, SGW-U', 'AMF / MME', 'SMF / PGW-C', 'CDR Tests With TMA By Source', 'Mobility During The Tests', 'Sessions During The Tests',
+    for tip in ('4G: PGW-U and SGW-U', '5G: UPF', '4G: MME', '5G: AMF', '4G: PGW-C and SGW-C', '5G: SMF'):
+        assert tip in page.text
+    for text in ('PCG / User Plane', 'AMF / Mobility', 'SMF / Session Management', 'CDR Tests With TMA By Source', 'Mobility During The Tests', 'Sessions During The Tests',
                  'Every Event Of The SIM Of A Test', 'Diameter Routing Of The Core', 'PCRF01'):
         assert text in page.text
     preview = client.get(f'/workspace/preview/{tma_logs.ready_datasets(core.repository)[0]["id"]}?source_sheet=AMF')

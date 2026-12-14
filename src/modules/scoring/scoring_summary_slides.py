@@ -581,7 +581,7 @@ def add_gap_parts_slides(presentation, items: list[dict[str, Any]], *, subtitle:
 
 
 # ---- GAP by core node -------------------------------------------------------------------------------------------------
-CORE_NODE_LABELS = {'PCG': 'PCG / UPF, PGW-U, SGW-U', 'AMF': 'AMF / MME', 'SMF': 'SMF / PGW-C'}
+CORE_NODE_LABELS = {'PCG': 'PCG / User Plane', 'AMF': 'AMF / Mobility', 'SMF': 'SMF / Session Management'}
 FLAG_FILL = '#FCE4E6'
 
 

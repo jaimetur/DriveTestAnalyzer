@@ -68,7 +68,7 @@ EXPORT_PANELS: tuple[tuple[str, str, tuple[tuple[str, str, str], ...]], ...] = (
     # The GAP by Core Node tab (an optional step, ticket #241), exported when the Saved Scoring has it on (it was a panel of
     # GAP Analysis: see LEGACY_PANELS).
     ('core_nodes', 'GAP by Core Node', (
-        ('nodes', 'GAP by core node (PCG / UPF, PGW-U, SGW-U with data coverage, AMF / MME, SMF / PGW-C) · Saved results with step 7 and TMA Logs', FOCUS_OPERATORS),)),
+        ('nodes', 'GAP by core node (PCG / User Plane with data coverage, AMF / Mobility, SMF / Session Management) · Saved results with step 7 and TMA Logs', FOCUS_OPERATORS),)),
     # The documents of the Methodology Impact tab (see scoring_impact_exports).
     ('impact', 'Methodology Impact', (
         ('changes', 'What changed in the methodology', ALL_OPERATORS),

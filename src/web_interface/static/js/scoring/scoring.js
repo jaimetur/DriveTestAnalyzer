@@ -10098,10 +10098,12 @@
   }
 
   // ---- GAP by core node ---------------------------------------------------------------------------------------------
-  // The tests of the operator of the core network of TMA (Vodafone) scored apart by the PCG / UPF, PGW-U, SGW-U; AMF / MME or SMF / PGW-C
+  // The tests of the operator of the core network of TMA (Vodafone) scored apart by the PCG / User Plane; AMF / Mobility or SMF / Session Management
   // node that served them, against the reference: the nodes from the worst GAP, the flags of a node with a problem,
   // where each node loses points (KPIs, signalling) and how the tests are spread among the nodes week by week.
-  const CORE_NODE_SOURCES = {PCG: 'PCG / UPF, PGW-U, SGW-U', AMF: 'AMF / MME', SMF: 'SMF / PGW-C'};
+  const CORE_NODE_SOURCES = Object.fromEntries(coreNodesSources.map(input => [input.value, input.parentElement.textContent.trim()]));
+  const coreNodeTips = Object.fromEntries(coreNodesSources.map(input => [input.value, input.title]));
+  const coreNodeGuide = Object.values(coreNodeTips).join('\n');
   // Read just the finished section, even when it finished before the first status request.
   function coreNodesState(pane, holder, environment, displayed) {
     const id = currentResultsSavedScoringId || selectedSavedScoringId;
@@ -10181,6 +10183,10 @@
     const environmentKey = !environment || ['all', 'Combined'].includes(environment) ? 'Combined' : environment;
     const sources = Object.keys(CORE_NODE_SOURCES).filter(key => items.some(item => item.source === key));
     const sourceSelect = insightSelect('core-node-source', sources.map(key => [key, CORE_NODE_SOURCES[key]]), 'Core node');
+    const select = sourceSelect.wrapper.querySelector('select');
+    select.title = coreNodeTips[sourceSelect.value];
+    select.setAttribute('aria-description', select.title);
+    for (const option of select.options) option.title = coreNodeTips[option.value];
     const ofSource = items.filter(item => item.source === sourceSelect.value);
     const operators = [...new Set(ofSource.map(item => item.operator))];
     const operatorSelect = operators.length > 1 ? insightSelect('core-node-operator', operators.map(name => [name, name]), 'Operator') : null;
@@ -10199,14 +10205,10 @@
       return;
     }
     const reference = item.reference_is_operator ? `${item.operator} as a whole` : item.reference;
+    const sourceLabel = insightStrong(CORE_NODE_SOURCES[item.source]);
+    sourceLabel.title = coreNodeTips[item.source];
     card.append(insightParagraph('scoring-insight-note',
-      insightStrong(CORE_NODE_SOURCES[item.source]), ' · ', {
-        PCG: 'Packet Core Gateway carries user traffic through the 5G UPF or the 4G PGW-U and SGW-U. U means user plane.',
-        AMF: 'Access and Mobility Management Function handles network access and mobility in 5G. The MME handles these tasks in 4G.',
-        SMF: 'Session Management Function manages data sessions in 5G. PGW-C controls the 4G packet gateway. C means control plane.',
-      }[item.source]));
-    card.append(insightParagraph('scoring-insight-note',
-      `Each ${item.source} node of `, insightStrong(item.operator), ` scored on its own tests (`,
+      sourceLabel, ' · Each node of ', insightStrong(item.operator), ` scored on its own tests (`,
       `${insightNumber(view.tests)} tests in ${item.campaign}), against `, insightStrong(reference),
       ' in the same categories. Best Network scoring; red: behind, green: ahead. Only the SIMs of the core network of the TMA Logs have nodes.'));
     if (view.coverage) {
@@ -14638,6 +14640,7 @@
           : label === 'Environment' || label === 'CDRs' ? value.replace(/ \((automatic|chosen by hand)\)$/, '') : `${label}: ${value}`)).join(' · ');
       const value = root.querySelector(`[data-scoring-config-summary="${key}"]`);
       if (value) value.textContent = text;
+      if (value && key === 'nodes') value.title = off ? '' : coreNodeGuide;
       // The lines of the card (large screens).
       const details = root.querySelector(`[data-scoring-config-details="${key}"]`);
       if (details) {
@@ -14648,6 +14651,7 @@
           name.textContent = label;
           const content = document.createElement('span');
           content.textContent = lineValue;
+          if (key === 'nodes' && label === 'Nodes') content.title = coreNodeGuide;
           item.append(name, content);
           return item;
         }));

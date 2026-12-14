@@ -23,6 +23,7 @@ Open **E2E Analysis** in the main tabs (`/e2e-analysis`).
 
 The seconds of the capacity tests read from Smart Orchestrator ([Smart Orchestrator Logs](workspace-management.md#smart-orchestrator-logs)); a test in several of those datasets takes its seconds from the newest one.
 
+- Hover over a log label to see its 4G and 5G functions.
 - **Figures:** the CDR tests with seconds of Smart Orchestrator, the seconds and the datasets.
 - **Coverage:** by campaign and operator, the CDR tests, those with seconds and their share.
 - **KPIs:** by operator and direction (DL or UL), the tests, the seconds, the mean throughput of every carrier together (Mbps) with its 10th and 90th percentiles, the mean number of carriers with throughput, the share of seconds with NR throughput, and the mean RSRP and SINR of the LTE and NR PCC.
@@ -33,14 +34,15 @@ The seconds of the capacity tests read from Smart Orchestrator ([Smart Orchestra
 
 The core network matched with the CDR tests, their `TMA_` fields (see [TMA Logs](workspace-management.md#tma-logs)). Only the SIMs of the core of TMA (Vodafone) have them; each section is shown when the TMA Logs have its source.
 
+- Hover over a log label to see its 4G and 5G functions.
 - **Figures:** the CDR tests with a PCG report, with AMF and with SMF events (and with the state of their SIM), and the sources of the TMA Logs.
 - **Coverage:** by campaign and operator, the CDR tests and those with a PCG report, an AMF state or events, and an SMF state or events.
-- **Mobility During The Tests (AMF / MME):**
+- **Mobility During The Tests (AMF / Mobility):**
   - By campaign and operator: tests with events, handovers, service requests, TAUs and pagings per test, the share of failed handovers and service requests, of tests with a failure, and the RAT at their end.
   - **Same cell as the CDR:** the share of tests whose cell of the MME at their end is one of the cells of the test (`Cell_ID`).
   - **Most frequent failures:** each failed event with its cause, and how many tests had it.
-- **Sessions During The Tests (SMF / PGW-C):** the same for the sessions created and updated and the downlink data notifications.
-- **PCG / UPF, PGW-U, SGW-U:** by CDR, the tests with an IMSI and those with a PCG report; the time between test end (start if end is missing) and its report; by campaign and operator and by PCG node, the mean initial RTT of the server and of the user, the share of DL and UL TCP segments retransmitted and the RATs. Without any test with a report, the dates the PCG exports cover.
+- **Sessions During The Tests (SMF / Session Management):** the same for the sessions created and updated and the downlink data notifications.
+- **PCG / User Plane:** by CDR, the tests with an IMSI and those with a PCG report; the time between test end (start if end is missing) and its report; by campaign and operator and by PCG node, the mean initial RTT of the server and of the user, the share of DL and UL TCP segments retransmitted and the RATs. Without any test with a report, the dates the PCG exports cover.
 - **Test detail:** the tests with events, the most failed first (up to 200); a click on a JOIN_ID lists every event and PCG report of its SIM from a minute before to a minute after it: time, source, event, result, cause, node, RAT, cell, TAC and APN. Events outside the test are dimmed and failed ones in red.
 - **Diameter Routing Of The Core (DRA):** by DRA node and realm, the remote peers (PCRF, OCS, HSS…), how many are locked and their capability profiles; **Remote peers** lists them with their host, state and addresses.
 

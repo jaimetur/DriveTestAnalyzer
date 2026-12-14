@@ -34,9 +34,9 @@ VERSION = 3
 PCG_REASON = 'TMA_PCG_Unmatched_Reason'
 # The sources of TMA whose node splits the tests: key, CDR field and label.
 SOURCES = (
-    ('PCG', 'TMA_PCG_ME', 'PCG / UPF, PGW-U, SGW-U'),
-    ('AMF', 'TMA_AMF_Node', 'AMF / MME'),
-    ('SMF', 'TMA_SMF_Node', 'SMF / PGW-C'),
+    ('PCG', 'TMA_PCG_ME', 'PCG / User Plane'),
+    ('AMF', 'TMA_AMF_Node', 'AMF / Mobility'),
+    ('SMF', 'TMA_SMF_Node', 'SMF / Session Management'),
 )
 # The engine level that carries the node (its groups are compared with the same level of the reference).
 LEVEL = 'Vendor'

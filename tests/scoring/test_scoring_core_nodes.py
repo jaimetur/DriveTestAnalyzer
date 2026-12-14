@@ -129,8 +129,8 @@ def test_a_saved_scoring_of_cdrs_with_nodes_has_its_gap_by_core_node(client, tmp
     job = {**saved_scorings.get_saved_scoring(repository, saved['id']), '_export_panels': export_panels_only('core_nodes.nodes')}
     deck = Presentation(BytesIO(export_scoring_powerpoint(job, result['result'], TEMPLATE, environments=['Combined'])))
     titles = [slide.shapes.title.text_frame.text.replace('\n', ' ') for slide in deck.slides if slide.shapes.title is not None]
-    assert any(title.startswith('GAP by core node — PCG / UPF, PGW-U, SGW-U of ') and ' vs EE' in title for title in titles)
-    assert any(title.startswith('Where cPCGGL01 loses points — PCG / UPF, PGW-U, SGW-U of ') for title in titles)
+    assert any(title.startswith('GAP by core node — PCG / User Plane of ') and ' vs EE' in title for title in titles)
+    assert any(title.startswith('Where cPCGGL01 loses points — PCG / User Plane of ') for title in titles)
     # The card is one of the panels of the exports.
     # The card is the panel of its own tab in the exports; a setting saved when it was a panel of GAP Analysis is kept.
     node_panels = dict((key, panels) for key, _label, panels in EXPORT_PANELS)['core_nodes']
