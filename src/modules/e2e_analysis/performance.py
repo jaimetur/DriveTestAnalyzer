@@ -90,17 +90,34 @@ CORE = [*metrics('TMA'), RATE, TIME, *ACCESS, (TIME, RATE),
 RADIO = [(key, RATE) for key in metrics('CDR')[4:8]] + [('TMA_AMF_Handovers', GAP),
          ('NR_UL_Retransmission_Rate', 'TMA_UL_Segment_Ratio'), ('LTE_UL_Retransmission_Rate', 'TMA_UL_Segment_Ratio'),
          ('NR_PCell_SINR_Avg', 'TMA_PCG_TCP_IRTT_User'), ('NR_PCell_SINR_Avg', FLIGHT)]
-ALL_CHARTS = list(dict.fromkeys([*OVERVIEW, *CORE, *KPI, *TCP, *RADIO]))
-VIEWS = {'E2E Overview': ALL_CHARTS, 'CDR Performance': metrics('CDR'), 'TCP Performance': TCP,
-         'Core Network': CORE, 'Transport': [RTT, GAP, 'ETNA_One_Way_Delay_P50_ms', *metrics('TWAMP'), 'packet_loss_pct', 'jitter_ms'],
-         'Radio & Core Correlation': RADIO, 'Campaign Comparison': OVERVIEW + metrics('TMA')[:2], 'Test Explorer': []}
+# Report sections retain their reference charts. Dashboard distributions have one owner.
+TRANSPORT = [RTT, 'ETNA_One_Way_Delay_P50_ms', 'ETNA_One_Way_Delay_P90_ms',
+             'ETNA_One_Way_Latency_ms', 'ETNA_RTT_P90_ms', *metrics('TWAMP'), 'packet_loss_pct', 'jitter_ms']
+VIEWS = {
+    'E2E Overview': [*KPI, (TIME, RATE), ('Transfer_Access_Duration', RATE), ('TCP_RTT_Service_Access_Delay', RATE)],
+    'CDR Performance': [k for k in metrics('CDR') if k not in TRANSPORT],
+    'TCP Performance': [k for k in TCP if k not in TRANSPORT],
+    'Core Network': [chart for chart in CORE if any(source(k) == 'TMA' for k in axes(chart))],
+    'Transport': TRANSPORT,
+    'Radio & Core Correlation': RADIO,
+    'Campaign Comparison': OVERVIEW + metrics('TMA')[:2],
+    'Test Explorer': [],
+}
+
+
+def chart_kind(view, keys):
+    if len(keys) == 2:
+        return 'scatter'
+    return {'E2E Overview': 'median', 'Campaign Comparison': 'percentiles'}.get(view, 'cdf')
+
+
 REPORTS = {
     'Executive Summary': [('Operator', [RATE, TIME, *metrics('TMA')[:2], RTT, GAP])],
     'City Performance': [('Operator', OVERVIEW)], 'SA vs NSA': [('NR Mode', OVERVIEW)],
     'Campaign Evolution': [('Campaign', OVERVIEW)], 'Core Network Split': [(k, CORE) for k in ('TMA_PCG_ME', 'TMA_SMF_PGW_IP', 'Core_Route', 'TMA_SMF_APN')],
     'RAT & Vendor Split': [(k, OVERVIEW) for k in ('RAT', 'Vendor', 'Serving_eMOCN_Scenario')],
     'TCP Deep Dive': [('Operator', TCP)], 'CDR Performance': [('Operator', metrics('CDR'))],
-    'Radio & Core Correlation': [('Operator', RADIO)], 'Transport': [('Operator', VIEWS['Transport'])],
+    'Radio & Core Correlation': [('Operator', RADIO)], 'Transport': [('Operator', [RTT, GAP, 'ETNA_One_Way_Delay_P50_ms', *metrics('TWAMP'), 'packet_loss_pct', 'jitter_ms'])],
 }
 FULL = 'Full Quarterly Report'
 CURRENT = 'Current Dashboard'
@@ -260,7 +277,7 @@ def dashboard(data, s, counts, coverage):
     scatter_groups = None
     for index, chart in enumerate(VIEWS[s.view]):
         keys = axes(chart)
-        item = {'index': index, 'keys': keys, 'series': []}
+        item = {'index': index, 'keys': keys, 'kind': chart_kind(s.view, keys), 'series': []}
         charts.append(item)
         if any(not coverage[key] for key in keys):
             continue
@@ -283,7 +300,8 @@ def dashboard(data, s, counts, coverage):
             series = {'label': str(label) if pd.notna(label) and str(label) else 'Unmatched', 'n': len(values)}
             if len(keys) == 1:
                 x = values.iloc[:, 0]
-                series['points'] = compute_cdf(x, min(500, budget))
+                if item['kind'] == 'cdf':
+                    series['points'] = compute_cdf(x, min(500, budget))
                 series['percentiles'] = x.quantile(np.array(PERCENTILES) / 100).round(5).tolist()
             else:
                 series['operator'] = str(operator)
@@ -294,7 +312,8 @@ def dashboard(data, s, counts, coverage):
                 sample = values.sample(limit, random_state=0) if len(values) > limit else values
                 series['points'] = [[x, y, int(i)] for i, x, y in sample.itertuples(name=None)]
             item['series'].append(series)
-    return dict(charts=charts, split=s.split, count=len(data), counts=counts, coverage=coverage, page=s.page,
+    tma_count = int(data[metrics('TMA')].notna().any(axis=1).sum()) if s.view == 'Core Network' else None
+    return dict(charts=charts, split=s.split, count=len(data), tma_count=tma_count, counts=counts, coverage=coverage, page=s.page,
                 rows=rows(data.iloc[s.page * 50:s.page * 50 + 50]) if s.view == 'Test Explorer' else [])
 
 

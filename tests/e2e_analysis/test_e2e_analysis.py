@@ -113,12 +113,17 @@ def test_performance_dashboard_and_reusable_report(client, tmp_path):
     view = client.post(url + 'view', json=selection).json()
     assert view['counts']['PCG'] == 1 and view['count'] == 2
     assert not view['rows']
-    assert any(c['keys'] == ['NR_PCell_SINR_Avg', 'Mean_Data_Rate'] and c['series'] for c in view['charts'])
+    radio = client.post(url + 'view', json=dict(selection, view='Radio & Core Correlation')).json()
+    assert any(c['keys'] == ['NR_PCell_SINR_Avg', 'Mean_Data_Rate'] and c['series'] for c in radio['charts'])
     assert any(c['keys'] == ['TMA_DL_Segment_Ratio'] and c['series'] for c in view['charts'])
     no_pcg = client.post(url + 'view', json={'filters': {'city': ['London']}, 'search': 'J2',
                                               'view': 'Core Network', 'split': 'TMA_PCG_ME'}).json()
     assert no_pcg['split'] == 'Operator'
-    assert any(c['keys'] == ['Transfer_Duration', 'Mean_Data_Rate'] and c['series'] for c in no_pcg['charts'])
+    assert no_pcg['tma_count'] == 0
+    assert not any(c['series'] for c in no_pcg['charts'])
+    matched = client.post(url + 'view', json=dict(selection, view='Core Network')).json()
+    assert matched['tma_count'] == 1
+    assert any(c['keys'] == ['TMA_DL_Segment_Ratio'] and c['series'] for c in matched['charts'])
     explore = dict(selection, view='Test Explorer', order='fast')
     listed = client.post(url + 'view', json=explore).json()
     assert [row['JOIN_ID'] for row in listed['rows']] == ['J2', 'J1']
@@ -281,3 +286,16 @@ def test_presets_count_quarters_once_and_nr_mode_selects_the_cdr(client, tmp_pat
     assert tests('@previous-campaign', ['SA']) == set()
     assert tests('@latest-2-campaigns', []) == {('26-Q2', 'NSA'), ('26-Q2', 'SA'), ('26-Q3', 'NSA')}
     assert tests('@previous-campaign', []) == {('26-Q2', 'NSA'), ('26-Q2', 'SA')}
+
+
+def test_dashboard_plots_have_one_owner():
+    from src.modules.e2e_analysis.performance import VIEWS, axes, chart_kind, source
+    seen = set()
+    for view, charts in VIEWS.items():
+        for chart in charts:
+            keys = axes(chart)
+            identity = (chart_kind(view, keys), tuple(keys))
+            assert identity not in seen, (view, identity)
+            seen.add(identity)
+            if view == 'Core Network':
+                assert any(source(key) == 'TMA' for key in keys)

@@ -146,6 +146,27 @@
     if (!sharedPoints) includeControl(card, chart, 'Include in PPT');
     add(card, 'h4', chart.operator || label);
     const sources = [...new Set(chart.keys.map(k => /^(ETNA|TWAMP|TMA)_/.exec(k)?.[1] || 'CDR'))].join(' · ');
+    if (chart.kind === 'percentiles') {
+      add(card,'p',sources+' · Campaign percentiles','eyebrow');
+      table(card,['Series','Tests','P10','Median','P90'],chart.series.map(s =>
+        [s.label,s.n,s.percentiles[1],s.percentiles[3],s.percentiles[5]]));
+      return;
+    }
+    if (chart.kind === 'median') {
+      add(card,'p',sources+' · Median','eyebrow');
+      const summary = add(card,'div','','ep-breakdown');
+      const maximum = Math.max(...chart.series.map(s => Math.abs(s.percentiles[3]))) || 1;
+      for (const s of chart.series) {
+        const line = add(summary,'div');
+        add(line,'span',s.label);
+        const bar = add(line,'i');
+        bar.style.width = 100*Math.abs(s.percentiles[3])/maximum+'%';
+        bar.style.background = colors.get(s.label);
+        add(line,'b',fmt(s.percentiles[3]));
+        add(line,'small',fmt(s.n)+' tests');
+      }
+      return;
+    }
     add(card, 'p', sources + ' · ' + (scatter ? 'Scatter' : 'Cumulative distribution'), 'eyebrow');
     if (!chart.series.length) {
       card.classList.add('ep-missing');
@@ -347,7 +368,8 @@
     const card = gallery.find(el => el.dataset.view === next.view);
     const tests = next.view === explorer;
     $('results').style.setProperty('--tone',card.style.getPropertyValue('--tone'));
-    $('heading').textContent = next.view+' · '+fmt(result.count)+' tests';
+    $('heading').textContent = next.view+' · '+fmt(result.count)+' CDR tests'+
+      (next.view === 'Core Network' ? ' · '+fmt(result.tma_count)+' with TMA measurements' : '');
     $('guide').textContent = card.dataset.guide;
     if (!tests) {
       const by = (next.by_operator && next.split !== 'Operator' ? 'Operator × ' : '') + config.dimensions[next.split];
@@ -390,11 +412,13 @@
       return;
     }
     if (tests) return;
-    if (next.view === 'Core Network' && !result.counts.PCG)
+    if (next.view === 'Core Network' && charts.length && !result.counts.PCG)
       add(insight,'p','No matched PCG in this selection. Showing available measurements by '+config.dimensions[next.split]+'. Gateway comparisons require TMA reports.','ep-note');
     if (!charts.length) {
       $('ppt').hidden = true;
-      add(insight,'p',next.view === 'TCP Performance' ? 'TCP analysis requires ETNA. Use CDR Performance for measured transfer and access times.' :
+      add(insight,'p',next.view === 'Core Network' ?
+        'No usable TMA measurements for these tests. Check TMA Logs in Data Sources & Statistics or change the campaign. Device measurements are in CDR Performance.' :
+        next.view === 'TCP Performance' ? 'TCP analysis requires ETNA. Use CDR Performance for measured transfer and access times.' :
         next.view === 'Transport' ? 'No ETNA or TWAMP measurements are available. See the required fields below.' :
         'No measurements for these charts. Check source coverage or broaden the filters.','ep-note');
       return;
@@ -424,24 +448,6 @@
       const heading = add($('charts'),'h3',name);
       heading.id = anchor;
       items.forEach(chart => renderChart(chart,seriesColors));
-    }
-    if (['Campaign Comparison','Core Network','Radio & Core Correlation'].includes(next.view) && charts.some(c => c.series.length > 1 || c.keys.length === 2)) {
-      const first = charts.find(c => c.series.length > 1 && c.keys[0] === 'Mean_Data_Rate') || charts.find(c => c.series.length > 1 || c.keys.length === 2);
-      const scatter = first.keys.length === 2;
-      const summary = add(insight,'div','','ep-breakdown');
-      add(summary,'strong',scatter ? 'Spearman ρ · '+first.keys.map(k => config.labels[k]).join(' vs ') :
-        'Median '+config.labels[first.keys[0]]+' · '+config.dimensions[next.split]);
-      const maximum = scatter ? 1 : Math.max(...first.series.map(s => Math.abs(s.percentiles[3])),1);
-      for (const s of first.series) {
-        const value = scatter ? s.rho : s.percentiles[3];
-        const line = add(summary,'div');
-        add(line,'span',s.label);
-        const bar = add(line,'i');
-        bar.style.width = 100*Math.abs(value || 0)/maximum+'%';
-        bar.style.background = seriesColors.get(s.label);
-        add(line,'b',fmt(value));
-        add(line,'small',fmt(s.n)+' tests');
-      }
     }
   }
   const seriesColors = new Map();
@@ -547,6 +553,8 @@
     $('name').placeholder = name;
     $('description').textContent = reports[report] ?
       reports[report]+' Missing measurements are skipped.' :
+      ['E2E Overview','Campaign Comparison'].includes(applied.view) ?
+      'Export checked metrics as distribution curves and checked scatter plots as separate operator charts.' :
       'Use the '+charts.length+' charts marked “Include in PPT” on this dashboard. Close this window to change them.';
     $('export').disabled = true;
     $('preview').textContent = 'Checking available slides…';
