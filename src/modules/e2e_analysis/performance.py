@@ -257,14 +257,26 @@ def dashboard(data, s, counts, coverage):
         if labels.nunique() > 60:
             raise HTTPException(422, 'More than 60 series. Narrow the selection or turn off operator grouping.')
     groups = list(data[list(measures)].groupby(labels, observed=True)) if measures else []
-    budget = max(100, 8000 // max(len(groups), 1))
+    scatter_groups = None
     for index, chart in enumerate(VIEWS[s.view]):
         keys = axes(chart)
         item = {'index': index, 'keys': keys, 'series': []}
         charts.append(item)
         if any(not coverage[key] for key in keys):
             continue
-        for label, group in groups:
+        if len(keys) == 2 and scatter_groups is None:
+            operators = data.Operator.astype('string').replace('', pd.NA).fillna('Unmatched')
+            grouped = data[list(measures)].groupby([operators, labels], observed=True)
+            if grouped.ngroups > 60:
+                raise HTTPException(422, 'More than 60 scatter series. Select fewer operators or groups.')
+            scatter_groups = list(grouped)
+        active = scatter_groups if len(keys) == 2 else groups
+        budget = max(100, 8000 // max(len(active), 1))
+        for label, group in active:
+            if len(keys) == 2:
+                operator, label = label
+                if s.split != 'Operator' and not s.by_operator:
+                    label = f'{operator} · {label}'
             values = group[keys].dropna()
             if values.empty:
                 continue
@@ -274,6 +286,7 @@ def dashboard(data, s, counts, coverage):
                 series['points'] = compute_cdf(x, min(500, budget))
                 series['percentiles'] = x.quantile(np.array(PERCENTILES) / 100).round(5).tolist()
             else:
+                series['operator'] = str(operator)
                 ranks = values.rank()
                 rho = ranks.iloc[:, 0].corr(ranks.iloc[:, 1]) if (ranks.nunique() > 1).all() else None
                 series['rho'] = round(rho, 3) if rho is not None and math.isfinite(rho) else None
@@ -324,8 +337,18 @@ def design(data, s, coverage):
 
     number = 1
 
-    def append(block, title, comparison, charts, extra):
+    def append(block, title, comparison, charts, extra, single_operator=False):
         nonlocal number
+        if not single_operator:
+            scatter = [chart for chart in charts if len(axes(chart)) == 2]
+            if scatter:
+                for operator, subset in block.groupby('Operator', observed=True, dropna=False):
+                    name = str(operator) if pd.notna(operator) and str(operator) else '(blank)'
+                    append(subset, f'{title} · {name}', comparison, scatter,
+                           [*extra, condition('Operator', name)], single_operator=True)
+                charts = [chart for chart in charts if len(axes(chart)) == 1]
+                if not charts:
+                    return
         paired = (s.by_operator or s.report != CURRENT) and comparison != 'Operator'
         legend = 'Operator, ' + comparison if paired else comparison
         group = 'Operator' if paired else comparison

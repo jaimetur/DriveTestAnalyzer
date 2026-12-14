@@ -113,18 +113,38 @@
     }
     $('detail').showModal();
   }
-  function renderChart(chart, colors) {
-    const card = add($('charts'), 'article', '', 'panel');
-    const scatter = chart.keys.length === 2;
-    const label = [...chart.keys].reverse().map(k => config.labels[k]).join(' vs ');
-    const title = add(card, 'label');
+  function includeControl(parent, chart, caption) {
+    const title = add(parent, 'label');
     const check = add(title, 'input');
     check.type = 'checkbox';
     check.value = chart.index;
     check.checked = !!chart.series.length;
     check.disabled = !check.checked;
-    add(title, 'small', 'Include in PPT');
-    add(card, 'h4', label);
+    add(title, 'small', caption);
+  }
+
+  function renderChart(chart, colors, sharedPoints = null) {
+    if (chart.keys.length === 2 && !sharedPoints) {
+      const panels = new Map();
+      for (const series of chart.series) {
+        if (!panels.has(series.operator)) panels.set(series.operator, []);
+        panels.get(series.operator).push(series);
+      }
+      if (panels.size > 1) {
+        const heading = add($('charts'), 'div', '', 'ep-scatter-heading');
+        add(heading, 'strong', [...chart.keys].reverse().map(k => config.labels[k]).join(' vs '));
+        includeControl(heading, chart, 'Include all operators in PPT');
+        const points = chart.series.flatMap(s => s.points);
+        for (const [operator, series] of panels)
+          renderChart({...chart, operator, series}, colors, points);
+        return;
+      }
+    }
+    const card = add($('charts'), 'article', '', 'panel');
+    const scatter = chart.keys.length === 2;
+    const label = [...chart.keys].reverse().map(k => config.labels[k]).join(' vs ');
+    if (!sharedPoints) includeControl(card, chart, 'Include in PPT');
+    add(card, 'h4', chart.operator || label);
     const sources = [...new Set(chart.keys.map(k => /^(ETNA|TWAMP|TMA)_/.exec(k)?.[1] || 'CDR'))].join(' · ');
     add(card, 'p', sources + ' · ' + (scatter ? 'Scatter' : 'Cumulative distribution'), 'eyebrow');
     if (!chart.series.length) {
@@ -141,7 +161,7 @@
       plot.replaceChildren();
       const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
       svg.setAttribute('viewBox','0 0 560 320');
-      svg.setAttribute('aria-label', label);
+      svg.setAttribute('aria-label', chart.operator ? chart.operator+' · '+label : label);
       plot.append(svg);
       function shape(type, attrs, text) {
         const el = document.createElementNS(svg.namespaceURI, type);
@@ -154,7 +174,7 @@
         'font-family':'Arial','text-anchor':anchor},t);
       const series = chart.series.filter(s => !hidden.has(s.label));
       if (!series.length) return;
-      const points = series.flatMap(s => s.points);
+      const points = sharedPoints || series.flatMap(s => s.points);
       function bounds(index) {
         let low = Infinity, high = -Infinity;
         for (const p of points) { low = Math.min(low,p[index]); high = Math.max(high,p[index]); }

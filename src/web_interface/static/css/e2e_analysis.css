@@ -211,3 +211,9 @@
   #ep-gallery button strong {font-size:.78rem}
   #ep-gallery svg {flex:none;width:1rem}
 }
+
+#ep-charts .ep-scatter-heading {
+  grid-column:1/-1; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
+  gap:.5rem; border-bottom:1px solid #dce5ef; padding:.75rem 0; color:var(--ink);
+}
+#ep-charts .ep-scatter-heading label {font-size:.9rem; color:#526682}

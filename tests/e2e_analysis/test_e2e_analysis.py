@@ -133,6 +133,12 @@ def test_performance_dashboard_and_reusable_report(client, tmp_path):
     assert client.post(url + 'view', json={'split': 'TMA_PCG_ME'}).json()['count'] == 3
     scatter = client.post(url + 'view', json=dict(selection, view='Radio & Core Correlation')).json()
     assert scatter['charts'][3]['series'][0]['rho'] == 1
+    comparison = dict(view='Radio & Core Correlation', split='Campaign', charts=[3])
+    panels = client.post(url + 'view', json=comparison).json()['charts'][3]['series']
+    assert len({s['operator'] for s in panels}) == 2
+    assert sorted(s['n'] for s in panels) == [1, 2]
+    preview = client.post(url + 'preview', json=comparison).json()['slides']
+    assert len({slide['title'] for slide in preview if 'Correlation' in slide['title']}) == 2
     assert 'J3' not in client.post(url + 'csv', json=selection).text
     from src.modules.e2e_analysis import performance
     request = performance.Selection(**selection, report=performance.FULL)

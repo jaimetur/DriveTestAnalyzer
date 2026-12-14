@@ -1773,16 +1773,18 @@ def install_design_routes(core):
                         )
 
                 workspace = str(Path(task_repository.db_path).resolve())
-                # Prepare the chosen CDR universe (the saved Design filters
-                # over all dates) before applying the export's own selections.
-                ensure_export_universe_cached(
-                    task_repository, workspace, design_id, definition, user,
-                    cancelled=lambda: not run_is_active(),
-                    progress=lambda percent, _detail: run_is_active() and update_design_ppt_job(
-                        task_repository, job_id, progress=max(1, min(12, 1 + round(percent * 0.11))),
-                    ),
-                )
-                preview = restore_matching_preview_manifest(workspace, design_id, definition)
+                # A one-off E2E export has no saved universe. Reading the library here would
+                # migrate unrelated designs and create a persistent preview for a throwaway ID.
+                preview = None
+                if not design_id.startswith(e2e_prefix):
+                    ensure_export_universe_cached(
+                        task_repository, workspace, design_id, definition, user,
+                        cancelled=lambda: not run_is_active(),
+                        progress=lambda percent, _detail: run_is_active() and update_design_ppt_job(
+                            task_repository, job_id, progress=max(1, min(12, 1 + round(percent * 0.11))),
+                        ),
+                    )
+                    preview = restore_matching_preview_manifest(workspace, design_id, definition)
                 if preview is None:
                     with design_work_gate:
                         preview = build_preview(
