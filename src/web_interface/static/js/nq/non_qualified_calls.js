@@ -314,7 +314,7 @@
   };
   const causeLabel = value => value === 'E2E Unclear' ? 'Unclear' : value;
   const pendingReview = call => ['Potential E2E Issue', 'E2E trace required'].includes(call.root_cause)
-    || (call.root_domain === 'E2E' && !['Fallback & Legacy', 'End-to-End'].includes(call.root_category));
+    || (call.root_domain === 'E2E' && (!call.root_cause || !['Fallback & Legacy', 'End-to-End'].includes(call.root_category)));
   const reviewBadge = () => node('span', 'Pending E2E Review', 'nq-pending-e2e');
   const pill = (kind, name, emptyLabel = 'Unassigned') => {
     const person = PEOPLE_KINDS.includes(kind);
@@ -483,7 +483,7 @@
       reviewer: [unassigned, ...[...new Set([...(values.reviewer || []), ...roleUsers('reviewer')])].sort(byUserName).map((name) => [name, userName(name)])],
       root_domain: [[state.unassigned, NOT_CLASSIFIED], ...state.rootCauses.domains.map((item) => [item.name, item.name])],
       root_category: [[state.unassigned, NOT_CLASSIFIED], ...state.rootCauses.categories.map((item) => [item.name, item.name])],
-      root_cause: [[state.unassigned, NO_CAUSE], ...state.rootCauses.causes.map((item) => [item.name, item.name])],
+      root_cause: [[state.unassigned, NO_CAUSE], ...state.rootCauses.causes.map((item) => [item.name, causeLabel(item.name)])],
       root_technology: [[state.unassigned, NO_TECHNOLOGY], ...ROOT_TECHNOLOGIES.map((name) => [name, name])],
       status_mode: Object.entries(STATUS_MODE_LABELS),
       state: FOLLOW_UP_STATES.map((value) => [value, STATE_LABELS[value]]),

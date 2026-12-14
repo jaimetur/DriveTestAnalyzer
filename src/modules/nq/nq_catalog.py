@@ -577,9 +577,9 @@ def evidence_result(result, evidence, catalog):
     text = normalized_text(evidence)
     cause = result.get('cause', '')
     trace = any(term in text for term in ('e2e trace', 'end-to-end trace', 'trace required', 'e2e analysis required'))
-    localized = any(term in text for term in (
-        'volte core', 'vonr core', 'ims core', 'ims registration reject', 'mme ', 'pcrf', 'amf ', 'smf ',
-        'ims server', 'ims node', 'aaa reject', 'authentication reject', 'authentication failure',
+    node_failure = re.search(r'\b(?:mme|pcrf|amf|smf|ims|aaa) (?:node |server )?(?:error|failure|reject|issue|fault|outage)\b', text)
+    localized = node_failure or any(term in text for term in (
+        'volte core failure', 'vonr core failure', 'ims core failure', 'ims registration reject', 'aaa reject', 'authentication reject', 'authentication failure',
         'authorization failure', 'security mode reject', 'registration reject', 'attach reject', 'tau reject',
         'tracking area update reject', 'pdu session establishment reject', 'pdu session reject',
         'ue identity cannot be derived', 'eps bearer deactivation', 'nas reject', 'core network failure'))
@@ -623,6 +623,7 @@ def split_catalog(catalog):
                 known.add(word)
     index = domains.index(old[0])
     result[index:index] = defaults
+
     def migrate(item, category):
         entry = dict(item)
         for key in ('domain', 'manual_domain'):

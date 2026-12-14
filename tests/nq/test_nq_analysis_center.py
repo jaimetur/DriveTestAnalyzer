@@ -1534,8 +1534,8 @@ def test_root_causes_map_to_their_category_and_take_their_domain_by_hand_or_auto
     catalog = saved.json()
     categories = {item['name']: item for item in catalog['categories']}
     causes = {item['name']: item for item in catalog['causes']}
-    # End-to-End has no domain keyword in its name or keywords; Configuration & Planning neither: they have no domain.
-    assert (categories['End-to-End']['domain'], categories['End-to-End']['domain_from']) == ('', '')
+    # End-to-End follows its new E2E keywords while Configuration & Planning has no matching domain.
+    assert (categories['End-to-End']['domain'], categories['End-to-End']['domain_from']) == ('E2E', 'keywords')
     # A cause takes the domain of its root category, else the keywords of the domains (paging is a RAN keyword).
     assert (causes['Tunnel Issue']['category'], causes['Tunnel Issue']['domain_from']) == ('Configuration & Planning', '')
     assert (causes['Paging']['domain'], causes['Paging']['domain_from']) == ('RAN', 'keywords')

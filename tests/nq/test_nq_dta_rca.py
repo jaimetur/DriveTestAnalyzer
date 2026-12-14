@@ -513,8 +513,8 @@ def test_the_netcheck_values_find_their_root_category_in_the_catalog(client, tmp
     # A cause of the catalog gives its Root Category (ticket #139: the category of the cause found).
     assert suggest('Protocol_Problems', 'DNS', 'No response from DNS')['category'] == 'Server & Protocol'
     found = suggest('AAA Problems', 'Registration reject')
-    assert (found['domain'], found['category'], found['cause']) == ('CORE/E2E', 'Registration & Authentication', 'Registration or attach reject')
-    assert suggest('AAA Problems', 'Tracking Area Update', 'No response')['category'] == 'Session & Mobility Management'
+    assert (found['domain'], found['category'], found['cause']) == ('CORE', 'Registration & Authentication', 'Registration or attach reject')
+    assert suggest('AAA Problems', 'Tracking Area Update', 'No response')['cause'] == 'Potential E2E Issue'
     assert suggest('VoLTE Problems', 'VoLTE Core', 'VoLTE Core Failure')['category'] == 'Voice Core (IMS)'
     # The Failure Comment counts only when the Failure Category and Subcategory give nothing.
     found = suggest('RAN Problems', 'RRC layer', 'No answer to RRC Connection Request', 'LTE(P): EARFCN 6300 / PCI 63')
@@ -747,8 +747,8 @@ def test_the_network_inventory_gives_the_calls_the_network_around_them(client, t
 def test_the_help_lists_every_default_rule_in_its_order():
     from pathlib import Path
 
-    text = (Path(__file__).resolve().parents[2] / 'help' / 'non-qualified-calls.md').read_text(encoding='utf-8')
-    section = text.split('\n#### Default rules\n', 1)[1].split('\n### ', 1)[0]
+    text = (Path(__file__).resolve().parents[2] / 'help' / 'dt-analyzer-rca.md').read_text(encoding='utf-8')
+    section = text.split('\n## Default rules\n', 1)[1].split('\n## ', 1)[0]
     for number, rule in enumerate(nq_dta_rca.default_rules(), 1):
         assert f"| {number} | {rule['name']} |" in section, rule['name']
 
@@ -995,3 +995,13 @@ def test_the_tests_around_tell_a_failure_shared_by_the_other_operators_and_how_t
     assert (alone['dta_rca_confidence'], alone['shared_failure']) == ('Medium', '')
     # Both are filters of the calls.
     assert {call['join_id'] for call in query(client, filters={'fields': {'shared_failure': ['Yes']}})['calls']} == {'0xS1', '0xS2', '0xS3'}
+
+
+def test_core_attribution_requires_evidence_and_trace_requests_are_provisional():
+    def classify(text):
+        return evaluate({'service': 'voice', 'failure_subcategory': text}, {'lte_rsrp': -80, 'lte_sinr': 15})
+
+    assert classify('SIP 500 Server Internal Error')['cause'] == 'Potential E2E Issue'
+    assert classify('SIP 500 IMS server failure')['domain'] == 'CORE'
+    assert classify('SIP 500 E2E trace required')['cause'] == 'E2E trace required'
+    assert classify('EPS fallback failure')['domain'] == 'E2E'
