@@ -221,7 +221,7 @@
           else path.push((path.length ? 'L' : 'M')+px+','+py);
         }
         shape('path',{d:path.join(' '),fill:'none',stroke:color,opacity:scatter ? .6 : 1,
-          'stroke-width':scatter ? 5 : 2.3,'stroke-linecap':'round'});
+          'stroke-width':scatter ? 5 : (s.width || 2.3),'stroke-linecap':'round'});
       }
       const marker = shape('circle',{r:5,fill:'#142c42',stroke:'white',visibility:'hidden'});
       function closest(e) {
@@ -252,7 +252,7 @@
     }
     for (const s of chart.series) {
       const toggle = add(legend,'button',s.label + ' · ' + fmt(s.n));
-      toggle.style.borderBottom = '4px solid ' + colors.get(s.label);
+      toggle.style.borderBottom = (s.width || 4)+'px solid ' + colors.get(s.label);
       toggle.setAttribute('aria-pressed','true');
       toggle.onclick = () => {
         if (hidden.has(s.label)) hidden.delete(s.label); else hidden.add(s.label);
@@ -513,11 +513,14 @@
         const colors = seriesColors;
         colors.clear();
         const palette = ['#006b70','#bf4630','#3458ba','#9557a0','#ae7400','#32823e'];
-        const names = [...new Set(result.charts.flatMap(c => c.series.map(s => s.label)))].sort();
-        names.forEach((v,i) => {
-          const mapped = next.split === 'Operator' && config.colors[v];
-          colors.set(v,/^#[0-9a-f]{6}$/i.test(mapped) ? mapped : palette[i] || 'hsl('+(i*137.5%360)+' 65% 38%)');
-        });
+        const series = result.charts.flatMap(c => c.series);
+        const family = s => s.operator || (next.split === 'Campaign' ? 'All operators' : s.label);
+        const names = [...new Set(series.map(family))].sort();
+        for (const s of series) {
+          const i = names.indexOf(family(s));
+          const mapped = s.operator && config.colors[s.operator];
+          colors.set(s.label,/^#[0-9a-f]{6}$/i.test(mapped) ? mapped : palette[i] || 'hsl('+(i*137.5%360)+' 65% 38%)');
+        }
         showContext(result,next);
       }
       showTests(result,next);

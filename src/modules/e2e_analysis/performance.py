@@ -13,6 +13,7 @@ from fastapi import Depends, HTTPException
 from fastapi.responses import FileResponse, Response, JSONResponse
 from pydantic import BaseModel, Field
 
+from src.modules.cdr.column_names import campaign_sort_key
 from src.modules.cdr.nr_mode import dataset_nr_mode
 from src.modules.cdr.cdr_stage import dataset_cdr_stage
 from src.modules.mapping.campaign_maps import load_campaign_map
@@ -263,7 +264,7 @@ def rows(data):
     return json.loads(data[['CDR', *DETAIL, *DIMENSIONS, *KPI]].dropna(axis=1, how='all').to_json(orient='records'))
 
 
-def dashboard(data, s, counts, coverage):
+def dashboard(data, s, counts, coverage, campaign_order=None):
     charts = []
     if data[s.split].nunique(dropna=False) > 60 and VIEWS[s.view]:
         raise HTTPException(422, 'More than 60 series. Narrow the selection or change the comparison.')
@@ -274,6 +275,14 @@ def dashboard(data, s, counts, coverage):
         if labels.nunique() > 60:
             raise HTTPException(422, 'More than 60 series. Narrow the selection or turn off operator grouping.')
     groups = list(data[list(measures)].groupby(labels, observed=True)) if measures else []
+    # Keep identity separate from display labels, which may themselves contain separators.
+    identities = {}
+    for label, group in groups:
+        operators = (data.loc[group.index, 'Operator'].astype('string').fillna('Unmatched').unique()
+                     if s.by_operator or s.split in ('Campaign', 'Operator') else [])
+        operator = str(operators[0]) if len(operators) == 1 else ''
+        campaign = str(data.at[group.index[0], 'Campaign']) if s.split == 'Campaign' else ''
+        identities[label] = (operator, campaign)
     scatter_groups = None
     for index, chart in enumerate(VIEWS[s.view]):
         keys = axes(chart)
@@ -299,6 +308,7 @@ def dashboard(data, s, counts, coverage):
                 continue
             series = {'label': str(label) if pd.notna(label) and str(label) else 'Unmatched', 'n': len(values)}
             if len(keys) == 1:
+                series['operator'], series['campaign'] = identities[label]
                 x = values.iloc[:, 0]
                 if item['kind'] == 'cdf':
                     series['points'] = compute_cdf(x, min(500, budget))
@@ -312,6 +322,15 @@ def dashboard(data, s, counts, coverage):
                 sample = values.sample(limit, random_state=0) if len(values) > limit else values
                 series['points'] = [[x, y, int(i)] for i, x, y in sample.itertuples(name=None)]
             item['series'].append(series)
+        if s.split == 'Campaign' and item['kind'] == 'cdf':
+            families = {}
+            for line in item['series']:
+                family = line['operator'] if s.by_operator else ''
+                families.setdefault(family, []).append(line)
+            for lines in families.values():
+                lines.sort(key=lambda line: (campaign_order or {}).get(line['campaign'], -1), reverse=True)
+                for rank, line in enumerate(lines):
+                    line['width'] = 1 if rank and len(lines) == 2 else max(1, 4 - rank)
     tma_count = int(data[metrics('TMA')].notna().any(axis=1).sum()) if s.view == 'Core Network' else None
     return dict(charts=charts, split=s.split, count=len(data), tma_count=tma_count, counts=counts, coverage=coverage, page=s.page,
                 rows=rows(data.iloc[s.page * 50:s.page * 50 + 50]) if s.view == 'Test Explorer' else [])
@@ -523,7 +542,13 @@ def install(core, dependency):
                 if selection.page >= len(data):
                     raise HTTPException(404, 'Test unavailable. Refresh the dashboard.')
                 return inspect_test(repository, data, selection.page)
-            return dict(dashboard(data, selection, counts, coverage), fingerprint=fingerprint)
+            order = {}
+            if selection.split == 'Campaign':
+                config = load_campaign_map(repository)
+                aliases = labels['aliases']['Campaign']
+                ordered = sorted(aliases, key=lambda name: max(campaign_sort_key(raw, config) for raw in aliases[name]))
+                order = {name: index for index, name in enumerate(ordered)}
+            return dict(dashboard(data, selection, counts, coverage, order), fingerprint=fingerprint)
 
         if action == 'view' and selection.view != 'Test Explorer' and not selection.search:
             key = [selection.model_dump(mode='json', exclude={'fingerprint', 'charts', 'name', 'report'}), campaigns]

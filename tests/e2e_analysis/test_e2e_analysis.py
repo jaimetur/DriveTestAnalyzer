@@ -283,6 +283,12 @@ def test_presets_count_quarters_once_and_nr_mode_selects_the_cdr(client, tmp_pat
         else:
             assert '"campaigns": ["@latest-campaign"]' in page
 
+    curves = client.post('/api/e2e-analysis/performance/view', json={
+        'filters': {'Campaign': ['@latest-2-campaigns']}, 'view': 'CDR Performance',
+        'split': 'Campaign', 'by_operator': True}).json()['charts'][0]['series']
+    assert {s['campaign']: (s['operator'], s['width']) for s in curves} == {
+        '26-Q2': ('EE', 1), '26-Q3': ('EE', 4)}
+
     def tests(campaign, modes):
         response = client.post('/api/e2e-analysis/performance/view', json={
             'filters': {'Campaign': [campaign], 'NR Mode': modes}, 'view': 'Test Explorer'})
