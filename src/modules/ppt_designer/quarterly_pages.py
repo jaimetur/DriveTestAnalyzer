@@ -17,16 +17,17 @@ def breakdown(entry):
 
 def batches(groups):
     """Keep each category together and reserve at most six legend keys per page."""
-    page, count = [], 0
-    for value, n in sorted(groups.items(), key=lambda pair: (-pair[1], pair[0])):
-        if page and (count + n > 6 or any(c in value for c in ',()')):
+    page, seen = [], set()
+    for value, operators in sorted(groups.items(), key=lambda pair: (-len(pair[1]), pair[0])):
+        # Two categories of the same operator would have identical line colours.
+        if page and (seen.intersection(operators) or len(seen | operators) > 6 or any(c in value for c in ',()')):
             yield page
-            page, count = [], 0
+            page, seen = [], set()
         page.append(value)
-        count += n
+        seen.update(operators)
         if any(c in value for c in ',()'):
             yield page
-            page, count = [], 0
+            page, seen = [], set()
     if page:
         yield page
 
@@ -51,7 +52,7 @@ def paginate(entries, frames):
                     if key in filters and key in block:
                         block = block.loc[block[key] == filters[key]]
                 values = block[field].fillna('').astype(str).str.strip().replace('', '(blank)')
-                counts = block.groupby(values, observed=True).Operator.nunique(dropna=False).to_dict()
+                counts = block.groupby(values, observed=True).Operator.agg(set).to_dict()
                 if '!= (blank)' in first.filters:
                     counts.pop('(blank)', None)
                 for batch in batches(counts):
@@ -65,7 +66,8 @@ def paginate(entries, frames):
             condition = f'{field} = {batch[0]}' if len(batch) == 1 else f'{field} IN ({", ".join(batch)})'
             for row in rows:
                 result.append(replace(row, slide=number + offset + index,
-                                      slide_title=f'{row.slide_title} · {mode} · {index + 1}/{len(pages)}',
+                                      slide_title=row.slide_title.replace('Radio technology', 'RAT').replace('FDFS HTTP ', 'FDFS ').replace('FDTT http ', 'FDTT '),
+                                      slide_subtitle=f'{mode} · {index + 1}/{len(pages)} · {row.slide_subtitle.split(" · ")[0]}',
                                       filters=f'{row.filters}; NR Mode IN ({mode}); {condition}',
                                       columns_split=field, legend=f'Operator, {field}'))
         offset += len(pages) - 1

@@ -4082,7 +4082,7 @@ def test_quarterly_rat_pages_keep_every_series_and_kpi(client):
     prepared = client.post('/api/ppt-designer/prepare', json=payload)
     assert prepared.status_code == 200, prepared.text[:300]
     data = prepared.json()
-    pages = [slide for slide in data['slides'] if 'Radio technology' in slide['title'] and 'FDFS HTTP DL ST' in slide['title']]
+    pages = [slide for slide in data['slides'] if '· RAT ·' in slide['title'] and 'FDFS DL ST' in slide['title']]
     assert len(pages) == 5, [page['title'] for page in pages]
     series = set()
     for page in pages:
