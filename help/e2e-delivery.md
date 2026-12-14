@@ -6,7 +6,7 @@ Keep each independent request here when extending the module. Check the last req
 | --- | --- |
 | Navigation | Eight named views with descriptions and progress during loading. Previous results disappear. Data Sources loads independently and uses cached selections. |
 | Filters | Shared campaign order, final and weekly stages, relative presets and separate NR modes. Open on latest and restore applied filters on reload. Advanced comparison contains the extra filters. Disable operator breakdown by operator. |
-| Shortcuts | HTTP, HTTPS, UDP, Streaming, Browsing and Interactivity, followed by Main Cities. Each shortcut has an icon. City alone sets the Main Cities indicator and the shortcut preserves both geography levels. Highlight applied selections. City also supports workspace Main Cities independently. |
+| Shortcuts | HTTP, HTTPS, UDP, Video Streaming, Browsing and Interactivity, followed by Main Cities. Each shortcut has an icon. Check cascading Test and Test type lists when changing shortcuts. City alone sets the Main Cities indicator and the shortcut preserves both geography levels. Highlight applied selections. City also supports workspace Main Cities independently. |
 | Core | PCG, AMF/MME and SMF in functional order. Require TMA for core charts. Inspect same-operator gateway peers, geographic distribution, carrier counts, signal and handover subsets. |
 | Charts | Each distribution has one owner. Check mapped colours, campaign widths, automatic tail trimming, hover, five percentiles, grouped scatter scales, expansion and SVG. |
 | Evidence | Check operator and valid counts, KPI catalogue, differences and sample warnings. Inspect contributing tests and CSV, Explorer headers, radio seconds and core events. |

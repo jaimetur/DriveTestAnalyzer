@@ -843,21 +843,72 @@
   function mainCities(values) {
     return values.filter(value => workspaceCities.has(cityKey(value)));
   }
+  let facetVersion = 0, facetTimer;
+  function offer(key, values) {
+    const field = filters.get(key);
+    if (!field || field.disabled || !values) return;
+    const allowed = new Set(values);
+    let changed = false;
+    for (const option of field.options) {
+      const excluded = !option.selected && !option.dataset.campaignPreset && !allowed.has(option.value);
+      if (option.disabled !== excluded) {
+        option.disabled = excluded;
+        changed = true;
+      }
+    }
+    const label = !allowed.size ? 'No matches' : key === 'Test_Name' && allowed.size < field.options.length
+      ? 'All matching tests ('+allowed.size+')' : 'All values';
+    if (field.dataset.multiselectEmptyLabel !== label) {
+      field.dataset.multiselectEmptyLabel = label;
+      changed = true;
+    }
+    if (changed) field.dispatchEvent(new Event('multiselect:options-updated'));
+  }
+
+  function cascade() {
+    const version = ++facetVersion;
+    clearTimeout(facetTimer);
+    facetTimer = setTimeout(async () => {
+      const current = selection();
+      try {
+        const choices = await api('facets',current);
+        if (version !== facetVersion) return;
+        for (const key of filters.keys()) offer(key, choices[key]);
+      } catch (e) {
+        if (version === facetVersion) error(e);
+      }
+    },120);
+  }
+
   const shortcuts = new Map();
   function configureShortcuts(options) {
     const types = options.Type_of_Test || [];
-    const families = {streaming:/streaming/i, browsing:/brows(?:er|ing)/i, interactivity:/interactivity/i};
+    const families = {streaming:/video[ _-]*streaming/i, browsing:/brows(?:er|ing)/i, interactivity:/interactivity/i};
     for (const button of document.querySelectorAll('#ep-form [data-test-family]')) {
       const key = button.dataset.testFamily;
       const pattern = families[key];
       const matchingTypes = pattern ? types.filter(v => pattern.test(v)) : [];
+      if (key === 'streaming' && !matchingTypes.length) matchingTypes.push(...types.filter(v => /^streaming$/i.test(v)));
       const names = matchingTypes.length ? [] : options.Test_Name.filter(name =>
-        pattern ? pattern.test(name) : name.toLowerCase().split(/[^a-z0-9]+/).includes(key));
+        pattern ? (key === 'streaming' ? /streaming/i : pattern).test(name) : name.toLowerCase().split(/[^a-z0-9]+/).includes(key));
       shortcuts.set(button, {Test_Name:names, Type_of_Test:matchingTypes});
       button.disabled = !names.length && !matchingTypes.length;
       button.title = button.disabled ? 'No matching tests in this workspace.' :
         'Apply '+[...matchingTypes,...names].join(', ')+'. Keep geography and other filters.';
     }
+    const type = filters.get('Type_of_Test');
+    const tests = filters.get('Test_Name');
+    type.addEventListener('change', () => {
+      if (!options.tests_by_type) return;
+      const kinds = Array.from(type.selectedOptions, o => o.value);
+      const names = kinds.length ? kinds.flatMap(k => options.tests_by_type[k] || []) : options.Test_Name;
+      const allowed = new Set(names);
+      for (const option of Array.from(tests.selectedOptions)) {
+        if (!allowed.has(option.value)) option.selected = false;
+      }
+      offer('Test_Name',names);
+      tests.dispatchEvent(new Event('change',{bubbles:true}));
+    });
     const cities = mainCities(options.city);
     shortcuts.set($('city-drive'), {city:cities});
     $('city-drive').disabled = !cities.length;
@@ -874,6 +925,7 @@
         if (busy) return;
         for (const [key,values] of Object.entries(choices)) {
           const field = filters.get(key);
+          offer(key,Array.from(field.options, option => option.value));
           for (const option of field.options) option.selected = values.includes(option.value);
           field.dispatchEvent(new Event('change', {bubbles:true}));
         }
@@ -893,7 +945,8 @@
     if (busy) return;
     refresh(selection());
   };
-  $('form').onchange = () => {
+  $('form').onchange = event => {
+    if (event.target.dataset.e2Facet || ['ep-start','ep-end','ep-handovers','ep-sinr'].includes(event.target.id)) cascade();
     if (applied) status('Filters changed. Apply to update charts and exports.');
   };
   gallery.forEach(card => { card.disabled = true; });
@@ -916,6 +969,7 @@
       const primary = ['Campaign','Operator','city','Test_Name','NR Mode'].includes(key);
       const field = add($(primary ? 'primary':'extra'),'div',label,'e2-field');
       const select = add(field,'select');
+      select.dataset.e2Facet = key;
       select.dataset.multiselectEmptyLabel = options[key].length ? 'All values' : 'Unavailable';
       select.setAttribute('aria-label','Select '+label+' values');
       select.multiple = true;
@@ -950,6 +1004,7 @@
     }
     setupCustomMultiSelects();
     configureShortcuts(options);
+    cascade();
     $('reset').onclick = () => {
       if (busy) return;
       for (const field of filters.values()) {

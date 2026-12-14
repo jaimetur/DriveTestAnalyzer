@@ -714,7 +714,7 @@ def install_e2e_analysis_routes(core: Any) -> None:
         fingerprint = data_fingerprint(repository)
         nothing = [[], [], '', []]
         kept_view(repository, 'options', None, lambda: selection_options(repository), fingerprint)
-        kept_view(repository, 'performance-options', None, lambda: performance.load(repository, performance.Selection(), True), fingerprint)
+        kept_view(repository, 'performance-options-v2', None, lambda: performance.load(repository, performance.Selection(), True), fingerprint)
         kept_view(repository, 'smart-orchestrator', nothing, lambda: smart_orchestrator_view(repository, [], [], ''), fingerprint)
         kept_view(repository, 'tma-logs', nothing, lambda: tma_view(repository, [], [], ''), fingerprint)
 

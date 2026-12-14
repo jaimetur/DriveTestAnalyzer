@@ -5,6 +5,7 @@ import json
 import math
 from datetime import date
 from pathlib import Path
+from threading import Lock
 from typing import Literal
 
 import numpy as np
@@ -18,7 +19,7 @@ from src.modules.cdr.nr_mode import dataset_nr_mode
 from src.modules.cdr.cdr_stage import dataset_cdr_stage
 from src.modules.mapping.campaign_maps import load_campaign_map
 from src.modules.e2e_analysis.e2e_analysis import (
-    campaign_labels, cdr_fields, kept_view, mapped_fields, mapped_selection, resolved_campaigns, selection_options,
+    campaign_labels, cdr_fields, kept_view, mapped_fields, mapped_selection, resolved_campaigns, selection_options, ready_cdrs, data_fingerprint,
 )
 from src.modules.reporting.report_layouts import grid_layout_name
 
@@ -155,6 +156,78 @@ def available(series):
     return series.notna() & series.ne('')
 
 
+# One read-only dictionary-encoded selection index per process. Never send test rows to the browser.
+_index_lock = Lock()
+_index_key = None
+_index_blocks = ()
+
+
+def filter_index(repository, fingerprint):
+    global _index_key, _index_blocks
+    key = (str(repository.db_path), fingerprint)
+    with _index_lock:
+        if _index_key == key:
+            return _index_blocks
+        blocks = []
+        fields = [k for k in DIMENSIONS if k != 'NR Mode']
+        for cdr in ready_cdrs(repository, ('data',)):
+            frame = cdr_fields(repository, cdr, [*fields, 'Test_Start_Time', 'NR_PCell_SINR_Avg',
+                                                  'TMA_AMF_Handovers'], sparse=True)
+            if frame.empty:
+                continue
+            for field in ('Operator', 'Campaign'):
+                if field not in frame:
+                    frame[field] = None
+            frame = mapped_fields(repository, frame)
+            frame['NR Mode'] = cdr['nr_mode']
+            columns = {field: pd.Categorical(frame[field].astype('string'))
+                       for field in DIMENSIONS if field in frame}
+            limits = {}
+            for field in ('NR_PCell_SINR_Avg', 'TMA_AMF_Handovers'):
+                if field in frame:
+                    limits[field] = pd.to_numeric(frame[field], errors='coerce').to_numpy(dtype=float, na_value=np.nan)
+            if 'Test_Start_Time' in frame:
+                limits['date'] = pd.to_datetime(frame.Test_Start_Time, errors='coerce').to_numpy(dtype='datetime64[D]')
+            blocks.append((len(frame), columns, limits))
+        _index_key, _index_blocks = key, tuple(blocks)
+        return _index_blocks
+
+
+def filter_choices(repository, selection, fingerprint, *, initial=False):
+    """Match every other filter so a multi-select can always add another compatible value."""
+    choices = {k: set() for k in DIMENSIONS}
+    names = {}
+    selected = {k: values for k, values in selection.filters.items() if values}
+    for size, columns, limits in filter_index(repository, fingerprint):
+        valid = np.ones(size, dtype=bool)
+        for key, threshold in [('NR_PCell_SINR_Avg', selection.sinr), ('TMA_AMF_Handovers', selection.handovers)]:
+            if threshold is not None:
+                valid &= limits.get(key, np.nan) >= threshold
+        if selection.start:
+            valid &= limits.get('date', np.datetime64('NaT')) >= np.datetime64(selection.start)
+        if selection.end:
+            valid &= limits.get('date', np.datetime64('NaT')) <= np.datetime64(selection.end)
+        misses = np.zeros(size, dtype=np.uint8)
+        failures = {}
+        for field, values in selected.items():
+            failed = ~columns[field].isin(values) if field in columns else np.ones(size, dtype=bool)
+            failures[field] = failed
+            misses += failed
+        eligible = valid & (misses == 0)
+        if initial and 'Type_of_Test' in columns and 'Test_Name' in columns:
+            pairs = pd.DataFrame({k: columns[k] for k in ('Type_of_Test', 'Test_Name')}).dropna().drop_duplicates()
+            for kind, name in pairs.itertuples(index=False, name=None):
+                names.setdefault(kind, set()).add(name)
+        for key, column in columns.items():
+            mask = valid & (misses == failures[key]) if key in failures else eligible
+            codes = np.unique(column.codes[mask])
+            choices[key].update(value for value in column.categories.take(codes[codes >= 0]) if value.strip())
+    result = {k: sorted(values) for k, values in choices.items()}
+    if initial:
+        result['tests_by_type'] = {kind: sorted(values) for kind, values in names.items()}
+    return result
+
+
 def load(repository, selection, options=False, campaign_choices=()):
     s = selection
     if (s.view not in VIEWS or s.split not in DIMENSIONS or set(s.filters) - DIMENSIONS.keys()
@@ -162,29 +235,25 @@ def load(repository, selection, options=False, campaign_choices=()):
             or s.report not in (CURRENT, FULL, *REPORTS) or (s.start and s.end and s.start > s.end)):
         raise HTTPException(422, 'Invalid dashboard selection or date range.')
     fields = [k for k in DIMENSIONS if k != 'NR Mode']
-    if not options:
-        fields += DETAIL + list(KPI) + [f'TMA_PCG_{prefix}{d}_TCP_Segments' for prefix in ('', 'RTX_') for d in ('DL', 'UL')]
+    if options:
+        return filter_choices(repository, s, data_fingerprint(repository), initial=True)
+    fields += DETAIL + list(KPI) + [f'TMA_PCG_{prefix}{d}_TCP_Segments' for prefix in ('', 'RTX_') for d in ('DL', 'UL')]
     frames = []
-    choices = {k: set() for k in DIMENSIONS}
     for row in repository.list_datasets():
         if row['dataset_kind'] != 'data' or row['status'] != 'ready':
             continue
         mode = dataset_nr_mode('data', dict(row).get('nr_mode'), row['file_name'])
-        if not options and s.filters.get('NR Mode') and mode not in s.filters['NR Mode']:
+        if s.filters.get('NR Mode') and mode not in s.filters['NR Mode']:
             continue
         cdr = dict(id=row['id'], file_name=row['file_name'], kind='data', nr_mode=mode)
         cdr['stage'] = dataset_cdr_stage('data', row['cdr_stage'], row['file_name'])
-        frame = cdr_fields(repository, cdr, fields, filters=None if options else s.filters, sparse=True)
+        frame = cdr_fields(repository, cdr, fields, filters=s.filters, sparse=True)
         if frame.empty:
             continue
         if campaign_choices and 'Campaign' in frame:
             frame = frame.loc[campaign_labels(frame, load_campaign_map(repository)).isin(campaign_choices)].copy()
         frame['NR Mode'] = mode
         frame['_dataset'] = row['id']
-        if options:
-            for field in choices.keys() & set(frame.columns):
-                choices[field].update(str(v) for v in frame[field].dropna().unique() if str(v).strip())
-            continue
         required = {field for field, values in s.filters.items() if values}
         if s.start or s.end:
             required.add('Test_Start_Time')
@@ -205,8 +274,6 @@ def load(repository, selection, options=False, campaign_choices=()):
             frame = frame.loc[pd.to_numeric(frame.NR_PCell_SINR_Avg, errors='coerce') >= s.sinr]
         if len(frame):
             frames.append(frame.dropna(axis=1, how='all'))
-    if options:
-        return {key: sorted(values) for key, values in choices.items()}
     data = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
     frames.clear()
     data = data.reindex(columns=[*fields, 'NR Mode', 'CDR', '_dataset', '_stage'])
@@ -579,7 +646,7 @@ def install(core, dependency):
     @core.app.get('/api/e2e-analysis/options')
     def options(user=Depends(dependency)):
         repository = bound()
-        choices = kept_view(repository, 'performance-options', None, lambda: load(repository, Selection(), True))
+        choices = kept_view(repository, 'performance-options-v2', None, lambda: load(repository, Selection(), True))
         labels = kept_view(repository, 'options', None, lambda: selection_options(repository))
         choices.update(Campaign=labels['campaigns'], Operator=labels['operators'])
         return choices
@@ -610,19 +677,26 @@ def install(core, dependency):
 
     @core.app.post('/api/e2e-analysis/performance/{action}')
     def performance(action: str, selection: Selection, user=Depends(dependency)):
-        if action not in ('view', 'csv', 'preview', 'export', 'detail', 'samples', 'chart', 'expand', 'series'):
+        if action not in ('view', 'facets', 'csv', 'preview', 'export', 'detail', 'samples', 'chart', 'expand', 'series'):
             raise HTTPException(404, 'Unknown dashboard action.')
         repository = bound()
         repository.try_add_log(user.username, 'e2e_' + action, selection.model_dump_json())
         if action in ('chart', 'expand', 'series'):
             return {'ok': True}
-        from src.modules.e2e_analysis.e2e_analysis import data_fingerprint
         fingerprint = data_fingerprint(repository)
         if selection.fingerprint and selection.fingerprint != fingerprint:
             raise HTTPException(409, 'Workspace data changed. Apply the filters again.')
         labels = kept_view(repository, 'options', None, lambda: selection_options(repository), fingerprint)
         filters = dict(selection.filters)
         campaigns = resolved_campaigns(labels, filters.get('Campaign', []), filters.get('NR Mode'))
+        if action == 'facets':
+            if filters.keys() - DIMENSIONS.keys():
+                raise HTTPException(422, 'Invalid dashboard filter.')
+            filters['Campaign'] = campaigns
+            filters['Operator'] = mapped_selection(labels, 'Operator', filters.get('Operator', []))
+            query = selection.model_copy(update={'filters': filters})
+            key = query.model_dump(mode='json', include={'filters', 'start', 'end', 'sinr', 'handovers'})
+            return kept_view(repository, 'filter-choices', key, lambda: filter_choices(repository, query, fingerprint), fingerprint)
         if selection.by_operator and selection.split == 'Operator':
             selection = selection.model_copy(update={'by_operator': False})
         filters['Campaign'] = campaigns

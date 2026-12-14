@@ -404,3 +404,36 @@ def test_gateway_peers_and_handover_selection(client, tmp_path):
     assert {row[2]: row[6] for row in view['pcg']['peers']} == {'Selected': 1, 'Other PCGs': 1}
     assert len(view['pcg']['matched']) == 2
     assert client.post(url + 'view', json=dict(query, handovers=2)).json()['count'] == 0
+
+
+def test_performance_cascading_choices_follow_other_filters(client, tmp_path):
+    login(client)
+    dataset_id = data_cdr(tmp_path)
+    core.repository.replace_dataset_rows(dataset_id, pd.DataFrame({
+        'Test_Name': ['FDFS HTTP DL ST', 'YouTube', 'TikTok', 'Netflix', 'Browser'],
+        'Type_of_Test': ['Transfer', 'VideoStreaming', 'VideoStreaming', 'VideoStreaming', 'httpBrowser'],
+        'Operator': ['EE', 'EE', 'EE', 'VF', 'VF'], 'Campaign': ['UK_Q3_2026'] * 5,
+        'Test_Result': ['Completed'] * 5, 'city': ['London', 'London', 'Leeds', 'London', 'Leeds'],
+        'G_Level_1': ['Drive'] * 5, 'NR_PCell_SINR_Avg': [10, 30, 20, 15, 5],
+        'TMA_AMF_Handovers': [0, 0, 1, 1, 1], 'Test_Start_Time': ['2026-09-01'] * 5,
+    }))
+    url = '/api/e2e-analysis/'
+    initial = client.get(url + 'options').json()
+    assert initial['tests_by_type']['VideoStreaming'] == ['Netflix', 'TikTok', 'YouTube']
+    query = {'Type_of_Test': ['VideoStreaming'], 'city': ['London'], 'Test_Result': ['Completed']}
+    def choices(**params):
+        response = client.post(url + 'performance/facets', json={'filters': query, **params})
+        assert response.status_code == 200
+        return response.json()
+    result = choices()
+    assert result['Test_Name'] == ['Netflix', 'YouTube']
+    assert result['city'] == ['Leeds', 'London']
+    assert result['Type_of_Test'] == ['Transfer', 'VideoStreaming']
+    assert choices(sinr=20)['Test_Name'] == ['YouTube']
+    assert choices(handovers=1)['Test_Name'] == ['Netflix']
+    assert choices(start='2026-10-01')['Test_Name'] == []
+    query['Test_Name'] = ['YouTube']
+    assert choices()['Test_Name'] == ['Netflix', 'YouTube']
+    assert choices()['Operator'] == ['EE']
+    query.clear()
+    assert choices()['Test_Name'] == initial['Test_Name']

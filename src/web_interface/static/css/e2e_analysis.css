@@ -290,3 +290,5 @@ html:has(.ep-zoom[open]) {overflow:hidden}
 #e2e-analysis #ep-city-drive[aria-pressed=true] {background:#056655; color:white}
 #e2e-analysis .e2-shortcuts button[aria-pressed=true]::before {content:'✓'; font-weight:800}
 #e2e-analysis .e2-shortcuts button[disabled] {opacity:.55; cursor:not-allowed}
+
+#ep-form .e2-direct button:disabled {opacity:.42; cursor:not-allowed; background:transparent}

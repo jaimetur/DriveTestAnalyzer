@@ -28,10 +28,13 @@
     if (select.multiple) choice(null,'All');
     for (const option of select.options) choice(option,option.text);
     function sync() {
-      for (const [option,button] of buttons)
+      for (const [option,button] of buttons) {
+        button.disabled = Boolean(option?.disabled);
         button.setAttribute('aria-pressed',String(option ? option.selected : !select.selectedOptions.length));
+      }
     }
     select.addEventListener('change',sync);
+    select.addEventListener('multiselect:options-updated',sync);
     sync();
   }
   function campaignPresets(select) {

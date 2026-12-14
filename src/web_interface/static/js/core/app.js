@@ -5708,6 +5708,7 @@ function setupCustomMultiSelects() {
       });
       // The patterns (VF*) of a choice that takes them come first, below the filter.
       let listedOptions = Array.from(select.options);
+      if (select.dataset.e2Facet) listedOptions = listedOptions.filter(option => !option.disabled);
       if (patternButton) listedOptions.sort((left, right) => Number(valuePatterns.isPattern(right.value)) - Number(valuePatterns.isPattern(left.value)));
       let found = listedOptions.length;
       if (longList) {
@@ -5863,6 +5864,7 @@ function setupCustomMultiSelects() {
           : menu.contains(document.activeElement) ? document.activeElement.getAttribute?.('data-option-value') : null,
       } : null;
       select.removeEventListener('multiselect:options-updated', rebuildOnOptionUpdate);
+      select.removeEventListener('change', syncCheckboxes);
       multiSelectLists.delete(listEntry);
       multiSelectsToRefresh.delete(listEntry);
       shell.remove();
