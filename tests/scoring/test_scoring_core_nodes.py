@@ -458,7 +458,8 @@ def test_combined_node_gaps_pair_each_kpi_with_the_same_environments_and_weights
             row('EE', 'N', 'City', 'K20', 18, 20), row('EE', 'N', 'Roads', 'K20', 9, 10),
             row('VF', core_nodes.ALL, 'City', 'K26', 32, 34), row('VF', core_nodes.ALL, 'Roads', 'K26', 18, 18),
             row('VF', core_nodes.ALL, 'City', 'K20', 15, 15)]
-    item = core_nodes.summarize({'scoring': rows, 'totals': rows}, {}, core_nodes.SOURCES[0], 'VF', 'EE', 'Q4', ['N'])
+    totals = [*rows, dict(rows[-1], environment='Combined')]
+    item = core_nodes.summarize({'scoring': rows, 'totals': totals}, {}, core_nodes.SOURCES[0], 'VF', 'EE', 'Q4', ['N'])
     combined = item['environments']['Combined']['nodes'][0]
     assert combined['gap'] == 1.5 and combined['gap_operator'] == 2
     assert {k['code']: k['gap'] for k in combined['kpis']} == {'K26': 0, 'K20': 1.5}
