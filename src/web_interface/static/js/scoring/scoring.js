@@ -10477,7 +10477,11 @@
           headers.push(`GAP to ${item.operator} (pts)`);
           values.forEach((cells, index) => cells.push(gapCell((selected[index] || row).gap_operator)));
         }
-        tableHolder.replaceChildren(insightTable(headers, values, {className: 'scoring-core-nodes-kpis', rowClasses: classes}));
+        const table = insightTable(headers, values, {className: 'scoring-core-nodes-kpis', rowClasses: classes});
+        for (const tr of table.tBodies[0].rows) {
+          for (const cell of tr.cells) cell.dataset.column = headers[cell.cellIndex];
+        }
+        tableHolder.replaceChildren(table);
       }
       if (kpis.length === row.kpis_measured) box.append(controls);
       drawKpis();
@@ -10496,7 +10500,11 @@
       for (const part of parts) {
         const holder = document.createElement('div');
         holder.className = 'scoring-insight-table-wrap';
-        holder.append(part);
+        const title = document.createElement('h5');
+        title.className = 'scoring-node-table-title';
+        title.textContent = part === tableHolder ? 'KPI scores'
+          : part.classList.contains('scoring-core-nodes-signalling') ? 'Signalling' : 'Failures';
+        holder.append(title, part);
         grid.append(holder);
       }
       box.append(grid);

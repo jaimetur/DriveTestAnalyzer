@@ -639,7 +639,29 @@
   .scoring-core-node.is-flagged { border-color: rgba(196, 50, 47, .5); border-left: 5px solid #c4322f; }
   .scoring-core-node summary { cursor: pointer; }
   .scoring-core-node > .scoring-loss-controls { margin-top: .65rem; }
+  .scoring-core-nodes-details, .scoring-core-node, .scoring-core-nodes-grid, .scoring-core-nodes-grid > * { min-width: 0; }
+  .scoring-core-node summary { overflow-wrap: anywhere; }
   .scoring-core-nodes-grid > :first-child { grid-column: 1 / -1; }
+  .scoring-core-nodes-grid > .scoring-insight-table-wrap { container: node-table / inline-size; }
+  /* Leave room for the floating copy and download buttons above each table. */
+  .scoring-node-table-title { display: flex; align-items: center; min-height: calc(2.6rem + 16px);
+    padding-right: calc(5.2rem + 24px); margin: 0; font-size: .85rem; overflow-wrap: anywhere; }
+  .scoring-core-nodes-grid table.scoring-insight-table { width: 100%; min-width: 0; table-layout: fixed; }
+  .scoring-core-nodes-grid table.scoring-insight-table :is(td, th) { white-space: normal; overflow-wrap: anywhere; }
+  .scoring-core-nodes-grid .scoring-core-nodes-kpis th:first-child { width: 32%; }
+  .scoring-core-nodes-grid .scoring-core-nodes-signalling th:first-child { width: 34%; }
+  .scoring-core-nodes-grid .scoring-core-nodes-failures th:first-child { width: 75%; }
+  .scoring-core-nodes-grid table.scoring-insight-table :is(td, th):not(:first-child) { text-align: right; }
+  @container node-table (max-width: 47rem) {
+    .scoring-core-nodes-grid table.scoring-core-nodes-kpis,
+    .scoring-core-nodes-grid .scoring-core-nodes-kpis tbody { display: block; }
+    .scoring-core-nodes-grid .scoring-core-nodes-kpis thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+    .scoring-core-nodes-grid .scoring-core-nodes-kpis tbody tr { display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 6rem), 1fr)); margin-bottom: .65rem; }
+    .scoring-core-nodes-grid table.scoring-core-nodes-kpis tbody td:first-child { grid-column: 1 / -1; font-weight: 700; }
+    .scoring-core-nodes-grid table.scoring-core-nodes-kpis tbody td:not(:first-child) { text-align: left; padding-block: .35rem; }
+    .scoring-core-nodes-kpis td:not(:first-child)::before { content: attr(data-column); display: block; font-size: .68rem; font-weight: 600; color: var(--st-title); }
+  }
   .scoring-core-nodes-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: .8rem; margin-top: .6rem; }
   .scoring-core-nodes-subtitle { margin: 1.1rem 0 .4rem; }
   .scoring-core-nodes-weeks td, .scoring-core-nodes-weeks th { white-space: nowrap; }
