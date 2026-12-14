@@ -247,7 +247,7 @@
   // Probe the end of long panels at the final pixel scale, reading only a narrow strip.
   async function panelImageHeight(holder, width, height, imageWidth, imageHeight) {
     const marker = document.createElement('div');
-    marker.style.cssText = 'display:block;clear:both;width:100%;height:12px;background:rgb(17,251,109);margin-top:8px';
+    marker.style.cssText = 'display:block;clear:both;width:100%;height:12px;background:rgb(17,251,109)';
     holder.append(marker);
     try {
       const probe = `<svg xmlns="${SVG_NS}" width="${imageWidth}" height="${imageHeight}" preserveAspectRatio="none" viewBox="0 0 ${width} ${height}">`
@@ -259,12 +259,16 @@
       const ctx = strip.getContext('2d');
       ctx.drawImage(image, -Math.floor(imageWidth / 2), 0);
       const pixels = ctx.getImageData(0, 0, 1, imageHeight).data;
+      let first = null;
       for (let y = imageHeight - 1; y >= 0; y--) {
         const i = y * 4;
         if (pixels[i] === 17 && pixels[i + 1] === 251 && pixels[i + 2] === 109 && pixels[i + 3] === 255) {
-          return y + 1;
+          first = y;
+        } else if (first !== null) {
+          return Math.min(imageHeight, first + 2);
         }
       }
+      return null; // The end may still be outside the probe.
     } catch (error) {
       // A browser that disallows canvas reads can still export the SVG with the full safety margin.
     } finally {
@@ -313,28 +317,36 @@
     view.document.body.append(holder);
     const headerHeight = headerCopy ? Math.ceil(headerCopy.getBoundingClientRect().height) + 10 : 0;
     height = Math.max(height, Math.ceil(copy.getBoundingClientRect().height)) + headerHeight;
-    const fitHeight = element.dataset.imageFitHeight === 'true';
-    if (fitHeight) {
-      height = Math.max(height, holder.scrollHeight, copy.scrollHeight + headerHeight);
-      height += Math.max(48, Math.ceil(height * .08));
-    }
+    height = Math.max(height, holder.scrollHeight, copy.scrollHeight + headerHeight);
     holder.remove();
     sandbox?.remove();
     sandbox = null;
-    holder.style.cssText = `display:block;width:${width}px;height:${height}px;overflow:hidden`;
-    const scale = Math.max(.1, Math.min(Math.max(2, window.devicePixelRatio || 1), Math.sqrt(MAX_PIXELS / (width * height)),
-      MAX_SIDE / width, MAX_SIDE / height));
-    const imageWidth = Math.round(width * scale);
-    let imageHeight = Math.round(height * scale);
-    if (fitHeight) {
+    // The SVG can wrap controls differently from the sandbox. Allow the copy to grow
+    // and retry with more space if its end is still outside the rendered image.
+    const measuredHeight = height;
+    let imageWidth, imageHeight;
+    const fixedImage = !headerCopy && element.matches('canvas, svg, img');
+    let extra = fixedImage ? 0 : Math.max(128, Math.ceil(height * .08));
+    for (let attempt = 0; attempt < 4; attempt++) {
+      height = measuredHeight + extra;
+      holder.style.cssText = `display:block;width:${width}px;height:${height}px;overflow:hidden`;
+      const scale = Math.min(Math.max(2, window.devicePixelRatio || 1), Math.sqrt(MAX_PIXELS / (width * height)),
+        MAX_SIDE / width, MAX_SIDE / height);
+      imageWidth = Math.max(1, Math.floor(width * scale));
+      imageHeight = Math.max(1, Math.floor(height * scale));
+      if (fixedImage) break;
       const bottom = await panelImageHeight(holder, width, height, imageWidth, imageHeight);
-      height = Math.ceil(bottom * height / imageHeight);
-      imageHeight = bottom;
-      holder.style.height = `${height}px`;
+      if (bottom !== null) {
+        height = Math.max(measuredHeight, Math.ceil(bottom * height / imageHeight));
+        imageHeight = Math.max(1, Math.floor(height * scale));
+        holder.style.height = `${height}px`;
+        break;
+      }
+      extra *= 2;
     }
     const colors = backdrop(element);
     // Drawn at the size of the image, so the text stays sharp in every browser.
-    const svg = `<svg xmlns="${SVG_NS}" width="${imageWidth}" height="${imageHeight}" viewBox="0 0 ${width} ${height}">`
+    const svg = `<svg xmlns="${SVG_NS}" width="${imageWidth}" height="${imageHeight}" preserveAspectRatio="none" viewBox="0 0 ${width} ${height}">`
       + colors.map(color => `<rect width="100%" height="100%" fill="${color}"/>`).join('')
       + `<foreignObject x="0" y="0" width="${width}" height="${height}">${new XMLSerializer().serializeToString(holder)}</foreignObject></svg>`;
     const image = await loadImage(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`);

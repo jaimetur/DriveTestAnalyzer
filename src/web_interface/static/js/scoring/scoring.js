@@ -10392,7 +10392,6 @@
     const item = ofSource.find(entry => entry.operator === operator && entry.campaign === campaignSelect.value);
     const sortSelect = insightSelect('core-node-sort', [['gap', 'GAP to the reference'], ['score', 'Own scoring'], ['lost', 'Share of points lost'], ['tests', 'Tests']], 'Order by');
     const card = insightSection(pane, 'GAP by core node', 'scoring-core-nodes-card');
-    card.dataset.imageFitHeight = 'true';
     const stateHolder = document.createElement('div');
     card.append(stateHolder, insightControls(sourceSelect.wrapper, operatorSelect?.wrapper, campaignSelect.wrapper, sortSelect.wrapper));
     if (!refreshed) coreNodesState(pane, stateHolder, environment, section);

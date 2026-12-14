@@ -221,6 +221,8 @@ The charts, maps and tables of [Scoring & GAP Analysis](scoring-gap-analysis.md#
 - **Download** (arrow): a PNG of what is shown, with the theme, the section's choices and the zoom, without the page's buttons; a scrolling table or a card taller than the window is saved whole. Where the browser does not let a page save what it draws, an SVG.
 - **Screenshot** (camera, on the left): copies the same image to the clipboard, turning green a moment. Browsers allow it only at a secure address (https, or the application opened on this computer); elsewhere the image opens in a window, to copy it (right-click or long-press, **Copy Image**) or download it.
 
+Screenshots and downloads adjust to the rendered height of the panel, including wrapped filters, expanded cards and table footers.
+
 A whole card (a panel, a slide) has blue buttons on its top edge, at the right; inside it, the chart or table under the pointer has its own, light blue. They avoid the page's own buttons (zoom, Collapse, PPT chart controls), stay at the top of what they capture while it is in sight, below the floating bars, and sit in the corner of the larger view (double-click). The file takes the title of what it shows; App Events records each download or copy (`destination: clipboard`, or `copy-dialog` when it opened in the window) or why it failed.
 
 ## Laptop screens
