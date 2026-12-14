@@ -564,7 +564,7 @@ DEFAULT_CAUSE_ENTRIES = (
 # The canonical values are also the stable keys used by tracking exports.
 E2E_UNCLEAR = 'E2E Unclear'
 PENDING_E2E = ('E2E trace required', 'Potential E2E Issue')
-LEGACY_DOMAINS = {'core/e2e', 'ims/e2e', 'core 2g/4g/5g', 'core epsfb', 'aaa'}
+LEGACY_CORE_DOMAINS = {'core/e2e', 'ims/e2e', 'core 2g/4g/5g', 'core epsfb', 'aaa'}
 SPLIT_DOMAINS = {name.casefold(): domain for name, domain, _ in DEFAULT_CATEGORIES if domain in ('CORE', 'E2E')}
 SPLIT_DOMAINS.update({name.casefold(): SPLIT_DOMAINS[category.casefold()]
                       for name, category, _ in DEFAULT_CAUSE_ENTRIES if category.casefold() in SPLIT_DOMAINS})
@@ -598,7 +598,7 @@ def split_domain(name: Any, category='', cause='') -> str:
     """Resolve legacy identifiers by the catalog, keeping unknown combined assignments out of CORE."""
     text = str(name or '').strip()
     key = text.casefold()
-    if key not in LEGACY_DOMAINS | {'core', 'e2e'}:
+    if key not in LEGACY_CORE_DOMAINS | {'core', 'e2e'}:
         return text
     default = 'CORE' if key in ('core', 'core 2g/4g/5g', 'aaa') else 'E2E'
     return SPLIT_DOMAINS.get(str(category).casefold()) or SPLIT_DOMAINS.get(str(cause).casefold()) or default
@@ -607,9 +607,9 @@ def split_domain(name: Any, category='', cause='') -> str:
 def split_catalog(catalog):
     """Upgrade a combined or pre-merge catalog, preserving custom entries and ordering."""
     domains = catalog.get('domains') or []
-    if not any(item.get('name') == 'Core' or str(item.get('name')).casefold() in LEGACY_DOMAINS for item in domains):
+    if not any(item.get('name') == 'Core' or str(item.get('name')).casefold() in LEGACY_CORE_DOMAINS for item in domains):
         return catalog
-    old = [item for item in domains if str(item['name']).casefold() in LEGACY_DOMAINS | {'core', 'e2e'}]
+    old = [item for item in domains if str(item['name']).casefold() in LEGACY_CORE_DOMAINS | {'core', 'e2e'}]
     result = [item for item in domains if item not in old]
     defaults = [item for item in default_root_catalog()['domains'] if item['name'] in ('CORE', 'E2E')]
     known = {word for item in defaults for word in item['keywords']}
@@ -623,9 +623,15 @@ def split_catalog(catalog):
                 known.add(word)
     index = domains.index(old[0])
     result[index:index] = defaults
-    categories = [dict(item, domain=split_domain(item.get('domain'), item['name'])) for item in catalog['categories']]
-    causes = [dict(item, domain=split_domain(item.get('domain'), item.get('category'), item['name']))
-              for item in catalog['causes']]
+    def migrate(item, category):
+        entry = dict(item)
+        for key in ('domain', 'manual_domain'):
+            if key in entry:
+                entry[key] = split_domain(entry[key], category, item['name'])
+        return entry
+
+    categories = [migrate(item, item['name']) for item in catalog['categories']]
+    causes = [migrate(item, item.get('category')) for item in catalog['causes']]
     if any(item['name'] == 'End-to-End' for item in categories) and not any(
             item['name'].casefold() == E2E_UNCLEAR.casefold() for item in causes):
         causes.append(dict(name=E2E_UNCLEAR, category='End-to-End', domain='E2E', keywords=[]))

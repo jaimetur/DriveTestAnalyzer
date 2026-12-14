@@ -5484,7 +5484,7 @@ def _upgrade_root_catalog_v47(task_repository: Any) -> dict[str, int]:
 def _upgrade_root_catalog_v60(task_repository: Any) -> dict[str, int]:
     """Split legacy combined assignments by evidence without rewriting the audit history."""
     when = now_iso()
-    formers = sorted(nq_catalog.LEGACY_DOMAINS | {'core'})
+    formers = sorted(nq_catalog.LEGACY_CORE_DOMAINS | {'core'})
     marks = ', '.join('?' for _ in formers)
     counts = {'catalog': 0, 'calls': 0, 'dta_results': 0, 'states': 0}
     with task_repository.connection() as connection:
@@ -6570,7 +6570,7 @@ def _mapped_filters(task_repository: Any, filters: dict[str, Any]) -> dict[str, 
     """The Operator and Vendor values of a selection as the Operator and Vendor Maps show them, so a source spelling
     saved before (for example Vodafone SM) selects its mapped label (VF SM), and the NetCheck RCA ones as they are
     shown (RF_Problems selects RF Problems), and the CDR Version states of before as they are called now."""
-    if any(isinstance(values, list) and any(str(value).split('||')[0].casefold() in nq_catalog.LEGACY_DOMAINS
+    if any(isinstance(values, list) and any(str(value).split('||')[0].casefold() in nq_catalog.LEGACY_CORE_DOMAINS
                                             for value in values) for values in filters.values()):
         filters = _translated_filters(filters)
     if any(value in LEGACY_VERSION_STATES for value in _strings(filters.get('version'))):
