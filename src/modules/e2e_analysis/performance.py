@@ -19,8 +19,11 @@ from src.modules.reporting.report_layouts import grid_layout_name
 TESTS = ('FDFS HTTP DL ST', 'FDTT http DL MT', 'FDFS HTTP UL ST')
 DIMENSIONS = {
     'Campaign': 'Campaign', 'Operator': 'Operator', 'NR Mode': 'NR mode', 'region': 'Region', 'city': 'City',
-    'Cluster': 'Cluster', 'Map_Area': 'Area', 'Test_Name': 'Test', 'Direction': 'Direction',
+    'G_Level_1': 'Environment (G Level 1)', 'G_Level_2': 'Area type (G Level 2)',
+    'G_Level_3': 'Area class (G Level 3)', 'G_Level_4': 'Location (G Level 4)',
+    'Cluster': 'Cluster', 'Map_Area': 'Map area', 'Test_Name': 'Test', 'Direction': 'Direction',
     'Thread_Info': 'Threads', 'Test_Result': 'Result', 'RAT': 'RAT', 'Vendor': 'RAN vendor',
+    'Serving_Network': 'Serving network', 'Serving_Host_Network': 'Host network',
     'Serving_eMOCN_Scenario': 'MOCN', 'TMA_PCG_ME': 'PCG', 'TMA_SMF_PGW_IP': 'PGW IP',
     'TMA_AMF_Node': 'AMF / MME', 'TMA_SMF_Node': 'SMF', 'TMA_SMF_APN': 'APN', 'Core_Route': 'Core route',
 }
@@ -99,6 +102,8 @@ class Selection(BaseModel):
     charts: list[int] | None = None
     report: str = CURRENT
     fingerprint: str = ''
+    series: str = Field('', max_length=1024)
+    visible: bool | None = None
     name: str = Field('E2E', min_length=1, max_length=120)
 
 
@@ -226,6 +231,7 @@ def dashboard(data, s, counts, coverage):
         if labels.nunique() > 60:
             raise HTTPException(422, 'More than 60 series. Narrow the selection or turn off operator grouping.')
     groups = list(data[list(measures)].groupby(labels, observed=True)) if measures else []
+    budget = max(100, 8000 // max(len(groups), 1))
     for index, chart in enumerate(VIEWS[s.view]):
         keys = axes(chart)
         item = {'index': index, 'keys': keys, 'series': []}
@@ -237,13 +243,14 @@ def dashboard(data, s, counts, coverage):
             series = {'label': str(label) if pd.notna(label) and str(label) else 'Unmatched', 'n': len(values)}
             if len(keys) == 1:
                 x = values.iloc[:, 0]
-                series['points'] = compute_cdf(x, 500)
+                series['points'] = compute_cdf(x, min(500, budget))
                 series['percentiles'] = x.quantile(np.array(PERCENTILES) / 100).round(5).tolist()
             else:
                 ranks = values.rank()
                 rho = ranks.iloc[:, 0].corr(ranks.iloc[:, 1]) if (ranks.nunique() > 1).all() else None
                 series['rho'] = round(rho, 3) if rho is not None and math.isfinite(rho) else None
-                sample = values.sample(1000, random_state=0) if len(values) > 1000 else values
+                limit = min(1000, budget)
+                sample = values.sample(limit, random_state=0) if len(values) > limit else values
                 series['points'] = [[x, y, int(i)] for i, x, y in sample.itertuples(name=None)]
             item['series'].append(series)
     return dict(charts=charts, count=len(data), counts=counts, coverage=coverage, page=s.page,

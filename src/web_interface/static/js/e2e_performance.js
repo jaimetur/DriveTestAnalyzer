@@ -107,7 +107,7 @@
       add(card, 'p', 'No matching measurements. Required fields: ' + chart.keys.join(', '), 'form-note');
       return;
     }
-    const log = action => api(action, {...applied, charts:[chart.index]}).catch(error);
+    const log = (action, state={}) => api(action, {...applied, charts:[chart.index], ...state}).catch(error);
     const legend = add(card, 'div', '', 'ep-legend');
     const plot = add(card, 'div');
     const readout = add(card, 'p', scatter ? 'Select a point to inspect its test.' : 'Hover to read the curve.', 'form-note');
@@ -188,7 +188,7 @@
         if (hidden.has(s.label)) hidden.delete(s.label); else hidden.add(s.label);
         toggle.setAttribute('aria-pressed',String(!hidden.has(s.label)));
         draw();
-        log('series');
+        log('series', {series:s.label,visible:!hidden.has(s.label)});
       };
     }
     draw();
@@ -280,6 +280,26 @@
   $('csv').onclick = () => api('csv',applied).then(blob => download(blob,'E2E-tests.csv')).catch(error);
   $('prev').onclick = () => refresh({...applied,page:applied.page-1});
   $('next').onclick = () => refresh({...applied,page:applied.page+1});
+  $('city-drive').onclick = () => {
+    const choices = {city:config.cities, G_Level_1:['Drive'], G_Level_2:['City']};
+    const selected = new Map();
+    for (const [field,values] of Object.entries(choices)) {
+      const wanted = values.map(v => v.toLowerCase());
+      const options = Array.from(filters.get(field)?.options || []);
+      const matches = options.filter(opt => wanted.includes(opt.value.toLowerCase()));
+      if (!matches.length) {
+        status('No matching '+config.dimensions[field]+' values. Check the workspace Main Cities and CDR geography.');
+        return;
+      }
+      selected.set(field,matches);
+    }
+    for (const [field,matches] of selected) {
+      const select = filters.get(field);
+      for (const opt of select.options) opt.selected = matches.includes(opt);
+      select.dispatchEvent(new Event('change', {bubbles:true}));
+    }
+    refresh(selection());
+  };
   $('http').onclick = () => {
     const wanted = config.tests.map(value => value.toLowerCase());
     const tests = filters.get('Test_Name');
@@ -305,6 +325,7 @@
       const primary = ['Campaign','Operator','city','Test_Name','NR Mode'].includes(key);
       const field = add($(primary ? 'primary':'extra'),'label',label);
       const select = add(field,'select');
+      select.dataset.nativeMultiselect = 'true';
       select.multiple = true;
       select.size = 3;
       select.disabled = !options[key].length;

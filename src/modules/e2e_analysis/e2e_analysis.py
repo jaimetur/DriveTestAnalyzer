@@ -630,6 +630,7 @@ def install_e2e_analysis_routes(core: Any) -> None:
         selection = [sorted(campaigns), sorted(operators), test]
         if tab == 'performance':
             context['performance'] = dict(dimensions=performance.DIMENSIONS, labels=performance.KPI,
+                                          cities=task_repository.list_main_cities(),
                                           views=list(performance.VIEWS), tests=performance.TESTS,
                                           reports=[performance.CURRENT, *performance.REPORTS, performance.FULL])
         elif tab == 'smart-orchestrator':

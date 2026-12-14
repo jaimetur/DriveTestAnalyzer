@@ -295,7 +295,7 @@ By the part of the network each source looks at. The `CA_` and `TMA_` (and later
   - **Layer3 Logs**: one dataset per campaign and NR Mode, with its Campaign (and that of its rows), NR Mode, Operators, Sessions (over its JoinIDs and the NQ calls of the workspace with a session in it), Rows, Size, status, last update and actions; the header counts their campaigns and sessions and gives their size.
 - **Core Network:**
   - **TMA Logs**: each with its sources (PCG reports, AMF and SMF events, DRA nodes), SIMs and dates; its header says how many CDR tests have `TMA_` fields, and admins and super-admins change the matching under **Matching settings** (see [TMA Logs](#tma-logs)).
-  - **ETNA KPIs**: not available yet.
+  - **ETNA KPIs**: not available yet. See the [proposed ETNA and TWAMP delivery contract](e2e-inputs.md).
 - **Transport:**
   - **TWAMP**: not available yet.
 
