@@ -274,6 +274,14 @@ def test_presets_count_quarters_once_and_nr_mode_selects_the_cdr(client, tmp_pat
     for tab in ('performance', 'smart-orchestrator'):
         page = client.get('/e2e-analysis?tab=' + tab).text
         assert 'Previous campaign' in page and 'Latest 4 campaigns' in page
+        if tab == 'smart-orchestrator':
+            assert 'value="@latest-campaign" selected' in page
+            assert 'data-e2-campaign="true"' in page
+            assert page.index('Latest campaign') < page.index('Latest 2 campaigns')
+            cleared = client.get('/e2e-analysis?tab=smart-orchestrator&campaign=').text
+            assert 'value="@latest-campaign" selected' not in cleared
+        else:
+            assert '"campaigns": ["@latest-campaign"]' in page
 
     def tests(campaign, modes):
         response = client.post('/api/e2e-analysis/performance/view', json={

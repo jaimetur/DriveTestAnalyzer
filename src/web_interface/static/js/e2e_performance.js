@@ -322,6 +322,7 @@
       if (['Campaign','Operator','NR Mode'].includes(key)) {
         const param = key === 'NR Mode' ? 'nr_mode' : key.toLowerCase();
         url.searchParams.delete(param);
+        if (key === 'Campaign' && !values.length) url.searchParams.set(param,'');
         for (const value of values) url.searchParams.append(param, value);
       }
       if (!values.length) continue;
@@ -668,10 +669,13 @@
       select.disabled = !options[key].length;
       if (select.disabled) select.add(new Option('Unavailable',''));
       if (key === 'Campaign') {
-        select.dataset.multiselectGroups = 'true';
-        for (const [value,title] of Object.entries(config.presets)) {
+        select.dataset.e2Campaign = 'true';
+        select.dataset.mappedLabels = '';
+        for (const value of config.preset_order) {
+          const title = config.presets[value];
           const option = new Option(title,value,false,defaults[key].includes(value));
           option.dataset.campaignPreset = 'true';
+          option.dataset.optionClass = 'campaign-preset';
           select.add(option);
         }
         for (const section of config.groups) {

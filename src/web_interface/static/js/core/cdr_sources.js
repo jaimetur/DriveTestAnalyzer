@@ -107,6 +107,16 @@
       if (!both) filters.nr = '';
       update();
     };
+    // E2E already has the mapped campaign names, collapsed across NR modes.
+    if (select.dataset.e2Campaign === 'true') {
+      index = new Map();
+      for (const group of select.querySelectorAll('optgroup')) {
+        const [family, stage] = group.label.toLowerCase().split(' · ');
+        for (const option of group.children) index.set(option.value.trim().toLowerCase(), [{family,stage}]);
+      }
+      toolbar.querySelector('[data-mode-filter]').hidden = true;
+      return {accepts,sync,open};
+    }
     metadata().then(data => {
       if (!menu.isConnected) return;
       index = new Map();

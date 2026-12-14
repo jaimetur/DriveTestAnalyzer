@@ -12,9 +12,10 @@
     <h3 class="e2-title">{{ icon('filter') }} Test selection</h3>
     <input type="hidden" name="tab" value="{{ tab }}">
     <div class="e2-field">Campaign
-      <select name="campaign" data-multiselect-groups="true" data-mapped-labels multiple size="1" data-multiselect-empty-label="Every campaign" aria-label="Campaigns">
+      <input type="hidden" name="campaign" value="">
+      <select name="campaign" data-e2-campaign="true" data-mapped-labels multiple size="1" data-multiselect-empty-label="Every campaign" aria-label="Campaigns">
         {% for key, label in presets.items() %}
-        <option data-campaign-preset="true" value="{{ key }}" {% if key in campaigns %}selected{% endif %}>{{ label }}</option>
+        <option data-campaign-preset="true" data-option-class="campaign-preset" value="{{ key }}" {% if key in campaigns %}selected{% endif %}>{{ label }}</option>
         {% endfor %}
         {% for group in options.groups %}
         <optgroup label="{{ group.name }}">

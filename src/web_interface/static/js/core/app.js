@@ -5423,7 +5423,7 @@ function setupCustomMultiSelects() {
     actionButton.textContent = 'Select All / None';
     if (!singleChoice) menu.appendChild(actionButton);
 
-    const campaignBrowser = select.dataset.scoringContextFilter === 'Campaign'
+    const campaignBrowser = select.dataset.scoringContextFilter === 'Campaign' || select.dataset.e2Campaign === 'true'
       ? globalThis.scoringCampaignBrowser?.(select,menu,search,actionButton,cancelAutoClose) : null;
     const groupedOptions = select.dataset.multiselectGroups === 'true';
     const optionGroup = (option) => (groupedOptions && option.parentElement instanceof HTMLOptGroupElement

@@ -234,3 +234,10 @@
 #ep-charts .ep-zoom svg {height:100%}
 #ep-charts .ep-zoom p {margin:0; text-align:center}
 html:has(.ep-zoom[open]) {overflow:hidden}
+
+#e2e-analysis .multiselect-menu.scoring-campaign-menu {
+  width:min(28rem, calc(100vw - 3rem)); max-height:min(600px, calc(100dvh - 7rem));
+  padding:0 .65rem .6rem;
+}
+#e2e-analysis .scoring-campaign-menu .campaign-preset span {font-weight:800; font-style:italic}
+#e2e-analysis .scoring-campaign-menu [hidden] {display:none!important}

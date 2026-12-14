@@ -22,7 +22,7 @@
 </svg>
 {% endmacro %}
 {% macro url(target) -%}
-/e2e-analysis?tab={{ target }}{% for value in campaigns %}&amp;campaign={{ value | urlencode }}{% endfor %}{% for mode in modes %}&amp;nr_mode={{ mode }}{% endfor %}{% for value in operators %}&amp;operator={{ value | urlencode }}{% endfor %}
+/e2e-analysis?tab={{ target }}{% for value in campaigns or [''] %}&amp;campaign={{ value | urlencode }}{% endfor %}{% for mode in modes %}&amp;nr_mode={{ mode }}{% endfor %}{% for value in operators %}&amp;operator={{ value | urlencode }}{% endfor %}
 {%- endmacro %}
 <header class="e2-heading"><h2>E2E Analysis</h2><span>Radio <i></i> Core network <i></i> Transport</span></header>
 <nav class="e2-modes" aria-label="E2E Analysis views">

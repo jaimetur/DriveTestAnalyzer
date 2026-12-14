@@ -36,7 +36,7 @@ from src.modules.mapping.operator_roles import drop_excluded_operators, excluded
 from src.modules.cdr.nr_mode import dataset_nr_mode
 from src.modules.cdr.cdr_stage import dataset_cdr_stage
 from src.modules.cdr.cdr_auto_selection import (
-    CAMPAIGN_PRESET_LABELS, NO_PREVIOUS_CAMPAIGN, campaign_presets, is_flex_campaign, preset_campaign_groups,
+    CAMPAIGN_PRESET_LABELS, LATEST_CAMPAIGN, NO_PREVIOUS_CAMPAIGN, campaign_presets, is_flex_campaign, preset_campaign_groups,
 )
 from src.modules.ppt_designer import so_source
 
@@ -737,7 +737,7 @@ def install_e2e_analysis_routes(core: Any) -> None:
         task_repository = core.Repository(Path(core.repository.db_path), core.repository.global_db_path)
         tab = tab if tab in {key for key, _label, _state in TABS} | {'performance'} else 'smart-orchestrator'
         modes = [value for value in nr_mode if value in ('NSA', 'SA')]
-        campaigns = [value for value in campaign if value]
+        campaigns = [value for value in campaign if value] if campaign else [LATEST_CAMPAIGN]
         operators = [value for value in operator if value]
         if tab in ('etna-kpis', 'twamp'):
             task_repository.try_add_log(user.username, 'e2e_navigation', json.dumps({'tab': tab}))
@@ -764,7 +764,7 @@ def install_e2e_analysis_routes(core: Any) -> None:
         selection = [sorted(campaigns), sorted(operators), test, sorted(modes)]
         if tab == 'performance':
             context['performance'] = dict(dimensions=performance.DIMENSIONS, labels=performance.KPI,
-                                          presets=CAMPAIGN_PRESET_LABELS, groups=context['options']['groups'], cities=task_repository.list_main_cities(), colors=context['options']['colors'],
+                                          presets=CAMPAIGN_PRESET_LABELS, preset_order=list(CAMPAIGN_PRESET_LABELS), groups=context['options']['groups'], cities=task_repository.list_main_cities(), colors=context['options']['colors'],
                                           campaigns=campaigns, operators=operators, modes=modes,
                                           views=list(performance.VIEWS), tests=performance.TESTS,
                                           reports=[performance.CURRENT, *performance.REPORTS, performance.FULL])
