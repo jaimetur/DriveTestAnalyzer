@@ -241,3 +241,11 @@ html:has(.ep-zoom[open]) {overflow:hidden}
 }
 #e2e-analysis .scoring-campaign-menu .campaign-preset span {font-weight:800; font-style:italic}
 #e2e-analysis .scoring-campaign-menu [hidden] {display:none!important}
+
+#ep-charts .ep-scatter-group {grid-column:1/-1}
+#ep-charts .ep-scatter-grid {
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,24rem),1fr));
+  gap:1px; background:white;
+}
+#ep-charts .ep-scatter-cell {min-width:0; background:white; padding:1rem; outline:1px solid #e6ecf3}
+#ep-charts .ep-scatter-cell .ep-legend button {max-width:100%; overflow-wrap:anywhere}

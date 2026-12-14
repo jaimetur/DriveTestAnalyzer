@@ -123,29 +123,27 @@
     add(title, 'small', caption);
   }
 
-  function renderChart(chart, colors, sharedPoints = null) {
-    if (chart.keys.length === 2 && !sharedPoints) {
-      const panels = new Map();
-      for (const series of chart.series) {
-        if (!panels.has(series.operator)) panels.set(series.operator, []);
-        panels.get(series.operator).push(series);
-      }
-      if (panels.size > 1) {
-        const heading = add($('charts'), 'div', '', 'ep-scatter-heading');
-        add(heading, 'strong', [...chart.keys].reverse().map(k => config.labels[k]).join(' vs '));
-        includeControl(heading, chart, 'Include all operators in PPT');
-        const points = chart.series.flatMap(s => s.points);
-        for (const [operator, series] of panels)
-          renderChart({...chart, operator, series}, colors, points);
-        return;
-      }
-    }
-    const card = add($('charts'), 'article', '', 'panel');
+  function renderChart(chart, colors, sharedPoints = null, parent = $('charts')) {
     const scatter = chart.keys.length === 2;
     const label = [...chart.keys].reverse().map(k => config.labels[k]).join(' vs ');
-    if (!sharedPoints) includeControl(card, chart, 'Include in PPT');
-    add(card, 'h4', chart.operator || label);
     const sources = [...new Set(chart.keys.map(k => /^(ETNA|TWAMP|TMA)_/.exec(k)?.[1] || 'CDR'))].join(' · ');
+    if (scatter && chart.series.length > 1) {
+      const group = add(parent,'article','','panel ep-scatter-group');
+      const heading = add(group,'div','','ep-scatter-heading');
+      add(heading,'h4',label);
+      includeControl(heading,chart,'Include all groups in PPT');
+      add(group,'p',sources+' · Scatter · '+chart.series.length+' groups','eyebrow');
+      const grid = add(group,'div','','ep-scatter-grid');
+      const points = chart.series.flatMap(s => s.points);
+      for (const series of chart.series)
+        renderChart({...chart, operator:series.label, series:[series]}, colors, points, grid);
+      return;
+    }
+    const card = sharedPoints ? add(parent,'section','','ep-scatter-cell') : add(parent,'article','','panel');
+    if (!sharedPoints) {
+      includeControl(card, chart, 'Include in PPT');
+      add(card, 'h4', label);
+    }
     if (chart.kind === 'percentiles') {
       add(card,'p',sources+' · Campaign percentiles','eyebrow');
       table(card,['Series','Tests','P10','Median','P90'],chart.series.map(s =>
@@ -167,7 +165,7 @@
       }
       return;
     }
-    add(card, 'p', sources + ' · ' + (scatter ? 'Scatter' : 'Cumulative distribution'), 'eyebrow');
+    if (!sharedPoints) add(card, 'p', sources + ' · ' + (scatter ? 'Scatter' : 'Cumulative distribution'), 'eyebrow');
     if (!chart.series.length) {
       card.classList.add('ep-missing');
       add(card, 'p', 'No matching measurements. Required fields: ' + chart.keys.join(', '), 'form-note');
@@ -310,7 +308,7 @@
         t.textContent = s.label + ' · n=' + s.n;
         svg.append(t);
       });
-      download(new Blob([new XMLSerializer().serializeToString(svg)],{type:'image/svg+xml'}),chart.keys.join('-')+'.svg');
+      download(new Blob([new XMLSerializer().serializeToString(svg)],{type:'image/svg+xml'}),[...chart.keys,chart.operator].filter(Boolean).join('-')+'.svg');
       log('chart');
     };
   }
