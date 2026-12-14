@@ -3,6 +3,7 @@
   <div class="ep-tools">
     <label>Dashboard<select id="ep-view">{% for view in performance.views %}<option>{{ view }}</option>{% endfor %}</select></label>
     <label>Compare by<select id="ep-split">{% for key,label in performance.dimensions.items() %}<option value="{{ key }}" {% if key == 'Operator' %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+    <label>Series<select id="ep-pair"><option value="single">Comparison only</option><option value="pair">Operator × comparison</option></select></label>
     <label>Population<select id="ep-population">
       <option value="All">All CDR tests</option><option>TMA</option><option>ETNA</option><option>TWAMP</option>
       <option>TMA &amp; ETNA</option><option value="Common">Common across available KPIs</option>
@@ -10,6 +11,7 @@
     <button id="ep-apply" disabled>Apply</button>
   </div>
   <div class="ep-tools" id="ep-primary"></div>
+  <button type="button" class="secondary" id="ep-http">Select the three quarterly HTTP tests</button>
   <details><summary>Geography, radio, core and test filters</summary>
     <div class="ep-tools" id="ep-extra">
       <label>From<input type="date" id="ep-start"></label><label>Through<input type="date" id="ep-end"></label>

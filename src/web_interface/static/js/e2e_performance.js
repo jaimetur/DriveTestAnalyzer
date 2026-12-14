@@ -48,7 +48,7 @@
   function selection() {
     return {filters:Object.fromEntries([...filters].map(([key, select]) =>
       [key, Array.from(select.selectedOptions, opt => opt.value)])),
-      view:$('view').value, split:$('split').value, population:$('population').value,
+      view:$('view').value, by_operator:$('pair').value === 'pair', split:$('split').value, population:$('population').value,
       start:$('start').value || null, end:$('end').value || null, sinr:$('sinr').value || null,
       search:$('search').value.trim(), page:0};
   }
@@ -280,7 +280,19 @@
   $('csv').onclick = () => api('csv',applied).then(blob => download(blob,'E2E-tests.csv')).catch(error);
   $('prev').onclick = () => refresh({...applied,page:applied.page-1});
   $('next').onclick = () => refresh({...applied,page:applied.page+1});
+  $('http').onclick = () => {
+    const wanted = config.tests.map(value => value.toLowerCase());
+    const tests = filters.get('Test_Name');
+    if (!tests || !Array.from(tests.options).some(opt => wanted.includes(opt.value.toLowerCase()))) {
+      status('No quarterly HTTP tests available.');
+      return;
+    }
+    for (const opt of tests.options) opt.selected = wanted.includes(opt.value.toLowerCase());
+    tests.dispatchEvent(new Event('change', {bubbles:true}));
+    refresh(selection());
+  };
   $('view').onchange = () => {
+    $('pair').value = $('view').value === 'Campaign Comparison' ? 'pair' : 'single';
     $('split').value = ({'Campaign Comparison':'Campaign','Core Network':'TMA_PCG_ME'})[$('view').value] || 'Operator';
   };
   $('form').onsubmit = e => { e.preventDefault(); refresh(selection()); };

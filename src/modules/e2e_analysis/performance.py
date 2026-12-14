@@ -89,6 +89,7 @@ class Selection(BaseModel):
     filters: dict[str, list[str]] = Field(default_factory=dict)
     view: str = 'E2E Overview'
     split: str = 'Operator'
+    by_operator: bool = False
     population: str = 'All'
     start: date | None = None
     end: date | None = None
@@ -220,6 +221,10 @@ def dashboard(data, s, counts, coverage):
         raise HTTPException(422, 'More than 60 series. Narrow the selection or change the comparison.')
     measures = {key for chart in VIEWS[s.view] for key in axes(chart)}
     labels = data[s.split].astype('string').replace('', pd.NA).fillna('Unmatched')
+    if s.by_operator and s.split != 'Operator':
+        labels = data.Operator.astype('string').fillna('Unmatched') + ' · ' + labels
+        if labels.nunique() > 60:
+            raise HTTPException(422, 'More than 60 series. Narrow the selection or turn off operator grouping.')
     groups = list(data[list(measures)].groupby(labels, observed=True)) if measures else []
     for index, chart in enumerate(VIEWS[s.view]):
         keys = axes(chart)
@@ -286,8 +291,15 @@ def design(data, s, coverage):
 
     def append(block, title, comparison, charts, extra):
         nonlocal number
+        paired = (s.by_operator or s.report != CURRENT) and comparison != 'Operator'
+        legend = 'Operator, ' + comparison if paired else comparison
+        group = 'Operator' if paired else comparison
+        period = comparison if paired else ''
         if not available(block[comparison]).any():
             return
+        if comparison.startswith('TMA_') and s.report != CURRENT:
+            block = block.loc[available(block[comparison])]
+            extra = [*extra, comparison + ' != (blank)']
         selected = [chart for chart in charts if block[axes(chart)].notna().all(axis=1).any()]
         for start in range(0, len(selected), 8):
             number += 1
@@ -301,7 +313,7 @@ def design(data, s, coverage):
                 label = ' vs '.join(KPI[k] for k in reversed(keys))
                 entries.append(CatalogEntry(number, title, DIMENSIONS[comparison], layout, label, 'CDR-Data',
                                             ' vs '.join(reversed(keys)), 'Scatter' if len(keys) > 1 else 'CDF Line',
-                                            comparison, '; '.join(clauses + extra), comparison, '', 'bottom'))
+                                            legend, '; '.join(clauses + extra), group, period, 'bottom'))
 
     if s.report == CURRENT:
         charts = [item for i, item in enumerate(VIEWS[s.view]) if s.charts is None or i in s.charts]

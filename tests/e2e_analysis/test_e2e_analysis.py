@@ -136,3 +136,39 @@ def test_tma_segment_share_keeps_missing_and_zero_denominators_separate():
     frame = pd.DataFrame({'TMA_PCG_DL_TCP_Segments': [10, 0, None, 10],
                           'TMA_PCG_RTX_DL_TCP_Segments': [1, 0, 3, 0]})
     assert designer_value(frame, 'TMA_DL_Segment_Ratio').dropna().tolist() == [10, 0]
+
+
+def test_dashboard_design_exports_a_powerpoint_in_the_job_queue(client):
+    import time
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    login(client)
+    source = (b'Operator,City,Mean_Data_Rate,Test_Name,Test_Start_Time,Test_Result,Transfer_Duration,Campaign,JOIN_ID\n'
+              b'A,London,10,FDFS HTTP DL ST,2026-09-01,Completed,3,Q3,alpha\n'
+              b'B,London,20,FDFS HTTP DL ST,2026-09-02,Completed,2,Q3,beta\n')
+    response = client.post('/datasets-analysis/upload', data={'dataset_kinds': 'data'}, files={
+        'dataset_files': ('sample.csv', BytesIO(source), 'text/csv')})
+    assert response.status_code == 200
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline and core.repository.get_dataset(1)['status'] != 'ready':
+        time.sleep(0.05)
+    assert core.repository.get_dataset(1)['status'] == 'ready'
+    selection = {'filters': {'Test_Name': ['FDFS HTTP DL ST'], 'Test_Result': ['Completed']},
+                 'report': 'City Performance', 'name': 'Quarterly cities'}
+    built = client.post('/api/e2e-analysis/performance/design', json=selection)
+    assert built.status_code == 200, built.text
+    path = '/api/ppt-designer/e2e-cities'
+    saved = client.put(path, json=built.json())
+    assert saved.status_code == 200, saved.text
+    queued = client.post(path + '/export-ppt', json={'auto_comments': 'empty', 'auto_comments_engine': 'rules'})
+    assert queued.status_code == 202, queued.text
+    while True:
+        job = next(j for j in client.get('/api/ppt-designer/ppt-jobs').json()['jobs']
+                   if j['id'] == queued.json()['job_id'])
+        if job['status'] in {'ready', 'failed'} or time.monotonic() > deadline:
+            break
+        time.sleep(0.1)
+    assert job['status'] == 'ready' and job['charts'] == 2, job
+    with ZipFile(BytesIO(client.get(job['download_url']).content)) as ppt:
+        assert b'London' in ppt.read('ppt/slides/slide2.xml')
