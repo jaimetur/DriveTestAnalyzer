@@ -39,6 +39,8 @@ Only processed CDR-Data, CDR-Voice and CDR-Speech datasets are listed; mappings,
 
 ## Analysis workflow
 
+**Dataset** shows the current file above a grouped single-choice list. Expand a group and choose one CDR. Only **Standard · Final** starts open.
+
 1. Select a processed dataset: **Input Type** (All CDR Types, CDR-Data, CDR-Voice or CDR-Speech) narrows the **Dataset** list.
 2. Choose the metrics, apply the filters and choose an aggregation where offered.
 3. Click **Update Analysis** and confirm the filtered sample count.
@@ -89,7 +91,7 @@ The table shows the calculated records for the active request. Use it to verify 
 **Export PowerPoint** and **Export Word** open one dialog:
 
 - **Use the current filters, metrics and chart settings** (checked when an analysis is open): the document is the open CDR exactly as on screen, with its metrics and filters, each chart's **Compare by** and **Compare CDF by**, and each CDF's **Visible X Range**.
-- **Unchecked:** exports the CDRs selected in the dialog (the open CDR by default; CDR Data, Voice and Speech panels with **Select All** each) with every KPI and no filters.
+- **Unchecked:** exports the CDRs selected in the dialog (the open CDR by default; CDR Data, Voice and Speech panels with **Select filtered** each) with every KPI and no filters. The export dialog groups the available CDRs. Only **Standard · Final** opens initially. Filter by Standard or Flex, stage and NR mode. **Select filtered** and **Clear filtered** affect matching rows in that column, including folded groups. Selections hidden by filters are counted and retained.
 - **PowerPoint:** uses the workspace PowerPoint template (`assets/powerpoint-templates/Template_VodafoneThree.pptx`): a title slide names the CDR and lists its type, metrics and every filter, the content slides use the template's title layout, and the deck ends with its closing slide.
 - **Word:** the same report, one landscape page per slide (rendered with LibreOffice when it is installed, as in the Docker image).
 - **Kept:** exported documents are also kept in the `output/reports/cdr-analysis/` folder of the workspace, where an identical export of the open CDR is reused instead of generated again.

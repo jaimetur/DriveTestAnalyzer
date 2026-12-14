@@ -17,7 +17,7 @@
       <select data-chart-builder-type><option value="data">Data</option><option value="voice">Voice</option><option value="speech">Speech</option></select>
     </label>
     <label class="chart-builder-sources">Source Dataset <span class="form-label-hint">Select one or more processed CDRs</span>
-      <select data-chart-builder-sources multiple size="6">{% for dataset in datasets %}<option value="{{ dataset.id }}" data-kind="{{ dataset.kind }}" data-nr-mode="{{ dataset.nr_mode }}" data-columns='{{ dataset.columns | tojson }}'>{{ dataset.name }}</option>{% endfor %}</select>
+      <select data-chart-builder-sources multiple size="6" data-native-multiselect data-cdr-picker="chart">{% for dataset in datasets %}<option value="{{ dataset.id }}" data-kind="{{ dataset.kind }}" data-nr-mode="{{ dataset.nr_mode }}" data-columns='{{ dataset.columns | tojson }}'>{{ dataset.name }}</option>{% endfor %}</select>
     </label>
     <div class="chart-builder-layout">
       <section class="chart-builder-viewer ppt-designer" data-chart-builder-viewer aria-label="Individual chart viewer">

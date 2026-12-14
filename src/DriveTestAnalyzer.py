@@ -23068,28 +23068,24 @@ def _query_builder_datasets(dataset_ids: Iterable[object]) -> list[dict[str, Any
     return result
 
 
-@app.get('/query-builder', response_class=HTMLResponse)
-def query_builder(request: Request, user: SessionUser = Depends(current_user)) -> HTMLResponse:
-    if not current_workspace():
-        return RedirectResponse('/workspace?workspace_warning=Open+a+workspace+before+using+Query+Builder.', status_code=status.HTTP_303_SEE_OTHER)
-    ready = [dict(row) for row in repository.list_datasets()
-             if row['status'] == 'ready' and row['dataset_kind'] in {'data', 'voice', 'speech'}]
-    # The CDR panels show the campaigns, NR Mode and CDR Stage of each CDR, as the other modules do.
+def _cdr_source_datasets(ready):
     catalogues = repository.cdr_catalogues_by_dataset([int(row['id']) for row in ready])
-    datasets = [
+    return [
         {
-            'id': int(row['id']),
-            'name': str(row['file_name']),
-            'kind': str(row['dataset_kind']),
-            'columns': repository.list_dataset_row_columns(int(row['id'])),
+            'id': int(row['id']), 'name': str(row['file_name']), 'kind': str(row['dataset_kind']),
             'nr_mode': dataset_nr_mode(row['dataset_kind'], row.get('nr_mode'), row['file_name']) or '',
             'cdr_stage': dataset_cdr_stage(row['dataset_kind'], row.get('cdr_stage'), row['file_name']) or 'final',
             'campaigns': list((catalogues.get(int(row['id'])) or {}).get('campaigns') or []),
         }
         for row in ready
     ]
+
+
+def _cdr_source_rows(ready, datasets=None):
+    if datasets is None:
+        datasets = _cdr_source_datasets(ready)
     add_combined_inclusion(ready)
-    source_groups = {}
+    sources = []
     for item, row in zip(datasets, ready):
         campaigns = item['campaigns']
         campaign = dataset_campaign(item['kind'], row.get('campaign'), item['name']) or campaign_of_rows(campaigns)
@@ -23102,9 +23098,34 @@ def query_builder(request: Request, user: SessionUser = Depends(current_user)) -
                 period = datetime.fromisoformat(last).strftime('W%V · ') + period
             except ValueError:
                 pass
-        key = (item['kind'], family, item['cdr_stage'])
-        source_groups.setdefault(key, []).append(dict(item, title=title or item['name'],
-                                                       period=period or (item['name'] if title else ''), last=last))
+        sources.append(dict(id=item['id'], name=item['name'], kind=item['kind'], nr=item['nr_mode'],
+                            family=family, stage=item['cdr_stage'], title=title or item['name'],
+                            period=period or (item['name'] if title else ''), last=last))
+    return sources
+
+
+@app.get('/api/cdr-sources')
+def cdr_source_metadata(user: SessionUser = Depends(current_user)) -> JSONResponse:
+    if not current_workspace():
+        return JSONResponse([])
+    ready = [dict(row) for row in repository.list_datasets()
+             if row['dataset_kind'] in CDR_DATASET_KINDS and (row['status'] == 'ready' or user.role in ('admin', 'super-admin'))]
+    return JSONResponse(_cdr_source_rows(ready), headers={'Cache-Control': 'private, no-store'})
+
+
+@app.get('/query-builder', response_class=HTMLResponse)
+def query_builder(request: Request, user: SessionUser = Depends(current_user)) -> HTMLResponse:
+    if not current_workspace():
+        return RedirectResponse('/workspace?workspace_warning=Open+a+workspace+before+using+Query+Builder.', status_code=status.HTTP_303_SEE_OTHER)
+    ready = [dict(row) for row in repository.list_datasets()
+             if row['status'] == 'ready' and row['dataset_kind'] in {'data', 'voice', 'speech'}]
+    datasets = _cdr_source_datasets(ready)
+    for dataset in datasets:
+        dataset['columns'] = repository.list_dataset_row_columns(dataset['id'])
+    source_groups = {}
+    for item in _cdr_source_rows(ready, datasets):
+        key = (item['kind'], item['family'], item['stage'])
+        source_groups.setdefault(key, []).append(dict(item, nr_mode=item['nr']))
     for group in source_groups.values():
         group.sort(key=lambda item: (item['last'], item['title']), reverse=True)
     dataset_names_by_id = {item['id']: item['name'] for item in datasets}
@@ -23123,17 +23144,19 @@ def query_builder(request: Request, user: SessionUser = Depends(current_user)) -
     })
 
 
+@app.post('/api/cdr-sources/selection')
 @app.post('/api/query-builder/source-selection')
 async def log_query_sources(request: Request, user: SessionUser = Depends(current_user)) -> Response:
     payload = await json_object(request)
     action = payload.get('action')
     if action not in ('filter', 'select', 'clear', 'expand', 'collapse'):
         raise HTTPException(400, 'Unknown source selection action.')
-    details = {key: str(payload.get(key) or '')[:24] for key in ('action', 'family', 'stage', 'nr', 'kind', 'section')}
+    details = {key: str(payload.get(key) or '')[:24] for key in ('action', 'family', 'stage', 'nr', 'kind', 'section', 'picker')}
     ids = payload.get('selected')
     if not isinstance(ids, list) or not all(type(value) is int for value in ids):
         raise HTTPException(400, 'Invalid source selection.')
-    repository.try_add_log(user.username, 'query_builder_source_selection', json.dumps(dict(details, dataset_ids=ids)))
+    event = 'cdr_source_selection' if details['picker'] else 'query_builder_source_selection'
+    repository.try_add_log(user.username, event, json.dumps(dict(details, dataset_ids=ids)))
     return Response(status_code=204)
 
 

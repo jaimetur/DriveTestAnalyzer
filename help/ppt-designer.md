@@ -178,7 +178,7 @@ Choose which CDRs, campaigns, dates and values the slides of a Design show.
 
 ### How the CDRs are chosen
 
-A Design has no CDR selector: the **Campaign** filter (the first Default Filter) and its NR Mode choose its CDRs (with NSA & SA, Campaign (NSA) and Campaign (SA)). They are the CDRs of that NR Mode that the combined CDR tables include for the chosen campaigns (every campaign when Campaign is not restricted): the **Final** CDR of a campaign before its **Weekly** and **Daily** CDRs, and a Weekly CDR before the Daily ones it contains, or the **Active?** choice of the CDR in Workspace when it was changed (see [CDR Stage](workspace-management.md#cdr-stage-final-weekly-and-daily)).
+A Design has no CDR selector: the **Campaign** filter (the first Default Filter) and its NR Mode choose its CDRs (with NSA & SA, Campaign (NSA) and Campaign (SA)). They are the CDRs of that NR Mode that the combined CDR tables include for the chosen campaigns (every campaign when Campaign is not restricted): the **Final** CDR of a campaign before its **Weekly** and **Daily** CDRs, and a Weekly CDR before the Daily ones it contains, or the **Active?** choice of the CDR in Workspace when it was changed (see [CDR Stage](workspace-management.md#cdr-stage-final-weekly-and-daily)). The automatic CDR lists separate Standard and Flex by stage. Only **Standard · Final** starts open. Folding a group never changes the sources.
 
 **Automatic campaign choices**, offered first and made again whenever the Design is prepared or exported, so they follow the campaigns that arrive later:
 

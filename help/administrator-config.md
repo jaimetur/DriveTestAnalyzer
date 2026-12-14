@@ -175,7 +175,7 @@ Both servers record the request in App Events (received, accepted or rejected an
 - Apply the ready Multivendor Mappings (each one for its Operators) and the VFUK and 3UK mappings chosen in its dialog to an eligible CDR with **Map Vendors**, or clear its persisted Vendor mapping with **Clear Vendors**.
 - **Reprocess Dataset** rebuilds a Ready, Failed or Stopped dataset from its original source file after confirmation; **Stop Processing** stops one that is processing.
 - Delete a dataset after confirmation whenever it is not processing.
-- The bulk buttons act on every eligible dataset: **Map All**, **Clear All**, **Reprocess All** (it opens a list to confirm which datasets are rebuilt), **Stop All** (every queued or processing dataset) and **Remove All** (every dataset and its original source file, not available while one is processing).
+- The bulk buttons act on every eligible dataset: **Map All**, **Clear All**, **Reprocess All** (it opens a list to confirm which datasets are rebuilt), **Stop All** (every queued or processing dataset) and **Remove All** (every dataset and its original source file, not available while one is processing). **Map All**, **Clear All** and **Reprocess All** use grouped CDR lists. Only **Standard · Final** opens initially. Filter by Standard or Flex, stage and NR mode. **Select filtered** and **Clear filtered** affect matching rows in that column, including folded groups. Selections hidden by filters are counted and retained. Reprocessing keeps non-CDR files in Other Datasets and unavailable files disabled.
 
 ## Email Delivery
 

@@ -29,7 +29,7 @@ guide:chart-builder.md
 
 1. Open **Chart Builder** with a workspace active.
 2. Choose **CDR Type**: Data, Voice or Speech.
-3. Select one or more processed datasets of that type (**Source Dataset** lists only those).
+3. Select one or more processed datasets of that type (**Source Dataset** lists only those). The selected CDR type has its own grouped list. Only **Standard · Final** opens initially. Filter by Standard or Flex, stage and NR mode. **Select filtered** and **Clear filtered** affect matching rows in that column, including folded groups. Selections hidden by filters are counted and retained.
 4. Drag a field (or click it) to **Measure**; **Chart Type** marks the types it can draw and chooses one.
 5. Drag fields to **Rows**, **Columns** and **Legend**, in the order they split the chart (`Operator` then `Campaign` gives `Operator × Campaign`). Where a dropped field goes is as in the [Designer](ppt-designer.md#data-source-nr-mode-and-shelves); a pill moved along its shelf is shown dimmed.
 6. Drop a field on **Filters** to choose its values or a numeric condition, and on **One chart per** for a chart of each of its values.

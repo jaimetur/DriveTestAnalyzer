@@ -453,13 +453,13 @@ The lookup is detailed in [Technical Considerations](technical-considerations.md
 #### After Upload
 
 1. Click **Map** on a CDR (or **Map Vendor, Region & Cluster** for several).
-2. Select one or more ready CDRs, mapped or not, in CDR Data, Voice and Speech cards side by side, each with **Select All/None** (each list scrolls on its own when the dialog would not fit). The CDRs marked **Vendor mapping outdated** are selected when it opens.
+2. Select one or more ready CDRs, mapped or not, in CDR Data, Voice and Speech cards side by side, each with **Select filtered** and **Clear filtered** (each list scrolls on its own when the dialog would not fit). The CDRs marked **Vendor mapping outdated** are selected when it opens.
 3. In **Mappings to apply**, one card per mapping, each with **How each mapping works** below it:
    - **Vendor:** choose **Cell inventories** / **Vendor polygons** when the workspace has both. For the cell inventories, tick the **Multivendor Mappings** (each with its Operators, date and LTE and NR cells, and a warning when it has no NR cells), confirm the **Vodafone UK** (VFUK) and **Three UK** (3UK) Network Inventories of earlier versions, and tick the **Cell Configuration and other Network Inventories** to use (unticked when there are Multivendor Mappings), each with its networks (its Operator, or Multi-operator) and snapshot date. For the polygons, tick those to apply (all selected).
    - **Region** and **Cluster:** optionally choose their polygons.
 4. Click **Map** in the bar at the bottom of the dialog (always visible; it counts the selected CDRs) and wait for processing to finish.
 
-- **Clear** is only needed to remove mappings; a mapping left as "No … mapping" keeps its previous result. **Clear Mappings** and **Reprocess Datasets** use the same wide dialog, with CDR Data, Voice and Speech panels (and Other Datasets for Reprocess), each with **Select All/None**.
+- **Clear** is only needed to remove mappings; a mapping left as "No … mapping" keeps its previous result. **Clear Mappings** and **Reprocess Datasets** use the same wide dialog, with CDR Data, Voice and Speech panels (and Other Datasets for Reprocess), each with **Select filtered** and **Clear filtered**. **Map**, **Clear Mappings** and **Reprocess Datasets** group CDRs by family and stage. Only **Standard · Final** opens initially. Filter by Standard or Flex, stage and NR mode. **Select filtered** and **Clear filtered** affect matching rows in that column, including folded groups. Selections hidden by filters are counted and retained.
 - **Speed:** re-mapping only the Vendor takes seconds: it reads only the columns it needs and rewrites only the Vendor and serving-cell columns (unless an Auto-calculated Field reads them, which recalculates the CDR), also when the dialog proposes Region and Cluster mappings the CDR already has with unchanged polygons. Region and Cluster mappings rebuild the CDR from its source file.
 
 ## Dataset Inspection and Enrichment
@@ -549,7 +549,7 @@ The radio logs of Smart Orchestrator, read from its database: each second of the
 
 - **Before:** an admin adds the connection to the database of Smart Orchestrator in [Workspace Config → Smart Orchestrator](workspace-config.md#smart-orchestrator), or uploads **Smart Orchestrator Exports** (below).
 - **Enrich with Smart Orchestrator** (admins and super-admins), in the card **Smart Orchestrator Logs**:
-  - **Data CDRs:** the NetCheck Data CDRs whose tests are looked up (they need `JOIN_ID`, `Operator`, `File_Name` and `Test_End_Time`), listed by campaign (newest first): the box of a campaign chooses all its CDRs, and each CDR can be checked or unchecked on its own; the filter finds a campaign or CDR.
+  - **Data CDRs:** the NetCheck Data CDRs whose tests are looked up (they need `JOIN_ID`, `Operator`, `File_Name` and `Test_End_Time`), listed by campaign (newest first): the campaign button toggles its matching CDRs within the stage and family, and each CDR can be checked or unchecked on its own; the filter finds a campaign or CDR.
   - **Source:** a connection to the database of the campaign (the Default one is chosen first) or uploaded **Smart Orchestrator Exports**.
   - **Dataset Name:** optional; by default `Smart Orchestrator Logs · <campaign> · <database or exports>`.
   - It runs in the background, with its progress and **Stop** as any dataset; only the log files of those CDRs are read from Smart Orchestrator, read only.

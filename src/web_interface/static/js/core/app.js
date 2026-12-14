@@ -5078,6 +5078,7 @@ function renderAutoCdrList(host, cdrs, {loading = false, leftOut = []} = {}) {
       const stage = String(row.stage || 'final').toLowerCase();
       const item = document.createElement('div');
       item.className = 'auto-cdr';
+      item.dataset.sourceId = String(row.id || '');
       item.dataset.cdrStage = stage;
       const name = document.createElement('strong');
       name.className = 'auto-cdr-name';
@@ -5110,6 +5111,7 @@ function renderAutoCdrList(host, cdrs, {loading = false, leftOut = []} = {}) {
   }
   const previous = host.querySelector(':scope > .auto-cdr-grid');
   if (previous) previous.replaceWith(grid); else host.append(grid);
+  if (!loading) globalThis.groupAutomaticCdrs?.(host);
   host.querySelector(':scope > .auto-cdr-left-out')?.remove();
   const excluded = (Array.isArray(leftOut) ? leftOut : []).filter((row) => row && typeof row === 'object');
   if (excluded.length && cdrs && !loading) {

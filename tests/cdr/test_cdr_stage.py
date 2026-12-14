@@ -346,6 +346,13 @@ def test_query_builder_chooses_its_cdrs_in_a_panel_per_type(client, tmp_path):
     login(client)
     final = add_cdr(tmp_path, 'UK_Voice_Q3_Final.xlsx', 'voice', voice(['0xA'], '2026-09-30'), 'final')
     weekly = add_cdr(tmp_path, 'UK_Voice_Weekly_W39.xlsx', 'voice', voice(['0xB'], '2026-09-27'), 'weekly')
+    sources = {row['id']: row for row in client.get('/api/cdr-sources').json()}
+    assert sources[final]['stage'] == 'final' and sources[final]['family'] == 'standard'
+    assert sources[weekly]['stage'] == 'weekly' and sources[weekly]['kind'] == 'voice'
+    assert sources[weekly]['period'].startswith('W39')
+    assert client.post('/api/cdr-sources/selection', json={
+        'picker': 'chart', 'action': 'select', 'selected': [final], 'family': 'standard',
+    }).status_code == 204
     page = client.get('/query-builder').text
     # The sources list stays as the model of the choice, hidden; the panels check its options.
     assert '<select data-sql-datasets data-native-multiselect multiple hidden' in page

@@ -1310,7 +1310,7 @@
       <p class="eyebrow">NetCheck CDR</p>
       <h3 id="admin-vendor-mapping-title">Map Vendors</h3>
       <p class="lede">Choose one or more eligible CDRs and the mapping sources to apply.</p>
-      <fieldset class="vendor-mapping-cdr-list">
+      <fieldset class="vendor-mapping-cdr-list" data-cdr-picker="admin-map">
         <legend>CDRs to map</legend>
         {% for dataset in mappable_admin_datasets %}
         <label class="vendor-mapping-cdr-choice">
@@ -1350,7 +1350,7 @@
       <p class="eyebrow">NetCheck CDR</p>
       <h3 id="admin-vendor-clearing-title">Clear Vendors</h3>
       <p class="lede">Choose the mapped CDRs whose tool-applied Vendor fields should be cleared.</p>
-      <fieldset class="vendor-mapping-cdr-list">
+      <fieldset class="vendor-mapping-cdr-list" data-cdr-picker="admin-clear">
         <legend>CDRs to clear</legend>
         {% for dataset in clearable_admin_datasets %}
         <label class="vendor-mapping-cdr-choice">
@@ -1378,12 +1378,14 @@
           <input type="checkbox" data-admin-reprocess-all-toggle checked{% if not reprocessable_admin_datasets %} disabled{% endif %}>
           <span>Select all available datasets</span>
         </label>
+        <div data-cdr-picker="admin-reprocess">
         {% for dataset in datasets %}
         <label class="vendor-mapping-cdr-choice{% if not dataset.can_reprocess %} is-disabled{% endif %}">
           <input type="checkbox" name="dataset_ids" value="{{ dataset.id }}" data-admin-reprocess-dataset-choice{% if dataset.can_reprocess %} checked{% else %} disabled{% endif %}>
           <span>{{ dataset.file_name }} <small>· {{ dataset.input_kind_label }} · {{ dataset.status_label }}{% if not dataset.source_exists %} · source file missing{% endif %}</small></span>
         </label>
         {% endfor %}
+        </div>
       </fieldset>
       <p class="form-note" data-admin-reprocess-selection-status></p>
       <div class="vendor-mapping-actions">

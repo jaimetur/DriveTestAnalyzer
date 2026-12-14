@@ -29,7 +29,7 @@
             </select>
           </label>
           <label>Dataset
-            <select name="dataset_id" data-dataset-select>
+            <select name="dataset_id" data-dataset-select data-cdr-picker="analysis">
               {% for dataset in ready_datasets %}
               <option value="{{ dataset.id }}" data-dataset-kind="{{ dataset.dataset_kind or 'generic' }}" {% if selected_dataset and selected_dataset.id == dataset.id %}selected{% endif %}>{{ dataset.file_name }}</option>
               {% endfor %}
@@ -98,7 +98,7 @@
             <label class="confirm-option dataset-export-current"><input type="checkbox" data-export-current checked><span><strong>Use the current filters, metrics and chart settings</strong> <small>(the open CDR as on screen, with each chart's Compare by, Compare CDF by and Visible X Range)</small></span></label>
             {% endif %}
             <p class="form-note" data-export-summary-note>Every KPI of each selected CDR, without filters.</p>
-            <div class="vendor-mapping-cdr-groups dataset-summary-groups" data-dataset-summary-groups>
+            <div class="vendor-mapping-cdr-groups dataset-summary-groups" data-dataset-summary-groups data-cdr-picker="summary">
               {% for kind, kind_label in [('data', 'CDR Data'), ('voice', 'CDR Voice'), ('speech', 'CDR Speech')] %}
               {% set kind_datasets = summary_datasets | selectattr('dataset_kind', 'equalto', kind) | list %}
               <section class="vendor-mapping-cdr-group" data-summary-group>

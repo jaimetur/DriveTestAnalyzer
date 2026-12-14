@@ -895,7 +895,7 @@
             <span class="so-cdr-picker-label">Data CDRs</span>
             <details class="so-cdr-picker-list">
               <summary data-so-cdr-summary>Choose the Data CDRs</summary>
-              <div class="so-cdr-picker-body">
+              <div class="so-cdr-picker-body" data-cdr-picker="smart-orchestrator">
                 {% if so_cdrs %}<input type="search" placeholder="Filter campaigns and CDRs…" aria-label="Filter campaigns and CDRs" data-so-cdr-filter>{% endif %}
                 {% for group in so_cdrs | groupby('campaign', default='') | sort(attribute='grouper', reverse=True) %}
                 <fieldset class="so-cdr-campaign" data-so-campaign-group>
@@ -1134,7 +1134,7 @@
           <input type="checkbox" data-reprocess-all-toggle checked{% if not datasets | selectattr('can_reprocess') | list %} disabled{% endif %}>
           <span>Select all available datasets</span>
         </label>
-        <div class="vendor-mapping-cdr-groups dataset-dialog-groups">
+        <div class="vendor-mapping-cdr-groups dataset-dialog-groups" data-cdr-picker="reprocess">
         {% for kind, kind_label in [('data', 'CDR Data'), ('voice', 'CDR Voice'), ('speech', 'CDR Speech'), ('other', 'Other Datasets')] %}
         {% set kind_datasets = datasets | selectattr('dataset_kind', 'equalto', kind) | list if kind != 'other' else datasets | rejectattr('dataset_kind', 'in', ['data', 'voice', 'speech']) | list %}
         {% if kind != 'other' or kind_datasets %}
@@ -1169,7 +1169,7 @@
       <p class="eyebrow">{{ (upload_cdr_profile | default({})).label | default('NetCheck CDR', true) }}</p>
       <h3 id="vendor-mapping-title">Map CDR fields</h3>
       <p class="lede">Choose one or more processed CDRs and the Vendor, Region and/or Cluster Mappings to apply in the background. Mapping a CDR again replaces its previous mapping without clearing it first; a mapping set to "No … mapping" keeps its previous result.</p>
-      <fieldset class="vendor-mapping-cdr-list vendor-mapping-cdr-groups">
+      <fieldset class="vendor-mapping-cdr-list vendor-mapping-cdr-groups" data-cdr-picker="map">
         <legend>CDRs to map</legend>
         {% for kind, kind_label in [('data', 'CDR Data'), ('voice', 'CDR Voice'), ('speech', 'CDR Speech')] %}
         {% set kind_datasets = mappable_cdr_datasets | selectattr('dataset_kind', 'equalto', kind) | list %}
@@ -1351,7 +1351,7 @@
       <p class="eyebrow">{{ (upload_cdr_profile | default({})).label | default('NetCheck CDR', true) }}</p>
       <h3 id="vendor-clearing-title">Clear Mappings</h3>
       <p class="lede">Choose one or more mapped CDRs. Clearing restores each selected CDR to its processed source data without tool-applied Vendor, Region or Cluster values.</p>
-      <fieldset class="vendor-mapping-cdr-list vendor-mapping-cdr-groups">
+      <fieldset class="vendor-mapping-cdr-list vendor-mapping-cdr-groups" data-cdr-picker="clear">
         <legend>CDRs to clear</legend>
         {% for kind, kind_label in [('data', 'CDR Data'), ('voice', 'CDR Voice'), ('speech', 'CDR Speech')] %}
         {% set kind_datasets = clearable_cdr_datasets | selectattr('dataset_kind', 'equalto', kind) | list %}
