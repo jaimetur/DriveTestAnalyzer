@@ -39,7 +39,7 @@
       {% endif %}
       <div class="table-wrap e2e-test-list"><table class="e2e-table">
         <thead><tr><th>Test (JOIN_ID)</th><th>Operator</th><th>Campaign</th><th>Direction</th><th>Seconds</th><th>Throughput (Mbps)</th></tr></thead>
-        <tbody>{% for row in so.test_rows %}<tr{% if row.join_id == test %} class="is-selected"{% endif %}><td><a href="/e2e-analysis?tab=smart-orchestrator&amp;test={{ row.join_id | urlencode }}{% for value in campaigns %}&amp;campaign={{ value | urlencode }}{% endfor %}{% for value in operators %}&amp;operator={{ value | urlencode }}{% endfor %}">{{ row.join_id }}</a></td><td>{{ row.operator }}</td><td>{{ row.campaign }}</td><td>{{ row.direction }}</td><td>{{ row.seconds }}</td><td>{{ row.throughput if row.throughput is not none else '—' }}</td></tr>{% else %}<tr><td colspan="6">No test in this selection.</td></tr>{% endfor %}</tbody>
+        <tbody>{% for row in so.test_rows %}<tr{% if row.join_id == test %} class="is-selected"{% endif %}><td><a href="/e2e-analysis?tab=smart-orchestrator&amp;test={{ row.join_id | urlencode }}{% for value in campaigns %}&amp;campaign={{ value | urlencode }}{% endfor %}{% for mode in modes %}&amp;nr_mode={{ mode }}{% endfor %}{% for value in operators %}&amp;operator={{ value | urlencode }}{% endfor %}">{{ row.join_id }}</a></td><td>{{ row.operator }}</td><td>{{ row.campaign }}</td><td>{{ row.direction }}</td><td>{{ row.seconds }}</td><td>{{ row.throughput if row.throughput is not none else '—' }}</td></tr>{% else %}<tr><td colspan="6">No test in this selection.</td></tr>{% endfor %}</tbody>
       </table></div>
     </article>
     {% endif %}
@@ -136,7 +136,7 @@
       <p class="form-note">The tests with events, the most failed first ({{ tma.test_rows | length }} shown):</p>
       <div class="table-wrap e2e-test-list"><table class="e2e-table">
         <thead><tr><th>Test (JOIN_ID)</th><th>Operator</th><th>Campaign</th><th>End</th><th>{{ core.label('AMF') }} events</th><th>{{ core.label('SMF') }} events</th><th>Failed</th></tr></thead>
-        <tbody>{% for row in tma.test_rows %}<tr{% if row.join_id == test %} class="is-selected"{% endif %}><td><a href="/e2e-analysis?tab=tma-logs&amp;test={{ row.join_id | urlencode }}{% for value in campaigns %}&amp;campaign={{ value | urlencode }}{% endfor %}{% for value in operators %}&amp;operator={{ value | urlencode }}{% endfor %}#tma-test-detail">{{ row.join_id }}</a></td><td>{{ row.operator }}</td><td>{{ row.campaign }}</td><td>{{ row.end }}</td><td>{{ row.amf }}</td><td>{{ row.smf }}</td><td>{{ row.failed }}</td></tr>{% else %}<tr><td colspan="7">No test with AMF or SMF events in this selection.</td></tr>{% endfor %}</tbody>
+        <tbody>{% for row in tma.test_rows %}<tr{% if row.join_id == test %} class="is-selected"{% endif %}><td><a href="/e2e-analysis?tab=tma-logs&amp;test={{ row.join_id | urlencode }}{% for value in campaigns %}&amp;campaign={{ value | urlencode }}{% endfor %}{% for mode in modes %}&amp;nr_mode={{ mode }}{% endfor %}{% for value in operators %}&amp;operator={{ value | urlencode }}{% endfor %}#tma-test-detail">{{ row.join_id }}</a></td><td>{{ row.operator }}</td><td>{{ row.campaign }}</td><td>{{ row.end }}</td><td>{{ row.amf }}</td><td>{{ row.smf }}</td><td>{{ row.failed }}</td></tr>{% else %}<tr><td colspan="7">No test with AMF or SMF events in this selection.</td></tr>{% endfor %}</tbody>
       </table></div>
     </article>
     {% endif %}

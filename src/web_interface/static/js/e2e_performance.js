@@ -73,7 +73,7 @@
         link.target = '_blank';
         link.rel = 'noopener';
         link.href = '/e2e-analysis?' + new URLSearchParams({tab, test:row.JOIN_ID,
-          operator:row.Operator || '', campaign:row.Campaign || ''});
+          nr_mode:row['NR Mode'] || '', operator:row.Operator || '', campaign:row.Campaign || ''});
       }
     }
     if (row.radio) {
@@ -246,12 +246,13 @@
     const url = new URL(link.href);
     $('active').replaceChildren();
     for (const [key, values] of Object.entries(next.filters)) {
-      if (key === 'Campaign' || key === 'Operator') {
-        url.searchParams.delete(key.toLowerCase());
-        for (const value of values) url.searchParams.append(key.toLowerCase(), value);
+      if (['Campaign','Operator','NR Mode'].includes(key)) {
+        const param = key === 'NR Mode' ? 'nr_mode' : key.toLowerCase();
+        url.searchParams.delete(param);
+        for (const value of values) url.searchParams.append(param, value);
       }
       if (!values.length) continue;
-      const summary = values.length > 2 ? values.length + ' selected' : values.join(', ');
+      const summary = values.length > 2 ? values.length + ' selected' : values.map(v => config.presets[v] || v).join(', ');
       const chip = add($('active'),'button',config.dimensions[key]+' · '+summary+'  ×');
       chip.type = 'button';
       chip.title = 'Clear '+config.dimensions[key]+' · '+values.join(', ');
@@ -495,24 +496,26 @@
     $('description').textContent = reports[report] ?
       reports[report]+' Missing measurements are skipped.' :
       'Use the '+charts.length+' charts marked “Include in PPT” on this dashboard. Close this window to change them.';
-    $('save').disabled = $('export').disabled = true;
+    $('export').disabled = true;
     $('preview').textContent = 'Checking available slides…';
     $('saved').replaceChildren();
     preview = null;
     try {
-      const result = await api('design',{...applied,charts,report,name});
+      const params = {...applied,charts,report,name};
+      const result = await api('preview',params);
       if (token !== revision) return;
-      preview = result;
-      const slides = result.own_slides.slides;
+      preview = params;
+      const slides = result.slides;
       $('preview').replaceChildren();
-      add($('preview'),'strong',slides.length+' slides · '+slides.reduce((n,s) => n+s.elements.length,0)+' charts');
+      add($('preview'),'strong',slides.length+' slides · '+slides.reduce((n,s) => n+s.charts,0)+' charts');
       const list = add($('preview'),'ol');
-      for (const slide of slides.slice(1)) add(list,'li',slide.title+' · '+slide.elements.length+' charts');
+      for (const slide of slides.slice(1)) add(list,'li',slide.title+' · '+slide.charts+' charts');
       list.start = 2;
-      $('save').disabled = $('export').disabled = false;
+      $('export').disabled = false;
     } catch (e) { if (token === revision) $('preview').textContent = e.message; }
   }
   $('ppt').onclick = () => {
+    if (exporting) { $('builder').showModal(); return; }
     $('scope').textContent = $('heading').textContent+' · Uses the applied filters.';
     $('report').selectedIndex = 0;
     $('name').value = '';
@@ -520,28 +523,34 @@
     prepareSlides();
   };
   $('report').onchange = prepareSlides;
-  async function save(generate) {
-    if (!preview) return;
-    $('report').disabled = $('save').disabled = $('export').disabled = true;
-    $('saved').textContent = 'Saving design…';
-    const name = $('name').value.trim() || preview.name;
-    const definition = {...preview,name};
-    definition.own_slides.slides[0].title = name;
+  let exporting = false;
+  $('export').onclick = async () => {
+    if (!preview || exporting) return;
+    exporting = true;
+    $('report').disabled = $('export').disabled = $('name').disabled = true;
+    $('saved').textContent = 'Preparing PowerPoint…';
     try {
-      const id = 'e2e-'+Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
-      const path = '/api/ppt-designer/'+id;
-      await request(path,definition,'PUT');
-      const url = '/ppt-designer?e2e_design='+id;
-      $('saved').replaceChildren();
-      add($('saved'),'a','Open '+name).href = url;
-      if (!generate) { location.assign(url); return; }
-      const job = await request(path+'/export-ppt',{auto_comments:'empty',auto_comments_engine:'rules'});
-      add($('saved'),'span','PPT job #'+job.job_id+' queued. Follow it in PPT Designer.');
-    } catch (e) { add($('saved'),'p',e.message); }
-    finally { $('report').disabled = $('save').disabled = $('export').disabled = false; }
-  }
-  $('save').onclick = () => save(false);
-  $('export').onclick = () => save(true);
+      const job = await api('export',{...preview,name:$('name').value.trim() || preview.name});
+      const path = '/api/e2e-analysis/exports/'+job.job_id;
+      for (;;) {
+        const state = await request(path);
+        if (state.status === 'ready') {
+          $('saved').replaceChildren();
+          const link = add($('saved'),'a','Download PPTX');
+          link.href = path+'?download=true';
+          link.click();
+          break;
+        }
+        if (!['processing','queued'].includes(state.status)) throw new Error(state.error || 'Export stopped.');
+        $('saved').textContent = 'PowerPoint #'+job.job_id+' · '+state.status+' · '+state.progress+'%';
+        await new Promise(resolve => setTimeout(resolve,2500));
+      }
+    } catch (e) { $('saved').textContent = e.message; }
+    finally {
+      exporting = false;
+      $('report').disabled = $('export').disabled = $('name').disabled = false;
+    }
+  };
   $('csv').onclick = () => api('csv',applied).then(blob => download(blob,'E2E-tests.csv')).catch(error);
   $('prev').onclick = () => refresh({...applied,page:applied.page-1});
   $('next').onclick = () => refresh({...applied,page:applied.page+1});
@@ -586,7 +595,7 @@
     if (applied) status('Filters changed. Apply to update charts and exports.');
   };
   request('/api/e2e-analysis/options').then(options => {
-    const defaults = {Campaign:config.campaigns,Operator:config.operators,
+    const defaults = {Campaign:config.campaigns,Operator:config.operators,'NR Mode':config.modes,
       Test_Name:[config.tests[0]],Test_Result:['Completed']};
     for (const [key,label] of Object.entries(config.dimensions)) {
       const primary = ['Campaign','Operator','city','Test_Name','NR Mode'].includes(key);
@@ -600,6 +609,11 @@
       if (select.disabled) select.add(new Option('Unavailable',''));
       if (key === 'Campaign') {
         select.dataset.multiselectGroups = 'true';
+        for (const [value,title] of Object.entries(config.presets)) {
+          const option = new Option(title,value,false,defaults[key].includes(value));
+          option.dataset.campaignPreset = 'true';
+          select.add(option);
+        }
         for (const section of config.groups) {
           const group = add(select,'optgroup');
           group.label = section.name;
@@ -608,6 +622,7 @@
       } else {
         for (const value of options[key]) select.add(new Option(value,value,false,defaults[key]?.includes(value)));
       }
+      if (key === 'Campaign') window.e2CampaignPresets(select);
       if (['Operator','NR Mode'].includes(key)) window.e2Direct(select);
       filters.set(key,select);
     }

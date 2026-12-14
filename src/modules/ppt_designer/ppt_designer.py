@@ -1797,12 +1797,13 @@ def install_design_routes(core):
                     )] = token
                 if snapshot is None:
                     raise RuntimeError('The refreshed PPT snapshot could not be created.')
-                persist_preview_manifest(
-                    str(Path(task_repository.db_path).resolve()), design_id,
-                    design_preview_fingerprint(
-                        snapshot.definition.model_dump(mode='json'), task_repository,
-                    ), token,
-                )
+                if not design_id.startswith(e2e_prefix):
+                    persist_preview_manifest(
+                        str(Path(task_repository.db_path).resolve()), design_id,
+                        design_preview_fingerprint(
+                            snapshot.definition.model_dump(mode='json'), task_repository,
+                        ), token,
+                    )
                 snapshot = validate_design_export_snapshot(snapshot, task_repository)
             update_design_ppt_job(task_repository, job_id, progress=24, last_error='')
             with lock:
@@ -3012,8 +3013,11 @@ def install_design_routes(core):
                 return output_file, job_dir / output_file
         raise HTTPException(503, 'No unique PowerPoint filename is available for this export.')
 
+    # Server-built E2E decks live only in their export jobs, never in the Design collection.
+    e2e_prefix = 'e2e-export-'
+
     def queue_design_ppt_export(
-        design_id, user, *, reuse_job_id=None, export_definition: DesignDefinition | None = None,
+        design_id, user, *, transient=False, reuse_job_id=None, export_definition: DesignDefinition | None = None,
         preparation_token: str | None = None, selected_operators: list[str] | None = None,
         selected_vendors: list[str] | None = None, selected_regions: list[str] | None = None,
         selected_cities: list[str] | None = None, legend_visibility: dict | None = None, theme: str | None = None,
@@ -3026,18 +3030,23 @@ def install_design_routes(core):
         workspace = workspace_key()
         # Preparation never blocks an export: the queued job waits for the
         # shared Design work slot and prepares its universe.
-        with lock:
-            stored_definition = read_designs(task_repository).get(design_id)
-        if not isinstance(stored_definition, dict):
-            raise HTTPException(404, 'Design not found.')
-        raw_definition = export_definition.model_dump(mode='json') if export_definition is not None else dict(stored_definition)
-        # Its slide set is the one saved (the Designer saves it), whatever the viewer sends.
-        raw_definition.update({key: copy.deepcopy(stored_definition.get(key, default))
-                               for key, default in (('slide_overrides', {}), ('own_slides', None))})
-        if design_nr_mode(raw_definition) != design_nr_mode(stored_definition):
-            # The comments of a Design were written for the CDRs of its own NR Mode: generated in another one (by a
-            # Reporting Job or a Bundle Report Template), its slides go without them, unless auto comments write them.
-            raw_definition = {**raw_definition, 'slide_comments': {}, 'slide_comment_meta': {}}
+        if transient:
+            if not design_id.startswith(e2e_prefix) or export_definition is None or not export_definition.own_slides:
+                raise HTTPException(422, 'Missing E2E export slides.')
+            raw_definition = export_definition.model_dump(mode='json')
+        else:
+            with lock:
+                stored_definition = read_designs(task_repository).get(design_id)
+            if not isinstance(stored_definition, dict):
+                raise HTTPException(404, 'Design not found.')
+            raw_definition = export_definition.model_dump(mode='json') if export_definition is not None else dict(stored_definition)
+            # Its slide set is the one saved (the Designer saves it), whatever the viewer sends.
+            raw_definition.update({key: copy.deepcopy(stored_definition.get(key, default))
+                                   for key, default in (('slide_overrides', {}), ('own_slides', None))})
+            if design_nr_mode(raw_definition) != design_nr_mode(stored_definition):
+                # The comments of a Design were written for the CDRs of its own NR Mode: generated in another one (by a
+                # Reporting Job or a Bundle Report Template), its slides go without them, unless auto comments write them.
+                raw_definition = {**raw_definition, 'slide_comments': {}, 'slide_comment_meta': {}}
         explicit_selections = {
             field: list(dict.fromkeys(str(value).strip() for value in selected if str(value).strip()))
             for field, selected in (
@@ -3149,6 +3158,10 @@ def install_design_routes(core):
             design_id, user, export_definition=DesignDefinition.model_validate(definition) if definition is not None else None,
             theme=theme, auto_comments=auto_comments, auto_comments_engine=auto_comments_engine,
         ),
+        queue_e2e=lambda user, definition: queue_design_ppt_export(
+            e2e_prefix + uuid4().hex, user, transient=True, export_definition=DesignDefinition.model_validate(definition),
+            auto_comments='empty', auto_comments_engine='rules'),
+        e2e_prefix=e2e_prefix,
         job=design_ppt_job,
         serialize_job=lambda row: serialize_design_ppt_job(row),
         stop_job=stop_reporting_design_job,
@@ -3650,6 +3663,8 @@ def install_design_routes(core):
             manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
             retry_definition = DesignDefinition.model_validate(manifest['definition'])
         except (KeyError, OSError, TypeError, ValueError, json.JSONDecodeError):
+            if str(row['design_id']).startswith(e2e_prefix):
+                raise HTTPException(409, 'The export stopped before its slides were recorded. Export again from E2E Analysis.')
             # Failed or stopped Jobs may not have reached manifest creation.
             # Preserve at least their recorded Scope while rebuilding the
             # current saved Design universe.
@@ -3675,6 +3690,7 @@ def install_design_routes(core):
         retry_definition.vendor_comparison = str(row['vendor_comparison'] or 'operator_vendor')
         queue_design_ppt_export(
             str(row['design_id']), user, reuse_job_id=job_id,
+            transient=str(row['design_id']).startswith(e2e_prefix),
             export_definition=retry_definition,
             selected_operators=saved_selections.get('Operator') if isinstance(saved_selections.get('Operator'), list) else None,
             selected_vendors=saved_selections.get('Vendor', saved_selections.get('Vendor_Only')),

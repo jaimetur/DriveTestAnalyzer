@@ -5538,9 +5538,7 @@
       if (editTemplate) { await openTemplateDesign(editTemplate); return; }
       if ($('ds-templates-overlay')) overlay('ds-templates-overlay', true);
     }
-    const requestedDesign = pageParams.get('e2e_design');
-    if (requestedDesign && Object.hasOwn(designs, requestedDesign)) await openDesign(requestedDesign);
-    else if (designs[last]) await openDesign(last);
+    if (designs[last]) await openDesign(last);
     if (restorePageState) restoreScroll(); else resetScroll();
   })();
   // The states of the Designs and the PPT jobs are read every 2 seconds while a Design is prepared or a PPT generated,

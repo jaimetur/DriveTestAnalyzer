@@ -106,7 +106,7 @@ def test_performance_dashboard_and_reusable_report(client, tmp_path):
     core.repository.replace_dataset_rows(dataset_id, frame)
     page = client.get('/e2e-analysis').text
     assert 'Performance Dashboards' in page and page.count('data-guide=') == 8
-    assert 'Create PowerPoint' in page and 'ep-explorer' in page
+    assert 'Export PowerPoint' in page and 'Save and edit' not in page and 'ep-explorer' in page
     assert client.get('/api/e2e-analysis/options').json()['city'] == ['Leeds', 'London']
     url = '/api/e2e-analysis/performance/'
     selection = {'filters': {'city': ['London'], 'NR Mode': ['NSA']}}
@@ -134,7 +134,11 @@ def test_performance_dashboard_and_reusable_report(client, tmp_path):
     scatter = client.post(url + 'view', json=dict(selection, view='Radio & Core Correlation')).json()
     assert scatter['charts'][3]['series'][0]['rho'] == 1
     assert 'J3' not in client.post(url + 'csv', json=selection).text
-    definition = client.post(url + 'design', json=dict(selection, report='Full Quarterly Report')).json()
+    from src.modules.e2e_analysis import performance
+    request = performance.Selection(**selection, report=performance.FULL)
+    data, _, coverage = performance.load(core.repository, request)
+    definition = performance.design(data, request, coverage)
+    assert client.post(url + 'design', json=selection).status_code == 404
     entries = entries_from_slides(definition['own_slides'])
     assert any('London' in e.slide_title for e in entries)
     assert not any('Leeds' in e.slide_title or 'ETNA_' in e.kpi for e in entries)
@@ -142,9 +146,6 @@ def test_performance_dashboard_and_reusable_report(client, tmp_path):
     assert catalog_chart_payload(frame, first)['type'] != 'empty'
     ratio = next(e for e in entries if e.kpi == 'TMA_DL_Segment_Ratio')
     assert catalog_chart_payload(frame, ratio)['type'] != 'empty'
-    saved = client.put('/api/ppt-designer/e2e-example', json=definition)
-    assert saved.status_code == 200, saved.text
-    assert client.get('/api/ppt-designer/e2e-example/slides').status_code == 200
 
 
 def test_tma_segment_share_keeps_missing_and_zero_denominators_separate():
@@ -172,12 +173,12 @@ def test_dashboard_design_exports_a_powerpoint_in_the_job_queue(client):
     assert core.repository.get_dataset(1)['status'] == 'ready'
     selection = {'filters': {'Test_Name': ['FDFS HTTP DL ST'], 'Test_Result': ['Completed']},
                  'report': 'City Performance', 'name': 'Quarterly cities'}
-    built = client.post('/api/e2e-analysis/performance/design', json=selection)
-    assert built.status_code == 200, built.text
-    path = '/api/ppt-designer/e2e-cities'
-    saved = client.put(path, json=built.json())
-    assert saved.status_code == 200, saved.text
-    queued = client.post(path + '/export-ppt', json={'auto_comments': 'empty', 'auto_comments_engine': 'rules'})
+    from src.modules.core.starter_content import DESIGNS_STATE_KEY
+    before = core.repository.get_workspace_state(DESIGNS_STATE_KEY)
+    built = client.post('/api/e2e-analysis/performance/preview', json=selection)
+    assert built.status_code == 200 and built.json()['slides'][1]['charts'] == 2, built.text
+    assert 'own_slides' not in built.json()
+    queued = client.post('/api/e2e-analysis/performance/export', json=selection)
     assert queued.status_code == 202, queued.text
     while True:
         job = next(j for j in client.get('/api/ppt-designer/ppt-jobs').json()['jobs']
@@ -186,11 +187,14 @@ def test_dashboard_design_exports_a_powerpoint_in_the_job_queue(client):
             break
         time.sleep(0.1)
     assert job['status'] == 'ready' and job['charts'] == 2, job
-    with ZipFile(BytesIO(client.get(job['download_url']).content)) as ppt:
+    assert core.repository.get_workspace_state(DESIGNS_STATE_KEY) == before
+    path = f"/api/e2e-analysis/exports/{job['id']}"
+    assert client.get(path).json()['status'] == 'ready'
+    with ZipFile(BytesIO(client.get(path + '?download=true').content)) as ppt:
         assert b'London' in ppt.read('ppt/slides/slide2.xml')
 
 
-def test_mapped_filters_merge_aliases_and_keep_raw_design_references(client, tmp_path):
+def test_mapped_filters_merge_aliases_and_keep_raw_design_references(client, tmp_path, monkeypatch):
     from src.modules.mapping.campaign_maps import save_campaign_map
     login(client)
     dataset_id = data_cdr(tmp_path)
@@ -209,13 +213,16 @@ def test_mapped_filters_merge_aliases_and_keep_raw_design_references(client, tmp
     assert view['count'] == 2
     assert view['charts'][0]['series'][0]['label'] == 'Network A'
     assert view['charts'][0]['series'][0]['percentiles'][3] == 30
-    design = client.post(url + 'performance/design', json=selection).json()
+    exported = []
+    monkeypatch.setattr(core.design_reporting, 'queue_e2e', lambda user, definition: exported.append(definition) or 42)
+    assert client.post(url + 'performance/export', json=selection).status_code == 202
+    design = exported[0]
     assert set(design['filters']['Campaign']) == {'UK_Q3_NSA_2026', 'UK_Q3_SA_2026'}
     assert set(design['filters']['Operator']) == {'Alias A', 'Alias B'}
     assert 'Alias B' in client.post(url + 'performance/csv', json=selection).text
     page = client.get('/e2e-analysis?tab=smart-orchestrator&operator=Alias%20A').text
     assert 'Network A' in page and 'Wave 3 2026' in page and 'e2-art' in page
-    assert 'data-mapped-labels' in page and 'data-campaign-preset' not in page
+    assert 'data-mapped-labels' in page and 'data-campaign-preset' in page
 
 
 def test_campaign_stages_are_distinct_in_source_and_performance_filters(client, tmp_path):
@@ -237,3 +244,34 @@ def test_campaign_stages_are_distinct_in_source_and_performance_filters(client, 
         result = client.post('/api/e2e-analysis/performance/view', json={
             'filters': {'Campaign': group['labels']}, 'view': 'Test Explorer'})
         assert result.json()['count'] == count
+
+
+def test_presets_count_quarters_once_and_nr_mode_selects_the_cdr(client, tmp_path):
+    login(client)
+    for quarter, mode, stage in [(1, 'NSA', 'final'), (2, 'NSA', 'final'), (2, 'SA', 'final'),
+                                 (3, 'NSA', 'final'), (4, 'SA', 'weekly')]:
+        name = f'UK_Q{quarter}_{mode}_2026'
+        path = tmp_path / (name + '.csv')
+        path.write_text('source', encoding='utf-8')
+        dataset_id, _ = core.repository.add_dataset(path.name, str(path), 'super')
+        core.repository.replace_dataset_rows(dataset_id, pd.DataFrame({
+            'JOIN_ID': [name], 'Campaign': [name], 'Operator': ['EE'], 'Mean_Data_Rate': [quarter]}))
+        core.repository.update_dataset_profile(dataset_id, status='ready', dataset_kind='data', cdr_stage=stage,
+                                               nr_mode=mode, row_count=1, column_count=4, processed_at=local_now_iso())
+    options = e2e_analysis.selection_options(core.repository)
+    assert options['campaigns'] == ['26-Q3', '26-Q2', '26-Q1', '26-Q4 · Weekly']
+    for tab in ('performance', 'smart-orchestrator'):
+        page = client.get('/e2e-analysis?tab=' + tab).text
+        assert 'Previous campaign' in page and 'Latest 4 campaigns' in page
+
+    def tests(campaign, modes):
+        response = client.post('/api/e2e-analysis/performance/view', json={
+            'filters': {'Campaign': [campaign], 'NR Mode': modes}, 'view': 'Test Explorer'})
+        assert response.status_code == 200, response.text
+        return {(r['Campaign'], r['NR Mode']) for r in response.json()['rows']}
+
+    assert tests('26-Q2', ['SA']) == {('26-Q2', 'SA')}
+    assert tests('@latest-campaign', ['SA']) == {('26-Q2', 'SA')}
+    assert tests('@previous-campaign', ['SA']) == set()
+    assert tests('@latest-2-campaigns', []) == {('26-Q2', 'NSA'), ('26-Q2', 'SA'), ('26-Q3', 'NSA')}
+    assert tests('@previous-campaign', []) == {('26-Q2', 'NSA'), ('26-Q2', 'SA')}

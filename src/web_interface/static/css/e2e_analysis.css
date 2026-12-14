@@ -46,7 +46,7 @@
 #e2e-analysis .e2-shortcuts button {display:inline-flex;align-items:center;gap:.5rem;font-size:.86rem;padding:.7rem 1rem}
 #e2e-analysis #ep-http {background:#e8f4ff;color:#185895;border:0;box-shadow:none}
 #e2e-analysis #ep-city-drive {background:#e0f6ee;color:#08665d;border:0;box-shadow:none}
-#e2e-analysis #ep-apply,#e2e-analysis #ep-save {margin-left:auto;background:var(--indigo);color:white}
+#e2e-analysis #ep-apply {margin-left:auto;background:var(--indigo);color:white}
 #e2e-analysis #ep-apply {padding-inline:1.65rem}
 #e2e-analysis #ep-form summary {font-size:.9rem;color:#455777}
 #ep-active {display:flex;flex-wrap:wrap;gap:.45rem}

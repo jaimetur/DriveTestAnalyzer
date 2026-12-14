@@ -13,11 +13,19 @@
     <input type="hidden" name="tab" value="{{ tab }}">
     <div class="e2-field">Campaign
       <select name="campaign" data-multiselect-groups="true" data-mapped-labels multiple size="1" data-multiselect-empty-label="Every campaign" aria-label="Campaigns">
+        {% for key, label in presets.items() %}
+        <option data-campaign-preset="true" value="{{ key }}" {% if key in campaigns %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
         {% for group in options.groups %}
         <optgroup label="{{ group.name }}">
         {% for value in group.labels %}<option value="{{ value }}" {% if value in campaigns %}selected{% endif %}>{{ value }}</option>{% endfor %}
         </optgroup>
         {% endfor %}
+      </select>
+    </div>
+    <div class="e2-field">NR mode
+      <select name="nr_mode" data-e2-direct data-native-multiselect multiple aria-label="NR mode">
+        {% for mode in ['NSA','SA'] %}<option value="{{ mode }}"{% if mode in modes %} selected{% endif %}>{{ mode }}</option>{% endfor %}
       </select>
     </div>
     <div class="e2-field">Operator

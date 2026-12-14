@@ -28,7 +28,8 @@ def test_the_shipped_content_names_no_operator_or_vendor():
                                                  'DT Analyzer - Tableau Dashboards', 'DT Analyzer - Tableau Charts',
                                                  'DT Analyzer - Tableau Charts - Only Maps', 'DT Analyzer - FDFS DL (NSA & SA)',
                                                  'DT Analyzer - All Supported Chart Types', 'Quarterly BNP Report - City',
-                                                 'Quarterly BNP Report - Vendor Split', 'Quarterly BNP Report - SA vs NSA'}
+                                                 'Quarterly BNP Report - Vendor Split', 'Quarterly BNP Report - SA vs NSA',
+                                                 'NetCheck E2E Quarterly'}
     for path in templates:
         rows = list(csv.DictReader(io.StringIO(path.read_text(encoding='utf-8'))))
         # No template filters an Operator, nor Vendors by their operator (3_Ericsson); the Tableau templates of the UK
@@ -48,6 +49,7 @@ def test_the_shipped_content_names_no_operator_or_vendor():
     } | {(f'DT Analyzer - {name}', f'DT Analyzer - {name}', 'NSA+SA') for name in (
         'Tableau Dashboards', 'Tableau Charts', 'FDFS DL (NSA & SA)', 'All Supported Chart Types')} | {
         # The chapters of the Quarterly BNP Report (ticket #202), each named after its template.
+        ('NetCheck E2E Quarterly', 'NetCheck E2E Quarterly', 'NSA+SA'),
         ('Quarterly BNP Report - City', 'Quarterly BNP Report - City', 'NSA+SA'),
         ('Quarterly BNP Report - Vendor Split', 'Quarterly BNP Report - Vendor Split', 'NSA'),
         ('Quarterly BNP Report - SA vs NSA', 'Quarterly BNP Report - SA vs NSA', 'NSA+SA')}
@@ -440,3 +442,22 @@ def test_the_quarterly_bnp_report_templates_use_only_fields_of_the_cdrs_or_shipp
         assert design['name'] == name
         used = {entry.kpi for entry in entries if entry.kpi in {'LTE_PCell_Band', 'NR_PCell_Band', 'NR_Call_Band', 'LTE_Carriers', 'NR_Carriers'}}
         assert used <= shipped
+
+
+def test_one_e2e_design_per_workspace_with_optional_enrichment(client):
+    import src.DriveTestAnalyzer as core
+    from src.modules.cdr_analysis.cdr_reporting import parse_catalog_csv
+    from src.modules.ppt_designer.design_slides import slides_from_entries, resolve_slides, entries_from_slides
+
+    name = 'NetCheck E2E Quarterly'
+    repository = core.repository
+    designs = json.loads(repository.get_workspace_state(starter_content.DESIGNS_STATE_KEY))
+    [definition] = [d for d in designs.values() if d['template'] == name]
+    entries = parse_catalog_csv(repository.report_template_content(name))
+    assert any(e.kpi.startswith('ETNA_') for e in entries)
+    assert any(e.rows_split == 'Operator' and e.columns_split == 'TMA_PCG_ME' for e in entries)
+    resolved, _ = resolve_slides(slides_from_entries(entries), definition['slide_overrides'])
+    visible = entries_from_slides(resolved)
+    assert all(not e.kpi.startswith(('ETNA_', 'TMA_')) for e in visible)
+    assert {'Campaign', 'NR Mode', 'Vendor', 'RAT'} <= {e.columns_split for e in visible}
+    assert starter_content.seed_starter_content(repository) is None

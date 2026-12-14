@@ -34,6 +34,22 @@
     select.addEventListener('change',sync);
     sync();
   }
+  function campaignPresets(select) {
+    let previous = new Set(select.selectedOptions);
+    select.addEventListener('change', () => {
+      const current = Array.from(select.selectedOptions);
+      const added = current.filter(o => !previous.has(o));
+      const preset = added.find(o => o.dataset.campaignPreset === 'true');
+      if (preset) {
+        for (const option of current) option.selected = option === preset;
+      } else if (added.length) {
+        for (const option of current) if (option.dataset.campaignPreset) option.selected = false;
+      }
+      previous = new Set(select.selectedOptions);
+    },true);
+  }
+  window.e2CampaignPresets = campaignPresets;
+  document.querySelectorAll('.e2e-selection select[name="campaign"]').forEach(campaignPresets);
   window.e2Direct = direct;
   document.querySelectorAll('#e2e-analysis [data-e2-direct]').forEach(direct);
   setupCustomMultiSelects();

@@ -59,7 +59,8 @@ BASE_METHODOLOGY = 'netcheck-2026'
 LATER_EXAMPLES_STATE_KEY = 'starter_examples_offered'
 LATER_EXAMPLES = ('DT Analyzer - FDFS DL (NSA & SA)', 'DT Analyzer - All Supported Chart Types',
                   # v0.12.8: the chapters of the Quarterly BNP Report (ticket #202).
-                  'Quarterly BNP Report - City', 'Quarterly BNP Report - Vendor Split', 'Quarterly BNP Report - SA vs NSA')
+                  'Quarterly BNP Report - City', 'Quarterly BNP Report - Vendor Split', 'Quarterly BNP Report - SA vs NSA',
+                  'NetCheck E2E Quarterly')
 # The shipped Auto-calculated Fields each workspace was given, so a field shipped later reaches it once (one it deleted
 # is not given again). Workspaces set up before this record received these.
 FIELDS_STATE_KEY = 'starter_fields_offered'

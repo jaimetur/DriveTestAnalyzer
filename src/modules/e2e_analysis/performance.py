@@ -4,12 +4,13 @@ from __future__ import annotations
 import json
 import math
 from datetime import date
+from pathlib import Path
 from typing import Literal
 
 import numpy as np
 import pandas as pd
 from fastapi import Depends, HTTPException
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response, JSONResponse
 from pydantic import BaseModel, Field
 
 from src.modules.cdr.nr_mode import dataset_nr_mode
@@ -17,7 +18,7 @@ from src.modules.cdr.cdr_stage import dataset_cdr_stage
 from src.modules.mapping.campaign_maps import load_campaign_map
 from src.modules.cdr_analysis.analytics import compute_cdf
 from src.modules.e2e_analysis.e2e_analysis import (
-    campaign_labels, cdr_fields, kept_view, mapped_fields, mapped_selection, selection_options,
+    campaign_labels, cdr_fields, kept_view, mapped_fields, mapped_selection, resolved_campaigns, selection_options,
 )
 from src.modules.reporting.report_layouts import grid_layout_name
 
@@ -301,11 +302,11 @@ def design(data, s, coverage):
     from src.modules.core.runtime_config import ignore_event_time_filtering
 
     if (s.start or s.end) and ignore_event_time_filtering():
-        raise HTTPException(422, 'Date filtering is disabled in Designer. Clear the dates before saving.')
+        raise HTTPException(422, 'Date filtering is disabled in Designer. Clear the dates before export.')
     if data.empty:
         raise HTTPException(422, 'No tests to export.')
     if s.search:
-        raise HTTPException(422, 'Clear the JOIN_ID search before saving a reusable design.')
+        raise HTTPException(422, 'Clear the JOIN_ID search before export.')
     entries = cover_catalog_entries(s.name)
     clauses = []
     if s.sinr is not None:
@@ -408,7 +409,6 @@ def inspect_test(repository, data, index):
 
 def install(core, dependency):
     def bound():
-        from pathlib import Path
         return core.Repository(Path(core.repository.db_path), core.repository.global_db_path)
 
     @core.app.get('/api/e2e-analysis/options')
@@ -419,9 +419,26 @@ def install(core, dependency):
         choices.update(Campaign=labels['campaigns'], Operator=labels['operators'])
         return choices
 
+    @core.app.get('/api/e2e-analysis/exports/{job_id}')
+    def export_status(job_id: int, download: bool = False, user=Depends(dependency)):
+        repository = bound()
+        jobs = core.design_reporting
+        row = jobs.job(repository, job_id)
+        if (row is None or row['created_by'] != user.username
+                or not str(row['design_id']).startswith(jobs.e2e_prefix)):
+            raise HTTPException(404, 'E2E export not found.')
+        if not download:
+            return dict(status=row['status'], progress=row['progress'], error=row['last_error'])
+        path = Path(row['output_path'])
+        if row['status'] != 'ready' or not path.is_file():
+            raise HTTPException(404, 'PowerPoint is not available.')
+        repository.try_add_log(user.username, 'e2e_download', json.dumps({'job_id': job_id, 'file': path.name}))
+        return FileResponse(path, filename=path.name,
+                            media_type='application/vnd.openxmlformats-officedocument.presentationml.presentation')
+
     @core.app.post('/api/e2e-analysis/performance/{action}')
     def performance(action: str, selection: Selection, user=Depends(dependency)):
-        if action not in ('view', 'csv', 'design', 'detail', 'chart', 'expand', 'series'):
+        if action not in ('view', 'csv', 'preview', 'export', 'detail', 'chart', 'expand', 'series'):
             raise HTTPException(404, 'Unknown dashboard action.')
         repository = bound()
         repository.try_add_log(user.username, 'e2e_' + action, selection.model_dump_json())
@@ -433,7 +450,8 @@ def install(core, dependency):
             raise HTTPException(409, 'Workspace data changed. Apply the filters again.')
         labels = kept_view(repository, 'options', None, lambda: selection_options(repository), fingerprint)
         filters = dict(selection.filters)
-        campaigns = mapped_selection(labels, 'Campaign', filters.get('Campaign', []))
+        campaigns = resolved_campaigns(labels, filters.get('Campaign', []), filters.get('NR Mode'))
+        filters['Campaign'] = campaigns
         for field, groups in labels['aliases'].items():
             values = mapped_selection(labels, field, filters.get(field, []))
             if values:
@@ -451,8 +469,13 @@ def install(core, dependency):
                 selection = selection.model_copy(update={'split': fallback})
             if action == 'csv':
                 return csv_response(data)
-            if action == 'design':
-                return design(data, selection, coverage)
+            if action in ('preview', 'export'):
+                definition = design(data, selection, coverage)
+                if action == 'preview':
+                    return {'slides': [{'title': slide['title'], 'charts': len(slide['elements'])}
+                                       for slide in definition['own_slides']['slides']]}
+                job_id = core.design_reporting.queue_e2e(user, definition)
+                return JSONResponse({'job_id': job_id}, status_code=202)
             data = mapped_fields(repository, data).reset_index(drop=True)
             if action == 'detail':
                 if selection.page >= len(data):

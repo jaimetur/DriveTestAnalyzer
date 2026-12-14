@@ -57,7 +57,7 @@
     <div class="e2-line"><h3 id="ep-heading"></h3><div class="ep-actions">
       <button id="ep-explore" class="secondary">Inspect tests</button>
       <button id="ep-csv" class="secondary">{{ icon('export') }} Download tests CSV</button>
-      <button id="ep-ppt">{{ icon('performance') }} Create PowerPoint</button>
+      <button id="ep-ppt">{{ icon('performance') }} Export PowerPoint</button>
     </div></div>
     <p id="ep-guide"></p>
     <div id="ep-insight"></div>
@@ -84,14 +84,14 @@
 </div>
 <dialog id="ep-builder">
   <form method="dialog"><button aria-label="Close">×</button></form>
-  <p class="eyebrow">PPT Designer</p><h2>Create a presentation</h2>
+  <p class="eyebrow">E2E Analysis</p><h2>Export PowerPoint</h2>
   <p id="ep-scope"></p>
   <label>Content<select id="ep-report">{% for report in performance.reports %}<option>{{ report }}</option>{% endfor %}</select></label>
   <p id="ep-description"></p>
-  <label>Design name<input id="ep-name" maxlength="120" placeholder="Automatic name"></label>
+  <label>Report title<input id="ep-name" maxlength="120" placeholder="Automatic name"></label>
   <div id="ep-preview" aria-live="polite"></div>
-  <p>Both actions save a new editable design. Choose the first to edit it or the second to queue a PowerPoint file.</p>
-  <div class="ep-actions"><button id="ep-save" class="secondary">Save and edit</button><button id="ep-export">Save and generate PPTX</button></div>
+  <p>This downloads a PPTX without adding a design to PPT Designer.</p>
+  <div class="ep-actions"><button id="ep-export">Export PPTX</button></div>
   <div id="ep-saved" role="status"></div>
 </dialog>
 <dialog id="ep-detail"><form method="dialog"><button>Close</button></form><div id="ep-test"></div></dialog>
