@@ -17264,6 +17264,37 @@ CACHE_NAMES = {
 }
 
 
+# What Redis holds, by the first part of its keys (shared_cache.contents), as the panel of the status bar names it.
+REDIS_KIND_NAMES = {
+    'report': ('reporting', 'pieces of the reports'),
+    'kept': ('', 'Workspaces: reads kept'),
+    'ni-cache': ('network-insights', 'analyses and panels'),
+    'ppt-designer': ('ppt-designer', 'chart data and preparations'),
+    'nq-node-sites': ('non-qualified-calls', 'sites of the nodes'),
+    'e2e-view2': ('e2e-analysis', 'views'),
+    'scoring-previous': ('scoring', 'previous campaigns'),
+    'scoring-cache-ms': ('scoring', 'times of the results'),
+    'requests2': ('', 'Server: response times'),
+    'requests-slow': ('', 'Server: slow requests'),
+    'cache': ('', 'Server: cache counts'),
+    'online-users': ('', 'Server: users with a page open'),
+    'ws-version': ('', 'Server: versions of the workspaces'),
+}
+
+
+def redis_kind_name(kind: str, labels: dict[str, dict[str, Any]] | None = None) -> str:
+    """A kind of value Redis holds as a user would say it: its module and what it is, else its kind."""
+    if kind in CACHE_NAMES:
+        return cache_name(kind, labels)
+    module, what = REDIS_KIND_NAMES.get(kind, ('', ''))
+    if not what:
+        return kind
+    if not module:
+        return what
+    short = ((labels or {}).get(module) or MODULE_TABS.get(module) or {}).get('short_title') or module
+    return f'{short}: {what}'
+
+
 def cache_name(kind: str, labels: dict[str, dict[str, Any]] | None = None) -> str:
     """A cache of the panel of the status bar as a user would say it: the short name of its module (as Interface
     Settings names it) and what it keeps (``NQ Calls: values of every filter``), else its kind."""
@@ -17319,7 +17350,9 @@ def server_status(request: Request, user: SessionUser = Depends(current_user)) -
         # How much the caches saved in the last 15 minutes, and what Redis holds (phase 6 of ticket #244).
         # (``server``: the figures of the Redis server, beside the answers the caches gave from Redis, ``redis``.)
         figures['cache'] = {**cache_stats.summary(15, describe=lambda kind: cache_name(kind, labels)),
-                            'server': shared_cache.server_figures()}
+                            'server': shared_cache.server_figures(),
+                            # (What Redis holds, by kind: how much and for how long.)
+                            'contents': [dict(item, label=redis_kind_name(item['kind'], labels)) for item in shared_cache.contents(8)]}
         # The CPU and memory of the server minute by minute over the last hour, drawn under its figures.
         figures['history'] = server_history()
     return JSONResponse(figures, headers={'Cache-Control': 'no-store'})
@@ -24491,9 +24524,9 @@ def _saved_scoring_result_file(task_repository: Repository, key: tuple) -> Path:
 
 
 # Every process of the server (the web and the workers that keep the results once calculated) shares the results as
-# served through Redis, for a day (the oldest go first when Redis is full), and builds each one once: while one builds
-# it, the others wait for it (phase 6 of ticket #244).
-SCORING_RESULTS_REDIS_SECONDS = 24 * 3600
+# served through Redis, for two weeks (the slowest to make again of every cache; the oldest go first when Redis is
+# full), and builds each one once: while one builds it, the others wait for it (phase 6 of ticket #244).
+SCORING_RESULTS_REDIS_SECONDS = 14 * 24 * 3600
 SCORING_RESULT_BUILD_LOCK_SECONDS = 600
 
 

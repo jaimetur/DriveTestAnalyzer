@@ -308,6 +308,48 @@ def server_figures() -> dict[str, Any]:
             'hit_percent': round(hits * 100 / (hits + misses), 1) if hits + misses else None}
 
 
+# What Redis holds, by kind (the first part of the key): read every CONTENTS_SECONDS at most, since it goes through
+# every key (a few thousand: under a second).
+CONTENTS_SECONDS = 60
+_contents: list[Any] = [0.0, None]
+
+
+def contents(limit: int = 12) -> list[dict[str, Any]]:
+    """The kinds of value Redis holds, largest first: their keys, bytes and how long they are kept (the longest time
+    left of any of them, in seconds; ``None`` without an expiry)."""
+    now = time.monotonic()
+    if _contents[1] is not None and now - _contents[0] < CONTENTS_SECONDS:
+        return _contents[1][:limit]
+    if not available():
+        return []
+    groups: dict[str, dict[str, Any]] = {}
+    try:
+        connection = client()
+        keys = [key for key in connection.scan_iter(match=f'{KEY_PREFIX}*', count=1000)]
+        for start in range(0, len(keys), 500):
+            batch = keys[start:start + 500]
+            pipe = connection.pipeline(transaction=False)
+            for key in batch:
+                pipe.memory_usage(key)
+                pipe.ttl(key)
+            answers = pipe.execute()
+            for index, key in enumerate(batch):
+                name = (key.decode(errors='replace') if isinstance(key, bytes) else str(key))[len(KEY_PREFIX):]
+                kind = name.split(':', 1)[0]
+                group = groups.setdefault(kind, {'kind': kind, 'keys': 0, 'bytes': 0, 'kept_seconds': None})
+                group['keys'] += 1
+                group['bytes'] += int(answers[2 * index] or 0)
+                ttl = int(answers[2 * index + 1] or -1)
+                if ttl >= 0:
+                    group['kept_seconds'] = max(ttl, group['kept_seconds'] or 0)
+    except Exception:  # noqa: BLE001 - shown without them
+        _failed()
+        return []
+    found = sorted(groups.values(), key=lambda item: -item['bytes'])
+    _contents[:] = [now, found]
+    return found[:limit]
+
+
 # Notices between the processes of the server (phase 6 of the high-concurrency architecture): one channel, each notice a
 # small JSON object with its kind, the process that sent it and when. Every process that subscribes gets the notices of
 # the others (never its own), from a thread of its own that reconnects by itself; without Redis nothing is sent and each

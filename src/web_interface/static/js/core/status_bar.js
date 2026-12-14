@@ -399,6 +399,31 @@
       panel.querySelectorAll('[data-status-note="cache-redis"]').forEach((node) => {
         node.title = redisNote ? `${redisNote}: what Redis holds, and the share of the values asked for that it had since it started (${count(redis.hits)} found, ${count(redis.misses)} not found, ${count(redis.evicted_keys)} removed for room)` : '';
       });
+      // What Redis holds, by kind, largest first: how much and for how long each is kept.
+      const contents = Array.isArray(cache.contents) ? cache.contents : [];
+      const redisTitle = panel.querySelector('[data-status-redis-title]');
+      if (redisTitle instanceof HTMLElement) redisTitle.hidden = !contents.length;
+      const redisList = panel.querySelector('[data-status-redis-contents]');
+      if (redisList instanceof HTMLElement) {
+        const kept = (seconds) => {
+          if (seconds === null || seconds === undefined) return 'no expiry';
+          const value = Number(seconds);
+          return value >= 86400 ? `${Math.round(value / 86400)} d` : value >= 3600 ? `${Math.round(value / 3600)} h` : `${Math.max(1, Math.round(value / 60))} min`;
+        };
+        redisList.replaceChildren(...contents.map((item) => {
+          const row = document.createElement('li');
+          const name = document.createElement('b');
+          name.textContent = item.label || item.kind;
+          name.title = `${item.label || item.kind} (${item.kind})`;
+          const figure = document.createElement('span');
+          // (Its size, then how long it is kept: the time left of the newest value, about how long each one lives.)
+          figures(figure, size(item.bytes), 0);
+          figure.lastChild.textContent = kept(item.kept_seconds);
+          figure.title = `${count(item.keys)} values, ${size(item.bytes)}; the newest is kept ${kept(item.kept_seconds)} more`;
+          row.append(name, figure);
+          return row;
+        }));
+      }
       const top = Array.isArray(cache.top) ? cache.top : [];
       const title = panel.querySelector('[data-status-cache-title]');
       if (title instanceof HTMLElement) title.hidden = !top.length;

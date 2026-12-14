@@ -54,9 +54,9 @@ MAX_SITES = 300
 NR_LEG_KM = 5.0
 # CDRs whose tests are kept in memory (a large Data CDR takes about 15 MB): a map of the selected campaigns reads more
 # than a few. They are also kept in Redis for every process of the server, also after a restart (by the revision of the
-# indexed calls of the CDR, for a week; phase 6 of ticket #244).
+# indexed calls of the CDR, for a day: large, and read again quickly from the CDR; phase 6 of ticket #244).
 CACHED_CDRS = 16
-TESTS_REDIS_SECONDS = 7 * 24 * 3600
+TESTS_REDIS_SECONDS = 24 * 3600
 TESTS_PACK_VERSION = 1
 _TESTS_ARRAYS = ('latitude', 'longitude', 'operator', 'test', 'failed', 'moment', 'lte_rsrp', 'lte_sinr', 'nr_rsrp', 'nr_sinr')
 # The radio columns of the CDR row of a call shown with it (RSRP, SINR, handovers, cells...).

@@ -2264,8 +2264,9 @@ CHART_PICTURES_FILE = 'document-chart-pictures.pptx'
 RUN_REPORT_FOLDER = '.report'
 # What the section cache keeps is also kept in Redis, for every process of the server (ticket #244, phase 6): read from
 # Redis first, then from the folder (and put in Redis again), else made. A file larger than Redis takes stays in the
-# folder only. Kept in Redis as long as the folder keeps what nobody uses.
-REDIS_SECONDS = SECTION_CACHE_SECONDS
+# folder only. Kept in Redis a day (the folder keeps them a week and gives them back in milliseconds): a week of the
+# reports made in advance filled Redis and pushed out the Scoring results and PPT Designer data, slower to make again.
+REDIS_SECONDS = 24 * 3600
 # Their kinds in the counts of the caches (cache_stats).
 SECTION_CACHE_KIND = 'report:section'
 DOCUMENT_CACHE_KIND = 'report:document'

@@ -54,7 +54,8 @@ CHART_KIND = 'ppt:chart-data'
 PREPARATION_KIND = 'ppt:preparation'
 KINDS = {'charts': CHART_KIND, 'preparations': PREPARATION_KIND}
 # How long a value stays in Redis, and the largest file kept there too (Redis holds the caches of every module).
-REDIS_SECONDS = 7 * 24 * 3600
+# (Two weeks: the data of the charts are among the slowest to make again, with the Scoring results.)
+REDIS_SECONDS = 14 * 24 * 3600
 REDIS_MAX_BYTES = 16 * 1024 * 1024
 REDIS_KEY = 'ppt-designer:{hash}'
 # A token of each cache folder in Redis, part of the keys of its values: Clear workspace cache gives it a new one, so
