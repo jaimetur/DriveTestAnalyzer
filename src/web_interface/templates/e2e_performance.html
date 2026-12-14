@@ -1,0 +1,65 @@
+<script type="application/json" id="ep-config">{{ performance | tojson }}</script>
+<form id="ep-form" class="panel">
+  <div class="ep-tools">
+    <label>Dashboard<select id="ep-view">{% for view in performance.views %}<option>{{ view }}</option>{% endfor %}</select></label>
+    <label>Compare by<select id="ep-split">{% for key,label in performance.dimensions.items() %}<option value="{{ key }}" {% if key == 'Operator' %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+    <label>Population<select id="ep-population">
+      <option value="All">All CDR tests</option><option>TMA</option><option>ETNA</option><option>TWAMP</option>
+      <option>TMA &amp; ETNA</option><option value="Common">Common across available KPIs</option>
+    </select></label>
+    <button id="ep-apply" disabled>Apply</button>
+  </div>
+  <div class="ep-tools" id="ep-primary"></div>
+  <details><summary>Geography, radio, core and test filters</summary>
+    <div class="ep-tools" id="ep-extra">
+      <label>From<input type="date" id="ep-start"></label><label>Through<input type="date" id="ep-end"></label>
+      <label>Minimum NR SINR (dB)<input type="number" step="any" id="ep-sinr"></label>
+      <label>Find JOIN_ID<input type="search" id="ep-search" maxlength="150"></label>
+    </div>
+  </details>
+  <p class="form-note">Empty filters include all values. Use Ctrl or Command to select or clear individual values. Counts show coverage before population and JOIN_ID filters.</p>
+</form>
+<p id="ep-status" role="status">Reading Data CDR filters…</p>
+<div id="ep-results" hidden>
+  <div id="ep-counts" class="e2e-figures"></div>
+  <article class="panel">
+    <div class="ep-tools">
+      <label>Report<select id="ep-report">{% for report in performance.reports %}<option>{{ report }}</option>{% endfor %}</select></label>
+      <label>Design name<input id="ep-name" maxlength="120" placeholder="Automatic name"></label>
+      <button id="ep-save">Save &amp; open in PPT Designer</button>
+      <button id="ep-export">Save &amp; generate PPT</button>
+      <button id="ep-csv" class="secondary">Export tests CSV</button>
+    </div>
+    <p class="form-note">Current Dashboard uses checked charts. Reports repeat by test and city in the applied selection. Unavailable charts are skipped. Each save creates an editable design.</p>
+    <div id="ep-saved" role="status"></div>
+  </article>
+  <div id="ep-charts"></div>
+  <article class="panel">
+    <h3>Test Explorer</h3>
+    <div class="table-wrap" id="ep-rows"></div>
+    <div class="ep-tools"><button id="ep-prev">Previous</button><span id="ep-page"></span><button id="ep-next">Next</button></div>
+  </article>
+</div>
+<dialog id="ep-detail"><form method="dialog"><button>Close</button></form><div id="ep-test"></div></dialog>
+<style>
+#ep-form summary,#ep-results summary {cursor:pointer;font-weight:600;margin:.8rem 0}
+.ep-tools {display:flex;align-items:end;gap:.8rem;flex-wrap:wrap;margin:.6rem 0}
+.ep-tools label {flex:1 1 11rem;min-width:0;display:grid;gap:.3rem}
+.ep-tools select,.ep-tools input {width:100%;min-width:0}
+.ep-tools select[multiple] {height:6rem;padding:.3rem}
+#ep-charts {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,26rem),1fr));gap:1rem;margin:1rem 0}
+#ep-charts article {min-width:0;align-self:start}
+#ep-charts article.wide {grid-column:1/-1}
+#ep-charts svg {width:100%;display:block;background:white;border-radius:.6rem}
+#ep-charts footer,.ep-legend {display:flex;align-items:center;gap:.6rem;flex-wrap:wrap}
+#ep-charts label {display:flex;align-items:center;gap:.45rem}
+#ep-charts input {width:auto;accent-color:var(--brand)}
+.ep-legend button,#ep-charts footer button {font-size:.8rem;padding:.35rem .7rem}
+.ep-legend button[aria-pressed=false] {opacity:.45;text-decoration:line-through}
+#ep-detail {max-width:min(94vw,58rem);width:100%;border:1px solid var(--line);border-radius:1rem;max-height:88vh}
+#ep-detail::backdrop {background:#0b254a77}
+#ep-detail a,#ep-saved a {display:inline-block;margin:.8rem 1rem .8rem 0}
+#ep-test td {white-space:normal;overflow-wrap:anywhere}
+#ep-status {margin:0;color:var(--brand-3)}
+</style>
+<script defer src="{{ static_path('js/e2e_performance.js') }}?v={{ asset_version('js/e2e_performance.js') }}"></script>

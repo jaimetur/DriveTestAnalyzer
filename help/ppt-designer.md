@@ -1340,3 +1340,9 @@ Gestures and keys that save time. Keys work while the viewer has the focus and y
 | Put a field before, after or in place of a pill | Drop it near the edge of the pill, or on its middle |
 | Choose the chart type | Click the **Chart Type** tab on the right edge of the chart; the wheel scrolls it, <kbd>Esc</kbd> or a click outside closes it |
 | Choose several places in **Adjust places…** | Click one, then <kbd>Shift</kbd>+click another; drag the grid lines to resize rows and columns |
+
+## E2E performance designs
+
+In [E2E Analysis](e2e-analysis.md#performance-dashboards) apply the filters, choose a report and give it a unique name. **Current Dashboard** includes checked charts. **Full Quarterly Report** combines executive summaries by test with city, SA and NSA, campaign, core, RAT and vendor, TCP, CDR, radio correlation and transport sections. Each section is also available individually. A chart requires valid values and a comparison field. City sections require a city and test. Narrow selections that exceed 500 slides.
+
+**Save & open in PPT Designer** creates an editable standalone Design. **Save & generate PPT** also queues a PowerPoint export with rule-based comments on empty comment areas. Both need Designer edit access. Clear a JOIN_ID search first. Filters and dates follow Designer semantics and the workspace mappings. Chart checkboxes apply to Current Dashboard only. The slide set captures available charts and city/test combinations at creation. Use the saved design in Reporting Jobs to refresh its data, or generate another design to include new cities, tests or newly available KPI families. Designs use the standard export, transfer and backup workflows.

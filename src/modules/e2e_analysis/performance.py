@@ -1,0 +1,395 @@
+"""Test-level E2E performance and editable PPT Designer chart definitions."""
+from __future__ import annotations
+
+import json
+import math
+from datetime import date
+
+import numpy as np
+import pandas as pd
+from fastapi import Depends, HTTPException
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+
+from src.modules.cdr.nr_mode import dataset_nr_mode
+from src.modules.cdr_analysis.analytics import compute_cdf
+from src.modules.e2e_analysis.e2e_analysis import cdr_fields
+from src.modules.reporting.report_layouts import grid_layout_name
+
+TESTS = ('FDFS HTTP DL ST', 'FDTT http DL MT', 'FDFS HTTP UL ST')
+DIMENSIONS = {
+    'Campaign': 'Campaign', 'Operator': 'Operator', 'NR Mode': 'NR mode', 'region': 'Region', 'city': 'City',
+    'Cluster': 'Cluster', 'Map_Area': 'Area', 'Test_Name': 'Test', 'Direction': 'Direction',
+    'Thread_Info': 'Threads', 'Test_Result': 'Result', 'RAT': 'RAT', 'Vendor': 'RAN vendor',
+    'Serving_eMOCN_Scenario': 'MOCN', 'TMA_PCG_ME': 'PCG', 'TMA_SMF_PGW_IP': 'PGW IP',
+    'TMA_AMF_Node': 'AMF / MME', 'TMA_SMF_Node': 'SMF', 'TMA_SMF_APN': 'APN', 'Core_Route': 'Core route',
+}
+RATE, TIME = 'Mean_Data_Rate', 'Transfer_Duration'
+GAP, RTT, FLIGHT = 'ETNA_Max_Gap_Time_ms', 'ETNA_RTT_P50_ms', 'ETNA_Flight_Size_P50_KB'
+KPI = {
+    RATE: 'Throughput (Mbps)', TIME: 'Transfer duration (s)', 'TCP_RTT_Service_Access_Delay': 'TCP access delay',
+    'DNS_Service_Access_Delay': 'DNS access delay', 'LTE_PCell_RSRP_Avg': 'LTE RSRP (dBm)',
+    'NR_PCell_RSRP_Avg': 'NR RSRP (dBm)', 'LTE_PCell_SINR_Avg': 'LTE SINR (dB)',
+    'NR_PCell_SINR_Avg': 'NR SINR (dB)', 'LTE_UL_Retransmission_Rate': 'LTE UL retransmission rate',
+    'NR_UL_Retransmission_Rate': 'NR UL retransmission rate',
+    'TMA_PCG_TCP_IRTT_User': 'Initial TCP RTT · user (ms)', 'TMA_PCG_TCP_IRTT_Server': 'Initial TCP RTT · server (ms)',
+    'TMA_PCG_IRTT_User': 'Initial RTT · user (ms)', 'TMA_PCG_IRTT_Server': 'Initial RTT · server (ms)',
+    'TMA_PCG_Max_DL_Throughput': 'PCG peak DL (source units)', 'TMA_PCG_Max_UL_Throughput': 'PCG peak UL (source units)',
+    'TMA_AMF_Handovers': 'Handovers', 'TMA_AMF_Failed_Events': 'Failed mobility events',
+    'TMA_SMF_Session_Creations': 'Session creations', 'TMA_SMF_Failed_Events': 'Failed session events',
+    'TMA_DL_Segment_Ratio': 'DL retransmitted segments (%)', 'TMA_UL_Segment_Ratio': 'UL retransmitted segments (%)',
+    FLIGHT: 'Flight size P50 (KB)', 'ETNA_Retransmitted_Bytes_Ratio': 'Retransmitted bytes (%)',
+    'ETNA_RTT_Latency_ms': 'Baseline RTT (ms)', RTT: 'RTT P50 (ms)',
+    'ETNA_One_Way_Delay_P50_ms': 'One-way delay P50 (ms)', GAP: 'Maximum gap (ms)',
+    'ETNA_Throughput_Mbps': 'TCP throughput (Mbps)', 'ETNA_Peak_Throughput_Mbps': 'Peak throughput (Mbps)',
+    'ETNA_Transfer_Duration_s': 'TCP transfer duration (s)', 'ETNA_Time_To_First_MB_s': 'Time to first MB (s)',
+    'ETNA_Max_RX_Window_KB': 'Receive window (KB)', 'ETNA_RTT_P90_ms': 'RTT P90 (ms)',
+    'ETNA_One_Way_Latency_ms': 'Baseline one-way latency (ms)', 'ETNA_One_Way_Delay_P90_ms': 'One-way delay P90 (ms)',
+    'ETNA_Flight_Size_P95_KB': 'Flight size P95 (KB)', 'TWAMP_RTT_P50_ms': 'Probe RTT P50 (ms)',
+    'TWAMP_Loss_pct': 'Probe loss (%)', 'TWAMP_Jitter_ms': 'Probe jitter (ms)',
+    'TWAMP_Availability_pct': 'Probe availability (%)',
+}
+SOURCES = ('TMA', 'ETNA', 'TWAMP')
+DETAIL = ['JOIN_ID', 'Test_Start_Time', 'Test_Start_Latitude', 'Test_Start_Longitude']
+PERCENTILES = [5, 10, 25, 50, 75, 90, 95]
+
+
+def source(field):
+    prefix = field.split('_')[0]
+    return prefix if prefix in SOURCES else 'CDR'
+
+
+def metrics(origin):
+    return [key for key in KPI if source(key) == origin]
+
+
+OVERVIEW = [RATE, TIME, *metrics('ETNA')[:6]]
+TCP = [*metrics('ETNA'), (GAP, RATE), (GAP, RTT), (FLIGHT, RATE), (RTT, RATE),
+       ('ETNA_Retransmitted_Bytes_Ratio', RATE), ('ETNA_Max_RX_Window_KB', RATE), ('ETNA_RTT_Latency_ms', TIME)]
+CORE = [RATE, TIME, *metrics('TMA')]
+RADIO = [(key, RATE) for key in metrics('CDR')[4:8]] + [('TMA_AMF_Handovers', GAP),
+         ('NR_UL_Retransmission_Rate', 'TMA_UL_Segment_Ratio'), ('LTE_UL_Retransmission_Rate', 'TMA_UL_Segment_Ratio'),
+         ('NR_PCell_SINR_Avg', 'TMA_PCG_TCP_IRTT_User'), ('NR_PCell_SINR_Avg', FLIGHT)]
+VIEWS = {'E2E Overview': OVERVIEW, 'CDR Performance': metrics('CDR'), 'TCP Performance': TCP,
+         'Core Network': CORE, 'Transport': [RTT, GAP, 'ETNA_One_Way_Delay_P50_ms', *metrics('TWAMP')],
+         'Radio & Core Correlation': RADIO, 'Campaign Comparison': OVERVIEW + metrics('TMA')[:2], 'Test Explorer': []}
+REPORTS = {
+    'Executive Summary': [('Operator', [RATE, TIME, *metrics('TMA')[:2], RTT, GAP])],
+    'City Performance': [('Operator', OVERVIEW)], 'SA vs NSA': [('NR Mode', OVERVIEW)],
+    'Campaign Evolution': [('Campaign', OVERVIEW)], 'Core Network Split': [(k, CORE) for k in ('TMA_PCG_ME', 'TMA_SMF_PGW_IP', 'Core_Route', 'TMA_SMF_APN')],
+    'RAT & Vendor Split': [(k, OVERVIEW) for k in ('RAT', 'Vendor', 'Serving_eMOCN_Scenario')],
+    'TCP Deep Dive': [('Operator', TCP)], 'CDR Performance': [('Operator', metrics('CDR'))],
+    'Radio & Core Correlation': [('Operator', RADIO)], 'Transport': [('Operator', VIEWS['Transport'])],
+}
+FULL = 'Full Quarterly Report'
+CURRENT = 'Current Dashboard'
+
+
+class Selection(BaseModel):
+    filters: dict[str, list[str]] = Field(default_factory=dict)
+    view: str = 'E2E Overview'
+    split: str = 'Operator'
+    population: str = 'All'
+    start: date | None = None
+    end: date | None = None
+    sinr: float | None = Field(None, allow_inf_nan=False)
+    page: int = Field(0, ge=0)
+    search: str = Field('', max_length=150)
+    charts: list[int] | None = None
+    report: str = CURRENT
+    fingerprint: str = ''
+    name: str = Field('E2E', min_length=1, max_length=120)
+
+
+def axes(chart):
+    return list(chart) if isinstance(chart, tuple) else [chart]
+
+
+def available(series):
+    return series.notna() & series.ne('')
+
+
+def load(repository, selection, options=False):
+    s = selection
+    if (s.view not in VIEWS or s.split not in DIMENSIONS or set(s.filters) - DIMENSIONS.keys()
+            or s.population not in ('All', *SOURCES, 'TMA & ETNA', 'Common')
+            or s.report not in (CURRENT, FULL, *REPORTS) or (s.start and s.end and s.start > s.end)):
+        raise HTTPException(422, 'Invalid dashboard selection or date range.')
+    fields = [k for k in DIMENSIONS if k != 'NR Mode']
+    if not options:
+        fields += DETAIL + list(KPI) + [f'TMA_PCG_{prefix}{d}_TCP_Segments' for prefix in ('', 'RTX_') for d in ('DL', 'UL')]
+    frames = []
+    choices = {k: set() for k in DIMENSIONS}
+    for row in repository.list_datasets():
+        if row['dataset_kind'] != 'data' or row['status'] != 'ready':
+            continue
+        mode = dataset_nr_mode('data', dict(row).get('nr_mode'), row['file_name'])
+        if not options and s.filters.get('NR Mode') and mode not in s.filters['NR Mode']:
+            continue
+        cdr = dict(id=row['id'], file_name=row['file_name'], kind='data')
+        frame = cdr_fields(repository, cdr, fields, filters=None if options else s.filters, sparse=True)
+        if frame.empty:
+            continue
+        frame['NR Mode'] = mode
+        frame['_dataset'] = row['id']
+        if options:
+            for field in choices.keys() & set(frame.columns):
+                choices[field].update(str(v) for v in frame[field].dropna().unique() if str(v).strip())
+            continue
+        required = {field for field, values in s.filters.items() if values}
+        if s.start or s.end:
+            required.add('Test_Start_Time')
+        if s.sinr is not None:
+            required.add('NR_PCell_SINR_Avg')
+        if not required.issubset(frame.columns):
+            continue
+        for field, values in s.filters.items():
+            if values:
+                frame = frame.loc[frame[field].astype('string').isin(values)]
+        if s.start or s.end:
+            days = pd.to_datetime(frame.Test_Start_Time, errors='coerce').dt.date
+            if s.start:
+                frame = frame.loc[days >= s.start]
+            if s.end:
+                frame = frame.loc[days.loc[frame.index] <= s.end]
+        if s.sinr is not None:
+            frame = frame.loc[pd.to_numeric(frame.NR_PCell_SINR_Avg, errors='coerce') >= s.sinr]
+        if len(frame):
+            frames.append(frame.dropna(axis=1, how='all'))
+    if options:
+        return {key: sorted(values) for key, values in choices.items()}
+    data = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+    frames.clear()
+    data = data.reindex(columns=[*fields, 'NR Mode', 'CDR', '_dataset'])
+    for key in KPI:
+        data[key] = pd.to_numeric(data[key], errors='coerce').replace([np.inf, -np.inf], np.nan)
+    for d in ('DL', 'UL'):
+        data[f'TMA_{d}_Segment_Ratio'] = segment_ratio(data, d)
+    coverage = {key: int(data[key].notna().sum()) for key in KPI}
+    masks = {origin: data[metrics(origin)].notna().any(axis=1) for origin in SOURCES}
+    masks['TMA'] |= available(data.TMA_PCG_ME) | available(data.TMA_AMF_Node) | available(data.TMA_SMF_Node)
+    counts = {'CDR': len(data), **{k: int(v.sum()) for k, v in masks.items()}, 'PCG': int(available(data.TMA_PCG_ME).sum())}
+    if s.population == 'Common':
+        keys = {k for chart in VIEWS[s.view] for k in axes(chart) if coverage[k]}
+        data = data.dropna(subset=list(keys))
+    elif s.population != 'All':
+        for origin in s.population.split(' & '):
+            data = data.loc[masks[origin].loc[data.index]]
+    if s.search:
+        data = data.loc[data.JOIN_ID.astype('string').str.contains(s.search, case=False, regex=False, na=False)]
+    return data.reset_index(drop=True), counts, coverage
+
+
+def designer_inputs(field):
+    if field in ('TMA_DL_Segment_Ratio', 'TMA_UL_Segment_Ratio'):
+        d = field.split('_')[1]
+        return [f'TMA_PCG_{d}_TCP_Segments', f'TMA_PCG_RTX_{d}_TCP_Segments']
+    if field.startswith('E2E_Has_') and field[8:] in SOURCES:
+        return metrics(field[8:]) + (['TMA_PCG_ME', 'TMA_AMF_Node', 'TMA_SMF_Node'] if field[8:] == 'TMA' else [])
+    return []
+
+
+def designer_value(frame, field):
+    inputs = designer_inputs(field)
+    if not inputs:
+        return None
+    if field.startswith('E2E_Has_'):
+        present = pd.Series(False, index=frame.index)
+        for key in inputs:
+            if key in frame:
+                present |= available(frame[key])
+            elif designer_inputs(key):
+                present |= designer_value(frame, key).notna()
+        return present.astype(int)
+    return segment_ratio(frame.reindex(columns=inputs), field.split('_')[1])
+
+
+def segment_ratio(frame, direction):
+    total = pd.to_numeric(frame[f'TMA_PCG_{direction}_TCP_Segments'], errors='coerce')
+    retransmitted = pd.to_numeric(frame[f'TMA_PCG_RTX_{direction}_TCP_Segments'], errors='coerce')
+    return 100 * retransmitted / total.where(total > 0)
+
+
+def rows(data):
+    return json.loads(data[['CDR', *DETAIL, *DIMENSIONS, *KPI]].dropna(axis=1, how='all').to_json(orient='records'))
+
+
+def dashboard(data, s, counts, coverage):
+    charts = []
+    if data[s.split].nunique(dropna=False) > 60 and VIEWS[s.view]:
+        raise HTTPException(422, 'More than 60 series. Narrow the selection or change the comparison.')
+    measures = {key for chart in VIEWS[s.view] for key in axes(chart)}
+    labels = data[s.split].astype('string').replace('', pd.NA).fillna('Unmatched')
+    groups = list(data[list(measures)].groupby(labels, observed=True)) if measures else []
+    for index, chart in enumerate(VIEWS[s.view]):
+        keys = axes(chart)
+        item = {'index': index, 'keys': keys, 'series': []}
+        charts.append(item)
+        for label, group in groups:
+            values = group[keys].dropna()
+            if values.empty:
+                continue
+            series = {'label': str(label) if pd.notna(label) and str(label) else 'Unmatched', 'n': len(values)}
+            if len(keys) == 1:
+                x = values.iloc[:, 0]
+                series['points'] = compute_cdf(x, 500)
+                series['percentiles'] = x.quantile(np.array(PERCENTILES) / 100).round(5).tolist()
+            else:
+                ranks = values.rank()
+                rho = ranks.iloc[:, 0].corr(ranks.iloc[:, 1]) if (ranks.nunique() > 1).all() else None
+                series['rho'] = round(rho, 3) if rho is not None and math.isfinite(rho) else None
+                sample = values.sample(1000, random_state=0) if len(values) > 1000 else values
+                series['points'] = [[x, y, int(i)] for i, x, y in sample.itertuples(name=None)]
+            item['series'].append(series)
+    return dict(charts=charts, count=len(data), counts=counts, coverage=coverage, page=s.page,
+                rows=rows(data.iloc[s.page * 50:s.page * 50 + 50]))
+
+
+def csv_response(data):
+    export = data[['CDR', *DETAIL, *DIMENSIONS, *KPI]].copy()
+    for key in export.select_dtypes(exclude='number'):
+        unsafe = export[key].astype('string').str.match(r'^\s*[=+@-]', na=False)
+        if unsafe.any():
+            export.loc[unsafe, key] = "'" + export.loc[unsafe, key].astype(str)
+    return Response(export.to_csv(index=False).encode('utf-8-sig'), media_type='text/csv',
+                    headers={'Content-Disposition': 'attachment; filename="E2E-tests.csv"'})
+
+
+def design(data, s, coverage):
+    """Expand the selected tests and cities into ordinary editable Designer slides."""
+    from src.modules.cdr_analysis.cdr_reporting import CatalogEntry, cover_catalog_entries
+    from src.modules.ppt_designer.design_slides import BLANK_PPT_TEMPLATE, slides_from_entries
+    from src.modules.core.runtime_config import ignore_event_time_filtering
+
+    if (s.start or s.end) and ignore_event_time_filtering():
+        raise HTTPException(422, 'Date filtering is disabled in Designer. Clear the dates before saving.')
+    if data.empty:
+        raise HTTPException(422, 'No tests to export.')
+    if s.search:
+        raise HTTPException(422, 'Clear the JOIN_ID search before saving a reusable design.')
+    entries = cover_catalog_entries(s.name)
+    clauses = []
+    if s.sinr is not None:
+        clauses.append(f'NR_PCell_SINR_Avg >= {s.sinr}')
+    if s.population == 'Common':
+        required = sorted({k for chart in VIEWS[s.view] for k in axes(chart) if coverage[k]})
+        clauses.extend(f'{key} != (blank)' for key in required)
+    elif s.population != 'All':
+        clauses.extend(f'E2E_Has_{key} = 1' for key in s.population.split(' & '))
+
+    def condition(key, value):
+        if any(c in str(value) for c in ';\r\n') or not str(value).strip():
+            raise HTTPException(422, 'The city or test cannot be represented in a Designer filter.')
+        return f'{key} = {value}'
+
+    number = 1
+
+    def append(block, title, comparison, charts, extra):
+        nonlocal number
+        if not available(block[comparison]).any():
+            return
+        selected = [chart for chart in charts if block[axes(chart)].notna().all(axis=1).any()]
+        for start in range(0, len(selected), 8):
+            number += 1
+            if number > 500:
+                raise HTTPException(422, 'More than 500 slides. Select fewer cities or tests.')
+            page = selected[start:start + 8]
+            height = 2 if len(page) > 3 else 1
+            layout = grid_layout_name(height, math.ceil(len(page) / height), 'down')
+            for chart in page:
+                keys = axes(chart)
+                label = ' vs '.join(KPI[k] for k in reversed(keys))
+                entries.append(CatalogEntry(number, title, DIMENSIONS[comparison], layout, label, 'CDR-Data',
+                                            ' vs '.join(reversed(keys)), 'Scatter' if len(keys) > 1 else 'CDF Line',
+                                            comparison, '; '.join(clauses + extra), comparison, '', 'bottom'))
+
+    if s.report == CURRENT:
+        charts = [item for i, item in enumerate(VIEWS[s.view]) if s.charts is None or i in s.charts]
+        append(data, s.view, s.split, charts, [])
+    else:
+        reports = list(REPORTS) if s.report == FULL else [s.report]
+        for test, tests in data.groupby('Test_Name', observed=True):
+            test_filter = [condition('Test_Name', test)]
+            if 'Executive Summary' in reports:
+                append(tests, f'{test} · All selected cities', *REPORTS['Executive Summary'][0], test_filter)
+            for city, block in tests.groupby('city', observed=True):
+                if not str(city).strip():
+                    continue
+                extra = test_filter + [condition('city', city)]
+                for report in reports:
+                    if report != 'Executive Summary':
+                        for split, charts in REPORTS[report]:
+                            append(block, f'{city} · {test} · {report} · {DIMENSIONS[split]}', split, charts, extra)
+    if number == 1:
+        raise HTTPException(422, 'No charts with measurements for this report and selection.')
+    filters = {k: v for k, v in s.filters.items() if v and k != 'NR Mode'}
+    modes = s.filters.get('NR Mode') or []
+    return dict(name=s.name, template=BLANK_PPT_TEMPLATE, own_slides=slides_from_entries(entries),
+                nr_mode=modes[0] if len(modes) == 1 else 'NSA+SA', auto_cdrs=True,
+                filters=filters, custom_fields=[k for k in filters if k not in ('Campaign', 'Operator')],
+                date_from=s.start or 'Oldest', date_to=s.end or 'Newest')
+
+
+def inspect_test(repository, data, index):
+    from src.modules.e2e_analysis import e2e_analysis as e2e
+    row = rows(data.iloc[[index]])[0]
+    key = str(row.get('JOIN_ID') or '').strip()
+    if not key:
+        return row
+    columns = e2e._so_columns(repository)
+    if columns:
+        dl = {tech: e2e._carrier_columns(columns, tech, 'NetPDSCHThroughputKbps') for tech in ('LTE', 'NR')}
+        ul = {tech: e2e._carrier_columns(columns, tech, 'NetPUSCHThroughputKbps') for tech in ('LTE', 'NR')}
+        seconds = e2e._so_frame(repository, ['SO_Direction', 'SO_Time', 'SO_Latitude', 'SO_Longitude',
+                                            'SO_LTE_RSRP_01', *dl['LTE'], *dl['NR'], *ul['LTE'], *ul['NR']], key)
+        if not seconds.empty:
+            seconds['__key'] = key.lower()
+            for field in ('Operator', 'Campaign'):
+                seconds[field] = row.get(field)
+            row['radio'] = e2e.test_detail(seconds, key, dl, ul)
+    datasets = e2e.tma_logs.ready_datasets(repository)
+    if datasets:
+        for cdr in e2e.ready_cdrs(repository, ('data',)):
+            if cdr['id'] != data.iloc[index]['_dataset']:
+                continue
+            fields = (*e2e.TEST_FIELDS, 'Test_Start_Time', 'Test_End_Time', 'IMSI', 'Cell_ID')
+            tests = cdr_fields(repository, cdr, fields, filters={'JOIN_ID': [key]})
+            tests = tests.loc[tests.JOIN_ID.astype(str) == key]
+            if len(tests) == 1:
+                row['core'] = e2e.tma_test_detail(datasets, tests, key)
+    return row
+
+
+def install(core, dependency):
+    def bound():
+        from pathlib import Path
+        return core.Repository(Path(core.repository.db_path), core.repository.global_db_path)
+
+    @core.app.get('/api/e2e-analysis/options')
+    def options(user=Depends(dependency)):
+        from src.modules.e2e_analysis.e2e_analysis import kept_view
+        repository = bound()
+        return kept_view(repository, 'performance-options', None, lambda: load(repository, Selection(), True))
+
+    @core.app.post('/api/e2e-analysis/performance/{action}')
+    def performance(action: str, selection: Selection, user=Depends(dependency)):
+        if action not in ('view', 'csv', 'design', 'detail', 'chart', 'expand', 'series'):
+            raise HTTPException(404, 'Unknown dashboard action.')
+        repository = bound()
+        repository.try_add_log(user.username, 'e2e_' + action, selection.model_dump_json())
+        if action in ('chart', 'expand', 'series'):
+            return {'ok': True}
+        from src.modules.e2e_analysis.e2e_analysis import data_fingerprint
+        fingerprint = data_fingerprint(repository)
+        if selection.fingerprint and selection.fingerprint != fingerprint:
+            raise HTTPException(409, 'Workspace data changed. Apply the filters again.')
+        data, counts, coverage = load(repository, selection)
+        if action == 'csv':
+            return csv_response(data)
+        if action == 'design':
+            return design(data, selection, coverage)
+        if action == 'detail':
+            if selection.page >= len(data):
+                raise HTTPException(404, 'Test unavailable. Refresh the dashboard.')
+            return inspect_test(repository, data, selection.page)
+        return dict(dashboard(data, selection, counts, coverage), fingerprint=fingerprint)

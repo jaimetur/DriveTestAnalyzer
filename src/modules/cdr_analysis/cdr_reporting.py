@@ -2916,6 +2916,12 @@ def _catalog_column(
 ) -> str | None:
     """Resolve a template field name against a source column or supported semantic dimension."""
     normalized = _normalise_catalog_name(name)
+    if name.startswith(('E2E_Has_', 'TMA_DL_Segment_', 'TMA_UL_Segment_')):
+        from src.modules.e2e_analysis.performance import designer_value
+        values = designer_value(frame, name)
+        if values is not None:
+            frame[name] = values
+            return name
     # NR Mode is the NR Mode of each CDR: an Auto-calculated Field named after it (saved before such names were
     # refused) does not hide it.
     calculated = None if normalized == "nrmode" else _calculated_dimension_column(

@@ -8,6 +8,14 @@
     <p class="lede">What the external sources add to the CDR tests: the radio of each second (Smart Orchestrator), the core network (TMA), the transport (ETNA) and the active measurements (TWAMP), with the Campaign and Operator of their CDRs.</p>
   </article>
 
+  <nav class="e2e-tabs" aria-label="E2E Analysis views">
+    {% for target, label in [('smart-orchestrator', 'Data Sources & Statistics'), ('performance', 'Performance Dashboards')] %}
+    <a class="e2e-tab{% if (tab == 'performance') == (target == 'performance') %} is-active{% endif %}" href="/e2e-analysis?tab={{ target }}{% for value in campaigns %}&amp;campaign={{ value | urlencode }}{% endfor %}{% for value in operators %}&amp;operator={{ value | urlencode }}{% endfor %}">{{ label }}</a>
+    {% endfor %}
+  </nav>
+  {% if tab == 'performance' %}
+  {% include 'e2e_performance.html' %}
+  {% else %}
   <nav class="e2e-tabs" aria-label="E2E Analysis sub-modules">
     {% for domain, keys in tab_domains %}
     <div class="e2e-tab-group" role="group" aria-label="{{ domain }}">
@@ -197,6 +205,7 @@
     <article class="panel e2e-empty"><h3>ETNA KPIs: not available yet</h3><p>The transport KPIs of ETNA (TCP RTT, losses, retransmissions, jitter, DNS and handshake times of each test) will be read once their delivery is defined, as ETNA_ fields of the CDR tests.</p></article>
   {% else %}
     <article class="panel e2e-empty"><h3>TWAMP: not available yet</h3><p>The active measurements of TWAMP will be shown here once their source is defined.</p></article>
+  {% endif %}
   {% endif %}
 </section>
 <style>

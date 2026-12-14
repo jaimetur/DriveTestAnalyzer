@@ -62,7 +62,7 @@ def ready_cdrs(repository: Any, kinds: Iterable[str] = CDR_KINDS) -> list[dict[s
             if str(row['dataset_kind'] or '') in wanted and str(row['status'] or '') == 'ready']
 
 
-def cdr_fields(repository: Any, cdr: dict[str, Any], fields: Iterable[str]) -> pd.DataFrame:
+def cdr_fields(repository: Any, cdr: dict[str, Any], fields: Iterable[str], *, filters=None, sparse=False) -> pd.DataFrame:
     """Some fields of the tests of a CDR (those it has), read where its rows are: its copy, or its table."""
     root = cdr_store.store_root(repository.db_path)
     manifest = cdr_store.read_manifest(cdr_store.manifest_file(root, cdr['kind'], cdr['id'])) or {}
@@ -75,12 +75,23 @@ def cdr_fields(repository: Any, cdr: dict[str, Any], fields: Iterable[str]) -> p
     if not present:
         return pd.DataFrame(columns=list(fields))
     physical = list(dict.fromkeys(present.values()))
-    frame = (cdr_store.read_cdr(repository.db_path, cdr['kind'], cdr['id'], physical) if in_copy
-             else repository.load_dataset_rows(cdr['id'], physical, {}))
-    result = pd.DataFrame({field: frame[column] for field, column in present.items()})
-    for field in fields:
-        if field not in result:
-            result[field] = pd.NA
+    result = None
+    if in_copy and filters:
+        terms, params, names = [], [], []
+        for field, values in filters.items():
+            if field in present and values:
+                names.append(present[field])
+                terms.append(f'{_quote(present[field])} IN ({", ".join("?" for _ in values)})')
+                params.extend(values)
+        if terms:
+            result = cdr_store.query_cdr(repository.db_path, cdr['kind'], cdr['id'], list(present.items()),
+                                         ' AND '.join(terms), params, names)
+    if result is None:
+        frame = (cdr_store.read_cdr(repository.db_path, cdr['kind'], cdr['id'], physical) if in_copy
+                 else repository.load_dataset_rows(cdr['id'], physical, {}))
+        result = pd.DataFrame({field: frame[column] for field, column in present.items()})
+    if not sparse:
+        result = result.reindex(columns=list(fields))
     result['CDR'] = cdr['file_name']
     return result
 
@@ -118,7 +129,7 @@ def _so_columns(repository: Any) -> list[str]:
     return so_source.columns(repository)
 
 
-def _so_frame(repository: Any, wanted: Iterable[str]) -> pd.DataFrame:
+def _so_frame(repository: Any, wanted: Iterable[str], join_id: str = '') -> pd.DataFrame:
     """The seconds of the Smart Orchestrator Logs of the workspace (the newest dataset of each test), with the fields
     wanted that they have."""
     available = set(_so_columns(repository))
@@ -138,10 +149,12 @@ def _so_frame(repository: Any, wanted: Iterable[str]) -> pd.DataFrame:
                         + f" FROM read_parquet('{str(path).replace(chr(39), chr(39) * 2)}')")
     if not branches:
         return pd.DataFrame(columns=['JOIN_ID', *fields])
+    where = 'WHERE lower(trim("JOIN_ID")) = ? ' if join_id else ''
     with duckdb.connect() as duck:
         return duck.execute(
             f'SELECT * EXCLUDE (__dataset) FROM ({" UNION ALL BY NAME ".join(branches)}) '
-            'QUALIFY __dataset = max(__dataset) OVER (PARTITION BY "JOIN_ID")').df()
+            f'{where}QUALIFY __dataset = max(__dataset) OVER (PARTITION BY "JOIN_ID")',
+            [join_id.strip().lower()] if join_id else []).df()
 
 
 def _carrier_columns(columns: Iterable[str], technology: str, measure: str) -> list[str]:
@@ -597,11 +610,14 @@ def install_e2e_analysis_routes(core: Any) -> None:
             raise HTTPException(403, 'You do not have access to the active workspace.')
         return user
 
+    from src.modules.e2e_analysis import performance
+    performance.install(core, e2e_user)
+
     @app.get('/e2e-analysis', response_class=HTMLResponse)
     def e2e_analysis_page(request: Request, tab: str = 'smart-orchestrator', campaign: list[str] = Query(default=[]),
                           operator: list[str] = Query(default=[]), test: str = '', user=Depends(e2e_user)):
         task_repository = core.Repository(Path(core.repository.db_path), core.repository.global_db_path)
-        tab = tab if tab in {key for key, _label, _state in TABS} else 'smart-orchestrator'
+        tab = tab if tab in {key for key, _label, _state in TABS} | {'performance'} else 'smart-orchestrator'
         campaigns = [value for value in campaign if value]
         operators = [value for value in operator if value]
         # (Each part kept while what it is made of stays the same: see kept_view.)
@@ -612,7 +628,11 @@ def install_e2e_analysis_routes(core: Any) -> None:
             'campaigns': campaigns, 'operators': operators, 'test': test,
         }
         selection = [sorted(campaigns), sorted(operators), test]
-        if tab == 'smart-orchestrator':
+        if tab == 'performance':
+            context['performance'] = dict(dimensions=performance.DIMENSIONS, labels=performance.KPI,
+                                          views=list(performance.VIEWS), tests=performance.TESTS,
+                                          reports=[performance.CURRENT, *performance.REPORTS, performance.FULL])
+        elif tab == 'smart-orchestrator':
             context['so'] = kept_view(task_repository, 'smart-orchestrator', selection,
                                       lambda: smart_orchestrator_view(task_repository, campaigns, operators, test), fingerprint)
         elif tab == 'tma-logs':

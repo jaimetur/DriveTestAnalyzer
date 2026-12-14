@@ -7,6 +7,7 @@ E2E Analysis shows what the external sources add to the CDR tests, one sub-modul
 | Task or topic | Go to |
 | --- | --- |
 | Open E2E Analysis and choose the selection | [Access and selection](#access-and-selection) |
+| Compare tests and generate PowerPoint reports | [Performance Dashboards](#performance-dashboards) |
 | Look at the radio of each second of the tests | [Smart Orchestrator](#smart-orchestrator) |
 | Look at the core network of the tests: PCG reports, mobility and session events, DRA | [TMA Logs](#tma-logs) |
 | Know what is coming | [ETNA KPIs and TWAMP](#etna-kpis-and-twamp) |
@@ -16,7 +17,7 @@ E2E Analysis shows what the external sources add to the CDR tests, one sub-modul
 Open **E2E Analysis** in the main tabs (`/e2e-analysis`).
 
 - **Who:** the accounts whose Modules Profile has E2E Analysis (every super-admin without a Modules Profile); see [Super Admin](super-admin.md).
-- **Sub-modules:** buttons at the top, by the part of the network they look at: **Radio** (**Smart Orchestrator**), **Core Network** (**TMA Logs**, **ETNA KPIs**) and **Transport** (**TWAMP**); ETNA KPIs and TWAMP say **Not available yet**.
+- **Sub-modules:** under **Data Sources & Statistics**, by the part of the network they look at: **Radio** (**Smart Orchestrator**), **Core Network** (**TMA Logs**, **ETNA KPIs**) and **Transport** (**TWAMP**); ETNA KPIs and TWAMP say **Not available yet**.
 - **Selection:** **Campaign** and **Operator** (of the Data CDRs; none chosen: every one), then **Apply**. The sub-modules keep it.
 
 ## Smart Orchestrator
@@ -50,3 +51,14 @@ The core network matched with the CDR tests, their `TMA_` fields (see [TMA Logs]
 
 - **ETNA KPIs:** the core network KPIs of each test (TCP RTT, losses, retransmissions, jitter, DNS and handshake times) will be read once their delivery is defined, as `ETNA_` fields of the CDR tests.
 - **TWAMP:** the active measurements will be shown once their source is defined.
+
+## Performance Dashboards
+
+Switch between **Data Sources & Statistics** and **Performance Dashboards**. The second tab reads Data CDRs. It initially selects completed FDFS HTTP DL ST tests when those choices exist. Check the selection before comparing reports. A completed transfer may still need campaign-specific qualification, route and tariff exclusions.
+
+- Choose E2E Overview, CDR Performance, TCP Performance, Core Network, Transport, Radio & Core Correlation, Campaign Comparison or Test Explorer. Select the comparison dimension and apply. Empty filters include every value. NR mode comes from the dataset. Minimum NR SINR uses the average NR PCell SINR.
+- Coverage counts precede the population and JOIN_ID filters. TMA includes tests with a measured TMA KPI or a PCG, AMF or SMF node. PCG counts only tests with a PCG node. Common keeps tests with numeric values for every KPI available in this view. Blank groups appear as Unmatched. Limit a comparison to 60 series.
+- Hover to read a chart, toggle series in its legend, expand it or export SVG. Percentiles use all valid tests. Scatter statistics use pairwise complete tests and Spearman rank correlation. Curves show up to 500 points per series and scatter plots up to 1,000. The warning below 30 tests is a review cue. A correlation does not establish a cause.
+- Choose a scatter point or JOIN_ID for test fields, coordinates, radio seconds and core events when matched. CSV exports the applied test selection including rows without measurements. Series visibility affects the screen and SVG only.
+- Each TMA segment percentage is 100 times retransmitted segments divided by total segments of that direction per test. Missing values and nonpositive denominators give no measurement. ETNA byte ratios and initial TMA RTT have distinct definitions. TWAMP fields here describe matched test context, never a count of independent probe windows.
+- See [ETNA and TWAMP delivery proposal](e2e-inputs.md) for missing inputs and [PPT Designer](ppt-designer.md#e2e-performance-designs) for editable reports.

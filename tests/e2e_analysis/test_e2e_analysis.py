@@ -86,3 +86,53 @@ def test_the_page_has_its_four_sub_modules(client, tmp_path):
     assert 'ETNA KPIs: not available yet' in client.get('/e2e-analysis?tab=etna-kpis').text
     detail = client.get('/e2e-analysis?tab=smart-orchestrator&test=J1').text
     assert 'Every Second Of A Test' in detail and 'class="e2e-series"' in detail
+
+
+def test_performance_dashboard_and_reusable_report(client, tmp_path):
+    from src.modules.cdr_analysis.cdr_reporting import catalog_chart_payload
+    from src.modules.ppt_designer.design_slides import entries_from_slides
+    login(client)
+    dataset_id = data_cdr(tmp_path)
+    so_dataset(tmp_path)
+    frame = pd.DataFrame({
+        'JOIN_ID': ['J1', 'J2', 'J3'], 'Operator': ['EE', 'EE', '3'], 'Campaign': ['UK_Q3_2026'] * 3,
+        'Test_Name': ['FDFS HTTP DL ST'] * 3, 'Test_Result': ['Completed'] * 3,
+        'Mean_Data_Rate': [20, 40, 100], 'Transfer_Duration': [3, 2, 1], 'city': ['London', 'London', 'Leeds'],
+        'TMA_PCG_ME': ['A', None, 'B'], 'TMA_PCG_DL_TCP_Segments': [10, None, 0],
+        'TMA_PCG_RTX_DL_TCP_Segments': [1, None, 0], 'NR_PCell_SINR_Avg': [10, 20, 5],
+    })
+    core.repository.replace_dataset_rows(dataset_id, frame)
+    assert 'Performance Dashboards' in client.get('/e2e-analysis?tab=performance').text
+    assert client.get('/api/e2e-analysis/options').json()['city'] == ['Leeds', 'London']
+    url = '/api/e2e-analysis/performance/'
+    selection = {'filters': {'city': ['London'], 'NR Mode': ['NSA']}}
+    view = client.post(url + 'view', json=selection).json()
+    assert view['counts']['PCG'] == 1 and view['count'] == 2
+    assert view['charts'][0]['series'][0]['percentiles'][3] == 30
+    assert not view['charts'][2]['series']
+    assert client.post(url + 'detail', json=selection).json()['radio']['seconds'] == 3
+    assert client.post(url + 'view', json=dict(selection, fingerprint='stale')).status_code == 409
+    assert client.post(url + 'view', json={'split': 'invalid'}).status_code == 422
+    assert client.post(url + 'view', json={'population': 'ETNA'}).json()['count'] == 0
+    assert client.post(url + 'view', json={'split': 'TMA_PCG_ME'}).json()['count'] == 3
+    scatter = client.post(url + 'view', json=dict(selection, view='Radio & Core Correlation')).json()
+    assert scatter['charts'][3]['series'][0]['rho'] == 1
+    assert 'J3' not in client.post(url + 'csv', json=selection).text
+    definition = client.post(url + 'design', json=dict(selection, report='Full Quarterly Report')).json()
+    entries = entries_from_slides(definition['own_slides'])
+    assert any('London' in e.slide_title for e in entries)
+    assert not any('Leeds' in e.slide_title or 'ETNA_' in e.kpi for e in entries)
+    first = next(e for e in entries if e.kpi == 'Mean_Data_Rate')
+    assert catalog_chart_payload(frame, first)['type'] != 'empty'
+    ratio = next(e for e in entries if e.kpi == 'TMA_DL_Segment_Ratio')
+    assert catalog_chart_payload(frame, ratio)['type'] != 'empty'
+    saved = client.put('/api/ppt-designer/e2e-example', json=definition)
+    assert saved.status_code == 200, saved.text
+    assert client.get('/api/ppt-designer/e2e-example/slides').status_code == 200
+
+
+def test_tma_segment_share_keeps_missing_and_zero_denominators_separate():
+    from src.modules.e2e_analysis.performance import designer_value
+    frame = pd.DataFrame({'TMA_PCG_DL_TCP_Segments': [10, 0, None, 10],
+                          'TMA_PCG_RTX_DL_TCP_Segments': [1, 0, 3, 0]})
+    assert designer_value(frame, 'TMA_DL_Segment_Ratio').dropna().tolist() == [10, 0]

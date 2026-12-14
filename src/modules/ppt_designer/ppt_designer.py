@@ -996,6 +996,11 @@ def compact_chart_columns(entry, source_columns, multivendor):
     named_whole = False
     while referenced:
         name = referenced.pop(0)
+        if name.startswith(('E2E_Has_', 'TMA_DL_Segment_', 'TMA_UL_Segment_')):
+            from src.modules.e2e_analysis.performance import designer_inputs
+            if inputs := designer_inputs(name):
+                referenced.extend(inputs)
+                continue
         # A date field grouped by a period (DAY(Test_Start_Time)) reads the date field.
         name = date_bin_parts(name)[1] if date_bin_parts(name) else name
         seen.append(name)
