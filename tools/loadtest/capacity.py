@@ -4,7 +4,8 @@ high-concurrency architecture, ticket #244).
 Reads the requests a load test kept (the ``.json`` beside its report: each request with its route, status, time and when
 it ended) and, minute by minute of the ramp, how many users were working and the p95, the p99 and the errors of the
 requests started in that minute (the status bar and sign-ins included, the stream of the background tasks not). The
-capacity is the most users of a minute that met every goal while every minute before it met them too.
+capacity is the most users of a minute that met every goal while every minute before it met them too (the first two, while
+the caches fill, do not count).
 
     python tools/loadtest/capacity.py results/2026-12-12-1400.json --users 300 --ramp 30
 """
@@ -51,10 +52,15 @@ def minutes(samples: list[dict], users: int, ramp_minutes: float, window: float 
     return found
 
 
-def capacity(rows: list[dict]) -> int:
-    """The most users of a minute that met every goal, every minute before it meeting them too (0 when the first did not)."""
+# The first minutes of a test, while the caches of the copy just started fill, do not count.
+WARM_UP_MINUTES = 2
+
+
+def capacity(rows: list[dict], warm_up: int = WARM_UP_MINUTES) -> int:
+    """The most users of a minute that met every goal, every minute before it (after the warm-up) meeting them too (0
+    when the first did not)."""
     best = 0
-    for row in rows:
+    for row in rows[warm_up:]:
         if not row['met']:
             break
         best = max(best, row['users'])
@@ -72,7 +78,7 @@ def main(argv: list[str] | None = None) -> int:
     for row in rows:
         print(f"| {row['minute']} | {row['users']} | {row['requests']} | {row['p95_ms']} ms | {row['p99_ms']} ms | "
               f"{row['errors_percent']}% | {'met' if row['met'] else '**not met**'} |")
-    print(f'\nCapacity within the goals: {capacity(rows)} users')
+    print(f'\nCapacity within the goals (after {WARM_UP_MINUTES} minutes of warm-up): {capacity(rows)} users')
     return 0
 
 

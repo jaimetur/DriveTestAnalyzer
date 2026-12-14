@@ -1188,3 +1188,36 @@ def test_on_phones_the_report_editor_ends_above_the_bottom_bar():
     styles = (Path(__file__).parents[2] / 'src/web_interface/static/css/reporting/report_jobs.css').read_text(encoding='utf-8')
     phone = styles[styles.index('@media (max-width: 900px) {'):]
     assert ':root.has-bottom-nav .rp-editor:not([hidden]) { bottom: var(--bottom-nav, 0px); padding-bottom: 0; }' in phone
+
+
+def test_keep_only_the_latest_run_of_each_report(client, tmp_path):
+    """Ticket #244: the runs of each report older than its latest one sent or completed go, with their files; those
+    waiting or running, and those after the latest one, stay."""
+    login(client)
+    try:
+        task = two_step_job(client, lambda: None, lambda: None)
+        stored = report_tasks.get_task(core.repository, task['id'])
+        runs = []
+        for status in ('completed', 'failed', 'sent', 'failed', 'queued'):
+            run_id = report_tasks.create_run(core.repository, stored, 'manual', 'super')
+            folder = tmp_path / f'run-{run_id}'
+            folder.mkdir()
+            (folder / 'deck.pptx').write_bytes(b'x' * 2048)
+            with core.repository.connection() as connection:
+                connection.execute('UPDATE report_task_runs SET status = ?, output_dir = ? WHERE id = ?', (status, str(folder), run_id))
+            runs.append(run_id)
+        preview = client.get('/api/reporting/runs/keep-latest').json()
+        assert preview['runs'] == 2 and preview['reports'] == 1
+        done = client.post('/api/reporting/runs/keep-latest').json()
+        assert done['deleted'] == 2
+        # The latest sent one stays, with the one that failed after it and the one waiting.
+        assert run_row(runs[0]) is None and run_row(runs[1]) is None
+        assert all(run_row(run_id) is not None for run_id in runs[2:])
+        assert any(row['action'] == 'reporting_runs_cleaned' for row in core.repository.list_logs(limit=50))
+        # Only editors.
+        workspace_user('reader2', 'user-viewer')
+        login(client, 'reader2', 'reader2123')
+        assert client.post('/api/reporting/runs/keep-latest').status_code == 403
+    finally:
+        report_tasks.ARTIFACT_PROVIDERS.pop('fake_first', None)
+        report_tasks.ARTIFACT_PROVIDERS.pop('fake_second', None)

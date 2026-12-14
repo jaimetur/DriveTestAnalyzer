@@ -708,6 +708,18 @@ Jobs continue on the server after you leave the page or close the [progress pane
 | **Stop export**, **Retry export** / **Relaunch Job** | Manage work when the job's state permits (a ready job is relaunched) |
 | Filter action | Inspect sources, dates, campaigns and filters (CDRs grouped by Data/Voice/Speech, Campaigns above Operators) |
 | **Delete export** / **Delete All PPTs** | Remove jobs/files; requires user-editor, admin or super-admin. A PPT being generated is not deleted: stop it first (Delete All PPTs leaves it in the list) |
+| **Keep** / **Keep Only The Latest** | Which generated PPTs the workspace keeps, and remove the older ones now; see [Keep only the latest PPTs](#keep-only-the-latest-ppts) |
+
+### Keep only the latest PPTs
+
+Each PPT generated keeps its folder (the PowerPoint, its charts and their data), and the reports in use generate them again every day, so a workspace gathers thousands. Under the table:
+
+- **Keep** (admins and super-admins choose it; the others see it): what the workspace keeps.
+  - **Only the latest of each Design** (the default): once a PPT is generated, the older ones of its Design go.
+  - **Only the latest of each Design and selection**: the latest one of each NR Mode, scope, filters and choices of each Design.
+  - **Every PPT**: nothing goes on its own.
+- **Keep Only The Latest** (user-editors, admins, super-admins): removes now, after confirmation, the PPTs older than the latest one kept of each Design and the folders of the output that no job names; the line beside it says how many and how much space they take. It cannot be undone.
+- What is being generated, and what failed or was stopped after the latest PPT kept, always stays. App Events records what was removed (`design_ppts_cleaned`, by Design, with the space freed) and each change of **Keep** (`design_ppt_retention_changed`).
 
 > [!NOTE]
 > **All Operators / Vendors / Regions / Cities refers to the job's selected CDRs.** Other workspace CDRs do not expand that selection. Saved values absent from those CDRs are not listed.

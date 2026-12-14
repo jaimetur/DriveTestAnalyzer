@@ -127,9 +127,9 @@ def test_documents_previews_and_chart_pictures_come_from_redis_and_are_forgotten
     assert _counts(monkeypatch, bundle_report_templates.PREVIEW_CACHE_KIND) == (1, 0, 0, 3000)
     redis_pictures = _counts(monkeypatch, bundle_report_templates.CHART_PICTURES_CACHE_KIND)
     assert redis_pictures[:3] == (1, 0, 1) and redis_pictures[3] >= 0
-    # A document unused for SECTION_CACHE_DAYS is deleted with what Redis keeps of it.
+    # A document unused for DOCUMENT_CACHE_DAYS is deleted with what Redis keeps of it.
     monkeypatch.setattr(shared_cache, 'available', lambda: True)
-    old = time.time() - (bundle_report_templates.SECTION_CACHE_DAYS + 1) * 24 * 3600
+    old = time.time() - (bundle_report_templates.DOCUMENT_CACHE_DAYS + 1) * 24 * 3600
     os.utime(folder / 'document.json', (old, old))
     bundle_report_templates.forget_old_sections(tmp_path)
     assert not folder.exists() and not fake_redis

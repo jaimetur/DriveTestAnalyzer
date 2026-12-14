@@ -119,4 +119,7 @@ def test_the_capacity_is_the_most_users_of_a_minute_within_the_goals():
     assert [row['users'] for row in rows] == [20, 40, 60, 80, 100]
     assert [row['met'] for row in rows] == [True, True, True, False, True]
     # The minute after one that failed does not count: the capacity is the last before it.
-    assert capacity.capacity(rows) == 60
+    assert capacity.capacity(rows, warm_up=0) == 60
+    # The first minutes, while the caches fill, do not count.
+    rows[0]['met'] = False
+    assert capacity.capacity(rows, warm_up=0) == 0 and capacity.capacity(rows, warm_up=1) == 60

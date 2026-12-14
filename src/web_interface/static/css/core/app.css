@@ -3543,6 +3543,13 @@ body:has(.release-navigator) .help-navigator{top:37%}
 .excel-column-filter-trigger { box-sizing: border-box; height: 2.65rem; min-height: 2.65rem; padding: .55rem .6rem; }
 .excel-column-filter-icon { flex: 0 0 1.05rem; box-sizing: border-box; }
 .ds-ppt-jobs-panel .report-jobs-bulk-actions { margin: 1rem 0 .75rem; }
+/* Which PPTs the workspace keeps, what Keep Only The Latest frees, and the two buttons at the right. */
+.ds-ppt-retention { align-items: center; }
+.ds-ppt-retention[hidden] { display: none; }
+.ds-ppt-retention-choice { display: inline-flex; align-items: center; gap: .45rem; font-weight: 700; }
+.ds-ppt-retention-choice select { min-width: 18rem; }
+.ds-ppt-retention .form-note { margin: 0; }
+.ds-ppt-retention #ds-ppt-jobs-keep-latest { margin-left: auto; }
 
 /* Reports job controls use the same column-header treatment as Design PPT jobs. */
 .ds-ppt-jobs-table thead th,

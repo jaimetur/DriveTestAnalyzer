@@ -21,7 +21,7 @@ and a Reporting Job can include them as an artifact.
 import json
 import os
 import shutil
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 import sqlite3
 import tempfile
 import time
@@ -2248,6 +2248,11 @@ SECTION_CACHE_VERSION = 10
 # A generated section or composed document is kept while it is used: one unused for this long is deleted.
 SECTION_CACHE_DAYS = 7
 SECTION_CACHE_SECONDS = SECTION_CACHE_DAYS * 24 * 3600
+# The composed documents are kept less: each takes about 130 MB (PowerPoint, Word and a picture per slide and page), the
+# reports in use make new ones whenever their data change (150 a day on the AWS server, 194 GB kept), and one is
+# composed again from its sections, kept longer.
+DOCUMENT_CACHE_DAYS = 2
+DOCUMENT_CACHE_SECONDS = DOCUMENT_CACHE_DAYS * 24 * 3600
 # Reports generated in advance (see install_bundle_report_template_routes): after this many seconds without users, those generated in the last
 # PREGENERATION_RECENT_DAYS days or on a schedule, each checked again at most every PREGENERATION_RECHECK_SECONDS.
 # The datasets left out of the identity of the sections: logs written in the background (see section_fingerprint).
@@ -2507,15 +2512,17 @@ def section_cache_root(repository: Any) -> Path:
 
 
 def forget_old_sections(root: Path) -> None:
-    """Generated sections and composed documents unused for SECTION_CACHE_DAYS are deleted (and forgotten in Redis)."""
+    """Generated sections unused for SECTION_CACHE_DAYS and composed documents unused for DOCUMENT_CACHE_DAYS are
+    deleted (and forgotten in Redis)."""
     if not root.is_dir():
         return
     limit = time.time() - SECTION_CACHE_SECONDS
+    document_limit = time.time() - DOCUMENT_CACHE_SECONDS
     for folder in root.iterdir():
         if folder.name == DOCUMENT_CACHE_FOLDER:
             for document in folder.iterdir() if folder.is_dir() else []:
                 meta = document / 'document.json'
-                if document.is_dir() and (not meta.is_file() or meta.stat().st_mtime < limit):
+                if document.is_dir() and (not meta.is_file() or meta.stat().st_mtime < document_limit):
                     shutil.rmtree(document, ignore_errors=True)
                     _forget_in_redis(root, document.name, 'document', 'chart-pictures',
                                      *(f'preview-{suffix}' for suffix in FORMAT_SUFFIXES.values()))
@@ -2587,7 +2594,7 @@ def _cached_document(root: Path, key: str) -> dict[str, Any] | None:
         _restore(meta, lambda: _write_document(folder, data, files))
     else:
         source = 'disk'
-        if not meta.is_file() or time.time() - meta.stat().st_mtime > SECTION_CACHE_SECONDS:
+        if not meta.is_file() or time.time() - meta.stat().st_mtime > DOCUMENT_CACHE_SECONDS:
             return None
         try:
             data = json.loads(meta.read_text(encoding='utf-8'))
@@ -3419,6 +3426,10 @@ def _register_reporting_artifact(core: Any) -> None:
         the system's, on behalf of the owner of the report, not something the owner did (ticket #244)."""
         from src.modules.core.repository import app_events_on_behalf_of
 
+        # (What nobody used for days goes here too: only a report asked for by hand removed it, so the documents made
+        # in advance every day were never removed.)
+        with suppress(OSError):
+            forget_old_sections(section_cache_root(repository))
         for favourite, task in reports_in_use(repository):
             if core.APP_SHUTTING_DOWN.is_set() or report_run_waiting(repository):
                 return

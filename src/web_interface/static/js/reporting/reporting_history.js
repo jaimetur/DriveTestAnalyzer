@@ -339,6 +339,18 @@
     } catch (error) { status(error.message, 'error'); }
     await refresh();
   }
+  // The runs of each report older than its latest one sent or completed, with their files.
+  $('rp-keep-latest')?.addEventListener('click', async () => {
+    try {
+      const found = await api('/api/reporting/runs/keep-latest');
+      if (!found.runs) { status('Every report keeps only its latest run: nothing older to delete.', 'done'); return; }
+      const size = found.bytes >= 1024 ** 3 ? `${(found.bytes / 1024 ** 3).toFixed(1)} GB` : `${Math.round(found.bytes / 1024 ** 2)} MB`;
+      if (!await confirmed('Keep Only The Latest Run', `<p>Delete ${runsText(found.runs)} of ${found.reports} report${found.reports === 1 ? '' : 's'} older than the latest one of each report sent or completed, with their files (${size})? The links of the emails sent with them stop working. This cannot be undone.</p>`, 'Delete older runs')) return;
+      const done = await api('/api/reporting/runs/keep-latest', {method: 'POST'});
+      status(`${runsText(done.deleted)} deleted (${done.megabytes_freed} MB freed).`, 'done');
+    } catch (error) { status(error.message, 'error'); }
+    await refresh();
+  });
   $('rp-rerun-selected').addEventListener('click', () => rerunRuns(checkedRuns((run) => RERUNNABLE.includes(run.status))));
   $('rp-stop-selected').addEventListener('click', () => stopRuns(checkedRuns((run) => STOPPABLE.includes(run.status))));
   $('rp-delete-selected').addEventListener('click', () => deleteRuns(checkedRuns((run) => !ACTIVE.includes(run.status))));

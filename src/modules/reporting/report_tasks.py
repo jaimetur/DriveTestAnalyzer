@@ -9,10 +9,12 @@ Schedules belong to a workspace; a run of a workspace that is not the active one
 """
 
 import calendar
+import contextlib
 import hashlib
 import html
 import json
 import math
+import os
 import re
 import shutil
 import sqlite3
@@ -1807,6 +1809,59 @@ def install_report_task_routes(core: Any) -> None:
             delete_run(task_repository, run, user)
             deleted.append(run['id'])
         return {'deleted': deleted, 'skipped': skipped}
+
+    def older_runs(task_repository) -> list[dict[str, Any]]:
+        """The runs of each report older than its latest one that ended well (sent or completed); those waiting or
+        running, and those after that latest one, stay."""
+        with task_repository.connection() as connection:
+            rows = [dict(row) for row in connection.execute(
+                f'SELECT id, task_id, task_name, status, output_dir FROM {REPORT_TASK_RUNS_TABLE} ORDER BY id DESC').fetchall()]
+        by_task: dict[int, list[dict[str, Any]]] = {}
+        for row in rows:
+            by_task.setdefault(int(row['task_id']), []).append(row)
+        found = []
+        for runs in by_task.values():
+            latest = next((index for index, run in enumerate(runs) if run['status'] in ('sent', 'completed')), None)
+            if latest is not None:
+                found.extend(run for run in runs[latest + 1:] if run['status'] not in RUN_ACTIVE_STATUSES)
+        return found
+
+    def folder_bytes(folder: str) -> int:
+        total = 0
+        for directory, _folders, files in os.walk(folder or '/nonexistent'):
+            for name in files:
+                with contextlib.suppress(OSError):
+                    total += os.lstat(os.path.join(directory, name)).st_size
+        return total
+
+    @app.get('/api/reporting/runs/keep-latest')
+    def reporting_runs_keep_latest_preview(user=Depends(editor_user)):
+        """How many runs Keep Only The Latest Run would delete, and the size of their files."""
+        task_repository = reporting_repository(user)
+        found = older_runs(task_repository)
+        return {'runs': len(found), 'reports': len({run['task_id'] for run in found}),
+                'bytes': sum(folder_bytes(run['output_dir']) for run in found)}
+
+    @app.post('/api/reporting/runs/keep-latest')
+    def reporting_runs_keep_latest(user=Depends(editor_user)):
+        """Delete the runs of each report older than its latest one that ended well, with their files (the links of
+        the emails sent with them stop working)."""
+        task_repository = reporting_repository(user)
+        found = older_runs(task_repository)
+        freed = sum(folder_bytes(run['output_dir']) for run in found)
+        ids = [int(run['id']) for run in found]
+        with task_repository.connection() as connection:
+            for start in range(0, len(ids), 500):
+                chunk = ids[start:start + 500]
+                connection.execute(f"DELETE FROM {REPORT_TASK_RUNS_TABLE} WHERE id IN ({','.join('?' * len(chunk))})", chunk)
+        remove_run_folders([run['output_dir'] for run in found if run['output_dir']])
+        by_report: dict[str, int] = {}
+        for run in found:
+            by_report[run['task_name']] = by_report.get(run['task_name'], 0) + 1
+        task_repository.try_add_log(user.username, 'reporting_runs_cleaned', json.dumps({
+            'runs_deleted': len(ids), 'megabytes_freed': round(freed / 1024 / 1024, 1),
+            'by_report': dict(sorted(by_report.items(), key=lambda item: -item[1])[:30])}, ensure_ascii=False))
+        return {'deleted': len(ids), 'megabytes_freed': round(freed / 1024 / 1024, 1)}
 
     @app.post('/api/reporting/runs/stop')
     def reporting_jobs_stop_runs(payload: RunIdsPayload, user=Depends(reporting_user)):

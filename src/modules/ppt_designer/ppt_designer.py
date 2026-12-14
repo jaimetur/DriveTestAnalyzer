@@ -27,7 +27,7 @@ from uuid import uuid4
 
 import pandas as pd
 from src.modules.cdr.column_names import campaign_sort_key, column_identity, compact_campaign_value, sort_vendor_values, vendor_filter_column, vendor_filter_value, vendor_filter_values, vendor_match_values
-from src.modules.ppt_designer import ppt_design_cache
+from src.modules.ppt_designer import ppt_design_cache, ppt_retention
 from src.modules.core import cache_stats
 from src.modules.core.app_event_details import changed_values
 from src.modules.reporting import report_structure
@@ -327,6 +327,11 @@ class DesignThemeRequest(BaseModel):
 
 
 AUTO_COMMENT_MODES = ('off', 'empty', 'generated', 'all')
+
+
+class DesignPptRetention(BaseModel):
+    """Which generated PPTs the workspace keeps (see ppt_retention.MODES)."""
+    mode: str
 
 
 class DesignPptExportRequest(BaseModel):
@@ -2153,6 +2158,7 @@ def install_design_routes(core):
                 slide_count=len(presentation.slides), chart_count=rendered,
                 finished_at=datetime.now(timezone.utc).isoformat(),
             )
+            keep_latest_design_ppts(task_repository, job_id)
             if chart_model_errors:
                 task_repository.add_log(user.username, 'export_design_ppt_warning', json.dumps({
                     'design_id': design_id, 'job_id': job_id,
@@ -2945,6 +2951,27 @@ def install_design_routes(core):
     def design_ppt_output_dir(task_repository) -> Path:
         return module_output_dir(Path(task_repository.db_path).parent / 'output', DESIGNS_FOLDER)
 
+    def keep_latest_design_ppts(task_repository, job_id: int) -> None:
+        """Once a PPT is generated, the older ones it replaces go, as the workspace keeps them (see ppt_retention):
+        never what is being generated, and nothing when the workspace keeps every PPT."""
+        try:
+            chosen = ppt_retention.mode(task_repository)
+            if chosen == 'all':
+                return
+            found = ppt_retention.plan(task_repository, design_ppt_output_dir(task_repository), chosen, job_id=job_id)
+            if not found['jobs']:
+                return
+            with lock:
+                database_key = str(Path(task_repository.db_path).resolve())
+                for row in found['jobs']:
+                    design_ppt_runs.pop((database_key, int(row['id'])), None)
+            removed = ppt_retention.apply(task_repository, design_ppt_output_dir(task_repository), found)
+            task_repository.try_add_log('system', 'design_ppts_cleaned', json.dumps({
+                'automatic': True, 'after_job_id': int(job_id), 'keep': chosen, **removed}, ensure_ascii=False))
+        except Exception as exc:  # noqa: BLE001 - the PPT generated stays; the older ones go next time
+            task_repository.try_add_log('system', 'design_ppts_clean_failed', json.dumps({
+                'after_job_id': int(job_id), 'error': f'{type(exc).__name__}: {exc}'[:500]}))
+
     def remove_design_ppt_job_folder(task_repository, output_path) -> None:
         """Delete one job folder, never anything outside the Design output root."""
         text = str(output_path or '').strip()
@@ -3650,6 +3677,51 @@ def install_design_routes(core):
             selected_cities=saved_selections.get('City') if isinstance(saved_selections.get('City'), list) else None,
         )
         return JSONResponse({'job_id': job_id, 'status': 'queued'}, status_code=202)
+
+    @app.get('/api/ppt-designer/ppt-retention')
+    def design_ppt_retention(user=Depends(design_user)):
+        """What the workspace keeps of the PPTs generated, with the choices, and what Keep Only The Latest would remove
+        now (how many PPTs and folders, and their size)."""
+        task_repository = bound_repository()
+        ensure_design_ppt_jobs(task_repository)
+        chosen = ppt_retention.mode(task_repository)
+        found = ppt_retention.plan(task_repository, design_ppt_output_dir(task_repository), chosen)
+        return {'mode': chosen, 'modes': [{'value': key, 'label': ppt_retention.MODE_LABELS[key]} for key in ppt_retention.MODES],
+                'can_change': user.role in {'admin', 'super-admin'}, 'removable': len(found['jobs']),
+                'folders_without_job': len(found['orphans']), 'bytes': found['bytes'], 'kept': found['kept']}
+
+    @app.put('/api/ppt-designer/ppt-retention')
+    def design_ppt_retention_put(payload: DesignPptRetention, user=Depends(design_user)):
+        """Choose what the workspace keeps of the PPTs generated (admins and super-admins)."""
+        if user.role not in {'admin', 'super-admin'}:
+            raise HTTPException(403, 'Only admins and super-admins choose which PPTs the workspace keeps.')
+        task_repository = bound_repository()
+        previous = ppt_retention.mode(task_repository)
+        try:
+            chosen = ppt_retention.set_mode(task_repository, payload.mode)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        if chosen != previous:
+            task_repository.try_add_log(user.username, 'design_ppt_retention_changed', json.dumps({
+                'keep': chosen, 'previous': previous}))
+        return design_ppt_retention(user)
+
+    @app.post('/api/ppt-designer/ppt-jobs/keep-latest')
+    def design_ppts_keep_latest(user=Depends(design_editor_user)):
+        """Remove the PPTs older than the latest one of each Design (of each Design and selection when the workspace
+        keeps them so) and the folders of the output no job names: never what is being generated."""
+        task_repository = bound_repository()
+        ensure_design_ppt_jobs(task_repository)
+        chosen = ppt_retention.mode(task_repository)
+        found = ppt_retention.plan(task_repository, design_ppt_output_dir(task_repository), chosen)
+        database_key = str(Path(task_repository.db_path).resolve())
+        with lock:
+            for row in found['jobs']:
+                design_ppt_runs.pop((database_key, int(row['id'])), None)
+        removed = ppt_retention.apply(task_repository, design_ppt_output_dir(task_repository), found)
+        task_repository.add_log(user.username, 'design_ppts_cleaned', json.dumps({
+            'automatic': False, 'keep': chosen, **removed}, ensure_ascii=False))
+        return removed
 
     @app.post('/api/ppt-designer/ppt-jobs/delete-all')
     def delete_all_design_ppts(user=Depends(design_editor_user)):

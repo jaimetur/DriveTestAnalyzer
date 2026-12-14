@@ -2227,6 +2227,61 @@
   designPptColumnFilters = window.enableExcelColumnFilters?.(
     $('ds-ppt-jobs-body').closest('table'), {onChange: syncDesignPptJobsHeight},
   ) || null;
+  // Which generated PPTs the workspace keeps, and what Keep Only The Latest would free now.
+  const megabytes = (bytes) => {
+    const value = Number(bytes) || 0;
+    return value >= 1024 ** 3 ? `${(value / 1024 ** 3).toFixed(1)} GB` : `${Math.max(0, Math.round(value / 1024 ** 2))} MB`;
+  };
+  const showDesignPptRetention = (data) => {
+    const box = $('ds-ppt-retention');
+    const select = $('ds-ppt-retention-mode');
+    if (!box || !select || !data) return;
+    select.replaceChildren(...(data.modes || []).map((item) => {
+      const option = document.createElement('option');
+      option.value = item.value;
+      option.textContent = item.label;
+      option.selected = item.value === data.mode;
+      return option;
+    }));
+    select.disabled = !data.can_change;
+    select.title = data.can_change ? '' : 'Admins and super-admins choose which PPTs the workspace keeps';
+    const removable = Number(data.removable || 0) + Number(data.folders_without_job || 0);
+    $('ds-ppt-retention-note').textContent = removable
+      ? `${data.removable} older PPT${data.removable === 1 ? '' : 's'}${data.folders_without_job ? ` and ${data.folders_without_job} folder${data.folders_without_job === 1 ? '' : 's'} without a job` : ''} to remove · ${megabytes(data.bytes)}`
+      : 'Nothing older to remove';
+    const keep = $('ds-ppt-jobs-keep-latest');
+    if (keep) keep.disabled = !removable;
+    box.hidden = false;
+  };
+  const refreshDesignPptRetention = async () => {
+    try {
+      showDesignPptRetention(await api('/ppt-retention'));
+    } catch (_error) {
+      // Shown again at the next refresh.
+    }
+  };
+  if ($('ds-ppt-retention-mode')) $('ds-ppt-retention-mode').addEventListener('change', async (event) => {
+    try {
+      showDesignPptRetention(await api('/ppt-retention', 'PUT', {mode: event.target.value}));
+      status('Saved: the workspace keeps ' + event.target.selectedOptions[0].textContent.toLowerCase() + '.');
+    } catch (error) {
+      status(error.message || 'Could not save which PPTs the workspace keeps.', true);
+      refreshDesignPptRetention();
+    }
+  });
+  if ($('ds-ppt-jobs-keep-latest')) bind('ds-ppt-jobs-keep-latest', async () => {
+    const data = await api('/ppt-retention');
+    const accepted = await window.showConfirmDialog(
+      `Remove ${data.removable} older PPT${data.removable === 1 ? '' : 's'}${data.folders_without_job ? ` and ${data.folders_without_job} folder${data.folders_without_job === 1 ? '' : 's'} no job names` : ''} (${megabytes(data.bytes)})? ${data.mode === 'latest_per_selection' ? 'The latest PPT of each Design and selection stays' : 'The latest PPT of each Design stays'}, with those being generated. This cannot be undone.`,
+      {title: 'Keep Only The Latest', confirmLabel: 'Remove older PPTs', tone: 'danger'},
+    );
+    if (!accepted) return;
+    const removed = await api('/ppt-jobs/keep-latest', 'POST');
+    await refreshDesignPptJobs();
+    await refreshDesignPptRetention();
+    status(`${removed.ppts_removed} older PPTs removed (${removed.megabytes_freed} MB freed).`);
+  });
+  refreshDesignPptRetention();
   if ($('ds-ppt-jobs-delete-all')) bind('ds-ppt-jobs-delete-all', async () => {
     const accepted = await window.showConfirmDialog(
       'Delete all PPT Designer jobs and every generated PPT and chart folder?',
@@ -2235,6 +2290,7 @@
     if (!accepted) return;
     await api('/ppt-jobs/delete-all', 'POST');
     await refreshDesignPptJobs();
+    await refreshDesignPptRetention();
     status('All PPT Designer jobs and files were deleted.');
   });
   const setDesignStatus = (id, state, label) => {
