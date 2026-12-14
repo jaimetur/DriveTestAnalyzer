@@ -687,8 +687,13 @@
   $('csv').onclick = () => api('csv',applied).then(blob => download(blob,'E2E-tests.csv')).catch(error);
   $('prev').onclick = () => refresh({...applied,page:applied.page-1});
   $('next').onclick = () => refresh({...applied,page:applied.page+1});
+  const cityKey = value => value.trim().toLocaleLowerCase();
+  const workspaceCities = new Set(config.cities.map(cityKey));
+  function mainCities(values) {
+    return values.filter(value => workspaceCities.has(cityKey(value)));
+  }
   $('city-drive').onclick = () => {
-    const choices = {city:config.cities, G_Level_1:['Drive'], G_Level_2:['City']};
+    const choices = {city:mainCities(Array.from(filters.get('city').options, option => option.value)), G_Level_1:['Drive'], G_Level_2:['City']};
     const selected = new Map();
     for (const [field,values] of Object.entries(choices)) {
       const wanted = values.map(v => v.toLowerCase());
@@ -770,6 +775,10 @@
         }
       } else {
         for (const value of options[key]) select.add(new Option(value,value,false,defaults[key]?.includes(value)));
+      }
+      if (key === 'city') {
+        select.dataset.multiselectPresetLabel = 'Main Cities';
+        select.dataset.multiselectPresetValues = mainCities(options[key]).join('|');
       }
       if (key === 'Campaign') window.e2CampaignPresets(select);
       if (['Operator','NR Mode'].includes(key)) window.e2Direct(select);
