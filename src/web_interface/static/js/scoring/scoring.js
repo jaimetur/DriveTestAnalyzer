@@ -10098,10 +10098,10 @@
   }
 
   // ---- GAP by core node ---------------------------------------------------------------------------------------------
-  // The tests of the operator of the core network of TMA (Vodafone) scored apart by the PCG, MME / AMF or SMF / PGW
+  // The tests of the operator of the core network of TMA (Vodafone) scored apart by the PCG / UPF, PGW-U, SGW-U; AMF / MME or SMF / PGW-C
   // node that served them, against the reference: the nodes from the worst GAP, the flags of a node with a problem,
   // where each node loses points (KPIs, signalling) and how the tests are spread among the nodes week by week.
-  const CORE_NODE_SOURCES = {PCG: 'PCG', AMF: 'MME / AMF', SMF: 'SMF / PGW'};
+  const CORE_NODE_SOURCES = {PCG: 'PCG / UPF, PGW-U, SGW-U', AMF: 'AMF / MME', SMF: 'SMF / PGW-C'};
   // Whether the GAP by core node is that of the TMA fields the CDRs have now: a note with a button calculates it again
   // alone (the scores stay), and the result is opened again once it is done.
   function coreNodesState(pane, holder) {
@@ -10189,7 +10189,13 @@
     }
     const reference = item.reference_is_operator ? `${item.operator} as a whole` : item.reference;
     card.append(insightParagraph('scoring-insight-note',
-      `Each ${CORE_NODE_SOURCES[item.source]} node of `, insightStrong(item.operator), ` scored on its own tests (`,
+      insightStrong(CORE_NODE_SOURCES[item.source]), ' · ', {
+        PCG: 'Packet Core Gateway carries user traffic through the 5G UPF or the 4G PGW-U and SGW-U. U means user plane.',
+        AMF: 'Access and Mobility Management Function handles network access and mobility in 5G. The MME handles these tasks in 4G.',
+        SMF: 'Session Management Function manages data sessions in 5G. PGW-C controls the 4G packet gateway. C means control plane.',
+      }[item.source]));
+    card.append(insightParagraph('scoring-insight-note',
+      `Each ${item.source} node of `, insightStrong(item.operator), ` scored on its own tests (`,
       `${insightNumber(view.tests)} tests in ${item.campaign}), against `, insightStrong(reference),
       ' in the same categories. Best Network scoring; red: behind, green: ahead. Only the SIMs of the core network of the TMA Logs have nodes.'));
     if (view.coverage) {
@@ -14588,7 +14594,7 @@
       nns: nnsEnabled && !nnsEnabled.checked ? [['NNS Break-down', 'Off: not calculated']] : nns,
       nodes: coreNodesEnabled && !coreNodesEnabled.checked ? [['GAP by Core Node', 'Off: not calculated']] : (() => {
         const settings = selectedCoreNodes() || {};
-        const labels = {PCG: 'PCG', AMF: 'MME / AMF', SMF: 'SMF / PGW'};
+        const labels = CORE_NODE_SOURCES;
         return [['Nodes', (settings.sources || []).map(key => labels[key] || key).join(', ')],
           ['Minimum tests', String(settings.min_tests ?? '')],
           ['Flags', `score ${settings.score_flag_points} · KPI ${settings.kpi_flag_points} · signalling ×${settings.signalling_flag_ratio}`]];

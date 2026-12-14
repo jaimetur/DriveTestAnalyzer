@@ -2656,9 +2656,9 @@
           <div class="scoring-core-nodes-sources" data-scoring-config-key="core_nodes_sources" role="group" aria-label="Nodes scored">
             <b>Nodes</b>
             <div class="scoring-core-nodes-chips">
-              <label><input type="checkbox" value="PCG" data-scoring-core-nodes-source checked> PCG</label>
-              <label><input type="checkbox" value="AMF" data-scoring-core-nodes-source checked> MME / AMF</label>
-              <label><input type="checkbox" value="SMF" data-scoring-core-nodes-source checked> SMF / PGW</label>
+              <label><input type="checkbox" value="PCG" data-scoring-core-nodes-source checked> PCG / UPF, PGW-U, SGW-U</label>
+              <label><input type="checkbox" value="AMF" data-scoring-core-nodes-source checked> AMF / MME</label>
+              <label><input type="checkbox" value="SMF" data-scoring-core-nodes-source checked> SMF / PGW-C</label>
             </div>
           </div>
           <label data-scoring-config-key="core_nodes_min_tests">Minimum tests per node
@@ -2680,7 +2680,7 @@
           <p class="scoring-nns-help-title">What each setting means</p>
           <dl>
             <dt>Nodes</dt>
-            <dd>The node types that split the tests: <b>PCG</b> (the packet core gateway of each data session), <b>MME / AMF</b> (mobility: attach, handovers, service requests) and <b>SMF / PGW</b> (session management). Each one gives its own ranking of nodes.</dd>
+            <dd>The node types that split the tests: <b>PCG / UPF, PGW-U, SGW-U</b> (the gateway carrying user traffic), <b>AMF / MME</b> (mobility: attach, handovers, service requests) and <b>SMF / PGW-C</b> (session management). Each one gives its own ranking of nodes.</dd>
             <dt>Minimum tests per node</dt>
             <dd>A node with fewer tests of the operator in a campaign is not scored on its own (too few tests for a fair score). <b>30</b> by default.</dd>
             <dt>Flag: score below the operator</dt>
@@ -2937,14 +2937,14 @@
                 <p class="scoring-part-info-lead">The tests of the operator of the core network of TMA scored apart by the node that served them, against the reference.</p>
                 <h3>What the tab shows</h3>
                 <ul>
-                  <li><b>The nodes from the worst GAP:</b> per source (PCG, MME / AMF, SMF / PGW), operator and campaign, each node with its tests, score, GAP to the reference and to the operator as a whole.</li>
+                  <li><b>The nodes from the worst GAP:</b> per source (PCG / UPF, PGW-U, SGW-U; AMF / MME, SMF / PGW-C), operator and campaign, each node with its tests, score, GAP to the reference and to the operator as a whole.</li>
                   <li><b>Nodes to review:</b> the flagged nodes with the reason (score, a KPI or signalling far below the others).</li>
                   <li><b>Where each node loses points:</b> its KPIs and its signalling against the other nodes.</li>
                   <li><b>Tests week by week:</b> how the tests are spread among the nodes.</li>
                 </ul>
                 <h3>Settings</h3>
                 <dl>
-                  <dt>Nodes</dt><dd>PCG, MME / AMF and SMF / PGW (all by default).</dd>
+                  <dt>Nodes</dt><dd>PCG / UPF, PGW-U, SGW-U; AMF / MME and SMF / PGW-C (all by default).</dd>
                   <dt>Minimum tests per node</dt><dd>Fewer tests of the operator in a campaign: the node is not scored on its own (30).</dd>
                   <dt>Flags</dt><dd>Score below the operator (2 points), a KPI below the operator (15 points), signalling failing more than the other nodes (1.5 times).</dd>
                 </dl>
@@ -3058,7 +3058,7 @@
         <button type="button" class="scoring-result-tab" role="tab" aria-selected="false" aria-controls="scoring-geographical-areas-pane" data-result-tab="geographical-areas" title="Scope of its own: the whole country, its Areas, Cities on their own, groups of Regions, areas shown and, when it has them, campaigns (step 4); the Region, Cluster and City of the Context Filters do not apply (nor the Campaign with campaigns of its own), the Operator, Vendor, NR Mode and other filters do (a City breakdown shows the cities of the City filter and the Cities on their own only)."><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 17.5s5.5-5 5.5-9.5a5.5 5.5 0 0 0-11 0c0 4.5 5.5 9.5 5.5 9.5z"/><circle cx="10" cy="8" r="2"/></svg><span>Country Areas</span><span class="scoring-tab-scope" role="img" aria-label="Scope of its own: not filtered by Region, Cluster or City"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.5h11l-4.2 5v4.3l-2.6 1.4V8.5z"/><path d="M12 13.5h6M12 17h6"/><circle cx="14.2" cy="13.5" r="1.2" fill="currentColor"/><circle cx="16.3" cy="17" r="1.2" fill="currentColor"/></svg></span></button>
         <button type="button" class="scoring-result-tab" role="tab" aria-selected="false" aria-controls="scoring-trends-pane" data-result-tab="trends" title="Scope of its own: the whole country and its areas, with the Campaigns of the Scoring Trends (step 5); the Region, Cluster and City of the Context Filters do not apply, the Operator, Vendor, NR Mode and other filters do (a City breakdown shows the cities of the City filter and the Cities on their own only)."><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 16.5h14"/><path d="m3.5 13 4-4.5 3 2.5 5.5-6.5"/><path d="M13 4.5h3v3"/></svg><span>Scoring Trends</span><span class="scoring-tab-scope" role="img" aria-label="Scope of its own: its campaigns, not filtered by Region, Cluster or City"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.5h11l-4.2 5v4.3l-2.6 1.4V8.5z"/><path d="M12 13.5h6M12 17h6"/><circle cx="14.2" cy="13.5" r="1.2" fill="currentColor"/><circle cx="16.3" cy="17" r="1.2" fill="currentColor"/></svg></span></button>
         <button type="button" class="scoring-result-tab" role="tab" aria-selected="false" aria-controls="scoring-nns-pane" data-result-tab="nns" hidden title="Scope of its own: its campaigns and Regions (step 6) and the filters of the tab; the Region, Cluster, City and Campaign of the Context Filters do not apply, the other filters do: each city and the connecting roads with their NNS and eMOCN sites, and the latest campaign by city size and scenario."><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v4M6.5 5.5 10 7l3.5-1.5"/><path d="M10 7v10M7 17h6"/><circle cx="4.5" cy="12" r="1.5"/><circle cx="15.5" cy="12" r="1.5"/><path d="M6 12h2.5M11.5 12H14"/></svg><span>NNS Break-down</span><span class="scoring-tab-scope" role="img" aria-label="Scope of its own: its campaigns and Regions"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.5h11l-4.2 5v4.3l-2.6 1.4V8.5z"/><path d="M12 13.5h6M12 17h6"/><circle cx="14.2" cy="13.5" r="1.2" fill="currentColor"/><circle cx="16.3" cy="17" r="1.2" fill="currentColor"/></svg></span></button>
-        <button type="button" class="scoring-result-tab" role="tab" aria-selected="false" aria-controls="scoring-nodes-pane" data-result-tab="nodes" hidden title="The tests of the operator of the core network of TMA scored apart by the PCG, MME / AMF or SMF / PGW node that served them (step 7)"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="4.5" r="2"/><circle cx="4" cy="15" r="2"/><circle cx="16" cy="15" r="2"/><path d="M9 6.3 5 13.2M11 6.3l4 6.9M6 15h8"/></svg><span>GAP by Core Node</span></button>
+        <button type="button" class="scoring-result-tab" role="tab" aria-selected="false" aria-controls="scoring-nodes-pane" data-result-tab="nodes" hidden title="The tests of the operator of the core network of TMA scored apart by the PCG / UPF, PGW-U, SGW-U; AMF / MME or SMF / PGW-C node that served them (step 7)"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="4.5" r="2"/><circle cx="4" cy="15" r="2"/><circle cx="16" cy="15" r="2"/><path d="M9 6.3 5 13.2M11 6.3l4 6.9M6 15h8"/></svg><span>GAP by Core Node</span></button>
         <button type="button" class="scoring-result-tab" role="tab" aria-selected="false" aria-controls="scoring-impact-pane" data-result-tab="impact" hidden><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v14M6 17h8M4 5.5h12"/><path d="m4 5.5-2.5 6a2.6 2.6 0 0 0 5 0zM16 5.5l-2.5 6a2.6 2.6 0 0 0 5 0z"/></svg><span>Methodology Impact</span></button>
       </div>
       <div class="scoring-result-panels">
