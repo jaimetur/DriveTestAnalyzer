@@ -25138,14 +25138,15 @@ _saved_scorings_module.CALCULATION_CALLBACKS.add(_calculate_saved_scoring_job)
 
 
 @app.get('/api/scoring/saved-scorings/{filter_id}/core-nodes')
-def saved_scoring_core_nodes_state(filter_id: int, user: SessionUser = Depends(current_user)) -> JSONResponse:
+def saved_scoring_core_nodes_state(filter_id: int, user: SessionUser = Depends(current_user),
+                                   include_section: bool = False, poll: bool = False) -> JSONResponse:
     """Whether the GAP by core node of a Saved Scoring is that of the TMA fields its CDRs have now and the settings of its
     step. With its step switched on and not calculated yet (just switched on, other settings or other TMA fields), it is
     calculated in the background at once."""
     from src.modules.scoring.saved_scorings import core_nodes_state
     task_repository = scoring_repository(user)
-    state = core_nodes_state(task_repository, filter_id)
-    if state['state'] in {'missing', 'stale'}:
+    state = core_nodes_state(task_repository, filter_id, include_section=include_section)
+    if not poll and state['state'] in {'missing', 'stale'}:
         _queue_core_nodes(task_repository, filter_id, user.username)
         task_repository.try_add_log(user.username, 'scoring_core_nodes_requested', json.dumps(
             {'saved_scoring_id': filter_id, 'state': state['state'], 'automatic': True}, ensure_ascii=False))

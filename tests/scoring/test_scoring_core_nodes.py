@@ -111,6 +111,9 @@ def test_a_saved_scoring_of_cdrs_with_nodes_has_its_gap_by_core_node(client, tmp
     assert any(json.loads(row['details']).get('saved_scoring_id') == saved['id']
                for row in repository.list_logs() if row['action'] == 'scoring_core_nodes_calculated')
     section = result['result'][core_nodes.KEY]
+    url = f"/api/scoring/saved-scorings/{saved['id']}/core-nodes"
+    assert client.get(url).json() == {'state': 'fresh'}
+    assert client.get(url + '?poll=true&include_section=true').json() == {'state': 'fresh', 'core_nodes': section}
     assert section['reference'] == 'EE' and {item['source'] for item in section['items']} >= {'PCG', 'AMF'}
     assert section['items'][0]['environments']['Combined']['nodes'][0]['node'] in {'cPCGGL01', 'cPCCGL01-MM'}
     view = next(item for item in section['items'] if item['source'] == 'PCG')['environments']['Combined']
@@ -186,6 +189,16 @@ def test_enrichment_fields_never_outdate_a_saved_scoring_and_its_gap_by_core_nod
     with repository.connection() as connection:
         connection.execute(f"UPDATE {tma_logs.FILLS_TABLE} SET version = 'v2'")
     assert saved_scorings.core_nodes_state(repository, saved['id'])['state'] == 'stale'
+    # Polling must not restart a failed or stopped job. Another replica's job appears in both views.
+    url = f"/api/scoring/saved-scorings/{saved['id']}/core-nodes?poll=true&include_section=true"
+    assert client.get(url).json() == {'state': 'stale'}
+    with monkeypatch.context() as patch:
+        from src.modules.core import job_queue
+        patch.setattr(job_queue, 'enabled', lambda: True)
+        patch.setattr(job_queue, 'active_jobs', lambda kind: [
+            {'workspace': str(repository.db_path.resolve()), 'payload': {'filter_id': saved['id']}, 'status': 'running'}])
+        assert client.get(url).json() == {'state': 'calculating'}
+        assert any(job['status'] == 'processing' for job in saved_scorings.core_nodes_tasks(repository.db_path))
     # Opened, its step switched on, it is calculated again in the background at once.
     page = client.get(f"/api/scoring/saved-scorings/{saved['id']}/core-nodes")
     assert page.status_code == 200 and page.json()['state'] == 'calculating'

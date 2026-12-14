@@ -3049,7 +3049,18 @@ def queue_core_nodes(repository: Repository, filter_id: int, submit: Callable[[R
         raise
 
 
-def core_nodes_state(repository: Repository, filter_id: int) -> dict[str, Any]:
+def _shared_node_jobs(workspace: str) -> dict[int, bool]:
+    """The same tab and task list can be served by different web replicas."""
+    from src.modules.core import job_queue
+
+    if not job_queue.enabled():
+        return {}
+    return {int(job['payload']['filter_id']): job['status'] == 'running'
+            for job in job_queue.active_jobs('saved_scoring.core_nodes')
+            if job['workspace'] == workspace and job['payload'].get('filter_id')}
+
+
+def core_nodes_state(repository: Repository, filter_id: int, *, include_section: bool = False) -> dict[str, Any]:
     """Whether the GAP by core node of a Saved Scoring is that of the TMA fields its CDRs have now and the settings of its
     step: ``off`` (its step is switched off), ``none`` (its CDRs have none), ``missing`` (not calculated yet), ``stale``
     (its CDRs have other TMA fields now, or its settings changed), ``fresh``, or ``calculating``."""
@@ -3066,9 +3077,11 @@ def core_nodes_state(repository: Repository, filter_id: int) -> dict[str, Any]:
         return {'state': 'none'}
     current = _core_nodes_signature(repository, saved_scoring)
     section = (saved_scoring.get('result') or {}).get(core_nodes_module.KEY)
-    if not isinstance(section, dict) or 'signature' not in section:
-        return {'state': 'missing'}
-    return {'state': 'fresh' if section.get('signature') == current else 'stale'}
+    if isinstance(section, dict) and 'signature' in section and section['signature'] == current:
+        return {'state': 'fresh', **({'core_nodes': section} if include_section else {})}
+    if key[1] in _shared_node_jobs(key[0]):
+        return {'state': 'calculating'}
+    return {'state': 'stale' if isinstance(section, dict) and 'signature' in section else 'missing'}
 
 
 @contextmanager
@@ -3097,6 +3110,8 @@ def core_nodes_tasks(database_path: Any) -> list[dict[str, Any]]:
     with _CORE_NODE_JOBS_GUARD:
         jobs = [(filter_id, key in _CORE_NODE_RUNNING, dict(_CORE_NODE_TIMES.get(key) or {}))
                 for key in _CORE_NODE_JOBS for path, filter_id in [key] if path == workspace]
+    local = {item[0] for item in jobs}
+    jobs.extend((job_id, running, {}) for job_id, running in _shared_node_jobs(workspace).items() if job_id not in local)
     return [{
         'id': f'saved-scoring-core-nodes:{filter_id}', 'label': f'GAP by Core Node #{filter_id}',
         'detail': 'Calculating the GAP by Core Node' if running else 'Waiting for the calculations before it',
