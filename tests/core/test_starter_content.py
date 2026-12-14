@@ -29,7 +29,7 @@ def test_the_shipped_content_names_no_operator_or_vendor():
                                                  'DT Analyzer - Tableau Charts - Only Maps', 'DT Analyzer - FDFS DL (NSA & SA)',
                                                  'DT Analyzer - All Supported Chart Types', 'Quarterly BNP Report - City',
                                                  'Quarterly BNP Report - Vendor Split', 'Quarterly BNP Report - SA vs NSA',
-                                                 'NetCheck E2E BMP Report'}
+                                                 'E2E - NetCheck BMP Report'}
     for path in templates:
         rows = list(csv.DictReader(io.StringIO(path.read_text(encoding='utf-8'))))
         # No template filters an Operator, nor Vendors by their operator (3_Ericsson); the Tableau templates of the UK
@@ -49,7 +49,7 @@ def test_the_shipped_content_names_no_operator_or_vendor():
     } | {(f'DT Analyzer - {name}', f'DT Analyzer - {name}', 'NSA+SA') for name in (
         'Tableau Dashboards', 'Tableau Charts', 'FDFS DL (NSA & SA)', 'All Supported Chart Types')} | {
         # The chapters of the Quarterly BNP Report (ticket #202), each named after its template.
-        ('UK - NetCheck E2E BMP Report', 'NetCheck E2E BMP Report', 'NSA+SA'),
+        ('E2E - NetCheck BMP Report', 'E2E - NetCheck BMP Report', 'NSA+SA'),
         ('Quarterly BNP Report - City', 'Quarterly BNP Report - City', 'NSA+SA'),
         ('Quarterly BNP Report - Vendor Split', 'Quarterly BNP Report - Vendor Split', 'NSA'),
         ('Quarterly BNP Report - SA vs NSA', 'Quarterly BNP Report - SA vs NSA', 'NSA+SA')}
@@ -449,7 +449,7 @@ def test_one_e2e_design_per_workspace_with_optional_enrichment(client):
     from src.modules.cdr_analysis.cdr_reporting import parse_catalog_csv
     from src.modules.ppt_designer.design_slides import slides_from_entries, resolve_slides, entries_from_slides
 
-    name = 'NetCheck E2E BMP Report'
+    name = 'E2E - NetCheck BMP Report'
     repository = core.repository
     designs = json.loads(repository.get_workspace_state(starter_content.DESIGNS_STATE_KEY))
     [definition] = [d for d in designs.values() if d['template'] == name]
@@ -469,8 +469,8 @@ def test_e2e_bmp_rename_keeps_template_design_and_bundle_ids(client):
 
     repo = app_module.repository
     old = 'NetCheck E2E Quarterly'
-    template = 'NetCheck E2E BMP Report'
-    name = 'UK - ' + template
+    template = 'E2E - NetCheck BMP Report'
+    name = template
     uid = next(row['uid'] for row in repo.list_report_templates() if row['name'] == template)
     repo.rename_report_template(template, old)
     designs = json.loads(repo.get_workspace_state(starter_content.DESIGNS_STATE_KEY))
@@ -486,7 +486,7 @@ def test_e2e_bmp_rename_keeps_template_design_and_bundle_ids(client):
     assert next(row['uid'] for row in repo.list_report_templates() if row['name'] == template) == uid
     assert bundles.workspace_designs(repo)[key] == (name, 'NSA+SA')
     current = bundles.get_favourite(repo, report['id'])
-    assert current['name'] == name + ' · Main Cities'
+    assert current['name'] == 'E2E NetCheck BMP Report · Main Cities'
     item = next(s for s in current['definition']['sections'] if s['key'] == 'designs')['items'][0]
     assert item['key'] == key and item['label'] == name
     assert starter_content.seed_starter_content(repo) is None

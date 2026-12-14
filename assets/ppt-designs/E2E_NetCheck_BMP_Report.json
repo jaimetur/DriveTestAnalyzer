@@ -1,6 +1,6 @@
 {
-  "name": "UK - NetCheck E2E BMP Report",
-  "template": "NetCheck E2E BMP Report",
+  "name": "E2E - NetCheck BMP Report",
+  "template": "E2E - NetCheck BMP Report",
   "nr_mode": "NSA+SA",
   "sa_campaigns": [
     "@latest-campaign"

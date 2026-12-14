@@ -1712,7 +1712,7 @@ def test_quarterly_bundle_generates_each_main_city_and_http_test(client, tmp_pat
     assert starter_content._seed_quarterly_report(repository, 'system') == 1
     assert starter_content._seed_quarterly_report(repository, 'system') == 0
     report = next(item for item in bundle_report_templates.list_favourites(repository)
-                  if item['name'] == 'UK - NetCheck E2E BMP Report · Main Cities')
+                  if item['name'] == 'E2E NetCheck BMP Report · Main Cities')
     section, = bundle_report_templates.enabled_sections(report['definition'])
     assert section['options']['quarterly'] == 'combined'
     assert section['items'][0]['key'] in bundle_report_templates.workspace_designs(repository)
@@ -1750,7 +1750,7 @@ def test_quarterly_profiles_split_modes_and_keep_category_strokes():
     from src.modules.ppt_designer.quarterly_pages import paginate, distinguish_categories
     from src.modules.cdr_analysis.cdr_reporting import parse_catalog_csv, catalog_chart_payload
 
-    entries = parse_catalog_csv((TEMPLATE.parents[1] / 'ppt-templates/NetCheck E2E BMP Report.csv').read_bytes())
+    entries = parse_catalog_csv((TEMPLATE.parents[1] / 'ppt-templates/E2E - NetCheck BMP Report.csv').read_bytes())
     frame = pd.DataFrame([dict(Operator=op, RAT=rat, Vendor='Ericsson', Mean_Data_Rate=rate,
                                Test_Name='FDFS HTTP DL ST', Test_Result='Completed', NR_Mode='NSA')
                           for op in ('A', 'B') for rat in ('LTE', 'EN-DC') for rate in range(1, 5)])
@@ -1774,7 +1774,7 @@ def test_quarterly_baseline_history_and_mode_comparison_have_distinct_population
     from src.modules.ppt_designer.quarterly_pages import paginate
     from src.modules.reporting.report_template_modes import entry_for_nr_mode
 
-    entries = parse_catalog_csv((TEMPLATE.parents[1] / 'ppt-templates/NetCheck E2E BMP Report.csv').read_bytes())
+    entries = parse_catalog_csv((TEMPLATE.parents[1] / 'ppt-templates/E2E - NetCheck BMP Report.csv').read_bytes())
     entries = [entry_for_nr_mode(e, 'NSA+SA') for e in entries if e.slide in (2, 3, 4)]
     frames = {'NSA': pd.DataFrame({'Campaign': ['UK_Q2_2026', 'UK_Q3_NSA_2026']}),
               'SA': pd.DataFrame({'Campaign': ['UK_Q3_SA_2026']})}
@@ -1783,3 +1783,14 @@ def test_quarterly_baseline_history_and_mode_comparison_have_distinct_population
     assert 'NR Mode IN (SA)' in pages[0].filters and 'UK_Q3_NSA' not in pages[0].filters
     assert 'NR Mode IN (NSA)' in pages[4].filters and 'Campaign IN' not in pages[4].filters
     assert 'UK_Q3_NSA_2026' in pages[8].filters and 'UK_Q3_SA_2026' in pages[8].filters
+
+
+def test_quarterly_design_import_matches_previous_names_in_both_directions():
+    from src.modules.reporting.bundle_report_templates import match_designs
+
+    current = 'E2E - NetCheck BMP Report'
+    for previous in ('UK - NetCheck E2E BMP Report', 'NetCheck E2E Quarterly'):
+        for source, target in ((previous, current), (current, previous)):
+            item = {'key': 'source', 'label': source, 'enabled': True}
+            match_designs([item], {'destination': (target, 'NSA+SA')}, 'NSA+SA')
+            assert item['key'] == 'destination'

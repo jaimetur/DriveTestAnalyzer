@@ -60,7 +60,7 @@ LATER_EXAMPLES_STATE_KEY = 'starter_examples_offered'
 LATER_EXAMPLES = ('DT Analyzer - FDFS DL (NSA & SA)', 'DT Analyzer - All Supported Chart Types',
                   # v0.12.8: the chapters of the Quarterly BNP Report (ticket #202).
                   'Quarterly BNP Report - City', 'Quarterly BNP Report - Vendor Split', 'Quarterly BNP Report - SA vs NSA',
-                  'NetCheck E2E BMP Report')
+                  'E2E - NetCheck BMP Report')
 # The shipped Auto-calculated Fields each workspace was given, so a field shipped later reaches it once (one it deleted
 # is not given again). Workspaces set up before this record received these.
 FIELDS_STATE_KEY = 'starter_fields_offered'
@@ -190,6 +190,8 @@ def _seed_later_examples(repository: Any, username: str) -> int:
     """Add once the templates of ``LATER_EXAMPLES`` (and their PPT Designs) a workspace was not given yet."""
     stored = repository.get_workspace_state(LATER_EXAMPLES_STATE_KEY)
     offered = set(json.loads(stored or '[]'))
+    if 'NetCheck E2E BMP Report' in offered:
+        offered.add('E2E - NetCheck BMP Report')
     pending = [name for name in LATER_EXAMPLES if name not in offered]
     if not pending:
         return 0
@@ -359,8 +361,8 @@ QUARTERLY_REPORT_KEY = 'starter_netcheck_e2e_report_v1'
 def _rename_e2e_example(repository, username):
     """Rename the original example in place, keeping template, Design, report and schedule IDs."""
     old = 'NetCheck E2E Quarterly'
-    template = 'NetCheck E2E BMP Report'
-    design = 'UK - ' + template
+    template = 'E2E - NetCheck BMP Report'
+    design = template
     offered = set(json.loads(repository.get_workspace_state(LATER_EXAMPLES_STATE_KEY) or '[]'))
     if old not in offered:
         return
@@ -372,7 +374,7 @@ def _rename_e2e_example(repository, username):
         repository.rename_report_template(old, template, updated_by=username)
         content = repository.report_template_content(template)
         repository.set_report_template_content(template, content.replace(
-            b'1,NetCheck E2E Quarterly,', b'1,NetCheck E2E BMP Report,', 1), updated_by=username)
+            b'1,NetCheck E2E Quarterly,', b'1,E2E - NetCheck BMP Report,', 1), updated_by=username)
         names.remove(old)
         names.add(template)
     if template in names and old not in names:
@@ -402,8 +404,8 @@ def _rename_e2e_example(repository, username):
             for item in linked:
                 if item.get('label') == old:
                     item['label'] = design
-            if name == old + suffix and (design + suffix).casefold() not in used:
-                name = design + suffix
+            if name == old + suffix and ('E2E NetCheck BMP Report · Main Cities').casefold() not in used:
+                name = 'E2E NetCheck BMP Report · Main Cities'
                 if definition.get('title') == old:
                     definition['title'] = design
             if name != report['name'] or relabel:
@@ -422,7 +424,7 @@ def _seed_quarterly_report(repository, username):
     if repository.get_workspace_state(QUARTERLY_REPORT_KEY):
         return 0
     designs = workspace_designs(repository)
-    if ('UK - NetCheck E2E BMP Report', 'NSA+SA') not in designs.values():
+    if ('E2E - NetCheck BMP Report', 'NSA+SA') not in designs.values():
         return 0
     item = json.loads((ASSETS / 'bundle-report-template-favourites/netcheck-e2e-quarterly.json').read_text(encoding='utf-8'))
     exists = any(row['name'].casefold() == item['name'].casefold() for row in list_favourites(repository))

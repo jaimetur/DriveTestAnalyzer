@@ -3046,7 +3046,8 @@ def install_design_routes(core):
             # Its slide set is the one saved (the Designer saves it), whatever the viewer sends.
             raw_definition.update({key: copy.deepcopy(stored_definition.get(key, default))
                                    for key, default in (('slide_overrides', {}), ('own_slides', None))})
-            if quarterly_profile and raw_definition.get('template') == 'NetCheck E2E BMP Report':
+            from src.modules.ppt_designer.quarterly_pages import TEMPLATES
+            if quarterly_profile and raw_definition.get('template') in TEMPLATES:
                 # Resolve optional chapters for this job only. Leave the user's slide set untouched.
                 overrides = raw_definition['slide_overrides']
                 overrides['quarterly_profile'] = quarterly_profile
@@ -6225,7 +6226,7 @@ def install_design_routes(core):
 
     def quarterly_layout(entries, definition, task_repository, selected_by_kind):
         from src.modules.ppt_designer import quarterly_pages
-        if definition.template != quarterly_pages.TEMPLATE or definition.scope != 'single':
+        if definition.template not in quarterly_pages.TEMPLATES or definition.scope != 'single':
             return entries
         fields = {quarterly_pages.breakdown(row) for row in entries} - {''}
         profile = definition.slide_overrides.get('quarterly_profile')

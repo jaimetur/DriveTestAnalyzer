@@ -1210,8 +1210,9 @@ def match_designs(items: list[dict[str, Any]], designs: dict[str, tuple[str, str
                      key=lambda item: (not item.get('nr_mode'), not item['enabled']))
     for item in pending:
         label = str(item.get('label') or '').casefold()
-        if label == 'netcheck e2e quarterly' and label not in by_name:
-            label = 'uk - netcheck e2e bmp report'
+        aliases = ('e2e - netcheck bmp report', 'uk - netcheck e2e bmp report', 'netcheck e2e quarterly')
+        if label in aliases and label not in by_name:
+            label = next((name for name in aliases if name in by_name), label)
         candidates = [key for key in by_name.get(label, []) if key not in used]
         mode = item.get('nr_mode') or nr_mode
         chosen = next((key for key in candidates if designs[key][1] == mode), None)
@@ -1951,7 +1952,8 @@ class SectionGenerator:
                 definition.update(parameter_values=parameter_values, slide_comments={}, slide_comment_meta={})
             profile = section['options'].get('quarterly')
             extra = {}
-            if profile and design.get('template') == 'NetCheck E2E BMP Report':
+            from src.modules.ppt_designer.quarterly_pages import TEMPLATES
+            if profile and design.get('template') in TEMPLATES:
                 filters.update(G_Level_1=['Drive'], G_Level_2=['City'])
                 definition['custom_fields'] = list(dict.fromkeys([*definition.get('custom_fields', []), 'G_Level_1', 'G_Level_2']))
                 definition['nr_mode'] = 'NSA' if profile == 'qbm2' else NSA_VS_SA
@@ -2813,6 +2815,7 @@ def _repeated_section(definition: dict[str, Any], section: dict[str, Any], title
 
 def quarterly_areas(definition, section, repository, designs):
     """Expand only the quarterly Design at generation, keeping saved area assignments and other Designs intact."""
+    from src.modules.ppt_designer.quarterly_pages import TEMPLATES
     cities = list(definition['filters']['cities'])
     if definition['filters']['main_cities']:
         cities.extend(repository.list_main_cities())
@@ -2820,11 +2823,14 @@ def quarterly_areas(definition, section, repository, designs):
     areas = list(definition['areas'])
     items = []
     for item in section['items']:
-        if item.get('areas') or designs.get(item['key'], {}).get('template') != 'NetCheck E2E BMP Report':
+        design = designs.get(item['key'], {})
+        if design.get('template') in TEMPLATES:
+            item = {**item, 'label': design.get('name') or item.get('label')}
+        if item.get('areas') or design.get('template') not in TEMPLATES:
             items.append(item)
             continue
         if not cities:
-            raise BundleReportTemplateError('Choose cities or configure Main Cities for NetCheck E2E BMP Report.')
+            raise BundleReportTemplateError('Choose cities or configure Main Cities for E2E - NetCheck BMP Report.')
         names = []
         for city in cities:
             name = city
