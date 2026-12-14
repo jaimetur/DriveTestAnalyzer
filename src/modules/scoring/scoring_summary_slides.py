@@ -590,9 +590,11 @@ def add_core_node_slides(presentation, section: dict[str, Any] | None, environme
                          max_detail: int = 3) -> None:
     """The GAP by core node (see scoring_core_nodes): for the latest campaign of each source and operator, its nodes from
     the worst GAP to the reference with their flags, and where each flagged node loses points (KPIs and signalling)."""
+    from src.modules.scoring.scoring_core_nodes import KPIS_LISTED
+
     latest: dict[tuple[str, str], dict[str, Any]] = {}
     for item in (section or {}).get('items') or []:
-        if operators(item['operator']):
+        if operators(item['operator']) and item.get('environments'):
             latest[(item['source'], item['operator'])] = item
     for (source, operator), item in sorted(latest.items(), key=lambda entry: list(CORE_NODE_LABELS).index(entry[0][0])
                                            if entry[0][0] in CORE_NODE_LABELS else 9):
@@ -606,6 +608,9 @@ def add_core_node_slides(presentation, section: dict[str, Any] | None, environme
         summary = (f"PCG {coverage['percent']:.1f}% ({coverage['identified']:,}/{view['tests']:,})"
                    f" · Not identified {coverage['unidentified']:,} · Not applicable {coverage['not_applicable']:,}"
                    if coverage else '')
+        if 'node_tests' in item:
+            shown = sum(row['node'] != 'Not identified' for row in rows)
+            summary = f"{shown}/{len(item['node_tests'])} nodes · min {item['min_tests']} tests" + (f" · {summary}" if summary else '')
         slide = new_slide(presentation, f'GAP by core node — {label} of {operator} vs {reference}',
                           ' · '.join(part for part in (subtitle, item['campaign'], summary) if part))
         headers = ['Node', 'Tests', 'Share of tests', 'Own scoring', f'GAP to {reference} (pts)', f'Against {operator} (pts)',
@@ -648,7 +653,7 @@ def add_core_node_slides(presentation, section: dict[str, Any] | None, environme
         for row in flagged[:max_detail]:
             slide = new_slide(presentation, f"Where {row['node']} loses points — {label} of {operator}",
                               ' · '.join(part for part in (subtitle, item['campaign']) if part))
-            kpis = row.get('kpis') or []
+            kpis = (row.get('kpis') or [])[:KPIS_LISTED]
             # Then all the KPIs the node measured: the figures of the node (ticket #244).
             total = [f"All its {row['kpis_measured']} KPIs", '',
                      *('—' if row.get(key) is None else f"{row[key]:.1f}%" for key in ('score', 'operator_score', 'reference_score')),

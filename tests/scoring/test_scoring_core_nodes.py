@@ -56,7 +56,10 @@ def test_each_node_is_scored_apart_against_the_reference_and_a_problem_is_flagge
     assert any(flag.startswith('Score ') and ' pp below ' in flag for flag in worst['flags'])
     # Scored on the KPIs it measured (those listed are the furthest below the operator among them): its score and points
     # lost are those of its KPIs, none lost for a KPI without a sample.
-    assert worst['kpis_measured'] >= len(worst['kpis']) == core_nodes.KPIS_LISTED
+    assert worst['kpis_measured'] == len(worst['kpis']) > core_nodes.KPIS_LISTED
+    assert set(pcg['node_tests']) == set(NODES)
+    assert sum(kpi['gap_operator'] for kpi in worst['kpis'] if kpi['gap_operator'] is not None) == pytest.approx(
+        worst['gap_operator'], abs=.01 * len(worst['kpis']))
     assert worst['score'] == pytest.approx(100 * worst['points'] / worst['max_points'], abs=.01)
     assert sum(kpi['lost'] for kpi in worst['kpis']) <= worst['lost'] + .05
     assert worst['kpis'][0]['flagged'] and worst['kpis'][0]['score'] < worst['kpis'][0]['operator_score']
@@ -117,6 +120,7 @@ def test_a_saved_scoring_of_cdrs_with_nodes_has_its_gap_by_core_node(client, tmp
     assert section['reference'] == 'EE' and {item['source'] for item in section['items']} >= {'PCG', 'AMF'}
     assert section['items'][0]['environments']['Combined']['nodes'][0]['node'] in {'cPCGGL01', 'cPCCGL01-MM'}
     view = next(item for item in section['items'] if item['source'] == 'PCG')['environments']['Combined']
+    assert len(view['nodes'][0]['kpis']) == view['nodes'][0]['kpis_measured']
     assert view['coverage']['not_applicable'] > 0
     assert view['coverage']['identified'] == view['tests']
     assert view['coverage']['unidentified'] == 0
@@ -128,6 +132,8 @@ def test_a_saved_scoring_of_cdrs_with_nodes_has_its_gap_by_core_node(client, tmp
     from tests.support.scoring_fixtures import export_panels_only
     job = {**saved_scorings.get_saved_scoring(repository, saved['id']), '_export_panels': export_panels_only('core_nodes.nodes')}
     deck = Presentation(BytesIO(export_scoring_powerpoint(job, result['result'], TEMPLATE, environments=['Combined'])))
+    tables = [shape.table for slide in deck.slides for shape in slide.shapes if shape.name == 'Scoring Core Node KPIs']
+    assert tables and all(len(table.rows) <= core_nodes.KPIS_LISTED + 2 for table in tables)
     titles = [slide.shapes.title.text_frame.text.replace('\n', ' ') for slide in deck.slides if slide.shapes.title is not None]
     assert any(title.startswith('GAP by core node — PCG / User Plane of ') and ' vs EE' in title for title in titles)
     assert any(title.startswith('Where cPCGGL01 loses points — PCG / User Plane of ') for title in titles)
@@ -235,7 +241,10 @@ def test_the_settings_of_the_gap_by_core_node_step():
     calculate = scoring_engine.calculate_scoring
     only_pcg = core_nodes.build(frames, calculate, kwargs, 'EE', settings={**defaults, 'sources': ['PCG']})
     assert only_pcg and {item['source'] for item in only_pcg['items']} == {'PCG'}
-    assert core_nodes.build(frames, calculate, kwargs, 'EE', settings={**defaults, 'min_tests': 100000}) is None
+    excluded = core_nodes.build(frames, calculate, kwargs, 'EE', settings={**defaults, 'min_tests': 100000})
+    for item in excluded['items']:
+        assert not item['environments'] and item['min_tests'] == 100000
+        assert item['node_tests'] and max(item['node_tests'].values()) < item['min_tests']
     # The defaults give what the step gave before it had settings.
     assert json.dumps(core_nodes.build(frames, calculate, kwargs, 'EE', settings=defaults), sort_keys=True, default=str) \
         == json.dumps(core_nodes.build(frames, calculate, kwargs, 'EE'), sort_keys=True, default=str)

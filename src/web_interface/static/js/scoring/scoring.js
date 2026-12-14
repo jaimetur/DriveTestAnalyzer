@@ -10304,6 +10304,37 @@
     draw();
   }
 
+  function nodeVisibility(card, item, view) {
+    if (!item?.node_tests) return;
+    const counts = Object.entries(item.node_tests);
+    const shown = new Set((view?.nodes || []).map(row => row.node).filter(name => name !== 'Not identified'));
+    const small = counts.filter(([, count]) => count < item.min_tests);
+    const unavailable = counts.filter(([name, count]) => count >= item.min_tests && !shown.has(name));
+    card.append(insightParagraph('scoring-insight-note',
+      insightStrong(`Showing ${shown.size} of ${counts.length} identified nodes`),
+      ` in this campaign · Minimum: ${insightNumber(item.min_tests)} tests per node · Below minimum: ${small.length}`));
+    for (const [label, entries] of [['Below the campaign minimum', small], ['No score in this environment', unavailable]]) {
+      if (!entries.length) continue;
+      const details = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.textContent = `${label} (${entries.length})`;
+      details.append(summary, insightParagraph('scoring-insight-note',
+        entries.map(([name, count]) => `${name} (${insightNumber(count)} campaign tests)`).join(' · ')));
+      card.append(details);
+    }
+  }
+
+  function nodeKpiRows(kpis, limit, order) {
+    // The top ten are always the largest shortfalls in percentage points against the operator.
+    const rows = limit === 'all' ? [...kpis] : kpis.slice(0, 10);
+    if (order === 'worst') return rows;
+    const direction = ['lost', 'samples'].includes(order) ? -1 : 1;
+    return rows.sort((a, b) => {
+      if (a[order] == null || b[order] == null) return Number(a[order] == null) - Number(b[order] == null);
+      return direction * (a[order] - b[order]);
+    });
+  }
+
   function renderCoreNodes(pane, payload, environment, refreshed = false) {
     const section = payload?.core_nodes;
     const items = Array.isArray(section?.items) ? section.items : [];
@@ -10336,8 +10367,9 @@
     card.append(stateHolder, insightControls(sourceSelect.wrapper, operatorSelect?.wrapper, campaignSelect.wrapper, sortSelect.wrapper));
     if (!refreshed) coreNodesState(pane, stateHolder, environment, section);
     const view = item?.environments?.[environmentKey];
+    nodeVisibility(card, item, view);
     if (!item || !view) {
-      card.append(insightParagraph('scoring-insight-note', 'No test of this campaign and environment has a node of the core network.'));
+      card.append(insightParagraph('scoring-insight-note', 'No node meets the minimum and has a measurable KPI in this environment.'));
       return;
     }
     const reference = item.reference_is_operator ? `${item.operator} as a whole` : item.reference;
@@ -10410,17 +10442,46 @@
       // node, those of its heading (each node is scored on the KPIs it measured, ticket #244).
       const gapCell = value => (value === null || value === undefined ? '—'
         : {text: signedPoints(value), className: `scoring-insight-number ${toneClass(value)}`});
-      const kpiRows = (row.kpis || []).map(kpi => [{text: kpi.kpi, kpiType: null}, insightNumber(kpi.samples), percent(kpi.score),
-        percent(kpi.operator_score), percent(kpi.reference_score), insightNumber(kpi.lost, 1), gapCell(kpi.gap)]);
-      const kpiClasses = (row.kpis || []).map(kpi => (kpi.flagged ? 'is-flagged' : ''));
-      if (row.kpis_measured) {
-        kpiRows.push([`All its ${row.kpis_measured} KPIs`, '', percent(row.score), percent(row.operator_score),
-          percent(row.reference_score), insightNumber(row.lost, 1), gapCell(row.gap)]);
-        kpiClasses.push('is-total');
+      const kpis = row.kpis || [];
+      const controls = document.createElement('div');
+      controls.className = 'scoring-loss-controls';
+      const tableHolder = document.createElement('div');
+      function choice(label, options) {
+        const wrapper = document.createElement('label');
+        wrapper.className = 'scoring-environment-filter scoring-insight-select';
+        const select = document.createElement('select');
+        for (const [key, text] of options) select.add(new Option(text, key));
+        select.addEventListener('change', drawKpis);
+        wrapper.append(label, select);
+        controls.append(wrapper);
+        return select;
       }
-      const kpiTable = insightTable(['KPI', 'Samples', 'Own scoring', item.operator, reference, 'Points lost', 'GAP (pts)'],
-        kpiRows, {className: 'scoring-core-nodes-kpis', rowClasses: kpiClasses});
-      const parts = [kpiTable];
+      const limit = choice('Show', [['top', 'Top 10 worst KPIs'], ['all', `All KPIs (${kpis.length})`]]);
+      limit.disabled = kpis.length <= 10;
+      if (limit.disabled) limit.value = 'all';
+      const orderOptions = [['worst', `Worst vs ${item.operator} (pp)`], ['gap', `GAP to ${reference} (pts)`]];
+      if (!item.reference_is_operator) orderOptions.push(['gap_operator', `GAP to ${item.operator} (pts)`]);
+      const sort = choice('Order by', [...orderOptions, ['lost', 'Points lost'], ['samples', 'Samples']]);
+      function drawKpis() {
+        const selected = nodeKpiRows(kpis, limit.value, sort.value);
+        const headers = ['KPI', 'Samples', 'Own scoring', item.operator, reference, 'Points lost', `GAP to ${reference} (pts)`];
+        const values = selected.map(kpi => [{text: kpi.kpi, kpiType: null}, insightNumber(kpi.samples), percent(kpi.score),
+          percent(kpi.operator_score), percent(kpi.reference_score), insightNumber(kpi.lost, 1), gapCell(kpi.gap)]);
+        const classes = selected.map(kpi => kpi.flagged ? 'is-flagged' : '');
+        if (row.kpis_measured) {
+          values.push([`All its ${row.kpis_measured} KPIs`, '', percent(row.score), percent(row.operator_score),
+            percent(row.reference_score), insightNumber(row.lost, 1), gapCell(row.gap)]);
+          classes.push('is-total');
+        }
+        if (!item.reference_is_operator && kpis.some(kpi => 'gap_operator' in kpi)) {
+          headers.push(`GAP to ${item.operator} (pts)`);
+          values.forEach((cells, index) => cells.push(gapCell((selected[index] || row).gap_operator)));
+        }
+        tableHolder.replaceChildren(insightTable(headers, values, {className: 'scoring-core-nodes-kpis', rowClasses: classes}));
+      }
+      if (kpis.length === row.kpis_measured) box.append(controls);
+      drawKpis();
+      const parts = [tableHolder];
       if (row.signalling?.length) {
         parts.push(insightTable(['Signalling of its tests', 'Failed', 'Events', 'Rate', 'Other nodes'],
           row.signalling.map(entry => [entry.label, insightNumber(entry.failed), insightNumber(entry.events), percent(entry.rate), percent(entry.others)]),
