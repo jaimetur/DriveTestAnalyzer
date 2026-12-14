@@ -189,7 +189,7 @@ The PowerPoint and Word exports of [Scoring & GAP Analysis](scoring-gap-analysis
 The **Schedule** step gives the report its schedule; a report has at most one, saved with it.
 
 - **Generate on its own:** off, the report is paused: it keeps its schedule but is only generated with **Generate**, and its card says *Paused*.
-- **Recurrence** and **Time**, in the application timezone of [Application Config](app-config.md#runtime-settings) (shown below them): **Only with Generate**; **Once**, on a date and time in the future; **Daily**; **Weekly**, on the chosen weekdays (buttons, at least one); **Monthly**, on the chosen day (the last day in shorter months).
+- **Recurrence** and **Time**, in the application timezone of [Application Config](app-config.md#runtime-settings) (shown below them): **Only with Generate**; **Once**, on a date and time in the future; **Daily**; **Weekly**, on the chosen weekdays (buttons, at least one); **Monthly** or **Quarterly** (January, April, July and October), on the chosen day (the last day in shorter months).
 - **Formats:** **PowerPoint** and/or **Word** (both by default), the files of each generation, by hand or on the schedule, and of each email.
 - **Email it** with its **Recipients**, separated by commas, semicolons, spaces or new lines (at least one while it is on); see [Email delivery](#email-delivery). **Add users** lists the active users with an email address, filtered by name, user or email: checking one adds its address at once and unchecking takes it out; **Select all** and **None** act on the users listed; those who could not open the links (without Reporting in their Modules Profile or access to the workspace) say *Cannot open the links*.
 

@@ -28,7 +28,8 @@ DIMENSIONS = {
     'G_Level_1': 'Environment (G Level 1)', 'G_Level_2': 'Area type (G Level 2)',
     'G_Level_3': 'Area class (G Level 3)', 'G_Level_4': 'Location (G Level 4)',
     'Cluster': 'Cluster', 'Map_Area': 'Map area', 'Test_Name': 'Test', 'Type_of_Test': 'Test type', 'Direction': 'Direction',
-    'Thread_Info': 'Threads', 'Test_Result': 'Result', 'RAT': 'RAT', 'Vendor': 'RAN vendor',
+    'Thread_Info': 'Threads', 'Test_Result': 'Result / Qualification', 'RAT': 'RAT', 'Vendor': 'RAN vendor',
+    'LTE_Carriers': 'LTE carriers', 'NR_Carriers': 'NR carriers',
     'Serving_Network': 'Serving network', 'Serving_Host_Network': 'Host network',
     'Serving_eMOCN_Scenario': 'MOCN', 'TMA_PCG_ME': 'PCG', 'TMA_SMF_PGW_IP': 'PGW IP',
     'TMA_AMF_Node': 'AMF / MME', 'TMA_SMF_Node': 'SMF', 'TMA_SMF_APN': 'APN', 'Core_Route': 'Core route',
@@ -135,6 +136,8 @@ class Selection(BaseModel):
     population: str = 'All'
     start: date | None = None
     end: date | None = None
+    handovers: int | None = Field(None, ge=0)
+    sample_chart: int | None = Field(None, ge=0)
     sinr: float | None = Field(None, allow_inf_nan=False)
     order: Literal['source', 'slow', 'fast', 'long', 'recent'] = 'source'
     page: int = Field(0, ge=0)
@@ -211,6 +214,8 @@ def load(repository, selection, options=False, campaign_choices=()):
         data[key] = pd.to_numeric(data[key], errors='coerce').replace([np.inf, -np.inf], np.nan)
     for d in ('DL', 'UL'):
         data[f'TMA_{d}_Segment_Ratio'] = segment_ratio(data, d)
+    if s.handovers is not None:
+        data = data.loc[data.TMA_AMF_Handovers >= s.handovers]
     coverage = {key: int(data[key].notna().sum()) for key in KPI}
     masks = {origin: data[metrics(origin)].notna().any(axis=1) for origin in SOURCES}
     masks['TMA'] |= available(data.TMA_PCG_ME) | available(data.TMA_AMF_Node) | available(data.TMA_SMF_Node)
@@ -257,7 +262,7 @@ def designer_value(frame, field):
 def segment_ratio(frame, direction):
     total = pd.to_numeric(frame[f'TMA_PCG_{direction}_TCP_Segments'], errors='coerce')
     retransmitted = pd.to_numeric(frame[f'TMA_PCG_RTX_{direction}_TCP_Segments'], errors='coerce')
-    return 100 * retransmitted / total.where(total > 0)
+    return (100 * retransmitted / total.where(total > 0)).replace([np.inf, -np.inf], np.nan)
 
 
 def rows(data):
@@ -282,6 +287,56 @@ def scale_cdf(chart, limit):
         if line['sampled']:
             points = [points[i] for i in np.linspace(0, len(points) - 1, limit, dtype=int)]
         line['points'] = points
+
+
+def catalogue(data):
+    result = []
+    for key, name in KPI.items():
+        direction = 'Higher' if any(word in key for word in ('Throughput', 'Data_Rate', 'SINR', 'RSRP', 'Success', 'Availability')) else (
+            'Context' if any(word in key for word in ('Flight_Size', 'Window', 'Handovers', 'Creations')) else 'Lower')
+        formula = key
+        if key in ('TMA_DL_Segment_Ratio', 'TMA_UL_Segment_Ratio'):
+            side = key.split('_')[1]
+            formula = f'100 × TMA_PCG_RTX_{side}_TCP_Segments / TMA_PCG_{side}_TCP_Segments (total > 0)'
+        result.append([name, source(key), direction, formula, int(data[key].count())])
+    return result
+
+
+def gateway_summary(data, selected):
+    """Compare identified gateways only. Keep the operator and test separate in every stratum."""
+    keys = ['Operator', 'Test_Name', 'TMA_PCG_ME']
+    frame = data.loc[available(data.Operator) & available(data.TMA_PCG_ME)].copy(deep=False)
+    if selected:
+        frame = frame.loc[frame.Operator.isin(frame.loc[frame.TMA_PCG_ME.isin(selected), 'Operator'])].copy()
+    if frame.empty:
+        return {}
+    signal = frame.NR_PCell_SINR_Avg
+    frame['strong'] = frame[RATE].where(signal > 20)
+    frame['rtt'] = frame.TMA_PCG_TCP_IRTT_User.where(signal > 20)
+    frame['band'] = np.floor(signal / 5) * 5
+
+    def summary(block, fields):
+        grouped = block.groupby(fields, observed=True, dropna=False)
+        stats = grouped.agg(tests=(RATE, 'size'), rates=(RATE, 'count'), mbps=(RATE, 'median'),
+                            good=('strong', 'count'), good_mbps=('strong', 'median'),
+                            delays=('rtt', 'count'), good_rtt=('rtt', 'median')).reset_index()
+        return json.loads(stats.round(3).to_json(orient='values'))
+
+    result = {'gateways': summary(frame, keys), 'cities': summary(frame, [*keys, 'city'])}
+    if selected:
+        frame['cohort'] = np.where(frame.TMA_PCG_ME.isin(selected), 'Selected', 'Other PCGs')
+        result['peers'] = summary(frame, [*keys[:2], 'cohort'])
+    else:
+        frame['cohort'] = frame.TMA_PCG_ME
+    strata = [*keys[:2], 'Campaign', 'city', 'RAT', 'NR Mode', 'band', 'LTE_Carriers', 'NR_Carriers']
+    matched = frame.dropna(subset=['band', RATE, 'city', 'RAT', 'Campaign', 'NR Mode'])
+    matched = matched.loc[available(matched.city) & available(matched.RAT)]
+    if matched.empty:
+        result['matched'] = []
+        return result
+    comparable = matched.groupby(strata, observed=True, dropna=False).cohort.transform('nunique') > 1
+    result['matched'] = summary(matched.loc[comparable], [*strata, 'cohort'])
+    return result
 
 
 def dashboard(data, s, counts, coverage, campaign_order=None):
@@ -329,9 +384,12 @@ def dashboard(data, s, counts, coverage, campaign_order=None):
             series = {'label': str(label) if pd.notna(label) and str(label) else 'Unmatched', 'n': len(values)}
             if len(keys) == 1:
                 series['operator'], series['campaign'] = identities[label]
+                series['period'] = (campaign_order or {}).get(series['campaign'], -1)
                 x = values.iloc[:, 0]
                 if item['kind'] == 'cdf':
                     series['_values'] = x.sort_values().tolist()
+                if keys[0] == 'NR_PCell_SINR_Avg':
+                    series['above20'] = round(float((x > 20).mean()) * 100, 2)
                 series['percentiles'] = x.quantile(np.array(PERCENTILES) / 100).round(5).tolist()
             else:
                 series['operator'] = str(operator)
@@ -354,7 +412,10 @@ def dashboard(data, s, counts, coverage, campaign_order=None):
                 for rank, line in enumerate(lines):
                     line['width'] = 1 if rank and len(lines) == 2 else max(1, 4 - rank)
     tma_count = int(data[metrics('TMA')].notna().any(axis=1).sum()) if s.view == 'Core Network' else None
-    return dict(charts=charts, split=s.split, count=len(data), tma_count=tma_count, counts=counts, coverage=coverage, page=s.page,
+    owners = {key: view for view, items in VIEWS.items() for key in items if isinstance(key, str)
+              and chart_kind(view, [key]) == 'cdf'}
+    return dict(reference={key: owners.get(key) for key in OVERVIEW}, catalogue=catalogue(data) if s.view != 'Test Explorer' else [],
+                operators=int(data.Operator.nunique()), charts=charts, split=s.split, count=len(data), tma_count=tma_count, counts=counts, coverage=coverage, page=s.page,
                 rows=rows(data.iloc[s.page * 50:s.page * 50 + 50]) if s.view == 'Test Explorer' else [])
 
 
@@ -391,6 +452,8 @@ def design(data, s, coverage, sections=None):
     clauses = []
     if s.sinr is not None:
         clauses.append(f'NR_PCell_SINR_Avg >= {s.sinr}')
+    if s.handovers is not None:
+        clauses.append(f'TMA_AMF_Handovers >= {s.handovers}')
     if s.population == 'Common':
         required = sorted({k for chart in VIEWS[s.view] for k in axes(chart) if coverage[k]})
         clauses.extend(f'{key} != (blank)' for key in required)
@@ -547,7 +610,7 @@ def install(core, dependency):
 
     @core.app.post('/api/e2e-analysis/performance/{action}')
     def performance(action: str, selection: Selection, user=Depends(dependency)):
-        if action not in ('view', 'csv', 'preview', 'export', 'detail', 'chart', 'expand', 'series'):
+        if action not in ('view', 'csv', 'preview', 'export', 'detail', 'samples', 'chart', 'expand', 'series'):
             raise HTTPException(404, 'Unknown dashboard action.')
         repository = bound()
         repository.try_add_log(user.username, 'e2e_' + action, selection.model_dump_json())
@@ -570,7 +633,22 @@ def install(core, dependency):
         selection = selection.model_copy(update={'filters': filters})
         def calculate():
             data, counts, coverage = load(repository, selection, campaign_choices=campaigns)
-            return respond(data, counts, coverage, selection)
+            if action == 'samples' or selection.sample_chart is not None:
+                index = selection.sample_chart
+                if action not in ('samples', 'detail', 'csv') or index is None or index >= len(VIEWS[selection.view]):
+                    raise HTTPException(422, 'Invalid sample chart.')
+                data = data.dropna(subset=axes(VIEWS[selection.view][index]))
+                if action == 'samples':
+                    start = 50 * selection.page
+                    return dict(count=len(data), rows=rows(mapped_fields(repository, data.iloc[start:start + 50])))
+            result = respond(data, counts, coverage, selection)
+            if action == 'view' and selection.view in ('Core Network', 'Radio & Core Correlation'):
+                selected = selection.filters.get('TMA_PCG_ME', [])
+                if selected and len(data):
+                    peers = selection.model_copy(update={'filters': {**selection.filters, 'TMA_PCG_ME': []}})
+                    data, _, _ = load(repository, peers, campaign_choices=campaigns)
+                result['pcg'] = gateway_summary(mapped_fields(repository, data), selected)
+            return result
 
         def respond(data, counts, coverage, selection):
             if selection.view == 'Core Network' and selection.split == 'TMA_PCG_ME' and not available(data.TMA_PCG_ME).any():

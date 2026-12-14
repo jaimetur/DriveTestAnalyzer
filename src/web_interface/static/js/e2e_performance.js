@@ -53,7 +53,7 @@
     return {filters:Object.fromEntries([...filters].map(([key, select]) =>
       [key, Array.from(select.selectedOptions, opt => opt.value)])),
       view:$('view').value, by_operator:$('pair').value === 'pair', split:$('split').value, population:$('population').value,
-      start:$('start').value || null, end:$('end').value || null, sinr:$('sinr').value || null,
+      start:$('start').value || null, end:$('end').value || null, sinr:$('sinr').value || null, handovers:$('handovers').value || null,
       search:$('view').value === 'Test Explorer' ? $('search').value.trim() : '', order:$('order').value, page:0};
   }
   function detail(row) {
@@ -126,6 +126,144 @@
   // The Designer rank determines emphasis, independent of the SVG viewport size.
   const curveWidth = series => [1.8, 1, 1.35, 1.7, 2.2][series.width || 0];
 
+  function sampleControl(parent, chart) {
+    add(parent,'button','View samples','secondary ep-samples').onclick = async () => {
+      const query = {...applied, sample_chart:chart.index};
+      const dialog = $('detail'), panel = $('test');
+      dialog.showModal();
+      async function page(index) {
+        panel.replaceChildren();
+        add(panel,'p','Loading chart samples…');
+        try {
+          const result = await api('samples',{...query,page:index});
+          if (!dialog.open) return;
+          panel.replaceChildren();
+          add(panel,'h3',fmt(result.count)+' valid tests · page '+(index+1));
+          const prev = add(panel,'button','Previous','secondary');
+          prev.disabled = !index;
+          prev.onclick = () => page(index-1);
+          const next = add(panel,'button','Next','secondary');
+          next.disabled = (index+1)*50 >= result.count;
+          next.onclick = () => page(index+1);
+          add(panel,'button','Download all valid tests').onclick = () => api('csv',query)
+            .then(blob => download(blob,chart.keys.join('-')+'.csv')).catch(e => add(panel,'p',e.message));
+          const keys = [...new Set(['Operator','Campaign',query.split,'city','JOIN_ID',...chart.keys])];
+          table(panel,[...keys.map(k => config.labels[k] || config.dimensions[k] || k),'Test'],result.rows.map((row,i) => {
+            const open = document.createElement('button');
+            open.textContent = 'Inspect';
+            open.onclick = () => api('detail',{...query,page:index*50+i}).then(detail).catch(e => add(panel,'p',e.message));
+            return [...keys.map(k => row[k]),open];
+          }));
+        } catch(e) { panel.textContent = e.message; }
+      }
+      await page(0);
+    };
+  }
+
+  function analysis(parent,result,next,charts) {
+    const section = title => {
+      const node = add(parent,'details');
+      add(node,'summary',title);
+      return node;
+    };
+    const catalogue = section('KPI catalogue · '+fmt(result.operators)+' operators');
+    add(catalogue,'p','Valid tests have finite measurements for the selected KPI. Scatter plots require both values. Units follow the source unless stated. Higher and lower indicate the preferred direction.','form-note');
+    table(catalogue,['Metric','Source','Preferred','Field or formula','Valid tests'],result.catalogue || []);
+    if (next.view === 'E2E Overview') {
+      const ref = section('Quarterly overview · distributions and sample quality');
+      ref.open = true;
+      table(ref,['Metric','Valid tests','Missing','Distribution'],Object.entries(result.reference || {}).map(([key,owner]) => {
+        const n = result.catalogue.find(row => row[0] === config.labels[key])?.[4] || 0;
+        const open = document.createElement('button');
+        open.textContent = n ? owner : 'Unavailable';
+        open.disabled = !n || !owner;
+        open.onclick = () => choose(owner,{...next,page:0,focus:key});
+        return [config.labels[key],n,result.count-n,open];
+      }));
+    }
+    const notes = [];
+    for (const chart of charts) {
+      const field = chart.keys[0], lines = chart.series;
+      if (chart.kind === 'scatter') {
+        const ranked = lines.filter(l => l.rho != null).sort((a,b) => Math.abs(b.rho)-Math.abs(a.rho));
+        const top = ranked[0];
+        if (top) notes.push([...chart.keys.map(k => config.labels[k]).reverse()].join(' vs ')+' · '+top.label+' · Spearman ρ '+top.rho+' · n='+fmt(top.n)+(top.n < 30 ? ' · small sample' : ''));
+        continue;
+      }
+      for (const l of lines) if (l.above20 != null) notes.push(l.label+' · NR SINR > 20 dB in '+l.above20+'% of '+fmt(l.n)+' tests');
+      if (!['Operator','Campaign','TMA_PCG_ME'].includes(next.split)) continue;
+      const families = new Map();
+      for (const l of lines) {
+        const group = next.by_operator ? l.operator : '';
+        if (!families.has(group)) families.set(group,[]);
+        families.get(group).push(l);
+      }
+      for (const family of families.values()) {
+        if (family.length < 2) continue;
+        const trend = next.split === 'Campaign';
+        if (trend && family.some(l => l.period < 0)) continue;
+        family.sort((a,b) => trend ? b.period-a.period : b.percentiles[3]-a.percentiles[3]);
+        const a = family[0], b = trend ? family[1] : family.at(-1);
+        const delta = [1,3,5].map(i => {
+          const value = a.percentiles[i]-b.percentiles[i];
+          return ['P10','P50','P90'][(i-1)/2]+' '+(value>0?'+':'')+fmt(value);
+        });
+        const preference = result.catalogue?.find(row => row[0] === config.labels[field])?.[2];
+        const losses = [0,1,3,5,6].map(i => ({p:[5,10,25,50,75,90,95][i],
+          loss:(a.percentiles[i]-b.percentiles[i])*(preference === 'Higher' ? -1 : 1)}));
+        const worst = losses.sort((x,y) => y.loss-x.loss)[0];
+        const flag = trend && preference && preference !== 'Context' && worst.loss > 0
+          ? ' · largest adverse change at P'+worst.p+' ('+fmt(worst.loss)+')' : '';
+        notes.push(config.labels[field]+' · '+a.label+' (n='+fmt(a.n)+') minus '+b.label+' (n='+fmt(b.n)+') · '+delta.join(' / ')+flag+(Math.min(a.n,b.n)<30?' · small sample':''));
+      }
+    }
+    if (notes.length) {
+      const list = section('Measured differences and correlations');
+      add(list,'p','Latest versus previous campaign, or highest versus lowest median. Correlations show the strongest absolute value per pair. Associations do not establish causes.','form-note');
+      for (const note of notes) add(list,'p',note);
+    }
+    const stats = ['Tests','With rate','P50 Mbps','SINR > 20','P50 Mbps > 20 dB','With RTT > 20 dB SINR','P50 TCP user RTT (ms) > 20 dB SINR'];
+    for (const [key,title,fields] of [
+      ['peers','Selected PCGs vs other PCGs of the same operator',['Group']],
+      ['gateways','Performance by PCG',['PCG']],
+      ['cities','Geographic distribution by PCG',['PCG','City']],
+      ['matched','Comparable radio conditions · NR SINR in 5 dB bands',['Campaign','City','RAT','Mode','Band start (dB)','LTE carriers','NR carriers','Group']]
+    ]) {
+      const rows = result.pcg?.[key];
+      if (!rows) continue;
+      const box = section(title);
+      box.open = key === 'peers';
+      if (!rows.length) { add(box,'p','No comparable groups with these measurements.'); continue; }
+      add(box,'p','Amber rows have fewer than 30 tests. Missing carrier counts are unknown. Strong signal uses NR PCell SINR above 20 dB.','form-note');
+      if (key === 'gateways') {
+        const sets = new Map();
+        for (const row of rows.filter(r => r[4] > 0)) {
+          const label = row.slice(0,2).join(' · ');
+          if (!sets.has(label)) sets.set(label,[]);
+          sets.get(label).push(row);
+        }
+        for (const [label,group] of sets) {
+          if (group.length < 2) continue;
+          const low = Math.min(...group.map(r => r[5]));
+          const names = group.filter(r => r[5] === low).map(r => r[2]+' (n='+fmt(r[4])+(r[4]<30?', small sample':'')+')');
+          add(box,'p',label+' · lowest median throughput '+fmt(low)+' Mbps · '+names.join(', '));
+        }
+      }
+      const area = add(box,'div');
+      let offset = 0;
+      const more = add(box,'button','Show more');
+      function drawRows() {
+        table(area,['Operator','Test',...fields,...stats],rows.slice(offset,offset+50));
+        for (const [i,row] of Array.from(area.lastChild.querySelectorAll('tbody tr')).entries())
+          row.classList.toggle('ep-warning',rows[offset+i].at(-7)<30);
+        offset += 50;
+        more.hidden = offset >= rows.length;
+      }
+      more.onclick = drawRows;
+      drawRows();
+    }
+  }
+
   function renderChart(chart, colors, sharedPoints = null, parent = $('charts')) {
     const scatter = chart.keys.length === 2;
     const label = [...chart.keys].reverse().map(k => config.labels[k]).join(' vs ');
@@ -134,6 +272,7 @@
       const group = add(parent,'article','','panel ep-scatter-group');
       const heading = add(group,'div','','ep-scatter-heading');
       add(heading,'h4',label);
+      sampleControl(group,chart);
       includeControl(heading,chart,'Include all groups in PPT');
       add(group,'p',sources+' · Scatter · '+chart.series.length+' groups','eyebrow');
       const grid = add(group,'div','','ep-scatter-grid');
@@ -146,6 +285,8 @@
     if (!sharedPoints) {
       includeControl(card, chart, 'Include in PPT');
       add(card, 'h4', label);
+      card.dataset.metric = chart.keys[0];
+      sampleControl(card,chart);
     }
     if (chart.kind === 'percentiles') {
       add(card,'p',sources+' · Campaign percentiles','eyebrow');
@@ -154,6 +295,9 @@
       return;
     }
     if (chart.kind === 'median') {
+      const info = add(card,'details','','ep-percentiles');
+      add(info,'summary','Percentiles');
+      table(info,['Series','P5','P10','P50','P90','P95'],chart.series.map(l => [l.label,...[0,1,3,5,6].map(i => l.percentiles[i])]));
       add(card,'p',sources+' · Median','eyebrow');
       const summary = add(card,'div','','ep-breakdown');
       const maximum = Math.max(...chart.series.map(s => Math.abs(s.percentiles[3]))) || 1;
@@ -386,7 +530,9 @@
     if (view === explorer && $('population').value === 'Common') $('population').value = 'All';
     $('population').querySelector('[value="Common"]').disabled = view === explorer;
     $('population').dispatchEvent(new Event('multiselect:options-updated'));
-    refresh({...selection(),page:saved?.page || 0});
+    refresh({...selection(),page:saved?.page || 0}).then(() => {
+      if (saved?.focus) Array.from($('charts').querySelectorAll('[data-metric]')).find(el => el.dataset.metric === saved.focus)?.scrollIntoView();
+    });
   }
   gallery.forEach(card => { card.onclick = () => choose(card.dataset.view); });
   $('explore').onclick = () => {
@@ -445,6 +591,7 @@
       return;
     }
     if (tests) return;
+    analysis(insight,result,next,charts);
     if (next.view === 'Core Network' && charts.length && !result.counts.PCG)
       add(insight,'p','No matched PCG in this selection. Showing available measurements by '+config.dimensions[next.split]+'. Gateway comparisons require TMA reports.','ep-note');
     if (!charts.length) {
@@ -804,13 +951,13 @@
         field.selectedIndex = -1;
         field.dispatchEvent(new Event('change', {bubbles:true}));
       }
-      for (const key of ['start','end','sinr','search']) $(key).value = '';
+      for (const key of ['start','end','sinr','handovers','search']) $(key).value = '';
       $('population').value = 'All';
       $('population').dispatchEvent(new Event('change'));
       refresh(selection());
     };
     if (saved) {
-      for (const key of ['start','end','sinr','search','order','population']) {
+      for (const key of ['start','end','sinr','handovers','search','order','population']) {
         $(key).value = saved[key] ?? '';
         if (key === 'population') $(key).dispatchEvent(new Event('change'));
       }

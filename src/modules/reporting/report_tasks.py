@@ -48,7 +48,7 @@ from src.modules.core import workspace_context
 REPORT_TASKS_TABLE = 'report_tasks'
 REPORT_TASK_RUNS_TABLE = 'report_task_runs'
 REPORT_FORMATS = ('powerpoint', 'word')
-SCHEDULE_MODES = ('manual', 'once', 'daily', 'weekly', 'monthly')
+SCHEDULE_MODES = ('manual', 'once', 'daily', 'weekly', 'monthly', 'quarterly')
 WEEKDAY_NAMES = ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday')
 # CDR Analysis artifacts: the global aggregation of the charts and the CDF comparison, one choice each.
 CDR_ANALYSIS_AGGREGATIONS = {
@@ -329,7 +329,7 @@ def normalize_schedule(raw: Any) -> dict[str, Any]:
         schedule['weekdays'] = sorted({int(day) for day in raw.get('weekdays') or [] if str(day).isdigit() and 0 <= int(day) <= 6})
         if not schedule['weekdays']:
             raise ValueError('Choose at least one weekday.')
-    if mode == 'monthly':
+    if mode in ('monthly', 'quarterly'):
         day = int(raw.get('day_of_month') or 1)
         if not 1 <= day <= 31:
             raise ValueError('The day of the month must be between 1 and 31.')
@@ -358,12 +358,12 @@ def next_run_after(schedule: dict[str, Any], after: datetime) -> datetime | None
             if day.weekday() in schedule.get('weekdays', []) and at(day) > after:
                 return at(day)
         return None
-    if mode == 'monthly':
+    if mode in ('monthly', 'quarterly'):
         year, month = after.year, after.month
         for _ in range(0, 13):
             day = min(int(schedule.get('day_of_month') or 1), calendar.monthrange(year, month)[1])
             candidate = at(date(year, month, day))
-            if candidate > after:
+            if candidate > after and (mode == 'monthly' or month in (1, 4, 7, 10)):
                 return candidate
             year, month = (year + 1, 1) if month == 12 else (year, month + 1)
     return None
@@ -387,8 +387,8 @@ def recurrence_label(schedule: dict[str, Any]) -> str:
     if mode == 'weekly':
         days = ', '.join(WEEKDAY_NAMES[day][:3] for day in schedule.get('weekdays', []))
         return f'Weekly · {days} · {at_time}'
-    if mode == 'monthly':
-        return f"Monthly · day {schedule.get('day_of_month')} · {at_time}"
+    if mode in ('monthly', 'quarterly'):
+        return f"{mode.title()} · day {schedule.get('day_of_month')} · {at_time}"
     return 'Manual only'
 
 

@@ -1027,7 +1027,7 @@
     const schedule = {mode, time: $('rp-time').value || '08:00'};
     if (mode === 'once') schedule.date = $('rp-date').value;
     if (mode === 'weekly') schedule.weekdays = [...$('rp-weekdays').querySelectorAll('input:checked')].map((box) => Number(box.value));
-    if (mode === 'monthly') schedule.day_of_month = Number($('rp-day').value) || 1;
+    if (mode === 'monthly' || mode === 'quarterly') schedule.day_of_month = Number($('rp-day').value) || 1;
     const formats = ['powerpoint', 'word'].filter((format) => $(`rp-format-${format}`).checked);
     return {enabled: $('rp-enabled').checked, schedule, formats: formats.length ? formats : ['powerpoint'],
       send_email: $('rp-send-email').checked, recipients: $('rp-recipients').value.split(/[,;\s]+/).map((value) => value.trim()).filter(Boolean)};

@@ -118,6 +118,14 @@ def test_performance_dashboard_and_reusable_report(client, tmp_path):
     view = client.post(url + 'view', json=selection).json()
     assert view['counts']['PCG'] == 1 and view['count'] == 2
     assert not view['rows']
+    assert view['operators'] == 1 and len(view['reference']) == 8
+    ratio = next(c['index'] for c in view['charts'] if c['keys'] == ['TMA_DL_Segment_Ratio'])
+    subset = dict(selection, sample_chart=ratio)
+    samples = client.post(url + 'samples', json=subset).json()
+    assert samples['count'] == 1 and samples['rows'][0]['JOIN_ID'] == 'J1'
+    assert client.post(url + 'detail', json=subset).json()['JOIN_ID'] == 'J1'
+    assert 'J2' not in client.post(url + 'csv', json=subset).text
+    assert client.post(url + 'samples', json=dict(selection, sample_chart=999)).status_code == 422
     radio = client.post(url + 'view', json=dict(selection, view='Radio & Core Correlation')).json()
     assert any(c['keys'] == ['NR_PCell_SINR_Avg', 'Mean_Data_Rate'] and c['series'] for c in radio['charts'])
     assert any(c['keys'] == ['TMA_DL_Segment_Ratio'] and c['series'] for c in view['charts'])
@@ -222,10 +230,13 @@ def test_dashboard_design_exports_a_powerpoint_in_the_job_queue(client):
     with ZipFile(BytesIO(client.get(path + '?download=true').content)) as ppt:
         assert b'London' in ppt.read('ppt/slides/slide2.xml')
 
+    from src.modules.e2e_analysis.performance import VIEWS
     multi = dict(selection, report='Current Dashboard', view='CDR Performance',
-                 dashboards=['CDR Performance', 'Core Network'])
+                 dashboards=[view for view, charts in VIEWS.items() if charts])
     planned = client.post('/api/e2e-analysis/performance/preview', json=multi).json()
-    assert [group['charts'] for group in planned['sections']] == [2, 4], planned
+    assert len(planned['sections']) == 7
+    expected = sum(group['charts'] for group in planned['sections'])
+    assert expected > 6 and planned['sections'][3]['charts'] == 4, planned
     queued = client.post('/api/e2e-analysis/performance/export', json=multi)
     assert queued.status_code == 202, queued.text
     path = f"/api/e2e-analysis/exports/{queued.json()['job_id']}"
@@ -235,7 +246,7 @@ def test_dashboard_design_exports_a_powerpoint_in_the_job_queue(client):
         if state['status'] in {'ready', 'failed'} or time.monotonic() > deadline:
             break
         time.sleep(0.1)
-    assert state['status'] == 'ready' and state['rendered'] == 6 and not state['missing'], state
+    assert state['status'] == 'ready' and state['rendered'] == expected and not state['missing'], state
     with ZipFile(BytesIO(client.get(path + '?download=true').content)) as ppt:
         for i, slide in enumerate(planned['slides'][1:], 2):
             root = ElementTree.fromstring(ppt.read(f'ppt/slides/slide{i}.xml'))
@@ -374,3 +385,21 @@ def test_cdf_auto_scale_trims_only_the_viewport_before_sampling():
     chart = {'series': [{'_values': [0, 10, 100]}, {'_values': [0, 10, 200]}]}
     scale_cdf(chart, 100)
     assert chart['domain'] == [0, 200] and not chart['trimmed']
+
+
+def test_gateway_peers_and_handover_selection(client, tmp_path):
+    login(client)
+    dataset_id = data_cdr(tmp_path)
+    core.repository.replace_dataset_rows(dataset_id, pd.DataFrame({
+        'Operator': ['EE', 'EE', 'EE', 'VF'], 'Campaign': ['Q3'] * 4, 'Test_Name': ['DL'] * 4,
+        'TMA_PCG_ME': ['A', 'B', 'C', 'D'], 'TMA_AMF_Handovers': [1, 1, 0, 1],
+        'city': ['London'] * 4, 'RAT': ['NR'] * 4, 'Mean_Data_Rate': [30, 50, 80, 90],
+        'NR_Carriers': [2, 2, 3, 2], 'NR_PCell_SINR_Avg': [21, 22, 23, 24],
+    }))
+    url = '/api/e2e-analysis/performance/'
+    query = dict(view='Core Network', filters={'TMA_PCG_ME': ['A']}, handovers=1)
+    view = client.post(url + 'view', json=query).json()
+    assert view['count'] == 1
+    assert {row[2]: row[6] for row in view['pcg']['peers']} == {'Selected': 1, 'Other PCGs': 1}
+    assert len(view['pcg']['matched']) == 2
+    assert client.post(url + 'view', json=dict(query, handovers=2)).json()['count'] == 0

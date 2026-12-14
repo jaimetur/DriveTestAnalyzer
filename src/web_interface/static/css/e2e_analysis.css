@@ -188,7 +188,14 @@
 #ep-toggle[aria-expanded=true]:after {content:'⌃'}
 #ep-active {flex:1}
 #ep-gallery button {display:flex;align-items:center;gap:.5rem;padding:.7rem .8rem;justify-content:flex-start}
-#ep-gallery button span,#ep-gallery button small {display:none}
+#ep-gallery button span {display:none}
+#ep-gallery button {flex-direction:column;text-align:center}
+#ep-gallery button[aria-pressed=true] small {color:inherit}
+#ep-insight details {margin:.7rem 0;min-width:0}
+#ep-insight .table-wrap,#ep-test .table-wrap {overflow:auto;max-height:24rem}
+#ep-insight summary {cursor:pointer;font-weight:600}
+#ep-insight button,#ep-charts .ep-samples {font-size:.77rem;padding:.32rem .55rem;margin:.25rem .4rem .25rem 0}
+#ep-insight .ep-warning {color:#92400e;background:#fff7e6}
 #ep-gallery button strong {font-size:.87rem}
 #ep-gallery button[aria-pressed=true] {background:var(--tone);color:white;box-shadow:none}
 #ep-gallery button[aria-pressed=true] :is(svg,strong) {color:white}

@@ -69,11 +69,11 @@
             <div class="rp-grid">
               <label>Recurrence<select id="rp-mode">
                 <option value="manual">Only with Generate</option><option value="once">Once</option><option value="daily">Daily</option>
-                <option value="weekly">Weekly</option><option value="monthly">Monthly</option>
+                <option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="quarterly">Quarterly (Jan, Apr, Jul, Oct)</option>
               </select></label>
               <label data-rp-schedule="once">Date<input type="date" id="rp-date"></label>
-              <label data-rp-schedule="once daily weekly monthly">Time<input type="time" id="rp-time" value="08:00"></label>
-              <label data-rp-schedule="monthly">Day of the month<input type="number" id="rp-day" min="1" max="31" value="1"></label>
+              <label data-rp-schedule="once daily weekly monthly quarterly">Time<input type="time" id="rp-time" value="08:00"></label>
+              <label data-rp-schedule="monthly quarterly">Day of the month<input type="number" id="rp-day" min="1" max="31" value="1"></label>
               <div class="rp-weekdays" data-rp-schedule="weekly" id="rp-weekdays" role="group" aria-label="Weekdays"></div>
             </div>
             <p class="form-note" id="rp-timezone"></p>

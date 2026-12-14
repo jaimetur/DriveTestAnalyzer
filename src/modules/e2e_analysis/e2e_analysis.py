@@ -655,8 +655,8 @@ def data_fingerprint(repository: Any) -> str:
 def kept_view(repository: Any, name: str, selection: Any, build: Callable[[], Any], fingerprint: str | None = None) -> Any:
     """The view ``name`` for ``selection``: kept while what it is made of stays the same, else built now and kept."""
     from src.modules.core import cache_stats, shared_cache
-    # (e2e-view2: the view and the time it took to build, counted as saved each time it is given again, cache_stats.)
-    key = 'e2e-view2:' + hashlib.sha1(json.dumps([str(Path(str(repository.db_path)).resolve()), name, selection,
+    # (e2e-view3: the view and the time it took to build, counted as saved each time it is given again, cache_stats.)
+    key = 'e2e-view3:' + hashlib.sha1(json.dumps([str(Path(str(repository.db_path)).resolve()), name, selection,
                                                   fingerprint or data_fingerprint(repository)], sort_keys=True,
                                                  default=str).encode('utf-8')).hexdigest()
     kind = f'e2e:{name}'

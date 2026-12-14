@@ -56,6 +56,9 @@ def test_schedules_compute_the_next_execution():
     weekly = normalize_schedule({'mode': 'weekly', 'time': '08:00', 'weekdays': [0, 4]})
     assert next_run_after(weekly, after) == datetime(2026, 10, 9, 8, 0, tzinfo=TZ)
     # The last day of a shorter month replaces a missing day.
+    quarterly = normalize_schedule({'mode': 'quarterly', 'time': '07:15', 'day_of_month': 31})
+    assert next_run_after(quarterly, datetime(2026, 10, 31, 7, 15, tzinfo=TZ)) == datetime(2027, 1, 31, 7, 15, tzinfo=TZ)
+    assert next_run_after(quarterly, datetime(2027, 2, 1, tzinfo=TZ)) == datetime(2027, 4, 30, 7, 15, tzinfo=TZ)
     monthly = normalize_schedule({'mode': 'monthly', 'time': '07:15', 'day_of_month': 31})
     assert next_run_after(monthly, datetime(2026, 11, 2, tzinfo=TZ)) == datetime(2026, 11, 30, 7, 15, tzinfo=TZ)
     once = normalize_schedule({'mode': 'once', 'date': '2026-10-05', 'time': '09:00'})
