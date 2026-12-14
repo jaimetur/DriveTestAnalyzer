@@ -57,7 +57,37 @@
   // On a phone the panel is a sheet over the page: the page under it stays still while it is open (app.css,
   // .status-panel-open: a scroll that reached the end of the panel moved the page), and dragging the sheet down closes it.
   const sheet = window.matchMedia('(max-width: 640px), (orientation: landscape) and (max-width: 1024px) and (max-height: 600px)');
+  // Keep the full breakdown outside the scrolling sheet, even over an almost empty bar.
+  let activeTip = null;
+  const hideTip = () => {
+    if (activeTip) activeTip.hidden = true;
+    activeTip = null;
+  };
+  panel.querySelectorAll('.usage-target').forEach((target) => {
+    const tip = document.getElementById(target.getAttribute('aria-describedby'));
+    if (!tip) return;
+    document.body.append(tip);
+    const reveal = () => {
+      hideTip();
+      activeTip = tip;
+      tip.hidden = false;
+      const box = target.getBoundingClientRect();
+      const left = box.left + (box.width - tip.offsetWidth) / 2;
+      const above = box.top - tip.offsetHeight - 8;
+      tip.style.left = `${Math.max(8, Math.min(left, window.innerWidth - tip.offsetWidth - 8))}px`;
+      tip.style.top = `${Math.max(8, above >= 8 ? above : Math.min(box.bottom + 8, window.innerHeight - tip.offsetHeight - 8))}px`;
+    };
+    const dismiss = () => { if (activeTip === tip) hideTip(); };
+    target.addEventListener('pointerenter', (event) => { if (event.pointerType !== 'touch') reveal(); });
+    target.addEventListener('pointerleave', (event) => { if (event.pointerType !== 'touch') dismiss(); });
+    target.addEventListener('focus', reveal);
+    target.addEventListener('click', reveal);
+    target.addEventListener('blur', dismiss);
+  });
+  window.addEventListener('scroll', hideTip, true);
+  window.addEventListener('resize', hideTip);
   const open = (show) => {
+    if (!show) hideTip();
     panel.hidden = !show;
     bar.setAttribute('aria-expanded', show ? 'true' : 'false');
     document.documentElement.classList.toggle('status-panel-open', show);
@@ -107,10 +137,15 @@
   panel.addEventListener('touchcancel', letGo);
   bar.addEventListener('click', (event) => { event.preventDefault(); open(panel.hidden); });
   panel.querySelector('[data-status-panel-close]')?.addEventListener('click', () => open(false));
-  document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !panel.hidden) open(false); });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || panel.hidden) return;
+    if (activeTip) hideTip();
+    else open(false);
+  });
   document.addEventListener('pointerdown', (event) => {
     if (panel.hidden) return;
     const target = event.target;
+    if (activeTip && !target.closest?.('.usage-target')) hideTip();
     if (target instanceof Node && !panel.contains(target) && !bar.contains(target)) open(false);
   });
   window.addEventListener('resize', () => { if (!panel.hidden) place(); });
@@ -294,7 +329,10 @@
         const value = parts[key];
         const id = `${metric}-${key}`;
         width(panel.querySelector(`[data-segment="${id}"]`), total ? 100 * value / total : 0);
-        const label = metric === 'cpu' ? (value > 0 && value < 0.1 ? '<0.1%' : `${Number(value).toFixed(1)}%`) : size(value);
+        const share = total && value != null ? 100 * value / total : null;
+        const ratio = share == null ? '–' : share > 0 && share < 0.1 ? '<0.1%' : `${share.toFixed(1)}%`;
+        if (metric !== 'cpu') set(`[data-share="${id}"]`, ratio);
+        const label = metric === 'cpu' ? ratio : size(value);
         set(`[data-usage="${id}"]`, value == null ? '–' : label);
       }
     }

@@ -29,6 +29,11 @@ def test_administrators_see_the_figures_of_the_server(client):
                    'data-status-value="running"', 'data-status-value="queued"', 'id="status-panel"',
                    'class="status-panel-body has-server"', 'data-status-server', 'js/core/status_bar.js'):
         assert marker in page, marker
+    for metric in ('cpu', 'memory', 'disk'):
+        assert f'aria-describedby="usage-tip-{metric}"' in page
+        assert f'id="usage-tip-{metric}"' in page
+        for service in ('tool', 'postgresql', 'redis', 'other'):
+            assert page.count(f'data-usage="{metric}-{service}"') == 2
     # The page brings it at the end of the row of Help / App Logs / Config, and status_bar.js moves it into the corner of
     # the application bar, whose links stay as they were.
     secondary = page.index('class="module-tabs-secondary"')

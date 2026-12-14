@@ -6878,6 +6878,22 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .status-users-legend[hidden] { display: none; }
 .status-users-legend i { margin-left: .2rem; }
 .status-users-legend i:first-child { margin-left: 0; }
+.usage-target { padding: 6px 0; margin: -6px 0; cursor: help; border-radius: 5px; }
+.usage-target:focus-visible { outline: 2px solid #1675ad; }
+.usage-tip {
+  position: fixed; z-index: 2147483646; pointer-events: none; box-sizing: border-box;
+  width: min(23rem, calc(100vw - 16px)); padding: .8rem 1rem; border-radius: 14px;
+  background: #102535; color: #fff; box-shadow: 0 8px 26px #07182747;
+  font-size: clamp(14px, 4vw, 16px); line-height: 1.4; font-variant-numeric: tabular-nums;
+}
+.usage-tip[hidden] { display: none; }
+.usage-tip-head, .usage-tip-row { display: flex; align-items: center; gap: .5em; }
+.usage-tip-head { justify-content: space-between; padding-bottom: .55em; margin-bottom: .3em; border-bottom: 1px solid #ffffff40; font-weight: 750; }
+.usage-tip-head strong { font-size: .9em; color: #bce7fa; }
+.usage-tip-row { padding: .28em 0; }
+.usage-tip-row::before { content: ""; width: .75em; height: .75em; border-radius: 3px; background: var(--usage-color); box-shadow: inset 0 0 0 1px #ffffff50; }
+.usage-tip-row b { margin-left: auto; }
+.usage-tip-row span { min-width: 4em; text-align: right; color: #c9dbe7; }
 .usage-tool { --usage-color: #078570; }
 .usage-postgresql { --usage-color: #4164cc; }
 .usage-redis { --usage-color: #dc5728; }
