@@ -78,6 +78,10 @@ def metrics(origin):
     return [key for key in KPI if source(key) == origin]
 
 
+def axes(chart):
+    return list(chart) if isinstance(chart, tuple) else [chart]
+
+
 OVERVIEW = [RATE, TIME, *metrics('ETNA')[:6]]
 TCP = [*metrics('ETNA'), (GAP, RATE), (GAP, RTT), (FLIGHT, RATE), (RTT, RATE),
        ('ETNA_Retransmitted_Bytes_Ratio', RATE), ('ETNA_Max_RX_Window_KB', RATE), ('ETNA_RTT_Latency_ms', TIME)]
@@ -141,10 +145,6 @@ class Selection(BaseModel):
     series: str = Field('', max_length=1024)
     visible: bool | None = None
     name: str = Field('E2E', min_length=1, max_length=120)
-
-
-def axes(chart):
-    return list(chart) if isinstance(chart, tuple) else [chart]
 
 
 def available(series):
