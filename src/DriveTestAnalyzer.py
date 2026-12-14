@@ -10613,10 +10613,10 @@ def server_alarms_check() -> list[dict[str, Any]]:
     return events
 
 
-def server_alarm_digest(config):
+def server_alarm_digest(config, *, moment=None):
     """Send one opt-in summary after 08:00 UTC, using the last 24 hours of samples."""
     from src.modules.core import alarms
-    now = datetime.now(timezone.utc)
+    now = moment or datetime.now(timezone.utc)
     day = now.date().isoformat()
     key = 'server_alarm_digest_day'
     if not config['daily'] or now.hour < 8 or repository.get_application_state(key) == day:

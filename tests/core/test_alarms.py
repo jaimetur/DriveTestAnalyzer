@@ -89,7 +89,7 @@ def test_the_check_keeps_the_state_and_a_sample_and_tells_what_changed(client):
     with core.repository.global_connection() as conn:
         assert conn.execute('SELECT COUNT(*) FROM server_samples').fetchone()[0] == 9
     # Samples older than SAMPLES_DAYS days are removed.
-    alarms.check(core.repository, quiet(), moment=start + timedelta(days=alarms.SAMPLES_DAYS, minutes=10))
+    alarms.check(core.repository, quiet(), moment=start + timedelta(days=alarms.SAMPLES_DAYS, minutes=23))
     with core.repository.global_connection() as conn:
         assert conn.execute('SELECT COUNT(*) FROM server_samples').fetchone()[0] == 1
 
@@ -224,3 +224,28 @@ def test_p99_needs_volume_and_slow_requests(client):
             events = alarms.check(core.repository, figures)
         assert any(e['send'] for e in events) == (count == 100 and slow >= 5)
     clear_alarms()
+
+
+def test_reminder_interval_and_daily_summary(client, monkeypatch):
+    clear_alarms()
+    start = datetime(2026, 12, 14, 8, tzinfo=timezone.utc)
+    for minute in range(5):
+        alarms.check(core.repository, busy(), moment=start + timedelta(minutes=minute))
+    alarms.mark_emailed(core.repository, ['response_p99'], moment=start + timedelta(minutes=4))
+    assert not alarms.check(core.repository, busy(), moment=start + timedelta(minutes=123))
+    events = alarms.check(core.repository, busy(), moment=start + timedelta(minutes=124))
+    assert [(e['key'], e['event']) for e in events if e['send']] == [('response_p99', 'reminder')]
+    sent = []
+    monkeypatch.setattr(core, 'email_delivery_settings', lambda repo: dict(configured=True, notify_server_alarms=True))
+    monkeypatch.setattr(core.repository, 'user_emails', lambda users: {'super': 'test@example.invalid'})
+    monkeypatch.setattr(core.notifications, 'deliver', lambda repo, **kwargs: sent.append(kwargs) or True)
+    try:
+        core.server_alarm_digest({'daily': False}, moment=start)
+        core.server_alarm_digest({'daily': True}, moment=start - timedelta(minutes=1))
+        assert not sent
+        for _ in range(2):
+            core.server_alarm_digest({'daily': True}, moment=start)
+        assert len(sent) == 1 and 'Heavy' in sent[0]['html_body']
+    finally:
+        core.repository.delete_application_state('server_alarm_digest_day')
+        clear_alarms()

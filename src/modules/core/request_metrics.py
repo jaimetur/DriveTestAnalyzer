@@ -218,13 +218,15 @@ def category(route: str, overrides: str = '') -> str:
             method == 'GET' and path.startswith(('/api/query-builder/run/', '/api/ppt-designer/chart-preview-jobs/'))):
         return 'interactive'
     if (path.startswith(('/api/ppt-designer/chart/', '/api/ppt-designer/charts/', '/api/ppt-designer/data/',
-                         '/api/ppt-designer/slides/preview', '/api/scoring/report/'))
+                         '/api/ppt-designer/slides/preview', '/api/ppt-designer/preview/',
+                         '/api/ppt-designer/template-preview', '/api/scoring/report/'))
             or (path.startswith('/api/reporting/runs/') and ('/preview/' in path or path.endswith(('/report', '/download', '/rerun'))))
-            or 'export' in path.split('/') or path.endswith(('-export', '/chart-preview', '/chart-image-preview'))
+            or (path.startswith('/api/ppt-designer/') and path.endswith(('/comments/generate', '/comments/generate-all')))
+            or any(part == 'export' or part.startswith(('export-', 'export.')) for part in path.split('/')) or path.endswith(('-export', '/chart-preview', '/chart-image-preview'))
             or (method == 'POST' and path.startswith(('/api/reporting/', '/reporting/'))
                 and path.endswith(('/generate', '/run', '/render')))):
         return 'heavy'
-    if path.endswith('/map') or path.startswith(('/api/scoring/', '/api/network-insights/', '/api/maps/', '/api/gap/', '/api/query-builder/run')):
+    if path.endswith(('/map', '/recalculate')) or path.startswith(('/api/scoring/', '/api/network-insights/', '/api/maps/', '/api/gap/', '/api/query-builder/run')):
         return 'analytical'
     return 'interactive'
 
