@@ -446,3 +446,20 @@ def test_node_impact_list_scoring_and_export(client, tmp_path):
     saved_scorings.import_saved_scorings(repository, document)
     assert client.get(url).json() == [settings]
     assert section['settings'] == settings
+
+
+def test_combined_node_gaps_pair_each_kpi_with_the_same_environments_and_weights():
+    def row(operator, vendor, environment, code, points, maximum):
+        return dict(operator=operator, vendor=vendor, campaign='Q4', environment=environment, category='Data',
+                    kpi_code=code, kpi=code, weighted_points=points, max_points=maximum, value=1, sample_count=100)
+
+    rows = [row('VF', 'N', 'City', 'K26', 34, 34), row('VF', 'N', 'City', 'K20', 15, 15),
+            row('EE', 'N', 'City', 'K26', 34, 34), row('EE', 'N', 'Roads', 'K26', 18, 18),
+            row('EE', 'N', 'City', 'K20', 18, 20), row('EE', 'N', 'Roads', 'K20', 9, 10),
+            row('VF', core_nodes.ALL, 'City', 'K26', 32, 34), row('VF', core_nodes.ALL, 'Roads', 'K26', 18, 18),
+            row('VF', core_nodes.ALL, 'City', 'K20', 15, 15)]
+    item = core_nodes.summarize({'scoring': rows, 'totals': rows}, {}, core_nodes.SOURCES[0], 'VF', 'EE', 'Q4', ['N'])
+    combined = item['environments']['Combined']['nodes'][0]
+    assert combined['gap'] == 1.5 and combined['gap_operator'] == 2
+    assert {k['code']: k['gap'] for k in combined['kpis']} == {'K26': 0, 'K20': 1.5}
+    assert combined['gap'] == item['environments']['City']['nodes'][0]['gap']
