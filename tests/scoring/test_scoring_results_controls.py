@@ -97,7 +97,7 @@ def test_best_network_charts_start_scoring_charts_and_legacy_tab_migrates():
     script = SCORING_SCRIPT.read_text(encoding='utf-8')
 
     assert 'data-result-tab="best-network"' not in template
-    assert "const resultTabNames = new Set(['summary', 'charts', 'scoring', 'geographical-areas', 'trends', 'nns', 'gap', 'points', 'nodes', 'impact']);" in script
+    assert "const resultTabNames = new Set(['summary', 'charts', 'scoring', 'geographical-areas', 'trends', 'nns', 'gap', 'points', 'nodes', 'comparison', 'impact']);" in script
     assert "stored.result_tab === 'best-network' ? 'charts'" in script
     renderer = _function_source(script, 'renderBestNetworkChart')
     allocation_renderer = _function_source(script, 'renderCategoryAllocation')
@@ -1839,7 +1839,7 @@ def test_result_tabs_have_their_own_colours_on_a_panel_holding_every_result():
     tabbed = html.fromstring(template).xpath('//div[@class="scoring-results-tabbed"]')[0]
     tabs = tabbed.xpath('./div[@class="scoring-result-tabs"]/button')
     # The tabs shown always first, then the optional ones in the order of their steps (ticket #214).
-    names = ['summary', 'charts', 'scoring', 'gap', 'points', 'geographical-areas', 'trends', 'nns', 'nodes', 'impact']
+    names = ['summary', 'charts', 'scoring', 'gap', 'points', 'geographical-areas', 'trends', 'nns', 'nodes', 'comparison', 'impact']
     assert [tab.get('data-result-tab') for tab in tabs] == names
     assert all(tab.xpath('./svg') for tab in tabs)
     # A result pane per tab, in one panel below the tabs, Summary shown first.
@@ -1848,7 +1848,7 @@ def test_result_tabs_have_their_own_colours_on_a_panel_holding_every_result():
     assert panes[0].get('data-result-pane') == 'summary'
     assert panes[0].get('hidden') is None and all(pane.get('hidden') is not None for pane in panes[1:])
     for tab, colour in (('summary', '#0369a1'), ('scoring', '#0f766e'), ('geographical-areas', '#7c3aed'), ('trends', '#4d7c0f'),
-                        ('gap', '#c2410c'), ('points', '#be123c'), ('nodes', '#b45309'), ('impact', '#a21caf')):
+                        ('gap', '#c2410c'), ('points', '#be123c'), ('nodes', '#b45309'), ('comparison', '#0369a1'), ('impact', '#a21caf')):
         assert f'.scoring-result-tab[data-result-tab="{tab}"] {{ --tab-color: {colour}; }}' in template
         assert f'.scoring-results-tabbed:has([data-result-tab="{tab}"][aria-selected="true"]) {{ --result-accent: {colour}; }}' in template
 
@@ -2484,3 +2484,41 @@ process.stdout.write(JSON.stringify(context.out));
 """
     result = _run_node_json(program, payload)
     assert result == ['#ffd600', '#ffd600', '#c62828', '#c62828', '#c62828', '#c62828', '#c62828']
+
+
+def test_optional_tabs_follow_switches_even_with_an_incomplete_node_list():
+    script = SCORING_SCRIPT.read_text(encoding='utf-8')
+    program = '\n'.join(_function_source(script, name) for name in ('optionalSteps', 'optionalNotice', 'syncOptionalTabs'))
+    program += r"""
+const countryAreasEnabled = {checked:true}, trendsEnabled = {checked:true}, nnsEnabled = {checked:false};
+const coreNodesEnabled = {checked:false}, comparisonEnabled = {checked:true}, impactEnabled = {checked:false};
+const list = {name:'', operator:'', source:'PCG', nodes:[]};
+const nodeLibrary = {read:()=>list};
+const currentResults = {saved_scoring:{area_summary:{core_nodes:true}}};
+const buttons = {}, menu = {};
+const document = {documentElement:{toggleAttribute:(name,value)=>menu[name]=value}};
+let activeResultTab='nodes', notice='', restored=false;
+const root = {querySelectorAll:()=>[],querySelector:key=>buttons[key] ||= {
+  click:()=>activeResultTab='summary',querySelector:()=>notice ? {dataset:{optionalNotice:notice}} : null}};
+function showOptionalNotice(pane,key,text){notice=text;}
+function renderResult(){restored=true;}
+const selectedSavedScoring = {};
+syncOptionalTabs();
+const fallback = activeResultTab;
+activeResultTab='comparison';
+syncOptionalTabs();
+const setup = notice;
+Object.assign(list,{name:'test',operator:'VF',nodes:['A']});
+syncOptionalTabs();
+const pending = notice;
+currentResults.saved_scoring.area_summary.node_impact = {...list};
+syncOptionalTabs();
+console.log(JSON.stringify({fallback,setup,pending,restored,menu,
+  states:optionalSteps().map(([tab,part,input])=>[input.checked,
+    buttons['[data-scoring-part-switch="'+part+'"]'].checked,!buttons['[data-result-tab="'+tab+'"]'].hidden])}));
+"""
+    result = _run_node_json(program, {})
+    assert result['fallback'] == 'summary' and result['restored']
+    assert 'step 8' in result['setup'] and 'Calculate' in result['pending']
+    assert result['menu']['data-scoring-hide-nodes'] and not result['menu']['data-scoring-hide-comparison']
+    assert len(result['states']) == 6 and all(a == b == c for a, b, c in result['states'])

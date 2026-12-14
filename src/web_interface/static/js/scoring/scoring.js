@@ -2824,6 +2824,12 @@
       calculateButton.disabled = true;
       recalculateButton.disabled = true;
     }
+    const list = payload.area_summary?.node_impact;
+    if (list && (!list.name || !list.operator || !list.nodes?.length)) {
+      showCalculateAction(false);
+      setMessage('Complete Node Impact Analysis in step 8 or switch it off.', 'warning');
+      return;
+    }
     if (!ready || !payload.baseline_operator) {
       showCalculateAction(false);
       return;
@@ -10386,6 +10392,7 @@
     const item = ofSource.find(entry => entry.operator === operator && entry.campaign === campaignSelect.value);
     const sortSelect = insightSelect('core-node-sort', [['gap', 'GAP to the reference'], ['score', 'Own scoring'], ['lost', 'Share of points lost'], ['tests', 'Tests']], 'Order by');
     const card = insightSection(pane, 'GAP by core node', 'scoring-core-nodes-card');
+    card.dataset.imageFitHeight = 'true';
     const stateHolder = document.createElement('div');
     card.append(stateHolder, insightControls(sourceSelect.wrapper, operatorSelect?.wrapper, campaignSelect.wrapper, sortSelect.wrapper));
     if (!refreshed) coreNodesState(pane, stateHolder, environment, section);
@@ -12746,6 +12753,17 @@
     renderLoads = [];
     try {
       // The NNS Break-down holds both NR Modes of NSA vs SA: it is drawn once, whatever the parts.
+      const summary = savedPayload.saved_scoring?.area_summary ?? savedScoring?.area_summary;
+      const steps = optionalSteps();
+      panesToRender = panesToRender.filter(name => {
+        const step = steps.find(([tab]) => tab === name);
+        if (!step) return true;
+        if (!step[2]?.checked) return false;
+        const notice = optionalNotice(step, summary);
+        if (!notice) return true;
+        showOptionalNotice(root.querySelector(`[data-result-pane="${name}"]`), step[3], notice);
+        return false;
+      });
       if (panesToRender.includes('nns')) renderNnsBreakdown(root.querySelector('[data-result-pane="nns"]'), savedPayload);
       renderResultParts(savedPayload, savedScoring, panesToRender.filter(name => name !== 'nns'));
     } finally {
@@ -14594,7 +14612,7 @@
       return;
     }
     const tab = event.target.closest('[data-result-tab]');
-    if (!tab || !root.contains(tab)) return;
+    if (!tab || tab.hidden || !root.contains(tab)) return;
     const name = tab.dataset.resultTab;
     if (activeResultTab === name) return;
     activeResultTab = name;
@@ -14935,10 +14953,89 @@
     }, 0);
   }
 
+  // Cards, tab buttons and navigation links all follow the editable switches.
+  // The saved configuration determines only whether a result can already be shown.
+  function optionalSteps() {
+    return [
+      ['geographical-areas', 'country_areas', countryAreasEnabled, 'areas'],
+      ['trends', 'trends', trendsEnabled, 'trends'],
+      ['nns', 'nns_breakdown', nnsEnabled, 'nns'],
+      ['nodes', 'core_nodes', coreNodesEnabled, 'nodes'],
+      ['comparison', 'node_impact', comparisonEnabled, 'comparison'],
+      ['impact', 'methodology_impact', impactEnabled, 'impact'],
+    ];
+  }
+
+  function optionalNotice(step, saved) {
+    const [tab, part, input] = step;
+    if (!input?.checked) return '';
+    const configured = saved?.[part];
+    if (tab === 'comparison') {
+      const list = nodeLibrary?.read();
+      if (!list?.operator || !list.name || !list.nodes?.length) {
+        return 'Choose a node list or enter a list name, operator and at least one node in step 8.';
+      }
+      const signature = value => JSON.stringify([value.name, value.operator, value.source, value.nodes, Boolean(value.identified_only)]);
+      if (configured && signature(configured) === signature(list)) return '';
+    } else if (tab === 'nodes') {
+      if (coreNodesSignature(configured) === coreNodesSignature(selectedCoreNodes())) return '';
+    } else if (['country_areas', 'trends'].includes(part) ? configured !== false : configured) {
+      return '';
+    }
+    return 'This step has pending changes. Calculate the scoring to see its results or discard the changes.';
+  }
+
+  function showOptionalNotice(pane, key, text) {
+    const message = document.createElement('p');
+    message.className = 'scoring-empty';
+    message.dataset.optionalNotice = text;
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.className = 'secondary-button';
+    edit.textContent = `Edit ${CONFIG_BLOCKS[key].title}`;
+    edit.addEventListener('click', () => openConfigBlock(key));
+    message.append(text, ' ', edit);
+    pane.replaceChildren(message);
+  }
+
+  function syncOptionalTabs() {
+    for (const step of optionalSteps()) {
+      const [tab, part, input, key] = step;
+      if (!input) continue;
+      const off = !input.checked;
+      for (const fields of root.querySelectorAll(`[data-scoring-part-fields="${part}"]`)) fields.classList.toggle('is-part-off', off);
+      const cardSwitch = root.querySelector(`[data-scoring-part-switch="${part}"]`);
+      if (cardSwitch) cardSwitch.checked = input.checked;
+      const button = root.querySelector(`[data-result-tab="${tab}"]`);
+      if (!button) continue;
+      button.hidden = off;
+      document.documentElement.toggleAttribute(`data-scoring-hide-${tab}`, off);
+      if (activeResultTab !== tab) continue;
+      if (off) {
+        root.querySelector('[data-result-tab="summary"]')?.click();
+        continue;
+      }
+      if (!currentResults) continue;
+      const pane = root.querySelector(`[data-result-pane="${tab}"]`);
+      const notice = optionalNotice(step, currentResults.saved_scoring?.area_summary ?? selectedSavedScoring?.area_summary);
+      const previous = pane.querySelector('[data-optional-notice]');
+      if (notice && previous?.dataset.optionalNotice !== notice) showOptionalNotice(pane, key, notice);
+      if (!notice && previous) renderResult(currentResults, selectedSavedScoring, [tab]);
+    }
+  }
+
   function renderConfigStrip() {
     if (!configStrip) return;
     const summaries = configSummaries();
     const changed = configChangedBlocks();
+    if (shownSavedScoringId() && !editingSavedScoring) {
+      const saved = currentResults?.saved_scoring?.area_summary ?? selectedSavedScoring?.area_summary;
+      for (const step of optionalSteps()) {
+        const [, part, input, key] = step;
+        const enabled = ['country_areas', 'trends'].includes(part) ? saved?.[part] !== false : Boolean(saved?.[part]);
+        if (input && (enabled !== input.checked || optionalNotice(step, saved))) changed.add(key);
+      }
+    }
     for (const [key, lines] of Object.entries(summaries)) {
       const off = lines.length === 1 && String(lines[0][1]).startsWith('Off');
       const text = off ? 'Off' : key === 'impact' ? 'On: its own tab' : key === 'areas'
@@ -14991,30 +15088,7 @@
       calculateButton.hidden = recalc || opening;
     }
     renderShowing(pending);
-    // The fields of Country Areas and of the Scoring Trends fade while they are switched off.
-    for (const [input, part] of [[countryAreasEnabled, 'country_areas'], [trendsEnabled, 'trends'], [nnsEnabled, 'nns_breakdown'],
-      [coreNodesEnabled, 'core_nodes'], [comparisonEnabled, 'node_impact'], [impactEnabled, 'methodology_impact']]) {
-      // (Country Areas switched off: the trends keep areas of their own, so its fields fade too.)
-      const off = Boolean(input) && !input.checked;
-      for (const fields of root.querySelectorAll(`[data-scoring-part-fields="${part}"]`)) fields.classList.toggle('is-part-off', off);
-      // The switch of its card follows it.
-      const cardSwitch = root.querySelector(`[data-scoring-part-switch="${part}"]`);
-      if (cardSwitch && input) cardSwitch.checked = input.checked;
-    }
-    // The tabs of Country Areas and of the Scoring Trends hide when the scoring shown has them switched off.
-    const shownSummary = shownSavedScoringId() && selectedSavedScoring?.area_summary ? selectedSavedScoring.area_summary : {};
-    for (const [tab, part] of [['geographical-areas', 'country_areas'], ['trends', 'trends'], ['nns', 'nns_breakdown'],
-      ['nodes', 'core_nodes'], ['comparison','node_impact'], ['impact', 'methodology_impact']]) {
-      const button = root.querySelector(`[data-result-tab="${tab}"]`);
-      if (!button) continue;
-      // (The NNS Break-down, the GAP by Core Node and the Methodology Impact are off unless the scoring shown has them.)
-      const hide = ['nns_breakdown', 'core_nodes', 'node_impact', 'methodology_impact'].includes(part) ? !shownSummary[part]
-        : shownSummary[part] === false;
-      button.hidden = hide;
-      // Their entries in the sections menus (the tab menu, Modules & Sections, the sections bar) hide with them.
-      document.documentElement.toggleAttribute(`data-scoring-hide-${tab}`, hide);
-      if (hide && button.getAttribute('aria-selected') === 'true') root.querySelector('[data-result-tab="summary"]')?.click();
-    }
+    syncOptionalTabs();
     // The scoring shown is the configuration and its result is up to date: Open Scoring and its message say nothing new.
     const inSync = Boolean(shownSavedScoringId()) && selectionMatchesShown && !pending && !editingSavedScoring;
     calculateButton?.classList.toggle('is-redundant', inSync && calculateButton.dataset.action === 'open');

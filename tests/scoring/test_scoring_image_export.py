@@ -164,6 +164,9 @@ def test_element_image_draws_the_element_as_shown_with_its_scrolled_content_whol
     assert 'holder.append(sheet, ...(headerCopy ? [headerCopy] : []), copy);' in script
     assert 'for (const [node, left, top] of scrolled)' in script
     # Sharp in every browser, within the largest canvas Safari draws, and an SVG where a PNG cannot be saved.
+    assert "card.dataset.imageFitHeight = 'true'" in SCORING_SCRIPT.read_text(encoding='utf-8')
+    assert 'await panelImageHeight(holder, width, height, imageWidth, imageHeight)' in script
+    assert 'marker.remove()' in script
     assert 'const MAX_PIXELS = 16e6;' in script
     assert 'viewBox="0 0 ${width} ${height}"' in script
     assert "saveFile(blob || new Blob([svg], {type: 'image/svg+xml'}), name);" in script

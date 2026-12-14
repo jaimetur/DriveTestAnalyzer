@@ -70,7 +70,7 @@ EXPORT_PANELS: tuple[tuple[str, str, tuple[tuple[str, str, str], ...]], ...] = (
     ('core_nodes', 'GAP by Core Node', (
         ('nodes', 'GAP by core node on shared KPIs and environments (PCG / User Plane with data coverage, AMF / Mobility, SMF / Session Management) · Measured scores and maxima, node counts and 10 worst KPIs per detailed node (step 7 with TMA Logs)', FOCUS_OPERATORS),)),
     ('node_impact', 'Node Impact Analysis', (
-        ('overview', 'Executive summary and exclusion impact', ALL_OPERATORS),
+        ('overview', 'Executive summary and exclusion impact for the calculated node list', ALL_OPERATORS),
         ('scores', 'Scoring comparison by category', ALL_OPERATORS),
         ('gaps', 'GAP comparison against the fixed reference', ALL_OPERATORS),
         ('contributions', 'KPI contribution to the change in points', ALL_OPERATORS),

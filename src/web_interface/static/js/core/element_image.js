@@ -243,6 +243,36 @@
     });
   }
 
+  // Text inside a rasterised foreignObject can wrap differently from the measuring iframe.
+  // Probe the end of long panels at the final pixel scale, reading only a narrow strip.
+  async function panelImageHeight(holder, width, height, imageWidth, imageHeight) {
+    const marker = document.createElement('div');
+    marker.style.cssText = 'display:block;clear:both;width:100%;height:12px;background:rgb(17,251,109);margin-top:8px';
+    holder.append(marker);
+    try {
+      const probe = `<svg xmlns="${SVG_NS}" width="${imageWidth}" height="${imageHeight}" preserveAspectRatio="none" viewBox="0 0 ${width} ${height}">`
+        + `<foreignObject width="${width}" height="${height}">${new XMLSerializer().serializeToString(holder)}</foreignObject></svg>`;
+      const image = await loadImage(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(probe)}`);
+      const strip = document.createElement('canvas');
+      strip.width = 1;
+      strip.height = imageHeight;
+      const ctx = strip.getContext('2d');
+      ctx.drawImage(image, -Math.floor(imageWidth / 2), 0);
+      const pixels = ctx.getImageData(0, 0, 1, imageHeight).data;
+      for (let y = imageHeight - 1; y >= 0; y--) {
+        const i = y * 4;
+        if (pixels[i] === 17 && pixels[i + 1] === 251 && pixels[i + 2] === 109 && pixels[i + 3] === 255) {
+          return y + 1;
+        }
+      }
+    } catch (error) {
+      // A browser that disallows canvas reads can still export the SVG with the full safety margin.
+    } finally {
+      marker.remove();
+    }
+    return imageHeight;
+  }
+
   // Draws ``element``, leaving out its parts that match ``exclude``: resolves to its PNG (``null`` where the browser does not
   // let a page save what it drew), its SVG and its size in pixels of the page. The element is copied before the first
   // wait, so a caller can start it within a click.
@@ -283,13 +313,25 @@
     view.document.body.append(holder);
     const headerHeight = headerCopy ? Math.ceil(headerCopy.getBoundingClientRect().height) + 10 : 0;
     height = Math.max(height, Math.ceil(copy.getBoundingClientRect().height)) + headerHeight;
+    const fitHeight = element.dataset.imageFitHeight === 'true';
+    if (fitHeight) {
+      height = Math.max(height, holder.scrollHeight, copy.scrollHeight + headerHeight);
+      height += Math.max(48, Math.ceil(height * .08));
+    }
     holder.remove();
     sandbox?.remove();
     sandbox = null;
     holder.style.cssText = `display:block;width:${width}px;height:${height}px;overflow:hidden`;
     const scale = Math.max(.1, Math.min(Math.max(2, window.devicePixelRatio || 1), Math.sqrt(MAX_PIXELS / (width * height)),
       MAX_SIDE / width, MAX_SIDE / height));
-    const [imageWidth, imageHeight] = [Math.round(width * scale), Math.round(height * scale)];
+    const imageWidth = Math.round(width * scale);
+    let imageHeight = Math.round(height * scale);
+    if (fitHeight) {
+      const bottom = await panelImageHeight(holder, width, height, imageWidth, imageHeight);
+      height = Math.ceil(bottom * height / imageHeight);
+      imageHeight = bottom;
+      holder.style.height = `${height}px`;
+    }
     const colors = backdrop(element);
     // Drawn at the size of the image, so the text stays sharp in every browser.
     const svg = `<svg xmlns="${SVG_NS}" width="${imageWidth}" height="${imageHeight}" viewBox="0 0 ${width} ${height}">`
