@@ -32,6 +32,7 @@
 - **Core network labels:** GAP by Core Node and E2E Analysis use PCG / User Plane, AMF / Mobility and SMF / Session Management, with 4G and 5G functions in tooltips ([ticket #255](https://108.132.147.165:8443/tickets/255)).
 - **E2E Analysis:** TMA Logs shows the PCG panels immediately after Coverage, before AMF and SMF ([ticket #258](https://108.132.147.165:8443/tickets/258)).
 - **GAP by Core Node:** see how many nodes are shown and why others are excluded. The ranking shows earned and possible points, and an optional methodology scale shows equivalent points on a common maximum ([ticket #261](https://108.132.147.165:8443/tickets/261)). Each node uses a full-width table that adapts to narrow screens and can show its ten worst or all measured KPIs, sorted by GAP to the reference or operator, points lost or samples ([ticket #260](https://108.132.147.165:8443/tickets/260)).
+- **Reporting:** distinguish Cover, Filters, Modules and Schedule with individual icons and a highlighted current step in the report editor ([ticket #266](https://108.132.147.165:8443/tickets/266)).
 
 #### 🐛 Bug fixes:
 - **Status panel figures:** the answers of the caches from Redis showed `NaN` (the figures of the Redis server took their name), the limit of Redis showed 2.1 GB instead of 2 GB, and the requests outside the main modules showed their address instead of a name (*Help: guide*) ([ticket #244](https://108.132.147.165:8443/tickets/244)).

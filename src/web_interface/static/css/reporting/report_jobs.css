@@ -308,10 +308,24 @@ button.rp-card-name:hover { color: var(--rp-accent-dark); text-decoration: under
 .rp-editor-title .eyebrow { margin: 0; }
 .rp-icon { display: grid; place-items: center; width: 2.2rem; height: 2.2rem; flex: none; border: 1px solid var(--rp-line); border-radius: 999px; background: #fff;
   color: var(--rp-accent-dark); font-size: 1.1rem; cursor: pointer; }
-.rp-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .3rem; padding: .6rem 1rem 0; }
-.rp-steps button { padding: .5rem .2rem .35rem; border: 0; border-top: 3px solid var(--rp-line); background: none; color: var(--rp-muted); font: inherit; font-weight: 700;
-  font-size: .86rem; cursor: pointer; }
-.rp-steps button[aria-current="step"] { border-top-color: var(--rp-accent); color: var(--text, #17201b); }
+.rp-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .45rem; padding: .8rem 1rem .1rem; container-type: inline-size; }
+.rp-steps [data-rp-step="cover"] { --step-color: #3e4ca5; --step-bg: #f0f2ff; }
+.rp-steps [data-rp-step="filters"] { --step-color: #0c6389; --step-bg: #ebf7ff; }
+.rp-steps [data-rp-step="modules"] { --step-color: #087354; --step-bg: #e8f7f0; }
+.rp-steps [data-rp-step="schedule"] { --step-color: #93470f; --step-bg: #fff3e7; }
+.rp-steps button {
+  display: flex; align-items: center; justify-content: center; gap: .48rem; min-width: 0; min-height: 44px;
+  padding: .65rem .15rem; border-radius: .65rem; border: 1px solid color-mix(in srgb, var(--step-color) 20%, white);
+  background: var(--step-bg); color: var(--step-color); font: inherit; font-weight: 700; font-size: .88rem; cursor: pointer; box-shadow: none;
+}
+.rp-steps svg { width: 1.28rem; height: 1.28rem; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.rp-steps button:hover { border-color: var(--step-color); }
+.rp-steps button[aria-current="step"] { border-color: var(--step-color); background: var(--step-color); color: white; box-shadow: inset 0 -3px 0 #0003; }
+.rp-steps button:focus-visible { outline: 2px solid var(--step-color); outline-offset: 2px; }
+@container (max-width: 32rem) {
+  .rp-steps button { flex-direction: column; gap: .24rem; font-size: clamp(.67rem, 3.2cqi, .8rem); padding: .5rem 0; }
+}
+@media (max-width: 480px) { .rp-steps { gap: .22rem; padding: .6rem .45rem .1rem; } }
 .rp-editor-body { flex: 1; min-height: 0; padding: 1rem; overflow: auto; }
 .rp-step { display: grid; gap: .8rem; }
 .rp-editor-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; padding: .7rem 1rem; border-top: 1px solid var(--rp-line); background: #fbfdfb; }

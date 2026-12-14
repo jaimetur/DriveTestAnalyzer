@@ -847,6 +847,8 @@ def test_one_action_generates_both_formats_and_the_preview_chooses_one():
 def test_the_report_editor_keeps_its_step_stays_open_after_saving_and_asks_before_losing_changes():
     root = core.PROJECT_ROOT / 'src/web_interface'
     page = (root / 'templates/report_jobs.html').read_text(encoding='utf-8')
+    steps = page.split('id="rp-steps"', 1)[1].split('</nav>', 1)[0]
+    assert steps.count('<svg ') == 4 and steps.count('aria-current="step"') == 1
     footer = page[page.index('<footer class="rp-editor-foot">'):page.index('</footer>', page.index('<footer class="rp-editor-foot">'))]
     assert all(f'id="{name}"' in footer for name in ('rp-step-back', 'rp-step-next', 'rp-editor-close', 'rp-generate-edited', 'brt-save'))
     script = (root / 'static/js/reporting/bundle_report_template.js').read_text(encoding='utf-8')

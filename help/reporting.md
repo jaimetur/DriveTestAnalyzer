@@ -56,7 +56,7 @@ Report names are unique in the workspace, which keeps up to 100 reports. A new w
 - **Footer:** **Back** and **Next** go through its four steps; **Close** closes it (asking first when changes are not saved, as does opening another report); **Save and generate** saves it and [generates](#generate-and-preview) it at once; **Save** saves the report with its schedule and leaves the editor open (a name another report has is refused).
 - Opening another report keeps the step shown. The report being edited is kept in the browser, so reloading the page reopens it on the same step with its changes (a report deleted meanwhile, as a new one).
 
-The four steps:
+Each of the four editor steps has its own icon. The selected step has a solid background and a white label.
 
 1. **Cover:** the **Name**, the **Title on the cover** (the name when empty), the **Subtitle** under it, the **Theme**, the **Slides written by hand** (see [Slides written by hand](#slides-written-by-hand)) and **Chart Pictures for the iPhone Preview** (see below).
 2. **Filters:** the common filters, which apply to every module: the **NR Mode**, on its own row, then Operators, Operator_Vendor, Vendor_Operator, Vendors, Regions, Clusters and Cities (with **Main Cities**, those of the workspace at each generation), as in Scoring & GAP Analysis. They replace the saved filters of the Designs and give a field-values [parameter](ppt-designer.md#template-parameters) of a Design's template on one of their fields (a City Report template's Cities) the values chosen. Empty filters include every value; Operators take [patterns](web-interface.md#operator-patterns) such as `VF*`.
