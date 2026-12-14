@@ -28,6 +28,7 @@
 - **Grouped CDR lists:** Query Builder, Chart Builder, CDR Analysis, **Workspace** and Admin group sources by Standard or Flex and stage, with shared filters and selection counts. Scoring & GAP Analysis, PPT Designer and Network Insights group their automatic selections read-only. Only Standard Final starts expanded. CDR Analysis uses a floating picker. Scoring lets users filter campaign choices and shows the campaign, dates and NR mode of each CDR ([ticket #253](https://108.132.147.165:8443/tickets/253)).
 - **Non-Qualified Calls:** CORE and E2E have separate domains, with pending E2E reviews and a distinct final Unclear decision. Existing classifications, saved filters and imports follow the split while retaining history ([ticket #252](https://108.132.147.165:8443/tickets/252)).
 - **Core network labels:** GAP by Core Node and E2E Analysis use PCG / User Plane, AMF / Mobility and SMF / Session Management, with 4G and 5G functions in tooltips ([ticket #255](https://108.132.147.165:8443/tickets/255)).
+- **E2E Analysis:** TMA Logs shows the PCG panels immediately after Coverage, before AMF and SMF ([ticket #258](https://108.132.147.165:8443/tickets/258)).
 
 #### 🐛 Bug fixes:
 - **Status panel figures:** the answers of the caches from Redis showed `NaN` (the figures of the Redis server took their name), the limit of Redis showed 2.1 GB instead of 2 GB, and the requests outside the main modules showed their address instead of a name (*Help: guide*) ([ticket #244](https://108.132.147.165:8443/tickets/244)).
