@@ -7170,3 +7170,20 @@ body:has(dialog.tools-request-dialog[open]) { overflow: hidden; }
 .cdr-source-panel .query-builder-dataset-copy small { overflow-wrap: anywhere; }
 .cdr-source-panel .qb-source-filters input[type=search] { width: 100%; }
 .cdr-source-panel:has(.query-builder-dataset-group:only-child) .query-builder-dataset-group { grid-column: 1 / -1; }
+
+/* The scoring campaign browser narrows the available choices without changing calculation scope. */
+.multiselect-menu.scoring-campaign-menu { width: min(28rem, calc(100vw - 2rem)); grid-template-columns: minmax(0,1fr); padding: 0 .65rem .6rem; }
+.scoring-campaign-menu .scoring-campaign-tools { display:grid; position:sticky; top:0; z-index:2; gap:.35rem; padding:.65rem 0 .45rem; margin:0; background:#fffdfa; border-bottom:1px solid #d5e3e3; }
+.scoring-campaign-tools [role=group] { display:flex; gap:.25rem; }
+.scoring-campaign-tools [hidden] { display:none !important; }
+.scoring-campaign-tools [role=group] button { flex:1; white-space:nowrap; padding:.33rem .25rem; min-height:0; font-size:.78rem; box-shadow:none; border-radius:7px; }
+.scoring-campaign-count { display:flex; align-items:center; justify-content:space-between; gap:.3rem; color:#526678; font-size:.82rem; }
+.scoring-campaign-count .multiselect-action { width:auto; margin:0; padding:.35rem .55rem; min-height:0; font-size:.75rem; box-shadow:none; }
+[data-auto-cdr-groups] .auto-cdr-group { padding:.65rem; background:#f2f8f6; border:1px solid #c9ded8; border-radius:12px; }
+[data-auto-cdr-groups] .auto-cdr-count { margin-left:auto; }
+[data-auto-cdr-groups] .auto-cdr-list { max-height:18rem; }
+[data-auto-cdr-groups] .scoring-source-card { grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:.12rem .45rem; padding:.55rem .65rem; background:#fff; }
+.scoring-source-card .auto-cdr-name { font-size:.9rem; }
+.scoring-source-card .auto-cdr-meta { grid-column:1; color:#52697b; font-size:.92rem; }
+.scoring-source-card .qb-nr { grid-area:1 / 2 / 3 / 3; align-self:center; color:#193141; }
+.scoring-source-card .auto-cdr-note { grid-column:1 / -1; }

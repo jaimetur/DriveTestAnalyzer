@@ -37,6 +37,111 @@
     return section;
   };
 
+  // Filter the campaign choices, never the CDRs resolved by the scoring engine.
+  window.scoringCampaignBrowser = (select,menu,search,action,cancelClose) => {
+    const filters = select.cdrFilters ||= {family:'',stage:'',nr:''};
+    const toolbar = element('div','qb-source-filters scoring-campaign-tools');
+    const info = element('small');
+    info.setAttribute('role','status');
+    menu.classList.add('scoring-campaign-menu');
+    search.before(toolbar);
+    toolbar.append(search);
+    search.placeholder = 'Find a campaign…';
+    const modes = document.querySelector('[data-nr-filter]');
+    let index = null;
+    const accepts = option => {
+      if (!index || (!filters.family && !filters.stage && !filters.nr)) return true;
+      if (option.dataset.campaignPreset === 'true') return false;
+      const mode = modes?.value;
+      return (index.get(option.value.trim().toLowerCase()) || []).some(row =>
+        (!mode || mode === 'NSA+SA' || row.nr === mode) &&
+        (!filters.nr || row.nr === filters.nr) && (!filters.family || row.family === filters.family) &&
+        (!filters.stage || row.stage === filters.stage));
+    };
+    const sync = () => {
+      const query = search.value.trim().toLowerCase();
+      const options = [...select.options].filter(option => !option.disabled && option.dataset.campaignPreset !== 'true');
+      const matches = options.filter(option => accepts(option) &&
+        (!query || (option.textContent + (option.dataset.tag || '')).toLowerCase().includes(query)));
+      const hidden = options.filter(option => option.selected && !matches.includes(option)).length;
+      info.textContent = matches.length + ' of ' + options.length + ' campaigns' + (hidden ? ' · ' + hidden + ' selected outside filters' : '');
+      action.disabled = !matches.length;
+      action.textContent = matches.length && matches.every(option => option.selected) ? 'Clear filtered' : 'Select filtered';
+      return matches;
+    };
+    const update = () => {
+      toolbar.querySelectorAll('button').forEach(item => {
+        item.setAttribute('aria-pressed',String(item.value === filters[item.dataset.key]));
+        item.disabled = !index;
+      });
+      search.dispatchEvent(new Event('input'));
+      menu.scrollTop = 0;
+    };
+    for (const [key, labels] of [['family',['All campaigns','Standard','Flex']],['stage',['All stages','Final','Weekly','Daily']],
+      ['nr',['Both modes','SA','NSA']]]) {
+      const group = element('div');
+      group.setAttribute('role','group');
+      group.setAttribute('aria-label',key === 'nr' ? 'NR mode' : title(key));
+      if (key === 'nr') group.dataset.modeFilter = 'true';
+      labels.forEach((text,i) => {
+        const control = button(text,event => {
+          event.preventDefault();
+          event.stopPropagation();
+          cancelClose();
+          filters[key] = control.value;
+          update();
+          audit('scoring-campaign','filter',[],filters);
+        });
+        control.dataset.key = key;
+        control.value = i ? (key === 'nr' ? text : text.toLowerCase()) : '';
+        group.append(control);
+      });
+      toolbar.append(group);
+    }
+    const footer = element('div','scoring-campaign-count');
+    footer.append(info,action);
+    toolbar.append(footer);
+    const open = () => {
+      const both = modes?.value === 'NSA+SA';
+      toolbar.querySelector('[data-mode-filter]').hidden = !both;
+      if (!both) filters.nr = '';
+      update();
+    };
+    metadata().then(data => {
+      if (!menu.isConnected) return;
+      index = new Map();
+      for (const row of data.values()) {
+        for (const name of row.campaigns || []) {
+          const key = name.trim().toLowerCase();
+          if (!index.has(key)) index.set(key,[]);
+          index.get(key).push(row);
+        }
+      }
+      open();
+    }).catch(() => { toolbar.querySelectorAll('[role=group]').forEach(group => group.hidden = true); });
+    return {accepts,sync,open};
+  };
+
+  function scoringCard(item, row) {
+    const name = item.querySelector('.auto-cdr-name');
+    const meta = item.querySelector('.auto-cdr-meta');
+    const note = meta.querySelector('.auto-cdr-note');
+    const label = row.title === row.name ? item.querySelector('.auto-cdr-campaign')?.textContent || row.name : row.title;
+    const week = row.period.match(/^(W\d+) · /);
+    const dates = row.period === row.name ? [] : row.period.match(/\d{4}-\d{2}-\d{2}/g) || [];
+    const format = (day,year) => new Date(day + 'T00:00:00Z').toLocaleDateString('en-GB',
+      {day:'numeric',month:'short',year:year ? 'numeric' : undefined,timeZone:'UTC'});
+    const years = dates.length && dates[0].slice(0,4) !== dates.at(-1).slice(0,4);
+    const period = dates.map(day => format(day,years)).join(' – ');
+    item.title = row.name;
+    name.textContent = label.replace(/^(\d{4})-Q([1-4])/, '$1 Q$2').replace(/-Flex$/i,'').replace(/-(NSA|SA)\b/gi,'')
+      .replace(/^(\d{4} Q[1-4])-/,'$1 · ') + (week ? ' · ' + week[1] : '');
+    meta.replaceChildren(element('small','',period || row.name));
+    if (row.nr) item.append(element('span','qb-nr',row.nr));
+    if (note) item.append(note);
+    item.classList.add('scoring-source-card');
+  }
+
   // Automatic selections never acquire checkboxes. Keep exclusions and per-CDR notes intact.
   const expanded = new WeakMap();
   window.groupAutomaticCdrs = async host => {
@@ -54,6 +159,7 @@
       for (const item of items) {
         const name = item.querySelector('.auto-cdr-name').title;
         const row = data.get(item.dataset.sourceId) || [...data.values()].find(r => r.kind === column.dataset.kind && r.name === name);
+        if (row && host.matches('[data-auto-cdr-groups]')) scoringCard(item,row);
         const flex = /\bflex\b/i.test(item.querySelector('.auto-cdr-campaign')?.textContent || '');
         const key = (row?.family || (flex ? 'flex' : 'standard')) + '-' + (row?.stage || item.dataset.cdrStage);
         if (!byGroup.has(key)) byGroup.set(key, []);

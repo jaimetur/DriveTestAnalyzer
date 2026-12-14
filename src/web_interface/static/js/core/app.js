@@ -5423,6 +5423,8 @@ function setupCustomMultiSelects() {
     actionButton.textContent = 'Select All / None';
     if (!singleChoice) menu.appendChild(actionButton);
 
+    const campaignBrowser = select.dataset.scoringContextFilter === 'Campaign'
+      ? globalThis.scoringCampaignBrowser?.(select,menu,search,actionButton,cancelAutoClose) : null;
     const groupedOptions = select.dataset.multiselectGroups === 'true';
     const optionGroup = (option) => (groupedOptions && option.parentElement instanceof HTMLOptGroupElement
       ? String(option.parentElement.label || '').trim() : '');
@@ -5526,7 +5528,8 @@ function setupCustomMultiSelects() {
       // Choices that stand alone (Latest campaign, Latest 2 campaigns) are not values: Select All checks every
       // value and clears them, Select None clears everything.
       const standalone = (option) => option.dataset.campaignPreset === 'true' || option.dataset.standaloneChoice === 'true';
-      const options = Array.from(select.options).filter((option) => !option.disabled && !standalone(option));
+      const options = campaignBrowser ? campaignBrowser.sync() : Array.from(select.options).filter((option) => !option.disabled && !standalone(option));
+      if (campaignBrowser && !options.length) return;
       // Toggle: select every value unless all are already selected, then none.
       const shouldSelectAll = options.some((option) => !option.selected)
         || Array.from(select.options).some((option) => standalone(option) && option.selected);
@@ -5686,7 +5689,7 @@ function setupCustomMultiSelects() {
     };
     // The values are listed at once, or when the list is opened where they are many (a long list): then only the first
     // ones that its filter takes and the page offers (select.multiselectOffers), with those chosen, until Show All.
-    const longList = select.options.length > MULTISELECT_LONG_LIST;
+    const longList = !campaignBrowser && select.options.length > MULTISELECT_LONG_LIST;
     let valuesListed = false;
     let everyValueListed = false;
     let listedQuery = '';
@@ -5769,9 +5772,12 @@ function setupCustomMultiSelects() {
         if (query !== listedQuery) shell.multiselectRelistValues({fromTop: true});
         return;
       }
+      const byValue = campaignBrowser ? optionsByValue() : null;
+      campaignBrowser?.sync();
       Array.from(menu.querySelectorAll('.multiselect-option')).forEach((optionLabel) => {
         const text = optionLabel.textContent?.toLocaleLowerCase() || '';
-        optionLabel.hidden = Boolean(query) && !text.includes(query);
+        const option = byValue?.get(optionLabel.querySelector('[data-option-value]')?.dataset.optionValue);
+        optionLabel.hidden = (Boolean(query) && !text.includes(query)) || Boolean(option && !campaignBrowser.accepts(option));
       });
       menu.querySelectorAll('.multiselect-divider').forEach((divider) => { divider.hidden = Boolean(query); });
       if (groupedOptions) {
@@ -5805,6 +5811,7 @@ function setupCustomMultiSelects() {
         }
       });
       orderSelectedOptionsFirst();
+      campaignBrowser?.sync();
       syncTrigger();
     };
 
@@ -5832,7 +5839,7 @@ function setupCustomMultiSelects() {
       if (menu.hidden) shell.multiselectListValues();
       menu.hidden = !menu.hidden;
       syncTrigger();
-      if (!menu.hidden) search.focus();
+      if (!menu.hidden) { campaignBrowser?.open(); search.focus(); }
     });
 
     if (Number.isFinite(autoCloseDelay) && autoCloseDelay > 0) {

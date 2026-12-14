@@ -484,6 +484,7 @@
     <div class="collapsible-panel-body">
       {% if active_workspace %}
       <p class="lede">Choose the Scoring &amp; GAP Analysis panels that the PowerPoint and Word documents of <strong>"{{ active_workspace.name }}"</strong> include and the operators each one exports: every operator, or the Focus operators of the Operator Maps. The report editors list only the exportable panels, and <strong>Export All Operators in Focus panels</strong> shows every operator in the Focus Operators panels of a document.</p>
+      <p class="form-note">The Campaign browser and CDR cards help choose the scoring context. Only the selected campaigns and NR mode affect results. Browsing filters and collapsed groups do not change exports.</p>
       {% if scoring_export_panels_notice %}<div class="alert alert-success">{{ scoring_export_panels_notice }}</div>{% endif %}
       {% if scoring_export_panels_error %}<div class="alert alert-error">{{ scoring_export_panels_error }}</div>{% endif %}
       {# Each results tab in its colour and with its icon, as the Scoring & GAP Analysis page shows them. #}

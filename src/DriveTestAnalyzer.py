@@ -23106,7 +23106,7 @@ def _cdr_source_rows(ready, datasets=None):
             except ValueError:
                 pass
         sources.append(dict(id=item['id'], name=item['name'], kind=item['kind'], nr=item['nr_mode'],
-                            family=family, stage=item['cdr_stage'], title=title or item['name'],
+                            family=family, stage=item['cdr_stage'], campaigns=campaigns, title=title or item['name'],
                             period=period or (item['name'] if title else ''), last=last))
     return sources
 

@@ -15029,9 +15029,15 @@
     menu.style.removeProperty('translate');
     menu.classList.add('is-floating');
     menu.style.minWidth = `${Math.round(field.width)}px`;
-    const top = field.bottom + 7;
+    const browser = menu.classList.contains('scoring-campaign-menu');
+    const above = field.top - margin - 7;
+    const below = window.innerHeight - field.bottom - margin - 7;
+    const upwards = browser && below < 350 && above > below;
+    const height = browser ? Math.min(510, Math.max(180, upwards ? above : below))
+                           : Math.max(140, Math.min(DIALOG_LIST_HEIGHT, below));
+    const top = upwards ? field.top - height - 7 : field.bottom + 7;
     menu.style.top = `${Math.round(top)}px`;
-    menu.style.maxHeight = `${Math.round(Math.max(140, Math.min(DIALOG_LIST_HEIGHT, window.innerHeight - margin - top)))}px`;
+    menu.style.maxHeight = `${Math.round(height)}px`;
     const width = menu.getBoundingClientRect().width;
     menu.style.left = `${Math.round(Math.max(margin, Math.min(field.left, window.innerWidth - margin - width)))}px`;
   }

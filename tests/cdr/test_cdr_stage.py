@@ -350,6 +350,7 @@ def test_query_builder_chooses_its_cdrs_in_a_panel_per_type(client, tmp_path):
     assert sources[final]['stage'] == 'final' and sources[final]['family'] == 'standard'
     assert sources[weekly]['stage'] == 'weekly' and sources[weekly]['kind'] == 'voice'
     assert sources[weekly]['period'].startswith('W39')
+    assert sources[weekly]['campaigns'] == ['UK_Q3_SA_2026']
     assert client.post('/api/cdr-sources/selection', json={
         'picker': 'chart', 'action': 'select', 'selected': [final], 'family': 'standard',
     }).status_code == 204

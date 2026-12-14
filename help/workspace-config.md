@@ -355,6 +355,8 @@ Web and PowerPoint GAP tables include a final sum for each comparison column. In
 
 ### Scoring Export Panels
 
+Campaign browsing filters and folded CDR groups only change the selector view. Exported results follow the campaigns and NR mode selected for the calculation.
+
 The **GAP by core node** export includes PCG identification coverage for Data tests and the number of excluded Voice and Speech records.
 
 The **Scoring Export Panels** panel, after the Scoring & GAP Analysis Setup, lists every panel of the Scoring & GAP Analysis results that the PowerPoint and Word documents can include, in a card per results tab (Summary, Scoring Charts, Scoring Tables, Country Areas, Scoring Trends, GAP Analysis, Points Lost, [NNS Break-down](scoring-gap-analysis.md#nns-break-down) (its ranks per operator, for a Saved Scoring with it), [GAP by Core Node](scoring-gap-analysis.md#gap-by-core-node) (for a Saved Scoring with it switched on; it was a panel of GAP Analysis, and its setting is kept) and [Methodology Impact](scoring-gap-analysis.md#methodology-impact), whose panels are those of the documents of its own tab), with the colour and icon of the tab, in page order. For each panel:
