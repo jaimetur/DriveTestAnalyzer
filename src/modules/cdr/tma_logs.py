@@ -13,8 +13,8 @@ opened too). Each file is recognised by its columns, never by its name, as one o
 
 Each source is written as a Parquet file of the dataset (``<name>.tma/PCG.parquet``…, never in the workspace database),
 with every column it has. The CDR tests take, as their ``TMA_PCG_`` fields, the PCG record of their UE IP (from
-``Source_IP``) and IMSI nearest in time to their end (``Test_End_Time``), 300 seconds apart at most, as the manual
-process did (Tableau Prep 1 and 2 and the TMA correlation script; a PCG export without UE IP is matched by IMSI); as their
+``Source_IP``) and IMSI nearest to their end or, if missing, their start. TCP at test end takes priority.
+Fallback IP matches include UDP and ICMP and require a unique node. The tests take as their
 ``TMA_AMF_`` and ``TMA_SMF_`` fields, the events of their IMSI between their start and end (how many of each kind, the
 failed ones and their causes) and the state of the UE in the core at their end (node, RAT, cell, TAC, APN, UE IP…). The
 fields are written beside the columnar copy of the CDRs, in their side files, in the background (see cdr_store.write_side_fields), so every
@@ -973,11 +973,11 @@ def test_keys(tests: pd.DataFrame) -> pd.DataFrame:
     """The JOIN_ID key, UE IP (empty without one), IMSI, end and start time of the tests of a CDR (those without a
     JOIN_ID, IMSI or usable timestamp are left out)."""
     frame = pd.DataFrame({
-        '__addresses': tests['Source_IP'].fillna('').astype(str) if 'Source_IP' in tests else '',
+        '__addresses': tests['Source_IP'].astype('string').fillna('') if 'Source_IP' in tests else '',
         KEY_COLUMN: tests[JOIN_COLUMN].astype('string').str.strip().str.lower(),
-        '__ip': tests['Source_IP'].map(ue_ip) if 'Source_IP' in tests else '',
+        '__ip': tests['Source_IP'].astype('string').fillna('').map(ue_ip) if 'Source_IP' in tests else '',
         '__imsi': tests['IMSI'].map(_imsi),
-        '__t': _end_times(tests['Test_End_Time']),
+        '__t': _end_times(tests['Test_End_Time']) if 'Test_End_Time' in tests else pd.NaT,
         '__start': _end_times(tests['Test_Start_Time']) if 'Test_Start_Time' in tests else pd.NaT,
     })
     frame['__start'] = pd.to_datetime(frame['__start']).fillna(frame['__t'])
@@ -1160,11 +1160,7 @@ def test_events(datasets: list[dict[str, Any]], imsi: str, start: Any, end: Any,
     window = (f"__imsi = {sql_text(imsi)} AND __time BETWEEN TIMESTAMP {sql_text(begin.strftime('%Y-%m-%d %H:%M:%S.%f'))} "
               f"AND TIMESTAMP {sql_text(finish.strftime('%Y-%m-%d %H:%M:%S.%f'))}")
     parts = []
-    # Signalling still requires an actual end time.
-    tests = tests[~tests['__use_start']]
     for source in EVENT_SOURCES:
-        if tests.empty:
-            break
         relation = events_relation(datasets, source)
         if relation:
             cell = "COALESCE(eci, nci)" if source == 'SMF' else 'eci'
@@ -1264,13 +1260,15 @@ def _record_fill(repository: Any, dataset_id: int, version: str, revision: str, 
 
 def cdr_tests(repository: Any, dataset_id: int, kind: str) -> pd.DataFrame | None:
     """The JOIN_ID, IMSI, end time (and the Source_IP and start time it has) of the tests of a CDR, from its copy; None
-    when it lacks one of the first three."""
+    without a key, IMSI or usable time column."""
     from src.modules.cdr import cdr_store
     from src.modules.cdr.column_names import resolve_column_name
 
     columns = repository.list_dataset_row_columns(int(dataset_id))
     names = CDR_COLUMNS.get(str(kind).casefold(), CDR_COLUMNS['data'])
     resolved = {field: resolve_column_name(columns, names[field]) for field in CDR_FIELDS}
+    if kind == 'data' and not resolved['Test_End_Time'] and resolve_column_name(columns, 'Test_Start_Time'):
+        del resolved['Test_End_Time']
     if not all(resolved.values()):
         return None
     resolved.update({field: column for field in OPTIONAL_CDR_FIELDS
@@ -1351,7 +1349,12 @@ def fill_dataset(repository: Any, dataset_id: int, kind: str, should_stop: Calla
                                only=sources) if not keys.empty else pd.DataFrame())
     if should_stop():
         return -1
-    matched = len(matched_frame.drop(columns=[KEY_COLUMN, REASON], errors='ignore').dropna(how='all'))
+    # Diagnostics alone do not count as a matched report in App Events or E2E Analysis.
+    matched = len(matched_frame)
+    if REASON in matched_frame:
+        evidence = [name for name in matched_frame if name not in (KEY_COLUMN, REASON)]
+        unmatched = matched_frame[REASON].notna()
+        matched -= int(matched_frame.loc[unmatched, evidence].isna().all(axis=1).sum())
     if not matched:
         if existing and not cdr_store.write_enrichment(repository, dataset_id, SIDE_SOURCE, existing, None, should_stop=should_stop):
             return -1

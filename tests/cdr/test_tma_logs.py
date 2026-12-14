@@ -130,7 +130,7 @@ def test_the_background_job_writes_the_cdrs_and_logs_them(client, tmp_path):
     while queued:
         queued.pop(0)()
     event = next(row for row in core.repository.list_logs() if row['action'] == 'tma_logs_fields_filled')
-    assert describe_app_event(event['action'], json.loads(event['details'])) == 'TMA fields written in data.csv: 1 tests with a TMA report.'
+    assert describe_app_event(event['action'], json.loads(event['details'])) == 'TMA fields written in data.csv: 2 tests with a TMA report.'
     assert tma_logs.fill_tasks(core.repository.db_path) == []
 
 

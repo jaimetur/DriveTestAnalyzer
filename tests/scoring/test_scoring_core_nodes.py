@@ -359,3 +359,19 @@ def test_adding_or_removing_an_auto_calculated_field_never_outdates_a_saved_scor
     assert saved_scorings.rekey_without_auto_fields(repository) == 1
     found = saved_scorings.find_saved_scoring(repository, ids, ['Operator', 'Campaign'], 'NSA', baseline_operator='EE')
     assert found['up_to_date'] and saved_scorings.rekey_without_auto_fields(repository) == 0
+
+
+def test_unidentified_data_is_counted_without_node_alerts():
+    frames = with_core_nodes(synthetic_cdr_frames(campaigns=('2026-Q3',), repeats=2))
+    data = frames['data']
+    missing = data['TMA_PCG_ME'].eq('cPCGGL01')
+    data.loc[missing, 'TMA_PCG_ME'] = None
+    data.loc[missing, core_nodes.PCG_REASON] = 'Multiple PCG nodes'
+    kwargs = {'baseline_operator': 'EE', 'configuration': netcheck_2026_configuration(),
+              'with_points_loss': False, 'with_global_kpis': False}
+    built = core_nodes.build(frames, scoring_engine.calculate_scoring, kwargs, 'EE')
+    view = next(item for item in built['items'] if item['source'] == 'PCG')['environments']['Combined']
+    unknown = next(row for row in view['nodes'] if row['node'] == 'Not identified')
+    assert not unknown['flags'] and not any(kpi['flagged'] for kpi in unknown['kpis'])
+    assert view['coverage']['reasons'] == {'Multiple PCG nodes': unknown['tests']}
+    assert view['coverage']['identified'] + unknown['tests'] == view['tests']
