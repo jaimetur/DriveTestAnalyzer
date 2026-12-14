@@ -17,7 +17,6 @@ from src.modules.cdr.column_names import campaign_sort_key
 from src.modules.cdr.nr_mode import dataset_nr_mode
 from src.modules.cdr.cdr_stage import dataset_cdr_stage
 from src.modules.mapping.campaign_maps import load_campaign_map
-from src.modules.cdr_analysis.analytics import compute_cdf
 from src.modules.e2e_analysis.e2e_analysis import (
     campaign_labels, cdr_fields, kept_view, mapped_fields, mapped_selection, resolved_campaigns, selection_options,
 )
@@ -264,6 +263,26 @@ def rows(data):
     return json.loads(data[['CDR', *DETAIL, *DIMENSIONS, *KPI]].dropna(axis=1, how='all').to_json(orient='records'))
 
 
+def scale_cdf(chart, limit):
+    """Apply the Designer viewport before sampling, retaining the original denominator."""
+    from src.modules.cdr_analysis.cdr_reporting import _cdf_terminal_x_maximum, _cdf_visible_points
+
+    curves = [line.pop('_values') for line in chart['series']]
+    low = min(values[0] for values in curves)
+    observed = max(values[-1] for values in curves)
+    high = _cdf_terminal_x_maximum(curves, low, observed)
+    if high <= low:
+        high = low + 1
+    chart['domain'] = [low, high]
+    chart['trimmed'] = high < observed
+    for line, values in zip(chart['series'], curves, strict=True):
+        points = _cdf_visible_points(values, low, high)
+        line['sampled'] = len(points) > limit
+        if line['sampled']:
+            points = [points[i] for i in np.linspace(0, len(points) - 1, limit, dtype=int)]
+        line['points'] = points
+
+
 def dashboard(data, s, counts, coverage, campaign_order=None):
     charts = []
     if data[s.split].nunique(dropna=False) > 60 and VIEWS[s.view]:
@@ -311,7 +330,7 @@ def dashboard(data, s, counts, coverage, campaign_order=None):
                 series['operator'], series['campaign'] = identities[label]
                 x = values.iloc[:, 0]
                 if item['kind'] == 'cdf':
-                    series['points'] = compute_cdf(x, min(500, budget))
+                    series['_values'] = x.sort_values().tolist()
                 series['percentiles'] = x.quantile(np.array(PERCENTILES) / 100).round(5).tolist()
             else:
                 series['operator'] = str(operator)
@@ -322,6 +341,8 @@ def dashboard(data, s, counts, coverage, campaign_order=None):
                 sample = values.sample(limit, random_state=0) if len(values) > limit else values
                 series['points'] = [[x, y, int(i)] for i, x, y in sample.itertuples(name=None)]
             item['series'].append(series)
+        if item['kind'] == 'cdf' and item['series']:
+            scale_cdf(item, min(500, budget))
         if s.split == 'Campaign' and item['kind'] == 'cdf':
             families = {}
             for line in item['series']:

@@ -200,13 +200,15 @@
         for (const p of points) { low = Math.min(low,p[index]); high = Math.max(high,p[index]); }
         return low === high ? [low-1,high+1] : [low,high];
       }
-      const [a,b] = bounds(0), [c,d] = scatter ? bounds(1) : [0,1];
+      const [a,b] = chart.domain || bounds(0), [c,d] = scatter ? bounds(1) : [0,1];
       const X = v => 74 + 448 * (v-a)/(b-a), Y = v => 266 - 224 * (v-c)/(d-c);
       for (let i=0; i<=5; i++) {
         const y = 266 - i*44.8;
         shape('line',{x1:74,x2:522,y1:y,y2:y,stroke:'#dce4ec'});
         text(66,y+4,scatter ? fmt(+(c+i*(d-c)/5).toPrecision(4)) : i*20+'%','end');
-        text(74+i*89.6,286,fmt(+(a+i*(b-a)/5).toPrecision(4)));
+        const tick = +(a+i*(b-a)/5).toPrecision(4);
+        const shown = fmt(tick);
+        text(74+i*89.6,286,shown.length > 10 || (tick && +shown === 0) ? tick.toExponential(2) : shown);
       }
       text(298,310,config.labels[chart.keys[0]]);
       text(74,23,scatter ? config.labels[chart.keys[1]] : 'Cumulative share','start');
@@ -266,7 +268,8 @@
     add(details,'summary',scatter ? 'Spearman correlation' : 'Percentiles');
     table(details,scatter ? ['Series','N','ρ'] : ['Series','N','P5','P10','P25','P50','P75','P90','P95'],
       chart.series.map(s => [s.label,s.n,...(scatter ? [s.rho] : s.percentiles)]));
-    if (chart.series.some(s => s.points.length < s.n))
+    if (chart.trimmed) add(card,'p','Auto scale · Converged tail hidden. Percentiles include all observations.','form-note');
+    if (chart.series.some(s => s.sampled ?? (s.points.length < s.n)))
       add(card,'p','Plot sampled for display. Statistics use all valid observations.','form-note');
     if (chart.series.some(s => s.n < 30)) add(card,'p','Small sample · fewer than 30 tests in a series.','form-note');
     const footer = add(card,'footer');

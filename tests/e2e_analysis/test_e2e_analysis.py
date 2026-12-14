@@ -313,3 +313,16 @@ def test_dashboard_plots_have_one_owner():
             seen.add(identity)
             if view == 'Core Network':
                 assert any(source(key) == 'TMA' for key in keys)
+
+
+def test_cdf_auto_scale_trims_only_the_viewport_before_sampling():
+    from src.modules.e2e_analysis.performance import scale_cdf
+    chart = {'series': [{'_values': [0, *([10] * 199), maximum]} for maximum in (3482000, 8191000)]}
+    scale_cdf(chart, 100)
+    assert chart['domain'] == [0, 10] and chart['trimmed']
+    for line in chart['series']:
+        assert len(line['points']) == 100
+        assert line['points'][-1] == (10, 200 / 201)
+    chart = {'series': [{'_values': [0, 10, 100]}, {'_values': [0, 10, 200]}]}
+    scale_cdf(chart, 100)
+    assert chart['domain'] == [0, 200] and not chart['trimmed']
