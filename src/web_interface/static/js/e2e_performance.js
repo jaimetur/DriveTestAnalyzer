@@ -735,7 +735,15 @@
       ? entry.requested : null;
     const defaults = saved?.filters || {Campaign:config.campaigns,Operator:config.operators,'NR Mode':config.modes,
       Test_Name:[config.tests[0]],Test_Result:['Completed']};
-    for (const [key,label] of Object.entries(config.dimensions)) {
+    const coreNodes = new Map([
+      ['TMA_PCG_ME','PCG / User Plane'],
+      ['TMA_AMF_Node','AMF / MME / Mobility'],
+      ['TMA_SMF_Node','SMF / Session Management']
+    ]);
+    const fields = Object.entries(config.dimensions).filter(([key]) => !coreNodes.has(key));
+    const apn = fields.findIndex(([key]) => key === 'TMA_SMF_APN');
+    fields.splice(apn < 0 ? fields.length : apn, 0, ...coreNodes);
+    for (const [key,label] of fields) {
       const primary = ['Campaign','Operator','city','Test_Name','NR Mode'].includes(key);
       const field = add($(primary ? 'primary':'extra'),'div',label,'e2-field');
       const select = add(field,'select');

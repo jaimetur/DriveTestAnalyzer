@@ -276,3 +276,5 @@ html:has(.ep-zoom[open]) {overflow:hidden}
 #ep-breakdown-controls button:disabled {cursor:not-allowed}
 #ep-pair-hint {font-size:.76rem; font-weight:400; color:#526682}
 #ep-settings {align-items:start}
+
+#ep-extra {align-items:end}
