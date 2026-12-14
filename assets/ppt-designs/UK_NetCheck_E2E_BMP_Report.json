@@ -1,6 +1,6 @@
 {
-  "name": "NetCheck E2E Quarterly",
-  "template": "NetCheck E2E Quarterly",
+  "name": "UK - NetCheck E2E BMP Report",
+  "template": "NetCheck E2E BMP Report",
   "nr_mode": "NSA+SA",
   "sa_campaigns": [
     "@latest-campaign"

@@ -14,6 +14,18 @@
   <path d="M3 7h18l-5-5M21 17H3l5 5"/>
 {% elif key == 'filter' %}
   <path d="M3 6h6m4 0h8M3 18h10m4 0h4"/><circle cx="11" cy="6" r="2"/><circle cx="15" cy="18" r="2"/>
+{% elif key == 'http' %}
+  <circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/>
+{% elif key == 'https' %}
+  <rect x="4" y="10" width="16" height="11" rx="2"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 14v3"/>
+{% elif key == 'udp' %}
+  <path d="M3 6h13m-4-4 4 4-4 4M8 18h13m-4-4 4 4-4 4"/><rect x="3" y="16" width="3" height="4" rx=".5"/><rect x="18" y="4" width="3" height="4" rx=".5"/>
+{% elif key == 'streaming' %}
+  <rect x="2" y="4" width="20" height="16" rx="3"/><path d="m10 8 6 4-6 4z"/>
+{% elif key == 'browsing' %}
+  <rect x="2" y="3" width="20" height="18" rx="2"/><path d="M2 8h20M6 5.5h.2M9 5.5h.2M7 12h10M7 16h6"/>
+{% elif key == 'interactivity' %}
+  <path d="m9 9 12 5-5 2-2 5zM9 2v3M2 9h3M4 4l2 2m6 0 2-2M4 14l2-2"/>
 {% elif key == 'city' %}
   <path d="M2 21h20M4 21V8h6v13m0-16V3h9v18M7 12v1m0 3v1m7-10h1m-1 4h1m-1 4h1"/>
 {% elif key == 'export' %}

@@ -3046,7 +3046,7 @@ def install_design_routes(core):
             # Its slide set is the one saved (the Designer saves it), whatever the viewer sends.
             raw_definition.update({key: copy.deepcopy(stored_definition.get(key, default))
                                    for key, default in (('slide_overrides', {}), ('own_slides', None))})
-            if quarterly_profile and raw_definition.get('template') == 'NetCheck E2E Quarterly':
+            if quarterly_profile and raw_definition.get('template') == 'NetCheck E2E BMP Report':
                 # Resolve optional chapters for this job only. Leave the user's slide set untouched.
                 overrides = raw_definition['slide_overrides']
                 overrides['quarterly_profile'] = quarterly_profile

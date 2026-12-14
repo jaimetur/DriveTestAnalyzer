@@ -859,10 +859,17 @@
       button.title = button.disabled ? 'No matching tests in this workspace.' :
         'Apply '+[...matchingTypes,...names].join(', ')+'. Keep geography and other filters.';
     }
-    const geography = {city:mainCities(options.city), G_Level_1:options.G_Level_1.filter(v => cityKey(v)==='drive'),
-      G_Level_2:options.G_Level_2.filter(v => cityKey(v)==='city')};
-    shortcuts.set($('city-drive'),geography);
-    $('city-drive').disabled = Object.values(geography).some(values => !values.length);
+    const cities = mainCities(options.city);
+    shortcuts.set($('city-drive'), {city:cities});
+    $('city-drive').disabled = !cities.length;
+    const syncCities = () => {
+      const field = filters.get('city');
+      const active = cities.length > 0 && cities.length === field.selectedOptions.length &&
+        Array.from(field.selectedOptions).every(option => workspaceCities.has(cityKey(option.value)));
+      $('city-drive').setAttribute('aria-pressed',String(active));
+    };
+    filters.get('city').addEventListener('change',syncCities);
+    syncCities();
     for (const [button,choices] of shortcuts) {
       button.onclick = () => {
         if (busy) return;

@@ -1,7 +1,7 @@
 {
-  "name": "NetCheck E2E Quarterly · Main Cities",
+  "name": "UK - NetCheck E2E BMP Report · Main Cities",
   "definition": {
-    "title": "NetCheck E2E Quarterly",
+    "title": "UK - NetCheck E2E BMP Report",
     "subtitle": "City Drive · HTTP transfers",
     "theme": "ericsson",
     "filters": {"nr_mode": "NSA", "main_cities": true},
@@ -14,7 +14,7 @@
         "enabled": true,
         "options": {"campaigns": ["@latest-3-campaigns"], "auto_comments": "empty", "quarterly": "combined"},
         "items": [
-          {"key": "netcheck-e2e-quarterly", "label": "NetCheck E2E Quarterly", "nr_mode": "NSA+SA", "enabled": true}
+          {"key": "netcheck-e2e-quarterly", "label": "UK - NetCheck E2E BMP Report", "nr_mode": "NSA+SA", "enabled": true}
         ]
       },
       {"key": "dataset_analysis", "enabled": false}

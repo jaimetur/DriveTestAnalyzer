@@ -1209,7 +1209,10 @@ def match_designs(items: list[dict[str, Any]], designs: dict[str, tuple[str, str
     pending = sorted((item for item in items if item['key'] not in designs),
                      key=lambda item: (not item.get('nr_mode'), not item['enabled']))
     for item in pending:
-        candidates = [key for key in by_name.get(str(item.get('label') or '').casefold(), []) if key not in used]
+        label = str(item.get('label') or '').casefold()
+        if label == 'netcheck e2e quarterly' and label not in by_name:
+            label = 'uk - netcheck e2e bmp report'
+        candidates = [key for key in by_name.get(label, []) if key not in used]
         mode = item.get('nr_mode') or nr_mode
         chosen = next((key for key in candidates if designs[key][1] == mode), None)
         if chosen is None and not item.get('nr_mode'):
@@ -1948,7 +1951,7 @@ class SectionGenerator:
                 definition.update(parameter_values=parameter_values, slide_comments={}, slide_comment_meta={})
             profile = section['options'].get('quarterly')
             extra = {}
-            if profile and design.get('template') == 'NetCheck E2E Quarterly':
+            if profile and design.get('template') == 'NetCheck E2E BMP Report':
                 filters.update(G_Level_1=['Drive'], G_Level_2=['City'])
                 definition['custom_fields'] = list(dict.fromkeys([*definition.get('custom_fields', []), 'G_Level_1', 'G_Level_2']))
                 definition['nr_mode'] = 'NSA' if profile == 'qbm2' else NSA_VS_SA
@@ -2817,11 +2820,11 @@ def quarterly_areas(definition, section, repository, designs):
     areas = list(definition['areas'])
     items = []
     for item in section['items']:
-        if item.get('areas') or designs.get(item['key'], {}).get('template') != 'NetCheck E2E Quarterly':
+        if item.get('areas') or designs.get(item['key'], {}).get('template') != 'NetCheck E2E BMP Report':
             items.append(item)
             continue
         if not cities:
-            raise BundleReportTemplateError('Choose cities or configure Main Cities for NetCheck E2E Quarterly.')
+            raise BundleReportTemplateError('Choose cities or configure Main Cities for NetCheck E2E BMP Report.')
         names = []
         for city in cities:
             name = city

@@ -583,7 +583,7 @@
       + 'on the slides without comments, in place of the generated ones or in place of every comment. A PPT Design repeated for an area '
       + 'leaves its saved comments out.';
     comments.input.addEventListener('change', changed);
-    const quarterly = selectField('NetCheck E2E Quarterly', [['', 'Use saved Design'],
+    const quarterly = selectField('UK - NetCheck E2E BMP Report', [['', 'Use saved Design'],
       ['combined', 'Combined · each city'], ['qbm2', 'QBM2 · NSA · each city'], ['qbm3', 'QBM3 · NSA & SA · each city']], saved.quarterly || '');
     quarterly.input.addEventListener('change', changed);
     box.append(comments,quarterly);

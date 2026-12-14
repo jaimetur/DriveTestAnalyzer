@@ -5,7 +5,7 @@ from dataclasses import replace
 from src.modules.cdr.column_names import campaign_sort_key
 from src.modules.cdr_analysis.cdr_reporting import parse_catalog_filters
 
-TEMPLATE = 'NetCheck E2E Quarterly'
+TEMPLATE = 'NetCheck E2E BMP Report'
 BREAKDOWNS = {'RAT', 'Vendor', 'TMA_PCG_ME', 'TMA_SMF_PGW_IP', 'Serving_eMOCN_Scenario'}
 
 

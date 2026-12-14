@@ -60,7 +60,7 @@ LATER_EXAMPLES_STATE_KEY = 'starter_examples_offered'
 LATER_EXAMPLES = ('DT Analyzer - FDFS DL (NSA & SA)', 'DT Analyzer - All Supported Chart Types',
                   # v0.12.8: the chapters of the Quarterly BNP Report (ticket #202).
                   'Quarterly BNP Report - City', 'Quarterly BNP Report - Vendor Split', 'Quarterly BNP Report - SA vs NSA',
-                  'NetCheck E2E Quarterly')
+                  'NetCheck E2E BMP Report')
 # The shipped Auto-calculated Fields each workspace was given, so a field shipped later reaches it once (one it deleted
 # is not given again). Workspaces set up before this record received these.
 FIELDS_STATE_KEY = 'starter_fields_offered'
@@ -356,13 +356,73 @@ def _shipped_entries(folder: str, existing: set[str]) -> list[dict[str, Any]]:
 QUARTERLY_REPORT_KEY = 'starter_netcheck_e2e_report_v1'
 
 
+def _rename_e2e_example(repository, username):
+    """Rename the original example in place, keeping template, Design, report and schedule IDs."""
+    old = 'NetCheck E2E Quarterly'
+    template = 'NetCheck E2E BMP Report'
+    design = 'UK - ' + template
+    offered = set(json.loads(repository.get_workspace_state(LATER_EXAMPLES_STATE_KEY) or '[]'))
+    if old not in offered:
+        return
+    from src.modules.reporting import bundle_report_templates as bundles
+    from src.modules.reporting.report_tasks import rename_report_task
+
+    names = {row['name'] for row in repository.list_report_templates()}
+    if old in names and template.casefold() not in {name.casefold() for name in names}:
+        repository.rename_report_template(old, template, updated_by=username)
+        content = repository.report_template_content(template)
+        repository.set_report_template_content(template, content.replace(
+            b'1,NetCheck E2E Quarterly,', b'1,NetCheck E2E BMP Report,', 1), updated_by=username)
+        names.remove(old)
+        names.add(template)
+    if template in names and old not in names:
+        designs = json.loads(repository.get_workspace_state(DESIGNS_STATE_KEY) or '{}')
+        changed = set()
+        taken = any(str(item.get('name')).casefold() == design.casefold() for item in designs.values())
+        for key, item in designs.items():
+            if item.get('template') in (old, template):
+                item['template'] = template
+                if item.get('name') == old and not taken:
+                    item['name'] = design
+                    taken = True
+                if item.get('name') == design:
+                    changed.add(key)
+        repository.set_workspace_state(DESIGNS_STATE_KEY, json.dumps(designs))
+        reports = bundles.list_favourites(repository)
+        suffix = ' · Main Cities'
+        used = {report['name'].casefold() for report in reports}
+        for report in reports:
+            definition = report['definition']
+            linked = [item for section in definition['sections'] if section['key'] == 'designs'
+                      for item in section['items'] if item['key'] in changed]
+            if not linked:
+                continue
+            name = report['name']
+            relabel = any(item.get('label') == old for item in linked)
+            for item in linked:
+                if item.get('label') == old:
+                    item['label'] = design
+            if name == old + suffix and (design + suffix).casefold() not in used:
+                name = design + suffix
+                if definition.get('title') == old:
+                    definition['title'] = design
+            if name != report['name'] or relabel:
+                bundles.save_favourite(repository, report['id'], name, definition, username)
+            if name != report['name']:
+                rename_report_task(repository, report['id'], name)
+        repository.try_add_log(username, 'e2e_example_renamed', json.dumps({'template': template, 'designs': sorted(changed)}))
+    offered.remove(old)
+    offered.add(template)
+    repository.set_workspace_state(LATER_EXAMPLES_STATE_KEY, json.dumps(sorted(offered)))
+
+
 def _seed_quarterly_report(repository, username):
     from src.modules.reporting.bundle_report_templates import import_entries, list_favourites, workspace_designs
 
     if repository.get_workspace_state(QUARTERLY_REPORT_KEY):
         return 0
     designs = workspace_designs(repository)
-    if ('NetCheck E2E Quarterly', 'NSA+SA') not in designs.values():
+    if ('UK - NetCheck E2E BMP Report', 'NSA+SA') not in designs.values():
         return 0
     item = json.loads((ASSETS / 'bundle-report-template-favourites/netcheck-e2e-quarterly.json').read_text(encoding='utf-8'))
     exists = any(row['name'].casefold() == item['name'].casefold() for row in list_favourites(repository))
@@ -396,6 +456,7 @@ def seed_starter_content(repository: Any, username: str = 'system') -> dict[str,
     Methodologies shipped after the workspace was set up are added to it once too.
     """
     if repository.get_workspace_state(STATE_KEY) == '1':
+        _rename_e2e_example(repository, username)
         replaced = _replace_superseded_examples(repository, username)
         if replaced and hasattr(repository, 'try_add_log'):
             repository.try_add_log(username, 'starter_examples_replaced', json.dumps(replaced))
