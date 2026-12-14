@@ -1,0 +1,41 @@
+[data-node-library] { display:grid; gap:.85rem; grid-template-columns:minmax(0,1fr); container-type:inline-size; }
+[data-node-library] .nl-fields { display:grid; gap:.75rem; grid-template-columns:repeat(3,minmax(0,1fr)); }
+[data-node-library] label { min-width:0; }
+[data-node-library] :is(select,input:not([type]),textarea) { box-sizing:border-box; width:100%; min-width:0; }
+[data-node-library] textarea[data-nl] { padding:.75rem; border:1px solid var(--line-strong,#b9c9d6); border-radius:12px; font: .9rem/1.45 ui-monospace,monospace; resize:vertical; }
+[data-node-library] :is(.nl-actions,.nl-source,.nl-meta), .nl-preview { display:flex; flex-wrap:wrap; align-items:center; gap:.55rem; }
+[data-node-library] .nl-source { margin-bottom:-.45rem; }
+[data-node-library] .nl-source > label:first-child { margin:0 auto 0 0; font-weight:650; }
+[data-node-library] .nl-meta { justify-content:space-between; margin-top:-.55rem; }
+[data-node-library] small { font-size:.82rem; line-height:1.45; color:var(--muted,#526779); }
+[data-node-library] [data-nl="status"] { font-size:.85rem; color:#155e75; background:#e5f5fa; padding:.25rem .65rem; border-radius:10px; overflow-wrap:anywhere; }
+[data-node-library] [data-nl="status"]:empty, .nl-preview p:empty { display:none; }
+[data-node-library] label.nl-identified { display:flex; align-items:center; gap:.7rem; margin:0; padding:.7rem .85rem; background:#f3f7fb; border:1px solid #dbe5ed; border-radius:12px; cursor:pointer; font-weight:600; color:#29435c; }
+[data-node-library] label.nl-identified:has(:checked) { background:#e8f6f5; border-color:#84c7c1; color:#115e59; }
+[data-node-library] label.nl-identified input[type="checkbox"] { appearance:auto; flex:0 0 1.35rem; width:1.35rem; height:1.35rem; min-height:0; padding:0; margin:0; cursor:pointer; accent-color:#087b74; }
+[data-node-library] .nl-action, .nl-preview button[data-node-preview] {
+  --ink:#334b65; --tint:#f3f6fa; --edge:#ccd8e5;
+  display:inline-flex; align-items:center; justify-content:center; gap:.45rem; width:auto; min-height:2.55rem;
+  padding:.55rem .85rem; margin:0; border-radius:10px; border:1px solid var(--edge);
+  font-size:.9rem; font-weight:650; color:var(--ink); background:var(--tint); cursor:pointer; box-shadow:none;
+}
+[data-node-library] .nl-action[data-nl="save"] { --ink:white; --tint:#08766d; --edge:#08766d; }
+[data-node-library] .nl-action[data-nl="replace"] { --ink:#8b4b08; --tint:#fff7e6; --edge:#ebcc92; }
+[data-node-library] .nl-action[data-nl="delete"] { --ink:#b32337; --tint:#fff2f4; --edge:#f0bfc6; }
+[data-node-library] .nl-action[data-nl="download"] { --ink:#2356a2; --tint:#eef5ff; --edge:#bfd5f5; }
+[data-node-library] label.nl-upload { position:relative; overflow:hidden; --ink:#5940a0; --edge:#d6cbf7; --tint:#f5f2ff; }
+[data-node-library] .nl-upload input[type="file"] { position:absolute; inset:0; width:100%; height:100%; opacity:0; margin:0; padding:0; cursor:pointer; }
+.nl-action svg, .nl-preview svg, .scoring-config-dialog-actions svg { width:1.15rem; height:1.15rem; flex:none; stroke:currentColor; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round; fill:none; }
+.nl-preview { margin-top:1.1rem; padding-top:1rem; border-top:1px solid var(--line,#dbe4ed); gap:.8rem; }
+.nl-preview button[data-node-preview] { --ink:white; --edge:#2253b7; --tint:#2253b7; min-height:2.8rem; padding-inline:1.2rem; }
+.nl-preview p { margin:0; flex:1 1 16rem; overflow-wrap:anywhere; }
+.nl-action:hover, .nl-preview button:hover { filter:brightness(.94); }
+.nl-action:focus-visible, .nl-upload:focus-within, .nl-preview button:focus-visible { outline:3px solid #529af1; outline-offset:3px; }
+.scoring-config-dialog-actions button svg { display:none; }
+[data-block="comparison"] .scoring-config-dialog-actions button { display:inline-flex; align-items:center; justify-content:center; gap:.4rem; }
+[data-block="comparison"] .scoring-config-dialog-actions button svg { display:block; }
+@container (max-width: 40rem) {
+  [data-node-library] .nl-fields { grid-template-columns:minmax(0,1fr); }
+  [data-node-library] .nl-source small { width:100%; text-align:right; }
+  [data-node-library] .nl-actions button { flex:1 1 8rem; }
+}

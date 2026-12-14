@@ -2715,8 +2715,13 @@
       <label class="scoring-config-switch is-toggle" data-part="comparison" data-scoring-config-key="node_impact"><input type="checkbox" role="switch" data-comparison-enabled><i class="scoring-config-toggle"></i><span>Include Node Impact Analysis</span></label>
       <div data-scoring-part-fields="node_impact">
         {% include 'node_lists.html' %}
-        <button type="button" data-node-preview>Preview matches</button>
-        <p data-node-matches role="status" style="overflow-wrap:anywhere"></p>
+        <div class="nl-preview">
+          <button type="button" data-node-preview>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10l2 2 4-4"/></svg>
+            Preview matches
+          </button>
+          <p data-node-matches role="status"></p>
+        </div>
       </div>
     </section>
     <section class="scoring-config-section" data-scoring-config-section="impact" aria-labelledby="scoring-config-impact-title">
@@ -3177,9 +3182,9 @@
     <div class="scoring-config-dialog-foot">
       <span class="scoring-config-dialog-hint" data-scoring-config-dialog-hint role="status" aria-live="polite"></span>
       <div class="scoring-config-dialog-actions">
-        <button type="button" class="scoring-config-dialog-cancel" data-scoring-config-cancel>Cancel</button>
-        <button type="button" class="scoring-config-dialog-apply" data-scoring-config-apply>Apply (calculate later)</button>
-        <button type="button" class="scoring-config-dialog-calculate" data-scoring-config-apply-calculate>Apply &amp; Calculate</button>
+        <button type="button" class="scoring-config-dialog-cancel" data-scoring-config-cancel><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg>Cancel</button>
+        <button type="button" class="scoring-config-dialog-apply" data-scoring-config-apply><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l5 5L20 6"/></svg>Apply (calculate later)</button>
+        <button type="button" class="scoring-config-dialog-calculate" data-scoring-config-apply-calculate><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18H5zM8 7h8M9 12h1m4 0h1m-6 4h1m4 0h1"/></svg>Apply &amp; Calculate</button>
       </div>
     </div>
   </dialog>

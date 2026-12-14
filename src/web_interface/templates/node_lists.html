@@ -1,22 +1,42 @@
-<div data-node-library style="display:grid;gap:.8rem">
+<link rel="stylesheet" href="{{ static_path('css/scoring/node_lists.css') }}?v={{ asset_version('css/scoring/node_lists.css') }}">
+<div data-node-library>
   <label>Saved node lists <select data-nl="library"><option value="">Choose a list…</option></select></label>
-  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(10rem,1fr));gap:.6rem">
+  <div class="nl-fields">
     <label>List name <input data-nl="name" maxlength="100" placeholder="London PCG issues"></label>
     <label>Operator <input data-nl="operator" list="node-operators" maxlength="100" placeholder="Operator name"></label>
     <datalist id="node-operators">{% for operator in scoring_options|default([]) %}<option value="{{ operator.value }}">{% endfor %}</datalist>
     <label>Node type <select data-nl="source"><option value="PCG">PCG / User Plane</option><option value="AMF">AMF / Mobility</option><option value="SMF">SMF / Session Management</option></select></label>
   </div>
-  <label>Upload XLSX, CSV or TXT (2 MB) <input type="file" accept=".xlsx,.txt,.csv" data-nl="file"></label>
-  <label>Paste nodes, one per line or a table with a Node column
-    <textarea data-nl="nodes" rows="6" style="width:100%" placeholder="PCG-LON-01&#10;PCG-LON-02"></textarea>
+  <div class="nl-source">
+    <label for="nl-nodes">Paste nodes</label>
+    <label class="nl-action nl-upload">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg>
+      Upload file
+      <input type="file" accept=".xlsx,.txt,.csv" data-nl="file">
+    </label>
+    <small>XLSX, CSV or TXT · 2 MB max</small>
+  </div>
+  <textarea id="nl-nodes" data-nl="nodes" rows="4" aria-describedby="nl-format" placeholder="PCG-LON-01&#10;PCG-LON-02"></textarea>
+  <div class="nl-meta">
+    <small id="nl-format">One node per line or a table with a Node column.</small>
+    <strong data-nl="status" role="status"></strong>
+  </div>
+  <label class="nl-identified">
+    <input type="checkbox" data-nl="identified">
+    <span>Only compare tests with an identified node</span>
   </label>
-  <label><input type="checkbox" data-nl="identified"> Only compare tests with an identified node</label>
-  <div style="display:flex;flex-wrap:wrap;gap:.5rem">
-    {% for key, label in [('save','Save as new'),('replace','Replace'),('delete','Delete'),('download','Download TXT'),('template','Template')] %}
-    <button type="button" data-nl="{{ key }}">{{ label }}</button>
+  <div class="nl-actions">
+    {% for key, label, icon in [
+      ('save','Save as new','M13 20H4V4h12l4 4v4M8 4v6h8V4M8 20v-6h5m5 1v7m-3.5-3.5h7'),
+      ('replace','Replace','M4 10a8 8 0 0 1 14-4l2 3m0-6v6h-6m6 5a8 8 0 0 1-14 4l-2-3m0 6v-6h6'),
+      ('delete','Delete','M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15m-8 4v7m4-7v7'),
+      ('download','Download TXT','M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5'),
+      ('template','Template','M5 3h9l5 5v13H5zM14 3v6h5M9 13h6m-6 4h6')] %}
+    <button class="nl-action" type="button" data-nl="{{ key }}">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{ icon }}"/></svg>{{ label }}
+    </button>
     {% endfor %}
   </div>
-  <small>Saving or removing workspace lists requires configuration editing access. Rename a copy to save it as new.</small>
-  <strong data-nl="status" role="status"></strong>
+  <small>Editing workspace lists requires configuration access. To save a copy, change the list name first.</small>
 </div>
 <script src="{{ static_path('js/scoring/node_lists.js') }}?v={{ asset_version('js/scoring/node_lists.js') }}"></script>

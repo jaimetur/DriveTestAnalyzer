@@ -485,7 +485,7 @@
     } catch (error) { nodeMatches.textContent = error.message; }
     finally { nodePreview.disabled = false; }
   });
-  nodePreview?.parentElement.addEventListener('change', () => { nodeMatches.textContent = ''; });
+  nodePreview?.closest('[data-scoring-part-fields]')?.addEventListener('change', () => { nodeMatches.textContent = ''; });
   const coreNodesEnabled = root.querySelector('[data-scoring-core-nodes-enabled]');
   const coreNodesSources = [...root.querySelectorAll('[data-scoring-core-nodes-source]')];
   const coreNodesSettings = [...root.querySelectorAll('[data-scoring-core-nodes-setting]')];
