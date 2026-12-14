@@ -225,7 +225,7 @@
         shape('path',{d:path.join(' '),fill:'none',stroke:color,opacity:scatter ? .6 : 1,
           'stroke-width':scatter ? 5 : (s.width || 2.3),'stroke-linecap':'round'});
       }
-      const marker = shape('circle',{r:5,fill:'#142c42',stroke:'white',visibility:'hidden'});
+      const marker = shape('circle',{r:5,fill:'none',stroke:'white','pointer-events':'none',visibility:'hidden'});
       function closest(e) {
         const p = new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse());
         let best, distance = 400;
@@ -235,6 +235,7 @@
         }
         marker.setAttribute('visibility',best ? 'visible':'hidden');
         if (best) {
+          marker.setAttribute('fill',colors.get(best.name));
           marker.setAttribute('cx',best.px);
           marker.setAttribute('cy',best.py);
           readout.textContent = best.name+' · '+fmt(best.x)+' / '+(scatter ? fmt(best.y) : fmt(best.y*100)+'%');

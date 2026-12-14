@@ -160,6 +160,8 @@ def test_performance_dashboard_and_reusable_report(client, tmp_path):
     assert catalog_chart_payload(frame, first)['type'] != 'empty'
     ratio = next(e for e in entries if e.kpi == 'TMA_DL_Segment_Ratio')
     assert catalog_chart_payload(frame, ratio)['type'] != 'empty'
+    scatter_ratio = next(e for e in entries if e.kpi == 'Mean_Data_Rate vs TMA_DL_Segment_Ratio')
+    assert catalog_chart_payload(frame.copy(), scatter_ratio)['type'] == 'scatter'
     columns = core.reporting_query_columns('data', [ratio], False)
     assert set(performance.designer_inputs(ratio.kpi)) <= set(columns)
     dashboards = [view for view, charts in performance.VIEWS.items() if charts]

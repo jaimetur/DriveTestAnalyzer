@@ -8242,7 +8242,7 @@ def _catalog_chart_model(
         }
 
     if spec["kind"] == "scatter" and metric:
-        x_metric = _column(data, spec.get("x_metric", ()))
+        x_metric = _metric_column(data, {"metric": spec.get("x_metric", ())})
         if not x_metric:
             return empty("No coordinate or comparison field is available")
         data["__catalog_label"] = _display_labels(data, group, period)
@@ -8370,7 +8370,7 @@ def _chart_for_catalog_entry(
     # misleading ``Operator · Operator`` label used by the earlier renderer.
     frame["__catalog_label"] = _display_labels(frame, group, period)
     if spec["kind"] == "scatter":
-        return finish(_render_scatter(chart_title, frame, "__catalog_label", metric, _column(frame, spec.get("x_metric", ())), (), renderer_legend_position))
+        return finish(_render_scatter(chart_title, frame, "__catalog_label", metric, _metric_column(frame, {"metric": spec.get("x_metric", ())}), (), renderer_legend_position))
     if chart_type in {"table", "dynamic table"}:
         return finish(_render_table(
             chart_title, frame, group, period, metric,
