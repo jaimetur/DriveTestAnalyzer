@@ -39,7 +39,7 @@ Only processed CDR-Data, CDR-Voice and CDR-Speech datasets are listed; mappings,
 
 ## Analysis workflow
 
-**Dataset** shows the current file above a grouped single-choice list. Expand a group and choose one CDR. Only **Standard · Final** starts open.
+**Dataset** opens a floating list while the toolbar stays in place. Select a file to close the list, or dismiss it with Escape or a click outside. Expand a group and choose one CDR. Only **Standard · Final** starts open.
 
 1. Select a processed dataset: **Input Type** (All CDR Types, CDR-Data, CDR-Voice or CDR-Speech) narrows the **Dataset** list.
 2. Choose the metrics, apply the filters and choose an aggregation where offered.

@@ -239,13 +239,86 @@
     original.classList.add('cdr-source-model');
     original.after(panel);
     if (single) {
-      const dropdown = element('details','cdr-source-single');
-      const summary = element('summary');
-      summary.append('Dataset · ',count);
-      panel.before(dropdown);
-      dropdown.append(summary,panel);
-      model.addEventListener('change', () => { dropdown.open = false; });
-      document.querySelector('[data-input-kind-select]')?.addEventListener('change',rebuild);
+      const field = element('div','cdr-source-single');
+      const trigger = element('button');
+      trigger.type = 'button';
+      trigger.title = count.textContent;
+      trigger.setAttribute('aria-label', 'Dataset: ' + count.textContent);
+      trigger.setAttribute('aria-expanded','false');
+      trigger.append(count);
+      field.append(element('span','','Dataset'),trigger);
+      panel.before(field);
+      field.append(panel);
+      panel.id = 'cdr-analysis-options';
+      panel.setAttribute('role','group');
+      panel.setAttribute('aria-label','Choose a dataset');
+      trigger.setAttribute('aria-controls',panel.id);
+      panel.hidden = true;
+      const native = typeof panel.showPopover === 'function';
+      if (native) panel.popover = 'manual';
+      const place = () => {
+        if (panel.hidden) return;
+        const rect = trigger.getBoundingClientRect();
+        const width = Math.min(innerWidth - 24, Math.max(rect.width, 600));
+        const below = innerHeight - rect.bottom - 20;
+        const above = rect.top - 20;
+        const up = below < 340 && above > below;
+        const centered = Math.max(above, below) < 280;
+        Object.assign(panel.style, {
+          width: width + 'px',
+          left: Math.max(12, Math.min(rect.left, innerWidth - width - 12)) + 'px',
+          top: centered ? '12px' : up ? 'auto' : rect.bottom + 8 + 'px',
+          bottom: up && !centered ? innerHeight - rect.top + 8 + 'px' : 'auto',
+          maxHeight: (centered ? innerHeight - 24 : up ? above : below) + 'px'
+        });
+      };
+      const close = () => {
+        if (panel.hidden) return;
+        if (native && panel.matches(':popover-open')) panel.hidePopover();
+        panel.hidden = true;
+        trigger.setAttribute('aria-expanded','false');
+        window.removeEventListener('resize',place);
+        window.removeEventListener('scroll',place,true);
+      };
+      trigger.addEventListener('click', () => {
+        if (!panel.hidden) return close();
+        panel.hidden = false;
+        place();
+        if (native) panel.showPopover({source:trigger});
+        trigger.setAttribute('aria-expanded','true');
+        window.addEventListener('resize',place);
+        window.addEventListener('scroll',place,true);
+      });
+      panel.addEventListener('toggle', event => {
+        if (event.target === panel && event.newState === 'closed') close();
+      });
+      document.addEventListener('pointerdown', event => {
+        if (!field.contains(event.target)) close();
+      });
+      field.addEventListener('focusout', event => {
+        if (event.relatedTarget && !field.contains(event.relatedTarget)) close();
+      });
+      field.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && !panel.hidden) {
+          event.preventDefault();
+          close();
+          trigger.focus();
+        }
+      });
+      const updateTitle = () => {
+        trigger.title = count.textContent;
+        trigger.setAttribute('aria-label','Dataset: ' + count.textContent);
+      };
+      model.addEventListener('change', () => {
+        close();
+        trigger.focus();
+        queueMicrotask(updateTitle);
+      });
+      document.querySelector('[data-input-kind-select]')?.addEventListener('change', () => {
+        close();
+        rebuild();
+        updateTitle();
+      });
     }
     const dialog = model.closest('dialog,[data-sql-edit-overlay],[data-dataset-summary-dialog]');
     if (dialog) new MutationObserver(rebuild).observe(dialog,{attributes:true,attributeFilter:['open','hidden']});

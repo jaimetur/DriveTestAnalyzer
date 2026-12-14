@@ -7156,6 +7156,8 @@ body:has(dialog.tools-request-dialog[open]) { overflow: hidden; }
 .cdr-source-single .query-builder-dataset-copy small { font-weight:400; font-size:.8rem; }
 .cdr-source-single .query-builder-dataset-list { max-height:min(42vh,24rem); }
 .cdr-source-single .qb-source-footer { display:none; }
+.so-cdr-picker-list .cdr-source-panel { padding: .65rem; }
+.confirm-panel.query-builder-edit-dialog:has(.cdr-source-panel) { width: min(70rem, calc(100vw - 2rem)); max-height: 92vh; overflow-y: auto; }
 .auto-cdr-list details { min-width: 0; }
 .auto-cdr-list details > summary { cursor: pointer; padding: .35rem; color: #23464b; font-size: .78rem; font-weight: 700; }
 .auto-cdr-list details[data-family="flex"] > summary { color: #91500c; }
