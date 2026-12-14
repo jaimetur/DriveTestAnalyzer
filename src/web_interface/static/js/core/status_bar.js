@@ -366,12 +366,11 @@
       const p95 = Number(requests.p95_ms);
       const detail = panel.querySelector('[data-status-detail="requests"]');
       if (detail instanceof HTMLElement) {
-        // 95 of every 100 requests answered within this time, against the goals of the design: under 0.5 s, a second
-        // at most.
         detail.textContent = count ? `95% under ${duration(p95)}` : 'no requests yet';
-        detail.classList.toggle('is-good', Boolean(count) && p95 < 500);
-        detail.classList.toggle('is-slow', Boolean(count) && p95 >= 500 && p95 < 1000);
-        detail.classList.toggle('is-bad', Boolean(count) && p95 >= 1000);
+        for (const level of ['goal', 'above-goal', 'warning', 'critical']) {
+          detail.classList.toggle(`is-${level}`, Boolean(count) && requests.p95_level === level);
+        }
+        detail.title = count ? `Global p95 · Warning ≥ ${requests.p95_warning} s · Critical ≥ ${requests.p95_critical} s` : '';
       }
       const errors = Number(requests.errors || 0);
       set('[data-status-note="requests"]', count

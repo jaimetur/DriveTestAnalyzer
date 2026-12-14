@@ -120,7 +120,6 @@ POLICY_KEY = 'server_alarm_policy_v1'
 LIMITS = [ms // 1000 for ms in request_metrics.BUCKETS_MS if ms % 1000 == 0]
 THRESHOLDS = {'interactive': (3, 6), 'analytical': (15, 30), 'heavy': (120, 300)}
 FIELDS = {
-    'p95': ('Interactive p95 critical (s)', 3),
     'p95_min': ('Minimum interactive p95 requests', 20),
     'interactive_min': ('Minimum interactive p99 requests', 100),
     'analytical_min': ('Minimum analytical p99 requests', 20),
@@ -133,26 +132,49 @@ FIELDS = {
     'reminder': ('Reminder interval (minutes)', 120),
     'grouping': ('Group recurrences within (minutes)', 15),
 }
-DEFAULTS = {key: value for key, (_, value) in FIELDS.items()}
+P95_WARNINGS = [0.75, *LIMITS]
+DEFAULTS = dict(p95_warning=2, p95=3, **{key: value for key, (_, value) in FIELDS.items()})
 for group, pair in THRESHOLDS.items():
     DEFAULTS.update({group + '_warning': pair[0], group + '_critical': pair[1]})
 
 
 def policy(repository):
+    saved = json.loads(repository.get_application_state(POLICY_KEY) or '{}')
     return {**DEFAULTS, 'daily': False, 'muted': [], 'overrides': '',
-            **json.loads(repository.get_application_state(POLICY_KEY) or '{}')}
+            'p95_warning': default_warning(saved.get('p95', DEFAULTS['p95'])), **saved}
+
+
+def default_warning(critical):
+    # Older settings allowed a critical limit as low as one second.
+    return min(DEFAULTS['p95_warning'], max(n for n in P95_WARNINGS if n < critical))
+
+
+def p95_level(milliseconds, config):
+    if milliseconds >= config['p95'] * 1000:
+        return 'critical'
+    if milliseconds >= config['p95_warning'] * 1000:
+        return 'warning'
+    return 'goal' if milliseconds < 500 else 'above-goal'
 
 
 def parse_policy(data):
     result = {}
     for key in DEFAULTS:
+        if key == 'p95_warning':
+            value = float(data[key]) if key in data else default_warning(int(data['p95']))
+            if value not in P95_WARNINGS:
+                raise ValueError('Select a supported p95 warning duration.')
+            result[key] = value
+            continue
         value = int(data.get(key, ''))
-        if key not in FIELDS or key == 'p95':
+        if key not in FIELDS:
             if value not in LIMITS:
                 raise ValueError('Select a supported duration.')
         elif not 1 <= value <= (100000 if key.endswith(('_min', '_slow')) else 1440):
             raise ValueError(f'{FIELDS[key][0]} is outside the allowed range.')
         result[key] = value
+    if result['p95_warning'] >= result['p95']:
+        raise ValueError('Warning must be lower than critical for interactive p95.')
     for name in THRESHOLDS:
         if result[name + '_warning'] >= result[name + '_critical']:
             raise ValueError('Warning must be lower than critical for ' + name + '.')
@@ -169,7 +191,7 @@ def parse_policy(data):
 
 
 def latency_rule(config, group, severity, metric='p99'):
-    limit = config['p95' if metric == 'p95' else group + '_' + severity]
+    limit = config['p95' if severity == 'critical' else 'p95_warning'] if metric == 'p95' else config[group + '_' + severity]
     heavy = group == 'heavy'
     minimum = config['p95_min' if metric == 'p95' else group + '_min'] if not heavy else 0
     slow = config[group + '_slow']
@@ -199,7 +221,7 @@ def latency_rule(config, group, severity, metric='p99'):
 
 
 def rules(config):
-    return (latency_rule(config, 'interactive', 'critical', 'p95'),
+    return (*(latency_rule(config, 'interactive', level, 'p95') for level in ('critical', 'warning')),
             *(latency_rule(config, group, level) for group in THRESHOLDS for level in ('critical', 'warning')),
             *SERVICE_RULES)
 
@@ -229,6 +251,8 @@ def value_text(rule: Rule, value: float | None) -> str:
 def threshold_text(rule: Rule) -> str:
     if rule.unit == 'requests':
         return f'at least {rule.threshold + 1} requests'
+    if rule.key.startswith('response_p95'):
+        return f'at least {value_text(rule, rule.threshold)}'
     return 'not answering' if rule.unit == '' else f'over {value_text(rule, rule.threshold)}'
 
 
@@ -240,6 +264,8 @@ def status_text(rule: Rule, value: float | None, raised: bool, under_count: int,
     if rule.unit == '':
         return 'not answering' if value >= rule.threshold else f'answering again: back to normal within {recovery - under_count} min'
     figure, limit = value_text(rule, value), value_text(rule, rule.threshold)
+    if rule.key.startswith('response_p95') and value >= rule.threshold:
+        return f'{figure} now, at or above the limit of {limit}'
     if raised and value <= rule.threshold:
         return f'{figure} now, under the limit of {limit}: back to normal within {max(1, recovery - under_count)} min'
     return f'{figure} now, over the limit of {limit}'
@@ -267,7 +293,7 @@ def ensure_schema(conn: Any) -> None:
     _READY.add(key)
 
 
-def step(state: dict[str, Any], value: float | None, threshold: float, *, persistence=RAISE_AFTER, recovery=CLEAR_AFTER, eligible=True) -> tuple[dict[str, Any], str]:
+def step(state: dict[str, Any], value: float | None, threshold: float, *, persistence=RAISE_AFTER, recovery=CLEAR_AFTER, eligible=True, inclusive=False) -> tuple[dict[str, Any], str]:
     """One check of an alarm: its new state and what happened ('raised', 'cleared' or '').
 
     Over its threshold RAISE_AFTER checks in a row it is raised; raised, it is cleared once under it CLEAR_AFTER checks in a
@@ -277,7 +303,7 @@ def step(state: dict[str, Any], value: float | None, threshold: float, *, persis
         return state, ''
     state['value'] = value
     # (A service down is 1 against a threshold of 0.5; up, 0.)
-    if eligible and value > threshold:
+    if eligible and (value >= threshold if inclusive else value > threshold):
         state['over_count'] = int(state.get('over_count') or 0) + 1
         state['under_count'] = 0
     else:
@@ -327,7 +353,8 @@ def check(repository: Any, figures: dict[str, Any], *, moment: datetime | None =
                 previous.update(over_count=0, under_count=0)
             state, happened = step(previous, 0 if rule.group and value is None else value, rule.threshold,
                                    persistence=config['persistence' if rule.group else 'other'],
-                                   recovery=config['recovery'], eligible=eligible)
+                                   recovery=config['recovery'], eligible=eligible,
+                                   inclusive=rule.key.startswith('response_p95'))
             state['value'] = value
             notified = state.get('emailed_at') or ''
             if happened == 'raised' and notified and state.get('cleared_at') and elapsed(

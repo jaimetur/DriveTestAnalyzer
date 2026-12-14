@@ -10716,7 +10716,7 @@ def server_alarms_context() -> dict[str, Any]:
                       for _, hour in sorted(hours.items(), reverse=True)],
             'emailed': bool(settings['configured'] and settings.get('notify_server_alarms')),
             'recipients': len(repository.user_emails(super_admins)), 'policy': alarms.policy(repository),
-            'fields': alarms.FIELDS, 'limits': alarms.LIMITS, 'samples_days': alarms.SAMPLES_DAYS}
+            'p95_warnings': alarms.P95_WARNINGS, 'fields': alarms.FIELDS, 'limits': alarms.LIMITS, 'samples_days': alarms.SAMPLES_DAYS}
 
 
 def recurring_backup_scheduler_loop(stop_event: Event) -> None:
@@ -17395,6 +17395,13 @@ def server_status(request: Request, user: SessionUser = Depends(current_user)) -
         except Exception:  # noqa: BLE001 - the default names
             labels = None
         figures['requests'] = request_metrics.summary(15, describe=lambda route: request_name(route, labels))
+        from src.modules.core import alarms
+        stats = figures['requests']
+        if stats.get('count'):
+            config = alarms.policy(repository)
+            stats['p95_level'] = alarms.p95_level(stats['p95_ms'], config)
+            stats['p95_warning'] = config['p95_warning']
+            stats['p95_critical'] = config['p95']
         # How much the caches saved in the last 15 minutes, and what Redis holds (phase 6 of ticket #244).
         # (``server``: the figures of the Redis server, beside the answers the caches gave from Redis, ``redis``.)
         figures['cache'] = {**cache_stats.summary(15, describe=lambda kind: cache_name(kind, labels)),

@@ -6918,9 +6918,10 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .status-metric-cache strong.is-slow { color: #94560a; }
 .status-metric-cache strong.is-bad { color: #a32d2d; }
 .status-metric-requests .status-metric-head small { margin-left: .3rem; color: #6b7880; font-size: .72rem; font-weight: 600; }
-.status-metric-requests strong.is-good { color: #3b6d11; }
-.status-metric-requests strong.is-slow { color: #94560a; }
-.status-metric-requests strong.is-bad { color: #a32d2d; }
+.status-metric-requests strong.is-goal { color: #3b6d11; }
+.status-metric-requests strong.is-above-goal { color: #806600; background: #fff3a3; }
+.status-metric-requests strong.is-warning { color: #b54708; }
+.status-metric-requests strong.is-critical { color: #a32d2d; }
 /* The lists of the slowest requests and of what the caches saved: the name, then the time and the ×N in columns shared by
    every line of the list, both right-aligned as figures, one space apart (the gap of the grid is as wide as a space). */
 .status-slowest { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: .25em; row-gap: .15rem; margin: 0;
@@ -7139,12 +7140,22 @@ body:has(dialog.tools-request-dialog[open]) { overflow: hidden; }
 .cdr-source-panel .qb-source-filters select { min-width: 0; width: auto; padding: .35rem; }
 .cdr-source-panel .qb-source-filters button { min-height: 0; padding: .38rem .55rem; font-size: .78rem; }
 .cdr-source-panel [hidden] { display: none !important; }
-.cdr-source-single { min-width: 0; grid-column: 2; }
-.cdr-source-single > summary { cursor: pointer; font-size: .86rem; background: white; color: #133b45; padding: .7rem; border-radius: .6rem; overflow-wrap: anywhere; }
-.cdr-source-single[open] .cdr-source-panel { background: white; padding: .7rem; border-radius: .6rem; margin-top: .5rem; }
+.cdr-source-single { display:grid; grid-template-columns:minmax(0,1fr); min-width:0; gap:.45rem; color:#eaf4ff; font-weight:700; }
+.cdr-source-single > button { display:flex; align-items:center; justify-content:space-between; gap:.8rem; width:100%; min-width:0; padding:.85rem 1rem; border:1px solid var(--line); background:#f7fbff; color:#142532; border-radius:14px; text-align:left; box-shadow:none; }
+.cdr-source-single > button strong { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-weight:600; }
+.cdr-source-single > button::after { content:''; flex:none; width:.45rem; height:.45rem; border:solid currentColor; border-width:0 2px 2px 0; transform:translateY(-2px) rotate(45deg); }
+.cdr-source-single > button[aria-expanded=true]::after { transform:translateY(2px) rotate(225deg); }
+.cdr-source-single > button:focus-visible { outline:3px solid #97e9de; outline-offset:2px; }
+.cdr-source-single .cdr-source-panel { position:fixed; z-index:1100; inset:auto; margin:0; box-sizing:border-box; padding:.85rem; background:white; border:1px solid #d2e0e6; border-radius:16px; box-shadow:0 12px 36px #0c284533; overflow:auto; overscroll-behavior:contain; font-weight:400; }
+.cdr-source-single .cdr-source-panel[hidden] { display:none !important; }
+.cdr-source-single .qb-source-filters { margin:0 0 .4rem; gap:.65rem; }
+.cdr-source-single .qb-source-filters button { box-shadow:none; border-radius:7px; }
+.cdr-source-single .qb-source-filters [role=group] { gap:.15rem; }
+.cdr-source-single .query-builder-dataset-option { margin:.18rem 0; padding:.45rem .65rem; border-radius:8px; }
+.cdr-source-single .query-builder-dataset-copy { display:flex; align-items:baseline; flex-wrap:wrap; gap:.2rem .85rem; }
+.cdr-source-single .query-builder-dataset-copy small { font-weight:400; font-size:.8rem; }
+.cdr-source-single .query-builder-dataset-list { max-height:min(42vh,24rem); }
 .cdr-source-single .qb-source-footer { display:none; }
-.so-cdr-picker-list .cdr-source-panel { padding: .65rem; }
-.confirm-panel.query-builder-edit-dialog:has(.cdr-source-panel) { width: min(70rem, calc(100vw - 2rem)); max-height: 92vh; overflow-y: auto; }
 .auto-cdr-list details { min-width: 0; }
 .auto-cdr-list details > summary { cursor: pointer; padding: .35rem; color: #23464b; font-size: .78rem; font-weight: 700; }
 .auto-cdr-list details[data-family="flex"] > summary { color: #91500c; }

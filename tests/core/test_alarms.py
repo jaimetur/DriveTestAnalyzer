@@ -63,7 +63,7 @@ def test_the_figures_are_judged_against_the_goals_of_the_architecture():
     assert rules['postgresql'].value(down) == 1.0
     assert alarms.value_text(rules['postgresql'], 1.0) == 'down' and alarms.threshold_text(rules['postgresql']) == 'not answering'
     assert alarms.value_text(rules['background_wait'], 1200) == '20.0 min'
-    assert alarms.threshold_text(rules['response_p95']) == 'over 3.00 s'
+    assert alarms.threshold_text(rules['response_p95']) == 'at least 3.00 s'
 
 
 def test_the_check_keeps_the_state_and_a_sample_and_tells_what_changed(client):
@@ -72,15 +72,15 @@ def test_the_check_keeps_the_state_and_a_sample_and_tells_what_changed(client):
     events = []
     for minute in range(5):
         events = alarms.check(core.repository, busy(), moment=start + timedelta(minutes=minute))
-    assert sorted(event['key'] for event in events) == ['response_p95', 'response_p99', 'response_p99_warning']
+    assert sorted(event['key'] for event in events) == ['response_p95', 'response_p95_warning', 'response_p99', 'response_p99_warning']
     assert all(event['event'] == 'raised' for event in events)
-    assert {row['key'] for row in alarms.raised(core.repository)} == {'response_p95', 'response_p99', 'response_p99_warning'}
+    assert {row['key'] for row in alarms.raised(core.repository)} == {'response_p95', 'response_p95_warning', 'response_p99', 'response_p99_warning'}
     assert {e['key'] for e in events if e['send']} == {'response_p95', 'response_p99'}
     alarms.mark_emailed(core.repository, ['response_p95'], moment=start)
     for minute in range(5, 8):
         events = alarms.check(core.repository, quiet(), moment=start + timedelta(minutes=minute))
     cleared = {event['key']: event for event in events}
-    assert set(cleared) == {'response_p95', 'response_p99', 'response_p99_warning'}
+    assert set(cleared) == {'response_p95', 'response_p95_warning', 'response_p99', 'response_p99_warning'}
     # Its clearing is emailed when its raising was, not otherwise.
     assert not any(e['send'] for e in events)
     recovery = alarms.check(core.repository, quiet(), moment=start + timedelta(minutes=22))
@@ -118,13 +118,13 @@ def test_raised_alarms_are_recorded_emailed_and_shown(client, monkeypatch):
     monkeypatch.setattr(core.shared_cache, 'available', lambda: False)
     for _ in range(5):
         events = core.server_alarms_check()
-    assert {event['key'] for event in events} == {'response_p95', 'response_p99', 'response_p99_warning'}
+    assert {event['key'] for event in events} == {'response_p95', 'response_p95_warning', 'response_p99', 'response_p99_warning'}
     assert len(sent) == 1 and sent[0]['kind'] == 'server_alarm' and sent[0]['switch'] == 'notify_server_alarms'
     assert sent[0]['subject'].startswith('Server alarm: ') and 'Response times' in sent[0]['html_body']
     assert 'Users with a page open' in sent[0]['html_body'] and 'Slowest requests' in sent[0]['html_body']
     assert '/api/scoring/results' in sent[0]['html_body'] and '7.5 s' in sent[0]['html_body'] and '>admin<' in sent[0]['html_body']
     logged = [row for row in core.repository.list_logs(limit=20) if row['action'] == 'server_alarm_raised']
-    assert {json.loads(row['details'])['alarm'] for row in logged} >= {'response_p95', 'response_p99', 'response_p99_warning'}
+    assert {json.loads(row['details'])['alarm'] for row in logged} >= {'response_p95', 'response_p95_warning', 'response_p99', 'response_p99_warning'}
     # A recurrence inside the grouping window sends no second email.
     sent.clear()
     for _ in range(3):
@@ -134,9 +134,9 @@ def test_raised_alarms_are_recorded_emailed_and_shown(client, monkeypatch):
     assert sent == []
 
     status = client.get('/api/server-status').json()
-    assert {alarm['key'] for alarm in status['alarms']} == {'response_p95', 'response_p99', 'response_p99_warning'}
+    assert {alarm['key'] for alarm in status['alarms']} == {'response_p95', 'response_p95_warning', 'response_p99', 'response_p99_warning'}
     page = client.get('/super-admin').text
-    assert 'id="server-alarms"' in page and 'Response times (p95)' in page and '3 raised' in page
+    assert 'id="server-alarms"' in page and 'Response times (p95)' in page and '4 raised' in page
     assert 'data-status-alarms' in client.get('/workspace').text
     clear_alarms()
 
@@ -172,7 +172,7 @@ def test_a_raised_alarm_back_under_its_limit_says_it_is_going_back_to_normal(cli
     for _ in range(5):
         alarms.check(core.repository, busy())
     row = next(row for row in alarms.raised(core.repository) if row['key'] == 'response_p95')
-    assert not row['clearing'] and row['status'] == '3.60 s now, over the limit of 3.00 s'
+    assert not row['clearing'] and row['status'] == '3.60 s now, at or above the limit of 3.00 s'
     clear_alarms()
 
 
@@ -202,6 +202,7 @@ def test_policy_access_validation_and_email_selection(client):
     data = {**alarms.DEFAULTS, 'daily': 'on', 'email_disk': 'on', 'overrides': 'heavy /api/custom/*'}
     url = '/super-admin/alarms'
     try:
+        assert client.post(url, data={**data, 'p95_warning': 3}).status_code == 422
         assert client.post(url, data={**data, 'heavy_warning': 300}).status_code == 422
         assert client.post(url, data=data, follow_redirects=False).status_code == 303
         cfg = alarms.policy(core.repository)
@@ -248,4 +249,19 @@ def test_reminder_interval_and_daily_summary(client, monkeypatch):
         assert len(sent) == 1 and 'Heavy' in sent[0]['html_body']
     finally:
         core.repository.delete_application_state('server_alarm_digest_day')
+        clear_alarms()
+
+
+def test_p95_colours_and_warning_boundary(client):
+    assert [alarms.p95_level(ms, alarms.DEFAULTS) for ms in (499, 500, 2000, 2500, 3000)] == [
+        'goal', 'above-goal', 'warning', 'warning', 'critical']
+    assert alarms.p95_level(2500, dict(p95_warning=3, p95=4)) == 'above-goal'
+    assert alarms.default_warning(1) == 0.75
+    assert alarms.default_warning(2) == 1
+    clear_alarms()
+    try:
+        for _ in range(5):
+            events = alarms.check(core.repository, busy(p95_ms=2000, p99_ms=2500))
+        assert [(event['key'], event['send']) for event in events] == [('response_p95_warning', False)]
+    finally:
         clear_alarms()

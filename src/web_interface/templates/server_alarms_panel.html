@@ -18,24 +18,24 @@
       <summary><strong>Alarm settings</strong></summary>
       <form method="post" action="/super-admin/alarms">
         <h3>Response times</h3>
-        <p>Five-minute windows. Interactive and analytical alerts use p99. Heavy processing counts requests above each duration.</p>
+        <p>Five-minute windows. Interactive alerts use p95 and p99. Analytical alerts use p99. The 15-minute global p95 uses the same p95 limits for colour only. Heavy processing counts requests above each duration.</p>
         {% macro duration(key) %}
           <select name="{{ key }}" aria-label="{{ key|replace('_',' ') }}">
-            {% for n in server_alarms.limits %}<option value="{{ n }}" {% if cfg[key] == n %}selected{% endif %}>{{ n }} s</option>{% endfor %}
+            {% for n in (server_alarms.p95_warnings if key == 'p95_warning' else server_alarms.limits) %}<option value="{{ n }}" {% if cfg[key] == n %}selected{% endif %}>{{ n }} s</option>{% endfor %}
           </select>
         {% endmacro %}
         <table class="server-alarms-table">
           <thead><tr><th>Category</th><th>Warning</th><th>Critical</th></tr></thead>
-          <tbody>{% for name in ['interactive','analytical','heavy'] %}
-            <tr><td>{{ name|title }}</td><td>{{ duration(name ~ '_warning') }}</td><td>{{ duration(name ~ '_critical') }}</td></tr>
+          <tbody>
+            <tr><td>Interactive p95</td><td>{{ duration('p95_warning') }}</td><td>{{ duration('p95') }}</td></tr>
+          {% for name in ['interactive','analytical','heavy'] %}
+            <tr><td>{{ name|title }}{% if name != "heavy" %} p99{% endif %}</td><td>{{ duration(name ~ '_warning') }}</td><td>{{ duration(name ~ '_critical') }}</td></tr>
           {% endfor %}</tbody>
         </table>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin:16px 0">
           {% for key, field in server_alarms.fields.items() %}
           <label>{{ field[0] }}
-            {% if key == 'p95' %}{{ duration(key) }}{% else %}
             <input type="number" required min="1" max="{{ 100000 if key.endswith(('_min','_slow')) else 1440 }}" name="{{ key }}" value="{{ cfg[key] }}">
-            {% endif %}
           </label>
           {% endfor %}
         </div>

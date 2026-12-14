@@ -188,7 +188,7 @@ Select the bar to open its panel (a sheet from the bottom on phones, which keeps
   - **Memory:** on the production Docker host the breakdown counts anonymous and shared memory across the web and worker containers and each service. Other includes system usage.
   - **Disk:** uses the same available space calculation as Backups. DT Analyzer includes data and backups. Service volumes are measured separately every ten minutes. Other includes reserved space and files outside these folders.
   - **Response times:** how long the server took to answer the pages in the last 15 minutes, of every process of the server when Redis is there:
-    - **95% under…:** the time within which it answered 95 of every 100 requests, green under 0.5 s (the goal), amber under a second, red above.
+    - **95% under…:** the time within which it answered 95 of every 100 requests, green below 0.5 s, yellow from 0.5 s, orange at Warning (default 2 s) and red at Critical (default 3 s). Hover for the limits set in Super Admin → Alarms. This 15-minute global figure can differ from the five-minute interactive p95 used for alarms.
     - **Requests:** how many, the time half of them took at most, the errors and the time the slowest 1 in 100 took.
     - **Slowest, on average:** what the users waited for longest, named by the short name of its module and what it does (*NQ Calls: opening a call*), with its average time and how many times it was asked for (*×8*); its address shows over the name.
   - **Cache:** how many answers of the last 15 minutes came from a cache instead of being worked out again (green from 80%, amber from 50%):
