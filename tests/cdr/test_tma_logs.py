@@ -90,20 +90,21 @@ def test_each_cdr_test_takes_the_report_of_its_ue_ip_and_imsi_nearest_to_its_end
     cdr = add_data_cdr(tmp_path)
     assert tma_logs.stale_datasets(core.repository) == [(cdr, 'data')]
     # 0xAA01 (29 s before the report of 15:19:56) and 0xAA02 (10 min 4 s after that of 15:29:56: too far, 300 s at most);
-    # 0xAA03 has no TCP UE IP and 0xAA04 another SIM.
-    assert tma_logs.fill_dataset(core.repository, cdr, 'data') == 1
+    # 0xAA03 matches by UDP and 0xAA04 has another SIM.
+    assert tma_logs.fill_dataset(core.repository, cdr, 'data') == 2
     fields = cdr_store.read_cdr(core.repository.db_path, 'data', cdr, ['JOIN_ID', 'TMA_PCG_ME', 'TMA_PCG_ECI', 'TMA_PCG_Time',
                                                                        'TMA_PCG_Time_Difference_s', 'TMA_PCG_Service_DL_Bytes'])
     matched = fields.set_index('JOIN_ID')
     assert matched.loc['0xAA01', 'TMA_PCG_ME'] == 'cPCGGR01' and matched.loc['0xAA01', 'TMA_PCG_Time'] == '2026-09-01 15:19:56.490'
     assert matched.loc['0xAA01', 'TMA_PCG_Time_Difference_s'] == pytest.approx(29.49) and matched.loc['0xAA01', 'TMA_PCG_Service_DL_Bytes'] == 1500
-    assert matched.loc[['0xAA02', '0xAA03', '0xAA04'], 'TMA_PCG_ME'].isna().all()
+    assert matched.loc['0xAA03', 'TMA_PCG_ME'] == 'cPCGGR01'
+    assert matched.loc[['0xAA02', '0xAA04'], 'TMA_PCG_ME'].isna().all()
     assert tma_logs.stale_datasets(core.repository) == []
     # A larger window matches 0xAA02 with the report of 15:29:56; the fields are written again.
     tma_logs.save_settings(core.repository, ['wap.vodafone.co.uk'], 900)
     assert tma_logs.stale_datasets(core.repository) == [(cdr, 'data')]
-    assert tma_logs.fill_dataset(core.repository, cdr, 'data') == 2
-    assert tma_logs.matched_summary(core.repository)['matched'] == 2
+    assert tma_logs.fill_dataset(core.repository, cdr, 'data') == 3
+    assert tma_logs.matched_summary(core.repository)['matched'] == 3
     # The TMA fields are fields of the CDR, in a section of their own.
     assert tma_logs.is_field('TMA_PCG_ECI') and not tma_logs.is_field('ECI')
     assert tma_logs.category_of('TMA_AMF_Handovers') == 'TMA Logs · AMF'
@@ -357,3 +358,22 @@ def test_the_matching_gives_what_the_correlation_script_gave_on_its_samples():
     difference = pd.to_timedelta(theirs.loc[ours.index, 'TMA_Time_Difference']).dt.total_seconds()
     assert ((ours['TMA_PCG_Time_Difference_s'] - difference.values).abs() < 1.001).all()
     assert (ours['TMA_PCG_ME'] == theirs.loc[ours.index, 'CSV_B_TMA_ME']).all()
+
+
+def test_pcg_start_and_multiple_addresses_require_one_node(client, tmp_path):
+    dataset_id, _ = add_tma(tmp_path)
+    path = tma_logs.records_path(core.repository.db_path, dataset_id)
+    keys = tma_logs.test_keys(pd.DataFrame({
+        'JOIN_ID': ['ping', 'other'], 'IMSI': [SIM, SIM],
+        'Source_IP': ['10.0.0.2 (UDP), 10.9.84.106 (ICMP)', '10.0.0.1 (UDP)'],
+        'Test_End_Time': [None, None], 'Test_Start_Time': ['2026-09-01 15:20:00'] * 2,
+    }))
+    records = f"SELECT * FROM read_parquet('{path}')"
+    matched = tma_logs.match_tests(keys, records, 300, diagnostics=True).set_index(tma_logs.KEY_COLUMN)
+    assert matched.loc['ping', tma_logs.METHOD] == 'ICMP / start'
+    assert matched.loc['ping', tma_logs.CONFIDENCE] == 'Medium'
+    assert matched.loc['other', tma_logs.REASON] == 'No matching report in window'
+    conflict = records + f" UNION ALL SELECT * REPLACE ('B' AS TMA_PCG_ME, '10.0.0.2' AS __ip) FROM ({records})"
+    result = tma_logs.match_tests(keys, conflict, 300, diagnostics=True).set_index(tma_logs.KEY_COLUMN)
+    assert result.loc['ping', tma_logs.REASON] == 'Multiple PCG nodes'
+    assert pd.isna(result.loc['ping', 'TMA_PCG_ME'])

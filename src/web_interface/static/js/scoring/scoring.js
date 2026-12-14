@@ -10192,12 +10192,23 @@
       `Each ${CORE_NODE_SOURCES[item.source]} node of `, insightStrong(item.operator), ` scored on its own tests (`,
       `${insightNumber(view.tests)} tests in ${item.campaign}), against `, insightStrong(reference),
       ' in the same categories. Best Network scoring; red: behind, green: ahead. Only the SIMs of the core network of the TMA Logs have nodes.'));
+    if (view.coverage) {
+      const c = view.coverage;
+      card.append(insightParagraph('scoring-insight-note',
+        insightStrong(`PCG identification coverage · ${insightNumber(c.percent, 1)}%`),
+        ` — Identified: ${insightNumber(c.identified)} / ${insightNumber(view.tests)} applicable data tests`,
+        ` · Not identified: ${insightNumber(c.unidentified)} · Not applicable: ${insightNumber(c.not_applicable)} Voice and Speech records`));
+      if (c.unidentified) {
+        card.append(insightParagraph('scoring-insight-note', insightStrong('Not identified · '),
+          Object.entries(c.reasons).map(([reason, count]) => `${reason}: ${insightNumber(count)}`).join(' · ')));
+      }
+    }
     const order = sortSelect.value;
     const rows = [...view.nodes].sort((a, b) => (a.node === 'Not identified') - (b.node === 'Not identified') || (
       order === 'score' ? a.score - b.score : order === 'lost' ? (b.lost_share ?? -1) - (a.lost_share ?? -1)
         : order === 'tests' ? b.tests - a.tests : (a.gap ?? a.score) - (b.gap ?? b.score)));
     // The nodes with a problem, at a glance.
-    const flagged = rows.filter(row => row.flags?.length);
+    const flagged = rows.filter(row => row.node !== 'Not identified' && row.flags?.length);
     if (flagged.length) {
       const box = document.createElement('div');
       box.className = 'scoring-core-nodes-alerts';

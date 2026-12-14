@@ -59,7 +59,7 @@ EVENT_SOURCES = ('AMF', 'SMF')
 RECORDS_VERSION = 2
 EVENTS_VERSION = 1
 # The version of the TMA fields written in the CDRs (their names and how they are made; 3: the Voice and Speech calls).
-FIELDS_VERSION = 3
+FIELDS_VERSION = 4
 # The side file of the CDRs with the TMA fields (see cdr_store side files).
 SIDE_SOURCE = 'tma'
 COLUMN_PREFIX = 'TMA_'
@@ -84,6 +84,9 @@ PCG_PREFIX = 'TMA_PCG_'
 TIME_DIFFERENCE_FIELD = 'TMA_PCG_Time_Difference_s'
 RECORDS_FIELD = 'TMA_PCG_Records'
 TIME_FIELD = 'TMA_PCG_Time'
+METHOD = 'TMA_PCG_Match_Method'
+CONFIDENCE = 'TMA_PCG_Match_Confidence'
+REASON = 'TMA_PCG_Unmatched_Reason'
 # The UE IP of a test: the address of its TCP flows in Source_IP (as Tableau Prep 1 extracted it).
 UE_IP_PATTERN = re.compile(r'([0-9a-fA-F:.]+)\s*\(TCP\)')
 # The CDR columns a test is matched with: those it must have, and those it may have.
@@ -244,7 +247,7 @@ def pcg_numeric_fields() -> list[str]:
 
 
 def pcg_text_fields() -> list[str]:
-    return [*IDENTITY_FIELDS.values(), TIME_FIELD]
+    return [*IDENTITY_FIELDS.values(), TIME_FIELD, METHOD, CONFIDENCE, REASON]
 
 
 def event_numeric_fields(source: str) -> list[str]:
@@ -968,8 +971,9 @@ def _end_times(values: pd.Series) -> pd.Series:
 
 def test_keys(tests: pd.DataFrame) -> pd.DataFrame:
     """The JOIN_ID key, UE IP (empty without one), IMSI, end and start time of the tests of a CDR (those without a
-    JOIN_ID, IMSI or end are left out)."""
+    JOIN_ID, IMSI or usable timestamp are left out)."""
     frame = pd.DataFrame({
+        '__addresses': tests['Source_IP'].fillna('').astype(str) if 'Source_IP' in tests else '',
         KEY_COLUMN: tests[JOIN_COLUMN].astype('string').str.strip().str.lower(),
         '__ip': tests['Source_IP'].map(ue_ip) if 'Source_IP' in tests else '',
         '__imsi': tests['IMSI'].map(_imsi),
@@ -977,41 +981,69 @@ def test_keys(tests: pd.DataFrame) -> pd.DataFrame:
         '__start': _end_times(tests['Test_Start_Time']) if 'Test_Start_Time' in tests else pd.NaT,
     })
     frame['__start'] = pd.to_datetime(frame['__start']).fillna(frame['__t'])
+    frame['__use_start'] = frame['__t'].isna()
+    frame['__t'] = frame['__t'].fillna(frame['__start'])
     frame = frame[frame[KEY_COLUMN].notna() & frame[KEY_COLUMN].ne('') & frame['__imsi'].ne('') & frame['__t'].notna()]
     return frame.drop_duplicates(KEY_COLUMN).reset_index(drop=True)
 
 
 def match_sql(records: str, window_seconds: int) -> str:
-    """The PCG fields of each test of the table ``tests``: the record of ``records`` (a relation with __ip, __imsi, __time
-    and the fields) of its UE IP and IMSI nearest to its end, the earlier one on a tie, ``window_seconds`` apart at most;
-    a test without a record of its UE IP takes one of its IMSI without UE IP (a PCG export without it)."""
-    fields = pcg_text_fields()[:-1] + pcg_numeric_fields()[:-1]
-    out = ', '.join(f'm.{quote(name)}' for name in fields)
+    """Keep the original TCP/end match first. Require one node across the entire fallback window.
+
+    Join on adjacent time buckets to bound the candidate set even for a SIM active for months.
+    Rank narrow rows before retrieving the report metrics.
+    """
+    fields = [*IDENTITY_FIELDS.values(), *pcg_numeric_fields()[:-1]]
+    out = ', '.join(f'r.{quote(name)}' for name in fields)
     key = quote(KEY_COLUMN)
-    joins = []
-    for priority, condition in ((0, "t.__ip <> '' AND t.__ip = r.__ip"), (1, "r.__ip = ''")):
-        for side, (operator, difference) in enumerate((('>=', 'epoch(t.__t) - epoch(r.__time)'),
-                                                       ('<=', 'epoch(r.__time) - epoch(t.__t)'))):
-            source = 'recs' if priority == 0 else "(SELECT * FROM recs WHERE __ip = '')"
-            joins.append(f'SELECT t.{key} AS k, {priority} AS priority, {side} AS side, {difference} AS d, r.* FROM '
-                         f"tests t ASOF JOIN {source} r ON "
-                         f"{'t.__ip = r.__ip AND ' if priority == 0 else ''}t.__imsi = r.__imsi AND t.__t {operator} r.__time"
-                         + (" WHERE t.__ip <> ''" if priority == 0 else ''))
-    return (
-        f'WITH recs AS ({records}), candidates AS ({" UNION ALL BY NAME ".join(joins)}), '
-        f'm AS (SELECT * FROM candidates WHERE d <= {int(window_seconds)} '
-        'QUALIFY row_number() OVER (PARTITION BY k ORDER BY priority, d, side) = 1) '
-        f'SELECT m.k AS {key}, {out}, strftime(m.__time, \'%Y-%m-%d %H:%M:%S.%g\') AS {quote(TIME_FIELD)}, '
-        f'round(m.d, 3) AS {quote(TIME_DIFFERENCE_FIELD)} FROM m')
+    width = max(1, int(window_seconds))
+    return rf"""
+        WITH recs AS MATERIALIZED ({records}),
+        addresses AS (
+            SELECT {key} AS k, __imsi, __t, __use_start, __ip AS primary_ip,
+                   unnest(regexp_extract_all(__addresses, '([0-9a-fA-F:.]+)\s*\((TCP|UDP|ICMP)\)', 1)
+                          || ['']) AS ip,
+                   unnest(regexp_extract_all(__addresses, '([0-9a-fA-F:.]+)\s*\((TCP|UDP|ICMP)\)', 2)
+                          || ['IMSI']) AS protocol
+            FROM tests
+        ), slots AS (
+            SELECT *, floor(epoch(__t)/{width}) + unnest([-1,0,1]) AS bucket FROM addresses
+            WHERE ip <> '' OR NOT __use_start
+        ), candidates AS (
+            SELECT t.*, r.__time, r.TMA_PCG_ME AS node, abs(epoch(t.__t)-epoch(r.__time)) AS d,
+                   CASE WHEN NOT __use_start AND protocol='TCP' AND ip=primary_ip THEN 0
+                        WHEN ip='' THEN 2 ELSE 1 END AS priority
+            FROM slots t JOIN recs r ON t.__imsi=r.__imsi AND t.ip=r.__ip
+              AND t.bucket=floor(epoch(r.__time)/{width})
+            WHERE abs(epoch(t.__t)-epoch(r.__time)) <= {int(window_seconds)}
+        ), best AS (
+            SELECT *, count(DISTINCT node) OVER (PARTITION BY k, priority) AS nodes
+            FROM candidates
+            QUALIFY row_number() OVER (PARTITION BY k ORDER BY priority, node IS NULL, d, __time, ip, protocol)=1
+        )
+        SELECT t.{key}, {out}, strftime(r.__time, '%Y-%m-%d %H:%M:%S.%g') AS {TIME_FIELD},
+               round(abs(epoch(t.__t)-epoch(r.__time)),3) AS {TIME_DIFFERENCE_FIELD},
+               CASE WHEN r.__time IS NOT NULL THEN b.protocol || CASE WHEN b.__use_start THEN ' / start' ELSE ' / end' END END AS {METHOD},
+               CASE WHEN r.__time IS NOT NULL THEN CASE b.priority WHEN 0 THEN 'High' WHEN 1 THEN 'Medium' ELSE 'Low' END END AS {CONFIDENCE},
+               CASE WHEN r.TMA_PCG_ME IS NOT NULL THEN NULL
+                    WHEN b.nodes > 1 THEN 'Multiple PCG nodes'
+                    WHEN b.k IS NOT NULL THEN 'Report without node'
+                    WHEN NOT regexp_matches(t.__addresses, '[0-9a-fA-F:.]+\s*\((TCP|UDP|ICMP)\)') THEN 'No usable UE IP'
+                    ELSE 'No matching report in window' END AS {REASON}
+        FROM tests t LEFT JOIN best b ON t.{key}=b.k
+        LEFT JOIN recs r ON b.__imsi=r.__imsi AND b.ip=r.__ip AND b.__time=r.__time
+                        AND (b.priority=0 OR b.nodes<=1)
+    """
 
 
-def match_tests(tests: pd.DataFrame, records: str, window_seconds: int) -> pd.DataFrame:
+def match_tests(tests: pd.DataFrame, records: str, window_seconds: int, *, diagnostics: bool = False) -> pd.DataFrame:
     """The PCG fields of the tests (``test_keys``) matched with the records (a DuckDB relation)."""
     if tests.empty:
         return pd.DataFrame(columns=[KEY_COLUMN, *all_fields(('PCG',))])
     with duckdb.connect() as duck:
         duck.register('tests', tests)
-        return duck.execute(match_sql(records, window_seconds)).df()
+        result = duck.execute(match_sql(records, window_seconds)).df()
+        return result if diagnostics else result[result[TIME_FIELD].notna()]
 
 
 def records_relation(datasets: list[dict[str, Any]], where: str = '') -> str:
@@ -1128,7 +1160,11 @@ def test_events(datasets: list[dict[str, Any]], imsi: str, start: Any, end: Any,
     window = (f"__imsi = {sql_text(imsi)} AND __time BETWEEN TIMESTAMP {sql_text(begin.strftime('%Y-%m-%d %H:%M:%S.%f'))} "
               f"AND TIMESTAMP {sql_text(finish.strftime('%Y-%m-%d %H:%M:%S.%f'))}")
     parts = []
+    # Signalling still requires an actual end time.
+    tests = tests[~tests['__use_start']]
     for source in EVENT_SOURCES:
+        if tests.empty:
+            break
         relation = events_relation(datasets, source)
         if relation:
             cell = "COALESCE(eci, nci)" if source == 'SMF' else 'eci'
@@ -1263,8 +1299,12 @@ def match_all(tests: pd.DataFrame, datasets: list[dict[str, Any]], window_second
     frames = []
     if 'PCG' in sources:
         window = max(int(window_seconds), 0) + 1
-        frames.append(match_tests(tests, records_relation(datasets, tests_filter(tests, window, window)), window_seconds))
+        frames.append(match_tests(tests, records_relation(datasets, tests_filter(tests, window, window)), window_seconds, diagnostics=True))
+    # Signalling still requires an actual end time.
+    tests = tests[~tests['__use_start']]
     for source in EVENT_SOURCES:
+        if tests.empty:
+            break
         relation = events_relation(datasets, source, tests_filter(
             tests, int(STATE_WINDOW_SECONDS) + EVENT_MARGIN_SECONDS + 1, EVENT_MARGIN_SECONDS + 1))
         if source in sources and relation:
@@ -1311,7 +1351,7 @@ def fill_dataset(repository: Any, dataset_id: int, kind: str, should_stop: Calla
                                only=sources) if not keys.empty else pd.DataFrame())
     if should_stop():
         return -1
-    matched = int(len(matched_frame))
+    matched = len(matched_frame.drop(columns=[KEY_COLUMN, REASON], errors='ignore').dropna(how='all'))
     if not matched:
         if existing and not cdr_store.write_enrichment(repository, dataset_id, SIDE_SOURCE, existing, None, should_stop=should_stop):
             return -1

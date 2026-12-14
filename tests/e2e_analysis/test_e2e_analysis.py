@@ -67,9 +67,9 @@ def test_the_tma_view_gives_the_matching_and_the_core_network_kpis(client, tmp_p
     cdr = add_tma_cdr(tmp_path)
     tma_logs.fill_dataset(core.repository, cdr, 'data')
     view = e2e_analysis.tma_view(core.repository, [], [])
-    assert (view['tests'], view['matched'], view['sources']) == (4, 1, ['PCG'])
+    assert (view['tests'], view['matched'], view['sources']) == (4, 2, ['PCG'])
     pcg = view['pcg']
-    assert pcg['by_cdr'][0]['matched'] == 1 and pcg['buckets'][1]['tests'] == 1
+    assert pcg['by_cdr'][0]['matched'] == 2 and pcg['buckets'][1]['tests'] == 1
     assert pcg['nodes'][0]['node'] == 'cPCGGR01' and pcg['operators'][0]['irtt_server'] == 30.0
     # Without AMF or SMF exports, their sections are not shown.
     assert view['amf'] is None and view['smf'] is None and view['dra'] is None

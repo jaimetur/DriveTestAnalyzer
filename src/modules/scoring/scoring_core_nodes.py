@@ -30,7 +30,8 @@ from src.modules.scoring.scoring import SPREAD_VALUE
 
 KEY = 'core_nodes'
 # 2: each node scored on the KPIs it measured (ticket #244); a result of another version is calculated again.
-VERSION = 2
+VERSION = 3
+PCG_REASON = 'TMA_PCG_Unmatched_Reason'
 # The sources of TMA whose node splits the tests: key, CDR field and label.
 SOURCES = (
     ('PCG', 'TMA_PCG_ME', 'PCG'),
@@ -112,7 +113,7 @@ def fields() -> list[str]:
     """The CDR fields read for the GAP by core node."""
     return list(dict.fromkeys([*(field for _key, field, _label in SOURCES),
                                *(name for _label, failed, total in SIGNALLING for name in (failed, total)),
-                               *FAILURE_FIELDS]))
+                               *FAILURE_FIELDS, PCG_REASON]))
 
 
 # The text columns of the frames of one calculation (see build), each made once: (id of the frame, column) -> values.
@@ -189,6 +190,8 @@ def node_frames(frames: dict[str, pd.DataFrame], field: str, operator: str, camp
     labelled: dict[str, tuple[pd.DataFrame, pd.DataFrame]] = {}
     sizes: dict[str, int] = {}
     for kind, frame in frames.items():
+        if field == 'TMA_PCG_ME' and kind != 'data':
+            continue
         column, operator_column, campaign_column = _column(frame, field), _column(frame, 'Operator'), _column(frame, 'Campaign')
         if column is None or operator_column is None or campaign_column is None:
             continue
@@ -384,7 +387,7 @@ def _kpis(scoring: list[dict[str, Any]], campaign: str, operator: str, reference
                'reference_score': round(reference_score, 1) if reference_score is not None else None,
                'lost': round(entry['max'] - entry['points'], 2),
                'gap': round(entry['points'] - reference_entry['points'], 2) if reference_entry.get('max') else None}
-        row['flagged'] = bool(operator_score is not None and entry['samples'] >= KPI_FLAG_SAMPLES
+        row['flagged'] = bool(node != NOT_IDENTIFIED and operator_score is not None and entry['samples'] >= KPI_FLAG_SAMPLES
                               and operator_score - score >= flag_points)
         rows.append(row)
     rows.sort(key=lambda row: (-((row['operator_score'] or row['score']) - row['score']), -row['lost']))
@@ -394,9 +397,44 @@ def _kpis(scoring: list[dict[str, Any]], campaign: str, operator: str, reference
     return rows[:KPIS_LISTED], flags
 
 
+def _pcg_coverage(frames, operator, campaign, environments):
+    """Count eligible tests before the node display threshold, using the scoring environment precedence."""
+    from collections import Counter
+
+    totals = {}
+    for kind, frame in frames.items():
+        if frame is None or frame.empty:
+            continue
+
+        def values(name):
+            column = _column(frame, name)
+            return _frame_text(frame, column) if column else pd.Series('', index=frame.index)
+
+        own = values('Operator').eq(operator) & values('Campaign').str.casefold().eq(campaign.casefold())
+        selected = pd.Series('', index=frame.index)
+        for name, context in environments.items():
+            filters = context['source_filters']
+            mask = own & values('G_Level_1').eq(filters['G_Level_1'])
+            if 'G_Level_2' in filters:
+                mask &= values('G_Level_2').eq(filters['G_Level_2'])
+            selected.loc[mask] = name
+        for name in [*environments, 'Combined']:
+            mask = selected.ne('') if name == 'Combined' else selected.eq(name)
+            counts = totals.setdefault(name, Counter())
+            if kind != 'data':
+                counts['excluded'] += int(mask.sum())
+                continue
+            missing = mask & values('TMA_PCG_ME').eq('')
+            counts['identified'] += int(mask.sum() - missing.sum())
+            counts.update(values(PCG_REASON)[missing].replace('', 'Missing key, time or TMA data').value_counts().to_dict())
+    return {name: {'identified': counts['identified'], 'not_applicable': counts['excluded'],
+                   'reasons': {k: int(v) for k, v in counts.items() if k not in ('identified', 'excluded')}}
+            for name, counts in totals.items()}
+
+
 def summarize(result: dict[str, Any], frames: dict[str, pd.DataFrame], source: tuple[str, str, str], operator: str,
               reference: str, campaign: str, nodes: list[str], *, scored_operator: str | None = None,
-              scored_reference: str | None = None, settings: dict[str, Any] | None = None) -> dict[str, Any] | None:
+              scored_reference: str | None = None, scope=None, settings: dict[str, Any] | None = None) -> dict[str, Any] | None:
     """The nodes of ``operator`` in ``campaign`` of one source: per environment their tests, score, GAP to the reference
     and to the operator, KPIs, signalling and flags."""
     key, field, label = source
@@ -416,6 +454,9 @@ def summarize(result: dict[str, Any], frames: dict[str, pd.DataFrame], source: t
     reference = scored_reference or reference
     # The reference beside each node; the operator as a whole when the reference is the operator itself.
     own_reference = reference.casefold() == operator.casefold()
+    coverage = _pcg_coverage(frames, source_operator, campaign, scope) if key == 'PCG' and scope else {}
+    if key == 'PCG':
+        frames = {kind: frame for kind, frame in frames.items() if kind == 'data'}
     stats = _signalling(frames, field, source_operator, campaign)
     environments = sorted({group[2] for group in totals if group[0] == operator and group[1] == ALL},
                           key=lambda value: (value == 'Combined', value))
@@ -472,6 +513,12 @@ def summarize(result: dict[str, Any], frames: dict[str, pd.DataFrame], source: t
                                  if lost_total and row['node'] != NOT_IDENTIFIED else None)
         rows.sort(key=lambda row: (row['node'] == NOT_IDENTIFIED, row['gap'] if row['gap'] is not None else row['score']))
         output[environment] = {'tests': whole_tests, 'nodes': rows}
+        if environment in coverage and whole_tests:
+            counts = coverage[environment]
+            counts['unidentified'] = sum(counts['reasons'].values())
+            if counts['identified'] + counts['unidentified'] == whole_tests:
+                counts['percent'] = round(100 * counts['identified'] / whole_tests, 1)
+                output[environment]['coverage'] = counts
     if not output:
         return None
     return {'campaign': campaign, 'source': key, 'label': label, 'field': field, 'operator': operator,
@@ -536,6 +583,7 @@ def _build(frames: dict[str, pd.DataFrame], calculate: Callable[..., dict[str, A
                                    **({'spread_level': LEVEL} if spread else {}))
                 # (The operators of the result carry the names of the Operator Maps, such as VF.)
                 item = summarize(result, frames, source, operator, reference, campaign, nodes,
+                                 scope=(kwargs.get('configuration') or {}).get('scope', {}).get('environments'),
                                  scored_operator=mapped(operator), scored_reference=_reference_in(result, reference, mapped),
                                  settings=settings)
                 if item:
@@ -597,6 +645,8 @@ def build_grouped(repository: Any, frames: dict[str, pd.DataFrame], kwargs: dict
                     sizes: dict[str, int] = {}
                     chosen: dict[str, list[tuple[int, bool, str]]] = {}
                     for kind, (_found, records) in grouped.items():
+                        if key == 'PCG' and kind != 'data':
+                            continue
                         rows = chosen.setdefault(kind, [])
                         for position, values in enumerate(records.values):
                             if str(values.get('campaign') or '').strip().casefold() != wanted:
@@ -631,7 +681,7 @@ def build_grouped(repository: Any, frames: dict[str, pd.DataFrame], kwargs: dict
                     result = calculate_scoring_from_groups(repository, given, ['Operator', LEVEL, 'Campaign'],
                                                            configuration=configuration, **options)
                     item = summarize(result, frames, source, operator, reference, campaign, nodes,
-                                     scored_operator=mapped(operator),
+                                     scored_operator=mapped(operator), scope=configuration['scope']['environments'],
                                      scored_reference=_reference_in(result, reference, mapped), settings=settings)
                     if item:
                         items.append(item)

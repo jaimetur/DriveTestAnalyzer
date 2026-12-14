@@ -140,7 +140,7 @@
         <thead><tr><th>CDR</th><th>Tests with an IMSI</th><th>With a PCG report</th><th>Share</th></tr></thead>
         <tbody>{% for row in pcg.by_cdr %}<tr><td>{{ row.file_name }}</td><td>{{ '{:,}'.format(row.tests) }}</td><td>{{ '{:,}'.format(row.matched) }}</td><td class="e2e-bar-cell"><span class="e2e-bar" style="width: {{ row.share or 0 }}%"></span><span>{{ row.share if row.share is not none else '—' }}%</span></td></tr>{% else %}<tr><td colspan="4">No CDR has TMA fields yet.</td></tr>{% endfor %}</tbody>
       </table></div>
-      <h4 class="e2e-subtitle">Time between the end of the test and its PCG report</h4>
+      <h4 class="e2e-subtitle">Time from test end (or start if end is missing) to the PCG report</h4>
       <div class="e2e-buckets">{% for bucket in pcg.buckets %}<div class="e2e-carrier-row"><span>{{ bucket.label }}</span><span class="e2e-carrier-bar"><span style="width: {{ bucket.width }}%"></span></span><span>{{ '{:,}'.format(bucket.tests) }}</span></div>{% endfor %}</div>
     </article>
     <article class="panel e2e-panel">

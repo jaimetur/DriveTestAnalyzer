@@ -40,7 +40,7 @@ The core network matched with the CDR tests, their `TMA_` fields (see [TMA Logs]
   - **Same cell as the CDR:** the share of tests whose cell of the MME at their end is one of the cells of the test (`Cell_ID`).
   - **Most frequent failures:** each failed event with its cause, and how many tests had it.
 - **Sessions During The Tests (SMF):** the same for the sessions created and updated and the downlink data notifications.
-- **PCG:** by CDR, the tests with an IMSI and those with a PCG report; the time between the end of each test and its report; by campaign and operator and by PCG node, the mean initial RTT of the server and of the user, the share of DL and UL TCP segments retransmitted and the RATs. Without any test with a report, the dates the PCG exports cover.
+- **PCG:** by CDR, the tests with an IMSI and those with a PCG report; the time between test end (start if end is missing) and its report; by campaign and operator and by PCG node, the mean initial RTT of the server and of the user, the share of DL and UL TCP segments retransmitted and the RATs. Without any test with a report, the dates the PCG exports cover.
 - **Test detail:** the tests with events, the most failed first (up to 200); a click on a JOIN_ID lists every event and PCG report of its SIM from a minute before to a minute after it: time, source, event, result, cause, node, RAT, cell, TAC and APN. Events outside the test are dimmed and failed ones in red.
 - **Diameter Routing Of The Core (DRA):** by DRA node and realm, the remote peers (PCRF, OCS, HSS…), how many are locked and their capability profiles; **Remote peers** lists them with their host, state and addresses.
 

@@ -113,6 +113,11 @@ def test_a_saved_scoring_of_cdrs_with_nodes_has_its_gap_by_core_node(client, tmp
     section = result['result'][core_nodes.KEY]
     assert section['reference'] == 'EE' and {item['source'] for item in section['items']} >= {'PCG', 'AMF'}
     assert section['items'][0]['environments']['Combined']['nodes'][0]['node'] in {'cPCGGL01', 'cPCCGL01-MM'}
+    view = next(item for item in section['items'] if item['source'] == 'PCG')['environments']['Combined']
+    assert view['coverage']['not_applicable'] > 0
+    assert view['coverage']['identified'] == view['tests']
+    assert view['coverage']['unidentified'] == 0
+    assert all(row['node'] != 'Not identified' for row in view['nodes'])
     # The PowerPoint has its ranking and where the flagged node loses points.
     from io import BytesIO
     from pptx import Presentation

@@ -602,8 +602,12 @@ def add_core_node_slides(presentation, section: dict[str, Any] | None, environme
         label = CORE_NODE_LABELS.get(source, source)
         reference = f"{operator} as a whole" if item.get('reference_is_operator') else item['reference']
         rows = view['nodes']
+        coverage = view.get('coverage')
+        summary = (f"PCG {coverage['percent']:.1f}% ({coverage['identified']:,}/{view['tests']:,})"
+                   f" · Not identified {coverage['unidentified']:,} · Not applicable {coverage['not_applicable']:,}"
+                   if coverage else '')
         slide = new_slide(presentation, f'GAP by core node — {label} of {operator} vs {reference}',
-                          ' · '.join(part for part in (subtitle, item['campaign']) if part))
+                          ' · '.join(part for part in (subtitle, item['campaign'], summary) if part))
         headers = ['Node', 'Tests', 'Share of tests', 'Own scoring', f'GAP to {reference} (pts)', f'Against {operator} (pts)',
                    'Share of points lost']
         flagged = [row for row in rows if row.get('flags')]

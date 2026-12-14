@@ -514,7 +514,7 @@ The **TMA Logs** are the exports of TMA from the Vodafone core network. A delive
 
 | Source | What it has | What each CDR test takes |
 | --- | --- | --- |
-| **PCG** | Service usage reports of the packet core (`PCG_Q4_27_30.csv`…) | `TMA_PCG_` fields: the report of its UE IP and IMSI nearest to its end |
+| **PCG** | Service usage reports of the packet core (`PCG_Q4_27_30.csv`…) | `TMA_PCG_` fields: the report of its UE IP and IMSI nearest to its end or, when missing, its start |
 | **AMF** | Mobility events of the MME and AMF: handovers, service requests, TAUs, pagings, attaches, detaches | `TMA_AMF_` fields: its events and the state of its SIM at its end |
 | **SMF** | Session events of the SMF and PGW: sessions and bearers, downlink data notifications, policy and charging | `TMA_SMF_` fields: its events and the state of its SIM at its end |
 | **DRA** | Configuration logs of the Diameter Routing Agents (`show-config`) | Nothing: shown in [E2E Analysis](e2e-analysis.md#tma-logs) |
@@ -524,7 +524,8 @@ The **TMA Logs** are the exports of TMA from the Vodafone core network. A delive
   - Each source is kept as a Parquet file with every column it has, in a `<name>.tma` folder of the input folder, never in the workspace database.
   - A name with `TMA`, `PCG`, `AMF` or `SMF` is proposed with that type.
 - **Its row:** by source, the reports or events (and the failed ones), SIMs and dates, the DRA nodes, and the files left out.
-- **PCG fields:** each test takes the report of its UE IP (the TCP address in `Source_IP`) and IMSI nearest in time to its end (`Test_End_Time`), 300 seconds apart at most (the earlier one on a tie), as the manual process did; a PCG export without UE IP is matched by IMSI.
+- **PCG fields:** Data tests use the nearest report for the same IMSI and first TCP address in `Source_IP` at `Test_End_Time` (default ±300 seconds, earlier report on ties). If unavailable, all TCP, UDP and ICMP addresses are checked within the same window, using `Test_Start_Time` only if the end is missing. Fallback matches require a single PCG node. Reports without a UE IP can still match by IMSI at test end. Voice and Speech use AMF and SMF only.
+  - `TMA_PCG_Match_Method` records the protocol and time used. `TMA_PCG_Match_Confidence` is High for primary TCP, Medium for another IP match and Low for IMSI alone. These labels describe evidence, not probabilities. `TMA_PCG_Unmatched_Reason` explains missing matches. Existing CDRs refresh in the background without reimport.
   - Reports: the rows of the APNs kept become one report per UE IP, IMSI and time, with their bytes and TCP segments added, their highest throughputs and their mean initial RTTs. MSISDN and IMEISV are never kept.
   - `TMA_PCG_ME`, `TMA_PCG_APN`, `TMA_PCG_CP_IP`, `TMA_PCG_UP_IP`, `TMA_PCG_UE_IP`, `TMA_PCG_ECI`, `TMA_PCG_NCI`, `TMA_PCG_eNodeB`, `TMA_PCG_eCellId`, `TMA_PCG_gCI`, `TMA_PCG_gNodeB`, `TMA_PCG_CI`, `TMA_PCG_RAT`, `TMA_PCG_TAC`, `TMA_PCG_LAC`, `TMA_PCG_Device`, `TMA_PCG_IMSI` and `TMA_PCG_Time`;
   - `TMA_PCG_IRTT_Server`, `TMA_PCG_IRTT_User`, `TMA_PCG_TCP_IRTT_Server`, `TMA_PCG_TCP_IRTT_User`, the highest and burst throughputs, the service and TCP bytes, the TCP segments and retransmitted segments of DL and UL, `TMA_PCG_Duration`, `TMA_PCG_Records` (the rows of the report) and `TMA_PCG_Time_Difference_s`.
