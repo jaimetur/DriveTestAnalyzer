@@ -10208,7 +10208,7 @@
       return element;
     };
     if (!items.length) {
-      add(pane,'p','No applicable tests. Check the operator, environment, campaign and TMA fields.', 'scoring-empty');
+      add(pane,'p','No applicable tests. Check the operator, environment, campaign and node fields.', 'scoring-empty');
       return;
     }
     const list = section.settings;

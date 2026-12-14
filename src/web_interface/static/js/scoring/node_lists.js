@@ -13,10 +13,17 @@
     return {name:get('name').value.trim(), operator:get('operator').value.trim(), source:get('source').value,
       nodes:nodes(), identified_only:get('identified').checked};
   }
+  function updateSource() {
+    const ran = get('source').value === 'RAN';
+    get('ran-help').hidden = !ran;
+    get('nodes').placeholder = ran ? '601983\n601984' : get('source').value + '-LON-01';
+  }
+  get('source').addEventListener('change', updateSource);
   function apply(item) {
     get('name').value = item?.name || '';
     get('operator').value = item?.operator || '';
-    get('source').value = item?.source || 'PCG';
+    get('source').value = item?.source || 'RAN';
+    updateSource();
     get('nodes').value = (item?.nodes || []).join('\n');
     get('identified').checked = Boolean(item?.identified_only);
     get('library').value = item?.name || '';
@@ -62,7 +69,8 @@
   for (const action of ['template','download']) get(action).onclick = () => {
     const link = document.createElement('a');
     link.download = action === 'template' ? 'node-template.txt' : (read().name || 'nodes') + '.txt';
-    link.href = URL.createObjectURL(new Blob(['Node\n', action === 'template' ? 'PCG-LON-01\n' : nodes().join('\n')]));
+    const example = get('source').value === 'RAN' ? '601983\n' : get('source').value + '-LON-01\n';
+    link.href = URL.createObjectURL(new Blob(['Node\n', action === 'template' ? example : nodes().join('\n')]));
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 5000);
   };

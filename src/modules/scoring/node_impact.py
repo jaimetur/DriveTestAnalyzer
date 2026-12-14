@@ -3,6 +3,7 @@ from collections import Counter, defaultdict
 import csv
 import io
 import json
+import re
 import zipfile
 
 import pandas as pd
@@ -10,8 +11,51 @@ import pandas as pd
 from src.modules.scoring import scoring_core_nodes as core
 
 STATE = 'scoring_node_lists'
-FIELDS = {key: field for key, field, _ in core.SOURCES}
+FIELDS = {'RAN': 'RAN_Node', **{key: field for key, field, _ in core.SOURCES}}
+RAN_COLUMNS = ('RAN_Node', 'RAN_Node_ID', 'Cell_ID', 'Cell_ID_A', 'Cell_IDs_A', 'Global_Cell_ID_A',
+               'Global_Cell_ID', 'Global CI', 'GCID', 'GCI', 'CGI', 'ECI', 'NCI', 'Serving_Cell_ID',
+               'LAC_CID_xARFCN_A', 'LAC_CID_xARFCN', 'Playing_eNodeBId', 'Recording_eNodeBId',
+               'eNodeB_ID', 'gNodeB_ID', 'CA_eNodeB_ID', 'CA_gNodeB_ID')
 SCENARIOS = ('All nodes', 'Selected only', 'Excluding selected')
+
+
+def ran_nodes(frame, kind):
+    """Assign one serving node per test, using the last cell as in Root Cause Analysis."""
+    from src.modules.cdr.column_names import resolve_column_name
+    from src.modules.cdr_analysis.cdr_reporting import _split_global_cells
+    from src.modules.network_insights.network_insights import parse_cell_trace
+    from src.modules.nq.non_qualified_calls import serving_node
+
+    def node_id(value):
+        return re.sub(r'^(?:L|N|ENB|GNB|ENODEB|GNODEB)\s*[: -]?\s*(\d+)$', r'\1',
+                      re.sub(r'^(\d+)\.0+$', r'\1', value.upper()))
+
+    def from_cell(value):
+        cells = _split_global_cells(value)
+        if not cells or not cells[-1].isdigit() or len(cells[-1]) > 11:
+            return ''
+        node = serving_node(cells[-1])
+        return str(node[1]) if node and node[0] != 'Cell' else ''
+
+    def from_trace(value):
+        trace = parse_cell_trace(value)
+        return from_cell(trace[-1]['cell']) if trace else ''
+
+    preferred = {'data': 'Cell_ID', 'voice': 'Cell_ID_A', 'speech': 'Cell_IDs_A'}.get(kind, 'Cell_ID')
+    result = pd.Series('', index=frame.index, dtype=object)
+    visited = set()
+    for field in ('RAN_Node', 'RAN_Node_ID', preferred, *RAN_COLUMNS):
+        column = resolve_column_name(frame.columns, field)
+        if column is None or column in visited:
+            continue
+        visited.add(column)
+        missing = result.eq('')
+        if not missing.any():
+            break
+        values = core._text(frame.loc[missing, column])
+        parse = from_trace if field.startswith('LAC_') else node_id if 'node' in field.lower() else from_cell
+        result.loc[missing] = values.map({v: parse(v) for v in values.unique()})
+    return result
 
 
 def normalize(raw):
@@ -93,7 +137,7 @@ def build(frames, calculate, kwargs, settings, *, preview=False):
             return core._text(frame[column]) if column else pd.Series('', index=frame.index)
 
         own = values('Operator').str.casefold().replace(aliases).str.casefold().eq(operator)
-        nodes = values(field).str.upper()
+        nodes = ran_nodes(frame, kind) if settings['source'] == 'RAN' else values(field).str.upper()
         selected = nodes.isin(settings['nodes'])
         eligible = nodes.ne('') if settings['identified_only'] else own
         if not preview:

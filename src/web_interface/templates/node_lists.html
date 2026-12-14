@@ -2,11 +2,12 @@
 <div data-node-library>
   <label>Saved node lists <select data-nl="library"><option value="">Choose a list…</option></select></label>
   <div class="nl-fields">
-    <label>List name <input data-nl="name" maxlength="100" placeholder="London PCG issues"></label>
+    <label>List name <input data-nl="name" maxlength="100" placeholder="London nodes"></label>
     <label>Operator <input data-nl="operator" list="node-operators" maxlength="100" placeholder="Operator name"></label>
     <datalist id="node-operators">{% for operator in scoring_options|default([]) %}<option value="{{ operator.value }}">{% endfor %}</datalist>
-    <label>Node type <select data-nl="source"><option value="PCG">PCG / User Plane</option><option value="AMF">AMF / Mobility</option><option value="SMF">SMF / Session Management</option></select></label>
+    <label>Node type <select data-nl="source"><option value="RAN">RAN / Radio Access Network</option><option value="PCG">PCG / User Plane</option><option value="AMF">AMF / Mobility</option><option value="SMF">SMF / Session Management</option></select></label>
   </div>
+  <small data-nl="ran-help">Use numeric eNodeB or gNodeB IDs, one per line. Each test counts once, using its last serving cell when available. No TMA logs required.</small>
   <div class="nl-source">
     <label for="nl-nodes">Paste nodes</label>
     <label class="nl-action nl-upload">
@@ -16,7 +17,7 @@
     </label>
     <small>XLSX, CSV or TXT · 2 MB max</small>
   </div>
-  <textarea id="nl-nodes" data-nl="nodes" rows="4" aria-describedby="nl-format" placeholder="PCG-LON-01&#10;PCG-LON-02"></textarea>
+  <textarea id="nl-nodes" data-nl="nodes" rows="4" aria-describedby="nl-format" placeholder="601983&#10;601984"></textarea>
   <div class="nl-meta">
     <small id="nl-format">One node per line or a table with a Node column.</small>
     <strong data-nl="status" role="status"></strong>

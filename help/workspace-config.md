@@ -355,7 +355,7 @@ Web and PowerPoint GAP tables include a final sum for each comparison column. In
 
 ### Node Lists
 
-Store named PCG, AMF and SMF lists for [Node Impact Analysis](scoring-gap-analysis.md#node-impact-analysis). Paste names or upload UTF-8 CSV/TXT or the first sheet of an XLSX file (2 MB, up to 10,000 rows). Use a Node column or a single column without a heading. Other columns are ignored. Matching trims spaces and ignores case and duplicates.
+Store named RAN, PCG, AMF and SMF lists for [Node Impact Analysis](scoring-gap-analysis.md#node-impact-analysis). Paste names or upload UTF-8 CSV/TXT or the first sheet of an XLSX file (2 MB, up to 10,000 rows). Use a Node column or a single column without a heading. Other columns are ignored. Matching trims spaces and ignores case and duplicates.
 
 Configuration editors can save, replace and delete lists. To duplicate one, change its name and save as new. Download TXT for individual lists. Workspace exports, transfers and backups include the library with Favourite Scorings. Import replaces lists by name and retains unrelated ones.
 

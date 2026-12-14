@@ -994,7 +994,7 @@ def _prepare_saved_scoring_once(
     # The result changes with the CDRs and methodologies of the campaigns of the trends too.
     # (The optional steps are calculated apart: switching them on or off keeps the result.)
     key_area_summary = without_optional_pages(normalized_area_summary)
-    if normalized_area_summary.get('node_impact'):
+    if normalized_area_summary.get('node_impact') and normalized_area_summary['node_impact']['source'] != 'RAN':
         from src.modules.cdr import tma_logs
         key_area_summary['node_fields'] = tma_logs.fields_signature(repository, normalized_ids)
     key_area_summary = key_area_summary if area_trends is None else {**key_area_summary, 'trends': {
@@ -2968,16 +2968,19 @@ def _core_nodes(repository: Repository, saved_scoring: dict[str, Any], sources: 
         return list(dict.fromkeys([*scoring_columns(kind, levels), *core_nodes_module.TIME_COLUMNS]))
     sources = [dict(source) for source in sources]
     node_fields = {field.casefold() for _key, field, _label in core_nodes_module.SOURCES}
-    if not any(str(column).casefold() in node_fields for source in sources
+    ran = impact and impact['source'] == 'RAN'
+    if not ran and not any(str(column).casefold() in node_fields for source in sources
                for column in repository.list_dataset_row_columns(int(source['metadata']['dataset_id']))):
         return None
     from src.modules.scoring import node_impact
-    fields = [node_impact.FIELDS[impact['source']]] if impact else core_nodes_module.fields()
+    fields = core_nodes_module.fields()
+    if impact:
+        fields = node_impact.RAN_COLUMNS if ran else [node_impact.FIELDS[impact['source']]]
     for source in sources:
         source['levels'] = ['Operator', 'Campaign', *fields]
     frames = _load_source_frames(repository, sources, lambda value, message: update_progress(96, message),
                                  required_columns, context_filters, columnar=bool(impact))
-    if not core_nodes_module.has_nodes(frames):
+    if not ran and not core_nodes_module.has_nodes(frames):
         return None
     parameters = inspect.signature(calculate).parameters
     by_campaign = [(set(group['campaigns']), validate_scoring_configuration(group['configuration'])) for group in groups] or [(None, configuration)]

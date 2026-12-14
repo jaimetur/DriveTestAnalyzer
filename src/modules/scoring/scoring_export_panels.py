@@ -74,7 +74,7 @@ EXPORT_PANELS: tuple[tuple[str, str, tuple[tuple[str, str, str], ...]], ...] = (
         ('scores', 'Scoring comparison by category', ALL_OPERATORS),
         ('gaps', 'GAP comparison against the fixed reference', ALL_OPERATORS),
         ('contributions', 'KPI contribution to the change in points', ALL_OPERATORS),
-        ('details', 'Node matching and test coverage', ALL_OPERATORS))),
+        ('details', 'RAN or Core node matching and test coverage', ALL_OPERATORS))),
     # The documents of the Methodology Impact tab (see scoring_impact_exports).
     ('impact', 'Methodology Impact', (
         ('changes', 'What changed in the methodology', ALL_OPERATORS),
