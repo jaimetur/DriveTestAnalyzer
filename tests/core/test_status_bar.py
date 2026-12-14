@@ -100,3 +100,24 @@ def test_the_last_sample_comes_from_another_process_through_redis(tmp_path, monk
 
     monkeypatch.setattr(shared_cache, 'get_json', lambda key: None)
     assert server_metrics.latest(tmp_path)['disk']['total'] > 0
+
+
+def test_host_breakdown_and_available_space(tmp_path, monkeypatch):
+    import json
+    import time
+
+    path = tmp_path / 'host.json'
+    host = dict(at=time.time(), busy=40, cpu=dict(tool=10, postgresql=5, redis=2),
+                memory=dict(tool=100, postgresql=50, redis=10), disk=dict(postgresql=60, redis=10))
+    path.write_text(json.dumps(host))
+    monkeypatch.setattr(server_metrics, '_sizes', dict(data=100, backups=120, postgresql=40))
+    monkeypatch.setattr(server_metrics.shutil, 'disk_usage', lambda path: type('Disk', (), dict(total=1000, used=300)))
+    monkeypatch.setattr(server_metrics, 'available_disk_space', lambda path: 650)
+    figures = server_metrics.sample(tmp_path, host_path=path)
+    assert figures['disk']['percent'] == 35
+    assert figures['breakdown']['disk'] == dict(tool=220, postgresql=60, redis=10, other=60)
+    assert figures['breakdown']['cpu']['other'] == 23
+    assert sum(figures['breakdown']['memory'].values()) == figures['memory']['used']
+    assert server_metrics.split_usage(10, 10, 10, None) == dict(tool=5, postgresql=5, redis=None, other=0)
+    path.write_text(json.dumps({**host, 'at': 0}))
+    assert server_metrics._host_metrics(path) == {}

@@ -8,9 +8,9 @@
   const withServer = Boolean(document.querySelector('[data-status-server]'));
   const set = (selector, text) => document.querySelectorAll(selector).forEach((node) => { node.textContent = text; });
   const gb = (bytes) => {
-    const value = Number(bytes) / 1e9;
+    const value = Number(bytes) / 1024 ** 3;
     if (!Number.isFinite(value)) return '–';
-    return value >= 100 ? `${Math.round(value).toLocaleString('en-GB')} GB` : `${value.toFixed(1)} GB`;
+    return `${value.toFixed(1)} GB`;
   };
   // What Redis holds, in the binary units its limit is set in (2 GB is 2,048 MB).
   const size = (bytes) => {
@@ -242,19 +242,15 @@
     const cpu = data.cpu;
     const memory = data.memory || {};
     const disk = data.disk || {};
-    const toolCpu = percent(cpu.tool_percent);
-    const toolMemory = percent(memory.tool_percent);
-    const kept = ['data', 'backups', 'postgresql'].map((key) => Number(disk[key])).filter(Number.isFinite);
-    const toolDisk = kept.length && disk.total ? kept.reduce((sum, value) => sum + value, 0) / disk.total * 100 : Number(disk.percent);
     // The bar shows how loaded the whole server is (the tool and everything else it runs); the panel splits it.
     const serverCpu = percent(cpu.machine_percent);
     const serverMemory = percent(memory.machine_percent);
     set('[data-status-value="cpu"]', serverCpu === null ? '–' : String(serverCpu));
     set('[data-status-value="memory"]', serverMemory === null ? '–' : String(serverMemory));
-    set('[data-status-value="disk"]', percent(toolDisk) === null ? '–' : String(percent(toolDisk)));
+    set('[data-status-value="disk"]', percent(disk.percent) === null ? '–' : String(percent(disk.percent)));
     document.querySelectorAll('[data-status-gauge="cpu"]').forEach((node) => width(node, cpu.machine_percent));
     document.querySelectorAll('[data-status-gauge="memory"]').forEach((node) => width(node, memory.machine_percent));
-    document.querySelectorAll('[data-status-gauge="disk"]').forEach((node) => width(node, toolDisk));
+    document.querySelectorAll('[data-status-gauge="disk"]').forEach((node) => width(node, disk.percent));
     bar.classList.toggle('is-cpu-high', Number(cpu.machine_percent) >= 85);
     bar.classList.toggle('is-memory-high', Number(memory.machine_percent) >= 90);
     bar.classList.toggle('is-disk-high', Number(disk.percent) >= 90);
@@ -288,9 +284,18 @@
       }
     }
     set('[data-status-server-summary]', `${cpu.cores || '–'} cores · ${gb(memory.total)} memory · ${gb(disk.total)} disk`);
-    set('[data-status-detail="cpu"]', `${toolCpu ?? '–'}% tool · ${percent(cpu.machine_percent) ?? '–'}% server`);
-    width(document.querySelector('[data-status-bar-tool="cpu"]'), cpu.tool_percent);
-    width(document.querySelector('[data-status-bar-other="cpu"]'), Number(cpu.machine_percent) - Number(cpu.tool_percent));
+    set('[data-status-detail="cpu"]', `${serverCpu ?? '–'}% used`);
+    const breakdown = data.breakdown || {};
+    for (const [metric, total] of [['cpu', 100], ['memory', memory.total], ['disk', disk.total]]) {
+      const parts = breakdown[metric] || {};
+      for (const key of ['tool', 'postgresql', 'redis', 'other']) {
+        const value = parts[key];
+        const id = `${metric}-${key}`;
+        width(panel.querySelector(`[data-segment="${id}"]`), total ? 100 * value / total : 0);
+        const label = metric === 'cpu' ? (value > 0 && value < 0.1 ? '<0.1%' : `${Number(value).toFixed(1)}%`) : size(value);
+        set(`[data-usage="${id}"]`, value == null ? '–' : label);
+      }
+    }
     // The load of the server said as busy cores: on average, how many work or wait for a core (now, over 5 and over 15
     // minutes); under the number of cores nothing waits.
     const load = Array.isArray(cpu.load) ? cpu.load.map((value) => Number(value).toFixed(1)) : [];
@@ -308,19 +313,9 @@
           : `${load[0]} of ${cores || '–'} cores busy · ${load[1]} (5 min) · ${load[2]} (15 min)`;
       cpuNote.title = `${lastMinute !== null ? `Load of the server, on average: ${load[0]} in the last minute, ${load[1]} in the last 5 minutes and ${load[2]} in the last 15 minutes: the programs working plus those waiting for a core or for the disk. Up to ${cores || 'the number of cores'} nothing waits; above it, the rest wait their turn. The bar above is the share of time the cores spent working, so a load above the cores with the bar below 100% means programs waiting mostly for the disk. ` : ''}${cpu.processes || 0} programs of the tool running.`;
     }
-    // Redis, the shared cache of the tool, runs apart from its processes: its memory has a segment of its own after theirs,
-    // as PostgreSQL in the disk.
-    const redisBytes = Number(((data.cache || {}).server || {}).used_bytes) || 0;
-    const redisPercent = redisBytes && Number(memory.total) ? Math.min(100, 100 * redisBytes / Number(memory.total)) : 0;
-    set('[data-status-detail="memory"]', `${gb(memory.tool)} tool${redisBytes ? ` · ${gb(redisBytes)} Redis` : ''} · ${gb(memory.available)} free`);
-    width(document.querySelector('[data-status-bar-tool="memory"]'), memory.tool_percent);
-    width(document.querySelector('[data-status-bar-redis="memory"]'), redisPercent);
-    width(document.querySelector('[data-status-bar-other="memory"]'), Number(memory.machine_percent) - Number(memory.tool_percent) - redisPercent);
-    set('[data-status-note="memory"]', `Tool ${toolMemory ?? '–'}%${redisBytes ? ` · Redis ${Math.round(redisPercent)}%` : ''} · server ${percent(memory.machine_percent) ?? '–'}% used`);
-    set('[data-status-detail="disk"]', `${gb(disk.free)} free`);
-    width(document.querySelector('[data-status-bar-tool="disk"]'), toolDisk);
-    width(document.querySelector('[data-status-bar-other="disk"]'), Number(disk.percent) - toolDisk);
-    const diskNote = kept.length ? `Data ${gb(disk.data)} · backups ${gb(disk.backups)}${Number(disk.postgresql) ? ` · PostgreSQL ${gb(disk.postgresql)}` : ''}` : 'Sizes being measured';
+    set('[data-status-detail="memory"]', `${serverMemory ?? '–'}% used · ${gb(memory.available)} free`);
+    set('[data-status-detail="disk"]', `${percent(disk.percent) ?? '–'}% used · ${gb(disk.free)} free`);
+    const diskNote = disk.data == null ? 'Sizes being measured' : `Data ${gb(disk.data)} · backups ${gb(disk.backups)}`;
     set('[data-status-note="disk"]', diskNote);
     panel.querySelectorAll('[data-status-note="disk"]').forEach((node) => { node.title = `${diskNote} · used ${gb(disk.used)} of ${gb(disk.total)}`; });
     const requests = data.requests;

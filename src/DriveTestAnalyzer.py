@@ -17197,7 +17197,7 @@ def _shared_services_answering() -> dict[str, Any]:
 
 def _start_server_metrics() -> None:
     from src.modules.core import server_metrics
-    server_metrics.start(application_data_dir,
+    server_metrics.start(application_data_dir, host_path=application_config_dir / 'host-metrics.json',
                          backups_dir=lambda: recurring_backup_path(recurring_backup_settings()),
                          database_size=_postgresql_database_size, services=_shared_services_answering)
 
@@ -17401,6 +17401,12 @@ def server_status(request: Request, user: SessionUser = Depends(current_user)) -
                             'server': shared_cache.server_figures(),
                             # (What Redis holds, by kind: how much and for how long.)
                             'contents': [dict(item, label=redis_kind_name(item['kind'], labels)) for item in shared_cache.contents(8)]}
+        # Redis can report its own memory even without the Docker collector.
+        parts = figures.get('breakdown', {}).get('memory', {})
+        redis_bytes = (figures['cache']['server'] or {}).get('used_bytes')
+        if parts and parts['redis'] is None and redis_bytes is not None:
+            figures['breakdown'] = {**figures['breakdown'], 'memory': server_metrics.split_usage(
+                figures['memory']['used'], parts['tool'], parts['postgresql'], redis_bytes)}
         # The CPU and memory of the server minute by minute over the last hour, drawn under its figures.
         figures['history'] = server_history()
     return JSONResponse(figures, headers={'Cache-Control': 'no-store'})

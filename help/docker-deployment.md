@@ -226,3 +226,16 @@ On-demand and scheduled backups configured in Super Admin are written below the 
 See [Deployment Configuration](configuration.md) for the complete variable reference.
 
 The image includes Chromium and Node.js (chart rendering for exports) and LibreOffice Impress and Writer: Impress renders the PowerPoint slides of the Word versions of the reports and the previews of the PowerPoint ones, and Writer the previews of the Word ones. The image only has the Liberation fonts, so the previews show the text of the fonts it does not have (such as Ericsson Hilda) in Liberation Sans; the documents downloaded keep their fonts. A long PowerPoint is converted by several LibreOffice runs at once, one per processor up to four; set `DRIVETEST_ANALYZER_LIBREOFFICE_WORKERS` to change how many (each run takes a few hundred MB of memory).
+
+### Status bar container metrics
+
+On the production Linux host (Docker with systemd and cgroup v2), install the optional collector from the repository root:
+
+```sh
+sudo install -m 0644 tools/dta_host_metrics.py /usr/local/lib/dta_host_metrics.py
+sudo install -m 0644 tools/dta-host-metrics.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now dta-host-metrics
+```
+
+Restart the service after updating its script. The collector reads container counters every three seconds and measures the PostgreSQL and Redis volumes on the data disk every ten minutes. It writes aggregate numbers to /data/drivetest-analyzer/config/host-metrics.json. The application needs no Docker socket. Without a sample from the last 20 seconds the panel falls back to local process measurements and database size. Unmeasured usage stays in Other.

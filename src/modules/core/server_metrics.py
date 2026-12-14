@@ -10,12 +10,15 @@ process and replica of the server reads the same figures, and in this process wi
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import shutil
 import threading
 import time
 from pathlib import Path
+
+from src.modules.core.disk_space import available_disk_space
 from typing import Any, Callable
 
 LOGGER = logging.getLogger(__name__)
@@ -90,7 +93,33 @@ def _sample_sizes(data_dir: Path, backups_dir: Path | None, database_size: Calla
                    'seconds': round(time.monotonic() - started, 1)})
 
 
-def sample(data_dir: Path, *, services: Callable[[], dict[str, Any]] | None = None) -> dict[str, Any]:
+def _host_metrics(path: Path | None) -> dict[str, Any]:
+    """Accept only recent numeric counters from the optional Docker host collector."""
+    if path is None:
+        return {}
+    try:
+        raw = json.loads(path.read_text())
+        if not 0 <= time.time() - raw['at'] <= 20 or not 0 <= raw['busy'] <= 100:
+            return {}
+        result = {'busy': raw['busy']}
+        for metric in ('cpu', 'memory', 'disk'):
+            result[metric] = {key: value for key, value in raw[metric].items()
+                              if key in ('tool', 'postgresql', 'redis') and 0 <= value < 2 ** 64}
+        return result
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return {}
+
+
+def split_usage(used: float, tool: float | None, postgresql: float | None, redis: float | None) -> dict:
+    """Keep the bar within the measured total even when samples cover slightly different intervals."""
+    parts = {'tool': tool, 'postgresql': postgresql, 'redis': redis}
+    measured = sum(value or 0 for value in parts.values())
+    if measured > used:
+        parts = {key: value * used / measured if value is not None else None for key, value in parts.items()}
+    return {**parts, 'other': max(0, used - measured)}
+
+
+def sample(data_dir: Path, *, host_path: Path | None = None, services: Callable[[], dict[str, Any]] | None = None) -> dict[str, Any]:
     """One sample of the figures (the CPU share since the sample before)."""
     import psutil
     cores = psutil.cpu_count() or 1
@@ -110,17 +139,31 @@ def sample(data_dir: Path, *, services: Callable[[], dict[str, Any]] | None = No
     memory = psutil.virtual_memory()
     try:
         disk = shutil.disk_usage(data_dir)
-        disk_figures = {'total': disk.total, 'used': disk.used, 'free': disk.free,
-                        'percent': round(disk.used / disk.total * 100, 1) if disk.total else 0.0}
+        free = available_disk_space(data_dir)
+        used = max(0, disk.total - free)
+        disk_figures = {'total': disk.total, 'used': used, 'free': free,
+                        'percent': used * 100 / disk.total if disk.total else 0.0}
     except OSError:
         disk_figures = {'total': 0, 'used': 0, 'free': 0, 'percent': 0.0}
     try:
         load = [round(value, 2) for value in os.getloadavg()]
     except OSError:
         load = []
-    machine_cpu = psutil.cpu_percent(None)
+    host = _host_metrics(host_path)
+    machine_cpu = host.get('busy', psutil.cpu_percent(None))
+    cpu_parts, ram_parts, disk_parts = (host.get(key, {}) for key in ('cpu', 'memory', 'disk'))
+    data_size = _sizes.get('data')
+    if data_size is not None:
+        data_size += _sizes.get('backups', 0)
+    breakdown = {
+        'cpu': split_usage(machine_cpu, cpu_parts.get('tool', tool_cpu / cores), cpu_parts.get('postgresql'), cpu_parts.get('redis')),
+        'memory': split_usage(memory.total - memory.available, ram_parts.get('tool', tool_memory),
+                         ram_parts.get('postgresql'), ram_parts.get('redis')),
+        'disk': split_usage(disk_figures['used'], data_size, disk_parts.get('postgresql', _sizes.get('postgresql')),
+                       disk_parts.get('redis')),
+    }
     return {
-        'sampled_at': time.time(),
+        'sampled_at': time.time(), 'breakdown': breakdown,
         'cpu': {'tool_percent': round(min(100.0, tool_cpu / cores), 1), 'machine_percent': round(machine_cpu, 1),
                 'cores': cores, 'load': load, 'processes': count},
         'memory': {'tool': tool_memory, 'total': memory.total, 'available': memory.available,
@@ -133,7 +176,7 @@ def sample(data_dir: Path, *, services: Callable[[], dict[str, Any]] | None = No
     }
 
 
-def start(data_dir: Path, *, backups_dir: Callable[[], Path | None] | None = None,
+def start(data_dir: Path, *, host_path: Path | None = None, backups_dir: Callable[[], Path | None] | None = None,
           database_size: Callable[[], int] | None = None, services: Callable[[], dict[str, Any]] | None = None) -> None:
     """Sample in the background from now on (once per process: the web process)."""
     global _started
@@ -167,7 +210,7 @@ def start(data_dir: Path, *, backups_dir: Callable[[], Path | None] | None = Non
                         _services.update(services())
                     except Exception:  # noqa: BLE001 - shown without them
                         pass
-                figures = sample(Path(data_dir))
+                figures = sample(Path(data_dir), host_path=host_path)
                 with _latest_guard:
                     _latest = figures
                 shared_cache.set_json(CACHE_KEY, figures, SAMPLE_SECONDS * 5)
