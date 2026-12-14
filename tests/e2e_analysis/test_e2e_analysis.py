@@ -81,7 +81,7 @@ def test_the_page_has_its_four_sub_modules(client, tmp_path):
     so_dataset(tmp_path)
     page = client.get('/e2e-analysis').text
     assert 'Smart Orchestrator' in page and 'TMA Logs' in page and 'ETNA KPIs' in page and 'TWAMP' in page
-    assert 'Not available yet' in page and 'Each Second By Operator And Direction' in page and 'UK_Q3_2026' in page
+    assert 'Not available yet' in page and 'Each Second By Operator And Direction' in page and 'Data Sources & Statistics' in page
     assert 'No TMA Logs yet' in client.get('/e2e-analysis?tab=tma-logs').text
     assert 'ETNA KPIs: not available yet' in client.get('/e2e-analysis?tab=etna-kpis').text
     detail = client.get('/e2e-analysis?tab=smart-orchestrator&test=J1').text
@@ -172,3 +172,30 @@ def test_dashboard_design_exports_a_powerpoint_in_the_job_queue(client):
     assert job['status'] == 'ready' and job['charts'] == 2, job
     with ZipFile(BytesIO(client.get(job['download_url']).content)) as ppt:
         assert b'London' in ppt.read('ppt/slides/slide2.xml')
+
+
+def test_mapped_filters_merge_aliases_and_keep_raw_design_references(client, tmp_path):
+    from src.modules.mapping.campaign_maps import save_campaign_map
+    login(client)
+    dataset_id = data_cdr(tmp_path)
+    core.repository.replace_dataset_rows(dataset_id, pd.DataFrame({
+        'JOIN_ID': ['A', 'B'], 'Operator': ['Alias A', 'Alias B'],
+        'Campaign': ['UK_Q3_NSA_2026', 'UK_Q3_SA_2026'], 'Mean_Data_Rate': [20, 40]}))
+    url = '/api/e2e-analysis/'
+    assert 'Alias A' in client.get(url + 'options').json()['Operator']
+    core.repository.replace_operator_mapping_group(None, 'Network A', ['Alias A', 'Alias B'], color='#802222')
+    save_campaign_map(core.repository, {'format': 'Wave {quarter} {year}', 'modes_in_label': []})
+    options = client.get(url + 'options').json()
+    assert options['Operator'] == ['Network A']
+    assert options['Campaign'] == ['Wave 3 2026']
+    selection = {'filters': {'Operator': options['Operator'], 'Campaign': options['Campaign']}}
+    view = client.post(url + 'performance/view', json=selection).json()
+    assert view['count'] == 2
+    assert view['charts'][0]['series'][0]['label'] == 'Network A'
+    assert view['charts'][0]['series'][0]['percentiles'][3] == 30
+    design = client.post(url + 'performance/design', json=selection).json()
+    assert set(design['filters']['Campaign']) == {'UK_Q3_NSA_2026', 'UK_Q3_SA_2026'}
+    assert set(design['filters']['Operator']) == {'Alias A', 'Alias B'}
+    assert 'Alias B' in client.post(url + 'performance/csv', json=selection).text
+    page = client.get('/e2e-analysis?operator=Alias%20A').text
+    assert 'Network A' in page and 'Wave 3 2026' in page and 'e2-art' in page

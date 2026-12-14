@@ -13,7 +13,10 @@ from pydantic import BaseModel, Field
 
 from src.modules.cdr.nr_mode import dataset_nr_mode
 from src.modules.cdr_analysis.analytics import compute_cdf
-from src.modules.e2e_analysis.e2e_analysis import cdr_fields
+from src.modules.e2e_analysis.e2e_analysis import (
+    cdr_fields, kept_view, mapped_fields, mapped_selection, selection_options,
+)
+from src.modules.mapping.operator_roles import drop_out_of_scope_operators
 from src.modules.reporting.report_layouts import grid_layout_name
 
 TESTS = ('FDFS HTTP DL ST', 'FDTT http DL MT', 'FDFS HTTP UL ST')
@@ -136,6 +139,7 @@ def load(repository, selection, options=False):
         frame = cdr_fields(repository, cdr, fields, filters=None if options else s.filters, sparse=True)
         if frame.empty:
             continue
+        frame = drop_out_of_scope_operators(frame, repository.list_operator_mapping_groups(), mode, ['Operator'])
         frame['NR Mode'] = mode
         frame['_dataset'] = row['id']
         if options:
@@ -386,9 +390,11 @@ def install(core, dependency):
 
     @core.app.get('/api/e2e-analysis/options')
     def options(user=Depends(dependency)):
-        from src.modules.e2e_analysis.e2e_analysis import kept_view
         repository = bound()
-        return kept_view(repository, 'performance-options', None, lambda: load(repository, Selection(), True))
+        choices = kept_view(repository, 'performance-options', None, lambda: load(repository, Selection(), True))
+        labels = kept_view(repository, 'options', None, lambda: selection_options(repository))
+        choices.update(Campaign=labels['campaigns'], Operator=labels['operators'])
+        return choices
 
     @core.app.post('/api/e2e-analysis/performance/{action}')
     def performance(action: str, selection: Selection, user=Depends(dependency)):
@@ -402,11 +408,19 @@ def install(core, dependency):
         fingerprint = data_fingerprint(repository)
         if selection.fingerprint and selection.fingerprint != fingerprint:
             raise HTTPException(409, 'Workspace data changed. Apply the filters again.')
+        labels = kept_view(repository, 'options', None, lambda: selection_options(repository), fingerprint)
+        filters = dict(selection.filters)
+        for field, groups in labels['aliases'].items():
+            values = mapped_selection(labels, field, filters.get(field, []))
+            if values:
+                filters[field] = [raw for label in values for raw in groups.get(label, [label])]
+        selection = selection.model_copy(update={'filters': filters})
         data, counts, coverage = load(repository, selection)
         if action == 'csv':
             return csv_response(data)
         if action == 'design':
             return design(data, selection, coverage)
+        data = mapped_fields(repository, data).reset_index(drop=True)
         if action == 'detail':
             if selection.page >= len(data):
                 raise HTTPException(404, 'Test unavailable. Refresh the dashboard.')

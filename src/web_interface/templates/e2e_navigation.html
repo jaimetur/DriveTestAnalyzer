@@ -1,0 +1,55 @@
+{% macro icon(key) %}
+<svg class="e2-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+{% if key == 'sources' %}
+  <ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0"/>
+{% elif key == 'performance' %}
+  <path d="M3 3v18h18M7 17v-3m5 3v-6m5 6v-4M6 9l6-5 5 4 5-6"/>
+{% elif key == 'smart-orchestrator' %}
+  <circle cx="12" cy="9" r="1.6"/><path d="M8 21l4-10 4 10M9 18h6M8 5a6 6 0 0 0 0 8m8-8a6 6 0 0 1 0 8M5 2a10 10 0 0 0 0 14M19 2a10 10 0 0 1 0 14"/>
+{% elif key == 'tma-logs' %}
+  <path d="M12 7v4M5 16v-5h14v5M12 11v5"/><rect x="9" y="2" width="6" height="5" rx="1"/>{% for x in [2,9,16] %}<rect x="{{ x }}" y="16" width="6" height="5" rx="1"/>{% endfor %}
+{% elif key == 'etna-kpis' %}
+  <path d="M2 12h5l3-9 4 18 3-9h5"/>
+{% elif key == 'twamp' %}
+  <path d="M3 7h18l-5-5M21 17H3l5 5"/>
+{% elif key == 'filter' %}
+  <path d="M3 6h6m4 0h8M3 18h10m4 0h4"/><circle cx="11" cy="6" r="2"/><circle cx="15" cy="18" r="2"/>
+{% elif key == 'city' %}
+  <path d="M2 21h20M4 21V8h6v13m0-16V3h9v18M7 12v1m0 3v1m7-10h1m-1 4h1m-1 4h1"/>
+{% elif key == 'export' %}
+  <path d="M12 2v13m-5-5 5 5 5-5M3 15v6h18v-6"/>
+{% endif %}
+</svg>
+{% endmacro %}
+{% macro url(target) -%}
+/e2e-analysis?tab={{ target }}{% for value in campaigns %}&amp;campaign={{ value | urlencode }}{% endfor %}{% for value in operators %}&amp;operator={{ value | urlencode }}{% endfor %}
+{%- endmacro %}
+<header class="e2-heading"><h2>E2E Analysis</h2><span>Radio <i></i> Core network <i></i> Transport</span></header>
+<nav class="e2-modes" aria-label="E2E Analysis views">
+  {% for key, title, caption in [('sources','Data Sources & Statistics','Coverage, radio logs and core events'), ('performance','Performance Dashboards','KPI comparisons, test details and reports')] %}
+  <a class="e2-mode e2-{{ key }}" href="{{ url('smart-orchestrator' if key == 'sources' else key) }}"{% if (tab == 'performance') == (key == 'performance') %} aria-current="page"{% endif %}>
+    {{ icon(key) }}
+    <span><strong>{{ title }}</strong><small>{{ caption }}</small></span>
+    <svg viewBox="0 0 168 72" class="e2-art" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2">
+      {% if key == 'sources' %}
+      {% for x,y in [(10,36),(60,14),(60,58),(112,36),(158,14),(158,58)] %}
+      <circle cx="{{ x }}" cy="{{ y }}" r="6"/><circle cx="{{ x }}" cy="{{ y }}" r="2" fill="currentColor"/>
+      {% endfor %}
+      <path d="M16 36C36 36 34 14 54 14M16 36C36 36 34 58 54 58M66 14C86 14 86 36 106 36M66 58C86 58 86 36 106 36M118 36C138 36 132 14 152 14M118 36C138 36 132 58 152 58"/>
+      {% else %}
+      {% for h in [12,22,17,28,21,36,45,38,53,61] %}<rect x="{{ loop.index0*17 }}" y="{{ 70-h }}" width="10" height="{{ h }}" rx="3" opacity=".35" fill="currentColor" stroke="none"/>{% endfor %}
+      <path d="M0 50l21-14 17 6 17-11 17 5 17-15 17-7 17 6 17-13 18-4" stroke-width="3"/>
+      {% endif %}
+    </svg>
+  </a>
+  {% endfor %}
+</nav>
+{% if tab != 'performance' %}
+<nav class="e2-domains" aria-label="E2E Analysis sub-modules">
+  {% for domain, keys in tab_domains %}{% for key, label, state in tabs if key in keys %}
+  <a href="{{ url(key) }}" class="e2-source e2-{{ key }}"{% if key == tab %} aria-current="page"{% endif %}>
+    {{ icon(key) }}<span><small>{{ domain }}</small><strong>{{ label }}</strong>{% if state == 'soon' %}<em>Not available yet</em>{% endif %}</span>
+  </a>
+  {% endfor %}{% endfor %}
+</nav>
+{% endif %}

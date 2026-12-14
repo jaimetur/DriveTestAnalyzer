@@ -1,6 +1,9 @@
 <script type="application/json" id="ep-config">{{ performance | tojson }}</script>
 <form id="ep-form" class="panel">
-  <div class="ep-tools">
+  <div class="e2-line"><h3 class="e2-title">{{ icon('filter') }} Analysis settings</h3>
+    <button id="ep-reset" type="button" class="e2-reset">Reset filters</button>
+  </div>
+  <div class="ep-tools" id="ep-settings">
     <label>Dashboard<select id="ep-view">{% for view in performance.views %}<option>{{ view }}</option>{% endfor %}</select></label>
     <label>Compare by<select id="ep-split">{% for key,label in performance.dimensions.items() %}<option value="{{ key }}" {% if key == 'Operator' %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
     <label>Series<select id="ep-pair"><option value="single">Comparison only</option><option value="pair">Operator × comparison</option></select></label>
@@ -8,11 +11,14 @@
       <option value="All">All CDR tests</option><option>TMA</option><option>ETNA</option><option>TWAMP</option>
       <option>TMA &amp; ETNA</option><option value="Common">Common across available KPIs</option>
     </select></label>
-    <button id="ep-apply" disabled>Apply</button>
+
   </div>
   <div class="ep-tools" id="ep-primary"></div>
-  <button type="button" class="secondary" id="ep-http">Select the three quarterly HTTP tests</button>
-  <button type="button" class="secondary" id="ep-city-drive">Main Cities · City Drive</button>
+  <div class="e2-shortcuts">
+  <button type="button" class="secondary" id="ep-http">{{ icon('etna-kpis') }} Quarterly HTTP tests</button>
+  <button type="button" class="secondary" id="ep-city-drive">{{ icon('city') }} Main Cities · City Drive</button>
+  <button id="ep-apply" disabled>Apply filters</button>
+  </div>
   <details><summary>Geography, radio, core and test filters</summary>
     <div class="ep-tools" id="ep-extra">
       <label>From<input type="date" id="ep-start"></label><label>Through<input type="date" id="ep-end"></label>
@@ -20,12 +26,13 @@
       <label>Find JOIN_ID<input type="search" id="ep-search" maxlength="150"></label>
     </div>
   </details>
-  <p class="form-note">Empty filters include all values. Use Ctrl or Command to select or clear individual values. Counts show coverage before population and JOIN_ID filters.</p>
+  <div id="ep-active" aria-label="Applied filters"></div>
 </form>
 <p id="ep-status" role="status">Reading Data CDR filters…</p>
 <div id="ep-results" hidden>
   <div id="ep-counts" class="e2e-figures"></div>
-  <article class="panel">
+  <details class="panel e2-report">
+    <summary>{{ icon('export') }} PowerPoint &amp; data export</summary>
     <div class="ep-tools">
       <label>Report<select id="ep-report">{% for report in performance.reports %}<option>{{ report }}</option>{% endfor %}</select></label>
       <label>Design name<input id="ep-name" maxlength="120" placeholder="Automatic name"></label>
@@ -35,7 +42,7 @@
     </div>
     <p class="form-note">Current Dashboard uses checked charts. Reports repeat by test and city in the applied selection. Unavailable charts are skipped. Each save creates an editable design.</p>
     <div id="ep-saved" role="status"></div>
-  </article>
+  </details>
   <div id="ep-charts"></div>
   <article class="panel">
     <h3>Test Explorer</h3>
@@ -48,8 +55,8 @@
 #ep-form summary,#ep-results summary {cursor:pointer;font-weight:600;margin:.8rem 0}
 .ep-tools {display:flex;align-items:end;gap:.8rem;flex-wrap:wrap;margin:.6rem 0}
 .ep-tools label {flex:1 1 11rem;min-width:0;display:grid;gap:.3rem}
-.ep-tools select,.ep-tools input {width:100%;min-width:0}
-.ep-tools select[multiple] {height:6rem;padding:.3rem}
+.ep-tools select,.ep-tools input:not([type=checkbox]) {width:100%;min-width:0}
+
 #ep-charts {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,26rem),1fr));gap:1rem;margin:1rem 0}
 #ep-charts article {min-width:0;align-self:start}
 #ep-charts article.wide {grid-column:1/-1}

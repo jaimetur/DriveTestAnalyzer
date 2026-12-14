@@ -104,6 +104,7 @@
     const sources = [...new Set(chart.keys.map(k => /^(ETNA|TWAMP|TMA)_/.exec(k)?.[1] || 'CDR'))].join(' · ');
     add(card, 'p', sources + ' · ' + (scatter ? 'Scatter' : 'Cumulative distribution'), 'eyebrow');
     if (!chart.series.length) {
+      card.classList.add('ep-missing');
       add(card, 'p', 'No matching measurements. Required fields: ' + chart.keys.join(', '), 'form-note');
       return;
     }
@@ -216,6 +217,30 @@
       log('chart');
     };
   }
+  function showSelection(next) {
+    const link = document.querySelector('.e2-sources');
+    const url = new URL(link.href);
+    $('active').replaceChildren();
+    for (const [key, values] of Object.entries(next.filters)) {
+      if (key === 'Campaign' || key === 'Operator') {
+        url.searchParams.delete(key.toLowerCase());
+        for (const value of values) url.searchParams.append(key.toLowerCase(), value);
+      }
+      if (!values.length) continue;
+      const summary = values.length > 2 ? values.length + ' selected' : values.join(', ');
+      const chip = add($('active'),'button',config.dimensions[key]+' · '+summary+'  ×');
+      chip.type = 'button';
+      chip.title = 'Clear '+config.dimensions[key]+' · '+values.join(', ');
+      chip.onclick = () => {
+        if (busy) return;
+        const field = filters.get(key);
+        field.selectedIndex = -1;
+        field.dispatchEvent(new Event('change', {bubbles:true}));
+        refresh(selection());
+      };
+    }
+    link.href = url.href;
+  }
   async function refresh(next) {
     if (busy) return;
     busy = true;
@@ -225,6 +250,7 @@
       const result = await api('view',next);
       const same = applied && next.page !== applied.page && next.filters === applied.filters;
       applied = {...next,fingerprint:result.fingerprint};
+      showSelection(next);
       $('results').hidden = false;
       $('counts').replaceChildren();
       for (const [label,n] of Object.entries(result.counts)) {
@@ -237,7 +263,10 @@
         const colors = new Map();
         const palette = ['#006b70','#bf4630','#3458ba','#9557a0','#ae7400','#32823e'];
         const names = [...new Set(result.charts.flatMap(c => c.series.map(s => s.label)))].sort();
-        names.forEach((v,i) => colors.set(v,palette[i] || 'hsl('+(i*137.5%360)+' 65% 38%)'));
+        names.forEach((v,i) => {
+          const mapped = next.split === 'Operator' && config.colors[v];
+          colors.set(v,/^#[0-9a-f]{6}$/i.test(mapped) ? mapped : palette[i] || 'hsl('+(i*137.5%360)+' 65% 38%)');
+        });
         result.charts.forEach(chart => renderChart(chart,colors));
       }
       $('rows').replaceChildren();
@@ -318,21 +347,32 @@
   $('form').onsubmit = e => { e.preventDefault(); refresh(selection()); };
   $('form').onchange = () => { if (applied) status('Filters changed. Apply to update charts and exports.'); };
   request('/api/e2e-analysis/options').then(options => {
-    const params = new URLSearchParams(location.search);
-    const defaults = {Campaign:params.getAll('campaign'),Operator:params.getAll('operator'),
+    const defaults = {Campaign:config.campaigns,Operator:config.operators,
       Test_Name:[config.tests[0]],Test_Result:['Completed']};
     for (const [key,label] of Object.entries(config.dimensions)) {
       const primary = ['Campaign','Operator','city','Test_Name','NR Mode'].includes(key);
       const field = add($(primary ? 'primary':'extra'),'label',label);
       const select = add(field,'select');
-      select.dataset.nativeMultiselect = 'true';
+      select.dataset.multiselectEmptyLabel = options[key].length ? 'All values' : 'Unavailable';
+      select.setAttribute('aria-label','Select '+label+' values');
       select.multiple = true;
-      select.size = 3;
+      select.size = 1;
       select.disabled = !options[key].length;
       if (select.disabled) select.add(new Option('Unavailable',''));
       for (const value of options[key]) select.add(new Option(value,value,false,defaults[key]?.includes(value)));
       filters.set(key,select);
     }
+    setupCustomMultiSelects();
+    $('reset').onclick = () => {
+      if (busy) return;
+      for (const field of filters.values()) {
+        field.selectedIndex = -1;
+        field.dispatchEvent(new Event('change', {bubbles:true}));
+      }
+      for (const key of ['start','end','sinr','search']) $(key).value = '';
+      $('population').value = 'All';
+      refresh(selection());
+    };
     refresh(selection());
   }).catch(error);
 })();
