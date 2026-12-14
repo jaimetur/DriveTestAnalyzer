@@ -185,6 +185,7 @@ def test_dashboard_design_exports_a_powerpoint_in_the_job_queue(client):
     import time
     from io import BytesIO
     from zipfile import ZipFile
+    from xml.etree import ElementTree
 
     login(client)
     source = (b'Operator,City,Mean_Data_Rate,Test_Name,Test_Start_Time,Test_Result,Transfer_Duration,Campaign,JOIN_ID,TMA_PCG_DL_TCP_Segments,TMA_PCG_RTX_DL_TCP_Segments,TMA_PCG_UL_TCP_Segments,TMA_PCG_RTX_UL_TCP_Segments\n'
@@ -235,7 +236,9 @@ def test_dashboard_design_exports_a_powerpoint_in_the_job_queue(client):
     assert state['status'] == 'ready' and state['rendered'] == 6 and not state['missing'], state
     with ZipFile(BytesIO(client.get(path + '?download=true').content)) as ppt:
         for i, slide in enumerate(planned['slides'][1:], 2):
-            assert slide['title'].encode() in ppt.read(f'ppt/slides/slide{i}.xml')
+            root = ElementTree.fromstring(ppt.read(f'ppt/slides/slide{i}.xml'))
+            assert slide['title'] in ''.join(node.text or '' for node in root.findall('.//{*}t'))
+            assert len(root.findall('.//{*}pic')) == slide['charts']
     assert core.repository.get_workspace_state(DESIGNS_STATE_KEY) == before
 
 
