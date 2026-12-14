@@ -105,6 +105,8 @@ def test_performance_dashboard_and_reusable_report(client, tmp_path):
     })
     core.repository.replace_dataset_rows(dataset_id, frame)
     page = client.get('/e2e-analysis').text
+    advanced = page.split('<details id="ep-advanced">', 1)[1].split('</details>', 1)[0]
+    assert 'id="ep-settings"' in advanced and 'id="ep-extra"' in advanced and '<details' not in advanced
     assert 'id="ep-loading"' in page and '<progress aria-labelledby="ep-loading-label">' in page
     assert 'Performance Dashboards' in page and page.count('data-guide=') == 8
     assert 'Export PowerPoint' in page and 'Save and edit' not in page and 'ep-explorer' in page

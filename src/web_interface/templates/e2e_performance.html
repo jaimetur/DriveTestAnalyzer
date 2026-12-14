@@ -27,7 +27,7 @@
   </div>
   <div id="ep-controls" hidden>
   <div class="ep-tools" id="ep-primary"></div>
-  <details><summary>Advanced comparison</summary>
+  <details id="ep-advanced"><summary>Advanced comparison</summary>
   <div class="ep-tools" id="ep-settings">
     <div class="e2-field">Group charts by<select id="ep-split" aria-label="Compare by" multiple data-multiselect-single="true">{% for key,label in performance.dimensions.items() %}<option value="{{ key }}" {% if key == 'Operator' %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
     <div class="e2-field">Operator breakdown<select id="ep-pair" data-e2-direct aria-label="Series"><option value="single">One per group</option><option value="pair">Split by operator</option></select></div>
@@ -37,8 +37,7 @@
     </select></div>
 
   </div>
-  </details>
-  <details><summary>Geography, radio, core and test filters</summary>
+    <h4>Geography, radio, core and test filters</h4>
     <div class="ep-tools" id="ep-extra">
       <label>From<input type="date" id="ep-start"></label><label>Through<input type="date" id="ep-end"></label>
       <label>Minimum NR SINR (dB)<input type="number" step="any" id="ep-sinr"></label>
