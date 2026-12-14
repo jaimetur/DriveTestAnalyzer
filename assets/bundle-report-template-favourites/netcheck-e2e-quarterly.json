@@ -1,0 +1,23 @@
+{
+  "name": "NetCheck E2E Quarterly · Main Cities",
+  "definition": {
+    "title": "NetCheck E2E Quarterly",
+    "subtitle": "City Drive · HTTP transfers",
+    "theme": "ericsson",
+    "filters": {"nr_mode": "NSA", "main_cities": true},
+    "sections": [
+      {"key": "scoring", "enabled": false},
+      {"key": "network_insights", "enabled": false},
+      {"key": "non_qualified_calls", "enabled": false},
+      {
+        "key": "designs",
+        "enabled": true,
+        "options": {"campaigns": ["@latest-3-campaigns"], "auto_comments": "empty", "quarterly": "combined"},
+        "items": [
+          {"key": "netcheck-e2e-quarterly", "label": "NetCheck E2E Quarterly", "nr_mode": "NSA+SA", "enabled": true}
+        ]
+      },
+      {"key": "dataset_analysis", "enabled": false}
+    ]
+  }
+}

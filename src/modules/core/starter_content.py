@@ -353,6 +353,24 @@ def _shipped_entries(folder: str, existing: set[str]) -> list[dict[str, Any]]:
     return entries
 
 
+QUARTERLY_REPORT_KEY = 'starter_netcheck_e2e_report_v1'
+
+
+def _seed_quarterly_report(repository, username):
+    from src.modules.reporting.bundle_report_templates import import_entries, list_favourites, workspace_designs
+
+    if repository.get_workspace_state(QUARTERLY_REPORT_KEY):
+        return 0
+    designs = workspace_designs(repository)
+    if ('NetCheck E2E Quarterly', 'NSA+SA') not in designs.values():
+        return 0
+    item = json.loads((ASSETS / 'bundle-report-template-favourites/netcheck-e2e-quarterly.json').read_text(encoding='utf-8'))
+    exists = any(row['name'].casefold() == item['name'].casefold() for row in list_favourites(repository))
+    count = 0 if exists else import_entries(repository, [item], username, designs)
+    repository.set_workspace_state(QUARTERLY_REPORT_KEY, '1')
+    return count
+
+
 def _seed_bundle_report_template_favourites(repository: Any, username: str) -> int:
     from src.modules.reporting.bundle_report_templates import import_entries, list_favourites, workspace_designs
 
@@ -383,6 +401,7 @@ def seed_starter_content(repository: Any, username: str = 'system') -> dict[str,
             repository.try_add_log(username, 'starter_examples_replaced', json.dumps(replaced))
         added = {'methodologies': _seed_methodologies(repository), 'examples_replaced': len(replaced),
                  'examples': _seed_later_examples(repository, username), 'auto_calculated_fields': _seed_later_fields(repository)}
+        added['quarterly_report'] = _seed_quarterly_report(repository, username)
         added = {key: value for key, value in added.items() if value}
         if not added:
             return None
@@ -400,6 +419,7 @@ def seed_starter_content(repository: Any, username: str = 'system') -> dict[str,
     }
     # After the PPT Designs and the report configurations, which the reports name.
     added['bundle_report_template_favourites'] = _seed_bundle_report_template_favourites(repository, username)
+    repository.set_workspace_state(QUARTERLY_REPORT_KEY, '1')
     # The later examples came with the templates and PPT Designs above.
     repository.set_workspace_state(LATER_EXAMPLES_STATE_KEY, json.dumps(sorted(LATER_EXAMPLES)))
     shipped_fields = ASSETS / 'autocalculated-fields' / 'default-autocalculated-fields.json'

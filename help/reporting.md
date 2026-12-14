@@ -72,7 +72,19 @@ A report can open and close with slides of your own, such as an executive summar
 - **Each deck is a part of the report** with its **Title** (the title of its first slide at first), its **Place** (**After the cover** or **At the end**, before the closing slide), its checkbox (left out when unchecked) and **Remove**. It starts with a cover named after its title, as the modules, and keeps its slides as they are (its closing slide is left out).
 - **Saved with the report:** the decks travel with it in Import / Export, transfers and backups; App Events records each upload, and the decks added, removed or changed in a report. A deck that is no longer in the workspace is left out with a warning.
 
-### Areas
+### NetCheck E2E Quarterly · Main Cities
+
+Open **NetCheck E2E Quarterly · Main Cities** and choose **Generate** for a single PowerPoint. The report uses the [NetCheck E2E Quarterly Design](ppt-designer.md#e2e-performance-designs). It reads the workspace Main Cities on each run. Each city gets a chapter for completed City Drive tests, covering FDFS HTTP DL ST, FDTT HTTP DL MT and FDFS HTTP UL ST. To restrict the run, clear Main Cities and select individual cities. Explicit Areas on the Design take precedence.
+
+Choose the profile under PPT Designer in the Modules step.
+
+- **Combined** includes both sets of comparisons.
+- **QBM2** uses NSA, vendor, MOCN and gateway comparisons. With the default campaign preset it takes the latest two campaigns.
+- **QBM3** compares NSA and SA, radio technology and PCG. As in Combined, the default is three NSA campaigns and the latest SA campaign.
+
+Choose explicit campaigns for a historical benchmark. The campaign charts use the selected history. Other charts use the most recent selected campaign per mode with matching tests. Radio and gateway pages identify the mode and categories. Chapters depend on recorded measurements. ETNA requires matched TCP data. Review sample exclusions, automatic comments and any skipped cities before distribution. The report starts without a schedule. Use **Use saved Design** to return to the ordinary slide selection.
+
+## Areas
 
 A report can repeat a sub-module, or a PPT Design, for several areas, such as the Scoring Charts of National, London, Vendor A, Vendor A+VMO2 and the 7 main cities, or a City Report Design for each city.
 

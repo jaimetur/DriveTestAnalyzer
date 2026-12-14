@@ -1698,3 +1698,46 @@ def test_what_the_reports_generated_in_advance_record_is_the_systems_on_behalf_o
     assert 'save_filter:EUSER02' in events and 'report_pregenerated:system' in events
     # Outside the work done on behalf of the user, the user's own events stay theirs.
     assert json.loads(events['export_design_ppt:EJAITUR']) == {'design_id': 'd2'}
+
+
+def test_quarterly_bundle_generates_each_main_city_and_http_test(client, tmp_path):
+    from src.modules.core import starter_content
+    from src.modules.e2e_analysis.performance import TESTS
+
+    login(client)
+    repository = core.repository
+    repository.set_workspace_state(starter_content.QUARTERLY_REPORT_KEY, '')
+    assert starter_content._seed_quarterly_report(repository, 'system') == 1
+    assert starter_content._seed_quarterly_report(repository, 'system') == 0
+    report = next(item for item in bundle_report_templates.list_favourites(repository)
+                  if item['name'] == 'NetCheck E2E Quarterly · Main Cities')
+    section, = bundle_report_templates.enabled_sections(report['definition'])
+    assert section['options']['quarterly'] == 'combined'
+    assert section['items'][0]['key'] in bundle_report_templates.workspace_designs(repository)
+    portable = json.loads(bundle_report_templates.export_favourites_document(repository))
+    assert 'combined' in json.dumps(portable)
+    cities = ['London', 'Leeds']
+    repository.set_main_cities(cities)
+    rows = ['Operator,City,Mean_Data_Rate,Test_Name,Test_Start_Time,Test_Result,RAT,Campaign,Transfer_Duration,TCP_RTT_Service_Access_Delay,DNS_Service_Access_Delay,G_Level_1,G_Level_2']
+    for city in [*cities, 'Bristol']:
+        for test in TESTS:
+            for n in range(3):
+                rows.append(f'EE,{city},{n+1},{test},2026-09-01,Completed,LTE,UK_Q3_2026,2,1,1,Drive,City')
+    upload = client.post('/datasets-analysis/upload', data={'dataset_kinds': 'data'}, files={
+        'dataset_files': ('sample.csv', BytesIO(('\n'.join(rows)+'\n').encode()), 'text/csv')})
+    assert upload.status_code == 200
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline and repository.get_dataset(1)['status'] != 'ready':
+        time.sleep(.05)
+    before = repository.get_workspace_state(starter_content.DESIGNS_STATE_KEY)
+    result = bundle_report_templates.build_report(core, repository, core.SessionUser(username='super', role='super-admin'),
+                                                   report['definition'], 'powerpoint', tmp_path)
+    assert not result.warnings
+    ppt = Presentation(BytesIO(result.powerpoint))
+    titles = [' '.join(shape.text for shape in slide.shapes if shape.has_text_frame) for slide in ppt.slides]
+    for city in cities:
+        for test in TESTS:
+            assert any(test in title and city in title for title in titles), titles
+    assert not any('Bristol' in title or 'TCP by' in title for title in titles)
+    assert sum('· RAT ·' in title for title in titles) == 6
+    assert repository.get_workspace_state(starter_content.DESIGNS_STATE_KEY) == before

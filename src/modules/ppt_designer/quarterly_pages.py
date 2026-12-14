@@ -2,6 +2,7 @@
 from collections import defaultdict
 from dataclasses import replace
 
+from src.modules.cdr.column_names import campaign_sort_key
 from src.modules.cdr_analysis.cdr_reporting import parse_catalog_filters
 
 TEMPLATE = 'NetCheck E2E Quarterly'
@@ -32,13 +33,57 @@ def batches(groups):
         yield page
 
 
-def paginate(entries, frames):
+def report_rows(rows, frames, profile):
+    """Choose benchmark chapters using the measurements available for this city and HTTP test."""
+    first = rows[0]
+    if first.structural_type:
+        return rows
+    field = breakdown(first)
+    if profile == 'qbm2' and (field in {'RAT', 'TMA_PCG_ME'} or first.columns_split == 'NR Mode'):
+        return []
+    if profile == 'qbm3' and field in {'Vendor', 'Serving_eMOCN_Scenario', 'TMA_SMF_PGW_IP'}:
+        return []
+    filters = {c.column: c.values[0] for c in parse_catalog_filters(first.filters) if c.operator == '='}
+    blocks = []
+    for frame in frames.values():
+        for key in ('Test_Name', 'Test_Result'):
+            if key in filters and key in frame:
+                frame = frame.loc[frame[key] == filters[key]]
+        if not frame.empty:
+            blocks.append(frame)
+    if not blocks or (first.columns_split == 'NR Mode' and len(blocks) < 2):
+        return []
+    if any('ETNA_' in row.kpi for row in rows):
+        metric = 'ETNA_Max_Gap_Time_ms' if first.kpi.startswith('ETNA_') else 'ETNA_Flight_Size_P50_KB'
+        if not any(metric in block and block[metric].notna().any() for block in blocks):
+            return []
+    if first.columns_split == 'Campaign':
+        return rows
+    # Keep one most recent campaign per mode outside the evolution charts.
+    latest = []
+    for block in blocks:
+        if 'Campaign' in block:
+            labels = [str(x) for x in block.Campaign.dropna().unique() if str(x).strip()]
+            if labels:
+                latest.append(max(labels, key=campaign_sort_key))
+    if latest and all(not set(label).intersection(',();\r\n') for label in latest):
+        condition = f'Campaign IN ({", ".join(dict.fromkeys(latest))})'
+        return [replace(row, filters=f'{row.filters}; {condition}', slide_subtitle=' · '.join(dict.fromkeys(latest))) for row in rows]
+    return rows
+
+
+def paginate(entries, frames, profile=None):
     slides = defaultdict(list)
     for entry in entries:
         slides[entry.slide].append(entry)
     result = []
     offset = 0
     for number, rows in slides.items():
+        if profile:
+            rows = report_rows(rows, frames, profile)
+            if not rows:
+                offset -= 1
+                continue
         first = rows[0]
         field = breakdown(first)
         pages = []
@@ -51,6 +96,11 @@ def paginate(entries, frames):
                 for key in ('Test_Name', 'Test_Result'):
                     if key in filters and key in block:
                         block = block.loc[block[key] == filters[key]]
+                if profile:
+                    for condition in parse_catalog_filters(first.filters):
+                        if condition.column == 'Campaign' and 'Campaign' in block:
+                            block = block.loc[block.Campaign.astype(str).isin(condition.values)]
+                    block = block.loc[block[field].notna()]
                 values = block[field].fillna('').astype(str).str.strip().replace('', '(blank)')
                 counts = block.groupby(values, observed=True).Operator.agg(set).to_dict()
                 if '!= (blank)' in first.filters:
@@ -58,16 +108,22 @@ def paginate(entries, frames):
                 for batch in batches(counts):
                     pages.append((mode, batch))
         if not pages:
+            if profile and field:
+                offset -= 1
+                continue
             result.extend(replace(row, slide=number + offset) for row in rows)
             continue
         for index, (mode, batch) in enumerate(pages):
             if any(set(value) & set(';\r\n') for value in batch):
                 raise ValueError(f'Unsupported separator in {field} filter.')
             condition = f'{field} = {batch[0]}' if len(batch) == 1 else f'{field} IN ({", ".join(batch)})'
+            caption = ', '.join(batch)
+            if len(caption) > 40:
+                caption = caption[:39] + '…'
             for row in rows:
                 result.append(replace(row, slide=number + offset + index,
                                       slide_title=row.slide_title.replace('Radio technology', 'RAT').replace('FDFS HTTP ', 'FDFS ').replace('FDTT http ', 'FDTT '),
-                                      slide_subtitle=f'{mode} · {index + 1}/{len(pages)} · {row.slide_subtitle.split(" · ")[0]}',
+                                      slide_subtitle=f'{mode} · {caption} · {index + 1}/{len(pages)} · {row.slide_subtitle if profile else row.slide_subtitle.split(" · ")[0]}',
                                       filters=f'{row.filters}; NR Mode IN ({mode}); {condition}',
                                       columns_split=field, legend=f'Operator, {field}'))
         offset += len(pages) - 1

@@ -296,6 +296,8 @@ def _normalize_options(section: str, raw: Any, legacy_campaigns: Any = None) -> 
             'show_not_classified': bool(raw.get('show_not_classified')), 'show_empty': bool(raw.get('show_empty')),
         })
     elif section == 'designs':
+        if raw.get('quarterly') in ('combined', 'qbm2', 'qbm3'):
+            options['quarterly'] = raw['quarterly']
         options['auto_comments'] = raw['auto_comments'] if raw.get('auto_comments') in DESIGN_COMMENTS else 'off'
     elif section == 'dataset_analysis':
         kinds, aggregations, cdf_groupings = _cdr_analysis_choices()
@@ -553,19 +555,26 @@ def _filter_values_text(values: list[str]) -> str:
     return ', '.join(values)
 
 
+def report_mode_label(definition):
+    sections = enabled_sections(definition) if 'sections' in definition else []
+    if len(sections) == 1 and sections[0]['key'] == 'designs' and sections[0]['options'].get('quarterly'):
+        return 'NSA' if sections[0]['options']['quarterly'] == 'qbm2' else 'NSA & SA'
+    return definition['filters']['nr_mode']
+
+
 def filter_lines(definition: dict[str, Any]) -> list[str]:
     """The common filters as the cover shows them."""
     filters = definition['filters']
     chosen = [f"{FILTER_LABELS[name]}: {_filter_values_text(list(filters[name]))}" for name in FILTER_FIELDS if filters[name]]
     if filters['main_cities']:
         chosen.append('Main Cities')
-    return [f"NR Mode: {filters['nr_mode']}", ' · '.join(chosen) if chosen else 'Every Operator, Vendor and area']
+    return [f"NR Mode: {report_mode_label(definition)}", ' · '.join(chosen) if chosen else 'Every Operator, Vendor and area']
 
 
 def common_filter_items(definition: dict[str, Any]) -> list[str]:
     """Every common filter with its values (All when it has none), as the covers show them."""
     filters = definition['filters']
-    items = [f"NR Mode: {filters['nr_mode']}"]
+    items = [f"NR Mode: {report_mode_label(definition)}"]
     for name in FILTER_FIELDS:
         values = list(filters[name])
         if name == 'cities' and filters['main_cities']:
@@ -595,6 +604,9 @@ def _option_lines(section: dict[str, Any], design_names: dict[str, str] | None,
     options = section['options']
     if section['key'] == 'designs':
         names = [item.get('label') or (design_names or {}).get(item['key'], item['key']) for item in section['items']]
+        profile = options.get('quarterly', '')
+        if profile:
+            names.append(f'NetCheck {profile.upper()} · City Drive · one chapter per city')
         comments = options.get('auto_comments', 'off')
         return [f"PPT Designs: {', '.join(names)}",
                 *([f'Generated comments: {DESIGN_COMMENTS[comments]}'] if comments != 'off' else [])]
@@ -887,6 +899,8 @@ def _told_options(section: str, options: dict[str, Any]) -> dict[str, Any]:
     elif section == 'non_qualified_calls':
         told['granularity'] = NQ_GRANULARITIES.get(options['granularity'], options['granularity'])
     elif section == 'designs':
+        if options.get('quarterly'):
+            told['quarterly'] = options['quarterly']
         told['auto_comments'] = DESIGN_COMMENTS.get(options.get('auto_comments', 'off'), 'Off')
     elif section == 'dataset_analysis':
         kinds, aggregations, cdf_groupings = _cdr_analysis_choices()
@@ -1932,9 +1946,20 @@ class SectionGenerator:
             if parameter_values != (design.get('parameter_values') or {}) or self.definition.get('area'):
                 # (Repeated for an area, its saved comments, written for its own selection, stay out too.)
                 definition.update(parameter_values=parameter_values, slide_comments={}, slide_comment_meta={})
+            profile = section['options'].get('quarterly')
+            extra = {}
+            if profile and design.get('template') == 'NetCheck E2E Quarterly':
+                filters.update(G_Level_1=['Drive'], G_Level_2=['City'])
+                definition['custom_fields'] = list(dict.fromkeys([*definition.get('custom_fields', []), 'G_Level_1', 'G_Level_2']))
+                definition['nr_mode'] = 'NSA' if profile == 'qbm2' else NSA_VS_SA
+                if profile == 'qbm2' and filters.get('Campaign') == ['@latest-3-campaigns']:
+                    filters['Campaign'] = ['@latest-2-campaigns']
+                if filters.get('Campaign') == ['@latest-3-campaigns'] and profile != 'qbm2':
+                    definition['sa_campaigns'] = ['@latest-campaign']
+                extra['quarterly_profile'] = profile
             comments = section['options'].get('auto_comments', 'off')
             job_id = tools.queue_export(item['key'], self.user, definition, theme=self.definition.get('theme'),
-                                        **({'auto_comments': comments} if comments != 'off' else {}))
+                                        **extra, **({'auto_comments': comments} if comments != 'off' else {}))
             deadline = time.monotonic() + DESIGN_TIMEOUT_SECONDS
             # A PPT Design that fails leaves the others in the section, which names it on its cover.
             problem = ''
@@ -2783,6 +2808,32 @@ def _repeated_section(definition: dict[str, Any], section: dict[str, Any], title
     return merged, identity
 
 
+def quarterly_areas(definition, section, repository, designs):
+    """Expand only the quarterly Design at generation, keeping saved area assignments and other Designs intact."""
+    cities = list(definition['filters']['cities'])
+    if definition['filters']['main_cities']:
+        cities.extend(repository.list_main_cities())
+    cities = list(dict.fromkeys(cities))
+    areas = list(definition['areas'])
+    items = []
+    for item in section['items']:
+        if item.get('areas') or designs.get(item['key'], {}).get('template') != 'NetCheck E2E Quarterly':
+            items.append(item)
+            continue
+        if not cities:
+            raise BundleReportTemplateError('Choose cities or configure Main Cities for NetCheck E2E Quarterly.')
+        names = []
+        for city in cities:
+            name = city
+            while any(area['name'] == name for area in areas):
+                name += ' · City Drive'
+            names.append(name)
+            areas.append({'name': name, 'cities': [city], 'main_cities': False,
+                          'regions': definition['filters']['regions'], 'clusters': definition['filters']['clusters']})
+        items.append({**item, 'areas': names})
+    return {**definition, 'areas': areas}, {**section, 'items': items}
+
+
 def build_report(core: Any, repository: Any, user: Any, definition: dict[str, Any], export_format: str, folder: Path, *,
                  name: str = '', section_titles: dict[str, str] | None = None,
                  progress: Callable[[int, str], None] = lambda _percent, _message: None,
@@ -2837,8 +2888,11 @@ def build_report(core: Any, repository: Any, user: Any, definition: dict[str, An
             return deck, (f'{key}@{deck.generated_at}' if key else None)
 
         try:
+            scope = definition
+            if section['key'] == 'designs' and section['options'].get('quarterly'):
+                scope, section = quarterly_areas(definition, section, repository, core.design_reporting.list_designs(repository))
             if any(item.get('areas') for item in section['items']):
-                deck, key = _repeated_section(definition, section, titles, generate, warnings, template_path())
+                deck, key = _repeated_section(scope, section, titles, generate, warnings, template_path())
             else:
                 deck, key = generate(definition, section, '')
         except Exception as exc:  # A section that fails leaves the others in the report.

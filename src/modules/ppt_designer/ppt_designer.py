@@ -3024,7 +3024,7 @@ def install_design_routes(core):
         preparation_token: str | None = None, selected_operators: list[str] | None = None,
         selected_vendors: list[str] | None = None, selected_regions: list[str] | None = None,
         selected_cities: list[str] | None = None, legend_visibility: dict | None = None, theme: str | None = None,
-        auto_comments: str | None = None, auto_comments_engine: str | None = None,
+        auto_comments: str | None = None, auto_comments_engine: str | None = None, quarterly_profile=None,
     ):
         """Create the export job immediately; all preparation runs in the background job (``theme``: the colour theme
         of a report generating it, else the user's PPT Designer theme; ``auto_comments``: the Auto comments mode, kept
@@ -3046,6 +3046,11 @@ def install_design_routes(core):
             # Its slide set is the one saved (the Designer saves it), whatever the viewer sends.
             raw_definition.update({key: copy.deepcopy(stored_definition.get(key, default))
                                    for key, default in (('slide_overrides', {}), ('own_slides', None))})
+            if quarterly_profile and raw_definition.get('template') == 'NetCheck E2E Quarterly':
+                # Resolve optional chapters for this job only. Leave the user's slide set untouched.
+                overrides = raw_definition['slide_overrides']
+                overrides['quarterly_profile'] = quarterly_profile
+                overrides['shown_optional'] = [f'e2e{i}' for i in range(2, 43)]
             if design_nr_mode(raw_definition) != design_nr_mode(stored_definition):
                 # The comments of a Design were written for the CDRs of its own NR Mode: generated in another one (by a
                 # Reporting Job or a Bundle Report Template), its slides go without them, unless auto comments write them.
@@ -3157,9 +3162,9 @@ def install_design_routes(core):
     core.design_reporting = SimpleNamespace(
         definition_model=DesignDefinition,
         list_designs=lambda task_repository: read_designs(task_repository),
-        queue_export=lambda design_id, user, definition=None, theme=None, auto_comments=None, auto_comments_engine=None: queue_design_ppt_export(
+        queue_export=lambda design_id, user, definition=None, theme=None, auto_comments=None, auto_comments_engine=None, quarterly_profile=None: queue_design_ppt_export(
             design_id, user, export_definition=DesignDefinition.model_validate(definition) if definition is not None else None,
-            theme=theme, auto_comments=auto_comments, auto_comments_engine=auto_comments_engine,
+            theme=theme, auto_comments=auto_comments, auto_comments_engine=auto_comments_engine, quarterly_profile=quarterly_profile,
         ),
         queue_e2e=lambda user, definition: queue_design_ppt_export(
             e2e_prefix + uuid4().hex, user, transient=True, export_definition=DesignDefinition.model_validate(definition),
@@ -6223,6 +6228,9 @@ def install_design_routes(core):
         if definition.template != quarterly_pages.TEMPLATE or definition.scope != 'single':
             return entries
         fields = {quarterly_pages.breakdown(row) for row in entries} - {''}
+        profile = definition.slide_overrides.get('quarterly_profile')
+        if profile:
+            fields.update({'Campaign', 'ETNA_Flight_Size_P50_KB', 'ETNA_Max_Gap_Time_ms'})
         if not fields:
             return entries
         columns = task_repository.list_reporting_row_columns('data')
@@ -6239,7 +6247,7 @@ def install_design_routes(core):
             frames[mode] = load_reporting_frame(
                 Path(task_repository.db_path), task_repository.reporting_rows_table_name('data'), columns,
                 list(lookup), where, params, aggregation_columns=list(lookup)).rename(columns=lookup)
-        return quarterly_pages.paginate(entries, frames)
+        return quarterly_pages.paginate(entries, frames, profile)
 
     def laid_out_slides(entries, definition, options, task_repository, selected_by_kind, deck):
         """The rows of a Design with its dynamic layouts expanded, and its slides as the viewer shows them: their
