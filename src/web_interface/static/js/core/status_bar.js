@@ -12,10 +12,12 @@
     if (!Number.isFinite(value)) return '–';
     return `${value.toFixed(1)} GB`;
   };
-  // What Redis holds, in the binary units its limit is set in (2 GB is 2,048 MB).
+  // Use binary units throughout, including small service volumes.
   const size = (bytes) => {
     const value = Number(bytes);
     if (!Number.isFinite(value)) return '–';
+    if (value < 1024) return `${Math.round(value)} B`;
+    if (value < 1024 ** 2) return `${Math.round(value / 1024)} KB`;
     return value >= 1024 ** 3 ? `${(value / 1024 ** 3).toFixed(1)} GB` : `${Math.round(value / 1024 ** 2).toLocaleString('en-GB')} MB`;
   };
   const percent = (value) => (Number.isFinite(Number(value)) ? Math.round(Number(value)) : null);
