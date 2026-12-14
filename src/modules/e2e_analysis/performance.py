@@ -13,9 +13,11 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from src.modules.cdr.nr_mode import dataset_nr_mode
+from src.modules.cdr.cdr_stage import dataset_cdr_stage
+from src.modules.mapping.campaign_maps import load_campaign_map
 from src.modules.cdr_analysis.analytics import compute_cdf
 from src.modules.e2e_analysis.e2e_analysis import (
-    cdr_fields, kept_view, mapped_fields, mapped_selection, selection_options,
+    campaign_labels, cdr_fields, kept_view, mapped_fields, mapped_selection, selection_options,
 )
 from src.modules.reporting.report_layouts import grid_layout_name
 
@@ -119,7 +121,7 @@ def available(series):
     return series.notna() & series.ne('')
 
 
-def load(repository, selection, options=False):
+def load(repository, selection, options=False, campaign_choices=()):
     s = selection
     if (s.view not in VIEWS or s.split not in DIMENSIONS or set(s.filters) - DIMENSIONS.keys()
             or s.population not in ('All', *SOURCES, 'TMA & ETNA', 'Common')
@@ -137,9 +139,12 @@ def load(repository, selection, options=False):
         if not options and s.filters.get('NR Mode') and mode not in s.filters['NR Mode']:
             continue
         cdr = dict(id=row['id'], file_name=row['file_name'], kind='data', nr_mode=mode)
+        cdr['stage'] = dataset_cdr_stage('data', row['cdr_stage'], row['file_name'])
         frame = cdr_fields(repository, cdr, fields, filters=None if options else s.filters, sparse=True)
         if frame.empty:
             continue
+        if campaign_choices and 'Campaign' in frame:
+            frame = frame.loc[campaign_labels(frame, load_campaign_map(repository)).isin(campaign_choices)].copy()
         frame['NR Mode'] = mode
         frame['_dataset'] = row['id']
         if options:
@@ -170,7 +175,7 @@ def load(repository, selection, options=False):
         return {key: sorted(values) for key, values in choices.items()}
     data = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
     frames.clear()
-    data = data.reindex(columns=[*fields, 'NR Mode', 'CDR', '_dataset'])
+    data = data.reindex(columns=[*fields, 'NR Mode', 'CDR', '_dataset', '_stage'])
     for key in KPI:
         data[key] = pd.to_numeric(data[key], errors='coerce').replace([np.inf, -np.inf], np.nan)
     for d in ('DL', 'UL'):
@@ -414,12 +419,13 @@ def install(core, dependency):
             raise HTTPException(409, 'Workspace data changed. Apply the filters again.')
         labels = kept_view(repository, 'options', None, lambda: selection_options(repository), fingerprint)
         filters = dict(selection.filters)
+        campaigns = mapped_selection(labels, 'Campaign', filters.get('Campaign', []))
         for field, groups in labels['aliases'].items():
             values = mapped_selection(labels, field, filters.get(field, []))
             if values:
                 filters[field] = [raw for label in values for raw in groups.get(label, [label])]
         selection = selection.model_copy(update={'filters': filters})
-        data, counts, coverage = load(repository, selection)
+        data, counts, coverage = load(repository, selection, campaign_choices=campaigns)
         if action == 'csv':
             return csv_response(data)
         if action == 'design':

@@ -81,8 +81,10 @@ def test_the_page_has_its_four_sub_modules(client, tmp_path):
     so_dataset(tmp_path)
     page = client.get('/e2e-analysis').text
     assert 'Smart Orchestrator' in page and 'TMA Logs' in page and 'ETNA KPIs' in page and 'TWAMP' in page
-    assert 'Not available yet' in page and 'Each Second By Operator And Direction' in page and 'Data Sources &amp; Statistics' in page
-    assert 'No TMA Logs yet' in client.get('/e2e-analysis?tab=tma-logs').text
+    assert 'Not available yet' in page and 'e2-loading' in page and 'Data Sources &amp; Statistics' in page
+    assert 'Each Second By Operator And Direction' not in page
+    assert 'Each Second By Operator And Direction' in client.get('/e2e-analysis?panels=true').text
+    assert 'No TMA Logs yet' in client.get('/e2e-analysis?tab=tma-logs&panels=true').text
     assert 'ETNA KPIs: not available yet' in client.get('/e2e-analysis?tab=etna-kpis').text
     detail = client.get('/e2e-analysis?tab=smart-orchestrator&test=J1').text
     assert 'Every Second Of A Test' in detail and 'class="e2e-series"' in detail
@@ -208,3 +210,24 @@ def test_mapped_filters_merge_aliases_and_keep_raw_design_references(client, tmp
     page = client.get('/e2e-analysis?operator=Alias%20A').text
     assert 'Network A' in page and 'Wave 3 2026' in page and 'e2-art' in page
     assert 'data-mapped-labels' in page and 'data-campaign-preset' not in page
+
+
+def test_campaign_stages_are_distinct_in_source_and_performance_filters(client, tmp_path):
+    login(client)
+    data_cdr(tmp_path)
+    for stage, campaign in [('weekly', 'UK_Q3_2026'), ('daily', 'UK_Q3_2026'), ('final', 'UK_Flex_2026')]:
+        path = tmp_path / (stage + '.csv')
+        path.write_text('source', encoding='utf-8')
+        dataset_id, _ = core.repository.add_dataset(path.name, str(path), 'super')
+        frame = pd.DataFrame({'JOIN_ID': [stage], 'Campaign': [campaign], 'Operator': ['EE']})
+        core.repository.replace_dataset_rows(dataset_id, frame)
+        core.repository.update_dataset_profile(dataset_id, status='ready', dataset_kind='data', cdr_stage=stage,
+                                               nr_mode='NSA', row_count=1, column_count=3, processed_at=local_now_iso())
+    groups = e2e_analysis.selection_options(core.repository)['groups']
+    assert [g['name'] for g in groups] == ['Standard · Final', 'Standard · Weekly', 'Standard · Daily', 'Flex · Final']
+    page = client.get('/e2e-analysis').text
+    for group, count in zip(groups, [3, 1, 1, 1]):
+        assert group['name'] in page
+        result = client.post('/api/e2e-analysis/performance/view', json={
+            'filters': {'Campaign': group['labels']}, 'view': 'Test Explorer'})
+        assert result.json()['count'] == count

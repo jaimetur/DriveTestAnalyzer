@@ -268,10 +268,12 @@
     $('view').value = view;
     $('pair').value = view === 'Campaign Comparison' ? 'pair' : 'single';
     $('split').value = ({'Campaign Comparison':'Campaign','Core Network':'TMA_PCG_ME'})[view] || 'Operator';
+    for (const key of ['split','pair']) $(key).dispatchEvent(new Event('change'));
     for (const card of gallery) card.setAttribute('aria-pressed',String(card.dataset.view === view));
     for (const field of ['split','pair']) $(field).parentElement.hidden = view === explorer;
     if (view === explorer && $('population').value === 'Common') $('population').value = 'All';
     $('population').querySelector('[value="Common"]').disabled = view === explorer;
+    $('population').dispatchEvent(new Event('multiselect:options-updated'));
     refresh(selection());
   }
   gallery.forEach(card => { card.onclick = () => choose(card.dataset.view); });
@@ -386,25 +388,39 @@
     $('rows').replaceChildren();
     if (next.view !== explorer) return;
     const maximum = Math.max(1,...result.rows.map(row => row.Mean_Data_Rate || 0));
+    const grid = add($('rows'),'table','','ep-grid');
+    grid.setAttribute('aria-label','Selected CDR tests');
+    const header = grid.createTHead().insertRow();
+    const columns = [['Operator','Operator'],['Campaign','Campaign'],['NR Mode','NR mode'],['city','City'],
+      ['Test_Name','Test name'],['JOIN_ID','JOIN_ID'],['Mean_Data_Rate','Throughput (Mbps)'],
+      ['Transfer_Duration','Duration (s)'],['TMA_PCG_ME','PCG'],['open','Details']];
+    for (const [,title] of columns) add(header,'th',title).scope = 'col';
+    const body = grid.createTBody();
     result.rows.forEach((row,index) => {
-      const button = add($('rows'),'button','','ep-record');
-      const identity = add(button,'span');
-      add(identity,'strong',row.Operator || 'Unknown operator');
-      add(identity,'small',[row.Campaign,row['NR Mode'],row.city].filter(Boolean).join(' · '));
-      const info = add(button,'span');
-      add(info,'strong',row.Test_Name || 'CDR test');
-      add(info,'small',row.JOIN_ID || 'No JOIN_ID');
-      const speed = add(button,'span');
-      add(speed,'strong',row.Mean_Data_Rate == null ? '—' : fmt(row.Mean_Data_Rate)+' Mbps');
-      const meter = add(speed,'progress');
-      meter.max = maximum;
-      meter.value = row.Mean_Data_Rate || 0;
-      const context = add(button,'span');
-      add(context,'strong',row.Transfer_Duration == null ? '—' : fmt(row.Transfer_Duration)+' s');
-      add(context,'small',row.TMA_PCG_ME || 'No PCG match');
-      add(button,'span','›');
-      button.onclick = () => api('detail',{...applied,page:next.page*50+index}).then(detail).catch(error);
+      const tr = body.insertRow();
+      const inspect = () => api('detail',{...applied,page:next.page*50+index}).then(detail).catch(error);
+      tr.onclick = () => { if (!window.getSelection()?.toString()) inspect(); };
+      for (const [key,title] of columns) {
+        const cell = tr.insertCell();
+        cell.dataset.label = title;
+        if (key === 'open') {
+          const button = add(cell,'button','View');
+          button.setAttribute('aria-label','View test '+(row.JOIN_ID || index+1));
+          button.onclick = event => { event.stopPropagation(); inspect(); };
+        } else {
+          const value = row[key];
+          add(cell,'span',value == null || value === '' ? (key === 'TMA_PCG_ME' ? 'No match' : '—') : fmt(value));
+          if (key === 'Mean_Data_Rate' && value != null) {
+            const meter = add(cell,'progress');
+            meter.max = maximum;
+            meter.value = value;
+            meter.title = 'Relative to the fastest test on this page';
+            meter.setAttribute('aria-hidden','true');
+          }
+        }
+      }
     });
+    if (!result.rows.length) add($('rows'),'p','No matching tests.','form-note');
     $('prev').disabled = !next.page;
     $('next').disabled = (next.page+1)*50 >= result.count;
     $('page').textContent = 'Page '+(next.page+1)+' of '+Math.max(1,Math.ceil(result.count/50));
@@ -558,7 +574,7 @@
       Test_Name:[config.tests[0]],Test_Result:['Completed']};
     for (const [key,label] of Object.entries(config.dimensions)) {
       const primary = ['Campaign','Operator','city','Test_Name','NR Mode'].includes(key);
-      const field = add($(primary ? 'primary':'extra'),'label',label);
+      const field = add($(primary ? 'primary':'extra'),'div',label,'e2-field');
       const select = add(field,'select');
       select.dataset.multiselectEmptyLabel = options[key].length ? 'All values' : 'Unavailable';
       select.setAttribute('aria-label','Select '+label+' values');
@@ -566,7 +582,17 @@
       select.size = 1;
       select.disabled = !options[key].length;
       if (select.disabled) select.add(new Option('Unavailable',''));
-      for (const value of options[key]) select.add(new Option(value,value,false,defaults[key]?.includes(value)));
+      if (key === 'Campaign') {
+        select.dataset.multiselectGroups = 'true';
+        for (const section of config.groups) {
+          const group = add(select,'optgroup');
+          group.label = section.name;
+          for (const value of section.labels) group.append(new Option(value,value,false,defaults[key].includes(value)));
+        }
+      } else {
+        for (const value of options[key]) select.add(new Option(value,value,false,defaults[key]?.includes(value)));
+      }
+      if (['Operator','NR Mode'].includes(key)) window.e2Direct(select);
       filters.set(key,select);
     }
     setupCustomMultiSelects();
@@ -578,6 +604,7 @@
       }
       for (const key of ['start','end','sinr','search']) $(key).value = '';
       $('population').value = 'All';
+      $('population').dispatchEvent(new Event('change'));
       refresh(selection());
     };
     refresh(selection());

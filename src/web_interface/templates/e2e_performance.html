@@ -24,12 +24,12 @@
     <button id="ep-reset" type="button" class="e2-reset">Reset filters</button>
   </div>
   <div class="ep-tools" id="ep-settings">
-    <label>Compare by<select id="ep-split">{% for key,label in performance.dimensions.items() %}<option value="{{ key }}" {% if key == 'Operator' %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
-    <label>Series<select id="ep-pair"><option value="single">Comparison only</option><option value="pair">Operator × comparison</option></select></label>
-    <label>Population<select id="ep-population">
-      <option value="All">All CDR tests</option><option>TMA</option><option>ETNA</option><option>TWAMP</option>
+    <div class="e2-field">Compare by<select id="ep-split" aria-label="Compare by" multiple data-multiselect-single="true">{% for key,label in performance.dimensions.items() %}<option value="{{ key }}" {% if key == 'Operator' %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+    <div class="e2-field">Series<select id="ep-pair" data-e2-direct aria-label="Series"><option value="single">One per group</option><option value="pair">Split by operator</option></select></div>
+    <div class="e2-field">Population<select id="ep-population" aria-label="Population" multiple data-multiselect-single="true">
+      <option value="All" selected>All CDR tests</option><option>TMA</option><option>ETNA</option><option>TWAMP</option>
       <option>TMA &amp; ETNA</option><option value="Common">Common across available KPIs</option>
-    </select></label>
+    </select></div>
 
   </div>
   <div class="ep-tools" id="ep-primary"></div>
@@ -93,7 +93,7 @@
 <style>
 #ep-form summary,#ep-results summary {cursor:pointer;font-weight:600;margin:.8rem 0}
 .ep-tools {display:flex;align-items:end;gap:.8rem;flex-wrap:wrap;margin:.6rem 0}
-.ep-tools label {flex:1 1 11rem;min-width:0;display:grid;gap:.3rem}
+.ep-tools > label {flex:1 1 11rem;min-width:0;display:grid;gap:.3rem}
 .ep-tools select,.ep-tools input:not([type=checkbox]) {width:100%;min-width:0}
 
 #ep-charts {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,26rem),1fr));gap:1rem;margin:1rem 0}

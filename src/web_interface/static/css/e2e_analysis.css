@@ -34,7 +34,7 @@
 #e2e-analysis .e2-title {font-size:1.04rem;letter-spacing:-.01em;flex-basis:100%}
 #e2e-analysis .e2-line .e2-title {flex:auto}
 #e2e-analysis .e2-reset {background:none;border:0;box-shadow:none;padding:.55rem;color:#485d76;text-decoration:underline;font-size:.85rem;cursor:pointer}
-#e2e-analysis .e2e-selection label,#e2e-analysis .ep-tools > label {font-size:.82rem;font-weight:650;color:#485d76;min-width:0;display:grid;gap:.32rem;grid-template-columns:minmax(0,1fr)}
+#e2e-analysis .e2-field,#e2e-analysis .ep-tools > label {font-size:.82rem;font-weight:650;color:#485d76;min-width:0;display:grid;gap:.32rem;grid-template-columns:minmax(0,1fr)}
 #e2e-analysis :is(.ep-tools,.e2e-selection) :is(.multiselect-trigger,select:not([multiple]),input[type=date],input[type=number],input[type=search],input#ep-name) {height:2.8rem;border-radius:10px;padding:.55rem .8rem;border:1px solid #d3deea;background:#f8fafc;color:var(--ink);box-shadow:none;font-weight:500;font-size:.9rem}
 #e2e-analysis .multiselect-shell {min-width:0}
 #e2e-analysis .multiselect-trigger-label {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -107,7 +107,7 @@
 .ep-breakdown {margin:1rem 0;display:grid;gap:.5rem;font-size:.85rem;max-height:14rem;overflow:auto}
 .ep-breakdown div {display:grid;grid-template-columns:minmax(8rem,25%) 1fr 5rem 5rem;gap:.5rem;align-items:center}
 .ep-breakdown i {height:.6rem;border-radius:6px}
-.ep-breakdown span,.ep-record span,.ep-record strong,.ep-record small {min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ep-breakdown span {min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #ep-builder,#ep-detail {width:min(94vw,42rem);max-height:90vh;padding:1.7rem;border:1px solid #dde4ee;border-radius:20px;color:var(--ink);box-shadow:0 24px 80px #102e4c33}
 #ep-builder::backdrop {background:#0b254a77}
 #ep-builder form,#ep-detail form {float:right}
@@ -121,11 +121,6 @@
 #ep-explorer .e2-line {align-items:end}
 #ep-explorer label {flex:1 1 12rem;min-width:0}
 #ep-rows {margin:1rem 0;max-height:62vh;overflow:auto}
-#ep-rows .ep-record {display:grid;grid-template-columns:1.2fr 1.5fr 1fr 1fr auto;align-items:center;gap:1rem;width:100%;text-align:left;background:white;border:1px solid #e1e8ef;color:var(--ink);padding:.85rem 1rem;font-size:.9rem;box-shadow:none;margin-bottom:.45rem}
-#ep-rows .ep-record:hover {background:#f4f8ed;border-color:var(--tone)}
-.ep-record span {display:grid;gap:.32rem}
-.ep-record small {color:#5c6e83;font-size:.78rem;font-weight:450}
-.ep-record span:last-child {color:var(--tone);font-size:1.4rem}
 .ep-pages {justify-content:center;font-size:.85rem}
 #ep-test summary {padding:.75rem 0;cursor:pointer;font-weight:650}
 .ep-facts strong {font-size:1.1rem;overflow-wrap:anywhere}
@@ -133,10 +128,57 @@
 @media(max-width:700px){
   #ep-gallery button {padding:.65rem;font-size:.81rem}
   #ep-gallery span {display:none}
-  #ep-rows .ep-record {grid-template-columns:1fr 1fr;gap:.65rem}
-  .ep-record span:last-child,.ep-breakdown small {display:none}
+  .ep-breakdown small {display:none}
   .ep-breakdown div {grid-template-columns:1fr 1fr 4rem}
   #ep-charts article>label {float:none}
 }
 
 #ep-context {scroll-margin-top:8rem}
+#e2e-analysis .e2-field {align-content:start}
+#e2e-analysis .e2-direct {display:flex;align-items:stretch;flex-wrap:wrap;gap:4px;padding:4px;background:#eff3f8;border:1px solid #d5dfe9;border-radius:11px;min-height:2.8rem;box-sizing:border-box}
+#e2e-analysis .e2-direct button {flex:1 1 auto;padding:.38rem .55rem;min-width:0;border:0;color:#415870;background:transparent;box-shadow:none;border-radius:7px;line-height:1.3;font-size:.84rem;overflow-wrap:anywhere}
+#e2e-analysis .e2-direct button:hover {background:#fff}
+#e2e-analysis .e2-direct button[aria-pressed=true] {background:var(--jade);color:white;box-shadow:0 2px 4px #22395715}
+#e2e-analysis #ep-form .e2-direct button[aria-pressed=true] {background:var(--indigo)}
+#e2e-analysis .multiselect-menu {background:#fff;backdrop-filter:none;box-shadow:0 12px 30px #172e4a25;border:1px solid #c9d6e5;border-radius:14px;padding:.55rem;gap:2px;max-height:min(25rem,60vh);min-width:min(100%,24rem);width:clamp(min(100%,18rem),100%,24rem);max-width:calc(100vw - 3rem);grid-template-columns:minmax(0,1fr)}
+#e2e-analysis .multiselect-menu .multiselect-option {display:flex;flex-flow:row nowrap;justify-content:flex-start;align-items:center;gap:.65rem;min-height:2.15rem;box-sizing:border-box;padding:.38rem .6rem;font-weight:500;font-size:.87rem;border-radius:7px}
+#e2e-analysis .multiselect-option input {flex:0 0 1rem;width:1rem;height:1rem;margin:0;padding:0;accent-color:var(--jade)}
+#e2e-analysis .multiselect-option:has(input:checked) {background:#e5f6f1}
+#e2e-analysis .multiselect-option:has(input:checked) span {color:#065f54;font-weight:700}
+#e2e-analysis .multiselect-menu .multiselect-search {box-sizing:border-box;width:100%;height:2.25rem;font-size:.85rem;padding:.45rem .65rem;background:white;border-radius:8px}
+#e2e-analysis .multiselect-menu .multiselect-search:focus {outline:2px solid #178a8040;outline-offset:0;border-color:#178a80}
+#e2e-analysis .multiselect-action {padding:.45rem .6rem;box-shadow:none;font-size:.8rem;background:#edf5f5}
+#e2e-analysis .multiselect-group-label {color:#1e587c;background:#eef5fc;padding:.45rem .6rem;border-radius:7px;font-size:.79rem;font-weight:700;margin-top:.25rem}
+#e2e-analysis .multiselect-group-label[data-multiselect-group*="Weekly"] {background:#fff4db;color:#834b0e}
+#e2e-analysis .multiselect-group-label[data-multiselect-group*="Daily"] {background:#e3f7ef;color:#07695e}
+#e2e-analysis .multiselect-group-label[data-multiselect-group^="Flex"] {background:#f2ecff;color:#654190}
+#e2e-analysis .multiselect-group-action {font-size:.75rem;padding:.16rem .25rem;background:none;box-shadow:none;color:inherit;text-decoration:underline}
+#e2e-analysis #ep-primary {grid-template-columns:1.1fr .75fr 1.3fr 1.15fr 1fr}
+#e2e-analysis #ep-primary > .e2-field {min-width:0}
+.e2-panels {display:grid;gap:1rem;min-width:0;grid-template-columns:minmax(0,1fr)}
+#e2-loading {display:flex;flex-wrap:wrap;align-items:center;gap:.7rem;font-size:.9rem}
+#e2-loading:before {content:'';border:3px solid #d3ebe9;border-top-color:var(--jade);width:1rem;height:1rem;border-radius:50%;animation:e2-spin 1s linear infinite}
+@keyframes e2-spin {to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){#e2-loading:before{animation:none}}
+#ep-rows {border:1px solid #dbe5ed;border-radius:12px;scroll-padding-top:3rem}
+#ep-rows .ep-grid {width:100%;border-spacing:0;border-collapse:separate;table-layout:auto;font-size:.83rem;color:#203852}
+.ep-grid th,.ep-grid td {padding:.75rem .65rem;text-align:left;vertical-align:middle;border-bottom:1px solid #e6ecf1}
+#ep-rows .ep-grid th {position:sticky;top:0;background:#eaf1f6;z-index:1;font-size:.78rem;color:#354d66;white-space:nowrap}
+.ep-grid tbody tr {cursor:pointer}
+.ep-grid tbody tr:nth-child(even) {background:#f9fbfd}
+.ep-grid tbody tr:is(:hover,:focus-within) {background:#edf7f3}
+.ep-grid td:first-child {font-weight:700}
+.ep-grid td:nth-child(6) {font: .76rem ui-monospace,monospace;color:#496179;min-width:9rem;max-width:17rem;overflow-wrap:anywhere}
+.ep-grid :is(th,td):is(:nth-child(7),:nth-child(8)) {text-align:right;font-variant-numeric:tabular-nums;font-weight:650}
+.ep-grid progress {display:block;margin-top:.3rem}
+#ep-rows button {padding:.35rem .7rem;font-size:.8rem;box-shadow:none;background:#e7f2eb;color:#2a633e}
+@media(max-width:1150px){#e2e-analysis #ep-primary {grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:700px){
+ #e2e-analysis #ep-primary {grid-template-columns:minmax(0,1fr)}
+ #ep-rows .ep-grid :is(tbody,tr,td) {display:block}
+ #ep-rows .ep-grid thead {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ #ep-rows .ep-grid tr {border-bottom:2px solid #d5e1ec;padding:.6rem}
+ #ep-rows .ep-grid td {display:grid;grid-template-columns:40% minmax(0,1fr);gap:.45rem;max-width:none;padding:.35rem;border:0;text-align:left;overflow-wrap:anywhere}
+ .ep-grid td:before {content:attr(data-label);font:600 .75rem system-ui;color:#576a80}
+ .ep-grid progress {grid-column:2}
+}

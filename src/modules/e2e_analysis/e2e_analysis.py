@@ -34,6 +34,8 @@ from src.modules.mapping.campaign_maps import load_campaign_map
 from src.modules.mapping.value_maps import ValueMapper
 from src.modules.mapping.operator_roles import drop_excluded_operators, excluded_operators, out_of_scope_operators
 from src.modules.cdr.nr_mode import dataset_nr_mode
+from src.modules.cdr.cdr_stage import dataset_cdr_stage
+from src.modules.cdr.cdr_auto_selection import is_flex_campaign
 from src.modules.ppt_designer import so_source
 
 TABS = (
@@ -62,6 +64,7 @@ def _quote(name: str) -> str:
 def ready_cdrs(repository: Any, kinds: Iterable[str] = CDR_KINDS) -> list[dict[str, Any]]:
     wanted = set(kinds)
     return [{'id': int(row['id']), 'kind': str(row['dataset_kind']), 'file_name': str(row['file_name'] or ''),
+             'stage': dataset_cdr_stage(row['dataset_kind'], row['cdr_stage'], row['file_name']),
              'nr_mode': dataset_nr_mode(row['dataset_kind'], row['nr_mode'], row['file_name'])}
             for row in repository.list_datasets()
             if str(row['dataset_kind'] or '') in wanted and str(row['status'] or '') == 'ready']
@@ -98,6 +101,7 @@ def cdr_fields(repository: Any, cdr: dict[str, Any], fields: Iterable[str], *, f
     if not sparse:
         result = result.reindex(columns=list(fields))
     result['CDR'] = cdr['file_name']
+    result['_stage'] = cdr.get('stage') or 'final'
     if 'Operator' in result:
         groups = repository.list_operator_mapping_groups()
         excluded = [*excluded_operators(groups), *out_of_scope_operators(groups, cdr.get('nr_mode'))]
@@ -105,44 +109,80 @@ def cdr_fields(repository: Any, cdr: dict[str, Any], fields: Iterable[str], *, f
     return result
 
 
+def campaign_choice(raw, stage, config):
+    label = format_campaign(raw, config)
+    family = 'Flex' if is_flex_campaign(raw) or is_flex_campaign(label) else 'Standard'
+    stage = stage or 'final'
+    if family == 'Flex' and 'flex' not in label.casefold():
+        label += ' · Flex'
+    if stage != 'final':
+        label += ' · ' + stage.title()
+    return family + ' · ' + stage.title(), label
+
+
+def campaign_labels(frame, config):
+    """Map distinct values once per stage, not once per test."""
+    labels = frame.Campaign.astype(object).copy()
+    for stage, group in frame.groupby('_stage', sort=False):
+        mapping = {v: campaign_choice(v, stage, config)[1] for v in group.Campaign.dropna().unique()}
+        labels.loc[group.index] = group.Campaign.map(mapping)
+    return labels
+
+
 def mapped_fields(repository, frame):
     """Apply the workspace labels before grouping, keeping nulls distinct from text."""
     mapper = ValueMapper.from_repository(repository)
     config = load_campaign_map(repository)
+    if frame.empty:
+        return frame
     result = frame.copy(deep=False)
-    for field in ('Campaign', 'Operator'):
-        if field not in result:
-            continue
-        labels = {v: format_campaign(v, config) if field == 'Campaign' else mapper.map('operator', v)
-                  for v in result[field].dropna().unique()}
-        result[field] = result[field].map(labels)
+    result['Campaign'] = campaign_labels(frame, config)
+    labels = {v: mapper.map('operator', v) for v in result.Operator.dropna().unique()}
+    result['Operator'] = result.Operator.map(labels)
     return result
 
 
 def selection_options(repository: Any) -> dict[str, Any]:
     """The campaigns and operators of the Data CDRs, for the selection of the page."""
-    campaigns: set[str] = set()
+    campaigns: set[tuple[str, str]] = set()
     operators: set[str] = set()
     for cdr in ready_cdrs(repository, ('data',)):
-        frame = cdr_fields(repository, cdr, ('Campaign', 'Operator'))
-        campaigns.update(str(value) for value in frame['Campaign'].dropna().unique() if str(value).strip())
+        pairs = cdr_store.distinct_combinations(repository.db_path, 'data', cdr['id'], ['Campaign', 'Operator'])
+        if pairs is None:
+            frame = cdr_fields(repository, cdr, ('Campaign', 'Operator'))
+        else:
+            frame = pd.DataFrame(pairs, columns=['Campaign', 'Operator'])
+            groups = repository.list_operator_mapping_groups()
+            frame = drop_excluded_operators(frame, [*excluded_operators(groups),
+                                                    *out_of_scope_operators(groups, cdr['nr_mode'])], ['Operator'])
+        campaigns.update((str(value), cdr['stage']) for value in frame['Campaign'].dropna().unique() if str(value).strip())
         operators.update(str(value) for value in frame['Operator'].dropna().unique() if str(value).strip())
     config = load_campaign_map(repository)
     mapper = ValueMapper.from_repository(repository)
     aliases = {'Campaign': {}, 'Operator': {}}
-    for raw in sorted(campaigns, key=lambda v: campaign_sort_key(v, config)):
-        aliases['Campaign'].setdefault(format_campaign(raw, config), []).append(raw)
+    grouped = {family + ' · ' + stage: [] for family in ('Standard', 'Flex')
+               for stage in ('Final', 'Weekly', 'Daily')}
+    for raw, stage in sorted(campaigns, key=lambda pair: (campaign_sort_key(pair[0], config),
+                                                          -('final', 'weekly', 'daily').index(pair[1])), reverse=True):
+        group, label = campaign_choice(raw, stage, config)
+        if label not in grouped[group]:
+            grouped[group].append(label)
+        aliases['Campaign'].setdefault(label, []).append(raw)
+    sections = [{'name': key, 'labels': values} for key, values in grouped.items() if values]
     for raw in sorted(operators):
         label = mapper.map('operator', raw)
         if not mapper.excludes_operator(raw, label):
             aliases['Operator'].setdefault(label, []).append(raw)
-    return {'campaigns': list(aliases['Campaign']), 'operators': mapper.values('operator', sorted(operators)),
+    return {'groups': sections, 'campaigns': [v for section in sections for v in section['labels']], 'operators': mapper.values('operator', sorted(operators)),
             'aliases': aliases, 'colors': {g['canonical']: g.get('color') for g in mapper.operator_groups}}
 
 
 def mapped_selection(options, field, values):
     groups = options['aliases'][field]
-    labels = {raw: label for label, names in groups.items() for raw in names}
+    labels = {}
+    for label, names in groups.items():
+        for raw in names:
+            labels.setdefault(raw, label)
     return list(dict.fromkeys(value if value in groups else labels.get(value, value) for value in values))
 
 
@@ -168,7 +208,7 @@ def _so_columns(repository: Any) -> list[str]:
     return so_source.columns(repository)
 
 
-def _so_frame(repository: Any, wanted: Iterable[str], join_id: str = '') -> pd.DataFrame:
+def _so_frame(repository: Any, wanted: Iterable[str], join_id: str = '', selected_keys=None) -> pd.DataFrame:
     """The seconds of the Smart Orchestrator Logs of the workspace (the newest dataset of each test), with the fields
     wanted that they have."""
     available = set(_so_columns(repository))
@@ -190,6 +230,9 @@ def _so_frame(repository: Any, wanted: Iterable[str], join_id: str = '') -> pd.D
         return pd.DataFrame(columns=['JOIN_ID', *fields])
     where = 'WHERE lower(trim("JOIN_ID")) = ? ' if join_id else ''
     with duckdb.connect() as duck:
+        if selected_keys is not None:
+            duck.register('selected_tests', selected_keys)
+            where = 'WHERE lower(trim("JOIN_ID")) IN (SELECT __key FROM selected_tests) '
         return duck.execute(
             f'SELECT * EXCLUDE (__dataset) FROM ({" UNION ALL BY NAME ".join(branches)}) '
             f'{where}QUALIFY __dataset = max(__dataset) OVER (PARTITION BY "JOIN_ID")',
@@ -209,13 +252,15 @@ def smart_orchestrator_view(repository: Any, campaigns: list[str], operators: li
     dl = {tech: _carrier_columns(columns, tech, 'NetPDSCHThroughputKbps') for tech in ('LTE', 'NR')}
     ul = {tech: _carrier_columns(columns, tech, 'NetPUSCHThroughputKbps') for tech in ('LTE', 'NR')}
     radio = ['SO_LTE_RSRP_01', 'SO_LTE_SINR_01', 'SO_NR_RSRP_01', 'SO_NR_SINR_01']
-    seconds = _so_frame(repository, ['SO_Direction', 'SO_Time', 'SO_Latitude', 'SO_Longitude', *radio,
-                                     *dl['LTE'], *dl['NR'], *ul['LTE'], *ul['NR']])
     cdrs = ready_cdrs(repository, ('data',))
     tests = pd.concat([cdr_fields(repository, cdr, TEST_FIELDS) for cdr in cdrs], ignore_index=True) if cdrs else \
-        pd.DataFrame(columns=[*TEST_FIELDS, 'CDR'])
+        pd.DataFrame(columns=[*TEST_FIELDS, 'CDR', '_stage'])
     tests['__key'] = tests['JOIN_ID'].astype('string').str.strip().str.lower()
-    tests = _selected(mapped_fields(repository, tests.drop_duplicates('__key')), campaigns, operators)
+    tests = _selected(mapped_fields(repository, tests), campaigns, operators).drop_duplicates('__key')
+    location = ['SO_Latitude', 'SO_Longitude'] if test else []
+    seconds = _so_frame(repository, ['SO_Direction', 'SO_Time', *location, *radio,
+                                     *dl['LTE'], *dl['NR'], *ul['LTE'], *ul['NR']],
+                        selected_keys=tests[['__key']] if campaigns or operators else None)
     seconds['__key'] = seconds['JOIN_ID'].astype('string').str.strip().str.lower()
     seconds = seconds.merge(tests[['__key', 'Operator', 'Campaign']], on='__key', how='inner')
     for name in (*dl['LTE'], *dl['NR'], *ul['LTE'], *ul['NR'], *radio):
@@ -228,12 +273,13 @@ def smart_orchestrator_view(repository: Any, campaigns: list[str], operators: li
     seconds['__nr'] = (seconds[dl['NR']] > 0).any(axis=1) if dl['NR'] else False
     # Coverage: the CDR tests (of the selection) and those with seconds of Smart Orchestrator, by campaign and operator.
     enriched = set(seconds['__key'])
+    seconds_per_group = seconds.groupby(['Campaign', 'Operator']).size().to_dict()
     coverage = []
     for (campaign, operator), group in tests.groupby(['Campaign', 'Operator'], dropna=False):
         with_seconds = int(group['__key'].isin(enriched).sum())
         coverage.append({'campaign': str(campaign or '—'), 'operator': str(operator or '—'), 'tests': int(len(group)),
                          'enriched': with_seconds, 'share': _number(100 * with_seconds / len(group)) if len(group) else None,
-                         'seconds': int(seconds[(seconds['Campaign'] == campaign) & (seconds['Operator'] == operator)].shape[0])})
+                         'seconds': int(seconds_per_group.get((campaign, operator), 0))})
     kpis = []
     for (operator, direction), group in seconds.groupby(['Operator', 'SO_Direction'], dropna=False):
         throughput = group['__dl'] if str(direction) == 'DL' else group['__ul']
@@ -502,7 +548,7 @@ def tma_view(repository: Any, campaigns: list[str], operators: list[str], test: 
         return {'available': False, 'summary': summary}
     sources = {name for dataset in datasets for name in (dataset.get('files') or {})}
     frames = [cdr_fields(repository, cdr, TMA_VIEW_FIELDS) for cdr in ready_cdrs(repository)]
-    tests = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=[*TMA_VIEW_FIELDS, 'CDR'])
+    tests = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=[*TMA_VIEW_FIELDS, 'CDR', '_stage'])
     tests = _selected(mapped_fields(repository, tests), campaigns, operators)
     for name in TMA_VIEW_FIELDS:
         if name not in TMA_TEXT_FIELDS:
@@ -551,6 +597,7 @@ VIEWS_KEPT = 32
 VIEWS_REDIS_SECONDS = 7 * 24 * 3600
 _views: 'OrderedDict[str, Any]' = OrderedDict()
 _views_guard = Lock()
+_build_locks = [Lock() for _ in range(64)]
 
 
 def _stat(path: Any) -> list[Any]:
@@ -564,10 +611,10 @@ def _stat(path: Any) -> list[Any]:
 def data_fingerprint(repository: Any) -> str:
     """What the views of the page are made of, as a short text that changes whenever any of it changes."""
     root = cdr_store.store_root(repository.db_path)
-    parts: list[Any] = []
+    parts: list[Any] = ['campaign-stages-v1']
     for row in repository.list_datasets():
         kind, status = str(row['dataset_kind'] or ''), str(row['status'] or '')
-        parts.append([int(row['id']), kind, status, str(row['processed_at'] or ''), str(row['stored_path'] or '')])
+        parts.append([int(row['id']), kind, status, row['cdr_stage'], row['nr_mode'], str(row['processed_at'] or ''), str(row['stored_path'] or '')])
         if status == 'ready' and kind in CDR_KINDS:
             parts.append(_stat(cdr_store.manifest_file(root, kind, int(row['id']))))
             side = cdr_store.side_folder(root, kind, int(row['id']))
@@ -595,27 +642,34 @@ def kept_view(repository: Any, name: str, selection: Any, build: Callable[[], An
             view, milliseconds = _views[key]
             cache_stats.record(kind, 'memory', milliseconds)
             return copy.deepcopy(view)
-    kept = shared_cache.get_json(key)
-    if isinstance(kept, dict) and 'view' in kept:
-        view, milliseconds = kept['view'], float(kept.get('ms') or 0.0)
-        cache_stats.record(kind, 'redis', milliseconds)
-    else:
-        with cache_stats.Timer() as timer:
-            view = build()
-        milliseconds = timer.milliseconds
-        cache_stats.record(kind, 'worked_out', milliseconds)
-        # (In Redis only a view that comes back as it went: one with values JSON cannot hold stays in this process.)
-        try:
-            text = json.dumps(view, allow_nan=False)
-        except (TypeError, ValueError):
-            text = None
-        if text is not None and json.loads(text) == view:
-            shared_cache.set_json(key, {'view': view, 'ms': round(milliseconds, 1)}, VIEWS_REDIS_SECONDS)
-    with _views_guard:
-        _views[key] = (view, milliseconds)
-        while len(_views) > VIEWS_KEPT:
-            _views.popitem(last=False)
-    return copy.deepcopy(view)
+    # A click during the idle warm-up reuses the result instead of starting another full read.
+    with _build_locks[int(key[-4:], 16) % len(_build_locks)]:
+        with _views_guard:
+            existing = _views.get(key)
+        if existing is not None:
+            cache_stats.record(kind, 'memory', existing[1])
+            return copy.deepcopy(existing[0])
+        kept = shared_cache.get_json(key)
+        if isinstance(kept, dict) and 'view' in kept:
+            view, milliseconds = kept['view'], float(kept.get('ms') or 0.0)
+            cache_stats.record(kind, 'redis', milliseconds)
+        else:
+            with cache_stats.Timer() as timer:
+                view = build()
+            milliseconds = timer.milliseconds
+            cache_stats.record(kind, 'worked_out', milliseconds)
+            # (In Redis only a view that comes back as it went: one with values JSON cannot hold stays in this process.)
+            try:
+                text = json.dumps(view, allow_nan=False)
+            except (TypeError, ValueError):
+                text = None
+            if text is not None and json.loads(text) == view:
+                shared_cache.set_json(key, {'view': view, 'ms': round(milliseconds, 1)}, VIEWS_REDIS_SECONDS)
+        with _views_guard:
+            _views[key] = (view, milliseconds)
+            while len(_views) > VIEWS_KEPT:
+                _views.popitem(last=False)
+        return copy.deepcopy(view)
 
 
 # -- the page --------------------------------------------------------------------------------------------------------
@@ -653,11 +707,17 @@ def install_e2e_analysis_routes(core: Any) -> None:
 
     @app.get('/e2e-analysis', response_class=HTMLResponse)
     def e2e_analysis_page(request: Request, tab: str = 'smart-orchestrator', campaign: list[str] = Query(default=[]),
-                          operator: list[str] = Query(default=[]), test: str = '', user=Depends(e2e_user)):
+                          operator: list[str] = Query(default=[]), test: str = '', panels: bool = False, user=Depends(e2e_user)):
         task_repository = core.Repository(Path(core.repository.db_path), core.repository.global_db_path)
         tab = tab if tab in {key for key, _label, _state in TABS} | {'performance'} else 'smart-orchestrator'
         campaigns = [value for value in campaign if value]
         operators = [value for value in operator if value]
+        if tab in ('etna-kpis', 'twamp'):
+            task_repository.try_add_log(user.username, 'e2e_navigation', json.dumps({'tab': tab}))
+            return core.render_template(request, 'e2e_analysis.html', {
+                'user': user, 'tabs': TABS, 'tab_domains': TAB_DOMAINS, 'tab': tab,
+                'campaigns': campaigns, 'operators': operators, 'defer_source': tab in ('smart-orchestrator', 'tma-logs'),
+            })
         # (Each part kept while what it is made of stays the same: see kept_view.)
         fingerprint = data_fingerprint(task_repository)
         context = {
@@ -669,10 +729,12 @@ def install_e2e_analysis_routes(core: Any) -> None:
         operators = context['operators'] = mapped_selection(context['options'], 'Operator', operators)
         task_repository.try_add_log(user.username, 'e2e_open', json.dumps(dict(tab=tab, campaign=campaigns,
                                                                                operator=operators, test=test)))
+        if tab != 'performance' and not panels and not test:
+            return core.render_template(request, 'e2e_analysis.html', dict(context, defer_source=True))
         selection = [sorted(campaigns), sorted(operators), test]
         if tab == 'performance':
             context['performance'] = dict(dimensions=performance.DIMENSIONS, labels=performance.KPI,
-                                          cities=task_repository.list_main_cities(), colors=context['options']['colors'],
+                                          groups=context['options']['groups'], cities=task_repository.list_main_cities(), colors=context['options']['colors'],
                                           campaigns=campaigns, operators=operators,
                                           views=list(performance.VIEWS), tests=performance.TESTS,
                                           reports=[performance.CURRENT, *performance.REPORTS, performance.FULL])
@@ -682,4 +744,7 @@ def install_e2e_analysis_routes(core: Any) -> None:
         elif tab == 'tma-logs':
             context['tma'] = kept_view(task_repository, 'tma-logs', selection,
                                        lambda: tma_view(task_repository, campaigns, operators, test), fingerprint)
+        if panels and tab in ('smart-orchestrator', 'tma-logs'):
+            return HTMLResponse(core.templates.env.get_template('e2e_source_panels.html').render(**context),
+                                headers={'Cache-Control': 'private, no-store'})
         return core.render_template(request, 'e2e_analysis.html', context)
