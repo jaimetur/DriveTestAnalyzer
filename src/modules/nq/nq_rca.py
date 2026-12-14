@@ -26,7 +26,7 @@ from collections import Counter
 from threading import Lock
 from typing import Any
 
-from src.modules.nq.nq_catalog import RCA_REFS, keyword_found, normalized_text, technology_of
+from src.modules.nq.nq_catalog import RCA_REFS, evidence_result, keyword_found, normalized_text, technology_of
 from src.modules.nq.nq_dta_rca import NOT_IDENTIFIED_KEY
 
 RCA_FILE_FORMAT_HELP = (
@@ -323,8 +323,9 @@ def _map_to_catalog(category: str, cause: str, root: dict[str, list[dict[str, An
         found_category = _category_of(root, found_cause) or found_category
     found_category = found_category or _category_of(root, found_cause)
     domain = (found_category or {}).get('domain') or (found_cause or {}).get('domain') or ''
-    return {'domain': domain, 'category': (found_category or {}).get('name', ''), 'cause': (found_cause or {}).get('name', ''),
-            'technology': technology_of(category, cause, extra_text)}
+    result = {'domain': domain, 'category': (found_category or {}).get('name', ''), 'cause': (found_cause or {}).get('name', ''),
+              'technology': technology_of(category, cause, extra_text)}
+    return evidence_result(result, ' '.join((category, cause, extra_text)), root)
 
 
 def suggest_from_text(call: Any, root: dict[str, list[dict[str, Any]]], rule: dict[str, Any],
@@ -356,7 +357,11 @@ def suggest_from_text(call: Any, root: dict[str, list[dict[str, Any]]], rule: di
     memo = _memo(root, rule)
     key = ('suggest', domain_text, cause_texts, technology, comments)
     if key not in memo:
-        memo[key] = _suggest(domain_text, cause_texts, technology, comments, root, rule)
+        suggestion = _suggest(domain_text, cause_texts, technology, comments, root, rule)
+        if suggestion:
+            evidence = comments if suggestion['source'] == 'comments' else ' '.join((domain_text, *cause_texts))
+            suggestion = evidence_result(suggestion, evidence, root)
+        memo[key] = suggestion
     return dict(memo[key]) if memo[key] else None
 
 

@@ -112,11 +112,11 @@ def test_the_first_rule_that_holds_gives_the_root_cause_with_its_evidence():
     assert (result['rule'], result['cause'], result['domain']) == ('DNS', 'DNS', 'Protocol')
     assert 'No response from DNS' in result['evidence']
     # What the provider reports outside the radio comes after the radio (ticket #226): no QCI1 in poor coverage is coverage,
-    # with good radio the QCI1.
+    # with good radio it still needs evidence of the fault location.
     voice = evaluate({'service': 'voice', 'failure_subcategory': 'No QCI1 bearer activation'}, {'lte_rsrp': -120})
     assert voice['cause'] == 'DL coverage'
     voice = evaluate({'service': 'voice', 'failure_subcategory': 'No QCI1 bearer activation'}, {'lte_rsrp': -90, 'lte_sinr': 10})
-    assert voice['cause'] == 'No QCI1 established'
+    assert voice['cause'] == 'Potential E2E Issue'
     # A Voice failure with good radio and nothing else is a potential E2E issue; a Data one is not identified.
     assert evaluate({'service': 'voice', 'result': 'Dropped'}, {'lte_rsrp': -80, 'lte_sinr': 15})['cause'] == 'Potential E2E Issue'
     assert evaluate({'test_name': 'Ping 40'}, {'lte_rsrp': -80})['rule'] == 'Not identified'
@@ -240,13 +240,13 @@ def test_every_call_gets_the_dta_rca_in_its_fields_recommendation_and_panels(cli
     assert response.status_code == 200, response.text
     stats = response.json()
     assert stats['source'] == 'dta' and stats['summary']['labelled'] == 3
-    assert {item['value']: item['count'] for item in stats['domains']} == {'RF': 1, 'CORE/E2E': 2}
+    assert {item['value']: item['count'] for item in stats['domains']} == {'RF': 1, 'CORE': 1, 'E2E': 1}
     filtered = query(client, filters={'dta_domain': ['RF']})['calls']
     assert [call['join_id'] for call in filtered] == ['0xA1']
     # RCA Insights compares it with the other sources.
     insights = client.post('/api/non-qualified-calls/rca/insights', json={'filters': {}}).json()
     assert insights['coverage']['dta'] == 3
-    assert {item['domain'] for item in insights['domains']['dta']} == {'RF', 'CORE/E2E'}
+    assert {item['domain'] for item in insights['domains']['dta']} == {'RF', 'CORE', 'E2E'}
     assert {'selected_dta', 'netcheck_dta', 'script_dta'} <= set(insights['agreement']) and 'dta' in insights['confusion']
     # The table column of a field of the RCA reads it in the query, and the Excel export has it.
     columns = nq.field_sql({'source': 'dta', 'source_ref': 'dta_cause', 'key': 'dta_rca_cause'})

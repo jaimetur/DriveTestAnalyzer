@@ -2879,3 +2879,4 @@ body:has(dialog.nq-map-expand[open]) { overflow: hidden; }
 .non-qualified-calls #nq-table .nq-status-field-select { min-width: 8rem; max-width: 9.5rem; }
 .non-qualified-calls #nq-table .nq-pill-status { min-width: 8.9rem; max-width: 10rem; }
 #nq-table td.nq-field-cell:has(.nq-status-field-select) { max-width: none; }
+.nq-pending-e2e { display: inline-block; padding: .18rem .5rem; border-radius: .6rem; color: #854500; background: #fff1cc; font-size: .73rem; font-weight: 650; }

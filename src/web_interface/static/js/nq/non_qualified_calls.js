@@ -312,9 +312,13 @@
       return index && isDefaultUser(sorted[index - 1]) && !isDefaultUser(username) ? [node('hr'), option] : [option];
     });
   };
+  const causeLabel = value => value === 'E2E Unclear' ? 'Unclear' : value;
+  const pendingReview = call => ['Potential E2E Issue', 'E2E trace required'].includes(call.root_cause)
+    || (call.root_domain === 'E2E' && !['Fallback & Legacy', 'End-to-End'].includes(call.root_category));
+  const reviewBadge = () => node('span', 'Pending E2E Review', 'nq-pending-e2e');
   const pill = (kind, name, emptyLabel = 'Unassigned') => {
     const person = PEOPLE_KINDS.includes(kind);
-    const element = node('span', (person && name ? userName(name) : name) || emptyLabel, `nq-pill nq-pill-${person ? 'analyst' : kind}`);
+    const element = node('span', (person && name ? userName(name) : kind === 'root_cause' ? causeLabel(name) : name) || emptyLabel, `nq-pill nq-pill-${person ? 'analyst' : kind}`);
     if (kind === 'root_cause') outlinePill(element, optionColor(kind, name));
     else paintPill(element, person ? (kind === 'analyst' ? personColor(name) : '') : optionColor(kind, name));
     if (!name) element.classList.add('is-empty');
@@ -1159,7 +1163,7 @@
       : 'Set by the Status Rules from the fields of the call';
     return badge;
   };
-  const rootLabel = (category, cause) => [category, cause].filter(Boolean).join(' · ') || NOT_CLASSIFIED;
+  const rootLabel = (category, cause) => [category, causeLabel(cause)].filter(Boolean).join(' · ') || NOT_CLASSIFIED;
   const recommendationOf = (call) => call.rca_recommendation?.recommendation || null;
   const sourceNames = (names) => (names || []).map((name) => state.rcaSources[name] || name).join(', ');
   // Root category and cause pickers: the catalog values grouped by domain, with the values the RCA
@@ -1204,7 +1208,7 @@
     const list = node('div', undefined, 'nq-column-filter-list');
     const options = [];
     const option = (name, text, group) => {
-      const button = node('button', text, 'nq-cause-option');
+      const button = node('button', causeLabel(text), 'nq-cause-option');
       button.type = 'button';
       button.setAttribute('role', 'option');
       const selected = name.toLowerCase() === current.toLowerCase();
@@ -1464,7 +1468,7 @@
   const rootPickerButton = (kind, call) => {
     const value = call[kind] || '';
     const empty = kind === 'root_category' ? 'Root category…' : 'Root cause…';
-    const button = node('button', value || empty, 'nq-pill-select nq-root-select nq-cause-picker-button');
+    const button = node('button', causeLabel(value) || empty, 'nq-pill-select nq-root-select nq-cause-picker-button');
     button.type = 'button';
     button.setAttribute('aria-haspopup', 'listbox');
     button.setAttribute('aria-label', `${FIELD_LABELS[kind]} of the call`);
@@ -1535,6 +1539,7 @@
       if (call.root_cause) wrapper.append(pill('root_cause', call.root_cause, NO_CAUSE));
       if (technology && call.root_technology) wrapper.append(pill('root_technology', call.root_technology, NO_TECHNOLOGY));
     }
+    if (pendingReview(call)) wrapper.append(reviewBadge());
     const chip = recommendationChip(call);
     if (chip) wrapper.append(chip);
     return wrapper;
@@ -2217,7 +2222,7 @@
         const optgroup = node('optgroup');
         optgroup.label = domain || 'Without a domain';
         optgroup.append(...group.map((item) => {
-          const option = node('option', item.name);
+          const option = node('option', causeLabel(item.name));
           option.value = item.name;
           return option;
         }));
@@ -5896,6 +5901,7 @@
     if (state.user.can_edit) pickers.append(rootPickerButton('root_category', call), rootPickerButton('root_cause', call), technologyPicker(call));
     else pickers.append(pill('root_category', call.root_category, NOT_CLASSIFIED), pill('root_cause', call.root_cause, NO_CAUSE),
       pill('root_technology', call.root_technology, NO_TECHNOLOGY));
+    if (pendingReview(call)) pickers.append(reviewBadge());
     current.append(node('span', 'Selected', 'nq-decision-label'), pickers);
     if (call.root_domain) {
       const domain = node('span', call.root_domain, 'nq-domain-tag');

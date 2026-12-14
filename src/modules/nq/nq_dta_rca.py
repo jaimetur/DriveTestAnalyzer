@@ -34,9 +34,9 @@ import json
 import re
 from typing import Any
 
-from src.modules.nq.nq_catalog import canonical_technology, keyword_found, keywords, normalized_text, technology_of
+from src.modules.nq.nq_catalog import canonical_technology, evidence_result, keyword_found, keywords, normalized_text, technology_of
 
-ENGINE_VERSION = 12
+ENGINE_VERSION = 13
 SOURCE_LABEL = 'DT Analyzer RCA'
 RULES_STATE_KEY = 'nq_dta_rca_rules'
 FINGERPRINT_STATE_KEY = 'nq_dta_rca_fingerprint'
@@ -1084,7 +1084,7 @@ def compile_rules(rules: list[dict[str, Any]], taxonomy: dict[str, Any]) -> list
             else:
                 value = normalized_text(condition['value'])
             conditions.append((condition, kind, value))
-        compiled.append({'rule': rule, 'services': frozenset(rule['services']), 'all': rule['match'] == 'all',
+        compiled.append({'rule': rule, 'taxonomy': taxonomy, 'services': frozenset(rule['services']), 'all': rule['match'] == 'all',
                          'conditions': conditions, 'result': resolve_result(rule['category'], rule['cause'], taxonomy),
                          'technology': rule.get('technology') or ''})
     return compiled
@@ -1553,7 +1553,13 @@ def evaluate(compiled: list[dict[str, Any]], call: Any, inputs: dict[str, Any]) 
                 lines.append(str(inputs[L3_NOTE]))
             # What the tests around show and the confidence of the result, for every result (kept whole: the lines
             # before them are shortened when the evidence is too long).
-            level, reason = confidence(rule['key'], entry['result'].get('category', ''), measured, inputs, value_of('radio_sinr'))
+            result = entry['result']
+            if result.get('domain') in ('CORE', 'E2E'):
+                description = ' '.join(str(value_of(key) or '') for key in ('failure_text', 'l3_signalling'))
+                result = evidence_result(result, description, entry['taxonomy'])
+                if result != entry['result']:
+                    lines.append('Pending E2E Review: confirm the fault location before attribution.')
+            level, reason = confidence(rule['key'], result.get('category', ''), measured, inputs, value_of('radio_sinr'))
             tail = '\n'.join(line for line in (str(inputs.get(AROUND_NOTE) or ''), f'Confidence: {level}, {reason}.') if line)
             body = '\n'.join(line for line in lines if line)
             evidence = f"{body[:max(MAX_EVIDENCE - len(tail) - 1, 0)]}\n{tail}"[:MAX_EVIDENCE]
@@ -1563,7 +1569,7 @@ def evaluate(compiled: list[dict[str, Any]], call: Any, inputs: dict[str, Any]) 
             if not technology and value_of('radio_rsrp') is not None:
                 technology = canonical_technology(sources.get('radio_rsrp', '').split(',')[0])
             technology = technology or technology_of(value_of('radio_technology'))
-            return {'rule': rule['name'], 'rule_key': rule['key'], **entry['result'], 'technology': technology,
+            return {'rule': rule['name'], 'rule_key': rule['key'], **result, 'technology': technology,
                     'evidence': evidence, 'confidence': level,
                     'shared_failure': str(inputs.get('shared_failure') or '')}
     return None

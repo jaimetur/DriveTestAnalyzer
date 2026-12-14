@@ -15,7 +15,7 @@ value from one source:
   repetitions and the prioritization rule of the call (read only).
 
 The root cause catalog groups the Root Categories and the Root Causes of the analysts under the
-technical Domains (RF, RAN, CORE/E2E…): categories and causes are chosen independently, and
+technical Domains (RF, RAN, CORE, E2E…): categories and causes are chosen independently, and
 the domain of each one gives the colour, the grouping of the lists and the domain statistics.
 
 The NQ Call Status follows ordered rules on the phase fields (Analysis, Implementation and
@@ -429,8 +429,8 @@ DEFAULT_STATUS_RULES = (
 DEFAULT_DOMAINS = (
     ('RF', '#3a7fc1', ('rf',)),
     ('RAN', '#e08a1e', ('ran', 'paging')),
-    # Core and IMS/E2E are one domain since ticket #238.
-    ('CORE/E2E', '#6941a4', ('core', 'gsm', 'aaa', 'epsfb', 'eps fallback', 'cs problems', 'volte', 'vonr', 'ims')),
+    ('CORE', '#6941a4', ('core', 'aaa', 'volte', 'vonr', 'ims')),
+    ('E2E', '#1679ad', ('e2e', 'end to end', 'gsm', 'epsfb', 'eps fallback', 'cs problems', 'csfb', 'srvcc', 'whatsapp')),
     ('Protocol', '#0f6f7d', ('protocol',)),
     ('Device', '#7b8790', ('device',)),
     ('Operational', '#5b6b2e', ()),
@@ -457,13 +457,13 @@ DEFAULT_CATEGORIES = (
     ('Radio Signalling', 'RAN', ('rrc', 'rab', 'paging', 'radio link failure')),
     ('Capacity', 'RAN', ('capacity', 'prb', 'congestion', 'overload', 'low throughput')),
     ('Configuration & Planning', 'RAN', ('configuration', 'planning', 'procedure overlap', 'mocn')),
-    ('Registration & Authentication', 'CORE/E2E', ('aaa', 'authentication', 'authorization', 'registration', 'attach', 'imsi',
+    ('Registration & Authentication', 'CORE', ('aaa', 'authentication', 'authorization', 'registration', 'attach', 'imsi',
                                                 'security', 'service reject')),
-    ('Session & Mobility Management', 'CORE/E2E', ('area update', 'tau', 'deregistered', 'bearer deactivation', 'pdu session', 'nas',
+    ('Session & Mobility Management', 'CORE', ('area update', 'tau', 'deregistered', 'bearer deactivation', 'pdu session', 'nas',
                                                 'mme', 'pcrf', 'tunnel', 'core network', 'insufficient resources')),
-    ('Fallback & Legacy', 'CORE/E2E', ('epsfb', 'eps fallback', 'csfb', 'srvcc', 'session in gsm', 'legacy core')),
-    ('Voice Core (IMS)', 'CORE/E2E', ('volte', 'vonr', 'ims', 'sip', 'qci1', 'qci 1')),
-    ('End-to-End', 'CORE/E2E', ('e2e', 'end to end', 'whatsapp')),
+    ('Fallback & Legacy', 'E2E', ('epsfb', 'eps fallback', 'csfb', 'srvcc', 'session in gsm', 'legacy core')),
+    ('Voice Core (IMS)', 'CORE', ('volte', 'vonr', 'ims', 'sip', 'qci1', 'qci 1')),
+    ('End-to-End', 'E2E', ('e2e', 'end to end', 'whatsapp')),
     ('Server & Protocol', 'Protocol', ('protocol', 'dns', 'http', 'tcp', 'server', 'service unavailable')),
     ('Data Transport', 'Protocol', ('packet loss', 'latency', 'timeout', 'no dl packets', 'tcp stream', 'ping', 'retransmission')),
     ('Device & Test Setup', 'Device', ('device', 'modem', 'test setup', 'not initiated')),
@@ -537,6 +537,7 @@ DEFAULT_CAUSE_ENTRIES = (
     ('WhatsApp app/server issue', 'End-to-End', ('whatsapp',)),
     ('E2E trace required', 'End-to-End', ('cause cannot be identified', 'unspecified reason', 'e2e trace')),
     ('Potential E2E Issue', 'End-to-End', ('potential e2e',)),
+    ('E2E Unclear', 'End-to-End', ()),
     ('Service unavailable', 'Server & Protocol', ('service unavailable',)),
     ('DNS', 'Server & Protocol', ('dns',)),
     ('HTTP', 'Server & Protocol', ('http', 'https')),
@@ -560,42 +561,75 @@ DEFAULT_CAUSE_ENTRIES = (
     ('Invalid', 'Invalid', ('invalidated', 'invalid')),
     ('Normal release', 'Invalid', ('normal release', 'no failure')),
 )
-# The domains Core and IMS/E2E, merged into CORE/E2E with their Root Categories and Root Causes (ticket #238): a workspace
-# goes over once, and a catalog of an earlier version (an import, a transfer) comes in with the merged domain.
-CORE_E2E_DOMAIN = 'CORE/E2E'
-CORE_E2E_FORMER_DOMAINS = ('Core', 'IMS/E2E')
+# The canonical values are also the stable keys used by tracking exports.
+E2E_UNCLEAR = 'E2E Unclear'
+PENDING_E2E = ('E2E trace required', 'Potential E2E Issue')
+LEGACY_DOMAINS = {'core/e2e', 'ims/e2e', 'core 2g/4g/5g', 'core epsfb', 'aaa'}
+SPLIT_DOMAINS = {name.casefold(): domain for name, domain, _ in DEFAULT_CATEGORIES if domain in ('CORE', 'E2E')}
+SPLIT_DOMAINS.update({name.casefold(): SPLIT_DOMAINS[category.casefold()]
+                      for name, category, _ in DEFAULT_CAUSE_ENTRIES if category.casefold() in SPLIT_DOMAINS})
 
 
-def core_e2e_domain(name: Any) -> str:
-    """The domain a name stands for since ticket #238: CORE/E2E for Core and IMS/E2E, else the name itself."""
-    text = str(name or '')
-    return CORE_E2E_DOMAIN if text.strip().casefold() in {former.casefold() for former in CORE_E2E_FORMER_DOMAINS} else text
+def evidence_result(result, evidence, catalog):
+    """Keep automatic attribution provisional when only a symptom is known."""
+    if result.get('domain') not in ('CORE', 'E2E'):
+        return result
+    text = normalized_text(evidence)
+    cause = result.get('cause', '')
+    trace = any(term in text for term in ('e2e trace', 'end-to-end trace', 'trace required', 'e2e analysis required'))
+    localized = any(term in text for term in (
+        'volte core', 'vonr core', 'ims core', 'ims registration reject', 'mme ', 'pcrf', 'amf ', 'smf ',
+        'ims server', 'ims node', 'aaa reject', 'authentication reject', 'authentication failure',
+        'authorization failure', 'security mode reject', 'registration reject', 'attach reject', 'tau reject',
+        'tracking area update reject', 'pdu session establishment reject', 'pdu session reject',
+        'ue identity cannot be derived', 'eps bearer deactivation', 'nas reject', 'core network failure'))
+    if trace:
+        pending = 'E2E trace required'
+    elif cause == E2E_UNCLEAR or (result.get('domain') == 'CORE' and not localized):
+        pending = 'Potential E2E Issue'
+    else:
+        return result
+    if not any(item['name'] == pending for item in catalog.get('causes', [])):
+        return result
+    return dict(result, domain='E2E', category='End-to-End', cause=pending)
 
 
-def consolidate_core_e2e(catalog: dict[str, Any]) -> dict[str, Any]:
-    """A stored catalog with its domains Core and IMS/E2E merged into CORE/E2E (ticket #238): the merged domain takes the
-    place, colour and keywords of the first of them (and the keywords of the others), and their Root Categories and Root
-    Causes follow it unchanged. A catalog without them is returned as it is."""
-    formers = {former.casefold() for former in CORE_E2E_FORMER_DOMAINS}
+def split_domain(name: Any, category='', cause='') -> str:
+    """Resolve legacy identifiers by the catalog, keeping unknown combined assignments out of CORE."""
+    text = str(name or '').strip()
+    key = text.casefold()
+    if key not in LEGACY_DOMAINS | {'core', 'e2e'}:
+        return text
+    default = 'CORE' if key in ('core', 'core 2g/4g/5g', 'aaa') else 'E2E'
+    return SPLIT_DOMAINS.get(str(category).casefold()) or SPLIT_DOMAINS.get(str(cause).casefold()) or default
 
-    def former(value: Any) -> bool:
-        return str(value or '').strip().casefold() in formers
 
-    domains = [dict(item) for item in catalog.get('domains') or [] if isinstance(item, dict)]
-    if not any(former(item.get('name')) for item in domains) and not any(
-            isinstance(item, dict) and former(item.get('domain')) for plural in ('categories', 'causes') for item in catalog.get(plural) or []):
+def split_catalog(catalog):
+    """Upgrade a combined or pre-merge catalog, preserving custom entries and ordering."""
+    domains = catalog.get('domains') or []
+    if not any(item.get('name') == 'Core' or str(item.get('name')).casefold() in LEGACY_DOMAINS for item in domains):
         return catalog
-    merged = [index for index, item in enumerate(domains) if core_e2e_domain(item.get('name')) == CORE_E2E_DOMAIN]
-    result_domains = [item for index, item in enumerate(domains) if index not in merged[1:]]
-    if merged:
-        first = dict(domains[merged[0]], name=CORE_E2E_DOMAIN)
-        first['keywords'] = list(dict.fromkeys(keyword for index in merged for keyword in domains[index].get('keywords') or []))
-        result_domains[merged[0]] = first
-    result: dict[str, Any] = {**catalog, 'domains': result_domains}
-    for plural in ('categories', 'causes'):
-        result[plural] = [dict(item, domain=core_e2e_domain(item.get('domain'))) if isinstance(item, dict) else item
-                          for item in catalog.get(plural) or []]
-    return result
+    old = [item for item in domains if str(item['name']).casefold() in LEGACY_DOMAINS | {'core', 'e2e'}]
+    result = [item for item in domains if item not in old]
+    defaults = [item for item in default_root_catalog()['domains'] if item['name'] in ('CORE', 'E2E')]
+    known = {word for item in defaults for word in item['keywords']}
+    for item in old:
+        target = defaults[0 if split_domain(item['name']) == 'CORE' else 1]
+        if item['name'] in ('CORE', 'Core', 'E2E') and item.get('color'):
+            target['color'] = item['color']
+        for word in item.get('keywords') or []:
+            if word not in known:
+                target['keywords'].append(word)
+                known.add(word)
+    index = domains.index(old[0])
+    result[index:index] = defaults
+    categories = [dict(item, domain=split_domain(item.get('domain'), item['name'])) for item in catalog['categories']]
+    causes = [dict(item, domain=split_domain(item.get('domain'), item.get('category'), item['name']))
+              for item in catalog['causes']]
+    if any(item['name'] == 'End-to-End' for item in categories) and not any(
+            item['name'].casefold() == E2E_UNCLEAR.casefold() for item in causes):
+        causes.append(dict(name=E2E_UNCLEAR, category='End-to-End', domain='E2E', keywords=[]))
+    return dict(catalog, domains=result, categories=categories, causes=causes)
 
 
 _CATEGORY_DOMAINS = {name: domain for name, domain, _keywords in DEFAULT_CATEGORIES}

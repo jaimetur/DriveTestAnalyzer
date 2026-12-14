@@ -1,5 +1,8 @@
 # DT Analyzer RCA
 
+**Attribution check.** Rules in the table give candidate results. A CORE candidate without evidence locating a core fault becomes **E2E → Potential E2E Issue**. An explicit trace request gives **E2E trace required**. Only an analyst selects **End-to-End → Unclear** after investigation. See [CORE and E2E decisions](root-cause-analysis.md#core-and-e2e-decisions).
+
+
 The **DT Analyzer RCA** finds the Root Category, Root Cause and root domain of every Non-Qualified call, test and Speech sample from the data of its CDR. It works in every workspace, whatever its CDR type and also when the provider brings an RCA of its own, and comes first wherever the RCA sources are listed: the [Root Cause Sources](root-cause-analysis.md#root-cause-sources) and [Root Cause Analysis](root-cause-analysis.md#root-cause-analysis-panel) panels and filters, the RCA tab, the [recommendation](root-cause-analysis.md#root-cause-recommendation), the fields and the exports.
 
 **NQ Analysis Configuration → DT Analyzer RCA Rules** shows its rules to every user; admins and super-admins change them. What is common to every RCA source (the RCA tab of a call, Root Cause Sources, the Root Cause Analysis panel, the Root Cause Catalog and the recommendation) is in [Root Cause Analysis](root-cause-analysis.md).

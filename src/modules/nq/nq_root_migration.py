@@ -147,13 +147,13 @@ def translate_catalog(catalog: dict[str, Any]) -> dict[str, Any]:
             entry = dict(item)
             entry['category'] = translate(entry.get('category'), '')['category'] if entry.get('category') else ''
             if str(entry.get('domain') or '').casefold() in {'core epsfb', 'aaa'}:
-                entry['domain'] = nq_catalog.CORE_E2E_DOMAIN
+                entry['domain'] = nq_catalog.split_domain(entry['domain'])
             own_causes.append(entry)
     for item in own_categories:
         if str(item.get('domain') or '').casefold() in {'core epsfb', 'aaa'}:
-            item['domain'] = nq_catalog.CORE_E2E_DOMAIN
+            item['domain'] = nq_catalog.split_domain(item['domain'])
     for item in (*own_categories, *own_causes):
-        item['domain'] = nq_catalog.core_e2e_domain(item.get('domain'))
+        item['domain'] = nq_catalog.split_domain(item.get('domain'), item.get('category'), item.get('name'))
     # A domain of its own is kept while a category or cause of its own is in it (the former ones made of the analyses,
     # such as Additional Investigation, leave with them).
     used = {str(item.get('domain') or '').casefold() for item in (*own_categories, *own_causes)}

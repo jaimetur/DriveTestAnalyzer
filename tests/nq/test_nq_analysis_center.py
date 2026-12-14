@@ -435,7 +435,7 @@ def test_root_category_and_cause_are_independent_and_set_the_domain(client, tmp_
     # The category follows the cause: a cause brings its category over a chosen one, and a category alone clears a cause
     # of another category.
     other = patch(client, calls['0xB2'], {'root_category': 'Coverage', 'root_cause': 'Tunnel Issue'})
-    assert (other['root_category'], other['root_cause'], other['root_domain']) == ('Session & Mobility Management', 'Tunnel Issue', 'CORE/E2E')
+    assert (other['root_category'], other['root_cause'], other['root_domain']) == ('Session & Mobility Management', 'Tunnel Issue', 'CORE')
     other = patch(client, other, {'root_category': 'Coverage'})
     assert (other['root_category'], other['root_cause'], other['root_domain']) == ('Coverage', '', 'RF')
 
@@ -1128,14 +1128,14 @@ def test_root_cause_analysis_counts_each_source_apart_and_filters_by_it(client, 
 
     analysts, netcheck, script = stats('analysts'), stats('netcheck'), stats('script')
     assert (analysts['source'], analysts['summary']['labelled'], analysts['summary']['unclassified']) == ('analysts', 1, 2)
-    assert {item['value']: item['count'] for item in analysts['domains']} == {'CORE/E2E': 1, 'Not classified': 2}
+    assert {item['value']: item['count'] for item in analysts['domains']} == {'E2E': 1, 'Not classified': 2}
     # The RCA script counts the two calls it has results for, mapped onto the catalog.
     assert (script['summary']['labelled'], script['summary']['unclassified']) == (2, 1)
     assert {item['value']: item['count'] for item in script['domains']} == {'RF': 2, 'Not classified': 1}
     # The script values map onto the generic root categories (ticket #139).
     assert {(item['domain'], item['category']): item['count'] for item in script['categories']} == {
         ('RF', 'Coverage'): 1, ('RF', 'Interference'): 1}
-    assert [(item['domain'], item['category']) for item in analysts['categories']] == [('CORE/E2E', 'End-to-End')]
+    assert [(item['domain'], item['category']) for item in analysts['categories']] == [('E2E', 'End-to-End')]
     # NetCheck counts every call by its Failure Classification, Category and Subcategory, never by the analysts.
     assert netcheck['summary']['labelled'] == 3 and netcheck['summary']['suggested'] == 0
     assert {item['value'] for item in netcheck['domains']} >= {'RF'}
@@ -1491,13 +1491,13 @@ def test_workspaces_before_the_vendor_2_get_it_with_p1_to_p4_and_the_e2e_team(cl
                                   'fields': {'priority': '2', 'implementation_stream': 'E2E stream'}})
     # And the domain Core 2G/4G/5G, with a call in it and in the shared filters.
     with repository.connection() as connection:
-        connection.execute(f"UPDATE {nq.NQ_ROOT_CATALOG_TABLE} SET name = 'Core 2G/4G/5G' WHERE kind = 'domain' AND name = 'CORE/E2E'")
-        connection.execute(f"UPDATE {nq.NQ_ROOT_CATALOG_TABLE} SET domain = 'Core 2G/4G/5G' WHERE kind <> 'domain' AND domain = 'CORE/E2E'")
-        connection.execute(f"UPDATE {nq.NQ_CALL_TRACKING_TABLE} SET root_domain = 'Core 2G/4G/5G' WHERE root_domain = 'CORE/E2E'")
+        connection.execute(f"UPDATE {nq.NQ_ROOT_CATALOG_TABLE} SET name = 'Core 2G/4G/5G' WHERE kind = 'domain' AND name = 'CORE'")
+        connection.execute(f"UPDATE {nq.NQ_ROOT_CATALOG_TABLE} SET domain = 'Core 2G/4G/5G' WHERE kind <> 'domain' AND domain = 'CORE'")
+        connection.execute(f"UPDATE {nq.NQ_CALL_TRACKING_TABLE} SET root_domain = 'Core 2G/4G/5G' WHERE root_domain = 'CORE'")
     repository.set_workspace_state(nq.SAVED_FILTERS_STATE_KEY, json.dumps({'root_domain': ['Core 2G/4G/5G', 'RF']}))
     repository.set_workspace_state(nq.ANALYSIS_CENTER_V9_STATE_KEY, '')
     repository.set_workspace_state(nq.ANALYSIS_CENTER_V12_STATE_KEY, '')
-    # (Core, as V9 renames it, is part of CORE/E2E since ticket #238.)
+    # (Core, as V9 renames it, becomes CORE after the split.)
     repository.set_workspace_state(nq.ANALYSIS_CENTER_V57_STATE_KEY, '')
     nq.ensure_nq_tables(repository)
     upgraded = {field['key']: field for field in nq.list_fields(repository)}
@@ -1511,11 +1511,11 @@ def test_workspaces_before_the_vendor_2_get_it_with_p1_to_p4_and_the_e2e_team(cl
     teams = {team['name']: team for team in nq.list_options(repository)['teams']}
     assert 'E2E stream' not in teams and teams['E2E Team']['members'] == ['super']
     root = nq.list_root_causes(repository)
-    assert 'CORE/E2E' in [domain['name'] for domain in root['domains']]
+    assert 'CORE' in [domain['name'] for domain in root['domains']]
     assert not {'Core', 'Core 2G/4G/5G'} & {domain['name'] for domain in root['domains']}
-    assert next(item for item in root['causes'] if item['name'] == 'Tunnel Issue')['domain'] == 'CORE/E2E'
-    assert call['root_domain'] == 'CORE/E2E'
-    assert json.loads(repository.get_workspace_state(nq.SAVED_FILTERS_STATE_KEY))['root_domain'] == ['CORE/E2E', 'RF']
+    assert next(item for item in root['causes'] if item['name'] == 'Tunnel Issue')['domain'] == 'CORE'
+    assert call['root_domain'] == 'CORE'
+    assert json.loads(repository.get_workspace_state(nq.SAVED_FILTERS_STATE_KEY))['root_domain'] == ['CORE', 'RF']
 
 
 def test_root_causes_map_to_their_category_and_take_their_domain_by_hand_or_automatically(client, tmp_path):
@@ -1548,12 +1548,12 @@ def test_root_causes_map_to_their_category_and_take_their_domain_by_hand_or_auto
     updated = patch(client, calls['0xB2'], {'root_category': 'Coverage'})
     assert patch(client, updated, {'root_cause': 'Tunnel Issue'})['root_category'] == 'Configuration & Planning'
     # A category renamed or given another domain carries its causes and the domain of their calls.
-    payload['categories'] = [dict(item, name='Overlapping Procedures', domain='CORE/E2E') if item['name'] == 'Configuration & Planning' else item
+    payload['categories'] = [dict(item, name='Overlapping Procedures', domain='CORE') if item['name'] == 'Configuration & Planning' else item
                              for item in payload['categories']]
     causes = {item['name']: item for item in client.put('/api/non-qualified-calls/root-causes', json=payload).json()['causes']}
-    assert (causes['Tunnel Issue']['category'], causes['Tunnel Issue']['domain']) == ('Overlapping Procedures', 'CORE/E2E')
+    assert (causes['Tunnel Issue']['category'], causes['Tunnel Issue']['domain']) == ('Overlapping Procedures', 'CORE')
     call = client.get(f"/api/non-qualified-calls/calls/{calls['0xA1']['call_key']}").json()['call']
-    assert (call['root_category'], call['root_domain']) == ('Overlapping Procedures', 'CORE/E2E')
+    assert (call['root_category'], call['root_domain']) == ('Overlapping Procedures', 'CORE')
     # The catalog workbook and the configuration carry the category of each cause and only the domains chosen by hand.
     workbook = load_workbook(io.BytesIO(client.get('/api/non-qualified-calls/catalog/export').content))
     rows = {row[1]: row for row in workbook['Root Catalog'].iter_rows(min_row=2, values_only=True)}

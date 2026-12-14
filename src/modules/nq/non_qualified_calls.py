@@ -417,7 +417,8 @@ DTA_ERICSSON_STATE_KEY = 'nq_dta_rca_ericsson'
 DTA_ERICSSON_MAX_PENDING = 900
 # Set once the tables and columns of this version exist, so the requests check the schema without writing.
 SCHEMA_STATE_KEY = 'nq_calls_schema'
-SCHEMA_VERSION = '2026-12-09.3'
+SCHEMA_VERSION = '2026-12-14.1'
+ANALYSIS_CENTER_V60_STATE_KEY = 'nq_analysis_center_v60'
 # Set once the calls removed in a newer CDR were worked out for the calls indexed before them (ticket #211).
 REMOVED_STATE_KEY = 'nq_removed_calls'
 # Indexed call fields that the suggestion rule can read, with their labels.
@@ -840,7 +841,7 @@ def _schema_ready(task_repository: Any) -> bool:
                 ANALYSIS_CENTER_V41_STATE_KEY, ANALYSIS_CENTER_V42_STATE_KEY, ANALYSIS_CENTER_V43_STATE_KEY,
                 ANALYSIS_CENTER_V44_STATE_KEY, ANALYSIS_CENTER_V45_STATE_KEY,
                 ANALYSIS_CENTER_V46_STATE_KEY, ANALYSIS_CENTER_V47_STATE_KEY, ANALYSIS_CENTER_V48_STATE_KEY,
-                ANALYSIS_CENTER_V49_STATE_KEY, ANALYSIS_CENTER_V50_STATE_KEY)
+                ANALYSIS_CENTER_V49_STATE_KEY, ANALYSIS_CENTER_V50_STATE_KEY, ANALYSIS_CENTER_V60_STATE_KEY)
         states ={str(row[0]): str(row[1]) for row in connection.execute(
             f"SELECT key, value FROM workspace_state WHERE key IN ({', '.join('?' for _ in keys)})", keys)}
     return states.get(SCHEMA_STATE_KEY) == SCHEMA_VERSION and all(states.get(key) for key in keys[1:])
@@ -1185,8 +1186,10 @@ def ensure_nq_tables(task_repository: Any) -> None:
     if not task_repository.get_workspace_state(ANALYSIS_CENTER_V56_STATE_KEY):
         _upgrade_analysis_center_v56(task_repository)
         task_repository.set_workspace_state(ANALYSIS_CENTER_V56_STATE_KEY, '1')
-    if not task_repository.get_workspace_state(ANALYSIS_CENTER_V57_STATE_KEY):
-        _upgrade_root_catalog_v57(task_repository)
+    if (not task_repository.get_workspace_state(ANALYSIS_CENTER_V57_STATE_KEY)
+            or not task_repository.get_workspace_state(ANALYSIS_CENTER_V60_STATE_KEY)):
+        _upgrade_root_catalog_v60(task_repository)
+        task_repository.set_workspace_state(ANALYSIS_CENTER_V60_STATE_KEY, '1')
         task_repository.set_workspace_state(ANALYSIS_CENTER_V57_STATE_KEY, '1')
     if not task_repository.get_workspace_state(ANALYSIS_CENTER_V58_STATE_KEY):
         _upgrade_analysis_center_v58(task_repository)
@@ -5353,10 +5356,9 @@ def _translated_filters(filters: Any) -> Any:
     """Saved filters whose root domain, category and cause values (and their "domain||value" pairs) are the current ones."""
     if not isinstance(filters, dict):
         return filters
-    domains = {'core epsfb': nq_catalog.CORE_E2E_DOMAIN, 'aaa': nq_catalog.CORE_E2E_DOMAIN}
-
-    def domain(value: str) -> str:
-        return nq_catalog.core_e2e_domain(domains.get(value.casefold(), value))
+    def domains(values):
+        return [domain for value in values for domain in (
+            ('CORE', 'E2E') if value.casefold() in ('core/e2e', 'ims/e2e') else (nq_catalog.split_domain(value),))]
 
     def category(value: str) -> str:
         return nq_root_migration.translate(value, '')['category'] if nq_root_migration.is_former_category(value) else value
@@ -5365,7 +5367,8 @@ def _translated_filters(filters: Any) -> Any:
         if '||' not in value:
             return value
         left, right = value.split('||', 1)
-        return f"{domain(left)}||{category(right) if kind == 'category' else nq_root_migration.translate_cause(right)}"
+        target = category(right) if kind == 'category' else nq_root_migration.translate_cause(right)
+        return f'{nq_catalog.split_domain(left, target)}||{target}'
 
     result = {}
     for key, values in filters.items():
@@ -5381,7 +5384,7 @@ def _translated_filters(filters: Any) -> Any:
             continue
         texts = [value for value in values if isinstance(value, str)]
         if key == 'root_domain':
-            values = [domain(value) for value in texts]
+            values = domains(texts)
         elif key == 'root_category':
             values = [category(value) for value in texts]
         elif key == 'root_cause':
@@ -5391,7 +5394,7 @@ def _translated_filters(filters: Any) -> Any:
         elif key.endswith('_category'):
             values = [pair(value, 'category') for value in texts]
         elif key in {'effective_domain'} or key.endswith('_domain'):
-            values = [domain(value) for value in texts]
+            values = domains(texts)
         result[key] = list(dict.fromkeys(values))
     return result
 
@@ -5478,12 +5481,10 @@ def _upgrade_root_catalog_v47(task_repository: Any) -> dict[str, int]:
     return counts
 
 
-def _upgrade_root_catalog_v57(task_repository: Any) -> dict[str, int]:
-    """Once (ticket #238): the domains Core and IMS/E2E become one, CORE/E2E, with all their Root Categories and Root Causes
-    unchanged; the domain of the calls, of their DT Analyzer RCA results, the saved filters and the reviewed equivalences
-    follow. The catalog it had is kept in NQ_ROOT_MIGRATION_TABLE; the history stays as it was written."""
+def _upgrade_root_catalog_v60(task_repository: Any) -> dict[str, int]:
+    """Split legacy combined assignments by evidence without rewriting the audit history."""
     when = now_iso()
-    formers = [name.casefold() for name in nq_catalog.CORE_E2E_FORMER_DOMAINS]
+    formers = sorted(nq_catalog.LEGACY_DOMAINS | {'core'})
     marks = ', '.join('?' for _ in formers)
     counts = {'catalog': 0, 'calls': 0, 'dta_results': 0, 'states': 0}
     with task_repository.connection() as connection:
@@ -5492,17 +5493,27 @@ def _upgrade_root_catalog_v57(task_repository: Any) -> dict[str, int]:
             value_json TEXT NOT NULL DEFAULT '', saved_at TEXT NOT NULL DEFAULT '')""")
         backup: list[tuple[str, str, str, str]] = []
         stored = nq_catalog.stored_root_catalog(_read_root_catalog(connection))
-        consolidated = nq_catalog.consolidate_core_e2e(stored)
+        consolidated = nq_catalog.split_catalog(stored)
         if consolidated is not stored:
-            backup.append(('catalog', 'v57', json.dumps(stored, ensure_ascii=False), when))
+            backup.append(('catalog', 'v60', json.dumps(stored, ensure_ascii=False), when))
             _write_root_catalog(connection, nq_catalog.normalize_root_catalog(consolidated))
             counts['catalog'] = 1
-        counts['calls'] = connection.execute(
-            f'UPDATE {NQ_CALL_TRACKING_TABLE} SET root_domain = ? WHERE lower(root_domain) IN ({marks})',
-            (nq_catalog.CORE_E2E_DOMAIN, *formers)).rowcount
-        for table in (NQ_DTA_RESULTS_TABLE, NQ_DTA_LEARNED_TABLE):
-            counts['dta_results'] += connection.execute(
-                f'UPDATE {table} SET domain = ? WHERE lower(domain) IN ({marks})', (nq_catalog.CORE_E2E_DOMAIN, *formers)).rowcount
+        catalog = _read_root_catalog(connection)
+        for table, prefix, counter in ((NQ_CALL_TRACKING_TABLE, 'root_', 'calls'),
+                                       (NQ_DTA_RESULTS_TABLE, '', 'dta_results'),
+                                       (NQ_DTA_LEARNED_TABLE, '', 'dta_results')):
+            fields = [prefix + name for name in ('domain', 'category', 'cause')]
+            where = ' AND '.join(f'{field} = ?' for field in fields)
+            rows = connection.execute(f"SELECT DISTINCT {', '.join(fields)} FROM {table} "
+                                      f"WHERE lower({fields[0]}) IN ({marks})", formers).fetchall()
+            for row in rows:
+                old, category, cause = tuple(row)
+                domain = domain_of(catalog, category, cause) or nq_catalog.split_domain(old, category, cause)
+                if old == domain:
+                    continue
+                backup.append(('domain', table, json.dumps([old, category, cause, domain]), when))
+                counts[counter] += connection.execute(
+                    f'UPDATE {table} SET {fields[0]} = ? WHERE {where}', (domain, old, category, cause)).rowcount
         filter_keys = [str(row[0]) for row in connection.execute(
             'SELECT key FROM workspace_state WHERE key = ? OR key LIKE ?', (SAVED_FILTERS_STATE_KEY, f'{SAVED_FILTERS_STATE_KEY}:%'))]
         for key, translate in (*((key, _translated_filters) for key in filter_keys),
@@ -5524,21 +5535,21 @@ def _upgrade_root_catalog_v57(task_repository: Any) -> dict[str, int]:
     _key_filters_cache.clear()
     if any(counts.values()) and hasattr(task_repository, 'try_add_log'):
         task_repository.try_add_log('system', 'nq_root_catalog_migrated', json.dumps({
-            'message': 'Root cause domains Core and IMS/E2E merged into CORE/E2E (ticket #238).',
+            'message': 'Root cause domains split into CORE and E2E (ticket #252).',
             'catalog_replaced': bool(counts['catalog']), 'calls_moved': counts['calls'], 'dta_results_moved': counts['dta_results'],
             'saved_filters_and_equivalences_changed': counts['states'], 'backup_table': NQ_ROOT_MIGRATION_TABLE}, ensure_ascii=False))
     return counts
 
 
 def _core_e2e_equivalences(equivalences: Any) -> Any:
-    """Reviewed equivalences whose domains Core and IMS/E2E are CORE/E2E (ticket #238)."""
+    """Resolve the domain of each reviewed equivalence by its target."""
     if not isinstance(equivalences, dict):
         return equivalences
     result = json.loads(json.dumps(equivalences))
     for values in result.values():
         for item in (values.values() if isinstance(values, dict) else []):
             if isinstance(item, dict) and isinstance(item.get('domain'), str):
-                item['domain'] = nq_catalog.core_e2e_domain(item['domain'])
+                item['domain'] = nq_catalog.split_domain(item['domain'], item.get('to'))
     return result
 
 
@@ -6236,7 +6247,7 @@ def _refresh_dta_learning(task_repository: Any) -> int:
         patterns: dict[tuple[str, str, str], dict[tuple[str, str], set[str]]] = {}
         for row in rows:
             key = str(row['sample_key'] or row['call_key'])
-            if key in decisions:
+            if key in decisions and decisions[key][1] not in (*nq_catalog.PENDING_E2E, nq_catalog.E2E_UNCLEAR):
                 patterns.setdefault(nq_dta_rca.learning_pattern(str(row['rule_key']), row), {}).setdefault(decisions[key], set()).add(key)
         for row in rows:
             choices = patterns.get(nq_dta_rca.learning_pattern(str(row['rule_key']), row))
@@ -6559,6 +6570,9 @@ def _mapped_filters(task_repository: Any, filters: dict[str, Any]) -> dict[str, 
     """The Operator and Vendor values of a selection as the Operator and Vendor Maps show them, so a source spelling
     saved before (for example Vodafone SM) selects its mapped label (VF SM), and the NetCheck RCA ones as they are
     shown (RF_Problems selects RF Problems), and the CDR Version states of before as they are called now."""
+    if any(isinstance(values, list) and any(str(value).split('||')[0].casefold() in nq_catalog.LEGACY_DOMAINS
+                                            for value in values) for values in filters.values()):
+        filters = _translated_filters(filters)
     if any(value in LEGACY_VERSION_STATES for value in _strings(filters.get('version'))):
         filters = {**filters, 'version': _version_values(filters.get('version'))}
     if any(_strings(filters.get(field)) for field in (*MAPPED_FIELDS, 'vendor_operator')):
@@ -8793,6 +8807,8 @@ def learned_decisions(connection: Any) -> dict[tuple[str, str, str], dict[tuple[
     """).fetchall()
     for row in rows:
         choice = (str(row['root_category'] or ''), str(row['root_cause'] or ''))
+        if choice[1] in (*nq_catalog.PENDING_E2E, nq_catalog.E2E_UNCLEAR):
+            continue
         try:
             rca = json.loads(row['rca_json'] or '{}')
         except (TypeError, ValueError):
@@ -9337,7 +9353,7 @@ def builtin_equivalences() -> dict[str, dict[str, dict[str, str]]]:
     rules: dict[str, dict[str, dict[str, str]]] = {}
     for target, value, to, domain in nq_analyses_rules.ANALYSES_RULES:
         rules.setdefault(target, {})[value.casefold()] = {'value': value, 'to': to, 'domain': domain}
-    return _normalize_equivalences(_translated_equivalences(rules))
+    return _normalize_equivalences(_core_e2e_equivalences(_translated_equivalences(rules)))
 
 
 # The former root category each built-in equivalence of the previous tool named, by workbook value: the technology and
@@ -11090,7 +11106,21 @@ def export_configuration_document(task_repository: Any) -> bytes:
 def upgrade_legacy_document(document: Any) -> Any:
     """A tracking or configuration document of an earlier version as this version writes it (see _upgrade_assignee,
     _upgrade_reviewer and _upgrade_root_catalog). Other documents are given back as they are."""
-    return _upgrade_root_catalog(_upgrade_reviewer(_upgrade_assignee(document)))
+    document = _upgrade_root_catalog(_upgrade_reviewer(_upgrade_assignee(document)))
+    if not isinstance(document, dict):
+        return document
+    document = dict(document)
+    for key in ('root_causes', 'root'):
+        root = document.get(key)
+        if isinstance(root, dict) and all(isinstance(root.get(k), list) for k in ('domains', 'categories', 'causes')):
+            document[key] = nq_catalog.split_catalog(root)
+    if isinstance(document.get('tracking'), list):
+        document['tracking'] = [
+            dict(row, root_domain=nq_catalog.split_domain(row['root_domain'], row.get('root_category'), row.get('root_cause')))
+            if isinstance(row, dict) and row.get('root_domain') else row for row in document['tracking']]
+    if 'analyses_equivalences' in document:
+        document['analyses_equivalences'] = _core_e2e_equivalences(document['analyses_equivalences'])
+    return document
 
 
 def _upgrade_root_catalog(document: Any) -> Any:
@@ -11326,8 +11356,8 @@ def _incoming_root_catalog(document: dict[str, Any]) -> dict[str, list[dict[str,
     for plural in ('categories', 'causes'):
         catalog[plural] += [item for item in root.get(plural) or [] if isinstance(item, dict) and item.get('name')]
     # The domains chosen by hand travel, not those the categories or keywords give.
-    # A catalog of a version before ticket #238 comes in with Core and IMS/E2E merged into CORE/E2E.
-    stored = nq_catalog.consolidate_core_e2e(nq_catalog.stored_root_catalog(catalog))
+    # Resolve combined domains before merging an incoming catalog.
+    stored = nq_catalog.split_catalog(nq_catalog.stored_root_catalog(catalog))
     return {'domains': stored['domains'], 'categories': stored['categories'], 'causes': stored['causes']}
 
 
@@ -12336,7 +12366,7 @@ def install_non_qualified_calls_routes(core: Any) -> None:
         settings = config.get('options') if isinstance(config.get('options'), dict) else {}
         filters = {key: [str(value) for value in values] for key, values in (settings.get('filters') or {}).items()
                    if isinstance(values, list) and values}
-        filters = resolve_report_campaigns(repository, filters)
+        filters = resolve_report_campaigns(repository, _translated_filters(filters))
         if str(settings.get('open_only') or '') == '1':
             filters['open_only'] = True
         granularity = str(settings.get('granularity') or 'week')
