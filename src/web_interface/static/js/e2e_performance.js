@@ -883,7 +883,7 @@
   const shortcuts = new Map();
   function configureShortcuts(options) {
     const types = options.Type_of_Test || [];
-    const families = {streaming:/video[ _-]*streaming/i, browsing:/brows(?:er|ing)/i, interactivity:/interactivity/i};
+    const families = {ping:/(?:^|[^a-z])ping(?:$|[^a-z])|^icmp(?:ping)?$/i, streaming:/video[ _-]*streaming/i, browsing:/brows(?:er|ing)/i, interactivity:/interactivity/i};
     for (const button of document.querySelectorAll('#ep-form [data-test-family]')) {
       const key = button.dataset.testFamily;
       const pattern = families[key];
