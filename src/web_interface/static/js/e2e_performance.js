@@ -521,7 +521,6 @@
   function choose(view, saved = null) {
     if (busy) return;
     $('view').value = view;
-    if (!$('controls').hidden) $('toggle').click();
     $('pair').value = saved ? (saved.by_operator ? 'pair' : 'single') : (view === 'Campaign Comparison' ? 'pair' : 'single');
     $('split').value = saved?.split || ({'Campaign Comparison':'Campaign','Core Network':'TMA_PCG_ME'})[view] || 'Operator';
     for (const key of ['split','pair']) $(key).dispatchEvent(new Event('change'));
@@ -892,7 +891,6 @@
   $('form').onsubmit = e => {
     e.preventDefault();
     if (busy) return;
-    if (!$('controls').hidden) $('toggle').click();
     refresh(selection());
   };
   $('form').onchange = () => {
