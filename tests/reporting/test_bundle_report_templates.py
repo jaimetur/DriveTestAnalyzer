@@ -1729,7 +1729,7 @@ def test_quarterly_bundle_generates_each_main_city_and_http_test(client, tmp_pat
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline and repository.get_dataset(1)['status'] != 'ready':
         time.sleep(.05)
-    before = repository.get_workspace_state(starter_content.DESIGNS_STATE_KEY)
+    before = core.design_reporting.list_designs(repository)
     result = bundle_report_templates.build_report(core, repository, core.SessionUser(username='super', role='super-admin'),
                                                    report['definition'], 'powerpoint', tmp_path)
     assert not result.warnings
@@ -1740,4 +1740,27 @@ def test_quarterly_bundle_generates_each_main_city_and_http_test(client, tmp_pat
             assert any(test in title and city in title for title in titles), titles
     assert not any('Bristol' in title or 'TCP by' in title for title in titles)
     assert sum('· RAT ·' in title for title in titles) == 6
-    assert repository.get_workspace_state(starter_content.DESIGNS_STATE_KEY) == before
+    assert core.design_reporting.list_designs(repository) == before
+
+
+def test_quarterly_profiles_split_modes_and_keep_category_strokes():
+    import pandas as pd
+    from src.modules.ppt_designer.quarterly_pages import paginate, distinguish_categories
+    from src.modules.cdr_analysis.cdr_reporting import parse_catalog_csv, catalog_chart_payload
+
+    entries = parse_catalog_csv((TEMPLATE.parents[1] / 'ppt-templates/NetCheck E2E Quarterly.csv').read_bytes())
+    frame = pd.DataFrame([dict(Operator=op, RAT=rat, Vendor='Ericsson', Mean_Data_Rate=rate,
+                               Test_Name='FDFS HTTP DL ST', Test_Result='Completed', NR_Mode='NSA')
+                          for op in ('A', 'B') for rat in ('LTE', 'EN-DC') for rate in range(1, 5)])
+    frames = {'NSA': frame}
+    old = paginate(entries, frames, 'qbm2')
+    new = paginate(entries, frames, 'qbm3')
+    assert any(row.columns_split == 'Vendor' for row in old)
+    assert not any(row.columns_split == 'RAT' for row in old)
+    assert not any(row.columns_split == 'Vendor' for row in new)
+    rate, = [row for row in new if row.columns_split == 'RAT' and row.kpi == 'Mean_Data_Rate']
+    model = catalog_chart_payload(frame, rate)
+    distinguish_categories(model, rate)
+    assert len(model['series']) == 4
+    assert len({tuple(s['dash']) for s in model['series']}) == 2
+    assert len({tuple(s['dash']) for s in model['legend']['items']}) == 2

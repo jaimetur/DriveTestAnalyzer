@@ -82,7 +82,7 @@ Choose the profile under PPT Designer in the Modules step.
 - **QBM2** uses NSA, vendor, MOCN and gateway comparisons. With the default campaign preset it takes the latest two campaigns.
 - **QBM3** compares NSA and SA, radio technology and PCG. As in Combined, the default is three NSA campaigns and the latest SA campaign.
 
-Choose explicit campaigns for a historical benchmark. The campaign charts use the selected history. Other charts use the most recent selected campaign per mode with matching tests. Radio and gateway pages identify the mode and categories. Chapters depend on recorded measurements. ETNA requires matched TCP data. Review sample exclusions, automatic comments and any skipped cities before distribution. The report starts without a schedule. Use **Use saved Design** to return to the ordinary slide selection.
+Choose explicit campaigns for a historical benchmark. The campaign charts use the selected history. Other charts use the most recent selected campaign per mode with matching tests. Radio and gateway pages identify the mode and categories. A page groups up to four categories with different line styles, aiming for at most eight series while keeping a category together. Chapters depend on recorded measurements. ETNA requires matched TCP data. Review sample exclusions, automatic comments and any skipped cities before distribution. The report starts without a schedule. Use **Use saved Design** to return to the ordinary slide selection.
 
 ## Areas
 

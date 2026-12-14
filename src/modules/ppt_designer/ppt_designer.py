@@ -8009,6 +8009,9 @@ def install_design_routes(core):
                 payload = catalog_chart_payload(
                     frame, entry, multivendor=snapshot.multivendor, prefiltered=True,
                 )
+                if snapshot.definition.slide_overrides.get('quarterly_profile'):
+                    from src.modules.ppt_designer.quarterly_pages import distinguish_categories
+                    distinguish_categories(payload, entry)
                 # The format the Designer gave the chart (series colours, legend, labels, axes): the renderer applies
                 # it, in the viewer and in the PPT alike.
                 style = design_slides.row_format(entry).get('style')
@@ -8031,6 +8034,8 @@ def install_design_routes(core):
     def canvas_model_key(snapshot, entry, operator_mapping_key: str | None = None) -> str:
         """The key of the Canvas model of one chart entry (see canvas_models)."""
         entry_key = sha256(repr(entry).encode()).hexdigest()
+        if snapshot.definition.slide_overrides.get('quarterly_profile'):
+            entry_key += '-quarterly-v2'
         if operator_mapping_key is None:
             task_repository = Repository(Path(snapshot.workspace), core.repository.global_db_path)
             operator_mapping_key = sha256(json.dumps(
@@ -9095,6 +9100,8 @@ def install_design_routes(core):
     def chart(token: str, index: int, user=Depends(design_user)):
         snapshot, entry, _ = snapshot_chart(token, index, user, include_frame=False)
         entry_key = sha256(repr(entry).encode()).hexdigest()
+        if snapshot.definition.slide_overrides.get('quarterly_profile'):
+            entry_key += '-quarterly-v2'
         task_repository = Repository(Path(snapshot.workspace), core.repository.global_db_path)
         operator_mapping_key = sha256(json.dumps(
             task_repository.chart_mapping_settings(), sort_keys=True,

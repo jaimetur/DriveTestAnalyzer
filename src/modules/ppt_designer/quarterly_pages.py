@@ -16,12 +16,13 @@ def breakdown(entry):
     return ''
 
 
-def batches(groups):
-    """Keep each category together and reserve at most six legend keys per page."""
+def batches(groups, compact=False):
+    """The bundle can combine categories because it marks them with distinct line styles."""
     page, seen = [], set()
     for value, operators in sorted(groups.items(), key=lambda pair: (-len(pair[1]), pair[0])):
-        # Two categories of the same operator would have identical line colours.
-        if page and (seen.intersection(operators) or len(seen | operators) > 6 or any(c in value for c in ',()')):
+        full = (len(page) >= 4 or sum(len(groups[k]) for k in page) + len(operators) > 8) if compact else (
+            bool(seen.intersection(operators)) or len(seen | operators) > 6)
+        if page and (full or any(c in value for c in ',()')):
             yield page
             page, seen = [], set()
         page.append(value)
@@ -105,7 +106,7 @@ def paginate(entries, frames, profile=None):
                 counts = block.groupby(values, observed=True).Operator.agg(set).to_dict()
                 if '!= (blank)' in first.filters:
                     counts.pop('(blank)', None)
-                for batch in batches(counts):
+                for batch in batches(counts, compact=bool(profile)):
                     pages.append((mode, batch))
         if not pages:
             if profile and field:
@@ -128,3 +129,25 @@ def paginate(entries, frames, profile=None):
                                       columns_split=field, legend=f'Operator, {field}'))
         offset += len(pages) - 1
     return result
+
+
+def distinguish_categories(payload, entry):
+    """Use the same category stroke across KPIs, including when a KPI lacks a series."""
+    from src.modules.cdr_analysis.cdr_reporting import CDF_COMPARISON_LINE_DASHES
+    field = breakdown(entry)
+    if not field:
+        return
+    categories = next((c.values for c in reversed(parse_catalog_filters(entry.filters))
+                       if c.column == field and c.operator == 'IN'), ())
+    if len(categories) < 2:
+        return
+    styles = dict(zip(categories, CDF_COMPARISON_LINE_DASHES))
+    by_label = {}
+    for series in payload.get('series', []):
+        key = series.get('key') or []
+        if key and key[-1] in styles:
+            series['dash'] = list(styles[key[-1]])
+            by_label[series['legend_name']] = series['dash']
+    for item in payload.get('legend', {}).get('items', []):
+        if item.get('label') in by_label:
+            item['dash'] = by_label[item['label']]
