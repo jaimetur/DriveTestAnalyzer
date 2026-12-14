@@ -11,23 +11,47 @@
       <p class="query-builder-sources-title">Source Datasets <span class="form-label-hint">Select one or more ready CDRs of each type</span></p>
       {# The chosen CDRs: the panels below check its options. #}
       <select data-sql-datasets data-native-multiselect multiple hidden aria-hidden="true" tabindex="-1">{% for dataset in datasets %}<option value="{{ dataset.id }}">{{ dataset.kind | upper }} · {{ dataset.name }}</option>{% endfor %}</select>
+      <div class="qb-source-filters">
+        {% for key, title, labels in [('family','Campaign type',['All campaigns','Standard','Flex']), ('stage','CDR stage',['All stages','Final','Weekly','Daily'])] %}
+        <div role="group" aria-label="{{ title }}">
+          {% for label in labels %}
+          <button type="button" data-qb-filter="{{ key }}" value="{{ '' if loop.first else label|lower }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ label }}</button>
+          {% endfor %}
+        </div>
+        {% endfor %}
+        <select data-qb-nr aria-label="NR Mode"><option value="">All NR modes</option><option>SA</option><option>NSA</option></select>
+      </div>
       <div class="query-builder-dataset-groups" data-sql-dataset-panels>
         {% for kind, kind_label in [('data', 'Data'), ('voice', 'Voice'), ('speech', 'Speech')] %}
-        {% set kind_datasets = datasets | selectattr('kind', 'equalto', kind) | list %}
         <section class="query-builder-dataset-group" data-sql-dataset-group="{{ kind }}">
-          <div class="query-builder-dataset-head"><strong>{{ kind_label }}</strong><span data-sql-kind-count="{{ kind }}">{{ kind_datasets | length }} available</span>{% if kind_datasets %}<button type="button" class="query-builder-dataset-toggle" data-sql-select-kind="{{ kind }}">Select All</button>{% endif %}</div>
+          <div class="query-builder-dataset-head"><strong>{{ kind_label }}</strong><span data-sql-kind-count="{{ kind }}"></span>
+            <button type="button" class="query-builder-dataset-toggle" data-sql-select-kind="{{ kind }}">Select filtered</button>
+          </div>
           <div class="query-builder-dataset-list">
-            {% for dataset in kind_datasets %}
-            <label class="query-builder-dataset-option" data-cdr-stage="{{ dataset.cdr_stage }}">
-              <input type="checkbox" value="{{ dataset.id }}" data-sql-dataset-check data-kind="{{ kind }}">
-              <span class="query-builder-dataset-copy"><strong title="{{ dataset.name }}">{{ dataset.name }}</strong><small>{% if dataset.cdr_stage in ('weekly', 'daily') %}<span class="cdr-stage-badge" data-cdr-stage="{{ dataset.cdr_stage }}">{{ dataset.cdr_stage | title }}</span> {% endif %}{{ kind_label }}{% for campaign in dataset.campaigns %} · {{ campaign | campaign_label }}{% endfor %}{% if dataset.nr_mode %} · {{ dataset.nr_mode }}{% endif %}</small></span>
-            </label>
-            {% else %}
-            <p class="form-note">No ready {{ kind_label }} CDRs.</p>
+            {% for family in ['standard','flex'] %}
+            {% for stage in ['final','weekly','daily'] %}
+            {% set items = source_groups.get((kind, family, stage), []) %}
+            {% if items %}
+            <details data-family="{{ family }}" data-stage="{{ stage }}"{% if family == 'standard' and stage == 'final' %} open{% endif %}>
+              <summary>{{ family|title }} · <span class="cdr-stage-badge" data-cdr-stage="{{ stage }}">{{ stage|title }}</span><small></small></summary>
+              {% for item in items %}
+              <label class="query-builder-dataset-option" title="{{ item.name }}">
+                <input type="checkbox" value="{{ item.id }}" data-sql-dataset-check data-kind="{{ kind }}" data-nr="{{ item.nr_mode }}" aria-label="{{ item.name }}">
+                <span class="query-builder-dataset-copy"><strong>{{ item.title }}</strong><small>{{ item.period }}</small></span>
+                {% if item.nr_mode %}<span class="qb-nr">{{ item.nr_mode }}</span>{% endif %}
+              </label>
+              {% endfor %}
+            </details>
+            {% endif %}
             {% endfor %}
+            {% endfor %}
+            <p class="form-note" data-qb-empty>{% if datasets|selectattr('kind','equalto',kind)|list %}No matching {{ kind_label }} CDRs.{% else %}No ready {{ kind_label }} CDRs.{% endif %}</p>
           </div>
         </section>
         {% endfor %}
+      </div>
+      <div class="qb-source-footer"><strong data-qb-count role="status"></strong>
+        <button type="button" data-qb-clear>Clear selection</button>
       </div>
     </div>
     <p class="form-note">The query can use <code>selected_data</code>, <code>selected_voice</code> and <code>selected_speech</code>. Each view adds <code>source_dataset_id</code>, <code>source_dataset_name</code> and <code>source_row_id</code>; all source CDR columns remain available.</p>
@@ -93,27 +117,64 @@
   const datasetColumns = {{ datasets | tojson }};
   // The CDR panels check the options of the sources list, and follow it when a saved query or Clear Query changes it.
   const datasetChecks = [...document.querySelectorAll('[data-sql-dataset-check]')];
+  const sourceFilters = {family:'', stage:''};
+  const nrFilter = document.querySelector('[data-qb-nr]');
+  const sourceControls = document.querySelectorAll('[data-qb-filter]');
+  const logSources = (action, kind = '', section = '') => {
+    const selected = [...sources.selectedOptions].map(item => Number(item.value));
+    fetch('/api/query-builder/source-selection', {method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({action, ...sourceFilters, nr:nrFilter.value, kind, section, selected})}).catch(() => {});
+  };
+  document.querySelectorAll('details[data-family]').forEach(section => {
+    section.querySelector('summary').addEventListener('click', () => logSources(section.open ? 'collapse' : 'expand',
+      section.closest('[data-sql-dataset-group]').dataset.sqlDatasetGroup, section.dataset.family + '-' + section.dataset.stage));
+  });
+  const filteredBoxes = kind => datasetChecks.filter(box => box.dataset.kind === kind && !box.closest('label').hidden);
   const syncDatasetPanels = () => {
     const chosen = new Set([...sources.selectedOptions].map(option => option.value));
-    datasetChecks.forEach(box => { box.checked = chosen.has(box.value); });
+    let hidden = 0;
     document.querySelectorAll('[data-sql-dataset-group]').forEach(group => {
-      const kind = group.dataset.sqlDatasetGroup;
-      const boxes = datasetChecks.filter(box => box.dataset.kind === kind);
+      group.querySelectorAll('details[data-family]').forEach(section => {
+        const match = Object.entries(sourceFilters).every(([key, value]) => !value || section.dataset[key] === value);
+        let visible = 0, selected = 0;
+        section.querySelectorAll('[data-sql-dataset-check]').forEach(box => {
+          box.checked = chosen.has(box.value);
+          const show = match && (!nrFilter.value || nrFilter.value === box.dataset.nr);
+          box.closest('label').hidden = !show;
+          if (show) { visible++; if (box.checked) selected++; }
+          else if (box.checked) hidden++;
+        });
+        section.hidden = !visible;
+        section.querySelector('summary small').textContent = selected + ' / ' + visible;
+      });
+      const boxes = filteredBoxes(group.dataset.sqlDatasetGroup);
       const checked = boxes.filter(box => box.checked).length;
-      const count = group.querySelector('[data-sql-kind-count]');
-      if (count) count.textContent = `${boxes.length} available${checked ? ` · ${checked} selected` : ''}`;
+      group.querySelector('[data-sql-kind-count]').textContent = checked + ' / ' + boxes.length;
+      group.querySelector('[data-qb-empty]').hidden = Boolean(boxes.length);
       const toggle = group.querySelector('[data-sql-select-kind]');
-      if (toggle) toggle.textContent = boxes.length && checked === boxes.length ? 'Select None' : 'Select All';
+      toggle.disabled = !boxes.length;
+      toggle.textContent = boxes.length && checked === boxes.length ? 'Clear filtered' : 'Select filtered';
     });
+    document.querySelector('[data-qb-count]').textContent = chosen.size + ' selected · ' + hidden + ' hidden by filters';
+    document.querySelector('[data-qb-clear]').disabled = !chosen.size;
   };
+  sourceControls.forEach(button => button.addEventListener('click', () => {
+    sourceFilters[button.dataset.qbFilter] = button.value;
+    sourceControls.forEach(item => item.setAttribute('aria-pressed', String(sourceFilters[item.dataset.qbFilter] === item.value)));
+    syncDatasetPanels();
+    logSources('filter');
+  }));
+  nrFilter.addEventListener('change', () => { syncDatasetPanels(); logSources('filter'); });
+  document.querySelector('[data-qb-clear]').addEventListener('click', () => chooseDatasets(datasetChecks, false));
   const chooseDatasets = (boxes, checked) => {
     const values = new Set(boxes.map(box => box.value));
     [...sources.options].forEach(option => { if (values.has(option.value)) option.selected = checked; });
     sources.dispatchEvent(new Event('change', {bubbles: true}));
+    logSources(checked ? 'select' : 'clear', boxes === datasetChecks ? 'all' : boxes[0]?.dataset.kind);
   };
   datasetChecks.forEach(box => box.addEventListener('change', () => chooseDatasets([box], box.checked)));
   document.querySelectorAll('[data-sql-select-kind]').forEach(button => button.addEventListener('click', () => {
-    const boxes = datasetChecks.filter(box => box.dataset.kind === button.dataset.sqlSelectKind);
+    const boxes = filteredBoxes(button.dataset.sqlSelectKind);
     chooseDatasets(boxes, !boxes.every(box => box.checked));
   }));
   sources.addEventListener('change', syncDatasetPanels);

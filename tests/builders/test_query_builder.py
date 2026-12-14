@@ -286,3 +286,22 @@ def test_cancelled_csv_is_never_published(tmp_path):
                          'SELECT * FROM selected_data', [], 5, lambda state, details: events.append(state))
     assert events == ['cancelled']
     assert not (tmp_path / 'results.csv').exists()
+
+
+def test_source_groups_only_standard_final_opens(client, monkeypatch):
+    import src.DriveTestAnalyzer as core
+
+    client.post('/login', data={'username': 'admin', 'password': 'admin123'})
+    rows = [dict(id=i, file_name=f'file-{i}.csv', status='ready', dataset_kind='voice',
+                 campaign='2026-Q4-Flex' if i > 3 else '2026-Q4', nr_mode='SA',
+                 cdr_stage=('final', 'weekly', 'daily')[(i - 1) % 3]) for i in range(1, 7)]
+    monkeypatch.setattr(core.repository, 'list_datasets', lambda: rows)
+    monkeypatch.setattr(core.repository, 'cdr_catalogues_by_dataset', lambda ids: {})
+    monkeypatch.setattr(core.repository, 'list_dataset_row_columns', lambda dataset_id: ['Operator'])
+    monkeypatch.setattr(core, 'combined_inclusion', lambda repo: {})
+    page = client.get('/query-builder').text
+    for family in ('standard', 'flex'):
+        for stage in ('final', 'weekly', 'daily'):
+            suffix = ' open' if (family, stage) == ('standard', 'final') else ''
+            assert f'<details data-family="{family}" data-stage="{stage}"{suffix}>' in page
+    assert client.post('/api/query-builder/source-selection', json={'action': 'filter', 'selected': [1]}).status_code == 204

@@ -28,7 +28,10 @@ guide:query-builder.md
 ## Assistance Mode
 
 1. Open **Query Builder** with a workspace active.
-2. Select one or more ready source datasets in the **Data**, **Voice** and **Speech** panels (each with its count, **Select All / None**, and the campaigns and NR Mode of every CDR; Weekly and Daily CDRs are highlighted) and one or more **CDR types to use** represented by those sources. At least one CDR type stays selected: clearing the last one restores it and the assistant explains why.
+2. Select one or more ready source datasets in the **Data**, **Voice** and **Speech** panels (grouped by Standard or Flex and by Final, Weekly or Daily) and one or more **CDR types to use** represented by those sources. At least one CDR type stays selected: clearing the last one restores it and the assistant explains why.
+   - Only **Standard · Final** opens initially. Expand a group to see campaigns, call dates and NR modes. Hover over a row for the full filename.
+   - Campaign type, stage and NR mode filter all three panels together. Filtering or folding a group keeps its selections. The footer counts all selected CDRs and those hidden by filters.
+   - **Select filtered** and **Clear filtered** affect matching CDRs in that column, including folded groups. **Clear selection** clears all three columns, including hidden CDRs.
 3. Choose the fields. By default **Show all fields** is off and `source_dataset_name` and `cdr_type` are preselected; enable it to include every available column.
 4. Add filter conditions: a column, a comparison (**Is**, **Is not**, **Contains**, **Starts with**, **Greater than (number)**, **Less than (number)**, **Is empty** or **Is not empty**) and a value. For `source_dataset_name` with **Is** or **Is not**, choose a name among the selected source datasets that match the selected CDR types; other comparisons take a text value. Choose **AND** or **OR** for each condition after the first: mixed connectors are evaluated from top to bottom and grouped with parentheses.
 5. Choose the sort order and the maximum rows (1 to 100,000, 100 by default), or **All rows** to omit the SQL `LIMIT`.

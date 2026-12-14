@@ -23082,6 +23082,25 @@ def query_builder(request: Request, user: SessionUser = Depends(current_user)) -
         }
         for row in ready
     ]
+    add_combined_inclusion(ready)
+    source_groups = {}
+    for item, row in zip(datasets, ready):
+        campaigns = item['campaigns']
+        campaign = dataset_campaign(item['kind'], row.get('campaign'), item['name']) or campaign_of_rows(campaigns)
+        family = 'flex' if is_flex_cdr(campaigns, campaign) else 'standard'
+        title = campaign or ', '.join(str(compact_campaign_value(value) or value) for value in campaigns)
+        first, last = row['cdr_first_date'], row['cdr_last_date']
+        period = ' – '.join(dict.fromkeys(day for day in (first, last) if day))
+        if item['cdr_stage'] == 'weekly' and last:
+            try:
+                period = datetime.fromisoformat(last).strftime('W%V · ') + period
+            except ValueError:
+                pass
+        key = (item['kind'], family, item['cdr_stage'])
+        source_groups.setdefault(key, []).append(dict(item, title=title or item['name'],
+                                                       period=period or (item['name'] if title else ''), last=last))
+    for group in source_groups.values():
+        group.sort(key=lambda item: (item['last'], item['title']), reverse=True)
     dataset_names_by_id = {item['id']: item['name'] for item in datasets}
     saved = []
     for row in repository.list_query_builder_queries():
@@ -23094,8 +23113,22 @@ def query_builder(request: Request, user: SessionUser = Depends(current_user)) -
             'dataset_names': [dataset_names_by_id.get(dataset_id, f'Dataset {dataset_id}') for dataset_id in ids],
         })
     return render_template(request, 'query_builder.html', {
-        'user': user, 'datasets': datasets, 'saved_queries': saved,
+        'user': user, 'datasets': datasets, 'saved_queries': saved, 'source_groups': source_groups,
     })
+
+
+@app.post('/api/query-builder/source-selection')
+async def log_query_sources(request: Request, user: SessionUser = Depends(current_user)) -> Response:
+    payload = await json_object(request)
+    action = payload.get('action')
+    if action not in ('filter', 'select', 'clear', 'expand', 'collapse'):
+        raise HTTPException(400, 'Unknown source selection action.')
+    details = {key: str(payload.get(key) or '')[:24] for key in ('action', 'family', 'stage', 'nr', 'kind', 'section')}
+    ids = payload.get('selected')
+    if not isinstance(ids, list) or not all(type(value) is int for value in ids):
+        raise HTTPException(400, 'Invalid source selection.')
+    repository.try_add_log(user.username, 'query_builder_source_selection', json.dumps(dict(details, dataset_ids=ids)))
+    return Response(status_code=204)
 
 
 def _query_builder_payload(payload: Any) -> tuple[list[dict[str, Any]], str]:
