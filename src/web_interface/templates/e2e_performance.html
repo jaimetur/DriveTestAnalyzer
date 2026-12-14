@@ -89,11 +89,24 @@
   <form method="dialog"><button aria-label="Close">×</button></form>
   <p class="eyebrow">E2E Analysis</p><h2>Export PowerPoint</h2>
   <p id="ep-scope"></p>
-  <label>Content<select id="ep-report">{% for report in performance.reports %}<option>{{ report }}</option>{% endfor %}</select></label>
+  <label>Content<select id="ep-report">{% for report in performance.reports %}<option value="{{ report }}">{{ 'Selected dashboards' if loop.first else report }}</option>{% endfor %}</select></label>
+  <fieldset id="ep-dashboards">
+    <legend>Dashboards</legend>
+    <div class="ep-actions"><button type="button" id="ep-only">Current only</button><button type="button" id="ep-all">Select all</button></div>
+    <div>{% for view in performance.views if view != 'Test Explorer' %}
+      <label><input type="checkbox" value="{{ view }}">{{ view }}</label>
+    {% endfor %}</div>
+  </fieldset>
   <p id="ep-description"></p>
   <label>Report title<input id="ep-name" maxlength="120" placeholder="Automatic name"></label>
   <div id="ep-preview" aria-live="polite"></div>
-  <p>This downloads a PPTX without adding a design to PPT Designer.</p>
+  <p>One PPTX, no saved design. For recurring city reports, open
+    <a target="_blank" rel="noopener" href="/ppt-designer?e2e_quarterly=1">NetCheck E2E Quarterly</a>.</p>
+  <details><summary>QBM2 and QBM3 settings</summary>
+    <p>QBM2 · Use NSA, two campaigns, vendor and optional PGW and MOCN slides.</p>
+    <p>QBM3 · Use three NSA campaigns and the current SA campaign, RAT and PCG slides. Enable TCP and gap slides only with ETNA data.</p>
+    <p>Repeat by city in Reporting. Check qualification and route exclusions before generating.</p>
+  </details>
   <div class="ep-actions"><button id="ep-export">Export PPTX</button></div>
   <div id="ep-saved" role="status"></div>
 </dialog>

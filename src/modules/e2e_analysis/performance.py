@@ -140,6 +140,7 @@ class Selection(BaseModel):
     page: int = Field(0, ge=0)
     search: str = Field('', max_length=150)
     charts: list[int] | None = None
+    dashboards: list[str] | None = Field(None, max_length=7)
     report: str = CURRENT
     fingerprint: str = ''
     series: str = Field('', max_length=1024)
@@ -367,7 +368,14 @@ def csv_response(data):
                     headers={'Content-Disposition': 'attachment; filename="E2E-tests.csv"'})
 
 
-def design(data, s, coverage):
+def core_split(data):
+    for field in ('TMA_PCG_ME', 'TMA_SMF_PGW_IP', 'TMA_SMF_Node', 'TMA_AMF_Node'):
+        if available(data[field]).any() and data[field].nunique() <= 60:
+            return field
+    return 'Operator'
+
+
+def design(data, s, coverage, sections=None):
     """Expand the selected tests and cities into ordinary editable Designer slides."""
     from src.modules.cdr_analysis.cdr_reporting import CatalogEntry, cover_catalog_entries
     from src.modules.ppt_designer.design_slides import BLANK_PPT_TEMPLATE, slides_from_entries
@@ -396,7 +404,7 @@ def design(data, s, coverage):
 
     number = 1
 
-    def append(block, title, comparison, charts, extra, single_operator=False):
+    def append(block, title, comparison, charts, extra, single_operator=False, by_operator=False):
         nonlocal number
         if not single_operator:
             scatter = [chart for chart in charts if len(axes(chart)) == 2]
@@ -404,11 +412,11 @@ def design(data, s, coverage):
                 for operator, subset in block.groupby('Operator', observed=True, dropna=False):
                     name = str(operator) if pd.notna(operator) and str(operator) else '(blank)'
                     append(subset, f'{title} · {name}', comparison, scatter,
-                           [*extra, condition('Operator', name)], single_operator=True)
+                           [*extra, condition('Operator', name)], single_operator=True, by_operator=by_operator)
                 charts = [chart for chart in charts if len(axes(chart)) == 1]
                 if not charts:
                     return
-        paired = (s.by_operator or s.report != CURRENT) and comparison != 'Operator'
+        paired = (by_operator or s.report != CURRENT) and comparison != 'Operator'
         legend = 'Operator, ' + comparison if paired else comparison
         group = 'Operator' if paired else comparison
         period = comparison if paired else ''
@@ -433,8 +441,20 @@ def design(data, s, coverage):
                                             legend, '; '.join(clauses + extra), group, period, 'bottom'))
 
     if s.report == CURRENT:
-        charts = [item for i, item in enumerate(VIEWS[s.view]) if s.charts is None or i in s.charts]
-        append(data, s.view, s.split, charts, [])
+        views = [s.view] if s.dashboards is None else list(dict.fromkeys(s.dashboards))
+        if not views or any(not VIEWS.get(view) for view in views):
+            raise HTTPException(422, 'Select one or more chart dashboards.')
+        for view in views:
+            active = view == s.view
+            comparison = s.split if active else (
+                'Campaign' if view == 'Campaign Comparison' else core_split(data) if view == 'Core Network' else 'Operator')
+            charts = [chart for i, chart in enumerate(VIEWS[view]) if not active or s.charts is None or i in s.charts]
+            if not available(data[comparison]).any():
+                comparison = 'Operator'
+            start = len(entries)
+            append(data, view, comparison, charts, [], by_operator=s.by_operator if active else view == 'Campaign Comparison')
+            if sections is not None:
+                sections.append(dict(view=view, charts=len(entries) - start, comparison=DIMENSIONS[comparison]))
     else:
         reports = list(REPORTS) if s.report == FULL else [s.report]
         for test, tests in data.groupby('Test_Name', observed=True):
@@ -510,7 +530,14 @@ def install(core, dependency):
                 or not str(row['design_id']).startswith(jobs.e2e_prefix)):
             raise HTTPException(404, 'E2E export not found.')
         if not download:
-            return dict(status=row['status'], progress=row['progress'], error=row['last_error'])
+            result = dict(status=row['status'], progress=row['progress'], error=row['last_error'])
+            if row['status'] == 'ready':
+                manifest = Path(row['output_path']).parent / 'design-charts' / 'manifest.json'
+                if manifest.is_file():
+                    charts = json.loads(manifest.read_text(encoding='utf-8'))['charts']
+                    result['missing'] = [item['title'] for item in charts if item.get('empty') or item.get('error')]
+                    result['rendered'] = len(charts) - len(result['missing'])
+            return result
         path = Path(row['output_path'])
         if row['status'] != 'ready' or not path.is_file():
             raise HTTPException(404, 'PowerPoint is not available.')
@@ -546,15 +573,16 @@ def install(core, dependency):
         def respond(data, counts, coverage, selection):
             if selection.view == 'Core Network' and selection.split == 'TMA_PCG_ME' and not available(data.TMA_PCG_ME).any():
                 # Never present a single Unmatched series as a comparison of gateways.
-                fallback = next((field for field in ('TMA_SMF_PGW_IP', 'TMA_SMF_Node', 'TMA_AMF_Node')
-                                 if available(data[field]).any() and data[field].nunique() <= 60), 'Operator')
+                fallback = core_split(data)
                 selection = selection.model_copy(update={'split': fallback})
             if action == 'csv':
                 return csv_response(data)
             if action in ('preview', 'export'):
-                definition = design(data, selection, coverage)
+                sections = []
+                definition = design(data, selection, coverage, sections)
                 if action == 'preview':
-                    return {'slides': [{'title': slide['title'], 'charts': len(slide['elements'])}
+                    return {'sections': sections, 'slides': [{'title': slide['title'], 'charts': len(slide['elements']),
+                                                             'titles': [element.get('chart_title', '') for element in slide['elements']]}
                                        for slide in definition['own_slides']['slides']]}
                 job_id = core.design_reporting.queue_e2e(user, definition)
                 return JSONResponse({'job_id': job_id}, status_code=202)

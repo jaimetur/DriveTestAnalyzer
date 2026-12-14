@@ -571,31 +571,49 @@
     'Transport':'Show available TCP delay and active probe distributions.',
     'Full Quarterly Report':'Include every available section for the selected cities and test types.'
   };
+  const dashboardChecks = [...$('dashboards').querySelectorAll('input')];
+  function selectDashboards(all) {
+    for (const box of dashboardChecks) box.checked = all || box.value === applied.view;
+    prepareSlides();
+  }
+  $('only').onclick = () => selectDashboards(false);
+  $('all').onclick = () => selectDashboards(true);
+  $('dashboards').onchange = () => prepareSlides();
   async function prepareSlides() {
     const token = ++revision;
     const report = $('report').value;
     const charts = Array.from($('charts').querySelectorAll('input:checked'), el => Number(el.value));
-    const name = 'E2E - '+(report === config.reports[0] ? applied.view : report)+' '+new Date().toISOString().slice(0,19);
+    const dashboards = report === config.reports[0] ? dashboardChecks.filter(box => box.checked).map(box => box.value) : null;
+    $('dashboards').hidden = !dashboards;
+    const title = dashboards ? (dashboards.length === 1 ? dashboards[0] : 'Selected dashboards') : report;
+    const name = 'E2E - '+title+' '+new Date().toISOString().slice(0,19);
     $('name').placeholder = name;
     $('description').textContent = reports[report] ?
       reports[report]+' Missing measurements are skipped.' :
-      ['E2E Overview','Campaign Comparison'].includes(applied.view) ?
-      'Export checked metrics as distribution curves and checked scatter plots as separate operator charts.' :
-      'Use the '+charts.length+' charts marked “Include in PPT” on this dashboard. Close this window to change them.';
+      'The current dashboard uses checked charts. Other dashboards include all available charts with their default grouping. Summaries export as curves. Scatter plots split by operator.';
     $('export').disabled = true;
     $('preview').textContent = 'Checking available slides…';
     $('saved').replaceChildren();
     preview = null;
     try {
-      const params = {...applied,charts,report,name};
+      if (dashboards && !dashboards.length) throw new Error('Select at least one dashboard.');
+      const params = {...applied,charts,report,name,dashboards};
       const result = await api('preview',params);
       if (token !== revision) return;
       preview = params;
       const slides = result.slides;
       $('preview').replaceChildren();
-      add($('preview'),'strong',slides.length+' slides · '+slides.reduce((n,s) => n+s.charts,0)+' charts');
-      const list = add($('preview'),'ol');
-      for (const slide of slides.slice(1)) add(list,'li',slide.title+' · '+slide.charts+' charts');
+      const count = slides.reduce((n,s) => n+s.charts,0);
+      add($('preview'),'strong',slides.length+' slides · '+count+' charts');
+      for (const part of result.sections)
+        add($('preview'),'p',part.view+' · '+(part.charts ? part.charts+' charts by '+part.comparison : 'Skipped · no selected charts with data'));
+      const details = add($('preview'),'details');
+      add(details,'summary','Review slides and chart titles');
+      const list = add(details,'ol');
+      for (const slide of slides.slice(1)) {
+        const item = add(list,'li',slide.title+' · '+slide.charts+' charts');
+        add(item,'p',slide.titles.join(' · '));
+      }
       list.start = 2;
       $('export').disabled = false;
     } catch (e) { if (token === revision) $('preview').textContent = e.message; }
@@ -606,14 +624,14 @@
     $('report').selectedIndex = 0;
     $('name').value = '';
     $('builder').showModal();
-    prepareSlides();
+    selectDashboards(false);
   };
   $('report').onchange = prepareSlides;
   let exporting = false;
   $('export').onclick = async () => {
     if (!preview || exporting) return;
     exporting = true;
-    $('report').disabled = $('export').disabled = $('name').disabled = true;
+    $('dashboards').disabled = $('report').disabled = $('export').disabled = $('name').disabled = true;
     $('saved').textContent = 'Preparing PowerPoint…';
     try {
       const job = await api('export',{...preview,name:$('name').value.trim() || preview.name});
@@ -622,6 +640,8 @@
         const state = await request(path);
         if (state.status === 'ready') {
           $('saved').replaceChildren();
+          if (state.rendered != null) add($('saved'),'p',state.rendered+' charts rendered'+
+            (state.missing.length ? ' · Unavailable: '+state.missing.join(', ') : ''));
           const link = add($('saved'),'a','Download PPTX');
           link.href = path+'?download=true';
           link.click();
@@ -634,7 +654,7 @@
     } catch (e) { $('saved').textContent = e.message; }
     finally {
       exporting = false;
-      $('report').disabled = $('export').disabled = $('name').disabled = false;
+      $('dashboards').disabled = $('report').disabled = $('export').disabled = $('name').disabled = false;
     }
   };
   $('csv').onclick = () => api('csv',applied).then(blob => download(blob,'E2E-tests.csv')).catch(error);

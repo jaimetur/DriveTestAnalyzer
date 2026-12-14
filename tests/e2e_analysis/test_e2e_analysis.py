@@ -160,6 +160,16 @@ def test_performance_dashboard_and_reusable_report(client, tmp_path):
     assert catalog_chart_payload(frame, first)['type'] != 'empty'
     ratio = next(e for e in entries if e.kpi == 'TMA_DL_Segment_Ratio')
     assert catalog_chart_payload(frame, ratio)['type'] != 'empty'
+    columns = core.reporting_query_columns('data', [ratio], False)
+    assert set(performance.designer_inputs(ratio.kpi)) <= set(columns)
+    dashboards = [view for view, charts in performance.VIEWS.items() if charts]
+    multi = dict(selection, dashboards=dashboards, charts=[0])
+    result = client.post(url + 'preview', json=multi).json()
+    counts = {section['view']: section['charts'] for section in result['sections']}
+    assert counts['E2E Overview'] == 1 and counts['Core Network'] == 2 and counts['Transport'] == 0
+    assert sum(counts.values()) == sum(len(slide['titles']) for slide in result['slides'])
+    assert any('DL retransmitted segments (%)' in slide['titles'] for slide in result['slides'])
+    assert client.post(url + 'preview', json=dict(selection, dashboards=['Test Explorer'])).status_code == 422
 
 
 def test_tma_segment_share_keeps_missing_and_zero_denominators_separate():
@@ -175,9 +185,9 @@ def test_dashboard_design_exports_a_powerpoint_in_the_job_queue(client):
     from zipfile import ZipFile
 
     login(client)
-    source = (b'Operator,City,Mean_Data_Rate,Test_Name,Test_Start_Time,Test_Result,Transfer_Duration,Campaign,JOIN_ID\n'
-              b'A,London,10,FDFS HTTP DL ST,2026-09-01,Completed,3,Q3,alpha\n'
-              b'B,London,20,FDFS HTTP DL ST,2026-09-02,Completed,2,Q3,beta\n')
+    source = (b'Operator,City,Mean_Data_Rate,Test_Name,Test_Start_Time,Test_Result,Transfer_Duration,Campaign,JOIN_ID,TMA_PCG_DL_TCP_Segments,TMA_PCG_RTX_DL_TCP_Segments,TMA_PCG_UL_TCP_Segments,TMA_PCG_RTX_UL_TCP_Segments\n'
+              b'A,London,10,FDFS HTTP DL ST,2026-09-01,Completed,3,Q3,alpha,10,1,20,1\n'
+              b'B,London,20,FDFS HTTP DL ST,2026-09-02,Completed,2,Q3,beta,10,2,20,2\n')
     response = client.post('/datasets-analysis/upload', data={'dataset_kinds': 'data'}, files={
         'dataset_files': ('sample.csv', BytesIO(source), 'text/csv')})
     assert response.status_code == 200
@@ -206,6 +216,25 @@ def test_dashboard_design_exports_a_powerpoint_in_the_job_queue(client):
     assert client.get(path).json()['status'] == 'ready'
     with ZipFile(BytesIO(client.get(path + '?download=true').content)) as ppt:
         assert b'London' in ppt.read('ppt/slides/slide2.xml')
+
+    multi = dict(selection, report='Current Dashboard', view='CDR Performance',
+                 dashboards=['CDR Performance', 'Core Network'])
+    planned = client.post('/api/e2e-analysis/performance/preview', json=multi).json()
+    assert [group['charts'] for group in planned['sections']] == [2, 4], planned
+    queued = client.post('/api/e2e-analysis/performance/export', json=multi)
+    assert queued.status_code == 202, queued.text
+    path = f"/api/e2e-analysis/exports/{queued.json()['job_id']}"
+    deadline = time.monotonic() + 40
+    while True:
+        state = client.get(path).json()
+        if state['status'] in {'ready', 'failed'} or time.monotonic() > deadline:
+            break
+        time.sleep(0.1)
+    assert state['status'] == 'ready' and state['rendered'] == 6 and not state['missing'], state
+    with ZipFile(BytesIO(client.get(path + '?download=true').content)) as ppt:
+        for i, slide in enumerate(planned['slides'][1:], 2):
+            assert slide['title'].encode() in ppt.read(f'ppt/slides/slide{i}.xml')
+    assert core.repository.get_workspace_state(DESIGNS_STATE_KEY) == before
 
 
 def test_mapped_filters_merge_aliases_and_keep_raw_design_references(client, tmp_path, monkeypatch):

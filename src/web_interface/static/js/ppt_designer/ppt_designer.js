@@ -5531,6 +5531,12 @@
     void refreshDesignPptJobs();
     // Back from an action of PPT Templates: its dialog open again, or the template just created open in its Designer.
     const pageParams = new URLSearchParams(window.location.search);
+    if (pageParams.has('e2e_quarterly')) {
+      const match = Object.keys(designs).find(id => designs[id].name === 'NetCheck E2E Quarterly');
+      if (match) { await openDesign(match, {showFilters:true}); return; }
+      window.alert('NetCheck E2E Quarterly was not found in this workspace.');
+      return;
+    }
     if (pageParams.has('ppt_templates') || pageParams.has('edit_template')) {
       const editTemplate = pageParams.get('edit_template');
       for (const key of ['ppt_templates', 'edit_template']) pageParams.delete(key);

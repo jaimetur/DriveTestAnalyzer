@@ -21934,6 +21934,15 @@ def reporting_query_columns(dataset_kind: str, catalog_entries: list[Any], multi
     except sqlite3.OperationalError:
         workspace_dimensions = []
     requested.update(dimension.get('name', '') for dimension in workspace_dimensions)
+    # Both the combined projection and the chart reader need the physical E2E inputs.
+    pending = [field for field in requested if field.startswith(('TMA_', 'E2E_Has_'))]
+    if pending:
+        from src.modules.e2e_analysis.performance import designer_inputs
+        while pending:
+            for dependency in designer_inputs(pending.pop()):
+                if dependency not in requested:
+                    requested.add(dependency)
+                    pending.append(dependency)
     requested_identities = {column_identity(column) for column in requested}
     # Calculated Tableau dimensions are reconstructed in the renderer. Include
     # their physical dependencies in the compact reporting table so job output

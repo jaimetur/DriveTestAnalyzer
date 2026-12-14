@@ -2098,6 +2098,7 @@ def install_design_routes(core):
                         'entry_index': index, 'focus_row': focus_rows[index],
                         'file': file_name, 'hover_file': hover_file,
                         'model_file': model_file if payload is not None else '', 'error': chart_error,
+                        'empty': payload is None or payload.get('type') == 'empty',
                     })
                     rendered += 1
                     update_design_ppt_job(
@@ -6344,7 +6345,7 @@ def install_design_routes(core):
                     requested = [column for column in available if identity(column) in {identity(field) for field in rf_source_columns(kind)}]
                     task_repository.copy_dataset_rows_to_reporting(int(dataset['id']), kind, requested)
         # (A chart of Smart Orchestrator Logs needs the JOIN_ID and its fields of the Data CDRs in their combined table.)
-        if any(any(entry_dynamic_fields(entry)) or entry_uses_nr_mode(entry) or entry.source_kind == so_source.SOURCE_KIND
+        if definition.own_slides or any(any(entry_dynamic_fields(entry)) or entry_uses_nr_mode(entry) or entry.source_kind == so_source.SOURCE_KIND
                for entry in entries):
             report(10, 'Checking the fields of the charts in the combined CDR tables')
             ensure_combined_filter_columns(definition, task_repository, dimensions, selected_by_kind, chart_entries=entries)
