@@ -156,6 +156,7 @@
     const legend = add(card, 'div', '', 'ep-legend');
     const plot = add(card, 'div');
     const readout = add(card, 'p', scatter ? 'Select a point to inspect its test.' : 'Hover to read the curve.', 'form-note');
+    let inspection, dialog;
     const hidden = new Set();
     function draw() {
       plot.replaceChildren();
@@ -222,7 +223,12 @@
       svg.onpointermove = closest;
       if (scatter) svg.onclick = e => {
         const point = closest(e);
-        if (point) api('detail',{...applied,page:point.index}).then(detail).catch(error);
+        clearTimeout(inspection);
+        if (point && e.detail < 2) inspection = setTimeout(() => {
+          if (!svg.isConnected) return;
+          dialog?.close();
+          api('detail',{...applied,page:point.index}).then(detail).catch(error);
+        }, 350);
       };
     }
     for (const s of chart.series) {
@@ -245,7 +251,33 @@
       add(card,'p','Plot sampled for display. Statistics use all valid observations.','form-note');
     if (chart.series.some(s => s.n < 30)) add(card,'p','Small sample · fewer than 30 tests in a series.','form-note');
     const footer = add(card,'footer');
-    add(footer,'button','Expand / restore','secondary').onclick = () => { card.classList.toggle('wide'); log('expand'); };
+    const expand = add(footer,'button','Expand','secondary');
+    expand.setAttribute('aria-haspopup','dialog');
+    plot.className = 'ep-plot';
+    plot.title = 'Double-click to expand';
+    function toggleChart() {
+      clearTimeout(inspection);
+      if (dialog) return dialog.close();
+      dialog = add(card,'dialog','','ep-zoom');
+      const heading = add(dialog,'div','','ep-zoom-heading');
+      const name = chart.operator ? chart.operator+' · '+label : label;
+      dialog.setAttribute('aria-label',name);
+      add(heading,'strong',name);
+      add(heading,'button','Close ×','secondary').onclick = () => dialog.close();
+      dialog.append(legend,plot,readout);
+      plot.title = 'Double-click to close';
+      dialog.onclose = () => {
+        clearTimeout(inspection);
+        details.before(legend,plot,readout);
+        plot.title = 'Double-click to expand';
+        dialog.remove();
+        dialog = null;
+        log('expand',{visible:false});
+      };
+      dialog.showModal();
+      log('expand',{visible:true});
+    }
+    expand.onclick = plot.ondblclick = toggleChart;
     add(footer,'button','Export SVG','secondary').onclick = () => {
       const svg = plot.firstChild.cloneNode(true);
       svg.querySelector('circle')?.remove();

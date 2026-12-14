@@ -217,3 +217,20 @@
   gap:.5rem; border-bottom:1px solid #dce5ef; padding:.75rem 0; color:var(--ink);
 }
 #ep-charts .ep-scatter-heading label {font-size:.9rem; color:#526682}
+
+#ep-charts .ep-plot {cursor:zoom-in}
+#ep-charts dialog.ep-zoom {
+  position:fixed; inset:0; margin:auto; box-sizing:border-box;
+  width:96vw; height:96vh; height:96dvh; max-width:none; max-height:none;
+  padding:clamp(.65rem,1.3vw,1.5rem); border:0; border-radius:1rem;
+  color:var(--ink); background:white; box-shadow:0 20px 70px #081e4250;
+}
+#ep-charts .ep-zoom[open] {display:grid; grid-template-rows:auto auto minmax(0,1fr) auto; gap:.5rem}
+#ep-charts .ep-zoom::backdrop {background:#0b1c37aa}
+#ep-charts .ep-zoom-heading {display:flex; align-items:center; justify-content:space-between; gap:1rem}
+#ep-charts .ep-zoom-heading button {white-space:nowrap}
+#ep-charts .ep-zoom .ep-legend {max-height:15vh; overflow:auto}
+#ep-charts .ep-zoom .ep-plot {min-height:0; cursor:zoom-out}
+#ep-charts .ep-zoom svg {height:100%}
+#ep-charts .ep-zoom p {margin:0; text-align:center}
+html:has(.ep-zoom[open]) {overflow:hidden}
