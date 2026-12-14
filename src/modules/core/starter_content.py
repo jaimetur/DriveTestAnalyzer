@@ -421,15 +421,20 @@ def _rename_e2e_example(repository, username):
 def _seed_quarterly_report(repository, username):
     from src.modules.reporting.bundle_report_templates import import_entries, list_favourites, workspace_designs
 
-    if repository.get_workspace_state(QUARTERLY_REPORT_KEY):
+    version = repository.get_workspace_state(QUARTERLY_REPORT_KEY)
+    if version == '2':
         return 0
     designs = workspace_designs(repository)
     if ('E2E - NetCheck BMP Report', 'NSA+SA') not in designs.values():
         return 0
-    item = json.loads((ASSETS / 'bundle-report-template-favourites/netcheck-e2e-quarterly.json').read_text(encoding='utf-8'))
-    exists = any(row['name'].casefold() == item['name'].casefold() for row in list_favourites(repository))
-    count = 0 if exists else import_entries(repository, [item], username, designs)
-    repository.set_workspace_state(QUARTERLY_REPORT_KEY, '1')
+    existing = {row['name'].casefold() for row in list_favourites(repository)}
+    variants = ('-nsa', '-sa') if version else ('', '-nsa', '-sa')
+    folder = ASSETS / 'bundle-report-template-favourites'
+    entries = [json.loads((folder / f'netcheck-e2e-quarterly{suffix}.json').read_text(encoding='utf-8'))
+               for suffix in variants]
+    pending = [item for item in entries if item['name'].casefold() not in existing]
+    count = import_entries(repository, pending, username, designs) if pending else 0
+    repository.set_workspace_state(QUARTERLY_REPORT_KEY, '2')
     return count
 
 
@@ -482,7 +487,7 @@ def seed_starter_content(repository: Any, username: str = 'system') -> dict[str,
     }
     # After the PPT Designs and the report configurations, which the reports name.
     added['bundle_report_template_favourites'] = _seed_bundle_report_template_favourites(repository, username)
-    repository.set_workspace_state(QUARTERLY_REPORT_KEY, '1')
+    repository.set_workspace_state(QUARTERLY_REPORT_KEY, '2')
     # The later examples came with the templates and PPT Designs above.
     repository.set_workspace_state(LATER_EXAMPLES_STATE_KEY, json.dumps(sorted(LATER_EXAMPLES)))
     shipped_fields = ASSETS / 'autocalculated-fields' / 'default-autocalculated-fields.json'

@@ -84,10 +84,114 @@ def report_rows(rows, frames, profile):
     return rows
 
 
+SPLIT_NAMES = {'Vendor': 'RAN vendor split', 'TMA_PCG_ME': 'PCG split', 'TMA_SMF_PGW_IP': 'PGW split',
+               'Serving_eMOCN_Scenario': 'MOCN split', 'RAT': 'RAT'}
+
+
+def benchmark_pages(slides, frames, profile):
+    """Build independent city/test chapters. Rank campaigns before filtering on optional measurements."""
+    result = []
+    number = 0
+
+    def emit(rows, title, subtitle, condition, split):
+        nonlocal number
+        if not rows:
+            return
+        number += 1
+        columns = (len(rows) + 1) // 2
+        layout = f'Title + 2 rows + {columns} columns + comments down'
+        for row in rows:
+            result.append(replace(row, slide=number, slide_title=title, slide_subtitle=subtitle,
+                                  filters=f'{row.filters}; {condition}', layout=layout,
+                                  rows_split='Operator', columns_split=split,
+                                  legend='Operator' + (', ' + split.replace(' × ', ', ') if split else '')))
+
+    tests = defaultdict(list)
+    for rows in slides.values():
+        first = rows[0]
+        if first.structural_type:
+            number += 1
+            result.extend(replace(row, slide=number) for row in rows)
+            continue
+        if first.chart_type != 'CDF Line':
+            continue
+        test = next((c.values[0] for c in parse_catalog_filters(first.filters) if c.column == 'Test_Name'), '')
+        if test:
+            tests[test].append(rows)
+    for mode in ('NSA', 'SA'):
+        if mode not in frames or profile not in ('combined', mode.lower()):
+            continue
+        for test, groups in tests.items():
+            block = frames[mode]
+            for field, value in [('Test_Name', test), ('Test_Result', 'Completed')]:
+                if field in block:
+                    block = block.loc[block[field] == value]
+            if block.empty:
+                continue
+            labels = sorted({str(v) for v in block.Campaign.dropna() if str(v).strip()},
+                            key=campaign_sort_key)[-2:] if 'Campaign' in block else []
+            if any(set(name).intersection(',();\r\n') for name in labels):
+                raise ValueError('Unsupported separator in benchmark campaign name.')
+            base = next((g for g in groups if 'Transfer performance' in g[0].slide_title), [])
+            tcp = next((g for g in groups if 'TCP performance' in g[0].slide_title), [])
+            prefix = f'{{Cities}} – {test} · {mode}'
+
+            def scope(comparison):
+                selected = labels[-comparison:]
+                sample = block.loc[block.Campaign.astype(str).isin(selected)] if selected else block
+                condition = f'NR Mode IN ({mode})'
+                if selected:
+                    condition += f'; Campaign IN ({", ".join(selected)})'
+                subtitle = ' vs '.join(reversed(selected)) or mode
+                split = 'Campaign' if comparison == 2 else ''
+                chapter = 'Campaign evolution' if split else 'Latest campaign'
+                return sample, condition, subtitle, split, chapter
+
+            for comparison in ([1, 2] if len(labels) == 2 else [1]):
+                sample, condition, subtitle, split, chapter = scope(comparison)
+                metrics = list(base[:2])
+                for row in tcp[2:]:
+                    if row.kpi == 'ETNA_One_Way_Delay_P50_ms' and 'ETNA_Time_To_First_MB_s' in sample:
+                        row = replace(row, kpi='ETNA_Time_To_First_MB_s', chart_title='Time to first MB (s)')
+                    if row.kpi in sample and sample[row.kpi].notna().any():
+                        metrics.append(row)
+                metrics.extend(base[2:][:8 - len(metrics)])
+                available = sum(row.kpi.startswith('ETNA_') for row in metrics)
+                if available < 6:
+                    subtitle += f' · ETNA coverage {available}/6 KPIs'
+                emit(metrics, f'{prefix} · {chapter}', subtitle, condition, split)
+            for comparison in ([1, 2] if len(labels) == 2 else [1]):
+                sample, condition, subtitle, split, chapter = scope(comparison)
+                for group in groups:
+                    field = breakdown(group[0])
+                    if not field or field not in sample or 'Operator' not in sample or len(group) > 4:
+                        continue
+                    panels = []
+                    for operator, subset in sample.groupby('Operator', observed=True):
+                        values = subset[field].dropna().astype(str).str.strip()
+                        categories = sorted(set(values) - {'', '(blank)'})
+                        for batch in batches({v: {operator} for v in categories}, compact=True):
+                            if any(set(v).intersection(';\r\n') for v in [str(operator), *batch]):
+                                raise ValueError(f'Unsupported separator in {field} filter.')
+                            match = f'{field} = {batch[0]}' if len(batch) == 1 else f'{field} IN ({", ".join(batch)})'
+                            panels.append((operator, match))
+                    for start in range(0, len(panels), 2):
+                        pair = panels[start:start + 2]
+                        rows = [replace(row, chart_title=f'{operator} · {row.chart_title}',
+                                        filters=f'{row.filters}; Operator = {operator}; {match}')
+                                for row in group[:2] for operator, match in pair]
+                        page = f' · {start//2+1}/{(len(panels)+1)//2}' if len(panels) > 2 else ''
+                        title = f'{prefix} · {SPLIT_NAMES[field]} · {chapter}{page}'
+                        emit(rows, title, subtitle, condition, field + (' × Campaign' if split else ''))
+    return result
+
+
 def paginate(entries, frames, profile=None):
     slides = defaultdict(list)
     for entry in entries:
         slides[entry.slide].append(entry)
+    if profile in ('combined', 'nsa', 'sa'):
+        return benchmark_pages(slides, frames, profile)
     result = []
     offset = 0
     for number, rows in slides.items():
@@ -149,20 +253,62 @@ def paginate(entries, frames, profile=None):
 def distinguish_categories(payload, entry):
     """Use the same category stroke across KPIs, including when a KPI lacks a series."""
     from src.modules.cdr_analysis.cdr_reporting import CDF_COMPARISON_LINE_DASHES
+    if entry.chart_type != 'CDF Line':
+        return
     field = breakdown(entry)
-    if not field:
-        return
-    categories = next((c.values for c in reversed(parse_catalog_filters(entry.filters))
-                       if c.column == field and c.operator == 'IN'), ())
-    if len(categories) < 2:
-        return
+    curves = payload.get('series', [])
+    history = 'Campaign' in entry.columns_split
+    categories = list(dict.fromkeys(s['key'][1] for s in curves if field and len(s['key']) > 1))
+    campaigns = sorted({s['key'][-1] for s in curves if history and s['key']}, key=campaign_sort_key)
     styles = dict(zip(categories, CDF_COMPARISON_LINE_DASHES))
+    palette = ['#1765AB', '#D84336', '#00876C', '#814DB5']
     by_label = {}
-    for series in payload.get('series', []):
+    for series in curves:
         key = series.get('key') or []
-        if key and key[-1] in styles:
-            series['dash'] = list(styles[key[-1]])
-            by_label[series['legend_name']] = series['dash']
+        if history and key:
+            previous = key[-1] != campaigns[-1]
+            series['width'] = 2 if previous else 5
+            series['dash'] = [10, 6] if previous else []
+            if field and len(key) > 1:
+                series['colour'] = palette[categories.index(key[1]) % len(palette)]
+        elif field and len(key) > 1:
+            if any(c.column == 'Operator' for c in parse_catalog_filters(entry.filters)):
+                series['dash'] = []
+                series['colour'] = palette[categories.index(key[1]) % len(palette)]
+            else:
+                series['dash'] = list(styles.get(key[1], ()))
+        elif entry.columns_split != 'NR Mode' or len({s['key'][-1] for s in curves if s['key']}) == 1:
+            series['dash'] = []
+        by_label[series['legend_name']] = series
     for item in payload.get('legend', {}).get('items', []):
-        if item.get('label') in by_label:
-            item['dash'] = by_label[item['label']]
+        curve = by_label.get(item.get('label'))
+        if curve:
+            item.update({k: curve[k] for k in ('width', 'dash', 'colour')})
+
+
+def benchmark_layout(slide, presentation, placements):
+    """Reserve a left-hand commentary column beside the KPI grid."""
+    from pptx.dml.color import RGBColor
+    from pptx.util import Pt
+    from pptx.enum.text import MSO_AUTO_SIZE
+
+    note = next((s for s in slide.placeholders if s.placeholder_format.idx == 10 and s.has_text_frame), None)
+    if note is None or not note.text.strip() or not placements:
+        return placements
+    width, height = presentation.slide_width, presentation.slide_height
+    note.left, note.top = int(width * .02), int(height * .21)
+    note.width, note.height = int(width * .29), int(height * .59)
+    note.fill.solid()
+    note.fill.fore_color.rgb = RGBColor.from_string('007EAC')
+    note.text_frame.word_wrap = True
+    note.text_frame.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
+    for paragraph in note.text_frame.paragraphs:
+        for run in paragraph.runs:
+            run.font.color.rgb = RGBColor.from_string('FFFFFF')
+            run.font.size = Pt(15)
+    x0 = min(x for x, y, w, h in placements)
+    y0 = min(y for x, y, w, h in placements)
+    sx = width * .65 / (max(x+w for x, y, w, h in placements) - x0)
+    sy = height * .74 / (max(y+h for x, y, w, h in placements) - y0)
+    return [(int(width*.33 + (x-x0)*sx), int(height*.18 + (y-y0)*sy), int(w*sx), int(h*sy))
+            for x, y, w, h in placements]

@@ -296,7 +296,7 @@ def _normalize_options(section: str, raw: Any, legacy_campaigns: Any = None) -> 
             'show_not_classified': bool(raw.get('show_not_classified')), 'show_empty': bool(raw.get('show_empty')),
         })
     elif section == 'designs':
-        if raw.get('quarterly') in ('combined', 'qbm2', 'qbm3'):
+        if raw.get('quarterly') in ('combined', 'nsa', 'sa', 'qbm2', 'qbm3'):
             options['quarterly'] = raw['quarterly']
         options['auto_comments'] = raw['auto_comments'] if raw.get('auto_comments') in DESIGN_COMMENTS else 'off'
     elif section == 'dataset_analysis':
@@ -558,7 +558,7 @@ def _filter_values_text(values: list[str]) -> str:
 def report_mode_label(definition):
     sections = enabled_sections(definition) if 'sections' in definition else []
     if len(sections) == 1 and sections[0]['key'] == 'designs' and sections[0]['options'].get('quarterly'):
-        return 'NSA' if sections[0]['options']['quarterly'] == 'qbm2' else 'NSA & SA'
+        return {'nsa': 'NSA', 'sa': 'SA', 'qbm2': 'NSA'}.get(sections[0]['options']['quarterly'], 'NSA & SA')
     return definition['filters']['nr_mode']
 
 
@@ -1956,8 +1956,8 @@ class SectionGenerator:
             if profile and design.get('template') in TEMPLATES:
                 filters.update(G_Level_1=['Drive'], G_Level_2=['City'])
                 definition['custom_fields'] = list(dict.fromkeys([*definition.get('custom_fields', []), 'G_Level_1', 'G_Level_2']))
-                definition['nr_mode'] = 'NSA' if profile == 'qbm2' else NSA_VS_SA
-                if profile == 'qbm2' and filters.get('Campaign') == ['@latest-3-campaigns']:
+                definition['nr_mode'] = {'nsa': 'NSA', 'sa': 'SA', 'qbm2': 'NSA'}.get(profile, NSA_VS_SA)
+                if profile != 'qbm3' and filters.get('Campaign') == ['@latest-3-campaigns']:
                     filters['Campaign'] = ['@latest-2-campaigns']
                 if filters.get('Campaign') == ['@latest-3-campaigns'] and profile != 'qbm2':
                     definition['sa_campaigns'] = ['@latest-campaign']

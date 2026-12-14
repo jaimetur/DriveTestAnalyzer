@@ -584,7 +584,7 @@
       + 'leaves its saved comments out.';
     comments.input.addEventListener('change', changed);
     const quarterly = selectField('E2E - NetCheck BMP Report', [['', 'Use saved Design'],
-      ['combined', 'Combined · each city'], ['qbm2', 'QBM2 · NSA · each city'], ['qbm3', 'QBM3 · NSA & SA · each city']], saved.quarterly || '');
+      ['combined', 'NSA & SA · separate chapters'], ['nsa', 'NSA · each city'], ['sa', 'SA · each city'], ['qbm2', 'QBM2 · NSA · each city'], ['qbm3', 'QBM3 · NSA & SA · each city']], saved.quarterly || '');
     quarterly.input.addEventListener('change', changed);
     box.append(comments,quarterly);
     box.collect = () => ({auto_comments: comments.input.value, ...(quarterly.input.value ? {quarterly:quarterly.input.value} : {})});

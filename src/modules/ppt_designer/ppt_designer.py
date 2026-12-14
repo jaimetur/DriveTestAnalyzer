@@ -2031,7 +2031,11 @@ def install_design_routes(core):
                 _set_commentary(slide, comments)
                 if comments_area is not None:
                     move_commentary(slide, comments_frame)
-                show_empty_commentary(slide)
+                if snapshot.definition.slide_overrides.get('quarterly_profile') in ('combined', 'sa', 'nsa'):
+                    from src.modules.ppt_designer.quarterly_pages import benchmark_layout
+                    placements = benchmark_layout(slide, presentation, placements)
+                else:
+                    show_empty_commentary(slide)
                 _remove_template_chart_placeholders(slide)
                 compact_titles = compact_grid_layout(layout_name)
                 for chart_number, ((index, entry), placement) in enumerate(zip(chart_entries, placements, strict=False), 1):
@@ -5558,6 +5562,9 @@ def install_design_routes(core):
                 requested.update(core.reporting_query_columns(
                     kind, chart_entries, definition.scope == 'multivendor',
                 ))
+            if kind == 'data' and definition.slide_overrides.get('quarterly_profile'):
+                from src.modules.ppt_designer.quarterly_pages import BREAKDOWNS
+                requested.update(BREAKDOWNS | {'ETNA_Time_To_First_MB_s', 'TMA_PCG_TCP_IRTT_Server', 'TMA_PCG_TCP_IRTT_User'})
             current = {identity(column) for column in task_repository.list_reporting_row_columns(kind)}
             wanted = {identity(column) for column in requested}
             # Columns asked for that no CDR of the type has stay missing: until the combined table changes they are not
@@ -6231,7 +6238,8 @@ def install_design_routes(core):
         fields = {quarterly_pages.breakdown(row) for row in entries} - {''}
         profile = definition.slide_overrides.get('quarterly_profile')
         if profile:
-            fields.update({'Campaign', 'ETNA_Flight_Size_P50_KB', 'ETNA_Max_Gap_Time_ms'})
+            fields.update({'Campaign', 'ETNA_Time_To_First_MB_s'})
+            fields.update(row.kpi for row in entries if row.kpi.startswith('ETNA_') and ' vs ' not in row.kpi)
         if not fields:
             return entries
         columns = task_repository.list_reporting_row_columns('data')
@@ -6378,7 +6386,7 @@ def install_design_routes(core):
                     requested = [column for column in available if identity(column) in {identity(field) for field in rf_source_columns(kind)}]
                     task_repository.copy_dataset_rows_to_reporting(int(dataset['id']), kind, requested)
         # (A chart of Smart Orchestrator Logs needs the JOIN_ID and its fields of the Data CDRs in their combined table.)
-        if definition.own_slides or any(any(entry_dynamic_fields(entry)) or entry_uses_nr_mode(entry) or entry.source_kind == so_source.SOURCE_KIND
+        if definition.slide_overrides.get("quarterly_profile") or definition.own_slides or any(any(entry_dynamic_fields(entry)) or entry_uses_nr_mode(entry) or entry.source_kind == so_source.SOURCE_KIND
                for entry in entries):
             report(10, 'Checking the fields of the charts in the combined CDR tables')
             ensure_combined_filter_columns(definition, task_repository, dimensions, selected_by_kind, chart_entries=entries)
@@ -8036,7 +8044,7 @@ def install_design_routes(core):
         """The key of the Canvas model of one chart entry (see canvas_models)."""
         entry_key = sha256(repr(entry).encode()).hexdigest()
         if snapshot.definition.slide_overrides.get('quarterly_profile'):
-            entry_key += '-quarterly-v2'
+            entry_key += '-quarterly-v3'
         if operator_mapping_key is None:
             task_repository = Repository(Path(snapshot.workspace), core.repository.global_db_path)
             operator_mapping_key = sha256(json.dumps(
@@ -9102,7 +9110,7 @@ def install_design_routes(core):
         snapshot, entry, _ = snapshot_chart(token, index, user, include_frame=False)
         entry_key = sha256(repr(entry).encode()).hexdigest()
         if snapshot.definition.slide_overrides.get('quarterly_profile'):
-            entry_key += '-quarterly-v2'
+            entry_key += '-quarterly-v3'
         task_repository = Repository(Path(snapshot.workspace), core.repository.global_db_path)
         operator_mapping_key = sha256(json.dumps(
             task_repository.chart_mapping_settings(), sort_keys=True,

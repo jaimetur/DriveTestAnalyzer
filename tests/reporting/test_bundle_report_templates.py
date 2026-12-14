@@ -1709,7 +1709,7 @@ def test_quarterly_bundle_generates_each_main_city_and_http_test(client, tmp_pat
     login(client)
     repository = core.repository
     repository.set_workspace_state(starter_content.QUARTERLY_REPORT_KEY, '')
-    assert starter_content._seed_quarterly_report(repository, 'system') == 1
+    assert starter_content._seed_quarterly_report(repository, 'system') == 3
     assert starter_content._seed_quarterly_report(repository, 'system') == 0
     report = next(item for item in bundle_report_templates.list_favourites(repository)
                   if item['name'] == 'E2E NetCheck BMP Report · Main Cities')
@@ -1794,3 +1794,29 @@ def test_quarterly_design_import_matches_previous_names_in_both_directions():
             item = {'key': 'source', 'label': source, 'enabled': True}
             match_designs([item], {'destination': (target, 'NSA+SA')}, 'NSA+SA')
             assert item['key'] == 'destination'
+
+
+def test_quarterly_london_mode_and_campaign_pages():
+    import pandas as pd
+    from src.modules.cdr_analysis.cdr_reporting import parse_catalog_csv, catalog_chart_payload
+    from src.modules.ppt_designer.quarterly_pages import paginate, distinguish_categories
+    from src.modules.reporting.report_template_modes import entry_for_nr_mode
+
+    entries = parse_catalog_csv((TEMPLATE.parents[1] / 'ppt-templates/E2E - NetCheck BMP Report.csv').read_bytes())
+    entries = [entry_for_nr_mode(e, 'NSA+SA') for e in entries]
+    frames = {mode: pd.DataFrame([dict(Operator='VF', Test_Name='FDFS HTTP DL ST', Test_Result='Completed',
+                                       Campaign=f'UK_Q{q}_{mode}_2026', Mean_Data_Rate=q+i, NR_Mode=mode,
+                                       TMA_PCG_ME='PCG1', Vendor='Ericsson', TMA_SMF_PGW_IP='PGW1')
+                                  for q in (1, 2, 3) for i in range(5)]) for mode in ('NSA', 'SA')}
+    for mode in frames:
+        pages = [e for e in paginate(entries, frames, mode.lower()) if not e.structural_type]
+        assert all(f'NR Mode IN ({mode})' in e.filters and 'UK_Q1' not in e.filters for e in pages)
+        assert 'UK_Q2' not in pages[0].filters and 'UK_Q2' in pages[4].filters
+        for split in ('PCG split', 'PGW split', 'RAN vendor split'):
+            assert any(split in e.slide_title for e in pages)
+        for row in (pages[0], pages[4]):
+            model = catalog_chart_payload(frames[mode], row)
+            distinguish_categories(model, row)
+            assert any(not s['dash'] for s in model['series'])
+            if row.columns_split:
+                assert {s['width'] for s in model['series']} == {2, 5}

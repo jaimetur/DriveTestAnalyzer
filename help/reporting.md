@@ -78,11 +78,11 @@ Open **E2E NetCheck BMP Report · Main Cities** and choose **Generate** for a si
 
 Choose the profile under PPT Designer in the Modules step.
 
-- **Combined** includes both sets of comparisons.
+- **NSA** and **SA** each have a dedicated Main Cities report. The original **Main Cities** report covers both modes in separate chapters per city. All three share one Design. Each test opens with the latest campaign, followed by a comparison with the previous campaign when available. Solid lines show current results and thinner dashed lines show prior results. PCG, PGW, RAN vendor, RAT and FDTT MOCN pages use recorded categories per operator. Matched ETNA measurements extend the overview to eight charts.
 - **QBM2** uses NSA, vendor, MOCN and gateway comparisons. With the default campaign preset it takes the latest two campaigns.
-- **QBM3** compares NSA and SA, radio technology and PCG. As in Combined, the default is three NSA campaigns and the latest SA campaign.
+- **QBM3** compares NSA and SA, radio technology and PCG. The three-campaign preset uses three NSA campaigns and the latest SA campaign.
 
-Choose explicit campaigns for a historical benchmark. With both modes, the baseline shows SA, the evolution charts compare selected NSA campaigns and the mode charts compare NSA and SA. Evolution requires two campaigns. Other charts use the most recent selected campaign per mode with matching tests. Radio and gateway pages identify the mode and categories. A page groups up to four categories with different line styles, aiming for at most eight series while keeping a category together. Chapters depend on recorded measurements. ETNA requires matched TCP data. Review sample exclusions, automatic comments and any skipped cities before distribution. The report starts without a schedule. Use **Use saved Design** to return to the ordinary slide selection.
+Choose explicit campaigns for a historical benchmark. In the legacy QBM3 profile, the baseline shows SA, the evolution charts compare selected NSA campaigns and the mode charts compare NSA and SA. Evolution requires two campaigns. Other charts use the most recent selected campaign per mode with matching tests. Radio and gateway pages identify the mode and categories. A page groups up to four categories with different line styles, aiming for at most eight series while keeping a category together. Chapters depend on recorded measurements. ETNA requires matched TCP data. Review sample exclusions, automatic comments and any skipped cities before distribution. The report starts without a schedule. Use **Use saved Design** to return to the ordinary slide selection.
 
 ## Areas
 
