@@ -301,10 +301,11 @@ def _normalize_options(section: str, raw: Any, legacy_campaigns: Any = None) -> 
         if plan is None and legacy in ('combined', 'nsa', 'sa', 'qbm2', 'qbm3'):
             # Translate the retired presets into ordinary editable options, including on import.
             from src.modules.core.starter_content import ASSETS
-            suffix = {'nsa': '-nsa', 'sa': '-sa', 'qbm2': '-nsa'}.get(legacy, '')
-            path = ASSETS / 'bundle-report-template-favourites' / f'netcheck-e2e-quarterly{suffix}.json'
+            path = ASSETS / 'bundle-report-template-favourites/netcheck-e2e-quarterly.json'
             sections = json.loads(path.read_text(encoding='utf-8'))['definition']['sections']
             plan = next(item['options']['iteration'] for item in sections if item['key'] == 'designs')
+            if legacy in ('sa', 'nsa', 'qbm2'):
+                plan.update(mode='SA' if legacy == 'sa' else 'NSA', compare_modes=False)
             if options['campaigns'] == ['@latest-3-campaigns'] and legacy != 'qbm3':
                 options['campaigns'] = ['@latest-2-campaigns']
         if isinstance(plan, dict):
@@ -317,7 +318,7 @@ def _normalize_options(section: str, raw: Any, legacy_campaigns: Any = None) -> 
                                   'size': int(_number(rule.get('size'), 1, 1, 100)),
                                   'requires': str(rule.get('requires') or '').strip(),
                                   'label': str(rule.get('label') or '').strip()})
-            options['iteration'] = {**{k: bool(plan.get(k)) for k in ('cities', 'separate', 'summary', 'only')},
+            options['iteration'] = {**{k: bool(plan.get(k)) for k in ('cities', 'separate', 'summary', 'only', 'compare_modes')},
                                     'mode': plan.get('mode') if plan.get('mode') in ('NSA', 'SA', NSA_VS_SA) else '',
                                     'filters': str(plan.get('filters') or '').strip(), 'rules': rules}
         options['auto_comments'] = raw['auto_comments'] if raw.get('auto_comments') in DESIGN_COMMENTS else 'off'
@@ -872,7 +873,7 @@ def report_labels(definition: Any) -> dict[str, Any]:
     campaigns: dict[str, list[str]] = {}
     for section in sections:
         campaigns.setdefault(_campaigns_label(section['options'].get('campaigns')), []).append(section['key'])
-    return {'modules': [section['key'] for section in sections], 'nr_mode': filters['nr_mode'], 'scopes': scopes,
+    return {'modules': [section['key'] for section in sections], 'nr_mode': report_mode_label(definition), 'scopes': scopes,
             'campaigns': [{'campaigns': label, 'modules': modules} for label, modules in campaigns.items()]}
 
 

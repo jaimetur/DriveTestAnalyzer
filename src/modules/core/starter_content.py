@@ -421,19 +421,15 @@ def _rename_e2e_example(repository, username):
 def _seed_quarterly_report(repository, username):
     from src.modules.reporting.bundle_report_templates import import_entries, list_favourites, workspace_designs
 
-    version = repository.get_workspace_state(QUARTERLY_REPORT_KEY)
-    if version == '2':
+    if repository.get_workspace_state(QUARTERLY_REPORT_KEY):
         return 0
     designs = workspace_designs(repository)
     if ('E2E - NetCheck BMP Report', 'NSA+SA') not in designs.values():
         return 0
-    existing = {row['name'].casefold() for row in list_favourites(repository)}
-    variants = ('-nsa', '-sa') if version else ('', '-nsa', '-sa')
-    folder = ASSETS / 'bundle-report-template-favourites'
-    entries = [json.loads((folder / f'netcheck-e2e-quarterly{suffix}.json').read_text(encoding='utf-8'))
-               for suffix in variants]
-    pending = [item for item in entries if item['name'].casefold() not in existing]
-    count = import_entries(repository, pending, username, designs) if pending else 0
+    path = ASSETS / 'bundle-report-template-favourites/netcheck-e2e-quarterly.json'
+    item = json.loads(path.read_text(encoding='utf-8'))
+    exists = any(row['name'].casefold() == item['name'].casefold() for row in list_favourites(repository))
+    count = 0 if exists else import_entries(repository, [item], username, designs)
     repository.set_workspace_state(QUARTERLY_REPORT_KEY, '2')
     return count
 

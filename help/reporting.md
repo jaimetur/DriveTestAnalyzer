@@ -76,13 +76,13 @@ A report can open and close with slides of your own, such as an executive summar
 
 Open **E2E NetCheck BMP Report · Main Cities** and choose **Generate** for a single PowerPoint. The report uses the [E2E - NetCheck BMP Report Design](ppt-designer.md#e2e-performance-designs). It reads the workspace Main Cities on each run. Each city gets a chapter for completed City Drive tests, covering FDFS HTTP DL ST, FDTT HTTP DL MT and FDFS HTTP UL ST. To restrict the run, clear Main Cities and select individual cities. Explicit Areas on the Design take precedence.
 
-The NSA, SA and combined reports share one Design. Each report stores its own editable rules. Older quarterly profiles open as editable rules too. Review these settings before running a historical report.
+One report covers NSA, SA and the comparison of both modes per chart group. It stores editable rules. Older quarterly profiles open as editable rules too. Review these settings before running a historical report.
 
 ### Repeating PPT Design slides
 
 In **Modules → PPT Designer → Options**, enable **Configure page repetitions and filters**. The settings apply to the selected Designs in this section. Disable the option to use the ordinary Design slide set and common report filters.
 
-- Choose NR Mode and optionally repeat by selected city. Explicit Areas take precedence. **Separate NR modes** creates separate pages for the modes available to each rule.
+- Choose NR Mode and optionally repeat by selected city. Explicit Areas take precedence. **Separate NR modes** creates separate pages for the modes available to each rule. Enable **Follow NSA and SA pages with NSA vs SA** to add the comparison after each pair of pages. A group with data in only one mode gets just that page.
 - **Additional chart filters** accepts the same conditions as the Designer, for example `G_Level_1 = Drive; G_Level_2 = City`. Clear the field to remove these conditions. The source chart filters still apply.
 - Open **Look up slide IDs and CDR fields**. Add a rule and enter comma-separated slide IDs, including any optional slides to enable for this run. An empty list targets visible content slides. Keep **Include only slides with rules** unchecked to retain other slides.
 - Enter CDR fields in repetition order. For example, `Operator, Vendor` produces one group per operator and batches the observed vendors using **Values per page of last field**. Use `RAT`, `Campaign`, or any available field of the slide's Data, Voice or Speech CDR. Blank values are skipped. A rule requires one CDR source per slide. **Require data in field** skips pages without that measurement.

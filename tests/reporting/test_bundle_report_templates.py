@@ -1709,12 +1709,13 @@ def test_quarterly_bundle_generates_each_main_city_and_http_test(client, tmp_pat
     login(client)
     repository = core.repository
     repository.set_workspace_state(starter_content.QUARTERLY_REPORT_KEY, '')
-    assert starter_content._seed_quarterly_report(repository, 'system') == 3
+    assert starter_content._seed_quarterly_report(repository, 'system') == 1
     assert starter_content._seed_quarterly_report(repository, 'system') == 0
     report = next(item for item in bundle_report_templates.list_favourites(repository)
                   if item['name'] == 'E2E NetCheck BMP Report · Main Cities')
     section, = bundle_report_templates.enabled_sections(report['definition'])
     assert section['options']['iteration']['mode'] == 'NSA+SA'
+    assert bundle_report_templates.report_labels(report['definition'])['nr_mode'] == 'NSA & SA'
     guide = client.get('/api/reporting/design-repetitions', params={'design': section['items'][0]['key']})
     assert guide.status_code == 200 and any('e2e6 ·' in slide for slide in guide.json()['slides'])
     assert section['items'][0]['key'] in bundle_report_templates.workspace_designs(repository)
@@ -1776,7 +1777,13 @@ def test_quarterly_repetition_uses_configured_fields_and_filters():
     pages = paginate(entries, frames, options['iteration'])
     assert len(pages) == 16
     assert all('CustomField = Y' in row.filters and 'UK_Q1' not in row.filters for row in pages)
-    assert 'UK_Q2' not in pages[0].filters and 'UK_Q2' in pages[4].filters
-    assert 'NR Mode IN (NSA)' in pages[0].filters and 'NR Mode IN (SA)' in pages[8].filters
+    assert 'UK_Q2' not in pages[0].filters and 'UK_Q2' in pages[8].filters
+    assert 'NR Mode IN (NSA)' in pages[0].filters and 'NR Mode IN (SA)' in pages[4].filters
+    options['iteration']['compare_modes'] = True
+    compared = paginate(entries, frames, options['iteration'])
+    assert len(compared) == 24
+    assert 'NSA vs SA' in compared[8].slide_subtitle and 'NR Mode' in compared[8].columns_split
+    assert 'NR Mode IN' not in compared[8].filters
+    assert 'NSA vs SA' in compared[20].slide_subtitle
     options['iteration'].update(filters='', separate=False, rules=[])
     assert paginate(entries, frames, options['iteration'])[0].filters == entries[0].filters

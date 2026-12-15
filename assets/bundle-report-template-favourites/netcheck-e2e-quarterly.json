@@ -158,7 +158,8 @@
                 "label": "TCP comparison",
                 "requires": "ETNA_Flight_Size_P50_KB"
               }
-            ]
+            ],
+            "compare_modes": true
           }
         },
         "items": [

@@ -7,6 +7,7 @@ import pandas as pd
 from src.modules.cdr.column_names import campaign_sort_key
 from src.modules.cdr_analysis.cdr_reporting import parse_catalog_filters, _apply_catalog_filters
 from src.modules.ppt_designer.design_slides import row_format
+from src.modules.reporting.report_template_modes import entry_for_nr_mode
 
 
 def required_fields(plan, entries):
@@ -41,7 +42,7 @@ def batches(values, size):
 
 def combinations(frame, fields, size):
     if not fields:
-        yield []
+        yield [], frame
         return
     field = fields[0]
     if field not in frame:
@@ -49,8 +50,8 @@ def combinations(frame, fields, size):
     values = frame[field].dropna().astype(str).str.strip()
     for group in batches(sorted(set(values) - {''}), size if len(fields) == 1 else 1):
         clause = f'{field} = {group[0]}' if len(group) == 1 else f'{field} IN ({", ".join(group)})'
-        for rest in combinations(frame.loc[values.index[values.isin(group)]], fields[1:], size):
-            yield [clause, *rest]
+        for rest, subset in combinations(frame.loc[values.index[values.isin(group)]], fields[1:], size):
+            yield [clause, *rest], subset
 
 
 def windows(frame, policy):
@@ -98,10 +99,11 @@ def paginate(entries, frames, plan):
         if not available:
             continue
         modes = available.items() if plan['separate'] else [('', pd.concat(available.values(), ignore_index=True))]
+        # Match the same campaign window and field batch across modes before emitting a comparison.
+        windows_by_rule = defaultdict(dict)
         for mode, frame in modes:
             if frame.empty or not available_rules(rules, {mode: frame}):
                 continue
-            # A different chart filter must never remove a combination from another chart.
             conditions = {join(row.filters, plan['filters']) for row in rows if row.source_kind}
             indices = set()
             for filters in conditions:
@@ -109,25 +111,49 @@ def paginate(entries, frames, plan):
             block = frame.loc[sorted(indices)]
             if block.empty:
                 continue
-            for rule in rules:
+            for index, rule in enumerate(rules):
                 required = rule['requires']
                 for sample, window, compare in windows(block, rule['campaigns']):
-                    if required and (required not in sample or not sample[required].notna().any()):
-                        continue
-                    for group in combinations(sample, rule['fields'], rule['size']):
-                        number += 1
+                    if required:
+                        if required not in sample:
+                            continue
+                        sample = sample.loc[sample[required].notna() & sample[required].astype(str).str.strip().ne('')]
+                        if sample.empty:
+                            continue
+                    windows_by_rule[index, compare][mode] = (sample, window)
+        for (index, compare), parts in sorted(windows_by_rule.items()):
+            rule = rules[index]
+            combined = pd.concat([frame.assign(__mode=mode) for mode, (frame, _) in parts.items()], ignore_index=True)
+            for group, subset in combinations(combined, rule['fields'], rule['size']):
+                present = set(subset['__mode'])
+                order = [m for m in ('NSA', 'SA', '') if m in present]
+                if plan.get('compare_modes') and present == {'NSA', 'SA'}:
+                    order.append('NSA vs SA')
+                for mode in order:
+                    number += 1
+                    together = mode == 'NSA vs SA'
+                    if together:
+                        scope = []
+                        labels = list(dict.fromkeys(value for _, window in parts.values()
+                                                   for c in parse_catalog_filters(join(*window)) for value in c.values))
+                        window = [f'Campaign IN ({", ".join(labels)})'] if labels else []
+                    else:
                         scope = [f'NR Mode IN ({mode})'] if mode else []
-                        added = join(plan['filters'], *scope, *window, *group)
-                        caption = ' · '.join(filter(None, [rule['label'], mode, *window, *group]))
-                        for row in rows:
-                            split = row.columns_split
-                            legend = row.legend
-                            if compare and row.chart_type == 'CDF Line' and 'Campaign' not in split.split(' × '):
-                                split = ' × '.join(filter(None, [split, 'Campaign']))
-                                legend = ', '.join(filter(None, [legend, 'Campaign']))
-                            result.append(replace(row, slide=number, filters=join(row.filters, added),
-                                                  slide_subtitle=caption or row.slide_subtitle,
-                                                  columns_split=split, legend=legend))
+                        window = parts[mode][1]
+                    added = join(plan['filters'], *scope, *window, *group)
+                    caption = ' · '.join(filter(None, [rule['label'], mode, *window, *group]))
+                    for row in rows:
+                        split = row.columns_split
+                        legend = row.legend
+                        if row.chart_type == 'CDF Line':
+                            for dimension, enabled in [('NR Mode', together), ('Campaign', compare)]:
+                                if enabled and dimension not in split.split(' × ') and dimension not in row.rows_split.split(' × '):
+                                    split = ' × '.join(filter(None, [split, dimension]))
+                                    legend = ', '.join(filter(None, [legend, dimension]))
+                        item = replace(row, slide=number, filters=join(row.filters, added),
+                                       slide_subtitle=caption or row.slide_subtitle,
+                                       columns_split=split, legend=legend)
+                        result.append(entry_for_nr_mode(item, 'NSA+SA') if together else item)
     return result
 
 
@@ -140,6 +166,8 @@ def distinguish_categories(payload, entry):
         return
     curves = payload.get('series', [])
     if entry.columns_split.split(' × ')[-1] != 'Campaign':
+        return
+    if 'NR Mode' in entry.columns_split.split(' × '):
         return
     campaigns = sorted({s['key'][-1] for s in curves if s['key']}, key=campaign_sort_key)
     by_label = {}

@@ -590,6 +590,7 @@
     const mode = selectField('NR Mode', [['', 'Use report and Design settings'], ['NSA','NSA'], ['SA','SA'], ['NSA+SA','NSA & SA']], plan.mode || '');
     const cities = check('One chapter per selected city', plan.cities);
     const separate = check('Separate NR modes on repeated pages', plan.separate);
+    const compare = check('Follow NSA and SA pages with NSA vs SA', plan.compare_modes);
     const only = check('Include only slides with rules and structural slides', plan.only);
     const summary = check('Side comments and throughput summary', plan.summary);
     const textField = (label, value, hint = '') => {
@@ -650,9 +651,12 @@
     });
     const hint = node('p', 'Rules apply to selected Designs. Listed IDs also enable optional slides. Leave fields blank for a single page. Only observed, non-empty combinations are repeated.', 'form-note');
     hint.style.gridColumn = '1 / -1';
-    panel.append(mode,cities,separate,only,summary,filters,hint,guide,rules,add);
+    panel.append(mode,cities,separate,compare,only,summary,filters,hint,guide,rules,add);
     box.append(comments,enabled,panel);
-    const refresh = () => { panel.style.display = enabled.box.checked ? 'grid' : 'none'; };
+    const refresh = () => {
+      panel.style.display = enabled.box.checked ? 'grid' : 'none';
+      compare.box.disabled = !separate.box.checked || ['NSA','SA'].includes(mode.input.value);
+    };
     refresh();
     box.nrMode = () => enabled.box.checked && mode.input.value ? mode.input.value : nrMode();
     box.addEventListener('change', e => {
@@ -661,7 +665,7 @@
       changed();
     });
     box.collect = () => ({auto_comments: comments.input.value, ...(enabled.box.checked ? {iteration:{
-      mode:mode.input.value, cities:cities.box.checked, separate:separate.box.checked, only:only.box.checked,
+      mode:mode.input.value, cities:cities.box.checked, separate:separate.box.checked, compare_modes:compare.box.checked && !compare.box.disabled, only:only.box.checked,
       summary:summary.box.checked, filters:filters.input.value, rules:[...rules.children].map(line => line.collect())
     }} : {})});
     return box;
@@ -906,7 +910,7 @@
     };
     const parties = ['operator', 'vendor'];
     (labels?.scopes || []).filter((scope) => !parties.includes(scope.dimension)).forEach(scopeTag);
-    if (labels?.nr_mode) scopes.append(node('span', labels.nr_mode, `rp-mode rp-mode-${String(labels.nr_mode).toLowerCase()}`));
+    if (labels?.nr_mode) scopes.append(node('span', labels.nr_mode, `rp-mode rp-mode-${String(labels.nr_mode).toLowerCase().replace(/[^a-z]+/g, '-')}`));
     (labels?.scopes || []).filter((scope) => parties.includes(scope.dimension)).forEach(scopeTag);
     const campaigns = row('rp-label-campaigns');
     (labels?.campaigns || []).forEach((choice) => {
@@ -998,7 +1002,7 @@
     const query = $('rp-search').value.trim().toLocaleLowerCase();
     const shown = pageState.reports.filter((report) => (!query || report.name.toLocaleLowerCase().includes(query))
       && (listFilter === 'all' || (listFilter === 'starred' ? report.starred
-        : listFilter === 'scheduled' ? scheduled(report) : report.labels.nr_mode === listFilter)));
+        : listFilter === 'scheduled' ? scheduled(report) : report.labels.nr_mode === listFilter || (report.labels.nr_mode === 'NSA & SA' && ['NSA', 'SA'].includes(listFilter)))));
     $('rp-count-reports').textContent = pageState.reports.length ? String(pageState.reports.length) : '';
     $('rp-new').hidden = !canEdit();
     const list = $('rp-list');
