@@ -1071,7 +1071,8 @@ def get_favourite(repository: Any, favourite_id: int) -> dict[str, Any] | None:
     return _favourite(row) if row else None
 
 
-def save_favourite(repository: Any, favourite_id: int | None, name: str, definition: Any, username: str) -> dict[str, Any]:
+def save_favourite(repository: Any, favourite_id: int | None, name: str, definition: Any, username: str, *,
+                   revision: str | None = None) -> dict[str, Any]:
     """Create (``favourite_id`` None) or update a favourite; names are unique, ignoring case."""
     name = ' '.join(str(name or '').split())[:120]
     if not name:
@@ -1093,8 +1094,11 @@ def save_favourite(repository: Any, favourite_id: int | None, name: str, definit
             favourite_id = int(cursor.lastrowid)
         else:
             updated = connection.execute(
-                f'UPDATE {BUNDLE_REPORT_TEMPLATES_TABLE} SET name = ?, definition_json = ?, updated_at = ? WHERE id = ?',
-                (name, json.dumps(normalized, ensure_ascii=False), now, int(favourite_id))).rowcount
+                f'UPDATE {BUNDLE_REPORT_TEMPLATES_TABLE} SET name = ?, definition_json = ?, updated_at = ? WHERE id = ?'
+                + (' AND updated_at = ?' if revision else ''),
+                (name, json.dumps(normalized, ensure_ascii=False), now, int(favourite_id), *((revision,) if revision else ()))).rowcount
+            if not updated and revision:
+                raise ValueError('This report changed since you opened it. Reload to review the saved version before saving.')
             if not updated:
                 raise LookupError('The report no longer exists.')
     return get_favourite(repository, int(favourite_id))
@@ -3090,6 +3094,7 @@ def install_bundle_report_template_routes(core: Any) -> None:
     app = core.app
 
     class FavouritePayload(BaseModel):
+        revision: str | None = None
         name: str = ''
         definition: dict[str, Any] = Field(default_factory=dict)
         # Its schedule: {'enabled', 'schedule', 'formats', 'send_email', 'recipients'} (None leaves it as it is).
@@ -3218,7 +3223,7 @@ def install_bundle_report_template_routes(core: Any) -> None:
                     parse_catalog_filters(plan['filters'])
                     if plan['only'] and not plan['rules']:
                         raise ValueError('Add a rule or turn off the option to include only slides with rules.')
-            favourite = save_favourite(repository, favourite_id, payload.name, payload.definition, user.username)
+            favourite = save_favourite(repository, favourite_id, payload.name, payload.definition, user.username, revision=payload.revision)
         except LookupError as exc:
             raise HTTPException(404, str(exc)) from exc
         except ValueError as exc:

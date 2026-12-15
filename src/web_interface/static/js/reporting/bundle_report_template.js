@@ -598,9 +598,11 @@
       button.onclick = run;
       return button;
     };
-    const cities = check('Start a chapter for each city', plan.cities);
-    const only = check('Keep only selected slides and section dividers', plan.only);
-    const summary = check('Show comments and throughput beside charts', plan.summary);
+    const cities = selectField('Cities', [['all', 'Together'], ['each', 'One chapter per city']], plan.cities ? 'each' : 'all');
+    const only = selectField('Slides to include', [['all', 'All design slides'], ['selected', 'Selected slides and dividers']],
+      plan.only ? 'selected' : 'all');
+    const summary = selectField('Side panel', [['off', 'No summary'], ['on', 'Comments and throughput']],
+      plan.summary ? 'on' : 'off');
     const modes = selectField('How should the modes appear?', [
       ['together', 'Together'], ['separate', 'NSA, then SA'], ['compare', 'NSA, then SA, then NSA vs SA']
     ], !plan.separate ? 'together' : plan.compare_modes ? 'compare' : 'separate');
@@ -612,7 +614,8 @@
       field.append(field.input);
       return field;
     };
-    const filters = textField('Additional chart filters', plan.filters, 'Field = value');
+    const filters = node('div', null, 'bp-filters');
+    const conditions = () => [...filters.children].map(row => row.condition()).filter(Boolean).join('; ');
     const rules = node('div', null, 'bp-rules');
     const catalogue = node('datalist');
     catalogue.id = 'bp-fields-' + Math.random().toString(36).slice(2);
@@ -635,14 +638,40 @@
     const description = node('div', null, 'bp-description');
     const setup = node('details', null, 'bp-setup');
     const settings = node('summary', 'Page settings');
-    const advanced = node('details');
-    advanced.append(node('summary', 'Chart filters'), filters);
-    setup.append(settings, enabled, cities, modes, only, summary, comments, advanced);
+    const advanced = node('details', null, 'bp-conditions');
+    const filterTitle = node('summary');
+    const operators = [['=', 'is'], ['!=', 'is not'], ['IN', 'is one of'], ['NOT IN', 'is none of'],
+      ['CONTAINS', 'contains'], ['NOT CONTAINS', 'excludes'], ['>', '>'], ['>=', '≥'], ['<', '<'], ['<=', '≤']];
+    const addCondition = (clause = '') => {
+      const match = clause.match(/^(.+?)\s+(NOT\s+CONTAINS|NOT\s+IN|CONTAINS|IN|>=|<=|!=|=|>|<)\s+(.+)$/i);
+      const column = textField('Field', match?.[1] || clause, 'Search fields');
+      column.input.setAttribute('list', catalogue.id);
+      const token = match?.[2].toUpperCase().replace(/\s+/g, ' ') || '=';
+      const op = selectField('Condition', operators, token);
+      const raw = match?.[3] || '';
+      const value = textField('Value', token.endsWith('IN') ? raw.replace(/^\((.*)\)$/, '$1') : raw);
+      const hint = () => { value.input.placeholder = op.input.value.endsWith('IN') ? 'Comma-separated values' : 'Enter a value'; };
+      op.input.onchange = hint;
+      hint();
+      const row = group(column, op, value, action('Remove', () => { row.remove(); refresh(); changed(); }));
+      row.condition = () => {
+        const name = column.input.value.trim(), entry = value.input.value.trim(), operator = op.input.value;
+        if (!name && !entry) return '';
+        return [name, operator, operator.endsWith('IN') ? '(' + entry + ')' : entry].join(' ');
+      };
+      filters.append(row);
+      return column.input;
+    };
+    (plan.filters || '').split(/[;\r\n]/).map(s => s.trim()).filter(Boolean).forEach(addCondition);
+    advanced.append(filterTitle, node('p', 'Only use measurements that match every condition.', 'bp-description'), filters,
+      action('+ Add condition', () => { addCondition().focus(); }));
+    advanced.ontoggle = () => { if (advanced.open) loadChoices(); };
+    setup.append(settings, enabled, group(cities, only), modes, group(comments, summary));
     const add = action('+ Add rule', () => editRule({}));
     const toolbar = group(heading, add);
     toolbar.classList.add('bp-toolbar');
     const overview = node('div', null, 'bp-overview');
-    overview.append(toolbar, description, setup);
+    overview.append(toolbar, description, setup, advanced);
     const policies = [['all','Selected campaigns'], ['latest','Latest campaign'],
       ['compare','Latest vs previous'], ['both','Latest, then comparison']];
     const records = [...(plan.rules || [])];
@@ -817,14 +846,16 @@
     const refresh = () => {
       const custom = enabled.box.checked;
       const combined = nrMode() === 'NSA+SA';
+      const count = [...filters.children].filter(row => row.condition()).length;
+      filterTitle.textContent = count ? 'Chart filters (' + count + ')' : 'Chart filters';
       modes.hidden = !combined || !custom;
       for (const control of [cities, only, summary, advanced, panel, add]) control.hidden = !custom;
       start.hidden = custom;
       description.textContent = custom ? [
-        cities.box.checked ? 'One chapter per city' : 'Cities together',
+        (cities.input.value === 'each') ? 'One chapter per city' : 'Cities together',
         combined ? modes.input.selectedOptions[0].textContent : nrMode(),
-        only.box.checked ? 'Selected slides only' : 'Include other slides',
-        filters.input.value.trim() ? 'Chart filters active' : ''
+        (only.input.value === 'selected') ? 'Selected slides only' : 'Include other slides',
+        count ? 'Filtered data' : ''
       ].filter(Boolean).join('   ·   ') : 'Using the slides and layout from the selected designs.';
     };
     render();
@@ -835,8 +866,8 @@
       changed();
     });
     box.collect = () => ({auto_comments: comments.input.value, ...(enabled.box.checked ? {iteration:{
-      cities:cities.box.checked, separate:modes.input.value !== 'together', compare_modes:modes.input.value === 'compare', only:only.box.checked,
-      summary:summary.box.checked, filters:filters.input.value, rules:records
+      cities:(cities.input.value === 'each'), separate:modes.input.value !== 'together', compare_modes:modes.input.value === 'compare', only:(only.input.value === 'selected'),
+      summary:(summary.input.value === 'on'), filters:conditions(), rules:records
     }} : {})});
     return box;
   }
@@ -1011,7 +1042,7 @@
     if (root.hidden || !definition) return;
     try {
       localStorage.setItem(DRAFT_KEY, JSON.stringify({id: editingId, name: $('brt-name').value, definition: collect(),
-        schedule: collectSchedule(), step, baseline: savedSnapshot}));
+        schedule: collectSchedule(), step, baseline: savedSnapshot, revision: editorRevision}));
     } catch {}
   }
 
@@ -1382,6 +1413,7 @@
 
   // What the editor holds, to tell whether it has changes to save.
   let savedSnapshot = '';
+  let editorRevision = null;
   const editorSnapshot = () => JSON.stringify({name: $('brt-name').value.trim(), definition: collect(), schedule: collectSchedule()});
   const editorDirty = () => !root.hidden && editorSnapshot() !== savedSnapshot;
   // (Demo Mode asks to save them before signing the user out.)
@@ -1404,6 +1436,7 @@
     if (wasOpen && !draft && (report ? report.id : null) === editingId) return;
     if (!draft && !await confirmDiscard()) return;
     editingId = report ? report.id : null;
+    editorRevision = report?.updated_at || null;
     definition = clone(draft?.definition ? mergeDefaults(draft.definition) : report ? report.definition : brtOptions.defaults);
     $('brt-name').value = draft?.name ?? (report ? report.name : '');
     $('rp-editor-title').textContent = report ? report.name : 'New report';
@@ -1439,12 +1472,13 @@
     if (schedule.send_email && !schedule.recipients.length) { status('Add at least one email recipient or turn email off.', 'error'); showStep('schedule'); return null; }
     try {
       const result = await api(editingId ? `/api/reporting/bundle-report-template/favourites/${editingId}` : '/api/reporting/bundle-report-template/favourites', {
-        method: editingId ? 'PUT' : 'POST', body: JSON.stringify({name, definition: collect(), schedule}),
+        method: editingId ? 'PUT' : 'POST', body: JSON.stringify({name, definition: collect(), schedule, revision: editorRevision}),
       });
       favourites = result.favourites;
       brtOptions.favourites = favourites;
       // The editor stays open, now on the report saved.
       editingId = result.favourite.id;
+      editorRevision = result.favourite.updated_at;
       $('rp-editor-title').textContent = result.favourite.name;
       $('rp-editor-kind').textContent = 'Edit report';
       savedSnapshot = editorSnapshot();
@@ -1825,6 +1859,20 @@
     // (Drafts of the panel of before, without steps, are left.)
     if (draft?.definition && draft.step && canEdit()) {
       const exists = draft.id == null || favourites.some((item) => item.id === draft.id);
+      const current = favourites.find(item => item.id === draft.id);
+      if (current) {
+        const snapshot = JSON.stringify({name: draft.name.trim(), definition: draft.definition, schedule: draft.schedule});
+        if (snapshot === draft.baseline) {
+          draft = {step: draft.step};
+        } else if (draft.revision !== current.updated_at) {
+          const recover = window.confirm('This report has changed. Open your unsaved edits as a separate copy? Cancel opens the saved report instead.');
+          if (recover) {
+            await openEditor(null, {...draft, name: draft.name + ' (draft)'});
+            return;
+          }
+          draft = {step: draft.step};
+        }
+      }
       await openEditor(exists ? draft.id : null, draft);
     }
   }

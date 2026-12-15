@@ -524,3 +524,11 @@ button.rp-card-name:hover { color: var(--rp-accent-dark); text-decoration: under
   .brt-pages .bp-dialog { padding:.85rem; }
   .brt-pages .bp-config .bp-group { grid-template-columns:1fr; }
 }
+.brt-pages .bp-conditions { border-top:1px solid #d5e3eb; }
+.brt-pages .bp-filters .bp-group { grid-template-columns:1fr .8fr 1fr auto; align-items:end; margin-bottom:.65rem; }
+.bundle-report-template-panel .brt-pages .bp-filters button.bp-action { background:white; color:#a83240; height:2.55rem; }
+.brt-pages .bp-setup .bp-group { align-items:start; }
+@container (max-width: 39rem) {
+  .brt-pages .bp-filters .bp-group,.brt-pages .bp-setup .bp-group { grid-template-columns:1fr; }
+  .brt-pages .bp-filters .bp-group { padding:.65rem; background:white; border-radius:10px; }
+}

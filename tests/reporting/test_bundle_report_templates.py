@@ -1831,3 +1831,15 @@ def test_combined_bundle_common_mode():
     for mode in ('SA', 'NSA', 'NSA+SA'):
         report['filters']['nr_mode'] = mode
         assert b.normalize_definition(json.loads(json.dumps(report)))['filters']['nr_mode'] == mode
+
+
+def test_combined_bundle_stale_revision_cannot_replace_both_modes(client):
+    login(client)
+    b = bundle_report_templates
+    repo = core.repository
+    item = b.save_favourite(repo, None, 'Revision check', {'filters': {'nr_mode': 'NSA+SA'}}, 'system')
+    with pytest.raises(ValueError, match='changed since'):
+        b.save_favourite(repo, item['id'], item['name'], {}, 'system', revision='outdated')
+    saved = b.get_favourite(repo, item['id'])
+    assert saved['definition']['filters']['nr_mode'] == 'NSA+SA'
+    b.save_favourite(repo, item['id'], item['name'], saved['definition'], 'system', revision=saved['updated_at'])

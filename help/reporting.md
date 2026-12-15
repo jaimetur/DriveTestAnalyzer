@@ -54,7 +54,7 @@ Report names are unique in the workspace, which keeps up to 100 reports. A new w
 
 - **Header:** the name of the report.
 - **Footer:** **Back** and **Next** go through its four steps; **Close** closes it (asking first when changes are not saved, as does opening another report); **Save and generate** saves it and [generates](#generate-and-preview) it at once; **Save** saves the report with its schedule and leaves the editor open (a name another report has is refused).
-- Opening another report keeps the step shown. The report being edited is kept in the browser, so reloading the page reopens it on the same step with its changes (a report deleted meanwhile, as a new one).
+- Opening another report keeps the step shown. Reloading opens the latest saved report on the same step. Unsaved changes are restored when the saved report is unchanged. If the report has changed, you can recover your edits as a separate copy. A deleted report reopens as a new one.
 
 Each of the four editor steps has its own icon. The selected step has a solid background and a white label.
 
@@ -86,14 +86,14 @@ Choose **Page rules** beside **Edit** on the Reports tab. The outline shows each
 2. In **Grouping**, choose campaigns. Keep all results together or add fields to split them. **Advanced options** holds chart positions and the required field.
 3. In **Review**, name the rule and check the summary. **Apply rule** updates the draft. **Cancel** discards this edit. Save the report to keep your changes.
 
-Under **Page settings**, choose city chapters, comments, chart filters and which slides to retain. Clear **Use custom pages** to use the standard Design. For combined reports, choose whether to show modes together, separately or followed by a comparison. Set **Edit → Filters → NR Mode** to **NSA & SA** for these choices. Single-mode modules run once per mode, NSA first. Explicit Areas take precedence over city chapters.
+Under **Page settings**, choose city chapters, comments and which slides to retain. Clear **Use custom pages** to use the standard Design. For combined reports, choose whether to show modes together, separately or followed by a comparison. Set **Edit → Filters → NR Mode** to **NSA & SA** for these choices. Single-mode modules run once per mode, NSA first. Explicit Areas take precedence over city chapters.
 
-- **Chart filters** accepts the same conditions as the Designer, for example `G_Level_1 = Drive; G_Level_2 = City`. Clear the field to remove these conditions. The source chart filters still apply.
+- Open **Chart filters** and choose **Add condition**. Choose a field and condition, then enter a value. For **is one of**, separate values with commas. All rows must match. Use **Remove** to drop a condition. The source chart filters still apply.
 - Add fields under **Repeat by** in the desired order. For example, choose Operator then Vendor to group by operator and control vendor batches with **Values per page**. Remove a field with its × button. **Required field** skips pages without that measurement.
 - Choose **As selected**, **Latest only**, **Latest vs previous** or **Latest, then comparison**. Comparisons need two matching campaigns. The latest CDF uses a solid line and the previous one a thinner dashed line. Page subtitles identify the generated selection.
 - **Fit groups together in a grid** puts NSA, SA and their comparison in rows with up to four columns. With repetition fields, each column is a group and each selected chart gets its own page. Without repetition fields, columns show the selected charts. **Chart positions** uses the chart positions starting at 1. Leave it empty for all charts. Grids use the whole chart area.
 - The Main Cities example compares campaigns on the overview pages. Detail grids use the latest campaign with one column per operator. RAT, RAN vendor and MOCN show throughput, while PCG and PGW also show transfer duration. The chart split supplies the curves. Adding that split to the repetition fields creates more pages.
-- **Show comments and throughput beside charts** places commentary or measured throughput medians beside charts on layouts with a comments area. Save the report to use these settings in scheduled runs and transfers.
+- **Side panel → Comments and throughput** places commentary or measured throughput medians beside charts on layouts with a comments area. Save the report to use these settings in scheduled runs and transfers.
 
 ## Areas
 
