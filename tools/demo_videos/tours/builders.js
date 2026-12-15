@@ -1,10 +1,12 @@
 // The demo of Builders: Chart Builder and Query Builder (see recorder.js). Each step says its line (English, with the
 // subtitles in other languages) while it does what it shows; a `section` step shows the title card of a section.
 
-// The newest NSA Data CDRs offered by a list, newest first (their names change with the demo data).
-async function newestNsaData(r, selector, count) {
-  return r.evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})]
-    .map((el) => (el.innerText || '').trim().split('\\n')[0]).filter((name) => /Data_NSA/i.test(name)).slice(0, ${count})`);
+// Ticks the newest NSA Data CDRs of the list of CDRs (by campaign and stage, newest first), each found by its name.
+async function tickNewestNsaData(r, box, count) {
+  const names = await r.evaluate(`[...document.querySelectorAll(${JSON.stringify(box)})].filter((el) => el.closest('label').offsetParent)
+    .map((el) => el.getAttribute('aria-label') || '').filter((name) => /Data_NSA/i.test(name)).slice(0, ${count})`);
+  if (names.length < count) throw new Error(`Not enough NSA Data CDRs in the list: ${names.join(', ')}`);
+  for (const name of names) await r.click(`label.query-builder-dataset-option:has(input[aria-label="${name}"])`);
 }
 
 // Sends a field of the Chart Builder to a shelf, as a person does: search it, click it, choose the shelf.
@@ -50,10 +52,8 @@ module.exports = {
       pt: 'Primeiro escolho o tipo de CDR, aqui Data… e os CDR que quero ver. Fico com as duas últimas campanhas NSA.',
     }, do: async (r) => {
       await r.hover('[data-chart-builder-type]');
-      await r.click('.multiselect-trigger');
-      const names = await newestNsaData(r, '.multiselect-menu .multiselect-option', 2);
-      for (const name of names) await r.click('.multiselect-menu .multiselect-option', name);
-      await r.click('.multiselect-trigger');
+      await r.waitFor('.query-builder-dataset-option');
+      await tickNewestNsaData(r, '.query-builder-dataset-option input', 2);
       await r.settle();
     } },
     { say: {
@@ -127,8 +127,7 @@ module.exports = {
       it: "Query Builder parte allo stesso modo: spunto i CDR da interrogare. Prendo l'ultimo CDR Data NSA.",
       pt: 'O Query Builder começa da mesma forma: marco os CDR a consultar. Fico com o último CDR de Data NSA.',
     }, do: async (r) => {
-      const [name] = await newestNsaData(r, 'label:has([data-sql-dataset-check]), [data-sql-dataset-group] label', 1);
-      await r.click('label:has([data-sql-dataset-check])', name);
+      await tickNewestNsaData(r, '[data-sql-dataset-check]', 1);
       await r.settle();
     } },
     { say: {

@@ -52,7 +52,9 @@ module.exports = {
       pt: 'Primeiro escolho o CDR. O Input Type restringe a lista, por isso escolho Data… depois o CDR de Data NSA da última campanha, e abro-o.',
     }, do: async (r) => {
       await choose(r, 'select[data-input-kind-select]', 'CDR-Data');
-      await choose(r, 'select[data-dataset-select]', 'Data_NSA');
+      // (The list of the CDRs, by campaign and stage, newest first.)
+      await r.click('.cdr-source-single > button'); await wait(700);
+      await r.click('#cdr-analysis-options label[title*="Data_NSA"]'); await wait(700);
       await r.click('#datasets-analysis-dataset-form button', 'Open Dataset');
       await r.settle(); await r.waitFor(`${FILTERS} button[type="submit"]`); await wait(800);
       await r.evaluate(scrollToElement('#datasets-analysis-dataset-form', 330));
@@ -168,7 +170,7 @@ module.exports = {
       await r.evaluate(scrollToElement('#datasets-analysis-dataset-form', 330)); await wait(900);
       await r.click('[data-dataset-summary-open="powerpoint"]'); await wait(1500);
       await r.hover('[data-export-current]'); await wait(1500);
-      await r.hover('[data-dataset-summary-groups]'); await wait(1000);
+      await r.hover('[data-dataset-summary-dialog] .query-builder-dataset-option'); await wait(1000);
       await r.click('[data-dataset-summary-cancel]'); await wait(600);
       await r.hover('#cdr-theme').catch(() => {});
     } },

@@ -1,78 +1,208 @@
 # E2E Analysis
 
-E2E Analysis shows what the external sources add to the CDR tests, one sub-module per source. Every view reads the CDRs of the open workspace; the fields of a test (Campaign, Operator…) are those of its CDR.
+Follow each Data test along its whole path: what the device measured, the radio that carried it and the core network behind it. Compare operators, campaigns and gateways in the dashboards, then open a single test to see its seconds and its core events.
+
+> [!NOTE]
+> **It works with the CDRs alone.** Throughput, access times and signal come from the Data CDRs. Smart Orchestrator Logs add the radio of every second and TMA Logs add the core network; a chart without its source says which one it needs.
+
+## Presentation & Guide
+
+```presentations
+e2e-analysis
+guide:e2e-analysis.md
+```
 
 ## Main topics in this guide
 
 | Task or topic | Go to |
 | --- | --- |
-| Open E2E Analysis and choose the selection | [Access and selection](#access-and-selection) |
-| Compare tests and generate PowerPoint reports | [Performance Dashboards](#performance-dashboards) |
+| Know which source gives each measurement | [The sources](#the-sources) |
+| Open E2E Analysis | [Access](#access) |
+| Choose campaigns, operators and tests | [Choose the tests](#choose-the-tests) |
+| Compare operators, campaigns or gateways | [Performance Dashboards](#performance-dashboards) |
+| <span class="guide-sub">↳ Change how the charts are grouped</span> | <span class="guide-sub">↳ [Filters and comparison](#filters-and-comparison)</span> |
+| <span class="guide-sub">↳ Read curves, scatter plots and percentiles</span> | <span class="guide-sub">↳ [Read the charts](#read-the-charts)</span> |
+| <span class="guide-sub">↳ Check the figures behind a chart</span> | <span class="guide-sub">↳ [Check the evidence](#check-the-evidence)</span> |
+| Find out whether a gateway is slower | [Compare gateways](#compare-gateways) |
+| See what happened in one test | [Test Explorer](#test-explorer) |
+| Take the results to PowerPoint or CSV | [Export](#export) |
+| Generate the quarterly report of the Main Cities | [Quarterly report](#quarterly-report) |
 | Look at the radio of each second of the tests | [Smart Orchestrator](#smart-orchestrator) |
-| Look at the core network of the tests: PCG reports, mobility and session events, DRA | [TMA Logs](#tma-logs) |
+| Look at the core network of the tests | [TMA Logs](#tma-logs) |
 | Know what is coming | [ETNA KPIs and TWAMP](#etna-kpis-and-twamp) |
+| Fix an empty chart or view | [Troubleshooting](#troubleshooting) |
 
-## Access and selection
+## The sources
 
-Open **E2E Analysis** in the main tabs (`/e2e-analysis`).
+| Part of the path | Source | What it adds | Where it is loaded |
+| --- | --- | --- | --- |
+| Device | Data CDR | Throughput, transfer and access times, LTE and NR signal, packet loss | [Workspace → Data Ingestion](workspace-management.md#data-ingestion) |
+| Radio | Smart Orchestrator Logs | Every second of the capacity tests, carrier by carrier | [Smart Orchestrator Logs](workspace-management.md#smart-orchestrator-logs) |
+| Core network | TMA Logs | The report of the gateway (PCG), mobility (AMF), sessions (SMF) and Diameter routing (DRA) | [TMA Logs](workspace-management.md#tma-logs) |
+| Core network | ETNA KPIs | TCP round trip, retransmissions, gaps and flight size | Not available yet |
+| Transport | TWAMP | Active delay, loss and jitter probes | Not available yet |
 
-- **Who:** the accounts whose Modules Profile has E2E Analysis (every super-admin without a Modules Profile); see [Super Admin](super-admin.md).
-- **Sub-modules:** under **Data Sources & Statistics**, by the part of the network they look at: **Radio** (**Smart Orchestrator**), **Core Network** (**TMA Logs**, **ETNA KPIs**) and **Transport** (**TWAMP**); ETNA KPIs and TWAMP say **Not available yet**.
-- **Selection:** **Campaign** and **Operator** (of the Data CDRs; none chosen: every one), then **Apply**. Opening E2E Analysis from the module menu selects Latest campaign. Reloading a dashboard restores the last successfully applied filters, grouping and dashboard for that browser history entry and workspace. Relative campaign choices are evaluated again on reload. A campaign has one label for both NR modes. Choose NSA, SA or All separately. Latest campaign, Latest 2, 3 or 4 campaigns, Previous campaign and All available campaigns use the distinct standard Final campaigns available in those modes, newest first. With All, a quarter counts once even when both modes have it. Previous with no earlier campaign returns no tests. Select Flex or unfinished campaigns explicitly. Filter the campaign list by Standard or Flex and by Final, Weekly or Daily. Search by name and use Select filtered or Clear filtered to change matching campaigns. Empty selection still includes all stages. Weekly and Daily labels identify the stage even when the campaign name is shared. Small operator and NR mode lists have direct buttons. All clears the field. The source statistics load separately so filters and navigation stay available. The two views share the applied campaign and operator selection. Campaign Maps and Operator Maps set the displayed labels and list order. Selecting a shared label includes its aliases, which also share a series. Test CSVs retain original CDR names. Operator series retain Operator Mapping colours across campaigns. Campaign curves follow PPT Designer recency order. On screen, the latest uses 2.2 px and the previous one uses 1 px for two periods. Longer histories use 2.2, 1.7, 1.35 and then 1 px. Expanding the chart keeps the same stroke widths.
+- **How they join:** each source is matched to the test by its `JOIN_ID`, or by its SIM, address and time. The fields of a test (Campaign, Operator, City…) are always those of its CDR.
+- **Who has core data:** only the SIMs of the core network of TMA can have `TMA_` fields.
 
-## Smart Orchestrator
+## Access
 
-The seconds of the capacity tests read from Smart Orchestrator ([Smart Orchestrator Logs](workspace-management.md#smart-orchestrator-logs)); a test in several of those datasets takes its seconds from the newest one.
+- **Open it:** **E2E Analysis** in the main tabs (`/e2e-analysis`).
+- **Who:** the accounts whose Modules Profile has E2E Analysis, and every super-admin without a Modules Profile (see [Super Admin](super-admin.md)).
+- **Two areas**, at the top of the page:
+  - **Performance Dashboards:** KPI comparisons, the detail of a test and PowerPoint. The page opens here.
+  - **Data Sources & Statistics:** the coverage of each source, the radio logs and the core events.
 
-- Hover over a log label to see its 4G and 5G functions.
-- **Figures:** the CDR tests with seconds of Smart Orchestrator, the seconds and the datasets.
-- **Coverage:** by campaign and operator, the CDR tests, those with seconds and their share.
-- **KPIs:** by operator and direction (DL or UL), the tests, the seconds, the mean throughput of every carrier together (Mbps) with its 10th and 90th percentiles, the mean number of carriers with throughput, the share of seconds with NR throughput, and the mean RSRP and SINR of the LTE and NR PCC.
-- **Carrier aggregation:** by operator, the mean DL throughput each carrier gives (LTE PCC, SCC1…; NR PCC, SCC1…).
-- **Test detail:** the tests with most seconds (up to 200); a click on a JOIN_ID draws every second of it: the total, LTE and NR throughput and the LTE PCC RSRP.
+## Choose the tests
 
-## TMA Logs
+Both areas share the campaigns and operators applied.
 
-The core network matched with the CDR tests, their `TMA_` fields (see [TMA Logs](workspace-management.md#tma-logs)). Only the SIMs of the core of TMA (Vodafone) have them; each section is shown when the TMA Logs have its source.
+- **Latest campaign by default:** opening the module from its tab starts on the latest campaign. Reloading the page brings back the last selection applied.
+- **Relative campaigns:** Latest campaign, Latest 2, 3 or 4 campaigns, Previous campaign and All available campaigns. They count the standard Final campaigns, newest first, and are worked out again at each visit.
+- **Campaign list:** filter it by Standard or Flex and by Final, Weekly or Daily, search by name, and use **Select filtered** or **Clear filtered**. Flex and unfinished campaigns are chosen by hand.
+- **NR mode:** NSA, SA or both. A campaign has one label for both modes, and a quarter counts once.
+- **Names and colours:** those of [Campaign Maps and Operator Maps](workspace-config.md). A label includes all its aliases. The CSV files keep the names of the CDR.
 
-- Hover over a log label to see its 4G and 5G functions.
-- **Figures:** the CDR tests with a PCG report, with AMF and with SMF events (and with the state of their SIM), and the sources of the TMA Logs.
-- **Coverage:** by campaign and operator, the CDR tests and those with a PCG report, an AMF state or events, and an SMF state or events.
-- **PCG / User Plane:** by CDR, the tests with an IMSI and those with a PCG report; the time between test end (start if end is missing) and its report; by campaign and operator and by PCG node, the mean initial RTT of the server and of the user, the share of DL and UL TCP segments retransmitted and the RATs. Without any test with a report, the dates the PCG exports cover.
-- **Mobility During The Tests (AMF / Mobility):**
-  - By campaign and operator: tests with events, handovers, service requests, TAUs and pagings per test, the share of failed handovers and service requests, of tests with a failure, and the RAT at their end.
-  - **Same cell as the CDR:** the share of tests whose cell of the MME at their end is one of the cells of the test (`Cell_ID`).
-  - **Most frequent failures:** each failed event with its cause, and how many tests had it.
-- **Sessions During The Tests (SMF / Session Management):** the same for the sessions created and updated and the downlink data notifications.
-- **Test detail:** the tests with events, the most failed first (up to 200); a click on a JOIN_ID lists every event and PCG report of its SIM from a minute before to a minute after it: time, source, event, result, cause, node, RAT, cell, TAC and APN. Events outside the test are dimmed and failed ones in red.
-- **Diameter Routing Of The Core (DRA):** by DRA node and realm, the remote peers (PCRF, OCS, HSS…), how many are locked and their capability profiles; **Remote peers** lists them with their host, state and addresses.
-
-## ETNA KPIs and TWAMP
-
-- **ETNA KPIs:** the core network KPIs of each test (TCP RTT, losses, retransmissions, jitter, DNS and handshake times) will be read once their delivery is defined, as `ETNA_` fields of the CDR tests.
-- **TWAMP:** the active measurements will be shown once their source is defined.
+> [!TIP]
+> **Nothing chosen means everything.** An empty filter includes every value. Click a filter chip to clear that field, or **Reset filters** to clear them all.
 
 ## Performance Dashboards
 
-E2E Analysis opens **Performance Dashboards** on E2E Overview with median bars for available metrics and scatter plots of throughput against transfer and access times. Campaign Comparison shows P10, median and P90 tables. PowerPoint exports these summaries as distribution curves. Each distribution has one dashboard. CDR Performance covers device transfer, access and radio, TCP Performance covers ETNA TCP behaviour, Transport covers device loss and jitter, ETNA delay and TWAMP probes. Core Network requires TMA measurements for every plot, including correlations with device throughput. Without usable TMA measurements it shows a coverage message. When switching dashboards, a progress bar names the requested view until its results are ready. **Filters & comparison** opens expanded on every page load. You can collapse it manually. Applying filters and switching dashboards preserve the current panel state. **Advanced comparison** contains grouping, operator breakdown, test population, dates, minimum NR SINR and all geography, radio, core and test filters in one section. **Data Sources & Statistics** opens source coverage and event details. The core node filters appear together as PCG / User Plane, AMF / MME / Mobility and SMF / Session Management before APN. The dashboard reads Data CDRs. It initially selects completed FDFS HTTP DL ST tests when those choices exist. Check the selection before comparing reports. A completed transfer may still need campaign-specific qualification, route and tariff exclusions.
+Each dashboard answers a question. Click a card to open it with the filters applied.
 
-- Choose E2E Overview, CDR Performance, TCP Performance, Core Network, Transport, Radio & Core Correlation, Campaign Comparison or Test Explorer. Select the comparison dimension and apply. Split by operator separates operators within each group. Grouping by Operator combines selected campaigns into one series per operator and disables Operator breakdown. To compare campaigns per operator, group by Campaign and choose Split by operator. CDF tables show P5, P10, P50, P90 and P95 with the sample count below each series. Core Network uses PCG when matched, otherwise a matched PGW, SMF or AMF dimension, then operator. Device transfer and access times describe end-to-end performance and cannot identify a gateway by themselves. Each dropdown shows values compatible with the other selected fields, dates, minimum NR SINR and handover count. Selected values stay visible so you can remove them. A field ignores its own restriction when offering additional choices. Test lists the names that match Test type. Clear a restrictive selection to see more choices. Quick filters apply immediately. HTTP Tests, HTTPS Tests and UDP Tests match the protocol in transfer names. Ping matches ICMP Ping tests. Ping, Video Streaming, Browsing and Interactivity use Test type where available, falling back to matching test names. A test shortcut replaces the Test and Test type selections and keeps geography. Dark buttons with a check mark indicate exact applied selections. In the City selector, Main Cities selects the available workspace Main Cities without changing geography filters. Choose Apply filters to update the charts. The Main Cities shortcut changes only City. It lights up when City matches the workspace Main Cities available in the CDRs, regardless of either G Level filter. Map area is a separate geographic mapping. Empty filters include every value. Click a filter chip to clear that field or use Reset filters to clear the whole selection. Use Export PowerPoint for a PPTX without saving a Design or Download tests CSV for the applied test rows. NR mode comes from the dataset. Minimum NR SINR uses the average NR PCell SINR.
-- Coverage counts precede the population and JOIN_ID filters. TMA includes tests with a measured TMA KPI or a PCG, AMF or SMF node. PCG counts only tests with a PCG node. Common keeps tests with numeric values for every KPI available in this view. Blank groups appear as Unmatched. Limit a comparison to 60 series.
-- Hover to read a chart. The marker follows the colour of the series in the readout, including in the expanded view. Toggle series in the legend or export SVG. Choose **Expand** or double-click the plot to open an interactive dialog with a 2% margin on each side. Press Escape, choose **Close** or double-click again to return. CDF curves use the PPT Designer automatic horizontal scale before sampling. The view trims a converged tail once at least 80% of curves exceed 99% and those curves differ by less than 1.5 percentage points. The vertical scale stays at 0–100%. Percentiles use all valid tests. Each scatter metric pair occupies one wide card when there are multiple groups. Each operator and group combination has its own plot with matching axis scales. One checkbox includes the whole pair in the dashboard export, with separate slides per operator. Scatter statistics use pairwise complete tests and Spearman rank correlation. Curves show up to 500 points per series and scatter plots up to 1,000. The warning below 30 tests is a review cue. A correlation does not establish a cause.
-- Each gallery card describes the question and its measurements. Select one to apply the filters and open its results. Use the chart group links to jump to a section. Unavailable charts are grouped under the measurements they require.
-- **Inspect tests** opens Test Explorer. Search for all or part of a JOIN_ID and sort by transfer speed, longest duration or newest timestamp. The table keeps the column headings visible while scrolling and shows field names on each row on narrow screens. Speed bars compare the current page. Common population applies only to charts and resets to All on entering Test Explorer.
-- Choose a scatter point or test row for test fields, coordinates, radio seconds and core events when matched. CSV exports the applied test selection including rows without measurements. Series visibility affects the screen and SVG only.
-- Each TMA segment percentage is 100 times retransmitted segments divided by total segments of that direction per test. Missing values and nonpositive denominators give no measurement. ETNA byte ratios and initial TMA RTT have distinct definitions. TWAMP fields here describe matched test context, never a count of independent probe windows.
-- **Export PowerPoint → Selected dashboards** starts with the active dashboard. Tick more dashboards or choose **Select all** for all seven chart views. Test Explorer exports rows through CSV. The active dashboard respects Include in PPT. Additional dashboards include every available metric using the same filtered tests and their default grouping. Common population is determined by the active view. Review counts, skipped sections and slide titles before exporting. A completion message lists charts that failed to render. Use the E2E - NetCheck BMP Report link for the reusable city report in PPT Designer.
-- See [ETNA and TWAMP delivery proposal](e2e-inputs.md) for missing inputs and [PPT Designer](ppt-designer.md#e2e-performance-designs) for the reusable E2E - NetCheck BMP Report Design.
+| Dashboard | Question | What it shows | Needs |
+| --- | --- | --- | --- |
+| **E2E Overview** | What do the available measurements show? | Medians of every KPI, and throughput against transfer and access times | Data CDR |
+| **CDR Performance** | What did the device measure? | Transfer and access times, LTE and NR signal | Data CDR |
+| **TCP Performance** | What limits TCP? | Flight size, gaps and retransmissions | ETNA |
+| **Core Network** | Do gateways differ? | Initial round trip, retransmitted segments, mobility and session events | TMA Logs |
+| **Transport** | Where is delay visible? | Packet loss and jitter of the device, TCP delays and probes | Data CDR, ETNA, TWAMP |
+| **Radio & Core Correlation** | Does signal track speed? | Throughput against RSRP, SINR and core events | Data CDR, TMA Logs |
+| **Campaign Comparison** | What changed over time? | P10, median and P90 of each campaign | Data CDR |
+| **Test Explorer** | What happened in one test? | The list of tests and the detail of each one | Data CDR |
 
-### Reading and checking the results
+It starts with the completed **FDFS HTTP DL ST** tests of the latest campaign. Check the chips next to **Filters & comparison** before comparing results.
 
-- The quarterly overview lists valid and missing counts for eight reference metrics. Choose a distribution to open its chart in the dashboard that owns it. Apply pending filter edits first. Common population recalculates when you change dashboards.
-- **KPI catalogue** lists the source, field or formula, preferred direction and valid count after filtering. Context measures have no general preferred direction. Per-test fields retain their source units unless a unit is shown. Percentiles use linear interpolation. **View samples** lists every test contributing to that chart in pages of 50, including hidden series and trimmed tails. Inspect a row or download the full chart population as CSV.
-- **Measured differences and correlations** compares the latest two available campaigns or the groups with the highest and lowest median. Differences use the displayed metric units. The largest adverse change uses P5, P10, P50, P90 and P95. Treat small samples as exploratory.
-- In Core Network and Radio & Core Correlation select a PCG to see its cohort beside other identified gateways of the same operator and test. Only the comparison tables relax the PCG filter. Common population is recalculated over that wider pool. The charts and their exports retain the original filters. The tables include cities, median throughput and initial TCP user RTT for NR SINR above 20 dB. Comparable rows require multiple groups in the same campaign, city, RAT, NR mode, 5 dB NR SINR interval and recorded LTE and NR carrier counts. Missing counts form unknown groups. These comparisons do not control for every difference in test conditions.
-- Use **Minimum TMA handovers** of 1 for tests with handovers. A minimum of 0 requires a reported count. Leave it empty to include missing counts. NetCheck uses Completed as its qualification criterion. Confirm any additional benchmark rules separately.
-- For a complete city report, open **E2E NetCheck BMP Report · Main Cities** in **Reporting** and choose Generate. To automate it, use Schedule in [Reporting](reporting.md#schedule-and-email), choose the filters and areas, select PowerPoint, set Quarterly and choose the day and time. Preview the report before enabling automatic generation. Email delivery is optional.
+### Filters and comparison
 
-See the [acceptance checklist](e2e-delivery.md) for dashboard checks and the QBM reference index.
+- **Main filters:** Campaign, Operator, City, Test and NR mode. **Apply filters** updates the charts.
+- **Quick filters** apply at once:
+  - HTTP Tests, HTTPS Tests, UDP Tests, Ping, Video Streaming, Browsing and Interactivity replace the test chosen and keep the geography.
+  - **Main Cities** changes only the City, to the [Main Cities](workspace-config.md) of the workspace.
+  - A dark button with a check mark is the selection applied.
+- **Cascading lists:** each list offers the values that match the other filters. What is already chosen stays visible, so it can be removed.
+- **Advanced comparison:**
+  - **Group charts by:** Operator, Campaign, NR mode, city, RAT, vendor, gateway and more.
+  - **Operator breakdown:** **Split by operator** keeps each operator apart within the groups. To follow each operator over time, group by Campaign and split by operator.
+  - **Include tests with:** every CDR test, those with a source (TMA, ETNA, TWAMP), or **Common across available KPIs**, the tests with every KPI of the view.
+  - **More filters:** dates, minimum NR SINR, TMA handovers, geography, vendor, RAT and the nodes of the core.
+
+### Read the charts
+
+- **Curves:** the share of tests at or below each value. The further right, the higher the values. The table below gives P5, P10, P50, P90 and P95 with the number of tests.
+- **Campaign curves:** the latest campaign has the thickest line.
+- **Scatter plots:** one point per test and one plot per group, all with the same scales. The table gives the Spearman correlation. A correlation is not a cause.
+- **Legend:** click a name to hide or show it.
+- **Larger view:** **Expand**, or a double click on the chart. Escape closes it.
+- **Percentiles use every valid test.** A curve draws up to 500 points and a scatter plot up to 1,000.
+
+### Check the evidence
+
+- **Which tests have supporting measurements?** How many of the filtered tests each source covers.
+- **KPI catalogue:** the source, the field or formula, the better direction and the valid tests of each metric.
+- **Quarterly overview** (E2E Overview): eight reference metrics with their valid and missing tests, each one a link to its chart.
+- **Measured differences and correlations:** the latest campaign against the previous one, or the best group against the worst, at P10, P50 and P90.
+- **View samples**, on each chart: the tests behind it in pages of 50, to inspect or download.
+- **Charts without measurements:** listed at the end of the page with the source each one needs.
+
+> [!WARNING]
+> **Fewer than 30 tests is a small sample.** Those groups are marked: take their differences as a hint, never as a result.
+
+### Compare gateways
+
+Open **Core Network** and group the charts by PCG, or choose a PCG in **Advanced comparison**.
+
+1. **Performance by PCG** gives the tests, the median throughput and the initial round trip of each gateway.
+2. **Geographic distribution by PCG** shows whether a gateway serves other cities.
+3. **Comparable radio conditions** compares gateways only within the same campaign, city, RAT, NR mode, carriers and 5 dB band of NR SINR.
+4. With a PCG chosen, **Selected PCGs vs other PCGs of the same operator** puts it beside its peers.
+
+A gateway that stays behind under comparable radio is worth checking. These tables do not control every difference between tests.
+
+### Test Explorer
+
+- **Find a test** by all or part of its `JOIN_ID`, or order the list by throughput, duration or date.
+- **View** opens its detail: the CDR measurements, the radio seconds and the core events matched with it.
+- **Radio timeline** and **Core events** open the same test in [Smart Orchestrator](#smart-orchestrator) and [TMA Logs](#tma-logs).
+- **From a chart:** click a point of a scatter plot, or use **View samples** → **Inspect**.
+
+### Export
+
+- **Export PowerPoint:**
+  1. Tick the dashboards to include, or **Select all**. The current one takes the charts with **Include in PPT** ticked.
+  2. Or choose another content: a section such as City Performance, or the Full Quarterly Report.
+  3. Review the slides and their titles, then **Export PPTX**. A message says whether a chart could not be drawn.
+- **Download tests CSV:** every test of the selection, also those without measurements.
+- **SVG:** one chart, from its card.
+
+## Quarterly report
+
+The report of the quarter is a Design, so it is prepared once and generated again for each campaign.
+
+- **One deck with every Main City:** **E2E NetCheck BMP Report · Main Cities** in [Reporting](reporting.md#e2e-netcheck-bmp-report-main-cities). Choose **Generate**, or schedule it every quarter (see [Schedule and email](reporting.md#schedule-and-email)).
+- **Change its slides:** the **E2E - NetCheck BMP Report** Design in [PPT Designer](ppt-designer.md#e2e-performance-designs).
+
+Campaign-specific exclusions (routes, tariffs) are not applied on their own: check them before sharing the report.
+
+## Smart Orchestrator
+
+**Data Sources & Statistics → Radio.** Every second of the capacity tests, read from the [Smart Orchestrator Logs](workspace-management.md#smart-orchestrator-logs). A test in several datasets takes its seconds from the newest one.
+
+| Panel | What it shows |
+| --- | --- |
+| Figures | The CDR tests with seconds, the seconds and the datasets |
+| Coverage | By campaign and operator, how many tests have their seconds |
+| KPIs | By operator and direction: mean throughput with its P10 and P90, carriers in use, share of seconds with NR, and RSRP and SINR of the main LTE and NR cells |
+| Carrier aggregation | The downlink throughput each LTE and NR carrier gives |
+| Test detail | The tests with most seconds (up to 200). Click a `JOIN_ID` to draw its total, LTE and NR throughput with the LTE signal |
+
+## TMA Logs
+
+**Data Sources & Statistics → Core Network.** The core network matched with the tests. Each panel shows when the [TMA Logs](workspace-management.md#tma-logs) have its source. Point at a log name to read its role in 4G and 5G.
+
+| Panel | What it shows |
+| --- | --- |
+| Coverage | By campaign and operator, the tests with a PCG report, AMF events and SMF events |
+| PCG · User Plane | The tests with a report and how far in time it is; the initial round trip to the server and to the user, the segments retransmitted and the RAT, by campaign and by node |
+| AMF · Mobility | Handovers, service requests, tracking area updates and pagings per test, the share that failed and the most frequent causes |
+| SMF · Session Management | Sessions created and updated, downlink data notifications, the share that failed and their causes |
+| Test detail | The tests with events, the most failed first (up to 200). Click a `JOIN_ID` to list every event of its SIM, from a minute before the test to a minute after it |
+| DRA · Diameter routing | The realms and remote peers (PCRF, OCS, HSS…) of each node, those locked and their addresses |
+
+- **Same cell as the CDR:** the share of tests whose cell in the core is one of the cells of the test. A low share points to a wrong match.
+- **In the list of events,** those outside the test are dimmed and the failed ones are red.
+
+## ETNA KPIs and TWAMP
+
+- **ETNA KPIs:** TCP round trip, losses, retransmissions, jitter, DNS and handshake times of each test. They fill TCP Performance once their delivery is defined.
+- **TWAMP:** active delay, loss and jitter probes of the transport. They complete Transport once their source is defined.
+- **What the providers need to send:** the [ETNA and TWAMP delivery proposal](e2e-inputs.md).
+
+## Troubleshooting
+
+| What you see | Why, and what to do |
+| --- | --- |
+| **No tests match this selection** | Two filters exclude each other. Clear one, or use **Reset filters** |
+| Core Network asks for TMA Logs | No test of the selection has a core report. Check their dates and coverage in [TMA Logs](#tma-logs), or change the campaign |
+| TCP Performance is empty | It needs ETNA. Use CDR Performance for transfer and access times |
+| A list does not offer a value | It does not match the other filters. Clear the most restrictive one |
+| **Operator breakdown** is disabled | The charts are already grouped by operator. Group by Campaign to split by operator |
+| A test has no radio seconds | Smart Orchestrator covers the capacity tests loaded. See its coverage table |
+| The figures do not match another report | Compare the filters, the NR mode and the number of valid tests of both |
+
+## Good to know
+
+- **Definitions that look alike:** the initial round trip of TMA and the round trip of ETNA are different measurements. The TMA retransmissions count segments; those of ETNA will count bytes.
+- **Handovers:** a **Minimum TMA handovers** of 1 keeps the tests with handovers. Empty includes the tests without a count.
+- **Limits:** up to 60 series per comparison.
+- **Checks of the module:** the [acceptance checklist](e2e-delivery.md), with the reference index of the quarterly report.

@@ -29,6 +29,8 @@ OPERATORS = {'Operator A': .965, 'Operator B': .945, 'Operator C': .985, 'Operat
 # Each operator's own network, named as the operator (the modules match a network to its operator by name).
 NETWORKS = {operator: operator for operator in OPERATORS}
 BASELINE_OPERATOR = 'Operator C'
+# The operator whose core network the demo delivery of E2E Analysis covers.
+CORE_OPERATOR = 'Operator A'
 CITIES = {
     'London': (51.507, -0.128), 'Birmingham': (52.486, -1.890), 'Manchester': (53.480, -2.242),
     'Leeds': (53.800, -1.549), 'Glasgow': (55.864, -4.252), 'Bristol': (51.454, -2.588),
@@ -213,11 +215,32 @@ def _radio(generator: random.Random, quality: float, nr: bool) -> dict:
             'nr_band': band if nr else None, 'nr_bandwidth': nr_bandwidth if nr else None}
 
 
+def _access_fields(generator: random.Random, quality: float, radio: dict, when: datetime, duration: float | None) -> dict:
+    """What the device measured around a transfer: its end, the times it took to get going (s), the RAT and carriers it
+    used and the share of its uplink retransmitted over the air (%), worse where the radio was worse."""
+    poor = 1 - quality
+    positive = lambda value, low: round(max(low, value), 3)  # noqa: E731
+    access = positive(generator.gauss(.18 + poor * .9, .05), .05)
+    nr = radio['nr_rsrp'] is not None
+    end = when + timedelta(seconds=access + (duration if duration is not None else generator.uniform(4, 12)))
+    return {'Test_End_Time': end.strftime('%Y-%m-%d %H:%M:%S.%f')[:-3],
+            'Transfer_Access_Duration': access, 'IP_Service_Access_Delay': positive(access * generator.uniform(.5, .8), .02),
+            'TCP_RTT_Service_Access_Delay': positive(generator.gauss(.026 + poor * .06, .006), .008),
+            'DNS_Service_Access_Delay': positive(generator.gauss(.030 + poor * .08, .008), .006),
+            # (LTE_Carriers and NR_Carriers are auto-calculated from the timeline of the carriers.)
+            'RAT': 'NR' if nr else 'LTE',
+            'LTE_NR_DL_Carriers_Timeline': f'LTE {generator.choice((2, 3, 3, 4))}CC' + (f' NR {generator.choice((1, 1, 2))}CC' if nr else ''),
+            'LTE_UL_Retransmission_Rate': positive(generator.gauss(4 + poor * 30, 1.6), .1),
+            'NR_UL_Retransmission_Rate': positive(generator.gauss(5 + poor * 34, 2), .1) if nr else None}
+
+
 def cdr_frames(campaign: str, campaign_index: int, seed: int = 11, repeats: int = 2, nr_mode: str = 'NSA'):
     """The fictitious CDR Data, Voice and Speech rows of a campaign, with a JOIN_ID per test and call."""
     import pandas as pd
 
     generator = random.Random(seed + campaign_index * 7 + (100 if nr_mode == 'SA' else 0))
+    # (The fields E2E Analysis reads come from a generator of their own, so the rest of the CDRs stays as it was.)
+    access = random.Random(seed + 1000 + campaign_index * 7 + (100 if nr_mode == 'SA' else 0))
     data, voice, speech = [], [], []
     start = CAMPAIGNS[campaign]
     for operator in OPERATORS:
@@ -250,7 +273,8 @@ def cdr_frames(campaign: str, campaign_index: int, seed: int = 11, repeats: int 
                            'Test_Start_Longitude': longitude + generator.uniform(-.04, .04),
                            'Mean_Data_Rate': None if fails else round(rate / (8 if 'UL' in name else 1), 2),
                            'Transfer_Duration': None if fails else round(max(.4, 8 / max(rate, 1) * 4), 2),
-                           'Measurement_System': f'Benchmarker ({len(data) % 2 + 1})'}
+                           'Measurement_System': f'Benchmarker ({len(data) % 2 + 1})',
+                           **_access_fields(access, quality, radio, when, None if fails else max(.4, 8 / max(rate, 1) * 4))}
                     if kind == 'httpBrowser':
                         row.update(http_Browser_Transferred_Bytes=1_200_000,
                                    http_Browser_1MB_Reached_Duration=round(max(600, generator.gauss(2600 - quality * 900, 250))))
@@ -301,6 +325,13 @@ def cdr_frames(campaign: str, campaign_index: int, seed: int = 11, repeats: int 
     tag = campaign.replace('-', '') + ('S' if nr_mode == 'SA' else '')
     data_frame, voice_frame, speech_frame = pd.DataFrame(data), pd.DataFrame(voice).drop(columns=['_enodeb']), pd.DataFrame(speech)
     data_frame['JOIN_ID'] = [f'{tag}D{index}' for index in range(len(data_frame))]
+    # The SIM and address of each test of the operator whose core network a delivery covers (seeds/e2e-analysis.py): of the
+    # test network 999-70 and a private range, each test its own.
+    covered = data_frame['Operator'].eq(CORE_OPERATOR)
+    first = (campaign_index * 2 + (nr_mode == 'SA')) * 100000
+    data_frame['IMSI'] = [f'99970{first + index:010d}' if has else None for index, has in enumerate(covered)]
+    data_frame['Source_IP'] = [f'10.{100 + index // 62500}.{index // 250 % 250 + 1}.{index % 250 + 1} (TCP)' if has else None
+                               for index, has in enumerate(covered)]
     voice_frame['JOIN_ID'] = [f'{tag}V{index}' for index in range(len(voice_frame))]
     speech_frame['JOIN_ID'] = [f'{tag}V{index}' for index in speech_frame.pop('_call')]
     return {'data': data_frame, 'voice': voice_frame, 'speech': speech_frame}
@@ -405,15 +436,16 @@ def seed(root: Path, password: str) -> None:
         _normalize_cdrs(core)
         _settle_cdrs(core)
         _step('CDRs loaded, normalized and settled')
-        scoring_history.sync_history(repository)
-        nq.sync_nq_calls(repository)
+        # (The application may still be indexing the same CDRs in the background: what both write is written again.)
+        _once_settled(core, lambda: scoring_history.sync_history(repository))
+        _once_settled(core, lambda: nq.sync_nq_calls(repository))
         _step('Scoring History and NQ calls')
         for nr_mode, levels in (('NSA', ['Operator', 'City', 'Campaign']), ('SA', ['Operator', 'City', 'Campaign'])):
             ids = saved_scorings.select_all_complete_cdrs(repository, nr_mode)
             if ids:
-                job, _cached = saved_scorings.save_saved_scoring(repository, ids, levels, nr_mode, baseline_operator=BASELINE_OPERATOR,
-                                                                 username=DEMO_USERNAME)
-                saved_scorings.calculate_saved_scoring(repository, job['id'])
+                job, _cached = _once_settled(core, lambda ids=ids, levels=levels, nr_mode=nr_mode: saved_scorings.save_saved_scoring(
+                    repository, ids, levels, nr_mode, baseline_operator=BASELINE_OPERATOR, username=DEMO_USERNAME))
+                _once_settled(core, lambda job=job: saved_scorings.calculate_saved_scoring(repository, job['id']))
         _calculate_favourites(repository)
         _step('Saved Scorings and Favourite Scorings')
         _seed_tickets(core, repository, team, rng)
@@ -513,6 +545,23 @@ def _wait_until_idle(core, timeout: float = 600) -> None:
     deadline = time.monotonic() + timeout
     while core._server_busy() and time.monotonic() < deadline:
         time.sleep(1)
+
+
+def _once_settled(core, work, attempts: int = 4):
+    """What ``work`` gives; when the background work of the application wrote the same rows at the same time (a UNIQUE
+    constraint, or the database locked), done again once that work ended."""
+    import sqlite3
+    import time
+
+    for attempt in range(1, attempts + 1):
+        try:
+            return work()
+        except (sqlite3.IntegrityError, sqlite3.OperationalError) as exc:
+            if attempt == attempts:
+                raise
+            print(f'demo seed: tried again after: {exc}', file=sys.stderr, flush=True)
+            time.sleep(2 * attempt)
+            _wait_until_idle(core)
 
 
 _STARTED = [0.0]

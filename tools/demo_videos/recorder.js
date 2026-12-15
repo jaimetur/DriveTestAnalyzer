@@ -38,6 +38,9 @@ function narrationLines(tour) {
   return lines;
 }
 
+// How long the browser may take to answer a command (a page busy with a large table takes seconds, never minutes).
+const ANSWER_SECONDS = 120;
+
 // --------------------------------------------------------------------------------------------- DevTools over a pipe
 class Browser {
   constructor(executable) {
@@ -83,7 +86,12 @@ class Browser {
     const id = this.next++;
     const message = { id, method, params, ...(sessionId ? { sessionId } : {}) };
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject, method });
+      // (A browser that stops answering fails the video at once, saying where, instead of holding it until its time ends.)
+      const late = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`The browser did not answer in ${ANSWER_SECONDS} s: ${method} ${JSON.stringify(params).slice(0, 300)}`));
+      }, ANSWER_SECONDS * 1000);
+      this.pending.set(id, { resolve: (value) => { clearTimeout(late); resolve(value); }, reject: (error) => { clearTimeout(late); reject(error); }, method });
       this.writer.write(`${JSON.stringify(message)}\0`);
     });
   }

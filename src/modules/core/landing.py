@@ -66,6 +66,12 @@ MODULES: tuple[dict[str, Any], ...] = (
      'points': ('Day by day, from the logs to the call, on its own',
                 'The radio of each side, next to the other RCA sources',
                 'Versions of the logic compared on real days before publishing')},
+    {'key': 'e2e-analysis', 'title': 'E2E Analysis', 'presentation': 'e2e-analysis', 'chapter': 'e2e-analysis.md',
+     'accent': '#0f9fb5', 'headline': 'The radio, the core, or the device?',
+     'text': 'Follow each test along its whole path: what the device measured, the radio of every second and the core '
+             'network behind it, compared by operator, campaign and gateway.',
+     'points': ('Eight dashboards with the same filters', 'Gateways compared under the same radio conditions',
+                'From any curve to one test, with its seconds and core events')},
     {'key': 'reporting', 'title': 'Reporting', 'presentation': 'reporting', 'chapter': 'reporting.md',
      'accent': '#06b6d4', 'headline': 'One report, every module, on time',
      'text': 'Combine Scoring, Network Insights, NQ Calls and Designs in one report, generate it when you want or on a '

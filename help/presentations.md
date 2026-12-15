@@ -34,6 +34,7 @@ scoring-gap-analysis
 non-qualified-calls
 dt-analyzer-rca
 radiologs-rca
+e2e-analysis
 reporting
 builders
 assistant

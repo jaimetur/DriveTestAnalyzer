@@ -19,14 +19,14 @@ const tb = require('react-icons/tb');
 // The decks in the order of the tabs of the tool, Workspace Config after Workspace and the
 // administration (Admin and Super Admin) after them, and those of no main tab: the DT Analyzer RCA, drawn from its
 // slides.html, and RadioLogs RCA.
-const DECKS = ['workspace', 'workspace-config', 'cdr-analysis', 'ppt-designer', 'scoring-gap-analysis', 'network-insights', 'non-qualified-calls', 'reporting',
-  'builders', 'assistant', 'ticket-center', 'administration'];
+const DECKS = ['workspace', 'workspace-config', 'cdr-analysis', 'ppt-designer', 'scoring-gap-analysis', 'network-insights', 'non-qualified-calls', 'e2e-analysis',
+  'reporting', 'builders', 'assistant', 'ticket-center', 'administration'];
 const DRAWN = [...DECKS, 'dt-analyzer-rca', 'radiologs-rca'];
 // The colour of each module, that of its tab (module_labels.MODULE_TABS), for the chips naming the other modules.
 const MODULES = {
   'Workspace': '#08736D', 'Workspace Config': '#0369A1', 'CDR Analysis': '#1F6FBF', 'PPT Designer': '#7751B9',
   'Scoring & GAP Analysis': '#176E77', 'Network Insights': '#4F46E5', 'Non-Qualified Calls': '#B0234F', 'Reporting': '#2E8C58',
-  'Builders': '#B85B20', 'AI Assistant': '#0E7490', 'Ticket Center': '#DC2626', 'DT Analyzer RCA': '#7C3AED', 'RadioLogs RCA': '#B45309',
+  'Builders': '#B85B20', 'AI Assistant': '#0E7490', 'Ticket Center': '#DC2626', 'DT Analyzer RCA': '#7C3AED', 'RadioLogs RCA': '#B45309', 'E2E Analysis': '#0F7C8C',
   'Admin': '#B84343',
 };
 // The Ericsson logo at the top right of every slide, as in the other decks of the Help.
@@ -1403,6 +1403,66 @@ const VISUALS = {
   },
   // -- RadioLogs RCA: the radio of both sides before the failure, the sources of a call, the days of the pipeline, the
   // versions of the logic and two versions compared on days already processed ------------------------------------------
+  // E2E Analysis: the path of a test, from the device to the server, and the source that says what happened in each part.
+  e2ePath(p) {
+    const t = (x, y, value, size, fill, weight = 400, anchor = 'middle') => `<text x="${x}" y="${y}" font-size="${size}" font-weight="${weight}" fill="${fill}" text-anchor="${anchor}">${escape(value)}</text>`;
+    const stops = [
+      { icon: 'TbDeviceMobile', name: 'Device', source: 'Data CDR', colour: '#3a7fc1', facts: ['Throughput and duration', 'Access times', 'RSRP and SINR'] },
+      { icon: 'TbBroadcast', name: 'Radio', source: 'Smart Orchestrator', colour: '#7c5cd6', facts: ['Every second', 'Each LTE and NR carrier', 'Signal of the main cells'] },
+      { icon: 'TbServer2', name: 'Core network', source: 'TMA Logs', colour: p.accent, facts: ['Gateway report (PCG)', 'Mobility events (AMF)', 'Sessions (SMF) and DRA'] },
+      { icon: 'TbArrowsLeftRight', name: 'Transport', source: 'ETNA KPIs · TWAMP', colour: '#7d8aa3', facts: ['TCP round trip and gaps', 'Delay, loss and jitter', 'Coming next'], soon: true },
+    ];
+    let out = `<path d="M207 104 H1449" stroke="${p.light}" stroke-width="10" stroke-linecap="round" opacity=".28"/><path d="M207 104 H1449" stroke="${p.light}" stroke-width="4" stroke-dasharray="4 20" stroke-linecap="round"/>`;
+    stops.forEach((stop, index) => {
+      const x = 207 + index * 414; const left = x - 186;
+      out += `<circle cx="${x}" cy="104" r="84" fill="${mix(stop.colour, INK, 0.62)}" stroke="${stop.colour}" stroke-width="5"${stop.soon ? ' stroke-dasharray="12 9"' : ''}/><g transform="translate(${x - 42} 62)">${icon(stop.icon, '#ffffff', 84)}</g>`
+        + `<path d="M${x} 192 V226" stroke="${stop.colour}" stroke-width="4"/>`
+        + `<rect x="${left}" y="226" width="372" height="318" rx="20" fill="#131d33" stroke="${stop.soon ? '#2a3a5c' : stop.colour}" stroke-width="3"${stop.soon ? ' stroke-dasharray="12 9"' : ''}/>`
+        + t(x, 278, stop.name, 34, '#ffffff', 800) + `<rect x="${x - 150}" y="298" width="300" height="46" rx="23" fill="${stop.colour}"/>` + t(x, 329, stop.source, 22, '#ffffff', 800);
+      stop.facts.forEach((fact, row) => { out += `<circle cx="${left + 38}" cy="${391 + row * 50}" r="6" fill="${stop.colour}"/>` + t(left + 58, 399 + row * 50, fact, 23, stop.soon ? '#9fb0cc' : '#dbe4f3', 500, 'start'); });
+    });
+    return out;
+  },
+  // The gallery of the eight dashboards with the question each one answers.
+  e2eDashboards(p) {
+    const t = (x, y, value, size, fill, weight = 400) => `<text x="${x}" y="${y}" font-size="${size}" font-weight="${weight}" fill="${fill}">${escape(value)}</text>`;
+    const views = [['E2E Overview', 'What do we see?', '#8b8af0', 'TbLayoutDashboard'], ['CDR Performance', 'What did the device measure?', '#2bb3a3', 'TbDeviceMobile'],
+      ['TCP Performance', 'What limits TCP?', '#e2884a', 'TbActivity'], ['Core Network', 'Do gateways differ?', '#4f97dd', 'TbServer2'],
+      ['Transport', 'Where is the delay?', '#bb74cf', 'TbArrowsLeftRight'], ['Radio & Core Correlation', 'Does signal track speed?', '#e0668f', 'TbChartDots'],
+      ['Campaign Comparison', 'What changed over time?', '#4bb0d3', 'TbCalendarStats'], ['Test Explorer', 'What happened in one test?', '#93b35c', 'TbZoomScan']];
+    return views.map(([name, question, colour, iconName], index) => {
+      const x = 14 + (index % 2) * 402; const y = 14 + Math.floor(index / 2) * 136;
+      return `<rect x="${x}" y="${y}" width="390" height="122" rx="16" fill="#16213a" stroke="${index === 3 ? colour : '#2a3a5c'}" stroke-width="${index === 3 ? 4 : 2}"/><rect x="${x}" y="${y}" width="8" height="122" rx="4" fill="${colour}"/>`
+        + `<g transform="translate(${x + 28} ${y + 22})">${icon(iconName, colour, 34)}</g>` + t(x + 76, y + 46, name, 22, '#ffffff', 800) + t(x + 28, y + 94, question, 20, '#b9c6dc');
+    }).join('');
+  },
+  // Three gateways of an operator under comparable radio: their throughput and initial round trip, one behind the others.
+  e2eGateways(p) {
+    const t = (x, y, value, size, fill, weight = 400, anchor = 'start') => `<text x="${x}" y="${y}" font-size="${size}" font-weight="${weight}" fill="${fill}" text-anchor="${anchor}">${escape(value)}</text>`;
+    let out = t(24, 44, 'Same city, RAT, carriers and SINR band', 21, '#9fb0cc') + t(290, 92, 'Median throughput', 18, '#9fb0cc', 700) + t(796, 92, 'Initial RTT', 18, '#9fb0cc', 700, 'end');
+    [['PCG South 01', 212, '24 ms', 412, '#2bb3a3'], ['PCG North 01', 205, '27 ms', 388, '#4f97dd'], ['PCG North 02', 131, '46 ms', 356, '#e0533d']].forEach(([name, rate, rtt, tests, colour], index) => {
+      const y = 112 + index * 112; const slow = index === 2;
+      out += `<rect x="20" y="${y}" width="780" height="98" rx="16" fill="${slow ? '#2a1a26' : '#16213a'}" stroke="${slow ? colour : '#2a3a5c'}" stroke-width="${slow ? 4 : 2}"/><g transform="translate(40 ${y + 30})">${icon('TbServer2', colour, 38)}</g>`
+        + t(92, y + 46, name, 23, '#ffffff', 800) + t(92, y + 74, `${tests} tests`, 18, '#9fb0cc') + `<rect x="290" y="${y + 34}" width="250" height="30" rx="15" fill="#22304f"/><rect x="290" y="${y + 34}" width="${Math.round(rate * 250 / 230)}" height="30" rx="15" fill="${colour}"/>`
+        + t(556, y + 57, `${rate} Mbps`, 22, '#ffffff', 800) + t(782, y + 57, rtt, 22, slow ? '#f29a8b' : '#c9d4e6', 800, 'end');
+    });
+    return out + `<rect x="20" y="462" width="780" height="78" rx="16" fill="${p.accent}"/><g transform="translate(42 480)">${icon('TbAlertTriangle', '#ffffff', 42)}</g>` + t(104, 510, 'One gateway is slower with the same radio', 24, '#ffffff', 800);
+  },
+  // The seconds of a test: its total, LTE and NR throughput, and the carriers it used.
+  e2eSeconds(p) {
+    const t = (x, y, value, size, fill, weight = 400, anchor = 'start') => `<text x="${x}" y="${y}" font-size="${size}" font-weight="${weight}" fill="${fill}" text-anchor="${anchor}">${escape(value)}</text>`;
+    const at = (low, size, phase) => Array.from({ length: 19 }, (_unused, index) => `${64 + index * 39},${(318 - Math.min(1, 0.3 + index * 0.22) * (low + size * (0.5 + 0.5 * Math.sin(phase + index * 0.85)))).toFixed(1)}`).join(' ');
+    let out = `<rect x="20" y="20" width="780" height="330" rx="18" fill="#16213a" stroke="#2a3a5c" stroke-width="2"/>` + t(44, 56, 'Throughput of each second', 20, '#9fb0cc');
+    [110, 180, 250, 318].forEach((y) => { out += `<line x1="60" y1="${y}" x2="778" y2="${y}" stroke="#223154" stroke-width="2"/>`; });
+    out += `<polyline points="${at(170, 60, 0.4)}" fill="none" stroke="#ffffff" stroke-width="6" stroke-linejoin="round"/><polyline points="${at(104, 40, 0.4)}" fill="none" stroke="#f0883e" stroke-width="5" stroke-linejoin="round"/><polyline points="${at(60, 24, 0.9)}" fill="none" stroke="#4f97dd" stroke-width="5" stroke-linejoin="round"/>`;
+    [['Total', '#ffffff'], ['NR', '#f0883e'], ['LTE', '#4f97dd']].forEach(([name, colour], index) => { out += `<rect x="${500 + index * 98}" y="42" width="20" height="8" rx="4" fill="${colour}"/>` + t(528 + index * 98, 52, name, 18, '#dbe4f3', 700); });
+    out += t(24, 392, 'What each carrier gives', 20, '#9fb0cc');
+    [['LTE PCC', 0.42, '#4f97dd', '52'], ['LTE SCC1', 0.27, '#4f97dd', '33'], ['NR PCC', 1, '#f0883e', '124'], ['NR SCC1', 0.31, '#f0883e', '38']].forEach(([name, share, colour, value], index) => {
+      const y = 408 + index * 36;
+      out += t(24, y + 20, name, 19, '#ffffff', 700) + `<rect x="150" y="${y + 3}" width="540" height="22" rx="11" fill="#22304f"/><rect x="150" y="${y + 3}" width="${Math.round(540 * share)}" height="22" rx="11" fill="${colour}"/>` + t(796, y + 21, `${value} Mbps`, 19, '#dbe4f3', 700, 'end');
+    });
+    return out;
+  },
   rlogsRadio(p) {
     const t = (x, y, value, size, fill, weight = 400, anchor = 'start') => `<text x="${x}" y="${y}" font-size="${size}" font-weight="${weight}" fill="${fill}" text-anchor="${anchor}">${escape(value)}</text>`;
     let out = `<rect x="20" y="20" width="780" height="300" rx="18" fill="#16213a" stroke="#2a3a5c" stroke-width="2"/>`
@@ -1610,6 +1670,8 @@ const MINIS = {
   hints: () => [['To check', '#e0533d', 'Coverage hole'], ['Worth a look', '#f0a830', 'Overshooting'], ['Fine', '#1f9d55', 'PCI']].map(([label, colour, text], index) => `<circle cx="52" cy="${36 + index * 40}" r="11" fill="${colour}"/><text x="74" y="${42 + index * 40}" font-size="18" font-weight="700" fill="#ffffff">${text}</text><rect x="230" y="${24 + index * 40}" width="110" height="26" rx="13" fill="${colour}" opacity=".85"/><text x="285" y="${42 + index * 40}" text-anchor="middle" font-size="14" font-weight="700" fill="#ffffff">${label}</text>`).join(''),
   compare: (p) => [['Its network', 0.82, '#e0533d', '9.0%'], ['Others', 0.12, p.light, '0.4%']].map(([name, share, colour, value], index) => `<text x="40" y="${52 + index * 56}" font-size="18" fill="#c9d4e6">${name}</text><rect x="150" y="${34 + index * 56}" width="170" height="26" rx="13" fill="#22304f"/><rect x="150" y="${34 + index * 56}" width="${Math.max(14, 170 * share)}" height="26" rx="13" fill="${colour}"/><text x="330" y="${54 + index * 56}" text-anchor="end" font-size="16" font-weight="800" fill="#ffffff">${value}</text>`).join(''),
   tags: (p) => [['P1', '#c0392b'], ['P2', '#e0533d'], ['P3', '#f0a830'], ['Bug', p.accent], ['Feature', p.light]].map(([label, colour], index) => `<rect x="${30 + (index % 3) * 104}" y="${30 + Math.floor(index / 3) * 52}" width="94" height="38" rx="19" fill="${colour}"/><text x="${77 + (index % 3) * 104}" y="${55 + Math.floor(index / 3) * 52}" text-anchor="middle" font-size="18" font-weight="800" fill="#ffffff">${label}</text>`).join(''),
+  // The core events of a test, one of them failed.
+  events: (p) => [['AMF', 'Handover', true], ['SMF', 'Session created', true], ['AMF', 'Handover', false]].map(([source, name, good], index) => `<rect x="34" y="${16 + index * 42}" width="292" height="34" rx="9" fill="${good ? '#101a2e' : '#3a1a22'}" stroke="${good ? '#2a3a5c' : '#e0533d'}" stroke-width="2"/><rect x="42" y="${22 + index * 42}" width="52" height="22" rx="11" fill="${index === 1 ? p.light : p.accent}"/><text x="68" y="${38 + index * 42}" text-anchor="middle" font-size="13" font-weight="800" fill="${index === 1 ? INK : '#ffffff'}">${source}</text><text x="106" y="${39 + index * 42}" font-size="16" font-weight="700" fill="#ffffff">${name}</text><circle cx="306" cy="${33 + index * 42}" r="8" fill="${good ? '#1f9d55' : '#e0533d'}"/>`).join(''),
   timeline: (p) => `<path d="M30 80 H330" stroke="#2a3a5c" stroke-width="6" stroke-linecap="round"/>`
     + [[50, '#1f9d55'], [100, '#1f9d55'], [150, '#c8d23a'], [190, '#e0533d'], [240, '#f0a830'], [290, '#1f9d55']].map(([x, colour], index) => `<circle cx="${x}" cy="80" r="${index === 3 ? 16 : 10}" fill="${colour}" stroke="${index === 3 ? '#ffffff' : 'none'}" stroke-width="4"/>`).join('')
     + `<text x="190" y="46" text-anchor="middle" font-size="18" font-weight="700" fill="#ffffff">the call</text><text x="50" y="122" font-size="15" fill="#9fb0cc">−15 min</text><text x="290" y="122" text-anchor="middle" font-size="15" fill="#9fb0cc">+15 min</text>`,
