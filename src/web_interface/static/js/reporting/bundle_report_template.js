@@ -723,9 +723,13 @@
         rules.scrollLeft = row.offsetLeft;
       const label = textField('Rule name', rule.label, 'New rule');
       const campaigns = selectField('Campaigns', policies, rule.campaigns || 'all');
-      const grid = check('Compact grid', rule.grid);
-      const charts = textField('Chart positions', (rule.charts || []).join(', '), 'All charts');
-      const requires = textField('Required field', rule.requires, 'Optional');
+      const grid = selectField('Page layout', [['design', 'Keep PPT Design layout'], ['grid', 'Compare in a grid']],
+        rule.grid ? 'grid' : 'design');
+      const hint = node('span', null, 'bp-description');
+      const positions = (rule.charts || []).map(String);
+      const chartList = node('div', null, 'bp-tags');
+      const chartSelect = selectField('Charts to include', [], '');
+      const requires = textField('Skip groups without data in', rule.requires, 'Optional field');
       requires.input.setAttribute('list', catalogue.id);
       const size = numberField('Values per page', rule.size || 1, 1);
       size.input.min = 1;
@@ -742,13 +746,19 @@
       const status = node('span');
       const sync = () => {
         Object.assign(rule, {label: label.input.value, slides: [...slides], fields: [...fields],
-          grid: grid.box.checked, charts: charts.input.value.split(',').map(v => v.trim()).filter(Boolean),
+          grid: grid.input.value === 'grid', charts: [...positions],
           size: Math.max(1, Math.min(100, Math.trunc(Number(size.input.value)) || 1)),
           campaigns: campaigns.input.value, requires: requires.input.value});
         row.lastElementChild.textContent = rule.label || 'New rule';
         changed();
       };
+      const describe = () => {
+        hint.textContent = grid.input.value === 'grid'
+          ? 'Show groups and modes side by side or in rows, with up to four columns per page.'
+          : 'Repeat the original slide layout for each group and mode.';
+      };
       const update = () => {
+        describe();
         size.hidden = !fields.size;
         status.textContent = slides.size ? slides.size + (slides.size === 1 ? ' slide selected' : ' slides selected') : 'All visible slides included';
         size.input.disabled = !fields.size;
@@ -769,6 +779,29 @@
       repeat.input.onchange = addField;
       repeat.input.placeholder = 'Search available fields';
       let choices;
+      const showCharts = () => {
+        const pages = (choices || []).filter(c => c.charts?.length && (slides.size ? slides.has(c.id) : c.visible));
+        const count = pages.length ? Math.min(...pages.map(c => c.charts.length)) : 0;
+        const name = key => [...new Set(pages.map(c => c.charts[Number(key) - 1]).filter(Boolean))].join(' / ')
+          || (choices ? 'Unavailable chart ' + key : 'Loading…');
+        const options = [new Option(positions.length ? 'Add another chart…' : 'All charts from the design', '')];
+        if (positions.length) options.push(new Option('Use all charts', 'all'));
+        for (let n = 1; n <= count; n++) {
+          const key = String(n);
+          if (!positions.includes(key)) options.push(new Option(name(key), key));
+        }
+        chartSelect.input.replaceChildren(...options);
+        chartList.replaceChildren(...positions.map((key, index) => action(name(key) + ' ×', () => {
+          positions.splice(index, 1);
+          showCharts(); sync();
+        })));
+      };
+      chartSelect.input.onchange = () => {
+        const value = chartSelect.input.value;
+        if (value === 'all') positions.length = 0;
+        else if (value) positions.push(value);
+        showCharts(); sync();
+      };
       const draw = () => {
         list.replaceChildren();
         if (!choices) {
@@ -788,7 +821,7 @@
           const item = check(name, slides.has(id));
           item.box.onchange = () => {
             if (item.box.checked) slides.add(id); else slides.delete(id);
-            update(); sync();
+            update(); showCharts(); sync();
             if (!slides.size) selected.box.checked = false;
             draw();
           };
@@ -800,7 +833,7 @@
         if (!box.isConnected || !editor.contains(list)) return;
         list.textContent = 'Loading slides…';
         choices = await loadChoices();
-        draw();
+        showCharts(); draw();
       }
       search.input.oninput = () => { selected.box.checked = false; draw(); };
       selected.box.onchange = draw;
@@ -808,7 +841,10 @@
       const picker = node('div', null, 'bp-picker');
       picker.append(search, group(status, selected), list);
       const extra = node('details');
-      extra.append(node('summary', 'Advanced options'), group(requires, charts));
+      const selection = node('div', null, 'bp-repeat');
+      selection.append(chartSelect, chartList);
+      extra.append(node('summary', 'Optional chart and data filters'), group(selection, requires),
+        node('p', 'Leave both empty to use all design charts and samples. A field here skips groups with no recorded value.', 'bp-description'));
       const layout = node('div', null, 'bp-config');
       const repeatBox = node('div', null, 'bp-repeat');
       repeatBox.append(repeat, chips);
@@ -823,11 +859,11 @@
       remove.classList.add('bp-remove');
       const duplicate = action('Duplicate', () => insert({...rule, label: (rule.label || 'Rule') + ' copy'}));
       const footer = node('div', null, 'bp-footer');
-      footer.append(grid, duplicate, remove);
-      for (const field of [label, campaigns, charts, requires, size]) field.input.oninput = sync;
+      footer.append(duplicate, remove);
+      for (const field of [label, campaigns, requires, size]) field.input.oninput = sync;
       size.input.onchange = () => { sync(); size.input.value = rule.size; };
-      grid.box.onchange = sync;
-      editor.replaceChildren(layout, picker, footer, extra);
+      grid.input.onchange = () => { describe(); sync(); };
+      editor.replaceChildren(layout, picker, group(grid, hint), extra, footer);
       editor.reload = populate;
       update();
       queueMicrotask(populate);

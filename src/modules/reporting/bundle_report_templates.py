@@ -3206,6 +3206,7 @@ def install_bundle_report_template_routes(core: Any) -> None:
             raise HTTPException(403, 'PPT Designer access is required.')
         repo = repository_for(user)
         tools = core.design_reporting
+        from src.modules.ppt_designer.design_slides import entries_from_slides
         designs = tools.list_designs(repo)
         slides = []
         choices = []
@@ -3213,7 +3214,11 @@ def install_bundle_report_template_routes(core: Any) -> None:
             design = designs.get(key)
             if design:
                 for slide in tools.slide_catalogue(design, repo):
-                    choices.append({'id': str(slide['id']), 'design': design['name'],
+                    entries = entries_from_slides({'slides': [{**slide, 'optional_off': False, 'hidden': False}]})
+                    charts = [entry.chart_title or entry.kpi or f'Chart {i}' for i, entry in enumerate(entries, 1)
+                              if not entry.structural_type]
+                    choices.append({'id': str(slide['id']), 'design': design['name'], 'charts': charts,
+                                    'visible': not (slide.get('optional_off') or slide.get('hidden')),
                                     'title': slide.get('title') or 'Untitled slide'})
                     slides.append(f"{slide['id']} · {design['name']} · {slide.get('title', '')}")
         fields = {field for dataset in repo.list_datasets()

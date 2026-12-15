@@ -1715,7 +1715,7 @@ def test_quarterly_bundle_generates_each_main_city_and_http_test(client, tmp_pat
     assert bundle_report_templates.report_labels(report['definition'])['nr_mode'] == 'NSA & SA'
     guide = client.get('/api/reporting/design-repetitions', params={'design': section['items'][0]['key']})
     assert guide.status_code == 200 and any('e2e6 ·' in slide for slide in guide.json()['slides'])
-    assert any(item['id'] == 'e2e6' and item['title'] for item in guide.json()['choices'])
+    assert any(item['id'] == 'e2e6' and item['charts'][0] == 'Throughput (Mbps)' for item in guide.json()['choices'])
     assert section['items'][0]['key'] in bundle_report_templates.workspace_designs(repository)
     portable = json.loads(bundle_report_templates.export_favourites_document(repository))
     assert 'iteration' in json.dumps(portable)
