@@ -8063,7 +8063,7 @@ def install_design_routes(core):
         """The key of the Canvas model of one chart entry (see canvas_models)."""
         entry_key = sha256(repr(entry).encode()).hexdigest()
         if snapshot.definition.slide_overrides.get('iteration'):
-            entry_key += '-iteration-v1'
+            entry_key += '-iteration-v2'
         if operator_mapping_key is None:
             task_repository = Repository(Path(snapshot.workspace), core.repository.global_db_path)
             operator_mapping_key = sha256(json.dumps(
@@ -9129,7 +9129,7 @@ def install_design_routes(core):
         snapshot, entry, _ = snapshot_chart(token, index, user, include_frame=False)
         entry_key = sha256(repr(entry).encode()).hexdigest()
         if snapshot.definition.slide_overrides.get('iteration'):
-            entry_key += '-iteration-v1'
+            entry_key += '-iteration-v2'
         task_repository = Repository(Path(snapshot.workspace), core.repository.global_db_path)
         operator_mapping_key = sha256(json.dumps(
             task_repository.chart_mapping_settings(), sort_keys=True,

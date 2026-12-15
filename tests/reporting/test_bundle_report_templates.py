@@ -192,7 +192,7 @@ def test_the_cdr_analysis_section_analyses_the_cdrs_of_each_chosen_type(client, 
                                         'cdf_grouping': 'operator'})]
     titles = [item['title'] for item in outline]
     # The cover of each CDR is named after it, and only the checked parts of its analysis follow it.
-    assert titles[1:3] == ['CDR Analysis', 'cdr_data']
+    assert titles[1] == 'cdr_data'
     assert 'CDR Summary' in titles and 'Visual Analytics · score' in titles
     assert 'Selected Metric Cards' not in titles and 'Processed Metrics' not in titles
     assert {item['section'] for item in outline[1:-1]} == {'dataset_analysis'}
@@ -421,7 +421,7 @@ def test_a_table_too_long_for_a_legible_font_continues_on_more_slides():
     assert min(sizes) >= pptx_compose.LEGIBLE_FONT / 100
     # The slides of a table that continues are not compacted with other components.
     content, _outline, _covers = bundle_report_templates.compose_powerpoint(TEMPLATE, 'Report', '', [], [section], {})
-    assert len(Presentation(BytesIO(content)).slides) == 2 + len(pages) + 1
+    assert len(Presentation(BytesIO(content)).slides) == 1 + len(pages) + 1
 
 
 def test_a_table_with_a_legend_keeps_it_under_the_table_when_joined_fitted_and_continued():
@@ -599,7 +599,7 @@ def test_sections_follow_the_order_of_their_sub_modules_inside_each_block():
     assert [entry.item for entry in entries] == ['snapshot', 'spectrum', 'overview']
 
 
-def test_the_powerpoint_has_a_cover_a_cover_per_section_and_compacts_small_components():
+def test_the_powerpoint_omits_a_single_module_cover_and_compacts_small_components():
     def build(presentation):
         _table_pages(presentation)
         _small_table(presentation, 'Network Snapshot', 'snapshot')
@@ -611,20 +611,17 @@ def test_the_powerpoint_has_a_cover_a_cover_per_section_and_compacts_small_compo
         TEMPLATE, 'Monthly', 'Network benchmark', ['NR Mode: NSA', 'Operators: All'], [section], {}, 'Generated today')
     assert _unique_parts(content)
     titles = [item['title'] for item in outline]
-    # Cover, section cover, the joined table, both small tables on one slide and the closing slide.
-    assert titles[:4] == ['Monthly', 'Network Insights', 'Serving Cells · By serving band', 'Network Snapshot']
-    assert len(titles) == 5 and covers == [0, 1]
+    assert titles[:3] == ['Monthly', 'Serving Cells · By serving band', 'Network Snapshot']
+    assert len(titles) == 4 and covers == [0]
     deck = Presentation(BytesIO(content))
-    cover, section_cover = deck.slides[0], deck.slides[1]
+    cover = deck.slides[0]
     # The report cover: a large title, the subtitle and every common filter; the section cover adds its options.
     cover_title = next(shape for shape in cover.placeholders if shape.placeholder_format.type in {1, 3})
     assert cover_title.text_frame.paragraphs[0].runs[0].font.size.pt == bundle_report_templates.COVER_TITLE_PT
     cover_texts = [shape.text_frame.text for shape in cover.shapes if shape.has_text_frame]
     assert 'Network benchmark' in cover_texts
     assert 'Common filters\nNR Mode: NSA · Operators: All' in cover_texts and 'Generated today' in cover_texts
-    section_texts = [shape.text_frame.text for shape in section_cover.shapes if shape.has_text_frame]
-    assert 'Technology: LTE' in section_texts and 'Common filters\nNR Mode: NSA · Operators: All' in section_texts
-    snapshot = deck.slides[3]
+    snapshot = deck.slides[2]
     texts = [shape.text_frame.text for shape in snapshot.shapes if shape.has_text_frame]
     assert any(text.startswith('Network Snapshot · Inventory quality') for text in texts)
     # A caption does not repeat the title of the slide: the subtitle of the first table is its caption then.
@@ -904,7 +901,7 @@ def test_a_report_job_generates_the_chosen_sections_and_previews_them(client, mo
     run_id, opened = _generated(client, definition, 'Snapshot')
     assert opened['run']['status'] == 'completed', opened
     report = opened['report']
-    assert report['title'] == 'Snapshot' and [item['title'] for item in report['outline']][:3] == ['Snapshot', 'Network Insights', 'Network Snapshot']
+    assert report['title'] == 'Snapshot' and [item['title'] for item in report['outline']][:2] == ['Snapshot', 'Network Snapshot']
     # Both formats are ready with their previews: the slides of the PowerPoint and the pages of the Word document.
     assert {name: item['previews'] for name, item in report['formats'].items()} == {'powerpoint': 2, 'word': 2}
     assert report['formats']['word']['navigation'][0]['title'] == 'Network Insights'
@@ -1569,7 +1566,7 @@ def test_sub_modules_repeated_for_areas_are_generated_for_each_area_and_composed
     # Each area replaces the Regions, Clusters and Cities of the common filters; the unused area is not generated.
     assert [(regions, cities) for regions, cities, _components in selections] == [([], []), ([], ['London'])]
     titles = [item['title'] for item in opened['report']['outline']]
-    assert titles[1:6] == ['Network Insights', 'Network Snapshot · National', 'Network Snapshot Nationwide',
+    assert titles[1:5] == ['Network Snapshot · National', 'Network Snapshot Nationwide',
                            'Network Snapshot · London', 'Network Snapshot London']
     assert any('Areas: National, London' in line for line in bundle_report_templates.section_lines(
         next(section for section in saved['sections'] if section['key'] == 'network_insights')))
@@ -1635,7 +1632,7 @@ def test_slides_written_by_hand_open_and_close_the_report_and_travel_with_it(cli
     definition = bundle_report_templates.normalize_definition({
         'filters': {'nr_mode': 'NSA'},
         'slides': [{'sha256': stored['sha256'], 'title': 'Executive summary', 'file_name': 'Summary.pptx', 'place': 'start'},
-                   {'sha256': stored['sha256'], 'title': 'Conclusions', 'file_name': 'Summary.pptx', 'place': 'end'},
+                   {'sha256': stored['sha256'], 'title': 'Conclusions', 'file_name': 'Summary.pptx', 'place': 'end', 'divider': False},
                    {'sha256': 'x' * 64, 'title': 'Not a hash'}]})
     assert [item['title'] for item in definition['slides']] == ['Executive summary', 'Conclusions']
     for section in definition['sections']:
@@ -1647,8 +1644,8 @@ def test_slides_written_by_hand_open_and_close_the_report_and_travel_with_it(cli
     _run_id, opened = _generated(client, definition, 'Hand-written', refresh=True)
     assert opened['run']['status'] == 'completed', opened
     titles = [item['title'] for item in opened['report']['outline']]
-    assert titles[:7] == ['Hand-written', 'Executive summary', 'Executive summary', 'Network Insights', 'Network Snapshot',
-                          'Conclusions', 'Executive summary']
+    assert titles[:5] == ['Hand-written', 'Executive summary', 'Executive summary', 'Network Snapshot',
+                          'Executive summary']
     assert 'Slides: +Executive summary (After the cover, included)' in bundle_report_templates.definition_changes({}, definition)
     # The export carries the deck; imported where it is missing, the report finds it again.
     entry = next(item for item in bundle_report_templates.export_entries(core.repository) if item['name'] == 'Hand-written')
@@ -1843,3 +1840,31 @@ def test_combined_bundle_stale_revision_cannot_replace_both_modes(client):
     saved = b.get_favourite(repo, item['id'])
     assert saved['definition']['filters']['nr_mode'] == 'NSA+SA'
     b.save_favourite(repo, item['id'], item['name'], saved['definition'], 'system', revision=saved['updated_at'])
+
+
+def test_bundle_consecutive_transitions_keep_city_and_context():
+    b = bundle_report_templates
+    def content(presentation):
+        _small_table(presentation, 'KPI', 'data')
+
+    parts = [('item', data) for area in ('North', 'South') for data in (
+        b.area_transition(TEMPLATE, 'Results · ' + area, 'Cities: ' + area),
+        b.area_transition(TEMPLATE, 'Results', 'Both modes'), _deck(content))]
+    section = b.SectionDeck('designs', 'Designer', [], decks=parts)
+    ppt, outline, covers = b.compose_powerpoint(TEMPLATE, 'Report', '', [], [section], {})
+    assert covers == [0] and len(outline) == 6
+    pages = Presentation(BytesIO(ppt))
+    for index, area, number in [(1, 'North', '01'), (3, 'South', '02')]:
+        texts = [shape.text for shape in pages.slides[index].shapes if shape.has_text_frame]
+        assert number in texts and any(area in text for text in texts) and 'Both modes' in texts
+
+
+def test_bundle_curves_sharing_a_colour_have_distinct_legend_keys():
+    from types import SimpleNamespace
+    from src.modules.ppt_designer.bundle_pages import distinguish_categories
+    series = [dict(key=['A', name], colour='#FF0000', legend_name=name) for name in ('east', 'west')]
+    items = [dict(label=s['legend_name']) for s in series]
+    distinguish_categories(dict(series=series, legend=dict(items=items)),
+                           SimpleNamespace(chart_type='CDF Line', columns_split='Operator × Gateway'))
+    assert len({s['colour'] for s in series}) == 2
+    assert [s['colour'] for s in series] == [i['colour'] for i in items]

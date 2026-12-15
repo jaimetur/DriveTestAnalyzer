@@ -216,22 +216,35 @@ def distinguish_categories(payload, entry):
     if entry.chart_type != 'CDF Line':
         return
     curves = payload.get('series', [])
-    if entry.columns_split.split(' × ')[-1] != 'Campaign':
-        return
-    if 'NR Mode' in entry.columns_split.split(' × '):
-        return
-    campaigns = sorted({s['key'][-1] for s in curves if s['key']}, key=campaign_sort_key)
-    by_label = {}
-    for series in curves:
-        if series['key']:
-            previous = series['key'][-1] != campaigns[-1]
-            series['width'] = 2 if previous else 5
-            series['dash'] = [10, 6] if previous else []
-            by_label[series['legend_name']] = series
-    for item in payload.get('legend', {}).get('items', []):
+    dimensions = entry.columns_split.split(' × ')
+    history = dimensions[-1] == 'Campaign' and 'NR Mode' not in dimensions
+    campaigns = sorted({s['key'][-1] for s in curves if s.get('key')}, key=campaign_sort_key) if history else []
+    # Keep configured colours where they identify the series. Distinguish categories sharing a style.
+    from colorsys import hls_to_rgb
+    styles = defaultdict(dict)
+    for curve in curves:
+        key = curve.get('key') or []
+        if campaigns and key:
+            previous = key[-1] != campaigns[-1]
+            curve.update(width=2 if previous else 5, dash=[10, 6] if previous else [])
+        category = tuple(value for field, value in zip(dimensions, key) if field not in ('Campaign', 'NR Mode'))
+        if not category:
+            continue
+        palette = styles[curve.get('colour')]
+        if category not in palette:
+            index = len(palette)
+            rgb = hls_to_rgb((.58 + (index - 1) * .618034) % 1, .41, .72)
+            palette[category] = ('#%02X%02X%02X' % tuple(round(c * 255) for c in rgb)
+                                 if index else curve.get('colour'))
+        curve['colour'] = palette[category]
+    legend = payload.get('legend', {}).get('items', [])
+    by_label = {curve.get('legend_name'): curve for curve in curves}
+    for index, item in enumerate(legend):
         curve = by_label.get(item.get('label'))
+        if curve is None and len(legend) == len(curves):
+            curve = curves[index]
         if curve:
-            item.update({k: curve[k] for k in ('width', 'dash')})
+            item.update({k: curve[k] for k in ('width', 'dash', 'colour') if k in curve})
 
 
 def benchmark_summary(charts, models):

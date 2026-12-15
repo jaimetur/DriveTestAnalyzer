@@ -423,6 +423,7 @@ def normalize_report_slides(raw: Any) -> list[dict[str, Any]]:
             continue
         slides.append({'sha256': sha, 'title': ' '.join(str(item.get('title') or '').split())[:120] or 'Slides',
                        'file_name': str(item.get('file_name') or '').strip()[:200],
+                       'divider': bool(item.get('divider', True)),
                        'place': item['place'] if item.get('place') in SLIDE_PLACES else 'start',
                        'enabled': bool(item.get('enabled', True))})
         if len(slides) == MAX_REPORT_SLIDES:
@@ -1029,7 +1030,10 @@ def definition_changes(before: Any, after: Any) -> list[str]:
 
 def _slides_changes(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> list[str]:
     """The decks of slides written by hand added, removed or changed."""
-    told = lambda item: f"{item['title']} ({SLIDE_PLACES[item['place']]}, {_included(item['enabled']).lower()})"  # noqa: E731
+    def told(item):
+        suffix = '' if item.get('divider', True) else ', no divider'
+        return f"{item['title']} ({SLIDE_PLACES[item['place']]}, {_included(item['enabled']).lower()}{suffix})"
+
     # (One deck can open and close a report: each part is its deck and title.)
     was = {(item['sha256'], item['title']): item for item in before}
     now = {(item['sha256'], item['title']): item for item in after}
@@ -1433,6 +1437,8 @@ class SectionDeck:
     order: list[str] = field(default_factory=list)
     item_titles: dict[str, str] = field(default_factory=dict)
     generated_at: str = ''
+    # None identifies a generated module. Uploaded decks choose their own divider.
+    divider: bool | None = None
 
 
 @dataclass
@@ -1693,16 +1699,51 @@ def _compose_section(composer: compose.DeckComposer, section: SectionDeck, entri
         index += len(group)
 
 
-def _nest_transitions(slides: list[Any]) -> None:
-    """The transitions of a module inside its section of a Bundle Report Template, one level down; a module whose own cover
-    stays (each PPT Design) has it as a transition of the second level and its transitions one more level down."""
-    depth = 1
+def _show_divider(section: SectionDeck, sections: list[SectionDeck]) -> bool:
+    if section.divider is not None:
+        return section.divider
+    return sum(part.divider is None for part in sections) > 1
+
+
+def _chapter_entries(section: SectionDeck) -> list[Entry]:
+    """Fold adjacent text-only introductions within an item, preserving the detailed cover and area heading."""
+    entries = _section_entries(section)
+    if section.divider is not None:
+        return entries
+    result = []
+    for entry in entries:
+        previous = result[-1] if result else None
+        if (previous and previous.cover and entry.cover and previous.item == entry.item
+                and all(shape.has_text_frame for page in (previous.slide, entry.slide) for shape in page.shapes)):
+            first, sub = compose.title_parts(previous.slide)
+            last, _ = compose.title_parts(entry.slide)
+            if first and last:
+                # A transition can have its subtitle in a separate placeholder or in the title.
+                extra = [shape.text.strip() for shape in previous.slide.shapes
+                         if shape != compose.title_shape(previous.slide) and shape.text.strip()
+                         and not shape.name.startswith(report_structure.COUNTER_PREFIX)]
+                detail = [shape.text.strip() for shape in entry.slide.shapes if shape.text.strip()]
+                values = {text.split(':', 1)[-1].strip().casefold() for text in detail}
+                missing = [line for line in [sub, *extra] if line and line.split(':', 1)[-1].strip().casefold() not in values]
+                # Area and Design titles often repeat the same name in different word order.
+                def words(text):
+                    return set(text.casefold().replace('·', ' ').replace('-', ' ').split())
+
+                heading = first if words(last) <= words(first) else ' · '.join(dict.fromkeys([first, last]))
+                compose.set_title(entry.slide, ' · '.join([heading, *missing]))
+                result.pop()
+        result.append(entry)
+    return result
+
+
+def _nest_transitions(slides: list[Any], base: int) -> None:
+    depth = base
     for slide in slides:
         if report_structure.level(slide) is not None:
             report_structure.shift(slide, depth)
         elif compose.is_cover(slide):
-            report_structure.mark(slide, 2)
-            depth = 2
+            report_structure.mark(slide, base + 1)
+            depth = base + 1
 
 
 def _add_closing(composer: compose.DeckComposer) -> None:
@@ -1721,16 +1762,21 @@ def compose_powerpoint(template: Path, title: str, subtitle: str, common_filters
     covers = [_cover(composer, title, subtitle, [('Common filters', [filters_line]), ('', [generated])], 'cover')]
     outline: list[dict[str, Any]] = []
     for section in sections:
-        # Each section starts with a cover: its name, its Campaigns, the common filters and its options. It is a
-        # transition of the first level, and the transitions of its module are the levels below it.
-        cover = _cover(composer, section.title, section.lines[0] if section.lines else '',
-                       [('Common filters', [filters_line]), ('Section options', section.lines[1:])], section.key,
-                       SECTION_COVER_TITLE_PT)
-        report_structure.mark(cover, 1)
-        covers.append(cover)
+        divider = _show_divider(section, sections)
+        if divider:
+            cover = _cover(composer, section.title, section.lines[0] if section.lines else '',
+                           [('Common filters', [filters_line]), ('Section options', section.lines[1:])], section.key,
+                           SECTION_COVER_TITLE_PT)
+            report_structure.mark(cover, 1)
+            covers.append(cover)
         first = len(composer.presentation.slides)
-        _compose_section(composer, section, _section_entries(section))
-        _nest_transitions(list(composer.presentation.slides)[first:])
+        entries = _chapter_entries(section)
+        if section.divider is not None:
+            for entry in entries:
+                compose.tag(composer.add_slide(entry.slide, entry.size), section.key)
+        else:
+            _compose_section(composer, section, entries)
+            _nest_transitions(list(composer.presentation.slides)[first:], int(divider))
     _add_closing(composer)
     report_structure.finish(composer.presentation)
     slides = list(composer.presentation.slides)
@@ -1768,14 +1814,17 @@ def compose_word(template: Path, powerpoint: bytes, sections: list[SectionDeck],
         plan: list[tuple[str, Any]] = []
         # The transitions inside the sections are headings with the counter they have in the PowerPoint.
         counter = report_structure.Counter()
-        for position, section in enumerate(sections, start=1):
+        position = 0
+        for section in sections:
             # The export of a module has only the cover of the module; a section has its cover (or, without the
             # covers, a heading) once they are rendered.
             depth = 0
-            if not module:
+            if not module and _show_divider(section, sections):
+                position += 1
                 plan.append(('section', (position, section, counter.next(1))))
                 depth = 1
-            for component in _components(_section_entries(section)):
+            base = depth
+            for component in _components(_section_entries(section) if module else _chapter_entries(section)):
                 if component.cover:
                     slide = component.slides[0]
                     title, subtitle = compose.title_parts(slide)
@@ -1786,7 +1835,7 @@ def compose_word(template: Path, powerpoint: bytes, sections: list[SectionDeck],
                         title, level = f'{counter.next(current + depth)}  {title}', current + depth
                     elif not module:
                         # The cover a module keeps in its section (each PPT Design), as in _nest_transitions.
-                        title, depth, level = f'{counter.next(2)}  {title}', 2, 2
+                        title, depth, level = f'{counter.next(base + 1)}  {title}', base + 1, base + 1
                     plan.append(('heading2', PackItem('heading2', title or 'Section', [line for line in subtitle.split(' · ') if line][:3],
                                                       level=level, contents=title or 'Section')))
                     continue
@@ -2321,7 +2370,7 @@ PREGENERATION_RECENT_DAYS = 45
 PREGENERATION_RECHECK_SECONDS = 600
 # The composed documents (PowerPoint, the packed Word and their previews), inside the section cache.
 DOCUMENT_CACHE_FOLDER = 'documents'
-DOCUMENT_CACHE_VERSION = 7
+DOCUMENT_CACHE_VERSION = 8
 # The composed PowerPoint with the pictures of its charts for the iPhone preview, beside the composed document.
 CHART_PICTURES_FILE = 'document-chart-pictures.pptx'
 # In the folder of a run: the preview of its report and what the viewer shows (report.json).
@@ -2605,7 +2654,7 @@ def document_key(template: Path, title: str, subtitle: str, filters: list[str], 
         template_identity = None
     import hashlib
     payload = {'version': DOCUMENT_CACHE_VERSION, 'sections': section_keys, 'title': title, 'subtitle': subtitle,
-               'filters': filters, 'decks': [[deck.key, deck.title, deck.lines] for deck in decks],
+               'filters': filters, 'decks': [[deck.key, deck.title, deck.lines, deck.divider] for deck in decks],
                'template': template_identity}
     return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode('utf-8')).hexdigest()
 
@@ -2970,7 +3019,8 @@ def build_report(core: Any, repository: Any, user: Any, definition: dict[str, An
             key = f'slides-{number}'
             titles[key] = slide['title']
             parts.append((SectionDeck(key, slide['title'], [slide['file_name'] or 'Slides written by hand'],
-                                      decks=[('slides', content)], order=['slides'], item_titles={'slides': slide['title']}),
+                                      decks=[('slides', content)], order=['slides'], item_titles={'slides': slide['title']},
+                                      divider=slide.get('divider', True)),
                           f"slides-{slide['sha256']}-{slide['title']}"))
         if place == 'start':
             decks[:0] = [deck for deck, _key in parts]

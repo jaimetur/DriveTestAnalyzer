@@ -69,7 +69,7 @@ Each of the four editor steps has its own icon. The selected step has a solid ba
 A report can open and close with slides of your own, such as an executive summary or the conclusions and recommendations, so the document comes out complete.
 
 - **+ Add slides (.pptx)**, in the Cover step, uploads a PowerPoint deck (up to 60 MB): it is kept once in the workspace by its content (the Bundle Report Template Slides table of Database Management), so two reports, or two parts of one, can use the same file.
-- **Each deck is a part of the report** with its **Title** (the title of its first slide at first), its **Place** (**After the cover** or **At the end**, before the closing slide), its checkbox (left out when unchecked) and **Remove**. It starts with a cover named after its title, as the modules, and keeps its slides as they are (its closing slide is left out).
+- **Each deck is a part of the report** with its **Title** (the title of its first slide at first), its **Place** (**After the cover** or **At the end**, before the closing slide), its checkbox (left out when unchecked) and **Remove**. Clear **Show divider** for any deck to include its slides without an extra title page. The default keeps the divider. The template closing slide is left out.
 - **Saved with the report:** the decks travel with it in Import / Export, transfers and backups; App Events records each upload, and the decks added, removed or changed in a report. A deck that is no longer in the workspace is left out with a warning.
 
 ### E2E NetCheck BMP Report · Main Cities
@@ -184,7 +184,7 @@ Ready, the report opens by itself in the [slide viewer](presentations.md#using-t
 The document starts with a cover with a large title (**Title on the cover**, else the name of the report), the optional **Subtitle** and every common filter (All for those without a value). Each section starts with its own cover: its name, its Campaigns, the common filters and its options.
 
 - **Covers and transitions** use the Vodafone-Three red of the template (`Template_VodafoneThree.pptx`) with the Ericsson mark in outline behind them and the Vodafone-Three and Ericsson logos at the top right. Every cover has the same title and subtitle sizes (54 and 24 pt) and every transition smaller ones (40 and 20 pt), whatever the module; the subtitle starts below the room of two title lines, so a long title wraps into it.
-- **Numbering:** each transition shows its counter above its title, 01, 02… for the first level and 2.1, 2.1.1… below it. Each section cover is a first-level transition (01 Scoring & GAP Analysis, 02 Network Insights…), and the transitions of its module are numbered below it: each scoring (1.1) and environment (1.1.1), each Design (4.1) and the transitions of its PPT Template (4.1.1). In Word they head their pages with the same counter.
+- **Numbering:** each transition shows its counter above its title, 01, 02… for the first level and 2.1, 2.1.1… below it. With one generated section, its chapters start at 01 even if the report includes uploaded decks without dividers. Multiple generated sections have their own dividers. Adjacent text-only introductions for the same item share one chapter heading and retain the selection details.
 - **Components:** each chart or table never spans two slides or pages. A title too long for one line is made smaller, in PowerPoint and in Word, so it never covers its chart or table.
 
 **PowerPoint:**

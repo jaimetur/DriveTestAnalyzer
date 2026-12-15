@@ -252,9 +252,11 @@
       remove.type = 'button';
       remove.addEventListener('click', () => { item.remove(); slideRows = slideRows.filter((entry) => entry !== item); changed(); });
       enabled.box.addEventListener('change', changed);
-      item.append(enabled, title, place, file, remove);
+      const divider = check('Show divider', saved.divider !== false);
+      divider.box.addEventListener('change', changed);
+      item.append(enabled, title, place, file, divider, remove);
       item.collect = () => ({sha256: saved.sha256, file_name: saved.file_name || '', title: input.value.trim() || 'Slides',
-        place: place.input.value, enabled: enabled.box.checked});
+        place: place.input.value, enabled: enabled.box.checked, divider: divider.box.checked});
       slideRows.push(item);
       list.append(item);
     };
