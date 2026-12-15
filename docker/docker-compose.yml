@@ -1,3 +1,11 @@
+# HOW MANY PROCESSES (ticket #244). Nothing is changed in this file: the numbers are set in .env (look for ">>> SET").
+#   - Web processes = 3 (app, app-2, app-3) + WEB_MORE. Recommended: as many as vCPUs the machine has.
+#   - Users at work at the same time, approximately:
+#       x13 the web processes, keeping every goal (p95 < 0.5 s, p99 < 1 s, errors < 2%);
+#       x20 the web processes, keeping only p95 below 1.5 s.
+#     (Measured with 16 on 16 vCPU: 220 users within every goal; with 300, p95 between 1.3 and 1.8 s and no errors.)
+#   - Job workers = 2 (worker, worker-interactive) + WORKERS_MORE.
+#   - The reverse proxy must list the port of every web process (see Docker Deployment in the Help).
 services:
   app:
     image: ${IMAGE_REPOSITORY}:${IMAGE_TAG}
@@ -83,15 +91,15 @@ services:
         max-size: "10m"
         max-file: "3"
 
-  # More web processes still, for a machine with more cores: as many as WEB_MORE says (none by default), each on a port of
-  # WEB_MORE_PORTS (a range of at least as many ports), which the reverse proxy then lists with the others. A web process
-  # uses one core at most and some 500 MB; with more than five, set DTA_DATABASE_POOL_MAX=20 and
-  # POSTGRES_MAX_CONNECTIONS=400, so that the connections of all of them fit in PostgreSQL.
+  # More web processes still: as many as WEB_MORE says (none by default), each on a port of WEB_MORE_PORTS (a range of as
+  # many ports), which the reverse proxy then lists with the others. A web process uses one core at most and some 500 MB;
+  # with more than five in all, set DTA_DATABASE_POOL_MAX and POSTGRES_MAX_CONNECTIONS too, so that the connections of
+  # all of them fit in PostgreSQL.
   app-more:
     profiles: ["replicas"]
     image: ${IMAGE_REPOSITORY}:${IMAGE_TAG}
     pull_policy: always
-    scale: ${WEB_MORE:-0}
+    scale: ${WEB_MORE:-0}  # >>> SET WEB_MORE in .env: the vCPUs of the machine - 3
     env_file:
       - .env
     environment:
@@ -99,7 +107,7 @@ services:
       DRIVETEST_ANALYZER_BIND_PORT: "7278"
       DTA_LEADER: "0"
     ports:
-      - "${WEB_MORE_PORTS:-7281-7289}:7278"
+      - "${WEB_MORE_PORTS:-7281-7289}:7278"  # >>> SET WEB_MORE_PORTS in .env: 7281 to 7280 + WEB_MORE
     volumes:
       - ${HOST_CONFIG_DIR}:/app/config
       - ${HOST_DATA_DIR}:/app/data
@@ -160,6 +168,30 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  # More job workers still: as many as WORKERS_MORE says (none by default). Each runs one job at a time, so more of them
+  # make the queue shorter when several calculations wait; the jobs that change the data of a workspace still run one at
+  # a time. They give way to the web processes for the CPU. With the web processes, they count for
+  # POSTGRES_MAX_CONNECTIONS.
+  worker-more:
+    profiles: ["workers"]
+    image: ${IMAGE_REPOSITORY}:${IMAGE_TAG}
+    pull_policy: always
+    scale: ${WORKERS_MORE:-0}  # >>> SET WORKERS_MORE in .env: the job workers besides the first two
+    command: ["python", "-m", "src.job_worker"]
+    env_file:
+      - .env
+    environment:
+      TZ: ${TZ:-Europe/Madrid}
+    volumes:
+      - ${HOST_CONFIG_DIR}:/app/config
+      - ${HOST_DATA_DIR}:/app/data
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
   # The PostgreSQL database and Redis of the application (phase 2 of the high-concurrency architecture, ticket #244).
   # Started only with COMPOSE_PROFILES=postgres in .env, which then also sets POSTGRES_PASSWORD, HOST_POSTGRES_DIR,
   # DATABASE_URL (postgresql://drivetest:<POSTGRES_PASSWORD>@db:5432/drivetest) and REDIS_URL (redis://cache:6379/0) for
@@ -174,6 +206,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
     volumes:
       - ${HOST_POSTGRES_DIR:-./postgres-data}:/var/lib/postgresql/data
+    # >>> SET POSTGRES_MAX_CONNECTIONS in .env: DTA_DATABASE_POOL_MAX x (web processes + job workers) + 40
     command: ["postgres", "-c", "max_connections=${POSTGRES_MAX_CONNECTIONS:-200}"]
     shm_size: 256mb
     restart: unless-stopped
