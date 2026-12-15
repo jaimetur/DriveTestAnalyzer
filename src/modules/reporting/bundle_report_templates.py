@@ -1480,6 +1480,7 @@ class BuildResult:
     # composed (and, for Word, packed) it.
     document_key: str | None = None
     document_reused: bool = False
+    omissions: list[str] = field(default_factory=list)
 
 
 class BundleReportTemplateError(RuntimeError):
@@ -3032,6 +3033,7 @@ def build_report(core: Any, repository: Any, user: Any, definition: dict[str, An
         raise BundleReportTemplateError(' '.join(warnings) or 'No section could be generated.')
     from src.config import settings
     template = settings.powerpoint_template
+    omissions = list(warnings)
     title = report_title(definition, name)
     filters = common_filter_items(definition)
     key = document_key(template, title, definition['subtitle'], filters, decks, section_keys) if cache_root is not None else None
@@ -3083,7 +3085,7 @@ def build_report(core: Any, repository: Any, user: Any, definition: dict[str, An
     if definition['chart_pictures']:
         powerpoint = _with_chart_pictures(powerpoint, cache_root, key, document is not None, progress, warnings)
     return BuildResult(powerpoint, word, warnings, outline, navigation, slides_navigation, reused, document_key=key,
-                       document_reused=reused_document)
+                       document_reused=reused_document, omissions=omissions)
 
 
 def _with_chart_pictures(powerpoint: bytes, cache_root: Path | None, key: str | None, reused: bool,

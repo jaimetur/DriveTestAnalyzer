@@ -1307,7 +1307,11 @@ def install_report_task_routes(core: Any) -> None:
                     item.update(status='failed', file_name='', size=0, error='The file was not kept after it was generated.')
             ready = [item for item in artifacts if item['status'] == 'ready']
             email_status, error = '', ''
-            if task['send_email'] and ready:
+            omissions = list(dict.fromkeys(reason for item in ready for reason in item.get('omissions', [])))
+            if task['send_email'] and omissions:
+                email_status = 'Not sent: report content is missing'
+                error = 'Incomplete report. ' + ' | '.join(omissions)
+            elif task['send_email'] and ready:
                 update_run(task_repository, run_id, message='Sending the email', progress=95)
                 try:
                     email_status = email_run(task, started, folder, artifacts, run_id)
@@ -1319,6 +1323,8 @@ def install_report_task_routes(core: Any) -> None:
             if not ready:
                 status = 'failed'
                 error = error or '; '.join(f"{item['title']}: {item.get('error')}" for item in failed) or 'No artifact was generated.'
+            elif omissions:
+                status = 'partial'
             elif error:
                 status = 'failed'
             elif failed:
@@ -1327,6 +1333,8 @@ def install_report_task_routes(core: Any) -> None:
                 status = 'sent' if task['send_email'] else 'completed'
             message = {'sent': 'Artifacts generated and emailed', 'completed': 'Artifacts generated',
                        'partial': f'{len(failed)} of {len(artifacts)} artifacts failed', 'failed': 'The run failed'}[status]
+            if omissions:
+                message = 'Report incomplete. ' + ('Email withheld. ' if task['send_email'] else '') + omissions[0]
             update_run(task_repository, run_id, status=status, message=message, progress=100, email_status=email_status,
                        error=error, finished_at=now_local().isoformat(), artifacts=artifacts)
             # The trigger tells App Events whether the scheduler or a user started the run.

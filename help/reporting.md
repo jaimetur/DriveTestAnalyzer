@@ -242,7 +242,7 @@ The Email column of [History](#history) says how it went: *Sent to … (attached
 | Stopping | A user stopped the run, which finishes the step it is on |
 | Ready | Every file was generated; the report is not emailed |
 | Sent | Every file was generated and emailed |
-| Partial | Some files failed; the others were emailed |
+| Partial | If a section, area or uploaded deck is missing, the preview remains available and email is withheld. For separate file failures, other complete files can still be sent. |
 | Failed | No file was generated, or the email could not be sent |
 | Stopped | A user stopped the run: it shows who and after how many of its steps |
 

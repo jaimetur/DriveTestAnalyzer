@@ -1224,3 +1224,24 @@ def test_keep_only_the_latest_run_of_each_report(client, tmp_path):
     finally:
         report_tasks.ARTIFACT_PROVIDERS.pop('fake_first', None)
         report_tasks.ARTIFACT_PROVIDERS.pop('fake_second', None)
+
+
+def test_incomplete_report_is_available_but_not_emailed(client, monkeypatch):
+    fake_reports(monkeypatch)
+    provider = report_tasks.ARTIFACT_PROVIDERS['bundle_report_template']
+    generate_files = provider['generate']
+
+    def incomplete(*args):
+        artifacts = generate_files(*args)
+        artifacts[0]['omissions'] = ['City A failed']
+        return artifacts
+
+    monkeypatch.setitem(provider, 'generate', incomplete)
+    sent = []
+    monkeypatch.setattr(core, 'send_email', lambda *args, **kwargs: sent.append(args))
+    login(client)
+    favourite = report(client, 'Missing chapter', schedule={'formats': ['powerpoint'], 'send_email': True,
+                                                             'recipients': 'editor@example.com'})
+    run = wait_for_run(client, generate(client, favourite['id']))
+    assert run['status'] == 'partial' and 'City A failed' in run['message']
+    assert run['artifacts'][0]['status'] == 'ready' and not sent
