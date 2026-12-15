@@ -82,6 +82,11 @@ def test_the_whole_documentation_has_every_chapter_in_navigation_order_and_is_ca
     assert len(list((core.settings.data_dir / 'help-exports').glob('all-docx-*.docx'))) == 1
 
 
+def test_the_navigation_lists_the_chapter_of_every_module():
+    chapters = {document for tab in core.MODULE_TABS.values() for document in tab['docs']}
+    assert chapters <= set(core.HELP_NAVIGATION_DOCUMENTS)
+
+
 def test_an_unknown_guide_is_not_found_and_a_bad_request_is_refused(client):
     assert client.get('/api/help/export', params={'scope': 'guide', 'doc': 'missing.md'}).status_code == 404
     assert client.get('/api/help/export', params={'scope': 'guide', 'doc': '../README.md'}).status_code in {400, 404}
