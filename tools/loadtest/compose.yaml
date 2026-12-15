@@ -31,6 +31,7 @@ services:
       DTA_WORKSPACES_IN_POSTGRESQL: "1"
       DRIVETEST_ANALYZER_MIRROR_OF: load test copy
       DTA_LOADTEST_COPY: "1"
+      DTA_DATABASE_POOL_MAX: ${POOL_MAX:-40}
       # (No idle work started while the copy waits for the users: the test measures what they ask for.)
       DTA_NO_IDLE_WORK: "1"
       DTA_TASK_QUEUE: ${TASK_QUEUE:-0}
@@ -72,6 +73,7 @@ services:
       DTA_WORKSPACES_IN_POSTGRESQL: "1"
       DRIVETEST_ANALYZER_MIRROR_OF: load test copy
       DTA_LOADTEST_COPY: "1"
+      DTA_DATABASE_POOL_MAX: ${POOL_MAX:-40}
       DTA_NO_IDLE_WORK: "1"
       DTA_TASK_QUEUE: "1"
       DTA_LEADER: "0"
@@ -94,7 +96,7 @@ services:
   app-3:
     <<: *replica
 
-  # With --web N (run_night.sh): up to nine web processes (app-4 with profile web4, and so on), to measure how many users
+  # With --web N (run_night.sh): up to sixteen web processes (app-4 with profile web4, and so on), to measure how many users
   # a machine serves with each number of them.
 
   app-4:
@@ -120,6 +122,34 @@ services:
   app-9:
     <<: *replica
     profiles: ["web9"]
+
+  app-10:
+    <<: *replica
+    profiles: ["web10"]
+
+  app-11:
+    <<: *replica
+    profiles: ["web11"]
+
+  app-12:
+    <<: *replica
+    profiles: ["web12"]
+
+  app-13:
+    <<: *replica
+    profiles: ["web13"]
+
+  app-14:
+    <<: *replica
+    profiles: ["web14"]
+
+  app-15:
+    <<: *replica
+    profiles: ["web15"]
+
+  app-16:
+    <<: *replica
+    profiles: ["web16"]
 
   worker:
     image: ${IMAGE}
@@ -163,7 +193,7 @@ services:
       WEB_UPSTREAMS: ${WEB_UPSTREAMS:-app:7278 app-2:7278 app-3:7278}
     volumes:
       - ${COPY_DIR}/tools/Caddyfile:/etc/caddy/Caddyfile:ro
-    cpus: 0.5
+    cpus: ${SHARED_CPUS:-0.5}
     depends_on:
       app-2:
         condition: service_healthy
@@ -178,12 +208,12 @@ services:
       POSTGRES_DB: drivetest
       POSTGRES_USER: drivetest
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-    command: ["postgres", "-c", "shared_buffers=1GB", "-c", "effective_cache_size=4GB", "-c", "max_connections=200"]
+    command: ["postgres", "-c", "shared_buffers=1GB", "-c", "effective_cache_size=4GB", "-c", "max_connections=${DB_CONNECTIONS:-200}"]
     volumes:
       - ${COPY_DIR}/postgres:/var/lib/postgresql/data
       - ${COPY_DIR}/dump:/dump
     shm_size: 512mb
-    cpus: 2
+    cpus: ${DB_CPUS:-2}
     mem_limit: 6g
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U drivetest -d drivetest"]
@@ -196,7 +226,7 @@ services:
     logging: *logging
     container_name: drivetest-loadtest-cache
     command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "4gb", "--maxmemory-policy", "allkeys-lru"]
-    cpus: 0.5
+    cpus: ${SHARED_CPUS:-0.5}
     mem_limit: 5g
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]

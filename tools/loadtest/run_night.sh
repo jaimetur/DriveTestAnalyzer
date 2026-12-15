@@ -13,7 +13,7 @@
 #   tools/loadtest/run_night.sh [--users 300] [--ramp 10] [--hold 30] [--skip-copy] [--replicas] [--web 5] [--uncapped]
 #
 # --replicas: three web processes behind a proxy and two job workers (6 CPUs), as the server in use runs them.
-# --web N: N web processes instead of three, up to 9 (with --replicas). --uncapped: no CPU limit for the web processes and
+# --web N: N web processes instead of three, up to 16 (with --replicas). --uncapped: no CPU limit for the web processes and
 # the workers (what the whole machine gives, to measure how many users a machine of its size serves).
 set -euo pipefail
 
@@ -98,7 +98,10 @@ if [ "$REPLICAS" = 1 ]; then
   done
   if [ "$UNCAPPED" = 1 ]; then
     APP_CPUS=$(nproc); REPLICA_CPUS=$(nproc)
+    export DB_CPUS=$(nproc) SHARED_CPUS=2
   fi
+  # (With many web processes each keeps fewer connections, so that together they fit in PostgreSQL.)
+  if [ "$WEB" -gt 5 ]; then export DB_CONNECTIONS=400 POOL_MAX=20; fi
   TARGET=http://lb:8080
 fi
 say 'Starting the copy'
