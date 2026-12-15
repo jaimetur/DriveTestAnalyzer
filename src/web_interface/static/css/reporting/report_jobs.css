@@ -487,7 +487,7 @@ button.rp-card-name:hover { color: var(--rp-accent-dark); text-decoration: under
 .bundle-report-template-panel .brt-pages button.bp-remove { background:transparent; color:#a83240; }
 .bundle-report-template-panel .brt-pages button.bp-action:hover { text-decoration:underline; }
 .brt-pages [hidden] { display:none !important; }
-.brt-pages .bp-overview { display:grid; gap:.45rem; padding:.9rem 1rem; background:linear-gradient(110deg,#edf4ff,#eefaf6); border-radius:12px; }
+.brt-pages .bp-overview { min-width:0; }
 .brt-pages h3 { margin:0; color:#152e47; font-size:1.18rem; letter-spacing:-.02em; }
 .brt-pages .bp-description,.brt-pages .bp-explain { color:#435f73; font-size:.88rem; line-height:1.6; margin:0; }
 .brt-pages details>summary { color:#125c7f; font-size:.87rem; font-weight:600; cursor:pointer; padding:.42rem 0; }
@@ -503,11 +503,13 @@ button.rp-card-name:hover { color: var(--rp-accent-dark); text-decoration: under
   .brt-pages .bp-filters .bp-group { padding:.65rem; background:white; border-radius:10px; }
 }
 /* One editing surface for the selected rule. */
-.brt-pages .bp-overview { grid-template-columns:1fr 1fr; gap:.3rem 1rem; background:#fff; border:1px solid var(--bp-edge); }
-.brt-pages .bp-overview > :is(.bp-toolbar,.bp-description,details[open]) { grid-column:1/-1; }
-.brt-pages .bp-overview .bp-toolbar { margin:0; }
-.brt-pages .bp-overview .bp-description { font-size:.84rem; }
-.brt-pages .bp-overview details:not([open]) summary { color:#14695f; font-size:.82rem; }
+.brt-pages .bp-custom { padding:1rem; border:1px solid #d5e3eb; border-radius:14px; background:#f3f8fb; min-width:0; }
+.brt-pages .bp-setup>.brt-field { max-width:32rem; margin-bottom:1rem; }
+.brt-pages .bp-custom>.brt-check { display:flex; font-size:.96rem; font-weight:650; }
+.brt-pages .bp-page-options { display:grid; gap:.75rem; margin-top:.85rem; }
+.brt-pages .bp-custom>:is(.bp-conditions,.bp-rule-card) { margin-top:.9rem; padding:.7rem; border:1px solid #d7e3ed; border-radius:12px; background:white; }
+.brt-pages .bp-rule-card .bp-toolbar { margin:0 0 .7rem; }
+.brt-pages .bp-rule-card h3 { font-size:1rem; }
 .brt-pages .bp-panel { display:grid; grid-template-columns:minmax(12rem,26%) minmax(0,1fr); gap:0; border-radius:14px; border:1px solid #d8e2ec; overflow:hidden; background:white; }
 .brt-pages .bp-rail { min-width:0; background:#142c46; color:white; padding:.75rem .5rem; }
 .brt-pages .bp-rail>strong { display:block; font-size:.72rem; color:#bcd3ec; text-transform:uppercase; letter-spacing:.1em; margin:.4rem .65rem .85rem; }
@@ -544,7 +546,7 @@ button.rp-card-name:hover { color: var(--rp-accent-dark); text-decoration: under
 @container (max-width: 30rem) {
   .brt-pages .bp-editor { padding:.8rem; }
   .brt-pages .bp-editor .bp-group:not(.bp-picker .bp-group) { grid-template-columns:1fr; }
-  .brt-pages .bp-overview { grid-template-columns:minmax(0,1fr); }
+  .brt-pages .bp-custom,.brt-pages .bp-custom>.bp-rule-card { padding:.45rem; }
 }
 
 .bundle-report-template-panel .brt-slide > .brt-check { align-self:center; font-size:.84rem; }

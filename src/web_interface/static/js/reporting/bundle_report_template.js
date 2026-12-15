@@ -636,8 +636,7 @@
       }
       return request;
     };
-    const heading = node('h3', 'Report pages');
-    const description = node('div', null, 'bp-description');
+    const heading = node('h3', 'Page rules');
     const setup = node('details', null, 'bp-setup');
     const settings = node('summary', 'Page settings');
     const advanced = node('details', null, 'bp-conditions');
@@ -668,12 +667,18 @@
     advanced.append(filterTitle, node('p', 'Only use measurements that match every condition.', 'bp-description'), filters,
       action('+ Add condition', () => { addCondition().focus(); }));
     advanced.ontoggle = () => { if (advanced.open) loadChoices(); };
-    setup.append(settings, enabled, group(cities, only), modes, group(comments, summary));
+    const customCard = node('div', null, 'bp-custom');
+    const pageOptions = node('div', null, 'bp-page-options');
+    pageOptions.append(group(cities, only), group(modes, summary));
+    const ruleCard = node('div', null, 'bp-rule-card');
+    setup.append(settings, comments, customCard);
     const add = action('+ Add rule', () => insert({}));
     const toolbar = group(heading, add);
     toolbar.classList.add('bp-toolbar');
     const overview = node('div', null, 'bp-overview');
-    overview.append(toolbar, description, setup, advanced);
+    ruleCard.append(toolbar, panel);
+    customCard.append(enabled, pageOptions, advanced, ruleCard);
+    overview.append(setup);
     const policies = [['all','Selected campaigns'], ['latest','Latest campaign'],
       ['compare','Latest vs previous'], ['both','Latest, then comparison']];
     const records = [...(plan.rules || [])];
@@ -827,10 +832,6 @@
       update();
       queueMicrotask(populate);
     }
-    const start = action('Customise pages', () => {
-      enabled.box.checked = true; refresh(); changed();
-      if (!records.length) insert({});
-    });
     panel.append(rail, editor);
     queueMicrotask(() => {
       const section = box.closest('.brt-section');
@@ -838,21 +839,15 @@
         if (event.target.closest('.brt-item') && records.length) editor.reload();
       });
     });
-    box.append(overview, start, panel, catalogue);
+    box.append(overview, catalogue);
+    setup.open = !!saved.iteration;
     const refresh = () => {
       const custom = enabled.box.checked;
       const combined = nrMode() === 'NSA+SA';
       const count = [...filters.children].filter(row => row.condition()).length;
       filterTitle.textContent = count ? 'Chart filters (' + count + ')' : 'Chart filters';
       modes.hidden = !combined || !custom;
-      for (const control of [cities, only, summary, advanced, panel, add]) control.hidden = !custom;
-      start.hidden = custom;
-      description.textContent = custom ? [
-        (cities.input.value === 'each') ? 'One chapter per city' : 'Cities together',
-        combined ? modes.input.selectedOptions[0].textContent : nrMode(),
-        (only.input.value === 'selected') ? 'Selected slides only' : 'Include other slides',
-        count ? 'Filtered data' : ''
-      ].filter(Boolean).join('   ·   ') : 'Using the slides and layout from the selected designs.';
+      for (const control of [pageOptions, advanced, ruleCard]) control.hidden = !custom;
     };
     render();
     refresh();
@@ -1202,8 +1197,9 @@
           const section = $('brt-sections').querySelector('.brt-section-designs');
           section.querySelector('.brt-collapse[aria-expanded="false"]')?.click();
           const options = section.querySelector('.brt-section-options');
-          options.querySelector('.bp-row, .bp-setup summary')?.focus({preventScroll:true});
-          options.scrollIntoView({block:'start'});
+          options.querySelector('.bp-setup').open = true;
+          const target = options.querySelector('.bp-custom input:checked') ? options.querySelector('.bp-rule-card') : options;
+          target.scrollIntoView({block:'start'});
         });
         actions.append(rules);
       }

@@ -80,11 +80,11 @@ One report covers NSA, SA and the comparison of both modes per chart group. It s
 
 ### Repeating PPT Design slides
 
-Choose **Page rules** beside **Edit** on the Reports tab. Select a rule in the list to see its slides, campaigns and grouping together. On narrow screens, scroll the list horizontally. Choose **Customise pages** to start with a standard Design.
+Choose **Page rules** beside **Edit** on the Reports tab. Select a rule in the list to see its slides, campaigns and grouping together. On narrow screens, scroll the list horizontally. Enable **Use custom pages** under **Page settings** to customise a standard Design.
 
 Use **Add rule** to start from scratch or **Duplicate** to reuse the current settings. Search by slide title or Design and tick the slides to include. An empty selection includes all visible slides. One source slide can produce multiple pages. Changes stay in the report draft as you move between rules. **Undo removal** restores the last removed rule. Save the report once when finished.
 
-Under **Page settings**, choose city chapters, comments and which slides to retain. Clear **Use custom pages** to use the standard Design. For combined reports, choose whether to show modes together, separately or followed by a comparison. Set **Edit → Filters → NR Mode** to **NSA & SA** for these choices. Single-mode modules run once per mode, NSA first. Explicit Areas take precedence over city chapters.
+Under **Page settings**, **Generated comments** applies independently of custom pages. Below it, **Use custom pages** contains the chapter settings and separate **Chart filters** and **Page rules** cards. Clear **Use custom pages** to use the standard Design. For combined reports, choose whether to show modes together, separately or followed by a comparison. Set **Edit → Filters → NR Mode** to **NSA & SA** for these choices. Single-mode modules run once per mode, NSA first. Explicit Areas take precedence over city chapters.
 
 - Open **Chart filters** and choose **Add condition**. Choose a field and condition, then enter a value. For **is one of**, separate values with commas. All rows must match. Use **Remove** to drop a condition. The source chart filters still apply.
 - Add fields under **Repeat by** in the desired order. For example, choose Operator then Vendor to group by operator and control vendor batches with **Values per page**. Remove a field with its × button. **Required field** skips pages without that measurement.
