@@ -41,6 +41,22 @@ const dashboard = async (r, name) => { await bring(r, '#ep-gallery', 240); await
 const chart = (r, title, name = 'chart') => mark(r, `[...document.querySelectorAll('#ep-charts article')].find((el) => (el.querySelector('h4') || {}).innerText?.startsWith(${JSON.stringify(title)}))`, name);
 const evidence = (r, title) => mark(r, `[...document.querySelectorAll('#ep-insight > details')].find((el) => el.querySelector('summary').innerText.startsWith(${JSON.stringify(title)}))`, 'evidence');
 
+// Tags a download carried by LTE and NR at once (both of its lines move), of the operator whose core network is loaded
+// too, and returns its JOIN_ID: Test Explorer opens it again later. The first of them in the list, so it is in sight.
+const markTestWithBothRadios = (r) => r.evaluate(`(async () => {
+  const rows = [...document.querySelectorAll('.e2e-test-list tbody tr')].filter((tr) => tr.cells.length > 3
+    && tr.cells[1].innerText.trim() === 'Operator A' && tr.cells[3].innerText.trim() === 'DL');
+  const moves = (path) => new Set([...(path?.getAttribute('d') || '').matchAll(/[ML] ?[\\d.-]+[ ,]([\\d.-]+)/g)].map((point) => point[1])).size > 2;
+  for (const row of rows.slice(0, 15)) {
+    const url = new URL(row.querySelector('a').href); url.searchParams.set('panels', 'true');
+    const page = new DOMParser().parseFromString(await (await fetch(url)).text(), 'text/html');
+    if (!moves(page.querySelector('.e2e-series-lte')) || !moves(page.querySelector('.e2e-series-nr'))) continue;
+    row.querySelector('a').setAttribute('data-demo', 'test');
+    return row.cells[0].innerText.trim();
+  }
+  throw new Error('No download with LTE and NR in the list');
+})()`);
+
 module.exports = {
   id: 'e2e-analysis',
   title: 'E2E Analysis',
@@ -172,10 +188,7 @@ module.exports = {
       it: "E questa è la mia parte preferita. Clicco su un test… ed eccolo, secondo per secondo: il totale, LTE in blu, 5G in arancione, con il segnale sotto. Si vede esattamente quando è calato.",
       pt: 'E esta é a minha parte favorita. Clico num teste… e aí está, segundo a segundo: o total, LTE a azul, 5G a laranja, com o sinal por baixo. Vê-se exatamente quando caiu.',
     }, do: async (r) => {
-      // (A download of the operator whose core network is loaded too, opened again in Test Explorer.)
-      const row = "[...document.querySelectorAll('.e2e-test-list tbody tr')].find((tr) => tr.cells.length > 3 && tr.cells[1].innerText.trim() === 'Operator A' && tr.cells[3].innerText.trim() === 'DL')";
-      r.demoTest = await r.evaluate(`(${row} || document.querySelector('.e2e-test-list tbody tr')).cells[0].innerText.trim()`);
-      await mark(r, `(${row} || document.querySelector('.e2e-test-list tbody tr')).querySelector('a')`, 'test');
+      r.demoTest = await markTestWithBothRadios(r);
       await r.click('[data-demo="test"]');
       await r.waitFor('svg.e2e-series', 120000); await r.settle();
       await bring(r, 'svg.e2e-series', 260);
