@@ -5,7 +5,7 @@
     "subtitle": "City Drive · HTTP transfers",
     "theme": "ericsson",
     "filters": {
-      "nr_mode": "NSA",
+      "nr_mode": "NSA+SA",
       "main_cities": true
     },
     "sections": [
@@ -30,7 +30,6 @@
           ],
           "auto_comments": "empty",
           "iteration": {
-            "mode": "NSA+SA",
             "cities": true,
             "separate": true,
             "summary": true,

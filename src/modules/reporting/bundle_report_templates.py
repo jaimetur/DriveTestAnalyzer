@@ -41,7 +41,7 @@ from src.modules.cdr.cdr_auto_selection import (
     sort_campaigns,
 )
 from src.modules.cdr.column_names import compact_campaign_value, format_campaign
-from src.modules.cdr.nr_mode import NSA_VS_SA, SAME_OPERATOR_NSA, SAME_OPERATOR_NSA_LABEL, nr_mode_label
+from src.modules.cdr.nr_mode import NSA_VS_SA, SAME_OPERATOR_NSA, SAME_OPERATOR_NSA_LABEL, nr_mode_label, normalize_scoring_nr_mode
 from src.modules.scoring.scoring_area_summary import normalize_trend_campaigns
 from src.modules.scoring.scoring_export_panels import EXPORT_PANELS, load_export_panels, normalize_export_panels
 from src.modules.scoring.scoring_methodologies import BY_CAMPAIGN
@@ -305,7 +305,7 @@ def _normalize_options(section: str, raw: Any, legacy_campaigns: Any = None) -> 
             sections = json.loads(path.read_text(encoding='utf-8'))['definition']['sections']
             plan = next(item['options']['iteration'] for item in sections if item['key'] == 'designs')
             if legacy in ('sa', 'nsa', 'qbm2'):
-                plan.update(mode='SA' if legacy == 'sa' else 'NSA', compare_modes=False)
+                plan.update(compare_modes=False)
             if options['campaigns'] == ['@latest-3-campaigns'] and legacy != 'qbm3':
                 options['campaigns'] = ['@latest-2-campaigns']
         if isinstance(plan, dict):
@@ -320,7 +320,6 @@ def _normalize_options(section: str, raw: Any, legacy_campaigns: Any = None) -> 
                                   'requires': str(rule.get('requires') or '').strip(),
                                   'label': str(rule.get('label') or '').strip()})
             options['iteration'] = {**{k: bool(plan.get(k)) for k in ('cities', 'separate', 'summary', 'only', 'compare_modes')},
-                                    'mode': plan.get('mode') if plan.get('mode') in ('NSA', 'SA', NSA_VS_SA) else '',
                                     'filters': str(plan.get('filters') or '').strip(), 'rules': rules}
         options['auto_comments'] = raw['auto_comments'] if raw.get('auto_comments') in DESIGN_COMMENTS else 'off'
     elif section == 'dataset_analysis':
@@ -517,7 +516,7 @@ def normalize_definition(raw: Any) -> dict[str, Any]:
         # Written under the title of the cover.
         'subtitle': str(raw.get('subtitle') or '').strip()[:200],
         'filters': {
-            'nr_mode': 'SA' if str(nr_mode or '').upper() == 'SA' else 'NSA',
+            'nr_mode': normalize_scoring_nr_mode(str(nr_mode or '').replace('&', '+')) or 'NSA',
             **{name: _strings(filters.get(name)) for name in FILTER_FIELDS},
             'main_cities': bool(filters.get('main_cities')),
         },
@@ -536,6 +535,16 @@ def normalize_definition(raw: Any) -> dict[str, Any]:
         'items': _normalize_items(key, raw_sections.get(key, {}).get('items')),
         'options': _normalize_options(key, raw_sections.get(key, {}).get('options'), legacy),
     } for key in order]
+    # Move the former PPT-only selector into the common selector when opening old reports.
+    old_options = raw_sections.get('designs', {}).get('options') or {}
+    if isinstance(old_options, dict) and raw_sections.get('designs', {}).get('enabled', True):
+        previous = old_options.get('iteration')
+        old_mode = previous.get('mode') if isinstance(previous, dict) else None
+        if not old_mode:
+            old_mode = {'combined': NSA_VS_SA, 'qbm3': NSA_VS_SA, 'nsa': 'NSA', 'qbm2': 'NSA',
+                        'sa': 'SA'}.get(str(old_options.get('quarterly')))
+        if normalize_scoring_nr_mode(old_mode):
+            definition['filters']['nr_mode'] = normalize_scoring_nr_mode(old_mode)
     definition['areas'] = normalize_areas(raw.get('areas'))
     definition['slides'] = normalize_report_slides(raw.get('slides'))
     known = {area['name'] for area in definition['areas']}
@@ -580,12 +589,8 @@ def _filter_values_text(values: list[str]) -> str:
 
 
 def report_mode_label(definition):
-    sections = enabled_sections(definition) if 'sections' in definition else []
-    if len(sections) == 1 and sections[0]['key'] == 'designs':
-        mode = sections[0]['options'].get('iteration', {}).get('mode')
-        if mode:
-            return 'NSA & SA' if mode == NSA_VS_SA else mode
-    return definition['filters']['nr_mode']
+    mode = definition['filters']['nr_mode']
+    return 'NSA & SA' if mode == NSA_VS_SA else mode
 
 
 def filter_lines(definition: dict[str, Any]) -> list[str]:
@@ -771,7 +776,9 @@ def _design_mode(definition: Any) -> str:
 def uncheck_other_mode_designs(definition: dict[str, Any], modes: dict[str, str]) -> list[str]:
     """Uncheck the PPT Designs of a favourite of before whose own NR Mode is not the NR Mode of the report: it listed and
     generated only those of its NR Mode, and every PPT Design now reads the NR Mode of the report. Returns their keys."""
-    report_mode = 'SA' if str((definition.get('filters') or {}).get('nr_mode') or '').upper() == 'SA' else 'NSA'
+    report_mode = normalize_scoring_nr_mode((definition.get('filters') or {}).get('nr_mode')) or 'NSA'
+    if report_mode == NSA_VS_SA:
+        return []
     unchecked = []
     for section in definition.get('sections') or []:
         if not isinstance(section, dict) or section.get('key') not in {'designs', 'dashboards'}:
@@ -1962,9 +1969,7 @@ class SectionGenerator:
                     values = [MAIN_CITIES, *values]
                 if values:
                     filters[column] = values
-            # Every PPT Design reads the CDRs of the NR Mode of the report (any template serves both); one of NSA & SA
-            # keeps reading both, which its slides compare, the Campaigns choosing the CDRs of each NR Mode.
-            nr_mode = NSA_VS_SA if _design_mode(design) == NSA_VS_SA else self.filters['nr_mode']
+            nr_mode = self.filters['nr_mode']
             definition.update({'filters': filters, 'auto_cdrs': True, 'nr_mode': nr_mode, 'sa_campaigns': []})
             # The field-values parameters of its template on a field of the common filters take their values (a City
             # Report template for the cities of the report); its saved comments, written for its own values, then stay out.
@@ -1981,8 +1986,6 @@ class SectionGenerator:
             plan = section['options'].get('iteration')
             extra = {}
             if plan:
-                if plan['mode']:
-                    definition['nr_mode'] = plan['mode']
                 extra['iteration'] = plan
             comments = section['options'].get('auto_comments', 'off')
             job_id = tools.queue_export(item['key'], self.user, definition, theme=self.definition.get('theme'),
@@ -2864,6 +2867,20 @@ def iteration_areas(definition, section, repository, designs):
     return {**definition, 'areas': areas}, {**section, 'items': items}
 
 
+def section_runs(definition, sections):
+    """Use native comparisons where requested and separate runs for single-mode modules."""
+    runs = []
+    for section in sections:
+        if (definition['filters']['nr_mode'] != NSA_VS_SA or section['key'] == 'designs'
+                or (section['key'] == 'scoring' and section['options'].get('nsa_vs_sa'))):
+            runs.append((section, definition, ''))
+        else:
+            for mode in ('NSA', 'SA'):
+                scope = {**definition, 'filters': {**definition['filters'], 'nr_mode': mode}}
+                runs.append((section, scope, f' · {mode}'))
+    return runs
+
+
 def build_report(core: Any, repository: Any, user: Any, definition: dict[str, Any], export_format: str, folder: Path, *,
                  name: str = '', section_titles: dict[str, str] | None = None,
                  progress: Callable[[int, str], None] = lambda _percent, _message: None,
@@ -2888,8 +2905,9 @@ def build_report(core: Any, repository: Any, user: Any, definition: dict[str, An
     reused: list[str] = []
     decks: list[SectionDeck] = []
     section_keys: list[str | None] = []
-    total = len(sections)
-    for position, section in enumerate(sections):
+    runs = section_runs(definition, sections)
+    total = len(runs)
+    for position, (section, scope, suffix) in enumerate(runs):
         share = (position / total) * 80
 
         def report(message: str, share=share) -> None:
@@ -2918,17 +2936,16 @@ def build_report(core: Any, repository: Any, user: Any, definition: dict[str, An
             return deck, (f'{key}@{deck.generated_at}' if key else None)
 
         try:
-            scope = definition
             if section['key'] == 'designs' and section['options'].get('iteration', {}).get('cities'):
-                scope, section = iteration_areas(definition, section, repository, core.design_reporting.list_designs(repository))
+                scope, section = iteration_areas(scope, section, repository, core.design_reporting.list_designs(repository))
             if any(item.get('areas') for item in section['items']):
                 deck, key = _repeated_section(scope, section, titles, generate, warnings, template_path())
             else:
-                deck, key = generate(definition, section, '')
+                deck, key = generate(scope, section, '')
         except Exception as exc:  # A section that fails leaves the others in the report.
-            warnings.append(f"{titles[section['key']]}: {getattr(exc, 'detail', exc)}")
+            warnings.append(f"{titles[section['key']]}{suffix}: {getattr(exc, 'detail', exc)}")
             continue
-        deck.title = titles[section['key']]
+        deck.title = titles[section['key']] + suffix
         # What a section left out (a PPT Design or a CDR that failed) is also listed with the sections that failed.
         warnings.extend(f"{deck.title}: {line.removeprefix('Skipped: ')}" for line in deck.lines if line.startswith('Skipped: '))
         designs = deck.item_titles if section['key'] == 'designs' else None
@@ -3136,15 +3153,18 @@ def install_bundle_report_template_routes(core: Any) -> None:
         tools = core.design_reporting
         designs = tools.list_designs(repo)
         slides = []
+        choices = []
         for key in dict.fromkeys(request.query_params.getlist('design')):
             design = designs.get(key)
             if design:
                 for slide in tools.slide_catalogue(design, repo):
+                    choices.append({'id': str(slide['id']), 'design': design['name'],
+                                    'title': slide.get('title') or 'Untitled slide'})
                     slides.append(f"{slide['id']} · {design['name']} · {slide.get('title', '')}")
         fields = {field for dataset in repo.list_datasets()
                   if dataset['dataset_kind'] in ('data', 'voice', 'speech') and dataset['status'] == 'ready'
                   for field in repo.list_dataset_row_columns(dataset['id'])}
-        return {'slides': slides, 'fields': sorted(fields, key=str.casefold)}
+        return {'slides': slides, 'choices': choices, 'fields': sorted(fields, key=str.casefold)}
 
     @app.get('/api/reporting/bundle-report-template/options')
     def bundle_report_template_options(user=Depends(reporting_user)):

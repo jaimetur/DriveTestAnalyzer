@@ -80,7 +80,9 @@ def grid_pages(columns):
     for start in range(0, len(columns), 4):
         chunk = columns[start:start + 4]
         modes = [m for m in ('NSA', 'SA', 'NSA vs SA', '') if any(m in cells for cells in chunk)]
-        layout = grid_layout_name(len(modes), len(chunk))
+        # Avoid stretching a single operator across a very short full-width strip.
+        transpose = len(chunk) < len(modes)
+        layout = grid_layout_name(len(chunk), len(modes)) if transpose else grid_layout_name(len(modes), len(chunk))
         page = []
         for y, mode in enumerate(modes):
             for x, cells in enumerate(chunk):
@@ -88,7 +90,7 @@ def grid_pages(columns):
                     continue
                 row, title, caption = cells[mode]
                 meta = row_format(row)
-                place = y * len(chunk) + x
+                place = x * len(modes) + y if transpose else y * len(chunk) + x
                 meta.update(id=f"{meta.get('id', 'chart')}-cell-{place}", place=place)
                 for key in ('rect', 'slide_options', 'repeat'):
                     meta.pop(key, None)

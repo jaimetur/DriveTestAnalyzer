@@ -1714,10 +1714,11 @@ def test_quarterly_bundle_generates_each_main_city_and_http_test(client, tmp_pat
     report = next(item for item in bundle_report_templates.list_favourites(repository)
                   if item['name'] == 'E2E NetCheck BMP Report · Main Cities')
     section, = bundle_report_templates.enabled_sections(report['definition'])
-    assert section['options']['iteration']['mode'] == 'NSA+SA'
+    assert report['definition']['filters']['nr_mode'] == 'NSA+SA'
     assert bundle_report_templates.report_labels(report['definition'])['nr_mode'] == 'NSA & SA'
     guide = client.get('/api/reporting/design-repetitions', params={'design': section['items'][0]['key']})
     assert guide.status_code == 200 and any('e2e6 ·' in slide for slide in guide.json()['slides'])
+    assert any(item['id'] == 'e2e6' and item['title'] for item in guide.json()['choices'])
     assert section['items'][0]['key'] in bundle_report_templates.workspace_designs(repository)
     portable = json.loads(bundle_report_templates.export_favourites_document(repository))
     assert 'iteration' in json.dumps(portable)
@@ -1815,3 +1816,18 @@ def test_quarterly_grid_keeps_vendors_as_series_and_aligns_modes():
     assert all('Vendor =' not in e.filters and 'Vendor IN' not in e.filters and 'UK_Q3' not in e.filters for e in pages)
     assert all('Vendor' in e.columns_split for e in pages)
     assert [json.loads(e.format)['place'] for e in pages] == [0,1,2,3,4,5,6,8,9,10]
+
+
+
+def test_combined_bundle_common_mode():
+    b = bundle_report_templates
+    legacy = {'filters': {'nr_mode': 'NSA'}, 'sections': [
+        {'key': 'designs', 'enabled': True, 'options': {'iteration': {'mode': 'NSA+SA'}}}]}
+    report = b.normalize_definition(legacy)
+    assert b.report_labels(report)['nr_mode'] == 'NSA & SA'
+    sections = [{'key': 'designs'}, {'key': 'dataset_analysis'}, {'key': 'scoring', 'options': {'nsa_vs_sa': True}}]
+    assert [scope['filters']['nr_mode'] for _, scope, _ in b.section_runs(report, sections)] == [
+        'NSA+SA', 'NSA', 'SA', 'NSA+SA']
+    for mode in ('SA', 'NSA', 'NSA+SA'):
+        report['filters']['nr_mode'] = mode
+        assert b.normalize_definition(json.loads(json.dumps(report)))['filters']['nr_mode'] == mode

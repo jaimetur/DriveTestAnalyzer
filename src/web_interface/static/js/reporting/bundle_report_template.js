@@ -207,7 +207,7 @@
     const host = $('brt-filters');
     const filters = definition.filters;
     // The NR Mode on its own row: it lists the campaigns of every section, and every PPT Design reads its CDRs.
-    const mode = selectField('NR Mode', [['NSA', 'NSA (Non-Standalone)'], ['SA', 'SA (Standalone)']], filters.nr_mode || 'NSA');
+    const mode = selectField('NR Mode', [['NSA', 'NSA (Non-Standalone)'], ['SA', 'SA (Standalone)'], ['NSA+SA', 'NSA & SA']], filters.nr_mode || 'NSA');
     mode.input.id = 'brt-nr-mode';
     filterPickers.nr_mode = mode.input;
     mode.input.addEventListener('change', () => { nrModeHandlers.forEach((handler) => handler()); changed(); });
@@ -585,14 +585,26 @@
     comments.input.addEventListener('change', changed);
     const plan = saved.iteration || {};
     const enabled = check('Configure page repetitions and filters', !!saved.iteration);
-    const panel = node('div', undefined, 'brt-option-grid');
-    panel.style.gridColumn = '1 / -1';
-    const mode = selectField('NR Mode', [['', 'Use report and Design settings'], ['NSA','NSA'], ['SA','SA'], ['NSA+SA','NSA & SA']], plan.mode || '');
-    const cities = check('One chapter per selected city', plan.cities);
-    const separate = check('Separate NR modes on repeated pages', plan.separate);
-    const compare = check('Follow NSA and SA pages with NSA vs SA', plan.compare_modes);
-    const only = check('Include only slides with rules and structural slides', plan.only);
-    const summary = check('Side comments and throughput summary', plan.summary);
+    box.className = 'brt-options brt-pages';
+    const panel = node('div', null, 'bp-panel');
+    const group = (...items) => {
+      const row = node('div', null, 'bp-group');
+      row.append(...items);
+      return row;
+    };
+    const action = (title, run) => {
+      const button = node('button', title, 'bp-action');
+      button.type = 'button';
+      button.onclick = run;
+      return button;
+    };
+    const cities = check('Chapter per city', plan.cities);
+    const separate = check('Separate NR modes', plan.separate);
+    const compare = check('Add NSA vs SA', plan.compare_modes);
+    const only = check('Only ruled slides', plan.only);
+    const summary = check('Side summary', plan.summary);
+    only.title = 'Keep structural slides and slides covered by rules.';
+    summary.title = 'Include comments and throughput medians on layouts with a side panel.';
     const textField = (label, value, hint = '') => {
       const field = node('label', label, 'brt-field');
       field.input = node('input');
@@ -601,73 +613,152 @@
       field.append(field.input);
       return field;
     };
-    const filters = textField('Additional chart filters', plan.filters, 'Field = value; Field IN (a, b)');
-    filters.style.gridColumn = '1 / -1';
-    const rules = node('div');
-    rules.style.gridColumn = '1 / -1';
-    const split = field => field.input.value.split(',').map(v => v.trim()).filter(Boolean);
-    const addRule = rule => {
-      const line = node('fieldset', undefined, 'brt-option-grid');
-      line.style.cssText = 'min-width:0;margin:8px 0;padding:12px;border:1px solid #cad8df;border-radius:10px';
-      const label = textField('Page label', rule.label);
-      const slides = textField('Slide IDs, comma separated', (rule.slides || []).join(', '), 'All visible slides');
-      const fields = textField('Repeat by fields, in order', (rule.fields || []).join(', '), 'Operator, Vendor');
-      const size = numberField('Values per page of last field', rule.size || 1, 1);
+    const filters = textField('Additional chart filters', plan.filters, 'Field = value');
+    const rules = node('div', null, 'bp-rules');
+    const catalogue = node('datalist');
+    catalogue.id = 'bp-fields-' + Math.random().toString(36).slice(2);
+    let source, request;
+    const loadChoices = () => {
+      const rows = box.closest('.brt-section').querySelectorAll('.brt-item:not(.is-off)');
+      const query = new URLSearchParams([...rows].map(row => ['design', row.dataset.key])).toString();
+      if (!request || source !== query) {
+        source = query;
+        request = fetch('/api/reporting/design-repetitions?' + query).then(async response => {
+          if (!response.ok) throw new Error();
+          const data = await response.json();
+          if (source === query) catalogue.replaceChildren(...data.fields.map(name => node('option', name)));
+          return data.choices;
+        }).catch(() => { request = null; return null; });
+      }
+      return request;
+    };
+    const addRule = (rule, open = false) => {
+      const line = node('details', null, 'bp-rule');
+      const head = node('summary');
+      const title = node('strong'), count = node('span'), info = node('span'), policy = node('span');
+      head.append(title, count, info, policy);
+      const body = node('div', null, 'bp-body');
+      const label = textField('Rule name', rule.label, 'New rule');
+      const campaigns = selectField('Campaigns', [['all','As selected'], ['latest','Latest only'],
+        ['compare','Latest vs previous'], ['both','Latest, then comparison']], rule.campaigns || 'all');
+      const grid = check('Compact grid', rule.grid);
+      const charts = textField('Chart positions', (rule.charts || []).join(', '), 'All charts');
+      const requires = textField('Required field', rule.requires, 'Optional');
+      requires.input.setAttribute('list', catalogue.id);
+      const size = numberField('Values per page', rule.size || 1, 1);
       size.input.min = 1;
       size.input.max = 100;
-      const window = selectField('Campaigns on each page', [['all','As selected'], ['latest','Latest only'],
-        ['compare','Latest vs previous'], ['both','Latest, then comparison']], rule.campaigns || 'all');
-      const grid = check('Group modes and repeated values in a grid', rule.grid);
-      const charts = textField('Chart numbers, in order', (rule.charts || []).join(', '), 'All charts');
-      const requires = textField('Require data in field', rule.requires, 'Optional');
-      const remove = node('button', 'Remove rule');
-      remove.type = 'button';
-      remove.onclick = () => { line.remove(); changed(); };
-      line.append(label, slides, fields, size, window, requires, grid, charts, remove);
-      line.collect = () => ({label:label.input.value, slides:split(slides), fields:split(fields),
-        grid:grid.box.checked, charts:split(charts), size:Number(size.input.value), campaigns:window.input.value, requires:requires.input.value});
-      rules.append(line);
-    };
-    (plan.rules || []).forEach(addRule);
-    const add = node('button', 'Add repetition rule');
-    add.type = 'button';
-    add.onclick = () => { addRule({}); changed(); };
-    const guide = node('details');
-    guide.style.gridColumn = '1 / -1';
-    guide.append(node('summary', 'Look up slide IDs and CDR fields'));
-    guide.addEventListener('toggle', async () => {
-      if (!guide.open || guide.childElementCount > 1) return;
-      const result = node('div', 'Loading…');
-      guide.append(result);
-      try {
-        const ids = [...box.closest('.brt-section').querySelectorAll('.brt-item:not(.is-off)')].map(row => row.dataset.key);
-        const query = new URLSearchParams(ids.map(id => ['design', id]));
-        const response = await fetch('/api/reporting/design-repetitions?' + query);
-        if (!response.ok) throw new Error();
-        const data = await response.json();
-        result.replaceChildren(...data.slides.map(s => node('p', s)), node('p', data.fields.join(', ')));
-        result.style.cssText = 'max-height:250px;overflow:auto;overflow-wrap:anywhere';
-      } catch {
-        result.textContent = 'Could not load the selected Designs.';
+      const fields = new Set(rule.fields || []);
+      const slides = new Set(rule.slides || []);
+      const repeat = textField('Repeat by', '', 'Find a field');
+      repeat.input.setAttribute('list', catalogue.id);
+      const chips = node('div', null, 'bp-tags');
+      const search = textField('Slides', '', 'Search titles or designs');
+      search.input.type = 'search';
+      const list = node('div', null, 'bp-list');
+      const selected = check('Selected only', false);
+      const status = node('span');
+      const update = () => {
+        title.textContent = label.input.value || 'New rule';
+        count.textContent = slides.size ? slides.size + (slides.size === 1 ? ' slide' : ' slides') : 'All visible';
+        info.textContent = [...fields].join(' → ') || 'No repetition';
+        policy.textContent = campaigns.input.selectedOptions[0].textContent;
+        status.textContent = slides.size ? count.textContent + ' selected' : 'All visible slides included';
+        size.input.disabled = !fields.size;
+        chips.replaceChildren(...[...fields].map(name => action(name + ' ×', () => {
+          fields.delete(name); update(); changed();
+        })));
+      };
+      const addField = () => {
+        const name = repeat.input.value.trim();
+        if (!name) return;
+        fields.add(name);
+        repeat.input.value = '';
+        update(); changed();
+      };
+      repeat.input.onkeydown = event => {
+        if (event.key === 'Enter') { event.preventDefault(); addField(); }
+      };
+      repeat.input.onchange = addField;
+      repeat.input.placeholder = 'Choose a field or press Enter';
+      let choices;
+      const draw = () => {
+        list.replaceChildren();
+        if (!choices) {
+          list.append(action('Unable to load slides · Retry', populate));
+          return;
+        }
+        const names = new Map();
+        const multiple = new Set(choices.map(c => c.design)).size > 1;
+        for (const item of choices) {
+          const text = item.title + (multiple ? ' · ' + item.design : '');
+          names.set(item.id, names.has(item.id) ? names.get(item.id) + ' / ' + text : text);
+        }
+        for (const id of slides) if (!names.has(id)) names.set(id, 'Unavailable in selected designs');
+        for (const [id, name] of names) {
+          if (selected.box.checked && !slides.has(id)) continue;
+          if (!(name + ' ' + (!multiple && choices.length ? choices[0].design : '')).toLowerCase().includes(search.input.value.trim().toLowerCase())) continue;
+          const item = check(name, slides.has(id));
+          item.box.onchange = () => {
+            if (item.box.checked) slides.add(id); else slides.delete(id);
+            update();
+            if (selected.box.checked) draw();
+          };
+          list.append(item);
+        }
+        if (!list.childElementCount) list.append(node('span', 'No matching slides'));
+      };
+      async function populate() {
+        list.textContent = 'Loading slides…';
+        choices = await loadChoices();
+        draw();
       }
-    });
-    const hint = node('p', 'Rules apply to selected Designs. Listed IDs also enable optional slides. Leave fields blank for a single page. Only observed, non-empty combinations are repeated.', 'form-note');
-    hint.style.gridColumn = '1 / -1';
-    panel.append(mode,cities,separate,compare,only,summary,filters,hint,guide,rules,add);
-    box.append(comments,enabled,panel);
+      search.input.oninput = draw;
+      selected.box.onchange = draw;
+      for (const input of [search.input, selected.box]) input.addEventListener('change', e => e.stopPropagation());
+      const picker = node('div', null, 'bp-picker');
+      picker.append(search, group(status, selected), list);
+      const config = node('div', null, 'bp-config');
+      const remove = action('Remove rule', () => { line.remove(); changed(); });
+      remove.classList.add('bp-remove');
+      config.append(group(label, campaigns), group(repeat, size), chips, group(requires, charts), group(grid, remove));
+      body.append(picker, config);
+      line.append(head, body);
+      line.ontoggle = () => {
+        if (!line.open) return;
+        for (const sibling of rules.children) if (sibling !== line) sibling.open = false;
+        populate();
+      };
+      label.input.oninput = update;
+      campaigns.input.onchange = update;
+      line.collect = () => ({label:label.input.value, slides:[...slides], fields:[...fields],
+        grid:grid.box.checked, charts:charts.input.value.split(',').map(v => v.trim()).filter(Boolean),
+        size:Number(size.input.value), campaigns:campaigns.input.value, requires:requires.input.value});
+      rules.append(line);
+      update();
+      if (open) { line.open = true; label.input.focus(); }
+    };
+    (plan.rules || []).forEach(rule => addRule(rule));
+    const add = action('+ Add rule', () => { addRule({}, true); changed(); });
+    const toolbar = group(node('strong', 'Page rules'), add);
+    toolbar.classList.add('bp-toolbar');
+    const options = group(cities, separate, compare, only, summary);
+    options.classList.add('bp-switches');
+    panel.append(options, filters, toolbar, rules, catalogue);
+    box.append(group(comments, enabled), panel);
     const refresh = () => {
       panel.style.display = enabled.box.checked ? 'grid' : 'none';
-      compare.box.disabled = !separate.box.checked || ['NSA','SA'].includes(mode.input.value);
+      separate.box.disabled = nrMode() !== 'NSA+SA';
+      compare.box.disabled = !separate.box.checked || separate.box.disabled;
     };
     refresh();
-    box.nrMode = () => enabled.box.checked && mode.input.value ? mode.input.value : nrMode();
+    nrModeHandlers.push(refresh);
     box.addEventListener('change', e => {
       refresh();
-      if (e.target === mode.input || e.target === enabled.box) box.onNrModeChange?.();
       changed();
     });
     box.collect = () => ({auto_comments: comments.input.value, ...(enabled.box.checked ? {iteration:{
-      mode:mode.input.value, cities:cities.box.checked, separate:separate.box.checked, compare_modes:compare.box.checked && !compare.box.disabled, only:only.box.checked,
+      cities:cities.box.checked, separate:separate.box.checked, compare_modes:compare.box.checked, only:only.box.checked,
       summary:summary.box.checked, filters:filters.input.value, rules:[...rules.children].map(line => line.collect())
     }} : {})});
     return box;
@@ -1021,7 +1112,7 @@
     const query = $('rp-search').value.trim().toLocaleLowerCase();
     const shown = pageState.reports.filter((report) => (!query || report.name.toLocaleLowerCase().includes(query))
       && (listFilter === 'all' || (listFilter === 'starred' ? report.starred
-        : listFilter === 'scheduled' ? scheduled(report) : report.labels.nr_mode === listFilter || (report.labels.nr_mode === 'NSA & SA' && ['NSA', 'SA'].includes(listFilter)))));
+        : listFilter === 'scheduled' ? scheduled(report) : report.labels.nr_mode === listFilter)));
     $('rp-count-reports').textContent = pageState.reports.length ? String(pageState.reports.length) : '';
     $('rp-new').hidden = !canEdit();
     const list = $('rp-list');
