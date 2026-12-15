@@ -315,6 +315,7 @@ def _normalize_options(section: str, raw: Any, legacy_campaigns: Any = None) -> 
                     policy = rule.get('campaigns')
                     rules.append({'slides': _strings(rule.get('slides')), 'fields': _strings(rule.get('fields')),
                                   'campaigns': policy if policy in ('latest', 'compare', 'both') else 'all',
+                                  'grid': bool(rule.get('grid')), 'charts': _strings(rule.get('charts')),
                                   'size': int(_number(rule.get('size'), 1, 1, 100)),
                                   'requires': str(rule.get('requires') or '').strip(),
                                   'label': str(rule.get('label') or '').strip()})

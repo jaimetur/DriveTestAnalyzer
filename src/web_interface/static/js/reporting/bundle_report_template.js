@@ -617,13 +617,15 @@
       size.input.max = 100;
       const window = selectField('Campaigns on each page', [['all','As selected'], ['latest','Latest only'],
         ['compare','Latest vs previous'], ['both','Latest, then comparison']], rule.campaigns || 'all');
+      const grid = check('Group modes and repeated values in a grid', rule.grid);
+      const charts = textField('Chart numbers, in order', (rule.charts || []).join(', '), 'All charts');
       const requires = textField('Require data in field', rule.requires, 'Optional');
       const remove = node('button', 'Remove rule');
       remove.type = 'button';
       remove.onclick = () => { line.remove(); changed(); };
-      line.append(label, slides, fields, size, window, requires, remove);
+      line.append(label, slides, fields, size, window, requires, grid, charts, remove);
       line.collect = () => ({label:label.input.value, slides:split(slides), fields:split(fields),
-        size:Number(size.input.value), campaigns:window.input.value, requires:requires.input.value});
+        grid:grid.box.checked, charts:split(charts), size:Number(size.input.value), campaigns:window.input.value, requires:requires.input.value});
       rules.append(line);
     };
     (plan.rules || []).forEach(addRule);

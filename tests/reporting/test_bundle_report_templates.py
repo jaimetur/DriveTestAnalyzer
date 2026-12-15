@@ -1748,11 +1748,12 @@ def test_quarterly_bundle_generates_each_main_city_and_http_test(client, tmp_pat
         for test in TESTS:
             assert any(test in title and city in title for title in titles), titles
     assert not any('Bristol' in title or 'TCP by' in title or '{Cities}' in title for title in titles)
-    assert sum('Radio technology' in title for title in titles) == 12
+    assert sum('Radio technology' in title for title in titles) == 6
     london = [t for t in titles if 'London' in t and 'Transfer performance' in t and 'FDFS HTTP DL ST' in t]
-    assert len(london) == 3 and all(f'· {mode} ·' in t for mode, t in zip(('NSA', 'SA', 'NSA vs SA'), london)), london
+    assert len(london) == 1
+    assert london[0].index('NSA · Throughput') < london[0].index('SA · Throughput', london[0].index('NSA · Throughput') + 4)
+    assert 'NSA vs SA · Throughput' in london[0]
     assert not any('Leeds' in t and 'NSA vs SA' in t for t in titles)
-    assert any('Median throughput' in title and '2.0 Mbps' in title for title in titles)
     assert core.design_reporting.list_designs(repository) == before
 
 
@@ -1794,3 +1795,23 @@ def test_quarterly_repetition_uses_configured_fields_and_filters():
     assert 'NSA vs SA' in compared[20].slide_subtitle
     options['iteration'].update(filters='', separate=False, rules=[])
     assert paginate(entries, frames, options['iteration'])[0].filters == entries[0].filters
+
+
+def test_quarterly_grid_keeps_vendors_as_series_and_aligns_modes():
+    import pandas as pd
+    from src.modules.cdr_analysis.cdr_reporting import parse_catalog_csv
+    from src.modules.ppt_designer.bundle_pages import paginate
+
+    entries = parse_catalog_csv((TEMPLATE.parents[1] / 'ppt-templates/E2E - NetCheck BMP Report.csv').read_bytes())
+    config = json.loads((TEMPLATE.parents[1] / 'bundle-report-template-favourites/netcheck-e2e-quarterly.json').read_text())
+    plan = bundle_report_templates.enabled_sections(bundle_report_templates.normalize_definition(config['definition']))[0]['options']['iteration']
+    frame = pd.DataFrame([dict(Operator=op, Vendor=vendor, Test_Name='FDFS HTTP DL ST', Test_Result='Completed',
+                               Campaign=f'UK_Q{q}_2026', G_Level_1='Drive', G_Level_2='City')
+                          for op in ('A','B','C','D') for vendor in ('Ericsson', 'Mixed (other)', 'X,Y') for q in (3,4)])
+    pages = paginate([e for e in entries if e.slide == 6],
+                     {'data': {'NSA': frame, 'SA': frame[frame.Operator != 'D']}}, plan)
+    assert len({e.slide for e in pages}) == 1
+    assert len(pages) == 10
+    assert all('Vendor =' not in e.filters and 'Vendor IN' not in e.filters and 'UK_Q3' not in e.filters for e in pages)
+    assert all('Vendor' in e.columns_split for e in pages)
+    assert [json.loads(e.format)['place'] for e in pages] == [0,1,2,3,4,5,6,8,9,10]

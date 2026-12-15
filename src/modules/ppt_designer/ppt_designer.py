@@ -6269,6 +6269,10 @@ def install_design_routes(core):
                 frame = load_reporting_frame(
                     Path(task_repository.db_path), task_repository.reporting_rows_table_name(kind), columns,
                     list(lookup), where, params, aggregation_columns=list(lookup)).rename(columns=lookup)
+                settings = task_repository.chart_mapping_settings()
+                frame = apply_operator_mappings(frame, settings['operator_mappings'])
+                frame.attrs.update(settings)
+                frame = normalise_operator_aliases(frame)
                 frame['NR Mode'] = mode
                 frames[kind][mode] = frame
         return bundle_pages.paginate(entries, frames, plan)

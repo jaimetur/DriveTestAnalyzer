@@ -47,7 +47,9 @@
                 "campaigns": "latest",
                 "size": 4,
                 "label": "Latest campaign",
-                "requires": ""
+                "requires": "",
+                "grid": true,
+                "charts": []
               },
               {
                 "slides": [
@@ -59,7 +61,9 @@
                 "campaigns": "compare",
                 "size": 4,
                 "label": "Campaign evolution",
-                "requires": ""
+                "requires": "",
+                "grid": true,
+                "charts": []
               },
               {
                 "slides": [
@@ -68,13 +72,16 @@
                   "e2e33"
                 ],
                 "fields": [
-                  "Operator",
-                  "RAT"
+                  "Operator"
                 ],
-                "campaigns": "both",
-                "size": 4,
+                "campaigns": "latest",
+                "size": 1,
                 "label": "RAT",
-                "requires": "RAT"
+                "requires": "RAT",
+                "grid": true,
+                "charts": [
+                  "1"
+                ]
               },
               {
                 "slides": [
@@ -83,13 +90,16 @@
                   "e2e34"
                 ],
                 "fields": [
-                  "Operator",
-                  "Vendor"
+                  "Operator"
                 ],
-                "campaigns": "both",
-                "size": 4,
+                "campaigns": "latest",
+                "size": 1,
                 "label": "RAN vendor split",
-                "requires": "Vendor"
+                "requires": "Vendor",
+                "grid": true,
+                "charts": [
+                  "1"
+                ]
               },
               {
                 "slides": [
@@ -98,13 +108,17 @@
                   "e2e35"
                 ],
                 "fields": [
-                  "Operator",
-                  "TMA_PCG_ME"
+                  "Operator"
                 ],
-                "campaigns": "both",
-                "size": 4,
+                "campaigns": "latest",
+                "size": 1,
                 "label": "PCG split",
-                "requires": "TMA_PCG_ME"
+                "requires": "TMA_PCG_ME",
+                "grid": true,
+                "charts": [
+                  "1",
+                  "2"
+                ]
               },
               {
                 "slides": [
@@ -113,26 +127,33 @@
                   "e2e36"
                 ],
                 "fields": [
-                  "Operator",
-                  "TMA_SMF_PGW_IP"
+                  "Operator"
                 ],
-                "campaigns": "both",
-                "size": 4,
+                "campaigns": "latest",
+                "size": 1,
                 "label": "PGW split",
-                "requires": "TMA_SMF_PGW_IP"
+                "requires": "TMA_SMF_PGW_IP",
+                "grid": true,
+                "charts": [
+                  "1",
+                  "2"
+                ]
               },
               {
                 "slides": [
                   "e2e21"
                 ],
                 "fields": [
-                  "Operator",
-                  "Serving_eMOCN_Scenario"
+                  "Operator"
                 ],
-                "campaigns": "both",
-                "size": 4,
+                "campaigns": "latest",
+                "size": 1,
                 "label": "MOCN split",
-                "requires": "Serving_eMOCN_Scenario"
+                "requires": "Serving_eMOCN_Scenario",
+                "grid": true,
+                "charts": [
+                  "1"
+                ]
               },
               {
                 "slides": [
@@ -144,7 +165,9 @@
                 "campaigns": "latest",
                 "size": 4,
                 "label": "TCP performance",
-                "requires": "ETNA_Flight_Size_P50_KB"
+                "requires": "ETNA_Flight_Size_P50_KB",
+                "grid": true,
+                "charts": []
               },
               {
                 "slides": [
@@ -156,7 +179,9 @@
                 "campaigns": "compare",
                 "size": 4,
                 "label": "TCP comparison",
-                "requires": "ETNA_Flight_Size_P50_KB"
+                "requires": "ETNA_Flight_Size_P50_KB",
+                "grid": true,
+                "charts": []
               }
             ],
             "compare_modes": true

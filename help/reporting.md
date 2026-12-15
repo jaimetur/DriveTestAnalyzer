@@ -87,7 +87,9 @@ In **Modules → PPT Designer → Options**, enable **Configure page repetitions
 - Open **Look up slide IDs and CDR fields**. Add a rule and enter comma-separated slide IDs, including any optional slides to enable for this run. An empty list targets visible content slides. Keep **Include only slides with rules** unchecked to retain other slides.
 - Enter CDR fields in repetition order. For example, `Operator, Vendor` produces one group per operator and batches the observed vendors using **Values per page of last field**. Use `RAT`, `Campaign`, or any available field of the slide's Data, Voice or Speech CDR. Blank values are skipped. A rule requires one CDR source per slide. **Require data in field** skips pages without that measurement.
 - Choose **As selected**, **Latest only**, **Latest vs previous** or **Latest, then comparison**. Comparisons need two matching campaigns. The latest CDF uses a solid line and the previous one a thinner dashed line. Page subtitles identify the generated selection.
-- **Side comments and throughput summary** places commentary or measured throughput medians beside the charts. Save the report to use these settings in scheduled runs and transfers.
+- **Group modes and repeated values in a grid** puts NSA, SA and their comparison in rows with up to four columns. With repetition fields, each column is a group and each selected chart gets its own page. Without repetition fields, columns show the selected charts. **Chart numbers, in order** uses the chart positions starting at 1. Leave it empty for all charts. Grids use the whole chart area.
+- The Main Cities example compares campaigns on the overview pages. Detail grids use the latest campaign with one column per operator. RAT, RAN vendor and MOCN show throughput, while PCG and PGW also show transfer duration. The chart split supplies the curves. Adding that split to the repetition fields creates more pages.
+- **Side comments and throughput summary** places commentary or measured throughput medians beside charts on layouts with a comments area. Save the report to use these settings in scheduled runs and transfers.
 
 ## Areas
 

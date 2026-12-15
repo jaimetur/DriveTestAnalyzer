@@ -1,4 +1,5 @@
 """Expand only the slide repetitions declared by a Bundle Report."""
+import json
 from collections import defaultdict
 from dataclasses import replace
 
@@ -8,6 +9,7 @@ from src.modules.cdr.column_names import campaign_sort_key
 from src.modules.cdr_analysis.cdr_reporting import parse_catalog_filters, _apply_catalog_filters
 from src.modules.ppt_designer.design_slides import row_format
 from src.modules.reporting.report_template_modes import entry_for_nr_mode
+from src.modules.reporting.report_layouts import grid_layout_name
 
 
 def required_fields(plan, entries):
@@ -73,6 +75,28 @@ def available_rules(rules, frames):
     return any(not rule['requires'] or any(rule['requires'] in frame for frame in frames.values()) for rule in rules)
 
 
+def grid_pages(columns):
+    """Align the same mode across columns and leave missing combinations empty."""
+    for start in range(0, len(columns), 4):
+        chunk = columns[start:start + 4]
+        modes = [m for m in ('NSA', 'SA', 'NSA vs SA', '') if any(m in cells for cells in chunk)]
+        layout = grid_layout_name(len(modes), len(chunk))
+        page = []
+        for y, mode in enumerate(modes):
+            for x, cells in enumerate(chunk):
+                if mode not in cells:
+                    continue
+                row, title, caption = cells[mode]
+                meta = row_format(row)
+                place = y * len(chunk) + x
+                meta.update(id=f"{meta.get('id', 'chart')}-cell-{place}", place=place)
+                for key in ('rect', 'slide_options', 'repeat'):
+                    meta.pop(key, None)
+                page.append(replace(row, layout=layout, chart_title=title, slide_subtitle=caption,
+                                    format=json.dumps(meta, ensure_ascii=False)))
+        yield page
+
+
 def paginate(entries, frames, plan):
     slides = defaultdict(list)
     for entry in entries:
@@ -123,14 +147,22 @@ def paginate(entries, frames, plan):
                     windows_by_rule[index, compare][mode] = (sample, window)
         for (index, compare), parts in sorted(windows_by_rule.items()):
             rule = rules[index]
+            selected = rows
+            if rule.get('charts'):
+                if not all(n.isdigit() and 1 <= int(n) <= len(rows) for n in rule['charts']):
+                    raise ValueError(f'Check chart numbers for slide {slide_id}.')
+                selected = [rows[int(n)-1] for n in rule['charts']]
+            grid = rule.get('grid')
+            panels = defaultdict(dict)
             combined = pd.concat([frame.assign(__mode=mode) for mode, (frame, _) in parts.items()], ignore_index=True)
-            for group, subset in combinations(combined, rule['fields'], rule['size']):
+            for group_index, (group, subset) in enumerate(combinations(combined, rule['fields'], rule['size'])):
                 present = set(subset['__mode'])
                 order = [m for m in ('NSA', 'SA', '') if m in present]
                 if plan.get('compare_modes') and present == {'NSA', 'SA'}:
                     order.append('NSA vs SA')
                 for mode in order:
-                    number += 1
+                    if not grid:
+                        number += 1
                     together = mode == 'NSA vs SA'
                     if together:
                         scope = []
@@ -142,7 +174,7 @@ def paginate(entries, frames, plan):
                         window = parts[mode][1]
                     added = join(plan['filters'], *scope, *window, *group)
                     caption = ' · '.join(filter(None, [rule['label'], mode, *window, *group]))
-                    for row in rows:
+                    for chart_index, row in enumerate(selected):
                         split = row.columns_split
                         legend = row.legend
                         if row.chart_type == 'CDF Line':
@@ -153,7 +185,24 @@ def paginate(entries, frames, plan):
                         item = replace(row, slide=number, filters=join(row.filters, added),
                                        slide_subtitle=caption or row.slide_subtitle,
                                        columns_split=split, legend=legend)
-                        result.append(entry_for_nr_mode(item, 'NSA+SA') if together else item)
+                        if together:
+                            item = entry_for_nr_mode(item, 'NSA+SA')
+                        if not grid:
+                            result.append(item)
+                            continue
+                        label = ' · '.join(condition.split(' = ', 1)[-1] for condition in group)
+                        title = ' · '.join(filter(None, [label, mode, '' if group else row.chart_title]))
+                        key = chart_index if group else 0
+                        column = group_index if group else chart_index
+                        panels[key].setdefault(column, {})[mode] = (item, title, row.chart_title if group else '')
+            for columns in panels.values():
+                campaigns = list(dict.fromkeys(value for _, window in parts.values()
+                                               for c in parse_catalog_filters(join(*window)) for value in c.values))
+                for page in grid_pages(list(columns.values())):
+                    number += 1
+                    heading = ' · '.join(filter(None, [rule['label'], page[0].slide_subtitle, ', '.join(campaigns)]))
+                    result.extend(replace(row, slide=number, slide_subtitle=heading or first.slide_subtitle)
+                                  for row in page)
     return result
 
 
