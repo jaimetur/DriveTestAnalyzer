@@ -214,7 +214,7 @@ services:
       - ${COPY_DIR}/dump:/dump
     shm_size: 512mb
     cpus: ${DB_CPUS:-2}
-    mem_limit: 6g
+    mem_limit: 16g
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U drivetest -d drivetest"]
       interval: 10s
@@ -244,7 +244,7 @@ services:
       - ${COPY_DIR}/tools:/loadtest:ro
       - ${COPY_DIR}/results:/results
     cpus: 1.5
-    mem_limit: 4g
+    mem_limit: 12g
     depends_on:
       app:
         condition: service_healthy

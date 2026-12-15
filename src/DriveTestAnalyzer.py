@@ -16761,12 +16761,17 @@ def build_app_logs(rows: Iterable[Any] | None = None) -> list[dict[str, Any]]:
             'created_at': created_at,
             'date': created_at[:10],
         }
-        # One readable sentence (description); the raw details stay available for troubleshooting.
-        log['description'] = describe_workspace_log_entry(log)
-        log['summary'] = f"[{created_at}] {log['description']}" if created_at else log['description']
         log['log_type'] = classify_workspace_log_entry(log)
         logs.append(log)
     return logs
+
+
+def described_app_log(log: dict[str, Any]) -> dict[str, Any]:
+    """An App Event as its page shows it, with one readable sentence (description); the raw details stay available for
+    troubleshooting. Written only for the events of the page shown, not for every event kept (ticket #244)."""
+    description = describe_workspace_log_entry(log)
+    return {**log, 'description': description,
+            'summary': f"[{log['created_at']}] {description}" if log['created_at'] else description}
 
 
 # App Events shows its events a page at a time, filtered on the server; the events are built once per change of the
@@ -16784,6 +16789,10 @@ APP_EVENTS_LAST_DAY = '@last-day'
 _APP_EVENTS_CACHE: dict[str, tuple[str, list[dict[str, Any]]]] = {}
 # The time and id of each event built (in the order of the list), so that the events added since join it in their place.
 _APP_EVENTS_ORDER: dict[str, list[tuple[float, int]]] = {}
+# One request at a time builds the events of the process: the others wait for its list.
+_APP_EVENTS_LOCK = Lock()
+# The last ids read again with the events added: two processes can write theirs out of the order of their ids.
+_APP_EVENTS_OVERLAP = 500
 
 
 def _signature_parts(signature: str) -> tuple[int, int, int, int] | None:
@@ -16799,6 +16808,11 @@ def cached_app_logs() -> tuple[str, list[dict[str, Any]]]:
     added since are built alone and join the list in their place (an edit, deletion or import builds it all again)."""
     if not current_workspace():
         return '', []
+    with _APP_EVENTS_LOCK:
+        return _current_app_logs()
+
+
+def _current_app_logs() -> tuple[str, list[dict[str, Any]]]:
     signature = repository.logs_signature()
     key = str(repository.db_path)
     cached = _APP_EVENTS_CACHE.get(key)
@@ -16806,7 +16820,11 @@ def cached_app_logs() -> tuple[str, list[dict[str, Any]]]:
         return cached
     before, now = _signature_parts(cached[0]) if cached else None, _signature_parts(signature)
     if cached and before and now and key in _APP_EVENTS_ORDER and now[1] > before[1]:
-        added = repository.list_logs_after(before[1])
+        # Only the events the signature counts: those written since it was read wait for the next one (with many users
+        # there are always some, and every visit built the whole list again, ticket #244).
+        since = max(0, before[1] - _APP_EVENTS_OVERLAP)
+        known = {event_id for _moment, event_id in _APP_EVENTS_ORDER[key] if event_id > since}
+        added = [row for row in repository.list_logs_after(since) if int(row['id']) <= now[1] and int(row['id']) not in known]
         if (now[0] == before[0] + len(added) and now[2] == before[2] + sum(int(row['id']) for row in added)
                 and now[3] == before[3] + sum(len(str(row['details'] or '')) for row in added if row['details'] is not None)):
             pairs = [*zip(((float(row['moment'] or 0), int(row['id'])) for row in added), build_app_logs(added)),
@@ -16817,6 +16835,8 @@ def cached_app_logs() -> tuple[str, list[dict[str, Any]]]:
             _APP_EVENTS_CACHE[key] = (signature, [log for _order, log in pairs])
             return _APP_EVENTS_CACHE[key]
     rows = repository.list_logs(by_time=True)
+    if now:
+        rows = [row for row in rows if int(row['id']) <= now[1]]
     _APP_EVENTS_ORDER[key] = [(float(row['moment'] or 0), int(row['id'])) for row in rows]
     _APP_EVENTS_CACHE[key] = (signature, build_app_logs(rows))
     return _APP_EVENTS_CACHE[key]
@@ -16840,6 +16860,10 @@ def _app_events_matching(signature: str, logs: list[dict[str, Any]], chosen: dic
         if found is not None:
             _APP_EVENTS_MATCHING.move_to_end(key)
             return found
+    if not any(chosen.values()):
+        # (No filter, as the page opens: every event, and every value of each field.)
+        return logs, {name: sorted({field(log) for log in logs} - {''}, key=str.casefold, reverse=name == 'date')
+                      for name, field in APP_EVENT_FILTER_FIELDS.items()}
     names = list(APP_EVENT_FILTER_FIELDS)
     fields = list(APP_EVENT_FILTER_FIELDS.values())
     tests = [(index, chosen[name], name in leaving_out) for index, name in enumerate(names) if chosen[name]]
@@ -16902,7 +16926,7 @@ def app_events_view(filters: dict[str, Iterable[str]] | None = None, page: int =
         'signature': signature, 'total': len(logs), 'matching': len(matching), 'filtered': any(chosen.values()),
         'page': page, 'pages': pages, 'page_size': APP_EVENTS_PAGE_SIZE, 'limit': APP_EVENTS_LIMIT, 'facets': facets,
         'executor_choices': executor_choices,
-        'logs': matching[(page - 1) * APP_EVENTS_PAGE_SIZE:page * APP_EVENTS_PAGE_SIZE],
+        'logs': [described_app_log(log) for log in matching[(page - 1) * APP_EVENTS_PAGE_SIZE:page * APP_EVENTS_PAGE_SIZE]],
     }
 
 

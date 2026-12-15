@@ -585,3 +585,44 @@ def test_the_events_added_join_the_app_events_built_in_their_place(client) -> No
         core.build_app_logs = original
     assert calls == [30 + 2] and [log['id'] for log in rebuilt] == [log['id'] for log in full()]
 
+
+
+def test_the_events_written_while_the_list_is_read_neither_repeat_nor_build_it_again(client) -> None:
+    """With many users an event is always written between the signature and the list: it waits for the next signature,
+    once, and the events built stay (ticket #244)."""
+    login(client)
+    insert = 'INSERT INTO audit_logs (username, action, details, created_at) VALUES (?, ?, ?, ?)'
+
+    def add(day: int) -> None:
+        with core.repository.connection() as conn:
+            conn.execute(insert, ('super', 'logout', '{}', f'2026-11-{day:02d} 10:00:00'))
+
+    with core.repository.connection() as conn:
+        conn.execute('DELETE FROM audit_logs')
+    add(1)
+    core._APP_EVENTS_CACHE.clear()
+    signature, build = core.repository.logs_signature, core.build_app_logs
+    built, days = [], iter(range(2, 20))
+
+    def signature_then_event() -> str:
+        value = signature()
+        add(next(days))
+        return value
+
+    try:
+        core.repository.logs_signature = signature_then_event
+        core.build_app_logs = lambda rows=None: built.append(len(list(rows))) or build(rows)
+        sizes = [len(core.cached_app_logs()[1]) for _ in range(4)]
+    finally:
+        core.repository.logs_signature = signature
+        core.build_app_logs = build
+    assert sizes == [1, 2, 3, 4] and built == [1, 1, 1, 1]
+    ids = [log['id'] for log in core.cached_app_logs()[1]]
+    assert len(ids) == len(set(ids)) == 5 and ids == sorted(ids, reverse=True)
+
+
+def test_only_the_events_of_the_page_are_described(client) -> None:
+    login(client)
+    assert all('description' not in log for log in core.cached_app_logs()[1])
+    page = client.get('/api/app-logs').json()['logs']
+    assert page and all(log['description'] and log['description'] in log['summary'] for log in page)

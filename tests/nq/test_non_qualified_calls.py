@@ -2112,3 +2112,25 @@ def test_users_without_mine_or_a_table_of_their_own_share_the_answers_of_the_cal
     assert nq.query_owner(None, {'mine': True}, 'ana') == 'ana' != nq.query_owner(None, {'mine': True}, 'bea')
     assert nq.query_owner(None, {}, 'ana', layout=True) == nq.query_owner(None, {}, 'bea', layout=True)
     assert nq.query_owner(None, {}, 'ana', layout=True) != nq.query_owner(None, {}, 'carl', layout=True)
+
+
+def test_the_users_without_mine_share_the_list_of_calls(client, tmp_path, monkeypatch):
+    """The list of the calls is read once for every user; with Mine, once for each (ticket #244)."""
+    workspace_user('analyst', 'user-editor')
+    login(client)
+    add_cdr(tmp_path, 'Voice_2026_Q1.xlsx', 'voice', voice_rows())
+    index_cdrs()
+    read, read_for = nq.query_calls, []
+    monkeypatch.setattr(nq, 'query_calls',
+                        lambda repository, request, username: read_for.append(username) or read(repository, request, username))
+    url = '/api/non-qualified-calls/calls'
+    first = client.post(url, json={'filters': {}}).json()
+    login(client, 'analyst', 'analyst123')
+    second = client.post(url, json={'filters': {}}).json()
+    assert {key: (second[key], first[key]) for key in first if second[key] != first[key]} == {}
+    assert first['total'] == 2
+    assert read_for == ['super']
+    client.post(url, json={'filters': {'mine': True}})
+    login(client)
+    client.post(url, json={'filters': {'mine': True}})
+    assert read_for == ['super', 'analyst', 'super']

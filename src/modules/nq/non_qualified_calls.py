@@ -12985,7 +12985,9 @@ def install_non_qualified_calls_routes(core: Any) -> None:
         if job.get('status') in {'queued', 'processing'}:
             with repository.shared_connection():
                 return JSONResponse(read())
-        return kept_json(repository, 'nq_calls', [payload.model_dump(), user.username, job.get('status'), job.get('error')], read)
+        # (The users without Mine share the list, as the other queries of the calls.)
+        return kept_json(repository, 'nq_calls', [payload.model_dump(), query_owner(repository, payload.filters, user.username),
+                                                  job.get('status'), job.get('error')], read)
 
     @core.app.get('/api/non-qualified-calls/calls/{call_key}')
     def nq_call(call_key: str, user=Depends(core.current_user)) -> JSONResponse:
