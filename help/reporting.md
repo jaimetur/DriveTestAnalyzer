@@ -80,7 +80,7 @@ One report covers NSA, SA and the comparison of both modes per chart group. It s
 
 ### Repeating PPT Design slides
 
-In **Modules → PPT Designer → Options**, enable **Configure page repetitions and filters**. The settings apply to the selected Designs in this section. Disable the option to use the ordinary Design slide set and common report filters.
+On the **Reports** tab, choose **Page rules** beside **Edit** on a report with PPT Designs. Alternatively, choose **Edit → Modules**, expand **PPT Designer** and find **Options** below **Campaigns**. Enable **Configure page repetitions and filters**. The settings apply to the selected Designs in this section. Disable the option to use the ordinary Design slide set and common report filters.
 
 - Choose NR Mode and optionally repeat by selected city. Explicit Areas take precedence. **Separate NR modes** creates separate pages for the modes available to each rule. Enable **Follow NSA and SA pages with NSA vs SA** to add the comparison after each pair of pages. A group with data in only one mode gets just that page.
 - **Additional chart filters** accepts the same conditions as the Designer, for example `G_Level_1 = Drive; G_Level_2 = City`. Clear the field to remove these conditions. The source chart filters still apply.

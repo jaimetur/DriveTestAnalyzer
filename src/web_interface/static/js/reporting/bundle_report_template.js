@@ -994,7 +994,24 @@
       remove.disabled = !deletable;
       menu.append(remove);
       more.append(summary, menu);
-      actions.append(edit, more);
+      actions.append(edit);
+      if (report.labels?.modules?.includes('designs') && brtOptions.allowed_sections.designs) {
+        const rules = node('button', 'Page rules', 'rp-secondary');
+        rules.type = 'button';
+        rules.title = 'Edit PPT page repetitions and filters';
+        rules.addEventListener('click', async () => {
+          await openEditor(report.id);
+          if (root.hidden || editingId !== report.id) return;
+          showStep('modules');
+          const section = $('brt-sections').querySelector('.brt-section-designs');
+          section.querySelector('.brt-collapse[aria-expanded="false"]')?.click();
+          const options = section.querySelector('.brt-section-options');
+          options.querySelector('input[type="checkbox"]')?.focus({preventScroll:true});
+          options.scrollIntoView({block:'start'});
+        });
+        actions.append(rules);
+      }
+      actions.append(more);
     }
     card.append(head, labelsOf(report.labels), schedule, result, actions);
     return card;
