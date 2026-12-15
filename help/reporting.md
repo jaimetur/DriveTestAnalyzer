@@ -80,16 +80,20 @@ One report covers NSA, SA and the comparison of both modes per chart group. It s
 
 ### Repeating PPT Design slides
 
-On the **Reports** tab, choose **Page rules** beside **Edit** on a report with PPT Designs. Alternatively, choose **Edit → Modules**, expand **PPT Designer** and find **Options** below **Campaigns**. Enable **Configure page repetitions and filters**. The settings apply to the selected Designs in this section. Disable the option to use the ordinary Design slide set and common report filters.
+Choose **Page rules** beside **Edit** on the Reports tab. The outline shows each rule and its source slides. One source slide can produce multiple pages. Choose **Customise pages** to start with a standard Design.
 
-- Choose **Edit → Filters → NR Mode**. Combined reports run single-mode modules once per mode, NSA first. PPT Designer receives both modes together, as does Scoring with **Compare NSA vs SA** enabled. Optionally repeat by selected city. Explicit Areas take precedence. **Separate NR modes** creates separate pages for the modes available to each rule. Enable **Add NSA vs SA** to add the comparison after each pair of pages. A group with data in only one mode gets just that page.
-- **Additional chart filters** accepts the same conditions as the Designer, for example `G_Level_1 = Drive; G_Level_2 = City`. Clear the field to remove these conditions. The source chart filters still apply.
-- Expand a rule or select **Add rule**. Search by slide title or Design and tick the slides to include. Optional slides become active for this run. With no selection the rule covers visible content slides. **Only ruled slides** keeps structural pages too.
+1. Choose **Add rule** or **Edit**. In **Slides**, search by title and select the slides. Empty selections include all visible slides.
+2. In **Grouping**, choose campaigns. Keep all results together or add fields to split them. **Advanced options** holds chart positions and the required field.
+3. In **Review**, name the rule and check the summary. **Apply rule** updates the draft. **Cancel** discards this edit. Save the report to keep your changes.
+
+Under **Page settings**, choose city chapters, comments, chart filters and which slides to retain. Clear **Use custom pages** to use the standard Design. For combined reports, choose whether to show modes together, separately or followed by a comparison. Set **Edit → Filters → NR Mode** to **NSA & SA** for these choices. Single-mode modules run once per mode, NSA first. Explicit Areas take precedence over city chapters.
+
+- **Chart filters** accepts the same conditions as the Designer, for example `G_Level_1 = Drive; G_Level_2 = City`. Clear the field to remove these conditions. The source chart filters still apply.
 - Add fields under **Repeat by** in the desired order. For example, choose Operator then Vendor to group by operator and control vendor batches with **Values per page**. Remove a field with its × button. **Required field** skips pages without that measurement.
 - Choose **As selected**, **Latest only**, **Latest vs previous** or **Latest, then comparison**. Comparisons need two matching campaigns. The latest CDF uses a solid line and the previous one a thinner dashed line. Page subtitles identify the generated selection.
-- **Compact grid** puts NSA, SA and their comparison in rows with up to four columns. With repetition fields, each column is a group and each selected chart gets its own page. Without repetition fields, columns show the selected charts. **Chart positions** uses the chart positions starting at 1. Leave it empty for all charts. Grids use the whole chart area.
+- **Fit groups together in a grid** puts NSA, SA and their comparison in rows with up to four columns. With repetition fields, each column is a group and each selected chart gets its own page. Without repetition fields, columns show the selected charts. **Chart positions** uses the chart positions starting at 1. Leave it empty for all charts. Grids use the whole chart area.
 - The Main Cities example compares campaigns on the overview pages. Detail grids use the latest campaign with one column per operator. RAT, RAN vendor and MOCN show throughput, while PCG and PGW also show transfer duration. The chart split supplies the curves. Adding that split to the repetition fields creates more pages.
-- **Side summary** places commentary or measured throughput medians beside charts on layouts with a comments area. Save the report to use these settings in scheduled runs and transfers.
+- **Show comments and throughput beside charts** places commentary or measured throughput medians beside charts on layouts with a comments area. Save the report to use these settings in scheduled runs and transfers.
 
 ## Areas
 
