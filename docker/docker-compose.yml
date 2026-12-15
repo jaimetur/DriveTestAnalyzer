@@ -83,6 +83,39 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  # More web processes still, for a machine with more cores: as many as WEB_MORE says (none by default), each on a port of
+  # WEB_MORE_PORTS (a range of at least as many ports), which the reverse proxy then lists with the others. A web process
+  # uses one core at most and some 500 MB; with more than five, set DTA_DATABASE_POOL_MAX=20 and
+  # POSTGRES_MAX_CONNECTIONS=400, so that the connections of all of them fit in PostgreSQL.
+  app-more:
+    profiles: ["replicas"]
+    image: ${IMAGE_REPOSITORY}:${IMAGE_TAG}
+    pull_policy: always
+    scale: ${WEB_MORE:-0}
+    env_file:
+      - .env
+    environment:
+      TZ: ${TZ:-Europe/Madrid}
+      DRIVETEST_ANALYZER_BIND_PORT: "7278"
+      DTA_LEADER: "0"
+    ports:
+      - "${WEB_MORE_PORTS:-7281-7289}:7278"
+    volumes:
+      - ${HOST_CONFIG_DIR}:/app/config
+      - ${HOST_DATA_DIR}:/app/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7278/healthz', timeout=5)"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
   # The job workers (phase 7 of the high-concurrency architecture, ticket #244): they take the heavy background jobs of
   # the durable queue in PostgreSQL, so the web process never runs them itself while one is alive. Started with
   # COMPOSE_PROFILES=postgres,workers and DTA_TASK_QUEUE=1 in .env; the second one takes only the jobs a user waits for
@@ -141,6 +174,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
     volumes:
       - ${HOST_POSTGRES_DIR:-./postgres-data}:/var/lib/postgresql/data
+    command: ["postgres", "-c", "max_connections=${POSTGRES_MAX_CONNECTIONS:-200}"]
     shm_size: 256mb
     restart: unless-stopped
     healthcheck:

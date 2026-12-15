@@ -15,7 +15,7 @@ import os
 import shutil
 import sqlite3
 
-from src.modules.core import workspace_store
+from src.modules.core import leadership, workspace_store
 import subprocess
 import tempfile
 import threading
@@ -471,8 +471,9 @@ def link_preview(request: Any, chapter: str = '') -> dict[str, Any] | None:
 
 def generate_at_startup(core: Any) -> threading.Thread | None:
     """Once the application is open, generate the presentations in the background when one is missing, or again when
-    their figures or generator changed: the startup never waits for them, and the Help says which ones are coming."""
-    if not GENERATE_AT_STARTUP or _GENERATOR is None or os.environ.get('DTA_DEMO_INSTANCE') == '1':
+    their figures or generator changed: the startup never waits for them, and the Help says which ones are coming. With
+    several web processes only the first one does it (each generation clears what the others were making)."""
+    if not GENERATE_AT_STARTUP or _GENERATOR is None or os.environ.get('DTA_DEMO_INSTANCE') == '1' or not leadership.may_lead():
         return None
 
     def generate() -> None:

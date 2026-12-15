@@ -106,7 +106,11 @@ handle {
 }
 ```
 
-  After a restore or Reset Application the other two start again on their own.
+  After a restore or Reset Application the others start again on their own.
+- **As many web processes as the machine needs:** each one uses one CPU core at most and some 500 MB of memory, so a machine with more cores serves more users with more of them:
+  - **Measured:** on a server of 16 vCPU, 16 web processes serve 220 users at work at the same time with 95% of the requests under 0.5 s and 99% under 1 s ([High-Concurrency Architecture](/documents/reports/high-concurrency-architecture)).
+  - **`WEB_MORE`:** how many more than the three of the profile `replicas` (none by default), each on a port of `WEB_MORE_PORTS` (`7281-7289` by default). List those ports in the proxy with the others.
+  - **More than five in all:** set `DTA_DATABASE_POOL_MAX=20` and `POSTGRES_MAX_CONNECTIONS=400`, so that the connections of all of them fit in PostgreSQL.
 - **Back to SQLite:** set `DTA_CONTROL_IN_POSTGRESQL=0` and `DTA_WORKSPACES_IN_POSTGRESQL=0` and restart: the next start writes each database back into its file, checked table by table, and the application reads the files from then on. Without the settings nothing moves either way.
 - **Reset Application:** deletes the schemas of the workspaces, of the registry and of the control state in PostgreSQL too; the next start moves the new databases again.
 

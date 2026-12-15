@@ -175,6 +175,10 @@ def test_the_server_generates_them_in_the_background_at_startup_when_one_is_miss
     assert generator.missing() == []
     presentations.generate_at_startup(core).join(timeout=20)
     assert calls[-1] == {}
+    # The other web processes of the server leave them to the first one.
+    monkeypatch.setenv('DTA_LEADER', '0')
+    assert presentations.generate_at_startup(core) is None
+    monkeypatch.delenv('DTA_LEADER')
     # Where they cannot be generated, App Events says why.
     monkeypatch.setattr(presentations.PresentationGenerator, 'unavailable', staticmethod(lambda: 'Node.js is not installed on this server.'))
     presentations.generate_at_startup(core).join(timeout=20)
