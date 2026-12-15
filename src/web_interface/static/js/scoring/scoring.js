@@ -2802,6 +2802,16 @@
     calculateButton.title = open ? 'Open the Saved Scoring of this selection with its result' : '';
   }
 
+  function nodeImpactIssue(list) {
+    const missing = [];
+    if (!list?.name) missing.push('a list name');
+    if (!list?.operator) missing.push('an operator');
+    if (!list?.nodes?.length) missing.push('at least one node');
+    if (!missing.length) return '';
+    const last = missing.pop();
+    return 'Node Impact Analysis requires ' + (missing.length ? missing.join(', ') + ' and ' : '') + last + '.';
+  }
+
   function updateCalculationMatch(ready) {
     if (submittingCalculation) return;
     const payload = calculationPayload();
@@ -2823,12 +2833,6 @@
     if (!refresh) {
       calculateButton.disabled = true;
       recalculateButton.disabled = true;
-    }
-    const list = payload.area_summary?.node_impact;
-    if (list && (!list.name || !list.operator || !list.nodes?.length)) {
-      showCalculateAction(false);
-      setMessage('Complete Node Impact Analysis in step 8 or switch it off.', 'warning');
-      return;
     }
     if (!ready || !payload.baseline_operator) {
       showCalculateAction(false);
@@ -2978,12 +2982,19 @@
     if (selectedBadge) selectedBadge.textContent = `${selectedCount} CDR${selectedCount === 1 ? '' : 's'} used`;
     if (visibleBadge) visibleBadge.textContent = `${visibleCount} available`;
     const configurationError = root.dataset.configurationError || '';
-    const ready = missingKinds.length === 0 && !configurationError;
+    const issue = comparisonEnabled?.checked ? nodeImpactIssue(nodeLibrary?.read()) : '';
+    const warning = root.querySelector('[data-node-impact-warning]');
+    warning.hidden = !issue;
+    if (warning.querySelector('strong').textContent !== issue) warning.querySelector('strong').textContent = issue;
+    if (issue) calculateButton.setAttribute('aria-describedby', 'node-impact-issue');
+    else calculateButton.removeAttribute('aria-describedby');
+    root.querySelector('.scoring-config-pill.is-comparison').classList.toggle('is-incomplete', Boolean(issue));
+    const ready = missingKinds.length === 0 && !configurationError && !issue;
     if (editSaveButton) editSaveButton.disabled = !ready || submittingCalculation;
     updateCalculationMatch(ready);
     if (configurationError) {
       setMessage(`${configurationError} Open Workspace Config → Scoring KPI Configuration.`, 'error');
-    } else if (!ready) {
+    } else if (missingKinds.length) {
       const missingLabels = missingKinds.map(kind => datasetKindLabels[kind]);
       const unavailableLabels = unavailableKinds.map(kind => datasetKindLabels[kind]);
       const status = unavailableLabels.length
@@ -13569,6 +13580,10 @@
       return false;
     }
     const payload = {...calculationPayload(), force, ...extra};
+    if (payload.area_summary?.node_impact && nodeImpactIssue(payload.area_summary.node_impact)) {
+      openConfigBlock('comparison');
+      return false;
+    }
     // A new scoring always opens on Summary.
     showResultTab('summary');
     syncResultTableControls();
@@ -13703,13 +13718,18 @@
       scheduleSelectionSave();
       return;
     }
-    // The switch of a card (Country Areas, Scoring Trends) switches its block on or off without opening it.
+    // Only open the editor when the optional step still needs input.
     const partSwitch = event.target.closest?.('[data-scoring-part-switch]');
     if (partSwitch) {
       const input = {country_areas: countryAreasEnabled, trends: trendsEnabled, nns_breakdown: nnsEnabled,
         node_impact: comparisonEnabled, methodology_impact: impactEnabled, core_nodes: coreNodesEnabled}[partSwitch.dataset.scoringPartSwitch];
+      // Snapshot the disabled step first so Cancel and Escape undo the switch.
+      if (input === comparisonEnabled && partSwitch.checked && nodeImpactIssue(nodeLibrary?.read())) {
+        openConfigBlock('comparison');
+      }
       if (input) input.checked = partSwitch.checked;
       syncAreaSummary();
+      if (configOpenBlock) markConfigDialog();
       updateSelection();
       scheduleSelectionSave();
       return;
@@ -14971,7 +14991,7 @@
     const configured = saved?.[part];
     if (tab === 'comparison') {
       const list = nodeLibrary?.read();
-      if (!list?.operator || !list.name || !list.nodes?.length) {
+      if (nodeImpactIssue(list)) {
         return 'Choose a node list or enter a list name, operator and at least one node in step 8.';
       }
       const signature = value => JSON.stringify([value.name, value.operator, value.source, value.nodes, Boolean(value.identified_only)]);
@@ -15275,9 +15295,10 @@
     }
     const edited = JSON.stringify(calculationPayload()) !== configBefore?.payload;
     if (configApplyButton) configApplyButton.disabled = !edited;
-    if (configCalculateButton) configCalculateButton.disabled = !edited && !configChangedBlocks().size && Boolean(shownSavedScoringId());
+    const issue = comparisonEnabled?.checked ? nodeImpactIssue(nodeLibrary?.read()) : '';
+    if (configCalculateButton) configCalculateButton.disabled = Boolean(issue) || (!edited && !configChangedBlocks().size && Boolean(shownSavedScoringId()));
     if (configDialogHint) {
-      configDialogHint.textContent = differing
+      configDialogHint.textContent = issue ? issue + ' Complete step 8 or switch it off.' : differing
         ? `${differing} value${differing === 1 ? '' : 's'} differ${differing === 1 ? 's' : ''} from the scoring shown (marked).`
         : (shownSavedScoringId() ? 'The values of the scoring shown.' : 'No scoring is shown: these values are used when you Calculate Scoring.');
     }
@@ -15369,6 +15390,10 @@
   }
 
   root.addEventListener('click', event => {
+    if (event.target.closest('[data-node-impact-disable]')) {
+      root.querySelector('[data-scoring-part-switch="node_impact"]').click();
+      return;
+    }
     const opener = event.target.closest('[data-scoring-config-open]');
     if (opener) {
       event.preventDefault();

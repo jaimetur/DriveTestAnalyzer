@@ -43,7 +43,7 @@
 - **RadioLogs RCA settings shown again:** since RadioLogs RCA took its name, Workspace Config → RadioLogs RCA → Settings hid the cards of the remote database, the download server and the schedule in every mode; they show again for the mode chosen.
 - **Query Builder CSV export:** large filtered results are prepared in the background with row progress, cancellation and a download link. The server verifies the row count before offering the file and avoids reading unused CDR columns for simple queries ([ticket #251](https://108.132.147.165:8443/tickets/251)).
 - **PCG identification:** GAP by Core Node compares Data tests only for PCG, reports coverage and missing matches, and excludes unidentified tests from alerts. TMA also matches unique nodes using UDP, ICMP or test start when the end is missing ([ticket #254](https://108.132.147.165:8443/tickets/254)).
-- **Scoring optional tabs:** the cards, tabs and navigation links follow the same switches. Newly enabled steps show setup or calculation guidance until results are available ([ticket #263](https://108.132.147.165:8443/tickets/263)).
+- **Scoring optional tabs:** the cards, tabs and navigation links follow the same switches. Newly enabled steps show setup or calculation guidance until results are available. Enabling Node Impact Analysis with an incomplete list opens step 8. Cancel restores the switch, and a persistent warning lists missing fields with actions to configure or switch off the analysis ([ticket #263](https://108.132.147.165:8443/tickets/263)).
 - **Panel screenshots and downloads:** images include the last rows and footers when filters wrap or node cards expand ([ticket #264](https://108.132.147.165:8443/tickets/264)).
 
 #### 📚 Documentation:

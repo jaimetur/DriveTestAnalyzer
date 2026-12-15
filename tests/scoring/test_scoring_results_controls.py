@@ -2488,7 +2488,7 @@ process.stdout.write(JSON.stringify(context.out));
 
 def test_optional_tabs_follow_switches_even_with_an_incomplete_node_list():
     script = SCORING_SCRIPT.read_text(encoding='utf-8')
-    program = '\n'.join(_function_source(script, name) for name in ('optionalSteps', 'optionalNotice', 'syncOptionalTabs'))
+    program = '\n'.join(_function_source(script, name) for name in ('nodeImpactIssue', 'optionalSteps', 'optionalNotice', 'syncOptionalTabs'))
     program += r"""
 const countryAreasEnabled = {checked:true}, trendsEnabled = {checked:true}, nnsEnabled = {checked:false};
 const coreNodesEnabled = {checked:false}, comparisonEnabled = {checked:true}, impactEnabled = {checked:false};
@@ -2508,16 +2508,22 @@ const fallback = activeResultTab;
 activeResultTab='comparison';
 syncOptionalTabs();
 const setup = notice;
+const issues = [nodeImpactIssue(list), nodeImpactIssue({...list, name:'test', nodes:['A']})];
 Object.assign(list,{name:'test',operator:'VF',nodes:['A']});
 syncOptionalTabs();
 const pending = notice;
+issues.push(nodeImpactIssue(list));
 currentResults.saved_scoring.area_summary.node_impact = {...list};
 syncOptionalTabs();
-console.log(JSON.stringify({fallback,setup,pending,restored,menu,
+console.log(JSON.stringify({fallback,setup,pending,restored,menu,issues,
   states:optionalSteps().map(([tab,part,input])=>[input.checked,
     buttons['[data-scoring-part-switch="'+part+'"]'].checked,!buttons['[data-result-tab="'+tab+'"]'].hidden])}));
 """
     result = _run_node_json(program, {})
+    assert result['issues'] == [
+        'Node Impact Analysis requires a list name, an operator and at least one node.',
+        'Node Impact Analysis requires an operator.', '',
+    ]
     assert result['fallback'] == 'summary' and result['restored']
     assert 'step 8' in result['setup'] and 'Calculate' in result['pending']
     assert result['menu']['data-scoring-hide-nodes'] and not result['menu']['data-scoring-hide-comparison']

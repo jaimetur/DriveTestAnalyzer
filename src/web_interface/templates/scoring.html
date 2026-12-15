@@ -2084,6 +2084,12 @@
   .scoring-config-pill-scope { flex: 0 0 auto; padding: .02rem .35rem; border-radius: 5px; background: #efe8fb; color: #6b3fb8; font-size: .66rem; font-weight: 800; white-space: nowrap; }
   .scoring-config-pill-edit { flex: 0 0 auto; color: var(--muted); }
   .scoring-config-pill.is-changed { background: #fff3dc; border-color: #e0a43a; }
+  .scoring-config-pill.is-comparison.is-incomplete, .scoring-node-warning {
+    background: #fff1f0; border: 2px solid #bc2929; color: #881818;
+  }
+  .scoring-node-warning button { padding: .4rem .8rem; border: 1px solid #bc2929; background: #fff; color: #881818; font-weight: 700; }
+  .scoring-node-warning:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; padding: .8rem; border-radius: .75rem; }
+  .scoring-node-warning span { flex: 1 1 22rem; }
   .scoring-config-pill.is-changed .scoring-config-pill-edit::before { content: '● '; color: #b86e00; }
   .scoring-config-pending { display: flex; align-items: center; flex-wrap: wrap; gap: .3rem .7rem; padding: .5rem .7rem; border: 1px solid #f0c674; border-radius: 10px; background: #fff3dc; color: #6a4300; font-size: .82rem; }
   .scoring-config-pending[hidden] { display: none; }
@@ -3050,6 +3056,11 @@
             <button type="button" class="scoring-config-discard" data-scoring-config-discard>Discard changes</button>
           </div>
           <p class="scoring-note scoring-calculation-message" data-scoring-message role="status" aria-live="polite">Choose at least one CDR to calculate scoring.</p>
+          <div class="scoring-node-warning" data-node-impact-warning hidden>
+            <span id="node-impact-issue" role="alert"><strong></strong> Complete step 8 or switch it off.</span>
+            <button type="button" data-scoring-config-open="comparison">Configure Node Impact Analysis</button>
+            <button type="button" data-node-impact-disable>Switch off</button>
+          </div>
           {# Calculate, after the steps and the notices. #}
           <div class="scoring-actions scoring-strip-actions">
             {# With changes not calculated yet: give them to the Favourite Scoring shown, or keep them as a new one. #}
