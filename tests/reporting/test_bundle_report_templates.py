@@ -1731,8 +1731,12 @@ def test_quarterly_bundle_generates_each_main_city_and_http_test(client, tmp_pat
     upload = client.post('/datasets-analysis/upload', data={'dataset_kinds': 'data'}, files={
         'dataset_files': ('sample.csv', BytesIO(('\n'.join(rows)+'\n').encode()), 'text/csv')})
     assert upload.status_code == 200
+    sa_rows = [rows[0], *(line.replace('UK_Q3_2026', 'UK_Q3_SA_2026') for line in rows if ',London,' in line)]
+    upload = client.post('/datasets-analysis/upload', data={'dataset_kinds': 'data'}, files={
+        'dataset_files': ('sample_SA.csv', BytesIO(('\n'.join(sa_rows)+'\n').encode()), 'text/csv')})
+    assert upload.status_code == 200
     deadline = time.monotonic() + 20
-    while time.monotonic() < deadline and repository.get_dataset(1)['status'] != 'ready':
+    while time.monotonic() < deadline and any(repository.get_dataset(i)['status'] != 'ready' for i in (1, 2)):
         time.sleep(.05)
     before = core.design_reporting.list_designs(repository)
     result = bundle_report_templates.build_report(core, repository, core.SessionUser(username='super', role='super-admin'),
@@ -1744,7 +1748,10 @@ def test_quarterly_bundle_generates_each_main_city_and_http_test(client, tmp_pat
         for test in TESTS:
             assert any(test in title and city in title for title in titles), titles
     assert not any('Bristol' in title or 'TCP by' in title or '{Cities}' in title for title in titles)
-    assert sum('Radio technology' in title for title in titles) == 6
+    assert sum('Radio technology' in title for title in titles) == 12
+    london = [t for t in titles if 'London' in t and 'Transfer performance' in t and 'FDFS HTTP DL ST' in t]
+    assert len(london) == 3 and all(f'· {mode} ·' in t for mode, t in zip(('NSA', 'SA', 'NSA vs SA'), london)), london
+    assert not any('Leeds' in t and 'NSA vs SA' in t for t in titles)
     assert any('Median throughput' in title and '2.0 Mbps' in title for title in titles)
     assert core.design_reporting.list_designs(repository) == before
 
