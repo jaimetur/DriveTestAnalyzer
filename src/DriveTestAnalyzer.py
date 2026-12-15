@@ -148,6 +148,7 @@ from src.modules.scoring.saved_scorings import (
 from src.modules.cdr.cdr_facets import fill_missing_facets
 from src.modules.scoring.scoring_selection import (
     has_own_scoring_selection,
+    load_node_draft,
     load_scoring_selection,
     normalize_scoring_selection,
     save_scoring_selection,
@@ -23656,6 +23657,7 @@ class ScoringThemeRequest(BaseModel):
 
 
 class ScoringSelectionRequest(BaseModel):
+    node_draft: dict[str, Any] | None = None
     selection: dict[str, Any] | None = None
     dataset_ids: list[Any] = Field(default_factory=list)
     aggregation_levels: list[Any] = Field(default_factory=lambda: ['Operator'])
@@ -23867,7 +23869,11 @@ def scoring_selection_get(user: SessionUser = Depends(current_user)) -> dict[str
     # (A user without a selection of their own starts from the default one, saved then as theirs.)
     persisted = has_own_scoring_selection(task_repository, user.username)
     selection, warnings = load_scoring_selection(task_repository, user.username)
-    return {'selection': selection, 'warnings': warnings, 'persisted': persisted}
+    result = {'selection': selection, 'warnings': warnings, 'persisted': persisted}
+    draft = load_node_draft(task_repository, user.username)
+    if draft:
+        result['node_draft'] = draft
+    return result
 
 
 @app.get('/api/scoring/nns-filters')
@@ -23931,13 +23937,27 @@ def scoring_selection_put(
         'area_summary': payload.area_summary,
     }
     selection, warnings = normalize_scoring_selection(task_repository, selection_payload)
+    draft = payload.node_draft
+    if draft:
+        from src.modules.scoring import node_impact
+        try:
+            draft = node_impact.normalize(draft, draft=True)
+        except ValueError as exc:
+            task_repository.try_add_log(user.username, 'scoring_node_draft_error', str(exc))
+            raise HTTPException(400, detail=str(exc)) from exc
+        selection['area_summary'].pop('node_impact', None)
     accepted = save_scoring_selection(
         task_repository,
         selection,
+        node_draft=draft,
         client_id=payload.client_id.strip() if payload.client_id else None,
         client_revision=payload.client_revision,
         username=user.username,
     )
+    if draft is not None:
+        task_repository.try_add_log(user.username, 'scoring_node_draft', json.dumps({
+            'action': 'save' if draft else 'clear', 'accepted': accepted, 'nodes': len(draft.get('nodes', [])),
+        }))
     if not accepted:
         selection, warnings = load_scoring_selection(task_repository, user.username)
     return {'selection': selection, 'warnings': warnings, 'accepted': accepted}

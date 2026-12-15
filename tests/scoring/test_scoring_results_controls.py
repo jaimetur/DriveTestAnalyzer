@@ -2528,3 +2528,20 @@ console.log(JSON.stringify({fallback,setup,pending,restored,menu,issues,
     assert 'step 8' in result['setup'] and 'Calculate' in result['pending']
     assert result['menu']['data-scoring-hide-nodes'] and not result['menu']['data-scoring-hide-comparison']
     assert len(result['states']) == 6 and all(a == b == c for a, b, c in result['states'])
+
+
+def test_node_draft_actions_follow_required_fields():
+    script = SCORING_SCRIPT.read_text(encoding='utf-8')
+    program = '\n'.join(_function_source(script, name) for name in ('nodeImpactIssue', 'nodeDraftState'))
+    program += r"""
+const list = {name:'', operator:'', source:'RAN', nodes:[]};
+const states = [nodeDraftState(list)];
+for (const change of [{nodes:['601983']}, {name:'North'}, {operator:'EE'}, {nodes:[]}]) {
+  states.push(nodeDraftState(Object.assign(list, change)));
+}
+console.log(JSON.stringify({states}));
+"""
+    states = _run_node_json(program, {})['states']
+    assert [state['label'] for state in states] == ['Save as draft'] * 3 + ['Apply (calculate later)', 'Save as draft']
+    assert [bool(state['issue'] and state['partial']) for state in states] == [False, True, True, False, True]
+    assert [bool(state['issue']) for state in states] == [True, True, True, False, True]

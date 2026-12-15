@@ -62,3 +62,27 @@ def test_the_calculation_event_records_its_filters(client, scoring_api):
     assert details['aggregation_levels'] == ['Operator', 'Vendor']
     assert details['baseline_operator'] == 'EE'
     assert details['dataset_ids']
+
+
+def test_private_node_draft_survives_selection_changes_until_applied(client, scoring_api):
+    from src.modules.scoring.scoring_selection import load_node_draft
+
+    url = '/api/scoring/selection'
+    selection = _selection(scoring_api)
+    draft = dict(source='RAN', nodes=['601983', '601984'], name='', operator='', identified_only=True)
+    complete = dict(draft, name='North', operator='EE')
+    selection['area_summary'] = {'node_impact': complete}
+    payload = dict(selection=selection, node_draft=draft, client_id='test-draft', client_revision=2)
+    assert client.put(url, json=payload).json()['accepted']
+    saved = client.get(url).json()
+    assert saved['node_draft'] == draft
+    assert not saved['selection']['area_summary'].get('node_impact')
+    assert load_node_draft(scoring_api['repository'], 'ANOTHER_USER') is None
+    assert client.put(url, json={'selection': _selection(scoring_api)}).json()['accepted']
+    assert not client.put(url, json=dict(payload, node_draft={}, client_revision=1)).json()['accepted']
+    assert client.get(url).json()['node_draft'] == draft
+    assert client.put(url, json=dict(payload, node_draft={}, client_revision=3)).json()['accepted']
+    saved = client.get(url).json()
+    assert 'node_draft' not in saved
+    assert saved['selection']['area_summary']['node_impact'] == complete
+    assert client.put(url, json=dict(payload, node_draft=dict(draft, nodes=[]))).status_code == 400

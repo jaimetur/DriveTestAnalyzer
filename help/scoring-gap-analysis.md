@@ -102,7 +102,7 @@ Everything happens in the **Scoring & GAP Analysis** panel, with the results bel
 
 1. Click a block. Its dialog starts with the values of the scoring shown (and the changes not calculated yet) and marks with **changed** what differs.
 2. Choose how to apply:
-   - **Apply (calculate later):** keeps the changes; the block is marked and the strip counts the blocks not calculated yet. Optional tabs and their menu links follow the switches immediately. Turning off the open tab returns to **Summary**. A newly enabled step without results shows how to complete it. For Node Impact Analysis, choose a list or enter its name, operator and nodes in step 8. The calculated results and report exports keep the previous selection until **Calculate Scoring** or **Discard changes** (back to the scoring shown).
+   - **Apply (calculate later):** keeps the changes; the block is marked and the strip counts the blocks not calculated yet. Optional tabs and their menu links follow the switches immediately. Turning off the open tab returns to **Summary**. A newly enabled step without results shows how to complete it. In step 8, **Save as draft** keeps an incomplete node list privately and leaves Node Impact Analysis off. The calculated results and report exports keep the previous selection until **Calculate Scoring** or **Discard changes** (back to the scoring shown).
    - **Apply & Calculate:** calculates at once, once their CDRs are chosen, or opens the Saved Scoring that already has them.
    - **Cancel**, **×** or <kbd>Esc</kbd>: gives the block back its values (<kbd>Esc</kbd> closes an open list first).
 
@@ -760,7 +760,9 @@ Where two campaigns drove, operator by operator, is a mode of [CDR Analysis](dat
 
 ### Node Impact Analysis
 
-Turning on **Node Impact Analysis** without a complete list opens step 8. **Cancel** or **Esc** restores the previous switch setting. If you apply an incomplete list, the red card and a warning above the scoring buttons identify what is missing. Choose **Configure Node Impact Analysis** or **Switch off** before opening or calculating the scoring.
+Turning on **Node Impact Analysis** without a complete list opens step 8. **Cancel** or **Esc** restores the previous settings. While the step is on, **Save as draft** replaces **Apply (calculate later)** until you supply a list name, operator and at least one node. Enter any of these to enable draft saving. **Apply & Calculate** requires all three.
+
+**Save as draft** keeps one private draft per user and workspace, switches off step 8 and marks the card **Draft · Incomplete**. You can calculate the rest of the scoring. Reopen the card or switch it on to resume, even after signing out. Applying the completed list clears the draft. Drafts are workspace state included in full workspace backups. They are private working copies excluded from shared node lists, template transfers, Saved Scorings and report exports. If an older selection has an incomplete active list, the red warning lets you configure it or switch it off.
 
 In step 8, choose a saved [node list](workspace-config.md#node-lists) or paste or upload one, enter its operator and choose RAN (the default), PCG, AMF or SMF. Use **Preview matches** to check unmatched names, unidentified tests and the selected share before calculating. The **Node Impact** tab follows Environment and has its own Campaign selector. The other tabs keep the full scoring. The Saved Scoring keeps a copy of the list. Editing the library does not change it.
 

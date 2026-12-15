@@ -2087,6 +2087,9 @@
   .scoring-config-pill.is-comparison.is-incomplete, .scoring-node-warning {
     background: #fff1f0; border: 2px solid #bc2929; color: #881818;
   }
+  [data-node-draft] { background: #fff0c7; color: #854900; padding: .15rem .4rem; border-radius: .5rem; text-transform: none; }
+  .scoring-config-dialog .scoring-config-dialog-hint.is-incomplete { color: #b42318; }
+  .scoring-config-dialog [data-nl][aria-invalid="true"] { border-color: #b42318; outline: 1px solid #b42318; }
   .scoring-node-warning button { padding: .4rem .8rem; border: 1px solid #bc2929; background: #fff; color: #881818; font-weight: 700; }
   .scoring-node-warning:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; padding: .8rem; border-radius: .75rem; }
   .scoring-node-warning span { flex: 1 1 22rem; }
@@ -2871,7 +2874,7 @@
               <label class="scoring-config-pill-switch" title="Include the GAP by Core Node: switched on, it is calculated in the background once the scoring is ready and shown in its own tab"><input type="checkbox" role="switch" data-scoring-part-switch="core_nodes" aria-label="Include the GAP by Core Node"><span aria-hidden="true"></span></label>
             </div>
             <div class="scoring-config-pill-wrap is-comparison">
-              <button type="button" class="scoring-config-pill is-comparison" data-scoring-config-open="comparison"><span class="scoring-config-pill-label"><span class="scoring-config-step" aria-label="Step 8">8</span>Node Impact Analysis</span><span class="scoring-config-pill-value" data-scoring-config-summary="comparison"></span><span class="scoring-config-card-lines" data-scoring-config-details="comparison"></span><span class="scoring-config-pill-edit" aria-hidden="true">✎</span></button>
+              <button type="button" class="scoring-config-pill is-comparison" data-scoring-config-open="comparison"><span class="scoring-config-pill-label"><span class="scoring-config-step" aria-label="Step 8">8</span>Node Impact Analysis <small data-node-draft hidden>Draft · Incomplete</small></span><span class="scoring-config-pill-value" data-scoring-config-summary="comparison"></span><span class="scoring-config-card-lines" data-scoring-config-details="comparison"></span><span class="scoring-config-pill-edit" aria-hidden="true">✎</span></button>
               <button type="button" class="scoring-config-pill-info" data-scoring-part-info="comparison" title="What the Node Impact Analysis shows" aria-label="What the Node Impact Analysis shows">i</button>
               <label class="scoring-config-pill-switch" title="Include the Node Impact Analysis: switched on, compare all nodes, selected nodes and the remaining tests"><input type="checkbox" role="switch" data-scoring-part-switch="node_impact" aria-label="Include the Node Impact Analysis"><span aria-hidden="true"></span></label>
             </div>
@@ -3226,7 +3229,7 @@
       <span class="scoring-config-dialog-hint" data-scoring-config-dialog-hint role="status" aria-live="polite"></span>
       <div class="scoring-config-dialog-actions">
         <button type="button" class="scoring-config-dialog-cancel" data-scoring-config-cancel><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg>Cancel</button>
-        <button type="button" class="scoring-config-dialog-apply" data-scoring-config-apply><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l5 5L20 6"/></svg>Apply (calculate later)</button>
+        <button type="button" class="scoring-config-dialog-apply" data-scoring-config-apply><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l5 5L20 6"/></svg><span>Apply (calculate later)</span></button>
         <button type="button" class="scoring-config-dialog-calculate" data-scoring-config-apply-calculate><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18H5zM8 7h8M9 12h1m4 0h1m-6 4h1m4 0h1"/></svg>Apply &amp; Calculate</button>
       </div>
     </div>

@@ -463,6 +463,15 @@ def _user_key(username: str | None) -> str:
     return str(username or '').strip().casefold()
 
 
+def _draft_key(username: str) -> str:
+    return 'scoring_node_draft:' + _user_key(username)
+
+
+def load_node_draft(repository: Repository, username: str) -> dict[str, Any] | None:
+    """Private work in progress must never become the workspace's default selection."""
+    return json.loads(repository.get_workspace_state(_draft_key(username)) or 'null')
+
+
 def load_scoring_selection(repository: Repository, username: str | None = None) -> tuple[dict[str, Any], list[str]]:
     """Return the normalized selection of the user's panel without reading CDR rows.
 
@@ -525,6 +534,7 @@ def save_scoring_selection(
     client_id: str | None = None,
     client_revision: int | None = None,
     username: str | None = None,
+    node_draft: dict[str, Any] | None = None,
 ) -> bool:
     """Atomically store the selection of the user's panel and reject delayed writes from the same tab.
 
@@ -565,6 +575,16 @@ def save_scoring_selection(
 
         if _user_key(username):
             users[_user_key(username)] = selection
+        # Commit the switch and its draft together, under the same revision check.
+        if username and node_draft is not None:
+            if node_draft:
+                connection.execute(
+                    'INSERT INTO workspace_state (key, value) VALUES (?, ?) '
+                    'ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+                    (_draft_key(username), json.dumps(node_draft)),
+                )
+            else:
+                connection.execute('DELETE FROM workspace_state WHERE key = ?', (_draft_key(username),))
         document = serialize_scoring_selection(selection, revisions, users)
         connection.execute(
             'INSERT INTO workspace_state (key, value) VALUES (?, ?) '

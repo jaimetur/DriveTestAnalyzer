@@ -58,15 +58,17 @@ def ran_nodes(frame, kind):
     return result
 
 
-def normalize(raw):
+def normalize(raw, *, draft=False):
     if not isinstance(raw, dict) or raw.get('source') not in FIELDS or not isinstance(raw.get('nodes'), list):
         raise ValueError('Choose a node type and enter a node list.')
     nodes = list(dict.fromkeys(str(n).strip().upper() for n in raw['nodes'] if isinstance(n, str) and n.strip()))
     name = str(raw.get('name') or '').strip()
     operator = str(raw.get('operator') or '').strip()
-    if not operator or not name or max(len(operator), len(name)) > 100:
+    if draft and not (name or operator or nodes):
+        raise ValueError('Enter a list name, operator or at least one node to save a draft.')
+    if (not draft and (not operator or not name)) or max(len(operator), len(name)) > 100:
         raise ValueError('Enter an operator and a list name (up to 100 characters each).')
-    if not nodes or len(nodes) > 10000 or any(len(n) > 200 or '\n' in n for n in nodes):
+    if (not draft and not nodes) or len(nodes) > 10000 or any(len(n) > 200 or '\n' in n for n in nodes):
         raise ValueError('Enter 1 to 10,000 unique nodes, up to 200 characters each.')
     return dict(name=name, operator=operator, source=raw['source'], nodes=nodes,
                 identified_only=bool(raw.get('identified_only')))

@@ -664,6 +664,9 @@
   let savedScoringRequests = 0;
   const calculatingSavedScorings = new Map();
   let selectionLoaded = false;
+  let nodeDraft = null;
+  let editingNodes = false;
+  let savingNodes = false;
   let selectionPersisted = false;
   let selectionDirty = false;
   let restoringSelection = false;
@@ -2287,9 +2290,10 @@
     if (warnings.length) setMessage(warnings.join(' '), 'warning');
   }
 
-  function persistCalculationSelection({keepalive = false, force = false} = {}) {
-    if (!selectionLoaded || restoringSelection) return Promise.resolve(null);
+  function persistCalculationSelection({keepalive = false, force = false, draft} = {}) {
+    if (!selectionLoaded || restoringSelection || (editingNodes && draft === undefined)) return Promise.resolve(null);
     const selection = calculationSelectionFromControls();
+    if (draft?.source) delete selection.area_summary.node_impact;
     const key = calculationSelectionKey(selection);
     if (!force && key === lastQueuedSelectionKey) return selectionSaveChain;
     lastQueuedSelectionKey = key;
@@ -2297,13 +2301,13 @@
     selectionSaveChain = selectionSaveChain.catch(() => null).then(async () => {
       const body = await requestJson(selectionUrl, {
         method: 'PUT',
-        body: JSON.stringify({selection, client_id: selectionClientId, client_revision: clientRevision}),
+        body: JSON.stringify({selection, node_draft: draft, client_id: selectionClientId, client_revision: clientRevision}),
         keepalive,
       });
       const savedSelection = body.selection || selection;
       const savedKey = calculationSelectionKey(savedSelection);
       if (lastQueuedSelectionKey === key) {
-        if (savedKey !== key) {
+        if (savedKey !== key && !editingNodes) {
           restoringSelection = true;
           applySavedCalculationSelection(savedSelection);
           restoringSelection = false;
@@ -2676,6 +2680,7 @@
     }
     try {
       const body = await requestJson(selectionUrl);
+      nodeDraft = body.node_draft || null;
       if (!body.selection || typeof body.selection !== 'object') throw new Error('The saved scoring selection is unavailable.');
       pinnedCdrs = body.selection.auto_cdrs === false;
       try {
@@ -2712,6 +2717,7 @@
   }
 
   function flushSelectionSaveOnPageHide() {
+    if (editingNodes) return;
     if (selectionSaveTimer !== null) window.clearTimeout(selectionSaveTimer);
     selectionSaveTimer = null;
     if (!selectionLoaded || restoringSelection || !selectionDirty) return;
@@ -13724,7 +13730,7 @@
       const input = {country_areas: countryAreasEnabled, trends: trendsEnabled, nns_breakdown: nnsEnabled,
         node_impact: comparisonEnabled, methodology_impact: impactEnabled, core_nodes: coreNodesEnabled}[partSwitch.dataset.scoringPartSwitch];
       // Snapshot the disabled step first so Cancel and Escape undo the switch.
-      if (input === comparisonEnabled && partSwitch.checked && nodeImpactIssue(nodeLibrary?.read())) {
+      if (input === comparisonEnabled && partSwitch.checked && (nodeDraft || nodeImpactIssue(nodeLibrary?.read()))) {
         openConfigBlock('comparison');
       }
       if (input) input.checked = partSwitch.checked;
@@ -15086,6 +15092,7 @@
         pill.title = `${CONFIG_BLOCKS[key].title}: ${text}${changed.has(key) ? ' (changed, not calculated yet)' : ''}`;
         pill.classList.toggle('is-changed', changed.has(key));
         pill.classList.toggle('is-off', off);
+        if (key === 'comparison') pill.querySelector('[data-node-draft]').hidden = !(off && nodeDraft);
       }
     }
     const pending = changed.size > 0;
@@ -15279,6 +15286,12 @@
   });
 
   // The fields of the open block that differ from the scoring shown, and whether the dialog changed anything.
+  function nodeDraftState(list) {
+    const issue = nodeImpactIssue(list);
+    const partial = Boolean(list.name || list.operator || list.nodes.length);
+    return {issue, partial, label: issue ? 'Save as draft' : 'Apply (calculate later)'};
+  }
+
   function markConfigDialog() {
     if (!configOpenBlock) return;
     const section = configSections.get(configOpenBlock);
@@ -15294,11 +15307,23 @@
       if (changed) differing += 1;
     }
     const edited = JSON.stringify(calculationPayload()) !== configBefore?.payload;
-    if (configApplyButton) configApplyButton.disabled = !edited;
-    const issue = comparisonEnabled?.checked ? nodeImpactIssue(nodeLibrary?.read()) : '';
+    const list = comparisonEnabled?.checked ? nodeLibrary?.read() : null;
+    const state = editingNodes && list ? nodeDraftState(list) : null;
+    const issue = comparisonEnabled?.checked ? nodeImpactIssue(list) : '';
+    if (configApplyButton) {
+      configApplyButton.querySelector('span').textContent = state?.label || 'Apply (calculate later)';
+      configApplyButton.disabled = state?.issue ? !state.partial : !edited;
+    }
+    if (editingNodes) {
+      for (const field of ['name', 'operator', 'nodes']) {
+        section.querySelector(`[data-nl="${field}"]`).setAttribute('aria-invalid', String(Boolean(list && !list[field].length)));
+      }
+    }
     if (configCalculateButton) configCalculateButton.disabled = Boolean(issue) || (!edited && !configChangedBlocks().size && Boolean(shownSavedScoringId()));
     if (configDialogHint) {
-      configDialogHint.textContent = issue ? issue + ' Complete step 8 or switch it off.' : differing
+      configDialogHint.classList.toggle('is-incomplete', Boolean(issue));
+      configDialogHint.textContent = issue ? issue + (state?.partial
+        ? ' Saving a private draft keeps this analysis off.' : ' Complete step 8 or switch it off.') : differing
         ? `${differing} value${differing === 1 ? '' : 's'} differ${differing === 1 ? 's' : ''} from the scoring shown (marked).`
         : (shownSavedScoringId() ? 'The values of the scoring shown.' : 'No scoring is shown: these values are used when you Calculate Scoring.');
     }
@@ -15317,6 +15342,16 @@
     calculateWhenReady = false;
     configOpenBlock = key;
     configBefore = {selection: calculationSelectionFromControls(), pinned: pinnedCdrs, payload: JSON.stringify(calculationPayload())};
+    editingNodes = key === 'comparison';
+    if (editingNodes) {
+      configBefore.list = nodeLibrary.read();
+      if (!comparisonEnabled.checked && nodeDraft) {
+        nodeLibrary.apply(nodeDraft);
+        comparisonEnabled.checked = true;
+        syncAreaSummary();
+        updateSelection();
+      }
+    }
     configPlaceholder = document.createComment('scoring-config-block');
     section.before(configPlaceholder);
     configDialogBody.replaceChildren(section);
@@ -15337,17 +15372,44 @@
   }
 
   // ``action``: cancel (the values before), apply (kept for later) or calculate (kept and calculated).
-  function closeConfigBlock(action) {
+  async function closeConfigBlock(action) {
     const key = configOpenBlock;
-    if (!key) return;
+    if (!key || savingNodes) return;
     const before = configBefore;
+    if (editingNodes && action !== 'cancel' && comparisonEnabled.checked) {
+      const list = nodeLibrary.read();
+      const {issue, partial} = nodeDraftState(list);
+      if (issue && (!partial || action === 'calculate')) return;
+      if (issue || nodeDraft) {
+        savingNodes = true;
+        configDialog.inert = true;
+        const saved = await persistCalculationSelection({force: true, draft: issue ? list : {}});
+        configDialog.inert = false;
+        savingNodes = false;
+        if (!saved?.accepted) {
+          configDialogHint.textContent = 'Could not save your node settings. Your changes are still here. Please try again.';
+          return;
+        }
+        nodeDraft = issue ? list : null;
+        if (issue) comparisonEnabled.checked = false;
+      }
+    }
+    editingNodes = false;
     configOpenBlock = null;
     configBefore = null;
     for (const field of configSections.get(key).querySelectorAll('.is-config-changed')) field.classList.remove('is-config-changed');
     configPlaceholder?.replaceWith(configSections.get(key));
     configPlaceholder = null;
     if (configDialog.open) configDialog.close();
-    if (action === 'cancel' && before && JSON.stringify(calculationPayload()) !== before.payload) {
+    if (key === 'comparison') {
+      if (action === 'cancel') {
+        comparisonEnabled.checked = Boolean(before.selection.area_summary?.node_impact);
+        nodeLibrary.apply(before.list);
+      }
+      syncAreaSummary();
+      updateSelection();
+      scheduleSelectionSave();
+    } else if (action === 'cancel' && before && JSON.stringify(calculationPayload()) !== before.payload) {
       pinnedCdrs = before.pinned;
       keepRestoredContextValues(before.selection?.context_filters);
       applySavedCalculationSelection(before.selection);
