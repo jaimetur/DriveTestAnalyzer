@@ -3541,7 +3541,7 @@ def _register_reporting_artifact(core: Any) -> None:
                                    *[f'Skipped: {warning}' for warning in result.warnings]]
                         artifacts.append({'module': 'bundle_report_template', 'title': favourite['name'], 'format': export_format,
                                           'file_name': destination.name, 'size': destination.stat().st_size, 'status': 'ready',
-                                          'details': details})
+                                          'details': details, 'omissions': result.omissions})
                     if with_preview:
                         progress(97, 'Preparing the preview')
                         target = folder / RUN_REPORT_FOLDER
