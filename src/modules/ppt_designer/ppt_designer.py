@@ -2043,6 +2043,7 @@ def install_design_routes(core):
                     show_empty_commentary(slide)
                 _remove_template_chart_placeholders(slide)
                 compact_titles = compact_grid_layout(layout_name)
+                page_colours = {}
                 for chart_number, ((index, entry), placement) in enumerate(zip(chart_entries, placements, strict=False), 1):
                     if not run_is_active():
                         return
@@ -2070,6 +2071,9 @@ def install_design_routes(core):
                         try:
                             # Its own copy, as the renderer may change it (the model stays as the browser has it).
                             payload = {**copy.deepcopy(auto_models[index]), 'style': chart_style}
+                            if snapshot.definition.slide_overrides.get('iteration'):
+                                from src.modules.ppt_designer.bundle_pages import distinguish_categories
+                                distinguish_categories(payload, entry, page_colours)
                             if compact_titles:
                                 payload = {**payload, 'hide_title': True}
                             hidden_items, shown_items = chart_legend_lists(legend_visibility, legend_keys.get(index))
@@ -8037,9 +8041,6 @@ def install_design_routes(core):
                 payload = catalog_chart_payload(
                     frame, entry, multivendor=snapshot.multivendor, prefiltered=True,
                 )
-                if snapshot.definition.slide_overrides.get('iteration'):
-                    from src.modules.ppt_designer.bundle_pages import distinguish_categories
-                    distinguish_categories(payload, entry)
                 # The format the Designer gave the chart (series colours, legend, labels, axes): the renderer applies
                 # it, in the viewer and in the PPT alike.
                 style = design_slides.row_format(entry).get('style')
@@ -8063,7 +8064,7 @@ def install_design_routes(core):
         """The key of the Canvas model of one chart entry (see canvas_models)."""
         entry_key = sha256(repr(entry).encode()).hexdigest()
         if snapshot.definition.slide_overrides.get('iteration'):
-            entry_key += '-iteration-v2'
+            entry_key += '-iteration-v3'
         if operator_mapping_key is None:
             task_repository = Repository(Path(snapshot.workspace), core.repository.global_db_path)
             operator_mapping_key = sha256(json.dumps(
@@ -9129,7 +9130,7 @@ def install_design_routes(core):
         snapshot, entry, _ = snapshot_chart(token, index, user, include_frame=False)
         entry_key = sha256(repr(entry).encode()).hexdigest()
         if snapshot.definition.slide_overrides.get('iteration'):
-            entry_key += '-iteration-v2'
+            entry_key += '-iteration-v3'
         task_repository = Repository(Path(snapshot.workspace), core.repository.global_db_path)
         operator_mapping_key = sha256(json.dumps(
             task_repository.chart_mapping_settings(), sort_keys=True,

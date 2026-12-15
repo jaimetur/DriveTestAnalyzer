@@ -1868,3 +1868,21 @@ def test_bundle_curves_sharing_a_colour_have_distinct_legend_keys():
                            SimpleNamespace(chart_type='CDF Line', columns_split='Operator × Gateway'))
     assert len({s['colour'] for s in series}) == 2
     assert [s['colour'] for s in series] == [i['colour'] for i in items]
+
+
+def test_bundle_curves_share_gateway_colours_across_modes_and_row_splits():
+    from types import SimpleNamespace
+    from src.modules.ppt_designer.bundle_pages import distinguish_categories
+    styles = {}
+    def draw(routes, mode):
+        curves = [dict(key=['A', route, mode], colour='#FF0000', legend_name=route) for route in routes]
+        items = [dict(label=route) for route in routes]
+        payload = dict(series=curves, legend=dict(items=items), dimensions=[['Operator'], ['Gateway'], ['NR Mode']])
+        distinguish_categories(payload, SimpleNamespace(chart_type='CDF Line', rows_split='Operator',
+                                                        columns_split='Gateway × NR Mode'), styles)
+        assert [c['colour'] for c in curves] == [i['colour'] for i in items]
+        return {c['legend_name']: c['colour'] for c in curves}
+
+    nsa = draw(['one', 'two', 'three'], 'NSA')
+    sa = draw(['three', 'one'], 'SA')
+    assert len(set(nsa.values())) == 3 and all(nsa[k] == v for k, v in sa.items())

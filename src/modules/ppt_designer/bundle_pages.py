@@ -212,30 +212,40 @@ def join(*conditions):
     return '; '.join(c for c in conditions if c)
 
 
-def distinguish_categories(payload, entry):
+def distinguish_categories(payload, entry, styles=None):
     if entry.chart_type != 'CDF Line':
         return
     curves = payload.get('series', [])
-    dimensions = entry.columns_split.split(' × ')
-    history = dimensions[-1] == 'Campaign' and 'NR Mode' not in dimensions
+    # CDF keys include both row and column dimensions, after hierarchy resolution.
+    dimensions = payload.get('dimensions') or [[name] for axis in (getattr(entry, 'rows_split', ''), entry.columns_split)
+                                              for name in axis.split(' × ') if name]
+    names = [tuple(level) if isinstance(level, list) else (level,) for level in dimensions]
+    labels = [level[0] if len(level) == 1 else '' for level in names]
+    history = bool(labels and labels[-1] == 'Campaign' and 'NR Mode' not in labels)
     campaigns = sorted({s['key'][-1] for s in curves if s.get('key')}, key=campaign_sort_key) if history else []
-    # Keep configured colours where they identify the series. Distinguish categories sharing a style.
     from colorsys import hls_to_rgb
-    styles = defaultdict(dict)
+    if styles is None:
+        styles = {}
     for curve in curves:
         key = curve.get('key') or []
         if campaigns and key:
             previous = key[-1] != campaigns[-1]
             curve.update(width=2 if previous else 5, dash=[10, 6] if previous else [])
-        category = tuple(value for field, value in zip(dimensions, key) if field not in ('Campaign', 'NR Mode'))
-        if not category:
+        category = tuple((names[i] if i < len(names) else (i,), value) for i, value in enumerate(key)
+                         if i >= len(labels) or labels[i] not in ('Campaign', 'NR Mode'))
+        if not category or not curve.get('colour'):
             continue
-        palette = styles[curve.get('colour')]
+        scope = tuple(field for field, _ in category)
+        palette = styles.setdefault(scope, {})
         if category not in palette:
-            index = len(palette)
-            rgb = hls_to_rgb((.58 + (index - 1) * .618034) % 1, .41, .72)
-            palette[category] = ('#%02X%02X%02X' % tuple(round(c * 255) for c in rgb)
-                                 if index else curve.get('colour'))
+            colour = curve['colour']
+            used = set(palette.values())
+            index = len(used)
+            while colour in used:
+                rgb = hls_to_rgb((.58 + (index - 1) * .618034) % 1, .41, .72)
+                colour = '#%02X%02X%02X' % tuple(round(c * 255) for c in rgb)
+                index += 1
+            palette[category] = colour
         curve['colour'] = palette[category]
     legend = payload.get('legend', {}).get('items', [])
     by_label = {curve.get('legend_name'): curve for curve in curves}
