@@ -667,7 +667,7 @@
       action('+ Add condition', () => { addCondition().focus(); }));
     advanced.ontoggle = () => { if (advanced.open) loadChoices(); };
     setup.append(settings, enabled, group(cities, only), modes, group(comments, summary));
-    const add = action('+ Add rule', () => editRule({}));
+    const add = action('+ Add rule', () => insert({}));
     const toolbar = group(heading, add);
     toolbar.classList.add('bp-toolbar');
     const overview = node('div', null, 'bp-overview');
@@ -675,33 +675,48 @@
     const policies = [['all','Selected campaigns'], ['latest','Latest campaign'],
       ['compare','Latest vs previous'], ['both','Latest, then comparison']];
     const records = [...(plan.rules || [])];
-    const render = () => {
+    const editor = node('div', null, 'bp-editor');
+    const rail = node('div', null, 'bp-rail');
+    const countLabel = node('strong');
+    const undo = action('Undo removal', () => {
+      records.splice(removed.index, 0, removed.rule);
+      undo.hidden = true;
+      render(removed.index);
+      changed();
+    });
+    let removed;
+    undo.hidden = true;
+    rail.append(countLabel, rules, undo);
+    function insert(rule) {
+      records.push({label: '', fields: [], slides: [], charts: [], campaigns: 'all', grid: false,
+        size: 1, requires: '', ...rule});
+      render(records.length - 1);
+      editor.querySelector('input').focus({preventScroll:true});
+      changed();
+    }
+    function render(active = 0) {
       rules.replaceChildren();
+      countLabel.textContent = 'Page rules  ·  ' + records.length;
       records.forEach((rule, index) => {
-        const row = action('', () => editRule(rule, index));
+        const row = action('', () => selectRule(index));
         row.className = 'bp-row';
-        const text = node('span');
-        const fields = rule.fields || [];
-        const grouping = fields.length ? 'By ' + fields.map(name => name.replaceAll('_', ' ')).join(' → ') : 'All results';
-        text.append(node('strong', rule.label || 'Untitled rule'), node('small',
-          grouping + ' · ' + (policies.find(([key]) => key === rule.campaigns) || policies[0])[1]));
-        const n = rule.slides?.length;
-        row.append(node('span', String(index + 1).padStart(2, '0')), text,
-          node('span', n ? n + (n === 1 ? ' source slide' : ' source slides') : 'All visible slides'), node('span', 'Edit'));
+        row.append(node('span', String(index + 1).padStart(2, '0')), node('strong', rule.label || 'New rule'));
         rules.append(row);
       });
-      if (!records.length) rules.append(node('p', 'Add a rule to choose slides and decide how to group them.'));
-    };
-    function editRule(rule, index = -1) {
-      const dialog = node('dialog', null, 'bp-dialog');
-      dialog.setAttribute('aria-label', 'Page rule');
-      const heading = node('h3', rule.label || 'New page rule');
-      const close = action('Cancel', () => dialog.close());
-      const top = group(heading, close);
-      top.classList.add('bp-toolbar');
+      if (records.length) selectRule(active);
+      else editor.replaceChildren(node('p', 'Choose + Add rule to select slides and group results.'));
+    }
+    function selectRule(index) {
+      const rule = records[index];
+      const row = rules.children[index];
+      for (const item of rules.children) item.setAttribute('aria-pressed', String(item === row));
+      if (row.offsetTop < rules.scrollTop || row.offsetTop + row.offsetHeight > rules.scrollTop + rules.clientHeight)
+        rules.scrollTop = row.offsetTop;
+      if (row.offsetLeft < rules.scrollLeft || row.offsetLeft + row.offsetWidth > rules.scrollLeft + rules.clientWidth)
+        rules.scrollLeft = row.offsetLeft;
       const label = textField('Rule name', rule.label, 'New rule');
-      const campaigns = selectField('Which campaigns should appear?', policies, rule.campaigns || 'all');
-      const grid = check('Fit groups together in a grid', rule.grid);
+      const campaigns = selectField('Campaigns', policies, rule.campaigns || 'all');
+      const grid = check('Compact grid', rule.grid);
       const charts = textField('Chart positions', (rule.charts || []).join(', '), 'All charts');
       const requires = textField('Required field', rule.requires, 'Optional');
       requires.input.setAttribute('list', catalogue.id);
@@ -718,17 +733,20 @@
       const list = node('div', null, 'bp-list');
       const selected = check('Selected only', slides.size > 0);
       const status = node('span');
-      const explain = node('p', null, 'bp-explain');
+      const sync = () => {
+        Object.assign(rule, {label: label.input.value, slides: [...slides], fields: [...fields],
+          grid: grid.box.checked, charts: charts.input.value.split(',').map(v => v.trim()).filter(Boolean),
+          size: Math.max(1, Math.min(100, Math.trunc(Number(size.input.value)) || 1)),
+          campaigns: campaigns.input.value, requires: requires.input.value});
+        row.lastElementChild.textContent = rule.label || 'New rule';
+        changed();
+      };
       const update = () => {
-        const order = [...fields];
         size.hidden = !fields.size;
-        explain.textContent = fields.size
-          ? 'Group by ' + order.join(' → ') + '. Show up to ' + size.input.value + ' ' + order.at(-1) + ' values per page.'
-          : 'Keep all results together. Add a field to split them into groups.';
         status.textContent = slides.size ? slides.size + (slides.size === 1 ? ' slide selected' : ' slides selected') : 'All visible slides included';
         size.input.disabled = !fields.size;
         chips.replaceChildren(...[...fields].map(name => action(name + ' ×', () => {
-          fields.delete(name); update();
+          fields.delete(name); update(); sync();
         })));
       };
       const addField = () => {
@@ -736,7 +754,7 @@
         if (!name) return;
         fields.add(name);
         repeat.input.value = '';
-        update();
+        update(); sync();
       };
       repeat.input.onkeydown = event => {
         if (event.key === 'Enter') { event.preventDefault(); addField(); }
@@ -763,14 +781,16 @@
           const item = check(name, slides.has(id));
           item.box.onchange = () => {
             if (item.box.checked) slides.add(id); else slides.delete(id);
-            update();
-            if (selected.box.checked) draw();
+            update(); sync();
+            if (!slides.size) selected.box.checked = false;
+            draw();
           };
           list.append(item);
         }
         if (!list.childElementCount) list.append(node('span', 'No matching slides'));
       };
       async function populate() {
+        if (!box.isConnected || !editor.contains(list)) return;
         list.textContent = 'Loading slides…';
         choices = await loadChoices();
         draw();
@@ -783,65 +803,39 @@
       const extra = node('details');
       extra.append(node('summary', 'Advanced options'), group(requires, charts));
       const layout = node('div', null, 'bp-config');
-      layout.append(campaigns, group(repeat, size), chips, explain, grid, extra);
-      const review = node('div', null, 'bp-config');
-      const result = node('p', null, 'bp-explain');
-      review.append(label, result);
-      const remove = action('Remove rule', () => {
-        if (!confirm('Remove this rule from the report?')) return;
+      const repeatBox = node('div', null, 'bp-repeat');
+      repeatBox.append(repeat, chips);
+      layout.append(group(label, campaigns), group(repeatBox, size));
+      const remove = action('Remove', () => {
+        removed = {rule, index};
+        undo.hidden = false;
         records.splice(index, 1);
-        dialog.close();
-        render(); changed();
+        render(Math.max(0, Math.min(index, records.length - 1)));
+        changed();
       });
-      remove.hidden = index < 0;
       remove.classList.add('bp-remove');
-      review.append(remove);
-      const pages = [picker, layout, review];
-      const nav = node('div', null, 'bp-nav');
-      const back = action('Back', () => go(step - 1));
-      const next = action('Next', () => {
-        if (step < 2) { go(step + 1); return; }
-        const value = {label:label.input.value.trim() || 'Page group', slides:[...slides], fields:[...fields],
-          grid:grid.box.checked, charts:charts.input.value.split(',').map(v => v.trim()).filter(Boolean),
-          size:Number(size.input.value), campaigns:campaigns.input.value, requires:requires.input.value};
-        if (index < 0) records.push(value); else records[index] = value;
-        dialog.close();
-        render(); changed();
-      });
-      const bottom = group(back, next);
-      bottom.classList.add('bp-toolbar');
-      let step;
-      function go(position) {
-        if (step === 1 && position === 2 && fields.size && !size.input.reportValidity()) return;
-        step = position;
-        pages.forEach((page, i) => { page.hidden = i !== step; });
-        [...nav.children].forEach((tab, i) => tab.setAttribute('aria-current', i === step ? 'step' : 'false'));
-        back.disabled = !step;
-        next.textContent = step === 2 ? 'Apply rule' : 'Next →';
-        result.textContent = status.textContent + ' · ' + campaigns.input.selectedOptions[0].textContent +
-          ' · ' + (fields.size ? explain.textContent : 'All results together') + (grid.box.checked ? ' · Grid layout' : '');
-        pages[step].querySelector('input,select')?.focus();
-      }
-      ['1  Slides', '2  Grouping', '3  Review'].forEach((name, i) => nav.append(action(name, () => go(i))));
-      size.input.oninput = update;
-      dialog.append(top, nav, ...pages, bottom);
-      dialog.onkeydown = event => {
-        if (event.key === 'Enter' && event.target.tagName === 'INPUT') event.preventDefault();
-      };
-      dialog.onclose = () => dialog.remove();
-      dialog.onchange = event => event.stopPropagation();
-      dialog.oninput = event => event.stopPropagation();
-      box.append(dialog);
+      const duplicate = action('Duplicate', () => insert({...rule, label: (rule.label || 'Rule') + ' copy'}));
+      const footer = node('div', null, 'bp-footer');
+      footer.append(grid, duplicate, remove);
+      for (const field of [label, campaigns, charts, requires, size]) field.input.oninput = sync;
+      size.input.onchange = () => { sync(); size.input.value = rule.size; };
+      grid.box.onchange = sync;
+      editor.replaceChildren(layout, picker, footer, extra);
+      editor.reload = populate;
       update();
-      dialog.showModal();
-      go(0);
-      populate();
+      queueMicrotask(populate);
     }
     const start = action('Customise pages', () => {
       enabled.box.checked = true; refresh(); changed();
-      if (!records.length) editRule({});
+      if (!records.length) insert({});
     });
-    panel.append(rules);
+    panel.append(rail, editor);
+    queueMicrotask(() => {
+      const section = box.closest('.brt-section');
+      section?.addEventListener('change', event => {
+        if (event.target.closest('.brt-item') && records.length) editor.reload();
+      });
+    });
     box.append(overview, start, panel, catalogue);
     const refresh = () => {
       const custom = enabled.box.checked;
@@ -1206,7 +1200,7 @@
           const section = $('brt-sections').querySelector('.brt-section-designs');
           section.querySelector('.brt-collapse[aria-expanded="false"]')?.click();
           const options = section.querySelector('.brt-section-options');
-          options.querySelector('.bp-setup summary')?.focus({preventScroll:true});
+          options.querySelector('.bp-row, .bp-setup summary')?.focus({preventScroll:true});
           options.scrollIntoView({block:'start'});
         });
         actions.append(rules);
