@@ -9980,10 +9980,16 @@ function addColourHexFields(root = document) {
 }
 addColourHexFields();
 
-// Main module tabs: when they almost fit on one row, a slightly smaller title
-// keeps them on it; when even the most compact size wraps, they return to the
+// Main module tabs: they show their full names while they fit on one row
+// (with a slightly smaller title when they almost fit); only when even the
+// most compact size wraps do they switch to their short names, again with the
+// smaller sizes if needed. When nothing fits, they keep the short names at the
 // default size and wrap onto a second row.
-const MODULE_TAB_COMPACT_LEVELS = ['is-compact-1', 'is-compact-2'];
+const MODULE_TAB_FIT_CLASSES = ['is-compact-1', 'is-compact-2', 'is-short-names'];
+const MODULE_TAB_FIT_LEVELS = [
+  [], ['is-compact-1'], ['is-compact-2'],
+  ['is-short-names'], ['is-short-names', 'is-compact-1'], ['is-short-names', 'is-compact-2'],
+];
 function fitModuleTabs() {
   const row = document.querySelector('.module-tabs-primary');
   if (!row) return;
@@ -9991,14 +9997,13 @@ function fitModuleTabs() {
     const tabs = Array.from(row.children).filter((item) => item.matches('.module-tab') && item.offsetParent);
     return !tabs.length || tabs.every((tab) => Math.abs(tab.offsetTop - tabs[0].offsetTop) < 4);
   };
-  row.classList.remove(...MODULE_TAB_COMPACT_LEVELS);
-  if (onOneRow()) return;
-  for (const level of MODULE_TAB_COMPACT_LEVELS) {
-    row.classList.remove(...MODULE_TAB_COMPACT_LEVELS);
-    row.classList.add(level);
+  for (const level of MODULE_TAB_FIT_LEVELS) {
+    row.classList.remove(...MODULE_TAB_FIT_CLASSES);
+    if (level.length) row.classList.add(...level);
     if (onOneRow()) return;
   }
-  row.classList.remove(...MODULE_TAB_COMPACT_LEVELS);
+  row.classList.remove(...MODULE_TAB_FIT_CLASSES);
+  row.classList.add('is-short-names');
 }
 (() => {
   const container = document.querySelector('.module-tabs');
