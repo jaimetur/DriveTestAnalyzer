@@ -5833,8 +5833,6 @@ def _materialized_columns(connection: Any, base: str, params: list[Any], reading
 
 # The values of many filters are worked out at once in PostgreSQL, in this many groups, each with a connection of its own.
 VALUE_GROUPS = 4
-# The connections of the pool always left to the other requests.
-VALUE_SPARE_CONNECTIONS = 16
 _value_workers: ThreadPoolExecutor | None = None
 _value_workers_guard = Lock()
 
@@ -5849,7 +5847,8 @@ def _value_executor() -> ThreadPoolExecutor:
 
 def _groups_at_once(task_repository: Any) -> int:
     """In how many groups the filters are answered: one in SQLite, or when the pool has few connections left."""
-    spare = workspace_store.in_postgresql(task_repository.db_path) and app_database.free_connections() >= VALUE_SPARE_CONNECTIONS + VALUE_GROUPS
+    # (Half of the pool is always left to the other requests.)
+    spare = workspace_store.in_postgresql(task_repository.db_path) and app_database.free_connections() >= app_database.POOL_MAX_SIZE // 2 + VALUE_GROUPS
     return VALUE_GROUPS if spare else 1
 
 

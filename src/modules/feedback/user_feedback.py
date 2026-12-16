@@ -1,0 +1,265 @@
+"""What the users think of the tool: asked from time to time in a short dialog, and seen in Super Admin → User Feedback.
+
+**When a user is asked:** every so many days or sign-ins (``settings``), whichever comes first, or when a super-admin asks
+for it (``request``), whatever the automatic settings say. Sending the feedback, or being shown a request of a super-admin,
+starts both counts again; *Remind me later* leaves the question for some days later.
+
+Each answer keeps the user, the date, the version of the tool, the workspace open and whether it was asked automatically
+or by a super-admin. It is an opinion about this server: it goes with the backups of the database of the application and
+deliberately not with exports or transfers to another server."""
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta, timezone
+from typing import Any, Iterable
+
+# The areas, in their order, with what each one asks about.
+AREAS: dict[str, tuple[str, str]] = {
+    'response_times': ('Response times', 'How fast pages open and filter'),
+    'features': ('Features', 'It does what you need'),
+    'reports': ('Reports & exports', 'PPT, Word and Excel results'),
+    'ease_of_use': ('Ease of use', 'Simple to learn and to use'),
+    'documentation': ('Documentation', 'Help and guides'),
+    'videos': ('Videos & presentations', 'Demos of each module'),
+    'support': ('Tickets & support', 'Answers to what you report'),
+}
+# A score of this or less asks what to improve.
+LOW_SCORE = 2
+DEFAULTS = {'enabled': False, 'days': 30, 'sign_ins': 60}
+LATER_DAYS = 3
+MAX_TEXT = 2000
+# Accounts shared by visitors, never asked.
+SHARED_ACCOUNTS = frozenset({'demo'})
+SETTINGS_KEY = 'user_feedback_settings'
+AUTOMATIC, REQUESTED = 'automatic', 'requested'
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS user_feedback (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    app_version TEXT NOT NULL DEFAULT '',
+    workspace TEXT NOT NULL DEFAULT '',
+    role TEXT NOT NULL DEFAULT '',
+    origin TEXT NOT NULL DEFAULT 'automatic',
+    request_id INTEGER NOT NULL DEFAULT 0,
+    scores_json TEXT NOT NULL DEFAULT '{}',
+    reasons_json TEXT NOT NULL DEFAULT '{}',
+    comment TEXT NOT NULL DEFAULT '',
+    handled_by TEXT NOT NULL DEFAULT '',
+    handled_at TEXT NOT NULL DEFAULT '',
+    ticket_id INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_user_feedback_created ON user_feedback(created_at);
+CREATE TABLE IF NOT EXISTS user_feedback_turns (
+    username TEXT PRIMARY KEY,
+    since TEXT NOT NULL,
+    sign_ins INTEGER NOT NULL DEFAULT 0,
+    later_until TEXT NOT NULL DEFAULT '',
+    request_id INTEGER NOT NULL DEFAULT 0,
+    asked_at TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS user_feedback_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    audience TEXT NOT NULL DEFAULT '',
+    users_json TEXT NOT NULL DEFAULT '[]'
+);
+"""
+TABLE_TITLES = {'user_feedback': 'User Feedback', 'user_feedback_turns': 'User Feedback Turns',
+                'user_feedback_requests': 'User Feedback Requests'}
+
+
+def _now(moment: datetime | None = None) -> str:
+    return (moment or datetime.now(timezone.utc)).isoformat(timespec='seconds')
+
+
+def _ensure(conn: Any) -> None:
+    conn.executescript(SCHEMA_SQL)
+
+
+def settings(repository: Any) -> dict[str, Any]:
+    try:
+        saved = json.loads(repository.get_application_state(SETTINGS_KEY) or '{}')
+    except ValueError:
+        saved = {}
+    return {**DEFAULTS, **{key: saved[key] for key in (*DEFAULTS, 'enabled_at') if key in saved}}
+
+
+def save_settings(repository: Any, *, enabled: bool, days: int, sign_ins: int, moment: datetime | None = None) -> dict[str, list[Any]]:
+    """Change the automatic question; what changed. Turned on, everybody starts counting then: nobody is asked at once."""
+    if not 1 <= int(days) <= 365 or not 1 <= int(sign_ins) <= 1000:
+        raise ValueError('Ask every 1 to 365 days or 1 to 1000 sign-ins.')
+    before = settings(repository)
+    after = {'enabled': bool(enabled), 'days': int(days), 'sign_ins': int(sign_ins),
+             'enabled_at': _now(moment) if enabled and not before['enabled'] else before.get('enabled_at', '')}
+    repository.set_application_state(SETTINGS_KEY, json.dumps(after))
+    if enabled and not before['enabled']:
+        with repository.global_connection() as conn:
+            _ensure(conn)
+            conn.execute('UPDATE user_feedback_turns SET since = ?, sign_ins = 0 WHERE request_id = 0', (after['enabled_at'],))
+    return {key: [before[key], after[key]] for key in DEFAULTS if before[key] != after[key]}
+
+
+def _turn(conn: Any, username: str, moment: datetime | None = None) -> dict[str, Any]:
+    """Where a user is in its turn, begun now the first time it is seen."""
+    key = username.casefold()
+    conn.execute('INSERT INTO user_feedback_turns (username, since) VALUES (?, ?) ON CONFLICT(username) DO NOTHING', (key, _now(moment)))
+    row = conn.execute('SELECT * FROM user_feedback_turns WHERE username = ?', (key,)).fetchone()
+    return {name: row[name] for name in ('username', 'since', 'sign_ins', 'later_until', 'request_id', 'asked_at')}
+
+
+def signed_in(repository: Any, username: str) -> None:
+    with repository.global_connection() as conn:
+        _ensure(conn)
+        _turn(conn, username)
+        conn.execute('UPDATE user_feedback_turns SET sign_ins = sign_ins + 1 WHERE username = ?', (username.casefold(),))
+
+
+def due(repository: Any, username: str, moment: datetime | None = None) -> str:
+    """Whether a user is asked now: ``requested`` by a super-admin, ``automatic``, or '' for not yet."""
+    now = moment or datetime.now(timezone.utc)
+    config = settings(repository)
+    with repository.global_connection() as conn:
+        _ensure(conn)
+        turn = _turn(conn, username, now)
+    if turn['later_until'] and turn['later_until'] > _now(now):
+        return ''
+    if int(turn['request_id'] or 0):
+        return REQUESTED
+    if not config['enabled']:
+        return ''
+    since = datetime.fromisoformat(turn['since'])
+    return AUTOMATIC if now - since >= timedelta(days=config['days']) or int(turn['sign_ins']) >= config['sign_ins'] else ''
+
+
+def shown(repository: Any, username: str, moment: datetime | None = None) -> None:
+    """The question was shown. That of a super-admin starts both counts again, as the user has received it."""
+    with repository.global_connection() as conn:
+        _ensure(conn)
+        turn = _turn(conn, username, moment)
+        if int(turn['request_id'] or 0) and turn['asked_at'] == '':
+            conn.execute('UPDATE user_feedback_turns SET since = ?, sign_ins = 0, asked_at = ? WHERE username = ?',
+                         (_now(moment), _now(moment), username.casefold()))
+
+
+def later(repository: Any, username: str, moment: datetime | None = None) -> str:
+    """Leave the question for LATER_DAYS later; until when."""
+    until = _now((moment or datetime.now(timezone.utc)) + timedelta(days=LATER_DAYS))
+    with repository.global_connection() as conn:
+        _ensure(conn)
+        _turn(conn, username, moment)
+        conn.execute('UPDATE user_feedback_turns SET later_until = ? WHERE username = ?', (until, username.casefold()))
+    return until
+
+
+def _text(value: Any) -> str:
+    return str(value or '').strip()[:MAX_TEXT]
+
+
+def send(repository: Any, username: str, *, scores: dict[str, Any], reasons: dict[str, Any], comment: str, app_version: str,
+         workspace: str = '', role: str = '', moment: datetime | None = None) -> dict[str, Any]:
+    """Keep the feedback of a user and start both its counts again."""
+    kept = {}
+    for area in AREAS:
+        if scores.get(area) in (None, ''):
+            continue
+        if not str(scores[area]).isdigit() or not 1 <= int(scores[area]) <= 5:
+            raise ValueError('A score goes from 1 to 5.')
+        kept[area] = int(scores[area])
+    why = {area: _text(reasons.get(area)) for area, score in kept.items() if score <= LOW_SCORE and _text(reasons.get(area))}
+    comment = _text(comment)
+    if not kept and not comment:
+        raise ValueError('Give at least one score, or write a comment.')
+    now = _now(moment)
+    with repository.global_connection() as conn:
+        _ensure(conn)
+        turn = _turn(conn, username, moment)
+        request_id = int(turn['request_id'] or 0)
+        origin = REQUESTED if request_id else AUTOMATIC
+        cursor = conn.execute(
+            'INSERT INTO user_feedback (username, created_at, app_version, workspace, role, origin, request_id, scores_json, reasons_json, comment) '
+            'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id',
+            (username, now, app_version, workspace, role, origin, request_id, json.dumps(kept), json.dumps(why, ensure_ascii=False), comment))
+        feedback_id = int(cursor.fetchone()[0])
+        conn.execute("UPDATE user_feedback_turns SET since = ?, sign_ins = 0, later_until = '', request_id = 0, asked_at = '' WHERE username = ?",
+                     (now, username.casefold()))
+    return {'id': feedback_id, 'origin': origin, 'scores': kept, 'reasons': why, 'comment': comment}
+
+
+def request(repository: Any, usernames: Iterable[str], by: str, audience: str, moment: datetime | None = None) -> dict[str, Any]:
+    """Ask some users for their feedback now: each is asked the next time it opens a page, also one that left it for later."""
+    names = list(dict.fromkeys(str(name) for name in usernames if str(name).strip()))
+    if not names:
+        raise ValueError('Choose at least one user.')
+    with repository.global_connection() as conn:
+        _ensure(conn)
+        request_id = int(conn.execute(
+            'INSERT INTO user_feedback_requests (created_by, created_at, audience, users_json) VALUES (?, ?, ?, ?) RETURNING id',
+            (by, _now(moment), audience, json.dumps(names))).fetchone()[0])
+        for name in names:
+            _turn(conn, name, moment)
+            conn.execute("UPDATE user_feedback_turns SET request_id = ?, later_until = '', asked_at = '' WHERE username = ?", (request_id, name.casefold()))
+    return {'id': request_id, 'users': names}
+
+
+def _row(row: Any) -> dict[str, Any]:
+    found = {key: row[key] for key in row.keys() if key not in ('scores_json', 'reasons_json', 'rowid')}
+    scores = json.loads(row['scores_json'] or '{}')
+    return {**found, 'scores': scores, 'reasons': json.loads(row['reasons_json'] or '{}'),
+            'average': round(sum(scores.values()) / len(scores), 2) if scores else None}
+
+
+def answers(repository: Any, days: int = 0, moment: datetime | None = None) -> list[dict[str, Any]]:
+    """The feedback received, the latest first (that of the last ``days``, every one with 0)."""
+    with repository.global_connection() as conn:
+        _ensure(conn)
+        rows = conn.execute('SELECT * FROM user_feedback ORDER BY id DESC').fetchall()
+    since = _now((moment or datetime.now(timezone.utc)) - timedelta(days=days)) if days else ''
+    return [_row(row) for row in rows if str(row['created_at']) >= since]
+
+
+def get(repository: Any, feedback_id: int) -> dict[str, Any] | None:
+    with repository.global_connection() as conn:
+        _ensure(conn)
+        row = conn.execute('SELECT * FROM user_feedback WHERE id = ?', (int(feedback_id),)).fetchone()
+    return _row(row) if row is not None else None
+
+
+def handle(repository: Any, feedback_id: int, by: str, handled: bool = True, ticket_id: int | None = None) -> dict[str, Any]:
+    """Mark a feedback as handled (or not), with the ticket opened from it."""
+    if get(repository, feedback_id) is None:
+        raise LookupError('The feedback no longer exists.')
+    with repository.global_connection() as conn:
+        conn.execute('UPDATE user_feedback SET handled_by = ?, handled_at = ? WHERE id = ?',
+                     (by if handled else '', _now() if handled else '', int(feedback_id)))
+        if ticket_id is not None:
+            conn.execute('UPDATE user_feedback SET ticket_id = ? WHERE id = ?', (int(ticket_id), int(feedback_id)))
+    return get(repository, feedback_id) or {}
+
+
+def waiting(repository: Any) -> dict[str, dict[str, Any]]:
+    """The users asked by a super-admin who have not answered yet, by lower-case username."""
+    with repository.global_connection() as conn:
+        _ensure(conn)
+        rows = conn.execute('SELECT username, later_until, asked_at FROM user_feedback_turns WHERE request_id <> 0').fetchall()
+    return {str(row['username']): {'shown': bool(row['asked_at']), 'later': bool(row['later_until'])} for row in rows}
+
+
+def requests(repository: Any, limit: int = 20) -> list[dict[str, Any]]:
+    """The last requests, with how many users each asked and how many answered it."""
+    with repository.global_connection() as conn:
+        _ensure(conn)
+        rows = conn.execute('SELECT * FROM user_feedback_requests ORDER BY id DESC LIMIT ?', (int(limit),)).fetchall()
+        answered = {int(row[0]): int(row[1]) for row in conn.execute(
+            'SELECT request_id, COUNT(*) FROM user_feedback WHERE request_id <> 0 GROUP BY request_id').fetchall()}
+    return [{'id': int(row['id']), 'created_by': row['created_by'], 'created_at': row['created_at'], 'audience': row['audience'],
+             'asked': len(json.loads(row['users_json'] or '[]')), 'answered': answered.get(int(row['id']), 0)} for row in rows]
+
+
+def rename_user(repository: Any, old: str, new: str) -> None:
+    with repository.global_connection() as conn:
+        _ensure(conn)
+        conn.execute('UPDATE user_feedback SET username = ? WHERE username = ? COLLATE NOCASE', (new, old))
+        conn.execute('DELETE FROM user_feedback_turns WHERE username = ?', (new.casefold(),))
+        conn.execute('UPDATE user_feedback_turns SET username = ? WHERE username = ?', (new.casefold(), old.casefold()))

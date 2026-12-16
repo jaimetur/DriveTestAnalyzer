@@ -16527,10 +16527,11 @@ def render_admin_template(
     from src.modules.integration.tool_access import TABLE_TITLES as TOOL_ACCESS_TABLE_TITLES
     from src.modules.core.alarms import TABLE_TITLES as ALARM_TABLE_TITLES
     from src.modules.nodes.registry import TABLE_TITLES as NODE_TABLE_TITLES
+    from src.modules.feedback.user_feedback import TABLE_TITLES as FEEDBACK_TABLE_TITLES
     from src.modules.core.workspace_context import TABLE_TITLES as OPEN_WORKSPACE_TABLE_TITLES
 
     friendly_tables = {
-        **NODE_TABLE_TITLES,
+        **NODE_TABLE_TITLES, **FEEDBACK_TABLE_TITLES,
         WORKSPACE_REGISTRY_TABLE: 'Workspace Registry',
         'application_state': 'Application State',
         'autocalculated_fields': 'Auto-calculated Fields',
@@ -17874,6 +17875,7 @@ def login(
         remember_server_address(request)
     try:
         repository.record_user_login(record.username)
+        count_feedback_sign_in(record.username)
     except sqlite3.Error:
         pass
     repository.try_add_log(record.username, 'login', json.dumps({
@@ -22540,6 +22542,14 @@ DEFAULT_USER_TAG = 'default user'
 # The user of the work that no signed-in user does (App Events record it as `system`), shown as System and tagged.
 SYSTEM_USER_NAME = 'System'
 SYSTEM_USER_TAG = 'application'
+
+
+def count_feedback_sign_in(username: str) -> None:
+    """A sign-in more towards the next time the user is asked for its feedback; it never stops a sign-in."""
+    try:
+        user_feedback.signed_in(repository, username)
+    except Exception:  # noqa: BLE001 - counted the next time
+        logger.exception('The sign-in of %s could not be counted for its feedback.', username)
 
 
 def user_choices(usernames: Iterable[str] | None = None) -> list[dict[str, Any]]:
@@ -34392,6 +34402,7 @@ def update_user_account(
         if str(target_user['username']) != normalized_username:
             # The tools of the user and its requests follow its new name (ticket #247).
             tool_access.rename_user(repository, str(target_user['username']), normalized_username)
+            user_feedback.rename_user(repository, str(target_user['username']), normalized_username)
         if target_user['active'] and not will_be_active:
             integration_signed_out(request, str(target_user['username']), 'deactivated')
         if password.strip():
@@ -35887,6 +35898,8 @@ from src.modules.integration import tool_access, tool_access_routes
 tool_access_routes.install(sys.modules[__name__])
 from src.modules.nodes import routes as node_routes  # noqa: E402 - its routes need the application above
 node_routes.install(sys.modules[__name__])
+from src.modules.feedback import routes as feedback_routes, user_feedback  # noqa: E402 - the same
+feedback_routes.install(sys.modules[__name__])
 
 # The Scoring History keeps the KPI components of every CDR, indexed when the server is idle.
 from src.modules.scoring.scoring_history import install_scoring_history

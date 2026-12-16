@@ -17,6 +17,7 @@ The UI uses a shared header, module tabs, panels, dialogs and tables. Read [Prod
 | Pick values and operators quickly (`VF*`, `NOT Lebara`) | [Searchable selectors](#searchable-selectors) · [Operator patterns](#operator-patterns) |
 | Build a filter | [Filter Builder](#filter-builder) |
 | Sort, filter and copy tables | [Tables](#tables) |
+| Give your feedback about the tool | [Your feedback about the tool](#your-feedback-about-the-tool) |
 | Follow the tasks running in the background | [Status bar and background tasks](#status-bar-and-background-tasks) |
 | Save a chart or table as an image | [Images of charts and tables](#images-of-charts-and-tables) |
 | Use the tool on a laptop or a phone | [Laptop screens](#laptop-screens) · [Small screens](#small-screens) |
@@ -163,6 +164,17 @@ The shared Filter Builder of Chart Builder and the Report Template Chart Preview
 Long operations use progress dialogs, for example while preparing an export, sending or receiving a server transfer, processing an import, loading a Chart Data Preview or a filtered dataset. Server-transfer dialogs can be hidden while the transfer goes on (see [Transfer to other server](administrator-config.md#transfer-to-other-server)).
 
 A super-admin is told on any page, in the same style as an incoming transfer, of the access requests waiting for activation and of new tickets (see [Access Requests](super-admin.md#access-requests)). That dialog waits for any other dialog or running operation of the page to close first, and a dialog that opens while it is shown goes over it.
+
+## Your feedback about the tool
+
+From time to time, or when a super-admin asks for it, a short dialog asks how DT Analyzer works for you. It waits until no other dialog is open and nothing is being typed.
+
+- **Scores:** 1 (poor) to 5 (excellent) for response times, features, reports & exports, ease of use, documentation, videos & presentations and tickets & support. Skip what you do not use.
+- **What would you improve?** appears under an area scored 1 or 2.
+- **Anything else?** is a free comment, optional.
+- **Send feedback** sends it with your name, the date and the version, so the team can come back to you. **Remind me later** (or Escape) asks again after 3 days.
+
+Super-admins see the answers in [User Feedback](super-admin.md#user-feedback).
 
 ## Status bar and background tasks
 

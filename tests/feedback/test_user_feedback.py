@@ -1,0 +1,120 @@
+"""The feedback of the users: when each is asked, what is kept and what a super-admin sees and asks for."""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+import src.DriveTestAnalyzer as core
+from src.modules.feedback import user_feedback as feedback
+from src.modules.integration import tool_access
+
+START = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
+
+
+def after(days: float) -> datetime:
+    return START + timedelta(days=days)
+
+
+def login(client, username: str, password: str) -> None:
+    client.cookies.clear()
+    assert client.post('/login', data={'username': username, 'password': password}, follow_redirects=False).status_code == 303
+
+
+def send(username: str, moment: datetime | None = None, **scores: int) -> dict:
+    return feedback.send(core.repository, username, scores=scores or {'features': 4}, reasons={}, comment='', app_version='0.12.11', moment=moment)
+
+
+def test_a_user_is_asked_every_so_many_days_or_sign_ins_and_answering_starts_both_again(client):
+    repository = core.repository
+    assert feedback.due(repository, 'EUSER01', after(90)) == ''  # Off until a super-admin turns it on.
+    feedback.save_settings(repository, enabled=True, days=30, sign_ins=3, moment=START)
+    assert feedback.due(repository, 'EUSER02', START) == ''
+    assert feedback.due(repository, 'EUSER02', after(29.9)) == ''
+    assert feedback.due(repository, 'EUSER02', after(30)) == 'automatic'
+    send('EUSER02', after(30))
+    assert feedback.due(repository, 'EUSER02', after(59)) == '' and feedback.due(repository, 'EUSER02', after(60)) == 'automatic'
+    send('EUSER02', after(60))
+    for _ in range(3):
+        assert feedback.due(repository, 'EUSER02', after(61)) == ''
+        feedback.signed_in(repository, 'euser02')
+    assert feedback.due(repository, 'EUSER02', after(61)) == 'automatic'
+    send('EUSER02', after(61))
+    assert feedback.due(repository, 'EUSER02', after(62)) == ''
+
+
+def test_a_request_asks_at_once_also_when_off_and_starts_the_counts_again_when_received(client):
+    repository = core.repository
+    feedback.save_settings(repository, enabled=True, days=30, sign_ins=60, moment=START)
+    feedback.due(repository, 'EUSER01', START)
+    feedback.later(repository, 'EUSER01', after(20))
+    feedback.request(repository, ['EUSER01'], 'super', '1 user', after(20))
+    assert feedback.due(repository, 'EUSER01', after(20)) == 'requested'
+    feedback.shown(repository, 'EUSER01', after(21))
+    until = feedback.later(repository, 'EUSER01', after(21))
+    assert until == after(24).isoformat(timespec='seconds')
+    assert feedback.due(repository, 'EUSER01', after(23)) == '' and feedback.due(repository, 'EUSER01', after(24)) == 'requested'
+    assert send('EUSER01', after(24))['origin'] == 'requested'
+    assert feedback.due(repository, 'EUSER01', after(53)) == '' and feedback.due(repository, 'EUSER01', after(54)) == 'automatic'
+    assert [(item['asked'], item['answered']) for item in feedback.requests(repository)] == [(1, 1)]
+
+
+def test_scores_are_checked_and_what_to_improve_is_kept_only_for_the_low_ones(client):
+    kept = feedback.send(core.repository, 'EUSER01', scores={'features': 2, 'videos': 5, 'support': None, 'other': 1},
+                         reasons={'features': ' More filters ', 'videos': 'Not kept'}, comment='', app_version='0.12.11')
+    assert kept['scores'] == {'features': 2, 'videos': 5} and kept['reasons'] == {'features': 'More filters'}
+    for scores in ({'features': 6}, {'features': 0}, {}):
+        with pytest.raises(ValueError):
+            feedback.send(core.repository, 'EUSER01', scores=scores, reasons={}, comment=' ', app_version='0.12.11')
+
+
+def test_a_super_admin_asks_everybody_and_acts_on_the_answer(client):
+    core.repository.create_user('EUSER01', 'secret123', 'user-viewer', first_name='User', last_name='A')
+    core.repository.create_user('ETOOLS1', 'secret123', 'user-viewer')
+    tool_access.set_user_tools(core.repository, 'ETOOLS1', {'etna': 'Viewer'}, 'super')
+    tool_access.forget_checks()
+    login(client, 'super', 'super123')
+    asked = client.post('/api/super-admin/feedback/requests', json={'audience': 'all'})
+    assert asked.status_code == 200, asked.text
+    names = {item['username'] for item in asked.json()['users']}
+    # Neither the shared account nor who has only other tools.
+    assert 'EUSER01' in names and not names & {'demo', 'ETOOLS1'}
+    assert asked.json()['asked'] == len(names) == asked.json()['waiting']
+
+    login(client, 'EUSER01', 'secret123')
+    due = client.get('/api/feedback/due').json()
+    assert due['due'] == 'requested' and [area['key'] for area in due['areas']] == list(feedback.AREAS)
+    assert client.get('/api/super-admin/feedback').status_code == 403
+    assert client.post('/api/feedback', json={}).status_code == 400
+    assert client.post('/api/feedback', json={'scores': {'response_times': 2}, 'reasons': {'response_times': 'Slow filters'}}).status_code == 200
+    assert client.get('/api/feedback/due').json() == {'due': ''}
+
+    login(client, 'super', 'super123')
+    found = client.get('/api/super-admin/feedback').json()
+    answer = found['answers'][0]
+    assert (answer['username'], answer['app_version'], answer['origin']) == ('EUSER01', core.__version__, 'requested')
+    ticket = client.post(f"/api/super-admin/feedback/{answer['id']}/ticket")
+    assert ticket.status_code == 200 and ticket.json()['answers'][0]['ticket_id'] == ticket.json()['ticket']
+    assert ticket.json()['answers'][0]['handled_at']
+    assert client.post(f"/api/super-admin/feedback/{answer['id']}/ticket").status_code == 409
+    again = client.post(f"/api/super-admin/feedback/{answer['id']}/handled", json={'handled': False}).json()
+    assert again['answers'][0]['handled_at'] == ''
+
+
+def test_the_settings_are_for_super_admins_and_recorded(client):
+    login(client, 'super', 'super123')
+    saved = client.put('/api/super-admin/feedback/settings', json={'enabled': True, 'days': 30, 'sign_ins': 60})
+    assert saved.status_code == 200 and saved.json()['settings']['enabled'] is True
+    assert client.put('/api/super-admin/feedback/settings', json={'enabled': True, 'days': 0, 'sign_ins': 60}).status_code == 400
+    page = client.get('/super-admin').text
+    assert 'data-feedback-panel' in page and 'js/core/feedback.js' in page
+    assert 'feedback_settings_changed' in {row['action'] for row in core.repository.list_logs(limit=50)}
+
+
+def test_a_renamed_user_keeps_its_feedback_and_its_turn(client):
+    feedback.request(core.repository, ['EUSER01'], 'super', '1 user')
+    feedback.rename_user(core.repository, 'EUSER01', 'EUSER09')
+    assert feedback.due(core.repository, 'EUSER09') == 'requested'
+    send('EUSER09')
+    feedback.rename_user(core.repository, 'EUSER09', 'EUSER10')
+    assert feedback.answers(core.repository)[0]['username'] == 'EUSER10'

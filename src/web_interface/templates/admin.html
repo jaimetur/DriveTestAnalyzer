@@ -703,6 +703,8 @@
   {% if user.role == 'super-admin' and admin_page == 'super-admin' and integration is defined %}{% include 'nodes_panel.html' %}{% endif %}
   {# Integration API: the connections of the active test tools and their sign-in (super-admins only, ticket #244). #}
   {% if user.role == 'super-admin' and admin_page == 'super-admin' and integration is defined %}{% include 'integration_api_panel.html' %}{% endif %}
+  {# User Feedback: what the users think of the tool (super-admins only). #}
+  {% if user.role == 'super-admin' and admin_page == 'super-admin' and integration is defined %}{% include 'feedback_panel.html' %}{% endif %}
   {# Alarms: the alarms of the server and its figures of the last 24 hours (super-admins only, ticket #244). #}
   {% if user.role == 'super-admin' and admin_page == 'super-admin' and server_alarms is defined %}{% include 'server_alarms_panel.html' %}{% endif %}
   {% endif %}

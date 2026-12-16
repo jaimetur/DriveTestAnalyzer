@@ -26,6 +26,7 @@ guide:super-admin.md
 | Set up the AI comment writers | [AI Comment Writers](#ai-comment-writers) |
 | Connect the active test tools of a customer | [Integration API](#integration-api) |
 | Give a customer its own server, or move a workspace | [Workspace / Customer Servers](#workspace-customer-servers) |
+| Ask the users for their feedback and see what to improve | [User Feedback](#user-feedback) |
 | Watch the alarms and the figures of the server | [Alarms](#alarms) |
 | Protect, back up or browse the databases | [Database Management](#database-management) |
 | <span class="guide-sub">↳ Protect and schedule the backups</span> | <span class="guide-sub">↳ [Backup Protection](#backup-protection)</span> |
@@ -287,9 +288,30 @@ The **Integration API** panel, for super-admins only, has two parts:
 
 App Events records every tool connected, deactivated, activated or given a new secret (`integration_client_registered`, `integration_client_deactivate`, `integration_client_activate`, `integration_client_rotate`), never with the secret.
 
+## User Feedback
+
+The **User Feedback** panel, for super-admins only, below **Integration API**, asks the users what they think of the tool and shows what to improve first. What a user sees is in [Your feedback about the tool](web-interface.md#your-feedback-about-the-tool).
+
+- **When the users are asked:**
+  - **Enabled:** each user is asked every 30 days or 60 sign-ins, whichever comes first (both can be changed, and are saved at once). Turning it on starts the count of everybody: nobody is asked at that moment. It starts disabled.
+  - **Request Feedback Now…:** asks all users, the members of some Workspace Groups or chosen users the next time they open a page, also with the automatic question disabled. Receiving it starts the days and sign-ins of each user again.
+  - **Both counts start again** when a user sends its feedback. **Remind me later** asks again after 3 days.
+  - **Never asked:** inactive accounts, the shared `demo` account and the users without DT Analyzer (see [Access per tool](#access-per-tool)).
+- **Figures** (of the last 30 or 90 days, a year, or all):
+  - **Overall, Answers, To improve and Waiting for an answer:** the average of every score, how many users answered, the area with the lowest score and the users of a request who have not answered yet.
+  - **Score by area:** the average of each area, the lowest first, with its change between the last two versions with feedback.
+  - **What to improve first:** the areas with most scores of 1 or 2, with what the users wrote; *Response times* also shows the times measured now.
+  - **By version:** the average of each area in each version of the tool, the newest first.
+- **Feedback received:** each answer with its user, workspace, date, version, whether it was requested or automatic, its scores and texts.
+  - **Open A Ticket:** opens an *Improvement* ticket in the [Ticket Center](ticket-center.md) with the answer, and marks it as handled.
+  - **Mark As Handled:** for what needs no ticket; **Only those not handled yet** hides the rest.
+- **Requests sent:** the last requests, with how many of the users asked have answered.
+
+App Events records each answer, reminder, request, change of the settings and handled answer (`feedback_sent`, `feedback_left_for_later`, `feedback_requested`, `feedback_settings_changed`, `feedback_handled`, `feedback_reopened`). The answers are in the **User Feedback**, **User Feedback Turns** and **User Feedback Requests** tables (see [Database Viewer](#database-viewer)) and in the backups of the application database. They are the opinion about this server, so they are not exported nor transferred.
+
 ## Alarms
 
-The **Alarms** panel, for super-admins only, below **Integration API**, watches the server against the goals of the [High-Concurrency Architecture](/documents/reports/high-concurrency-architecture):
+The **Alarms** panel, for super-admins only, below **User Feedback**, watches the server against the goals of the [High-Concurrency Architecture](/documents/reports/high-concurrency-architecture):
 
 | Alarm | Raised when | Severity |
 | --- | --- | --- |

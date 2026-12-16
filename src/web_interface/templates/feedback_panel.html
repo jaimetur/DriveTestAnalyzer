@@ -1,0 +1,34 @@
+{# User Feedback, in Super Admin: when the users are asked, what they think by area and version, and every answer (src/modules/feedback). #}
+  <details class="panel collapsible-panel configuration-panel admin-service-panel" open data-panel-state-key="admin:user-feedback" id="user-feedback" data-feedback-panel>
+    <summary class="collapsible-summary">
+        <div>
+          <p class="eyebrow">Opinion Of The Users</p>
+          <h2>User Feedback</h2>
+        </div>
+        <span class="pill" data-feedback-pill>–</span>
+      <span class="collapse-chip">Collapse</span>
+    </summary>
+    <div class="feedback-panel">
+      <div class="feedback-card feedback-settings">
+        <label class="feedback-switch"><span class="toggle-switch"><input type="checkbox" data-no-persist data-feedback-enabled aria-label="Ask the users from time to time"><span class="toggle-slider"></span></span><b data-feedback-state>Off</b></label>
+        <span>Ask every <input type="number" min="1" max="365" data-no-persist data-feedback-days aria-label="Days"> days or <input type="number" min="1" max="1000" data-no-persist data-feedback-sign-ins aria-label="Sign-ins"> sign&#8209;ins, whichever comes first</span>
+        <button type="button" data-feedback-request>Request Feedback Now…</button>
+      </div>
+      <p class="alert" role="alert" data-feedback-error hidden></p>
+      <p class="notice success-notice" role="status" data-feedback-notice hidden></p>
+      <div class="feedback-period" role="group" aria-label="Period" data-feedback-period>
+        <button type="button" data-days="30">30 days</button><button type="button" data-days="90" aria-pressed="true">90 days</button><button type="button" data-days="365">1 year</button><button type="button" data-days="0">All</button>
+      </div>
+      <div class="feedback-figures" data-feedback-figures></div>
+      <div class="feedback-columns">
+        <section class="feedback-card"><h3>Score by area</h3><div data-feedback-areas></div></section>
+        <section class="feedback-card"><h3>What to improve first</h3><div data-feedback-improve></div></section>
+      </div>
+      <section class="feedback-card"><h3>By version</h3><div class="feedback-scroll" data-feedback-versions></div></section>
+      <section class="feedback-card"><h3>Feedback received</h3>
+        <label class="feedback-only"><input type="checkbox" data-no-persist data-feedback-open> Only those not handled yet</label>
+        <div data-feedback-answers></div></section>
+      <section class="feedback-card" data-feedback-requests-card hidden><h3>Requests sent</h3><ul class="feedback-requests" data-feedback-requests></ul></section>
+    </div>
+  </details>
+  <script src="{{ static_path('js/core/feedback_panel.js') }}?v={{ asset_version('js/core/feedback_panel.js') }}" defer></script>
