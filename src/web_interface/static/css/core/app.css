@@ -6983,6 +6983,8 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 /* The response times minute by minute: a row of columns for p95 and another for p99, with a dashed line at the goal. */
 .status-response-chart { margin: .3rem 0 .1rem; cursor: crosshair; touch-action: pan-y; }
 .status-response-chart[hidden] { display: none; }
+/* (A finger keeps touching the chart itself, not a column that is drawn again under it.) */
+@media (pointer: coarse) { .status-response-chart > * { pointer-events: none; } }
 .status-response-plot + .status-response-head { margin-top: 1.1rem; }
 .status-response-chart .is-goal { --level: #3f8f1f; --level-text: #3b6d11; }
 .status-response-chart .is-above-goal { --level: #e3bd00; --level-text: #806600; }

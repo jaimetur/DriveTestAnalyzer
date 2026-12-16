@@ -146,7 +146,9 @@
     if (panel.hidden) return;
     const target = event.target;
     if (activeTip && !target.closest?.('.usage-target')) hideTip();
-    if (target instanceof Node && !panel.contains(target) && !bar.contains(target)) open(false);
+    // (By the path of the touch: a chart draws itself again when touched, and what was touched is no longer in the panel.)
+    const path = event.composedPath();
+    if (!path.includes(panel) && !path.includes(bar)) open(false);
   });
   window.addEventListener('resize', () => { if (!panel.hidden) place(); });
   window.addEventListener('scroll', () => { if (!panel.hidden) place(); }, {passive: true});
