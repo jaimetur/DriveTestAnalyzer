@@ -2,9 +2,8 @@ DriveTest Analyzer Docker usage
 
 Run every command from the project root (the folder that holds docker/).
 
-1. Review the existing .env file if needed: image, ports, secret key, time zone and the
+1. Review the existing .env file if needed: image, ports, time zone and the
    host folders for the configuration (HOST_CONFIG_DIR) and the data (HOST_DATA_DIR).
-   Set a private APP_SECRET_KEY before exposing the service.
 2. Review ports and volume paths.
 3. Start development with docker-compose-dev.yml (it builds the image from the sources and
    needs the complete project, not only this bundle):

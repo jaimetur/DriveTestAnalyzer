@@ -25,7 +25,6 @@ Docker Compose is the recommended service deployment. Production pulls a publish
 - Install Docker Engine and Compose.
 - Create persistent host directories for configuration and data.
 - Copy or prepare `docker/.env`.
-- Set a private `APP_SECRET_KEY`.
 - Set the correct IANA `TZ` value.
 - Confirm that ports `7200` and `7201` are available (and one more for each web process added) or map another host port.
 
@@ -85,7 +84,7 @@ docker compose --env-file docker/.env -f docker/docker-compose.yml --profile "*"
 Up to v0.12.10 the only container was `drivetest-analyzer`, on port `7278`:
 
 - **Stop the former containers before starting the new ones** (`docker compose … down` with the former file): two PostgreSQL containers must never open the same folder.
-- **Keep your own values** of `docker/.env` (the folders, the secret key, the password of PostgreSQL) and take the new lines: `WEB_PROCESSES`, `JOB_WORKERS` and `COMPOSE_PROFILES`.
+- **Keep your own values** of `docker/.env` (the folders, the password of PostgreSQL) and take the new lines: `WEB_PROCESSES`, `JOB_WORKERS` and `COMPOSE_PROFILES`.
 - **Port:** `APP_PORT=7278` keeps the former address.
 
 ### CPUs without AVX
@@ -108,7 +107,6 @@ Use development mode for source changes: it builds the image from the project ro
 APP_NAME=DriveTest Analyzer
 APP_PORT=7200
 APP_DEV_PORT=7279
-APP_SECRET_KEY=replace-this-value
 APP_CONFIG_DIR=/app/config
 APP_DATA_DIR=/app/data
 APP_ASSETS_DIR=/app/assets

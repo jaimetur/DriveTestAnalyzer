@@ -18,7 +18,7 @@ After login, the application opens **Help Home** by default.
 > **Choose the right guide.** This page is the product and deployment quick start. The Help chapters explain module workflows, examples and operational rules.
 
 > [!IMPORTANT]
-> **Keep runtime data persistent.** Back up configuration and workspace storage, replace bootstrap passwords and set a private APP_SECRET_KEY before exposing the service.
+> **Keep runtime data persistent.** Back up configuration and workspace storage, and replace the bootstrap passwords before exposing the service.
 
 ## In this guide
 
@@ -248,7 +248,6 @@ Local storage roots can be set in [`storage-paths.conf`](storage-paths.conf). En
 | `APP_HOST` | Bind address of `python src/main.py`; defaults to `0.0.0.0`. |
 | `APP_PORT` | Production HTTP port; the standard deployment uses `7200`. |
 | `APP_DEV_PORT` | Development service port. |
-| `APP_SECRET_KEY` | Private session-signing secret. |
 | `APP_CONFIG_DIR` | Global database, users, permissions and transfer offers. |
 | `APP_DATA_DIR` | Workspace registry, workspaces, Report Templates and transfer packages. |
 | `APP_ASSETS_DIR` | Bundled assets and PowerPoint masters. |
@@ -324,7 +323,6 @@ docker compose --env-file docker/.env -f docker/docker-compose-dev.yml up --buil
 ```env
 APP_NAME=DriveTest Analyzer
 APP_PORT=7200
-APP_SECRET_KEY=replace-with-a-long-private-value
 APP_CONFIG_DIR=/app/config
 APP_DATA_DIR=/app/data
 APP_ASSETS_DIR=/app/assets

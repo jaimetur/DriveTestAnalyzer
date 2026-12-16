@@ -24,7 +24,6 @@ DriveTest Analyzer separates application settings, storage roots and Docker depl
 | `APP_HOST` | Bind address used when launching `python src/main.py`. | `0.0.0.0` |
 | `APP_PORT` | Port of the application run from its sources, and of the entrance (the load balancer) in Docker. | `7200` |
 | `APP_DEV_PORT` | Development host port mapped to the container service. | `7279` |
-| `APP_SECRET_KEY` | Signs authenticated session cookies. | A long private random value |
 | `DRIVETEST_ANALYZER_SECRETS_KEY` | Key that encrypts the passwords the tool keeps for itself (the [Smart Orchestrator](workspace-config.md#smart-orchestrator) connections). Without it the server creates the `secrets.key` file of `APP_CONFIG_DIR`, readable only by its user; neither travels with exports, transfers or backups. | Not set (the `secrets.key` file) |
 | `DRIVETEST_ANALYZER_REPORT_CHART_RENDERER` | Renderer for reports, previews and PPT exports. | `canvas`; use `pil` only for the legacy painter |
 | `DRIVETEST_ANALYZER_CHROMIUM` | Optional explicit Chromium-family executable used by the server Canvas renderer. | Auto-detected supported browser |
@@ -55,7 +54,7 @@ Before version 0.6.0 the application was named Dashboard Analytic. Variables wit
 
 `0.0.0.0` is a server bind address, not a browser destination. When the application binds to it locally, open `http://127.0.0.1:7200` or `http://localhost:7200`. From another computer, use the server's reachable hostname or IP address and the published host port.
 
-Always replace `APP_SECRET_KEY` outside local development.
+Sessions need no key: each one is a random code of its own, kept only as its hash.
 
 **Sessions.** A login ends after one hour without activity in its browser; the owner account of the tool keeps it for 90 days.
 
@@ -153,7 +152,7 @@ For the complete workspace, output and cache tree, see [Project Structure → Pe
 ## Bootstrap accounts
 
 > [!WARNING]
-> **Initial access.** Replace the bootstrap passwords and configure a private APP_SECRET_KEY before exposing the service.
+> **Initial access.** Replace the bootstrap passwords before exposing the service.
 
 A brand-new empty `application.db` creates these accounts once:
 

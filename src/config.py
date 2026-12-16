@@ -98,7 +98,6 @@ class Settings:
     app_host: str = os.getenv("APP_HOST", "0.0.0.0")
     app_port: int = int(os.getenv("APP_PORT", "7200"))
     dev_port: int = int(os.getenv("APP_DEV_PORT", "7279"))
-    secret_key: str = os.getenv("APP_SECRET_KEY", "change-me-drivetest-analyzer")
     template_dir: Path = project_path("APP_TEMPLATE_DIR", "src/web_interface/templates")
     static_dir: Path = project_path("APP_STATIC_DIR", "src/web_interface/static")
     allowed_extensions: tuple[str, ...] = (".csv", ".xlsx", ".xls", ".xlsm", ".geojson", ".json", ".zip", ".kmz", ".kml")
