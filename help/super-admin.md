@@ -244,7 +244,7 @@ App Events records every client registered, deactivated, activated or given a ne
 
 ## Nodes
 
-The workspaces can be on several servers. This one is then the **portal**: it keeps every account, who opens what and the sign-in of every tool. Each other server is a **node**: it holds the workspaces of its projects, with their data, pages and calculations, which never pass through the portal. With one server nothing changes: the panel says *Only this server*.
+The workspaces can be on several servers. This one is then the **DT Analyzer Portal** (the portal): it keeps every account, who opens what and the sign-in of every tool. Each other server is a **node**: it holds the workspaces of its projects, with their data, pages and calculations, which never pass through the portal. With one server nothing changes: the panel says *Only this server*.
 
 - **Users:** they sign in once, in the portal. The workspaces of the nodes show in the workspace menu of the header, under **On other servers**: choosing one opens its server, already signed in.
 - **Access:** given in [Users](#users) and [Workspace Groups](#workspace-groups) as for any workspace; those of a node show as *workspace · node*. A change reaches the node within half a minute, and whoever loses its access is signed out there.

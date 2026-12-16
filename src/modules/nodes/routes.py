@@ -225,7 +225,7 @@ def install(core: Any) -> None:
             '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>DT Analyzer</title>'
             '<body style="font:16px/1.5 system-ui;margin:15vh auto;max-width:30rem;padding:0 1.2rem;color:#16323f">'
             f'<h1 style="font-size:1.25rem">You could not be signed in</h1><p>{escape(message)}</p>'
-            f'<p><a href="/node/sign-in">Try again</a> · <a href="{escape(agent.portal_url())}/">Go to the portal</a></p>',
+            f'<p><a href="/node/sign-in">Try again</a> · <a href="{escape(agent.portal_url())}/">Go to the DT Analyzer Portal</a></p>',
             status_code=status, media_type='text/html')
 
     @app.get('/node/sign-in', include_in_schema=False)

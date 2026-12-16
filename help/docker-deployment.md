@@ -82,7 +82,7 @@ docker compose --env-file docker/.env -f docker/docker-compose.yml --profile "*"
 
 ### Several servers
 
-Each project can have its own server (a *node*) behind one *portal* with the accounts of all of them (see [Nodes](super-admin.md#nodes)):
+Each project can have its own server (a *node*) behind one *DT Analyzer Portal* (the portal) with the accounts of all of them (see [Nodes](super-admin.md#nodes)):
 
 1. Deploy DT Analyzer on the new server as on any other.
 2. Add it in **Super Admin → Nodes** of the portal, and write the settings it gives in the `.env` of the new server: `DTA_PORTAL_URL`, `DTA_NODE_CLIENT_ID` and `DTA_NODE_SECRET`. Start it.
