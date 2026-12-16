@@ -59,7 +59,7 @@
 
   const loading = document.getElementById('e2-loading');
   if (!loading) return;
-  const url = new URL(location.href);
+  const url = new URL('/api/e2e-analysis/panels' + location.search,location.origin);
   url.searchParams.set('panels','true');
   fetch(url,{cache:'no-store'}).then(async response => {
     const doc = new DOMParser().parseFromString(await response.text(),'text/html');

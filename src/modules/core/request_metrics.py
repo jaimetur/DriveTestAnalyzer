@@ -224,6 +224,10 @@ def category(route: str, overrides: str = '') -> str:
             group, pattern = line.split(maxsplit=1)
             if fnmatchcase(path if pattern.startswith('/') else route, pattern):
                 return group
+    if path.startswith('/api/e2e-analysis/'):
+        # What a change of its filters works out is a calculation; opening a test or a chart, a click.
+        return ('heavy' if path.endswith(('/csv', '/preview', '/export')) else
+                'analytical' if path.endswith(('/view', '/facets', '/panels')) else 'interactive')
     if path.endswith(('/status', '/progress', '/settings', '/theme', '/selection')) or (
             method == 'GET' and path.startswith(('/api/query-builder/run/', '/api/ppt-designer/chart-preview-jobs/'))):
         return 'interactive'

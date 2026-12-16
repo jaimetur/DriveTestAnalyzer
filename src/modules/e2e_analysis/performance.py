@@ -15,11 +15,12 @@ from fastapi.responses import FileResponse, Response, JSONResponse
 from pydantic import BaseModel, Field
 
 from src.modules.cdr.column_names import campaign_sort_key
-from src.modules.cdr.nr_mode import dataset_nr_mode
-from src.modules.cdr.cdr_stage import dataset_cdr_stage
 from src.modules.mapping.campaign_maps import load_campaign_map
+from src.modules.mapping.operator_roles import excluded_operators, out_of_scope_operators
+from src.modules.mapping.value_maps import ValueMapper
+from src.modules.e2e_analysis import reader
 from src.modules.e2e_analysis.e2e_analysis import (
-    campaign_labels, cdr_fields, kept_view, mapped_fields, mapped_selection, resolved_campaigns, selection_options, ready_cdrs, data_fingerprint,
+    campaign_choice, cdr_fields, kept_view, mapped_fields, mapped_selection, resolved_campaigns, selection_options, ready_cdrs, data_fingerprint,
 )
 from src.modules.reporting.report_layouts import grid_layout_name
 
@@ -156,10 +157,45 @@ def available(series):
     return series.notna() & series.ne('')
 
 
-# One read-only dictionary-encoded selection index per process. Never send test rows to the browser.
+# The filters of the tests of every Data CDR, opened once per process (see reader). Never send test rows to the browser.
 _index_lock = Lock()
 _index_key = None
 _index_blocks = ()
+INDEXED = [k for k in DIMENSIONS if k != 'NR Mode']
+
+
+class Block:
+    """The tests of a CDR with their filters: its index, the campaigns and operators by the names of the workspace, and
+    the tests left out (those of an operator the workspace excludes)."""
+
+    def __init__(self, repository, cdr, config, mapper, groups):
+        self.cdr, self.tests = cdr, reader.CdrTests(repository, cdr)
+        self.index = reader.index(self.tests, INDEXED)
+        names = self.index.names
+        self.labels = {}
+        if 'Campaign' in names:
+            self.labels['Campaign'] = np.asarray([campaign_choice(v, cdr['stage'], config)[1] for v in names['Campaign']], dtype=object)
+        if 'Operator' in names:
+            self.labels['Operator'] = np.asarray([mapper.map('operator', v) for v in names['Operator']], dtype=object)
+        self.kept = None
+        if 'Operator' in names:
+            excluded = {str(name).strip().casefold() for name in (*excluded_operators(groups), *out_of_scope_operators(groups, cdr['nr_mode']))
+                        if str(name or '').strip()}
+            left_out = [name for name in names['Operator'] if name.strip().casefold() in excluded]
+            if left_out:
+                self.kept = ~self.index.has('Operator', left_out)
+
+    def valid(self, selection):
+        """The tests within the dates and the radio limits of a selection."""
+        mask = np.ones(self.index.size, dtype=bool) if self.kept is None else self.kept.copy()
+        for key, threshold in [('NR_PCell_SINR_Avg', selection.sinr), ('TMA_AMF_Handovers', selection.handovers)]:
+            if threshold is not None:
+                mask &= self.index.limits.get(key, np.nan) >= threshold
+        if selection.start:
+            mask &= self.index.limits.get('date', np.datetime64('NaT', 'D')) >= np.datetime64(selection.start)
+        if selection.end:
+            mask &= self.index.limits.get('date', np.datetime64('NaT', 'D')) <= np.datetime64(selection.end)
+        return mask
 
 
 def filter_index(repository, fingerprint):
@@ -168,27 +204,9 @@ def filter_index(repository, fingerprint):
     with _index_lock:
         if _index_key == key:
             return _index_blocks
-        blocks = []
-        fields = [k for k in DIMENSIONS if k != 'NR Mode']
-        for cdr in ready_cdrs(repository, ('data',)):
-            frame = cdr_fields(repository, cdr, [*fields, 'Test_Start_Time', 'NR_PCell_SINR_Avg',
-                                                  'TMA_AMF_Handovers'], sparse=True)
-            if frame.empty:
-                continue
-            for field in ('Operator', 'Campaign'):
-                if field not in frame:
-                    frame[field] = None
-            frame = mapped_fields(repository, frame)
-            frame['NR Mode'] = cdr['nr_mode']
-            columns = {field: pd.Categorical(frame[field].astype('string'))
-                       for field in DIMENSIONS if field in frame}
-            limits = {}
-            for field in ('NR_PCell_SINR_Avg', 'TMA_AMF_Handovers'):
-                if field in frame:
-                    limits[field] = pd.to_numeric(frame[field], errors='coerce').to_numpy(dtype=float, na_value=np.nan)
-            if 'Test_Start_Time' in frame:
-                limits['date'] = pd.to_datetime(frame.Test_Start_Time, errors='coerce').to_numpy(dtype='datetime64[D]')
-            blocks.append((len(frame), columns, limits))
+        config, mapper = load_campaign_map(repository), ValueMapper.from_repository(repository)
+        groups = repository.list_operator_mapping_groups()
+        blocks = reader.several(lambda cdr: Block(repository, cdr, config, mapper, groups), ready_cdrs(repository, ('data',)))
         _index_key, _index_blocks = key, tuple(blocks)
         return _index_blocks
 
@@ -198,89 +216,159 @@ def filter_choices(repository, selection, fingerprint, *, initial=False):
     choices = {k: set() for k in DIMENSIONS}
     names = {}
     selected = {k: values for k, values in selection.filters.items() if values}
-    for size, columns, limits in filter_index(repository, fingerprint):
-        valid = np.ones(size, dtype=bool)
-        for key, threshold in [('NR_PCell_SINR_Avg', selection.sinr), ('TMA_AMF_Handovers', selection.handovers)]:
-            if threshold is not None:
-                valid &= limits.get(key, np.nan) >= threshold
-        if selection.start:
-            valid &= limits.get('date', np.datetime64('NaT')) >= np.datetime64(selection.start)
-        if selection.end:
-            valid &= limits.get('date', np.datetime64('NaT')) <= np.datetime64(selection.end)
-        misses = np.zeros(size, dtype=np.uint8)
+    for block in filter_index(repository, fingerprint):
+        index, mode = block.index, block.cdr['nr_mode']
+        if not index.size:
+            continue
+        valid = block.valid(selection)
         failures = {}
+        misses = np.zeros(index.size, dtype=np.uint8)
         for field, values in selected.items():
-            failed = ~columns[field].isin(values) if field in columns else np.ones(size, dtype=bool)
+            if field == 'NR Mode':
+                failed = np.full(index.size, mode not in values)
+            else:
+                failed = ~index.has(field, values, block.labels.get(field)) if field in index.names else np.ones(index.size, dtype=bool)
             failures[field] = failed
             misses += failed
         eligible = valid & (misses == 0)
-        if initial and 'Type_of_Test' in columns and 'Test_Name' in columns:
-            pairs = pd.DataFrame({k: columns[k] for k in ('Type_of_Test', 'Test_Name')}).dropna().drop_duplicates()
-            for kind, name in pairs.itertuples(index=False, name=None):
-                names.setdefault(kind, set()).add(name)
-        for key, column in columns.items():
+        if initial and 'Type_of_Test' in index.names and 'Test_Name' in index.names:
+            kinds, tests = index.names['Type_of_Test'], index.names['Test_Name']
+            kind, test = index.codes['Type_of_Test'].astype('int64'), index.codes['Test_Name'].astype('int64')
+            both = (kind >= 0) & (test >= 0) & valid
+            for pair in np.flatnonzero(np.bincount(kind[both] * len(tests) + test[both])) if both.any() else ():
+                names.setdefault(kinds[pair // len(tests)], set()).add(tests[pair % len(tests)])
+        for key in ('NR Mode', *index.names):
             mask = valid & (misses == failures[key]) if key in failures else eligible
-            codes = np.unique(column.codes[mask])
-            choices[key].update(value for value in column.categories.take(codes[codes >= 0]) if value.strip())
+            if key == 'NR Mode':
+                if mask.any():
+                    choices[key].add(mode)
+                continue
+            shown = block.labels.get(key, index.names[key])
+            choices[key].update(value for value in shown[index.present(key, mask)] if value.strip())
     result = {k: sorted(values) for k, values in choices.items()}
     if initial:
         result['tests_by_type'] = {kind: sorted(values) for kind, values in names.items()}
     return result
 
 
-def load(repository, selection, options=False, campaign_choices=()):
+# The fields of a test that are read as text only when they are shown, and those each gateway comparison needs.
+SEGMENTS = [f'TMA_PCG_{prefix}{d}_TCP_Segments' for prefix in ('', 'RTX_') for d in ('DL', 'UL')]
+NODES = ['TMA_PCG_ME', 'TMA_AMF_Node', 'TMA_SMF_Node']
+GATEWAY = ['Test_Name', 'city', 'RAT', 'LTE_Carriers', 'NR_Carriers']
+DESIGN = ['Test_Name', 'city', 'TMA_SMF_PGW_IP', 'Core_Route', 'TMA_SMF_APN', 'RAT', 'Vendor', 'Serving_eMOCN_Scenario']
+EVERY_FIELD = [*INDEXED, *DETAIL]
+
+
+def chosen_tests(block, s, campaign_choices):
+    """The positions in a CDR of the tests of a selection, None when it has none."""
+    index = block.index
+    if not index.size or any(values and field != 'NR Mode' and field not in index.names for field, values in s.filters.items()):
+        return None
+    mask = block.valid(s.model_copy(update={'handovers': None}))
+    for field, values in s.filters.items():
+        if values and field != 'NR Mode':
+            mask &= index.has(field, values)
+    if campaign_choices and 'Campaign' in index.names:
+        mask &= index.has('Campaign', campaign_choices, block.labels['Campaign'])
+    return np.flatnonzero(mask) if mask.any() else None
+
+
+def fields_of(block, positions, fields, numeric=None):
+    """Some fields of the tests at ``positions`` of a CDR, as a frame."""
+    index, numeric = block.index, [*KPI, *SEGMENTS] if numeric is None else numeric
+    everything = len(positions) == index.size
+    # (The text of a filter field is already in the index.)
+    known = {field for field in fields if field in index.names and block.tests.types.get(block.tests.resolve(field)) == 'VARCHAR'}
+    values = block.tests.read([field for field in fields if field not in known], numeric,
+                              None if everything else np.asarray(index.rowids[positions]), None if everything else positions)
+    for field in known:
+        codes = index.codes[field] if everything else index.codes[field][positions]
+        values[field] = np.append(index.names[field], None)[codes]
+    return pd.DataFrame({field: values[field] for field in fields if field in values}, index=range(len(positions)))
+
+
+def selected_tests(repository, cdrs, fields, campaigns, operators, numeric=()):
+    """The tests of some CDRs (of any type) with the campaigns and operators of a selection, by the names of the workspace
+    (every one without them): only their rows are read, with ``fields`` (those in ``numeric`` as numbers)."""
+    config, mapper = load_campaign_map(repository), ValueMapper.from_repository(repository)
+    groups, fields = repository.list_operator_mapping_groups(), list(fields)
+
+    def read(cdr):
+        block = Block(repository, cdr, config, mapper, groups)
+        index = block.index
+        mask = np.ones(index.size, dtype=bool) if block.kept is None else block.kept.copy()
+        for field, values in (('Campaign', campaigns), ('Operator', operators)):
+            if values:
+                mask &= index.has(field, values, block.labels[field]) if field in index.names else False
+        if not mask.any():
+            return None
+        positions = np.flatnonzero(mask)
+        frame = fields_of(block, positions, fields, numeric)
+        for field, labels in block.labels.items():
+            if field in frame:
+                frame[field] = np.append(labels, None)[index.codes[field][positions]]
+        return frame.reindex(columns=fields).assign(CDR=cdr['file_name'], _stage=cdr['stage'] or 'final')
+
+    frames = [frame for frame in reader.several(read, list(cdrs)) if frame is not None]
+    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=[*fields, 'CDR', '_stage'])
+
+
+def complete(repository, frame, kpis=False):
+    """Every field of some tests of a frame of ``load``, in its order: those shown or downloaded one by one (with
+    ``kpis`` read again, when the frame has only some)."""
+    blocks = {block.cdr['id']: block for block in filter_index(repository, data_fingerprint(repository))}
+    parts = []
+    for dataset, rows_of in frame.groupby('_dataset', sort=False):
+        order = rows_of.sort_values('_position')
+        part = fields_of(blocks[dataset], order['_position'].to_numpy(dtype='int64'), [*EVERY_FIELD, *([*KPI, *SEGMENTS] if kpis else [])])
+        parts.append(part.set_index(order.index))
+    found = pd.concat(parts).reindex(index=frame.index) if parts else pd.DataFrame(index=frame.index)
+    result = (measured(found) if kpis else found).reindex(columns=[*EVERY_FIELD, *KPI])
+    # The calculated and labelled fields are those of the frame.
+    for key in ('NR Mode', 'CDR', '_dataset', '_position', '_stage', *([] if kpis else KPI), 'Campaign', 'Operator'):
+        result[key] = frame[key]
+    return result
+
+
+def measured(data):
+    """The KPIs of some tests as numbers, with those calculated from others."""
+    data = data.reindex(columns=list(dict.fromkeys([*data.columns, *KPI, *SEGMENTS])))
+    for key in KPI:
+        data[key] = pd.to_numeric(data[key], errors='coerce').replace([np.inf, -np.inf], np.nan)
+    for d in ('DL', 'UL'):
+        data[f'TMA_{d}_Segment_Ratio'] = segment_ratio(data, d)
+    return data
+
+
+def load(repository, selection, options=False, campaign_choices=(), extra=(), kpis=None):
+    """The tests of a selection with their KPIs and the fields a dashboard needs (and the ``extra`` ones): see complete for
+    the others. Only some ``kpis`` are read when the tests themselves are what is asked for."""
     s = selection
     if (s.view not in VIEWS or s.split not in DIMENSIONS or set(s.filters) - DIMENSIONS.keys()
             or s.population not in ('All', *SOURCES, 'TMA & ETNA', 'Common')
             or s.report not in (CURRENT, FULL, *REPORTS) or (s.start and s.end and s.start > s.end)):
         raise HTTPException(422, 'Invalid dashboard selection or date range.')
-    fields = [k for k in DIMENSIONS if k != 'NR Mode']
+    fingerprint = data_fingerprint(repository)
     if options:
-        return filter_choices(repository, s, data_fingerprint(repository), initial=True)
-    fields += DETAIL + list(KPI) + [f'TMA_PCG_{prefix}{d}_TCP_Segments' for prefix in ('', 'RTX_') for d in ('DL', 'UL')]
-    frames = []
-    for row in repository.list_datasets():
-        if row['dataset_kind'] != 'data' or row['status'] != 'ready':
-            continue
-        mode = dataset_nr_mode('data', dict(row).get('nr_mode'), row['file_name'])
-        if s.filters.get('NR Mode') and mode not in s.filters['NR Mode']:
-            continue
-        cdr = dict(id=row['id'], file_name=row['file_name'], kind='data', nr_mode=mode)
-        cdr['stage'] = dataset_cdr_stage('data', row['cdr_stage'], row['file_name'])
-        frame = cdr_fields(repository, cdr, fields, filters=s.filters, sparse=True)
-        if frame.empty:
-            continue
-        if campaign_choices and 'Campaign' in frame:
-            frame = frame.loc[campaign_labels(frame, load_campaign_map(repository)).isin(campaign_choices)].copy()
-        frame['NR Mode'] = mode
-        frame['_dataset'] = row['id']
-        required = {field for field, values in s.filters.items() if values}
-        if s.start or s.end:
-            required.add('Test_Start_Time')
-        if s.sinr is not None:
-            required.add('NR_PCell_SINR_Avg')
-        if not required.issubset(frame.columns):
-            continue
-        for field, values in s.filters.items():
-            if values:
-                frame = frame.loc[frame[field].astype('string').isin(values)]
-        if s.start or s.end:
-            days = pd.to_datetime(frame.Test_Start_Time, errors='coerce').dt.date
-            if s.start:
-                frame = frame.loc[days >= s.start]
-            if s.end:
-                frame = frame.loc[days.loc[frame.index] <= s.end]
-        if s.sinr is not None:
-            frame = frame.loc[pd.to_numeric(frame.NR_PCell_SINR_Avg, errors='coerce') >= s.sinr]
-        if len(frame):
-            frames.append(frame.dropna(axis=1, how='all'))
+        return filter_choices(repository, s, fingerprint, initial=True)
+    fields = list(dict.fromkeys(['Campaign', 'Operator', *([] if s.split == 'NR Mode' else [s.split]), *NODES, *extra, *(KPI if kpis is None else kpis), *SEGMENTS,
+                                 *(['TMA_AMF_Handovers'] if s.handovers is not None else []),
+                                 *(['JOIN_ID'] if s.search else []), *(['Test_Start_Time'] if s.order == 'recent' else [])]))
+    modes = s.filters.get('NR Mode')
+    chosen = [(block, positions) for block in filter_index(repository, fingerprint)
+              if (not modes or block.cdr['nr_mode'] in modes) and (positions := chosen_tests(block, s, campaign_choices)) is not None]
+
+    def read(item):
+        block, positions = item
+        frame = fields_of(block, positions, fields)
+        return frame.assign(**{'NR Mode': block.cdr['nr_mode'], 'CDR': block.cdr['file_name'], '_dataset': block.cdr['id'],
+                               '_stage': block.cdr['stage'] or 'final', '_position': positions})
+
+    frames = [frame.dropna(axis=1, how='all') for frame in reader.several(read, chosen)]
     data = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
     frames.clear()
-    data = data.reindex(columns=[*fields, 'NR Mode', 'CDR', '_dataset', '_stage'])
-    for key in KPI:
-        data[key] = pd.to_numeric(data[key], errors='coerce').replace([np.inf, -np.inf], np.nan)
-    for d in ('DL', 'UL'):
-        data[f'TMA_{d}_Segment_Ratio'] = segment_ratio(data, d)
+    data = data.reindex(columns=[*fields, 'NR Mode', 'CDR', '_dataset', '_stage', '_position'])
+    data = measured(data)
     if s.handovers is not None:
         data = data.loc[data.TMA_AMF_Handovers >= s.handovers]
     coverage = {key: int(data[key].notna().sum()) for key in KPI}
@@ -406,7 +494,7 @@ def gateway_summary(data, selected):
     return result
 
 
-def dashboard(data, s, counts, coverage, campaign_order=None):
+def dashboard(data, s, counts, coverage, campaign_order=None, shown=lambda frame: frame):
     charts = []
     if data[s.split].nunique(dropna=False) > 60 and VIEWS[s.view]:
         raise HTTPException(422, 'More than 60 series. Narrow the selection or change the comparison.')
@@ -483,7 +571,7 @@ def dashboard(data, s, counts, coverage, campaign_order=None):
               and chart_kind(view, [key]) == 'cdf'}
     return dict(reference={key: owners.get(key) for key in OVERVIEW}, catalogue=catalogue(data) if s.view != 'Test Explorer' else [],
                 operators=int(data.Operator.nunique()), charts=charts, split=s.split, count=len(data), tma_count=tma_count, counts=counts, coverage=coverage, page=s.page,
-                rows=rows(data.iloc[s.page * 50:s.page * 50 + 50]) if s.view == 'Test Explorer' else [])
+                rows=rows(shown(data.iloc[s.page * 50:s.page * 50 + 50])) if s.view == 'Test Explorer' else [])
 
 
 def csv_response(data):
@@ -611,7 +699,7 @@ def design(data, s, coverage, sections=None):
 
 def inspect_test(repository, data, index):
     from src.modules.e2e_analysis import e2e_analysis as e2e
-    row = rows(data.iloc[[index]])[0]
+    row = rows(complete(repository, data.iloc[[index]], kpis=True))[0]
     key = str(row.get('JOIN_ID') or '').strip()
     if not key:
         return row
@@ -675,10 +763,7 @@ def install(core, dependency):
         return FileResponse(path, filename=path.name,
                             media_type='application/vnd.openxmlformats-officedocument.presentationml.presentation')
 
-    @core.app.post('/api/e2e-analysis/performance/{action}')
-    def performance(action: str, selection: Selection, user=Depends(dependency)):
-        if action not in ('view', 'facets', 'csv', 'preview', 'export', 'detail', 'samples', 'chart', 'expand', 'series'):
-            raise HTTPException(404, 'Unknown dashboard action.')
+    def performance(action, selection, user):
         repository = bound()
         repository.try_add_log(user.username, 'e2e_' + action, selection.model_dump_json())
         if action in ('chart', 'expand', 'series'):
@@ -706,7 +791,15 @@ def install(core, dependency):
                 filters[field] = [raw for label in values for raw in groups.get(label, [label])]
         selection = selection.model_copy(update={'filters': filters})
         def calculate():
-            data, counts, coverage = load(repository, selection, campaign_choices=campaigns)
+            extra = {'preview': DESIGN, 'export': DESIGN}.get(action, GATEWAY + ['TMA_SMF_PGW_IP'] if selection.view in (
+                'Core Network', 'Radio & Core Correlation') else [])
+            # One test, or those of a chart: only the measures that tell which they are.
+            kpis = None
+            if action in ('samples', 'detail') and selection.population == 'All':
+                chart = selection.sample_chart
+                kpis = [*(axes(VIEWS[selection.view][chart]) if chart is not None and chart < len(VIEWS[selection.view]) else []),
+                        *({'slow': [RATE], 'fast': [RATE], 'long': [TIME]}.get(selection.order, []) if selection.view == 'Test Explorer' else [])]
+            data, counts, coverage = load(repository, selection, campaign_choices=campaigns, extra=extra, kpis=kpis)
             if action == 'samples' or selection.sample_chart is not None:
                 index = selection.sample_chart
                 if action not in ('samples', 'detail', 'csv') or index is None or index >= len(VIEWS[selection.view]):
@@ -714,13 +807,13 @@ def install(core, dependency):
                 data = data.dropna(subset=axes(VIEWS[selection.view][index]))
                 if action == 'samples':
                     start = 50 * selection.page
-                    return dict(count=len(data), rows=rows(mapped_fields(repository, data.iloc[start:start + 50])))
+                    return dict(count=len(data), rows=rows(mapped_fields(repository, complete(repository, data.iloc[start:start + 50], kpis=True))))
             result = respond(data, counts, coverage, selection)
             if action == 'view' and selection.view in ('Core Network', 'Radio & Core Correlation'):
                 selected = selection.filters.get('TMA_PCG_ME', [])
                 if selected and len(data):
                     peers = selection.model_copy(update={'filters': {**selection.filters, 'TMA_PCG_ME': []}})
-                    data, _, _ = load(repository, peers, campaign_choices=campaigns)
+                    data, _, _ = load(repository, peers, campaign_choices=campaigns, extra=extra)
                 result['pcg'] = gateway_summary(mapped_fields(repository, data), selected)
             return result
 
@@ -730,7 +823,7 @@ def install(core, dependency):
                 fallback = core_split(data)
                 selection = selection.model_copy(update={'split': fallback})
             if action == 'csv':
-                return csv_response(data)
+                return csv_response(complete(repository, data))
             if action in ('preview', 'export'):
                 sections = []
                 definition = design(data, selection, coverage, sections)
@@ -751,9 +844,18 @@ def install(core, dependency):
                 aliases = labels['aliases']['Campaign']
                 ordered = sorted(aliases, key=lambda name: max(campaign_sort_key(raw, config) for raw in aliases[name]))
                 order = {name: index for index, name in enumerate(ordered)}
-            return dict(dashboard(data, selection, counts, coverage, order), fingerprint=fingerprint)
+            return dict(dashboard(data, selection, counts, coverage, order, lambda frame: complete(repository, frame)), fingerprint=fingerprint)
 
         if action == 'view' and selection.view != 'Test Explorer' and not selection.search:
             key = [selection.model_dump(mode='json', exclude={'fingerprint', 'charts', 'name', 'report'}), campaigns]
             return kept_view(repository, 'dashboard', key, calculate, fingerprint)
         return calculate()
+
+    def route(action):
+        def run(selection: Selection, user=Depends(dependency)):
+            return performance(action, selection, user)
+        return run
+
+    # (An address each: the alarms of the response times tell a calculation from a click, request_metrics.category.)
+    for action in ('view', 'facets', 'csv', 'preview', 'export', 'detail', 'samples', 'chart', 'expand', 'series'):
+        core.app.post(f'/api/e2e-analysis/performance/{action}', name=f'e2e_performance_{action}')(route(action))

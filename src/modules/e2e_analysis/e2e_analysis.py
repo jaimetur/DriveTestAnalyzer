@@ -209,14 +209,6 @@ def resolved_campaigns(options, values, modes=()):
     return list(dict.fromkeys(selected)) or [NO_PREVIOUS_CAMPAIGN]
 
 
-def _selected(frame: pd.DataFrame, campaigns: list[str], operators: list[str]) -> pd.DataFrame:
-    if campaigns:
-        frame = frame[frame['Campaign'].astype('string').isin(campaigns)]
-    if operators:
-        frame = frame[frame['Operator'].astype('string').isin(operators)]
-    return frame
-
-
 def _number(value: Any, digits: int = 1) -> float | None:
     try:
         number = float(value)
@@ -276,10 +268,10 @@ def smart_orchestrator_view(repository: Any, campaigns: list[str], operators: li
     ul = {tech: _carrier_columns(columns, tech, 'NetPUSCHThroughputKbps') for tech in ('LTE', 'NR')}
     radio = ['SO_LTE_RSRP_01', 'SO_LTE_SINR_01', 'SO_NR_RSRP_01', 'SO_NR_SINR_01']
     cdrs = [cdr for cdr in ready_cdrs(repository, ('data',)) if not modes or cdr['nr_mode'] in modes]
-    tests = pd.concat([cdr_fields(repository, cdr, TEST_FIELDS) for cdr in cdrs], ignore_index=True) if cdrs else \
-        pd.DataFrame(columns=[*TEST_FIELDS, 'CDR', '_stage'])
+    from src.modules.e2e_analysis.performance import selected_tests
+    tests = selected_tests(repository, cdrs, TEST_FIELDS, campaigns, operators)
     tests['__key'] = tests['JOIN_ID'].astype('string').str.strip().str.lower()
-    tests = _selected(mapped_fields(repository, tests), campaigns, operators).drop_duplicates('__key')
+    tests = tests.drop_duplicates('__key')
     location = ['SO_Latitude', 'SO_Longitude'] if test else []
     seconds = _so_frame(repository, ['SO_Direction', 'SO_Time', *location, *radio,
                                      *dl['LTE'], *dl['NR'], *ul['LTE'], *ul['NR']],
@@ -570,13 +562,12 @@ def tma_view(repository: Any, campaigns: list[str], operators: list[str], test: 
     if not datasets:
         return {'available': False, 'summary': summary}
     sources = {name for dataset in datasets for name in (dataset.get('files') or {})}
-    frames = [cdr_fields(repository, cdr, TMA_VIEW_FIELDS) for cdr in ready_cdrs(repository)
-              if not modes or cdr['nr_mode'] in modes]
-    tests = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=[*TMA_VIEW_FIELDS, 'CDR', '_stage'])
-    tests = _selected(mapped_fields(repository, tests), campaigns, operators)
-    for name in TMA_VIEW_FIELDS:
-        if name not in TMA_TEXT_FIELDS:
-            tests[name] = pd.to_numeric(tests[name], errors='coerce')
+    from src.modules.e2e_analysis.performance import selected_tests
+    numeric = [name for name in TMA_VIEW_FIELDS if name not in TMA_TEXT_FIELDS]
+    tests = selected_tests(repository, [cdr for cdr in ready_cdrs(repository) if not modes or cdr['nr_mode'] in modes],
+                           TMA_VIEW_FIELDS, campaigns, operators, numeric)
+    for name in numeric:
+        tests[name] = pd.to_numeric(tests[name], errors='coerce')
     pcg = tests[_has(tests, 'TMA_PCG_ME')].copy()
     amf = tests[tests['TMA_AMF_Events'].notna()].copy()
     smf = tests[tests['TMA_SMF_Events'].notna()].copy()
@@ -714,6 +705,7 @@ def install_e2e_analysis_routes(core: Any) -> None:
         fingerprint = data_fingerprint(repository)
         nothing = [[], [], '', []]
         kept_view(repository, 'options', None, lambda: selection_options(repository), fingerprint)
+        performance.filter_index(repository, fingerprint)
         kept_view(repository, 'performance-options-v2', None, lambda: performance.load(repository, performance.Selection(), True), fingerprint)
         kept_view(repository, 'smart-orchestrator', nothing, lambda: smart_orchestrator_view(repository, [], [], ''), fingerprint)
         kept_view(repository, 'tma-logs', nothing, lambda: tma_view(repository, [], [], ''), fingerprint)
@@ -730,6 +722,8 @@ def install_e2e_analysis_routes(core: Any) -> None:
     from src.modules.e2e_analysis import performance
     performance.install(core, e2e_user)
 
+    # (The statistics of a source, worked out apart from its page: a calculation for the alarms of the response times.)
+    @app.get('/api/e2e-analysis/panels', response_class=HTMLResponse)
     @app.get('/e2e-analysis', response_class=HTMLResponse)
     def e2e_analysis_page(request: Request, tab: str = 'performance', campaign: list[str] = Query(default=[]),
                           operator: list[str] = Query(default=[]), nr_mode: list[str] = Query(default=[]),

@@ -391,7 +391,7 @@ The **Alarms** panel, for super-admins only, below **Database Management**, watc
 - **Alarm settings**, in four blocks:
   - **Response times:** the **Goal**, **Warning** and **Critical** limit of each type of request, in seconds, with its time of the last 5 minutes beside it. The goal raises no alarm: it is what the status panel and **Last 24 Hours** show in green (0.5 s for p95 and 2.5 s for p99 of what users click, by default). Each limit must be lower than the next.
     - **What users click** (*Interactive*, p95 and p99): pages, filters, opening a call.
-    - **Calculations** (*Analytical*, p99): Scoring, Network Insights, maps.
+    - **Calculations** (*Analytical*, p99): Scoring, Network Insights, maps, and what a change of the filters of E2E Analysis works out (opening the module, a chart or a test are clicks).
     - **Heavy work** (*Heavy*): reports, exports, charts of a PPT. Its alarm counts the requests slower than each limit.
     - **Only with … requests:** how many requests, and how many of them slow, an alarm needs in 5 minutes.
   - **When an alarm starts and ends:** the minutes in a row over the limit that raise it and those under it that clear it. Too few requests to judge break the streak and count towards clearing.

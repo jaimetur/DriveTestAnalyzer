@@ -163,7 +163,7 @@ def test_performance_dashboard_and_reusable_report(client, tmp_path):
     assert 'J3' not in client.post(url + 'csv', json=selection).text
     from src.modules.e2e_analysis import performance
     request = performance.Selection(**selection, report=performance.FULL)
-    data, _, coverage = performance.load(core.repository, request)
+    data, _, coverage = performance.load(core.repository, request, extra=performance.DESIGN)
     definition = performance.design(data, request, coverage)
     assert client.post(url + 'design', json=selection).status_code == 404
     entries = entries_from_slides(definition['own_slides'])
