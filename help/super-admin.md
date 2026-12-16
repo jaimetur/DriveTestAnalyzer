@@ -232,7 +232,7 @@ Nothing of a customer (users, tools or data) is ever seen from another. Each wor
 - **Example:** a user with DT Analyzer, ETNA and the workspace of Customer A enters that workspace and the ETNA of Customer A. The ETNA of Customer B refuses them, and a page says why.
 - **Start:** each workspace there was got a customer with its name. Rename them, or give two workspaces to the same customer.
 - **Changes count at once:** a workspace or a customer taken away stops the tokens already given. The hand-offs opened before stay of the customer they were opened for.
-- **Servers:** the tools of a customer can be on one server or on several, in the same **Region** (a note of each customer).
+- **Servers:** the tools of a customer can be on one server or on several, in the same **Region**. It is a note of each customer: nothing checks it yet.
 - **Super-admins** manage the platform and reach every customer.
 - **Transfers:** the customers travel with Users & Access. An import adds those missing and never changes the customer a workspace has.
 - **App Events:** `customer_created`, `customer_changed`, `customer_deleted`, `customer_workspace_assigned`, `integration_client_customer`.
@@ -269,6 +269,7 @@ The workspaces can be on several servers. This one is then the **DT Analyzer Por
 - **Users:** they sign in once, in the portal. The workspaces of the nodes show in the workspace menu of the header, under **On other servers**: choosing one opens its server, already signed in.
 - **Access:** given in [Users](#users) and [Workspace Groups](#workspace-groups) as for any workspace; those of a node show as *workspace · node*. A change reaches the node within half a minute, and whoever loses its access is signed out there.
 - **What a node knows:** only the accounts that open one of its workspaces, and the super-admins, never a password.
+- **The tools of its customers:** the node is told the tools of the customers of its workspaces, and nothing of any other customer. They exchange the analyses directly with it, never through the portal.
 - **If the portal stops:** whoever is working in a node goes on; nobody new signs in until it is back.
 
 **Add a node:**

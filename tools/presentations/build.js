@@ -1294,7 +1294,7 @@ const PROJECTS_SLIDE = {
     + 'of the customer, so its pages and data do not pass through the portal. Every 15 seconds each server calls the portal with '
     + 'its own secret, tells it that it is alive, its workspaces and its figures, and takes who may enter, the sign-outs and the '
     + 'workspaces to move. DT Analyzer and the suite of a customer exchange the analyses directly, over HTTPS with the Integration '
-    + 'API and webhooks: this part is planned, as today that API runs only on the portal server.',
+    + 'API and webhooks of the server that has the workspace, also with the portal stopped.',
 };
 const DEPLOYMENT_SLIDES = [['projects', 'deployment-projects.png'], ['aws', 'deployment-aws.png'], ['ericsson', 'deployment-ericsson.png']];
 const deploymentSlide = (providers, id) => (id === 'projects' ? PROJECTS_SLIDE : providers.slides.find((item) => item.id === id));

@@ -345,3 +345,61 @@ def test_the_table_of_a_cdr_in_its_copy_counts_the_same_in_both_databases(monkey
     monkeypatch.setattr(workspace_store, 'connect', lambda path, **_: sqlite3.connect(path, factory=Giving))
     held = moves.inventory(SimpleNamespace(database_path=database, input_dir=tmp_path / 'input', output_dir=tmp_path / 'output'))
     assert asked and held['tables'] == {'dataset_rows_1': 0}
+
+
+def test_a_node_is_told_only_the_customers_and_tools_of_its_workspaces(client, node, tmp_path):
+    from src.modules.integration import customers, store, tool_access
+    node.call(workspaces=[{'uid': UID, 'name': 'GE', 'size_bytes': 5}])
+    customers.initialize(core)
+    for letter, uid in (('a', UID), ('b', core.active_workspace.uid)):
+        customer = customers.create_customer(core.repository, name=f'Customer {letter}', by='super')['customer_id']
+        customers.assign_workspace(core, uid, customer, 'super')
+        store.create_client(core.repository, core.application_config_dir, client_id=f'etna-{letter}', name='ETNA', tool='etna', created_by='super',
+                            customer_id=customer, webhook_url=f'https://etna-{letter}.example.com/hook')
+    core.repository.set_user_workspace_access(user_id('demo'), [registry.workspace_key(UID)])
+    tool_access.set_user_tools(core.repository, 'demo', {'dt-analyzer': '', 'etna': ''}, 'super')
+    told = node.call(workspaces=[{'uid': UID, 'name': 'GE', 'size_bytes': 5}]).json()['accounts']
+    assert [item['client_id'] for item in told['platform']['clients']] == ['etna-a'] and told['platform']['workspaces'] == {UID: 'customer-a'}
+    assert 'customer-b' not in json.dumps(told) and 'etna-b' not in json.dumps(told) and 'secret_hash' not in json.dumps(told)
+    # The node keeps it, with its own key for the secret of the webhooks, and opens DT Analyzer to its users.
+    local = Repository(tmp_path / 'node.db', global_db_path=tmp_path / 'application.db')
+    local.initialize()
+    apply = lambda payload: agent.apply_accounts(local, payload, [SimpleNamespace(uid=UID, id='here-1', name='GE')], lambda _name: None, tmp_path)
+    apply(told)
+    assert tool_access.has_tool(local, 'demo', 'user-editor', 'dt-analyzer') and tool_access.has_tool(local, 'demo', 'user-editor', 'etna')
+    kept = store.get_client(local, 'etna-a')
+    assert kept['customer_id'] == 'customer-a' and store.check_client(local, 'etna-a', 'portal') is None
+    assert store.webhook_secret(local, tmp_path, 'etna-a') == store.webhook_secret(core.repository, core.application_config_dir, 'etna-a')
+    with local.global_connection() as conn:
+        conn.execute("UPDATE integration_clients SET webhook_cursor = 7 WHERE client_id = 'etna-a'")
+    apply(told)
+    assert store.get_client(local, 'etna-a')['webhook_cursor'] == 7
+    # Taken away in the portal, they are gone there too.
+    store.update_client(core.repository, 'etna-a', active=False)
+    tool_access.set_user_tools(core.repository, 'demo', {'dt-analyzer': ''}, 'super')
+    apply(node.call(workspaces=[{'uid': UID, 'name': 'GE', 'size_bytes': 5}]).json()['accounts'])
+    assert store.get_client(local, 'etna-a') is None and not tool_access.has_tool(local, 'demo', 'user-editor', 'etna')
+
+
+def test_a_node_takes_the_tokens_of_its_portal_and_gives_none(client, monkeypatch):
+    from src.modules.integration import customers, store, tokens
+    customer = customers.customer_of_workspace(core, core.active_workspace.name)
+    secret = store.create_client(core.repository, core.application_config_dir, client_id='etna-node', name='ETNA', tool='etna', created_by='super', customer_id=customer)
+    form = {'grant_type': 'client_credentials', 'client_id': 'etna-node', 'client_secret': secret}
+    token = client.post('/oauth/token', data=form).json()['access_token']
+    monkeypatch.setenv('DTA_PORTAL_URL', 'http://portal.test')
+    monkeypatch.setenv('DTA_NODE_CLIENT_ID', 'dta-node-germany')
+    monkeypatch.setenv('DTA_NODE_SECRET', 'secret')
+    asked = []
+    jwks = tokens.jwks(core.repository)
+    monkeypatch.setattr(agent, '_request', lambda method, path, **_: asked.append(path) or jwks)
+    monkeypatch.setattr(agent, '_keys', {'at': 0.0, 'keys': {}})
+    headers = {'Authorization': f'Bearer {token}'}
+    for _ in range(3):
+        assert [item['name'] for item in client.get('/api/v1/integration/catalog', headers=headers).json()['workspaces']] == [core.active_workspace.name]
+    assert asked == ['/oauth/jwks']
+    # A made-up token is refused, and does not become a call to the portal each time.
+    for _ in range(5):
+        assert client.get('/api/v1/integration/catalog', headers={'Authorization': 'Bearer ' + tokens._b64(b'{"alg":"RS256","kid":"x"}') + '.e30.eA'}).status_code == 401
+    assert len(asked) <= 2
+    assert client.post('/oauth/token', data=form).status_code == 404 and client.get('/oauth/jwks').status_code == 404

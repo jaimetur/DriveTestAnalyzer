@@ -221,6 +221,7 @@ def record_sign_out(repository: Any, username: str) -> None:
 def _every_account(repository: Any) -> dict[str, Any]:
     """The accounts of the portal with what each may open, read once in ACCOUNTS_SECONDS for all the nodes: with many
     nodes and thousands of accounts, reading them at each call would be most of the work of the portal."""
+    from src.modules.integration import tool_access
     key = str(repository.global_db_path)
     with _guard:
         kept = _accounts.get(key)
@@ -230,6 +231,7 @@ def _every_account(repository: Any) -> dict[str, Any]:
         # (By identity: two nodes may have a workspace of the same name.)
         payload = repository.users_access_payload({key_: item['uid'] for key_, item in workspaces.items()},
                                                   {key_: item['uid'] for key_, item in workspaces.items()})
+        payload['tools'], payload['tools_enforced'] = tool_access.tools_told(repository), tool_access.enforced(repository)
         _accounts[key] = (time.monotonic(), payload)
         return payload
 
@@ -240,9 +242,11 @@ def forget_accounts() -> None:
         _accounts.clear()
 
 
-def accounts_of(repository: Any, node_id: str) -> dict[str, Any]:
+def accounts_of(repository: Any, node_id: str, config_dir: Any = None) -> dict[str, Any]:
     """What a node is told: the accounts that may open one of its workspaces (and the super-admins), with their Modules
-    Profiles and Workspace Groups, without their passwords; the others, unknown to it, cannot enter."""
+    Profiles, Workspace Groups and tools, without their passwords; the others, unknown to it, cannot enter. And the
+    customers of its workspaces with their tools (customers.told_to_node), never those of another customer."""
+    from src.modules.integration import customers
     payload = _every_account(repository)
     own = {item['uid'] for item in remote_workspaces(repository) if item['node_id'] == node_id}
     groups = [{**group, 'workspaces': [uid for uid in group['workspaces'] if uid in own]} for group in payload['workspace_groups']]
@@ -255,17 +259,19 @@ def accounts_of(repository: Any, node_id: str) -> dict[str, Any]:
         if user['active'] and (workspaces or member or user['role'] == 'super-admin'):
             # (Not its last sign-in: it changes at every one, and each node keeps its own.)
             users.append({**{key: value for key, value in user.items() if key != 'last_login_at'},
-                          'password_hash': NO_PASSWORD, 'workspaces': workspaces, 'workspace_groups': member})
+                          'password_hash': NO_PASSWORD, 'workspaces': workspaces, 'workspace_groups': member,
+                          'tools': payload['tools'].get(str(user['username']).casefold(), {})})
     profiles = {user['modules_profile'] for user in users}
     return {'workspace_identities': {uid: uid for uid in own}, 'workspace_groups': groups, 'users': users,
-            'modules_profiles': [item for item in payload['modules_profiles'] if item['name'] in profiles or item['default']]}
+            'modules_profiles': [item for item in payload['modules_profiles'] if item['name'] in profiles or item['default']],
+            'tools_enforced': payload['tools_enforced'], 'platform': customers.told_to_node(repository, config_dir, own)}
 
 
 def fingerprint(payload: dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest()
 
 
-def heartbeat(repository: Any, node: dict[str, Any], message: dict[str, Any]) -> dict[str, Any]:
+def heartbeat(repository: Any, node: dict[str, Any], message: dict[str, Any], config_dir: Any = None) -> dict[str, Any]:
     """A call of a node: its workspaces and state are kept, and it is told the accounts that may enter it (only when they
     are not those it has) and the users signed out since its last call."""
     node_id, now = node['node_id'], _now()
@@ -297,7 +303,7 @@ def heartbeat(repository: Any, node: dict[str, Any], message: dict[str, Any]) ->
             'SELECT DISTINCT username FROM deployment_node_sign_outs WHERE id > ?', (int(since),)).fetchall()]
     if changed:
         forget_accounts()
-    accounts = accounts_of(repository, node_id)
+    accounts = accounts_of(repository, node_id, config_dir)
     mark = fingerprint(accounts)
     return {'node': {'id': node_id, 'name': node['name']}, 'every_seconds': HEARTBEAT_SECONDS, 'sign_outs': signed_out,
             'sign_outs_until': last, 'accounts_mark': mark,

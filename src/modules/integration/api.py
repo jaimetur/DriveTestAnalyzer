@@ -38,7 +38,19 @@ FILE_LINK_SECONDS = 24 * 3600
 # (The session cookie of DT Analyzer, SESSION_COOKIE of src/DriveTestAnalyzer.py: a test checks they are the same.)
 SESSION_COOKIE_NAME = 'bench_automations_session'
 
-router = APIRouter(tags=['Identity'])
+def _only_the_portal() -> None:
+    """The sign-in of the tools and their users is of the portal: the server of a customer only checks the tokens it gives."""
+    from src.modules.nodes import agent
+    if agent.is_node():
+        raise ApiError(404, 'Not Found', f'This server takes the tokens of its portal: ask for them at {agent.portal_url()}.')
+
+
+def _verify(token: str) -> dict[str, Any]:
+    from src.modules.nodes import agent
+    return agent.verify_token(token) if agent.is_node() else tokens.verify(_core().repository, token)
+
+
+router = APIRouter(tags=['Identity'], dependencies=[Depends(_only_the_portal)])
 api = APIRouter(prefix='/api/v1/integration')
 # The calls DT Analyzer makes to the tools (documented in the contract, not served here).
 webhooks = APIRouter(tags=['Webhooks'])
@@ -100,6 +112,9 @@ class Caller:
     workspaces: list[str] | None = field(default_factory=list)
     username: str = ''
     customers: list[str] | None = field(default_factory=list)
+    # Its client, and the role of the user that calls ('' for a tool itself).
+    client: dict[str, Any] | None = None
+    role: str = ''
 
     def needs(self, scope: str) -> None:
         if scope not in self.scopes:
@@ -133,7 +148,7 @@ def caller(request: Request, security_scopes: SecurityScopes, authorization: str
     core = _core()
     if authorization and authorization.lower().startswith('bearer '):
         try:
-            claims = tokens.verify(core.repository, authorization.split(None, 1)[1].strip())
+            claims = _verify(authorization.split(None, 1)[1].strip())
         except tokens.InvalidToken as exc:
             raise ApiError(401, 'Unauthorized', str(exc), {'WWW-Authenticate': 'Bearer'}) from exc
         client_id = str(claims.get('azp') or claims.get('sub') or '')
@@ -155,7 +170,7 @@ def caller(request: Request, security_scopes: SecurityScopes, authorization: str
             workspaces = [name for name in workspaces if name in own]
         found = Caller(key=f"user:{claims.get('sub')}@{client_id}" if user_token else f'client:{client_id}',
                        tool=client['tool'], scopes=set(str(claims.get('scope') or '').split()),
-                       workspaces=workspaces, customers=[client['customer_id']],
+                       workspaces=workspaces, customers=[client['customer_id']], client=client, role=record.role if user_token else '',
                        username=str(claims.get('preferred_username') or claims.get('sub') or ''))
     else:
         user = core.session_user(request.cookies.get(core.SESSION_COOKIE))
@@ -164,7 +179,7 @@ def caller(request: Request, security_scopes: SecurityScopes, authorization: str
         writes = user.role in {'admin', 'super-admin'}
         found = Caller(key=f'user:{user.username}', tool=None, scopes={READ, WRITE} if writes else {READ},
                        workspaces=None if user.role == 'super-admin' else [item.name for item in core.accessible_workspaces(user)],
-                       username=user.username, customers=None)
+                       username=user.username, customers=None, role=user.role)
     _rate_limited(found.key)
     for scope in security_scopes.scopes:
         found.needs(scope)
@@ -252,8 +267,8 @@ def _user_claims(username: str, client: dict[str, Any]) -> dict[str, Any] | None
         customer = {}
     else:
         # What belongs to the customer of this tool, and nothing that says which others the user has.
-        own = _user_workspaces(record)
-        workspaces = [name for name in customers.client_workspaces(core, client) if name in own]
+        # (On every server: the workspaces of a customer can be on one of its own.)
+        workspaces = sorted({item['name'] for item in customers.workspaces_everywhere(core, client, record.username, record.role)})
         if not customers.may_enter(core, record.username, record.role, client):
             tools.pop(client['tool'], None)
         customer = {'customer': client['customer_id'], 'customer_name': customers.names(core.repository).get(client['customer_id'], '')}
@@ -379,7 +394,7 @@ def token(request: Request, grant_type: str = Form(...), client_id: str | None =
     granted = sorted(set((scope or ' '.join(allowed)).split()) & allowed)
     access_token = tokens.issue(core.repository, core.application_config_dir, _issuer(request), {
         'sub': client['client_id'], 'tool': client['tool'], 'scope': ' '.join(granted),
-        'workspaces': customers.client_workspaces(core, client), 'customer': client['customer_id']})
+        'workspaces': sorted({item['name'] for item in customers.workspaces_everywhere(core, client)}), 'customer': client['customer_id']})
     core.repository.try_add_log(client['client_id'], 'integration_token_issued', json.dumps(
         {'client': client['client_id'], 'tool': client['tool'], 'scope': granted}))
     return {'access_token': access_token, 'token_type': 'Bearer', 'expires_in': tokens.LIFETIME_SECONDS, 'scope': ' '.join(granted)}
@@ -663,6 +678,14 @@ def catalog(who: Caller = Security(caller, scopes=[READ])) -> Any:
         except Exception:  # noqa: BLE001 - a workspace that cannot be read shows without its lists
             pass
         workspaces.append({'name': workspace.name, 'campaigns': sorted(campaigns), 'operators': sorted(operators)})
+    # Those on a server of their customer: named here with its address, and served there.
+    from src.modules.nodes import registry
+    if who.client is not None:
+        ids = {item['uid'] for item in customers.workspaces_everywhere(core, who.client, who.username if who.role else '', who.role)}
+        elsewhere = [item for item in registry.remote_workspaces(core.repository) if item['uid'] in ids]
+    else:
+        elsewhere = registry.accessible_remote_workspaces(core.repository, who.username, who.role)
+    workspaces += [{'name': item['name'], 'api_url': item['node_url']} for item in elsewhere]
     return {'workspaces': workspaces}
 
 
@@ -737,7 +760,8 @@ VERSION = '1.0.0'
 DESCRIPTION = """DT Analyzer is the common platform of the active testing tools (GenBox, ETNA, ATAS, SPECTRE, AURA): it
 signs them and their users in, and hands them the work.
 
-- **One entry point:** the tools only ever call the portal (this server); the workspace nodes stay private.
+- **Where to call:** the sign-in is always of the portal. The hand-offs of a workspace are at the server that has it: this
+  one, or the one its `api_url` names in GET /catalog, with the same token. Nothing of a customer passes through another.
 - **One resource:** the hand-off (`schema: dta.handoff/v1`), a piece of work for one tool: its queue, claim, files and
   outcome. A `forward` opens the step of the next tool; an `inconclusive` outcome can ask AURA for an ad hoc drive test.
 - **Sign-in:** the back end of a tool with OAuth 2.0 client credentials; its users with OpenID Connect (authorization
@@ -756,7 +780,7 @@ TAGS = [
     {'name': 'Events', 'description': 'What changed, for tools that poll instead of receiving webhooks.'},
     {'name': 'Webhooks', 'description': 'What DT Analyzer sends to the webhook address of each tool, signed.'},
 ]
-SERVERS = [{'url': '/', 'description': 'The DT Analyzer portal'}]
+SERVERS = [{'url': '/', 'description': 'The DT Analyzer Portal Server, or the server of a customer'}]
 
 
 def openapi() -> dict[str, Any]:

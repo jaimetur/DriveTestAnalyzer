@@ -49,7 +49,7 @@ def install(core: Any) -> None:
     @app.post('/api/nodes/v1/heartbeat', include_in_schema=False)
     def node_heartbeat(message: dict[str, Any] = Body(...), node: dict[str, Any] = Depends(calling_node)) -> JSONResponse:
         try:
-            answer = registry.heartbeat(core.repository, node, message)
+            answer = registry.heartbeat(core.repository, node, message, core.application_config_dir)
         except (TypeError, ValueError) as exc:
             raise HTTPException(422, 'The call of the node is not valid.') from exc
         if node['status'] in ('waiting', 'offline'):

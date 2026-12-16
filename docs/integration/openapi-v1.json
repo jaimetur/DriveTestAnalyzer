@@ -2,13 +2,13 @@
   "openapi": "3.1.0",
   "info": {
     "title": "DT Analyzer Integration API",
-    "description": "DT Analyzer is the common platform of the active testing tools (GenBox, ETNA, ATAS, SPECTRE, AURA): it\nsigns them and their users in, and hands them the work.\n\n- **One entry point:** the tools only ever call the portal (this server); the workspace nodes stay private.\n- **One resource:** the hand-off (`schema: dta.handoff/v1`), a piece of work for one tool: its queue, claim, files and\n  outcome. A `forward` opens the step of the next tool; an `inconclusive` outcome can ask AURA for an ad hoc drive test.\n- **Sign-in:** the back end of a tool with OAuth 2.0 client credentials; its users with OpenID Connect (authorization\n  code with PKCE), with no password of the tool. Tokens are RS256 JWTs checked with `/oauth/jwks`.\n- **Events:** signed webhooks (see Webhooks) or `GET /events`.\n- **Rules:** POST takes an `Idempotency-Key` (an upload is resumed with `Upload-Offset`); errors are RFC 9457 problems (`application/problem+json`);\n  600 calls a minute per caller (429 + `Retry-After`); v1 only ever gains fields.\n\nThe guide of each tool (what it reads, sends and exposes) is the chapter\n[Integration with Ericsson Active Test Suite](/documents/view/help/integration-api.md) of the Help of DT Analyzer.",
+    "description": "DT Analyzer is the common platform of the active testing tools (GenBox, ETNA, ATAS, SPECTRE, AURA): it\nsigns them and their users in, and hands them the work.\n\n- **Where to call:** the sign-in is always of the portal. The hand-offs of a workspace are at the server that has it: this\n  one, or the one its `api_url` names in GET /catalog, with the same token. Nothing of a customer passes through another.\n- **One resource:** the hand-off (`schema: dta.handoff/v1`), a piece of work for one tool: its queue, claim, files and\n  outcome. A `forward` opens the step of the next tool; an `inconclusive` outcome can ask AURA for an ad hoc drive test.\n- **Sign-in:** the back end of a tool with OAuth 2.0 client credentials; its users with OpenID Connect (authorization\n  code with PKCE), with no password of the tool. Tokens are RS256 JWTs checked with `/oauth/jwks`.\n- **Events:** signed webhooks (see Webhooks) or `GET /events`.\n- **Rules:** POST takes an `Idempotency-Key` (an upload is resumed with `Upload-Offset`); errors are RFC 9457 problems (`application/problem+json`);\n  600 calls a minute per caller (429 + `Retry-After`); v1 only ever gains fields.\n\nThe guide of each tool (what it reads, sends and exposes) is the chapter\n[Integration with Ericsson Active Test Suite](/documents/view/help/integration-api.md) of the Help of DT Analyzer.",
     "version": "1.0.0"
   },
   "servers": [
     {
       "url": "/",
-      "description": "The DT Analyzer portal"
+      "description": "The DT Analyzer Portal Server, or the server of a customer"
     }
   ],
   "paths": {
@@ -1963,6 +1963,18 @@
             },
             "type": "array",
             "title": "Clusters"
+          },
+          "api_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Url",
+            "description": "The server of the customer that has this workspace: its hand-offs, files and events are at the Integration API of that address, with the same token. None: this one."
           }
         },
         "type": "object",

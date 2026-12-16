@@ -7410,7 +7410,7 @@ def call_portal_now() -> dict[str, Any]:
     figures = server_metrics.latest(application_data_dir)
 
     def apply(payload: dict[str, Any]) -> None:
-        summary = agent.apply_accounts(repository, payload, workspaces, end_user_sessions)
+        summary = agent.apply_accounts(repository, payload, workspaces, end_user_sessions, application_config_dir)
         invalidate_module_access_cache()
         repository.try_add_log('system', 'deployment_node_accounts_received', json.dumps(
             {key: summary[key] for key in ('users_created', 'users_updated', 'ended')}))

@@ -63,6 +63,13 @@ def _post(url: str, body: bytes, headers: dict[str, str]) -> int:
         return int(exc.code)
 
 
+def _server_mark() -> str:
+    """What comes before the cursor of an event sent by the server of a customer: each server counts its own, and a tool told by
+    several must not take two events for the same."""
+    from src.modules.nodes import agent
+    return f'{agent.client()[0]}:' if agent.is_node() else ''
+
+
 def deliver_once(repository: Any, config_dir: Path, log: Callable[[str, str, dict[str, Any]], None] | None = None) -> int:
     """Deliver the pending events of every client with a webhook; how many were delivered."""
     from src.modules.core import secret_store
@@ -73,6 +80,7 @@ def deliver_once(repository: Any, config_dir: Path, log: Callable[[str, str, dic
             "SELECT client_id, tool, customer_id, workspaces_json, webhook_url, webhook_secret, webhook_cursor FROM integration_clients "
             "WHERE active = 1 AND webhook_url <> ''").fetchall()]
     now = time.monotonic()
+    server = _server_mark()
     for client in clients:
         failures, not_before = _backoff.get(client['client_id'], (0, 0.0))
         if now < not_before:
@@ -91,7 +99,7 @@ def deliver_once(repository: Any, config_dir: Path, log: Callable[[str, str, dic
             timestamp = str(int(time.time()))
             try:
                 status = _post(client['webhook_url'], body, {
-                    'X-DTA-Event': event['event'], 'X-DTA-Delivery': event['cursor'], 'X-DTA-Timestamp': timestamp,
+                    'X-DTA-Event': event['event'], 'X-DTA-Delivery': server + event['cursor'], 'X-DTA-Timestamp': timestamp,
                     'X-DTA-Signature': signature(secret, timestamp, body)})
             except (OSError, ValueError) as exc:
                 status, error = 0, str(exc)

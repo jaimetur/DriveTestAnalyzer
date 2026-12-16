@@ -13,7 +13,8 @@ DT Analyzer is the common platform of the active testing tools: it signs them in
 - **Reference:** `/api/v1/integration/docs` (try the calls with **Authorize**) and `/api/v1/integration/redoc`. Every call, field, error and webhook is there, with examples.
 - **Version:** v1 only ever gains fields. A change that breaks a tool would be a v2.
 - **Guides per tool:** one for each tool, for its product owner: see [Integration guides per tool](#integration-guides-per-tool).
-- **Workspaces on other servers:** the API serves the workspaces of the portal. Those on a [node](super-admin.md#nodes) are not reached through it yet; signing in to the tools works the same for all.
+- **Workspaces on the server of their customer:** each [server](super-admin.md#nodes) runs this API for its own workspaces. `GET /catalog` of the portal names them with their server (`api_url`): call it there with the same token. Sign-in is always of the portal.
+- **Customers:** a tool sees only what is of its own customer (see [Customers](super-admin.md#customers)).
 
 ## Integration guides per tool
 
@@ -112,7 +113,7 @@ The answer gives `child_id` when a child was opened.
 
 ## Files
 
-- **Download:** `GET /handoffs/{id}/files/{name}` redirects (302) to a link signed by the portal, valid 24 hours, which needs no token.
+- **Download:** `GET /handoffs/{id}/files/{name}` redirects (302) to a link signed by the server that has the workspace, valid 24 hours, which needs no token.
 - **Upload:** `PUT /handoffs/{id}/files/{name}` (for example AURA's `cdrs.zip`) can be resumed.
   - `Upload-Length` gives the full size; `Upload-Offset` says where the part starts.
   - A wrong offset gets 409 with the offset to resume from.
@@ -128,7 +129,7 @@ The answer gives `child_id` when a child was opened.
 
 ## What each tool exposes
 
-A tool calls only the portal, and exposes up to four addresses, registered with its client.
+A tool signs in at the portal, calls the server that has each workspace (the portal, or the one its `api_url` names), and exposes up to four addresses, registered with its client.
 
 **Webhook** (optional; `POST`, the Webhook Address):
 - **Headers:**

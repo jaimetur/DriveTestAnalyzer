@@ -204,13 +204,15 @@ class CatalogWorkspace(BaseModel):
     operators: list[str] = Field(default_factory=list, description='Operator codes.')
     regions: list[str] = Field(default_factory=list)
     clusters: list[str] = Field(default_factory=list)
+    api_url: str | None = Field(None, description='The server of the customer that has this workspace: its hand-offs, files and events are at '
+                                                  'the Integration API of that address, with the same token. None: this one.')
 
 
 class Catalog(BaseModel):
     """The workspaces the caller may read, with what a scope can name in each."""
     workspaces: list[CatalogWorkspace]
     model_config = ConfigDict(json_schema_extra={'examples': [{'workspaces': [
-        {'name': 'UK', 'campaigns': ['2026 Q3', '2026 Q4'], 'operators': ['OP-A', 'OP-B', 'OP-C'], 'regions': [], 'clusters': []}]}]})
+        {'name': 'UK', 'campaigns': ['2026 Q3', '2026 Q4'], 'operators': ['OP-A', 'OP-B', 'OP-C'], 'regions': [], 'clusters': [], 'api_url': None}]}]})
 
 
 class Event(BaseModel):

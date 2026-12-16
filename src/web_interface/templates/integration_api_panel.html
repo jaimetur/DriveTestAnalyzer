@@ -54,7 +54,7 @@
         <li><strong>Nothing is shared:</strong> a tool reads and is told only of what is of its customer, and a user enters the tools of the customers whose workspaces they can open.</li>
         <li><strong>Shut by default:</strong> a workspace or a tool without customer is seen by nobody else.</li>
       </ul>
-      <div class="table-scroll"><table class="users-table customers-table">
+      <div class="table-scroll"><table class="users-table customers-table integration-cards">
         <thead><tr><th>Customer</th><th>Workspaces</th><th>Tools</th><th></th></tr></thead>
         <tbody>{% for item in integration.customers %}
           <tr>
@@ -62,8 +62,8 @@
               <input type="text" name="name" value="{{ item.name }}" aria-label="Name" required maxlength="80">
               <input type="text" name="region" value="{{ item.region }}" placeholder="Region (eu-west-1)" aria-label="Region" maxlength="60">
             </form></td>
-            <td>{{ item.workspaces | map(attribute='name') | join(', ') or '—' }}</td>
-            <td>{% for tool in item.clients %}<code>{{ tool.client_id }}</code>{% if not tool.active %} (inactive){% endif %}{{ ', ' if not loop.last }}{% else %}—{% endfor %}</td>
+            <td data-label="Workspaces">{{ item.workspaces | map(attribute='name') | join(', ') or '—' }}</td>
+            <td data-label="Tools">{% for tool in item.clients %}<code>{{ tool.client_id }}</code>{% if not tool.active %} (inactive){% endif %}{{ ', ' if not loop.last }}{% else %}—{% endfor %}</td>
             <td><button type="submit" form="customer-{{ item.customer_id }}" name="action" value="save" class="secondary">Save</button>
               {% if not item.workspaces and not item.clients %}<button type="submit" form="customer-{{ item.customer_id }}" name="action" value="delete" class="secondary">Delete</button>{% endif %}</td>
           </tr>{% else %}<tr><td colspan="4" class="table-help">No customer yet.</td></tr>{% endfor %}
@@ -74,16 +74,16 @@
         <button type="submit">Add Customer</button>
       </form>
       <h4>Customer of each workspace</h4>
-      <div class="table-scroll"><table class="users-table customers-table">
+      <div class="table-scroll"><table class="users-table customers-table integration-cards">
         <thead><tr><th>Workspace</th><th>Server</th><th>Customer</th></tr></thead>
         <tbody>{% for item in integration.customer_workspaces %}
-          <tr><td>{{ item.name }}</td><td>{{ item.node or 'This one' }}</td>
+          <tr><td data-label="Workspace">{{ item.name }}</td><td data-label="Server">{{ item.node or 'This one' }}</td>
             <td><form method="post" action="/admin/customers/workspaces" class="customer-form">
               <input type="hidden" name="uid" value="{{ item.uid }}">
-              <select name="customer_id" aria-label="Customer of {{ item.name }}">
+              <select name="customer_id" aria-label="Customer of {{ item.name }}" onchange="this.form.requestSubmit()">
                 <option value="">No customer: no tool sees it</option>
                 {% for customer in integration.customers %}<option value="{{ customer.customer_id }}"{% if customer.customer_id == item.customer_id %} selected{% endif %}>{{ customer.name }}</option>{% endfor %}
-              </select><button type="submit" class="secondary">Save</button>
+              </select><noscript><button type="submit" class="secondary">Save</button></noscript>
             </form></td></tr>{% endfor %}
         </tbody></table></div>
     </section>
@@ -92,14 +92,14 @@
       <p class="interface-settings-help">A client connects a tool to DT Analyzer: to sign its users in with their DT Analyzer account, or to give it cases. Register one only with the values the owners of the tool give you.</p>
     {% if integration.clients %}
     <div class="table-scroll">
-      <table class="users-table integration-clients-table">
+      <table class="users-table integration-clients-table integration-cards">
         <thead><tr><th>Client ID</th><th>Tool</th><th>Customer &amp; Launch Address</th><th>Workspaces</th><th>Webhook</th><th>Status</th><th>Created</th><th></th></tr></thead>
         <tbody>
         {% for client in integration.clients %}
           <tr>
             <td><span class="integration-client-id">{% if integration.tool_logos.get(client.tool) %}<img class="tool-logo" src="{{ integration.tool_logos.get(client.tool) }}" alt="Logo of {{ integration.tool_labels.get(client.tool, client.tool) }}">{% endif %}<span><code>{{ client.client_id }}</code><br><span class="table-help">{{ client.name }}</span></span></span></td>
-            <td>{{ integration.tool_labels.get(client.tool, client.tool) }}</td>
-            <td>{% if client.tool == 'dt-analyzer' %}<span class="table-help">A server of DT Analyzer (Nodes)</span>{% else %}
+            <td data-label="Tool">{{ integration.tool_labels.get(client.tool, client.tool) }}</td>
+            <td data-label="Customer &amp; Launch Address">{% if client.tool == 'dt-analyzer' %}<span class="table-help">A server of DT Analyzer (Nodes)</span>{% else %}
               <form method="post" action="/admin/integration/clients/{{ client.client_id }}" class="customer-form">
                 <select name="customer_id" aria-label="Customer of {{ client.client_id }}">
                   <option value="">No customer: sees nothing</option>
@@ -108,10 +108,10 @@
                 <input type="url" name="launch_url" value="{{ client.launch_url }}" placeholder="https://tool.example.com/" aria-label="Launch address of {{ client.client_id }}" spellcheck="false">
                 <button type="submit" name="action" value="customer" class="secondary">Save</button>
               </form>{% endif %}</td>
-            <td>{% if client.tool == 'dt-analyzer' %}—{% elif not client.customer_id %}None{% else %}{{ client.workspaces | join(', ') if client.workspaces else 'All of its customer' }}{% endif %}</td>
-            <td>{{ client.webhook_url or '—' }}{% if client.redirect_uris %}<br><span class="table-help">Sign-in: {{ client.redirect_uris | join(', ') }}</span>{% endif %}{% if client.case_url_template %}<br><span class="table-help">Case: {{ client.case_url_template }}</span>{% endif %}{% if client.backchannel_logout_uri %}<br><span class="table-help">Sign-out: {{ client.backchannel_logout_uri }}</span>{% endif %}</td>
-            <td><span class="pill">{{ 'Active' if client.active else 'Inactive' }}</span></td>
-            <td>{{ client.created_at }}<br><span class="table-help">{{ client.created_by }}</span></td>
+            <td data-label="Workspaces">{% if client.tool == 'dt-analyzer' %}—{% elif not client.customer_id %}None{% else %}{{ client.workspaces | join(', ') if client.workspaces else 'All of its customer' }}{% endif %}</td>
+            <td data-label="Webhook">{{ client.webhook_url or '—' }}{% if client.redirect_uris %}<br><span class="table-help">Sign-in: {{ client.redirect_uris | join(', ') }}</span>{% endif %}{% if client.case_url_template %}<br><span class="table-help">Case: {{ client.case_url_template }}</span>{% endif %}{% if client.backchannel_logout_uri %}<br><span class="table-help">Sign-out: {{ client.backchannel_logout_uri }}</span>{% endif %}</td>
+            <td data-label="Status"><span class="pill">{{ 'Active' if client.active else 'Inactive' }}</span></td>
+            <td data-label="Created">{{ client.created_at }}<br><span class="table-help">{{ client.created_by }}</span></td>
             <td>
               <form method="post" action="/admin/integration/clients/{{ client.client_id }}" class="inline-form">
                 {% if client.active %}
@@ -216,6 +216,17 @@
 .customer-form input[type=text], .customer-form input[type=url], .customer-form select { width: auto; min-width: 10rem; flex: 1 1 10rem; }
 .customer-form button { flex: none; }
 .customer-add { max-width: 46rem; margin: .8rem 0 1.1rem; }
+[data-integration-api] .configuration-card, [data-integration-api] .table-scroll { min-width: 0; max-width: 100%; }
+.table-scroll { overflow-x: auto; }
+/* On a phone each customer, workspace and client is a card, its values one under the other. */
+@media (max-width: 640px) {
+  [data-integration-api] .integration-cards, .integration-cards tbody { display: block; width: 100%; min-width: 0; }
+  .integration-cards thead { display: none; }
+  .integration-cards tbody tr { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; margin-bottom: .6rem; padding: .75rem; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+  [data-integration-api] .integration-cards.users-table tbody td { display: block; min-width: 0; padding: 0 !important; border: 0 !important; overflow-wrap: anywhere; }
+  .integration-cards tbody td[data-label]::before { content: attr(data-label); display: block; margin-bottom: .1rem; color: #7b8994; font-size: .62rem; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; }
+  .customer-form :is(input, select), .customer-form .native-select-menu { min-width: 0; flex-basis: 100%; }
+}
 .integration-register { margin-top: .9rem; }
 .integration-register > summary { display: inline-flex; align-items: center; gap: .4rem; padding: .45rem .95rem; border: 1px solid var(--line); border-radius: 999px;
   font-weight: 700; cursor: pointer; list-style: none; }

@@ -6291,6 +6291,18 @@ body { padding-top: env(safe-area-inset-top, 0px); padding-right: env(safe-area-
   :root.has-bottom-nav-expanded .mobile-bottom-nav-menu { grid-column: 6; }
   /* Shown in rows, the buttons keep the size they have in one row. */
 }
+/* A phone on its side: every module in one low row as wide as the screen, with Menu at its end; it scrolls sideways where they
+   do not fit, and has no handle, as there is no height for more rows. */
+@media (min-width: 641px) and (max-width: 1024px) and (orientation: landscape) and (max-height: 600px) {
+  :root.has-bottom-nav { --bottom-nav: calc(3.4rem + env(safe-area-inset-bottom, 0px)); }
+  .mobile-bottom-nav:not(:empty) { display: flex; }
+  .mobile-bottom-nav-handle { display: none; }
+  .mobile-bottom-nav-items { display: grid; flex: 1 1 auto; grid-auto-flow: column; grid-auto-columns: minmax(4.4rem, 1fr); min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+  .mobile-bottom-nav-items::-webkit-scrollbar { display: none; }
+  .mobile-bottom-nav-items.has-more-after { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 1.6rem), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 1.6rem), transparent); }
+  .mobile-bottom-nav .mobile-bottom-nav-menu { flex: 0 0 4.6rem; border-left: 1px solid var(--line-strong); border-radius: 0; }
+  .mobile-bottom-nav :is(a, button) svg { width: 1.4rem; height: 1.4rem; }
+}
 
 /* Phones: the rows of the tables that turn into cards (app.js) are compact cards as those of Reporting: the name in bold
    on top with its state beside it, small chips (NR Mode, scope, slides, charts, filters), who made it and when in one

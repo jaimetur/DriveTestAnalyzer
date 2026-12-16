@@ -25,6 +25,7 @@ DEFAULT_EVERY_SECONDS = 15
 SIGN_IN_SECONDS = 600
 SIGN_INS_KEPT = 2000
 KEYS_SECONDS = 3600.0
+KEYS_ASKED_SECONDS = 5.0
 
 _guard = Lock()
 _keys: dict[str, Any] = {'at': 0.0, 'keys': {}}
@@ -143,7 +144,8 @@ def call_portal(repository: Any, *, workspaces: list[dict[str, Any]], version: s
     return answer
 
 
-def apply_accounts(repository: Any, payload: dict[str, Any], workspaces: list[Any], end_sessions: Callable[[str], Any]) -> dict[str, Any]:
+def apply_accounts(repository: Any, payload: dict[str, Any], workspaces: list[Any], end_sessions: Callable[[str], Any],
+                   config_dir: Any = None) -> dict[str, Any]:
     """The accounts of the portal that may enter this node put in place of those it had: new ones created, changed ones
     updated, and the others made inactive, with their sessions ended (their work stays under their name)."""
     by_uid = {workspace.uid: workspace.id for workspace in workspaces if workspace.uid}
@@ -165,9 +167,27 @@ def apply_accounts(repository: Any, payload: dict[str, Any], workspaces: list[An
             ended.append(name)
         elif key in before and before[key][1] != str(row['role']):
             ended.append(name)
+    _apply_tools(repository, payload)
+    if isinstance(payload.get('platform'), dict):
+        from src.modules.integration import customers
+        customers.take_from_portal(repository, config_dir, payload['platform'])
     for name in ended:
         end_sessions(name)
     return {**summary, 'ended': ended}
+
+
+def _apply_tools(repository: Any, payload: dict[str, Any]) -> None:
+    """The tools of each account as the portal gives them: DT Analyzer, to open the pages here, and those of the suite."""
+    from src.modules.integration import tool_access
+    if 'tools_enforced' not in payload:
+        return  # (A portal of an earlier version says nothing of them.)
+    if tool_access.enforced(repository) != bool(payload['tools_enforced']):
+        tool_access.set_enforced(repository, bool(payload['tools_enforced']))
+    for user in payload['users']:
+        tools = user.get('tools') or {}
+        tool_access.set_user_tools(repository, str(user['username']), {name: str(item.get('role') or '') for name, item in tools.items()}, 'portal')
+        for name, item in tools.items():
+            tool_access.set_customers_of_tool(repository, str(user['username']), name, item.get('customers') or [])
 
 
 def start(call: Callable[[], dict[str, Any]], *, leader: Callable[[], bool], stop: Event) -> Thread | None:
@@ -231,6 +251,28 @@ def _portal_keys(kid: str) -> dict[str, Any]:
     with _guard:
         _keys.update(at=time.monotonic(), keys=found)
     return found
+
+
+def verify_token(token: str) -> dict[str, Any]:
+    """The claims of a token of the portal shown to the Integration API of this node, checked with the keys of the portal (kept:
+    it goes on without it). InvalidToken otherwise."""
+    from src.modules.integration import tokens
+    try:
+        kid = str(json.loads(tokens._unb64(token.split('.')[0])).get('kid') or '')  # noqa: SLF001
+    except (ValueError, IndexError, AttributeError) as exc:
+        raise tokens.InvalidToken('The token is malformed.') from exc
+    with _guard:
+        kept = dict(_keys['keys'])
+    if kid not in kept:
+        # (A key not known: asked at most once in a while, so made-up tokens do not become calls to the portal.)
+        if time.monotonic() - _keys.get('asked', -KEYS_ASKED_SECONDS) < KEYS_ASKED_SECONDS:
+            raise tokens.InvalidToken('The token is signed with an unknown key.')
+        _keys['asked'] = time.monotonic()
+        try:
+            kept = _portal_keys(kid)
+        except PortalUnavailable as exc:
+            raise tokens.InvalidToken('The portal does not answer, and the token is signed with a key not known here.') from exc
+    return tokens.verify_with(kept, token)
 
 
 def finish_sign_in(ticket: str, code: str, state: str, callback: str) -> tuple[dict[str, Any], str]:

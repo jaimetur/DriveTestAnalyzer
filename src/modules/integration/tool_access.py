@@ -310,6 +310,18 @@ def granted_tools(repository: Any, username: str) -> dict[str, str]:
     return {str(row['tool']): str(row['role'] or '') for row in rows}
 
 
+def tools_told(repository: Any) -> dict[str, dict[str, dict[str, Any]]]:
+    """The tools of every user, by lower-case username, with the role and the customers of each, for the nodes of the portal."""
+    with repository.global_connection() as conn:
+        ensure_schema(conn)
+        rows = conn.execute('SELECT username, tool, role, customers_json FROM user_tool_access').fetchall()
+    found: dict[str, dict[str, dict[str, Any]]] = {}
+    for row in rows:
+        found.setdefault(str(row['username']).casefold(), {})[str(row['tool'])] = {
+            'role': str(row['role'] or ''), 'customers': sorted(json.loads(row['customers_json'] or '[]'))}
+    return found
+
+
 def customers_of_tool(repository: Any, username: str, name: str) -> set[str]:
     """The customers a tool was given to a user for (none: every one whose workspaces they can open, see customers.may_enter;
     this only ever narrows)."""

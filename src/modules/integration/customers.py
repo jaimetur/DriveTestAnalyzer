@@ -73,9 +73,10 @@ def initialize(core: Any) -> bool:
     workspaces of one customer together), and each tool that named the workspaces of one customer only is of that one. A
     tool that named none, or those of several, is left without customer: shut until a super-admin says whose it is."""
     from src.modules.integration import store
+    from src.modules.nodes import agent
     repository = core.repository
-    if repository.get_application_state(INITIALIZED_KEY):
-        return False
+    if agent.is_node() or repository.get_application_state(INITIALIZED_KEY):
+        return False  # (A node is told its customers by the portal, see take_from_portal.)
     with _connection(repository) as conn:
         _ensure(conn)
         store.ensure_schema(conn)
@@ -204,6 +205,17 @@ def workspaces_of(core: Any, customer_id: str) -> list[str]:
     return [item.name for item in core.workspace_registry.list() if owners.get(str(item.uid)) == customer_id]
 
 
+def workspaces_everywhere(core: Any, client: dict[str, Any], username: str = '', role: str = '') -> list[dict[str, str]]:
+    """The workspaces of the customer of a client on every server (those a user can open, when one is given)."""
+    customer_id = str(client.get('customer_id') or '')
+    if not customer_id:
+        return []
+    owners = owners_of_workspaces(core.repository)
+    return [item for item in every_workspace(core) if owners.get(item['uid']) == customer_id
+            and (not client['workspaces'] or item['name'] in client['workspaces'])
+            and (not username or role == SUPER_ADMIN or core.repository.user_has_workspace_access(username, item['id']))]
+
+
 def customers_of_user(core: Any, username: str, role: str) -> set[str]:
     """The customers of a user: those with a workspace, on this server or on a node, they can open."""
     initialize(core)
@@ -268,3 +280,64 @@ def import_state(repository: Any, state: dict[str, Any], by: str) -> None:
             if customer_id in known:
                 conn.execute('INSERT INTO customer_workspaces (workspace_uid, customer_id, assigned_by, assigned_at) VALUES (?, ?, ?, ?) '
                              'ON CONFLICT(workspace_uid) DO NOTHING', (str(uid), customer_id, by, _now()))
+
+
+# -- the servers of the customers (nodes of the portal) ---------------------------------------------------------------------
+
+# What a node keeps in place of the hash of the secret of a client: nothing signs in with it (the portal gives the tokens).
+NO_SECRET = 'portal'
+
+
+def told_to_node(repository: Any, config_dir: Any, workspace_uids: Iterable[str]) -> dict[str, Any]:
+    """What the portal tells a node of the platform: the customers of **its** workspaces and the active clients of their tools,
+    so its Integration API serves them itself. Nothing of any other customer, and never the secret of a client."""
+    from src.modules.core import secret_store
+    from src.modules.integration import store
+    owners = {uid: owner for uid, owner in owners_of_workspaces(repository).items() if uid in set(workspace_uids)}
+    ids = set(owners.values())
+    with _connection(repository) as conn:
+        _ensure(conn)
+        rows = conn.execute('SELECT customer_id, name, region FROM customers ORDER BY customer_id').fetchall()
+        store.ensure_schema(conn)
+        secrets = {str(row[0]): str(row[1] or '') for row in conn.execute('SELECT client_id, webhook_secret FROM integration_clients').fetchall()}
+    clients = []
+    for client in store.list_clients(repository):
+        if not client['active'] or not client['customer_id'] or client['customer_id'] not in ids:
+            continue
+        try:
+            webhook_secret = secret_store.decrypt(config_dir, secrets[client['client_id']]) if config_dir and client['webhook_url'] else ''
+        except secret_store.SecretUnreadable:
+            webhook_secret = ''
+        clients.append({**{key: client[key] for key in ('client_id', 'name', 'tool', 'scopes', 'workspaces', 'webhook_url', 'redirect_uris',
+                                                        'case_url_template', 'customer_id', 'launch_url')}, 'webhook_secret': webhook_secret})
+    return {'customers': [{key: str(row[key]) for key in ('customer_id', 'name', 'region')} for row in rows if str(row['customer_id']) in ids],
+            'workspaces': owners, 'clients': clients}
+
+
+def take_from_portal(repository: Any, config_dir: Any, told: dict[str, Any]) -> None:
+    """Put what the portal says in place of what this node had: a customer, a workspace or a tool it no longer names is gone
+    here too. How far the webhooks of each client were delivered is of this node, and stays."""
+    from src.modules.core import secret_store
+    from src.modules.integration import store
+    with _connection(repository) as conn:
+        _ensure(conn)
+        store.ensure_schema(conn)
+        conn.execute('DELETE FROM customers')
+        conn.execute('DELETE FROM customer_workspaces')
+        for item in told.get('customers') or []:
+            conn.execute('INSERT INTO customers (customer_id, name, region, created_by, created_at) VALUES (?, ?, ?, ?, ?)',
+                         (str(item['customer_id']), str(item['name']), str(item.get('region') or ''), 'portal', _now()))
+        for uid, customer_id in (told.get('workspaces') or {}).items():
+            conn.execute('INSERT INTO customer_workspaces (workspace_uid, customer_id, assigned_by, assigned_at) VALUES (?, ?, ?, ?)',
+                         (str(uid), str(customer_id), 'portal', _now()))
+        cursors = {str(row[0]): int(row[1] or 0) for row in conn.execute('SELECT client_id, webhook_cursor FROM integration_clients').fetchall()}
+        conn.execute('DELETE FROM integration_clients')
+        for item in told.get('clients') or []:
+            secret = str(item.get('webhook_secret') or '')
+            conn.execute('INSERT INTO integration_clients (client_id, name, tool, secret_hash, scopes, workspaces_json, webhook_url, webhook_secret, '
+                         'webhook_cursor, redirect_uris_json, case_url_template, active, created_by, created_at, customer_id, launch_url) '
+                         'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)',
+                         (item['client_id'], item['name'], item['tool'], NO_SECRET, item['scopes'], json.dumps(item['workspaces']),
+                          item['webhook_url'] if secret else '', secret_store.encrypt(config_dir, secret) if secret and config_dir else '',
+                          cursors.get(item['client_id'], 0), json.dumps(item['redirect_uris']), item['case_url_template'], 'portal', _now(),
+                          item['customer_id'], item['launch_url']))
