@@ -196,6 +196,80 @@
       && middle(switcher) > name.top && middle(switcher) < name.bottom && Math.abs(middle(bar) - middle(switcher)) <= 6
       && user.getBoundingClientRect().top >= name.bottom && Math.abs(middle(last) - middle(user)) <= 6 && clearOfOthers();
   };
+  // The goals of the response times (the limits are those of Super Admin → Alarms) and the gauges: figures only, no text
+  // of anybody, so they are written as markup.
+  const LEVELS = ['goal', 'above-goal', 'warning', 'critical'];
+  const LEVEL_NAMES = {goal: 'On target', 'above-goal': 'Above goal', warning: 'Warning', critical: 'Critical'};
+  const gauge = (value, least, marks, level, label) => {
+    // (Cut, not rounded: 94.96% is not yet 95%.)
+    const figure = Math.floor(Number(value) * 10) / 10;
+    const turn = (share) => Math.PI * (1 - Math.max(0, Math.min(1, (share - least) / (100 - least))));
+    const at = (share, radius) => `${(50 + radius * Math.cos(turn(share))).toFixed(2)} ${(48 - radius * Math.sin(turn(share))).toFixed(2)}`;
+    const arc = (to) => `M${at(least, 38)} A38 38 0 0 1 ${at(to, 38)}`;
+    return `<svg class="is-${level}" viewBox="0 -3 100 63" role="img" aria-label="${figure}% ${label}: ${LEVEL_NAMES[level]}">`
+      + `<path class="status-gauge-track" d="${arc(100)}"/>${figure > least ? `<path class="status-gauge-value" d="${arc(figure)}"/>` : ''}`
+      + marks.map(([mark, name]) => `<path class="status-gauge-mark is-${name}" d="M${at(mark, 45)} L${at(mark, 50)}"/>`).join('')
+      + `<text x="50" y="46">${figure}%</text><text class="status-gauge-end" x="12" y="58">${least}</text><text class="status-gauge-end" x="88" y="58">100</text></svg><small>${label}</small>`;
+  };
+  const goalRow = (goal) => {
+    const seconds = (value) => `${Number(value) / 1000} s`;
+    const most = Number(goal.critical_ms) * 1.2;
+    const place = (value) => Math.min(100, 100 * Number(value) / most);
+    const marks = [['goal', goal.goal_ms], ['warning', goal.warning_ms], ['critical', goal.critical_ms]];
+    const limits = `Goal under ${seconds(goal.goal_ms)} · Warning from ${seconds(goal.warning_ms)} · Critical from ${seconds(goal.critical_ms)}`;
+    return `<div class="status-goal"><div title="${limits}"><div class="status-goal-head"><span>${Number(goal.percent)}% of requests</span><b class="is-${goal.level}">${duration(goal.value_ms)}</b></div>`
+      + `<div class="status-goal-bar"><i class="is-${goal.level}" style="width:${place(goal.value_ms).toFixed(1)}%"></i>${marks.map(([name, value]) => `<s class="is-${name}" style="left:${place(value).toFixed(1)}%"></s>`).join('')}</div>`
+      + `<div class="status-goal-scale">${marks.filter(([, value], index) => !index || place(value) - place(marks[index - 1][1]) > 12).map(([, value]) => `<span style="left:${place(value).toFixed(1)}%">${seconds(value)}</span>`).join('')}</div></div>`
+      + `<div class="status-gauge" title="Requests answered within the goal (${Number(goal.percent)}% or more)">${gauge(goal.within_percent, 80, [[Number(goal.percent), 'goal']], goal.level, `under ${seconds(goal.goal_ms)}`)}</div></div>`;
+  };
+  // The response times minute by minute: a line for each percentile, broken where a minute had no requests, and a dashed
+  // line at each goal. The pointer (or a finger) shows the figures of a minute until it leaves.
+  const drawResponses = (block, timeline) => {
+    block.hidden = !timeline.some((minute) => Number(minute.count));
+    block.responseTimeline = timeline;
+    if (block.hidden) return;
+    const series = [['p95', 'p95_ms'], ['p99', 'p99_ms']];
+    const most = Math.max(1200, ...timeline.flatMap((minute) => series.map(([, key]) => 1.08 * Number(minute[key] || 0))));
+    const x = (index) => (300 * index / Math.max(1, timeline.length - 1)).toFixed(1);
+    const y = (value) => (100 - 100 * Number(value) / most).toFixed(1);
+    const known = (index, key) => timeline[index] && timeline[index][key] !== null && timeline[index][key] !== undefined;
+    const line = (key) => timeline.map((minute, index) => !known(index, key) ? ''
+      : `${known(index - 1, key) ? 'L' : 'M'}${x(index)},${y(minute[key])}${known(index - 1, key) || known(index + 1, key) ? '' : 'h.01'}`).join('');
+    const goals = [[500, 'p95', '0.5 s'], [1000, 'p99', '1 s']];
+    const apart = 1000 / most > 0.24;
+    const pointed = block.responsePointed;
+    const index = pointed === undefined ? null : Math.round(pointed * (timeline.length - 1));
+    const minute = index === null ? null : timeline[index];
+    const time = (at) => new Date(Number(at) * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+    block.innerHTML = `<div class="status-response-head"><span>${minute ? `At ${time(minute.at)} · ${Number(minute.count).toLocaleString('en-GB')} requests` : 'Minute by minute'}</span>`
+      + series.map(([name, key]) => `<b class="is-${name}">${name.slice(1)}%${minute ? ` ${known(index, key) ? duration(minute[key]) : '–'}` : ''}</b>`).join('') + '</div>'
+      + `<div class="status-response-plot"><svg viewBox="0 0 300 100" preserveAspectRatio="none" role="img" aria-label="Response times of each of the last ${timeline.length} minutes">`
+      + goals.map(([value, name]) => `<path class="is-goal-line is-${name}" d="M0,${y(value)} H300"/>`).join('')
+      + series.map(([name, key]) => `<path class="is-line is-${name}" d="${line(key)}"/>`).reverse().join('')
+      + (minute ? `<path class="is-cursor" d="M${x(index)},0 V100"/>` : '') + '</svg>'
+      // (Both goals named apart only where the scale leaves them room.)
+      + goals.filter(([value]) => apart || value === 1000).map(([value, , text]) => `<small style="top:${y(value)}%">goal ${text}</small>`).join('') + `<small class="is-top">${duration(most)}</small></div>`
+      + `<div class="status-response-axis"><span>${time(timeline[0].at)}</span><span>now</span></div>`;
+    if (block.dataset.statusHover) return;
+    block.dataset.statusHover = '1';
+    const point = (event) => {
+      const box = block.querySelector('svg')?.getBoundingClientRect();
+      if (!box?.width) return;
+      block.responsePointed = Math.max(0, Math.min(1, (event.clientX - box.left) / box.width));
+      drawResponses(block, block.responseTimeline);
+    };
+    const leave = () => {
+      if (block.responsePointed === undefined) return;
+      block.responsePointed = undefined;
+      drawResponses(block, block.responseTimeline);
+    };
+    block.addEventListener('pointerdown', point);
+    block.addEventListener('pointermove', (event) => { if (event.pointerType !== 'touch' || event.buttons) point(event); });
+    block.addEventListener('pointerleave', (event) => { if (event.pointerType !== 'touch') leave(); });
+    document.addEventListener('pointerdown', (event) => {
+      if (event.pointerType === 'touch' && !(event.target instanceof Node && block.contains(event.target))) leave();
+    }, true);
+  };
   const layouts = [
     {name: 'inline', when: () => oneLine.matches, fits: () => inLineOfUser() && clearOfOthers()},
     {name: 'inline', compact: true, when: () => oneLine.matches, fits: () => inLineOfUser() && clearOfOthers()},
@@ -363,20 +437,22 @@
     if (requestsBlock instanceof HTMLElement && requests && typeof requests === 'object') {
       requestsBlock.hidden = false;
       const count = Number(requests.count || 0);
-      const p95 = Number(requests.p95_ms);
+      const goals = Array.isArray(requests.goals) ? requests.goals : [];
       const detail = panel.querySelector('[data-status-detail="requests"]');
       if (detail instanceof HTMLElement) {
-        detail.textContent = count ? `95% under ${duration(p95)}` : 'no requests yet';
-        for (const level of ['goal', 'above-goal', 'warning', 'critical']) {
-          detail.classList.toggle(`is-${level}`, Boolean(count) && requests.p95_level === level);
-        }
-        detail.title = count ? `Global p95 · Warning ≥ ${requests.p95_warning} s · Critical ≥ ${requests.p95_critical} s` : '';
+        // The worst of both goals.
+        const worst = LEVELS[Math.max(-1, ...goals.map((goal) => LEVELS.indexOf(goal.level)))];
+        detail.textContent = !count ? 'no requests yet' : LEVEL_NAMES[worst] || '';
+        for (const level of LEVELS) detail.classList.toggle(`is-${level}`, Boolean(count) && level === worst);
       }
+      const goalsBlock = panel.querySelector('[data-status-goals]');
+      if (goalsBlock instanceof HTMLElement) goalsBlock.innerHTML = count ? goals.map(goalRow).join('') : '';
+      const responseChart = panel.querySelector('[data-status-response-chart]');
+      if (responseChart instanceof HTMLElement) drawResponses(responseChart, Array.isArray(requests.timeline) ? requests.timeline : []);
       const errors = Number(requests.errors || 0);
       set('[data-status-note="requests"]', count
         ? `${count.toLocaleString('en-GB')} requests · half under ${duration(requests.p50_ms)} · ${errors ? `${errors} errors` : 'no errors'}`
         : '');
-      set('[data-status-note="requests-tail"]', count ? `1 in 100 over ${duration(requests.p99_ms)} · goal: 95% under 0.5 s` : '');
       const slowest = panel.querySelector('[data-status-slowest]');
       const items = Array.isArray(requests.slowest) ? requests.slowest : [];
       const title = panel.querySelector('[data-status-slowest-title]');
@@ -403,11 +479,13 @@
       const hitPercent = Number(cache.hit_percent);
       const detail = panel.querySelector('[data-status-detail="cache"]');
       if (detail instanceof HTMLElement) {
+        detail.textContent = answers ? '' : 'not used yet';
+      }
+      const cacheGauge = panel.querySelector('[data-status-cache-gauge]');
+      if (cacheGauge instanceof HTMLElement) {
         // How many answers came from a cache instead of being worked out again.
-        detail.textContent = answers ? `${Math.round(hitPercent)}% from cache` : 'not used yet';
-        detail.classList.toggle('is-good', Boolean(answers) && hitPercent >= 80);
-        detail.classList.toggle('is-slow', Boolean(answers) && hitPercent >= 50 && hitPercent < 80);
-        detail.classList.toggle('is-bad', Boolean(answers) && hitPercent < 50);
+        cacheGauge.hidden = !answers;
+        cacheGauge.innerHTML = answers ? gauge(hitPercent, 0, [[50, 'warning'], [80, 'goal']], hitPercent >= 80 ? 'goal' : hitPercent >= 50 ? 'warning' : 'critical', 'from cache') : '';
       }
       const count = (value) => Number(value || 0).toLocaleString('en-GB');
       set('[data-status-note="cache"]', answers

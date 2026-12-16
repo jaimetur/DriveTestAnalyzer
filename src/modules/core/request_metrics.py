@@ -162,8 +162,9 @@ def slowest(minutes: int, limit: int = 8) -> list[dict[str, Any]]:
     return found[:limit]
 
 
-def _read(minutes: int) -> tuple[dict[str, list[float]], str]:
-    """The counts of the last ``minutes`` per route: of every process (Redis) or of this one."""
+def _read(minutes: int, by_minute: dict[int, list[float]] | None = None) -> tuple[dict[str, list[float]], str]:
+    """The counts of the last ``minutes`` per route: of every process (Redis) or of this one. ``by_minute`` receives those of
+    each minute, of every route together."""
     from src.modules.core import shared_cache
     now = int(time.time() // 60)
     wanted = range(now - minutes + 1, now + 1)
@@ -174,20 +175,27 @@ def _read(minutes: int) -> tuple[dict[str, list[float]], str]:
             pipe = shared_cache.client().pipeline(transaction=False)
             for minute in wanted:
                 pipe.hgetall(shared_cache.KEY_PREFIX + KEY.format(minute=minute))
-            for values in pipe.execute():
+            for minute, values in zip(wanted, pipe.execute()):
                 for field, value in (values or {}).items():
                     label, _, index = (field.decode() if isinstance(field, bytes) else field).rpartition('\t')
                     merged[label][int(index)] += float(value)
+                    if by_minute is not None:
+                        by_minute.setdefault(minute, [0.0] * (len(BUCKETS_MS) + 3))[int(index)] += float(value)
             return merged, 'server'
         except Exception:  # noqa: BLE001 - the counts of this process instead
             shared_cache._failed()  # noqa: SLF001
             merged.clear()
+            if by_minute is not None:
+                by_minute.clear()
     with _guard:
         for (minute, label), counts in _local.items():
             if minute in wanted:
                 row = merged[label]
+                total = by_minute.setdefault(minute, [0.0] * (len(BUCKETS_MS) + 3)) if by_minute is not None else None
                 for index, value in enumerate(counts):
                     row[index] += value
+                    if total is not None:
+                        total[index] += value
     return merged, 'process'
 
 
@@ -242,6 +250,12 @@ def grouped(merged, overrides):
             for name, counts in groups.items()}
 
 
+def within(counts: list[float], milliseconds: int) -> float | None:
+    """The share (%) of the requests answered within a time of BUCKETS_MS."""
+    total = sum(counts[:len(BUCKETS_MS) + 1])
+    return 100 * sum(counts[:BUCKETS_MS.index(milliseconds) + 1]) / total if total else None
+
+
 def above(group, seconds):
     return int(sum(group['histogram'][BUCKETS_MS.index(seconds * 1000) + 1:]))
 
@@ -250,7 +264,9 @@ def summary(minutes: int = 15, slowest: int = 6, describe: Callable[[str], str] 
             *, overrides: str | None = None) -> dict[str, Any]:
     """Requests of the last ``minutes``: how many, their percentiles and errors, and the routes slowest on average, each
     with a name a person reads (``describe`` gives it from the route; the route itself without it)."""
-    merged, scope = _read(max(1, min(KEEP_MINUTES, minutes)))
+    by_minute: dict[int, list[float]] = {}
+    last = int(time.time() // 60)
+    merged, scope = _read(max(1, min(KEEP_MINUTES, minutes)), by_minute)
     errors = len(BUCKETS_MS) + 1
     overall = [0.0] * (len(BUCKETS_MS) + 3)
     routes = []
@@ -267,6 +283,12 @@ def summary(minutes: int = 15, slowest: int = 6, describe: Callable[[str], str] 
             'minutes': minutes, 'scope': scope, 'count': count, 'errors': int(overall[errors]),
             'mean_ms': round(overall[errors + 1] / count) if count else None,
             'p50_ms': _percentile(overall, .5), 'p95_ms': _percentile(overall, .95), 'p99_ms': _percentile(overall, .99),
+            'within': {str(goal): within(overall, goal) for goal in (500, 1000)},
+            # (Minute by minute, oldest first: a minute without requests has no times.)
+            'timeline': [{'at': minute * 60, 'count': int(sum(by_minute[minute][:errors])) if minute in by_minute else 0,
+                          'p95_ms': _percentile(by_minute[minute], .95) if minute in by_minute else None,
+                          'p99_ms': _percentile(by_minute[minute], .99) if minute in by_minute else None}
+                         for minute in range(last - minutes + 1, last + 1)],
             'slowest': [item for item in routes if item['count'] >= SLOWEST_MIN_COUNT][:slowest]}
 
 

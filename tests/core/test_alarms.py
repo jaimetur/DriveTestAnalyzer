@@ -4,7 +4,7 @@ import json
 from datetime import datetime, timedelta, timezone
 
 import src.DriveTestAnalyzer as core
-from src.modules.core import alarms
+from src.modules.core import alarms, request_metrics
 from src.modules.core.background_scheduler import BackgroundTaskScheduler
 
 
@@ -265,3 +265,34 @@ def test_p95_colours_and_warning_boundary(client):
         assert [(event['key'], event['send']) for event in events] == [('response_p95_warning', False)]
     finally:
         clear_alarms()
+
+
+def test_the_goals_of_the_status_panel_use_the_limits_of_the_alarms():
+    stats = {'p95_ms': 720, 'p99_ms': 3000, 'within': {'500': 92.1, '1000': 97.8}}
+    first, second = alarms.goals(stats, alarms.DEFAULTS)
+    assert (first['level'], first['warning_ms'], first['critical_ms'], first['within_percent']) == ('above-goal', 2000, 3000, 92.1)
+    assert (second['level'], second['warning_ms'], second['critical_ms'], second['within_percent']) == ('warning', 3000, 6000, 97.8)
+    assert alarms.goals(stats, {**alarms.DEFAULTS, 'p95_warning': 0.75, 'p95': 1})[0]['level'] == 'above-goal'
+    assert alarms.goals(stats, {**alarms.DEFAULTS, 'interactive_critical': 3})[1]['level'] == 'critical'
+    counts = [0.0] * (len(request_metrics.BUCKETS_MS) + 3)
+    counts[request_metrics.BUCKETS_MS.index(500)], counts[request_metrics.BUCKETS_MS.index(1000)] = 95, 5
+    assert request_metrics.within(counts, 500) == 95 and request_metrics.within(counts, 1000) == 100
+    assert request_metrics.within([0.0] * len(counts), 500) is None
+
+
+def test_the_response_times_are_told_minute_by_minute(monkeypatch):
+    from src.modules.core import shared_cache
+    monkeypatch.setattr(shared_cache, 'available', lambda: False)
+    request_metrics.reset()
+    try:
+        now = int(request_metrics.time.time() // 60)
+        for ago, seconds in ((3, 0.2), (3, 0.2), (1, 4.5)):
+            counts = request_metrics._local[(now - ago, 'GET /scoring')]
+            counts[request_metrics._bucket(seconds * 1000)] += 1
+        found = request_metrics.summary(15)
+        minutes = {item['at'] // 60: item for item in found['timeline']}
+        assert len(found['timeline']) == 15 and found['count'] == 3
+        assert minutes[now - 3]['count'] == 2 and minutes[now - 3]['p95_ms'] <= 250
+        assert minutes[now - 1]['p95_ms'] > 4000 and minutes[now - 2] == {'at': (now - 2) * 60, 'count': 0, 'p95_ms': None, 'p99_ms': None}
+    finally:
+        request_metrics.reset()

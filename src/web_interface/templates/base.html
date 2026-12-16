@@ -325,18 +325,25 @@
           <div class="status-server-column status-server-activity">
           {# How long the requests of the last 15 minutes took, against the goals of the design (p95 < 500 ms, p99 < 1 s). #}
           <div class="status-metric status-metric-requests" data-status-requests hidden>
-            <div class="status-metric-head"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6M12 2v3"/></svg><span>Response times <small>15 min</small></span><strong data-status-detail="requests" title="How long the server took to answer 95 of every 100 requests of the pages (goal: under 0.5 s)">–</strong></div>
+            <div class="status-metric-head"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6M12 2v3"/></svg><span>Response times <small>(during last 15 minutes)</small></span><strong data-status-detail="requests">–</strong></div>
+            <div class="status-goals" data-status-goals></div>
+            {# The times of each of those minutes, with a line at each goal. #}
+            <div class="status-response-chart" data-status-response-chart hidden></div>
             <small data-status-note="requests"></small>
-            <small data-status-note="requests-tail"></small>
             <small class="status-slowest-title" data-status-slowest-title hidden>Slowest, on average</small>
             <ol class="status-slowest" data-status-slowest></ol>
           </div>
           <div class="status-metric status-metric-cache" data-status-cache hidden>
-            <div class="status-metric-head"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><span>Cache <small>15 min</small></span><strong data-status-detail="cache" title="Answers given from a cache (the memory of a process or Redis) instead of being worked out again">–</strong></div>
-            <div class="status-metric-bar" data-status-cache-bar hidden><i data-status-bar-cache></i></div>
-            <small data-status-note="cache-redis"></small>
-            <small data-status-note="cache"></small>
-            <small data-status-note="cache-saved"></small>
+            <div class="status-metric-head"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><span>Cache <small>(during last 15 minutes)</small></span><strong data-status-detail="cache">–</strong></div>
+            <div class="status-cache-summary">
+              <div class="status-gauge" data-status-cache-gauge title="Answers given from a cache (the memory of a process or Redis) instead of being worked out again: green from 80%, amber from 50%"></div>
+              <div>
+                <div class="status-metric-bar" data-status-cache-bar hidden><i data-status-bar-cache></i></div>
+                <small data-status-note="cache-redis"></small>
+                <small data-status-note="cache"></small>
+                <small data-status-note="cache-saved"></small>
+              </div>
+            </div>
             <small class="status-slowest-title" data-status-redis-title hidden>What Redis holds</small>
             <ol class="status-slowest" data-status-redis-contents></ol>
             <small class="status-slowest-title" data-status-cache-title hidden>Saved the most</small>

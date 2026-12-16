@@ -149,12 +149,31 @@ def default_warning(critical):
     return min(DEFAULTS['p95_warning'], max(n for n in P95_WARNINGS if n < critical))
 
 
-def p95_level(milliseconds, config):
-    if milliseconds >= config['p95'] * 1000:
+def level(milliseconds, goal, warning, critical):
+    """How a response time stands against its goal (ms) and the limits of its alarms (s)."""
+    if milliseconds >= critical * 1000:
         return 'critical'
-    if milliseconds >= config['p95_warning'] * 1000:
+    if milliseconds >= warning * 1000:
         return 'warning'
-    return 'goal' if milliseconds < 500 else 'above-goal'
+    return 'goal' if milliseconds < goal else 'above-goal'
+
+
+def p95_level(milliseconds, config):
+    return level(milliseconds, 500, config['p95_warning'], config['p95'])
+
+
+def goals(stats, config):
+    """The goals of the response times as the status panel shows them: the time of each percentile and the share of the
+    requests within its goal, coloured by the limits of the interactive alarms."""
+    found = []
+    for percent, goal, warning, critical in ((95, 500, config['p95_warning'], config['p95']),
+                                             (99, 1000, config['interactive_warning'], config['interactive_critical'])):
+        value = stats.get(f'p{percent}_ms')
+        if value is not None:
+            found.append({'percent': percent, 'value_ms': value, 'goal_ms': goal, 'warning_ms': warning * 1000,
+                          'critical_ms': critical * 1000, 'level': level(value, goal, warning, critical),
+                          'within_percent': stats['within'][str(goal)]})
+    return found
 
 
 def parse_policy(data):

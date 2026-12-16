@@ -18,7 +18,7 @@
       <summary><strong>Alarm settings</strong></summary>
       <form method="post" action="/super-admin/alarms">
         <h3>Response times</h3>
-        <p>Five-minute windows. Interactive alerts use p95 and p99. Analytical alerts use p99. The 15-minute global p95 uses the same p95 limits for colour only. Heavy processing counts requests above each duration.</p>
+        <p>Five-minute windows. Interactive alerts use p95 and p99. Analytical alerts use p99. The status panel colours its 15-minute global p95 and p99 with the interactive limits. Heavy processing counts requests above each duration.</p>
         {% macro duration(key) %}
           <select name="{{ key }}" aria-label="{{ key|replace('_',' ') }}">
             {% for n in (server_alarms.p95_warnings if key == 'p95_warning' else server_alarms.limits) %}<option value="{{ n }}" {% if cfg[key] == n %}selected{% endif %}>{{ n }} s</option>{% endfor %}
