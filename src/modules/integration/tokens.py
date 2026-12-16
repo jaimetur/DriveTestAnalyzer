@@ -12,7 +12,7 @@ import json
 import time
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
@@ -48,8 +48,32 @@ def _int_b64(value: int) -> str:
     return _b64(value.to_bytes((value.bit_length() + 7) // 8, 'big'))
 
 
+# The keys are read again once in this long: reading and decrypting them for every token made the sign-ins of many users
+# at once wait for each other (a portal with 50 nodes, ticket #244).
+KEYS_KEPT_SECONDS = 60.0
+_kept: dict[tuple[str, str], tuple[float, Any]] = {}
+
+
+def _kept_keys(repository: Any, name: str, read: Callable[[], Any]) -> Any:
+    key = (str(getattr(repository, 'global_db_path', '')), name)
+    found = _kept.get(key)
+    if found is None or time.monotonic() - found[0] >= KEYS_KEPT_SECONDS:
+        found = _kept[key] = (time.monotonic(), read())
+    return found[1]
+
+
+def forget_keys() -> None:
+    """The keys are read again at their next use (the control database was replaced, or its keys changed)."""
+    _kept.clear()
+
+
 def signing_key(repository: Any, config_dir: Path) -> tuple[str, Any]:
     """The key id and private key the portal signs with (made the first time)."""
+    return _kept_keys(repository, 'signing', lambda: _read_signing_key(repository, config_dir))
+
+
+def _read_signing_key(repository: Any, config_dir: Path) -> tuple[str, Any]:
+    _kept.pop((str(getattr(repository, 'global_db_path', '')), 'public'), None)
     with repository.global_connection() as conn:
         conn.execute(KEYS_SQL)
         row = conn.execute('SELECT kid, private_key FROM integration_signing_keys WHERE active = 1 ORDER BY created_at DESC LIMIT 1').fetchone()
@@ -73,6 +97,10 @@ def signing_key(repository: Any, config_dir: Path) -> tuple[str, Any]:
 
 
 def public_keys(repository: Any) -> dict[str, Any]:
+    return _kept_keys(repository, 'public', lambda: _read_public_keys(repository))
+
+
+def _read_public_keys(repository: Any) -> dict[str, Any]:
     with repository.global_connection() as conn:
         conn.execute(KEYS_SQL)
         rows = conn.execute('SELECT kid, public_pem FROM integration_signing_keys WHERE active = 1').fetchall()
@@ -100,7 +128,14 @@ def issue(repository: Any, config_dir: Path, issuer: str, claims: dict[str, Any]
 
 def verify(repository: Any, token: str, *, audience: str = AUDIENCE) -> dict[str, Any]:
     """The claims of a token signed by this portal, still valid and for ``audience``; InvalidToken otherwise."""
-    return verify_with(public_keys(repository), token, audience=audience)
+    try:
+        return verify_with(public_keys(repository), token, audience=audience)
+    except InvalidToken as exc:
+        if 'unknown key' not in str(exc):
+            raise
+        # (Another process of the portal may have made a new one since they were read.)
+        _kept.pop((str(getattr(repository, 'global_db_path', '')), 'public'), None)
+        return verify_with(public_keys(repository), token, audience=audience)
 
 
 def verify_with(keys: dict[str, Any], token: str, *, audience: str = AUDIENCE) -> dict[str, Any]:

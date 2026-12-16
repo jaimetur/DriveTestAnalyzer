@@ -10,7 +10,7 @@ from urllib.parse import urlencode
 from fastapi import Body, Depends, Form, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
-from src.modules.nodes import agent, registry
+from src.modules.nodes import agent, moves, registry
 
 LOGGER = logging.getLogger(__name__)
 # What the browser keeps while its user signs in to a node through the portal.
@@ -32,8 +32,8 @@ def install(core: Any) -> None:
             raise HTTPException(404, 'This server is a node: its portal keeps the list of the nodes.')
 
     # --- the portal: calls of the nodes -------------------------------------------------------------------------------
-    @app.post('/api/nodes/v1/heartbeat', include_in_schema=False)
-    def node_heartbeat(message: dict[str, Any] = Body(...), authorization: str = Header('')) -> JSONResponse:
+    def calling_node(authorization: str = Header('')) -> dict[str, Any]:
+        """The node that calls, by its credentials."""
         from src.modules.integration import store
         portal_only()
         try:
@@ -44,6 +44,10 @@ def install(core: Any) -> None:
         node = registry.get_node(core.repository, client_id=client_id) if client else None
         if node is None or not node['active']:
             raise HTTPException(401, 'This node is not registered, or is off.')
+        return node
+
+    @app.post('/api/nodes/v1/heartbeat', include_in_schema=False)
+    def node_heartbeat(message: dict[str, Any] = Body(...), node: dict[str, Any] = Depends(calling_node)) -> JSONResponse:
         try:
             answer = registry.heartbeat(core.repository, node, message)
         except (TypeError, ValueError) as exc:
@@ -52,6 +56,92 @@ def install(core: Any) -> None:
             log('system', 'deployment_node_online', json.dumps({'node': node['name'], 'was': node['status'],
                                                                 'version': str(message.get('version') or '')[:40]}))
         return JSONResponse(answer)
+
+    # --- the portal: a workspace moved from or to a node (see moves) ------------------------------------------------------
+    def move_of(move_id: str, node: dict[str, Any], side: str) -> dict[str, Any]:
+        move = moves.get_move(core.repository, move_id)
+        if move is None or move[side] != node['node_id']:
+            raise HTTPException(404, 'No such move for this node.')
+        return move
+
+    @app.put('/api/nodes/v1/moves/{move_id}/package', include_in_schema=False)
+    async def move_upload(move_id: str, request: Request, node: dict[str, Any] = Depends(calling_node)) -> dict[str, Any]:
+        move = move_of(move_id, node, 'source')
+        if move['status'] not in ('queued', 'packing'):
+            raise HTTPException(409, 'The move takes no package now.')
+        path = moves.package_path(core.export_package_dir(), move_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        partial = path.with_suffix('.partial')
+        with partial.open('wb') as output:
+            async for chunk in request.stream():
+                output.write(chunk)
+        partial.replace(path)
+        return {'size_bytes': path.stat().st_size}
+
+    @app.get('/api/nodes/v1/moves/{move_id}/package', include_in_schema=False)
+    def move_download(move_id: str, node: dict[str, Any] = Depends(calling_node)) -> Response:
+        from fastapi.responses import FileResponse
+        move = move_of(move_id, node, 'target')
+        path = moves.package_path(core.export_package_dir(), move_id)
+        if move['status'] not in ('ready', 'receiving') or not path.is_file():
+            raise HTTPException(409, 'The move has no package to give now.')
+        return FileResponse(path, media_type='application/zip')
+
+    @app.post('/api/nodes/v1/moves/{move_id}/{step}', include_in_schema=False)
+    def move_step(move_id: str, step: str, payload: dict[str, Any] = Body(default={}), node: dict[str, Any] = Depends(calling_node)) -> dict[str, Any]:
+        if step == 'failed':
+            move = moves.get_move(core.repository, move_id) or {}
+            if node['node_id'] not in (move.get('source'), move.get('target')):
+                raise HTTPException(404, 'No such move for this node.')
+        else:
+            move = move_of(move_id, node, 'target' if step in ('receiving', 'received') else 'source')
+        if step == 'told':
+            moves.update(core.repository, move_id, source_told=1)
+            return {'ok': True}
+        if move['status'] not in moves.OPEN:
+            raise HTTPException(409, 'The move has ended.')
+        if step in ('packing', 'receiving'):
+            moves.update(core.repository, move_id, status=step)
+        elif step == 'packed':
+            path = moves.package_path(core.export_package_dir(), move_id)
+            if not path.is_file() or moves.sha256_of(path) != payload.get('sha256'):
+                raise HTTPException(409, 'The package did not arrive whole: send it again.')
+            moves.packed(core, move, payload)
+        elif step == 'received':
+            return {'whole': not moves.received(core, move, payload)}
+        elif step == 'failed':
+            moves.fail(core, move, str(payload.get('error') or 'The node could not do its step.'))
+        else:
+            raise HTTPException(404)
+        return {'ok': True}
+
+    @app.post('/api/super-admin/moves')
+    def moves_create(payload: dict[str, Any] = Body(...), user: Any = Depends(core.super_admin_user)) -> dict[str, Any]:
+        portal_only()
+        uid, target = str(payload.get('uid') or ''), str(payload.get('target') or '')
+        local = next((item for item in core.workspace_registry.list() if item.uid == uid), None)
+        remote = next((item for item in registry.remote_workspaces(core.repository) if item['uid'] == uid), None)
+        if local is None and remote is None:
+            raise HTTPException(404, 'The workspace is on no server of this portal.')
+        if local is not None and len(core.workspace_registry.list()) < 2:
+            raise HTTPException(400, 'It is the only workspace of this server, which needs one: create another first.')
+        try:
+            move = moves.create(core.repository, uid=uid, name=local.name if local else remote['name'], target=target,
+                                source=moves.PORTAL if local else remote['node_id'], created_by=user.username)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        log(user.username, 'workspace_move_asked', json.dumps({key: move[key] for key in ('name', 'source', 'target')}))
+        moves.advance(core, move['id'])
+        return {'move': move}
+
+    @app.delete('/api/super-admin/moves/copies/{uid}')
+    def moves_delete_copy(uid: str, user: Any = Depends(core.super_admin_user)) -> dict[str, Any]:
+        """Delete the closed copy a moved workspace left on this server."""
+        removed = core.remove_moved_copy(uid)
+        if removed is None:
+            raise HTTPException(404, 'This server keeps no copy of that workspace.')
+        log(user.username, 'workspace_moved_copy_deleted', json.dumps({'workspace': removed.name}))
+        return {'removed': removed.name}
 
     # --- the portal: the users go to the node of a workspace --------------------------------------------------------------
     @app.get('/nodes/open/{uid}')
@@ -72,6 +162,9 @@ def install(core: Any) -> None:
     @app.get('/api/super-admin/nodes')
     def nodes_list(user: Any = Depends(core.super_admin_user)) -> dict[str, Any]:
         return {'node': agent.status() if agent.is_node() else None,
+                'moves': [] if agent.is_node() else moves.list_moves(core.repository),
+                'here': [] if agent.is_node() else [{'uid': item.uid, 'name': item.name} for item in core.workspace_registry.list()],
+                'copies': [{'uid': item.uid, 'name': item.name} for item in core.workspace_registry.list_away() if item.status == 'moved'],
                 'nodes': [] if agent.is_node() else [node_summary(node) for node in registry.list_nodes(core.repository)]}
 
     def changed(user: Any, action: str, node: dict[str, Any], **details: Any) -> dict[str, Any]:

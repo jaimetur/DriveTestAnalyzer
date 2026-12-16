@@ -193,3 +193,107 @@ def test_the_pages_offer_the_workspaces_of_the_nodes_and_users_access_gives_them
     # Without access it is not offered.
     login(client, 'admin', 'admin123')
     assert f'/nodes/open/{UID}' not in client.get('/workspace').text
+
+
+def wait_for(check, seconds=30.0):
+    import time
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if check():
+            return True
+        time.sleep(0.1)
+    return False
+
+
+@pytest.fixture
+def moving(client, node, monkeypatch):
+    """A workspace of the portal with content, about to move to the node."""
+    from src.modules.nodes import moves
+    monkeypatch.setattr(core, 'sleep', lambda _seconds: None)
+    workspace = core.workspace_registry.create('Travels')
+    core.activate_workspace(workspace.id)
+    Repository(workspace.database_path, core.repository.global_db_path).set_workspace_state('kept', 'yes')
+    (workspace.input_dir / 'a.csv').parent.mkdir(parents=True, exist_ok=True)
+    (workspace.input_dir / 'a.csv').write_text('x', encoding='utf-8')
+    core.repository.set_user_workspace_access(user_id('demo'), [workspace.id])
+    node.call()
+    workspace = core.workspace_registry.get(workspace.id)
+    asked = client.post('/api/super-admin/moves', json={'uid': workspace.uid, 'target': 'germany'})
+    assert asked.status_code == 200, asked.text
+    move_id = asked.json()['move']['id']
+    assert wait_for(lambda: moves.get_move(core.repository, move_id)['status'] in ('ready', 'failed'))
+    move = moves.get_move(core.repository, move_id)
+    assert move['status'] == 'ready', move['detail']
+    say = lambda step, **body: client.post(f'/api/nodes/v1/moves/{move_id}/{step}', json=body, headers={'Authorization': node.basic})
+    return SimpleNamespace(moves=moves, id=move_id, move=move, workspace=workspace, say=say)
+
+
+def test_a_workspace_moves_to_a_node_only_when_its_copy_is_whole(client, node, moving):
+    moves, workspace = moving.moves, moving.workspace
+    # Closed for everyone while it moves.
+    assert workspace.id not in {item.id for item in core.workspace_registry.list()}
+    with pytest.raises(ValueError, match='being moved'):
+        core.activate_workspace(workspace.id)
+    assert client.post('/api/super-admin/moves', json={'uid': workspace.uid, 'target': 'germany'}).status_code == 404
+    [order] = node.call().json()['moves']
+    assert order['action'] == 'receive' and order['uid'] == workspace.uid
+    package = client.get(f'/api/nodes/v1/moves/{moving.id}/package', headers={'Authorization': node.basic})
+    assert package.status_code == 200 and len(package.content) == order['size_bytes']
+    assert client.get(f'/api/nodes/v1/moves/{moving.id}/package').status_code == 401
+    held = json.loads(moves.get_move(core.repository, moving.id)['inventory_json'])
+    assert held['files']['input'] == [1, 1] and held['tables']['datasets'] == 0
+    assert moving.say('receiving').status_code == 200
+    assert moving.say('received', inventory=held).json() == {'whole': True}
+    # It is of the node now, with the same accesses; the copy left stays closed until it is deleted.
+    key = registry.workspace_key(workspace.uid)
+    assert core.repository.user_has_workspace_access('demo', key) and not core.repository.user_has_workspace_access('demo', workspace.id)
+    assert [item['name'] for item in registry.remote_workspaces(core.repository)] == ['Travels']
+    state = client.get('/api/super-admin/nodes').json()
+    assert state['moves'][0]['step'] == 'Moved' and [item['name'] for item in state['copies']] == ['Travels']
+    assert workspace.database_path.is_file()
+    assert client.delete(f'/api/super-admin/moves/copies/{workspace.uid}').status_code == 200
+    assert not workspace.database_path.exists() and core.repository.user_has_workspace_access('demo', key)
+
+
+def test_a_copy_that_is_not_whole_leaves_the_workspace_open_where_it_was(client, node, moving):
+    moves, workspace = moving.moves, moving.workspace
+    held = json.loads(moves.get_move(core.repository, moving.id)['inventory_json'])
+    held['files']['input'] = [0, 0]
+    assert moving.say('received', inventory=held).json() == {'whole': False}
+    failed = moves.get_move(core.repository, moving.id)
+    assert failed['status'] == 'failed' and 'input files' in failed['detail']
+    assert workspace.id in {item.id for item in core.workspace_registry.list()}
+    assert core.repository.user_has_workspace_access('demo', workspace.id)
+    assert core.activate_workspace(workspace.id).id == workspace.id
+    assert not moves.package_path(core.export_package_dir(), moving.id).exists() and moving.say('receiving').status_code == 409
+
+
+def test_a_package_is_taken_with_the_name_and_identity_of_its_workspace(client, node, moving):
+    """What a node does with the package: here the same server, once the first copy is out of the way."""
+    moves, workspace = moving.moves, moving.workspace
+    package = moves.package_path(core.export_package_dir(), moving.id)
+    core.workspace_registry.set_status(workspace.id, 'moved')
+    with pytest.raises(ValueError, match='whole'):
+        spoiled = package.with_name('spoiled.zip')
+        spoiled.write_bytes(package.read_bytes()[:-5])
+        moves.take(core, workspace.uid, spoiled, moving.move['sha256'])
+    taken = moves.take(core, workspace.uid, package, moving.move['sha256'])
+    assert moves.differences(json.loads(moving.move['inventory_json']), taken['inventory']) == []
+    here = core.workspace_registry.get(taken['workspace_id'])
+    assert (here.name, here.uid, here.status) == ('Travels', workspace.uid, 'ready')
+    assert Repository(here.database_path, core.repository.global_db_path).get_workspace_state('kept') == 'yes'
+    # The copy that had stayed here when it left is gone.
+    assert core.workspace_registry.list_away() == []
+
+
+def test_the_portal_reads_its_keys_once_for_many_sign_ins(client, monkeypatch):
+    from src.modules.integration import tokens
+    tokens.forget_keys()
+    reads = []
+    read = tokens._read_signing_key
+    monkeypatch.setattr(tokens, '_read_signing_key', lambda *args: reads.append(1) or read(*args))
+    made = [tokens.issue(core.repository, core.application_config_dir, 'http://portal', {'sub': 'super'}) for _ in range(5)]
+    assert len(reads) == 1 and all(tokens.verify(core.repository, token)['sub'] == 'super' for token in made)
+    # Another process made a new key after this one read them: they are read again before refusing its tokens.
+    tokens._kept[(str(core.repository.global_db_path), 'public')] = (tokens.time.monotonic(), {})
+    assert tokens.verify(core.repository, made[0])['sub'] == 'super'

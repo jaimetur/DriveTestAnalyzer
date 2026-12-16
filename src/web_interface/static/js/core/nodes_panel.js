@@ -96,8 +96,41 @@
     return box;
   };
 
+  const options = (select, items) => {
+    const chosen = select.value;
+    select.replaceChildren(...items.map(([value, label]) => new Option(label, value)));
+    if (items.some(([value]) => value === chosen)) select.value = chosen;
+  };
+
+  // The workspaces of every server, where each can go, the moves made and the copies they left here.
+  const showMoves = (answer) => {
+    const online = answer.nodes.filter((node) => node.status === 'online');
+    const names = Object.fromEntries([['portal', 'This server'], ...answer.nodes.map((node) => [node.node_id, node.name])]);
+    find('moves').hidden = !online.length && !answer.moves.length;
+    options(find('move-workspace'), [...answer.here.map((item) => [item.uid, `${item.name} · This server`]),
+      ...online.flatMap((node) => node.workspaces.map((item) => [item.uid, `${item.name} · ${node.name}`]))]);
+    options(find('move-target'), [['portal', 'This server'], ...online.map((node) => [node.node_id, node.name])]);
+    find('moves-list').replaceChildren(...answer.moves.slice(0, 8).map((move) => element('li',
+      [move.name, `${names[move.source] || move.source} → ${names[move.target] || move.target}`, move.step,
+        move.size_bytes ? size(move.size_bytes) : '', move.detail].filter(Boolean).join(' · '), `is-${move.status}`)));
+  };
+
+  const showCopies = (copies) => {
+    find('copies').hidden = !copies.length;
+    find('copies-list').replaceChildren(...copies.map((copy) => {
+      const row = element('li', copy.name);
+      row.append(act('Delete this copy', async () => {
+        if (!window.confirm(`Delete the copy of ${copy.name} left on this server, with its files? It cannot be undone. The workspace itself is on its new server.`)) return;
+        const response = await fetch(`/api/super-admin/moves/copies/${copy.uid}`, {method: 'DELETE'});
+        if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || 'The copy could not be deleted.');
+      }, 'admin-secondary-button danger'));
+      return row;
+    }));
+  };
+
   async function load() {
     const answer = await ask('GET');
+    showCopies(answer.copies);
     find('portal').hidden = Boolean(answer.node);
     find('node').hidden = !answer.node;
     if (answer.node) {
@@ -110,6 +143,7 @@
     find('pill').textContent = answer.nodes.length ? `${online} of ${answer.nodes.length} online` : 'Only this server';
     find('empty').hidden = answer.nodes.length > 0;
     find('list').replaceChildren(...answer.nodes.map(card));
+    showMoves(answer);
   }
 
   find('new').addEventListener('submit', async (event) => {
@@ -125,9 +159,25 @@
       problem(error.message);
     }
   });
+  find('move').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    problem('');
+    const [workspace, target] = [find('move-workspace'), find('move-target')];
+    const label = (select) => select.selectedOptions[0]?.textContent || '';
+    if (!window.confirm(`Move ${label(workspace)} to ${label(target)}? Nobody can use it until the move ends.`)) return;
+    try {
+      const response = await fetch('/api/super-admin/moves', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({uid: workspace.value, target: target.value}),
+      });
+      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).detail || 'The move could not begin.');
+      await load();
+    } catch (error) {
+      problem(error.message);
+    }
+  });
   find('secret-copy').addEventListener('click', () => navigator.clipboard?.writeText(find('secret-text').textContent));
   load().catch((error) => problem(error.message));
   window.setInterval(() => {
     if (!document.hidden && panel.open) load().catch(() => {});
-  }, 15000);
+  }, 10000);
 })();

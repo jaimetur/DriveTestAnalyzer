@@ -386,9 +386,18 @@ class WorkspaceRegistry:
         with self._connection() as conn:
             conn.execute('UPDATE workspaces SET status = ? WHERE id = ?', (status, workspace_id))
 
+    # A workspace being moved to another server, or moved there (src/modules/nodes/moves.py): its copy here is closed to
+    # everyone and everything, so it is in no list.
+    AWAY_STATUSES = ('moving', 'moved')
+
     def list(self) -> list[Workspace]:
         with self._connection() as conn:
             rows = conn.execute('SELECT * FROM workspaces ORDER BY name COLLATE NOCASE').fetchall()
+        return [workspace for row in rows if (workspace := self._row_to_workspace(row)).status not in self.AWAY_STATUSES]
+
+    def list_away(self) -> list[Workspace]:
+        with self._connection() as conn:
+            rows = conn.execute("SELECT * FROM workspaces WHERE status IN ('moving', 'moved') ORDER BY name COLLATE NOCASE").fetchall()
         return [self._row_to_workspace(row) for row in rows]
 
     def get(self, workspace_id: str) -> Workspace | None:
@@ -398,7 +407,7 @@ class WorkspaceRegistry:
 
     def most_recent(self) -> Workspace:
         with self._connection() as conn:
-            row = conn.execute('SELECT * FROM workspaces ORDER BY last_opened_at DESC, name COLLATE NOCASE LIMIT 1').fetchone()
+            row = conn.execute("SELECT * FROM workspaces ORDER BY status IN ('moving', 'moved'), last_opened_at DESC, name COLLATE NOCASE LIMIT 1").fetchone()
         if not row:
             raise RuntimeError('Workspace registry was not initialized')
         return self._row_to_workspace(row)

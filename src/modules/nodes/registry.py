@@ -53,6 +53,7 @@ TABLE_TITLES = {
     'deployment_nodes': 'Deployment Nodes',
     'deployment_node_workspaces': 'Deployment Node Workspaces',
     'deployment_node_sign_outs': 'Deployment Node Sign Outs',
+    'deployment_moves': 'Deployment Moves',
 }
 
 _ready: set[str] = set()
@@ -300,7 +301,12 @@ def heartbeat(repository: Any, node: dict[str, Any], message: dict[str, Any]) ->
     mark = fingerprint(accounts)
     return {'node': {'id': node_id, 'name': node['name']}, 'every_seconds': HEARTBEAT_SECONDS, 'sign_outs': signed_out,
             'sign_outs_until': last, 'accounts_mark': mark,
-            'accounts': None if message.get('accounts_mark') == mark else accounts}
+            'accounts': None if message.get('accounts_mark') == mark else accounts, 'moves': _moves_asked(repository, node_id)}
+
+
+def _moves_asked(repository: Any, node_id: str) -> list[dict[str, Any]]:
+    from src.modules.nodes import moves
+    return moves.asked_of(repository, node_id)
 
 
 def workspace_names(repository: Any, ids: Iterable[str]) -> dict[str, str]:

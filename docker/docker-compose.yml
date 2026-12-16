@@ -81,7 +81,7 @@ services:
           }
         }
         :7200 {
-          @control path /admin* /super-admin* /api/admin* /api/super-admin* /api/import-export* /api/demo-mode* /api/server-background-tasks* /radiologs-rca* /workspace-config/radiologs-rca* /api/v1/* /oauth/* /application-config* /api/admin-notices*
+          @control path /admin* /super-admin* /api/admin* /api/super-admin* /api/import-export* /api/demo-mode* /api/server-background-tasks* /radiologs-rca* /workspace-config/radiologs-rca* /api/v1/* /api/nodes/* /oauth/* /application-config* /api/admin-notices*
           reverse_proxy @control web-01:7200 {
             flush_interval -1
           }

@@ -3134,6 +3134,10 @@ def activate_workspace(workspace_id: str, *, initialize: bool = True, user: str 
     high-concurrency architecture, see workspace_context), or for the server (``user`` None: the workspace of the work
     with no user, and of the users with none chosen). It is prepared once per process (_prepare_workspace)."""
     with WORKSPACE_ACTIVATION_LOCK:
+        asked = workspace_registry.get(workspace_id)
+        if asked is not None and asked.status in workspace_registry.AWAY_STATUSES:
+            raise ValueError(f'The workspace "{asked.name}" is being moved to another server.' if asked.status == 'moving'
+                             else f'The workspace "{asked.name}" is on another server now.')
         workspace = workspace_registry.mark_opened(workspace_id)
         with workspace_context.using(workspace), _preparation_lock(workspace, initialize):
             _prepare_workspace(workspace, initialize=initialize)
@@ -4204,6 +4208,10 @@ async def lifespan(_: FastAPI):
     from src.modules.nodes import agent as node_agent
     node_stop = Event()
     node_agent.start(lambda: call_portal_now() if STARTUP_READY.is_set() else {}, leader=leadership.is_leader, stop=node_stop)
+    if leadership.is_leader() and not node_agent.is_node():
+        # (A workspace that was moving to another server when this one stopped goes on.)
+        from src.modules.nodes import moves as node_moves
+        submit_background_task(node_moves.resume, sys.modules[__name__])
     preparation_thread = Thread(target=_prepare_active_workspace, args=(startup_started_at,), name='workspace-startup', daemon=True)
     preparation_thread.start()
     preparation_thread.join(timeout=STARTUP_GRACE_SECONDS)
@@ -4520,6 +4528,8 @@ def open_workspace_of(username: str) -> Any:
     workspace = _registry_workspace(workspace_id)
     if workspace is None:
         return None
+    if workspace.status in workspace_registry.AWAY_STATUSES:
+        return workspace_context.CLOSED
     server = workspace_context.server_workspace()
     if server is None or server.id != workspace.id:
         ensure_workspace_prepared(workspace)
@@ -4541,6 +4551,8 @@ def _open_workspace_in_memory(username: str) -> tuple[bool, Any]:
     workspace, server = found[1], workspace_context.server_workspace()
     if workspace is None:
         return True, None
+    if workspace.status in workspace_registry.AWAY_STATUSES:
+        return True, workspace_context.CLOSED
     if (server is None or server.id != workspace.id) and not _workspace_prepared(workspace):
         return False, None
     return True, workspace
@@ -7400,11 +7412,15 @@ def call_portal_now() -> dict[str, Any]:
         invalidate_module_access_cache()
         repository.try_add_log('system', 'deployment_node_accounts_received', json.dumps(
             {key: summary[key] for key in ('users_created', 'users_updated', 'ended')}))
-    return agent.call_portal(
+    answer = agent.call_portal(
         repository, version=__version__, apply_accounts=apply, end_sessions=end_user_sessions,
         workspaces=[{'uid': item.uid, 'name': item.name, 'size_bytes': workspace_disk_usage(item)} for item in workspaces],
         state={'cpu_percent': (figures.get('cpu') or {}).get('machine_percent'), 'memory_percent': (figures.get('memory') or {}).get('machine_percent'),
                'disk_percent': (figures.get('disk') or {}).get('percent'), 'users': len(online_users.online().get('users') or [])})
+    if answer.get('moves'):
+        from src.modules.nodes import moves
+        moves.do_asked(sys.modules[__name__], answer['moves'], agent)
+    return answer
 
 
 SESSIONS_ENDED = 'sessions-ended'
@@ -13281,6 +13297,74 @@ def import_workspace_archive(
     workspace = workspace_registry.get(workspace.id) or workspace
     _carry_cdr_file_hashes(workspace)
     return workspace
+
+
+# --- a workspace moved to another server (src/modules/nodes/moves.py) -----------------------------------------------------
+MOVE_WAIT_SECONDS = 900.0
+
+
+def workspace_of_identity(uid: str) -> Workspace | None:
+    """The workspace of this server with an identity, being moved or moved too (the open one first)."""
+    found = [item for item in [*workspace_registry.list(), *workspace_registry.list_away()] if uid and item.uid == uid]
+    return found[0] if found else None
+
+
+def close_workspace_to_move(workspace: Workspace) -> None:
+    """Close a workspace for everyone, in every process, once what runs on it has ended; ValueError when it goes on."""
+    others = [item for item in workspace_registry.list() if item.id != workspace.id]
+    server = workspace_context.server_workspace()
+    if server is not None and server.id == workspace.id:
+        if others:
+            activate_workspace(max(others, key=lambda item: str(item.last_opened_at or '')).id)
+        else:
+            close_active_workspace()
+    workspace_registry.set_status(workspace.id, 'moving')
+    _REGISTRY_WORKSPACES.pop(workspace.id, None)
+    workspace_context.drop_workspace(repository, workspace.id)
+    process_notices.announce(WORKSPACES_CHANGED)
+    deadline = monotonic() + MOVE_WAIT_SECONDS
+    # (The other processes look at the registry again within _REGISTRY_WORKSPACES_SECONDS.)
+    sleep(min(5.0, _REGISTRY_WORKSPACES_SECONDS + 1.0))
+    while tasks := [task for task in _workspace_background_tasks(workspace)]:
+        if monotonic() > deadline:
+            raise ValueError(f'The workspace is still working ({len(tasks)} background tasks): move it when they end.')
+        sleep(5.0)
+
+
+def import_moved_workspace(package_path: Path, uid: str) -> Workspace:
+    """The workspace of the package of a move, with its name and identity. A copy of it that stayed here when it left gives
+    way to it, and goes once the new one is whole."""
+    stale = next((item for item in workspace_registry.list_away() if item.uid == uid), None)
+    if stale is not None:
+        workspace_registry.set_uid(stale.id, uuid4().hex)
+        stale = workspace_registry.rename(stale.id, f'{stale.name[:60]} - moved {uuid4().hex[:6]}')
+    with zipfile.ZipFile(package_path) as archive, tempfile.TemporaryDirectory(prefix='drivetest-analyzer-move-', dir=export_package_dir()) as folder:
+        manifest = read_import_manifest(package_path)
+        info = manifest.get('workspace')
+        if manifest.get('kind') != 'workspace' or not isinstance(info, dict) or str(info.get('uid') or '') != uid:
+            raise ValueError('The package is not that of the workspace being moved.')
+        archive_path = str(manifest.get('archive_path') or 'workspace')
+        if archive_path != 'workspace' and not re.fullmatch(r'workspaces/[^/]+', archive_path):
+            raise ValueError('The workspace package contains an invalid workspace path.')
+        _safe_extract_archive_prefix(archive, Path(folder), archive_path, lambda _size: None)
+        workspace = import_workspace_archive(Path(folder) / archive_path, info, replace_existing=True)
+    if stale is not None:
+        workspace_registry.delete(stale.id, delete_files=True)
+    process_notices.announce(WORKSPACES_CHANGED)
+    return workspace
+
+
+def remove_moved_copy(uid: str, workspace_id: str = '') -> Workspace | None:
+    """Delete, with its files, a copy of a workspace that is whole in another server (or one that did not arrive whole)."""
+    found = workspace_registry.get(workspace_id) if workspace_id else next((item for item in workspace_registry.list_away()
+                                                                            if item.uid == uid and item.status == 'moved'), None)
+    if found is None or found.uid != uid:
+        return None
+    workspace_registry.delete(found.id, delete_files=True)
+    repository.remove_workspace_access(found.id)
+    _REGISTRY_WORKSPACES.pop(found.id, None)
+    process_notices.announce(WORKSPACES_CHANGED)
+    return found
 
 
 def _carry_cdr_file_hashes(workspace: Workspace) -> None:

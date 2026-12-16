@@ -25,6 +25,7 @@ guide:super-admin.md
 | Choose the figures of the Help presentations | [Presentations](#presentations) |
 | Set up the AI comment writers | [AI Comment Writers](#ai-comment-writers) |
 | Register the clients of the active testing tools | [Integration API](#integration-api) |
+| Have workspaces on other servers, or move one | [Nodes](#nodes) |
 | Watch the alarms and the figures of the server | [Alarms](#alarms) |
 | Protect, back up or browse the databases | [Database Management](#database-management) |
 | <span class="guide-sub">↳ Protect and schedule the backups</span> | <span class="guide-sub">↳ [Backup Protection](#backup-protection)</span> |
@@ -240,6 +241,31 @@ The **Integration API** panel, for super-admins only, has two parts:
 - **Contract:** buttons at the top of the panel open the **Interactive API Reference (Swagger UI)**, where every call can be tried with **Authorize**, the **API Reference (ReDoc)** and `openapi.json`, to hand to the owners of the tools. What each tool exposes is in [Integration with Active Testing Suite](integration-api.md#what-each-tool-exposes).
 
 App Events records every client registered, deactivated, activated or given a new secret (`integration_client_registered`, `integration_client_deactivate`, `integration_client_activate`, `integration_client_rotate`), never with the secret.
+
+## Nodes
+
+The workspaces can be on several servers. This one is then the **portal**: it keeps every account, who opens what and the sign-in of every tool. Each other server is a **node**: it holds the workspaces of its projects, with their data, pages and calculations, which never pass through the portal. With one server nothing changes: the panel says *Only this server*.
+
+- **Users:** they sign in once, in the portal. The workspaces of the nodes show in the workspace menu of the header, under **On other servers**: choosing one opens its server, already signed in.
+- **Access:** given in [Users](#users) and [Workspace Groups](#workspace-groups) as for any workspace; those of a node show as *workspace · node*. A change reaches the node within half a minute, and whoever loses its access is signed out there.
+- **What a node knows:** only the accounts that open one of its workspaces, and the super-admins, never a password.
+- **If the portal stops:** whoever is working in a node goes on; nobody new signs in until it is back.
+
+**Add a node:**
+
+1. Install DT Analyzer on the other server (see [Several servers](docker-deployment.md#several-servers)).
+2. Here, give the node a **Name** and its **Address** (the one its users reach) and choose **Add node**.
+3. Copy the three settings shown into the `.env` of that server and start it. The secret shows only then; **New secret** gives another one.
+
+Each node shows whether it is online (it calls the portal every 15 seconds; after a minute without a call it is *Not answering*), its version, workspaces, CPU, memory, disk and users. **Turn off** stops anybody entering it through the portal; **Remove** forgets it, and its workspaces stay whole on it.
+
+**Move a workspace:** choose the workspace and the server it goes to.
+
+- **Meanwhile** it is closed for everyone, so nothing is lost. It first waits for its background tasks to end (15 minutes at most).
+- **Checked:** it opens in its new server only when its tables and files are exactly those it had; otherwise it opens again where it was, and the list says why.
+- **After:** the same users open it. The passwords of its connections (RadioLogs RCA, Smart Orchestrator) are given again there, as each server encrypts its own.
+- **The copy left** on the first server is closed, and shows under **Copies left here** (on that server) until a super-admin deletes it.
+- **Between two nodes** the package goes through the portal.
 
 ## Alarms
 

@@ -80,6 +80,18 @@ Only two numbers are set, in `docker/.env` (marked `>>> SET`). The ports, the ba
 docker compose --env-file docker/.env -f docker/docker-compose.yml --profile "*" down
 ```
 
+### Several servers
+
+Each project can have its own server (a *node*) behind one *portal* with the accounts of all of them (see [Nodes](super-admin.md#nodes)):
+
+1. Deploy DT Analyzer on the new server as on any other.
+2. Add it in **Super Admin → Nodes** of the portal, and write the settings it gives in the `.env` of the new server: `DTA_PORTAL_URL`, `DTA_NODE_CLIENT_ID` and `DTA_NODE_SECRET`. Start it.
+3. Its own accounts stop working: its users sign in through the portal.
+
+- **Network:** the node calls the portal, never the other way round, so it only needs to reach the address of the portal. The browsers of its users reach both.
+- **Size:** each server is sized for the users of its own projects (see [How many processes](#how-many-processes)). The portal does little for each user: on one process of a laptop, with 50 nodes and 5,000 accounts, 15 sign-ins a second had 95% of their requests under 60 ms (`tools/loadtest/portal_scale.py`).
+- **Without a portal again:** remove the three settings, and give its accounts a password.
+
 ### Coming from the former names and ports
 
 Up to v0.12.10 the only container was `drivetest-analyzer`, on port `7278`:

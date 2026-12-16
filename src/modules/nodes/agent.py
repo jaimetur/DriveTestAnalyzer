@@ -70,6 +70,46 @@ def _request(method: str, path: str, *, form: dict[str, str] | None = None, body
         raise PortalUnavailable(f'The portal does not answer ({exc}).') from exc
 
 
+def _stream_client() -> Any:
+    import httpx
+    return httpx.Client(auth=client(), timeout=httpx.Timeout(60.0, read=3600.0, write=3600.0), headers={'User-Agent': 'DT-Analyzer-Node'})
+
+
+def upload(path: str, file: Any) -> None:
+    """Send a file to the portal as it is read."""
+    import httpx
+
+    def chunks() -> Any:
+        with open(file, 'rb') as stream:
+            yield from iter(lambda: stream.read(4 * 1024 * 1024), b'')
+    try:
+        with _stream_client() as session:
+            session.put(portal_url() + path, content=chunks(), headers={'Content-Type': 'application/zip'}).raise_for_status()
+    except httpx.HTTPError as exc:
+        raise PortalUnavailable(f'The package could not be sent to the portal ({exc}).') from exc
+
+
+def download(path: str, file: Any, size: int) -> None:
+    """Take a file of the portal, going on from what is already here when a download was cut."""
+    import httpx
+    from pathlib import Path
+    target = Path(file)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    have = target.stat().st_size if target.is_file() else 0
+    if size and have == size:
+        return
+    have = have if have < size else 0
+    try:
+        with _stream_client() as session, session.stream(
+                'GET', portal_url() + path, headers={'Range': f'bytes={have}-'} if have else {}) as answer:
+            answer.raise_for_status()
+            with target.open('ab' if have and answer.status_code == 206 else 'wb') as output:
+                for chunk in answer.iter_bytes(4 * 1024 * 1024):
+                    output.write(chunk)
+    except httpx.HTTPError as exc:
+        raise PortalUnavailable(f'The package could not be taken from the portal ({exc}).') from exc
+
+
 # --- the calls to the portal -----------------------------------------------------------------------------------------
 
 def status() -> dict[str, Any]:
