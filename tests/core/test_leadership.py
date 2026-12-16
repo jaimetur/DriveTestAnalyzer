@@ -196,7 +196,8 @@ def test_a_cdr_another_process_is_processing_is_never_processed_here_too(tmp_pat
     # (Twice in this process: no.)
     assert not core._register_dataset_processing(5, repository)
     core._unregister_dataset_processing(5, repository)
-    assert leases.held() == []
+    # (Work another test left in the background may hold its own.)
+    assert not [name for name in leases.held() if str(tmp_path) in name]
 
 
 def test_the_emptied_cdr_tables_another_process_changes_are_read_again(monkeypatch):

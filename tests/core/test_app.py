@@ -4935,7 +4935,8 @@ def test_a_dataset_is_processed_by_its_isolated_worker(client, monkeypatch) -> N
     assert response.status_code == 200
     [dataset] = app_module.repository.list_datasets()
     assert dataset['status'] == 'ready' and int(dataset['row_count']) == 1
-    assert [command[1:3] for command in workers] == [['-m', 'src.dataset_worker']]
+    # (Only the workers of the application: meanwhile the status bar may run a program of macOS to measure the disk.)
+    assert [command[1:3] for command in workers if command[1] == '-m'] == [['-m', 'src.dataset_worker']]
 
 
 def test_workspace_remove_all_deletes_every_non_processing_dataset(client) -> None:
@@ -6202,8 +6203,11 @@ def test_workspace_management_lists_restricted_workspaces_without_enabling_actio
     assert client.post('/workspace/delete', data={'workspace_id': restricted.id}, follow_redirects=False).status_code == 403
 
 
-def test_global_background_tasks_groups_active_and_other_workspaces(client) -> None:
+def test_global_background_tasks_groups_active_and_other_workspaces(client, monkeypatch) -> None:
     import src.DriveTestAnalyzer as app_module
+
+    # (The workspaces of each user are kept 15 s: those of the test before, for the same user, are not these.)
+    monkeypatch.setattr(app_module, '_TASK_PANEL_WORKSPACES', {})
     from src.modules.core.repository import Repository
 
     login_super(client)
@@ -10158,6 +10162,7 @@ def test_docs_routes_expose_readme_changelog_and_help(client) -> None:
         'scoring-gap-analysis.md',
         'network-insights.md',
         'non-qualified-calls.md',
+        'e2e-analysis.md',
         'reporting.md',
         'chart-builder.md',
         'query-builder.md',
@@ -11547,13 +11552,13 @@ def test_every_tab_lists_its_sections_with_icons_in_the_colour_of_its_module(cli
         assert key in menus, key
         assert f'data-module-sections="{key}"' in page, key
     # Each entry has its icon, and the menu the colour of its module.
-    assert menus['scoring'].count('class="menu-item-icon"') == 13
+    assert menus['scoring'].count('class="menu-item-icon"') == 14
     # Excluded Calls, after Scoring & GAP Analysis and before the Favourite Scorings as on the page.
     assert menus['scoring'].index('href="/scoring#section-scoring-gap-analysis"') \
         < menus['scoring'].index('href="/scoring#section-excluded-calls"') < menus['scoring'].index('href="/scoring#section-manage-favourites"')
     assert 'data-module-sections-for="scoring" aria-label="Scoring &amp; GAP Analysis sections" style="--menu-accent: ' in page
     # Scoring Results lists its result tabs beside it.
-    for tab in ('summary', 'charts', 'tables', 'geographical-areas', 'trends', 'gap', 'points-lost'):
+    for tab in ('summary', 'charts', 'tables', 'geographical-areas', 'trends', 'gap', 'node-impact', 'points-lost'):
         assert f'href="/scoring#scoring-results-{tab}"' in menus['scoring'], tab
     # Help groups its chapters, Reference with the Readme and the Changelog.
     help_menu = menus['help']
