@@ -90,10 +90,14 @@ def settings(repository: Any) -> dict[str, Any]:
     return {**DEFAULTS, **{key: saved[key] for key in (*DEFAULTS, 'enabled_at') if key in saved}}
 
 
+def _check_limits(days: int, sign_ins: int) -> None:
+    if not 1 <= int(days) <= 365 or not 1 <= int(sign_ins) <= 1000:
+        raise ValueError('Give from 1 to 365 days and from 1 to 1000 sign-ins.')
+
+
 def save_settings(repository: Any, *, enabled: bool, days: int, sign_ins: int, moment: datetime | None = None) -> dict[str, list[Any]]:
     """Change the automatic question; what changed. Turned on, everybody starts counting then: nobody is asked at once."""
-    if not 1 <= int(days) <= 365 or not 1 <= int(sign_ins) <= 1000:
-        raise ValueError('Ask every 1 to 365 days or 1 to 1000 sign-ins.')
+    _check_limits(days, sign_ins)
     before = settings(repository)
     after = {'enabled': bool(enabled), 'days': int(days), 'sign_ins': int(sign_ins),
              'enabled_at': _now(moment) if enabled and not before['enabled'] else before.get('enabled_at', '')}
@@ -156,16 +160,22 @@ def fill_use(repository: Any, use: dict[str, tuple[datetime, int]]) -> None:
                          (start, start, int(total), int(total), username.casefold()))
 
 
-def experienced(repository: Any, moment: datetime | None = None) -> set[str]:
-    """The users who know the tool enough to say what they think, by lower-case username: they have used it for the days of
-    the settings, or signed in as many times as these say."""
-    config = settings(repository)
-    limit = _now((moment or datetime.now(timezone.utc)) - timedelta(days=config['days']))
+def use_of_users(repository: Any, moment: datetime | None = None) -> dict[str, dict[str, int]]:
+    """How long each user has used the tool (``days`` since its first sign-in, -1 for never) and its ``sign_ins``, by
+    lower-case username."""
+    now = moment or datetime.now(timezone.utc)
     with repository.global_connection() as conn:
         _ensure(conn)
-        return {str(row[0]) for row in conn.execute(
-            "SELECT username FROM user_feedback_turns WHERE (used_from <> '' AND used_from <= ?) OR total_sign_ins >= ?",
-            (limit, config['sign_ins'])).fetchall()}
+        rows = conn.execute('SELECT username, used_from, total_sign_ins FROM user_feedback_turns').fetchall()
+    return {str(row['username']): {'days': (now - datetime.fromisoformat(row['used_from'])).days if row['used_from'] else -1,
+                                   'sign_ins': int(row['total_sign_ins'])} for row in rows}
+
+
+def experienced(repository: Any, days: int, sign_ins: int, moment: datetime | None = None) -> set[str]:
+    """The users who know the tool enough to say what they think, by lower-case username: they have used it for at least
+    ``days``, or signed in at least ``sign_ins`` times."""
+    _check_limits(days, sign_ins)
+    return {name for name, use in use_of_users(repository, moment).items() if use['days'] >= days or use['sign_ins'] >= sign_ins}
 
 
 def due(repository: Any, username: str, moment: datetime | None = None) -> str:

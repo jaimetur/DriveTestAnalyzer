@@ -183,6 +183,9 @@
   find('request').addEventListener('click', () => {
     if (!state) return;
     const dialog = el('dialog', 'feedback-dialog feedback-request');
+    // (The pages keep and fill their fields again by themselves, never those of this dialog; and the administration ones
+    // take every new field to its default value, so what the browser remembers does not enter it.)
+    const field = (values) => { const input = el('input'); input.setAttribute('data-no-persist', ''); return Object.assign(input, values); };
     dialog.setAttribute('aria-label', 'Request feedback now');
     const form = el('form', 'feedback-form');
     const head = el('header', 'feedback-head');
@@ -190,8 +193,7 @@
     const body = el('div', 'feedback-body');
     const choice = (value, label) => {
       const line = el('label', 'feedback-choice');
-      const input = el('input');
-      Object.assign(input, {type: 'radio', name: 'audience', value, checked: value === 'experienced'});
+      const input = field({type: 'radio', name: 'audience', value});
       line.append(input, label);
       return line;
     };
@@ -199,15 +201,47 @@
       const box = el('div', 'feedback-list');
       box.dataset.audience = name;
       box.hidden = true;
-      box.append(...items.map(([value, label]) => {
-        const line = el('label');
-        const input = el('input');
-        Object.assign(input, {type: 'checkbox', value, name});
+      const option = (value, label, className = '') => {
+        const line = el('label', className);
+        const input = field({type: 'checkbox', value});
         line.append(input, label);
         return line;
-      }));
+      };
+      const lines = items.map(([value, label]) => option(value, label));
+      const inputs = lines.map((line) => line.firstElementChild);
+      inputs.forEach((input) => { input.dataset.chosen = '1'; });
+      const every = option('', `Select all (${items.length})`, 'feedback-select-all');
+      every.firstElementChild.addEventListener('change', (event) => inputs.forEach((input) => { input.checked = event.target.checked; }));
+      box.addEventListener('change', () => {
+        const count = inputs.filter((input) => input.checked).length;
+        every.firstElementChild.checked = count === inputs.length;
+        every.firstElementChild.indeterminate = count > 0 && count < inputs.length;
+      });
+      if (items.length) box.append(every, ...lines);
+      else box.append(el('span', 'table-help', 'None yet.'));
       return box;
     };
+    // Who knows the tool enough: the limits of the automatic question, which can be changed for this request only.
+    const limits = {};
+    const enough = el('label', 'feedback-choice feedback-enough');
+    const enoughChoice = field({type: 'radio', name: 'audience', value: 'experienced', checked: true});
+    const limit = (key, max, label) => {
+      const input = field({type: 'number', min: '1', max: String(max), defaultValue: String(state.settings[key])});
+      input.setAttribute('aria-label', label);
+      input.addEventListener('focus', () => { enoughChoice.checked = true; form.dispatchEvent(new Event('change')); });
+      limits[key] = input;
+      return input;
+    };
+    const reached = el('b', 'feedback-reached');
+    const enoughText = el('span');
+    enoughText.append('Users with at least ', limit('days', 365, 'Days of use'), ' days of use or ', limit('sign_ins', 1000, 'Sign-ins'), ' sign\u2011ins ', reached);
+    enough.append(enoughChoice, enoughText);
+    const countReached = () => {
+      const [days, signIns] = [Number(limits.days.value), Number(limits.sign_ins.value)];
+      reached.textContent = days > 0 && signIns > 0 ? `(${state.users.filter((user) => user.days >= days || user.sign_ins >= signIns).length})` : '';
+    };
+    Object.values(limits).forEach((input) => input.addEventListener('input', countReached));
+    countReached();
     const problem = el('p', 'alert');
     problem.hidden = true;
     const actions = el('div', 'feedback-actions');
@@ -217,19 +251,22 @@
     const send = el('button', 'feedback-send', 'Request');
     send.type = 'submit';
     actions.append(cancel, send);
-    body.append(choice('experienced', `Users with at least ${state.settings.days} days of use or ${state.settings.sign_ins} sign-ins (${state.experienced})`),
+    body.append(enough,
       choice('all', `All users (${state.users.length})`),
       choice('groups', 'Workspace Groups'), list('groups', state.groups.map((group) => [String(group.id), `${group.name} (${group.users})`])),
       choice('users', 'Chosen users'), list('users', state.users.map((user) => [user.username, user.name])), problem, actions);
     form.append(head, body);
+    // (The server checks the limits, only when they are the ones asked for.)
+    form.noValidate = true;
     form.addEventListener('change', () => body.querySelectorAll('.feedback-list').forEach((box) => { box.hidden = box.dataset.audience !== form.elements.audience.value; }));
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       const audience = form.elements.audience.value;
-      const chosen = [...body.querySelectorAll(`.feedback-list[data-audience="${audience}"] input:checked`)].map((input) => input.value);
+      const chosen = [...body.querySelectorAll(`.feedback-list[data-audience="${audience}"] input[data-chosen]:checked`)].map((input) => input.value);
       send.disabled = true;
       try {
-        state = await call('POST', '/requests', {audience, usernames: audience === 'users' ? chosen : [], group_ids: audience === 'groups' ? chosen.map(Number) : []});
+        state = await call('POST', '/requests', {audience, usernames: audience === 'users' ? chosen : [], group_ids: audience === 'groups' ? chosen.map(Number) : [],
+          ...(audience === 'experienced' ? {days: Number(limits.days.value), sign_ins: Number(limits.sign_ins.value)} : {})});
         dialog.close();
         draw();
         say(`${state.asked} user${state.asked === 1 ? ' is' : 's are'} asked the next time they open a page.`);

@@ -7324,9 +7324,13 @@ body:has(dialog.feedback-dialog[open]) { overflow: hidden; }
 .feedback-thanks { padding: 2.2rem 1.4rem; text-align: center; }
 .feedback-thanks h2 { margin: 0 0 .3rem; } .feedback-thanks p { margin: 0; color: var(--muted); }
 .feedback-choice { display: flex; align-items: center; gap: .55rem; padding: .5rem 0; font-weight: 700; }
-.feedback-choice input, .feedback-list input { width: auto; margin: 0; }
+.feedback-choice input, .feedback-list input { flex: none; width: auto; margin: 0; }
 .feedback-list:not([hidden]) { display: grid; gap: .3rem; max-height: 14rem; margin: 0 0 .4rem 1.6rem; overflow: auto; }
-.feedback-list label { display: flex; align-items: center; gap: .5rem; font-weight: 400; font-size: .88rem; }
+.feedback-choice input[type="number"] { display: inline-block; width: 4.4rem; min-height: 0; padding: .25rem .35rem; text-align: center; }
+.feedback-reached { white-space: nowrap; }
+.feedback-list .feedback-select-all { padding-bottom: .35rem; border-bottom: 1px solid #e3e8ee; font-weight: 700; }
+.feedback-list label { display: flex; align-items: center; gap: .5rem; font-size: .88rem; }
+.feedback-list label:not(.feedback-select-all) { font-weight: 400; }
 .feedback-panel { display: grid; gap: .9rem; min-width: 0; }
 .feedback-card { min-width: 0; padding: .95rem 1.05rem; border: 1px solid #dde3e7; border-radius: 14px; background: #fff; }
 .feedback-card h3 { margin: 0 0 .6rem; font-size: 1.02rem; }

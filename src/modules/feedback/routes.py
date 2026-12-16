@@ -29,6 +29,9 @@ class RequestPayload(BaseModel):
     audience: str = 'all'
     usernames: list[str] = Field(default_factory=list)
     group_ids: list[int] = Field(default_factory=list)
+    # (For the users with enough use of the tool; those of the automatic question when not given.)
+    days: int | None = None
+    sign_ins: int | None = None
 
 
 class HandledPayload(BaseModel):
@@ -86,6 +89,7 @@ def install(core: Any) -> None:
         names = {username.casefold(): name for username, name in core.person_names().items()}
         users = asked_users()
         waiting = {name: item for name, item in feedback.waiting(core.repository).items() if name in users}
+        use = feedback.use_of_users(core.repository)
         ids = {int(row['id']) for row in users.values()}
         groups = [{'id': int(group['id']), 'name': group['name'], 'users': len(ids.intersection(map(int, group['member_ids'])))}
                   for group in core.repository.list_workspace_groups()]
@@ -96,9 +100,9 @@ def install(core: Any) -> None:
                 'answers': [{**item, 'name': names.get(item['username'].casefold(), item['username'])} for item in feedback.answers(core.repository)],
                 'requests': [{**item, 'created_by': names.get(item['created_by'].casefold(), item['created_by'])}
                              for item in feedback.requests(core.repository)], 'waiting': len(waiting), 'later': sum(1 for item in waiting.values() if item['later']),
-                'users': sorted(({'username': str(row['username']), 'name': names.get(str(row['username']).casefold(), str(row['username']))} for row in users.values()),
-                                key=lambda item: item['name'].casefold()), 'groups': groups,
-                'experienced': len(feedback.experienced(core.repository) & set(users))}
+                'users': sorted(({'username': str(row['username']), 'name': names.get(name, str(row['username'])),
+                                   **use.get(name, {'days': -1, 'sign_ins': 0})} for name, row in users.items()),
+                                key=lambda item: item['name'].casefold()), 'groups': groups}
 
     @app.get('/api/super-admin/feedback')
     def feedback_overview(user=Depends(core.super_admin_user)) -> JSONResponse:
@@ -120,9 +124,15 @@ def install(core: Any) -> None:
         if payload.audience == 'all':
             chosen, audience = [str(row['username']) for row in active.values()], 'All users'
         elif payload.audience == 'experienced':
-            known, config = feedback.experienced(core.repository), feedback.settings(core.repository)
+            config = feedback.settings(core.repository)
+            days = config['days'] if payload.days is None else payload.days
+            sign_ins = config['sign_ins'] if payload.sign_ins is None else payload.sign_ins
+            try:
+                known = feedback.experienced(core.repository, days, sign_ins)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from exc
             chosen = [str(row['username']) for name, row in active.items() if name in known]
-            audience = f"Users for {config['days']} days or with {config['sign_ins']} sign-ins"
+            audience = f'Users for {days} days or with {sign_ins} sign-ins'
         elif payload.audience == 'groups':
             groups = [group for group in core.repository.list_workspace_groups() if int(group['id']) in payload.group_ids]
             members = {int(member) for group in groups for member in group['member_ids']}

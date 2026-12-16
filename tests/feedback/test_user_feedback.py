@@ -101,7 +101,7 @@ def test_a_super_admin_asks_everybody_and_acts_on_the_answer(client):
     answer = found['answers'][0]
     # Everybody by first and last name; the username of an account without them.
     assert answer['name'] == 'User A' and found['requests'][0]['created_by'] == 'super'
-    assert {'username': 'EUSER01', 'name': 'User A'} in found['users']
+    assert ('EUSER01', 'User A') in {(item['username'], item['name']) for item in found['users']}
     assert (answer['username'], answer['app_version'], answer['origin']) == ('EUSER01', core.__version__, 'requested')
     ticket = client.post(f"/api/super-admin/feedback/{answer['id']}/ticket")
     assert ticket.status_code == 200 and ticket.json()['answers'][0]['ticket_id'] == ticket.json()['ticket']
@@ -164,11 +164,20 @@ def test_a_request_can_reach_only_who_has_used_the_tool_long_enough(client):
     feedback.save_settings(repository, enabled=True, days=30, sign_ins=60)
     now = datetime.now(timezone.utc)
     feedback.fill_use(repository, {'EUSER01': (now - timedelta(days=40), 3), 'EUSER02': (now - timedelta(days=5), 75), 'EUSER03': (now - timedelta(days=5), 8)})
-    assert feedback.experienced(repository) == {'euser01', 'euser02'}
+    assert feedback.experienced(repository, 30, 60) == {'euser01', 'euser02'}
     login(client, 'super', 'super123')
     asked = client.post('/api/super-admin/feedback/requests', json={'audience': 'experienced'}).json()
-    assert asked['asked'] == asked['experienced'] == 2
+    assert asked['asked'] == 2
     assert [feedback.due(repository, name) for name in ('EUSER01', 'EUSER02', 'EUSER03')] == ['requested', 'requested', '']
+    # With limits of its own, which leave those of the automatic question as they are.
+    use = {item['username']: (item['days'], item['sign_ins']) for item in asked['users']}
+    assert use['EUSER01'] == (40, 3) and use['EUSER03'] == (5, 8)
+    wider = {'audience': 'experienced', 'days': 90, 'sign_ins': 8}
+    answer = client.post('/api/super-admin/feedback/requests', json=wider).json()
+    assert answer['asked'] == 2 and feedback.due(repository, 'EUSER03') == 'requested'
+    assert answer['requests'][0]['audience'] == 'Users for 90 days or with 8 sign-ins'
+    assert (answer['settings']['days'], answer['settings']['sign_ins']) == (30, 60)
+    assert client.post('/api/super-admin/feedback/requests', json={**wider, 'days': 0}).status_code == 400
 
 
 def test_the_sign_ins_of_the_app_events_are_counted_once(client):
