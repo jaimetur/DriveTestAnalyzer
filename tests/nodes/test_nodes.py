@@ -297,3 +297,51 @@ def test_the_portal_reads_its_keys_once_for_many_sign_ins(client, monkeypatch):
     # Another process made a new key after this one read them: they are read again before refusing its tokens.
     tokens._kept[(str(core.repository.global_db_path), 'public')] = (tokens.time.monotonic(), {})
     assert tokens.verify(core.repository, made[0])['sub'] == 'super'
+
+
+def test_an_open_page_without_a_session_does_not_keep_asking_the_portal(client, monkeypatch):
+    monkeypatch.setenv('DTA_PORTAL_URL', 'http://portal.test')
+    monkeypatch.setenv('DTA_NODE_CLIENT_ID', 'dta-node-germany')
+    monkeypatch.setenv('DTA_NODE_SECRET', 'secret')
+    client.cookies.clear()
+    asked = client.get('/node/sign-in', headers={'Sec-Fetch-Mode': 'cors'}, follow_redirects=False)
+    opened = client.get('/node/sign-in', headers={'Sec-Fetch-Mode': 'navigate'}, follow_redirects=False)
+    assert asked.status_code == 401
+    assert opened.status_code == 303 and opened.headers['location'].startswith('http://portal.test/oauth/authorize?')
+
+
+def test_a_copy_that_does_not_arrive_whole_in_the_portal_goes(client, node, moving):
+    """From a node to the portal: the workspace is open in the node again, and the portal keeps nothing of it."""
+    moves, workspace = moving.moves, moving.workspace
+    package, sent = moves.package_path(core.export_package_dir(), moving.id), json.loads(moving.move['inventory_json'])
+    kept = package.with_name('kept.zip')
+    kept.write_bytes(package.read_bytes())
+    core.workspace_registry.delete(workspace.id, delete_files=True)
+    moves.update(core.repository, moving.id, status='failed')
+    node.call(workspaces=[{'uid': workspace.uid, 'name': 'Travels', 'size_bytes': 1}])
+    sent['files']['input'] = [2, 2]
+    back = moves.create(core.repository, uid=workspace.uid, name='Travels', source='germany', target='portal', created_by='super')
+    kept.replace(moves.package_path(core.export_package_dir(), back['id']))
+    moves.packed(core, back, {'inventory': sent, 'size_bytes': 1, 'sha256': moving.move['sha256']})
+    assert wait_for(lambda: moves.get_move(core.repository, back['id'])['status'] in ('done', 'failed'))
+    assert 'input files' in moves.get_move(core.repository, back['id'])['detail']
+    assert wait_for(lambda: core.workspace_of_identity(workspace.uid) is None)
+    assert [order['action'] for order in node.call().json()['moves'] if order['id'] == back['id']] == ['reopen']
+
+
+def test_the_table_of_a_cdr_in_its_copy_counts_the_same_in_both_databases(monkeypatch, tmp_path):
+    """The connections of PostgreSQL give the rows of the copy for an emptied table: the count asks for the table as it is."""
+    import sqlite3
+    from src.modules.core import workspace_store
+    from src.modules.nodes import moves
+    asked = []
+
+    class Giving(sqlite3.Connection):
+        def write_cdr_tables(self):
+            asked.append(True)
+    database = tmp_path / 'workspace.db'
+    with sqlite3.connect(database) as made:
+        made.execute('CREATE TABLE dataset_rows_1 (a)')
+    monkeypatch.setattr(workspace_store, 'connect', lambda path, **_: sqlite3.connect(path, factory=Giving))
+    held = moves.inventory(SimpleNamespace(database_path=database, input_dir=tmp_path / 'input', output_dir=tmp_path / 'output'))
+    assert asked and held['tables'] == {'dataset_rows_1': 0}

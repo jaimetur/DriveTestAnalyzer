@@ -13,9 +13,7 @@ import logging
 import os
 import secrets
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from threading import Event, Lock, Thread
 from typing import Any, Callable
 
@@ -50,29 +48,28 @@ def is_node() -> bool:
     return bool(portal_url() and all(client()))
 
 
+def _session(seconds: float = 3600.0) -> Any:
+    """A connection to the portal with the credentials of the node (httpx brings its list of certificate authorities: the
+    Python of a Mac has none)."""
+    import httpx
+    return httpx.Client(auth=client(), timeout=httpx.Timeout(seconds, connect=20.0), headers={'User-Agent': 'DT-Analyzer-Node'})
+
+
 def _request(method: str, path: str, *, form: dict[str, str] | None = None, body: Any = None) -> Any:
     """Call the portal with the credentials of the node; its JSON answer. (One place, replaced in the tests.)"""
-    identity, secret = client()
-    headers = {'Accept': 'application/json', 'User-Agent': 'DT-Analyzer-Node',
-               'Authorization': 'Basic ' + base64.b64encode(f'{identity}:{secret}'.encode()).decode('ascii')}
-    data = None
-    if form is not None:
-        data, headers['Content-Type'] = urllib.parse.urlencode(form).encode('ascii'), 'application/x-www-form-urlencoded'
-    elif body is not None:
-        data, headers['Content-Type'] = json.dumps(body).encode('utf-8'), 'application/json'
-    request = urllib.request.Request(portal_url() + path, data=data, method=method, headers=headers)
-    try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:  # noqa: S310 - set by whoever deploys it
-            return json.loads(response.read() or b'null')
-    except urllib.error.HTTPError as exc:
-        raise PortalUnavailable(f'The portal answered {exc.code} to {path}.') from exc
-    except (OSError, ValueError) as exc:
-        raise PortalUnavailable(f'The portal does not answer ({exc}).') from exc
-
-
-def _stream_client() -> Any:
     import httpx
-    return httpx.Client(auth=client(), timeout=httpx.Timeout(60.0, read=3600.0, write=3600.0), headers={'User-Agent': 'DT-Analyzer-Node'})
+    try:
+        with _session(TIMEOUT_SECONDS) as session:
+            answer = session.request(method, portal_url() + path, data=form, json=body if form is None else None,
+                                     headers={'Accept': 'application/json'})
+    except httpx.HTTPError as exc:
+        raise PortalUnavailable(f'The portal does not answer ({exc}).') from exc
+    if answer.status_code >= 400:
+        raise PortalUnavailable(f'The portal answered {answer.status_code} to {path}.')
+    try:
+        return answer.json()
+    except ValueError as exc:
+        raise PortalUnavailable(f'The portal gave no valid answer to {path}.') from exc
 
 
 def upload(path: str, file: Any) -> None:
@@ -83,7 +80,7 @@ def upload(path: str, file: Any) -> None:
         with open(file, 'rb') as stream:
             yield from iter(lambda: stream.read(4 * 1024 * 1024), b'')
     try:
-        with _stream_client() as session:
+        with _session() as session:
             session.put(portal_url() + path, content=chunks(), headers={'Content-Type': 'application/zip'}).raise_for_status()
     except httpx.HTTPError as exc:
         raise PortalUnavailable(f'The package could not be sent to the portal ({exc}).') from exc
@@ -100,7 +97,7 @@ def download(path: str, file: Any, size: int) -> None:
         return
     have = have if have < size else 0
     try:
-        with _stream_client() as session, session.stream(
+        with _session() as session, session.stream(
                 'GET', portal_url() + path, headers={'Range': f'bytes={have}-'} if have else {}) as answer:
             answer.raise_for_status()
             with target.open('ab' if have and answer.status_code == 206 else 'wb') as output:

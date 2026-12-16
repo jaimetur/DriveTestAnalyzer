@@ -232,6 +232,9 @@ def install(core: Any) -> None:
     def node_sign_in(request: Request, next_url: str = Query('', alias='next')) -> Response:
         if not agent.is_node():
             return RedirectResponse('/login', status_code=303)
+        if request.headers.get('sec-fetch-mode', 'navigate') != 'navigate':
+            # What an open page asks on its own once its session ended: only a user opening a page goes to the portal.
+            raise HTTPException(401, 'The session ended: sign in again.')
         address, ticket = agent.begin_sign_in(callback_url(request), core.safe_next_url(next_url) or '')
         response = RedirectResponse(address, status_code=303)
         response.set_cookie(SIGN_IN_COOKIE, ticket, max_age=agent.SIGN_IN_SECONDS, httponly=True, samesite='lax',

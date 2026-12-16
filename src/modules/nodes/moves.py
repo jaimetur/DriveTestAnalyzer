@@ -139,6 +139,9 @@ def inventory(workspace: Any) -> dict[str, Any]:
     from src.modules.core import workspace_store
     tables = {}
     with closing(workspace_store.connect(workspace.database_path)) as connection, connection:
+        # (The table of a CDR kept in its columnar copy counts as it is, empty, in SQLite and in PostgreSQL alike: its rows
+        # are in the files compared below.)
+        cdr_store._as_it_is(connection)  # noqa: SLF001
         for (name,) in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").fetchall():
             if not str(name).startswith(VOLATILE):
                 tables[str(name)] = int(connection.execute(f'SELECT COUNT(*) FROM "{name}"').fetchone()[0])
@@ -317,7 +320,9 @@ def advance(core: Any, move_id: str) -> None:
             LOGGER.exception('The package of a move could not be taken.')
             fail(core, move, str(exc) or type(exc).__name__)
             return
-        received(core, get_move(core.repository, move_id) or move, result)
+        if received(core, get_move(core.repository, move_id) or move, result):
+            # (Open where it was: the copy that is not whole goes.)
+            core.remove_moved_copy(move['uid'], result['workspace_id'])
     if move['source'] == PORTAL and move['status'] in ('queued', 'packing'):
         once(move_id + '-pack', own_pack)
     elif move['target'] == PORTAL and move['status'] in ('ready', 'receiving'):

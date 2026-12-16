@@ -13363,6 +13363,7 @@ def remove_moved_copy(uid: str, workspace_id: str = '') -> Workspace | None:
     workspace_registry.delete(found.id, delete_files=True)
     repository.remove_workspace_access(found.id)
     _REGISTRY_WORKSPACES.pop(found.id, None)
+    workspace_context.drop_workspace(repository, found.id)
     process_notices.announce(WORKSPACES_CHANGED)
     return found
 
