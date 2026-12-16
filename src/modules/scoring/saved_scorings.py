@@ -1129,6 +1129,17 @@ def _prepare_saved_selection(repository: Repository, saved_scoring: dict[str, An
     )
 
 
+def _current_result_key(repository: Repository, saved_scoring: dict[str, Any]) -> str:
+    """The key of the result of a Saved Scoring with today's CDRs, methodology and Operator Maps (the ``result_key`` of
+    ``_prepare_saved_selection``), kept until they change."""
+    from src.modules.core import kept_reads
+    selection = [saved_scoring[name] for name in ('dataset_ids', 'levels', 'nr_mode', 'baseline_operator', 'context_filters',
+                                                  'scoring_profile_id', 'area_summary')]
+    return kept_reads.kept(repository, 'saved-scoring-identity', selection,
+                           lambda: _prepare_saved_selection(repository, saved_scoring)['result_key'],
+                           ignores=(*kept_reads.PAGES_IGNORE, 'nq'))
+
+
 def _queue_calculation(connection: Any, filter_id: int, prepared: dict[str, Any], username: str, now: str) -> None:
     """Queue the calculation of a Saved Scoring with today's CDRs and methodology. A starred one keeps the user who
     starred it; the others belong to the user who calculates them (the application, ``system``, keeps their owner)."""
@@ -1501,15 +1512,21 @@ def refresh_saved_scoring(repository: Repository, filter_id: int, username: str 
         if not saved_scoring['dataset_ids']:
             names = ', '.join(saved_scoring['missing_cdrs']) or 'its CDRs'
             return False, f'The CDRs of this Saved Scoring are not in this workspace: {names}.'
-        try:
-            prepared = _prepare_saved_selection(repository, saved_scoring)
-        except ValueError as exc:
-            return False, str(exc)
         with repository.connection() as connection:
             row = connection.execute(f'SELECT status, result_key, result_json IS NOT NULL AND result_json <> \'\' AS has_result '
                                      f'FROM {SAVED_SCORINGS_TABLE} WHERE id = ?', (int(filter_id),)).fetchone()
-        if row is None or row['status'] in ('queued', 'processing') or (
-                row['status'] == 'completed' and row['result_key'] == prepared['result_key'] and row['has_result']):
+        if row is None or row['status'] in ('queued', 'processing'):
+            return False, ''
+        finished = row['status'] == 'completed' and row['has_result']
+        try:
+            # (What the result of this selection depends on stays the same until something else than a Saved Scoring is
+            # written: whoever opens it meanwhile does not work it out again, ticket #244.)
+            if finished and row['result_key'] == _current_result_key(repository, saved_scoring):
+                return False, ''
+            prepared = _prepare_saved_selection(repository, saved_scoring)
+        except ValueError as exc:
+            return False, str(exc)
+        if finished and row['result_key'] == prepared['result_key']:
             return False, ''
         # (Its Country Areas or Scoring Trends switched off: the result of the same selection with them on serves; with
         # both on, one of them may be calculated already.)

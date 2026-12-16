@@ -2851,7 +2851,12 @@ def user_layouts(task_repository: Any) -> list[dict[str, Any]]:
 
 
 def available_cdr_columns(task_repository: Any) -> list[str]:
-    """Every column of the indexed CDRs, for the CDR columns of the Calls table."""
+    """Every column of the indexed CDRs, for the CDR columns of the Calls table (kept until the CDRs change)."""
+    return kept_reads.kept(task_repository, 'nq-cdr-columns', '', lambda: _available_cdr_columns(task_repository),
+                           ignores=(*kept_reads.PAGES_IGNORE, 'nq'))
+
+
+def _available_cdr_columns(task_repository: Any) -> list[str]:
     ids = [int(row['id']) for row in _cdr_datasets(task_repository)]
     if not ids:
         return []
@@ -6271,9 +6276,10 @@ def _refresh_dta_learning(task_repository: Any) -> int:
 def _dta_ready(task_repository: Any) -> None:
     """The DT Analyzer RCA calculated again before the calls are read when its rules or the Root Cause Catalog
     changed, and what it learns when the decisions of the analysts changed, unless the calls are being indexed."""
-    if (str(task_repository.get_workspace_state(nq_dta_rca.FINGERPRINT_STATE_KEY) or '') != dta_rca_fingerprint(task_repository)
-            or _l3_changed_campaigns(task_repository, l3_dt_logs.rca_signature(task_repository))
-            or _ericsson_pending(task_repository.get_workspace_state(DTA_ERICSSON_STATE_KEY))):
+    # (Every read of the calls asks it: that there is nothing to calculate is kept until the workspace changes.)
+    if kept(task_repository, 'nq-dta-ready', '', lambda: _dta_up_to_date(task_repository), ignores=PAGES_IGNORE):
+        return
+    if _dta_outdated(task_repository):
         refresh_dta_rca(task_repository, wait=False)
     elif str(task_repository.get_workspace_state(nq_dta_rca.LEARNED_FINGERPRINT_STATE_KEY) or '') != _dta_learning_fingerprint(task_repository):
         lock = _sync_lock(task_repository)
@@ -6282,6 +6288,19 @@ def _dta_ready(task_repository: Any) -> None:
                 _refresh_dta_learning(task_repository)
             finally:
                 lock.release()
+
+
+def _dta_outdated(task_repository: Any) -> bool:
+    """Whether the DT Analyzer RCA of the calls must be calculated again: its rules, the Root Cause Catalog, the Layer3
+    Logs or the RCA results imported changed."""
+    return bool(str(task_repository.get_workspace_state(nq_dta_rca.FINGERPRINT_STATE_KEY) or '') != dta_rca_fingerprint(task_repository)
+                or _l3_changed_campaigns(task_repository, l3_dt_logs.rca_signature(task_repository))
+                or _ericsson_pending(task_repository.get_workspace_state(DTA_ERICSSON_STATE_KEY)))
+
+
+def _dta_up_to_date(task_repository: Any) -> bool:
+    return not _dta_outdated(task_repository) and str(
+        task_repository.get_workspace_state(nq_dta_rca.LEARNED_FINGERPRINT_STATE_KEY) or '') == _dta_learning_fingerprint(task_repository)
 
 
 def dta_rules_payload(task_repository: Any) -> dict[str, Any]:
@@ -8606,6 +8625,51 @@ def source_row(connection: Any, database_path: Any, dataset_id: int, row_id: int
     return {key: source[key] for key in source.keys()} if source is not None else None
 
 
+# The rows of the calls of this many consecutive rows of a CDR are read together when one of them is opened.
+SOURCE_ROWS_TOGETHER = 1000
+
+
+def kept_source_row(task_repository: Any, connection: Any, kind: str, dataset_id: int, row_id: int) -> dict[str, Any] | None:
+    """``source_row`` of a call, read with those of the Non-Qualified Calls around it in the CDR and kept: one row makes
+    DuckDB unpack a whole group of rows of the file, hundreds of columns wide (0.1 to 0.3 s), so reading its neighbours
+    costs the same, and whoever goes through the calls one after another reads the CDR once (ticket #244). Kept
+    compressed, until the copy of the CDR or its side files change."""
+    import zlib
+
+    from src.modules.cdr import cdr_store
+
+    dataset_id, row_id = int(dataset_id), int(row_id)
+    try:
+        path = cdr_store.manifest_file(cdr_store.store_root(task_repository.db_path), kind, dataset_id)
+        manifest = cdr_store.read_manifest(path)
+        revision = cdr_store._values_revision(path, manifest, list(manifest.get('side') or {})) if manifest else None  # noqa: SLF001
+    except (OSError, ValueError, AttributeError):
+        revision = None
+    if revision is None:
+        return source_row(connection, task_repository.db_path, dataset_id, row_id)
+    block = row_id // SOURCE_ROWS_TOGETHER
+
+    def read() -> bytes:
+        columns = [str(row[1]) for row in connection.execute(f'PRAGMA table_info({_quote(f"dataset_rows_{dataset_id}")})').fetchall()]
+        around = {int(row[0]) for row in connection.execute(
+            f'SELECT DISTINCT source_row_id FROM {NQ_CALLS_TABLE} WHERE dataset_id = ? AND source_row_id >= ? AND source_row_id < ?',
+            (dataset_id, block * SOURCE_ROWS_TOGETHER, (block + 1) * SOURCE_ROWS_TOGETHER)).fetchall()} | {row_id}
+        rows = cdr_store.fresh_rows_by_rowid(task_repository.db_path, dataset_id, columns, around) if columns else None
+        if rows is None:
+            return b''
+        return zlib.compress(json.dumps([columns, {str(key): values for key, values in rows.items()}]).encode('utf-8'), 1)
+
+    try:
+        stored = kept(task_repository, 'nq-source-rows', [kind, dataset_id, block, revision], read, copied=False,
+                      ignores=(*PAGES_IGNORE, 'nq'))
+        columns, rows = json.loads(zlib.decompress(stored)) if stored else ([], {})
+    except Exception:  # noqa: BLE001 - read alone, as before (a value that JSON does not keep, a CDR removed meanwhile)
+        columns, rows = [], {}
+    values = rows.get(str(row_id))
+    # (A row that became a Non-Qualified Call after its neighbours were kept is read alone.)
+    return dict(zip(columns, values)) if values is not None else source_row(connection, task_repository.db_path, dataset_id, row_id)
+
+
 def _call_versions(connection: Any, call_key: str, spellings: dict[str, str] | None = None) -> list[dict[str, Any]]:
     """Every CDR that contains the call: Final, Weekly or Daily, its newest data, and the call's result in it (its
     Failure Classification with the spelling of ``spellings``)."""
@@ -8668,7 +8732,9 @@ def call_detail(task_repository: Any, call_key: str) -> dict[str, Any] | None:
         versions = _call_versions(connection, str(call.get('parent_key') or call_key),
                                   json.loads(_value_maps(task_repository)['failure_classification']))
         samples = _call_samples(connection, call, default, task_repository)
-        learned = learned_decisions(connection)
+        # (What the analysts chose in every call, read only: kept until a call changes.)
+        learned = kept(task_repository, 'nq-learned-decisions', '', lambda: learned_decisions(connection), copied=False,
+                       ignores=PAGES_IGNORE)
         parent = None
         if call.get('parent_key'):
             parent_row = _call_row(connection, str(call['parent_key']), default, task_repository)
@@ -8683,7 +8749,7 @@ def call_detail(task_repository: Any, call_key: str) -> dict[str, Any] | None:
                 f"SELECT * FROM {NQ_CALL_HISTORY_TABLE} WHERE call_key = ? ORDER BY id", (call_key,),
             ).fetchall()
         ]
-        source = source_row(connection, task_repository.db_path, call['dataset_id'], call['source_row_id'])
+        source = kept_source_row(task_repository, connection, str(call.get('service') or ''), call['dataset_id'], call['source_row_id'])
         dataset = connection.execute('SELECT file_name FROM datasets WHERE id = ?', (int(call['dataset_id']),)).fetchone()
     fields = []
     if source is not None:

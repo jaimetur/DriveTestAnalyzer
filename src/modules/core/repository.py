@@ -2624,13 +2624,13 @@ class Repository:
                 except (TypeError, json.JSONDecodeError):
                     continue
         # Vendor_Operator: the Operator_Vendor values the other way round, split at a known Operator.
-        from src.modules.mapping.mapping_order import swap_operator_vendor
+        from src.modules.mapping.mapping_order import swap_operator_vendors
 
         operator_groups = self.list_operator_mapping_groups()
         for catalogue in catalogues.values():
             groups = [*operator_groups, *({'canonical': name} for name in catalogue['operators'])]
             catalogue['vendor_operators'] = sorted(
-                {swap_operator_vendor(value, groups) for value in catalogue['vendors']}, key=str.casefold,
+                set(swap_operator_vendors(catalogue['vendors'], groups)), key=str.casefold,
             )
         return catalogues
 

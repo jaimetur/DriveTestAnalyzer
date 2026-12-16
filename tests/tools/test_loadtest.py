@@ -66,9 +66,10 @@ def test_the_simulated_users_go_through_every_module_and_the_report_gives_the_go
     # The errors of the server are counted and listed; the figures it measured come from Super Admin › Alarms.
     assert '`POST /api/non-qualified-calls/rates: HTTP 500`' in text
     assert 'CPU up to 40.0%' in text and '0.5 s at most | met' in text
-    assert '`GET /api/scoring/saved-scorings/{id}`' in text
     samples = json.loads(report.with_suffix('.json').read_text(encoding='utf-8'))
     assert samples and {'route', 'status', 'ms', 'at'} <= set(samples[0])
+    # (The report lists only the slowest requests: each is counted by its route, not by its address.)
+    assert 'GET /api/scoring/saved-scorings/{id}' in {sample['route'] for sample in samples}
 
 
 def test_the_report_tells_a_goal_not_met() -> None:

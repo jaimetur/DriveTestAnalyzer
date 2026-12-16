@@ -2134,3 +2134,34 @@ def test_the_users_without_mine_share_the_list_of_calls(client, tmp_path, monkey
     login(client)
     client.post(url, json={'filters': {'mine': True}})
     assert read_for == ['super', 'analyst', 'super']
+
+
+def test_the_row_of_a_call_is_read_with_its_neighbours_and_kept(client, tmp_path, monkeypatch):
+    """Opening the calls one after another reads the columnar copy of their CDR once (ticket #244)."""
+    from src.modules.cdr import cdr_store
+
+    repository = core.repository
+    frame = {'Operator': ['Orange', 'Orange', 'Orange'], 'Score': [1, None, 2.5], 'Note': ['a', None, 'ñ']}
+    rows = [dict(zip(frame, values)) for values in zip(*frame.values())]
+    store = cdr_store.store_root(repository.db_path) / 'voice'
+    store.mkdir(parents=True, exist_ok=True)
+    (store / '7.json').write_text('{}', encoding='utf-8')
+    reads = []
+
+    def fresh(_database, dataset_id, columns, rowids):
+        reads.append(sorted(rowids))
+        return {rowid: tuple(rows[rowid - 1][column] for column in columns) for rowid in rowids}
+    monkeypatch.setattr(cdr_store, 'fresh_rows_by_rowid', fresh)
+    monkeypatch.setattr(cdr_store, 'read_manifest', lambda _path: {'columns': []})
+    nq.ensure_nq_tables(repository)
+    with repository.connection() as connection:
+        connection.execute('CREATE TABLE dataset_rows_7 (Operator TEXT, Score REAL, Note TEXT)')
+        required = [str(row[1]) for row in connection.execute(f'PRAGMA table_info({nq.NQ_CALLS_TABLE})') if row[3] and row[4] is None]
+        for row_id in (1, 3):
+            values = {name: f'{name}-{row_id}' for name in required} | {'dataset_id': 7, 'source_row_id': row_id}
+            connection.execute(f"INSERT INTO {nq.NQ_CALLS_TABLE} ({', '.join(values)}) VALUES ({', '.join('?' for _ in values)})",
+                               list(values.values()))
+    with repository.connection() as connection:
+        opened = [nq.kept_source_row(repository, connection, 'voice', 7, row_id) for row_id in (1, 3, 1)]
+    # (The second call is read with the first one; nothing else is read.)
+    assert opened == [rows[0], rows[2], rows[0]] and reads == [[1, 3]]

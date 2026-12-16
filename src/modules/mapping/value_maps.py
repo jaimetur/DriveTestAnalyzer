@@ -12,7 +12,7 @@ import re
 from typing import Any, Iterable
 
 from src.modules.cdr_analysis.cdr_reporting import _normalise_operator_label, _normalise_vendor
-from src.modules.mapping.mapping_order import dimension_order_key, split_vendor_operator, swap_operator_vendor, swap_vendor_operator
+from src.modules.mapping.mapping_order import dimension_order_key, split_vendor_operator, swap_operator_vendor, swap_operator_vendors, swap_vendor_operator
 
 # The kind of value each filter field holds.
 FIELD_KINDS = {
@@ -86,17 +86,14 @@ class ValueMapper:
 
     def vendor_operators(self, operator_vendors: Iterable[Any]) -> list[str]:
         """The Vendor_Operator values of some Operator_Vendor values (the same identities the other way round)."""
-        swapped = []
-        for value in operator_vendors:
-            if value is None or not str(value).strip():
-                continue
-            try:
-                swapped.append(self._swapped[value])
-            except KeyError:
-                swapped.append(self._swapped.setdefault(value, swap_operator_vendor(value, self.operator_groups)))
-            except TypeError:
-                swapped.append(swap_operator_vendor(value, self.operator_groups))
-        return swapped
+        values = [value for value in operator_vendors if value is not None and str(value).strip()]
+        try:
+            new = [value for value in dict.fromkeys(values) if value not in self._swapped]
+        except TypeError:  # (a value that cannot be a key)
+            return swap_operator_vendors(values, self.operator_groups)
+        if new:
+            self._swapped.update(zip(new, swap_operator_vendors(new, self.operator_groups)))
+        return [self._swapped[value] for value in values]
 
     def operator_vendors(self, vendor_operators: Iterable[Any]) -> list[str]:
         """The Operator_Vendor values a Vendor_Operator selection stands for."""

@@ -17342,6 +17342,13 @@ CACHE_NAMES = {
     'nq_prioritization': ('non-qualified-calls', 'NQ Prioritization'),
     'nq_l3_map_calls': ('non-qualified-calls', 'calls of the NQ Maps'),
     'nq-map-tests': ('non-qualified-calls', 'tests of the call maps'),
+    'nq-cdr-columns': ('non-qualified-calls', 'columns of the CDRs'),
+    'nq-dta-ready': ('non-qualified-calls', 'DT Analyzer RCA up to date'),
+    'nq-learned-decisions': ('non-qualified-calls', 'root causes chosen by the analysts'),
+    'nq-source-rows': ('non-qualified-calls', 'rows of the calls opened'),
+    'nq-event-labels': ('non-qualified-calls', 'labels of the App Events'),
+    'saved-scoring-identity': ('scoring', 'Saved Scorings up to date'),
+    'unassigned-mapping-values': ('workspace', 'values without a map'),
     'l3-nq-calls-by-dataset': ('workspace', 'NQ calls of the Layer3 Logs'),
     'e2e:options': ('e2e-analysis', 'selection lists'),
     'e2e:smart-orchestrator': ('e2e-analysis', 'Smart Orchestrator'),
@@ -32755,12 +32762,15 @@ def operator_nr_mode_suggestions() -> dict[str, str]:
 
 def unassigned_mapping_values() -> dict[str, list[str]]:
     """The values of the ready CDRs that no Operator, Vendor or Campaign Map assigns (none without a workspace)."""
+    from src.modules.core import kept_reads
     from src.modules.mapping.mapping_assignments import unassigned_values
 
     if not current_workspace():
         return {}
     try:
-        return unassigned_values(mapping_assignment_rows())
+        # (Every page shows it: kept until the CDRs or the maps of the workspace change, ticket #244.)
+        return kept_reads.kept(repository, 'unassigned-mapping-values', '', lambda: unassigned_values(mapping_assignment_rows()),
+                               ignores=(*kept_reads.PAGES_IGNORE, 'nq'))
     except Exception:  # noqa: BLE001 - the warning never prevents a page from opening.
         return {}
 

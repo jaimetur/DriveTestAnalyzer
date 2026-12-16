@@ -40,9 +40,11 @@ def call_identities(repository: Any, call_keys: Iterable[str], table: str = 'nq_
         identities[key] = {name: str(row[name] or '') for name in ('join_id', 'operator', 'campaign', 'service', 'nr_mode')}
     # The operator as the module shows it: its label of the Operator Maps.
     try:
+        from src.modules.core import kept_reads
         from src.modules.mapping.value_maps import ValueMapper, field_kind
 
-        mapper = ValueMapper.from_settings(repository.chart_mapping_settings())
+        mapper = kept_reads.kept(repository, 'nq-event-labels', '', copied=False, ignores=(*kept_reads.PAGES_IGNORE, 'nq'),
+                                 read=lambda: ValueMapper.from_settings(repository.chart_mapping_settings()))
         for identity in identities.values():
             identity['operator'] = str(mapper.map(field_kind('operator'), identity['operator']) or identity['operator'])
     except Exception:  # noqa: BLE001 - without the Operator Maps the event keeps the operator of the CDR.

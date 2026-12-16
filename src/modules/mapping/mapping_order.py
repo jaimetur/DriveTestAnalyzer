@@ -122,6 +122,20 @@ def swap_operator_vendor(value: object, operator_groups: Iterable[dict[str, Any]
     return f'{vendor}_{operator}' if vendor else text
 
 
+def swap_operator_vendors(values: Iterable[object], operator_groups: Iterable[dict[str, Any]] | None) -> list[str]:
+    """``swap_operator_vendor`` of each value, the Operator labels read once for all of them (a page swaps thousands of
+    values, each of them went through every label of the maps again, ticket #244)."""
+    labels = _operator_labels(operator_groups)
+    swapped = []
+    for value in values:
+        text = str(value or '').strip()
+        if text and not _ALL_SUFFIX.search(text):
+            operator, vendor = _split_operator_vendor(text, labels)
+            text = f'{vendor}_{operator}' if vendor else text
+        swapped.append(text)
+    return swapped
+
+
 def swap_vendor_operator(value: object, operator_groups: Iterable[dict[str, Any]] | None) -> str:
     """``<Vendor>_<Operator>`` back to ``<Operator>_<Vendor>``."""
     text = str(value or '').strip()

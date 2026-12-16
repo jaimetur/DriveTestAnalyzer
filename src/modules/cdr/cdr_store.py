@@ -2346,8 +2346,12 @@ def _raw(database_path: Any, kind: str, dataset_id: int, columns: list[str], row
     try:
         where = ''
         if rowids is not None:
-            duck.register('wanted', pd.DataFrame({'rowid': pd.Series(list(rowids), dtype='int64')}))
-            where = f'WHERE {quote(ROWID)} IN (SELECT rowid FROM wanted)'
+            if len(rowids) <= 50:
+                # (A few rows named in the query: only the groups of rows of the files that hold them are read.)
+                where = f'WHERE {quote(ROWID)} IN ({", ".join(str(int(rowid)) for rowid in rowids) or "NULL"})'
+            else:
+                duck.register('wanted', pd.DataFrame({'rowid': pd.Series(list(rowids), dtype='int64')}))
+                where = f'WHERE {quote(ROWID)} IN (SELECT rowid FROM wanted)'
         elif rowid_range is not None:
             where = f'WHERE {quote(ROWID)} > {int(rowid_range[0])} AND {quote(ROWID)} <= {int(rowid_range[1])}'
         raw = duck.execute(f'SELECT {", ".join(parts) or quote(ROWID)} FROM {source} {where} '
