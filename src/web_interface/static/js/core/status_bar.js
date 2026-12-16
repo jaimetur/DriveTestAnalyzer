@@ -224,7 +224,7 @@
       + `<div class="status-goal-scale">${marks.filter(([, value], index) => !index || place(value) - place(marks[index - 1][1]) > 12).map(([, value]) => `<span style="left:${place(value).toFixed(1)}%">${seconds(value)}</span>`).join('')}</div></div>`
       + `<div class="status-gauge" title="Requests answered within the goal (${Number(goal.percent)}% or more)">${gauge(goal.within_percent, 80, [[Number(goal.percent), 'goal']], goal.level, `under ${seconds(goal.goal_ms)}`)}</div></div>`;
   };
-  // How many each list of the server shows (the slowest requests, what Redis holds, what the caches saved).
+  // How many each list of the server shows (the slowest requests and the caches that saved the most; what Redis holds is shown whole).
   const LISTED = 5;
   // The response times minute by minute: a row for p95 and another for p99 with a column per minute, in the colours of the
   // gauges. Its height says where the time stands among the limits (goal, Warning, Critical, each at its own height), so a
@@ -529,7 +529,7 @@
       }
       set('[data-status-note="cache-redis"]', redisNote);
       // What Redis holds, by kind, largest first: how much and for how long each is kept.
-      const contents = Array.isArray(cache.contents) ? cache.contents.slice(0, LISTED) : [];
+      const contents = Array.isArray(cache.contents) ? cache.contents : [];
       const redisTitle = panel.querySelector('[data-status-redis-title]');
       if (redisTitle instanceof HTMLElement) redisTitle.hidden = !contents.length;
       const redisList = panel.querySelector('[data-status-redis-contents]');
