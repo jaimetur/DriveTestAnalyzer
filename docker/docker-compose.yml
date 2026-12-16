@@ -2,7 +2,8 @@
 # .env (its lines >>> SET). Each container says what it is (CONTAINER_NAME is dta):
 #   dta-caddy-proxy-lb             the entrance (APP_PORT, 7200): shares the users among the web processes
 #   dta-web-01-control             the web process that leads: the administration, the schedules, and pages too
-#   dta-web-02-worker...           the other web processes: they work for the users, each of them in its pages
+#   dta-web-02-worker...           the other web processes: they work for the users, each of them in its pages. The first of
+#                                  them also stands in for the control one while that is down
 #   dta-bg-01-worker-general...    the background workers: the heavy calculations (dta-bg-02-worker-interactive, only those
 #                                  a user waits for on screen)
 #   dta-postgresql-db, dta-redis-cache   the database and the shared cache
@@ -40,6 +41,11 @@ x-web: &web
   <<: *control
   environment: {<<: *environment, DTA_LEADER: "0"}  # only the control one runs the schedules
 
+x-standby: &standby
+  <<: *control
+  # It stands in for the control one while that is down, and gives its work back when it is there again.
+  environment: {<<: *environment, DTA_LEADER: standby, DTA_CONTROL_URL: "http://web-01:7200"}
+
 x-background: &background
   <<: *app
   command: ["python", "-m", "src.job_worker"]
@@ -59,7 +65,7 @@ x-from-96: &from-96 {profiles: [web-96]}
 services:
   # --- Load balancer ----------------------------------------------------------------------------------------------------
   # Each user always reaches the same web process (a cookie), one that does not answer gets nobody, and what belongs to the
-  # whole server goes to the control one. It writes its own configuration from WEB_PROCESSES.
+  # whole server goes to the control one (to its stand-in, while it leads). It writes its own configuration from WEB_PROCESSES.
   caddy-proxy-lb:
     image: caddy:2
     container_name: ${CONTAINER_NAME}-caddy-proxy-lb
@@ -82,7 +88,14 @@ services:
         }
         :7200 {
           @control path /admin* /super-admin* /api/admin* /api/super-admin* /api/import-export* /api/demo-mode* /api/server-background-tasks* /radiologs-rca* /workspace-config/radiologs-rca* /api/v1/* /api/nodes/* /oauth/* /application-config* /api/admin-notices*
-          reverse_proxy @control web-01:7200 {
+          reverse_proxy @control web-01:7200 $$([ "$$WEB_PROCESSES" -gt 1 ] && echo web-02:7200) {
+            lb_policy first
+            lb_try_duration 5s
+            health_uri /healthz/control
+            health_interval 5s
+            health_timeout 10s
+            health_fails 2
+            fail_duration 10s
             flush_interval -1
           }
           reverse_proxy $$(for n in $$(seq "$$WEB_PROCESSES"); do printf 'web-%02d:7200 ' "$$n"; done) {
@@ -141,7 +154,7 @@ services:
   # --- Web processes ----------------------------------------------------------------------------------------------------
   # One line each, all alike: nothing to change here.
   web-01: {<<: *control, container_name: "${CONTAINER_NAME}-web-01-control", ports: ["127.0.0.1:7201:7200"]}
-  web-02: {<<: [*web, *from-2], container_name: "${CONTAINER_NAME}-web-02-worker", ports: ["127.0.0.1:7202:7200"]}
+  web-02: {<<: [*standby, *from-2], container_name: "${CONTAINER_NAME}-web-02-worker", ports: ["127.0.0.1:7202:7200"]}
   web-03: {<<: [*web, *from-4], container_name: "${CONTAINER_NAME}-web-03-worker", ports: ["127.0.0.1:7203:7200"]}
   web-04: {<<: [*web, *from-4], container_name: "${CONTAINER_NAME}-web-04-worker", ports: ["127.0.0.1:7204:7200"]}
   web-05: {<<: [*web, *from-8], container_name: "${CONTAINER_NAME}-web-05-worker", ports: ["127.0.0.1:7205:7200"]}

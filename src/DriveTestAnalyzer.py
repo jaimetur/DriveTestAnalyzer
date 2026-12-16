@@ -4066,6 +4066,9 @@ def stop_schedules() -> None:
 
 def _leadership_changed(leader: bool) -> None:
     """A process that becomes the leader starts the schedules; one that stops being it stops them."""
+    if leadership.is_standby():
+        repository.try_add_log('system', 'control_stand_in_started' if leader else 'control_stand_in_ended', json.dumps(
+            {'process': os.uname().nodename, **({'silent_seconds': round(leadership.TAKE_OVER_AFTER)} if leader else {})}))
     if leader and STARTUP_READY.is_set():
         start_schedules()
     elif not leader:
@@ -4489,7 +4492,7 @@ async def wait_for_startup(request: Request, call_next):
     request.scope['received_at'] = monotonic()
     path = request.url.path
     # (/healthz answers while the workspace is prepared, which can take minutes: the process is alive.)
-    if STARTUP_READY.is_set() or path.startswith('/static/') or path in ('/favicon.ico', '/healthz'):
+    if STARTUP_READY.is_set() or path.startswith('/static/') or path in ('/favicon.ico', '/healthz', '/healthz/control'):
         return await call_next(request)
     if path == '/api/startup-status':
         return JSONResponse({'ready': False, 'message': STARTUP_STATUS['message'], 'note': STARTUP_STATUS['note']},
@@ -7474,7 +7477,7 @@ DATA_REPLACED_EXIT_CODE = 0
 
 def _heard_data_replaced(_notice: dict[str, Any]) -> None:
     from src.modules.core import leadership
-    if leadership.may_lead():
+    if leadership.is_control() or leadership.is_leader():
         return
     logger.warning('The data of the server was replaced (a restore, Reset Application): this process starts again.')
 
@@ -10634,6 +10637,8 @@ def server_alarm_figures() -> dict[str, Any]:
         figures['redis'] = {'used_bytes': redis.get('used_bytes'), 'max_bytes': redis.get('max_bytes'),
                             **({'evicted_per_minute': round(per_minute, 1)} if per_minute is not None else {})}
     figures['users'] = online_users.online().get('count')
+    # (These figures are made by the process that leads: the stand-in, only while the control one is down.)
+    figures['stand_in'] = leadership.is_standby()
     return figures
 
 
@@ -17740,6 +17745,14 @@ def server_history() -> dict[str, Any]:
     return history
 
 
+@app.get('/healthz/control', include_in_schema=False)
+async def control_health() -> JSONResponse:
+    """Whether this process serves what belongs to the whole server (the administration, transfers, the Integration API), for
+    the load balancer: the control one always, its stand-in only while it leads."""
+    ready = leadership.is_control() or leadership.is_leader()
+    return JSONResponse({'status': 'ok' if ready else 'standing by'}, status_code=200 if ready else status.HTTP_503_SERVICE_UNAVAILABLE)
+
+
 @app.get('/healthz')
 def healthz() -> dict[str, str]:
     health = {'status': 'ok', 'version': __version__}
@@ -18841,7 +18854,7 @@ def prepare_help_guides() -> dict[str, Any]:
 def start_preparing_help_guides() -> Thread | None:
     """``prepare_help_guides`` in the background at startup, in the first web process only: they share the files."""
     from src.modules.core import leadership
-    if not HELP_GUIDES_AT_STARTUP or os.environ.get('DTA_DEMO_INSTANCE') == '1' or not leadership.may_lead():
+    if not HELP_GUIDES_AT_STARTUP or os.environ.get('DTA_DEMO_INSTANCE') == '1' or not leadership.is_control():
         return None
     thread = Thread(target=prepare_help_guides, name='help-guides', daemon=True)
     thread.start()

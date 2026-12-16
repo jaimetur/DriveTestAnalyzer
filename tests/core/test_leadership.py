@@ -232,3 +232,156 @@ def test_the_sessions_a_process_ends_end_in_the_other_processes_at_once(monkeypa
     finally:
         for token in ('t-ana-1', 't-ana-2', 't-ana-3', 't-bea'):
             core.SESSIONS.pop(token, None)
+
+
+# -- the stand-in of the control process --------------------------------------------------------------------------------
+
+class LockServer:
+    """The advisory locks of a PostgreSQL by name, with the connections that hold them."""
+
+    def __init__(self):
+        self.holders, self.connections = {}, []
+
+    def connect(self, *_args, application_name='', **_kwargs):
+        server = self
+
+        class Connection:
+            def __init__(self):
+                self.closed, self.name, self.pid = False, application_name, len(server.connections) + 1
+                server.connections.append(self)
+
+            def execute(self, statement, parameters=None):
+                if self.closed:
+                    raise OSError('connection lost')
+                result = [(1,)]
+                if 'pg_locks' in statement:
+                    holder = server.holders.get(parameters['name'])
+                    result = [(holder.pid, holder.name)] if holder else []
+                elif 'pg_terminate_backend' in statement:
+                    next(item for item in server.connections if item.pid == parameters[0]).close()
+                elif 'advisory_unlock' in statement:
+                    server.holders.pop(parameters[0], None)
+                elif 'advisory_lock' in statement:
+                    free = server.holders.get(parameters[0]) in (None, self)
+                    if free:
+                        server.holders[parameters[0]] = self
+                    result = [(free,)]
+                return SimpleNamespace(fetchone=lambda: result[0], fetchall=lambda: result)
+
+            def close(self):
+                self.closed = True
+                for name in [name for name, holder in server.holders.items() if holder is self]:
+                    del server.holders[name]
+        return Connection()
+
+
+def standing_by(monkeypatch):
+    """A stand-in, with a clock and a control process the test moves."""
+    import psycopg
+    server, state = LockServer(), {'now': 1000.0, 'answers': True}
+    monkeypatch.setattr(psycopg, 'connect', server.connect)
+    monkeypatch.setattr(app_database, 'configured', lambda: True)
+    monkeypatch.setattr(app_database, '_conninfo', lambda: 'postgresql://fake')
+    monkeypatch.setenv('DTA_LEADER', 'standby')
+    reset_leadership(monkeypatch)
+    monkeypatch.setattr(leadership, '_silent_since', None)
+    monkeypatch.setattr(leadership, '_answers', 0)
+    monkeypatch.setattr(leadership, '_control_answers', lambda: state['answers'])
+    monkeypatch.setattr(leadership, 'time', SimpleNamespace(monotonic=lambda: state['now'], time=lambda: state['now']))
+    control = server.connect()
+    assert control.execute('SELECT pg_try_advisory_lock', (leadership.LOCK_NAME,)).fetchone()[0]
+    return server, state, control
+
+
+def test_the_stand_in_takes_the_lead_only_when_the_control_process_is_silent_long_enough(monkeypatch):
+    server, state, control = standing_by(monkeypatch)
+    leadership._stand_in_once()
+    control.close()
+    state['answers'] = False
+    leadership._stand_in_once()
+    # A deployment: back before the limit.
+    state['now'] += leadership.TAKE_OVER_AFTER - 5
+    leadership._stand_in_once()
+    assert not leadership.is_leader()
+    state['answers'] = True
+    leadership._stand_in_once()
+    state['answers'] = False
+    state['now'] += 60
+    leadership._stand_in_once()
+    state['now'] += leadership.TAKE_OVER_AFTER - 1
+    leadership._stand_in_once()
+    assert not leadership.is_leader()
+    state['now'] += 2
+    leadership._stand_in_once()
+    assert leadership.is_leader() and server.holders[leadership.LOCK_NAME].name == leadership.STANDBY_CONNECTION
+    # It answers again: one answer may be a flicker, two are not.
+    state['answers'] = True
+    leadership._stand_in_once()
+    assert leadership.is_leader()
+    leadership._stand_in_once()
+    assert not leadership.is_leader() and leadership.LOCK_NAME not in server.holders
+
+
+def test_a_control_process_that_hangs_loses_the_lead_to_its_stand_in(monkeypatch):
+    server, state, control = standing_by(monkeypatch)
+    state['answers'] = False
+    leadership._stand_in_once()
+    state['now'] += leadership.TAKE_OVER_AFTER + 1
+    leadership._stand_in_once()
+    # (Its connection ends first, and the lock is taken at the next check: never both at once.)
+    assert control.closed and not leadership.is_leader()
+    leadership._stand_in_once()
+    assert leadership.is_leader()
+
+
+def test_the_stand_in_connects_again_after_postgresql_restarts(monkeypatch):
+    server, state, control = standing_by(monkeypatch)
+    state['answers'] = False
+    leadership._stand_in_once()
+    state['now'] += leadership.TAKE_OVER_AFTER + 1
+    leadership._stand_in_once()
+    leadership._connection.close()
+    waits = iter((False, True))
+    monkeypatch.setattr(leadership, '_stop', SimpleNamespace(is_set=lambda: False, wait=lambda _s: next(waits) and (_ for _ in ()).throw(StopIteration)))
+    try:
+        leadership._loop()
+    except StopIteration:
+        pass
+    assert leadership.is_leader()
+
+
+def test_a_control_process_that_starts_gets_the_lead_back_at_once(monkeypatch):
+    server, state, control = standing_by(monkeypatch)
+    control.close()
+    state['answers'] = False
+    leadership._stand_in_once()
+    state['now'] += leadership.TAKE_OVER_AFTER + 1
+    leadership._stand_in_once()
+    assert leadership.is_leader()
+    starting = server.connect()
+    starting.execute('SELECT pg_advisory_lock', (leadership.CLAIM_NAME,))
+    leadership._stand_in_once()
+    assert not leadership.is_leader()
+    assert starting.execute('SELECT pg_try_advisory_lock', (leadership.LOCK_NAME,)).fetchone()[0]
+
+
+def test_the_load_balancer_finds_the_administration_in_the_process_that_leads(client, monkeypatch):
+    assert client.get('/healthz/control').status_code == 200
+    monkeypatch.setenv('DTA_LEADER', '0')
+    assert client.get('/healthz/control').status_code == 503
+    monkeypatch.setenv('DTA_LEADER', 'standby')
+    assert client.get('/healthz').status_code == 200 and client.get('/healthz/control').status_code == 503
+    monkeypatch.setattr(leadership, 'is_leader', lambda: True)
+    assert client.get('/healthz/control').status_code == 200
+
+
+def test_the_super_admins_are_told_at_once_that_the_control_process_is_down(client, monkeypatch):
+    from src.modules.core import alarms
+    with core.repository.global_connection() as conn:
+        alarms.ensure_schema(conn)
+        conn.execute('DELETE FROM server_alarms')
+    assert core.server_alarm_figures()['stand_in'] is False
+    down = alarms.check(core.repository, {'stand_in': True})
+    assert [(event['key'], event['event'], event['send']) for event in down] == [('control', 'raised', True)]
+    again = [event['event'] for _ in range(3) for event in alarms.check(core.repository, {'stand_in': False})]
+    assert again == ['cleared']

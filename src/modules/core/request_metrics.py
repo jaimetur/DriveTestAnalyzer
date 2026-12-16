@@ -30,7 +30,7 @@ KEY = 'requests5:{minute}'
 SLOWEST_MIN_COUNT = 2
 # Requests that are not answers a user waits for: files of the interface, streams kept open, health checks.
 SKIPPED_PREFIXES = ('/static/',)
-SKIPPED_PATHS = frozenset({'/healthz', '/favicon.ico', '/api/background-tasks/stream', '/api/startup-status'})
+SKIPPED_PATHS = frozenset({'/healthz', '/healthz/control', '/favicon.ico', '/api/background-tasks/stream', '/api/startup-status'})
 
 _guard = threading.Lock()
 # (minute, route) -> [count per bucket..., errors, total milliseconds]

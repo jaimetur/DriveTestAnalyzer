@@ -385,6 +385,7 @@ The **Alarms** panel, for super-admins only, below **Database Management**, watc
 | A job a user waits for is waiting | a calculation a user asked for on screen has not started after 2 s | Warning |
 | A background calculation is waiting | a calculation in the background has not started after 15 minutes | Warning |
 | PostgreSQL does not answer / Redis does not answer | the database or the shared cache does not answer | Critical |
+| The control process does not answer | `dta-web-01-control` has been down or hung for 2 minutes and another process does its work ([how it works](docker-deployment.md#if-the-control-container-is-down)) | Critical |
 | Disk used / Memory used | the data disk is over 85% full, or the memory of the server over 90% used | Critical |
 | Redis removing values for room | Redis removes over 100 values a minute to keep new ones: the cache is too small | Warning |
 

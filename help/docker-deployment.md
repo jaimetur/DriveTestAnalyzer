@@ -53,13 +53,24 @@ Every container starts with `CONTAINER_NAME` (`dta`):
 | --- | --- | --- |
 | `dta-caddy-proxy-lb` | `APP_PORT` (`7200`) | The entrance: a load balancer (`lb`, a Caddy proxy) that shares the users among the web processes, each user always on the same one; one that does not answer gets nobody, and the administration goes to the control one. |
 | `dta-web-01-control` | `7201` | The web process that leads (Web Control): the administration, the schedules (backups, Reporting, emails, RadioLogs RCA, alarms) and everything of the whole server, and pages too. |
-| `dta-web-02-worker` … `dta-web-96-worker` | `7202` … `7296` | The web workers: they work for the users, reading the data, calculating and answering their pages. |
+| `dta-web-02-worker` … `dta-web-96-worker` | `7202` … `7296` | The web workers: they work for the users, reading the data, calculating and answering their pages. `dta-web-02-worker` is also the stand-in of the control one. |
 | `dta-bg-01-worker-general`, `dta-bg-03-worker` … `dta-bg-08-worker` | None | The background workers: heavy calculations of any kind, one at a time each. |
 | `dta-bg-02-worker-interactive` | None | Only the calculations a user waits for on screen. |
 | `dta-postgresql-db`, `dta-redis-cache` | None | The database and the shared cache, reached only by the application. |
 
 - **Entrance:** users enter by `APP_PORT` only. The ports `7201` to `7296` answer only from the machine itself, to check one process.
 - **HTTPS:** the balancer serves HTTP. With a gateway of the machine in front (the AWS server has one, `server-caddy-proxy-gw`, for every application it hosts), point it to `APP_PORT` only and set `APP_PUBLISH_ADDRESS=127.0.0.1` to close that port to the network; the address of each user reaches the application through both.
+
+### If the control container is down
+With two web processes or more, `dta-web-02-worker` takes its place by itself:
+
+- **When:** the control one has not answered for **2 minutes**, stopped or hung. An update takes less, so it does not count.
+- **Meanwhile:** the administration, the schedules and the alarms work in `dta-web-02-worker`. During those 2 minutes the administration does not answer; the rest of the pages do all the time.
+- **Emails:** the super-admins get one about a minute after the stand-in starts, and another when the control one is back ([The control process does not answer](super-admin.md#alarms)).
+- **The return:** when the control one answers again it takes everything back within seconds. Nothing to do.
+- **What is lost:** what only the control one was doing when it stopped (a backup, a transfer, a day of the RadioLogs RCA), as with any restart.
+- **App Events:** `control_stand_in_started` and `control_stand_in_ended`.
+- **Not covered:** the whole machine, PostgreSQL or the network down. Nothing inside the server can tell of those: watch it from outside.
 
 ### How many processes
 

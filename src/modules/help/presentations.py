@@ -473,7 +473,7 @@ def generate_at_startup(core: Any) -> threading.Thread | None:
     """Once the application is open, generate the presentations in the background when one is missing, or again when
     their figures or generator changed: the startup never waits for them, and the Help says which ones are coming. With
     several web processes only the first one does it (each generation clears what the others were making)."""
-    if not GENERATE_AT_STARTUP or _GENERATOR is None or os.environ.get('DTA_DEMO_INSTANCE') == '1' or not leadership.may_lead():
+    if not GENERATE_AT_STARTUP or _GENERATOR is None or os.environ.get('DTA_DEMO_INSTANCE') == '1' or not leadership.is_control():
         return None
 
     def generate() -> None:

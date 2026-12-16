@@ -11086,8 +11086,9 @@ def test_the_production_stack_runs_the_processes_said_in_its_settings() -> None:
     for number in range(1, 97):
         service = services[f'web-{number:02d}']
         assert service['ports'] == [f'127.0.0.1:{7200 + number}:7200']
-        # (Only the first one leads: the schedules run once.)
-        assert service['environment'].get('DTA_LEADER') == (None if number == 1 else '0')
+        # (Only the first one leads, the schedules run once; the second stands in for it while it is down.)
+        assert service['environment'].get('DTA_LEADER') == {1: None, 2: 'standby'}.get(number, '0')
+    assert services['web-02']['environment']['DTA_CONTROL_URL'] == 'http://web-01:7200'
 
 
 def test_app_logs_use_the_configured_timezone_for_display_and_date_filter(client, monkeypatch) -> None:

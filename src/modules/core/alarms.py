@@ -60,6 +60,8 @@ class Rule:
     description: str
     group: str = ''
     slow: int = 0
+    # Raised at the first check (what it tells was waited for already).
+    at_once: bool = False
 
 
 def _requests(figures: dict[str, Any]) -> dict[str, Any]:
@@ -108,6 +110,8 @@ SERVICE_RULES = (
          'The database of the application does not answer.'),
     Rule('redis', 'Redis does not answer', 0.5, '', 'critical', lambda f: _down(f, 'redis'),
          'The shared cache does not answer: each process works on its own and pages are slower.'),
+    Rule('control', 'The control process does not answer', 0.5, '', 'critical', lambda f: 1.0 if f.get('stand_in') else 0.0,
+         'The web process that runs the administration, the schedules and the alarms is down: another one stands in for it.', at_once=True),
     Rule('disk', 'Disk used', 85.0, '%', 'critical', lambda f: _percent(f, 'disk', 'percent'),
          'The data disk of the server is filling up.'),
     Rule('memory', 'Memory used', 90.0, '%', 'critical', lambda f: _percent(f, 'memory', 'machine_percent'),
@@ -433,7 +437,7 @@ def check(repository: Any, figures: dict[str, Any], *, moment: datetime | None =
             if rule.group and previous.get('checked_at') and elapsed(when, previous['checked_at']) > 90:
                 previous.update(over_count=0, under_count=0)
             state, happened = step(previous, 0 if rule.group and value is None else value, rule.threshold,
-                                   persistence=config['persistence' if rule.group else 'other'],
+                                   persistence=1 if rule.at_once else config['persistence' if rule.group else 'other'],
                                    recovery=config['recovery'], eligible=eligible,
                                    inclusive=rule.key.startswith('response_p95'))
             state['value'] = value
