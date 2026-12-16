@@ -10,13 +10,13 @@
 <title>One portal, a server per project</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400..700&family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=block">
 <style>
-  html, body { margin: 0; background: #0B1422; }
-  .slide { position: relative; width: 1920px; height: 1080px; overflow: hidden; color: #E8EEF6; font-family: 'IBM Plex Sans', Arial, sans-serif; }
-  .kicker { position: absolute; left: 128px; top: 92px; margin: 0; font-family: 'JetBrains Mono', monospace; font-size: 26px; letter-spacing: 3px; text-transform: uppercase; color: #FFB547; }
+  html, body { margin: 0; background: #F2F4F7; }
+  .slide { position: relative; width: 1920px; height: 1080px; overflow: hidden; color: #12203A; font-family: 'IBM Plex Sans', Arial, sans-serif; }
+  .kicker { position: absolute; left: 128px; top: 92px; margin: 0; font-family: 'JetBrains Mono', monospace; font-size: 26px; letter-spacing: 3px; text-transform: uppercase; color: #0B7F8F; }
   h2 { position: absolute; left: 128px; top: 138px; margin: 0; font-family: 'Space Grotesk', Arial, sans-serif; font-size: 72px; font-weight: 700; line-height: 1.1; }
   .drawing { position: absolute; left: 128px; top: 258px; overflow: visible; }
-  .foot { position: absolute; left: 128px; bottom: 64px; margin: 0; font-size: 24px; color: #6F84A0; }
-  .logo { position: absolute; left: 1719px; top: 40px; width: 73px; height: 64px; background: url(../../../src/web_interface/static/img/ericsson-logo-white.png) center / contain no-repeat; }
+  .foot { position: absolute; left: 128px; bottom: 64px; margin: 0; font-size: 24px; color: #6B7A8F; }
+  .logo { position: absolute; left: 1719px; top: 40px; width: 73px; height: 64px; background: url(../../../src/web_interface/static/img/ericsson-logo-white.png) center / contain no-repeat; filter: invert(1); }
   text { font-family: 'IBM Plex Sans', Arial, sans-serif; }
   .t { font-size: 22px; font-weight: 600; } .t2 { font-size: 20px; font-weight: 600; } .s { font-size: 18px; }
   .m { font-family: 'JetBrains Mono', monospace; font-size: 16px; font-weight: 600; }
@@ -26,87 +26,87 @@
 <section class="slide">
 <p class="kicker">Global architecture · the platform</p>
 <h2>One portal, a server per project</h2>
-<svg class="drawing" width="1664" height="680" viewBox="0 0 1664 680"><defs><marker id="m27C3D6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#27C3D6"/></marker><marker id="m3CCB9B" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#3CCB9B"/></marker><marker id="mFFB547" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#FFB547"/></marker></defs>
-<rect x="532" y="0" width="600" height="58" rx="12" fill="#13213A" stroke="#33507A" stroke-width="1.5"/>
-<text x="832" y="26" class="t" fill="#E8EEF6" text-anchor="middle">Users</text>
-<text x="832" y="48" class="s" fill="#9FB2C8" text-anchor="middle">of every project, with a browser</text>
-<line x1="832" y1="60" x2="832" y2="118" stroke="#27C3D6" stroke-width="3" marker-end="url(#m27C3D6)"/>
-<text x="850" y="84" class="m" fill="#E8EEF6" text-anchor="start">HTTPS</text>
-<text x="850" y="106" class="s" fill="#27C3D6" text-anchor="start">sign in once, choose a workspace or a tool</text>
-<rect x="0" y="122" width="1664" height="172" rx="18" fill="#13213A" stroke="#FFB547" stroke-width="3"/>
-<text x="832" y="152" class="t" fill="#FFB547" text-anchor="middle">DT Analyzer Portal Server</text>
-<text x="832" y="174" class="s" fill="#9FB2C8" text-anchor="middle">also a project server of its own, for UK and GE today</text>
-<rect x="26" y="186" width="388" height="34" rx="12" fill="#1B2C4A" stroke="#33507A" stroke-width="1.5"/>
-<text x="220.0" y="209" class="s" fill="#E8EEF6" text-anchor="middle">Accounts and accesses</text>
-<rect x="434" y="186" width="388" height="34" rx="12" fill="#1B2C4A" stroke="#33507A" stroke-width="1.5"/>
-<text x="628.0" y="209" class="s" fill="#E8EEF6" text-anchor="middle">Sign-in · OpenID Connect</text>
-<rect x="842" y="186" width="388" height="34" rx="12" fill="#1B2C4A" stroke="#33507A" stroke-width="1.5"/>
-<text x="1036.0" y="209" class="s" fill="#E8EEF6" text-anchor="middle">Integration API</text>
-<rect x="1250" y="186" width="388" height="34" rx="12" fill="#1B2C4A" stroke="#33507A" stroke-width="1.5"/>
-<text x="1444.0" y="209" class="s" fill="#E8EEF6" text-anchor="middle">List of servers</text>
-<rect x="26" y="230" width="524" height="52" rx="12" fill="#223658" stroke="#33507A" stroke-width="1.5"/>
-<text x="288" y="252" class="t2" fill="#E8EEF6" text-anchor="middle">PostgreSQL</text>
-<text x="288" y="273" class="s" fill="#9FB2C8" text-anchor="middle">users, access, tickets, workspaces</text>
-<rect x="570" y="230" width="524" height="52" rx="12" fill="#223658" stroke="#33507A" stroke-width="1.5"/>
-<text x="832" y="252" class="t2" fill="#E8EEF6" text-anchor="middle">Redis</text>
-<text x="832" y="273" class="s" fill="#9FB2C8" text-anchor="middle">sessions, cache, live updates</text>
-<rect x="1114" y="230" width="524" height="52" rx="12" fill="#223658" stroke="#33507A" stroke-width="1.5"/>
-<text x="1376" y="252" class="t2" fill="#E8EEF6" text-anchor="middle">Parquet</text>
-<text x="1376" y="273" class="s" fill="#9FB2C8" text-anchor="middle">CDRs and results</text>
-<line x1="60" y1="298" x2="60" y2="400" stroke="#27C3D6" stroke-width="3" marker-end="url(#m27C3D6)"/>
-<line x1="440" y1="400" x2="440" y2="298" stroke="#3CCB9B" stroke-width="3" marker-end="url(#m3CCB9B)"/>
-<text x="78" y="320" class="m" fill="#E8EEF6" text-anchor="start">HTTPS · OIDC</text>
-<text x="78" y="344" class="s" fill="#27C3D6" text-anchor="start">• who may enter, sign-outs</text>
-<text x="78" y="366" class="s" fill="#27C3D6" text-anchor="start">• users already signed in</text>
-<text x="78" y="388" class="s" fill="#27C3D6" text-anchor="start">• workspace moves</text>
-<text x="458" y="320" class="m" fill="#E8EEF6" text-anchor="start">HTTPS · OIDC + its secret</text>
-<text x="458" y="344" class="s" fill="#3CCB9B" text-anchor="start">• sign-in requests</text>
-<text x="458" y="366" class="s" fill="#3CCB9B" text-anchor="start">• that it is alive</text>
-<text x="458" y="388" class="s" fill="#3CCB9B" text-anchor="start">• workspaces, CPU and disk</text>
-<rect x="0" y="404" width="816" height="220" rx="18" fill="#13213A" stroke="#8FA4BF" stroke-width="2"/>
-<text x="408" y="434" class="t" fill="#E8EEF6" text-anchor="middle">Server of project A</text>
-<rect x="22" y="450" width="292" height="104" rx="12" fill="#1B2C4A" stroke="#33507A" stroke-width="1.5"/>
-<text x="168" y="484" class="t2" fill="#FFB547" text-anchor="middle">DT Analyzer</text>
-<text x="168" y="509" class="s" fill="#9FB2C8" text-anchor="middle">its pages, data</text>
-<text x="168" y="531" class="s" fill="#9FB2C8" text-anchor="middle">and calculations</text>
-<rect x="502" y="450" width="292" height="104" rx="12" fill="#1B2C4A" stroke="#33507A" stroke-width="1.5"/>
-<text x="648" y="484" class="t2" fill="#27C3D6" text-anchor="middle">Ericsson Active Test Suite</text>
-<text x="648" y="509" class="s" fill="#9FB2C8" text-anchor="middle">GenBox · ETNA · ATAS</text>
-<text x="648" y="531" class="s" fill="#9FB2C8" text-anchor="middle">AURA · SPECTRE</text>
-<line x1="320" y1="502" x2="496" y2="502" stroke="#FFB547" stroke-width="3" marker-end="url(#mFFB547)" marker-start="url(#mFFB547)" stroke-dasharray="8 6"/>
-<text x="408" y="470" class="m" fill="#E8EEF6" text-anchor="middle">HTTPS · /api/v1</text>
-<text x="408" y="490" class="m" fill="#E8EEF6" text-anchor="middle">webhooks</text>
-<text x="408" y="528" class="s" fill="#FFB547" text-anchor="middle">directly, not</text>
-<text x="408" y="548" class="s" fill="#FFB547" text-anchor="middle">through the portal</text>
-<text x="408" y="596" class="s" fill="#9FB2C8" text-anchor="middle">PostgreSQL · Redis · Parquet · web processes · background workers</text>
-<line x1="908" y1="298" x2="908" y2="400" stroke="#27C3D6" stroke-width="3" marker-end="url(#m27C3D6)"/>
-<line x1="1288" y1="400" x2="1288" y2="298" stroke="#3CCB9B" stroke-width="3" marker-end="url(#m3CCB9B)"/>
-<text x="926" y="320" class="m" fill="#E8EEF6" text-anchor="start">HTTPS · OIDC</text>
-<text x="926" y="344" class="s" fill="#27C3D6" text-anchor="start">• who may enter, sign-outs</text>
-<text x="926" y="366" class="s" fill="#27C3D6" text-anchor="start">• users already signed in</text>
-<text x="926" y="388" class="s" fill="#27C3D6" text-anchor="start">• workspace moves</text>
-<text x="1306" y="320" class="m" fill="#E8EEF6" text-anchor="start">HTTPS · OIDC + its secret</text>
-<text x="1306" y="344" class="s" fill="#3CCB9B" text-anchor="start">• sign-in requests</text>
-<text x="1306" y="366" class="s" fill="#3CCB9B" text-anchor="start">• that it is alive</text>
-<text x="1306" y="388" class="s" fill="#3CCB9B" text-anchor="start">• workspaces, CPU and disk</text>
-<rect x="848" y="404" width="816" height="220" rx="18" fill="#13213A" stroke="#8FA4BF" stroke-width="2"/>
-<text x="1256" y="434" class="t" fill="#E8EEF6" text-anchor="middle">Server of project B</text>
-<rect x="870" y="450" width="292" height="104" rx="12" fill="#1B2C4A" stroke="#33507A" stroke-width="1.5"/>
-<text x="1016" y="484" class="t2" fill="#FFB547" text-anchor="middle">DT Analyzer</text>
-<text x="1016" y="509" class="s" fill="#9FB2C8" text-anchor="middle">its pages, data</text>
-<text x="1016" y="531" class="s" fill="#9FB2C8" text-anchor="middle">and calculations</text>
-<rect x="1350" y="450" width="292" height="104" rx="12" fill="#1B2C4A" stroke="#33507A" stroke-width="1.5"/>
-<text x="1496" y="484" class="t2" fill="#27C3D6" text-anchor="middle">Ericsson Active Test Suite</text>
-<text x="1496" y="509" class="s" fill="#9FB2C8" text-anchor="middle">GenBox · ETNA · ATAS</text>
-<text x="1496" y="531" class="s" fill="#9FB2C8" text-anchor="middle">AURA · SPECTRE</text>
-<line x1="1168" y1="502" x2="1344" y2="502" stroke="#FFB547" stroke-width="3" marker-end="url(#mFFB547)" marker-start="url(#mFFB547)" stroke-dasharray="8 6"/>
-<text x="1256" y="470" class="m" fill="#E8EEF6" text-anchor="middle">HTTPS · /api/v1</text>
-<text x="1256" y="490" class="m" fill="#E8EEF6" text-anchor="middle">webhooks</text>
-<text x="1256" y="528" class="s" fill="#FFB547" text-anchor="middle">directly, not</text>
-<text x="1256" y="548" class="s" fill="#FFB547" text-anchor="middle">through the portal</text>
-<text x="1256" y="596" class="s" fill="#9FB2C8" text-anchor="middle">PostgreSQL · Redis · Parquet · web processes · background workers</text>
-<line x1="470" y1="656" x2="520" y2="656" stroke="#FFB547" stroke-width="3" stroke-dasharray="8 6"/>
-<text x="534" y="662" class="s" fill="#FFB547" text-anchor="start">planned: today the Integration API runs only on the portal server</text>
+<svg class="drawing" width="1664" height="680" viewBox="0 0 1664 680"><defs><marker id="m27C3D6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1F6FD0"/></marker><marker id="m3CCB9B" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#0F7A5F"/></marker><marker id="mFFB547" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#9A6B00"/></marker></defs>
+<rect x="532" y="0" width="600" height="58" rx="12" fill="#FBFCFD" stroke="#B9C7D6" stroke-width="1.5"/>
+<text x="832" y="26" class="t" fill="#12203A" text-anchor="middle">Users</text>
+<text x="832" y="48" class="s" fill="#4A5A70" text-anchor="middle">of every project, with a browser</text>
+<line x1="832" y1="60" x2="832" y2="118" stroke="#1F6FD0" stroke-width="3" marker-end="url(#m27C3D6)"/>
+<text x="850" y="84" class="m" fill="#12203A" text-anchor="start">HTTPS</text>
+<text x="850" y="106" class="s" fill="#1F6FD0" text-anchor="start">sign in once, choose a workspace or a tool</text>
+<rect x="0" y="122" width="1664" height="172" rx="18" fill="#E9F1FC" stroke="#2A78D6" stroke-width="3"/>
+<text x="832" y="152" class="t" fill="#1F5FAE" text-anchor="middle">DT Analyzer Portal Server</text>
+<text x="832" y="174" class="s" fill="#4A5A70" text-anchor="middle">also a project server of its own, for UK and GE today</text>
+<rect x="26" y="186" width="388" height="34" rx="12" fill="#FFFFFF" stroke="#B9C7D6" stroke-width="1.5"/>
+<text x="220.0" y="209" class="s" fill="#12203A" text-anchor="middle">Accounts and accesses</text>
+<rect x="434" y="186" width="388" height="34" rx="12" fill="#FFFFFF" stroke="#B9C7D6" stroke-width="1.5"/>
+<text x="628.0" y="209" class="s" fill="#12203A" text-anchor="middle">Sign-in · OpenID Connect</text>
+<rect x="842" y="186" width="388" height="34" rx="12" fill="#FFFFFF" stroke="#B9C7D6" stroke-width="1.5"/>
+<text x="1036.0" y="209" class="s" fill="#12203A" text-anchor="middle">Integration API</text>
+<rect x="1250" y="186" width="388" height="34" rx="12" fill="#FFFFFF" stroke="#B9C7D6" stroke-width="1.5"/>
+<text x="1444.0" y="209" class="s" fill="#12203A" text-anchor="middle">List of servers</text>
+<rect x="26" y="230" width="524" height="52" rx="12" fill="#DDE4EC" stroke="#B9C7D6" stroke-width="1.5"/>
+<text x="288" y="252" class="t2" fill="#12203A" text-anchor="middle">PostgreSQL</text>
+<text x="288" y="273" class="s" fill="#4A5A70" text-anchor="middle">users, access, tickets, workspaces</text>
+<rect x="570" y="230" width="524" height="52" rx="12" fill="#DDE4EC" stroke="#B9C7D6" stroke-width="1.5"/>
+<text x="832" y="252" class="t2" fill="#12203A" text-anchor="middle">Redis</text>
+<text x="832" y="273" class="s" fill="#4A5A70" text-anchor="middle">sessions, cache, live updates</text>
+<rect x="1114" y="230" width="524" height="52" rx="12" fill="#DDE4EC" stroke="#B9C7D6" stroke-width="1.5"/>
+<text x="1376" y="252" class="t2" fill="#12203A" text-anchor="middle">Parquet</text>
+<text x="1376" y="273" class="s" fill="#4A5A70" text-anchor="middle">CDRs and results</text>
+<line x1="60" y1="298" x2="60" y2="400" stroke="#1F6FD0" stroke-width="3" marker-end="url(#m27C3D6)"/>
+<line x1="440" y1="400" x2="440" y2="298" stroke="#0F7A5F" stroke-width="3" marker-end="url(#m3CCB9B)"/>
+<text x="78" y="320" class="m" fill="#12203A" text-anchor="start">HTTPS · OIDC</text>
+<text x="78" y="344" class="s" fill="#1F6FD0" text-anchor="start">• who may enter, sign-outs</text>
+<text x="78" y="366" class="s" fill="#1F6FD0" text-anchor="start">• users already signed in</text>
+<text x="78" y="388" class="s" fill="#1F6FD0" text-anchor="start">• workspace moves</text>
+<text x="458" y="320" class="m" fill="#12203A" text-anchor="start">HTTPS · OIDC + its secret</text>
+<text x="458" y="344" class="s" fill="#0F7A5F" text-anchor="start">• sign-in requests</text>
+<text x="458" y="366" class="s" fill="#0F7A5F" text-anchor="start">• that it is alive</text>
+<text x="458" y="388" class="s" fill="#0F7A5F" text-anchor="start">• workspaces, CPU and disk</text>
+<rect x="0" y="404" width="816" height="220" rx="18" fill="#FBFCFD" stroke="#8A99AC" stroke-width="2"/>
+<text x="408" y="434" class="t" fill="#12203A" text-anchor="middle">Server of project A</text>
+<rect x="22" y="450" width="292" height="104" rx="12" fill="#FFFFFF" stroke="#B9C7D6" stroke-width="1.5"/>
+<text x="168" y="484" class="t2" fill="#12203A" text-anchor="middle">DT Analyzer</text>
+<text x="168" y="509" class="s" fill="#4A5A70" text-anchor="middle">its pages, data</text>
+<text x="168" y="531" class="s" fill="#4A5A70" text-anchor="middle">and calculations</text>
+<rect x="502" y="450" width="292" height="104" rx="12" fill="#FFFFFF" stroke="#B9C7D6" stroke-width="1.5"/>
+<text x="648" y="484" class="t2" fill="#12203A" text-anchor="middle">Ericsson Active Test Suite</text>
+<text x="648" y="509" class="s" fill="#4A5A70" text-anchor="middle">GenBox · ETNA · ATAS</text>
+<text x="648" y="531" class="s" fill="#4A5A70" text-anchor="middle">AURA · SPECTRE</text>
+<line x1="320" y1="502" x2="496" y2="502" stroke="#9A6B00" stroke-width="3" marker-end="url(#mFFB547)" marker-start="url(#mFFB547)" stroke-dasharray="8 6"/>
+<text x="408" y="470" class="m" fill="#12203A" text-anchor="middle">HTTPS · /api/v1</text>
+<text x="408" y="490" class="m" fill="#12203A" text-anchor="middle">webhooks</text>
+<text x="408" y="528" class="s" fill="#9A6B00" text-anchor="middle">directly, not</text>
+<text x="408" y="548" class="s" fill="#9A6B00" text-anchor="middle">through the portal</text>
+<text x="408" y="596" class="s" fill="#4A5A70" text-anchor="middle">PostgreSQL · Redis · Parquet · web processes · background workers</text>
+<line x1="908" y1="298" x2="908" y2="400" stroke="#1F6FD0" stroke-width="3" marker-end="url(#m27C3D6)"/>
+<line x1="1288" y1="400" x2="1288" y2="298" stroke="#0F7A5F" stroke-width="3" marker-end="url(#m3CCB9B)"/>
+<text x="926" y="320" class="m" fill="#12203A" text-anchor="start">HTTPS · OIDC</text>
+<text x="926" y="344" class="s" fill="#1F6FD0" text-anchor="start">• who may enter, sign-outs</text>
+<text x="926" y="366" class="s" fill="#1F6FD0" text-anchor="start">• users already signed in</text>
+<text x="926" y="388" class="s" fill="#1F6FD0" text-anchor="start">• workspace moves</text>
+<text x="1306" y="320" class="m" fill="#12203A" text-anchor="start">HTTPS · OIDC + its secret</text>
+<text x="1306" y="344" class="s" fill="#0F7A5F" text-anchor="start">• sign-in requests</text>
+<text x="1306" y="366" class="s" fill="#0F7A5F" text-anchor="start">• that it is alive</text>
+<text x="1306" y="388" class="s" fill="#0F7A5F" text-anchor="start">• workspaces, CPU and disk</text>
+<rect x="848" y="404" width="816" height="220" rx="18" fill="#FBFCFD" stroke="#8A99AC" stroke-width="2"/>
+<text x="1256" y="434" class="t" fill="#12203A" text-anchor="middle">Server of project B</text>
+<rect x="870" y="450" width="292" height="104" rx="12" fill="#FFFFFF" stroke="#B9C7D6" stroke-width="1.5"/>
+<text x="1016" y="484" class="t2" fill="#12203A" text-anchor="middle">DT Analyzer</text>
+<text x="1016" y="509" class="s" fill="#4A5A70" text-anchor="middle">its pages, data</text>
+<text x="1016" y="531" class="s" fill="#4A5A70" text-anchor="middle">and calculations</text>
+<rect x="1350" y="450" width="292" height="104" rx="12" fill="#FFFFFF" stroke="#B9C7D6" stroke-width="1.5"/>
+<text x="1496" y="484" class="t2" fill="#12203A" text-anchor="middle">Ericsson Active Test Suite</text>
+<text x="1496" y="509" class="s" fill="#4A5A70" text-anchor="middle">GenBox · ETNA · ATAS</text>
+<text x="1496" y="531" class="s" fill="#4A5A70" text-anchor="middle">AURA · SPECTRE</text>
+<line x1="1168" y1="502" x2="1344" y2="502" stroke="#9A6B00" stroke-width="3" marker-end="url(#mFFB547)" marker-start="url(#mFFB547)" stroke-dasharray="8 6"/>
+<text x="1256" y="470" class="m" fill="#12203A" text-anchor="middle">HTTPS · /api/v1</text>
+<text x="1256" y="490" class="m" fill="#12203A" text-anchor="middle">webhooks</text>
+<text x="1256" y="528" class="s" fill="#9A6B00" text-anchor="middle">directly, not</text>
+<text x="1256" y="548" class="s" fill="#9A6B00" text-anchor="middle">through the portal</text>
+<text x="1256" y="596" class="s" fill="#4A5A70" text-anchor="middle">PostgreSQL · Redis · Parquet · web processes · background workers</text>
+<line x1="470" y1="656" x2="520" y2="656" stroke="#9A6B00" stroke-width="3" stroke-dasharray="8 6"/>
+<text x="534" y="662" class="s" fill="#9A6B00" text-anchor="start">planned: today the Integration API runs only on the portal server</text>
 </svg>
 <p class="foot">04 · Platform · The pages and data of a project stay on its server; the portal keeps who may enter</p>
 <i class="logo"></i>
