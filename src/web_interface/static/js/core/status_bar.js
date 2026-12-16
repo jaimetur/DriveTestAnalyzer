@@ -488,29 +488,33 @@
         cacheGauge.innerHTML = answers ? gauge(hitPercent, 0, [[50, 'warning'], [80, 'goal']], hitPercent >= 80 ? 'goal' : hitPercent >= 50 ? 'warning' : 'critical', 'from cache') : '';
       }
       const count = (value) => Number(value || 0).toLocaleString('en-GB');
-      set('[data-status-note="cache"]', answers
-        ? `${count(cache.memory)} memory · ${count(cache.redis)} Redis${Number(cache.disk) ? ` · ${count(cache.disk)} disk` : ''} · ${count(cache.worked_out)} worked out`
-        : '');
-      set('[data-status-note="cache-saved"]', answers
-        ? `Saved ${duration(cache.saved_ms)} of work · spent ${duration(cache.spent_ms)}`
-        : '');
+      const cacheFigures = panel.querySelector('[data-status-cache-figures]');
+      if (cacheFigures instanceof HTMLElement) cacheFigures.hidden = !answers;
+      const given = Number(cache.memory || 0) + Number(cache.redis || 0) + Number(cache.disk || 0);
+      set('[data-status-note="cache-answered"]', count(given));
+      set('[data-status-note="cache-calculated"]', count(cache.worked_out));
+      set('[data-status-note="cache-saved"]', duration(cache.saved_ms));
+      set('[data-status-note="cache-spent"]', duration(cache.spent_ms));
+      const sources = panel.querySelector('[data-status-cache-sources]');
+      if (sources instanceof HTMLElement) sources.title = `${count(cache.memory)} from the memory of the application, ${count(cache.redis)} from Redis${Number(cache.disk) ? `, ${count(cache.disk)} from files` : ''}`;
       const redis = cache.server || {};
       // How full Redis is: what it holds of the memory it may use (once full, it removes the oldest values for room).
       const usedPercent = Number(redis.max_bytes) ? Math.min(100, 100 * Number(redis.used_bytes || 0) / Number(redis.max_bytes)) : null;
       const redisNote = Number(redis.used_bytes)
-        ? `Redis ${size(redis.used_bytes)}${Number(redis.max_bytes) ? ` of ${size(redis.max_bytes)} (${Math.round(usedPercent)}% used)` : ''} · ${count(redis.keys)} keys${redis.hit_percent != null ? ` · ${Math.round(Number(redis.hit_percent))}% found` : ''}`
+        ? `${size(redis.used_bytes)}${Number(redis.max_bytes) ? ` of ${size(redis.max_bytes)} used` : ' used'}`
         : '';
+      const redisBlock = panel.querySelector('[data-status-cache-redis]');
+      if (redisBlock instanceof HTMLElement) {
+        redisBlock.hidden = !redisNote;
+        redisBlock.title = redisNote ? `The store of answers every process of the server shares: ${count(redis.keys)} values${redis.hit_percent != null ? `, ${Math.round(Number(redis.hit_percent))}% of those asked for found` : ''} since it started (${count(redis.hits)} found, ${count(redis.misses)} not found, ${count(redis.evicted_keys)} removed for room)` : '';
+      }
       const cacheBar = panel.querySelector('[data-status-cache-bar]');
       if (cacheBar instanceof HTMLElement) {
         cacheBar.hidden = usedPercent === null;
         cacheBar.classList.toggle('is-full', usedPercent !== null && usedPercent >= 90);
-        cacheBar.title = usedPercent === null ? '' : `Redis: ${size(redis.used_bytes)} of ${size(redis.max_bytes)} used`;
         width(cacheBar.querySelector('[data-status-bar-cache]'), usedPercent);
       }
       set('[data-status-note="cache-redis"]', redisNote);
-      panel.querySelectorAll('[data-status-note="cache-redis"]').forEach((node) => {
-        node.title = redisNote ? `${redisNote}: what Redis holds, and the share of the values asked for that it had since it started (${count(redis.hits)} found, ${count(redis.misses)} not found, ${count(redis.evicted_keys)} removed for room)` : '';
-      });
       // What Redis holds, by kind, largest first: how much and for how long each is kept.
       const contents = Array.isArray(cache.contents) ? cache.contents : [];
       const redisTitle = panel.querySelector('[data-status-redis-title]');

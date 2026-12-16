@@ -6957,7 +6957,12 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .status-metric .status-gauge small { display: block; }
 .status-cache-summary { display: flex; align-items: center; gap: .9rem; }
 .status-cache-summary > .status-gauge { flex: 0 0 5.6rem; }
-.status-cache-summary > div:last-child { display: grid; flex: 1 1 auto; gap: .35rem; min-width: 0; }
+.status-cache-figures { display: grid; flex: 1 1 auto; gap: .2rem; min-width: 0; margin: 0; font-size: .76rem; }
+.status-cache-figures[hidden], .status-cache-redis[hidden] { display: none; }
+.status-cache-figures > div, .status-cache-redis > div:first-child { display: flex; justify-content: space-between; gap: .6rem; }
+.status-cache-figures dt, .status-cache-redis span { min-width: 0; color: #435360; font-weight: 400; }
+.status-cache-figures dd, .status-cache-redis b { margin: 0; color: #24323c; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.status-cache-redis { margin-top: .25rem; font-size: .76rem; }
 /* The response times minute by minute (blue p95, purple p99), with a dashed line at each goal. */
 .status-response-chart { margin: .3rem 0 .1rem; cursor: crosshair; --p95: #2f7fd0; --p99: #8a4fc7; }
 .status-response-chart[hidden] { display: none; }
