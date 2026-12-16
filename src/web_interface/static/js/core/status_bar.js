@@ -93,6 +93,29 @@
     document.documentElement.classList.toggle('status-panel-open', show);
     if (show) { place(); refresh(); }
   };
+  // The last 24 hours of the server, hour by hour, in a dialog of their own (administrators).
+  const openHours = async (button) => {
+    button.disabled = true;
+    try {
+      const response = await fetch('/api/server-status/last-24-hours', {credentials: 'same-origin', cache: 'no-store'});
+      if (!response.ok) throw new Error();
+      const dialog = document.createElement('dialog');
+      dialog.className = 'server-hours-dialog';
+      dialog.setAttribute('aria-labelledby', 'server-hours-title');
+      dialog.innerHTML = `<header><div><h2 id="server-hours-title">Last 24 Hours</h2><p>The figures of the server, hour by hour</p></div><button type="button" aria-label="Close">×</button></header><div class="server-hours-body">${await response.text()}</div>`;
+      dialog.querySelector('header button').addEventListener('click', () => dialog.close());
+      dialog.addEventListener('click', (event) => { if (event.target === dialog) dialog.close(); });
+      dialog.addEventListener('close', () => dialog.remove());
+      open(false);
+      document.body.append(dialog);
+      dialog.showModal();
+    } catch (_error) {
+      button.textContent = 'Could not be read. Try again';
+    } finally {
+      button.disabled = false;
+    }
+  };
+  panel.querySelector('[data-status-hours-open]')?.addEventListener('click', (event) => openHours(event.currentTarget));
   // Dragged down from its grip or its header, or from its content scrolled to the top, the sheet follows the finger and
   // closes when let go far or fast enough; otherwise it goes back.
   let drag = null;

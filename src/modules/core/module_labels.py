@@ -487,8 +487,9 @@ MODULE_SECTIONS: dict[str, list[tuple[Any, ...] | None]] = {
     'super-admin': [('Users', 'Users', 'users'), ('Modules Profiles', 'Modules Profiles', 'toggle'),
                     ('Workspace Groups', 'Workspace Groups', 'folder'), ('Interface Settings', 'Interface Settings', 'sliders'),
                     ('Presentations', 'Presentations', 'presentation'), ('AI Comment Writers', 'AI Comment Writers', 'sparkle'),
-                    ('Workspace / Customer Servers', 'Workspace / Customer Servers', 'users'), ('Integration API', 'Integration API', 'link'), ('User Feedback', 'User Feedback', 'chart'), ('Alarms', 'Alarms', 'bell'),
-                    ('Database Management', 'Database Management', 'database')],
+                    ('Workspace / Customer Servers', 'Workspace / Customer Servers', 'users'), ('Integration API', 'Integration API', 'link'),
+                    ('Database Management', 'Database Management', 'database'), ('Alarms', 'Alarms', 'bell'),
+                    ('User Feedback', 'User Feedback', 'chart')],
 }
 
 

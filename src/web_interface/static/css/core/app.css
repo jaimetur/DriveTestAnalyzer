@@ -7089,6 +7089,22 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .server-hour-figure.is-critical { background: #c93434; color: #fff; }
 .server-hour-bar.is-requests { background: linear-gradient(90deg, #a9d3f2 var(--share), #eaf4fb var(--share)); color: #0f3d5c; }
 .server-hour-bar.is-users { background: linear-gradient(90deg, #cfc6f7 var(--share), #f1effd var(--share)); color: #3a2f80; }
+.status-hours-open { width: 100%; min-height: 0; margin-top: .75rem; padding: .5rem .9rem; border: 1.5px solid #0b7a75; border-radius: 999px; background: #fff; box-shadow: none; color: #0b7a75; font-size: .82rem; font-weight: 700; }
+.server-hours-dialog { box-sizing: border-box; width: min(1120px, calc(100vw - 1.2rem)); max-height: calc(100dvh - 1.2rem); padding: 0; overflow: hidden; border: 0; border-radius: 18px;
+  background: #fff; color: var(--text); box-shadow: 0 24px 72px rgba(7, 21, 31, .34); }
+.server-hours-dialog[open] { display: flex; flex-direction: column; }
+.server-hours-dialog::backdrop { background: rgba(9, 28, 40, .48); backdrop-filter: blur(3px); }
+body:has(dialog.server-hours-dialog[open]) { overflow: hidden; }
+.server-hours-dialog > header { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 1rem; padding: .85rem 1.1rem; background: linear-gradient(135deg, #10314a, #0b6664); color: #fff; }
+.server-hours-dialog > header h2 { margin: 0; color: #fff; font-size: 1.15rem; } .server-hours-dialog > header p { margin: .1rem 0 0; font-size: .82rem; opacity: .9; }
+.server-hours-dialog > header button { flex: none; width: 2.2rem; height: 2.2rem; min-height: 0; padding: 0; border: 1px solid rgba(255, 255, 255, .5); border-radius: 50%; background: none; box-shadow: none; color: #fff; font-size: 1.25rem; line-height: 1; }
+.server-hours-body { min-height: 0; padding: 0 0 1rem; overflow: auto; overscroll-behavior: contain; }
+/* (The dialog scrolls, not the table in it: the hours and the titles of the columns stay in sight.) */
+.server-hours-body .server-alarms-table-wrap { max-height: none; overflow: visible; }
+.server-hours-body .server-hour-legend { position: sticky; left: 0; width: max-content; margin: .8rem 1rem .5rem; }
+.server-hours-body .server-alarms-history { min-width: max-content; }
+.server-hours-body thead th { position: sticky; top: 0; z-index: 2; }
+.server-hours-body thead th:first-child { z-index: 3; }
 .server-hour-legend { display: flex; flex-wrap: wrap; gap: .35rem; margin: 0 0 .5rem; }
 .server-hour-legend .server-hour-figure { display: inline-block; padding: .16rem .6rem; font-size: .74rem; }
 @media (max-width: 900px) {

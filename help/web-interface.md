@@ -218,6 +218,7 @@ Select the bar to open its panel (a sheet from the bottom on phones, which keeps
     - **What Redis holds:** the kinds of value it keeps, largest first, by module and what they are (*Scoring: results as served*, *Reporting: pieces of the reports*), with their size and how long they are kept; read again every minute at most. Redis keeps longest what is slowest to make again: the results of Scoring and the chart data of PPT Designer two weeks, the pieces of the reports and the tests of the NQ call maps a day (the cache folder keeps the reports a week and gives them back in milliseconds).
   - Whether PostgreSQL and Redis answer, with their response time.
   - **CPU & Memory history:** two charts under them, with the CPU and the memory the whole server used minute by minute in the last 60 minutes (the samples of Super Admin › [Alarms](super-admin.md#alarms)), each with its figure now at its right; the time each chart covers shows over it. The pointer over a chart (on phones, a tap or a finger sliding along it) shows the CPU and memory of the minute under it, with its time, and a line across both charts; on phones it stays until a tap elsewhere.
+  - **Open Last 24 Hours** (admins and super-admins), under those charts: the table of Super Admin › [Alarms](super-admin.md#alarms) in a dialog of its own, with the requests, errors, response times, CPU, memory, disk, job waits and users of each hour, each in the colour of its level.
 
 Every line of the panel stays on one line, on phones too: what does not fit ends in an ellipsis, with the whole text over it.
 

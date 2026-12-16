@@ -10792,15 +10792,10 @@ def super_admin_alarms(hours: int = 24, user: SessionUser = Depends(super_admin_
                         headers={'Cache-Control': 'no-store'})
 
 
-def server_alarms_context() -> dict[str, Any]:
-    """Super Admin › Alarms: every alarm with its state, the figures of the last 24 hours by hour, and whether they are
-    emailed."""
+def server_hours() -> list[dict[str, Any]]:
+    """The figures of the server in the last 24 hours, the latest hour first, each figure with its level."""
     from src.modules.core import alarms
-    try:
-        rows = alarms.overview(repository)
-        samples = alarms.samples(repository, hours=24)
-    except Exception as exc:  # noqa: BLE001 - the panel says so
-        return {'error': str(exc), 'alarms': [], 'hours': [], 'raised': 0}
+    samples = alarms.samples(repository, hours=24)
     hours: dict[str, dict[str, Any]] = {}
     for sample in samples:
         hour = hours.setdefault(sample['minute'][:13], {'hour': sample['minute'][:13].replace('T', ' ') + ':00', 'requests': 0,
@@ -10816,8 +10811,6 @@ def server_alarms_context() -> dict[str, Any]:
                            ('wait', jobs.get('interactive_seconds'))):
             if value is not None:
                 hour[key] = value if hour[key] is None else max(hour[key], value)
-    settings = email_delivery_settings(repository)
-    super_admins = [str(row['username']) for row in repository.list_users() if str(row['role']) == 'super-admin']
     policy = alarms.policy(repository)
     # (The requests of a sample are those of the 5 minutes before it: each request is in 5 samples in a row.)
     by_hour = [dict(hour, requests=round(hour['requests'] / alarms.WINDOW_MINUTES), errors=round(hour['errors'] / alarms.WINDOW_MINUTES))
@@ -10828,11 +10821,31 @@ def server_alarms_context() -> dict[str, Any]:
         hour['levels'] = alarms.hour_levels(hour, policy)
         hour['shares'] = {key: round(100 * (hour[key] or 0) / most[key]) if most[key] else 0 for key in most}
         hour['day'] = datetime.fromisoformat(hour['hour']).strftime('%d %b').lstrip('0')
+    return by_hour
+
+
+def server_alarms_context() -> dict[str, Any]:
+    """Super Admin › Alarms: every alarm with its state, the figures of the last 24 hours by hour, and whether they are
+    emailed."""
+    from src.modules.core import alarms
+    try:
+        rows = alarms.overview(repository)
+        by_hour = server_hours()
+    except Exception as exc:  # noqa: BLE001 - the panel says so
+        return {'error': str(exc), 'alarms': [], 'hours': [], 'raised': 0}
+    settings = email_delivery_settings(repository)
+    super_admins = [str(row['username']) for row in repository.list_users() if str(row['role']) == 'super-admin']
     return {'alarms': rows, 'raised': sum(1 for row in rows if row['raised']),
             'hours': by_hour,
             'emailed': bool(settings['configured'] and settings.get('notify_server_alarms')),
-            'recipients': len(repository.user_emails(super_admins)), 'policy': policy,
+            'recipients': len(repository.user_emails(super_admins)), 'policy': alarms.policy(repository),
             'p95_warnings': alarms.P95_WARNINGS, 'fields': alarms.FIELDS, 'limits': alarms.LIMITS, 'samples_days': alarms.SAMPLES_DAYS}
+
+
+@app.get('/api/server-status/last-24-hours', response_class=HTMLResponse)
+def server_last_24_hours(user: SessionUser = Depends(admin_user)) -> HTMLResponse:
+    """The table of the last 24 hours, for the dialog of the status panel (administrators)."""
+    return HTMLResponse(templates.env.get_template('server_hours.html').render(server_hours=server_hours()), headers={'Cache-Control': 'no-store'})
 
 
 def recurring_backup_scheduler_loop(stop_event: Event) -> None:

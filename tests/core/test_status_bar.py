@@ -158,3 +158,22 @@ def test_the_users_with_a_page_open_go_by_role_and_then_by_name(client, monkeypa
     users = client.get('/api/server-status').json()['users']
     assert users['usernames'] == ['super', 'zadmin', 'yadmin', 'ceditor', 'beditor', 'aviewer']
     assert users['users'][1:3] == ['Álvaro User', 'Bruno User'] and users['roles'][0] == 'super-admin'
+
+
+def test_administrators_open_the_last_24_hours_from_the_panel(client):
+    from datetime import datetime, timezone
+    from src.modules.core import alarms
+    with core.repository.global_connection() as conn:
+        alarms.ensure_schema(conn)
+        conn.execute("INSERT INTO server_samples (sampled_at, figures) VALUES (?, ?)", (
+            datetime.now(timezone.utc).isoformat()[:16], '{"requests": {"count": 500, "errors": 50, "p95_ms": 300, "p99_ms": 900}, "cpu": 12, "users": 3}'))
+    login(client)
+    assert 'data-status-hours-open' in client.get('/workspace').text
+    table = client.get('/api/server-status/last-24-hours')
+    assert table.status_code == 200 and 'server-hour-figure is-critical">10<' in table.text and '0.30 s' in table.text
+    # The same table as in Super Admin.
+    assert 'server-hour-figure is-critical">10<' in client.get('/super-admin').text
+    core.repository.create_user('field273', 'field123', 'user-viewer')
+    login(client, 'field273', 'field123')
+    assert 'data-status-hours-open' not in client.get('/workspace').text
+    assert client.get('/api/server-status/last-24-hours').status_code == 403

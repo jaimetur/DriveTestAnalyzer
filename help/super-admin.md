@@ -26,11 +26,11 @@ guide:super-admin.md
 | Set up the AI comment writers | [AI Comment Writers](#ai-comment-writers) |
 | Connect the active test tools of a customer | [Integration API](#integration-api) |
 | Give a customer its own server, or move a workspace | [Workspace / Customer Servers](#workspace-customer-servers) |
-| Ask the users for their feedback and see what to improve | [User Feedback](#user-feedback) |
-| Watch the alarms and the figures of the server | [Alarms](#alarms) |
 | Protect, back up or browse the databases | [Database Management](#database-management) |
 | <span class="guide-sub">↳ Protect and schedule the backups</span> | <span class="guide-sub">↳ [Backup Protection](#backup-protection)</span> |
 | <span class="guide-sub">↳ Browse the tables of a database</span> | <span class="guide-sub">↳ [Database Viewer](#database-viewer)</span> |
+| Watch the alarms and the figures of the server | [Alarms](#alarms) |
+| Ask the users for their feedback and see what to improve | [User Feedback](#user-feedback) |
 | Reset the application | [Reset Application](#reset-application) |
 | Check the platform regularly | [Operational checklist](#operational-checklist) |
 | Learn the tips and shortcuts | [Tips & shortcuts](#tips-shortcuts) |
@@ -288,56 +288,6 @@ The **Integration API** panel, for super-admins only, has two parts:
 
 App Events records every tool connected, deactivated, activated or given a new secret (`integration_client_registered`, `integration_client_deactivate`, `integration_client_activate`, `integration_client_rotate`), never with the secret.
 
-## User Feedback
-
-The **User Feedback** panel, for super-admins only, below **Integration API**, asks the users what they think of the tool and shows what to improve first. What a user sees is in [Your feedback about the tool](web-interface.md#your-feedback-about-the-tool).
-
-- **When the users are asked:**
-  - **Enabled:** each user is asked every 30 days or 60 sign-ins, whichever comes first (both can be changed, and are saved at once). Turning it on starts the count of everybody: nobody is asked at that moment. It starts disabled.
-  - **Request Feedback Now…:** asks the users with at least some days of use or sign-ins since their first sign-in (chosen by default), all users, the members of some Workspace Groups or chosen users (**Select all** marks every one), the next time they open a page, also with the automatic question disabled. The days and sign-ins of the dialog start as those of the automatic question and are for that request only. Receiving it starts the days and sign-ins of each user again.
-  - **Both counts start again** when a user sends its feedback. **Remind me later** asks again after the 1, 4, 12 or 24 hours the user chooses. Discarding only one question starts both counts again.
-  - **New accounts** start both counts from zero when they are activated for the first time, and a request does not reach them until they have signed in. An account deactivated and activated again keeps its counts.
-  - **Never asked:** inactive accounts, the shared `demo` account, who discarded every question and the users without DT Analyzer (see [Access per tool](#access-per-tool)).
-- **Figures** (of the last 30 or 90 days, a year, or all):
-  - **Overall, Answers, To improve and Waiting for an answer:** the average of every score, how many users answered, the area with the lowest score and the users of a request who have not answered yet.
-  - **Score by area:** the average of each area, the lowest first, with its change between the last two versions with feedback.
-  - **What to improve first:** the areas with most scores of 1 or 2, with what the users wrote; *Response times* also shows the times measured now.
-  - **By version:** the average of each area in each version of the tool, the newest first.
-- **Feedback received:** each answer with its user, workspace, date, version, whether it was requested or automatic, its scores and texts.
-  - **Open A Ticket:** opens an *Improvement* ticket in the [Ticket Center](ticket-center.md) with the answer, and marks it as handled.
-  - **Mark As Handled:** for what needs no ticket; **Only those not handled yet** hides the rest.
-- **Requests sent:** the last requests, with how many of the users asked have answered or discarded it.
-- **Do not want to be asked:** the users who chose to discard every question, requests by hand too. **Ask Again** turns it on for one of them, its days and sign-ins from zero.
-
-App Events records each answer, reminder, request, change of the settings and handled answer (`feedback_sent`, `feedback_left_for_later`, `feedback_requested`, `feedback_settings_changed`, `feedback_handled`, `feedback_reopened`, `feedback_discarded`, `feedback_turned_off`, `feedback_turned_on_again`). The answers are in the **User Feedback**, **User Feedback Turns**, **User Feedback Requests** and **User Feedback Discards** tables (see [Database Viewer](#database-viewer)) and in the backups of the application database. They are the opinion about this server, so they are not exported nor transferred.
-
-## Alarms
-
-The **Alarms** panel, for super-admins only, below **User Feedback**, watches the server against the goals of the [High-Concurrency Architecture](/documents/reports/high-concurrency-architecture):
-
-| Alarm | Raised when | Severity |
-| --- | --- | --- |
-| Interactive p95 | at least 2 / 5 s with at least 20 interactive requests and 3 above the respective limit | Warning / Critical |
-| Interactive p99 | over 10 / 25 s with at least 100 interactive requests and 3 above the respective limit | Warning / Critical |
-| Analytical p99 | over 15 / 30 s with at least 20 analytical requests and 3 above the respective limit | Warning / Critical |
-| Heavy processing | at least 2 requests over 120 / 300 s | Warning / Critical |
-| Server errors | over 2% of the requests of the last 5 minutes ended in a server error | Critical |
-| A job a user waits for is waiting | a calculation a user asked for on screen has not started after 2 s | Warning |
-| A background calculation is waiting | a calculation in the background has not started after 15 minutes | Warning |
-| PostgreSQL does not answer / Redis does not answer | the database or the shared cache does not answer | Critical |
-| Disk used / Memory used | the data disk is over 85% full, or the memory of the server over 90% used | Critical |
-| Redis removing values for room | Redis removes over 100 values a minute to keep new ones: the cache is too small | Warning |
-
-- **Alarm settings** controls the defaults above for response times. Each minute the server checks the last five minutes. Latency alarms require five consecutive qualifying checks, other alarms three. Recovery requires three checks without a breach. Insufficient latency traffic breaks a streak and counts towards recovery. Global percentiles remain visible for diagnosis.
-- **Route overrides** apply top to bottom before built-in rules. Enter one per line, for example `heavy /api/ppt-designer/chart/*` or `interactive GET /api/scoring/theme`. Patterns match route templates, including placeholders such as `{index}`. The first match wins. Chart and data rendering, slide previews, report generation and exports are heavy. Scoring calculations, analytical queries and maps are analytical. Status checks and unmatched routes are interactive.
-- **Save alarm settings** applies changes at the next check and records them in App Events. Durations use the available histogram boundaries. The policy belongs to this server because workloads and notification rules differ between deployments. It is not a workspace template and does not travel with workspace exports, transfers or restores.
-- **Who is told:**
-  - **App Events:** every alarm raised or cleared (`server_alarm_raised`, `server_alarm_cleared`), with its figure and threshold.
-  - **Email:** enable **Server alarms** in [Email Delivery](administrator-config.md#email-delivery) and choose the alarms that send one: every warning and critical alarm by default. Super-admins receive the active users and slowest requests with each alert. Reminders default to every 120 minutes. Only notified incidents receive a recovery email, after a 15-minute delay to group recurrences. The optional daily summary reports peak five-minute global and category percentiles over the last 24 hours at 08:00 UTC.
-  - **Status panel:** admins and super-admins see the alarms raised at the top of **Server**, each linking to this panel (see [Status bar and background tasks](web-interface.md#status-bar-and-background-tasks)).
-- **The table of alarms:** each alarm with its threshold, its last figure and its state (since when it is raised, or when it was last cleared); a raised alarm whose figure is back under its limit says it goes back to normal within the minutes left.
-- **Last 24 Hours:** the figures of the server hour by hour, each in the colour of its level: green within its goal, yellow above it, orange a warning and red a critical figure, with the limits of the alarms (the CPU, without alarm, yellow from 70% and orange from 90%; memory and disk yellow in the 15 points below their limit; errors yellow with any, red over 2% of the requests). Requests and users are bars against the busiest hour. The figures: requests, errors, the worst p95 and p99 of the response times, the highest CPU and memory, the disk, the longest wait of a job a user waited for and the most users with a page open. The figures of every minute are kept 14 days in the **Server Samples** table, and the state of each alarm in **Server Alarms** (see [Database Viewer](#database-viewer)); they describe this server, so they are not exported, transferred, backed up or restored.
-
 ## Database Management
 
 Database Management has two subsections: **Backup Protection** and **Database Viewer**.
@@ -420,6 +370,56 @@ The **Table** picker lists the tables of each group by kind (Users & Access, App
 
 > [!WARNING]
 > **Change labels in Workspace Config.** A row edit here is a single-row operation and can leave a group's aliases, identity or order inconsistent. Use [Operator Maps](workspace-config.md#operator-maps) or [Vendor Maps](workspace-config.md#vendor-maps) to give each name of the CDRs its label and to add, rename, colour, move or delete labels: renaming a label also updates exact references in Report Templates and saved Designs, and label changes clear chart caches. Both mapping types travel together as **Mappings & Reference Data** in exports, transfers and backups.
+
+## Alarms
+
+The **Alarms** panel, for super-admins only, below **Database Management**, watches the server against the goals of the [High-Concurrency Architecture](/documents/reports/high-concurrency-architecture):
+
+| Alarm | Raised when | Severity |
+| --- | --- | --- |
+| Interactive p95 | at least 2 / 5 s with at least 20 interactive requests and 3 above the respective limit | Warning / Critical |
+| Interactive p99 | over 10 / 25 s with at least 100 interactive requests and 3 above the respective limit | Warning / Critical |
+| Analytical p99 | over 15 / 30 s with at least 20 analytical requests and 3 above the respective limit | Warning / Critical |
+| Heavy processing | at least 2 requests over 120 / 300 s | Warning / Critical |
+| Server errors | over 2% of the requests of the last 5 minutes ended in a server error | Critical |
+| A job a user waits for is waiting | a calculation a user asked for on screen has not started after 2 s | Warning |
+| A background calculation is waiting | a calculation in the background has not started after 15 minutes | Warning |
+| PostgreSQL does not answer / Redis does not answer | the database or the shared cache does not answer | Critical |
+| Disk used / Memory used | the data disk is over 85% full, or the memory of the server over 90% used | Critical |
+| Redis removing values for room | Redis removes over 100 values a minute to keep new ones: the cache is too small | Warning |
+
+- **Alarm settings** controls the defaults above for response times. Each minute the server checks the last five minutes. Latency alarms require five consecutive qualifying checks, other alarms three. Recovery requires three checks without a breach. Insufficient latency traffic breaks a streak and counts towards recovery. Global percentiles remain visible for diagnosis.
+- **Route overrides** apply top to bottom before built-in rules. Enter one per line, for example `heavy /api/ppt-designer/chart/*` or `interactive GET /api/scoring/theme`. Patterns match route templates, including placeholders such as `{index}`. The first match wins. Chart and data rendering, slide previews, report generation and exports are heavy. Scoring calculations, analytical queries and maps are analytical. Status checks and unmatched routes are interactive.
+- **Save alarm settings** applies changes at the next check and records them in App Events. Durations use the available histogram boundaries. The policy belongs to this server because workloads and notification rules differ between deployments. It is not a workspace template and does not travel with workspace exports, transfers or restores.
+- **Who is told:**
+  - **App Events:** every alarm raised or cleared (`server_alarm_raised`, `server_alarm_cleared`), with its figure and threshold.
+  - **Email:** enable **Server alarms** in [Email Delivery](administrator-config.md#email-delivery) and choose the alarms that send one: every warning and critical alarm by default. Super-admins receive the active users and slowest requests with each alert. Reminders default to every 120 minutes. Only notified incidents receive a recovery email, after a 15-minute delay to group recurrences. The optional daily summary reports peak five-minute global and category percentiles over the last 24 hours at 08:00 UTC.
+  - **Status panel:** admins and super-admins see the alarms raised at the top of **Server**, each linking to this panel (see [Status bar and background tasks](web-interface.md#status-bar-and-background-tasks)).
+- **The table of alarms:** each alarm with its threshold, its last figure and its state (since when it is raised, or when it was last cleared); a raised alarm whose figure is back under its limit says it goes back to normal within the minutes left.
+- **Last 24 Hours:** the figures of the server hour by hour, each in the colour of its level: green within its goal, yellow above it, orange a warning and red a critical figure, with the limits of the alarms (the CPU, without alarm, yellow from 70% and orange from 90%; memory and disk yellow in the 15 points below their limit; errors yellow with any, red over 2% of the requests). Requests and users are bars against the busiest hour. The figures: requests, errors, the worst p95 and p99 of the response times, the highest CPU and memory, the disk, the longest wait of a job a user waited for and the most users with a page open. The figures of every minute are kept 14 days in the **Server Samples** table, and the state of each alarm in **Server Alarms** (see [Database Viewer](#database-viewer)); they describe this server, so they are not exported, transferred, backed up or restored.
+
+## User Feedback
+
+The **User Feedback** panel, for super-admins only, the last one of the page, asks the users what they think of the tool and shows what to improve first. What a user sees is in [Your feedback about the tool](web-interface.md#your-feedback-about-the-tool).
+
+- **When the users are asked:**
+  - **Enabled:** each user is asked every 30 days or 60 sign-ins, whichever comes first (both can be changed, and are saved at once). Turning it on starts the count of everybody: nobody is asked at that moment. It starts disabled.
+  - **Request Feedback Now…:** asks the users with at least some days of use or sign-ins since their first sign-in (chosen by default), all users, the members of some Workspace Groups or chosen users (**Select all** marks every one), the next time they open a page, also with the automatic question disabled. The days and sign-ins of the dialog start as those of the automatic question and are for that request only. Receiving it starts the days and sign-ins of each user again.
+  - **Both counts start again** when a user sends its feedback. **Remind me later** asks again after the 1, 4, 12 or 24 hours the user chooses. Discarding only one question starts both counts again.
+  - **New accounts** start both counts from zero when they are activated for the first time, and a request does not reach them until they have signed in. An account deactivated and activated again keeps its counts.
+  - **Never asked:** inactive accounts, the shared `demo` account, who discarded every question and the users without DT Analyzer (see [Access per tool](#access-per-tool)).
+- **Figures** (of the last 30 or 90 days, a year, or all):
+  - **Overall, Answers, To improve and Waiting for an answer:** the average of every score, how many users answered, the area with the lowest score and the users of a request who have not answered yet.
+  - **Score by area:** the average of each area, the lowest first, with its change between the last two versions with feedback.
+  - **What to improve first:** the areas with most scores of 1 or 2, with what the users wrote; *Response times* also shows the times measured now.
+  - **By version:** the average of each area in each version of the tool, the newest first.
+- **Feedback received:** each answer with its user, workspace, date, version, whether it was requested or automatic, its scores and texts.
+  - **Open A Ticket:** opens an *Improvement* ticket in the [Ticket Center](ticket-center.md) with the answer, and marks it as handled.
+  - **Mark As Handled:** for what needs no ticket; **Only those not handled yet** hides the rest.
+- **Requests sent:** the last requests, with how many of the users asked have answered or discarded it.
+- **Do not want to be asked:** the users who chose to discard every question, requests by hand too. **Ask Again** turns it on for one of them, its days and sign-ins from zero.
+
+App Events records each answer, reminder, request, change of the settings and handled answer (`feedback_sent`, `feedback_left_for_later`, `feedback_requested`, `feedback_settings_changed`, `feedback_handled`, `feedback_reopened`, `feedback_discarded`, `feedback_turned_off`, `feedback_turned_on_again`). The answers are in the **User Feedback**, **User Feedback Turns**, **User Feedback Requests** and **User Feedback Discards** tables (see [Database Viewer](#database-viewer)) and in the backups of the application database. They are the opinion about this server, so they are not exported nor transferred.
 
 ## Reset Application
 
