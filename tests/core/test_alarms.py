@@ -342,6 +342,18 @@ def test_the_goals_are_set_with_the_limits_and_colour_the_response_times(client)
         core.repository.delete_application_state(alarms.POLICY_KEY)
 
 
+def test_the_settings_show_the_time_of_each_type_now(client):
+    clear_alarms()
+    try:
+        alarms.check(core.repository, busy(p95_ms=700, p99_ms=1200))
+        now = alarms.times_now(core.repository, alarms.DEFAULTS)
+        assert now['p95'] == {'text': '700 ms', 'level': 'above-goal'} and now['interactive'] == {'text': '1.2 s', 'level': 'goal'}
+        login(client)
+        assert 'now 700 ms' in client.get('/super-admin').text
+    finally:
+        clear_alarms()
+
+
 def test_a_request_is_given_another_type_by_its_name(client):
     login(client)
     for _ in range(3):

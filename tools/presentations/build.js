@@ -1316,7 +1316,7 @@ function deploymentSlides(pres, providers, sectionTitle = 'Deployment') {
 
 async function rcaArchitecture(pres, sectionTitle = 'DT Analyzer RCA') {
   const slide = pres.addSlide({ masterName: 'CONTENT', sectionTitle });
-  heading(slide, 'Multiple RCA ', 'Integration', 'DT Analyzer RCA, from the CDR to the Selected Cause: where it takes its data, how it decides, when it runs and where its results go');
+  heading(slide, 'Multiple RCA ', 'Integration', 'From the CDR to the Selected Cause: where it takes its data, how it decides and where its results go');
   pxLabel(slide, 'INPUTS', 86, 232, 450);
   pxLabel(slide, 'OTHER RCA SOURCES OF THE CALL', 1076, 232, 758);
   // What it reads: the CDR through the NQ index, the rest straight into the engine.

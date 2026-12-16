@@ -166,7 +166,7 @@ def exceptions(config):
 def times_now(repository, config):
     """The response times of the last sample for each row of the settings, with its level: {row: {text, level}}."""
     latest = samples(repository, hours=1)[-1:]
-    groups = ((latest[0].get('requests') or {}).get('groups') or {}) if latest else {}
+    groups = (latest[0].get('groups') or {}) if latest else {}
     found = {}
     for row, group, metric, critical in (('p95', 'interactive', 'p95_ms', 'p95'), ('interactive', 'interactive', 'p99_ms', 'interactive_critical'),
                                          ('analytical', 'analytical', 'p99_ms', 'analytical_critical'), ('heavy', 'heavy', 'p99_ms', 'heavy_critical')):
