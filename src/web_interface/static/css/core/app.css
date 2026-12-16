@@ -6963,22 +6963,20 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .status-cache-figures dt, .status-cache-redis span { min-width: 0; color: #435360; font-weight: 400; }
 .status-cache-figures dd, .status-cache-redis b { margin: 0; color: #24323c; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .status-cache-redis { margin-top: .25rem; font-size: .76rem; }
-/* The response times minute by minute (blue p95, purple p99), with a dashed line at each goal. */
-.status-response-chart { margin: .3rem 0 .1rem; cursor: crosshair; --p95: #2f7fd0; --p99: #8a4fc7; }
+/* The response times minute by minute: a row of columns for p95 and another for p99, with a dashed line at the goal. */
+.status-response-chart { margin: .3rem 0 .1rem; cursor: crosshair; touch-action: pan-y; }
 .status-response-chart[hidden] { display: none; }
-.status-response-head { display: flex; gap: .7rem; font-size: .74rem; color: #5f6b76; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.status-response-head span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.status-response-head b::before { content: ""; display: inline-block; width: .6rem; height: 3px; margin-right: .3rem; border-radius: 2px; vertical-align: middle; background: currentColor; }
-.status-response-chart .is-p95 { color: var(--p95); stroke: var(--p95); }
-.status-response-chart .is-p99 { color: var(--p99); stroke: var(--p99); }
-.status-response-plot { position: relative; height: 5.2rem; margin: .3rem 0 .15rem; border-bottom: 1px solid #c9d2d9; }
-.status-response-plot svg { display: block; width: 100%; height: 100%; overflow: visible; touch-action: pan-y; }
-.status-response-plot path { fill: none; vector-effect: non-scaling-stroke; }
-.status-response-plot path.is-line { stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.status-response-plot path.is-goal-line { stroke-width: 1; stroke-dasharray: 5 4; opacity: .55; }
-.status-response-plot path.is-cursor { stroke: #24323c; stroke-width: 1; stroke-dasharray: 3 2; }
-.status-metric .status-response-plot small { position: absolute; left: 0; transform: translateY(-100%); font-size: .66rem; line-height: 1.25; pointer-events: none; }
-.status-metric .status-response-plot small.is-top { top: 0; right: 0; left: auto; transform: none; }
+.status-response-chart .is-goal { --level: #3f8f1f; --level-text: #3b6d11; }
+.status-response-chart .is-above-goal { --level: #e3bd00; --level-text: #806600; }
+.status-response-chart .is-warning { --level: #ee7f1a; --level-text: #b54708; }
+.status-response-chart .is-critical { --level: #c93434; --level-text: #a32d2d; }
+.status-response-head { display: flex; justify-content: space-between; gap: .7rem; font-size: .76rem; color: #435360; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.status-response-head b { color: var(--level-text, #6b7880); }
+.status-response-plot { position: relative; display: flex; align-items: flex-end; height: 2.4rem; margin: .2rem 0 .45rem; border-bottom: 1px solid #c9d2d9; }
+.status-response-plot i { flex: 1 1 0; min-width: 0; border: solid transparent; border-width: 0 1.5px; border-radius: 4px 4px 0 0; background: var(--level) padding-box; }
+.status-response-plot i.is-empty { height: 2px; background: #c9d2d9 padding-box; }
+.status-response-plot i.is-pointed { outline: 1.5px solid #24323c; outline-offset: -1px; }
+.status-response-plot s { position: absolute; right: 0; bottom: 45%; left: 0; border-top: 1px dashed #7d8a93; }
 .status-response-axis { display: flex; justify-content: space-between; font-size: .68rem; color: #6b7880; }
 /* The lists of the slowest requests and of what the caches saved: the name, then the time and the ×N in columns shared by
    every line of the list, both right-aligned as figures, one space apart (the gap of the grid is as wide as a space). */

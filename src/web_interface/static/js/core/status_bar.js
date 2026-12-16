@@ -222,46 +222,55 @@
       + `<div class="status-goal-scale">${marks.filter(([, value], index) => !index || place(value) - place(marks[index - 1][1]) > 12).map(([, value]) => `<span style="left:${place(value).toFixed(1)}%">${seconds(value)}</span>`).join('')}</div></div>`
       + `<div class="status-gauge" title="Requests answered within the goal (${Number(goal.percent)}% or more)">${gauge(goal.within_percent, 80, [[Number(goal.percent), 'goal']], goal.level, `under ${seconds(goal.goal_ms)}`)}</div></div>`;
   };
-  // The response times minute by minute: a line for each percentile, broken where a minute had no requests, and a dashed
-  // line at each goal. The pointer (or a finger) shows the figures of a minute until it leaves.
-  const drawResponses = (block, timeline) => {
-    block.hidden = !timeline.some((minute) => Number(minute.count));
+  // The response times minute by minute: a row for p95 and another for p99 with a column per minute, in the colours of the
+  // gauges. Its height says where the time stands among the limits (goal, Warning, Critical, each at its own height), so a
+  // very slow minute does not flatten the others. The pointer (or a finger) shows the figures of a minute.
+  const drawResponses = (block, timeline, goals) => {
+    block.hidden = !goals.length || !timeline.some((minute) => Number(minute.count));
     block.responseTimeline = timeline;
+    block.responseGoals = goals;
     if (block.hidden) return;
-    const series = [['p95', 'p95_ms'], ['p99', 'p99_ms']];
-    const most = Math.max(1200, ...timeline.flatMap((minute) => series.map(([, key]) => 1.08 * Number(minute[key] || 0))));
-    const x = (index) => (300 * index / Math.max(1, timeline.length - 1)).toFixed(1);
-    const y = (value) => (100 - 100 * Number(value) / most).toFixed(1);
-    const known = (index, key) => timeline[index] && timeline[index][key] !== null && timeline[index][key] !== undefined;
-    const line = (key) => timeline.map((minute, index) => !known(index, key) ? ''
-      : `${known(index - 1, key) ? 'L' : 'M'}${x(index)},${y(minute[key])}${known(index - 1, key) || known(index + 1, key) ? '' : 'h.01'}`).join('');
-    const goals = [[500, 'p95', '0.5 s'], [1000, 'p99', '1 s']];
-    const apart = 1000 / most > 0.34;
     const pointed = block.responsePointed;
-    const index = pointed === undefined ? null : Math.round(pointed * (timeline.length - 1));
+    const index = pointed === undefined ? null : Math.min(timeline.length - 1, Math.floor(pointed * timeline.length));
     const minute = index === null ? null : timeline[index];
-    const time = (at) => new Date(Number(at) * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
-    block.innerHTML = `<div class="status-response-head"><span>${minute ? `At ${time(minute.at)} · ${Number(minute.count).toLocaleString('en-GB')} requests` : 'Minute by minute'}</span>`
-      + series.map(([name, key]) => `<b class="is-${name}">${name}${minute ? ` ${known(index, key) ? duration(minute[key]) : '–'}` : ''}</b>`).join('') + '</div>'
-      + `<div class="status-response-plot"><svg viewBox="0 0 300 100" preserveAspectRatio="none" role="img" aria-label="Response times of each of the last ${timeline.length} minutes">`
-      + goals.map(([value, name]) => `<path class="is-goal-line is-${name}" d="M0,${y(value)} H300"/>`).join('')
-      + series.map(([name, key]) => `<path class="is-line is-${name}" d="${line(key)}"/>`).reverse().join('')
-      + (minute ? `<path class="is-cursor" d="M${x(index)},0 V100"/>` : '') + '</svg>'
-      // (Both goals named apart only where the scale leaves them room.)
-      + goals.filter(([value]) => apart || value === 1000).map(([value, , text]) => `<small style="top:${y(value)}%">goal ${text}</small>`).join('') + `<small class="is-top">${duration(most)}</small></div>`
-      + `<div class="status-response-axis"><span>${time(timeline[0].at)}</span><span>now</span></div>`;
+    const time = (at) => new Date(Number(at) * 1000).toLocaleTimeString('en-GB', {hour: '2-digit', minute: '2-digit'});
+    const row = (goal) => {
+      const key = `p${Number(goal.percent)}_ms`;
+      const steps = [[0, 6], [Number(goal.goal_ms), 45], [Number(goal.warning_ms), 70], [Number(goal.critical_ms), 88], [4 * Number(goal.critical_ms), 100]];
+      const height = (value) => {
+        const next = steps.findIndex(([limit]) => value < limit);
+        if (next < 0) return 100;
+        const [low, from] = steps[next - 1];
+        const [high, to] = steps[next];
+        return from + (to - from) * (value - low) / (high - low);
+      };
+      const level = (value) => (value >= goal.critical_ms ? 'critical' : value >= goal.warning_ms ? 'warning' : value >= goal.goal_ms ? 'above-goal' : 'goal');
+      const known = timeline.filter((item) => item[key] !== null && item[key] !== undefined);
+      const worst = known.reduce((most, item) => (!most || item[key] > most[key] ? item : most), null);
+      const said = minute ? (minute[key] === null || minute[key] === undefined ? 'no requests' : duration(minute[key]))
+        : worst ? `slowest ${duration(worst[key])} at ${time(worst.at)}` : '';
+      const shown = minute || worst;
+      const colour = shown && shown[key] !== null && shown[key] !== undefined ? ` class="is-${level(shown[key])}"` : '';
+      return `<div class="status-response-head"><span>p${Number(goal.percent)} per minute</span><b${colour}>${said}</b></div>`
+        + `<div class="status-response-plot" role="img" aria-label="p${Number(goal.percent)} of each of the last ${timeline.length} minutes: ${said}">`
+        + timeline.map((item, at) => (item[key] === null || item[key] === undefined ? `<i class="is-empty${at === index ? ' is-pointed' : ''}"></i>`
+          : `<i class="is-${level(item[key])}${at === index ? ' is-pointed' : ''}" style="height:${height(Number(item[key])).toFixed(1)}%"></i>`)).join('')
+        + `<s title="Goal: ${Number(goal.goal_ms) / 1000} s"></s></div>`;
+    };
+    block.innerHTML = goals.map(row).join('')
+      + `<div class="status-response-axis"><span>${time(timeline[0].at)}</span><span>${minute ? `${time(minute.at)} · ${Number(minute.count).toLocaleString('en-GB')} requests` : 'one column per minute'}</span><span>now</span></div>`;
     if (block.dataset.statusHover) return;
     block.dataset.statusHover = '1';
     const point = (event) => {
-      const box = block.querySelector('svg')?.getBoundingClientRect();
+      const box = block.querySelector('.status-response-plot')?.getBoundingClientRect();
       if (!box?.width) return;
       block.responsePointed = Math.max(0, Math.min(1, (event.clientX - box.left) / box.width));
-      drawResponses(block, block.responseTimeline);
+      drawResponses(block, block.responseTimeline, block.responseGoals);
     };
     const leave = () => {
       if (block.responsePointed === undefined) return;
       block.responsePointed = undefined;
-      drawResponses(block, block.responseTimeline);
+      drawResponses(block, block.responseTimeline, block.responseGoals);
     };
     block.addEventListener('pointerdown', point);
     block.addEventListener('pointermove', (event) => { if (event.pointerType !== 'touch' || event.buttons) point(event); });
@@ -448,7 +457,7 @@
       const goalsBlock = panel.querySelector('[data-status-goals]');
       if (goalsBlock instanceof HTMLElement) goalsBlock.innerHTML = count ? goals.map(goalRow).join('') : '';
       const responseChart = panel.querySelector('[data-status-response-chart]');
-      if (responseChart instanceof HTMLElement) drawResponses(responseChart, Array.isArray(requests.timeline) ? requests.timeline : []);
+      if (responseChart instanceof HTMLElement) drawResponses(responseChart, Array.isArray(requests.timeline) ? requests.timeline : [], goals);
       const errors = Number(requests.errors || 0);
       set('[data-status-note="requests"]', count
         ? `${count.toLocaleString('en-GB')} requests · half under ${duration(requests.p50_ms)} · ${errors ? `${errors} errors` : 'no errors'}`
