@@ -6958,7 +6958,7 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .status-cache-summary { display: flex; align-items: center; gap: .9rem; }
 .status-cache-summary > .status-gauge { flex: 0 0 5.6rem; }
 .status-cache-summary > div:last-child { display: grid; flex: 1 1 auto; gap: .35rem; min-width: 0; }
-/* The response times minute by minute (blue 95% of the requests, purple 99%), with a dashed line at each goal. */
+/* The response times minute by minute (blue p95, purple p99), with a dashed line at each goal. */
 .status-response-chart { margin: .3rem 0 .1rem; cursor: crosshair; --p95: #2f7fd0; --p99: #8a4fc7; }
 .status-response-chart[hidden] { display: none; }
 .status-response-head { display: flex; gap: .7rem; font-size: .74rem; color: #5f6b76; font-variant-numeric: tabular-nums; white-space: nowrap; }

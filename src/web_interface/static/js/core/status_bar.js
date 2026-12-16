@@ -216,8 +216,8 @@
     const most = Number(goal.critical_ms) * 1.2;
     const place = (value) => Math.min(100, 100 * Number(value) / most);
     const marks = [['goal', goal.goal_ms], ['warning', goal.warning_ms], ['critical', goal.critical_ms]];
-    const limits = `Goal under ${seconds(goal.goal_ms)} · Warning from ${seconds(goal.warning_ms)} · Critical from ${seconds(goal.critical_ms)}`;
-    return `<div class="status-goal"><div title="${limits}"><div class="status-goal-head"><span>${Number(goal.percent)}% of requests</span><b class="is-${goal.level}">${duration(goal.value_ms)}</b></div>`
+    const limits = `p${Number(goal.percent)}: the time within which ${Number(goal.percent)} of every 100 requests were answered. Goal under ${seconds(goal.goal_ms)} · Warning from ${seconds(goal.warning_ms)} · Critical from ${seconds(goal.critical_ms)}`;
+    return `<div class="status-goal"><div title="${limits}"><div class="status-goal-head"><span>p${Number(goal.percent)}</span><b class="is-${goal.level}">${duration(goal.value_ms)}</b></div>`
       + `<div class="status-goal-bar"><i class="is-${goal.level}" style="width:${place(goal.value_ms).toFixed(1)}%"></i>${marks.map(([name, value]) => `<s class="is-${name}" style="left:${place(value).toFixed(1)}%"></s>`).join('')}</div>`
       + `<div class="status-goal-scale">${marks.filter(([, value], index) => !index || place(value) - place(marks[index - 1][1]) > 12).map(([, value]) => `<span style="left:${place(value).toFixed(1)}%">${seconds(value)}</span>`).join('')}</div></div>`
       + `<div class="status-gauge" title="Requests answered within the goal (${Number(goal.percent)}% or more)">${gauge(goal.within_percent, 80, [[Number(goal.percent), 'goal']], goal.level, `under ${seconds(goal.goal_ms)}`)}</div></div>`;
@@ -236,13 +236,13 @@
     const line = (key) => timeline.map((minute, index) => !known(index, key) ? ''
       : `${known(index - 1, key) ? 'L' : 'M'}${x(index)},${y(minute[key])}${known(index - 1, key) || known(index + 1, key) ? '' : 'h.01'}`).join('');
     const goals = [[500, 'p95', '0.5 s'], [1000, 'p99', '1 s']];
-    const apart = 1000 / most > 0.24;
+    const apart = 1000 / most > 0.34;
     const pointed = block.responsePointed;
     const index = pointed === undefined ? null : Math.round(pointed * (timeline.length - 1));
     const minute = index === null ? null : timeline[index];
     const time = (at) => new Date(Number(at) * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
     block.innerHTML = `<div class="status-response-head"><span>${minute ? `At ${time(minute.at)} · ${Number(minute.count).toLocaleString('en-GB')} requests` : 'Minute by minute'}</span>`
-      + series.map(([name, key]) => `<b class="is-${name}">${name.slice(1)}%${minute ? ` ${known(index, key) ? duration(minute[key]) : '–'}` : ''}</b>`).join('') + '</div>'
+      + series.map(([name, key]) => `<b class="is-${name}">${name}${minute ? ` ${known(index, key) ? duration(minute[key]) : '–'}` : ''}</b>`).join('') + '</div>'
       + `<div class="status-response-plot"><svg viewBox="0 0 300 100" preserveAspectRatio="none" role="img" aria-label="Response times of each of the last ${timeline.length} minutes">`
       + goals.map(([value, name]) => `<path class="is-goal-line is-${name}" d="M0,${y(value)} H300"/>`).join('')
       + series.map(([name, key]) => `<path class="is-line is-${name}" d="${line(key)}"/>`).reverse().join('')

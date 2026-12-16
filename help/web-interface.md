@@ -189,11 +189,11 @@ Select the bar to open its panel (a sheet from the bottom on phones, which keeps
   - **Memory:** on the production Docker host the breakdown counts anonymous and shared memory across the web and worker containers and each service. Other includes system usage.
   - **Disk:** uses the same available space calculation as Backups. DT Analyzer includes data and backups. Service volumes are measured separately every ten minutes. Other includes reserved space and files outside these folders.
   - **Response times:** how long the server took to answer the pages in the last 15 minutes, of every process of the server when Redis is there:
-    - **Two goals:** 95% of the requests under 0.5 s and 99% under 1 s, each with two figures.
-      - **Bar:** the time within which that share of the requests was answered, with marks at the goal and at the Warning and Critical limits.
+    - **Two goals:** p95 under 0.5 s and p99 under 1 s (the time within which 95 and 99 of every 100 requests were answered), each with two figures.
+      - **Bar:** that time, with marks at the goal and at the Warning and Critical limits.
       - **Gauge:** the share of the requests answered within the goal (its scale starts at 80%), with a mark at the 95% or 99% wanted.
     - **Colours:** green within the goal, yellow above it, orange from Warning and red from Critical: the limits of *Interactive p95* and *Interactive p99* in Super Admin › [Alarms](super-admin.md#alarms). The word beside the title is the worst of both. These figures cover every request of 15 minutes, and the alarms only the interactive ones of 5, so they can differ.
-    - **Minute by minute:** a chart with the time of each of those 15 minutes, blue for 95% of the requests and purple for 99%, and a dashed line at each goal. The line breaks at a minute without requests. The pointer over it (on phones, a tap or a finger sliding along it) shows the time, the requests and both figures of a minute.
+    - **Minute by minute:** a chart with the time of each of those 15 minutes, blue for p95 and purple for p99, and a dashed line at each goal. The line breaks at a minute without requests. The pointer over it (on phones, a tap or a finger sliding along it) shows the time, the requests and both figures of a minute.
     - **Requests:** how many, the time half of them took at most and the errors.
     - **Slowest, on average:** what the users waited for longest, named by the short name of its module and what it does (*NQ Calls: opening a call*), with its average time and how many times it was asked for (*×8*); its address shows over the name.
   - **Cache:** how many answers of the last 15 minutes came from a cache instead of being worked out again (a gauge: green from 80%, orange from 50%, red below):
