@@ -85,7 +85,7 @@ docker compose --env-file docker/.env -f docker/docker-compose.yml --profile "*"
 Each customer can have its own server (a *node*) behind one *DT Analyzer Portal Server* (the portal) with the accounts of all of them (see [Servers of the customers](super-admin.md#servers-of-the-customers)):
 
 1. Deploy DT Analyzer on the new server as on any other.
-2. Add it in **Super Admin → Customers / Workspaces** of the portal, and write the settings it gives in the `.env` of the new server: `DTA_PORTAL_URL`, `DTA_NODE_CLIENT_ID` and `DTA_NODE_SECRET`. Start it.
+2. Add it in **Super Admin → Customer Servers** of the portal, and write the settings it gives in the `.env` of the new server: `DTA_PORTAL_URL`, `DTA_NODE_CLIENT_ID` and `DTA_NODE_SECRET`. Start it.
 3. Its own accounts stop working: its users sign in through the portal.
 
 - **Network:** the node calls the portal, never the other way round, so it only needs to reach the address of the portal. The browsers of its users reach both.

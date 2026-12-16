@@ -158,7 +158,7 @@ def install(core: Any) -> None:
             {'workspace': workspace['name'], 'node': workspace['node_name'], 'status': workspace['status']}))
         return RedirectResponse(f"{workspace['node_url']}/node/open?{urlencode({'workspace': uid})}", status_code=303)
 
-    # --- the portal: Super Admin → Customers / Workspaces -----------------------------------------------------------------------------------
+    # --- the portal: Super Admin → Customer Servers -----------------------------------------------------------------------------------
     @app.get('/api/super-admin/nodes')
     def nodes_list(user: Any = Depends(core.super_admin_user)) -> dict[str, Any]:
         return {'node': agent.status() if agent.is_node() else None,
