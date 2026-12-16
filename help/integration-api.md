@@ -1,4 +1,4 @@
-# Integration with Active Testing Suite
+# Integration with Ericsson Active Test Suite
 
 DT Analyzer is the common platform of the active testing tools: it signs them in and hands them the work.
 - **Tools:** GenBox, ETNA, ATAS, SPECTRE and AURA.

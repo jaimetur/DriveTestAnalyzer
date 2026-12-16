@@ -258,7 +258,7 @@ The **Integration API** panel, for super-admins only, has two parts:
   - **Sign-out Notification Address:** optional: where the tool is told that a user signed out of DT Analyzer, was deactivated or deleted, or lost the tool, to close that user's session at once (else it ends within the hour).
 - **Secrets:** shown once, after **Register Client** or **New Secret**, each with **Copy**: the client secret (DT Analyzer keeps only its hash; a new one stops the old one at once) and the webhook secret, which checks the signature of its webhooks. Enter them in the configuration of the tool.
 - **Deactivate** / **Activate:** a deactivated client and its tokens stop at once.
-- **Contract:** buttons at the top of the panel open the **Interactive API Reference (Swagger UI)**, where every call can be tried with **Authorize**, the **API Reference (ReDoc)** and `openapi.json`, to hand to the owners of the tools. What each tool exposes is in [Integration with Active Testing Suite](integration-api.md#what-each-tool-exposes).
+- **Contract:** buttons at the top of the panel open the **Interactive API Reference (Swagger UI)**, where every call can be tried with **Authorize**, the **API Reference (ReDoc)** and `openapi.json`, to hand to the owners of the tools. What each tool exposes is in [Integration with Ericsson Active Test Suite](integration-api.md#what-each-tool-exposes).
 
 App Events records every client registered, deactivated, activated or given a new secret (`integration_client_registered`, `integration_client_deactivate`, `integration_client_activate`, `integration_client_rotate`), never with the secret.
 

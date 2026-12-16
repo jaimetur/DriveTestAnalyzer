@@ -1487,7 +1487,7 @@ async function roadmap(pres, files, masterName = 'CONTENT') {
     + 'RadioLogs RCA that finds root causes in them; the Smart Orchestrator logs, the radio of every second of the tests, and '
     + 'the Core Logs of TMA, its PCG reports and mobility and session events; automatic emails (reports, tickets and alarms); '
     + 'health monitoring of the server and its alarms, checked every minute; the architecture for many users at once, with '
-    + 'the workspaces migrated to PostgreSQL and the Redis cache shared by every process; and the platform of the Active Testing suite, its sign-in and hand-off hub. Next: the ETNA KPIs '
+    + 'the workspaces migrated to PostgreSQL and the Redis cache shared by every process; and the platform of the Ericsson Active Test Suite, its sign-in and hand-off hub. Next: the ETNA KPIs '
     + 'of the core network of each test, the new E2E Analysis module (radio, core and transport of the tests), the integration of GenVox and the GenVox RCA, its GenAI Root Cause Analysis, the E2E RCA across radio, core and transport, '
     + 'and Umlaut CDRs. Later: P3 and RootMetrics CDRs, the deployment for Vodafone Germany, the Active Tests community and '
     + 'its KPI and Scoring reports, the integration of every tool of the Active Testing Tools suite, and TEMS logs with their '
@@ -1612,7 +1612,7 @@ async function oneSlider(pres, files, masterName = 'SINGLE', sectionTitle = 'Dri
     + `roles, isolated workspaces, automated backups, a Ticket Center, a ${STATS.chapters}-chapter Help and ${STATS.tests} `
     + 'automated tests. Roadmap: today, besides the modules, the Radio Logs and the RadioLogs RCA, the Smart Orchestrator and Core '
     + 'Logs, automatic emails, health monitoring and alarms, the architecture for many users at once and the platform of the '
-    + 'Active Testing suite; next the E2E Analysis module, ETNA KPIs, GenVox and its RCA, the E2E RCA and Umlaut CDRs; later P3 and RootMetrics CDRs, '
+    + 'Ericsson Active Test Suite; next the E2E Analysis module, ETNA KPIs, GenVox and its RCA, the E2E RCA and Umlaut CDRs; later P3 and RootMetrics CDRs, '
     + 'the Vodafone Germany deployment, the Active Tests community, the whole Active Testing Tools suite and TEMS logs.');
 }
 

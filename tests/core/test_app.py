@@ -10267,12 +10267,12 @@ def test_help_lists_the_compatibility_reports_below_benchmarking_providers(clien
 
 def test_help_shows_the_architecture_and_active_testing_pages_in_reference(client) -> None:
     # The architecture proposal and the integration of the active testing tools are pages of their own in Reference:
-    # below Project Structure and below the chapter of the Integration API, renamed Integration with Active Testing Suite.
+    # below Project Structure and below the chapter of the Integration API, renamed Integration with Ericsson Active Test Suite.
     documents = {item['relative_path']: item for item in client.get('/api/documents/help-index').json()['documents']}
     assert documents['project-structure.md']['group'] == documents['integration-api.md']['group'] == 'Reference'
     assert documents['project-structure.md']['children'] == [
         {'label': 'High-Concurrency Architecture', 'url': '/documents/reports/high-concurrency-architecture'}]
-    assert documents['integration-api.md']['label'] == 'Integration with Active Testing Suite'
+    assert documents['integration-api.md']['label'] == 'Integration with Ericsson Active Test Suite'
     assert documents['integration-api.md']['children'][0] == {
         'label': 'Active Testing Tools Integration', 'url': '/documents/reports/active-testing-integration'}
     assert [child['label'] for child in documents['integration-api.md']['children'][1:3]] == [
@@ -10297,9 +10297,9 @@ def test_help_shows_the_architecture_and_active_testing_pages_in_reference(clien
     assert 'href="/documents/reports/active-testing-integration" target="_top"' in architecture
     assert 'href="/api/v1/integration/docs" target="_blank" rel="noopener"' in architecture
     integration = client.get('/static/reports/active-testing-integration/index.html').text
-    assert ('<a href="/documents/view/help/integration-api.md" target="_top">Integration with Active Testing Suite</a>'
+    assert ('<a href="/documents/view/help/integration-api.md" target="_top">Integration with Ericsson Active Test Suite</a>'
             in integration)
-    assert (root / 'help/integration-api.md').read_text(encoding='utf-8').startswith('# Integration with Active Testing Suite\n')
+    assert (root / 'help/integration-api.md').read_text(encoding='utf-8').startswith('# Integration with Ericsson Active Test Suite\n')
     assert '[Active Testing Tools Integration](/documents/reports/active-testing-integration)' in (
         root / 'help/integration-api.md').read_text(encoding='utf-8')
     assert '[High-Concurrency Architecture](/documents/reports/high-concurrency-architecture)' in (

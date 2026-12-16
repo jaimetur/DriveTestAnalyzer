@@ -609,7 +609,7 @@ HELP_DOCUMENT_LABELS = {
     'workspace-config.md': 'Workspace Config',
     'app-logs.md': 'App Logs',
     'benchmarking-providers.md': 'Benchmarking Providers',
-    'integration-api.md': 'Integration with Active Testing Suite',
+    'integration-api.md': 'Integration with Ericsson Active Test Suite',
 }
 # Reports kept as pages of their own (static/reports), in their own design, listed in Help Navigation below their chapter.
 HELP_REPORTS = {

@@ -51,7 +51,7 @@ roadmap
 - PPT Designer, whose charts are built as in Tableau, and slide comments written by rules or by GenAI (Kiro or Claude).
 - The Radio Logs (Layer3 Logs): the parsed drive test logs of each campaign, whose layers and signalling the maps of the Non-Qualified Calls and NQ Maps draw and the DT Analyzer RCA reads, and the RadioLogs RCA, which finds root causes in them.
 - The Smart Orchestrator logs (the radio of every second of the capacity tests) and the Core Logs of TMA (PCG reports, mobility and session events), matched with the CDR tests and shown in the E2E Analysis module (see [E2E Analysis](e2e-analysis.md)).
-- The platform of the Active Testing suite: DT Analyzer as the sign-in and hand-off hub of the active testing tools (see [Integration with Active Testing Suite](integration-api.md)).
+- The platform of the Ericsson Active Test Suite: DT Analyzer as the sign-in and hand-off hub of the active testing tools (see [Integration with Ericsson Active Test Suite](integration-api.md)).
 - The AI Assistant: questions on the workspace asked in natural language and answered with the calculations of the tool by the AI engines of the tool (Kiro CLI or Claude), with the names of operators, vendors, areas and campaigns sent as codes (see [AI Assistant](assistant.md)).
 
 ## Planned product work
