@@ -34,6 +34,14 @@ class RequestPayload(BaseModel):
     sign_ins: int | None = None
 
 
+class DiscardPayload(BaseModel):
+    never_again: bool = False
+
+
+class AskAgainPayload(BaseModel):
+    username: str
+
+
 class HandledPayload(BaseModel):
     handled: bool = True
 
@@ -46,10 +54,10 @@ def install(core: Any) -> None:
 
     def asked_users() -> dict[str, dict[str, Any]]:
         """The users who can be asked, by lower-case username: the active ones with DT Analyzer who have used
-        it since they have their account, without the shared accounts."""
-        unused = feedback.not_used_yet(core.repository)
+        it since they have their account, without the shared accounts nor who discarded every question."""
+        left_out = feedback.SHARED_ACCOUNTS | feedback.not_used_yet(core.repository) | set(feedback.never_asked(core.repository))
         return {str(row['username']).casefold(): row for row in core.repository.list_users()
-                if row['active'] and str(row['username']).casefold() not in feedback.SHARED_ACCOUNTS | unused and row['last_login_at']
+                if row['active'] and str(row['username']).casefold() not in left_out and row['last_login_at']
                 and tool_access.DT_ANALYZER in tool_access.checked_tools(core.repository, str(row['username']), str(row['role']))}
 
     # -- every user ---------------------------------------------------------------------------------------------------------
@@ -72,6 +80,12 @@ def install(core: Any) -> None:
         until = feedback.later(core.repository, user.username)
         log(user.username, 'feedback_left_for_later', {'until': until})
         return JSONResponse({'until': until})
+
+    @app.post('/api/feedback/discard')
+    def feedback_discard(payload: DiscardPayload, user=Depends(core.current_user)) -> JSONResponse:
+        request_id = feedback.discard(core.repository, user.username, payload.never_again, core.__version__)
+        log(user.username, 'feedback_turned_off' if payload.never_again else 'feedback_discarded', {'request': request_id})
+        return JSONResponse({'ok': True})
 
     @app.post('/api/feedback')
     def feedback_send(payload: FeedbackPayload, user=Depends(core.current_user)) -> JSONResponse:
@@ -102,7 +116,9 @@ def install(core: Any) -> None:
                              for item in feedback.requests(core.repository)], 'waiting': len(waiting), 'later': sum(1 for item in waiting.values() if item['later']),
                 'users': sorted(({'username': str(row['username']), 'name': names.get(name, str(row['username'])),
                                    **use.get(name, {'days': -1, 'sign_ins': 0})} for name, row in users.items()),
-                                key=lambda item: item['name'].casefold()), 'groups': groups}
+                                key=lambda item: item['name'].casefold()), 'groups': groups,
+                'never_asked': [{'username': name, 'name': names.get(name, name), 'since': since}
+                                for name, since in sorted(feedback.never_asked(core.repository).items())]}
 
     @app.get('/api/super-admin/feedback')
     def feedback_overview(user=Depends(core.super_admin_user)) -> JSONResponse:
@@ -146,6 +162,15 @@ def install(core: Any) -> None:
             raise HTTPException(400, str(exc)) from exc
         log(user.username, 'feedback_requested', {'request': asked['id'], 'audience': audience, 'users': asked['users']})
         return JSONResponse({**overview(), 'asked': len(asked['users'])})
+
+    @app.post('/api/super-admin/feedback/ask-again')
+    def feedback_ask_again(payload: AskAgainPayload, user=Depends(core.super_admin_user)) -> JSONResponse:
+        try:
+            feedback.ask_again(core.repository, payload.username)
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        log(user.username, 'feedback_turned_on_again', {'username': payload.username})
+        return JSONResponse(overview())
 
     @app.post('/api/super-admin/feedback/{feedback_id}/handled')
     def feedback_handled(feedback_id: int, payload: HandledPayload, user=Depends(core.super_admin_user)) -> JSONResponse:

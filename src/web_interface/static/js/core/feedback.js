@@ -78,8 +78,46 @@
     const send = el('button', 'feedback-send', 'Send feedback');
     send.type = 'submit';
     actions.append(later, send);
-    body.append(comment, problem, actions, el('p', 'feedback-note', `Sent with your name, date and version v${asked.version}, so we can come back to you.`));
-    form.append(head, body);
+    const discard = el('button', 'feedback-discard', 'Discard feedback');
+    discard.type = 'button';
+    body.append(comment, problem, actions, el('p', 'feedback-note', `Sent with your name, date and version v${asked.version}, so we can come back to you.`), discard);
+    // Before discarding it: why it matters, and whether only this one or every one.
+    const doubt = el('div', 'feedback-body feedback-doubt');
+    doubt.hidden = true;
+    doubt.append(el('h3', '', 'Are you sure?'),
+      el('p', '', 'Your feedback is what tells us which part of the tool to improve next: what is slow, what is missing and what is hard to use. It takes one minute, and you can answer only what you want.'),
+      el('p', '', 'If you still want to discard it, choose how:'));
+    const option = (title, hint, neverAgain) => {
+      const button = el('button', 'feedback-doubt-option');
+      button.type = 'button';
+      button.append(el('b', '', title), el('small', '', hint));
+      button.addEventListener('click', async () => {
+        try {
+          await call('/discard', {never_again: neverAgain});
+          close();
+        } catch (error) {
+          doubtProblem.textContent = error.message;
+          doubtProblem.hidden = false;
+        }
+      });
+      return button;
+    };
+    const doubtProblem = el('p', 'alert');
+    doubtProblem.setAttribute('role', 'alert');
+    doubtProblem.hidden = true;
+    const back = el('button', 'feedback-send', 'Go back and answer');
+    back.type = 'button';
+    const show = (doubting) => {
+      body.hidden = doubting;
+      doubt.hidden = !doubting;
+      dialog.scrollTop = 0;
+      (doubting ? back : discard).focus();
+    };
+    discard.addEventListener('click', () => show(true));
+    back.addEventListener('click', () => show(false));
+    doubt.append(back, option('Discard only this one', 'You are asked again when it is time for the next one.', false),
+      option('Discard all and do not ask me again', 'You are never asked again, unless a super-admin turns it on for you.', true), doubtProblem);
+    form.append(head, body, doubt);
     dialog.append(form);
     const close = () => { dialog.close(); dialog.remove(); };
     const leave = () => { call('/later', {}).catch(() => {}); close(); };

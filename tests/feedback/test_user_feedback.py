@@ -193,3 +193,32 @@ def test_the_sign_ins_of_the_app_events_are_counted_once(client):
         with core.repository.global_connection() as conn:
             row = conn.execute("SELECT used_from, total_sign_ins FROM user_feedback_turns WHERE username = 'euser01'").fetchone()
         assert row['used_from'] and row['total_sign_ins'] == 2
+
+
+def test_discarding_one_question_starts_the_counts_again_and_discarding_all_ends_them(client):
+    repository = core.repository
+    feedback.save_settings(repository, enabled=True, days=30, sign_ins=60, moment=START)
+    feedback.due(repository, 'EUSER01', START)
+    feedback.request(repository, ['EUSER01'], 'super', '1 user', after(1))
+    feedback.discard(repository, 'EUSER01', False, '0.12.11', after(2))
+    assert feedback.due(repository, 'EUSER01', after(6)) == '' and feedback.due(repository, 'EUSER01', after(32)) == 'automatic'
+    assert [(item['answered'], item['discarded']) for item in feedback.requests(repository)] == [(0, 1)]
+    feedback.discard(repository, 'EUSER01', True, '0.12.11', after(32))
+    feedback.request(repository, ['EUSER01'], 'super', '1 user', after(33))
+    assert feedback.due(repository, 'EUSER01', after(90)) == ''
+    feedback.rename_user(repository, 'EUSER01', 'EUSER09')
+    assert set(feedback.never_asked(repository)) == {'euser09'}
+
+
+def test_who_discards_all_is_left_out_of_the_requests_until_a_super_admin_asks_it_again(client):
+    core.repository.create_user('EUSER01', 'secret123', 'user-viewer', first_name='User', last_name='A')
+    login(client, 'EUSER01', 'secret123')
+    assert client.post('/api/feedback/discard', json={'never_again': True}).status_code == 200
+    assert client.post('/api/super-admin/feedback/ask-again', json={'username': 'EUSER01'}).status_code == 403
+    login(client, 'super', 'super123')
+    asked = client.post('/api/super-admin/feedback/requests', json={'audience': 'all'}).json()
+    assert [(item['username'], item['name']) for item in asked['never_asked']] == [('euser01', 'User A')]
+    assert [item['username'] for item in asked['users']] == ['super'] and asked['asked'] == 1
+    again = client.post('/api/super-admin/feedback/ask-again', json={'username': 'euser01'})
+    assert again.status_code == 200 and again.json()['never_asked'] == [] and len(again.json()['users']) == 2
+    assert client.post('/api/super-admin/feedback/ask-again', json={'username': 'euser01'}).status_code == 404

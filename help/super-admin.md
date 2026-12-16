@@ -295,9 +295,9 @@ The **User Feedback** panel, for super-admins only, below **Integration API**, a
 - **When the users are asked:**
   - **Enabled:** each user is asked every 30 days or 60 sign-ins, whichever comes first (both can be changed, and are saved at once). Turning it on starts the count of everybody: nobody is asked at that moment. It starts disabled.
   - **Request Feedback Now…:** asks the users with at least some days of use or sign-ins since their first sign-in (chosen by default), all users, the members of some Workspace Groups or chosen users (**Select all** marks every one), the next time they open a page, also with the automatic question disabled. The days and sign-ins of the dialog start as those of the automatic question and are for that request only. Receiving it starts the days and sign-ins of each user again.
-  - **Both counts start again** when a user sends its feedback. **Remind me later** asks again after 3 days.
+  - **Both counts start again** when a user sends its feedback. **Remind me later** asks again after 3 days. Discarding only one question starts both counts again.
   - **New accounts** start both counts from zero when they are activated for the first time, and a request does not reach them until they have signed in. An account deactivated and activated again keeps its counts.
-  - **Never asked:** inactive accounts, the shared `demo` account and the users without DT Analyzer (see [Access per tool](#access-per-tool)).
+  - **Never asked:** inactive accounts, the shared `demo` account, who discarded every question and the users without DT Analyzer (see [Access per tool](#access-per-tool)).
 - **Figures** (of the last 30 or 90 days, a year, or all):
   - **Overall, Answers, To improve and Waiting for an answer:** the average of every score, how many users answered, the area with the lowest score and the users of a request who have not answered yet.
   - **Score by area:** the average of each area, the lowest first, with its change between the last two versions with feedback.
@@ -306,9 +306,10 @@ The **User Feedback** panel, for super-admins only, below **Integration API**, a
 - **Feedback received:** each answer with its user, workspace, date, version, whether it was requested or automatic, its scores and texts.
   - **Open A Ticket:** opens an *Improvement* ticket in the [Ticket Center](ticket-center.md) with the answer, and marks it as handled.
   - **Mark As Handled:** for what needs no ticket; **Only those not handled yet** hides the rest.
-- **Requests sent:** the last requests, with how many of the users asked have answered.
+- **Requests sent:** the last requests, with how many of the users asked have answered or discarded it.
+- **Do not want to be asked:** the users who chose to discard every question, requests by hand too. **Ask Again** turns it on for one of them, its days and sign-ins from zero.
 
-App Events records each answer, reminder, request, change of the settings and handled answer (`feedback_sent`, `feedback_left_for_later`, `feedback_requested`, `feedback_settings_changed`, `feedback_handled`, `feedback_reopened`). The answers are in the **User Feedback**, **User Feedback Turns** and **User Feedback Requests** tables (see [Database Viewer](#database-viewer)) and in the backups of the application database. They are the opinion about this server, so they are not exported nor transferred.
+App Events records each answer, reminder, request, change of the settings and handled answer (`feedback_sent`, `feedback_left_for_later`, `feedback_requested`, `feedback_settings_changed`, `feedback_handled`, `feedback_reopened`, `feedback_discarded`, `feedback_turned_off`, `feedback_turned_on_again`). The answers are in the **User Feedback**, **User Feedback Turns**, **User Feedback Requests** and **User Feedback Discards** tables (see [Database Viewer](#database-viewer)) and in the backups of the application database. They are the opinion about this server, so they are not exported nor transferred.
 
 ## Alarms
 

@@ -29,6 +29,7 @@
         <label class="feedback-only"><input type="checkbox" data-no-persist data-feedback-open> Only those not handled yet</label>
         <div data-feedback-answers></div></section>
       <section class="feedback-card" data-feedback-requests-card hidden><h3>Requests sent</h3><ul class="feedback-requests" data-feedback-requests></ul></section>
+      <section class="feedback-card" data-feedback-never-card hidden><h3>Do not want to be asked</h3><ul class="feedback-requests feedback-never" data-feedback-never></ul></section>
     </div>
   </details>
   <script src="{{ static_path('js/core/feedback_panel.js') }}?v={{ asset_version('js/core/feedback_panel.js') }}" defer></script>

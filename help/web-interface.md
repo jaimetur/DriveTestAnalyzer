@@ -173,6 +173,7 @@ From time to time, or when a super-admin asks for it, a short dialog asks how DT
 - **What would you improve?** appears under an area scored 1 or 2.
 - **Anything else?** is a free comment, optional.
 - **Send feedback** sends it with your name, the date and the version, so the team can come back to you. **Remind me later** (or Escape) asks again after 3 days.
+- **Discard feedback**, the small link under them, asks whether to discard only this one (you are asked again when it is time for the next one) or all (you are never asked again, unless a super-admin turns it on for you).
 
 Super-admins see the answers in [User Feedback](super-admin.md#user-feedback).
 

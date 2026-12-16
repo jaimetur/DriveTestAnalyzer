@@ -166,9 +166,22 @@
       row.append(foot);
       return row;
     }) : [empty()]));
+    drawNeverAsked();
     find('requests-card').hidden = !state.requests.length;
     find('requests').replaceChildren(...state.requests.map((item) => el('li', '',
-      `${date(item.created_at)} · ${item.audience} · ${item.answered} of ${item.asked} answered · by ${item.created_by}`)));
+      `${date(item.created_at)} · ${item.audience} · ${item.answered} of ${item.asked} answered${item.discarded ? `, ${item.discarded} discarded` : ''} · by ${item.created_by}`)));
+  };
+
+  const drawNeverAsked = () => {
+    find('never-card').hidden = !state.never_asked.length;
+    find('never').replaceChildren(...state.never_asked.map((user) => {
+      const row = el('li', '', `${user.name} · since ${date(user.since)} `);
+      const again = el('button', '', 'Ask Again');
+      again.type = 'button';
+      again.addEventListener('click', () => act(() => call('POST', '/ask-again', {username: user.username}), () => `${user.name} is asked again, with its days and sign-ins from zero.`));
+      row.append(again);
+      return row;
+    }));
   };
 
   const save = () => act(() => call('PUT', '/settings', {enabled: find('enabled').checked, days: Number(find('days').value), sign_ins: Number(find('sign-ins').value)}),

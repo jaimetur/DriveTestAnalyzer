@@ -2,7 +2,9 @@
 
 **When a user is asked:** every so many days or sign-ins (``settings``), whichever comes first, or when a super-admin asks
 for it (``request``), whatever the automatic settings say. Sending the feedback, or being shown a request of a super-admin,
-starts both counts again; *Remind me later* leaves the question for some days later. A new account starts from zero
+starts both counts again; *Remind me later* leaves the question for some days later, and it can be
+discarded: only this one, which starts both counts again, or every one, so the user is never asked again (until a super-admin
+asks it again, ``ask_again``). A new account starts from zero
 when it is activated for the first time, and no request reaches it until it has signed in; one activated again keeps its counts.
 
 Each answer keeps the user, the date, the version of the tool, the workspace open and whether it was asked automatically
@@ -69,9 +71,17 @@ CREATE TABLE IF NOT EXISTS user_feedback_requests (
     audience TEXT NOT NULL DEFAULT '',
     users_json TEXT NOT NULL DEFAULT '[]'
 );
+CREATE TABLE IF NOT EXISTS user_feedback_discards (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    app_version TEXT NOT NULL DEFAULT '',
+    request_id INTEGER NOT NULL DEFAULT 0,
+    never_again INTEGER NOT NULL DEFAULT 0
+);
 """
 TABLE_TITLES = {'user_feedback': 'User Feedback', 'user_feedback_turns': 'User Feedback Turns',
-                'user_feedback_requests': 'User Feedback Requests'}
+                'user_feedback_requests': 'User Feedback Requests', 'user_feedback_discards': 'User Feedback Discards'}
 
 
 def _now(moment: datetime | None = None) -> str:
@@ -125,6 +135,7 @@ def start_from_zero(repository: Any, username: str, moment: datetime | None = No
         conn.execute("UPDATE user_feedback_turns SET since = ?, sign_ins = 0, later_until = '', request_id = 0, asked_at = '', not_used_yet = 1, "
                      "used_from = '', total_sign_ins = 0 "
                      'WHERE username = ?', (_now(moment), username.casefold()))
+        conn.execute('UPDATE user_feedback_discards SET never_again = 0 WHERE username = ?', (username.casefold(),))
 
 
 def activated(repository: Any, username: str, moment: datetime | None = None) -> None:
@@ -178,6 +189,10 @@ def experienced(repository: Any, days: int, sign_ins: int, moment: datetime | No
     return {name for name, use in use_of_users(repository, moment).items() if use['days'] >= days or use['sign_ins'] >= sign_ins}
 
 
+def _never_again(conn: Any, username: str) -> bool:
+    return conn.execute('SELECT 1 FROM user_feedback_discards WHERE username = ? AND never_again = 1', (username.casefold(),)).fetchone() is not None
+
+
 def due(repository: Any, username: str, moment: datetime | None = None) -> str:
     """Whether a user is asked now: ``requested`` by a super-admin, ``automatic``, or '' for not yet."""
     now = moment or datetime.now(timezone.utc)
@@ -185,6 +200,8 @@ def due(repository: Any, username: str, moment: datetime | None = None) -> str:
     with repository.global_connection() as conn:
         _ensure(conn)
         turn = _turn(conn, username, now)
+        if _never_again(conn, username):
+            return ''
     if turn['later_until'] and turn['later_until'] > _now(now):
         return ''
     if int(turn['request_id'] or 0):
@@ -213,6 +230,39 @@ def later(repository: Any, username: str, moment: datetime | None = None) -> str
         _turn(conn, username, moment)
         conn.execute('UPDATE user_feedback_turns SET later_until = ? WHERE username = ?', (until, username.casefold()))
     return until
+
+
+def discard(repository: Any, username: str, never_again: bool, app_version: str, moment: datetime | None = None) -> int:
+    """Leave the question without an answer: only this one, which starts both counts again, or every one from now on. The
+    request of a super-admin it was, 0 for the automatic one."""
+    now = _now(moment)
+    with repository.global_connection() as conn:
+        _ensure(conn)
+        request_id = int(_turn(conn, username, moment)['request_id'] or 0)
+        conn.execute('INSERT INTO user_feedback_discards (username, created_at, app_version, request_id, never_again) VALUES (?, ?, ?, ?, ?)',
+                     (username.casefold(), now, app_version, request_id, int(never_again)))
+        conn.execute("UPDATE user_feedback_turns SET since = ?, sign_ins = 0, later_until = '', request_id = 0, asked_at = '' WHERE username = ?",
+                     (now, username.casefold()))
+    return request_id
+
+
+def never_asked(repository: Any) -> dict[str, str]:
+    """The users who discarded every question, with when, by lower-case username."""
+    with repository.global_connection() as conn:
+        _ensure(conn)
+        return {str(row[0]): str(row[1]) for row in conn.execute(
+            'SELECT username, MAX(created_at) FROM user_feedback_discards WHERE never_again = 1 GROUP BY username').fetchall()}
+
+
+def ask_again(repository: Any, username: str, moment: datetime | None = None) -> None:
+    """Ask a user who discarded every question again, its counts from now."""
+    with repository.global_connection() as conn:
+        _ensure(conn)
+        if not _never_again(conn, username):
+            raise LookupError('This user has not discarded the feedback.')
+        conn.execute('UPDATE user_feedback_discards SET never_again = 0 WHERE username = ?', (username.casefold(),))
+        _turn(conn, username, moment)
+        conn.execute('UPDATE user_feedback_turns SET since = ?, sign_ins = 0 WHERE username = ?', (_now(moment), username.casefold()))
 
 
 def _text(value: Any) -> str:
@@ -309,19 +359,23 @@ def waiting(repository: Any) -> dict[str, dict[str, Any]]:
 
 
 def requests(repository: Any, limit: int = 20) -> list[dict[str, Any]]:
-    """The last requests, with how many users each asked and how many answered it."""
+    """The last requests, with how many users each asked and how many answered or discarded it."""
     with repository.global_connection() as conn:
         _ensure(conn)
         rows = conn.execute('SELECT * FROM user_feedback_requests ORDER BY id DESC LIMIT ?', (int(limit),)).fetchall()
         answered = {int(row[0]): int(row[1]) for row in conn.execute(
             'SELECT request_id, COUNT(*) FROM user_feedback WHERE request_id <> 0 GROUP BY request_id').fetchall()}
+        discarded = {int(row[0]): int(row[1]) for row in conn.execute(
+            'SELECT request_id, COUNT(*) FROM user_feedback_discards WHERE request_id <> 0 GROUP BY request_id').fetchall()}
     return [{'id': int(row['id']), 'created_by': row['created_by'], 'created_at': row['created_at'], 'audience': row['audience'],
-             'asked': len(json.loads(row['users_json'] or '[]')), 'answered': answered.get(int(row['id']), 0)} for row in rows]
+             'asked': len(json.loads(row['users_json'] or '[]')), 'answered': answered.get(int(row['id']), 0),
+             'discarded': discarded.get(int(row['id']), 0)} for row in rows]
 
 
 def rename_user(repository: Any, old: str, new: str) -> None:
     with repository.global_connection() as conn:
         _ensure(conn)
         conn.execute('UPDATE user_feedback SET username = ? WHERE username = ? COLLATE NOCASE', (new, old))
+        conn.execute('UPDATE user_feedback_discards SET username = ? WHERE username = ?', (new.casefold(), old.casefold()))
         conn.execute('DELETE FROM user_feedback_turns WHERE username = ?', (new.casefold(),))
         conn.execute('UPDATE user_feedback_turns SET username = ? WHERE username = ?', (new.casefold(), old.casefold()))
