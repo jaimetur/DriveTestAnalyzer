@@ -4,7 +4,7 @@
     <summary class="collapsible-summary">
         <div>
           <p class="eyebrow">Isolation &amp; Servers</p>
-          <h2>Customers</h2>
+          <h2>Customers / Workspaces</h2>
         </div>
         <span class="pill" data-nodes-pill>–</span>
       <span class="collapse-chip">Collapse</span>
@@ -15,9 +15,9 @@
     </ul>
     {% if integration is defined %}
     <div class="table-scroll"><table class="users-table integration-cards">
-      <thead><tr><th>Customer (Workspace)</th><th>Server</th><th>Server Address</th><th>Connected Tools</th></tr></thead>
+      <thead><tr><th>Customer / Workspace</th><th>Server</th><th>Server Address</th><th>Connected Tools</th></tr></thead>
       <tbody>{% for item in integration.customers %}
-        <tr><td data-label="Customer (Workspace)"><strong>{{ item.name }}</strong></td>
+        <tr><td data-label="Customer / Workspace"><strong>{{ item.name }}</strong></td>
           <td data-label="Server">{{ item.node or 'This server' }}</td>
           <td data-label="Server Address"><code>{{ item.url or integration.portal_url }}</code></td>
           <td data-label="Connected Tools">{% for tool in item.clients %}<code>{{ tool.client_id }}</code>{% if not tool.active %} (inactive){% endif %}{{ ', ' if not loop.last }}{% else %}None{% endfor %}</td></tr>

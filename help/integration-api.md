@@ -14,7 +14,7 @@ DT Analyzer is the common platform of the active testing tools: it signs them in
 - **Version:** v1 only ever gains fields. A change that breaks a tool would be a v2.
 - **Guides per tool:** one for each tool, for its product owner: see [Integration guides per tool](#integration-guides-per-tool).
 - **Workspaces on the server of their customer:** each [server](super-admin.md#servers-of-the-customers) runs this API for its own workspaces. `GET /catalog` of the portal names them with their server (`api_url`): call it there with the same token. Sign-in is always of the portal.
-- **Customers:** a tool sees only what is of its own customer (see [Customers](super-admin.md#customers)).
+- **Customers:** a tool sees only what is of its own customer (see [Customers / Workspaces](super-admin.md#customers-workspaces)).
 
 ## Integration guides per tool
 
@@ -39,7 +39,7 @@ One guide for each tool, for its product owner and developers. Each covers:
 
 - **Clients:** a super-admin registers one client per tool in **Super Admin → Integration API**. They choose:
   - the tool and a Client ID;
-  - its customer, which is a workspace: it reads and is told only of what is of that workspace (see [Customers](super-admin.md#customers));
+  - its customer, which is a workspace: it reads and is told only of what is of that workspace (see [Customers / Workspaces](super-admin.md#customers-workspaces));
   - optional addresses: webhook, case, sign-in and sign-out notification (see [What each tool exposes](#what-each-tool-exposes)).
 - **Secrets:** shown once, when the client is registered or given **New Secret**, and entered in the configuration of the tool.
   - The client secret signs the tool in. It is kept only as a hash.
