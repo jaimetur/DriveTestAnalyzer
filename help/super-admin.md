@@ -25,7 +25,7 @@ guide:super-admin.md
 | Choose the figures of the Help presentations | [Presentations](#presentations) |
 | Set up the AI comment writers | [AI Comment Writers](#ai-comment-writers) |
 | Connect the active test tools of a customer | [Integration API](#integration-api) |
-| Give a customer its own server, or move a workspace | [Customer Servers](#customer-servers) |
+| Give a customer its own server, or move a workspace | [Workspace / Customer Servers](#workspace-customer-servers) |
 | Watch the alarms and the figures of the server | [Alarms](#alarms) |
 | Protect, back up or browse the databases | [Database Management](#database-management) |
 | <span class="guide-sub">↳ Protect and schedule the backups</span> | <span class="guide-sub">↳ [Backup Protection](#backup-protection)</span> |
@@ -116,10 +116,10 @@ A user opens the workspaces of all their groups plus those granted to them indiv
 - **Username:** the Ericsson signum, 7 letters starting with E (stored in capitals; sign-in ignores case);
 - **Password**, typed twice;
 - **Tools**: the tools wanted (DT Analyzer by default; the tool the user came from when a tool sent it to sign in), with **Why you need them**, for the administrator and the approvers (it goes in the email of the request and in the request of each other tool; see [Access per tool](#access-per-tool));
-- **Workspaces**, at least one, only for DT Analyzer: the [Workspace Groups](#workspace-groups) that open workspaces (for example DE or UK), as tiles with their description and workspaces;
+- **Workspaces**, at least one, as every tool is of a workspace: the [Workspace Groups](#workspace-groups) that open workspaces (for example DE or UK), as tiles with their description and workspaces;
 - **Modules Profile**, required, only for DT Analyzer: one of the [Modules Profiles](#modules-profiles), as tiles with their description and modules.
 
-**Other tools only:** the user is created inactive and without DT Analyzer (an existing one keeps its access and confirms the request with its password), and each tool is asked to its approvers, who are emailed. Once one of them grants it, the user is activated and enters that tool (and My tools), not DT Analyzer. With DT Analyzer too, the request follows the steps below and the other tools are asked to their approvers as well.
+**Other tools only:** the user is created inactive, in the Workspace Groups chosen and without DT Analyzer (an existing one keeps its access, confirms the request with its password and gets those groups once approved), and each tool is asked to its approvers, who are emailed. Once one of them grants it, the user is activated and enters that tool of those workspaces (and My tools), not DT Analyzer. With DT Analyzer too, the request follows the steps below and the other tools are asked to their approvers as well: their approval gives the tool, but only the administrator activates the user.
 
 Nothing is preselected, and **Submit Request** is enabled only once every field is valid. It creates the user, inactive, as `user-editor`, in the chosen groups and profile, and says the administrator must activate it.
 
@@ -154,11 +154,13 @@ DT Analyzer signs its users in to every Ericsson tool (see [Users signing in to 
   - A tool taken away signs the user out of it (its next renewal is refused, and the tool is told at once when it has a sign-out notification address).
   - The tokens of a tool carry only the tools of the user and its role in each (`tools`, `tool_roles`, `tool_role`).
 - **When it starts:** every existing user keeps DT Analyzer, and every account created later gets it too; the other tools start with nobody.
-- **The catalog** (**Integration API → Tools**, super-admins): each tool's title, description, colour, its **Launch Address**, its roles and its **approvers**, chosen from a list of the users by first and last name, who decide the requests for it besides the super-admins.
+- **The catalog** (**Integration API → Active Test Tools**, super-admins): each tool's title, description, colour, its **Launch Address**, its roles and its **approvers**, chosen from a list of the users by first and last name, who decide the requests for it besides the super-admins.
   - **Launch Address:** the page users open from **My tools** (the home page of the tool). The tool then sends them to DT Analyzer to sign in and gets them back at a **Sign-in Address** of its connection: two different addresses, both given by the owners of the tool.
 - **Logos:** each tool can have a logo (PNG, JPEG, GIF, WebP or SVG, at most 512 KB), uploaded with **Upload Logo** in its row of the catalog (sent as soon as the image is chosen, no connection needed; **Change Logo** and **Remove Logo** once it has one) or with the registration of a client: a registration with only a tool and its logo saves the logo and registers no client. **My tools**, the sign-in page of the tool, the page of a tool the user lacks and Super Admin show it; without one, its initials in its colour. It travels with the catalog in the Users & Access exports, transfers, backups and restores; App Events records each change (`tool_logo_changed`).
-- **Check the access to the tools** (same section): off, every active user enters every tool of the customers whose workspaces they can open; never those of another customer (see [Customer Servers](#customer-servers)).
+- **Check the access to the tools** (same section): off, every active user enters every tool of the customers whose workspaces they can open; never those of another customer (see [Workspace / Customer Servers](#workspace-customer-servers)).
 - **Requests:** a user asks for a tool from **My tools**, from the page of a tool it lacks or from [Access Requests](#access-requests); its approvers grant (choosing the role) or refuse it in **My tools → Requests to decide**, and the user is emailed (with Email Delivery and **Access requests** checked). A user can withdraw its own request still waiting.
+  - **Workspaces:** the user opens the tool of the workspaces it has, and can ask for others with it (at least one when it has none). The approver sees them, and granting the tool gives them.
+  - **Only a super-admin** grants a request with new workspaces from a user who has DT Analyzer, as it would open them in DT Analyzer too.
 - **Transfers:** the catalog and the tools of every user travel with Users & Access (exports, transfers, backups and restores).
 - **App Events:** `tool_access_requested`, `tool_access_request_decided`, `tool_access_request_withdrawn`, `tool_access_changed`, `tool_access_bulk_changed`, `tool_catalog_changed`, `tool_access_enforced_changed`, `tool_access_refused`, `user_activated_by_tool_approval`.
 
@@ -219,9 +221,9 @@ It is checked again every few minutes, so an update that breaks it shows here: w
 
 The keys are written to `ai-credentials.json` in the configuration folder, readable only by the server: never in the application database, exports, transfers or backups, and never shown again; on another server, save them there again. App Events records each change of the settings (`save_comment_writers`, with the key source of each writer and whether its server key was replaced or removed, never a key), each Kiro CLI installed or refused (`install_kiro_cli`, `install_kiro_cli_failed`) and the API keys each user saves or removes (`save_user_api_keys`).
 
-## Customer Servers
+## Workspace / Customer Servers
 
-**Each workspace is a customer**, and nothing of one (users, tools or data) is ever seen from another. There is nothing to set up: a new workspace is a new customer, with its name. The **Customer Servers** panel lists them with their server, its address and their connected tools.
+**Each workspace is a customer**, and nothing of one (users, tools or data) is ever seen from another. There is nothing to set up: a new workspace is a new customer, with its name. The **Workspace / Customer Servers** panel lists them with their server, its address and their connected tools.
 
 | Who | Sees |
 | --- | --- |
@@ -268,11 +270,11 @@ The **Integration API** panel, for super-admins only, has two parts:
 - **Active Test Tools**, first: how each tool shows in **My tools** (its logo, the address it opens at, its roles and approvers) and the switch of the access; see [Access per tool](#access-per-tool). Nothing there needs a connection.
 - **Tool Connections**, below: each tool of a customer (its GenBox, ETNA, ATAS, SPECTRE or AURA) connected to DT Analyzer, to sign its users in or to receive cases. It signs in to the [Integration API](integration-api.md) and sees only the hand-offs of its own tool and customer. **Connect A Tool** opens folded under the list.
 
-- **Connect A Tool**, folded until opened, across the whole panel in two groups. **The tool** (Tool, Customer / Workspace, Connection ID, Name and Logo, side by side on wide windows) and **Addresses given by the owners of the tool**, who build them when they connect it to DT Analyzer (only the Sign-in Addresses are needed for its users to sign in):
+- **Connect A Tool**, folded until opened, across the whole panel in two groups. **The tool** (Tool, Workspace / Customer, Connection ID, Name and Logo, side by side on wide windows) and **Addresses given by the owners of the tool**, who build them when they connect it to DT Analyzer (only the Sign-in Addresses are needed for its users to sign in):
   - **Tool:** which tool it is.
   - **Connection ID:** the *Client ID* of the tool, as its owners call it: 3 to 40 lowercase letters, digits or hyphens, for example `genbox-prod`.
   - **Name:** optional.
-  - **Customer / Workspace:** whose tool it is, required: the workspace it reads, and no other (see [Customer Servers](#customer-servers)).
+  - **Workspace / Customer:** whose tool it is, required: the workspace it reads, and no other (see [Workspace / Customer Servers](#workspace-customer-servers)).
   - **Launch Address:** optional: the page its users open from **My tools**. A user with the tool of several customers sees one card for each.
   - **Logo:** optional: the logo of its tool (see [Access per tool](#access-per-tool)), chosen with **Choose Logo** and shown beside it before it is sent; it can also be uploaded or changed in **Active Test Tools** without connecting it.
   - **Sign-in Addresses:** one per line, the address of the tool that receives the users once DT Analyzer has signed them in with their account (and after signing them out); not the page the users open, which is the **Launch Address** of the tool. See [Users signing in to the tools](integration-api.md#users-signing-in-to-the-tools).

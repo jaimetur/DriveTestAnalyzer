@@ -7175,6 +7175,12 @@ body:has(dialog.tools-request-dialog[open]) { overflow: hidden; }
 .tools-request-form textarea, .tools-request-form select { box-sizing: border-box; width: 100%; }
 .tools-request-hint { margin: -.3rem 0 0; color: var(--muted); font-size: .8rem; }
 .tools-request-form .alert { margin: 0; }
+.tools-request-workspaces { display: grid; gap: .45rem; min-width: 0; margin: 0; padding: .7rem .85rem; border: 1px solid rgba(25, 42, 53, .16); border-radius: 12px; }
+.tools-request-workspaces legend { padding: 0 .3rem; font-weight: 600; font-size: .86rem; }
+.tools-request-workspaces .tools-request-hint { margin: 0; }
+.tools-request-workspaces label { display: flex; align-items: center; gap: .55rem; font-weight: 400; }
+.tools-request-workspaces input { flex: 0 0 auto; width: auto; margin: 0; }
+.tools-request-workspaces small { color: var(--muted); }
 .tools-request-form .tools-request-actions { justify-content: flex-end; }
 .tools-request-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .tools-request-actions input { flex: 1 1 14rem; min-width: 0; }

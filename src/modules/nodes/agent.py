@@ -2,7 +2,7 @@
 in through it.
 
 A server is a node with three settings: ``DTA_PORTAL_URL`` (the address of the portal), ``DTA_NODE_CLIENT_ID`` and
-``DTA_NODE_SECRET`` (given by Super Admin → Customer Servers of the portal). With the portal away the node keeps working with the
+``DTA_NODE_SECRET`` (given by Super Admin → Workspace / Customer Servers of the portal). With the portal away the node keeps working with the
 accounts it knows: whoever is signed in goes on; nobody new signs in."""
 from __future__ import annotations
 

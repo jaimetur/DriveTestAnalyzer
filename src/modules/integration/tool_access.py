@@ -94,6 +94,9 @@ CREATE INDEX IF NOT EXISTS idx_tool_access_requests_status ON tool_access_reques
 CREATE INDEX IF NOT EXISTS idx_tool_access_requests_user ON tool_access_requests(username);
 """
 
+# (Added later: the Workspace Groups asked for with the tool, ticket #271: every tool is of a workspace.)
+ADDED_REQUEST_COLUMNS = {'workspace_groups_json': "TEXT NOT NULL DEFAULT '[]'"}
+
 # Titles of the tables in Database Management.
 TABLE_TITLES = {
     'tool_catalog': 'Tool Catalog',
@@ -129,6 +132,10 @@ def ensure_schema(conn: Any) -> None:
     for column, definition in ADDED_CATALOG_COLUMNS.items():
         if column not in present:
             conn.execute(f'ALTER TABLE tool_catalog ADD COLUMN {column} {definition}')
+    present = {str(row[1]) for row in conn.execute('PRAGMA table_info(tool_access_requests)').fetchall()}
+    for column, definition in ADDED_REQUEST_COLUMNS.items():
+        if column not in present:
+            conn.execute(f'ALTER TABLE tool_access_requests ADD COLUMN {column} {definition}')
     for table in ('tool_catalog', 'user_tool_access', 'tool_access_requests'):
         conn.execute(f"DELETE FROM {table} WHERE tool IN ({', '.join('?' for _ in NOT_TOOLS)})", NOT_TOOLS)
     known = {str(row[0]) for row in conn.execute('SELECT tool FROM tool_catalog').fetchall()}
@@ -423,27 +430,32 @@ def _role(entry: dict[str, Any], role: str | None) -> str:
 # -- requests --------------------------------------------------------------------------------------------------------
 
 def _request_row(row: Any) -> dict[str, Any]:
-    return {key: (int(row[key]) if key == 'id' else str(row[key] or '')) for key in row.keys()}
+    found = {key: (int(row[key]) if key == 'id' else str(row[key] or '')) for key in row.keys()}
+    found['workspace_groups'] = [int(item) for item in json.loads(found.pop('workspace_groups_json', '') or '[]')]
+    return found
 
 
-def request_tool(repository: Any, username: str, name: str, role: str = '', reason: str = '') -> dict[str, Any]:
-    """Ask for a tool (one request waiting per user and tool: asking again changes it)."""
+def request_tool(repository: Any, username: str, name: str, role: str = '', reason: str = '',
+                 workspace_groups: Iterable[int] = ()) -> dict[str, Any]:
+    """Ask for a tool, with the Workspace Groups it is wanted for (one request waiting per user and tool: asking again
+    changes it)."""
     entry = tool(repository, name)
     if entry is None:
         raise LookupError(f'Unknown tool: {name}.')
     chosen = _role(entry, role)
     text = str(reason or '').strip()[:MAX_REASON]
+    groups = json.dumps(sorted({int(item) for item in workspace_groups}))
     with repository.global_connection() as conn:
         ensure_schema(conn)
         waiting = conn.execute("SELECT id FROM tool_access_requests WHERE username = ? COLLATE NOCASE AND tool = ? AND status = ?",
                                (username, name, PENDING)).fetchone()
         if waiting:
-            conn.execute('UPDATE tool_access_requests SET role = ?, reason = ?, requested_at = ? WHERE id = ?',
-                         (chosen, text, now_iso(), int(waiting['id'])))
+            conn.execute('UPDATE tool_access_requests SET role = ?, reason = ?, requested_at = ?, workspace_groups_json = ? WHERE id = ?',
+                         (chosen, text, now_iso(), groups, int(waiting['id'])))
             request_id = int(waiting['id'])
         else:
-            cursor = conn.execute('INSERT INTO tool_access_requests (username, tool, role, reason, status, requested_at) '
-                                  'VALUES (?, ?, ?, ?, ?, ?) RETURNING id', (username, name, chosen, text, PENDING, now_iso()))
+            cursor = conn.execute('INSERT INTO tool_access_requests (username, tool, role, reason, status, requested_at, workspace_groups_json) '
+                                  'VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id', (username, name, chosen, text, PENDING, now_iso(), groups))
             request_id = int(cursor.fetchone()[0])
         row = conn.execute('SELECT * FROM tool_access_requests WHERE id = ?', (request_id,)).fetchone()
     return _request_row(row)

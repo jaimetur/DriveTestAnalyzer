@@ -6,6 +6,10 @@ import src.DriveTestAnalyzer as core
 from src.modules.integration import customers, tool_access
 
 
+def workspace_group(name: str) -> int:
+    return core.repository.save_workspace_group(None, name, '', [core.active_workspace.id])
+
+
 def login(client, username: str, password: str) -> None:
     client.cookies.clear()
     response = client.post('/login', data={'username': username, 'password': password}, follow_redirects=False)
@@ -19,9 +23,14 @@ def test_a_user_asks_for_etna_only_is_let_in_by_its_approver_and_lands_on_my_too
     options = client.get('/api/access-requests/options').json()
     assert [tool['tool'] for tool in options['tools']][:3] == ['dt-analyzer', 'genbox', 'etna']
 
-    asked = client.post('/api/access-requests', json={
+    group = workspace_group('UK')
+    wanted = {
         'username': 'ENEWONE', 'first_name': 'New', 'last_name': 'User', 'email': 'new.user@ericsson.com',
-        'password': 'secret123', 'password_confirmation': 'secret123', 'tools': ['etna'], 'tool_reason': 'UK troubleshooting'})
+        'password': 'secret123', 'password_confirmation': 'secret123', 'tools': ['etna'], 'tool_reason': 'UK troubleshooting'}
+    # Every tool is of a workspace: the request says which (ticket #271).
+    refused = client.post('/api/access-requests', json=wanted)
+    assert refused.status_code == 400 and 'workspace' in refused.json()['detail']
+    asked = client.post('/api/access-requests', json={**wanted, 'workspace_group_ids': [group]})
     assert asked.status_code == 201, asked.text
     assert asked.json()['tools_only'] is True and asked.json()['tools'] == ['ETNA']
     # Created inactive, without DT Analyzer, its request waiting for the approvers of ETNA.
@@ -36,10 +45,12 @@ def test_a_user_asks_for_etna_only_is_let_in_by_its_approver_and_lands_on_my_too
     page = client.get('/tools')
     assert page.status_code == 200 and 'data-tools-page' in page.text
     overview = client.get('/api/tools').json()
+    assert [(item['workspaces'], item['super_admin_only']) for item in overview['approvals']] == [(['UK'], False)]
     assert [item['username'] for item in overview['approvals']] == ['ENEWONE'] and overview['approver_of'] == ['etna']
     decided = client.post(f"/api/tools/requests/{waiting[0]['id']}/decision", json={'approve': True, 'note': 'Welcome', 'role': 'Editor'})
     assert decided.status_code == 200, decided.text
     assert core.repository.get_user('ENEWONE').active
+    assert core.repository.user_has_workspace_access('ENEWONE', core.active_workspace.id)
     assert tool_access.user_tools(core.repository, 'ENEWONE', 'user-viewer') == {'etna': 'Editor'}
 
     # The user lands on My tools, and DT Analyzer's pages send it there; its API answers that it does not have it.
@@ -176,3 +187,31 @@ def test_why_the_user_needs_dt_analyzer_goes_in_the_email_of_the_request(client)
     assert 'Why I need it: Benchmark reports of the UK campaigns' in asked.json()['email']['body']
     log = next(row for row in core.repository.list_logs(limit=20) if row['action'] == 'access_request')
     assert 'Benchmark reports' in log['details']
+
+
+def test_the_approver_of_a_tool_never_opens_dt_analyzer_nor_its_workspaces(client):
+    core.repository.create_user('EAPPROV', 'approve123', 'user-viewer', email='approver@ericsson.com')
+    tool_access.update_tool(core.repository, 'genbox', approvers=['EAPPROV'], by='super')
+    group = workspace_group('UK')
+    profile = client.get('/api/access-requests/options').json()['modules_profiles'][0]['id']
+    assert client.post('/api/access-requests', json={
+        'username': 'EBOTHTO', 'first_name': 'Both', 'last_name': 'Tools', 'email': 'both.tools@ericsson.com', 'password': 'secret123',
+        'password_confirmation': 'secret123', 'workspace_group_ids': [group], 'modules_profile_id': profile, 'tools': ['dt-analyzer', 'genbox']}).status_code == 201
+    login(client, 'EAPPROV', 'approve123')
+    asked = client.get('/api/tools').json()['approvals'][0]
+    assert client.post(f"/api/tools/requests/{asked['id']}/decision", json={'approve': True}).status_code == 200
+    # It asked for DT Analyzer too: the account still waits for the administrator.
+    assert not core.repository.get_user('EBOTHTO').active
+    # A user of DT Analyzer asking for a tool with another workspace would open it there too: only a super-admin grants it.
+    core.repository.create_user('EINSIDE', 'inside123', 'user-viewer')
+    login(client, 'EINSIDE', 'inside123')
+    assert client.post('/api/tools/requests', json={'tool': 'genbox'}).status_code == 400
+    assert client.post('/api/tools/requests', json={'tool': 'genbox', 'workspace_group_ids': [group + 99]}).status_code == 400
+    assert client.post('/api/tools/requests', json={'tool': 'genbox', 'workspace_group_ids': [group]}).status_code == 200
+    login(client, 'EAPPROV', 'approve123')
+    asked = client.get('/api/tools').json()['approvals'][0]
+    assert asked['super_admin_only'] and client.post(f"/api/tools/requests/{asked['id']}/decision", json={'approve': True}).status_code == 403
+    assert not core.repository.user_has_workspace_access('EINSIDE', core.active_workspace.id)
+    login(client, 'super', 'super123')
+    assert client.post(f"/api/tools/requests/{asked['id']}/decision", json={'approve': True}).status_code == 200
+    assert core.repository.user_has_workspace_access('EINSIDE', core.active_workspace.id) and tool_access.has_tool(core.repository, 'EINSIDE', 'user-viewer', 'genbox')

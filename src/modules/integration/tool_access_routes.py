@@ -29,6 +29,7 @@ class ToolRequestPayload(BaseModel):
     tool: str
     role: str = ''
     reason: str = ''
+    workspace_group_ids: list[int] = Field(default_factory=list)
 
 
 class DecisionPayload(BaseModel):
@@ -76,6 +77,9 @@ def install(core: Any) -> None:
 
     def overview(user: Any) -> dict[str, Any]:
         """What My tools shows the user."""
+        groups = core.access_request_options()['workspace_groups']
+        titles_of_groups = {group['id']: group['name'] for group in core.repository.list_workspace_groups()}
+        named = lambda item: {**item, 'workspaces': [titles_of_groups[group] for group in item['workspace_groups'] if group in titles_of_groups]}
         mine = tool_access.user_tools(core.repository, user.username, user.role)
         waiting = {item['tool']: item for item in tool_access.requests(core.repository, status=tool_access.PENDING,
                                                                        username=user.username)}
@@ -93,9 +97,13 @@ def install(core: Any) -> None:
             if entry['has'] and entry['tool'] in of_tool else [entry])]
         approvable = tool_access.approvable_tools(core.repository, user.username, user.role)
         names = core.person_names()
-        approvals = [{**item, 'name': names.get(item['username'].casefold(), item['username'])}
+        approvals = [{**named(item), 'name': names.get(item['username'].casefold(), item['username']),
+                      'super_admin_only': needs_super_admin(core, item) and user.role != 'super-admin'}
                      for item in tool_access.requests(core.repository, status=tool_access.PENDING, tools=approvable)]
-        return {'tools': tools, 'requests': tool_access.requests(core.repository, username=user.username, limit=50),
+        return {'tools': tools, 'requests': [named(item) for item in tool_access.requests(core.repository, username=user.username, limit=50)],
+                # The workspaces the user has, and those it may ask for with a tool (every tool is of a workspace).
+                'workspaces': sorted({*(item.name for item in core.accessible_workspaces(user)), *(item['name'] for item in core.remote_workspaces_of(user))}, key=str.casefold),
+                'workspace_groups': groups,
                 'approvals': approvals, 'approver_of': approvable, 'enforced': tool_access.enforced(core.repository)}
 
     def page_user(user: Any) -> Any:
@@ -136,12 +144,18 @@ def install(core: Any) -> None:
     def ask_for_tool(payload: ToolRequestPayload, request: Request, user=Depends(core.current_user)) -> JSONResponse:
         if tool_access.has_tool(core.repository, user.username, user.role, payload.tool):
             raise HTTPException(status_code=400, detail='You already have this tool.')
+        offered = {group['id'] for group in core.access_request_options()['workspace_groups']}
+        if not set(payload.workspace_group_ids) <= offered:
+            raise HTTPException(status_code=400, detail='Choose workspaces of the list.')
+        if payload.tool != tool_access.DT_ANALYZER and not payload.workspace_group_ids and not (
+                core.accessible_workspaces(user) or core.remote_workspaces_of(user)):
+            raise HTTPException(status_code=400, detail='Choose at least one workspace: the tool opens that of each customer.')
         try:
-            asked = tool_access.request_tool(core.repository, user.username, payload.tool, payload.role, payload.reason)
+            asked = tool_access.request_tool(core.repository, user.username, payload.tool, payload.role, payload.reason, payload.workspace_group_ids)
         except LookupError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         log(user.username, 'tool_access_requested', {'request': asked['id'], 'tool': asked['tool'], 'role': asked['role'],
-                                                     'reason': asked['reason']})
+                                                     'reason': asked['reason'], 'workspace_groups': asked['workspace_groups']})
         tell_approvers(request, asked)
         return JSONResponse({'request': asked, **overview(user)})
 
@@ -158,6 +172,9 @@ def install(core: Any) -> None:
 
     @app.post('/api/tools/requests/{request_id}/decision')
     def decide_request(request_id: int, payload: DecisionPayload, request: Request, user=Depends(core.current_user)) -> JSONResponse:
+        waiting = next((item for item in tool_access.requests(core.repository, status=tool_access.PENDING) if item['id'] == request_id), None)
+        if payload.approve and waiting is not None and user.role != 'super-admin' and needs_super_admin(core, waiting):
+            raise HTTPException(status_code=403, detail='This user has DT Analyzer, and the request opens other workspaces in it too: a super-admin decides it.')
         try:
             decided = tool_access.decide(core.repository, request_id, payload.approve, user.username, user.role,
                                          payload.note, payload.role)
@@ -172,8 +189,13 @@ def install(core: Any) -> None:
             'decision': decided['status'], 'note': payload.note})
         row = next((item for item in core.repository.list_users()
                     if str(item['username']).casefold() == decided['username'].casefold()), None)
-        if decided['status'] == tool_access.APPROVED and row is not None and not row['active'] and row['access_requested_at']:
-            # A new account asked from the sign-in page for this tool: granting it lets the user in (to its tools only).
+        if decided['status'] == tool_access.APPROVED and row is not None and (added := missing_groups(core, decided)):
+            core.repository.set_user_workspace_groups(int(row['id']), sorted(groups_of(core, int(row['id'])) | added))
+            log(user.username, 'workspaces_given_by_tool_approval', {'user': str(row['username']), 'tool': decided['tool'], 'workspace_groups': sorted(added)})
+        if decided['status'] == tool_access.APPROVED and row is not None and not row['active'] and row['access_requested_at'] \
+                and tool_access.DT_ANALYZER not in tool_access.granted_tools(core.repository, str(row['username'])):
+            # A new account asked from the sign-in page for this tool: granting it lets the user in (to its tools only). One
+            # that asked for DT Analyzer too waits for the administrator.
             core.repository.update_user(int(row['id']), str(row['username']), str(row['role']), True)
             log(user.username, 'user_activated_by_tool_approval', {'user': str(row['username']), 'tool': decided['tool']})
         tell_requester(request, decided, user.username, payload.note)
@@ -299,6 +321,27 @@ def install(core: Any) -> None:
                                          'tool_access_removed', lambda actor, action, details: log(actor, action, details), tools)
 
 
+def groups_of(core: Any, user_id: int) -> set[int]:
+    """The Workspace Groups of a user."""
+    return {int(group['id']) for group in core.repository.list_workspace_groups() if user_id in group['member_ids']}
+
+
+def missing_groups(core: Any, asked: dict[str, Any]) -> set[int]:
+    """The Workspace Groups of a request its user does not have yet (those that still exist)."""
+    if not asked['workspace_groups']:
+        return set()
+    row = next((item for item in core.repository.list_users() if str(item['username']).casefold() == asked['username'].casefold()), None)
+    known = {int(group['id']) for group in core.repository.list_workspace_groups()}
+    return (set(asked['workspace_groups']) & known) - groups_of(core, int(row['id'])) if row is not None else set()
+
+
+def needs_super_admin(core: Any, asked: dict[str, Any]) -> bool:
+    """Whether a request opens more than its tool: new workspaces for a user of DT Analyzer, who would open them there too. Not
+    for the approvers of a tool to decide."""
+    record = core.repository.get_user(asked['username'])
+    return bool(record and tool_access.has_tool(core.repository, record.username, record.role, tool_access.DT_ANALYZER) and missing_groups(core, asked))
+
+
 def notify_approvers(core: Any, base: str, asked: dict[str, Any]) -> None:
     """Email the approvers of the tool of a request (when Email Delivery is set up): who asks, the role and why."""
     from src.modules.core import notifications
@@ -313,6 +356,8 @@ def notify_approvers(core: Any, base: str, asked: dict[str, Any]) -> None:
         f"<p><strong>{html.escape(name)}</strong> ({html.escape(asked['username'])}) asks for access to "
         f"<strong>{html.escape(entry['title'])}</strong>. As one of its approvers, please grant or refuse it.</p>",
         notifications.details_table([('Tool', html.escape(entry['title'])), ('Role', html.escape(asked['role'] or '—')),
+                                     ('Workspaces', html.escape(', '.join(group['name'] for group in core.repository.list_workspace_groups()
+                                                                          if int(group['id']) in asked['workspace_groups']) or 'Those the user has')),
                                      ('Reason', html.escape(asked['reason'] or '—'))], title='Request'),
     ], link=('Open My tools', f'{base}/tools'))
     notifications.deliver(core.repository, kind='tool_access_request', recipients=addresses,

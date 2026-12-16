@@ -53,13 +53,13 @@
     {% if integration.clients %}
     <div class="table-scroll">
       <table class="users-table integration-clients-table integration-cards">
-        <thead><tr><th>Connection</th><th>Tool</th><th>Customer / Workspace &amp; Launch Address</th><th>Webhook</th><th>Status</th><th>Created</th><th></th></tr></thead>
+        <thead><tr><th>Connection</th><th>Tool</th><th>Workspace / Customer &amp; Launch Address</th><th>Webhook</th><th>Status</th><th>Created</th><th></th></tr></thead>
         <tbody>
         {% for client in integration.clients %}
           <tr>
             <td><span class="integration-client-id">{% if integration.tool_logos.get(client.tool) %}<img class="tool-logo" src="{{ integration.tool_logos.get(client.tool) }}" alt="Logo of {{ integration.tool_labels.get(client.tool, client.tool) }}">{% endif %}<span><code>{{ client.client_id }}</code><br><span class="table-help">{{ client.name }}</span></span></span></td>
             <td data-label="Tool">{{ integration.tool_labels.get(client.tool, client.tool) }}</td>
-            <td data-label="Customer / Workspace &amp; Launch Address">{% if client.tool == 'dt-analyzer' %}<span class="table-help">The DT Analyzer of a customer</span>{% else %}
+            <td data-label="Workspace / Customer &amp; Launch Address">{% if client.tool == 'dt-analyzer' %}<span class="table-help">The DT Analyzer of a customer</span>{% else %}
               <form method="post" action="/admin/integration/clients/{{ client.client_id }}" class="customer-form">
                 <select name="customer_id" aria-label="Customer of {{ client.client_id }}">
                   <option value="">No customer: sees nothing</option>
@@ -101,9 +101,9 @@
                 {% for value, label in integration.tool_labels.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
               </select>
             </label>
-            <label>Customer / Workspace
+            <label>Workspace / Customer
               <select name="customer_id">
-                <option value="">Choose the customer / workspace</option>
+                <option value="">Choose the workspace / customer</option>
                 {% for item in integration.customers %}<option value="{{ item.customer_id }}">{{ item.name }}</option>{% endfor %}
               </select>
               <span class="table-help">Whose tool it is: the workspace it reads, and no other. Only the users of that workspace enter it.</span>

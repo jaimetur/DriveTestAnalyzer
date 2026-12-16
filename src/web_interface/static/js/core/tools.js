@@ -66,6 +66,18 @@
   const openForm = (tool) => {
     page.querySelectorAll('.tools-request-dialog').forEach((open) => open.remove());
     const role = tool.roles?.length ? el('select', {name: 'role'}, ...tool.roles.map((name) => el('option', {value: name, text: name}))) : null;
+    // Every tool is of a workspace: those the user has, and others it may ask for with the tool.
+    const own = state.workspaces || [];
+    const needed = tool.tool !== 'dt-analyzer';
+    const groups = needed ? (state.workspace_groups || []).filter((group) => !group.workspaces.every((name) => own.includes(name))) : [];
+    const boxes = groups.map((group) => el('input', {type: 'checkbox', value: String(group.id)}));
+    const workspaces = !needed ? null : el('fieldset', {class: 'tools-request-workspaces'},
+      el('legend', {text: 'Workspaces'}),
+      el('p', {class: 'tools-request-hint', text: own.length
+        ? `You will open ${tool.title} of the workspaces you have: ${own.join(', ')}.${groups.length ? ' Choose others only if you need them:' : ''}`
+        : groups.length ? `Choose at least one: you open ${tool.title} of those workspaces.` : 'No workspace can be requested yet: ask the administrator.'}),
+      ...groups.map((group, index) => el('label', {}, boxes[index], el('span', {}, el('strong', {text: group.name}),
+        el('small', {text: ` ${group.workspaces.join(', ')}`})))));
     const reason = el('textarea', {name: 'reason', rows: '4', maxlength: '1000', placeholder: 'Project, team, what you will use it for'});
     const problem = el('p', {class: 'alert', role: 'alert', hidden: true});
     const mark = tool.logo_url ? el('img', {class: 'tools-card-mark tools-card-logo', src: tool.logo_url, alt: `${tool.title} logo`})
@@ -76,6 +88,7 @@
       el('header', {class: 'tools-request-head'}, mark,
         el('div', {}, el('h3', {text: `Ask for access to ${tool.title}`}), tool.description ? el('p', {text: tool.description}) : null)),
       role ? el('label', {}, 'Role', role) : null,
+      workspaces,
       el('label', {}, 'Why you need it', reason),
       el('p', {class: 'tools-request-hint', text: 'The approvers of the tool decide; you get an email when they do.'}),
       problem,
@@ -84,10 +97,17 @@
         el('button', {type: 'submit', text: 'Send request'})));
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
+      const chosen = boxes.filter((box) => box.checked).map((box) => Number(box.value));
+      if (needed && !own.length && !chosen.length) {
+        problem.textContent = 'Choose at least one workspace.';
+        problem.hidden = false;
+        return;
+      }
       const send = form.querySelector('button[type="submit"]');
       send.disabled = true;
       try {
-        state = await api('/api/tools/requests', {tool: tool.tool, role: role ? role.value : '', reason: reason.value});
+        state = await api('/api/tools/requests', {tool: tool.tool, role: role ? role.value : '', reason: reason.value,
+                                                   workspace_group_ids: chosen});
         dialog.close();
         say(`Your request for ${tool.title} was sent to its approvers. You will get an email when they decide.`, 'success');
         draw();
@@ -110,7 +130,7 @@
     const row = el('article', {class: 'tools-request'},
       el('div', {class: 'tools-request-copy'},
         el('strong', {text: deciding ? `${item.name || item.username} · ${titleOf(item.tool)}` : titleOf(item.tool)}),
-        el('small', {text: [item.role && `Role ${item.role}`, `Asked ${when(item.requested_at)}`,
+        el('small', {text: [item.role && `Role ${item.role}`, item.workspaces?.length && `Workspaces: ${item.workspaces.join(', ')}`, `Asked ${when(item.requested_at)}`,
                             item.status !== 'pending' && `${item.status[0].toUpperCase()}${item.status.slice(1)}${item.decided_by ? ` by ${item.decided_by}` : ''}`]
           .filter(Boolean).join(' · ')}),
         item.reason ? el('p', {text: item.reason}) : null,
@@ -127,7 +147,8 @@
         }
       };
       row.append(el('div', {class: 'tools-request-actions'}, note,
-        el('button', {type: 'button', onclick: decide(true), text: 'Grant'}),
+        item.super_admin_only ? el('span', {class: 'tools-request-hint', text: 'It opens other workspaces in DT Analyzer too: a super-admin grants it.'})
+          : el('button', {type: 'button', onclick: decide(true), text: 'Grant'}),
         el('button', {type: 'button', class: 'tools-danger', onclick: decide(false), text: 'Refuse'})));
     } else if (item.status === 'pending') {
       row.append(el('div', {class: 'tools-request-actions'}, el('button', {

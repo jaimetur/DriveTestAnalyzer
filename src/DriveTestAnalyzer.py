@@ -18141,7 +18141,7 @@ def create_access_request(request: Request, payload: AccessRequestPayload) -> JS
         details={'user': username}, html_body=notifications.email_page(
             __app_name__, subject, [f'<div style="max-width:640px">{"".join(email_html)}</div>']))
     other_tools = ask_for_tools(request, username, [name for name in wanted_tools if name != tool_access.DT_ANALYZER],
-                                payload.tool_roles, payload.tool_reason)
+                                payload.tool_roles, payload.tool_reason, requested_groups)
     return JSONResponse({
         'username': username, 'name': f'{first_name} {last_name}', 'role': role, 'existing': record is not None,
         'workspaces': workspaces, 'modules_profile': profile_text, 'email_sent': sent, 'tools': other_tools,
@@ -18149,15 +18149,16 @@ def create_access_request(request: Request, payload: AccessRequestPayload) -> JS
     }, status_code=status.HTTP_201_CREATED)
 
 
-def ask_for_tools(request: Request, username: str, tools: list[str], roles: dict[str, str], reason: str) -> list[str]:
+def ask_for_tools(request: Request, username: str, tools: list[str], roles: dict[str, str], reason: str,
+                  workspace_groups: list[int]) -> list[str]:
     """Open a request for each tool (other than DT Analyzer) a user asks for at the sign-in page, telling its approvers;
     the titles of those asked for."""
     from src.modules.integration import tool_access_routes
     titles = []
     for name in tools:
-        asked = tool_access.request_tool(repository, username, name, roles.get(name, ''), reason)
+        asked = tool_access.request_tool(repository, username, name, roles.get(name, ''), reason, workspace_groups)
         repository.try_add_log(username, 'tool_access_requested', json.dumps(
-            {'request': asked['id'], 'tool': name, 'role': asked['role'], 'reason': asked['reason'], 'from': 'access_request'}))
+            {'request': asked['id'], 'tool': name, 'role': asked['role'], 'reason': asked['reason'], 'workspace_groups': asked['workspace_groups'], 'from': 'access_request'}))
         tool_access_routes.notify_approvers(sys.modules[__name__], email_base_url(request), asked)
         titles.append((tool_access.tool(repository, name) or {'title': name})['title'])
     return titles
@@ -18166,9 +18167,16 @@ def ask_for_tools(request: Request, username: str, tools: list[str], roles: dict
 def create_tools_access_request(request: Request, payload: AccessRequestPayload, signum: str, first_name: str, last_name: str,
                                 email: str, tools: list[str]) -> JSONResponse:
     """An access request for other tools than DT Analyzer (ticket #247): a new user is created inactive and without DT
-    Analyzer, and is let in once an approver grants it one of the tools; an existing one keeps its access as it is (its
-    current password confirms it is the user). Each tool is asked to its approvers."""
+    Analyzer, in the Workspace Groups chosen, and is let in once an approver grants it one of the tools; an existing one
+    keeps its access as it is (its current password confirms it is the user) and gets those groups with the tool. Each tool
+    is asked to its approvers."""
     from src.modules.core.repository import local_now_iso
+
+    chosen = set(payload.workspace_group_ids)
+    workspace_groups = [group for group in access_request_options()['workspace_groups'] if group['id'] in chosen]
+    if not chosen or len(workspace_groups) != len(chosen):
+        raise HTTPException(status_code=400, detail='Choose at least one workspace of the list.')
+    requested_groups = [group['id'] for group in workspace_groups]
 
     record = repository.get_user(signum)
     if record:
@@ -18193,11 +18201,13 @@ def create_tools_access_request(request: Request, payload: AccessRequestPayload,
             raise HTTPException(status_code=409, detail=f'The user {username} already exists.') from exc
         # Only the tools asked for: no DT Analyzer.
         tool_access.revoke(repository, username, tool_access.DT_ANALYZER, 'system')
+        repository.set_user_workspace_groups(user_id, requested_groups)
         repository.set_access_requested(user_id, local_now_iso())
-        repository.add_log(username, 'access_request', json.dumps({'name': f'{first_name} {last_name}', 'tools': tools}))
-    titles = ask_for_tools(request, username, tools, payload.tool_roles, payload.tool_reason)
+        repository.add_log(username, 'access_request', json.dumps({
+            'name': f'{first_name} {last_name}', 'tools': tools, 'workspace_groups': [group['name'] for group in workspace_groups]}))
+    titles = ask_for_tools(request, username, tools, payload.tool_roles, payload.tool_reason, requested_groups)
     return JSONResponse({'username': username, 'name': f'{first_name} {last_name}', 'existing': record is not None,
-                         'tools_only': True, 'tools': titles}, status_code=status.HTTP_201_CREATED)
+                         'tools_only': True, 'tools': titles, 'workspaces': ', '.join(group['name'] for group in workspace_groups)}, status_code=status.HTTP_201_CREATED)
 
 
 # -- password resets from the login page -------------------------------------------------------------------------------
