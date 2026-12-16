@@ -14,7 +14,7 @@ def login(client, username='super', password='super123'):
     assert response.status_code == 303
 
 
-def busy(p95_ms=3600, p99_ms=6500, count=200, errors=0):
+def busy(p95_ms=5600, p99_ms=11000, count=200, errors=0):
     histogram = [0] * (len(core.request_metrics.BUCKETS_MS) + 1)
     histogram[core.request_metrics._bucket(p99_ms)] = count
     group = dict(count=count, p95_ms=p95_ms, p99_ms=p99_ms, histogram=histogram)
@@ -53,7 +53,7 @@ def test_an_alarm_is_raised_and_cleared_only_after_minutes_in_a_row():
 
 def test_the_figures_are_judged_against_the_goals_of_the_architecture():
     rules = alarms.RULES_BY_KEY
-    assert rules['response_p95'].value(busy()) == 3.6 and rules['response_p99'].value(busy()) == 6.5
+    assert rules['response_p95'].value(busy()) == 5.6 and rules['response_p99'].value(busy()) == 11
     # A few requests of a quiet server are no alarm.
     assert rules['response_p95'].value(busy(count=5)) is None
     assert rules['server_errors'].value(busy(errors=10)) == 5.0
@@ -63,7 +63,7 @@ def test_the_figures_are_judged_against_the_goals_of_the_architecture():
     assert rules['postgresql'].value(down) == 1.0
     assert alarms.value_text(rules['postgresql'], 1.0) == 'down' and alarms.threshold_text(rules['postgresql']) == 'not answering'
     assert alarms.value_text(rules['background_wait'], 1200) == '20.0 min'
-    assert alarms.threshold_text(rules['response_p95']) == 'at least 3.00 s'
+    assert alarms.threshold_text(rules['response_p95']) == 'at least 5.00 s'
 
 
 def test_the_check_keeps_the_state_and_a_sample_and_tells_what_changed(client):
@@ -153,7 +153,7 @@ def test_super_admins_read_every_minute_for_the_load_tests(client):
     login(client)
     figures = client.get('/api/super-admin/alarms', params={'hours': 2}).json()
     assert len(figures['alarms']) == len(alarms.RULES) and len(figures['samples']) == 1
-    assert figures['samples'][0]['requests']['p95_ms'] == 3600
+    assert figures['samples'][0]['requests']['p95_ms'] == 5600
     core.repository.create_user('alarmadmin', 'admin1234', 'admin', first_name='Alarm', last_name='Admin')
     login(client, 'alarmadmin', 'admin1234')
     assert client.get('/api/super-admin/alarms').status_code in (401, 403)
@@ -166,13 +166,13 @@ def test_a_raised_alarm_back_under_its_limit_says_it_is_going_back_to_normal(cli
         alarms.check(core.repository, busy())
     alarms.check(core.repository, quiet())
     row = next(row for row in alarms.raised(core.repository) if row['key'] == 'response_p95')
-    assert row['clearing'] and row['status'] == '0.12 s now, under the limit of 3.00 s: back to normal within 2 min'
+    assert row['clearing'] and row['status'] == '0.12 s now, under the limit of 5.00 s: back to normal within 2 min'
     over = next(row for row in alarms.overview(core.repository) if row['key'] == 'server_errors')
     assert not over['clearing']
     for _ in range(5):
         alarms.check(core.repository, busy())
     row = next(row for row in alarms.raised(core.repository) if row['key'] == 'response_p95')
-    assert not row['clearing'] and row['status'] == '3.60 s now, at or above the limit of 3.00 s'
+    assert not row['clearing'] and row['status'] == '5.60 s now, at or above the limit of 5.00 s'
     clear_alarms()
 
 
@@ -202,7 +202,7 @@ def test_policy_access_validation_and_email_selection(client):
     data = {**alarms.DEFAULTS, 'daily': 'on', 'email_disk': 'on', 'overrides': 'heavy /api/custom/*'}
     url = '/super-admin/alarms'
     try:
-        assert client.post(url, data={**data, 'p95_warning': 3}).status_code == 422
+        assert client.post(url, data={**data, 'p95_warning': 5}).status_code == 422
         assert client.post(url, data={**data, 'heavy_warning': 300}).status_code == 422
         assert client.post(url, data=data, follow_redirects=False).status_code == 303
         cfg = alarms.policy(core.repository)
@@ -219,7 +219,7 @@ def test_p99_needs_volume_and_slow_requests(client):
     for count, slow in ((99, 6), (100, 4), (100, 5)):
         figures = busy(p95_ms=100, count=count)
         histogram = figures['requests']['groups']['interactive']['histogram']
-        histogram[core.request_metrics._bucket(6500)] = slow
+        histogram[core.request_metrics._bucket(11000)] = slow
         histogram[0] = count - slow
         for _ in range(5):
             events = alarms.check(core.repository, figures)
@@ -253,7 +253,7 @@ def test_reminder_interval_and_daily_summary(client, monkeypatch):
 
 
 def test_p95_colours_and_warning_boundary(client):
-    assert [alarms.p95_level(ms, alarms.DEFAULTS) for ms in (499, 500, 2000, 2500, 3000)] == [
+    assert [alarms.p95_level(ms, alarms.DEFAULTS) for ms in (499, 500, 2000, 4999, 5000)] == [
         'goal', 'above-goal', 'warning', 'warning', 'critical']
     assert alarms.p95_level(2500, dict(p95_warning=3, p95=4)) == 'above-goal'
     assert alarms.default_warning(1) == 0.75
@@ -268,12 +268,12 @@ def test_p95_colours_and_warning_boundary(client):
 
 
 def test_the_goals_of_the_status_panel_use_the_limits_of_the_alarms():
-    stats = {'p95_ms': 720, 'p99_ms': 3000, 'within': {'500': 92.1, '1000': 97.8}}
+    stats = {'p95_ms': 720, 'p99_ms': 4000, 'within': {'500': 92.1, '1000': 97.8}}
     first, second = alarms.goals(stats, alarms.DEFAULTS)
-    assert (first['level'], first['warning_ms'], first['critical_ms'], first['within_percent']) == ('above-goal', 2000, 3000, 92.1)
-    assert (second['level'], second['warning_ms'], second['critical_ms'], second['within_percent']) == ('warning', 3000, 6000, 97.8)
+    assert (first['level'], first['warning_ms'], first['critical_ms'], first['within_percent']) == ('above-goal', 2000, 5000, 92.1)
+    assert (second['level'], second['warning_ms'], second['critical_ms'], second['within_percent']) == ('warning', 4000, 10000, 97.8)
     assert alarms.goals(stats, {**alarms.DEFAULTS, 'p95_warning': 0.75, 'p95': 1})[0]['level'] == 'above-goal'
-    assert alarms.goals(stats, {**alarms.DEFAULTS, 'interactive_critical': 3})[1]['level'] == 'critical'
+    assert alarms.goals(stats, {**alarms.DEFAULTS, 'interactive_warning': 3, 'interactive_critical': 4})[1]['level'] == 'critical'
     counts = [0.0] * (len(request_metrics.BUCKETS_MS) + 3)
     counts[request_metrics.BUCKETS_MS.index(500)], counts[request_metrics.BUCKETS_MS.index(1000)] = 95, 5
     assert request_metrics.within(counts, 500) == 95 and request_metrics.within(counts, 1000) == 100

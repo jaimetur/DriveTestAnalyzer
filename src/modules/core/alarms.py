@@ -118,7 +118,7 @@ SERVICE_RULES = (
 
 POLICY_KEY = 'server_alarm_policy_v1'
 LIMITS = [ms // 1000 for ms in request_metrics.BUCKETS_MS if ms % 1000 == 0]
-THRESHOLDS = {'interactive': (3, 6), 'analytical': (15, 30), 'heavy': (120, 300)}
+THRESHOLDS = {'interactive': (4, 10), 'analytical': (15, 30), 'heavy': (120, 300)}
 FIELDS = {
     'p95_min': ('Minimum interactive p95 requests', 20),
     'interactive_min': ('Minimum interactive p99 requests', 100),
@@ -133,7 +133,7 @@ FIELDS = {
     'grouping': ('Group recurrences within (minutes)', 15),
 }
 P95_WARNINGS = [0.75, *LIMITS]
-DEFAULTS = dict(p95_warning=2, p95=3, **{key: value for key, (_, value) in FIELDS.items()})
+DEFAULTS = dict(p95_warning=2, p95=5, **{key: value for key, (_, value) in FIELDS.items()})
 for group, pair in THRESHOLDS.items():
     DEFAULTS.update({group + '_warning': pair[0], group + '_critical': pair[1]})
 
