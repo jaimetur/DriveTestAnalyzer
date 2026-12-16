@@ -250,6 +250,22 @@
             {# Who they are (administrators only), every one, in as many columns as the panel holds. #}
             <ul class="status-users" data-status-users hidden></ul>
           </div>
+          {# How many processes (containers, in Docker) of each kind run. #}
+          <div class="status-metric status-metric-processes" data-status-processes hidden>
+            <div class="status-metric-head"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2.8 20 7.2v9.6l-8 4.4-8-4.4V7.2z"/><path d="M4 7.2l8 4.5 8-4.5M12 11.7v9.5"/></svg><span>Processes</span><strong data-status-detail="processes">–</strong></div>
+            {# The web and background processes in the left column, what they all share in the right one. #}
+            <div class="usage-legend status-process-legend">
+              {% for key, label, color, hint in [
+                ('control', 'Web Control', 'control', 'It leads the web processes: the administration and the schedules, and pages too'),
+                ('web', 'Web Workers', 'tool', 'They work for the users: they read the data, calculate and answer each page'),
+                ('background', 'Background Workers', 'background', 'They run the heavy calculations, apart from the pages'),
+                ('balancer', 'Load Balancer', 'other', 'It shares the users among the web processes'),
+                ('database', 'Database', 'postgresql', 'PostgreSQL'),
+                ('cache', 'Cache', 'redis', 'Redis')] %}
+              <span class="usage-{{ color }}" data-process-row="{{ key }}" title="{{ hint }}" hidden>{{ label }} <b data-process-count="{{ key }}">–</b></span>
+              {% endfor %}
+            </div>
+          </div>
           {# Two columns on wide windows: the machine (CPU, memory, disk, services) and its activity (response times,
              cache), so the panel shows everything without a scroll. #}
           {% macro usage_bar(metric, title) %}
@@ -289,22 +305,6 @@
             <div class="status-metric-head"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg><span>Disk</span><strong data-status-detail="disk">–</strong></div>
             {{ usage_bar('disk', 'Disk') }}
             <small data-status-note="disk"></small>
-          </div>
-          {# How many processes (containers, in Docker) of each kind run. #}
-          <div class="status-metric status-metric-processes" data-status-processes hidden>
-            <div class="status-metric-head"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2.8 20 7.2v9.6l-8 4.4-8-4.4V7.2z"/><path d="M4 7.2l8 4.5 8-4.5M12 11.7v9.5"/></svg><span>Processes</span><strong data-status-detail="processes">–</strong></div>
-            {# The web and background processes in the left column, what they all share in the right one. #}
-            <div class="usage-legend status-process-legend">
-              {% for key, label, color, hint in [
-                ('control', 'Web Control', 'control', 'It leads the web processes: the administration and the schedules, and pages too'),
-                ('web', 'Web Workers', 'tool', 'They work for the users: they read the data, calculate and answer each page'),
-                ('background', 'Background Workers', 'background', 'They run the heavy calculations, apart from the pages'),
-                ('balancer', 'Load Balancer', 'other', 'It shares the users among the web processes'),
-                ('database', 'Database', 'postgresql', 'PostgreSQL'),
-                ('cache', 'Cache', 'redis', 'Redis')] %}
-              <span class="usage-{{ color }}" data-process-row="{{ key }}" title="{{ hint }}" hidden>{{ label }} <b data-process-count="{{ key }}">–</b></span>
-              {% endfor %}
-            </div>
           </div>
           <div class="status-services" data-status-services></div>
           {# The CPU and memory of the server minute by minute over the last hour. #}
