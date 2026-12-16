@@ -186,6 +186,9 @@ SESSIONS: dict[str, SessionUser] = {}
 # is checked against its user (and, for the idle timeout, its activity is recorded).
 SESSION_LIFETIME = timedelta(days=90)
 SESSION_IDLE_TIMEOUT = timedelta(hours=1)
+# An open page asks the server by itself, which keeps its session; after this time without its user touching the mouse, the
+# keyboard or the screen, the session ends all the same (never with changes to save, nor for LONG_SESSION_USERS).
+SESSION_UNUSED_LIMIT = timedelta(hours=12)
 LONG_SESSION_USERS = frozenset({'ejaitur'})
 SESSION_CHECK_SECONDS = 60.0
 SESSION_CHECKS: dict[str, float] = {}
@@ -7391,7 +7394,22 @@ def create_session(response: Response, user: SessionUser, *, secure: bool = Fals
         repository.save_login_session(_session_hash(token), user.username, user.session_marker,
                                       now.isoformat(timespec='seconds'), (now + session_lifetime(user.username)).isoformat(timespec='seconds'))
         SESSION_CHECKS[token] = time_module.monotonic()
+    online_users.used(user.username)
     response.set_cookie(SESSION_COOKIE, token, max_age=int(SESSION_LIFETIME.total_seconds()), httponly=True, samesite='lax', secure=secure)
+
+
+def session_left_unused(token: str, user: SessionUser, idle_seconds: float) -> bool:
+    """Whether a session ends because nobody has used its pages for SESSION_UNUSED_LIMIT: ``idle_seconds`` since its user
+    last touched them, as the page says, and never before that time has gone by since the sign-in."""
+    limit = SESSION_UNUSED_LIMIT.total_seconds()
+    if idle_seconds < limit or user.username.strip().casefold() in LONG_SESSION_USERS or demo_mode.unsaved_changes(user.username):
+        return False
+    try:
+        stored = repository.login_session(_session_hash(token))
+        signed_in = datetime.fromisoformat(str(stored['created_at'])) if stored else None
+    except (sqlite3.Error, ValueError):
+        return False
+    return signed_in is not None and (datetime.now(timezone.utc) - signed_in).total_seconds() >= limit
 
 
 def end_session(token: str) -> None:
@@ -17634,7 +17652,7 @@ def server_status(request: Request, user: SessionUser = Depends(current_user)) -
     # many for everyone, who for administrators.
     figures['users'] = online_users.online()
     if user.role not in {'admin', 'super-admin'}:
-        figures['users'] = {**figures['users'], 'users': []}
+        figures['users'] = {**figures['users'], 'users': [], 'idle': []}
     else:
         # Each by its first and last name (its username when it has none), with its username, its role and the colour
         # of its Modules Profile: the colour of its dot is that of its chip in the header.
@@ -17653,7 +17671,9 @@ def server_status(request: Request, user: SessionUser = Depends(current_user)) -
         plain = lambda name: ''.join(char for char in unicodedata.normalize('NFKD', name) if not unicodedata.combining(char)).casefold()
         online.sort(key=lambda item: (by_role.get(item[2], len(by_role)), plain(item[0]), item[1].casefold()))
         names, usernames, roles, colors = ([item[place] for item in online] for place in range(4))
-        figures['users'] = {**figures['users'], 'users': names, 'usernames': usernames, 'roles': roles, 'colors': colors}
+        # (For how long each has not used its open page, in seconds: None when it is not known.)
+        unused = figures['users'].get('idle') or {}
+        figures['users'] = {**figures['users'], 'idle': [unused.get(name) for name in usernames], 'users': names, 'usernames': usernames, 'roles': roles, 'colors': colors}
         # How many jobs wait and for how long (the load tests of the architecture read it, see tools/loadtest).
         figures['jobs'] = BACKGROUND_TASK_SCHEDULER.waiting()
         # The alarms raised now (phase 7 of ticket #244): administrators see them at the top of the server figures.
@@ -17787,6 +17807,7 @@ def login_page(request: Request) -> Response:
             'next_url': safe_next_url(request.query_params.get('next')),
             'reset_token': reset_token, 'reset_username': reset_user.username if reset_user else '',
             'demo_signed_out': request.query_params.get('demo') == 'signed-out',
+            'left_unused': request.query_params.get('unused') == '1',
             # Sent by a tool to sign in (ticket #247): the page names it, and goes back to it.
             'login_tool': login_tool_of(request),
         },
@@ -18474,6 +18495,15 @@ async def demo_mode_heartbeat(request: Request) -> JSONResponse:
         demo_mode.heartbeat, user.username, user.role, session=_session_hash(token), tab=payload.get('tab'),
         unsaved=unsaved, leave=bool(payload.get('leave')),
     )
+    idle = payload.get('idle')
+    if isinstance(idle, (int, float)) and not isinstance(idle, bool) and idle >= 0:
+        online_users.used(user.username, time_module.time() - idle)
+        if not reply.get('signed_out') and await run_in_threadpool(session_left_unused, token, user, idle):
+            await run_in_threadpool(end_session, token)
+            repository.try_add_log(user.username, 'session_ended_unused', json.dumps({'hours_unused': round(idle / 3600, 1)}))
+            response = JSONResponse({'authenticated': False, 'left_unused': True, **build}, headers={'Cache-Control': 'no-store'})
+            response.delete_cookie(SESSION_COOKIE)
+            return response
     if user.role in demo_mode_module.MANAGER_ROLES and not reply.get('signed_out'):
         # (The green dot of the users online in the Users table of Super Admin.)
         reply['online'] = demo_mode.online_usernames()

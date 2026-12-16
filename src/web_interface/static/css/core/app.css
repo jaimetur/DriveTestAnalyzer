@@ -6894,6 +6894,9 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
   border-radius: 50%; background: var(--user-dot, #1aa29b); vertical-align: .08rem; }
 .status-users li:is(.is-super-admin, .is-admin)::before, .status-users-legend i:is(.is-super-admin, .is-admin) {
   width: .46rem; height: .46rem; margin-right: .4rem; border-radius: 1px; transform: rotate(45deg); }
+/* (A page open that nobody uses: its time beside the name.) */
+.status-users li.is-unused { color: #9aa5ad; } .status-users li.is-unused::before { opacity: .4; }
+.status-users li.is-unused small { font-size: .92em; font-style: italic; }
 .status-users li.is-super-admin::before, .status-users-legend i.is-super-admin { background: #8b6ce6; }
 .status-users li.is-admin::before, .status-users-legend i.is-admin { background: #ea6a5c; }
 /* (In the line of Users: how many right after its 2 min, the legend at its right end.) */

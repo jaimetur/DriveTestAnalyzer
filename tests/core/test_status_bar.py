@@ -177,3 +177,60 @@ def test_administrators_open_the_last_24_hours_from_the_panel(client):
     login(client, 'field273', 'field123')
     assert 'data-status-hours-open' not in client.get('/workspace').text
     assert client.get('/api/server-status/last-24-hours').status_code == 403
+
+
+def heartbeat(client, idle, unsaved=()):
+    return client.post('/api/demo-mode/heartbeat', json={'tab': 't1', 'unsaved': list(unsaved), 'idle': idle}).json()
+
+
+def signed_in_hours_ago(username: str, hours: float) -> None:
+    from datetime import datetime, timedelta, timezone
+    moment = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat(timespec='seconds')
+    with core.repository.global_connection() as conn:
+        conn.execute('UPDATE user_login_sessions SET created_at = ? WHERE username = ?', (moment, username))
+
+
+def test_the_panel_tells_who_uses_its_open_page_and_who_left_it(client, monkeypatch):
+    monkeypatch.setattr(shared_cache, 'available', lambda: False)
+    core.online_users.reset()
+    core.repository.create_user('field275', 'field123', 'user-viewer', first_name='Field', last_name='User')
+    login(client, 'field275', 'field123')
+    core.online_users.reset()  # (The sign-in was a use.)
+    heartbeat(client, 3 * 3600)
+    login(client)
+    heartbeat(client, 5)
+    users = client.get('/api/server-status').json()['users']
+    idle = dict(zip(users['usernames'], users['idle']))
+    assert users['count'] == 2 and users['active'] == 1
+    assert idle['super'] < 60 and 3 * 3600 <= idle['field275'] < 3 * 3600 + 60
+    # Another page used later counts for the user; an older one does not go back.
+    core.online_users.used('field275')
+    core.online_users.used('field275', core.time_module.time() - 9000)
+    assert core.online_users.online()['active'] == 2
+    login(client, 'field275', 'field123')
+    seen = client.get('/api/server-status').json()['users']
+    assert seen['count'] == 2 and seen['users'] == [] and seen['idle'] == []
+    core.online_users.reset()
+
+
+def test_a_session_nobody_uses_for_12_hours_ends_but_never_with_changes_to_save(client, monkeypatch):
+    monkeypatch.setattr(shared_cache, 'available', lambda: False)
+    for username in ('field275', 'ejaitur'):
+        core.repository.create_user(username, 'field123', 'user-viewer')
+    long = 13 * 3600
+    login(client, 'field275', 'field123')
+    # Just signed in: the last use the browser remembers is from before.
+    assert 'left_unused' not in heartbeat(client, long)
+    signed_in_hours_ago('field275', 20)
+    assert 'left_unused' not in heartbeat(client, 11 * 3600)
+    assert 'left_unused' not in heartbeat(client, long, ['PPT Design slides'])
+    ended = heartbeat(client, long)
+    assert ended['left_unused'] is True and ended['authenticated'] is False
+    assert client.get('/api/server-status').status_code == 401
+    assert 'session_ended_unused' in {row['action'] for row in core.repository.list_logs(limit=30)}
+    assert 'Nobody used the page for 12 hours' in client.get('/login?unused=1&next=/scoring').text
+    # The accounts with a long session keep it.
+    login(client, 'ejaitur', 'field123')
+    signed_in_hours_ago('ejaitur', 20)
+    assert 'left_unused' not in heartbeat(client, long)
+    core.online_users.reset()

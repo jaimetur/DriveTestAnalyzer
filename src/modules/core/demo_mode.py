@@ -591,5 +591,10 @@ class DemoMode:
             now = self._clock()
             return sorted({page.username for page in self._pages.values() if now - page.seen <= PAGE_OPEN_SECONDS})
 
+    def unsaved_changes(self, username: str) -> list[str]:
+        """What the open pages of a user have not saved yet, Demo Mode or not."""
+        with self._lock:
+            return self._unsaved(_fold(username))
+
     def was_signed_out(self, username: str) -> bool:
         return _fold(username) in self._signed_out

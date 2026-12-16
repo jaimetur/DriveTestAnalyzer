@@ -407,7 +407,9 @@
     if (!withServer) return;
     if (users) {
       const names = Array.isArray(users.users) ? users.users : [];
-      set('[data-status-detail="users"]', `${Number(users.count || 0)} with a page open`);
+      const open = Number(users.count || 0);
+      const active = users.active == null ? open : Number(users.active);
+      set('[data-status-detail="users"]', `${open} with a page open${active < open ? ` · ${active} active` : ''}`);
       const list = panel.querySelector('[data-status-users]');
       if (list instanceof HTMLElement) {
         // (Who they are is told to administrators only: every one, the most recent first, the username and role over
@@ -416,11 +418,21 @@
         const usernames = Array.isArray(users.usernames) ? users.usernames : [];
         const roles = Array.isArray(users.roles) ? users.roles : [];
         const colors = Array.isArray(users.colors) ? users.colors : [];
+        // (Who has not touched the mouse, the keyboard or the screen for 10 minutes: in grey, with the time.)
+        const unused = Array.isArray(users.idle) ? users.idle : [];
+        const span = (seconds) => (seconds >= 86400 ? `${Math.floor(seconds / 86400)} d` : seconds >= 3600 ? `${Math.floor(seconds / 3600)} h` : `${Math.floor(seconds / 60)} min`);
         list.replaceChildren(...names.map((name, index) => {
           const item = document.createElement('li');
           const role = String(roles[index] || '');
           item.textContent = name;
           item.title = [usernames[index] && usernames[index] !== name ? `${name} (${usernames[index]})` : name, role].filter(Boolean).join(' · ');
+          if (unused[index] != null && unused[index] >= 600) {
+            item.classList.add('is-unused');
+            const time = document.createElement('small');
+            time.textContent = ` ${span(unused[index])}`;
+            item.append(time);
+            item.title += ` · not used for ${span(unused[index])}`;
+          }
           if (role === 'super-admin' || role === 'admin') item.classList.add(`is-${role}`);
           else if (/^#[0-9a-f]{3,8}$/i.test(String(colors[index] || ''))) item.style.setProperty('--user-dot', colors[index]);
           return item;

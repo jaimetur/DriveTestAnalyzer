@@ -558,17 +558,37 @@
       el('span', {text: ` Keep this page open: your unsaved changes (${unsaved.join(', ')}) are kept, and you can save them once it answers again.`})));
   }
 
+  // -- the last use ---------------------------------------------------------------------------------------------
+  // When the user last touched the mouse, the keyboard or the screen in any page of this browser. A page that reloads by
+  // itself (an update of the server) is not a use, so the time is kept beside the pages.
+  const LAST_USE = 'drivetest-analyzer:last-use';
+  let lastUse = 0;
+  const keptUse = () => { try { return Number(window.localStorage.getItem(LAST_USE)) || 0; } catch (_error) { return 0; } };
+  const noteUse = () => {
+    const now = Date.now();
+    if (now - lastUse < 5000) return;
+    lastUse = now;
+    try { window.localStorage.setItem(LAST_USE, String(now)); } catch (_error) { /* this page only */ }
+  };
+  if (!keptUse()) noteUse();
+  ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart'].forEach((name) => window.addEventListener(name, noteUse, {passive: true, capture: true}));
+  const unusedSeconds = () => Math.max(0, Math.round((Date.now() - Math.max(lastUse, keptUse())) / 1000));
+
   // -- the poll -------------------------------------------------------------------------------------------------
   async function poll(options = {}) {
     window.clearTimeout(pollTimer);
     let reply = null;
     try {
-      reply = await request('/api/demo-mode/heartbeat', {tab, unsaved: unsavedChanges(), leave: Boolean(options.leave)}, true);
+      reply = await request('/api/demo-mode/heartbeat', {tab, unsaved: unsavedChanges(), leave: Boolean(options.leave), idle: unusedSeconds()}, true);
     } catch (_error) {
       reply = null;
     }
     showUnreachable(Boolean(reply));
     if (reply) showServerUpdate(reply);
+    if (reply?.left_unused) {
+      window.location.assign(`/login?${new URLSearchParams({unused: '1', next: window.location.pathname + window.location.search})}`);
+      return;
+    }
     if (reply) {
       if (reply.signed_out || (reply.authenticated === false && (leaving || reply.active))) {
         window.location.assign(SIGNED_OUT_URL);
