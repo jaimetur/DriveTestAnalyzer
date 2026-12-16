@@ -133,6 +133,7 @@ def test_host_breakdown_and_available_space(tmp_path, monkeypatch):
     monkeypatch.setattr(server_metrics, '_sizes', dict(data=100, backups=120, postgresql=40))
     monkeypatch.setattr(server_metrics.shutil, 'disk_usage', lambda path: type('Disk', (), dict(total=1000, used=300)))
     monkeypatch.setattr(server_metrics, 'available_disk_space', lambda path: 650)
+    monkeypatch.setattr(server_metrics, '_process_counts', {})
     figures = server_metrics.sample(tmp_path, host_path=path)
     assert figures['disk']['percent'] == 35
     assert figures['breakdown']['disk'] == dict(tool=220, postgresql=60, redis=10, other=60)
