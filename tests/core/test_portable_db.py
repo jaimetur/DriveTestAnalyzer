@@ -214,3 +214,13 @@ def test_a_large_read_is_walked_in_linear_time():
     cursor = PortableCursor(rows=list(rows[:5]), rowcount=0)
     assert cursor.fetchone()['CALL_KEY'] == '0' and [row[0] for row in cursor.fetchmany(2)] == ['1', '2']
     assert [row[0] for row in cursor.fetchall()] == ['3', '4'] and cursor.fetchone() is None and cursor.fetchall() == []
+
+
+def test_the_functions_of_a_schema_never_change_without_their_version() -> None:
+    """The schemas there are get the functions again only when their version changes: a new function without it was missing
+    on the server (ticket #244). Changed them? Raise SCHEMA_FUNCTIONS_VERSION and write both values here."""
+    import hashlib
+
+    from src.modules.core import portable_db
+    functions = hashlib.sha256('|'.join(portable_db.SCHEMA_FUNCTIONS).encode()).hexdigest()[:16]
+    assert (portable_db.SCHEMA_FUNCTIONS_VERSION, functions) == (5, '4154110ffe5c6f17')

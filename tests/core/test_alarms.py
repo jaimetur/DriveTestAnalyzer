@@ -228,6 +228,18 @@ def test_p99_needs_volume_and_slow_requests(client):
     clear_alarms()
 
 
+def test_p95_needs_three_slow_requests_too(client):
+    clear_alarms()
+    for slow in (2, 3):
+        figures = busy(p95_ms=5600, p99_ms=300, count=20)
+        histogram = figures['requests']['groups']['interactive']['histogram']
+        histogram[core.request_metrics._bucket(300)], histogram[core.request_metrics._bucket(5600)] = 20 - slow, slow
+        for _ in range(5):
+            events = alarms.check(core.repository, figures)
+        assert ('response_p95' in {e['key'] for e in events if e['send']}) == (slow == 3)
+    clear_alarms()
+
+
 def test_reminder_interval_and_daily_summary(client, monkeypatch):
     clear_alarms()
     start = datetime(2026, 12, 14, 8, tzinfo=timezone.utc)

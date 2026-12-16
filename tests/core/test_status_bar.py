@@ -147,3 +147,14 @@ def test_host_breakdown_and_available_space(tmp_path, monkeypatch):
     assert server_metrics.sample(tmp_path, host_path=path)['processes'] == {'web': 16, 'background': 2, 'balancer': 1}
     path.write_text(json.dumps({**host, 'at': 0}))
     assert server_metrics._host_metrics(path) == {}
+
+
+def test_the_users_with_a_page_open_go_by_role_and_then_by_name(client, monkeypatch):
+    for username, role, first in (('zadmin', 'admin', 'Álvaro'), ('yadmin', 'admin', 'Bruno'), ('aviewer', 'user-viewer', 'Ana'),
+                                  ('beditor', 'user-editor', 'Zoe'), ('ceditor', 'user-editor', 'Carla')):
+        core.repository.create_user(username, 'secret123', role, first_name=first, last_name='User')
+    monkeypatch.setattr(core.online_users, 'online', lambda *_, **__: {'count': 6, 'users': ['aviewer', 'beditor', 'yadmin', 'ceditor', 'super', 'zadmin']})
+    login(client)
+    users = client.get('/api/server-status').json()['users']
+    assert users['usernames'] == ['super', 'zadmin', 'yadmin', 'ceditor', 'beditor', 'aviewer']
+    assert users['users'][1:3] == ['Álvaro User', 'Bruno User'] and users['roles'][0] == 'super-admin'

@@ -1005,3 +1005,17 @@ def test_core_attribution_requires_evidence_and_trace_requests_are_provisional()
     assert classify('SIP 500 IMS server failure')['domain'] == 'CORE'
     assert classify('SIP 500 E2E trace required')['cause'] == 'E2E trace required'
     assert classify('EPS fallback failure')['domain'] == 'E2E'
+
+
+def test_the_values_of_the_filters_are_the_same_in_one_group_or_in_several(client, monkeypatch):
+    """In PostgreSQL the filters are answered by several connections at once, each with a group of them."""
+    expressions = {'a': "json_extract(rca_jsonb, '$.x')", 'b': "json_extract(rca_jsonb, '$.y')", **{f'f{n}': f'field_{n}' for n in range(8)}}
+    groups = nq._value_groups(expressions, 4)
+    assert sorted(key for keys in groups for key in keys) == sorted(expressions) and len(groups) == 4
+    assert any({'a', 'b'} <= set(keys) for keys in groups)  # (one document is read in one group only)
+    repository = core.repository
+    nq.ensure_nq_tables(repository)
+    before = nq.available_filter_values(repository, {'nr_mode': ['NSA']}, 'super')
+    monkeypatch.setattr(nq, '_groups_at_once', lambda _repository: 4)
+    nq.kept_reads._kept.clear()
+    assert nq.available_filter_values(repository, {'nr_mode': ['NSA']}, 'super') == before and before

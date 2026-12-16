@@ -45,6 +45,7 @@ import threading
 import time
 import uuid
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from operator import itemgetter
 from pathlib import Path
@@ -53,7 +54,7 @@ from threading import Lock
 from typing import Any, Callable, Iterable, Iterator
 
 from src.modules.cdr import cdr_field_dictionary, l3_dt_logs
-from src.modules.core import idle_work, kept_reads
+from src.modules.core import app_database, idle_work, kept_reads, workspace_store
 from src.modules.core.kept_reads import PAGES_IGNORE, kept
 from src.modules.core.repository import uncounted_workspace_writes, workspace_write_lock
 from src.modules.cdr.cdr_field_profiles import NETCHECK_PROFILE, CdrFieldProfile, workspace_field_profile
@@ -5799,14 +5800,15 @@ def _materialized(connection: Any, base: str, params: list[Any], scoped: bool) -
     one request (without a choice the latest versions table is already fast)."""
     if not scoped:
         return base, params
-    connection.execute('DROP TABLE IF EXISTS temp.nq_scoped_calls')
-    connection.execute(f'CREATE TEMP TABLE nq_scoped_calls AS {base}', params)
-    return 'SELECT * FROM temp.nq_scoped_calls', []
+    connection.execute('DROP TABLE IF EXISTS temp.nq_scoped_once')
+    connection.execute(f'CREATE TEMP TABLE nq_scoped_once AS {base}', params)
+    return 'SELECT * FROM temp.nq_scoped_once', []
 
 
 
 
 _JSON_READ = re.compile(r'\bjson_extract\((\w+)_json,')
+_JSON_READ_ONCE = re.compile(r'\bjson_extract\((\w+)_jsonb,')
 
 
 def read_once(sql: str) -> str:
@@ -5824,9 +5826,81 @@ def _materialized_columns(connection: Any, base: str, params: list[Any], reading
     names = [str(column[0]) for column in connection.execute(f'SELECT * FROM ({base}) LIMIT 0', params).description]
     columns = [name for name in names if re.search(rf'\b{re.escape(name)}\b', text)]
     columns += [f'jsonb({name}) AS {name}b' for name in names if name.endswith('_json') and re.search(rf'\b{re.escape(name)}b\b', text)]
-    connection.execute('DROP TABLE IF EXISTS temp.nq_scoped_calls')
-    connection.execute(f"CREATE TEMP TABLE nq_scoped_calls AS SELECT {', '.join(columns) or '1 AS one'} FROM ({base})", params)
-    return 'SELECT * FROM temp.nq_scoped_calls', []
+    connection.execute('DROP TABLE IF EXISTS temp.nq_scoped_once')
+    connection.execute(f"CREATE TEMP TABLE nq_scoped_once AS SELECT {', '.join(columns) or '1 AS one'} FROM ({base})", params)
+    return 'SELECT * FROM temp.nq_scoped_once', []
+
+
+# The values of many filters are worked out at once in PostgreSQL, in this many groups, each with a connection of its own.
+VALUE_GROUPS = 4
+# The connections of the pool always left to the other requests.
+VALUE_SPARE_CONNECTIONS = 16
+_value_workers: ThreadPoolExecutor | None = None
+_value_workers_guard = Lock()
+
+
+def _value_executor() -> ThreadPoolExecutor:
+    global _value_workers
+    with _value_workers_guard:
+        if _value_workers is None:
+            _value_workers = ThreadPoolExecutor(max_workers=2 * (VALUE_GROUPS - 1), thread_name_prefix='nq-values')
+        return _value_workers
+
+
+def _groups_at_once(task_repository: Any) -> int:
+    """In how many groups the filters are answered: one in SQLite, or when the pool has few connections left."""
+    spare = workspace_store.in_postgresql(task_repository.db_path) and app_database.free_connections() >= VALUE_SPARE_CONNECTIONS + VALUE_GROUPS
+    return VALUE_GROUPS if spare else 1
+
+
+def _value_groups(expressions: dict[str, str], groups: int) -> list[list[str]]:
+    """The filters in groups of about the same work: those that read the same JSON document of a call go together, so it is
+    read once."""
+    if groups < 2 or len(expressions) < 2 * groups:
+        return [list(expressions)]
+    together: dict[str, list[str]] = {}
+    for key, expression in expressions.items():
+        found = _JSON_READ_ONCE.search(expression)
+        together.setdefault(found.group(1) if found else f'={key}', []).append(key)
+    split: list[list[str]] = [[] for _ in range(groups)]
+    for keys in sorted(together.values(), key=len, reverse=True):
+        min(split, key=len).extend(keys)
+    return [keys for keys in split if keys]
+
+
+def _distinct_values(task_repository: Any, connection: Any, base: str, params: list[Any], expressions: dict[str, str],
+                     passes: list[tuple[str, list[Any], list[str]]]) -> dict[str, list[Any]]:
+    """The values each expression of the calls has among the calls of its pass (its WHERE, its parameters and the
+    filters it answers). The calls are read once for all of them; in PostgreSQL by several connections at once, each with
+    a group of filters, as a connection works on one processor only."""
+    expressions = {key: read_once(expression) for key, expression in expressions.items()}
+    passes = [(read_once(where), list(where_params), list(keys)) for where, where_params, keys in passes if keys]
+
+    def read(reading: Any, group: set[str]) -> dict[str, list[Any]]:
+        chosen = [(where, where_params, [key for key in keys if key in group]) for where, where_params, keys in passes]
+        chosen = [item for item in chosen if item[2]]
+        source, source_params = _materialized_columns(
+            reading, base, params, [*(expressions[key] for _w, _p, keys in chosen for key in keys), *(where for where, _p, _k in chosen)])
+        found: dict[str, list[Any]] = {}
+        for where, where_params, keys in chosen:
+            row = reading.execute(
+                f"WITH calls AS ({source}) SELECT {', '.join(f'json_group_array(DISTINCT {expressions[key]})' for key in keys)} "
+                f"FROM calls{where}", [*source_params, *where_params]).fetchone()
+            found.update({key: json.loads(values or '[]') for key, values in zip(keys, row)})
+        return found
+
+    def read_apart(group: set[str]) -> dict[str, list[Any]]:
+        with task_repository.connection() as own:
+            return read(own, group)
+
+    asked = {key: expressions[key] for _w, _p, keys in passes for key in keys}
+    groups = [set(keys) for keys in _value_groups(asked, _groups_at_once(task_repository))]
+    started = [(group, _value_executor().submit(read_apart, group)) for group in groups[1:]]
+    values = read(connection, groups[0])
+    for group, future in started:
+        # (Not begun yet, the workers being busy: worked out here instead of waiting for them.)
+        values.update(read(connection, group) if future.cancel() else future.result())
+    return values
 
 
 def _scope(filters: dict[str, Any] | None) -> list[int]:
@@ -6796,7 +6870,9 @@ def _filter_sql(filters: dict[str, Any], username: str, closed_statuses: list[st
         params.extend(values)
     excluded = [str(name).strip().lower() for name in filters.get('_excluded_operators') or [] if str(name).strip()]
     if excluded:
-        clauses.append(f"lower(COALESCE(operator, '')) NOT IN ({', '.join('?' for _ in excluded)})")
+        # (As a CASE, whose share of the calls PostgreSQL does not guess from the names: with the hundred names of the excluded
+        # operators it took that no call was left, and joined the follow-up of thousands one by one.)
+        clauses.append(f"(CASE WHEN lower(COALESCE(operator, '')) IN ({', '.join('?' for _ in excluded)}) THEN 0 ELSE 1 END) <> 0")
         params.extend(excluded)
     if isinstance(filters.get('_scope_sql'), tuple):
         scope_clause, scope_params = filters['_scope_sql']
@@ -7090,10 +7166,13 @@ def query_calls(task_repository: Any, request: dict[str, Any], username: str) ->
                 [*all_params, locate]).fetchone()
             if found:
                 page = math.ceil(int(found[0]) / page_size)
+        # The calls of the page first, then those alone with everything they show: putting together the follow-up, the RCA and
+        # the priority of every call to show ten took most of the time.
+        shown = [str(row[0]) for row in connection.execute(
+            f'SELECT call_key FROM ({filtered}) ORDER BY {order_by} LIMIT ? OFFSET ?', [*all_params, page_size, (page - 1) * page_size])]
         rows = connection.execute(
-            f'SELECT * FROM ({filtered}) ORDER BY {order_by} LIMIT ? OFFSET ?',
-            [*all_params, page_size, (page - 1) * page_size],
-        ).fetchall()
+            f"SELECT * FROM ({filtered}) WHERE call_key IN ({', '.join('?' for _ in shown)}) ORDER BY {order_by}", [*all_params, *shown],
+        ).fetchall() if shown else []
         calls = [_call_payload(row) for row in rows]
         last_comments = _comments_by_call(connection, [call['call_key'] for call in calls])
         notes = _comment_texts(connection, [call['call_key'] for call in calls])
@@ -7120,9 +7199,9 @@ def query_calls(task_repository: Any, request: dict[str, Any], username: str) ->
             columns = [*(f'{field} AS {field}' for field in dict.fromkeys(
                 [*(field for field, _label in BREAKDOWNS), 'status', 'team', 'analyst', 'attended_at', 'comment_count'])),
                 *(f'{field_sql(definition)} AS summary_field_{index}' for index, definition in enumerate(summary_fields))]
-            connection.execute('DROP TABLE IF EXISTS temp.nq_summary_calls')
-            connection.execute(f"CREATE TEMP TABLE nq_summary_calls AS SELECT {', '.join(columns)} FROM ({filtered})", all_params)
-            counted, counted_params = 'SELECT * FROM temp.nq_summary_calls', []
+            connection.execute('DROP TABLE IF EXISTS temp.nq_summary_once')
+            connection.execute(f"CREATE TEMP TABLE nq_summary_once AS SELECT {', '.join(columns)} FROM ({filtered})", all_params)
+            counted, counted_params = 'SELECT * FROM temp.nq_summary_once', []
         for field, label in BREAKDOWNS if with_breakdowns else ():
             values = connection.execute(
                 f'SELECT {field} AS value, COUNT(*) AS count FROM ({counted}) GROUP BY {field} ORDER BY count DESC, value LIMIT 12',
@@ -7241,14 +7320,10 @@ def _text_filter_options(task_repository: Any) -> dict[str, list[str]]:
         return {}
     keys = list(expressions)
     with task_repository.connection() as connection:
-        expressions = {key: read_once(expression) for key, expression in expressions.items()}
-        base, params = _materialized_columns(connection, *_base_sql(untracked_status(task_repository), task_repository), expressions.values())
-        row = connection.execute(
-            f"WITH calls AS ({base}) SELECT {', '.join(f'json_group_array(DISTINCT {expressions[key]})' for key in keys)} FROM calls",
-            params).fetchone()
-    return {key: sorted((str(value) for value in json.loads(found or '[]') if value not in (None, '')),
-                        key=str.casefold)[:MAX_COLUMN_FILTER_VALUES]
-            for key, found in zip(keys, row)}
+        found = _distinct_values(task_repository, connection, *_base_sql(untracked_status(task_repository), task_repository), expressions,
+                                 [('', [], keys)])
+    return {key: sorted((str(value) for value in found[key] if value not in (None, '')),
+                        key=str.casefold)[:MAX_COLUMN_FILTER_VALUES] for key in keys}
 
 
 def _filter_expressions(task_repository: Any, definitions: list[dict[str, Any]],
@@ -7325,24 +7400,11 @@ def available_filter_values(task_repository: Any, filters: Any, username: str) -
     # The filters not chosen share the same other filters (all of them): one pass for all; one more for each chosen one.
     idle = [key for key in expressions if not _filter_chosen(filters, key)]
     passes = [(filters, idle), *((_without_filter(filters, key), [key]) for key in expressions if key not in idle)]
-    values: dict[str, list[str]] = {}
-    expressions = {key: read_once(expression) for key, expression in expressions.items()}
     with task_repository.connection() as connection:
-        # Every pass reads the same calls: they are read once, with the columns the passes read.
-        wheres = {id(chosen): (read_once(where), params) for chosen, keys in passes if keys
-                  for where, params in [_filter_sql(chosen, username, closed, definitions)]}
-        base, base_params = _materialized_columns(
-            connection, *_base_sql(default, task_repository, _scope(filters)),
-            [*(expressions[key] for key in expressions), *(where for where, _params in wheres.values())])
-        for chosen, keys in passes:
-            if not keys:
-                continue
-            where, params = wheres[id(chosen)]
-            row = connection.execute(
-                f"WITH calls AS ({base}) SELECT {', '.join(f'json_group_array(DISTINCT {expressions[key]})' for key in keys)} "
-                f"FROM calls{where}", [*base_params, *params]).fetchone()
-            for key, found in zip(keys, row):
-                values[key] = sorted({'' if value is None else str(value) for value in json.loads(found or '[]')})
+        found = _distinct_values(
+            task_repository, connection, *_base_sql(default, task_repository, _scope(filters)), expressions,
+            [(*_filter_sql(chosen, username, closed, definitions), keys) for chosen, keys in passes if keys])
+        values = {key: sorted({'' if value is None else str(value) for value in found[key]}) for _chosen, keys in passes for key in keys}
         # The CDRs with some of the calls of the other filters, whatever CDRs they choose.
         latest, latest_params = _base_sql(default, task_repository)
         where, params = _filter_sql(_without_filter(filters, 'datasets'), username, closed, definitions)

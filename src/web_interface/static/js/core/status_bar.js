@@ -217,7 +217,7 @@
     const place = (value) => Math.min(100, 100 * Number(value) / most);
     const marks = [['goal', goal.goal_ms], ['warning', goal.warning_ms], ['critical', goal.critical_ms]];
     const limits = `p${Number(goal.percent)}: the time within which ${Number(goal.percent)} of every 100 requests were answered. Goal under ${seconds(goal.goal_ms)} · Warning from ${seconds(goal.warning_ms)} · Critical from ${seconds(goal.critical_ms)}`;
-    return `<div class="status-goal"><div title="${limits}"><div class="status-goal-head"><span>p${Number(goal.percent)}</span><b class="is-${goal.level}">${duration(goal.value_ms)}</b></div>`
+    return `<div class="status-goal"><div title="${limits}"><div class="status-goal-head"><span>p${Number(goal.percent)} current response time:</span><b class="is-${goal.level}">${duration(goal.value_ms)}</b></div>`
       + `<div class="status-goal-bar"><i class="is-${goal.level}" style="width:${place(goal.value_ms).toFixed(1)}%"></i>${marks.map(([name, value]) => `<s class="is-${name}" style="left:${place(value).toFixed(1)}%"></s>`).join('')}</div>`
       + `<div class="status-goal-scale">${marks.filter(([, value], index) => !index || place(value) - place(marks[index - 1][1]) > 12).map(([, value]) => `<span style="left:${place(value).toFixed(1)}%">${seconds(value)}</span>`).join('')}</div></div>`
       + `<div class="status-gauge" title="Requests answered within the goal (${Number(goal.percent)}% or more)">${gauge(goal.within_percent, 80, [[Number(goal.percent), 'goal']], goal.level, `under ${seconds(goal.goal_ms)}`)}</div></div>`;
@@ -251,7 +251,7 @@
         : worst ? `slowest ${duration(worst[key])} at ${time(worst.at)}` : '';
       const shown = minute || worst;
       const colour = shown && shown[key] !== null && shown[key] !== undefined ? ` class="is-${level(shown[key])}"` : '';
-      return `<div class="status-response-head"><span>p${Number(goal.percent)} per minute</span><b${colour}>${said}</b></div>`
+      return `<div class="status-response-head"><span>p${Number(goal.percent)} peak response time per minute</span><b${colour}>${said}</b></div>`
         + `<div class="status-response-plot" role="img" aria-label="p${Number(goal.percent)} of each of the last ${timeline.length} minutes: ${said}">`
         + timeline.map((item, at) => (item[key] === null || item[key] === undefined ? `<i class="is-empty${at === index ? ' is-pointed' : ''}"></i>`
           : `<i class="is-${level(item[key])}${at === index ? ' is-pointed' : ''}" style="height:${height(Number(item[key])).toFixed(1)}%"></i>`)).join('')

@@ -6955,7 +6955,7 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .status-goals .is-warning, .status-gauge .is-warning { --level: #ee7f1a; --level-text: #b54708; }
 .status-goals .is-critical, .status-gauge .is-critical { --level: #c93434; --level-text: #a32d2d; }
 .status-goal { display: grid; grid-template-columns: minmax(0, 1fr) 5.6rem; align-items: center; gap: .9rem; }
-.status-goal-head { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; font-size: .76rem; color: #435360; }
+.status-goal-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: center; gap: 0 .4rem; font-size: .76rem; color: #435360; }
 .status-goal-head b { color: var(--level-text); font-size: 1rem; font-variant-numeric: tabular-nums; }
 .status-goal-bar { position: relative; height: 10px; margin: .3rem 0 .2rem; border-radius: 4px; background: #e6eaed; }
 .status-goal-bar i { display: block; height: 100%; min-width: 3px; border-radius: 4px; background: var(--level); transition: width .5s ease; }
@@ -6987,7 +6987,7 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .status-response-chart .is-above-goal { --level: #e3bd00; --level-text: #806600; }
 .status-response-chart .is-warning { --level: #ee7f1a; --level-text: #b54708; }
 .status-response-chart .is-critical { --level: #c93434; --level-text: #a32d2d; }
-.status-response-head { display: flex; justify-content: space-between; gap: .7rem; font-size: .76rem; color: #435360; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.status-response-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 .7rem; font-size: .76rem; color: #435360; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .status-response-head b { color: var(--level-text, #6b7880); }
 .status-response-plot { position: relative; display: flex; align-items: flex-end; height: 2.4rem; margin: .2rem 0 .45rem; border-bottom: 1px solid #c9d2d9; }
 .status-response-plot i { flex: 1 1 0; min-width: 0; border: solid transparent; border-width: 0 1.5px; border-radius: 4px 4px 0 0; background: var(--level) padding-box; }

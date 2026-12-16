@@ -144,6 +144,16 @@ def session(key: str, timeout: float = POOL_TIMEOUT_SECONDS) -> Iterator[Any]:
             _put_back(connection)
 
 
+def free_connections() -> int:
+    """The connections of the pool of this process that can be taken without waiting for another one to be given back."""
+    if not configured() or _pool is None:
+        return 0
+    stats = _pool.get_stats()
+    if stats.get('requests_waiting'):
+        return 0
+    return int(stats.get('pool_available', 0)) + max(0, POOL_MAX_SIZE - int(stats.get('pool_size', 0)))
+
+
 def pool() -> Any:
     """The pool of connections of this process (opened on first use)."""
     global _pool

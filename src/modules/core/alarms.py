@@ -125,7 +125,7 @@ FIELDS = {
     'p95_min': ('Minimum interactive p95 requests', 20),
     'interactive_min': ('Minimum interactive p99 requests', 100),
     'analytical_min': ('Minimum analytical p99 requests', 20),
-    'interactive_slow': ('Minimum slow interactive requests for p99', 3),
+    'interactive_slow': ('Minimum slow interactive requests (p95 and p99)', 3),
     'analytical_slow': ('Minimum slow analytical requests', 3),
     'heavy_slow': ('Minimum slow heavy requests', 2),
     'persistence': ('Latency checks to raise', 5),
@@ -221,7 +221,7 @@ def latency_rule(config, group, severity, metric='p99'):
         key += '_warning'
     label = 'Heavy processing' if heavy else f'Response times ({metric}) · {group.title()}'
     description = f'Last 5 minutes. At least {minimum} requests'
-    if metric != 'p95':
+    if not heavy:
         description += f', including {slow} above the limit'
     if heavy:
         description = f'Last 5 minutes. Requests taking over {limit} s'
@@ -238,7 +238,7 @@ def latency_rule(config, group, severity, metric='p99'):
 
     return Rule(key, label + ' · ' + severity.title(), slow - 1 if heavy else limit,
                 'requests' if heavy else 's', severity, measure, description + '.',
-                group, slow if metric == 'p99' and not heavy else 0)
+                group, 0 if heavy else slow)
 
 
 def rules(config):

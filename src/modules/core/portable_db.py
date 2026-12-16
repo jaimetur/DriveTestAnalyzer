@@ -42,6 +42,8 @@ from typing import Any, Iterable, Iterator, Sequence
 warnings.filterwarnings('ignore', message='pandas only supports SQLAlchemy connectable', category=UserWarning)
 
 # Functions of SQLite that PostgreSQL has not, made in each schema.
+# Raised with any change of the functions: a schema that has those of another version gets them all again.
+SCHEMA_FUNCTIONS_VERSION = 5
 SCHEMA_FUNCTIONS = (
     # julianday(): NULL for a text that is no date (as SQLite), 'now' for now.
     "CREATE OR REPLACE FUNCTION sqlite_julianday(value TEXT) RETURNS DOUBLE PRECISION LANGUAGE plpgsql STABLE AS $$ "
@@ -100,9 +102,9 @@ SCHEMA_FUNCTIONS = (
     "SELECT CASE WHEN target IS NULL OR patch IS NULL THEN NULL "
     "ELSE CAST(sqlite_json_merge(CAST(target AS jsonb), CAST(patch AS jsonb)) AS TEXT) END $$",
     # (Which of them the schema has: made again when this number changes.)
-    "CREATE OR REPLACE FUNCTION sqlite_functions_version() RETURNS INTEGER LANGUAGE sql IMMUTABLE AS $$ SELECT 4 $$",
+    "CREATE OR REPLACE FUNCTION sqlite_functions_version() RETURNS INTEGER LANGUAGE sql IMMUTABLE AS $$ "
+    f"SELECT {SCHEMA_FUNCTIONS_VERSION} $$",
 )
-SCHEMA_FUNCTIONS_VERSION = 4
 NOCASE_COLLATION = ("CREATE COLLATION IF NOT EXISTS nocase "
                     "(provider = icu, locale = 'und-u-ks-level2', deterministic = false)")
 # The columns and primary key of each table, by schema (cleared by DDL), and the schemas ready (collation made).
@@ -788,6 +790,9 @@ _PLAIN_INSERT = re.compile(r'^\s*INSERT\s+INTO\s+((?:"(?:[^"]|"")+"|\w+)(?:\.(?:
 FAST_INSERT_ROWS = 20
 # A CREATE TABLE … AS SELECT, which gets its rowid column after it is made.
 _CREATE_AS = re.compile(r'^\s*CREATE\s+(?:TEMP(?:ORARY)?\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?("[^"]+"|[\w.]+)\s+AS\b', re.IGNORECASE)
+
+# A temporary table whose name ends so is read once and never by rowid: it gets none, which would write it again.
+READ_ONCE_SUFFIX = '_once'
 
 
 def _has_rowid_alias(definitions: list[str], literals: Sequence[str] = ()) -> bool:
@@ -1814,7 +1819,7 @@ class PortableConnection:
                     watching.set()
             if ddl:
                 self._forget_tables()
-            if created_as := _CREATE_AS.match(translated):
+            if (created_as := _CREATE_AS.match(translated)) and not created_as.group(1).strip('"').endswith(READ_ONCE_SUFFIX):
                 # (A table made from a SELECT gets the rowid SQLite gives its rows.)
                 with self._connection.transaction():
                     self._connection.execute(f'ALTER TABLE {created_as.group(1)} ADD COLUMN IF NOT EXISTS {ROWID_COLUMN} '

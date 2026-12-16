@@ -27,6 +27,7 @@ import subprocess
 import warnings
 import tempfile
 import time as time_module
+import unicodedata
 import zipfile
 from collections import Counter, OrderedDict
 from collections.abc import Mapping
@@ -17593,14 +17594,19 @@ def server_status(request: Request, user: SessionUser = Depends(current_user)) -
         # of its Modules Profile: the colour of its dot is that of its chip in the header.
         accounts = {str(row['username']).casefold(): row for row in repository.list_users()}
         usernames = [str(name) for name in figures['users'].get('users') or []]
-        names, roles, colors = [], [], []
+        online = []
         for username in usernames:
             row = accounts.get(username.casefold())
             name = ' '.join(part for part in (str(row['first_name'] or '').strip(), str(row['last_name'] or '').strip()) if part) if row else ''
             role = str(row['role']) if row else ''
-            names.append(name or username)
-            roles.append(role)
-            colors.append(str(user_modules_profile(SessionUser(username=username, role=role)).get('color') or '') if row else '')
+            color = str(user_modules_profile(SessionUser(username=username, role=role)).get('color') or '') if row else ''
+            online.append((name or username, username, role, color))
+        # By role (the super-admins first), then by name whatever its accents: pages ask by themselves every few seconds, so
+        # the order of the last request changed all the time and said nothing.
+        by_role = {role: place for place, role in enumerate(('super-admin', 'admin', 'user-editor', 'user-viewer'))}
+        plain = lambda name: ''.join(char for char in unicodedata.normalize('NFKD', name) if not unicodedata.combining(char)).casefold()
+        online.sort(key=lambda item: (by_role.get(item[2], len(by_role)), plain(item[0]), item[1].casefold()))
+        names, usernames, roles, colors = ([item[place] for item in online] for place in range(4))
         figures['users'] = {**figures['users'], 'users': names, 'usernames': usernames, 'roles': roles, 'colors': colors}
         # How many jobs wait and for how long (the load tests of the architecture read it, see tools/loadtest).
         figures['jobs'] = BACKGROUND_TASK_SCHEDULER.waiting()
