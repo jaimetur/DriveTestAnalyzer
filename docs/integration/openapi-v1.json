@@ -1516,7 +1516,7 @@
           "Webhooks"
         ],
         "summary": "A hand-off was opened for the tool",
-        "description": "DT Analyzer POSTs this to the webhook address of the client (Super Admin → Integration API), every 5\nseconds while there are events, one request per event, in order.\n\n- **Headers:** `X-DTA-Event` (the event), `X-DTA-Delivery` (its cursor: the same in a repeat, so a duplicate is\n  recognised by it), `X-DTA-Timestamp` (Unix seconds) and `X-DTA-Signature: sha256=<hex>`, the HMAC-SHA256 of\n  `<X-DTA-Timestamp>.<raw body>` with the webhook secret of the client.\n- **Check:** compare the signature in constant time and refuse a timestamp more than 5 minutes away.\n- **Answer:** any 2xx within 10 seconds. Anything else is sent again from the same event, waiting longer each time\n  (at most 10 minutes apart) until delivered; GET /events always has them.\n- **Then:** read the hand-off with GET /api/v1/integration/handoffs/{id}.",
+        "description": "DT Analyzer POSTs this to the webhook address of the client (Super Admin → Integration API), every 5\nseconds while there are events, one request per event, in order.\n\n- **Headers:** `X-DTA-Event` (the event), `X-DTA-Delivery` (the id of the delivery: the same in a repeat, so a\n  duplicate is recognised by it; from the server of a customer it is `<node>:<cursor>`, so it is not the `after` of\n  GET /events), `X-DTA-Timestamp` (Unix seconds) and `X-DTA-Signature: sha256=<hex>`, the HMAC-SHA256 of\n  `<X-DTA-Timestamp>.<raw body>` with the webhook secret of the client.\n- **Check:** compare the signature in constant time and refuse a timestamp more than 5 minutes away.\n- **Answer:** any 2xx within 10 seconds. Anything else is sent again from the same event, waiting longer each time\n  (at most 10 minutes apart) until delivered; GET /events always has them.\n- **Then:** read the hand-off with GET /api/v1/integration/handoffs/{id}.",
         "operationId": "webhook_handoff_createdhandoff_created_post",
         "parameters": [
           {
@@ -1531,12 +1531,12 @@
             "in": "header"
           },
           {
-            "description": "The cursor of the event: the same in a repeat.",
+            "description": "The id of the delivery: the same in a repeat. Only to recognise repeats, not the `after` of GET /events.",
             "required": true,
             "schema": {
               "type": "string",
               "title": "X-Dta-Delivery",
-              "description": "The cursor of the event: the same in a repeat."
+              "description": "The id of the delivery: the same in a repeat. Only to recognise repeats, not the `after` of GET /events."
             },
             "name": "X-DTA-Delivery",
             "in": "header"
@@ -1595,7 +1595,7 @@
           "Webhooks"
         ],
         "summary": "A hand-off of the tool changed (claimed, files, outcome)",
-        "description": "DT Analyzer POSTs this to the webhook address of the client (Super Admin → Integration API), every 5\nseconds while there are events, one request per event, in order.\n\n- **Headers:** `X-DTA-Event` (the event), `X-DTA-Delivery` (its cursor: the same in a repeat, so a duplicate is\n  recognised by it), `X-DTA-Timestamp` (Unix seconds) and `X-DTA-Signature: sha256=<hex>`, the HMAC-SHA256 of\n  `<X-DTA-Timestamp>.<raw body>` with the webhook secret of the client.\n- **Check:** compare the signature in constant time and refuse a timestamp more than 5 minutes away.\n- **Answer:** any 2xx within 10 seconds. Anything else is sent again from the same event, waiting longer each time\n  (at most 10 minutes apart) until delivered; GET /events always has them.\n- **Then:** read the hand-off with GET /api/v1/integration/handoffs/{id}.",
+        "description": "DT Analyzer POSTs this to the webhook address of the client (Super Admin → Integration API), every 5\nseconds while there are events, one request per event, in order.\n\n- **Headers:** `X-DTA-Event` (the event), `X-DTA-Delivery` (the id of the delivery: the same in a repeat, so a\n  duplicate is recognised by it; from the server of a customer it is `<node>:<cursor>`, so it is not the `after` of\n  GET /events), `X-DTA-Timestamp` (Unix seconds) and `X-DTA-Signature: sha256=<hex>`, the HMAC-SHA256 of\n  `<X-DTA-Timestamp>.<raw body>` with the webhook secret of the client.\n- **Check:** compare the signature in constant time and refuse a timestamp more than 5 minutes away.\n- **Answer:** any 2xx within 10 seconds. Anything else is sent again from the same event, waiting longer each time\n  (at most 10 minutes apart) until delivered; GET /events always has them.\n- **Then:** read the hand-off with GET /api/v1/integration/handoffs/{id}.",
         "operationId": "webhook_handoff_updatedhandoff_updated_post",
         "parameters": [
           {
@@ -1610,12 +1610,12 @@
             "in": "header"
           },
           {
-            "description": "The cursor of the event: the same in a repeat.",
+            "description": "The id of the delivery: the same in a repeat. Only to recognise repeats, not the `after` of GET /events.",
             "required": true,
             "schema": {
               "type": "string",
               "title": "X-Dta-Delivery",
-              "description": "The cursor of the event: the same in a repeat."
+              "description": "The id of the delivery: the same in a repeat. Only to recognise repeats, not the `after` of GET /events."
             },
             "name": "X-DTA-Delivery",
             "in": "header"
@@ -1674,7 +1674,7 @@
           "Webhooks"
         ],
         "summary": "A hand-off of the tool was cancelled (nobody claimed it in 14 days)",
-        "description": "DT Analyzer POSTs this to the webhook address of the client (Super Admin → Integration API), every 5\nseconds while there are events, one request per event, in order.\n\n- **Headers:** `X-DTA-Event` (the event), `X-DTA-Delivery` (its cursor: the same in a repeat, so a duplicate is\n  recognised by it), `X-DTA-Timestamp` (Unix seconds) and `X-DTA-Signature: sha256=<hex>`, the HMAC-SHA256 of\n  `<X-DTA-Timestamp>.<raw body>` with the webhook secret of the client.\n- **Check:** compare the signature in constant time and refuse a timestamp more than 5 minutes away.\n- **Answer:** any 2xx within 10 seconds. Anything else is sent again from the same event, waiting longer each time\n  (at most 10 minutes apart) until delivered; GET /events always has them.\n- **Then:** read the hand-off with GET /api/v1/integration/handoffs/{id}.",
+        "description": "DT Analyzer POSTs this to the webhook address of the client (Super Admin → Integration API), every 5\nseconds while there are events, one request per event, in order.\n\n- **Headers:** `X-DTA-Event` (the event), `X-DTA-Delivery` (the id of the delivery: the same in a repeat, so a\n  duplicate is recognised by it; from the server of a customer it is `<node>:<cursor>`, so it is not the `after` of\n  GET /events), `X-DTA-Timestamp` (Unix seconds) and `X-DTA-Signature: sha256=<hex>`, the HMAC-SHA256 of\n  `<X-DTA-Timestamp>.<raw body>` with the webhook secret of the client.\n- **Check:** compare the signature in constant time and refuse a timestamp more than 5 minutes away.\n- **Answer:** any 2xx within 10 seconds. Anything else is sent again from the same event, waiting longer each time\n  (at most 10 minutes apart) until delivered; GET /events always has them.\n- **Then:** read the hand-off with GET /api/v1/integration/handoffs/{id}.",
         "operationId": "webhook_handoff_cancelledhandoff_cancelled_post",
         "parameters": [
           {
@@ -1689,12 +1689,12 @@
             "in": "header"
           },
           {
-            "description": "The cursor of the event: the same in a repeat.",
+            "description": "The id of the delivery: the same in a repeat. Only to recognise repeats, not the `after` of GET /events.",
             "required": true,
             "schema": {
               "type": "string",
               "title": "X-Dta-Delivery",
-              "description": "The cursor of the event: the same in a repeat."
+              "description": "The id of the delivery: the same in a repeat. Only to recognise repeats, not the `after` of GET /events."
             },
             "name": "X-DTA-Delivery",
             "in": "header"

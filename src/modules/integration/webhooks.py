@@ -2,8 +2,8 @@
 (``handoff.created``, ``handoff.updated``, ``handoff.cancelled``) with a small JSON body; the tool reads the hand-off
 with GET. Each delivery is signed with the secret of the client: ``X-DTA-Signature: sha256=<hex>``, the HMAC-SHA256
 of ``<X-DTA-Timestamp>.<raw body>``, so that a captured request cannot be sent again later (the tool refuses a
-timestamp more than 5 minutes away). Each carries the cursor of its event (``X-DTA-Delivery``): at least once, the
-same cursor for a repeat.
+timestamp more than 5 minutes away). Each carries its id (``X-DTA-Delivery``: the cursor of its event, after the
+name of the node when a node sends it): at least once, the same id for a repeat.
 
 A thread of the portal delivers every DELIVERY_SECONDS; a client that does not answer 2xx is tried again at the next
 passes, waiting longer each time (up to MAX_BACKOFF_SECONDS), from the same event.

@@ -703,8 +703,9 @@ def events(who: Caller = Security(caller, scopes=[READ]),
 WEBHOOK_DOC = """DT Analyzer POSTs this to the webhook address of the client (Super Admin → Integration API), every 5
 seconds while there are events, one request per event, in order.
 
-- **Headers:** `X-DTA-Event` (the event), `X-DTA-Delivery` (its cursor: the same in a repeat, so a duplicate is
-  recognised by it), `X-DTA-Timestamp` (Unix seconds) and `X-DTA-Signature: sha256=<hex>`, the HMAC-SHA256 of
+- **Headers:** `X-DTA-Event` (the event), `X-DTA-Delivery` (the id of the delivery: the same in a repeat, so a
+  duplicate is recognised by it; from the server of a customer it is `<node>:<cursor>`, so it is not the `after` of
+  GET /events), `X-DTA-Timestamp` (Unix seconds) and `X-DTA-Signature: sha256=<hex>`, the HMAC-SHA256 of
   `<X-DTA-Timestamp>.<raw body>` with the webhook secret of the client.
 - **Check:** compare the signature in constant time and refuse a timestamp more than 5 minutes away.
 - **Answer:** any 2xx within 10 seconds. Anything else is sent again from the same event, waiting longer each time
@@ -721,7 +722,8 @@ def _event_header() -> Any:
 
 
 def _delivery_header() -> Any:
-    return Header(..., alias='X-DTA-Delivery', description='The cursor of the event: the same in a repeat.')
+    return Header(..., alias='X-DTA-Delivery', description='The id of the delivery: the same in a repeat. Only to recognise repeats, not '
+                                                                   'the `after` of GET /events.')
 
 
 def _timestamp_header() -> Any:
