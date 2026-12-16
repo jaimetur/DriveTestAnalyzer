@@ -6866,10 +6866,11 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .status-metric-users svg { color: #d4537e; }
 .status-metric-users .status-metric-head small { margin-left: .3rem; color: #6b7880; font-size: .72rem; font-weight: 600; }
 /* Every user with a page open, in as many columns as the panel holds (one name a line in each). */
-.status-users { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); gap: .12rem .9rem; margin: 0; padding: 0;
+/* (Down the first column, then down the next one.) */
+.status-users { columns: 8.5rem; column-gap: .9rem; margin: 0; padding: 0;
   list-style: none; color: #6b7880; font-size: .74rem; line-height: 1.35; }
 .status-users[hidden] { display: none; }
-.status-users li { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status-users li { min-width: 0; margin-bottom: .12rem; break-inside: avoid; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The mark of each user has the colour of its chip in the header: purple a super-admin, coral an admin, the colour of its
    Modules Profile the others (teal without one); the administrators a diamond, the others a dot, so a Modules Profile
    of a colour near theirs never confuses them. */

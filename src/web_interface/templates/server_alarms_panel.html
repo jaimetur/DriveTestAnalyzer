@@ -11,7 +11,7 @@
     {% if server_alarms.error %}<p class="alert" role="alert">The alarms could not be read: {{ server_alarms.error }}</p>{% endif %}
     {% set cfg = server_alarms.policy %}
     {% if cfg %}
-    <p class="table-help">Checked every minute. Warnings stay in the application. Critical alerts
+    <p class="table-help">Checked every minute. Warnings and critical alerts, those chosen below,
       {% if server_alarms.emailed %}can reach {{ server_alarms.recipients }} super-admins{% else %}are disabled in <a href="/admin?panel=email-delivery#email-delivery">Email Delivery</a>{% endif %}.
       App Events records every change of alarm state. Global percentiles are for diagnosis only.</p>
     <details>
@@ -45,7 +45,7 @@
         <p class="table-help">One per line. Use interactive, analytical or heavy followed by an optional HTTP method and a route template. * matches any text.</p>
         <h3>Email notifications</h3>
         <p>Recovery emails wait for the recurrence interval. Only notified incidents receive a recovery email.</p>
-        {% for alarm in server_alarms.alarms if alarm.severity == 'critical' %}
+        {% for alarm in server_alarms.alarms %}
           <label style="display:block"><input type="checkbox" name="email_{{ alarm.key }}" {% if alarm.key not in cfg.muted %}checked{% endif %}> {{ alarm.label }}</label>
         {% endfor %}
         <p><label><input type="checkbox" name="daily" {% if cfg.daily %}checked{% endif %}> Daily performance summary at 08:00 UTC</label></p>

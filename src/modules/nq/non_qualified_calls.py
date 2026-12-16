@@ -4789,7 +4789,7 @@ def field_sql(field: dict[str, Any]) -> str:
         name = ref.replace('"', '').replace("'", '')
         return f"COALESCE(json_extract(rca_json, '$.\"{name}\"'), '')"
     if source == 'dta':
-        return f"COALESCE(json_extract(dta_json, '$.{ref}'), '')" if ref in nq_catalog.DTA_REFS else "''"
+        return f"COALESCE({ref}, '')" if ref in nq_catalog.DTA_REFS else "''"
     if source == 'priority':
         # The numbers stay numbers, so they sort as such.
         return f"COALESCE({ref}, '')" if ref in nq_catalog.PRIORITY_REFS else "''"
@@ -5804,28 +5804,26 @@ def _materialized(connection: Any, base: str, params: list[Any], scoped: bool) -
     return 'SELECT * FROM temp.nq_scoped_calls', []
 
 
-_EXTRA_COLUMN_READ = re.compile(r"""json_extract\(extra_json, '\$\."([^"']+)"'\)""")
+
+
+_JSON_READ = re.compile(r'\bjson_extract\((\w+)_json,')
+
+
+def read_once(sql: str) -> str:
+    """The SQL of a value or condition of the calls, on the temporary table of _materialized_columns."""
+    return _JSON_READ.sub(r'json_extract(\1_jsonb,', sql)
 
 
 def _materialized_columns(connection: Any, base: str, params: list[Any], reading: Iterable[str]) -> tuple[str, list[Any]]:
     """The calls read once into a temporary table of the connection with only the columns some SQL reads (``reading``:
-    the expressions and conditions that will run on them), for the several passes of one request.
+    the expressions and conditions that will run on it, written with ``read_once``), for the several passes of one request.
 
-    Each call is put together once (its follow-up, RCA results, DT Analyzer RCA and priority are subqueries of every
-    column that reads them), and of the CDR columns kept with it (``extra_json``, most of the size of a call) only those
-    read are copied."""
+    Each call is put together once, and each of its JSON documents (its CDR columns, its RCA results, its fields) is read
+    once (``<name>_jsonb``), however many values are taken from it."""
     text = '\n'.join(reading)
     names = [str(column[0]) for column in connection.execute(f'SELECT * FROM ({base}) LIMIT 0', params).description]
-    wanted = [name for name in names if re.search(rf'\b{re.escape(name)}\b', text)]
-    columns = []
-    for name in wanted:
-        read = list(dict.fromkeys(_EXTRA_COLUMN_READ.findall(text)))
-        if name == 'extra_json' and read and len(_EXTRA_COLUMN_READ.findall(text)) == len(re.findall(r'\bextra_json\b', text)):
-            # Only some CDR columns are read, each by its name: a JSON object with those alone.
-            pairs = ', '.join(f"'{column}', json_extract(extra_json, '$.\"{column}\"')" for column in read)
-            columns.append(f'json_object({pairs}) AS extra_json')
-        else:
-            columns.append(name)
+    columns = [name for name in names if re.search(rf'\b{re.escape(name)}\b', text)]
+    columns += [f'jsonb({name}) AS {name}b' for name in names if name.endswith('_json') and re.search(rf'\b{re.escape(name)}b\b', text)]
     connection.execute('DROP TABLE IF EXISTS temp.nq_scoped_calls')
     connection.execute(f"CREATE TEMP TABLE nq_scoped_calls AS SELECT {', '.join(columns) or '1 AS one'} FROM ({base})", params)
     return 'SELECT * FROM temp.nq_scoped_calls', []
@@ -5964,6 +5962,14 @@ DTA_JOINED_JSON_SQL = (
     "ELSE json_object('dta_domain', dr.domain, 'dta_category', dr.category, 'dta_cause', dr.cause, 'dta_rule', dr.rule, "
     "'dta_rule_key', dr.rule_key, 'dta_evidence', dr.evidence, 'dta_technology', dr.technology, "
     "'dta_confidence', dr.confidence, 'dta_shared_failure', dr.shared_failure) END)")
+# Each of those values in a column of its own, for the filters, the order and the counts: taking them out of the JSON made
+# PostgreSQL put it together and read it again for every call and value (3 of the 4.7 s of the values of the filters).
+_DTA_LEARNED_SQL = {'domain': 'dl.domain', 'category': 'dl.category', 'cause': 'dl.cause', 'evidence': 'dl.evidence',
+                    'confidence': f"'{nq_dta_rca.CONFIDENCE_LEARNED}'"}
+DTA_JOINED_COLUMNS_SQL = ', '.join(
+    f"CASE WHEN dr.dataset_id IS NULL THEN NULL WHEN dl.dataset_id IS NOT NULL THEN {_DTA_LEARNED_SQL[name]} ELSE dr.{name} END AS {ref}"
+    if name in _DTA_LEARNED_SQL else f'dr.{name} AS {ref}'
+    for ref, name in ((ref, ref.removeprefix('dta_')) for ref in nq_catalog.DTA_REFS))
 
 
 class _ClusterLock:
@@ -6379,6 +6385,7 @@ def _base_sql(default: str, task_repository: Any, dataset_ids: list[int] | None 
                COALESCE(r.values_json, '{{}}') AS rca_json,
                COALESCE(j.ues, '') AS l3_log,
                {DTA_JOINED_JSON_SQL} AS dta_json,
+               {DTA_JOINED_COLUMNS_SQL},
                {PRIORITY_COLUMNS_SQL}
         FROM {source} s
         LEFT JOIN {NQ_CALL_TRACKING_TABLE} t ON t.call_key = s.call_key
@@ -6431,7 +6438,8 @@ def _sample_sql(default: str, task_repository: Any) -> tuple[str, list[Any]]:
         LEFT JOIN {nq_prioritization.PRIORITY_TABLE} p ON p.call_key = c.call_key
         WHERE c.sample_key <> ''
     """
-    return sql, [*params, default]
+    values = ', '.join(f"json_extract(samples.dta_json, '$.{ref}') AS {ref}" for ref in nq_catalog.DTA_REFS)
+    return f'SELECT samples.*, {values} FROM ({sql}) samples', [*params, default]
 
 
 def _strings(values: Any) -> list[str]:
@@ -6929,7 +6937,8 @@ def _filter_sql(filters: dict[str, Any], username: str, closed_statuses: list[st
 
 
 def _call_payload(row: Any) -> dict[str, Any]:
-    payload = {key: row[key] for key in row.keys()}
+    # (The values of the DT Analyzer RCA go together, in ``dta``.)
+    payload = {key: row[key] for key in row.keys() if key not in nq_catalog.DTA_REFS}
     payload['service_label'] = SERVICE_LABELS.get(str(payload.get('service')), str(payload.get('service') or ''))
     for source, target in (('field_values_json', 'fields'), ('extra_json', 'extra'), ('rca_json', 'rca'), ('dta_json', 'dta')):
         try:
@@ -7232,7 +7241,8 @@ def _text_filter_options(task_repository: Any) -> dict[str, list[str]]:
         return {}
     keys = list(expressions)
     with task_repository.connection() as connection:
-        base, params = _base_sql(untracked_status(task_repository), task_repository)
+        expressions = {key: read_once(expression) for key, expression in expressions.items()}
+        base, params = _materialized_columns(connection, *_base_sql(untracked_status(task_repository), task_repository), expressions.values())
         row = connection.execute(
             f"WITH calls AS ({base}) SELECT {', '.join(f'json_group_array(DISTINCT {expressions[key]})' for key in keys)} FROM calls",
             params).fetchone()
@@ -7316,9 +7326,11 @@ def available_filter_values(task_repository: Any, filters: Any, username: str) -
     idle = [key for key in expressions if not _filter_chosen(filters, key)]
     passes = [(filters, idle), *((_without_filter(filters, key), [key]) for key in expressions if key not in idle)]
     values: dict[str, list[str]] = {}
+    expressions = {key: read_once(expression) for key, expression in expressions.items()}
     with task_repository.connection() as connection:
         # Every pass reads the same calls: they are read once, with the columns the passes read.
-        wheres = {id(chosen): _filter_sql(chosen, username, closed, definitions) for chosen, keys in passes if keys}
+        wheres = {id(chosen): (read_once(where), params) for chosen, keys in passes if keys
+                  for where, params in [_filter_sql(chosen, username, closed, definitions)]}
         base, base_params = _materialized_columns(
             connection, *_base_sql(default, task_repository, _scope(filters)),
             [*(expressions[key] for key in expressions), *(where for where, _params in wheres.values())])

@@ -125,7 +125,7 @@ FIELDS = {
     'p95_min': ('Minimum interactive p95 requests', 20),
     'interactive_min': ('Minimum interactive p99 requests', 100),
     'analytical_min': ('Minimum analytical p99 requests', 20),
-    'interactive_slow': ('Minimum slow interactive requests for p99', 5),
+    'interactive_slow': ('Minimum slow interactive requests for p99', 3),
     'analytical_slow': ('Minimum slow analytical requests', 3),
     'heavy_slow': ('Minimum slow heavy requests', 2),
     'persistence': ('Latency checks to raise', 5),
@@ -208,7 +208,7 @@ def parse_policy(data):
             if len(parts) != 2 or parts[0] not in THRESHOLDS or not parts[1].startswith(('/', 'GET /', 'POST /', 'PUT /', 'DELETE /', 'PATCH /')):
                 raise ValueError('Use a category followed by a path or method and path.')
     return dict(result, overrides=overrides, daily=bool(data.get('daily')),
-                muted=[r.key for r in RULES if r.severity == 'critical' and not data.get('email_' + r.key)])
+                muted=[r.key for r in RULES if not data.get('email_' + r.key)])
 
 
 def latency_rule(config, group, severity, metric='p99'):
@@ -381,7 +381,7 @@ def check(repository: Any, figures: dict[str, Any], *, moment: datetime | None =
             if happened == 'raised' and notified and state.get('cleared_at') and elapsed(
                     when, state['cleared_at']) >= (config['grouping'] + state['over_count'] - 1) * 60:
                 notified = state['emailed_at'] = ''
-            notify = rule.severity == 'critical' and rule.key not in config['muted']
+            notify = rule.key not in config['muted']
             if notified and not state['raised'] and not notify:
                 state['emailed_at'] = ''
             if not happened and notified and notify:

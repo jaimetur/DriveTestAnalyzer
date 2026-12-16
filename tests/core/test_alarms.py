@@ -75,7 +75,8 @@ def test_the_check_keeps_the_state_and_a_sample_and_tells_what_changed(client):
     assert sorted(event['key'] for event in events) == ['response_p95', 'response_p95_warning', 'response_p99', 'response_p99_warning']
     assert all(event['event'] == 'raised' for event in events)
     assert {row['key'] for row in alarms.raised(core.repository)} == {'response_p95', 'response_p95_warning', 'response_p99', 'response_p99_warning'}
-    assert {e['key'] for e in events if e['send']} == {'response_p95', 'response_p99'}
+    # The warnings send an email too, unless their box is cleared (see the settings).
+    assert {e['key'] for e in events if e['send']} == {'response_p95', 'response_p95_warning', 'response_p99', 'response_p99_warning'}
     alarms.mark_emailed(core.repository, ['response_p95'], moment=start)
     for minute in range(5, 8):
         events = alarms.check(core.repository, quiet(), moment=start + timedelta(minutes=minute))
@@ -206,7 +207,7 @@ def test_policy_access_validation_and_email_selection(client):
         assert client.post(url, data={**data, 'heavy_warning': 300}).status_code == 422
         assert client.post(url, data=data, follow_redirects=False).status_code == 303
         cfg = alarms.policy(core.repository)
-        assert cfg['daily'] and 'disk' not in cfg['muted'] and 'response_p95' in cfg['muted']
+        assert cfg['daily'] and 'disk' not in cfg['muted'] and {'response_p95', 'response_p95_warning'} <= set(cfg['muted'])
         assert 'heavy /api/custom/*' in client.get('/super-admin').text
         login(client, 'admin', 'admin123')
         assert client.post(url, data=data).status_code in (401, 403)
@@ -216,14 +217,14 @@ def test_policy_access_validation_and_email_selection(client):
 
 def test_p99_needs_volume_and_slow_requests(client):
     clear_alarms()
-    for count, slow in ((99, 6), (100, 4), (100, 5)):
+    for count, slow in ((99, 6), (100, 2), (100, 3)):
         figures = busy(p95_ms=100, count=count)
         histogram = figures['requests']['groups']['interactive']['histogram']
         histogram[core.request_metrics._bucket(26000)] = slow
         histogram[0] = count - slow
         for _ in range(5):
             events = alarms.check(core.repository, figures)
-        assert any(e['send'] for e in events) == (count == 100 and slow >= 5)
+        assert any(e['send'] for e in events) == (count == 100 and slow >= 3)
     clear_alarms()
 
 
@@ -262,7 +263,7 @@ def test_p95_colours_and_warning_boundary(client):
     try:
         for _ in range(5):
             events = alarms.check(core.repository, busy(p95_ms=2000, p99_ms=2500))
-        assert [(event['key'], event['send']) for event in events] == [('response_p95_warning', False)]
+        assert [(event['key'], event['send']) for event in events] == [('response_p95_warning', True)]
     finally:
         clear_alarms()
 

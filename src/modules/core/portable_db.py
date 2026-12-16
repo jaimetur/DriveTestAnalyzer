@@ -76,6 +76,9 @@ SCHEMA_FUNCTIONS = (
     "CREATE OR REPLACE FUNCTION sqlite_json_extract(document TEXT, path TEXT) RETURNS TEXT LANGUAGE sql IMMUTABLE AS $$ "
     "SELECT CASE WHEN document IS NULL OR path IS NULL THEN NULL WHEN path = '$' THEN document "
     "ELSE CAST(document AS jsonb) #>> sqlite_json_path(path) END $$",
+    # (The same of a document already read, kept as jsonb: see jsonb() in _translate_json.)
+    "CREATE OR REPLACE FUNCTION sqlite_json_extract(document JSONB, path TEXT) RETURNS TEXT LANGUAGE sql IMMUTABLE AS $$ "
+    "SELECT CASE WHEN path = '$' THEN CAST(document AS TEXT) ELSE document #>> sqlite_json_path(path) END $$",
     "CREATE OR REPLACE FUNCTION sqlite_json_each(document TEXT) RETURNS TABLE(key TEXT, value TEXT) LANGUAGE sql IMMUTABLE AS $$ "
     "SELECT e.key, e.value FROM jsonb_each_text(CASE WHEN jsonb_typeof(CAST(document AS jsonb)) = 'object' "
     "THEN CAST(document AS jsonb) END) e UNION ALL SELECT CAST(a.n - 1 AS TEXT), a.value "
@@ -649,8 +652,14 @@ def _translate_json(text: str) -> str:
             document = f'jsonb_set({document}, sqlite_json_path(CAST({path} AS TEXT)), {value}, true)'
         return f'CAST({document} AS TEXT)'
     text = _replace_calls(text, 'json_set', json_set)
-    text = _replace_calls(text, 'json_extract', lambda arguments: (
-        f'sqlite_json_extract(CAST({_split_arguments(arguments)[0]} AS TEXT), CAST({_split_arguments(arguments)[1]} AS TEXT))'))
+    # A column whose name ends in _jsonb holds documents already read (jsonb() of both databases): several values are taken
+    # from each without reading its text again.
+    def json_extract(arguments: str) -> str:
+        document, path = _split_arguments(arguments)[:2]
+        read = re.fullmatch(r'\s*(?:\w+\.)?\w+_jsonb\s*', document) is not None
+        return f"sqlite_json_extract({document if read else f'CAST({document} AS TEXT)'}, CAST({path} AS TEXT))"
+    text = _replace_calls(text, 'jsonb', lambda arguments: f'CAST({arguments} AS jsonb)')
+    text = _replace_calls(text, 'json_extract', json_extract)
     # (A number when the key is missing: the text SQLite compares it as, PostgreSQL's value being a text.)
     text = re.sub(r'(COALESCE\s*\(\s*sqlite_json_extract\((?:[^()]|\([^()]*\))*\)\s*,\s*)(-?\d+(?:\.\d+)?)(\s*\))',
                   r"\1'\2'\3", text, flags=re.IGNORECASE)

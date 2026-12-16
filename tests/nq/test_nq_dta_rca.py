@@ -250,7 +250,7 @@ def test_every_call_gets_the_dta_rca_in_its_fields_recommendation_and_panels(cli
     assert {'selected_dta', 'netcheck_dta', 'script_dta'} <= set(insights['agreement']) and 'dta' in insights['confusion']
     # The table column of a field of the RCA reads it in the query, and the Excel export has it.
     columns = nq.field_sql({'source': 'dta', 'source_ref': 'dta_cause', 'key': 'dta_rca_cause'})
-    assert 'dta_json' in columns
+    assert columns == "COALESCE(dta_cause, '')"
 
 
 def test_admins_change_the_rules_and_every_call_follows_them(client, tmp_path):

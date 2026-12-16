@@ -204,7 +204,7 @@ The fields:
   - **Own changes:** nobody is emailed the changes it makes itself unless it checks **Also email me the changes I make**.
   - The changes waiting for a summary are kept in the **NQ Email Queue** table, so a restart loses none; the summaries go at the time of the server (Application Runtime timezone).
 - **Email Every NQ Call Change To:** users who get those emails of every NQ call of every workspace, even when they are not its Analyst or Reviewer. Nobody by default.
-- **Server alarms** enables selected critical alerts, reminders, recoveries and the optional daily summary for super-admins. Configure these in [Alarms](super-admin.md#alarms). The master switch defaults to on.
+- **Server alarms** enables the chosen warnings and critical alerts, reminders, recoveries and the optional daily summary for super-admins. Configure these in [Alarms](super-admin.md#alarms). The master switch defaults to on.
 
 Every email of the tool starts its subject with `DT Analyzer - ` (for example `DT Analyzer - Ticket #12: …`), so a mail rule can find it. Its links use the [Public address of the server](#runtime-settings).
 

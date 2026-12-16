@@ -10672,7 +10672,7 @@ def server_alarm_email(events: list[dict[str, Any]]) -> tuple[str, str]:
         rule = event['rule']
         if event['event'] in ('raised', 'reminder'):
             parts.append(notifications.callout(
-                'Reminder' if event['event'] == 'reminder' else 'Critical',
+                ('Reminder · ' if event['event'] == 'reminder' else '') + rule.severity.capitalize(),
                 f"<strong>{html.escape(rule.label)}</strong>: {html.escape(alarms.status_text(rule, event['value'], False, 0))}. "
                 f"{html.escape(rule.description)}",
                 colour='#B42318' if rule.severity == 'critical' else '#B45309',

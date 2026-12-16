@@ -294,7 +294,7 @@ The **Alarms** panel, for super-admins only, below **Integration API**, watches 
 | Alarm | Raised when | Severity |
 | --- | --- | --- |
 | Interactive p95 | at least 2 / 5 s with at least 20 interactive requests | Warning / Critical |
-| Interactive p99 | over 10 / 25 s with at least 100 interactive requests and 5 above the respective limit | Warning / Critical |
+| Interactive p99 | over 10 / 25 s with at least 100 interactive requests and 3 above the respective limit | Warning / Critical |
 | Analytical p99 | over 15 / 30 s with at least 20 analytical requests and 3 above the respective limit | Warning / Critical |
 | Heavy processing | at least 2 requests over 120 / 300 s | Warning / Critical |
 | Server errors | over 2% of the requests of the last 5 minutes ended in a server error | Critical |
@@ -309,7 +309,7 @@ The **Alarms** panel, for super-admins only, below **Integration API**, watches 
 - **Save alarm settings** applies changes at the next check and records them in App Events. Durations use the available histogram boundaries. The policy belongs to this server because workloads and notification rules differ between deployments. It is not a workspace template and does not travel with workspace exports, transfers or restores.
 - **Who is told:**
   - **App Events:** every alarm raised or cleared (`server_alarm_raised`, `server_alarm_cleared`), with its figure and threshold.
-  - **Email:** enable **Server alarms** in [Email Delivery](administrator-config.md#email-delivery) and select individual critical alarms. Warnings stay in the application. Super-admins receive the active users and slowest requests with each alert. Reminders default to every 120 minutes. Only notified incidents receive a recovery email, after a 15-minute delay to group recurrences. The optional daily summary reports peak five-minute global and category percentiles over the last 24 hours at 08:00 UTC.
+  - **Email:** enable **Server alarms** in [Email Delivery](administrator-config.md#email-delivery) and choose the alarms that send one: every warning and critical alarm by default. Super-admins receive the active users and slowest requests with each alert. Reminders default to every 120 minutes. Only notified incidents receive a recovery email, after a 15-minute delay to group recurrences. The optional daily summary reports peak five-minute global and category percentiles over the last 24 hours at 08:00 UTC.
   - **Status panel:** admins and super-admins see the alarms raised at the top of **Server**, each linking to this panel (see [Status bar and background tasks](web-interface.md#status-bar-and-background-tasks)).
 - **The table of alarms:** each alarm with its threshold, its last figure and its state (since when it is raised, or when it was last cleared); a raised alarm whose figure is back under its limit says it goes back to normal within the minutes left.
 - **Last 24 Hours:** the figures of the server hour by hour: requests, errors, the worst p95 and p99 of the response times, the highest CPU and memory, the disk, the longest wait of a job a user waited for and the most users with a page open. The figures of every minute are kept 14 days in the **Server Samples** table, and the state of each alarm in **Server Alarms** (see [Database Viewer](#database-viewer)); they describe this server, so they are not exported, transferred, backed up or restored.
