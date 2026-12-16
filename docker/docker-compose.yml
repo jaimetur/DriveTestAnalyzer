@@ -1,523 +1,168 @@
-# DT ANALYZER IN PRODUCTION. Nothing is changed in this file: everything is set in .env.
-#
-#   <CONTAINER_NAME>-caddy-proxy-lb          the entrance (APP_PORT, 7200): the load balancer, a Caddy proxy that shares the
-#                                            users among the web processes
-#   <CONTAINER_NAME>-web-01-main             the main web process (7201): the administration, the schedules, and pages too
-#   <CONTAINER_NAME>-web-02 ... -web-32      more web processes (7202 ... 7232), which only serve pages
-#   <CONTAINER_NAME>-worker-01-general       heavy calculations of any kind (-worker-03 ... -worker-08 too)
-#   <CONTAINER_NAME>-worker-02-interactive   only the calculations a user waits for on screen
-#   <CONTAINER_NAME>-postgresql-db           the database
-#   <CONTAINER_NAME>-redis-cache             the shared cache
-#
-# >>> SET in .env how many of them run; the ports, the balancer and the connections of PostgreSQL follow on their own:
-#   WEB_PROCESSES   total web processes. Recommended: as many as vCPUs the machine has (32 at most).
-#                   Users at work at the same time, approximately:
-#                     x13 the web processes, keeping every goal (p95 < 0.5 s, p99 < 1 s, errors < 2%)
-#                     x20 the web processes, keeping only p95 around 1.5 s
-#   JOB_WORKERS     total job workers. Recommended: 2 at least (8 at most).
-# The profiles start them (web-16 the web processes 2 to 16, workers-2 the first two workers): see COMPOSE_PROFILES in .env.
+# DT ANALYZER IN PRODUCTION. Nothing is changed here: how many processes run, the folders and the passwords are set in
+# .env (its lines >>> SET). Each container says what it is (CONTAINER_NAME is dta):
+#   dta-caddy-proxy-lb          the entrance (APP_PORT, 7200): shares the users among the web processes
+#   dta-web-01-main             the main web process: the administration, the schedules, and pages too
+#   dta-web-02, dta-web-03...   more web processes, which only serve pages; dta-web-NN answers on port 72NN of the machine
+#   dta-worker-01-general...    the heavy calculations; dta-worker-02-interactive only those a user waits for on screen
+#   dta-postgresql-db, dta-redis-cache   the database and the shared cache
 
-x-logging: &logging
-  driver: json-file
-  options:
-    max-size: "10m"
-    max-file: "3"
+# --- What the containers have in common -------------------------------------------------------------------------------
+
+x-logging: &logging {driver: json-file, options: {max-size: 10m, max-file: "3"}}
+
+x-environment: &environment
+  TZ: ${TZ:-Europe/Madrid}
+  DRIVETEST_ANALYZER_BIND_PORT: "7200"
+  DTA_TASK_QUEUE: ${DTA_TASK_QUEUE:-1}
+  DTA_DATABASE_POOL_MAX: ${DTA_DATABASE_POOL_MAX:-20}
 
 x-app: &app
   image: ${IMAGE_REPOSITORY}:${IMAGE_TAG}
   pull_policy: always
-  env_file:
-    - .env
-  volumes:
-    - ${HOST_CONFIG_DIR}:/app/config
-    - ${HOST_DATA_DIR}:/app/data
+  env_file: [.env]
+  environment: *environment
+  volumes: ["${HOST_CONFIG_DIR}:/app/config", "${HOST_DATA_DIR}:/app/data"]
   restart: unless-stopped
   logging: *logging
 
-x-web: &web
+x-main: &main
   <<: *app
   healthcheck:
-    test: ["CMD", "python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.environ['DRIVETEST_ANALYZER_BIND_PORT'] + '/healthz', timeout=5)"]
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7200/healthz', timeout=5)"]
     interval: 30s
     timeout: 5s
     retries: 5
     start_period: 15s
 
-# The web processes that only serve pages: they never lead (DTA_LEADER=0). One uses one CPU core at most and some 500 MB.
-x-web-environment: &web-environment
-  TZ: ${TZ:-Europe/Madrid}
-  DTA_TASK_QUEUE: ${DTA_TASK_QUEUE:-1}
-  DTA_DATABASE_POOL_MAX: ${DTA_DATABASE_POOL_MAX:-20}
-  DTA_LEADER: "0"
+x-web: &web
+  <<: *main
+  environment: {<<: *environment, DTA_LEADER: "0"}  # only the main one runs the schedules
 
 x-worker: &worker
   <<: *app
   command: ["python", "-m", "src.job_worker"]
-  environment:
-    TZ: ${TZ:-Europe/Madrid}
-    DTA_TASK_QUEUE: ${DTA_TASK_QUEUE:-1}
-    DTA_DATABASE_POOL_MAX: ${DTA_DATABASE_POOL_MAX:-20}
+
+# Which of them start with each WEB_PROCESSES and JOB_WORKERS of .env.
+x-from-2: &from-2 {profiles: [web-2, web-4, web-8, web-12, web-16, web-24, web-32]}
+x-from-4: &from-4 {profiles: [web-4, web-8, web-12, web-16, web-24, web-32]}
+x-from-8: &from-8 {profiles: [web-8, web-12, web-16, web-24, web-32]}
+x-from-12: &from-12 {profiles: [web-12, web-16, web-24, web-32]}
+x-from-16: &from-16 {profiles: [web-16, web-24, web-32]}
+x-from-24: &from-24 {profiles: [web-24, web-32]}
+x-from-32: &from-32 {profiles: [web-32]}
 
 services:
-  # The load balancer: it writes its own configuration from WEB_PROCESSES. Each user always reaches the same web process
-  # (a cookie), one that does not answer gets nobody, and what belongs to the whole server goes to the main one. Behind a
-  # gateway of the machine (HTTPS), APP_PUBLISH_ADDRESS=127.0.0.1 in .env closes it to the network.
+  # --- Load balancer ----------------------------------------------------------------------------------------------------
+  # Each user always reaches the same web process (a cookie), one that does not answer gets nobody, and what belongs to the
+  # whole server goes to the main one. It writes its own configuration from WEB_PROCESSES.
   caddy-proxy-lb:
     image: caddy:2
     container_name: ${CONTAINER_NAME}-caddy-proxy-lb
-    environment:
-      WEB_PROCESSES: ${WEB_PROCESSES:-1}
-    ports:
-      - "${APP_PUBLISH_ADDRESS:-0.0.0.0}:${APP_PORT:-7200}:7200"
+    environment: {WEB_PROCESSES: "${WEB_PROCESSES:-1}"}
+    ports: ["${APP_PUBLISH_ADDRESS:-0.0.0.0}:${APP_PORT:-7200}:7200"]
     command:
       - sh
       - -c
       - |
-        upstreams=""
-        n=1
-        while [ "$$n" -le "$$WEB_PROCESSES" ] && [ "$$n" -le 32 ]; do
-          upstreams="$$upstreams web-$$(printf %02d "$$n"):$$((7200 + n))"
-          n=$$((n + 1))
-        done
+        case " 1 2 4 8 12 16 24 32 " in *" $$WEB_PROCESSES "*) ;; *)
+          echo "WEB_PROCESSES=$$WEB_PROCESSES in .env: it must be 1, 2, 4, 8, 12, 16, 24 or 32."; exit 1 ;;
+        esac
         cat > /etc/caddy/Caddyfile <<END
         {
           admin off
-          persist_config off
           auto_https off
           servers {
             trusted_proxies static private_ranges
           }
         }
         :7200 {
-          @primary path /admin* /super-admin* /api/admin* /api/super-admin* /api/import-export* /api/demo-mode* /api/server-background-tasks* /radiologs-rca* /workspace-config/radiologs-rca* /api/v1/* /oauth/* /application-config* /api/admin-notices*
-          handle @primary {
-            reverse_proxy web-01:7201 {
-              flush_interval -1
-            }
+          @main path /admin* /super-admin* /api/admin* /api/super-admin* /api/import-export* /api/demo-mode* /api/server-background-tasks* /radiologs-rca* /workspace-config/radiologs-rca* /api/v1/* /oauth/* /application-config* /api/admin-notices*
+          reverse_proxy @main web-01:7200 {
+            flush_interval -1
           }
-          handle {
-            reverse_proxy $$upstreams {
-              lb_policy cookie dta_replica
-              lb_try_duration 5s
-              health_uri /healthz
-              health_interval 10s
-              fail_duration 10s
-              flush_interval -1
-            }
+          reverse_proxy $$(for n in $$(seq "$$WEB_PROCESSES"); do printf 'web-%02d:7200 ' "$$n"; done) {
+            lb_policy cookie dta_replica
+            lb_try_duration 5s
+            health_uri /healthz
+            health_interval 10s
+            fail_duration 10s
+            flush_interval -1
           }
         }
         END
         exec caddy run --config /etc/caddy/Caddyfile
+    healthcheck: {test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:7200/healthz"], interval: 30s, timeout: 5s, retries: 5, start_period: 15s}
     restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:7200/healthz"]
-      interval: 30s
-      timeout: 5s
-      retries: 5
-      start_period: 15s
     logging: *logging
 
-  web-01:
-    <<: *web
-    container_name: ${CONTAINER_NAME}-web-01-main
-    environment:
-      TZ: ${TZ:-Europe/Madrid}
-      DTA_TASK_QUEUE: ${DTA_TASK_QUEUE:-1}
-      DTA_DATABASE_POOL_MAX: ${DTA_DATABASE_POOL_MAX:-40}
-      DRIVETEST_ANALYZER_BIND_PORT: "7201"
-    ports:
-      - "127.0.0.1:7201:7201"
+  # --- Web processes ----------------------------------------------------------------------------------------------------
+  web-01: {<<: *main, container_name: "${CONTAINER_NAME}-web-01-main", ports: ["127.0.0.1:7201:7200"]}
+  web-02: {<<: [*web, *from-2], container_name: "${CONTAINER_NAME}-web-02", ports: ["127.0.0.1:7202:7200"]}
+  web-03: {<<: [*web, *from-4], container_name: "${CONTAINER_NAME}-web-03", ports: ["127.0.0.1:7203:7200"]}
+  web-04: {<<: [*web, *from-4], container_name: "${CONTAINER_NAME}-web-04", ports: ["127.0.0.1:7204:7200"]}
+  web-05: {<<: [*web, *from-8], container_name: "${CONTAINER_NAME}-web-05", ports: ["127.0.0.1:7205:7200"]}
+  web-06: {<<: [*web, *from-8], container_name: "${CONTAINER_NAME}-web-06", ports: ["127.0.0.1:7206:7200"]}
+  web-07: {<<: [*web, *from-8], container_name: "${CONTAINER_NAME}-web-07", ports: ["127.0.0.1:7207:7200"]}
+  web-08: {<<: [*web, *from-8], container_name: "${CONTAINER_NAME}-web-08", ports: ["127.0.0.1:7208:7200"]}
+  web-09: {<<: [*web, *from-12], container_name: "${CONTAINER_NAME}-web-09", ports: ["127.0.0.1:7209:7200"]}
+  web-10: {<<: [*web, *from-12], container_name: "${CONTAINER_NAME}-web-10", ports: ["127.0.0.1:7210:7200"]}
+  web-11: {<<: [*web, *from-12], container_name: "${CONTAINER_NAME}-web-11", ports: ["127.0.0.1:7211:7200"]}
+  web-12: {<<: [*web, *from-12], container_name: "${CONTAINER_NAME}-web-12", ports: ["127.0.0.1:7212:7200"]}
+  web-13: {<<: [*web, *from-16], container_name: "${CONTAINER_NAME}-web-13", ports: ["127.0.0.1:7213:7200"]}
+  web-14: {<<: [*web, *from-16], container_name: "${CONTAINER_NAME}-web-14", ports: ["127.0.0.1:7214:7200"]}
+  web-15: {<<: [*web, *from-16], container_name: "${CONTAINER_NAME}-web-15", ports: ["127.0.0.1:7215:7200"]}
+  web-16: {<<: [*web, *from-16], container_name: "${CONTAINER_NAME}-web-16", ports: ["127.0.0.1:7216:7200"]}
+  web-17: {<<: [*web, *from-24], container_name: "${CONTAINER_NAME}-web-17", ports: ["127.0.0.1:7217:7200"]}
+  web-18: {<<: [*web, *from-24], container_name: "${CONTAINER_NAME}-web-18", ports: ["127.0.0.1:7218:7200"]}
+  web-19: {<<: [*web, *from-24], container_name: "${CONTAINER_NAME}-web-19", ports: ["127.0.0.1:7219:7200"]}
+  web-20: {<<: [*web, *from-24], container_name: "${CONTAINER_NAME}-web-20", ports: ["127.0.0.1:7220:7200"]}
+  web-21: {<<: [*web, *from-24], container_name: "${CONTAINER_NAME}-web-21", ports: ["127.0.0.1:7221:7200"]}
+  web-22: {<<: [*web, *from-24], container_name: "${CONTAINER_NAME}-web-22", ports: ["127.0.0.1:7222:7200"]}
+  web-23: {<<: [*web, *from-24], container_name: "${CONTAINER_NAME}-web-23", ports: ["127.0.0.1:7223:7200"]}
+  web-24: {<<: [*web, *from-24], container_name: "${CONTAINER_NAME}-web-24", ports: ["127.0.0.1:7224:7200"]}
+  web-25: {<<: [*web, *from-32], container_name: "${CONTAINER_NAME}-web-25", ports: ["127.0.0.1:7225:7200"]}
+  web-26: {<<: [*web, *from-32], container_name: "${CONTAINER_NAME}-web-26", ports: ["127.0.0.1:7226:7200"]}
+  web-27: {<<: [*web, *from-32], container_name: "${CONTAINER_NAME}-web-27", ports: ["127.0.0.1:7227:7200"]}
+  web-28: {<<: [*web, *from-32], container_name: "${CONTAINER_NAME}-web-28", ports: ["127.0.0.1:7228:7200"]}
+  web-29: {<<: [*web, *from-32], container_name: "${CONTAINER_NAME}-web-29", ports: ["127.0.0.1:7229:7200"]}
+  web-30: {<<: [*web, *from-32], container_name: "${CONTAINER_NAME}-web-30", ports: ["127.0.0.1:7230:7200"]}
+  web-31: {<<: [*web, *from-32], container_name: "${CONTAINER_NAME}-web-31", ports: ["127.0.0.1:7231:7200"]}
+  web-32: {<<: [*web, *from-32], container_name: "${CONTAINER_NAME}-web-32", ports: ["127.0.0.1:7232:7200"]}
 
-  web-02:
-    <<: *web
-    container_name: ${CONTAINER_NAME}-web-02
-    profiles: ["web-2", "web-3", "web-4", "web-5", "web-6", "web-7", "web-8", "web-9", "web-10", "web-11", "web-12", "web-13", "web-14", "web-15", "web-16", "web-17", "web-18", "web-19", "web-20", "web-21", "web-22", "web-23", "web-24", "web-25", "web-26", "web-27", "web-28", "web-29", "web-30", "web-31", "web-32"]
-    environment:
-      <<: *web-environment
-      DRIVETEST_ANALYZER_BIND_PORT: "7202"
-    ports:
-      - "127.0.0.1:7202:7202"
+  # --- Job workers ------------------------------------------------------------------------------------------------------
+  worker-01: {<<: *worker, profiles: [workers-1, workers-2, workers-4, workers-8], container_name: "${CONTAINER_NAME}-worker-01-general"}
+  worker-02: {<<: *worker, profiles: [workers-2, workers-4, workers-8], container_name: "${CONTAINER_NAME}-worker-02-interactive", command: ["python", "-m", "src.job_worker", "--interactive"]}
+  worker-03: {<<: *worker, profiles: [workers-4, workers-8], container_name: "${CONTAINER_NAME}-worker-03"}
+  worker-04: {<<: *worker, profiles: [workers-4, workers-8], container_name: "${CONTAINER_NAME}-worker-04"}
+  worker-05: {<<: *worker, profiles: [workers-8], container_name: "${CONTAINER_NAME}-worker-05"}
+  worker-06: {<<: *worker, profiles: [workers-8], container_name: "${CONTAINER_NAME}-worker-06"}
+  worker-07: {<<: *worker, profiles: [workers-8], container_name: "${CONTAINER_NAME}-worker-07"}
+  worker-08: {<<: *worker, profiles: [workers-8], container_name: "${CONTAINER_NAME}-worker-08"}
 
-  web-03:
-    <<: *web
-    container_name: ${CONTAINER_NAME}-web-03
-    profiles: ["web-3", "web-4", "web-5", "web-6", "web-7", "web-8", "web-9", "web-10", "web-11", "web-12", "web-13", "web-14", "web-15", "web-16", "web-17", "web-18", "web-19", "web-20", "web-21", "web-22", "web-23", "web-24", "web-25", "web-26", "web-27", "web-28", "web-29", "web-30", "web-31", "web-32"]
-    environment:
-      <<: *web-environment
-      DRIVETEST_ANALYZER_BIND_PORT: "7203"
-    ports:
-      - "127.0.0.1:7203:7203"
-
-  web-04:
-    <<: *web
-    container_name: ${CONTAINER_NAME}-web-04
-    profiles: ["web-4", "web-5", "web-6", "web-7", "web-8", "web-9", "web-10", "web-11", "web-12", "web-13", "web-14", "web-15", "web-16", "web-17", "web-18", "web-19", "web-20", "web-21", "web-22", "web-23", "web-24", "web-25", "web-26", "web-27", "web-28", "web-29", "web-30", "web-31", "web-32"]
-    environment:
-      <<: *web-environment
-      DRIVETEST_ANALYZER_BIND_PORT: "7204"
-    ports:
-      - "127.0.0.1:7204:7204"
-
-  web-05:
-    <<: *web
-    container_name: ${CONTAINER_NAME}-web-05
-    profiles: ["web-5", "web-6", "web-7", "web-8", "web-9", "web-10", "web-11", "web-12", "web-13", "web-14", "web-15", "web-16", "web-17", "web-18", "web-19", "web-20", "web-21", "web-22", "web-23", "web-24", "web-25", "web-26", "web-27", "web-28", "web-29", "web-30", "web-31", "web-32"]
-    environment:
-      <<: *web-environment
-      DRIVETEST_ANALYZER_BIND_PORT: "7205"
-    ports:
-      - "127.0.0.1:7205:7205"
-
-  web-06:
-    <<: *web
-    container_name: ${CONTAINER_NAME}-web-06
-    profiles: ["web-6", "web-7", "web-8", "web-9", "web-10", "web-11", "web-12", "web-13", "web-14", "web-15", "web-16", "web-17", "web-18", "web-19", "web-20", "web-21", "web-22", "web-23", "web-24", "web-25", "web-26", "web-27", "web-28", "web-29", "web-30", "web-31", "web-32"]
-    environment:
-      <<: *web-environment
-      DRIVETEST_ANALYZER_BIND_PORT: "7206"
-    ports:
-      - "127.0.0.1:7206:7206"
-
-  web-07:
-    <<: *web
-    container_name: ${CONTAINER_NAME}-web-07
-    profiles: ["web-7", "web-8", "web-9", "web-10", "web-11", "web-12", "web-13", "web-14", "web-15", "web-16", "web-17", "web-18", "web-19", "web-20", "web-21", "web-22", "web-23", "web-24", "web-25", "web-26", "web-27", "web-28", "web-29", "web-30", "web-31", "web-32"]
-    environment:
-      <<: *web-environment
-      DRIVETEST_ANALYZER_BIND_PORT: "7207"
-    ports:
-      - "127.0.0.1:7207:7207"
-
-  web-08:
-    <<: *web
-    container_name: ${CONTAINER_NAME}-web-08
-    profiles: ["web-8", "web-9", "web-10", "web-11", "web-12", "web-13", "web-14", "web-15", "web-16", "web-17", "web-18", "web-19", "web-20", "web-21", "web-22", "web-23", "web-24", "web-25", "web-26", "web-27", "web-28", "web-29", "web-30", "web-31", "web-32"]
-    environment:
-      <<: *web-environment
-      DRIVETEST_ANALYZER_BIND_PORT: "7208"
-    ports:
-      - "127.0.0.1:7208:7208"
-
-  web-09:
-    <<: *web
-    container_name: ${CONTAINER_NAME}-web-09
-    profiles: ["web-9", "web-10", "web-11", "web-12", "web-13", "web-14", "web-15", "web-16", "web-17", "web-18", "web-19", "web-20", "web-21", "web-22", "web-23", "web-24", "web-25", "web-26", "web-27", "web-28", "web-29", "web-30", "web-31", "web-32"]
-    environment:
-      <<: *web-environment
-      DRIVETEST_ANALYZER_BIND_PORT: "7209"
-    ports:
-      - "127.0.0.1:7209:7209"
-
-  web-10:
-    <<: *web
-    container_name: ${CONTAINER_NAME}-web-10
-    profiles: ["web-10", "web-11", "web-12", "web-13", "web-14", "web-15", "web-16", "web-17", "web-18", "web-19", "web-20", "web-21", "web-22", "web-23", "web-24", "web-25", "web-26", "web-27", "web-28", "web-29", "web-30", "web-31", "web-32"]
-    environment:
-      <<: *web-environment
-      DRIVETEST_ANALYZER_BIND_PORT: "7210"
-    ports:
-      - "127.0.0.1:7210:7210"
-
-  web-11:
-    <<: *web
-    container_name: ${CONTAINER_NAME}-web-11
-    profiles: ["web-11", "web-12", "web-13", "web-14", "web-15", "web-16", "web-17", "web-18", "web-19", "web-20", "web-21", "web-22", "web-23", "web-24", "web-25", "web-26", "web-27", "web-28", "web-29", "web-30", "web-31", "web-32"]
-    environment:
-      <<: *web-environment
-      DRIVETEST_ANALYZER_BIND_PORT: "7211"
-    ports:
-      - "127.0.0.1:7211:7211"
-
-  web-12:
-    <<: *web
-    container_name: ${CONTAINER_NAME}-web-12
-    profiles: ["web-12", "web-13", "web-14", "web-15", "web-16", "web-17", "web-18", "web-19", "web-20", "web-21", "web-22", "web-23", "web-24", "web-25", "web-26", "web-27", "web-28", "web-29", "web-30", "web-31", "web-32"]
-    environment:
-      <<: *web-environment
-      DRIVETEST_ANALYZER_BIND_PORT: "7212"
-    ports:
-      - "127.0.0.1:7212:7212"
-
-  web-13:
-    <<: *web
-    container_name: ${CONTAINER_NAME}-web-13
-    profiles: ["web-13", "web-14", "web-15", "web-16", "web-17", "web-18", "web-19", "web-20", "web-21", "web-22", "web-23", "web-24", "web-25", "web-26", "web-27", "web-28", "web-29", "web-30", "web-31", "web-32"]
-    environment:
-      <<: *web-environment
-      DRIVETEST_ANALYZER_BIND_PORT: "7213"
-    ports:
-      - "127.0.0.1:7213:7213"
-
-  web-14:
-    <<: *web
-    container_name: ${CONTAINER_NAME}-web-14
-    profiles: ["web-14", "web-15", "web-16", "web-17", "web-18", "web-19", "web-20", "web-21", "web-22", "web-23", "web-24", "web-25", "web-26", "web-27", "web-28", "web-29", "web-30", "web-31", "web-32"]
-    environment:
-      <<: *web-environment
-      DRIVETEST_ANALYZER_BIND_PORT: "7214"
-    ports:
-      - "127.0.0.1:7214:7214"
-
-  web-15:
-    <<: *web
-    container_name: ${CONTAINER_NAME}-web-15
-    profiles: ["web-15", "web-16", "web-17", "web-18", "web-19", "web-20", "web-21", "web-22", "web-23", "web-24", "web-25", "web-26", "web-27", "web-28", "web-29", "web-30", "web-31", "web-32"]
-    environment:
-      <<: *web-environment
-      DRIVETEST_ANALYZER_BIND_PORT: "7215"
-    ports:
-      - "127.0.0.1:7215:7215"
-
-  web-16:
-    <<: *web
-    container_name: ${CONTAINER_NAME}-web-16
-    profiles: ["web-16", "web-17", "web-18", "web-19", "web-20", "web-21", "web-22", "web-23", "web-24", "web-25", "web-26", "web-27", "web-28", "web-29", "web-30", "web-31", "web-32"]
-    environment:
-      <<: *web-environment
-      DRIVETEST_ANALYZER_BIND_PORT: "7216"
-    ports:
-      - "127.0.0.1:7216:7216"
-
-  web-17:
-    <<: *web
-    container_name: ${CONTAINER_NAME}-web-17
-    profiles: ["web-17", "web-18", "web-19", "web-20", "web-21", "web-22", "web-23", "web-24", "web-25", "web-26", "web-27", "web-28", "web-29", "web-30", "web-31", "web-32"]
-    environment:
-      <<: *web-environment
-      DRIVETEST_ANALYZER_BIND_PORT: "7217"
-    ports:
-      - "127.0.0.1:7217:7217"
-
-  web-18:
-    <<: *web
-    container_name: ${CONTAINER_NAME}-web-18
-    profiles: ["web-18", "web-19", "web-20", "web-21", "web-22", "web-23", "web-24", "web-25", "web-26", "web-27", "web-28", "web-29", "web-30", "web-31", "web-32"]
-    environment:
-      <<: *web-environment
-      DRIVETEST_ANALYZER_BIND_PORT: "7218"
-    ports:
-      - "127.0.0.1:7218:7218"
-
-  web-19:
-    <<: *web
-    container_name: ${CONTAINER_NAME}-web-19
-    profiles: ["web-19", "web-20", "web-21", "web-22", "web-23", "web-24", "web-25", "web-26", "web-27", "web-28", "web-29", "web-30", "web-31", "web-32"]
-    environment:
-      <<: *web-environment
-      DRIVETEST_ANALYZER_BIND_PORT: "7219"
-    ports:
-      - "127.0.0.1:7219:7219"
-
-  web-20:
-    <<: *web
-    container_name: ${CONTAINER_NAME}-web-20
-    profiles: ["web-20", "web-21", "web-22", "web-23", "web-24", "web-25", "web-26", "web-27", "web-28", "web-29", "web-30", "web-31", "web-32"]
-    environment:
-      <<: *web-environment
-      DRIVETEST_ANALYZER_BIND_PORT: "7220"
-    ports:
-      - "127.0.0.1:7220:7220"
-
-  web-21:
-    <<: *web
-    container_name: ${CONTAINER_NAME}-web-21
-    profiles: ["web-21", "web-22", "web-23", "web-24", "web-25", "web-26", "web-27", "web-28", "web-29", "web-30", "web-31", "web-32"]
-    environment:
-      <<: *web-environment
-      DRIVETEST_ANALYZER_BIND_PORT: "7221"
-    ports:
-      - "127.0.0.1:7221:7221"
-
-  web-22:
-    <<: *web
-    container_name: ${CONTAINER_NAME}-web-22
-    profiles: ["web-22", "web-23", "web-24", "web-25", "web-26", "web-27", "web-28", "web-29", "web-30", "web-31", "web-32"]
-    environment:
-      <<: *web-environment
-      DRIVETEST_ANALYZER_BIND_PORT: "7222"
-    ports:
-      - "127.0.0.1:7222:7222"
-
-  web-23:
-    <<: *web
-    container_name: ${CONTAINER_NAME}-web-23
-    profiles: ["web-23", "web-24", "web-25", "web-26", "web-27", "web-28", "web-29", "web-30", "web-31", "web-32"]
-    environment:
-      <<: *web-environment
-      DRIVETEST_ANALYZER_BIND_PORT: "7223"
-    ports:
-      - "127.0.0.1:7223:7223"
-
-  web-24:
-    <<: *web
-    container_name: ${CONTAINER_NAME}-web-24
-    profiles: ["web-24", "web-25", "web-26", "web-27", "web-28", "web-29", "web-30", "web-31", "web-32"]
-    environment:
-      <<: *web-environment
-      DRIVETEST_ANALYZER_BIND_PORT: "7224"
-    ports:
-      - "127.0.0.1:7224:7224"
-
-  web-25:
-    <<: *web
-    container_name: ${CONTAINER_NAME}-web-25
-    profiles: ["web-25", "web-26", "web-27", "web-28", "web-29", "web-30", "web-31", "web-32"]
-    environment:
-      <<: *web-environment
-      DRIVETEST_ANALYZER_BIND_PORT: "7225"
-    ports:
-      - "127.0.0.1:7225:7225"
-
-  web-26:
-    <<: *web
-    container_name: ${CONTAINER_NAME}-web-26
-    profiles: ["web-26", "web-27", "web-28", "web-29", "web-30", "web-31", "web-32"]
-    environment:
-      <<: *web-environment
-      DRIVETEST_ANALYZER_BIND_PORT: "7226"
-    ports:
-      - "127.0.0.1:7226:7226"
-
-  web-27:
-    <<: *web
-    container_name: ${CONTAINER_NAME}-web-27
-    profiles: ["web-27", "web-28", "web-29", "web-30", "web-31", "web-32"]
-    environment:
-      <<: *web-environment
-      DRIVETEST_ANALYZER_BIND_PORT: "7227"
-    ports:
-      - "127.0.0.1:7227:7227"
-
-  web-28:
-    <<: *web
-    container_name: ${CONTAINER_NAME}-web-28
-    profiles: ["web-28", "web-29", "web-30", "web-31", "web-32"]
-    environment:
-      <<: *web-environment
-      DRIVETEST_ANALYZER_BIND_PORT: "7228"
-    ports:
-      - "127.0.0.1:7228:7228"
-
-  web-29:
-    <<: *web
-    container_name: ${CONTAINER_NAME}-web-29
-    profiles: ["web-29", "web-30", "web-31", "web-32"]
-    environment:
-      <<: *web-environment
-      DRIVETEST_ANALYZER_BIND_PORT: "7229"
-    ports:
-      - "127.0.0.1:7229:7229"
-
-  web-30:
-    <<: *web
-    container_name: ${CONTAINER_NAME}-web-30
-    profiles: ["web-30", "web-31", "web-32"]
-    environment:
-      <<: *web-environment
-      DRIVETEST_ANALYZER_BIND_PORT: "7230"
-    ports:
-      - "127.0.0.1:7230:7230"
-
-  web-31:
-    <<: *web
-    container_name: ${CONTAINER_NAME}-web-31
-    profiles: ["web-31", "web-32"]
-    environment:
-      <<: *web-environment
-      DRIVETEST_ANALYZER_BIND_PORT: "7231"
-    ports:
-      - "127.0.0.1:7231:7231"
-
-  web-32:
-    <<: *web
-    container_name: ${CONTAINER_NAME}-web-32
-    profiles: ["web-32"]
-    environment:
-      <<: *web-environment
-      DRIVETEST_ANALYZER_BIND_PORT: "7232"
-    ports:
-      - "127.0.0.1:7232:7232"
-
-  # The job workers: each takes one heavy background job at a time from the durable queue in PostgreSQL, so the web
-  # processes never run them while one is alive. They give way to the web processes for the CPU. A worker whose job is
-  # asked to stop ends, and is started again here.
-  worker-01:
-    <<: *worker
-    container_name: ${CONTAINER_NAME}-worker-01-general
-    profiles: ["workers-1", "workers-2", "workers-3", "workers-4", "workers-5", "workers-6", "workers-7", "workers-8"]
-
-  worker-02:
-    <<: *worker
-    container_name: ${CONTAINER_NAME}-worker-02-interactive
-    profiles: ["workers-2", "workers-3", "workers-4", "workers-5", "workers-6", "workers-7", "workers-8"]
-    command: ["python", "-m", "src.job_worker", "--interactive"]
-
-  worker-03:
-    <<: *worker
-    container_name: ${CONTAINER_NAME}-worker-03
-    profiles: ["workers-3", "workers-4", "workers-5", "workers-6", "workers-7", "workers-8"]
-
-  worker-04:
-    <<: *worker
-    container_name: ${CONTAINER_NAME}-worker-04
-    profiles: ["workers-4", "workers-5", "workers-6", "workers-7", "workers-8"]
-
-  worker-05:
-    <<: *worker
-    container_name: ${CONTAINER_NAME}-worker-05
-    profiles: ["workers-5", "workers-6", "workers-7", "workers-8"]
-
-  worker-06:
-    <<: *worker
-    container_name: ${CONTAINER_NAME}-worker-06
-    profiles: ["workers-6", "workers-7", "workers-8"]
-
-  worker-07:
-    <<: *worker
-    container_name: ${CONTAINER_NAME}-worker-07
-    profiles: ["workers-7", "workers-8"]
-
-  worker-08:
-    <<: *worker
-    container_name: ${CONTAINER_NAME}-worker-08
-    profiles: ["workers-8"]
-
-  # The PostgreSQL database and Redis of the application, started with the profile "postgres" (see .env). Neither
-  # publishes a port: only the containers of this project reach them.
+  # --- Database and cache -----------------------------------------------------------------------------------------------
+  # Only the containers of this project reach them.
   db:
     image: postgres:17
-    profiles: ["postgres"]
+    profiles: [postgres]
     container_name: ${CONTAINER_NAME}-postgresql-db
-    environment:
-      POSTGRES_DB: drivetest
-      POSTGRES_USER: drivetest
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
-    volumes:
-      - ${HOST_POSTGRES_DIR:-./postgres-data}:/var/lib/postgresql/data
-    # (The connections of every web process and job worker fit; POSTGRES_OPTIONS adds settings of a larger machine.)
+    environment: {POSTGRES_DB: drivetest, POSTGRES_USER: drivetest, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-}"}
+    volumes: ["${HOST_POSTGRES_DIR:-./postgres-data}:/var/lib/postgresql/data"]
+    # (Room for the connections of every web process and job worker.)
     command:
       - bash
       - -c
       - exec docker-entrypoint.sh postgres -c max_connections=$$(( ${DTA_DATABASE_POOL_MAX:-20} * (${WEB_PROCESSES:-1} + ${JOB_WORKERS:-0}) + 120 )) ${POSTGRES_OPTIONS:-}
     shm_size: 512mb
+    healthcheck: {test: ["CMD-SHELL", "pg_isready -U drivetest -d drivetest"], interval: 10s, timeout: 5s, retries: 10}
     restart: unless-stopped
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U drivetest -d drivetest"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
     logging: *logging
 
   cache:
     image: redis:7
-    profiles: ["postgres"]
+    profiles: [postgres]
     container_name: ${CONTAINER_NAME}-redis-cache
-    # Only what can be worked out again is kept in it (see shared_cache): no file on disk, the oldest keys go first.
+    # (Only what can be worked out again: nothing on disk, the oldest goes first.)
     command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "16gb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck: {test: ["CMD", "redis-cli", "ping"], interval: 10s, timeout: 5s, retries: 10}
     restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
     logging: *logging

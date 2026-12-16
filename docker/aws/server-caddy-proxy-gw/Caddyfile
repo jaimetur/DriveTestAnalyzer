@@ -1,0 +1,35 @@
+{
+  default_sni {$CADDY_HOST}
+  http_port {$HTTP_PORT}
+  https_port {$HTTPS_PORT}
+}
+
+(tls_profile) {
+  tls {
+    issuer acme {
+      profile shortlived
+    }
+  }
+}
+
+# Homarr - pagina de inicio
+{$CADDY_HOST}:{$HTTPS_PORT} {
+  import tls_profile
+  redir / /boards/{$HOMARR_BOARD_MAIN}
+  redir /admin /boards/{$HOMARR_BOARD_ADMIN}
+  reverse_proxy {$UPSTREAM_HOST}:{$HOMARR_PORT}
+}
+
+# DT Analyzer: its own load balancer (dta-caddy-proxy-lb) shares the users among its web processes.
+{$CADDY_HOST}:{$DTA_HTTPS_PORT} {
+  import tls_profile
+  reverse_proxy {$UPSTREAM_HOST}:{$DTA_PORT} {
+    flush_interval -1
+  }
+}
+
+# Dockhand
+{$CADDY_HOST}:{$DOCKHAND_HTTPS_PORT} {
+  import tls_profile
+  reverse_proxy {$UPSTREAM_HOST}:{$DOCKHAND_PORT}
+}

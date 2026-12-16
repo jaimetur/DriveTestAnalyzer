@@ -66,11 +66,12 @@ Every container starts with `CONTAINER_NAME` (`dta`):
 
 Only two numbers are set, in `docker/.env` (marked `>>> SET`). The ports, the balancer and the connections of PostgreSQL follow on their own:
 
-- **`WEB_PROCESSES`:** total web processes (`1` by default, `32` at most). Recommended: as many as vCPUs the machine has. Each uses one CPU core at most and some 500 MB of memory. Users at work at the same time, approximately:
+- **`WEB_PROCESSES`:** total web processes: 1, 2, 4, 8, 12, 16, 24 or 32 (`1` by default). Recommended: as many as vCPUs the machine has. Each uses one CPU core at most and some 500 MB of memory. Users at work at the same time, approximately:
   - 13 times the web processes keeping every goal (95% of the requests under 0.5 s, 99% under 1 s, errors under 2%);
   - 20 times the web processes keeping only the 95% around 1.5 s.
-- **`JOB_WORKERS`:** total job workers (`0` by default, `8` at most). Recommended: 2 at least. They take the heavy background jobs (Saved Scoring calculations, GAP by Core Node, Route Comparisons, Methodology Impacts, Scoring History, Auto-calculated Fields, the reads of Enrich with Smart Orchestrator and the TMA, Smart Orchestrator, CA and Map Area fields) from a durable queue in PostgreSQL, so the web processes keep answering meanwhile. A job of a worker that stops is queued again; without a worker alive the application runs them itself.
+- **`JOB_WORKERS`:** total job workers: 0, 1, 2, 4 or 8 (`0` by default). Recommended: 2 at least. They take the heavy background jobs (Saved Scoring calculations, GAP by Core Node, Route Comparisons, Methodology Impacts, Scoring History, Auto-calculated Fields, the reads of Enrich with Smart Orchestrator and the TMA, Smart Orchestrator, CA and Map Area fields) from a durable queue in PostgreSQL, so the web processes keep answering meanwhile. A job of a worker that stops is queued again; without a worker alive the application runs them itself.
 - **Needed:** more than one web process, or any worker, needs PostgreSQL and Redis (below).
+- **Example:** `docker/aws` keeps the files of the AWS server as a reference, without passwords: its `.env`, and the gateway of the machine (`server-caddy-proxy-gw`) with its `Caddyfile`.
 - **Measured:** on a server of 16 vCPU, 16 web processes serve 220 users at work at the same time within every goal ([High-Concurrency Architecture](/documents/reports/high-concurrency-architecture)).
 - **To raise them:** change the numbers and start production again as above.
 - **To lower them:** stop everything first, or Docker leaves the containers that are no longer needed running:

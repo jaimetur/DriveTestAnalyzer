@@ -81,7 +81,7 @@ Runtime `config/` and `data/` directories use project-local defaults but are exc
 
 ## Python application layer
 
-- `src/main.py`: shared source, PyCharm and Docker launcher using `APP_HOST`, `APP_PORT` (or `DRIVETEST_ANALYZER_BIND_PORT`, set by the Compose files: `7201` for the main web process), `DRIVETEST_ANALYZER_RELOAD` and the timestamped Uvicorn logging configuration.
+- `src/main.py`: shared source, PyCharm and Docker launcher using `APP_HOST`, `APP_PORT` (or `DRIVETEST_ANALYZER_BIND_PORT`, set by the Compose files to `7200`), `DRIVETEST_ANALYZER_RELOAD` and the timestamped Uvicorn logging configuration.
 - `src/DriveTestAnalyzer.py`: FastAPI application, page/API routes, workspace activation, shared background-task orchestration and Admin portability.
 - `src/config.py`: environment and `storage-paths.conf` resolution.
 - `src/branding.py`: product identifiers of exports, backups and environment variables, and compatibility with those written under the former Dashboard Analytic name.

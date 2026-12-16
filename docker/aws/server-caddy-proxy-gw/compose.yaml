@@ -1,0 +1,18 @@
+# The gateway of the server (gw, a Caddy proxy): the only entrance from outside, with HTTPS, for every application it
+# hosts (DT Analyzer 8443, Homarr 443, Dockhand 3443). DT Analyzer shares its users among its processes on its own (dta-caddy-proxy-lb).
+services:
+  caddy:
+    image: caddy:2
+    container_name: server-caddy-proxy-gw
+    restart: unless-stopped
+    network_mode: host
+    env_file: .env
+    volumes:
+      - ${CADDY_DATA_DIR}/data:/data
+      - ${CADDY_DATA_DIR}/config:/config
+      - ${CADDYFILE_PATH:-./Caddyfile}:/etc/caddy/Caddyfile:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

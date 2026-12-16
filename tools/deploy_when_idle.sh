@@ -14,6 +14,7 @@ set -euo pipefail
 HOST=${DEPLOY_HOST:-ndo}
 STACK=/data/docker/volumes/dockhand_dockhand_data/_data/stacks/Ericsson-Production/drivetest-analyzer
 CONTAINER=dta-web-01-main
+REPO=$(cd "$(dirname "$0")/.." && pwd)
 WAIT_MINUTES=30
 FORCE=0
 while [ $# -gt 0 ]; do
@@ -32,12 +33,19 @@ readiness() {
   remote "sudo -n docker exec $CONTAINER python -c \"
 import json, urllib.request
 try:
-    asked = urllib.request.Request('http://127.0.0.1:7201/api/deploy-readiness?drain_minutes=$WAIT_MINUTES', data=b'', method='POST')
+    asked = urllib.request.Request('http://127.0.0.1:7200/api/deploy-readiness?drain_minutes=$WAIT_MINUTES', data=b'', method='POST')
     print(json.dumps(json.load(urllib.request.urlopen(asked, timeout=30))))
 except Exception as exc:
     print(json.dumps({'idle': True, 'busy': [], 'error': str(exc)}))
 \""
 }
+
+# The files of the repository (docker/docker-compose.yml, docker/aws) are the reference of those of the server.
+remote "sudo -n cat $STACK/compose.yaml" | diff -q - "$REPO/docker/docker-compose.yml" >/dev/null \
+  || echo "Note: the compose.yaml of the server is not docker/docker-compose.yml."
+remote "sudo -n cat $STACK/.env" | sed -E 's/^(POSTGRES_PASSWORD=).*/\1<POSTGRES_PASSWORD>/; s#(://drivetest:)[^@]*@#\1<POSTGRES_PASSWORD>@#' \
+  | diff -q - "$REPO/docker/aws/drivetest-analyzer/.env" >/dev/null \
+  || echo "Note: the .env of the server is not docker/aws/drivetest-analyzer/.env (apart from its passwords)."
 
 echo "Pulling the image (the running application is not touched)…"
 remote "cd $STACK && sudo -n docker compose -p drivetest-analyzer pull -q"

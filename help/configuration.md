@@ -101,8 +101,8 @@ These values are consumed by Compose rather than by the Python application:
 | `IMAGE_REPOSITORY` | Published Docker image repository. |
 | `IMAGE_TAG` | Image version to pull and run. |
 | `CONTAINER_NAME` | What the name of every container starts with (`dta`: `dta-web-01-main`, `dta-postgresql-db`…). |
-| `WEB_PROCESSES` | Total web processes (`1` by default, `32` at most; recommended: the vCPUs of the machine). More than one needs PostgreSQL (see [How many processes](docker-deployment.md#how-many-processes)). |
-| `JOB_WORKERS` | Total job workers (`0` by default, `8` at most; recommended: 2 at least). They need PostgreSQL. |
+| `WEB_PROCESSES` | Total web processes: 1, 2, 4, 8, 12, 16, 24 or 32 (`1` by default; recommended: the vCPUs of the machine). More than one needs PostgreSQL (see [How many processes](docker-deployment.md#how-many-processes)). |
+| `JOB_WORKERS` | Total job workers: 0, 1, 2, 4 or 8 (`0` by default; recommended: 2 at least). They need PostgreSQL. |
 | `APP_PUBLISH_ADDRESS` | Address of the machine `APP_PORT` is published on: `127.0.0.1` behind a gateway of the machine (all of them by default). |
 | `HOST_CONFIG_DIR` | Host directory mounted at `/app/config`. |
 | `HOST_DATA_DIR` | Host directory mounted at `/app/data`. |

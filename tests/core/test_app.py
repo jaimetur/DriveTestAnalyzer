@@ -11054,7 +11054,7 @@ def test_docker_uses_the_timestamped_server_launcher() -> None:
     launcher = (root / 'src/main.py').read_text(encoding='utf-8')
 
     assert 'CMD ["python", "-m", "src.main"]' in dockerfile
-    assert 'DRIVETEST_ANALYZER_BIND_PORT: "7201"' in production_compose
+    assert 'DRIVETEST_ANALYZER_BIND_PORT: "7200"' in production_compose
     assert 'DRIVETEST_ANALYZER_RELOAD: "true"' in development_compose
     assert 'command: python -m src.main' in development_compose
     assert "'fmt': '[%(asctime)s] %(levelprefix)s %(message)s'" in launcher
@@ -11072,15 +11072,16 @@ def test_the_production_stack_runs_the_processes_said_in_its_settings() -> None:
                 if not service.get('profiles') or set(service['profiles']) & set(profiles)]
 
     assert started('web-1', 'workers-0') == ['caddy-proxy-lb', 'web-01-main']
-    assert started('postgres', 'web-3', 'workers-2') == [
-        'caddy-proxy-lb', 'web-01-main', 'web-02', 'web-03', 'worker-01-general', 'worker-02-interactive',
+    assert started('postgres', 'web-4', 'workers-2') == [
+        'caddy-proxy-lb', 'web-01-main', 'web-02', 'web-03', 'web-04', 'worker-01-general', 'worker-02-interactive',
         'postgresql-db', 'redis-cache']
-    assert len(started('web-32', 'workers-8')) == 1 + 32 + 8
+    for count in (1, 2, 4, 8, 12, 16, 24, 32):
+        assert len(started(f'web-{count}')) == 1 + count
+    for count in (1, 2, 4, 8):
+        assert len(started(f'workers-{count}')) == 2 + count
     for number in range(1, 33):
         service = services[f'web-{number:02d}']
-        port = 7200 + number
-        assert service['environment']['DRIVETEST_ANALYZER_BIND_PORT'] == str(port)
-        assert service['ports'] == [f'127.0.0.1:{port}:{port}']
+        assert service['ports'] == [f'127.0.0.1:{7200 + number}:7200']
         # (Only the first one leads: the schedules run once.)
         assert service['environment'].get('DTA_LEADER') == (None if number == 1 else '0')
 
