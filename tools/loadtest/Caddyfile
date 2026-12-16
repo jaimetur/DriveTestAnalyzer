@@ -3,7 +3,7 @@
 :8080 {
   @primary path /admin* /super-admin* /api/admin* /api/super-admin* /api/import-export* /api/demo-mode* /api/server-background-tasks* /radiologs-rca* /workspace-config/radiologs-rca* /api/v1/* /oauth/* /application-config* /api/admin-notices*
   handle @primary {
-    reverse_proxy app:7278 {
+    reverse_proxy app:7200 {
       flush_interval -1
     }
   }

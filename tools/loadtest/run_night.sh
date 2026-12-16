@@ -41,7 +41,8 @@ done
 COPY_DIR=/data/drivetest-loadtest
 SOURCE_DIR=/data/drivetest-analyzer
 STACK_DIR=/data/docker/volumes/dockhand_dockhand_data/_data/stacks/Ericsson-Production/drivetest-analyzer
-PRODUCTION=drivetest-analyzer
+PRODUCTION=dta-web-01-main
+PRODUCTION_DB=dta-postgresql-db
 STAMP=$(date -u +%Y-%m-%d-%H%M)
 LOG="$COPY_DIR/run-$STAMP.log"
 mkdir -p "$COPY_DIR"/{config,data,postgres,dump,results,tools}
@@ -80,21 +81,21 @@ if [ "$SKIP_COPY" = 0 ]; then
   say 'Copying the PostgreSQL database'
   "${COMPOSE[@]}" down --remove-orphans >/dev/null 2>&1 || true
   rm -rf "$COPY_DIR/postgres" && mkdir -p "$COPY_DIR/postgres"
-  docker exec "$PRODUCTION-db" sh -c 'nice -n 15 pg_dump -U drivetest -d drivetest -Fc' > "$COPY_DIR/dump/drivetest.dump"
+  docker exec "$PRODUCTION_DB" sh -c 'nice -n 15 pg_dump -U drivetest -d drivetest -Fc' > "$COPY_DIR/dump/drivetest.dump"
   "${COMPOSE[@]}" up -d db cache
   until docker exec drivetest-loadtest-db pg_isready -U drivetest -d drivetest >/dev/null 2>&1; do sleep 3; done
   docker exec drivetest-loadtest-db pg_restore -U drivetest -d drivetest --no-owner -j 2 /dump/drivetest.dump || say 'pg_restore reported warnings'
   rm -f "$COPY_DIR/dump/drivetest.dump"
 fi
 
-TARGET=http://app:7278
+TARGET=http://app:7200
 if [ "$REPLICAS" = 1 ]; then
   # Three web processes behind a proxy and two job workers, as the server in use: 6 CPUs in all.
-  export APP_CPUS=1.5 REPLICA_CPUS=1.5 TASK_QUEUE=1 WEB_UPSTREAMS='app:7278 app-2:7278 app-3:7278'
+  export APP_CPUS=1.5 REPLICA_CPUS=1.5 TASK_QUEUE=1 WEB_UPSTREAMS='app:7200 app-2:7200 app-3:7200'
   COMPOSE+=(--profile replicas)
   for n in $(seq 4 "$WEB"); do
     COMPOSE+=(--profile "web$n")
-    WEB_UPSTREAMS="$WEB_UPSTREAMS app-$n:7278"
+    WEB_UPSTREAMS="$WEB_UPSTREAMS app-$n:7200"
   done
   if [ "$UNCAPPED" = 1 ]; then
     APP_CPUS=$(nproc); REPLICA_CPUS=$(nproc)

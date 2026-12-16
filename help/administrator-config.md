@@ -137,7 +137,7 @@ Workspace replacement is automatic: the application closes the target when requi
 ### Transfer to other server
 
 1. Choose **Content to export/transfer**.
-2. Enter the destination URL/IP and port (default `7278`); the dialog remembers the last destination.
+2. Enter the destination URL/IP and port (default `7200`); the dialog remembers the last destination.
 3. Press Enter or select **Connect and request approval**.
 4. A destination super-admin accepts or rejects the offer.
 5. Follow the creation and sending of the package at the source.

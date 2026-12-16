@@ -9,7 +9,9 @@ import time
 
 ROOT = Path('/data/drivetest-analyzer')
 OUTPUT = ROOT / 'config' / 'host-metrics.json'
-GROUPS = {'tool': r'(?:-\d+|-worker(?:-interactive)?)?', 'postgresql': '-db', 'redis': '-cache'}
+# What each container of the stack is, by its name (see docker-compose.yml; CONTAINER_NAME is dta).
+GROUPS = {'tool': r'-(?:caddy-proxy-lb|web-\d\d(?:-main)?|worker-\d\d(?:-general|-interactive)?)', 'postgresql': '-postgresql-db',
+          'redis': '-redis-cache'}
 
 
 def docker(*args):
@@ -21,7 +23,7 @@ def containers():
     for line in docker('ps', '--no-trunc', '--format', '{{.Names}} {{.ID}}').splitlines():
         name, identifier = line.split()
         for key, suffix in GROUPS.items():
-            if re.fullmatch('drivetest-analyzer' + suffix, name):
+            if re.fullmatch('dta' + suffix, name):
                 result[identifier] = key
     return result
 

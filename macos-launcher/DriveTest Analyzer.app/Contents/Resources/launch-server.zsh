@@ -57,7 +57,7 @@ print -r -- "$project_root" > "$project_location_file"
 runtime_dir="${project_root}/.drivetest-analyzer-runtime"
 pid_file="${runtime_dir}/server.pid"
 log_file="${runtime_dir}/server.log"
-port="${APP_PORT:-7278}"
+port="${APP_PORT:-7200}"
 url="http://127.0.0.1:${port}"
 
 is_running() {

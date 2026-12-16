@@ -13,7 +13,7 @@ Simulates the users of the web interface with asyncio and httpx (no other depend
 Only reads are made (the pages and their queries): nothing of the workspace is changed. Run it against a copy, never
 against the server in use (see run_night.sh).
 
-    python tools/loadtest/loadtest.py --base-url http://app:7278 --users 300 --ramp 10 --hold 30 \\
+    python tools/loadtest/loadtest.py --base-url http://app:7200 --users 300 --ramp 10 --hold 30 \\
         --account-pattern 'lt{n:03d}' --password '…' --report results/2026-12-12.md
 """
 from __future__ import annotations

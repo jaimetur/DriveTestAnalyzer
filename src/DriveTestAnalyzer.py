@@ -68,7 +68,7 @@ from starlette.datastructures import QueryParams
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES as GZIP_DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
 from starlette.requests import ClientDisconnect
 
-DEFAULT_TRANSFER_PORT = 7278
+DEFAULT_TRANSFER_PORT = 7200
 
 from src.config import PROJECT_ROOT, development_copy_of, mirror_of, settings
 from src.modules.cdr_analysis.analytics import build_analysis, shared_frame_attrs
@@ -15132,15 +15132,15 @@ def normalize_transfer_destination(destination_url: str, destination_port: int |
         parsed_port = parsed.port
     except ValueError as exc:
         raise ValueError('Enter a valid destination server port.') from exc
-    # An explicit URL port is authoritative. The dialog's prefilled 7278 is a
+    # An explicit URL port is authoritative. The dialog's prefilled 7200 is a
     # fallback for bare hostnames and must not silently replace :443, a Docker
     # published host port, or any other port already entered in the URL.
     if parsed_port:
         port = parsed_port
     elif has_explicit_scheme and destination_port == DEFAULT_TRANSFER_PORT:
-        # Port 7278 is the convenient default for a bare host/IP. A complete
+        # Port 7200 is the convenient default for a bare host/IP. A complete
         # URL with that untouched form default should retain the standard
-        # HTTP/HTTPS port; :7278 can still be stated explicitly in the URL.
+        # HTTP/HTTPS port; :7200 can still be stated explicitly in the URL.
         port = None
     else:
         port = destination_port or DEFAULT_TRANSFER_PORT

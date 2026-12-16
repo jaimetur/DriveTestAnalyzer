@@ -91,6 +91,6 @@ COPY CODE_OF_CONDUCT.md ./CODE_OF_CONDUCT.md
 
 RUN mkdir -p /app/config /app/data/input /app/data/output/reports
 
-EXPOSE 7278
+EXPOSE 7200
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["python", "-m", "src.main"]

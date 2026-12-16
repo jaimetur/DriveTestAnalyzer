@@ -44,7 +44,7 @@ usage() {
 Usage: tools/mirror/mirror-sync.sh <command> [options]
 
   install --host user@host --repo /checkout/on/the/mirror --storage /storage/on/the/mirror
-          [--code-only] [--follow saves|commits] [--label "the development Mac"] [--port 7278]
+          [--code-only] [--follow saves|commits] [--label "the development Mac"] [--port 7200]
           [--interval 600] [--runner launcher|agent] [--replace-mirror-checkout] [--replace-mirror-data]
           [--address https://the.mirror.example]
                  Set the mirror up: the SSH key of this Mac, rsync 3 and Python 3.15 on the mirror, its checkout,
@@ -106,7 +106,7 @@ load_config() {
   : "${MIRROR_SSH:?MIRROR_SSH is missing in $CONFIG_FILE}" "${MIRROR_REPO:?MIRROR_REPO is missing in $CONFIG_FILE}" \
     "${MIRROR_STORAGE:?MIRROR_STORAGE is missing in $CONFIG_FILE}"
   LOCAL_STORAGE="${LOCAL_STORAGE:-$HOME/DriveTestAnalyzer}"
-  MIRROR_PORT="${MIRROR_PORT:-7278}"
+  MIRROR_PORT="${MIRROR_PORT:-7200}"
   MIRROR_LABEL="${MIRROR_LABEL:-the development Mac}"
   DATA_INTERVAL_SECONDS="${DATA_INTERVAL_SECONDS:-600}"
   MIRROR_DATA="${MIRROR_DATA:-on}"
@@ -468,7 +468,7 @@ remote_rsync_path() {
 }
 
 install_mirror() {
-  local host="" repo="" storage="" label="the development Mac" port=7278 interval=600 runner="" replace_checkout=0 replace_data=0 data=on follow=saves address=""
+  local host="" repo="" storage="" label="the development Mac" port=7200 interval=600 runner="" replace_checkout=0 replace_data=0 data=on follow=saves address=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --host) host="$2"; shift 2 ;;

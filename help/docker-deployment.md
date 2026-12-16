@@ -12,6 +12,8 @@ Docker Compose is the recommended service deployment. Production pulls a publish
 | Check what is needed before installing | [Before deployment](#before-deployment) |
 | Run the production service | [Production](#production) |
 | Run a development instance | [Development](#development) |
+| Know what each container does, and its port | [Containers and ports](#containers-and-ports) |
+| Serve more users at once | [How many processes](#how-many-processes) |
 | Keep the data in PostgreSQL instead of SQLite | [PostgreSQL and Redis](#postgresql-and-redis) |
 | Keep the data across restarts | [Persistence](#persistence) · [Backup scope](#backup-scope) |
 | Start, stop and check the service | [Operations](#operations) · [Server not answering](#server-not-answering) |
@@ -25,7 +27,7 @@ Docker Compose is the recommended service deployment. Production pulls a publish
 - Copy or prepare `docker/.env`.
 - Set a private `APP_SECRET_KEY`.
 - Set the correct IANA `TZ` value.
-- Confirm that port `7278` is available or map another host port.
+- Confirm that ports `7200` and `7201` are available (and one more for each web process added) or map another host port.
 
 ## Production
 
@@ -43,6 +45,47 @@ The production stack:
 - checks `/healthz` every 30 seconds (the container health check) and restarts unless stopped;
 - runs without source-code bind mounts;
 - supports native AMD64 and ARM64 images.
+
+### Containers and ports
+
+Every container starts with `CONTAINER_NAME` (`dta`):
+
+| Container | Port | What it does |
+| --- | --- | --- |
+| `dta-caddy-proxy-lb` | `APP_PORT` (`7200`) | The entrance: a load balancer (`lb`, a Caddy proxy) that shares the users among the web processes, each user always on the same one; one that does not answer gets nobody, and the administration goes to the main one. |
+| `dta-web-01-main` | `7201` | The main web process: the administration, the schedules (backups, Reporting, emails, RadioLogs RCA, alarms) and everything of the whole server, and pages too. |
+| `dta-web-02` … `dta-web-32` | `7202` … `7232` | More web processes, which only serve pages. |
+| `dta-worker-01-general`, `dta-worker-03` … `dta-worker-08` | None | Heavy calculations of any kind, one at a time each. |
+| `dta-worker-02-interactive` | None | Only the calculations a user waits for on screen. |
+| `dta-postgresql-db`, `dta-redis-cache` | None | The database and the shared cache, reached only by the application. |
+
+- **Entrance:** users enter by `APP_PORT` only. The ports `7201` to `7232` answer only from the machine itself, to check one process.
+- **HTTPS:** the balancer serves HTTP. With a gateway of the machine in front (the AWS server has one, `server-caddy-proxy-gw`, for every application it hosts), point it to `APP_PORT` only and set `APP_PUBLISH_ADDRESS=127.0.0.1` to close that port to the network; the address of each user reaches the application through both.
+
+### How many processes
+
+Only two numbers are set, in `docker/.env` (marked `>>> SET`). The ports, the balancer and the connections of PostgreSQL follow on their own:
+
+- **`WEB_PROCESSES`:** total web processes (`1` by default, `32` at most). Recommended: as many as vCPUs the machine has. Each uses one CPU core at most and some 500 MB of memory. Users at work at the same time, approximately:
+  - 13 times the web processes keeping every goal (95% of the requests under 0.5 s, 99% under 1 s, errors under 2%);
+  - 20 times the web processes keeping only the 95% around 1.5 s.
+- **`JOB_WORKERS`:** total job workers (`0` by default, `8` at most). Recommended: 2 at least. They take the heavy background jobs (Saved Scoring calculations, GAP by Core Node, Route Comparisons, Methodology Impacts, Scoring History, Auto-calculated Fields, the reads of Enrich with Smart Orchestrator and the TMA, Smart Orchestrator, CA and Map Area fields) from a durable queue in PostgreSQL, so the web processes keep answering meanwhile. A job of a worker that stops is queued again; without a worker alive the application runs them itself.
+- **Needed:** more than one web process, or any worker, needs PostgreSQL and Redis (below).
+- **Measured:** on a server of 16 vCPU, 16 web processes serve 220 users at work at the same time within every goal ([High-Concurrency Architecture](/documents/reports/high-concurrency-architecture)).
+- **To raise them:** change the numbers and start production again as above.
+- **To lower them:** stop everything first, or Docker leaves the containers that are no longer needed running:
+
+```bash
+docker compose --env-file docker/.env -f docker/docker-compose.yml --profile "*" down
+```
+
+### Coming from the former names and ports
+
+Up to v0.12.10 the only container was `drivetest-analyzer`, on port `7278`:
+
+- **Stop the former containers before starting the new ones** (`docker compose … down` with the former file): two PostgreSQL containers must never open the same folder.
+- **Keep your own values** of `docker/.env` (the folders, the secret key, the password of PostgreSQL) and take the new lines: `WEB_PROCESSES`, `JOB_WORKERS` and `COMPOSE_PROFILES`.
+- **Port:** `APP_PORT=7278` keeps the former address.
 
 ### CPUs without AVX
 
@@ -62,7 +105,7 @@ Use development mode for source changes: it builds the image from the project ro
 
 ```env
 APP_NAME=DriveTest Analyzer
-APP_PORT=7278
+APP_PORT=7200
 APP_DEV_PORT=7279
 APP_SECRET_KEY=replace-this-value
 APP_CONFIG_DIR=/app/config
@@ -75,7 +118,11 @@ HOST_DATA_DIR=/volume1/docker/data/drivetest-analyzer/data
 
 IMAGE_REPOSITORY=jaimetur/drivetest-analyzer
 IMAGE_TAG=latest
-CONTAINER_NAME=drivetest-analyzer
+CONTAINER_NAME=dta
+
+WEB_PROCESSES=1
+JOB_WORKERS=0
+COMPOSE_PROFILES=web-${WEB_PROCESSES},workers-${JOB_WORKERS}
 ```
 
 Deployments created while the application was named Dashboard Analytic keep their mounted config and data folders unchanged. To update one, set `IMAGE_REPOSITORY` to `jaimetur/drivetest-analyzer` (the former `jaimetur/dashboard-analytic` image no longer receives new releases) and, optionally, `APP_NAME` and `CONTAINER_NAME` to the new name, then pull and recreate the container.
@@ -84,36 +131,12 @@ Deployments created while the application was named Dashboard Analytic keep thei
 
 By default the application keeps its databases in SQLite files. For many users at once, PostgreSQL can hold them instead (see [Deployment Configuration](configuration.md#runtime-settings) for each variable):
 
-- **Start them:** uncomment the block at the end of `docker/.env`. `COMPOSE_PROFILES=postgres` starts PostgreSQL 17 (`db`) and Redis 7 (`cache`) with the application, reachable only by it; set a long random `POSTGRES_PASSWORD` (also in `DATABASE_URL`), `HOST_POSTGRES_DIR` and `REDIS_URL`.
+- **Start them:** uncomment the block at the end of `docker/.env`. `COMPOSE_PROFILES=postgres,…` starts PostgreSQL 17 (`db`) and Redis 7 (`cache`) with the application, reachable only by it; set a long random `POSTGRES_PASSWORD` (also in `DATABASE_URL`), `HOST_POSTGRES_DIR` and `REDIS_URL`.
 - **Move the data:** `DTA_CONTROL_IN_POSTGRESQL=1` and `DTA_WORKSPACES_IN_POSTGRESQL=1` move the control state, the workspace registry and every workspace at the next start, once, each checked table by table; a large workspace takes minutes and the startup page says which one is moving. New workspaces are made there.
 - **Files left behind:** each moved `.db` file stays as the copy of that moment, beside its `.in-postgresql.json` marker, which must stay.
 - **What stays the same:** the CDR rows stay in their Parquet copies (`.cdr-store`); packages, backups, restores, transfers and duplicates keep carrying SQLite files, so they move between installations of either mode; Query Builder runs its queries as SQLite runs them; Database Management and App Logs work as before.
 - **Redis:** optional; it only holds what can be worked out again (16 GB, the least used first out), shared by every process of the application and kept across restarts and deploys: the notices between the processes, what the pages read of a workspace (the values and lists of Non-Qualified Calls, E2E Analysis, the pages of the CDR previews, the tests of the NQ call maps, the sites of the nodes), the caches of Scoring, Network Insights, PPT Designer and the Bundle Reports in front of their files, the results of the Saved Scorings as served, the figures of the status bar, the times of the requests and the counts of the caches (see `REDIS_URL` in [Deployment Configuration](configuration.md#runtime-settings)). What is kept of a workspace is never given once any process wrote to a table it reads: the pages of Non-Qualified Calls, the CDRs of Scoring and the values of the CDR filters stay kept while only the Saved Scorings, PPT Designer, the reports, the AI Assistant, Query Builder, the favourites of Network Insights or App Events change (a Saved Scoring calculated again no longer makes Non-Qualified Calls read every call again).
-- **Job workers:** optional (`COMPOSE_PROFILES=postgres,workers` and `DTA_TASK_QUEUE=1` in `docker/.env`): two containers of their own take the heavy background jobs (Saved Scoring calculations, GAP by Core Node, Route Comparisons, Methodology Impacts, Scoring History, Auto-calculated Fields, the reads of Enrich with Smart Orchestrator and the TMA, Smart Orchestrator, CA and Map Area fields) from a durable queue in PostgreSQL, so the web process keeps answering the pages while they run; the second only takes those a user waits for on screen. A job of a worker that stops is queued again; without a worker alive the application runs them itself, as before (see `DTA_TASK_QUEUE` in [Deployment Configuration](configuration.md#runtime-settings)).
-- **More web processes:** optional (the profile `replicas`, with the job workers): two more containers (`APP_PORT_2`, `APP_PORT_3`) serve the pages of the modules behind the reverse proxy, each user always on the same one; the first one leads (the schedules, idle work, what a start finds interrupted) and serves the administration and everything of the whole server. The proxy sends them so (Caddy):
-
-```
-@primary path /admin* /super-admin* /api/admin* /api/super-admin* /api/import-export* /api/demo-mode* /api/server-background-tasks* /radiologs-rca* /workspace-config/radiologs-rca* /api/v1/* /oauth/* /application-config* /api/admin-notices*
-handle @primary {
-  reverse_proxy host:7278 { flush_interval -1 }
-}
-handle {
-  reverse_proxy host:7278 host:7279 host:7280 {
-    lb_policy cookie dta_replica
-    health_uri /healthz
-    flush_interval -1
-  }
-}
-```
-
-  After a restore or Reset Application the others start again on their own.
-- **As many web processes as the machine needs:** each one uses one CPU core at most and some 500 MB of memory, so a machine with more cores serves more users with more of them:
-  - **Measured:** on a server of 16 vCPU, 16 web processes serve 220 users at work at the same time with 95% of the requests under 0.5 s and 99% under 1 s ([High-Concurrency Architecture](/documents/reports/high-concurrency-architecture)).
-  - **How many:** as many web processes as vCPUs the machine has. Users at work at the same time, approximately: 13 times the web processes keeping every goal, 20 times keeping only the 95% of the requests under 1.5 s (estimated from that server, where 300 users had it between 1.3 and 1.8 s, without errors).
-  - **`WEB_MORE`:** how many more than the three of the profile `replicas` (none by default): the vCPUs less 3. Each on a port of `WEB_MORE_PORTS` (`7281-7289` by default): 7281 to 7280 + `WEB_MORE`. List those ports in the proxy with the others.
-  - **`WORKERS_MORE`:** how many job workers more than the two of the profile `workers` (none by default). Each runs one job at a time, so more of them shorten the queue when several calculations wait.
-  - **More than five web processes:** set `DTA_DATABASE_POOL_MAX=20` and `POSTGRES_MAX_CONNECTIONS` to 20 for each web process and job worker, plus 40 (`400` for 16 and 2), so that the connections of all of them fit in PostgreSQL.
-  - **Where:** only in `docker/.env`, in the lines marked `>>> SET`, and the ports in the proxy; then start production again as above.
+- **Web processes and job workers:** with PostgreSQL and Redis, several processes share the work (see [How many processes](#how-many-processes)).
 - **Back to SQLite:** set `DTA_CONTROL_IN_POSTGRESQL=0` and `DTA_WORKSPACES_IN_POSTGRESQL=0` and restart: the next start writes each database back into its file, checked table by table, and the application reads the files from then on. Without the settings nothing moves either way.
 - **Reset Application:** deletes the schemas of the workspaces, of the registry and of the control state in PostgreSQL too; the next start moves the new databases again.
 
@@ -160,12 +183,13 @@ docker buildx imagetools inspect IMAGE_REPOSITORY:IMAGE_TAG
 When the pages load but nothing can be saved (a calculation stays in **Submitting…**, a setting does not save), ask the application what each of its threads is doing **before restarting it**: a restart frees whatever blocks it, and the cause is lost.
 
 ```bash
-docker exec drivetest-analyzer kill -USR1 1
+docker exec dta-web-01-main kill -USR1 1
 ```
 
 - **What it writes:** the time, which thread holds the write lock of each workspace (**Workspace write locks held**), then the stack of every thread by its name, the threads that hold a lock first.
 - **Where:** in the logs of the container and in `data/diagnostics/thread-dump-<date>.txt` (the newest 20 are kept).
-- **If nothing is written** (the main thread is blocked too): `docker exec drivetest-analyzer kill -USR2 1` writes the stacks to the logs, without the thread names and the lock owners.
+- **If nothing is written** (the main thread is blocked too): `docker exec dta-web-01-main kill -USR2 1` writes the stacks to the logs, without the thread names and the lock owners.
+- **Another web process:** the same with its container (`dta-web-02`…).
 - **The service keeps running** as it was; then restart it if it stays blocked.
 
 ## Safe upgrade
@@ -245,4 +269,4 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now dta-host-metrics
 ```
 
-Restart the service after updating its script. The collector reads container counters every three seconds and measures the PostgreSQL and Redis volumes on the data disk every ten minutes. It writes aggregate numbers to /data/drivetest-analyzer/config/host-metrics.json. The application needs no Docker socket. Without a sample from the last 20 seconds the panel falls back to local process measurements and database size. Unmeasured usage stays in Other.
+Restart the service after updating its script. The collector finds the containers by their names (`dta-…`). It reads container counters every three seconds and measures the PostgreSQL and Redis volumes on the data disk every ten minutes. It writes aggregate numbers to /data/drivetest-analyzer/config/host-metrics.json. The application needs no Docker socket. Without a sample from the last 20 seconds the panel falls back to local process measurements and database size. Unmeasured usage stays in Other.

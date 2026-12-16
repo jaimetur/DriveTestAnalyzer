@@ -1,6 +1,6 @@
 """What every thread of the server is doing, on demand, to find what blocks it (a workspace nobody can write to).
 
-- ``kill -USR1 <pid>`` (in Docker: ``docker exec drivetest-analyzer kill -USR1 1``) writes the stack of every thread,
+- ``kill -USR1 <pid>`` (in Docker: ``docker exec dta-web-01-main kill -USR1 1``) writes the stack of every thread,
   by its name, and which thread holds the write lock of each workspace, to the server log and to
   ``<data>/diagnostics/thread-dump-<date>.txt`` (the newest 20 are kept). It runs in the main thread, which answers
   while the event loop runs.

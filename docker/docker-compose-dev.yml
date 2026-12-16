@@ -8,10 +8,10 @@ services:
       - .env
     environment:
       TZ: ${TZ:-Europe/Madrid}
-      DRIVETEST_ANALYZER_BIND_PORT: "7278"
+      DRIVETEST_ANALYZER_BIND_PORT: "7200"
       DRIVETEST_ANALYZER_RELOAD: "true"
     ports:
-      - "${APP_DEV_PORT}:7278"
+      - "${APP_DEV_PORT}:7200"
     volumes:
       - ../src:/app/src
       - ${HOST_CONFIG_DIR}:/app/config

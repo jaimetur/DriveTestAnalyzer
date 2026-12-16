@@ -72,7 +72,9 @@ trap cleanup EXIT INT TERM HUP
 /bin/mkdir -p "$package_root"
 /usr/bin/ditto --norsrc --noqtn "$app_bundle" "${package_root}/DriveTest Analyzer.app"
 /usr/bin/pkgbuild --analyze --root "$package_root" "$component_plist"
-/usr/libexec/PlistBuddy -c 'Set :0:BundleIsRelocatable false' "$component_plist"
+# (pkgbuild of macOS 27 leaves the key out of the list it writes.)
+/usr/libexec/PlistBuddy -c 'Set :0:BundleIsRelocatable false' "$component_plist" 2>/dev/null \
+    || /usr/libexec/PlistBuddy -c 'Add :0:BundleIsRelocatable bool false' "$component_plist"
 
 COPYFILE_DISABLE=1 /usr/bin/pkgbuild \
     --root "$package_root" \

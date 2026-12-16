@@ -4230,10 +4230,10 @@ def test_source_reports_its_progress_while_it_creates_and_sends_the_package(monk
 
     monkeypatch.setattr(app_module.httpx, 'Client', FakeClient)
     monkeypatch.setattr(app_module, 'TRANSFER_SOURCE_PROGRESS_SECONDS', 0.001)
-    app_module._report_source_transfer_progress(job, 'http://destination.example:7278', 'remote-offer', {}, stop)
+    app_module._report_source_transfer_progress(job, 'http://destination.example:7200', 'remote-offer', {}, stop)
     assert reports == [
-        ('http://destination.example:7278/api/import-export/transfers/offers/remote-offer/source-progress', {'status': 'exporting', 'progress': 12.5}),
-        ('http://destination.example:7278/api/import-export/transfers/offers/remote-offer/source-progress', {'status': 'transferring', 'progress': 80.0}),
+        ('http://destination.example:7200/api/import-export/transfers/offers/remote-offer/source-progress', {'status': 'exporting', 'progress': 12.5}),
+        ('http://destination.example:7200/api/import-export/transfers/offers/remote-offer/source-progress', {'status': 'transferring', 'progress': 80.0}),
     ]
 
 
@@ -4327,19 +4327,19 @@ def test_transfer_dialogs_can_be_hidden_and_block_the_destination_during_import(
 def test_transfer_url_explicit_port_overrides_prefilled_default_port() -> None:
     import src.DriveTestAnalyzer as app_module
 
-    assert app_module.normalize_transfer_destination('https://destination.example:8443', 7278) == 'https://destination.example:8443'
-    assert app_module.normalize_transfer_destination('destination.example', 7278) == 'http://destination.example:7278'
-    assert app_module.normalize_transfer_destination('https://destination.example', 7278) == 'https://destination.example'
-    assert app_module.normalize_transfer_destination('http://destination.example', 7278) == 'http://destination.example'
+    assert app_module.normalize_transfer_destination('https://destination.example:8443', 7200) == 'https://destination.example:8443'
+    assert app_module.normalize_transfer_destination('destination.example', 7200) == 'http://destination.example:7200'
+    assert app_module.normalize_transfer_destination('https://destination.example', 7200) == 'https://destination.example'
+    assert app_module.normalize_transfer_destination('http://destination.example', 7200) == 'http://destination.example'
     assert app_module.normalize_transfer_destination('https://destination.example', 8443) == 'https://destination.example:8443'
 
 
 def test_private_transfer_addresses_bypass_environment_proxies() -> None:
     import src.DriveTestAnalyzer as app_module
 
-    assert app_module.transfer_uses_environment_proxy('http://192.168.1.17:7278') is False
-    assert app_module.transfer_uses_environment_proxy('http://127.0.0.1:7278') is False
-    assert app_module.transfer_uses_environment_proxy('http://169.254.10.20:7278') is False
+    assert app_module.transfer_uses_environment_proxy('http://192.168.1.17:7200') is False
+    assert app_module.transfer_uses_environment_proxy('http://127.0.0.1:7200') is False
+    assert app_module.transfer_uses_environment_proxy('http://169.254.10.20:7200') is False
     assert app_module.transfer_uses_environment_proxy('https://destination.example') is True
     assert app_module.transfer_uses_environment_proxy('https://8.8.8.8') is True
 
@@ -4347,7 +4347,7 @@ def test_private_transfer_addresses_bypass_environment_proxies() -> None:
 def test_private_transfer_connection_error_has_docker_lan_diagnostics() -> None:
     import src.DriveTestAnalyzer as app_module
 
-    message = app_module.transfer_connection_error('http://192.168.1.17:7278')
+    message = app_module.transfer_connection_error('http://192.168.1.17:7200')
     assert 'contacted directly without using Docker or system proxy settings' in message
     assert 'listening on 0.0.0.0' in message
     assert 'host.docker.internal' in message
@@ -4398,17 +4398,17 @@ def test_admin_export_and_transfer_are_limited_to_templates_and_accessible_works
 
     monkeypatch.setattr(app_module, 'start_transfer_job', lambda *args, **kwargs: {'id': 'admin-transfer', 'status': 'queued'})
     transfer = client.post('/admin/import-export/transfers/jobs', data={
-        'destination_url': 'destination.example', 'destination_port': '7278',
+        'destination_url': 'destination.example', 'destination_port': '7200',
         'export_target': 'workspace:default',
     })
     assert transfer.status_code == 200
     main_cities_transfer = client.post('/admin/import-export/transfers/jobs', data={
-        'destination_url': 'destination.example', 'destination_port': '7278',
+        'destination_url': 'destination.example', 'destination_port': '7200',
         'export_target': 'main-cities',
     })
     assert main_cities_transfer.status_code == 200
     blocked_transfer = client.post('/admin/import-export/transfers/jobs', data={
-        'destination_url': 'destination.example', 'destination_port': '7278',
+        'destination_url': 'destination.example', 'destination_port': '7200',
         'export_target': 'config',
     })
     assert blocked_transfer.status_code == 403
@@ -11054,11 +11054,35 @@ def test_docker_uses_the_timestamped_server_launcher() -> None:
     launcher = (root / 'src/main.py').read_text(encoding='utf-8')
 
     assert 'CMD ["python", "-m", "src.main"]' in dockerfile
-    assert 'DRIVETEST_ANALYZER_BIND_PORT: "7278"' in production_compose
+    assert 'DRIVETEST_ANALYZER_BIND_PORT: "7201"' in production_compose
     assert 'DRIVETEST_ANALYZER_RELOAD: "true"' in development_compose
     assert 'command: python -m src.main' in development_compose
     assert "'fmt': '[%(asctime)s] %(levelprefix)s %(message)s'" in launcher
     assert "'src.DriveTestAnalyzer:app' if reload_enabled else app" in launcher
+
+
+def test_the_production_stack_runs_the_processes_said_in_its_settings() -> None:
+    yaml = pytest.importorskip('yaml')
+
+    root = Path(__file__).parents[2]
+    services = yaml.safe_load((root / 'docker/docker-compose.yml').read_text(encoding='utf-8'))['services']
+
+    def started(*profiles: str) -> list[str]:
+        return [service['container_name'].removeprefix('${CONTAINER_NAME}-') for service in services.values()
+                if not service.get('profiles') or set(service['profiles']) & set(profiles)]
+
+    assert started('web-1', 'workers-0') == ['caddy-proxy-lb', 'web-01-main']
+    assert started('postgres', 'web-3', 'workers-2') == [
+        'caddy-proxy-lb', 'web-01-main', 'web-02', 'web-03', 'worker-01-general', 'worker-02-interactive',
+        'postgresql-db', 'redis-cache']
+    assert len(started('web-32', 'workers-8')) == 1 + 32 + 8
+    for number in range(1, 33):
+        service = services[f'web-{number:02d}']
+        port = 7200 + number
+        assert service['environment']['DRIVETEST_ANALYZER_BIND_PORT'] == str(port)
+        assert service['ports'] == [f'127.0.0.1:{port}:{port}']
+        # (Only the first one leads: the schedules run once.)
+        assert service['environment'].get('DTA_LEADER') == (None if number == 1 else '0')
 
 
 def test_app_logs_use_the_configured_timezone_for_display_and_date_filter(client, monkeypatch) -> None:

@@ -99,7 +99,7 @@
     task.arguments = @[launchScript];
     self.launcherTask = task;
 
-    NSString *port = [NSProcessInfo processInfo].environment[@"APP_PORT"] ?: @"7278";
+    NSString *port = [NSProcessInfo processInfo].environment[@"APP_PORT"] ?: @"7200";
     self.serverURL = [NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%@", port]];
 
     __weak DriveTestAnalyzerAppDelegate *weakSelf = self;

@@ -13,7 +13,7 @@ set -euo pipefail
 
 HOST=${DEPLOY_HOST:-ndo}
 STACK=/data/docker/volumes/dockhand_dockhand_data/_data/stacks/Ericsson-Production/drivetest-analyzer
-CONTAINER=drivetest-analyzer
+CONTAINER=dta-web-01-main
 WAIT_MINUTES=30
 FORCE=0
 while [ $# -gt 0 ]; do
@@ -32,7 +32,7 @@ readiness() {
   remote "sudo -n docker exec $CONTAINER python -c \"
 import json, urllib.request
 try:
-    asked = urllib.request.Request('http://127.0.0.1:7278/api/deploy-readiness?drain_minutes=$WAIT_MINUTES', data=b'', method='POST')
+    asked = urllib.request.Request('http://127.0.0.1:7201/api/deploy-readiness?drain_minutes=$WAIT_MINUTES', data=b'', method='POST')
     print(json.dumps(json.load(urllib.request.urlopen(asked, timeout=30))))
 except Exception as exc:
     print(json.dumps({'idle': True, 'busy': [], 'error': str(exc)}))

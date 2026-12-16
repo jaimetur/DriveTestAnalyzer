@@ -22,7 +22,7 @@ DriveTest Analyzer separates application settings, storage roots and Docker depl
 | --- | --- | --- |
 | `APP_NAME` | Application-name setting retained by the runtime configuration. Current release branding remains DriveTest Analyzer. | `DriveTest Analyzer` |
 | `APP_HOST` | Bind address used when launching `python src/main.py`. | `0.0.0.0` |
-| `APP_PORT` | Source launcher port and production host port in Compose. | `7278` |
+| `APP_PORT` | Port of the application run from its sources, and of the entrance (the load balancer) in Docker. | `7200` |
 | `APP_DEV_PORT` | Development host port mapped to the container service. | `7279` |
 | `APP_SECRET_KEY` | Signs authenticated session cookies. | A long private random value |
 | `DRIVETEST_ANALYZER_SECRETS_KEY` | Key that encrypts the passwords the tool keeps for itself (the [Smart Orchestrator](workspace-config.md#smart-orchestrator) connections). Without it the server creates the `secrets.key` file of `APP_CONFIG_DIR`, readable only by its user; neither travels with exports, transfers or backups. | Not set (the `secrets.key` file) |
@@ -45,7 +45,7 @@ DriveTest Analyzer separates application settings, storage roots and Docker depl
 | `DTA_LEADER` | With several processes of the server on the same data (`DATABASE_URL`), one leads: the schedules (backups, Reporting, emails, RadioLogs RCA, alarms), idle work, the background jobs of a process that stopped and what a start finds interrupted run only in it, and another process takes over within 10 s when it stops. `0` keeps a process from ever leading (a replica that only serves pages). | `1` |
 | `DTA_REQUEST_THREADS` | The threads that run the requests of the pages at once (AnyIO gives 40): with many users, a slow request never keeps the quick ones waiting for a thread. | `100` |
 | `DTA_NO_IDLE_WORK` | `1` runs no idle work (the Map Areas placed, the PPT Designs and reports prepared in advance, the reads refreshed while idle): only for the copy of a load test (`tools/loadtest`), which measures what the users ask for. | Not set |
-| `DTA_TASK_QUEUE` | `1` (with `DATABASE_URL`) sends the heavy background jobs (the Saved Scoring calculations, the GAP by Core Node, the Route Comparisons and Methodology Impacts, the Scoring History, the Auto-calculated Fields, the reads of Enrich with Smart Orchestrator and the TMA, Smart Orchestrator, CA and Map Area fields) to a durable queue in PostgreSQL that the job workers (`python -m src.job_worker`, `--interactive` for those a user waits for) take, one at a time each and one per workspace when it changes its data; a job of a worker that stopped is queued again (3 times at most). Without a job worker alive, the server runs them itself as before. | Not set |
+| `DTA_TASK_QUEUE` | `1` (with `DATABASE_URL`) sends the heavy background jobs (the Saved Scoring calculations, the GAP by Core Node, the Route Comparisons and Methodology Impacts, the Scoring History, the Auto-calculated Fields, the reads of Enrich with Smart Orchestrator and the TMA, Smart Orchestrator, CA and Map Area fields) to a durable queue in PostgreSQL that the job workers (`python -m src.job_worker`, `--interactive` for those a user waits for) take, one at a time each and one per workspace when it changes its data; a job of a worker that stopped is queued again (3 times at most). Without a job worker alive, the server runs them itself as before. | Not set (`1` in the Docker stack) |
 
 Before version 0.6.0 the application was named Dashboard Analytic. Variables with the former `DASHBOARD_ANALYTIC_` prefix are still read when the matching `DRIVETEST_ANALYZER_` variable is not set, and export packages, JSON exports and backups created with the former name (format identifiers and backup files starting with `dashboard-analytic-`) are still imported and restored.
 
@@ -53,7 +53,7 @@ Before version 0.6.0 the application was named Dashboard Analytic. Variables wit
 
 `user-editor`, `admin` and `super-admin` accounts persist runtime settings in the application database with **Config → Application Config**: the timezone, chart renderer, Chromium executable, event time filtering, simultaneous tasks and public address of the server ([Email Delivery](administrator-config.md#email-delivery) is set by admins in Admin). Saved values take precedence over Docker and environment variables and apply to every workspace; see [Application Config](app-config.md#runtime-settings). Workspace-owned chart mappings are in [Workspace Config](workspace-config.md) and the PPT Templates in [PPT Designer](ppt-designer.md#ppt-templates); both need an active workspace.
 
-`0.0.0.0` is a server bind address, not a browser destination. When the application binds to it locally, open `http://127.0.0.1:7278` or `http://localhost:7278`. From another computer, use the server's reachable hostname or IP address and the published host port.
+`0.0.0.0` is a server bind address, not a browser destination. When the application binds to it locally, open `http://127.0.0.1:7200` or `http://localhost:7200`. From another computer, use the server's reachable hostname or IP address and the published host port.
 
 Always replace `APP_SECRET_KEY` outside local development.
 
@@ -100,14 +100,18 @@ These values are consumed by Compose rather than by the Python application:
 | --- | --- |
 | `IMAGE_REPOSITORY` | Published Docker image repository. |
 | `IMAGE_TAG` | Image version to pull and run. |
-| `CONTAINER_NAME` | Container name. |
+| `CONTAINER_NAME` | What the name of every container starts with (`dta`: `dta-web-01-main`, `dta-postgresql-db`…). |
+| `WEB_PROCESSES` | Total web processes (`1` by default, `32` at most; recommended: the vCPUs of the machine). More than one needs PostgreSQL (see [How many processes](docker-deployment.md#how-many-processes)). |
+| `JOB_WORKERS` | Total job workers (`0` by default, `8` at most; recommended: 2 at least). They need PostgreSQL. |
+| `APP_PUBLISH_ADDRESS` | Address of the machine `APP_PORT` is published on: `127.0.0.1` behind a gateway of the machine (all of them by default). |
 | `HOST_CONFIG_DIR` | Host directory mounted at `/app/config`. |
 | `HOST_DATA_DIR` | Host directory mounted at `/app/data`. |
-| `COMPOSE_PROFILES` | `postgres` starts the PostgreSQL (`db`) and Redis (`cache`) containers with the application, reachable only by it; then set `POSTGRES_PASSWORD`, `DATABASE_URL` and `REDIS_URL` too (see `docker/.env`). |
+| `COMPOSE_PROFILES` | What starts: `web-${WEB_PROCESSES},workers-${JOB_WORKERS}`, written so. `postgres` before them starts the PostgreSQL (`db`) and Redis (`cache`) containers with the application, reachable only by it; then set `POSTGRES_PASSWORD`, `DATABASE_URL` and `REDIS_URL` too (see `docker/.env`). |
 | `POSTGRES_PASSWORD` | Password of the PostgreSQL database of the `db` container: long and random, also written in `DATABASE_URL`. |
 | `HOST_POSTGRES_DIR` | Host directory of the PostgreSQL data. |
+| `POSTGRES_OPTIONS` | More settings of the PostgreSQL server, such as `-c shared_buffers=1GB`. Its `max_connections` is worked out from the processes. |
 
-Production maps `${APP_PORT}:7278`; development maps `${APP_DEV_PORT}:7278`. The application inside the container always listens on `0.0.0.0:7278`. `APP_ASSETS_DIR=/app/assets` points to assets bundled in the image, so the standard Compose files persist only config and data.
+Production publishes the load balancer on `APP_PORT` and each web process on `127.0.0.1`, from `7201`; development maps `${APP_DEV_PORT}:7200`. `APP_ASSETS_DIR=/app/assets` points to assets bundled in the image, so the standard Compose files persist only config and data.
 
 Use a pinned `IMAGE_TAG` when a production deployment must be reproducible. See [Docker Deployment](docker-deployment.md) for complete commands and upgrade checks.
 
@@ -168,7 +172,7 @@ After first login:
 
 ## Validation checklist
 
-- `http://127.0.0.1:7278/healthz` responds locally, or the equivalent published host and port responds remotely.
+- `http://127.0.0.1:7200/healthz` responds locally, or the equivalent published host and port responds remotely.
 - A file uploaded to `Default` remains after an application or container restart.
 - Workspace Report Templates and PPT definitions remain available.
 - The workspace size and cache size reflect the configured data root.

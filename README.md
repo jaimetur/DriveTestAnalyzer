@@ -210,7 +210,7 @@ Open `http://127.0.0.1:7279`.
 
 ### macOS launcher
 
-The project keeps `DriveTest Analyzer.app` under `macos-launcher/`. It uses the DriveTest Analyzer logo as its icon and a universal native executable for Apple Silicon and Intel Macs. Its control window starts the local server on port `7278` without opening the browser automatically.
+The project keeps `DriveTest Analyzer.app` under `macos-launcher/`. It uses the DriveTest Analyzer logo as its icon and a universal native executable for Apple Silicon and Intel Macs. Its control window starts the local server on port `7200` without opening the browser automatically.
 
 Use **Open in Browser** to open the configured local URL, **Restart Server** to stop the current process cleanly before starting its replacement, or **Stop Server and Quit**. Closing the window, pressing `⌘Q`, or choosing **Quit** in the Dock also stops the server cleanly. The launcher monitors forced application termination so the server cannot remain orphaned after its window disappears.
 
@@ -246,7 +246,7 @@ Local storage roots can be set in [`storage-paths.conf`](storage-paths.conf). En
 | --- | --- |
 | `APP_NAME` | Application name shown in the UI. |
 | `APP_HOST` | Bind address of `python src/main.py`; defaults to `0.0.0.0`. |
-| `APP_PORT` | Production HTTP port; the standard deployment uses `7278`. |
+| `APP_PORT` | Production HTTP port; the standard deployment uses `7200`. |
 | `APP_DEV_PORT` | Development service port. |
 | `APP_SECRET_KEY` | Private session-signing secret. |
 | `APP_CONFIG_DIR` | Global database, users, permissions and transfer offers. |
@@ -263,7 +263,8 @@ Local storage roots can be set in [`storage-paths.conf`](storage-paths.conf). En
 | `HOST_DATA_DIR` | Host path mounted as persistent data. |
 | `IMAGE_REPOSITORY` | Published container repository. |
 | `IMAGE_TAG` | Container tag to deploy. |
-| `CONTAINER_NAME` | Production container name. |
+| `CONTAINER_NAME` | What the name of every production container starts with (`dta`). |
+| `WEB_PROCESSES`, `JOB_WORKERS` | Total web processes and job workers. |
 | `COMPOSE_PROFILES`, `POSTGRES_PASSWORD`, `HOST_POSTGRES_DIR` | `postgres` starts PostgreSQL 17 and Redis 7 with the application; the password of its database and the host folder of its data. |
 
 Before version 0.6.0 the application was named Dashboard Analytic. Variables with the former `DASHBOARD_ANALYTIC_` prefix are still read when the matching `DRIVETEST_ANALYZER_` variable is not set, and export packages, JSON exports and backups created with the former name (format identifiers and backup files starting with `dashboard-analytic-`) are still imported and restored.
@@ -300,8 +301,8 @@ Key behaviour:
 - On x86-64 CPUs without AVX, use `IMAGE_TAG=latest-noavx`, with DuckDB compiled for x86-64-v2.
 - Includes `assets/powerpoint-templates/Template_VodafoneThree.pptx` in the image.
 - Mounts configuration and workspace data outside the container.
-- Optionally starts PostgreSQL and Redis beside the application (`COMPOSE_PROFILES=postgres`, see [Docker deployment](help/docker-deployment.md#postgresql-and-redis)).
-- Exposes port `7278` by default.
+- Optionally starts PostgreSQL and Redis beside the application (the profile `postgres`, see [Docker deployment](help/docker-deployment.md#postgresql-and-redis)).
+- Enters by port `7200` by default (a load balancer in front of the web processes: `WEB_PROCESSES` and `JOB_WORKERS`, see [How many processes](help/docker-deployment.md#how-many-processes)).
 
 Check status and logs:
 
@@ -322,7 +323,7 @@ docker compose --env-file docker/.env -f docker/docker-compose-dev.yml up --buil
 
 ```env
 APP_NAME=DriveTest Analyzer
-APP_PORT=7278
+APP_PORT=7200
 APP_SECRET_KEY=replace-with-a-long-private-value
 APP_CONFIG_DIR=/app/config
 APP_DATA_DIR=/app/data
@@ -334,7 +335,11 @@ HOST_DATA_DIR=/volume1/docker/data/drivetest-analyzer/data
 
 IMAGE_REPOSITORY=jaimetur/drivetest-analyzer
 IMAGE_TAG=latest
-CONTAINER_NAME=drivetest-analyzer
+CONTAINER_NAME=dta
+
+WEB_PROCESSES=1
+JOB_WORKERS=0
+COMPOSE_PROFILES=web-${WEB_PROCESSES},workers-${JOB_WORKERS}
 ```
 
 ### Persistent layout
