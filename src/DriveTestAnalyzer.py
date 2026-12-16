@@ -3186,6 +3186,20 @@ def refresh_open_workspace(workspace_id: str) -> None:
 WORKSPACES_CHANGED = 'workspaces-changed'
 
 
+def _heard_workspaces_changed(_notice: dict[str, Any]) -> None:
+    """Another process changed a workspace: the registry is read again, and the workspace of the server, renamed there, is
+    found here in its new folder (its requests work with the paths of the server, see work_on_the_workspace_of_the_user)."""
+    _REGISTRY_WORKSPACES.clear()
+    server = workspace_context.server_workspace()
+    if server is None:
+        return
+    with WORKSPACE_ACTIVATION_LOCK:
+        now = workspace_registry.get(server.id)
+        if now is not None and now.status not in workspace_registry.AWAY_STATUSES and workspace_context.server_workspace() is server \
+                and (now.name, now.database_path) != (server.name, server.database_path):
+            _make_server_workspace(now)
+
+
 def _preparation_lock(workspace: Workspace, initialize: bool) -> Any:
     """While a process of the server prepares a workspace for the first time (upgrading its database), the others wait
     for it (see leadership.exclusive); nothing when it is prepared already."""
@@ -22355,7 +22369,7 @@ def listen_to_other_processes() -> None:
     listen_to_campaign_map_changes()
     # (What each user has open, and the workspaces renamed or removed, as another process changed them.)
     workspace_context.listen()
-    process_notices.on(WORKSPACES_CHANGED, lambda _notice: _REGISTRY_WORKSPACES.clear())
+    process_notices.on(WORKSPACES_CHANGED, _heard_workspaces_changed)
     # (The tasks of this process for the others, and their requests to stop the ones it runs, see shared_tasks.)
     from src.modules.core import shared_tasks
     process_notices.on(shared_tasks.STOP_REQUESTED, _heard_stop_request)

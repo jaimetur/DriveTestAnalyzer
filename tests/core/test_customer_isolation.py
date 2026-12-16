@@ -253,3 +253,15 @@ def test_a_workspace_renamed_keeps_the_paths_of_its_files(client):
         assert conn.execute('SELECT stored_path FROM datasets').fetchone()[0] == f'{new}/input/a.xlsx'
         assert tuple(conn.execute('SELECT output_path, output_dir FROM made_files').fetchone()) == (f'{new}/output/p.pptx', '/elsewhere/UK')
         assert conn.execute('SELECT revision FROM inventory_snapshots').fetchone()[0] == f'2026|10||{new}/input/a.xlsx'
+
+
+def test_the_other_processes_follow_a_workspace_renamed_in_one(client):
+    """A process told that the workspace it works on was renamed in another one finds it in its new folder."""
+    login(client)
+    workspace = core.workspace_context.server_workspace()
+    renamed = core.workspace_registry.rename(workspace.id, 'VF-Renamed')
+    assert core.repository.db_path == workspace.database_path
+    core._heard_workspaces_changed({})
+    assert core.repository.db_path == renamed.database_path and core.settings.output_dir == renamed.output_dir
+    assert core.workspace_context.server_workspace().name == 'VF-Renamed'
+    assert client.get('/super-admin').status_code == 200 and not workspace.database_path.parent.exists()
