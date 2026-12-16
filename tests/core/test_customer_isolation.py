@@ -1,5 +1,5 @@
 """Ticket #244: nothing of a customer is ever seen from another: neither by the tools of the suite, whatever their type, nor
-by the users. Two customers, A and B, each with its workspace and its own ETNA and GenBox."""
+by the users. Each workspace is a customer: A and B, each with its own ETNA and GenBox."""
 from __future__ import annotations
 
 import base64
@@ -28,13 +28,10 @@ def user_id(username):
 @pytest.fixture
 def two(client):
     login(client)
-    customers.initialize(core)
     sides = {}
     for letter in 'AB':
-        workspace = core.workspace_registry.create(f'Project {letter}')
-        customer = customers.create_customer(core.repository, name=f'Customer {letter}', by='super')
-        customers.assign_workspace(core, workspace.uid, customer['customer_id'], 'super')
-        side = SimpleNamespace(workspace=workspace, id=customer['customer_id'], headers={}, secrets={})
+        workspace = core.workspace_registry.create(f'Customer {letter}')
+        side = SimpleNamespace(workspace=workspace, id=workspace.uid, letter=letter.lower(), headers={}, secrets={})
         for tool in ('etna', 'genbox'):
             client_id = f'{tool}-{letter.lower()}'
             secret = store.create_client(core.repository, core.application_config_dir, client_id=client_id, name=client_id, tool=tool,
@@ -100,14 +97,15 @@ def test_what_has_no_customer_is_shut(client, two):
     # Nobody enters it, not even a super-admin.
     login(client)
     assert '/tools/no-access' in authorize(client, 'etna-lost', 'https://lost.example.com/back').headers['location']
-    # And a workspace without customer has no hand-offs.
-    core.workspace_registry.create('Nobody')
-    assert client.post(f'{API}/handoffs', json={'tool': 'etna', 'scope': {'workspace': 'Nobody'}}).status_code == 409
+    # Nor a tool whose workspace is gone.
+    core.workspace_registry.delete(two.a.workspace.id)
+    assert client.get(f'{API}/catalog', headers=two.a.headers['etna']).json() == {'workspaces': []}
+    assert '/tools/no-access' in authorize(client, 'etna-a', 'https://etna-a.example.com/back').headers['location']
 
 
 def test_the_customer_of_a_tool_counts_as_it_is_now_not_as_its_token_said(client, two):
     assert client.get(f'{API}/catalog', headers=two.a.headers['etna']).json()['workspaces']
-    customers.assign_workspace(core, two.a.workspace.uid, '', 'super')
+    store.update_client(core.repository, 'etna-a', customer_id='')
     assert client.get(f'{API}/catalog', headers=two.a.headers['etna']).json() == {'workspaces': []}
     assert client.get(f'{API}/handoffs', headers=two.a.headers['etna']).json()['items'] == []
 
@@ -119,7 +117,7 @@ def authorize(client, client_id, back, verifier='v' * 64):
 
 
 def sign_in(client, side, tool='etna'):
-    client_id = f'{tool}-{side.id[-1]}'
+    client_id = f'{tool}-{side.letter}'
     back = f'https://{client_id}.example.com/back'
     answer = authorize(client, client_id, back)
     code = parse_qs(urlsplit(answer.headers['location']).query).get('code')
@@ -153,16 +151,11 @@ def test_a_user_of_a_customer_enters_its_tools_and_never_those_of_another(client
                                              'refresh_token': tokens['refresh_token']}).status_code == 400
 
 
-def test_a_tool_can_be_given_for_one_customer_only_and_never_opens_more(client, two):
+def test_a_user_with_the_workspaces_of_two_customers_enters_the_tool_of_both(client, two):
     core.repository.set_user_workspace_access(user_id('demo'), [two.a.workspace.id, two.b.workspace.id])
     tool_access.set_user_tools(core.repository, 'demo', {'dt-analyzer': '', 'etna': ''}, 'super')
     login(client, 'demo', 'demo123')
-    assert sign_in(client, two.a) and sign_in(client, two.b)
-    tool_access.set_customers_of_tool(core.repository, 'demo', 'etna', [two.a.id])
-    assert sign_in(client, two.a) and sign_in(client, two.b) is None
-    # It only narrows: without a workspace of that customer, the tool stays shut.
-    core.repository.set_user_workspace_access(user_id('demo'), [two.b.workspace.id])
-    assert sign_in(client, two.a) is None and sign_in(client, two.b) is None
+    assert sign_in(client, two.a)['access_token'] and sign_in(client, two.b)['access_token']
 
 
 def test_a_user_without_workspaces_reads_nothing_of_the_api(client, two):
@@ -184,41 +177,47 @@ def test_the_switch_of_the_access_never_opens_a_customer_to_the_users_of_another
         tool_access.set_enforced(core.repository, True)
 
 
-def test_the_workspaces_there_were_get_a_customer_each_and_a_tool_without_one_stays_shut(client):
-    core.repository.delete_application_state(customers.INITIALIZED_KEY)
+def test_what_was_of_the_former_customers_is_of_their_workspaces(client):
+    """The list of customers kept apart from the workspaces (v0.12.11 before its release) becomes the workspaces, once."""
+    core.repository.delete_application_state(customers.MIGRATED_KEY)
     uk, ge = core.workspace_registry.create('UK'), core.workspace_registry.create('GE')
-    for client_id, names in (('etna-uk', ['UK']), ('etna-both', ['UK', 'GE']), ('etna-any', [])):
-        store.create_client(core.repository, core.application_config_dir, client_id=client_id, name='ETNA', tool='etna', created_by='super', workspaces=names)
-    assert customers.initialize(core) and not customers.initialize(core)
-    owners = customers.owners_of_workspaces(core.repository)
-    assert owners[uk.uid] != owners[ge.uid]
+    for client_id, customer, names in (('etna-uk', 'uk', []), ('etna-named', '', ['GE']), ('etna-both', '', ['UK', 'GE']), ('etna-any', '', [])):
+        store.create_client(core.repository, core.application_config_dir, client_id=client_id, name='ETNA', tool='etna', created_by='super',
+                            customer_id=customer, workspaces=names)
+    handoff = store.create_handoff(core.repository, tool='etna', kind='analysis', scope={'workspace': 'UK'}, created_by='super', customer_id='uk')
+    with core.repository.global_connection() as conn:
+        conn.execute('CREATE TABLE customer_workspaces (workspace_uid TEXT PRIMARY KEY, customer_id TEXT NOT NULL)')
+        conn.execute('INSERT INTO customer_workspaces VALUES (?, ?)', (uk.uid, 'uk'))
+    assert customers.migrate(core) and not customers.migrate(core)
     found = {item['client_id']: item['customer_id'] for item in store.list_clients(core.repository)}
-    assert found['etna-uk'] == owners[uk.uid] and found['etna-both'] == found['etna-any'] == ''
-    with pytest.raises(ValueError, match='still has'):
-        customers.delete_customer(core, owners[uk.uid])
+    assert found == {'etna-uk': uk.uid, 'etna-named': ge.uid, 'etna-both': '', 'etna-any': ''}
+    assert store.customer_of_handoff(core.repository, handoff['id']) == uk.uid
+    with core.repository.global_connection() as conn:
+        assert not conn.execute("SELECT 1 FROM sqlite_master WHERE name LIKE 'customer%'").fetchall()
 
 
-def test_a_super_admin_says_whose_each_workspace_and_tool_is(client, two):
+def test_a_super_admin_says_whose_each_tool_is(client, two):
     login(client)
     page = client.get('/super-admin').text
-    assert 'Customer A' in page and 'No customer: no tool sees it' in page
-    client.post('/admin/customers', data={'name': 'Customer C', 'region': 'eu-west-1'})
-    assert customers.get_customer(core.repository, 'customer-c')['region'] == 'eu-west-1'
-    # A tool is registered for a customer, and only reads its workspaces.
+    assert 'Each workspace is a customer' in page and 'Customer Servers' in page
     assert 'Choose the customer' in client.post('/admin/integration/clients', data={'tool': 'atas', 'client_id': 'atas-c'}).text
-    assert 'not of that customer' in client.post('/admin/integration/clients', data={
-        'tool': 'atas', 'client_id': 'atas-c', 'customer_id': two.a.id, 'workspaces': [two.b.workspace.name]}).text
-    client.post('/admin/integration/clients/etna-a', data={'action': 'customer', 'customer_id': two.a.id, 'launch_url': 'https://etna-a.example.com/'})
-    client.post('/admin/integration/clients/etna-b', data={'action': 'customer', 'customer_id': two.b.id, 'launch_url': 'https://etna-b.example.com/'})
-    client.post('/admin/customers/workspaces', data={'uid': two.b.workspace.uid, 'customer_id': 'customer-c'})
-    assert client.get(f'{API}/catalog', headers=two.b.headers['etna']).json() == {'workspaces': []}
-    # What was opened for B stays of B: it never changes hands with the workspace.
-    assert store.customer_of_handoff(core.repository, two.b.handoff['id']) == two.b.id
-    assert 'still has' in client.post(f'/admin/customers/{two.b.id}', data={'action': 'delete'}).text
-    actions = {row['action'] for row in core.repository.list_logs(limit=60)}
-    assert {'customer_created', 'customer_workspace_assigned', 'integration_client_customer'} <= actions
-    login(client, 'admin', 'admin123')
-    assert client.post('/admin/customers', data={'name': 'Customer D'}).status_code == 403
+    assert 'atas-a' in client.post('/admin/integration/clients', data={'tool': 'atas', 'client_id': 'atas-a', 'customer_id': two.a.id}).text
+    client.post('/admin/integration/clients/etna-b', data={'action': 'customer', 'customer_id': two.a.id, 'launch_url': 'https://etna-b.example.com/'})
+    # Given to A, it reads A and nothing of B; what was opened for B stays of B.
+    assert [item['name'] for item in client.get(f'{API}/catalog', headers=two.b.headers['etna']).json()['workspaces']] == ['Customer A']
+    assert client.get(f"{API}/handoffs/{two.b.handoff['id']}", headers=two.b.headers['etna']).status_code == 404
+    assert 'integration_client_customer' in {row['action'] for row in core.repository.list_logs(limit=60)}
+
+
+def test_a_workspace_renamed_keeps_its_tools_and_hand_offs(client, two):
+    login(client)
+    assert client.post('/workspace/rename', data={'workspace_id': two.a.workspace.id, 'name': 'VF-A'}, follow_redirects=False).status_code == 303
+    headers = two.a.headers['etna']
+    assert [item['name'] for item in client.get(f'{API}/catalog', headers=headers).json()['workspaces']] == ['VF-A']
+    found = client.get(f"{API}/handoffs/{two.a.handoff['id']}", headers=headers).json()
+    assert found['scope']['workspace'] == 'VF-A'
+    assert [item['id'] for item in client.get(f'{API}/handoffs', headers=headers).json()['items']] == [two.a.handoff['id']]
+    assert client.get(f"{API}/handoffs/{two.a.handoff['id']}", headers=two.b.headers['etna']).status_code == 404
 
 
 def test_my_tools_opens_the_tool_of_each_customer_of_the_user(client, two):
@@ -233,15 +232,24 @@ def test_my_tools_opens_the_tool_of_each_customer_of_the_user(client, two):
     assert [address for _title, address in mine()] == ['https://etna-a.example.com/', 'https://etna-b.example.com/']
 
 
-def test_the_customers_travel_with_users_and_access_and_never_change_the_owner_there_is(client, two):
-    tool_access.set_user_tools(core.repository, 'demo', {'dt-analyzer': '', 'etna': ''}, 'super')
-    tool_access.set_customers_of_tool(core.repository, 'demo', 'etna', [two.a.id])
-    state = json.loads(json.dumps(tool_access.export_state(core.repository)))
-    assert state['customer_workspaces'][two.a.workspace.uid] == two.a.id and state['limited'] == {'demo': {'etna': [two.a.id]}}
-    customers.assign_workspace(core, two.a.workspace.uid, '', 'super')
-    customers.assign_workspace(core, two.b.workspace.uid, two.a.id, 'super')
-    tool_access.set_customers_of_tool(core.repository, 'demo', 'etna', [])
-    tool_access.import_state(core.repository, state, 'super')
-    owners = customers.owners_of_workspaces(core.repository)
-    assert owners[two.a.workspace.uid] == two.a.id and owners[two.b.workspace.uid] == two.a.id
-    assert tool_access.customers_of_tool(core.repository, 'demo', 'etna') == {two.a.id}
+def test_a_workspace_renamed_keeps_the_paths_of_its_files(client):
+    login(client)
+    workspace = core.workspace_registry.create('UK')
+    core.ensure_workspace_prepared(workspace)
+    root = workspace.database_path.parent
+    of = lambda item: core.Repository(item.database_path, global_db_path=core.repository.global_db_path,
+                                      workspace_registry_db_path=core.workspace_registry.registry_path)
+    with of(workspace).connection() as conn:
+        conn.execute("INSERT INTO datasets (file_name, stored_path, uploaded_by, uploaded_at) VALUES ('a.xlsx', ?, 'x', '2026-01-01')", (f'{root}/input/a.xlsx',))
+        conn.execute('CREATE TABLE made_files (output_path TEXT, output_dir TEXT)')
+        conn.execute('INSERT INTO made_files VALUES (?, ?)', (f'{root}/output/p.pptx', '/elsewhere/UK'))
+        conn.execute("INSERT INTO inventory_snapshots (dataset_id, version, revision, cells, sites, summary_json, built_at) VALUES (1, 1, ?, 0, 0, '{}', '')",
+                     (f'2026|10||{root}/input/a.xlsx',))
+    client.post('/workspace/rename', data={'workspace_id': workspace.id, 'name': 'VF-UK'})
+    renamed = core.workspace_registry.get(workspace.id)
+    assert renamed.name == 'VF-UK' and renamed.uid == workspace.uid
+    new = renamed.database_path.parent
+    with of(renamed).connection() as conn:
+        assert conn.execute('SELECT stored_path FROM datasets').fetchone()[0] == f'{new}/input/a.xlsx'
+        assert tuple(conn.execute('SELECT output_path, output_dir FROM made_files').fetchone()) == (f'{new}/output/p.pptx', '/elsewhere/UK')
+        assert conn.execute('SELECT revision FROM inventory_snapshots').fetchone()[0] == f'2026|10||{new}/input/a.xlsx'

@@ -4211,6 +4211,8 @@ async def lifespan(_: FastAPI):
     node_stop = Event()
     node_agent.start(lambda: call_portal_now() if STARTUP_READY.is_set() else {}, leader=leadership.is_leader, stop=node_stop)
     if leadership.is_leader() and not node_agent.is_node():
+        from src.modules.integration import customers as integration_customers
+        integration_customers.migrate(sys.modules[__name__])
         # (A workspace that was moving to another server when this one stopped goes on.)
         from src.modules.nodes import moves as node_moves
         submit_background_task(node_moves.resume, sys.modules[__name__])
@@ -13407,7 +13409,7 @@ def _rename_replaced_workspace(workspace: Workspace, requested_name: str, summar
         return workspace
     previous = workspace.name
     try:
-        renamed = workspace_registry.rename(workspace.id, requested_name)
+        renamed = rename_workspace_everywhere(workspace.id, requested_name)
     except ValueError as exc:
         # The import is done: only the name stays as it was.
         if summary is not None:
@@ -16510,11 +16512,10 @@ def render_admin_template(
     from src.modules.integration.tool_access import TABLE_TITLES as TOOL_ACCESS_TABLE_TITLES
     from src.modules.core.alarms import TABLE_TITLES as ALARM_TABLE_TITLES
     from src.modules.nodes.registry import TABLE_TITLES as NODE_TABLE_TITLES
-    from src.modules.integration.customers import TABLE_TITLES as CUSTOMER_TABLE_TITLES
     from src.modules.core.workspace_context import TABLE_TITLES as OPEN_WORKSPACE_TABLE_TITLES
 
     friendly_tables = {
-        **NODE_TABLE_TITLES, **CUSTOMER_TABLE_TITLES,
+        **NODE_TABLE_TITLES,
         WORKSPACE_REGISTRY_TABLE: 'Workspace Registry',
         'application_state': 'Application State',
         'autocalculated_fields': 'Auto-calculated Fields',
@@ -20532,17 +20533,26 @@ def create_workspace(
     return RedirectResponse(f'/workspace?{urlencode({"workspace_notice": f"Created and opened {workspace.name}."})}', status_code=status.HTTP_303_SEE_OTHER)
 
 
+def rename_workspace_everywhere(workspace_id: str, name: str) -> Workspace:
+    """Rename a workspace, its folder and the paths it keeps, and what names it out of it (the hand-offs of its tools)."""
+    from src.modules.integration import customers as integration_customers
+    workspace = workspace_registry.rename(workspace_id, name)
+    integration_customers.workspace_renamed(repository, str(workspace.uid or ''), workspace.name)
+    return workspace
+
+
 @app.post('/workspace/rename')
 def rename_workspace(workspace_id: str = Form(...), name: str = Form(...), user: SessionUser = Depends(current_user)) -> Response:
     require_workspace_admin(user)
     require_workspace_access(user, workspace_id)
     try:
-        workspace = workspace_registry.rename(workspace_id, name)
+        previous_name = getattr(workspace_registry.get(workspace_id), 'name', '')
+        workspace = rename_workspace_everywhere(workspace_id, name)
         refresh_open_workspace(workspace.id)
     except ValueError as exc:
         return RedirectResponse(f'/workspace?{urlencode({"workspace_error": str(exc)})}', status_code=status.HTTP_303_SEE_OTHER)
     add_workspace_audit_log(workspace, user.username, 'rename_workspace', {
-        'workspace': workspace.id, 'name': workspace.name,
+        'workspace': workspace.id, 'name': workspace.name, 'previous_name': previous_name,
     })
     return RedirectResponse(f'/workspace?{urlencode({"workspace_notice": f"Renamed workspace to {workspace.name}."})}', status_code=status.HTTP_303_SEE_OTHER)
 
@@ -20569,7 +20579,7 @@ def save_workspace(
             raise ValueError('Workspace not found.')
         # Saving access must not attempt a filesystem rename when the name is
         # unchanged: the managed directory already exists by design.
-        workspace = current_workspace if name == current_workspace.name else workspace_registry.rename(workspace_id, name)
+        workspace = current_workspace if name == current_workspace.name else rename_workspace_everywhere(workspace_id, name)
         if user.role == 'super-admin':
             repository.set_workspace_user_access(workspace.id, usernames)
             repository.set_workspace_groups_of_workspace(workspace.id, workspace_group_ids)
@@ -29838,16 +29848,12 @@ def integration_admin_context(request: Request) -> dict[str, Any]:
     from src.modules.integration import customers as integration_customers, store as integration_store
     core_module = sys.modules[__name__]
     found_customers = integration_customers.list_customers(core_module)
-    owners = integration_customers.owners_of_workspaces(repository)
     clients = integration_store.list_clients(repository)
     for client in clients:
         client['created_at'] = format_local_timestamp(client['created_at'])
     return {'clients': clients, 'tool_labels': INTEGRATION_TOOL_LABELS,
             'tool_logos': {entry['tool']: entry['logo_url'] for entry in tool_access.catalog(repository) if entry['logo_url']},
-            'workspaces': sorted(workspace.name for workspace in workspace_registry.list()),
-            'customers': found_customers, 'customer_names': {item['customer_id']: item['name'] for item in found_customers},
-            'customer_workspaces': [{**item, 'customer_id': owners.get(item['uid'], '')}
-                                    for item in sorted(integration_customers.every_workspace(core_module), key=lambda item: item['name'].casefold())],
+            'customers': found_customers, 'portal_url': str(request.base_url).rstrip('/'),
             # (The secret of a client just registered or given a new one: shown once, in this answer only.)
             'new_secret': getattr(request.state, 'integration_new_secret', None),
             'notice': request.query_params.get('integration_notice'), 'error': request.query_params.get('integration_error')}
@@ -29890,7 +29896,7 @@ async def _integration_logo(upload: UploadFile | None) -> str:
 @app.post('/admin/integration/clients', response_class=HTMLResponse)
 async def register_integration_client(
     request: Request, tool: str = Form(''), client_id: str = Form(''), name: str = Form(''),
-    workspaces: list[str] = Form([]), webhook_address: str = Form(''), redirect_uris: str = Form(''),
+    webhook_address: str = Form(''), redirect_uris: str = Form(''),
     case_url_template: str = Form(''), backchannel_logout_uri: str = Form(''), logo: UploadFile | None = File(None),
     customer_id: str = Form(''), launch_url: str = Form(''),
     user: SessionUser = Depends(super_admin_user),
@@ -29915,19 +29921,16 @@ async def register_integration_client(
             raise ValueError('The Client ID has 3 to 40 lowercase letters, digits or hyphens.')
         if any(client['client_id'] == client_id for client in integration_store.list_clients(repository)):
             raise ValueError(f'The client {client_id} already exists.')
-        if integration_customers.get_customer(repository, customer_id or '') is None:
-            raise ValueError('Choose the customer whose tool it is: it reads the data of that customer only.')
-        known = set(integration_customers.workspaces_of(sys.modules[__name__], customer_id))
-        chosen = [workspace for workspace in dict.fromkeys(workspaces) if workspace]
-        if others := [workspace for workspace in chosen if workspace not in known]:
-            raise ValueError(f"{', '.join(others)}: not of that customer. A tool reads the workspaces of its own customer only.")
+        customer_name = integration_customers.names(sys.modules[__name__]).get(customer_id)
+        if not customer_name:
+            raise ValueError('Choose the customer whose tool it is: it reads the data of that workspace only.')
         sign_in = [_integration_webhook(line) for line in dict.fromkeys(line.strip() for line in redirect_uris.splitlines()) if line]
         case_url_template = _integration_webhook(case_url_template)
         if case_url_template and '{handoff_id}' not in case_url_template:
             raise ValueError('The case address must contain {handoff_id}, for example https://tool.example.com/cases/{handoff_id}.')
         secret = integration_store.create_client(repository, application_config_dir, client_id=client_id,
                                                  name=name.strip() or INTEGRATION_TOOL_LABELS[tool], tool=tool,
-                                                 created_by=user.username, workspaces=chosen, webhook_url=_integration_webhook(webhook_address),
+                                                 created_by=user.username, webhook_url=_integration_webhook(webhook_address),
                                                  redirect_uris=sign_in, case_url_template=case_url_template,
                                                  backchannel_logout_uri=_integration_webhook(backchannel_logout_uri),
                                                  customer_id=customer_id, launch_url=_integration_webhook(launch_url))
@@ -29940,7 +29943,7 @@ async def register_integration_client(
              'with_client': client_id}))
     # (Never the secret: only who has it.)
     repository.try_add_log(user.username, 'integration_client_registered', json.dumps(
-        {'client': client_id, 'tool': tool, 'customer': customer_id, 'workspaces': chosen or 'all of the customer', 'webhook': bool(webhook_address.strip()),
+        {'client': client_id, 'tool': tool, 'customer': customer_name, 'webhook': bool(webhook_address.strip()),
          'sign_in_addresses': sign_in, 'case_address': case_url_template, 'sign_out_notification': bool(backchannel_logout_uri.strip()),
          'logo': kept_logo.split(';', 1)[0][5:] if kept_logo else ''}))
     request.state.integration_new_secret = {'client_id': client_id, 'secret': secret,
@@ -29954,17 +29957,16 @@ def change_integration_client(request: Request, client_id: str, action: str = Fo
     from src.modules.integration import customers as integration_customers, store as integration_store
     try:
         if action == 'customer':
-            # (Whose tool it is, and where its users open it. The workspaces it was narrowed to were those of the former one.)
+            # (Whose tool it is, and where its users open it.)
+            customer_names = integration_customers.names(sys.modules[__name__])
             before = next((item for item in integration_store.list_clients(repository) if item['client_id'] == client_id), None)
             if before is None or before['tool'] == tool_access.DT_ANALYZER:
                 raise ValueError('The client does not exist.')
-            if customer_id and integration_customers.get_customer(repository, customer_id) is None:
+            if customer_id and customer_id not in customer_names:
                 raise ValueError('The customer does not exist.')
-            moved = before['customer_id'] != customer_id
-            integration_store.update_client(repository, client_id, customer_id=customer_id, launch_url=_integration_webhook(launch_url),
-                                            workspaces=[] if moved else None)
+            integration_store.update_client(repository, client_id, customer_id=customer_id, launch_url=_integration_webhook(launch_url))
             repository.try_add_log(user.username, 'integration_client_customer', json.dumps(
-                {'client': client_id, 'customer': [before['customer_id'], customer_id], 'launch_address': launch_url}))
+                {'client': client_id, 'customer': [customer_names.get(item, item) for item in (before['customer_id'], customer_id)], 'launch_address': launch_url}))
             return _integration_redirect(notice=f'Client {client_id} saved.')
         if action == 'rotate':
             secret = integration_store.update_client(repository, client_id, rotate_secret=True)
@@ -29981,50 +29983,6 @@ def change_integration_client(request: Request, client_id: str, action: str = Fo
                                                 'webhook_secret': integration_store.webhook_secret(repository, application_config_dir, client_id)}
         return render_admin_template(request, user, admin_page='super-admin')
     return _integration_redirect(notice=f"Client {client_id} {'activated' if action == 'activate' else 'deactivated'}.")
-
-
-# The customers of the platform (src/modules/integration/customers.py): whose each workspace and each tool is.
-@app.post('/admin/customers')
-def add_customer(name: str = Form(''), region: str = Form(''), user: SessionUser = Depends(super_admin_user)) -> Response:
-    from src.modules.integration import customers as integration_customers
-    try:
-        customer = integration_customers.create_customer(repository, name=name, region=region, by=user.username)
-    except ValueError as exc:
-        return _integration_redirect(error=str(exc))
-    repository.try_add_log(user.username, 'customer_created', json.dumps({'customer': customer['customer_id'], 'name': customer['name'], 'region': customer['region']}))
-    return _integration_redirect(notice=f"Customer {customer['name']} added.")
-
-
-@app.post('/admin/customers/workspaces')
-def assign_customer_workspace(uid: str = Form(...), customer_id: str = Form(''), user: SessionUser = Depends(super_admin_user)) -> Response:
-    from src.modules.integration import customers as integration_customers
-    core_module = sys.modules[__name__]
-    try:
-        before, after = integration_customers.assign_workspace(core_module, uid, customer_id, user.username)
-    except LookupError as exc:
-        return _integration_redirect(error=str(exc))
-    name = next((item['name'] for item in integration_customers.every_workspace(core_module) if item['uid'] == uid), uid)
-    if before != after:
-        repository.try_add_log(user.username, 'customer_workspace_assigned', json.dumps({'workspace': name, 'uid': uid, 'customer': [before, after]}))
-    owner = integration_customers.names(repository).get(after, '')
-    return _integration_redirect(notice=f'{name} is now of {owner}.' if owner else f'{name} has no customer: no tool sees it.')
-
-
-@app.post('/admin/customers/{customer_id}')
-def change_customer(customer_id: str, action: str = Form('save'), name: str = Form(''), region: str = Form(''),
-                    user: SessionUser = Depends(super_admin_user)) -> Response:
-    from src.modules.integration import customers as integration_customers
-    try:
-        if action == 'delete':
-            gone = integration_customers.delete_customer(sys.modules[__name__], customer_id)
-            repository.try_add_log(user.username, 'customer_deleted', json.dumps({'customer': customer_id, 'name': gone['name']}))
-            return _integration_redirect(notice=f"Customer {gone['name']} deleted.")
-        changed = integration_customers.update_customer(repository, customer_id, name=name, region=region)
-    except (LookupError, ValueError) as exc:
-        return _integration_redirect(error=str(exc))
-    if changed:
-        repository.try_add_log(user.username, 'customer_changed', json.dumps({'customer': customer_id, 'changed': changed}))
-    return _integration_redirect(notice='Customer saved.')
 
 
 @app.post('/admin/email-delivery')

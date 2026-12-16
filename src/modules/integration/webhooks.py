@@ -90,9 +90,9 @@ def deliver_once(repository: Any, config_dir: Path, log: Callable[[str, str, dic
         except secret_store.SecretUnreadable:
             LOGGER.warning('Integration webhooks: the secret of %s cannot be read on this server.', client['client_id'])
             continue
-        # (Those of its own customer only, and of the workspaces it was narrowed to: without a customer, none.)
+        # (Those of its own customer only: without a customer, none.)
         events, _ = store.list_events(repository, tool=client['tool'], after=str(client['webhook_cursor'] or 0) or None, limit=BATCH,
-                                      customers=[client['customer_id']], workspaces=json.loads(client['workspaces_json'] or '[]') or None)
+                                      customers=[client['customer_id']], workspaces=None)
         for event in events:
             body = json.dumps({'event': event['event'], 'id': event['id'], 'chain_id': event['chain_id'],
                                'tool': event['tool'], 'created_at': event['created_at']}, separators=(',', ':')).encode()

@@ -348,19 +348,17 @@ def test_the_table_of_a_cdr_in_its_copy_counts_the_same_in_both_databases(monkey
 
 
 def test_a_node_is_told_only_the_customers_and_tools_of_its_workspaces(client, node, tmp_path):
-    from src.modules.integration import customers, store, tool_access
+    from src.modules.integration import store, tool_access
     node.call(workspaces=[{'uid': UID, 'name': 'GE', 'size_bytes': 5}])
-    customers.initialize(core)
-    for letter, uid in (('a', UID), ('b', core.active_workspace.uid)):
-        customer = customers.create_customer(core.repository, name=f'Customer {letter}', by='super')['customer_id']
-        customers.assign_workspace(core, uid, customer, 'super')
+    other = core.active_workspace.uid
+    for letter, uid in (('a', UID), ('b', other)):
         store.create_client(core.repository, core.application_config_dir, client_id=f'etna-{letter}', name='ETNA', tool='etna', created_by='super',
-                            customer_id=customer, webhook_url=f'https://etna-{letter}.example.com/hook')
+                            customer_id=uid, webhook_url=f'https://etna-{letter}.example.com/hook')
     core.repository.set_user_workspace_access(user_id('demo'), [registry.workspace_key(UID)])
     tool_access.set_user_tools(core.repository, 'demo', {'dt-analyzer': '', 'etna': ''}, 'super')
     told = node.call(workspaces=[{'uid': UID, 'name': 'GE', 'size_bytes': 5}]).json()['accounts']
-    assert [item['client_id'] for item in told['platform']['clients']] == ['etna-a'] and told['platform']['workspaces'] == {UID: 'customer-a'}
-    assert 'customer-b' not in json.dumps(told) and 'etna-b' not in json.dumps(told) and 'secret_hash' not in json.dumps(told)
+    assert [item['client_id'] for item in told['platform']['clients']] == ['etna-a']
+    assert other not in json.dumps(told) and 'etna-b' not in json.dumps(told) and 'secret_hash' not in json.dumps(told)
     # The node keeps it, with its own key for the secret of the webhooks, and opens DT Analyzer to its users.
     local = Repository(tmp_path / 'node.db', global_db_path=tmp_path / 'application.db')
     local.initialize()
@@ -368,7 +366,7 @@ def test_a_node_is_told_only_the_customers_and_tools_of_its_workspaces(client, n
     apply(told)
     assert tool_access.has_tool(local, 'demo', 'user-editor', 'dt-analyzer') and tool_access.has_tool(local, 'demo', 'user-editor', 'etna')
     kept = store.get_client(local, 'etna-a')
-    assert kept['customer_id'] == 'customer-a' and store.check_client(local, 'etna-a', 'portal') is None
+    assert kept['customer_id'] == UID and store.check_client(local, 'etna-a', 'portal') is None
     assert store.webhook_secret(local, tmp_path, 'etna-a') == store.webhook_secret(core.repository, core.application_config_dir, 'etna-a')
     with local.global_connection() as conn:
         conn.execute("UPDATE integration_clients SET webhook_cursor = 7 WHERE client_id = 'etna-a'")

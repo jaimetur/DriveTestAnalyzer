@@ -84,7 +84,7 @@ def install(core: Any) -> None:
                  for entry in tool_access.catalog(core.repository)]
         # A tool deployed for several customers opens at the address of each: one card per customer the user has it for.
         of_tool: dict[str, list[dict[str, Any]]] = {}
-        titles = customers.names(core.repository)
+        titles = customers.names(core)
         for client in core.deployments_of_user(user):
             of_tool.setdefault(client['tool'], []).append({'customer': titles.get(client['customer_id'], client['customer_id']),
                                                            'address': client['launch_url']})
@@ -122,7 +122,7 @@ def install(core: Any) -> None:
             return RedirectResponse(next, status_code=303)
         if client is not None and tool_access.has_tool(core.repository, user.username, user.role, tool):
             # The tool is theirs, but not that of this customer.
-            name = customers.names(core.repository).get(client['customer_id'], '')
+            name = customers.names(core).get(client['customer_id'], '')
             entry = {**entry, 'other_customer': name or 'this customer'}
         return core.render_template(request, 'tools.html', {
             'user': page_user(user), 'tools_user': user, 'tools_user_name': core.person_name(user.username),

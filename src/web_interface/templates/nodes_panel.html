@@ -4,20 +4,23 @@
     <summary class="collapsible-summary">
         <div>
           <p class="eyebrow">Server</p>
-          <h2>Nodes</h2>
+          <h2>Customer Servers</h2>
         </div>
         <span class="pill" data-nodes-pill>–</span>
       <span class="collapse-chip">Collapse</span>
     </summary>
     <div data-nodes-portal hidden>
-      <p class="table-help">Each node is another server with the workspaces of its projects: their data, pages and calculations stay on it.
-        The accounts and who opens what are always those of this portal (Users &amp; Access).</p>
+      <ul class="table-help configuration-help-list">
+        <li><strong>One per customer:</strong> add here the server of a customer with its <strong>address</strong>. Its workspace, pages and calculations stay on it.</li>
+        <li><strong>Accounts:</strong> who opens what is always decided in this portal (Users &amp; Access).</li>
+        <li><strong>Customers without a server of their own</strong> are on this one, and need nothing here.</li>
+      </ul>
       <div class="nodes-list" data-nodes-list></div>
-      <p class="table-help" data-nodes-empty hidden>No nodes: every workspace is on this server.</p>
+      <p class="table-help" data-nodes-empty hidden>No other server: every customer is on this one.</p>
       <form class="nodes-new" data-nodes-new>
-        <label>Name<input type="text" name="name" required maxlength="60" placeholder="Germany"></label>
-        <label>Address<input type="url" name="url" required maxlength="200" placeholder="https://dta.germany.example.com" spellcheck="false"></label>
-        <button type="submit">Add node</button>
+        <label>Customer<input type="text" name="name" required maxlength="60" placeholder="Customer A"></label>
+        <label>Server address<input type="url" name="url" required maxlength="200" placeholder="https://dta.customer-a.example.com" spellcheck="false"></label>
+        <button type="submit">Add Server</button>
       </form>
       <div class="nodes-secret" data-nodes-secret hidden>
         <p><strong>Settings of <span data-nodes-secret-name></span></strong> · copy them into the <code>.env</code> of that server and start it. The secret is shown only now.</p>
@@ -37,7 +40,7 @@
       </div>
     </div>
     <div data-nodes-node hidden>
-      <p class="table-help">This server is a node: its accounts and who opens what are those of its portal, where its users sign in.</p>
+      <p class="table-help">This is the server of a customer: its accounts and who opens what are those of its portal, where its users sign in.</p>
       <p data-nodes-node-state></p>
     </div>
     <div data-nodes-copies hidden>

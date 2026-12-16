@@ -267,11 +267,11 @@ def _user_claims(username: str, client: dict[str, Any]) -> dict[str, Any] | None
         customer = {}
     else:
         # What belongs to the customer of this tool, and nothing that says which others the user has.
-        # (On every server: the workspaces of a customer can be on one of its own.)
+        # (On every server: the workspace of a customer can be on one of its own.)
         workspaces = sorted({item['name'] for item in customers.workspaces_everywhere(core, client, record.username, record.role)})
         if not customers.may_enter(core, record.username, record.role, client):
             tools.pop(client['tool'], None)
-        customer = {'customer': client['customer_id'], 'customer_name': customers.names(core.repository).get(client['customer_id'], '')}
+        customer = {'customer': client['customer_id'], 'customer_name': customers.names(core).get(client['customer_id'], '')}
     return {'sub': record.username, 'preferred_username': record.username, 'name': core.person_name(record.username),
             'email': record.email or '', 'dta_role': record.role, 'workspaces': workspaces, 'tools': sorted(tools),
             'tool_roles': {name: role for name, role in sorted(tools.items()) if role},
@@ -498,11 +498,11 @@ async def create_handoff(request: Request, body: HandoffCreate, who: Caller = Se
 
     def run() -> Any:
         files = [{'name': 'request.json', 'direction': 'in'}] if body.kind.value == 'adhoc_test' else []
-        # (Of the customer of its workspace: only its tools see it, and its parent is one of the same customer.)
+        # (Of its workspace, which is the customer: only its tools see it, and its parent is one of the same customer.)
         customer_id = customers.customer_of_workspace(_core(), body.scope.workspace)
         if not customer_id:
-            raise ApiError(409, 'Conflict', f'The workspace {body.scope.workspace} has no customer yet: a super-admin gives it one '
-                                            'in Super Admin → Integration API.')
+            raise ApiError(409, 'Conflict', f'The workspace {body.scope.workspace} is not on this server: GET /catalog says which one has it '
+                                            '(api_url).')
         try:
             handoff = store.create_handoff(_core().repository, tool=body.tool.value, kind=body.kind.value,
                                            scope=body.scope.model_dump(by_alias=True, exclude_none=True),

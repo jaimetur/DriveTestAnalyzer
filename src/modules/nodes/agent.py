@@ -2,7 +2,7 @@
 in through it.
 
 A server is a node with three settings: ``DTA_PORTAL_URL`` (the address of the portal), ``DTA_NODE_CLIENT_ID`` and
-``DTA_NODE_SECRET`` (given by Super Admin → Nodes of the portal). With the portal away the node keeps working with the
+``DTA_NODE_SECRET`` (given by Super Admin → Customer Servers of the portal). With the portal away the node keeps working with the
 accounts it knows: whoever is signed in goes on; nobody new signs in."""
 from __future__ import annotations
 
@@ -185,9 +185,7 @@ def _apply_tools(repository: Any, payload: dict[str, Any]) -> None:
         tool_access.set_enforced(repository, bool(payload['tools_enforced']))
     for user in payload['users']:
         tools = user.get('tools') or {}
-        tool_access.set_user_tools(repository, str(user['username']), {name: str(item.get('role') or '') for name, item in tools.items()}, 'portal')
-        for name, item in tools.items():
-            tool_access.set_customers_of_tool(repository, str(user['username']), name, item.get('customers') or [])
+        tool_access.set_user_tools(repository, str(user['username']), {name: str(role or '') for name, role in tools.items()}, 'portal')
 
 
 def start(call: Callable[[], dict[str, Any]], *, leader: Callable[[], bool], stop: Event) -> Thread | None:

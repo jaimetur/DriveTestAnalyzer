@@ -298,7 +298,8 @@ class WorkspaceRegistry:
 
     @staticmethod
     def _rebase_workspace_database_paths(database_path: Path, old_data_dir: Path, new_data_dir: Path) -> None:
-        """Rewrite the stored file and folder paths (``*path`` and ``*_dir`` columns) under the old data folder."""
+        """Rewrite the stored file and folder paths (``*path`` and ``*_dir`` columns) under the old data folder, and the
+        revisions of the mappings, which end with the path of their file (else they would be read again)."""
         old_prefix, new_prefix = f'{old_data_dir}/', f'{new_data_dir}/'
         with closing(workspace_store.connect(database_path)) as conn, conn:
             tables = [row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
@@ -315,6 +316,8 @@ class WorkspaceRegistry:
                         f'WHERE typeof("{column}") = \'text\' AND substr("{column}", 1, ?) = ?',
                         (new_prefix, len(old_prefix) + 1, len(old_prefix), old_prefix),
                     )
+                if table in ('inventory_snapshots', 'multivendor_mapping_snapshots'):
+                    conn.execute(f'UPDATE "{table}" SET revision = REPLACE(revision, ?, ?)', (f'|{old_prefix}', f'|{new_prefix}'))
 
     def _migrate_workspace_directories(self) -> None:
         """Move earlier ID-based folders to their human-readable names."""
@@ -598,12 +601,9 @@ class WorkspaceRegistry:
             output_dir = self._relocate_path(workspace.output_dir, old_root, new_root)
             export_dir = self._relocate_path(workspace.export_dir, old_root, new_root)
             slides_templates_dir = self._relocate_path(workspace.slides_templates_dir, old_root, new_root)
-            if input_dir != workspace.input_dir and workspace_store.exists(new_database_path):
-                with closing(workspace_store.connect(new_database_path)) as workspace_conn, workspace_conn:
-                    workspace_conn.execute(
-                        'UPDATE datasets SET stored_path = REPLACE(stored_path, ?, ?)',
-                        (str(workspace.input_dir), str(input_dir)),
-                    )
+            if old_root != new_root and workspace_store.exists(new_database_path):
+                # (Every path kept in it: the CDRs, the generated PPTs and reports, the history of Scoring.)
+                self._rebase_workspace_database_paths(new_database_path, old_root, new_root)
             result = conn.execute(
                 '''UPDATE workspaces
                    SET name = ?, database_path = ?, input_dir = ?, output_dir = ?, export_dir = ?, slides_templates_dir = ?

@@ -25,7 +25,7 @@ guide:super-admin.md
 | Choose the figures of the Help presentations | [Presentations](#presentations) |
 | Set up the AI comment writers | [AI Comment Writers](#ai-comment-writers) |
 | Register the clients of the active testing tools | [Integration API](#integration-api) |
-| Have workspaces on other servers, or move one | [Nodes](#nodes) |
+| Give a customer its own server, or move a workspace | [Customer Servers](#customer-servers) |
 | Watch the alarms and the figures of the server | [Alarms](#alarms) |
 | Protect, back up or browse the databases | [Database Management](#database-management) |
 | <span class="guide-sub">↳ Protect and schedule the backups</span> | <span class="guide-sub">↳ [Backup Protection](#backup-protection)</span> |
@@ -221,21 +221,19 @@ The keys are written to `ai-credentials.json` in the configuration folder, reada
 
 ## Customers
 
-Nothing of a customer (users, tools or data) is ever seen from another. Each workspace and each deployment of a tool (its client) belongs to **one customer**, set in **Integration API → Customers**.
+**Each workspace is a customer**, and nothing of one (users, tools or data) is ever seen from another. There is nothing to set up: a new workspace is a new customer, with its name. **Integration API → Customers** lists them with their server, its address and their tools.
 
 | Who | Sees |
 | --- | --- |
-| A user | The workspaces given to them, and the tools they have **of the customers of those workspaces** |
-| A tool | The hand-offs, files, events and webhooks of its own customer |
-| A workspace or tool without customer | Nobody else sees it: shut, never open |
+| A user | The workspaces given to them, and the tools they have **of those workspaces** |
+| A tool | The hand-offs, files, events and webhooks of the workspace of its customer |
+| A tool without customer | Nothing, and nobody enters it: shut, never open |
 
-- **Example:** a user with DT Analyzer, ETNA and the workspace of Customer A enters that workspace and the ETNA of Customer A. The ETNA of Customer B refuses them, and a page says why.
-- **Start:** each workspace there was got a customer with its name. Rename them, or give two workspaces to the same customer.
-- **Changes count at once:** a workspace or a customer taken away stops the tokens already given. The hand-offs opened before stay of the customer they were opened for.
-- **Servers:** the tools of a customer can be on one server or on several, in the same **Region**. It is a note of each customer: nothing checks it yet.
+- **Example:** a user with DT Analyzer, ETNA and the workspace of Customer A enters that workspace and the ETNA of Customer A. The ETNA of Customer B refuses them, and a page says why. With the workspaces of both, they enter both.
+- **Server of a customer:** its address is given in [Customer Servers](#customer-servers). Customers without a server of their own are on the portal.
+- **Renaming a workspace** renames its customer. Its tools, hand-offs and accesses stay the same.
+- **Changes count at once:** a workspace taken away from a user stops the tokens already given.
 - **Super-admins** manage the platform and reach every customer.
-- **Transfers:** the customers travel with Users & Access. An import adds those missing and never changes the customer a workspace has.
-- **App Events:** `customer_created`, `customer_changed`, `customer_deleted`, `customer_workspace_assigned`, `integration_client_customer`.
 
 ## Integration API
 
@@ -244,13 +242,12 @@ The **Integration API** panel, for super-admins only, has two parts:
 - **Tools**, first: how each tool shows in **My tools** (its logo, the address it opens at, its roles and approvers) and the switch of the access; see [Access per tool](#access-per-tool). Nothing there needs a client.
 - **Clients**, below: the clients of the active testing tools (GenBox, ETNA, ATAS, SPECTRE, AURA), needed only for a tool that connects to DT Analyzer, to sign its users in or to receive cases. Each client signs in to the [Integration API](integration-api.md) and sees only the hand-offs of its own tool. **Register A Client** opens folded under the list.
 
-- **Register A Client**, folded until opened, across the whole panel in two groups. **The tool** (Tool, Client ID, Name, Workspaces and Logo, side by side on wide windows) and **Addresses given by the owners of the tool**, who build them when they connect it to DT Analyzer (only the Sign-in Addresses are needed for its users to sign in):
+- **Register A Client**, folded until opened, across the whole panel in two groups. **The tool** (Tool, Customer, Client ID, Name and Logo, side by side on wide windows) and **Addresses given by the owners of the tool**, who build them when they connect it to DT Analyzer (only the Sign-in Addresses are needed for its users to sign in):
   - **Tool:** which tool the client is for.
   - **Client ID:** 3 to 40 lowercase letters, digits or hyphens, for example `genbox-prod`.
   - **Name:** optional.
-  - **Customer:** whose tool it is, required; it reads the data of this customer only (see [Customers](#customers)).
+  - **Customer:** whose tool it is, required: the workspace it reads, and no other (see [Customers](#customers)).
   - **Launch Address:** optional: the page its users open from **My tools**. A user with the tool of several customers sees one card for each.
-  - **Workspaces:** to narrow the client to some workspaces of its customer; none chosen means all of them.
   - **Logo:** optional: the logo of its tool (see [Access per tool](#access-per-tool)), chosen with **Choose Logo** and shown beside it before it is sent; it can also be uploaded or changed in **Tools** without registering a client.
   - **Sign-in Addresses:** one per line, the address of the tool that receives the users once DT Analyzer has signed them in with their account (and after signing them out); not the page the users open, which is the **Launch Address** of the tool. See [Users signing in to the tools](integration-api.md#users-signing-in-to-the-tools).
   - **Webhook Address:** optional, `https://` (or `http://` inside the network): where DT Analyzer tells the tool at once of a new or changed case; empty, the tool asks for its cases from time to time. See [Webhooks](integration-api.md#catalog-and-events).
@@ -262,20 +259,20 @@ The **Integration API** panel, for super-admins only, has two parts:
 
 App Events records every client registered, deactivated, activated or given a new secret (`integration_client_registered`, `integration_client_deactivate`, `integration_client_activate`, `integration_client_rotate`), never with the secret.
 
-## Nodes
+## Customer Servers
 
-The workspaces can be on several servers. This one is then the **DT Analyzer Portal Server** (the portal): it keeps every account, who opens what and the sign-in of every tool. Each other server is a **node**: it holds the workspaces of its projects, with their data, pages and calculations, which never pass through the portal. With one server nothing changes: the panel says *Only this server*.
+The workspaces can be on several servers. This one is then the **DT Analyzer Portal Server** (the portal): it keeps every account, who opens what and the sign-in of every tool. Each other server is a **node**: it holds the workspace of its customer, with their data, pages and calculations, which never pass through the portal. With one server nothing changes: the panel says *Only this server*.
 
 - **Users:** they sign in once, in the portal. The workspaces of the nodes show in the workspace menu of the header, under **On other servers**: choosing one opens its server, already signed in.
 - **Access:** given in [Users](#users) and [Workspace Groups](#workspace-groups) as for any workspace; those of a node show as *workspace · node*. A change reaches the node within half a minute, and whoever loses its access is signed out there.
 - **What a node knows:** only the accounts that open one of its workspaces, and the super-admins, never a password.
-- **The tools of its customers:** the node is told the tools of the customers of its workspaces, and nothing of any other customer. They exchange the analyses directly with it, never through the portal.
+- **The tools of its customers:** the node is told the tools of its workspaces, and nothing of any other customer. They exchange the analyses directly with it, never through the portal.
 - **If the portal stops:** whoever is working in a node goes on; nobody new signs in until it is back.
 
-**Add a node:**
+**Add the server of a customer:**
 
 1. Install DT Analyzer on the other server (see [Several servers](docker-deployment.md#several-servers)).
-2. Here, give the node a **Name** and its **Address** (the one its users reach) and choose **Add node**.
+2. Here, write the **Customer** and its **Server address** (the one its users reach) and choose **Add Server**. **Change address** changes it later.
 3. Copy the three settings shown into the `.env` of that server and start it. The secret shows only then; **New secret** gives another one.
 
 Each node shows whether it is online (it calls the portal every 15 seconds; after a minute without a call it is *Not answering*), its version, workspaces, CPU, memory, disk and users. **Turn off** stops anybody entering it through the portal; **Remove** forgets it, and its workspaces stay whole on it.
