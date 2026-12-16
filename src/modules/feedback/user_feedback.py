@@ -2,7 +2,7 @@
 
 **When a user is asked:** every so many days or sign-ins (``settings``), whichever comes first, or when a super-admin asks
 for it (``request``), whatever the automatic settings say. Sending the feedback, or being shown a request of a super-admin,
-starts both counts again; *Remind me later* leaves the question for some days later, and it can be
+starts both counts again; *Remind me later* leaves the question for some hours later, and it can be
 discarded: only this one, which starts both counts again, or every one, so the user is never asked again (until a super-admin
 asks it again, ``ask_again``). A new account starts from zero
 when it is activated for the first time, and no request reaches it until it has signed in; one activated again keeps its counts.
@@ -29,7 +29,7 @@ AREAS: dict[str, tuple[str, str]] = {
 # A score of this or less asks what to improve.
 LOW_SCORE = 2
 DEFAULTS = {'enabled': False, 'days': 30, 'sign_ins': 60}
-LATER_DAYS = 3
+LATER_HOURS = (1, 4, 12, 24)
 MAX_TEXT = 2000
 # Accounts shared by visitors, never asked.
 SHARED_ACCOUNTS = frozenset({'demo'})
@@ -222,9 +222,11 @@ def shown(repository: Any, username: str, moment: datetime | None = None) -> Non
                          (_now(moment), _now(moment), username.casefold()))
 
 
-def later(repository: Any, username: str, moment: datetime | None = None) -> str:
-    """Leave the question for LATER_DAYS later; until when."""
-    until = _now((moment or datetime.now(timezone.utc)) + timedelta(days=LATER_DAYS))
+def later(repository: Any, username: str, hours: int = LATER_HOURS[-1], moment: datetime | None = None) -> str:
+    """Leave the question for some hours later (one of LATER_HOURS); until when."""
+    if hours not in LATER_HOURS:
+        raise ValueError(f"Choose to be reminded in {', '.join(map(str, LATER_HOURS[:-1]))} or {LATER_HOURS[-1]} hours.")
+    until = _now((moment or datetime.now(timezone.utc)) + timedelta(hours=hours))
     with repository.global_connection() as conn:
         _ensure(conn)
         _turn(conn, username, moment)

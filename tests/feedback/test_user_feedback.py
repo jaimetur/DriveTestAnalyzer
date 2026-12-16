@@ -47,13 +47,17 @@ def test_a_request_asks_at_once_also_when_off_and_starts_the_counts_again_when_r
     repository = core.repository
     feedback.save_settings(repository, enabled=True, days=30, sign_ins=60, moment=START)
     feedback.due(repository, 'EUSER01', START)
-    feedback.later(repository, 'EUSER01', after(20))
+    feedback.later(repository, 'EUSER01', moment=after(20))
     feedback.request(repository, ['EUSER01'], 'super', '1 user', after(20))
     assert feedback.due(repository, 'EUSER01', after(20)) == 'requested'
     feedback.shown(repository, 'EUSER01', after(21))
-    until = feedback.later(repository, 'EUSER01', after(21))
-    assert until == after(24).isoformat(timespec='seconds')
-    assert feedback.due(repository, 'EUSER01', after(23)) == '' and feedback.due(repository, 'EUSER01', after(24)) == 'requested'
+    for hours in feedback.LATER_HOURS:
+        until = feedback.later(repository, 'EUSER01', hours, after(21))
+        assert until == after(21 + hours / 24).isoformat(timespec='seconds')
+        assert feedback.due(repository, 'EUSER01', after(21 + (hours - .5) / 24)) == ''
+        assert feedback.due(repository, 'EUSER01', after(21 + hours / 24)) == 'requested'
+    with pytest.raises(ValueError):
+        feedback.later(repository, 'EUSER01', 72, after(21))
     assert send('EUSER01', after(24))['origin'] == 'requested'
     assert feedback.due(repository, 'EUSER01', after(53)) == '' and feedback.due(repository, 'EUSER01', after(54)) == 'automatic'
     assert [(item['asked'], item['answered']) for item in feedback.requests(repository)] == [(1, 1)]
@@ -92,6 +96,7 @@ def test_a_super_admin_asks_everybody_and_acts_on_the_answer(client):
     due = client.get('/api/feedback/due').json()
     assert due['due'] == 'requested' and [area['key'] for area in due['areas']] == list(feedback.AREAS)
     assert client.get('/api/super-admin/feedback').status_code == 403
+    assert due['later_hours'] == [1, 4, 12, 24] and client.post('/api/feedback/later', json={'hours': 5}).status_code == 400
     assert client.post('/api/feedback', json={}).status_code == 400
     assert client.post('/api/feedback', json={'scores': {'response_times': 2}, 'reasons': {'response_times': 'Slow filters'}}).status_code == 200
     assert client.get('/api/feedback/due').json() == {'due': ''}

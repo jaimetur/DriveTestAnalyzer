@@ -78,9 +78,29 @@
     const send = el('button', 'feedback-send', 'Send feedback');
     send.type = 'submit';
     actions.append(later, send);
+    // When to be reminded, in the place of the buttons once asked for.
+    const when = el('div', 'feedback-when');
+    when.setAttribute('role', 'group');
+    when.setAttribute('aria-label', 'Remind me in');
+    when.hidden = true;
+    when.append(el('span', '', 'Remind me in'));
+    asked.later_hours.forEach((hours) => {
+      const button = el('button', 'feedback-later', `${hours} h`);
+      button.type = 'button';
+      button.addEventListener('click', () => leave(hours));
+      when.append(button);
+    });
+    const unsure = el('button', 'feedback-when-back', 'Back');
+    unsure.type = 'button';
+    when.append(unsure);
+    const choose = (choosing) => {
+      actions.hidden = choosing;
+      when.hidden = !choosing;
+      (choosing ? when.querySelector('button') : later).focus();
+    };
     const discard = el('button', 'feedback-discard', 'Discard feedback');
     discard.type = 'button';
-    body.append(comment, problem, actions, el('p', 'feedback-note', `Sent with your name, date and version v${asked.version}, so we can come back to you.`), discard);
+    body.append(comment, problem, actions, when, el('p', 'feedback-note', `Sent with your name, date and version v${asked.version}, so we can come back to you.`), discard);
     // Before discarding it: why it matters, and whether only this one or every one.
     const doubt = el('div', 'feedback-body feedback-doubt');
     doubt.hidden = true;
@@ -120,10 +140,11 @@
     form.append(head, body, doubt);
     dialog.append(form);
     const close = () => { dialog.close(); dialog.remove(); };
-    const leave = () => { call('/later', {}).catch(() => {}); close(); };
-    later.addEventListener('click', leave);
-    // (Escape leaves it for later too.)
-    dialog.addEventListener('cancel', (event) => { event.preventDefault(); leave(); });
+    const leave = (hours) => { call('/later', {hours}).catch(() => {}); close(); };
+    later.addEventListener('click', () => choose(true));
+    unsure.addEventListener('click', () => choose(false));
+    // (Escape leaves it for later too, as late as it can be.)
+    dialog.addEventListener('cancel', (event) => { event.preventDefault(); leave(Math.max(...asked.later_hours)); });
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       send.disabled = true;

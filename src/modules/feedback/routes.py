@@ -34,6 +34,10 @@ class RequestPayload(BaseModel):
     sign_ins: int | None = None
 
 
+class LaterPayload(BaseModel):
+    hours: int = feedback.LATER_HOURS[-1]
+
+
 class DiscardPayload(BaseModel):
     never_again: bool = False
 
@@ -68,7 +72,7 @@ def install(core: Any) -> None:
         asked = '' if shared else feedback.due(core.repository, user.username)
         return JSONResponse({'due': asked, **({
             'areas': [{'key': key, 'title': title, 'hint': hint} for key, (title, hint) in feedback.AREAS.items()],
-            'low_score': feedback.LOW_SCORE, 'version': core.__version__} if asked else {})}, headers={'Cache-Control': 'no-store'})
+            'low_score': feedback.LOW_SCORE, 'later_hours': feedback.LATER_HOURS, 'version': core.__version__} if asked else {})}, headers={'Cache-Control': 'no-store'})
 
     @app.post('/api/feedback/shown')
     def feedback_shown(user=Depends(core.current_user)) -> JSONResponse:
@@ -76,9 +80,12 @@ def install(core: Any) -> None:
         return JSONResponse({'ok': True})
 
     @app.post('/api/feedback/later')
-    def feedback_later(user=Depends(core.current_user)) -> JSONResponse:
-        until = feedback.later(core.repository, user.username)
-        log(user.username, 'feedback_left_for_later', {'until': until})
+    def feedback_later(payload: LaterPayload, user=Depends(core.current_user)) -> JSONResponse:
+        try:
+            until = feedback.later(core.repository, user.username, payload.hours)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        log(user.username, 'feedback_left_for_later', {'hours': payload.hours, 'until': until})
         return JSONResponse({'until': until})
 
     @app.post('/api/feedback/discard')

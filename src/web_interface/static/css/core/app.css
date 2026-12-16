@@ -7322,7 +7322,11 @@ body:has(dialog.feedback-dialog[open]) { overflow: hidden; }
 .feedback-comment { margin-top: .8rem !important; }
 .feedback-body .alert { margin: .7rem 0 0; }
 .feedback-actions { display: flex; align-items: center; justify-content: space-between; gap: .7rem; margin-top: .8rem; }
-.feedback-actions .feedback-later { padding: .6rem 1.15rem; border: 1.5px solid #0b7a75; border-radius: 999px; background: #fff; box-shadow: none; color: #0b7a75; font-size: .9rem; font-weight: 700; }
+:is(.feedback-actions, .feedback-when) .feedback-later { padding: .6rem 1.15rem; border: 1.5px solid #0b7a75; border-radius: 999px; background: #fff; box-shadow: none; color: #0b7a75; font-size: .9rem; font-weight: 700; }
+.feedback-actions[hidden], .feedback-when[hidden] { display: none; }
+.feedback-when { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; margin-top: .8rem; font-size: .9rem; font-weight: 700; }
+.feedback-when .feedback-later { min-width: 0; padding: .55rem .8rem; }
+.feedback-when-back { min-height: 0; margin-left: auto; padding: .3rem; border: 0; background: none; box-shadow: none; color: #6b7780; font-size: .84rem; font-weight: 500; text-decoration: underline; }
 .feedback-discard { display: block; min-height: 0; margin: .35rem auto 0; padding: .3rem .5rem; border: 0; background: none; box-shadow: none; color: #6b7780; font-size: .78rem; font-weight: 500; text-decoration: underline; }
 .feedback-body[hidden] { display: none; }
 .feedback-doubt { display: grid; gap: .65rem; padding-top: 1rem; }
