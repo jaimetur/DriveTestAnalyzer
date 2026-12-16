@@ -58,7 +58,9 @@ CREATE TABLE IF NOT EXISTS user_feedback_turns (
     later_until TEXT NOT NULL DEFAULT '',
     request_id INTEGER NOT NULL DEFAULT 0,
     asked_at TEXT NOT NULL DEFAULT '',
-    not_used_yet INTEGER NOT NULL DEFAULT 0
+    not_used_yet INTEGER NOT NULL DEFAULT 0,
+    used_from TEXT NOT NULL DEFAULT '',
+    total_sign_ins INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS user_feedback_requests (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -116,7 +118,8 @@ def start_from_zero(repository: Any, username: str, moment: datetime | None = No
     with repository.global_connection() as conn:
         _ensure(conn)
         _turn(conn, username, moment)
-        conn.execute("UPDATE user_feedback_turns SET since = ?, sign_ins = 0, later_until = '', request_id = 0, asked_at = '', not_used_yet = 1 "
+        conn.execute("UPDATE user_feedback_turns SET since = ?, sign_ins = 0, later_until = '', request_id = 0, asked_at = '', not_used_yet = 1, "
+                     "used_from = '', total_sign_ins = 0 "
                      'WHERE username = ?', (_now(moment), username.casefold()))
 
 
@@ -137,7 +140,32 @@ def signed_in(repository: Any, username: str) -> None:
     with repository.global_connection() as conn:
         _ensure(conn)
         _turn(conn, username)
-        conn.execute('UPDATE user_feedback_turns SET sign_ins = sign_ins + 1, not_used_yet = 0 WHERE username = ?', (username.casefold(),))
+        conn.execute("UPDATE user_feedback_turns SET sign_ins = sign_ins + 1, total_sign_ins = total_sign_ins + 1, not_used_yet = 0, "
+                     "used_from = CASE WHEN used_from = '' THEN ? ELSE used_from END WHERE username = ?", (_now(), username.casefold()))
+
+
+def fill_use(repository: Any, use: dict[str, tuple[datetime, int]]) -> None:
+    """Give the accounts the first sign-in and the number of them that the App Events recorded before they were counted here."""
+    with repository.global_connection() as conn:
+        _ensure(conn)
+        for username, (first, total) in use.items():
+            _turn(conn, username)
+            start = _now(first.astimezone(timezone.utc))
+            conn.execute("UPDATE user_feedback_turns SET used_from = CASE WHEN used_from = '' OR used_from > ? THEN ? ELSE used_from END, "
+                         'total_sign_ins = CASE WHEN total_sign_ins < ? THEN ? ELSE total_sign_ins END WHERE username = ?',
+                         (start, start, int(total), int(total), username.casefold()))
+
+
+def experienced(repository: Any, moment: datetime | None = None) -> set[str]:
+    """The users who know the tool enough to say what they think, by lower-case username: they have used it for the days of
+    the settings, or signed in as many times as these say."""
+    config = settings(repository)
+    limit = _now((moment or datetime.now(timezone.utc)) - timedelta(days=config['days']))
+    with repository.global_connection() as conn:
+        _ensure(conn)
+        return {str(row[0]) for row in conn.execute(
+            "SELECT username FROM user_feedback_turns WHERE (used_from <> '' AND used_from <= ?) OR total_sign_ins >= ?",
+            (limit, config['sign_ins'])).fetchall()}
 
 
 def due(repository: Any, username: str, moment: datetime | None = None) -> str:

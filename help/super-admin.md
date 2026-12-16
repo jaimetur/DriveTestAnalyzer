@@ -294,7 +294,7 @@ The **User Feedback** panel, for super-admins only, below **Integration API**, a
 
 - **When the users are asked:**
   - **Enabled:** each user is asked every 30 days or 60 sign-ins, whichever comes first (both can be changed, and are saved at once). Turning it on starts the count of everybody: nobody is asked at that moment. It starts disabled.
-  - **Request Feedback Now…:** asks all users, the members of some Workspace Groups or chosen users the next time they open a page, also with the automatic question disabled. Receiving it starts the days and sign-ins of each user again.
+  - **Request Feedback Now…:** asks the users with at least the days of use or sign-ins above since their first sign-in (chosen by default), all users, the members of some Workspace Groups or chosen users, the next time they open a page, also with the automatic question disabled. Receiving it starts the days and sign-ins of each user again.
   - **Both counts start again** when a user sends its feedback. **Remind me later** asks again after 3 days.
   - **New accounts** start both counts from zero when they are activated for the first time, and a request does not reach them until they have signed in. An account deactivated and activated again keeps its counts.
   - **Never asked:** inactive accounts, the shared `demo` account and the users without DT Analyzer (see [Access per tool](#access-per-tool)).

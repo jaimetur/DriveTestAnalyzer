@@ -191,7 +191,7 @@
     const choice = (value, label) => {
       const line = el('label', 'feedback-choice');
       const input = el('input');
-      Object.assign(input, {type: 'radio', name: 'audience', value, checked: value === 'all'});
+      Object.assign(input, {type: 'radio', name: 'audience', value, checked: value === 'experienced'});
       line.append(input, label);
       return line;
     };
@@ -217,7 +217,8 @@
     const send = el('button', 'feedback-send', 'Request');
     send.type = 'submit';
     actions.append(cancel, send);
-    body.append(choice('all', `All users (${state.users.length})`),
+    body.append(choice('experienced', `Users with at least ${state.settings.days} days of use or ${state.settings.sign_ins} sign-ins (${state.experienced})`),
+      choice('all', `All users (${state.users.length})`),
       choice('groups', 'Workspace Groups'), list('groups', state.groups.map((group) => [String(group.id), `${group.name} (${group.users})`])),
       choice('users', 'Chosen users'), list('users', state.users.map((user) => [user.username, user.name])), problem, actions);
     form.append(head, body);

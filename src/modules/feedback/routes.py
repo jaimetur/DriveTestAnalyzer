@@ -96,7 +96,8 @@ def install(core: Any) -> None:
                 'answers': [{**item, 'name': names.get(item['username'].casefold(), item['username'])} for item in feedback.answers(core.repository)],
                 'requests': feedback.requests(core.repository), 'waiting': len(waiting), 'later': sum(1 for item in waiting.values() if item['later']),
                 'users': sorted(({'username': str(row['username']), 'name': names.get(str(row['username']).casefold(), str(row['username']))} for row in users.values()),
-                                key=lambda item: item['name'].casefold()), 'groups': groups}
+                                key=lambda item: item['name'].casefold()), 'groups': groups,
+                'experienced': len(feedback.experienced(core.repository) & set(users))}
 
     @app.get('/api/super-admin/feedback')
     def feedback_overview(user=Depends(core.super_admin_user)) -> JSONResponse:
@@ -117,6 +118,10 @@ def install(core: Any) -> None:
         active = asked_users()
         if payload.audience == 'all':
             chosen, audience = [str(row['username']) for row in active.values()], 'All users'
+        elif payload.audience == 'experienced':
+            known, config = feedback.experienced(core.repository), feedback.settings(core.repository)
+            chosen = [str(row['username']) for name, row in active.items() if name in known]
+            audience = f"Users for {config['days']} days or with {config['sign_ins']} sign-ins"
         elif payload.audience == 'groups':
             groups = [group for group in core.repository.list_workspace_groups() if int(group['id']) in payload.group_ids]
             members = {int(member) for group in groups for member in group['member_ids']}

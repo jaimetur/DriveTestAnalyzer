@@ -151,3 +151,33 @@ def test_an_account_starts_from_zero_only_the_first_time_it_is_activated(client)
     repository.delete_user(user_id)
     repository.create_user('EUSER01', 'secret123', 'user-viewer')
     assert feedback.due(repository, 'EUSER01') == ''
+
+
+def test_a_request_can_reach_only_who_has_used_the_tool_long_enough(client):
+    repository = core.repository
+    for name in ('EUSER01', 'EUSER02', 'EUSER03'):
+        repository.create_user(name, 'secret123', 'user-viewer')
+        login(client, name, 'secret123')
+    feedback.save_settings(repository, enabled=True, days=30, sign_ins=60)
+    now = datetime.now(timezone.utc)
+    feedback.fill_use(repository, {'EUSER01': (now - timedelta(days=40), 3), 'EUSER02': (now - timedelta(days=5), 75), 'EUSER03': (now - timedelta(days=5), 8)})
+    assert feedback.experienced(repository) == {'euser01', 'euser02'}
+    login(client, 'super', 'super123')
+    asked = client.post('/api/super-admin/feedback/requests', json={'audience': 'experienced'}).json()
+    assert asked['asked'] == asked['experienced'] == 2
+    assert [feedback.due(repository, name) for name in ('EUSER01', 'EUSER02', 'EUSER03')] == ['requested', 'requested', '']
+
+
+def test_the_sign_ins_of_the_app_events_are_counted_once(client):
+    core.repository.create_user('EUSER01', 'secret123', 'user-viewer')
+    login(client, 'EUSER01', 'secret123')
+    login(client, 'EUSER01', 'secret123')
+    core.repository.flush_app_events()
+    core.repository.set_application_state(core.FEEDBACK_USE_FILLED_KEY, '')
+    with core.repository.global_connection() as conn:
+        conn.execute("UPDATE user_feedback_turns SET used_from = '', total_sign_ins = 0")
+    for _ in range(2):
+        core.fill_feedback_use_from_app_events()
+        with core.repository.global_connection() as conn:
+            row = conn.execute("SELECT used_from, total_sign_ins FROM user_feedback_turns WHERE username = 'euser01'").fetchone()
+        assert row['used_from'] and row['total_sign_ins'] == 2

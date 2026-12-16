@@ -4179,6 +4179,7 @@ async def lifespan(_: FastAPI):
     migrate_assistant_short_title(repository)
     submit_background_task(empty_workspace_trash)
     submit_background_task(fill_user_last_logins_from_app_events)
+    submit_background_task(fill_feedback_use_from_app_events)
     # Workspace schema cleanup and interrupted-job recovery happen when a
     # workspace becomes active.  Scanning every workspace here opens and
     # checkpoints every SQLite database, which can leave startup blocked for
@@ -20419,6 +20420,36 @@ def fill_user_last_logins_from_app_events() -> None:
                 latest[key] = (parsed, str(created_at))
     repository.fill_user_last_logins({username: created_at for username, (_, created_at) in latest.items()})
     repository.set_application_state(USER_LAST_LOGINS_FILLED_KEY, local_now_iso())
+
+
+FEEDBACK_USE_FILLED_KEY = 'user_feedback_use_filled'
+
+
+def fill_feedback_use_from_app_events() -> None:
+    """Once, count for User Feedback the sign-ins that the App Events of the workspaces recorded before it counted them."""
+    if repository.get_application_state(FEEDBACK_USE_FILLED_KEY):
+        return
+    use: dict[str, tuple[datetime, int]] = {}
+    for workspace in workspace_registry.list():
+        try:
+            with closing(workspace_store.connect(f'file:{workspace.database_path}?mode=ro', uri=True, timeout=2)) as connection:
+                rows = connection.execute(
+                    "SELECT username, MIN(created_at), COUNT(*) FROM audit_logs WHERE action = 'login' "
+                    "AND details LIKE '%\"success\": true%' GROUP BY username").fetchall()
+        except sqlite3.Error:
+            continue
+        for username, created_at, total in rows:
+            try:
+                first = datetime.fromisoformat(str(created_at).replace('Z', '+00:00'))
+            except ValueError:
+                continue
+            first = first if first.tzinfo else first.replace(tzinfo=timezone.utc)
+            key = str(username).casefold()
+            before = use.get(key, (first, 0))
+            use[key] = (min(first, before[0]), before[1] + int(total))
+    user_feedback.fill_use(repository, {str(row['username']): use[str(row['username']).casefold()] for row in repository.list_users()
+                                        if str(row['username']).casefold() in use})
+    repository.set_application_state(FEEDBACK_USE_FILLED_KEY, datetime.now(timezone.utc).isoformat(timespec='seconds'))
 
 
 def upload_cdr_profile(task_repository: Repository) -> dict[str, Any]:
