@@ -99,6 +99,9 @@ def test_a_super_admin_asks_everybody_and_acts_on_the_answer(client):
     login(client, 'super', 'super123')
     found = client.get('/api/super-admin/feedback').json()
     answer = found['answers'][0]
+    # Everybody by first and last name; the username of an account without them.
+    assert answer['name'] == 'User A' and found['requests'][0]['created_by'] == 'super'
+    assert {'username': 'EUSER01', 'name': 'User A'} in found['users']
     assert (answer['username'], answer['app_version'], answer['origin']) == ('EUSER01', core.__version__, 'requested')
     ticket = client.post(f"/api/super-admin/feedback/{answer['id']}/ticket")
     assert ticket.status_code == 200 and ticket.json()['answers'][0]['ticket_id'] == ticket.json()['ticket']

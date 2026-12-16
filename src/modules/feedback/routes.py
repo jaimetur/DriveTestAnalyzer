@@ -83,7 +83,7 @@ def install(core: Any) -> None:
 
     # -- Super Admin → User Feedback --------------------------------------------------------------------------------------------
     def overview() -> dict[str, Any]:
-        names = core.person_names()
+        names = {username.casefold(): name for username, name in core.person_names().items()}
         users = asked_users()
         waiting = {name: item for name, item in feedback.waiting(core.repository).items() if name in users}
         ids = {int(row['id']) for row in users.values()}
@@ -94,7 +94,8 @@ def install(core: Any) -> None:
         return {'settings': feedback.settings(core.repository), 'measured': times, 'version': core.__version__, 'low_score': feedback.LOW_SCORE,
                 'areas': [{'key': key, 'title': title, 'hint': hint} for key, (title, hint) in feedback.AREAS.items()],
                 'answers': [{**item, 'name': names.get(item['username'].casefold(), item['username'])} for item in feedback.answers(core.repository)],
-                'requests': feedback.requests(core.repository), 'waiting': len(waiting), 'later': sum(1 for item in waiting.values() if item['later']),
+                'requests': [{**item, 'created_by': names.get(item['created_by'].casefold(), item['created_by'])}
+                             for item in feedback.requests(core.repository)], 'waiting': len(waiting), 'later': sum(1 for item in waiting.values() if item['later']),
                 'users': sorted(({'username': str(row['username']), 'name': names.get(str(row['username']).casefold(), str(row['username']))} for row in users.values()),
                                 key=lambda item: item['name'].casefold()), 'groups': groups,
                 'experienced': len(feedback.experienced(core.repository) & set(users))}
