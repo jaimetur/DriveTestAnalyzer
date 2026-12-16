@@ -128,7 +128,7 @@ def test_a_tool_has_the_logo_uploaded_in_the_catalog_or_with_its_client_and_with
     refused = client.post('/api/admin/tool-access/catalog/etna/logo', files={'logo': ('logo.txt', b'hello', 'text/plain')})
     assert refused.status_code == 400 and 'PNG, JPEG' in refused.json()['detail']
     missing = client.post('/admin/integration/clients', data={'tool': 'etna'}, follow_redirects=False)
-    assert missing.status_code == 303 and 'Client+ID' in missing.headers['location']
+    assert missing.status_code == 303 and 'Connection+ID' in missing.headers['location']
     # Only the tool and its logo: the logo of the tool is saved, no client registered.
     only_logo = client.post('/admin/integration/clients', data={'tool': 'atas'}, files={'logo': ('atas.png', PNG_LOGO, 'image/png')},
                             follow_redirects=False)

@@ -10,7 +10,7 @@ def test_the_tools_section_is_in_the_integration_api_panel(client):
     _login_super(client)
     page = client.get('/super-admin').text
     panel = page.split('id="integration-api"', 1)[1].split('</details>', 1)[0]
-    assert 'data-tool-catalog' in panel and '<h3>Tools</h3>' in panel
+    assert 'data-tool-catalog' in panel and '<h3>Active Test Tools</h3>' in panel
     assert 'data-tool-catalog-rows' in panel and '<th>Launch Address</th>' in panel and '<th>Approvers</th>' in panel
     assert 'Check the access to the tools' in panel and 'data-tool-access-enforced' in panel
     assert 'href="/super-admin#users"' in panel and 'href="/tools"' in panel

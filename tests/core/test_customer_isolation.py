@@ -199,7 +199,7 @@ def test_what_was_of_the_former_customers_is_of_their_workspaces(client):
 def test_a_super_admin_says_whose_each_tool_is(client, two):
     login(client)
     page = client.get('/super-admin').text
-    assert 'Each workspace is a customer' in page and 'Customer Servers' in page
+    assert 'Each workspace is a customer' in page and 'Tool Connections' in page
     assert 'Choose the customer' in client.post('/admin/integration/clients', data={'tool': 'atas', 'client_id': 'atas-c'}).text
     assert 'atas-a' in client.post('/admin/integration/clients', data={'tool': 'atas', 'client_id': 'atas-a', 'customer_id': two.a.id}).text
     client.post('/admin/integration/clients/etna-b', data={'action': 'customer', 'customer_id': two.a.id, 'launch_url': 'https://etna-b.example.com/'})

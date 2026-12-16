@@ -1,11 +1,11 @@
-{# Integration API, in Super Admin: super-admins register the clients of the active testing tools (ticket #244). #}
+{# Integration API, in Super Admin: super-admins connect the tools of the Ericsson Active Test Suite (ticket #244). #}
   <details class="panel collapsible-panel configuration-panel admin-service-panel" open data-panel-state-key="admin:integration-api" id="integration-api" data-integration-api>
     <summary class="collapsible-summary">
         <div>
-          <p class="eyebrow">Active Testing Tools</p>
+          <p class="eyebrow">Ericsson Active Test Suite</p>
           <h2>Integration API</h2>
         </div>
-        <span class="pill">{{ integration.clients | selectattr('active') | list | length }} active client{{ '' if (integration.clients | selectattr('active') | list | length) == 1 else 's' }}</span>
+        <span class="pill">{{ integration.clients | selectattr('active') | list | length }} connected tool{{ '' if (integration.clients | selectattr('active') | list | length) == 1 else 's' }}</span>
       <span class="collapse-chip">Collapse</span>
     </summary>
     {% if integration.notice %}<p class="notice success-notice">{{ integration.notice }}</p>{% endif %}{% if integration.error %}<p class="alert" role="alert">{{ integration.error }}</p>{% endif %}
@@ -22,18 +22,18 @@
       <a class="api-reference-link secondary" href="/api/v1/integration/openapi.json" target="_blank" rel="noopener">openapi.json</a>
     </div>
     <ul class="table-help configuration-help-list">
-      <li><strong>Tools:</strong> how each tool shows in My tools: its logo, the address it opens at, its roles and who approves its requests. Set them in <a href="#integration-tools">Tools</a> below, with no client.</li>
-      <li><strong>Clients:</strong> only for a tool that connects to DT Analyzer, to sign its users in with their DT Analyzer account or to receive cases. Register one with the values its owners give you; until then, nothing is needed here.</li>
+      <li><strong><a href="#integration-tools">Active Test Tools</a>:</strong> how each tool shows in My tools: its logo, the address it opens at, its roles and who approves its requests.</li>
+      <li><strong><a href="#integration-clients">Tool Connections</a>:</strong> the tool of each customer connected to DT Analyzer (for example the ETNA of one customer), to sign its users in or to receive cases.</li>
       <li><strong>Contract:</strong> the buttons above open the interactive reference of every call (try them with <strong>Authorize</strong>) and the contract to hand to the owners of the tools; see <a href="/documents/view/help/integration-api.md">Integration API</a> in the Help.</li>
     </ul>
     {# Tools (ticket #247): the catalog of the tools DT Analyzer signs users in to, and the switch of the access. The rows
        come from /api/admin/tool-access (script below). #}
     <section class="configuration-card tool-catalog" id="integration-tools" data-tool-catalog>
-      <div class="configuration-card-head"><p class="eyebrow">Access Per Tool</p><h3>Tools</h3></div>
+      <div class="configuration-card-head"><p class="eyebrow">Access Per Tool</p><h3>Active Test Tools</h3></div>
       <p class="interface-settings-help tool-catalog-note">The tools of each user are given in <a href="/super-admin#users">Users &amp; Access</a>; the requests for a tool are decided in <a href="/tools">My tools</a> by its approvers (and the super-admins).</p>
       <label class="interface-setting-toggle tool-access-switch">
         <span class="interface-setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span>
-        <span class="interface-setting-text"><strong>Check the access to the tools</strong><small>Off: every active user enters every tool of the customers whose workspaces they can open, whatever was given to them. Never those of another customer.</small></span>
+        <span class="interface-setting-text"><strong>Check the access to the tools</strong><small>Off: every active user enters every tool of the workspaces they can open, whatever was given to them. Never those of another customer.</small></span>
         <span class="toggle-switch"><input type="checkbox" checked disabled data-no-persist data-tool-access-enforced aria-label="Check the access to the tools"><span class="toggle-slider"></span></span>
       </label>
       <p class="alert" role="alert" hidden data-tool-catalog-message></p>
@@ -43,40 +43,23 @@
           <tbody data-tool-catalog-rows><tr><td colspan="7" class="table-help">Reading the tools…</td></tr></tbody>
         </table>
       </div>
-      <p class="table-help"><strong>Launch Address:</strong> the page users open from <strong>My tools</strong> (the home page of the tool, for example <code>https://etna.example.com/</code>); the tool then sends them to DT Analyzer to sign in and gets them back at a <strong>Sign-in Address</strong> of its client (above): two different addresses, both given by the owners of the tool. Empty: My tools does not open it (DT Analyzer opens its own pages). <strong>Roles:</strong> separated by commas. <strong>Approvers:</strong> chosen from the users, by name; none, the super-admins decide its requests.</p>
+      <p class="table-help"><strong>Launch Address:</strong> the page users open from <strong>My tools</strong> (the home page of the tool, for example <code>https://etna.example.com/</code>); the tool then sends them to DT Analyzer to sign in and gets them back at a <strong>Sign-in Address</strong> of its connection (below): two different addresses, both given by the owners of the tool. Empty: My tools does not open it (DT Analyzer opens its own pages). <strong>Roles:</strong> separated by commas. <strong>Approvers:</strong> chosen from the users, by name; none, the super-admins decide its requests.</p>
       {# The users the approvers are chosen from, by first and last name, as every list of users shows them. #}
       <script type="application/json" data-tool-catalog-users>{{ user_choices() | tojson }}</script>
     </section>
-    {# Customers (tickets #244 and #271): each workspace is one; nothing of one is ever seen from another. #}
-    <section class="configuration-card integration-clients" id="integration-customers">
-      <div class="configuration-card-head"><p class="eyebrow">Isolation</p><h3>Customers</h3></div>
-      <ul class="table-help configuration-help-list">
-        <li><strong>Each workspace is a customer:</strong> a tool reads only the workspace of its customer, and a user enters the tools of the workspaces they can open.</li>
-        <li><strong>Server:</strong> the address of the server of a customer is given in <a href="#nodes"><strong>Customer Servers</strong></a>. Those on this server need none.</li>
-      </ul>
-      <div class="table-scroll"><table class="users-table customers-table integration-cards">
-        <thead><tr><th>Customer (Workspace)</th><th>Server</th><th>Server Address</th><th>Tools</th></tr></thead>
-        <tbody>{% for item in integration.customers %}
-          <tr><td data-label="Customer (Workspace)"><strong>{{ item.name }}</strong></td>
-            <td data-label="Server">{{ item.node or 'This server' }}</td>
-            <td data-label="Server Address"><code>{{ item.url or integration.portal_url }}</code></td>
-            <td data-label="Tools">{% for tool in item.clients %}<code>{{ tool.client_id }}</code>{% if not tool.active %} (inactive){% endif %}{{ ', ' if not loop.last }}{% else %}—{% endfor %}</td></tr>
-          {% else %}<tr><td colspan="4" class="table-help">No workspace yet.</td></tr>{% endfor %}
-        </tbody></table></div>
-    </section>
     <section class="configuration-card integration-clients" id="integration-clients">
-      <div class="configuration-card-head"><p class="eyebrow">Connections</p><h3>Clients</h3></div>
-      <p class="interface-settings-help">A client connects a tool to DT Analyzer: to sign its users in with their DT Analyzer account, or to give it cases. Register one only with the values the owners of the tool give you.</p>
+      <div class="configuration-card-head"><p class="eyebrow">Ericsson Active Test Suite</p><h3>Tool Connections</h3></div>
+      <p class="interface-settings-help">Each connection is a tool of one customer, for example its ETNA: DT Analyzer signs its users in and gives it cases of that customer only. Connect one with the values the owners of the tool give you.</p>
     {% if integration.clients %}
     <div class="table-scroll">
       <table class="users-table integration-clients-table integration-cards">
-        <thead><tr><th>Client ID</th><th>Tool</th><th>Customer &amp; Launch Address</th><th>Webhook</th><th>Status</th><th>Created</th><th></th></tr></thead>
+        <thead><tr><th>Connection</th><th>Tool</th><th>Customer &amp; Launch Address</th><th>Webhook</th><th>Status</th><th>Created</th><th></th></tr></thead>
         <tbody>
         {% for client in integration.clients %}
           <tr>
             <td><span class="integration-client-id">{% if integration.tool_logos.get(client.tool) %}<img class="tool-logo" src="{{ integration.tool_logos.get(client.tool) }}" alt="Logo of {{ integration.tool_labels.get(client.tool, client.tool) }}">{% endif %}<span><code>{{ client.client_id }}</code><br><span class="table-help">{{ client.name }}</span></span></span></td>
             <td data-label="Tool">{{ integration.tool_labels.get(client.tool, client.tool) }}</td>
-            <td data-label="Customer &amp; Launch Address">{% if client.tool == 'dt-analyzer' %}<span class="table-help">The DT Analyzer of a customer (Customer Servers)</span>{% else %}
+            <td data-label="Customer &amp; Launch Address">{% if client.tool == 'dt-analyzer' %}<span class="table-help">The DT Analyzer of a customer</span>{% else %}
               <form method="post" action="/admin/integration/clients/{{ client.client_id }}" class="customer-form">
                 <select name="customer_id" aria-label="Customer of {{ client.client_id }}">
                   <option value="">No customer: sees nothing</option>
@@ -103,10 +86,10 @@
         </tbody>
       </table>
     </div>
-    {% else %}<p class="table-help">No client registered yet.</p>
+    {% else %}<p class="table-help">No tool connected yet.</p>
     {% endif %}
     <details class="integration-register"{% if integration.error %} open{% endif %}>
-      <summary>Register A Client</summary>
+      <summary>Connect A Tool</summary>
     {# Two groups across the whole panel: the tool, then the addresses its owners give (ticket #247). #}
     <form method="post" action="/admin/integration/clients" enctype="multipart/form-data" class="configuration-form integration-register-form" autocomplete="off">
       <section class="configuration-card configuration-field-wide integration-register-card" data-configuration-card>
@@ -129,9 +112,9 @@
               <input type="url" name="launch_url" placeholder="https://etna-a.example.com/" spellcheck="false">
               <span class="table-help">Optional. The page its users open from <strong>My tools</strong>, for this customer.</span>
             </label>
-            <label>Client ID
+            <label>Connection ID
               <input type="text" name="client_id" pattern="[a-z0-9][a-z0-9-]{2,39}" placeholder="genbox-prod" spellcheck="false">
-              <span class="table-help">Required to register; given by the owners of the tool.</span>
+              <span class="table-help">Required to connect; the owners of the tool give it (they call it Client ID).</span>
             </label>
             <label>Name
               <input type="text" name="name" placeholder="GenBox production">
@@ -144,7 +127,7 @@
                 <span class="file-picker-text" data-file-picker-text>No logo chosen</span>
                 <input type="file" name="logo" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" data-file-picker-input data-integration-logo-input>
               </span>
-              <span class="table-help">Optional: PNG, JPEG, GIF, WebP or SVG, up to 512 KB. Also in <strong>Tools</strong> above, with no client. Without one: its initials.</span>
+              <span class="table-help">Optional: PNG, JPEG, GIF, WebP or SVG, up to 512 KB. Also in <strong>Active Test Tools</strong> above, without connecting it. Without one: its initials.</span>
             </label>
           </div>
         </div>
@@ -154,7 +137,7 @@
           <div class="integration-register-grid integration-register-addresses">
             <label>Sign-in Addresses
               <textarea name="redirect_uris" rows="2" placeholder="https://tool.example.com/oauth/callback" spellcheck="false"></textarea>
-              <span class="table-help">Needed for its users to sign in with DT Analyzer; one per line. Where the tool receives them once signed in, not the page they open (its <strong>Launch Address</strong>, in <strong>Tools</strong>).</span>
+              <span class="table-help">Needed for its users to sign in with DT Analyzer; one per line. Where the tool receives them once signed in, not the page they open (its <strong>Launch Address</strong>).</span>
             </label>
             <label>Webhook Address
               <input type="url" name="webhook_address" placeholder="https://tool.example.com/dta/webhook" spellcheck="false">
@@ -172,7 +155,7 @@
         </div>
       </section>
       <div class="form-actions configuration-field-wide admin-service-actions">
-        <button type="submit">Register Client</button>
+        <button type="submit">Connect Tool</button>
       </div>
     </form>
     </details>
@@ -185,15 +168,16 @@
 .customer-form { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; margin: 0; }
 .customer-form input[type=text], .customer-form input[type=url], .customer-form select { width: auto; min-width: 10rem; flex: 1 1 10rem; }
 .customer-form button { flex: none; }
-[data-integration-api] .configuration-card, [data-integration-api] .table-scroll { min-width: 0; max-width: 100%; }
+[data-integration-api] .configuration-card, :is([data-integration-api], [data-nodes-panel]) .table-scroll { box-sizing: border-box; min-width: 0; max-width: 100%; }
 .table-scroll { overflow-x: auto; }
-/* On a phone each customer, workspace and client is a card, its values one under the other. */
+/* On a phone each customer and connection is a card, its values one under the other. */
 @media (max-width: 640px) {
-  [data-integration-api] .integration-cards, .integration-cards tbody { display: block; width: 100%; min-width: 0; }
+  :is([data-integration-api], [data-nodes-panel]) .integration-cards, .integration-cards tbody { display: block; width: 100%; min-width: 0; }
   .integration-cards thead { display: none; }
   .integration-cards tbody tr { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; margin-bottom: .6rem; padding: .75rem; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
-  [data-integration-api] .integration-cards.users-table tbody td { display: block; min-width: 0; padding: 0 !important; border: 0 !important; overflow-wrap: anywhere; }
+  :is([data-integration-api], [data-nodes-panel]) .integration-cards.users-table tbody td { display: block; min-width: 0; padding: 0 !important; border: 0 !important; overflow-wrap: anywhere; }
   .integration-cards tbody td[data-label]::before { content: attr(data-label); display: block; margin-bottom: .1rem; color: #7b8994; font-size: .62rem; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; }
+  .integration-cards tbody td .pill { display: inline-block; width: auto; margin-top: .15rem; }
   .customer-form :is(input, select), .customer-form .native-select-menu { min-width: 0; flex-basis: 100%; }
 }
 .integration-register { margin-top: .9rem; }

@@ -106,7 +106,8 @@
   const showMoves = (answer) => {
     const online = answer.nodes.filter((node) => node.status === 'online');
     const names = Object.fromEntries([['portal', 'This server'], ...answer.nodes.map((node) => [node.node_id, node.name])]);
-    find('moves').hidden = !online.length && !answer.moves.length;
+    // (With every workspace on this server there is nowhere to move one.)
+    find('moves').hidden = !online.length;
     options(find('move-workspace'), [...answer.here.map((item) => [item.uid, `${item.name} · This server`]),
       ...online.flatMap((node) => node.workspaces.map((item) => [item.uid, `${item.name} · ${node.name}`]))]);
     options(find('move-target'), [['portal', 'This server'], ...online.map((node) => [node.node_id, node.name])]);
@@ -141,7 +142,6 @@
     }
     const online = answer.nodes.filter((node) => node.status === 'online').length;
     find('pill').textContent = answer.nodes.length ? `${online} of ${answer.nodes.length} online` : 'Only this server';
-    find('empty').hidden = answer.nodes.length > 0;
     find('list').replaceChildren(...answer.nodes.map(card));
     showMoves(answer);
   }

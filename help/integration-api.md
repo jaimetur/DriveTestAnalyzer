@@ -13,7 +13,7 @@ DT Analyzer is the common platform of the active testing tools: it signs them in
 - **Reference:** `/api/v1/integration/docs` (try the calls with **Authorize**) and `/api/v1/integration/redoc`. Every call, field, error and webhook is there, with examples.
 - **Version:** v1 only ever gains fields. A change that breaks a tool would be a v2.
 - **Guides per tool:** one for each tool, for its product owner: see [Integration guides per tool](#integration-guides-per-tool).
-- **Workspaces on the server of their customer:** each [server](super-admin.md#customer-servers) runs this API for its own workspaces. `GET /catalog` of the portal names them with their server (`api_url`): call it there with the same token. Sign-in is always of the portal.
+- **Workspaces on the server of their customer:** each [server](super-admin.md#servers-of-the-customers) runs this API for its own workspaces. `GET /catalog` of the portal names them with their server (`api_url`): call it there with the same token. Sign-in is always of the portal.
 - **Customers:** a tool sees only what is of its own customer (see [Customers](super-admin.md#customers)).
 
 ## Integration guides per tool

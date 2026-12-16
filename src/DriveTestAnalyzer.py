@@ -29862,7 +29862,8 @@ def integration_admin_context(request: Request) -> dict[str, Any]:
     from src.modules.integration import customers as integration_customers, store as integration_store
     core_module = sys.modules[__name__]
     found_customers = integration_customers.list_customers(core_module)
-    clients = integration_store.list_clients(repository)
+    # (The servers of the customers are clients of the portal too: they show in Customers, not among the tools.)
+    clients = [client for client in integration_store.list_clients(repository) if client['tool'] != tool_access.DT_ANALYZER]
     for client in clients:
         client['created_at'] = format_local_timestamp(client['created_at'])
     return {'clients': clients, 'tool_labels': INTEGRATION_TOOL_LABELS,
@@ -29920,21 +29921,21 @@ async def register_integration_client(
     try:
         kept_logo = await _integration_logo(logo)
         if tool not in INTEGRATION_TOOL_LABELS:
-            raise ValueError('Choose the tool of the client.')
+            raise ValueError('Choose the tool.')
         if not client_id and kept_logo:
             # Only a tool and its logo: the logo of the tool is saved, and no client registered.
             if tool_access.set_logo(repository, tool, kept_logo, user.username):
                 repository.try_add_log(user.username, 'tool_logo_changed', json.dumps(
                     {'tool': tool, 'logo': kept_logo.split(';', 1)[0][5:], 'kilobytes': round(len(kept_logo) * 3 / 4 / 1024, 1)}))
-            return _integration_redirect(notice=f'Logo of {INTEGRATION_TOOL_LABELS[tool]} saved. No client was registered: '
-                                                'fill in the Client ID when the owners of the tool give it.')
+            return _integration_redirect(notice=f'Logo of {INTEGRATION_TOOL_LABELS[tool]} saved. No tool was connected: '
+                                                'fill in the Connection ID when the owners of the tool give it.')
         if not client_id:
-            raise ValueError('Fill in the Client ID the owners of the tool give (3 to 40 lowercase letters, digits or hyphens), '
+            raise ValueError('Fill in the Connection ID the owners of the tool give (3 to 40 lowercase letters, digits or hyphens), '
                              'or choose only a logo to save the logo of the tool.')
         if not re.fullmatch(r'[a-z0-9][a-z0-9-]{2,39}', client_id):
-            raise ValueError('The Client ID has 3 to 40 lowercase letters, digits or hyphens.')
+            raise ValueError('The Connection ID has 3 to 40 lowercase letters, digits or hyphens.')
         if any(client['client_id'] == client_id for client in integration_store.list_clients(repository)):
-            raise ValueError(f'The client {client_id} already exists.')
+            raise ValueError(f'The connection {client_id} already exists.')
         customer_name = integration_customers.names(sys.modules[__name__]).get(customer_id)
         if not customer_name:
             raise ValueError('Choose the customer whose tool it is: it reads the data of that workspace only.')
@@ -29981,7 +29982,7 @@ def change_integration_client(request: Request, client_id: str, action: str = Fo
             integration_store.update_client(repository, client_id, customer_id=customer_id, launch_url=_integration_webhook(launch_url))
             repository.try_add_log(user.username, 'integration_client_customer', json.dumps(
                 {'client': client_id, 'customer': [customer_names.get(item, item) for item in (before['customer_id'], customer_id)], 'launch_address': launch_url}))
-            return _integration_redirect(notice=f'Client {client_id} saved.')
+            return _integration_redirect(notice=f'Connection {client_id} saved.')
         if action == 'rotate':
             secret = integration_store.update_client(repository, client_id, rotate_secret=True)
         elif action in {'activate', 'deactivate'}:
@@ -29996,7 +29997,7 @@ def change_integration_client(request: Request, client_id: str, action: str = Fo
         request.state.integration_new_secret = {'client_id': client_id, 'secret': secret,
                                                 'webhook_secret': integration_store.webhook_secret(repository, application_config_dir, client_id)}
         return render_admin_template(request, user, admin_page='super-admin')
-    return _integration_redirect(notice=f"Client {client_id} {'activated' if action == 'activate' else 'deactivated'}.")
+    return _integration_redirect(notice=f"Connection {client_id} {'activated' if action == 'activate' else 'deactivated'}.")
 
 
 @app.post('/admin/email-delivery')

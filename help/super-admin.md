@@ -1,6 +1,6 @@
 # Super Admin
 
-Super Admin, for the `super-admin` role only, centralises the users and their access, the tabs and labels of the modules, the clients of the active testing tools (Integration API) and the databases of the application. Portable packages and datasets are in [Administrator Config](administrator-config.md), the **Admin** tab, which admins open too.
+Super Admin, for the `super-admin` role only, centralises the users and their access, the tabs and labels of the modules, the connections of the active test tools (Integration API) and the databases of the application. Portable packages and datasets are in [Administrator Config](administrator-config.md), the **Admin** tab, which admins open too.
 
 ## Presentation & Guide
 
@@ -24,8 +24,8 @@ guide:super-admin.md
 | Rename the modules or change the look of the tool | [Interface Settings](#interface-settings) |
 | Choose the figures of the Help presentations | [Presentations](#presentations) |
 | Set up the AI comment writers | [AI Comment Writers](#ai-comment-writers) |
-| Register the clients of the active testing tools | [Integration API](#integration-api) |
-| Give a customer its own server, or move a workspace | [Customer Servers](#customer-servers) |
+| Connect the active test tools of a customer | [Integration API](#integration-api) |
+| Give a customer its own server, or move a workspace | [Customers](#customers) |
 | Watch the alarms and the figures of the server | [Alarms](#alarms) |
 | Protect, back up or browse the databases | [Database Management](#database-management) |
 | <span class="guide-sub">↳ Protect and schedule the backups</span> | <span class="guide-sub">↳ [Backup Protection](#backup-protection)</span> |
@@ -155,8 +155,8 @@ DT Analyzer signs its users in to every Ericsson tool (see [Users signing in to 
   - The tokens of a tool carry only the tools of the user and its role in each (`tools`, `tool_roles`, `tool_role`).
 - **When it starts:** every existing user keeps DT Analyzer, and every account created later gets it too; the other tools start with nobody.
 - **The catalog** (**Integration API → Tools**, super-admins): each tool's title, description, colour, its **Launch Address**, its roles and its **approvers**, chosen from a list of the users by first and last name, who decide the requests for it besides the super-admins.
-  - **Launch Address:** the page users open from **My tools** (the home page of the tool). The tool then sends them to DT Analyzer to sign in and gets them back at a **Sign-in Address** of its client: two different addresses, both given by the owners of the tool.
-- **Logos:** each tool can have a logo (PNG, JPEG, GIF, WebP or SVG, at most 512 KB), uploaded with **Upload Logo** in its row of the catalog (sent as soon as the image is chosen, no client needed; **Change Logo** and **Remove Logo** once it has one) or with the registration of a client: a registration with only a tool and its logo saves the logo and registers no client. **My tools**, the sign-in page of the tool, the page of a tool the user lacks and Super Admin show it; without one, its initials in its colour. It travels with the catalog in the Users & Access exports, transfers, backups and restores; App Events records each change (`tool_logo_changed`).
+  - **Launch Address:** the page users open from **My tools** (the home page of the tool). The tool then sends them to DT Analyzer to sign in and gets them back at a **Sign-in Address** of its connection: two different addresses, both given by the owners of the tool.
+- **Logos:** each tool can have a logo (PNG, JPEG, GIF, WebP or SVG, at most 512 KB), uploaded with **Upload Logo** in its row of the catalog (sent as soon as the image is chosen, no connection needed; **Change Logo** and **Remove Logo** once it has one) or with the registration of a client: a registration with only a tool and its logo saves the logo and registers no client. **My tools**, the sign-in page of the tool, the page of a tool the user lacks and Super Admin show it; without one, its initials in its colour. It travels with the catalog in the Users & Access exports, transfers, backups and restores; App Events records each change (`tool_logo_changed`).
 - **Check the access to the tools** (same section): off, every active user enters every tool of the customers whose workspaces they can open; never those of another customer (see [Customers](#customers)).
 - **Requests:** a user asks for a tool from **My tools**, from the page of a tool it lacks or from [Access Requests](#access-requests); its approvers grant (choosing the role) or refuse it in **My tools → Requests to decide**, and the user is emailed (with Email Delivery and **Access requests** checked). A user can withdraw its own request still waiting.
 - **Transfers:** the catalog and the tools of every user travel with Users & Access (exports, transfers, backups and restores).
@@ -221,7 +221,7 @@ The keys are written to `ai-credentials.json` in the configuration folder, reada
 
 ## Customers
 
-**Each workspace is a customer**, and nothing of one (users, tools or data) is ever seen from another. There is nothing to set up: a new workspace is a new customer, with its name. **Integration API → Customers** lists them with their server, its address and their tools.
+**Each workspace is a customer**, and nothing of one (users, tools or data) is ever seen from another. There is nothing to set up: a new workspace is a new customer, with its name. The **Customers** panel lists them with their server, its address and their connected tools.
 
 | Who | Sees |
 | --- | --- |
@@ -230,36 +230,12 @@ The keys are written to `ai-credentials.json` in the configuration folder, reada
 | A tool without customer | Nothing, and nobody enters it: shut, never open |
 
 - **Example:** a user with DT Analyzer, ETNA and the workspace of Customer A enters that workspace and the ETNA of Customer A. The ETNA of Customer B refuses them, and a page says why. With the workspaces of both, they enter both.
-- **Server of a customer:** its address is given in [Customer Servers](#customer-servers). Customers without a server of their own are on the portal.
+- **Server of a customer:** customers are on the portal, or on a server of their own added in this same section (see [Servers of the customers](#servers-of-the-customers)).
 - **Renaming a workspace** renames its customer. Its tools, hand-offs and accesses stay the same.
 - **Changes count at once:** a workspace taken away from a user stops the tokens already given.
 - **Super-admins** manage the platform and reach every customer.
 
-## Integration API
-
-The **Integration API** panel, for super-admins only, has two parts:
-
-- **Tools**, first: how each tool shows in **My tools** (its logo, the address it opens at, its roles and approvers) and the switch of the access; see [Access per tool](#access-per-tool). Nothing there needs a client.
-- **Clients**, below: the clients of the active testing tools (GenBox, ETNA, ATAS, SPECTRE, AURA), needed only for a tool that connects to DT Analyzer, to sign its users in or to receive cases. Each client signs in to the [Integration API](integration-api.md) and sees only the hand-offs of its own tool. **Register A Client** opens folded under the list.
-
-- **Register A Client**, folded until opened, across the whole panel in two groups. **The tool** (Tool, Customer, Client ID, Name and Logo, side by side on wide windows) and **Addresses given by the owners of the tool**, who build them when they connect it to DT Analyzer (only the Sign-in Addresses are needed for its users to sign in):
-  - **Tool:** which tool the client is for.
-  - **Client ID:** 3 to 40 lowercase letters, digits or hyphens, for example `genbox-prod`.
-  - **Name:** optional.
-  - **Customer:** whose tool it is, required: the workspace it reads, and no other (see [Customers](#customers)).
-  - **Launch Address:** optional: the page its users open from **My tools**. A user with the tool of several customers sees one card for each.
-  - **Logo:** optional: the logo of its tool (see [Access per tool](#access-per-tool)), chosen with **Choose Logo** and shown beside it before it is sent; it can also be uploaded or changed in **Tools** without registering a client.
-  - **Sign-in Addresses:** one per line, the address of the tool that receives the users once DT Analyzer has signed them in with their account (and after signing them out); not the page the users open, which is the **Launch Address** of the tool. See [Users signing in to the tools](integration-api.md#users-signing-in-to-the-tools).
-  - **Webhook Address:** optional, `https://` (or `http://` inside the network): where DT Analyzer tells the tool at once of a new or changed case; empty, the tool asks for its cases from time to time. See [Webhooks](integration-api.md#catalog-and-events).
-  - **Case Address:** optional, with `{handoff_id}`: the page of the tool that shows one case, opened by **Open in <tool>**.
-  - **Sign-out Notification Address:** optional: where the tool is told that a user signed out of DT Analyzer, was deactivated or deleted, or lost the tool, to close that user's session at once (else it ends within the hour).
-- **Secrets:** shown once, after **Register Client** or **New Secret**, each with **Copy**: the client secret (DT Analyzer keeps only its hash; a new one stops the old one at once) and the webhook secret, which checks the signature of its webhooks. Enter them in the configuration of the tool.
-- **Deactivate** / **Activate:** a deactivated client and its tokens stop at once.
-- **Contract:** buttons at the top of the panel open the **Interactive API Reference (Swagger UI)**, where every call can be tried with **Authorize**, the **API Reference (ReDoc)** and `openapi.json`, to hand to the owners of the tools. What each tool exposes is in [Integration with Ericsson Active Test Suite](integration-api.md#what-each-tool-exposes).
-
-App Events records every client registered, deactivated, activated or given a new secret (`integration_client_registered`, `integration_client_deactivate`, `integration_client_activate`, `integration_client_rotate`), never with the secret.
-
-## Customer Servers
+### Servers of the customers
 
 The workspaces can be on several servers. This one is then the **DT Analyzer Portal Server** (the portal): it keeps every account, who opens what and the sign-in of every tool. Each other server is a **node**: it holds the workspace of its customer, with their data, pages and calculations, which never pass through the portal. With one server nothing changes: the panel says *Only this server*.
 
@@ -284,6 +260,30 @@ Each node shows whether it is online (it calls the portal every 15 seconds; afte
 - **After:** the same users open it. The passwords of its connections (RadioLogs RCA, Smart Orchestrator) are given again there, as each server encrypts its own.
 - **The copy left** on the first server is closed, and shows under **Copies left here** (on that server) until a super-admin deletes it.
 - **Between two nodes** the package goes through the portal.
+
+## Integration API
+
+The **Integration API** panel, for super-admins only, has two parts:
+
+- **Active Test Tools**, first: how each tool shows in **My tools** (its logo, the address it opens at, its roles and approvers) and the switch of the access; see [Access per tool](#access-per-tool). Nothing there needs a connection.
+- **Tool Connections**, below: each tool of a customer (its GenBox, ETNA, ATAS, SPECTRE or AURA) connected to DT Analyzer, to sign its users in or to receive cases. It signs in to the [Integration API](integration-api.md) and sees only the hand-offs of its own tool and customer. **Connect A Tool** opens folded under the list.
+
+- **Connect A Tool**, folded until opened, across the whole panel in two groups. **The tool** (Tool, Customer, Connection ID, Name and Logo, side by side on wide windows) and **Addresses given by the owners of the tool**, who build them when they connect it to DT Analyzer (only the Sign-in Addresses are needed for its users to sign in):
+  - **Tool:** which tool it is.
+  - **Connection ID:** the *Client ID* of the tool, as its owners call it: 3 to 40 lowercase letters, digits or hyphens, for example `genbox-prod`.
+  - **Name:** optional.
+  - **Customer:** whose tool it is, required: the workspace it reads, and no other (see [Customers](#customers)).
+  - **Launch Address:** optional: the page its users open from **My tools**. A user with the tool of several customers sees one card for each.
+  - **Logo:** optional: the logo of its tool (see [Access per tool](#access-per-tool)), chosen with **Choose Logo** and shown beside it before it is sent; it can also be uploaded or changed in **Active Test Tools** without connecting it.
+  - **Sign-in Addresses:** one per line, the address of the tool that receives the users once DT Analyzer has signed them in with their account (and after signing them out); not the page the users open, which is the **Launch Address** of the tool. See [Users signing in to the tools](integration-api.md#users-signing-in-to-the-tools).
+  - **Webhook Address:** optional, `https://` (or `http://` inside the network): where DT Analyzer tells the tool at once of a new or changed case; empty, the tool asks for its cases from time to time. See [Webhooks](integration-api.md#catalog-and-events).
+  - **Case Address:** optional, with `{handoff_id}`: the page of the tool that shows one case, opened by **Open in <tool>**.
+  - **Sign-out Notification Address:** optional: where the tool is told that a user signed out of DT Analyzer, was deactivated or deleted, or lost the tool, to close that user's session at once (else it ends within the hour).
+- **Secrets:** shown once, after **Connect Tool** or **New Secret**, each with **Copy**: the client secret (DT Analyzer keeps only its hash; a new one stops the old one at once) and the webhook secret, which checks the signature of its webhooks. Enter them in the configuration of the tool.
+- **Deactivate** / **Activate:** a deactivated connection and its tokens stop at once.
+- **Contract:** buttons at the top of the panel open the **Interactive API Reference (Swagger UI)**, where every call can be tried with **Authorize**, the **API Reference (ReDoc)** and `openapi.json`, to hand to the owners of the tools. What each tool exposes is in [Integration with Ericsson Active Test Suite](integration-api.md#what-each-tool-exposes).
+
+App Events records every tool connected, deactivated, activated or given a new secret (`integration_client_registered`, `integration_client_deactivate`, `integration_client_activate`, `integration_client_rotate`), never with the secret.
 
 ## Alarms
 

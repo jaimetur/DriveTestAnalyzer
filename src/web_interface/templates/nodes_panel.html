@@ -1,27 +1,39 @@
-{# Nodes, in Super Admin: the other servers of this portal, each with the workspaces of a project (src/modules/nodes, phase 7 of
+{# Customers, in Super Admin: each workspace with its server, and the servers of the customers that have their own (src/modules/nodes, phase 7 of
    ticket #244). On a node, how its contact with the portal goes. #}
   <details class="panel collapsible-panel configuration-panel admin-service-panel" open data-panel-state-key="admin:nodes" id="nodes" data-nodes-panel>
     <summary class="collapsible-summary">
         <div>
-          <p class="eyebrow">Server</p>
-          <h2>Customer Servers</h2>
+          <p class="eyebrow">Isolation &amp; Servers</p>
+          <h2>Customers</h2>
         </div>
         <span class="pill" data-nodes-pill>–</span>
       <span class="collapse-chip">Collapse</span>
     </summary>
+    <ul class="table-help configuration-help-list">
+      <li><strong>Each workspace is a customer</strong>, and nothing of one is ever seen from another: a tool reads only the workspace of its customer, and a user enters the tools of the workspaces they can open.</li>
+      <li><strong>Server:</strong> a customer is on this server, or on one of its own added below with its <strong>address</strong>. The accounts are always those of this portal (Users &amp; Access).</li>
+    </ul>
+    {% if integration is defined %}
+    <div class="table-scroll"><table class="users-table integration-cards">
+      <thead><tr><th>Customer (Workspace)</th><th>Server</th><th>Server Address</th><th>Connected Tools</th></tr></thead>
+      <tbody>{% for item in integration.customers %}
+        <tr><td data-label="Customer (Workspace)"><strong>{{ item.name }}</strong></td>
+          <td data-label="Server">{{ item.node or 'This server' }}</td>
+          <td data-label="Server Address"><code>{{ item.url or integration.portal_url }}</code></td>
+          <td data-label="Connected Tools">{% for tool in item.clients %}<code>{{ tool.client_id }}</code>{% if not tool.active %} (inactive){% endif %}{{ ', ' if not loop.last }}{% else %}None{% endfor %}</td></tr>
+        {% else %}<tr><td colspan="4" class="table-help">No workspace yet.</td></tr>{% endfor %}
+      </tbody></table></div>
+    {% endif %}
     <div data-nodes-portal hidden>
-      <ul class="table-help configuration-help-list">
-        <li><strong>One per customer:</strong> add here the server of a customer with its <strong>address</strong>. Its workspace, pages and calculations stay on it.</li>
-        <li><strong>Accounts:</strong> who opens what is always decided in this portal (Users &amp; Access).</li>
-        <li><strong>Customers without a server of their own</strong> are on this one, and need nothing here.</li>
-      </ul>
       <div class="nodes-list" data-nodes-list></div>
-      <p class="table-help" data-nodes-empty hidden>No other server: every customer is on this one.</p>
+      <details class="nodes-add">
+      <summary>Add The Server Of A Customer</summary>
       <form class="nodes-new" data-nodes-new>
         <label>Customer<input type="text" name="name" required maxlength="60" placeholder="Customer A"></label>
         <label>Server address<input type="url" name="url" required maxlength="200" placeholder="https://dta.customer-a.example.com" spellcheck="false"></label>
         <button type="submit">Add Server</button>
       </form>
+      </details>
       <div class="nodes-secret" data-nodes-secret hidden>
         <p><strong>Settings of <span data-nodes-secret-name></span></strong> · copy them into the <code>.env</code> of that server and start it. The secret is shown only now.</p>
         <pre data-nodes-secret-text></pre>
@@ -61,6 +73,11 @@
     .nodes-card header small { color: #5b6b76; }
     .nodes-card p { margin: 0; font-size: .86rem; color: #33454f; overflow-wrap: anywhere; }
     .nodes-card footer { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .25rem; }
+    .nodes-add { margin-top: .9rem; }
+    .nodes-add > summary { display: inline-flex; align-items: center; gap: .4rem; padding: .45rem .95rem; border: 1px solid var(--line); border-radius: 999px; font-weight: 700; cursor: pointer; list-style: none; }
+    .nodes-add > summary::-webkit-details-marker { display: none; }
+    .nodes-add > summary::before { content: '+'; font-weight: 800; }
+    .nodes-add[open] > summary::before { content: '−'; }
     .nodes-new { display: flex; flex-wrap: wrap; align-items: end; gap: .7rem; margin-top: .8rem; }
     .nodes-new label { flex: 1 1 14rem; }
     .nodes-secret { margin-top: .9rem; padding: .8rem .95rem; border: 1px solid #d9b65c; border-radius: 12px; background: #fffaf0; }
