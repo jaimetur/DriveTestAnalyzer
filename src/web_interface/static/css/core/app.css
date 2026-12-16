@@ -6833,7 +6833,10 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
   .status-panel:has(.status-panel-body.has-server) { width: min(820px, calc(100vw - 1rem)); }
   .status-panel-body.has-server { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
   .status-panel-server { grid-template-columns: minmax(0, 1fr); }
+  /* (Under the machine instead of beside it: a line between them.) */
+  .status-server-activity:has(> :not([hidden])) { padding-top: .85rem; border-top: 1px solid rgba(16, 49, 74, .12); }
 }
+.status-server-activity > .status-metric-cache { padding-top: .85rem; border-top: 1px solid rgba(16, 49, 74, .12); }
 /* Every line keeps to one line, on phones too: what does not fit ends in an ellipsis (its whole text in its title). */
 .status-panel-server h3 { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; min-width: 0; margin: 0; font-size: .92rem; font-weight: 800; white-space: nowrap; }
 .status-panel-server h3 span { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: #6b7880; font-size: .74rem; font-weight: 600; }

@@ -77,6 +77,7 @@ The dark application bar at the top, in a darker shade of the colour of the modu
 - **PDF:** made by LibreOffice on the server (without it, the dialog says so). The whole documentation takes a while the first time; each file is kept until the Help or the version changes, so the next exports are immediate.
 - **App Events:** each export is recorded as `help_exported` (content, chapter, format, size, whether it was kept and its time).
 - **Guides in the viewer:** the **Complete guide** card on Help Home opens the whole documentation page by page in the slide viewer, by module, and the card of the guide of each module, beside its presentation at the start of its chapter (**Presentation & Guide**, or **Guide** when it has none), opens that chapter by section; both with **PDF** and **Word** to download (`help_guide_opened`).
+- **Ready in advance:** when the Help changes (a new version, or modules renamed), the server prepares the PDF of the whole documentation and of each chapter in the background as it starts; a guide opened before its turn is made at once, which takes some seconds.
 
 A round button at the bottom left, in the colour of the current module, appears once a page is scrolled down and takes it back to the top.
 

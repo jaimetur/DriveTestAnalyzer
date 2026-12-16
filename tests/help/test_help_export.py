@@ -172,3 +172,20 @@ def test_the_main_sections_follow_on_the_same_page_well_apart():
     assert [paragraph.text for paragraph in sections] == ['1  First', '2  Second']
     assert not any(paragraph.paragraph_format.page_break_before for paragraph in sections)
     assert all(paragraph.paragraph_format.space_before == help_export.SECTION_SPACE for paragraph in sections)
+
+
+def test_the_guides_are_made_at_startup_only_when_they_changed(client, monkeypatch):
+    from src.modules.reporting import pptx_to_docx
+    monkeypatch.setattr('src.modules.core.idle_work.lower_thread_priority', lambda *_: True)
+    monkeypatch.setattr(core, 'HELP_NAVIGATION_DOCUMENTS', ('help.md', 'overview.md', 'reporting.md'))
+    made = []
+    monkeypatch.setattr(pptx_to_docx, 'document_pdf', lambda content, suffix, whole=False: made.append(1) or b'%PDF-1.4 guide')
+    # The whole documentation and its two chapters; with nothing changed, none again.
+    assert core.prepare_help_guides()['guides'] == 3 and len(made) == 3
+    assert core.prepare_help_guides()['guides'] == 0 and len(made) == 3
+    assert core.start_preparing_help_guides() is None
+    # Without LibreOffice it stops at the first one.
+    monkeypatch.setattr(core, '__version__', '99.0')
+    tried = []
+    monkeypatch.setattr(pptx_to_docx, 'document_pdf', lambda content, suffix, whole=False: tried.append(1) and None)
+    assert core.prepare_help_guides()['guides'] == 0 and len(tried) == 1

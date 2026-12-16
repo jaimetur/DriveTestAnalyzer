@@ -223,6 +223,7 @@ def _prepare_client_folders(root: Path, monkeypatch: pytest.MonkeyPatch, *, crea
     app_module.SESSIONS.clear()
     # The tests that need the presentations of the Help generate them (or a fake of them) themselves.
     monkeypatch.setattr(presentations, "GENERATE_AT_STARTUP", False)
+    monkeypatch.setattr(app_module, "HELP_GUIDES_AT_STARTUP", False)
     # Bundled Network Insights content is seeded explicitly by the tests that need it.
     return slides_templates_dir
 

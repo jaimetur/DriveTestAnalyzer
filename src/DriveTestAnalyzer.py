@@ -3988,6 +3988,8 @@ def _prepare_active_workspace(started_at: float) -> None:
     # The presentations of the Help, generated in the background when one is missing or they changed.
     from src.modules.help.presentations import generate_at_startup
     generate_at_startup(sys.modules[__name__])
+    # The guides of the Help (PDF), made now when they changed instead of when somebody opens them.
+    start_preparing_help_guides()
     # The demo videos of the landing page: those missing now, and at night those the tool changed since.
     from src.modules.help.demo_videos import keep_up_to_date
     keep_up_to_date(sys.modules[__name__])
@@ -18682,6 +18684,44 @@ def export_help_documentation(scope: str = 'guide', doc: str = '', format: str =
     file_name = f'{file_title}.{export_format}'
     return Response(content=data, media_type=HELP_EXPORT_FORMATS[export_format], headers={
         'Content-Disposition': f"attachment; filename*=UTF-8''{quote(file_name)}", 'Cache-Control': 'no-store'})
+
+
+# (Off in the tests.)
+HELP_GUIDES_AT_STARTUP = True
+
+
+def prepare_help_guides() -> dict[str, Any]:
+    """Make the PDF of the whole documentation and of every chapter that is missing (the chapters, the version or the names
+    of the modules changed), one after another, so nobody waits for them when opening the Help."""
+    from src.modules.core.idle_work import lower_thread_priority
+    from src.modules.help.help_export import NOT_IN_DOCUMENTATION
+
+    lower_thread_priority()
+    started, made = time_module.monotonic(), []
+    chapters = [doc for doc in HELP_NAVIGATION_DOCUMENTS if doc not in NOT_IN_DOCUMENTATION and (PROJECT_ROOT / 'help' / doc).is_file()]
+    for scope, doc in [('all', ''), *(('guide', doc) for doc in chapters)]:
+        try:
+            if not help_export_file(scope, doc, 'pdf', None)[1]:
+                made.append(doc or 'whole documentation')
+        except HTTPException as exc:
+            if exc.status_code == 503:
+                break  # (No LibreOffice on this server: recorded, and the rest would fail too.)
+        except Exception as exc:  # noqa: BLE001 - made when somebody opens it, as before
+            print(f'Unable to prepare the Help guide {doc or "of the whole documentation"}: {exc}', file=sys.stderr, flush=True)
+    result = {'guides': len(made), 'seconds': round(time_module.monotonic() - started, 1)}
+    if made:
+        repository.try_add_log('system', 'help_guides_prepared', json.dumps(result))
+    return result
+
+
+def start_preparing_help_guides() -> Thread | None:
+    """``prepare_help_guides`` in the background at startup, in the first web process only: they share the files."""
+    from src.modules.core import leadership
+    if not HELP_GUIDES_AT_STARTUP or os.environ.get('DTA_DEMO_INSTANCE') == '1' or not leadership.may_lead():
+        return None
+    thread = Thread(target=prepare_help_guides, name='help-guides', daemon=True)
+    thread.start()
+    return thread
 
 
 def help_guide_outline(pdf: Path, level: int = 1) -> dict[str, Any]:
