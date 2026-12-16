@@ -1071,7 +1071,7 @@ async function solutionArchitecture(pres, sectionTitle = 'Platform') {
   pxBox(slide, pres, 620, 236, 820, 580, { fill: 'F4F9FE', line: K.blue, width: 1.5, radius: 22 });
   slide.addImage({ data: await icon('TbBrandDocker', K.blue), x: px(640), y: px(252), w: px(38), h: px(38), objectName: named('icon') });
   text(slide, [{ text: 'DriveTest Analyzer server', options: { bold: true, fontSize: 12, color: K.black, breakLine: true } },
-    { text: 'AWS · Docker (AMD64 & ARM64) · web app and background workers · persistent volumes', options: { fontSize: 8.25, color: K.grey } }],
+    { text: 'AWS · Docker (AMD64 & ARM64) · load balancer, web processes and background workers · persistent volumes', options: { fontSize: 8.25, color: K.grey } }],
   { x: px(688), y: px(248), w: px(740), h: px(56), valign: 'top' });
   // What the teams upload in the browser.
   const inputs = [
@@ -1112,7 +1112,7 @@ async function solutionArchitecture(pres, sectionTitle = 'Platform') {
   await serverBox(slide, pres, 644, 330, 210, 270, 'TbSettingsAutomation', '2E96F2', 'Processing',
     'Dataset worker: campaign, NR Mode, Operator, Vendor, Region & Cluster, Auto-calculated fields; the TMA_, CA_ and SO_ fields of each test by JOIN_ID');
   await serverBox(slide, pres, 890, 330, 210, 270, 'TbDatabase', K.deep, 'Data store',
-    'One SQLite database per workspace; the CDR rows and their enrichment in a Parquet copy read with DuckDB');
+    'PostgreSQL, with a schema per workspace; the CDR rows and their enrichment in a Parquet copy read with DuckDB; Redis as the shared cache');
   pxBox(slide, pres, 1136, 330, 284, 270, { fill: K.white, line: K.line, width: 1, radius: 14 });
   await pxBadge(slide, pres, 'TbLayoutGrid', 1152, 344, 44, '004E8F');
   text(slide, 'Analysis modules', { x: px(1206), y: px(344), w: px(200), h: px(44), fontSize: 10.5, bold: true, color: K.black, valign: 'middle' });
@@ -1170,9 +1170,9 @@ async function solutionArchitecture(pres, sectionTitle = 'Platform') {
     + 'the core network and the test enrichment files (CA Appendix and Smart Orchestrator Exports). The server also reads two '
     + 'sources itself: the SQL Server database of Smart Orchestrator, read-only, to enrich the Data CDRs with every second of '
     + 'their tests, and RadioLogs RCA, whose runs come from the SQL Server database of another server or from the pipeline it '
-    + 'runs here on the drive-test logs it downloads by FTP or SFTP. On the server, a Docker container on AWS, the dataset worker '
+    + 'runs here on the drive-test logs it downloads by FTP or SFTP. On the server, on AWS with Docker (a load balancer, its web processes and its background workers), the dataset worker '
     + 'processes each upload (campaign, NR Mode, Operator, Vendor, Region, Cluster, the Auto-calculated fields and the TMA_, CA_ '
-    + 'and SO_ fields of each test) into the store of its workspace: a SQLite database, with the rows of the CDRs in a Parquet '
+    + 'and SO_ fields of each test) into the store of its workspace: a schema of PostgreSQL, with the rows of the CDRs in a Parquet '
     + 'copy that every module reads with DuckDB. The analysis modules read that store; background workers index the NQ calls, '
     + 'draw the Points Lost Maps and run the enrichments, and Reporting composes the reports on demand or on schedule and sends '
     + 'their links by email through an SMTP server. Each connection crosses a gate of the server with its protocol and port: '
