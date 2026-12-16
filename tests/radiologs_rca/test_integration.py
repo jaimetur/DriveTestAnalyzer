@@ -222,6 +222,56 @@ def test_the_pipeline_of_this_server_takes_the_failed_calls_of_the_cdrs_of_the_t
     assert (folder / cdr_export.VOICE_FILE).stat().st_mtime_ns == before
 
 
+def test_the_cdrs_are_read_again_only_when_they_changed(client, tmp_path, monkeypatch):
+    from src.modules.radiologs_rca_integration import cdr_export
+
+    login(client)
+    add_voice_cdr(tmp_path, 'UK Final Voice CDR 20261118.xlsx', 'final', [voice_row('0x1', 'Failed')])
+    reads = []
+    read = cdr_export.failed_calls
+    monkeypatch.setattr(cdr_export, 'failed_calls', lambda *args: reads.append(1) or read(*args))
+    export = lambda campaigns=('UK_Q4_NSA_2026',): cdr_export.export_when_changed(
+        tmp_path / 'CDR', tmp_path / 'work', core.repository, campaigns)
+    assert export() == {'voice': 1, 'data': 0} and export() == {'voice': 1, 'data': 0} and len(reads) == 1
+    # Other campaigns, a file that is gone, another CDR: read again.
+    export(())
+    (tmp_path / 'CDR' / cdr_export.VOICE_FILE).unlink()
+    export(())
+    assert len(reads) == 3 and (tmp_path / 'CDR' / cdr_export.VOICE_FILE).is_file()
+    add_voice_cdr(tmp_path, 'UK Final Voice CDR 20261119.xlsx', 'final', [voice_row('0x2', 'Dropped')])
+    assert export(())['voice'] == 2 and len(reads) == 4
+
+
+def test_the_checks_are_counted_from_midnight_and_a_missed_one_is_made_up_for(client, monkeypatch):
+    from datetime import datetime
+
+    at = lambda text: datetime.fromisoformat(f'2026-12-16T{text}')
+    every_six_hours = settings._merge(settings.WORKSPACE_DEFAULTS, {'mode': 'local'})
+    assert every_six_hours['poll_minutes'] == 360
+    assert [settings.check_before(every_six_hours, at(text)).hour for text in ('00:00', '05:59', '06:00', '13:10', '23:59')] \
+        == [0, 0, 6, 12, 18]
+    assert settings.check_due(every_six_hours, '', at('03:00'))
+    assert not settings.check_due(every_six_hours, '2026-12-16T00:00:20', at('05:59'))
+    assert settings.check_due(every_six_hours, '2026-12-16T00:00:20', at('06:00'))
+    # The server was stopped at 06:00.
+    assert settings.check_due(every_six_hours, '2026-12-16T00:00:20', at('07:30'))
+    # Once a day: at its time too, between two checks.
+    nightly = settings._merge(every_six_hours, {'schedule': {'mode': 'nightly', 'nightly_at': '02:00'}})
+    assert settings.check_due(nightly, '2026-12-16T00:00:20', at('02:00'))
+    assert not settings.check_due(nightly, '2026-12-16T02:00:10', at('05:00'))
+
+    login(client)
+    client.post('/workspace-config/radiologs-rca/save', data=workspace_form(poll_minutes='360'))
+    cycles = []
+    monkeypatch.setattr(core, 'radiologs_rca_cycle', lambda due_ids: cycles.append(due_ids))
+    # A check cut by a deployment is made again; one that ended, at the next time.
+    monkeypatch.setitem(core.RADIOLOGS_RCA_STATE, 'drain_until', core.time_module.time() + 600)
+    core.radiologs_rca_due_checks(at('06:00'))
+    monkeypatch.setitem(core.RADIOLOGS_RCA_STATE, 'drain_until', 0)
+    assert core.radiologs_rca_due_checks(at('06:10')) and not core.radiologs_rca_due_checks(at('11:59'))
+    assert core.radiologs_rca_due_checks(at('12:00')) and len(cycles) == 3
+
+
 def test_the_failed_days_are_tried_again_once_a_day():
     import sys
     from datetime import date, timedelta

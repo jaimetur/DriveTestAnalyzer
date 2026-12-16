@@ -900,7 +900,7 @@
           <label>Check For New Runs Every (minutes)
             <input type="number" name="poll_minutes" value="{{ wl.poll_minutes }}" min="1" max="1440" step="1" required>
           </label>
-          <span class="table-help configuration-field-wide">Check For New Runs Every: how often the new runs are imported and, with the Watch schedule, how often the pipeline of this server looks for new logs and CDRs.</span>
+          <span class="table-help configuration-field-wide">Check For New Runs Every: how often the new runs are imported and, with the Watch schedule, how often the pipeline of this server looks for new logs and CDRs. Counted from midnight: 360 checks at 00:00, 06:00, 12:00 and 18:00.</span>
           </div>
         </section>
         <section class="configuration-card configuration-field-wide" data-configuration-card data-radiologs-rca-show="remote">

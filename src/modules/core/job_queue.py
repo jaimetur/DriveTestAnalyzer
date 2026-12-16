@@ -165,6 +165,13 @@ def heartbeat() -> None:
              (INSTANCE, socket.gethostname(), os.getpid()))
 
 
+def instances_alive() -> int:
+    """How many web processes of the server say they are alive (0 without the database)."""
+    row = _execute('SELECT COUNT(*) FROM background_job_instances WHERE heartbeat_at > now() - make_interval(secs => %s)',
+                   (INSTANCE_TIMEOUT_SECONDS,), fetch='one')
+    return int(row[0] or 0) if row else 0
+
+
 def leave() -> None:
     """This instance stops: its jobs are taken at once by the next one to start (or a live one)."""
     _execute('DELETE FROM background_job_instances WHERE instance = %s', (INSTANCE,))

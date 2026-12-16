@@ -496,6 +496,21 @@
         return item;
       }));
     }
+    // How many processes (containers, in Docker) of each kind run: the kinds the server does not know of stay out, and one
+    // with none running shows its 0.
+    const processes = panel.querySelector('[data-status-processes]');
+    if (processes instanceof HTMLElement) {
+      const counts = data.processes || {};
+      let total = 0;
+      processes.querySelectorAll('[data-process-row]').forEach((row) => {
+        const count = counts[row.dataset.processRow];
+        row.hidden = count == null;
+        total += Number(count || 0);
+        set(`[data-process-count="${row.dataset.processRow}"]`, count ?? '–');
+      });
+      processes.hidden = !total;
+      set('[data-status-detail="processes"]', `${total} running`);
+    }
     const services = panel.querySelector('[data-status-services]');
     if (services instanceof HTMLElement) {
       const chips = Object.entries(data.services || {}).filter(([, item]) => item && item.configured).map(([name, item]) => {

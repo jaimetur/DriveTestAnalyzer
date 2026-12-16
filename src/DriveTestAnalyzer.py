@@ -17222,11 +17222,24 @@ def _shared_services_answering() -> dict[str, Any]:
     return {'postgresql': app_database.status(), 'redis': shared_cache.status()}
 
 
+def _server_process_counts() -> dict[str, int]:
+    """How many processes of each kind serve the application, as they say themselves (the collector of the host counts
+    the containers, the load balancer too, when it is installed: see tools/dta_host_metrics.py)."""
+    from src.modules.core import app_database, job_queue, shared_cache, task_queue
+    if not app_database.configured():
+        return {'web': 1}
+    counts = {'web': max(1, job_queue.instances_alive()), 'workers': task_queue.workers_alive(),
+              'database': int(bool(app_database.status().get('available')))}
+    cache = shared_cache.status()
+    return {**counts, 'cache': int(bool(cache.get('available')))} if cache.get('configured') else counts
+
+
 def _start_server_metrics() -> None:
     from src.modules.core import server_metrics
     server_metrics.start(application_data_dir, host_path=application_config_dir / 'host-metrics.json',
                          backups_dir=lambda: recurring_backup_path(recurring_backup_settings()),
-                         database_size=_postgresql_database_size, services=_shared_services_answering)
+                         database_size=_postgresql_database_size, services=_shared_services_answering,
+                         processes=_server_process_counts)
 
 
 # What the requests the panel of the status bar lists as the slowest are, said as a user would (the rest by their
@@ -28824,7 +28837,7 @@ def radiologs_rca_export_cdrs(workspace: Any, task_repository: Repository, setti
     """The failed calls of the CDRs of the workspace (its chosen campaigns), for its pipeline on this server."""
     from src.modules.radiologs_rca_integration import cdr_export
 
-    counts = cdr_export.export(paths['cdr'], [(task_repository, settings['campaigns'])])
+    counts = cdr_export.export_when_changed(paths['cdr'], paths['work'], task_repository, settings['campaigns'])
     radiologs_rca_workspace_state(workspace.id)['cdr'] = {**counts, 'at': radiologs_rca_now()}
     return counts
 
@@ -28861,7 +28874,7 @@ def radiologs_rca_run_day(engine: dict[str, Any], workspace: Any, task_repositor
         state['retry'] = [today, radiologs_rca_now()]
     rules_file = local_runner.write_rules_file(task_repository, application_config_dir, paths['work'])
     before = local_runner.status(paths)['state'].get('last_run')
-    RADIOLOGS_RCA_STATE['busy'] = f'{workspace.name}: running the pipeline (one day)'
+    RADIOLOGS_RCA_STATE['busy'] = f'{workspace.name}: checking for new days, and processing the next one if any'
     outcome = local_runner.run(paths, settings, int(settings['poll_minutes']), rules_file,
                                radiologs_rca_download_password(task_repository, settings),
                                '--once', '--max-days', '1', '--retry-failed-before', state['retry'][1],
@@ -28905,7 +28918,7 @@ def radiologs_rca_cycle(requested: dict[str, str] | None = None, due_ids: set[st
                 asked = requested is not None and requested.get(workspace.id) == 'run'
                 if not asked and (requested is not None or not _radiologs_rca_due(state, settings, now)):
                     continue
-                RADIOLOGS_RCA_STATE['busy'] = f'{workspace.name}: exporting the failed calls of the CDRs'
+                RADIOLOGS_RCA_STATE['busy'] = f'{workspace.name}: checking whether there are new days'
                 try:
                     radiologs_rca_export_cdrs(workspace, task_repository, settings,
                                          local_runner.folders(application_data_dir, engine, workspace.id))
@@ -28936,11 +28949,35 @@ def radiologs_rca_cycle(requested: dict[str, str] | None = None, due_ids: set[st
             RADIOLOGS_RCA_STATE['busy'] = ''
 
 
-def radiologs_rca_loop(stop_event: Event) -> None:
-    """For each workspace whose RadioLogs RCA is not off, every N minutes of its own (Workspace Config → RadioLogs RCA): its
-    pipeline on this server when due and the import of its new runs; at once when its Run Now or Import Now is pressed."""
-    from src.modules.core.idle_work import lower_thread_priority
+def radiologs_rca_due_checks(now: datetime) -> set[str]:
+    """The check of the workspaces whose time came (see settings.check_due). When each began is kept once it ends, so
+    one cut by a restart or a deployment is made again. Returns the workspaces checked."""
     from src.modules.radiologs_rca_integration import settings as radiologs_rca_settings
+
+    try:
+        checks = json.loads(repository.get_application_state(radiologs_rca_settings.CHECKS_STATE_KEY) or '{}')
+    except ValueError:
+        checks = {}
+    due = set()
+    for workspace, task_repository in radiologs_rca_workspaces():
+        settings = radiologs_rca_settings.workspace_settings(task_repository)
+        if settings['mode'] != 'off' and radiologs_rca_settings.check_due(settings, checks.get(workspace.id), now):
+            due.add(workspace.id)
+    if due:
+        try:
+            radiologs_rca_cycle(due_ids=due)
+        finally:
+            if not RADIOLOGS_RCA_STOP.is_set() and float(RADIOLOGS_RCA_STATE.get('drain_until') or 0) <= time_module.time():
+                checks.update({workspace_id: now.replace(microsecond=0).isoformat() for workspace_id in due})
+                repository.set_application_state(radiologs_rca_settings.CHECKS_STATE_KEY, json.dumps(checks))
+    return due
+
+
+def radiologs_rca_loop(stop_event: Event) -> None:
+    """For each workspace whose RadioLogs RCA is not off, every N minutes of its own counted from midnight (Workspace Config →
+    RadioLogs RCA): its pipeline on this server when due and the import of its new runs; at once when its Run Now or Import
+    Now is pressed."""
+    from src.modules.core.idle_work import lower_thread_priority
 
     # (The pipeline it starts runs below the requests of the users, as every background work.)
     lower_thread_priority()
@@ -28956,15 +28993,9 @@ def radiologs_rca_loop(stop_event: Event) -> None:
                 requests.clear()
                 radiologs_rca_cycle(asked)
             else:
-                due = set()
-                for workspace, task_repository in radiologs_rca_workspaces():
-                    settings = radiologs_rca_settings.workspace_settings(task_repository)
-                    state = radiologs_rca_workspace_state(workspace.id)
-                    if settings['mode'] != 'off' and now >= float(state.get('next_check') or 0):
-                        state['next_check'] = now + int(settings['poll_minutes']) * 60
-                        due.add(workspace.id)
-                if due:
-                    radiologs_rca_cycle(due_ids=due)
+                # (A deployment waits: the checks due are made after it.)
+                if float(RADIOLOGS_RCA_STATE.get('drain_until') or 0) <= now:
+                    radiologs_rca_due_checks(datetime.now())
         except Exception:  # noqa: BLE001 - the loop keeps going
             pass
         RADIOLOGS_RCA_WAKE.wait(30)

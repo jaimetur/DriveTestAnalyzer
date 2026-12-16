@@ -107,6 +107,21 @@ def test_the_last_sample_comes_from_another_process_through_redis(tmp_path, monk
     assert server_metrics.latest(tmp_path)['disk']['total'] > 0
 
 
+def test_the_host_collector_counts_the_containers_of_each_kind(monkeypatch):
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location('dta_host_metrics', Path(__file__).parents[2] / 'tools/dta_host_metrics.py')
+    collector = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(collector)
+    names = ['dta-caddy-proxy-lb', 'dta-web-01-main', 'dta-web-02', 'dta-web-16', 'dta-worker-01-general', 'dta-worker-02-interactive',
+             'dta-worker-03', 'dta-postgresql-db', 'dta-redis-cache', 'server-caddy-proxy-gw', 'homarr']
+    monkeypatch.setattr(collector, 'docker', lambda *args: '\n'.join(f'{name} id-{name}' for name in names))
+    groups, roles = collector.containers()
+    assert roles == {'web': 3, 'workers': 3, 'balancer': 1, 'database': 1, 'cache': 1}
+    assert len(groups) == 9 and 'id-homarr' not in groups
+
+
 def test_host_breakdown_and_available_space(tmp_path, monkeypatch):
     import json
     import time
@@ -124,5 +139,10 @@ def test_host_breakdown_and_available_space(tmp_path, monkeypatch):
     assert figures['breakdown']['cpu']['other'] == 23
     assert sum(figures['breakdown']['memory'].values()) == figures['memory']['used']
     assert server_metrics.split_usage(10, 10, 10, None) == dict(tool=5, postgresql=5, redis=None, other=0)
+    # The containers of each kind, as the host counts them, over what the processes say themselves.
+    monkeypatch.setattr(server_metrics, '_process_counts', {'web': 3, 'workers': 2})
+    assert figures['processes'] == {} and server_metrics.sample(tmp_path, host_path=path)['processes'] == {'web': 3, 'workers': 2}
+    path.write_text(json.dumps({**host, 'processes': {'web': 16, 'balancer': 1, 'unknown': 4}}))
+    assert server_metrics.sample(tmp_path, host_path=path)['processes'] == {'web': 16, 'workers': 2, 'balancer': 1}
     path.write_text(json.dumps({**host, 'at': 0}))
     assert server_metrics._host_metrics(path) == {}

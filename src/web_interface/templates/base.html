@@ -290,6 +290,20 @@
             {{ usage_bar('disk', 'Disk') }}
             <small data-status-note="disk"></small>
           </div>
+          {# How many processes (containers, in Docker) of each kind run. #}
+          <div class="status-metric status-metric-processes" data-status-processes hidden>
+            <div class="status-metric-head"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2.8 20 7.2v9.6l-8 4.4-8-4.4V7.2z"/><path d="M4 7.2l8 4.5 8-4.5M12 11.7v9.5"/></svg><span>Processes</span><strong data-status-detail="processes">–</strong></div>
+            <div class="usage-legend">
+              {% for key, label, color, hint in [
+                ('web', 'Web', 'tool', 'They serve the pages; the first one also runs the schedules'),
+                ('workers', 'Workers', 'tool', 'They run the heavy calculations'),
+                ('balancer', 'Load balancer', 'other', 'It shares the users among the web processes'),
+                ('cache', 'Cache', 'redis', 'Redis'),
+                ('database', 'Database', 'postgresql', 'PostgreSQL')] %}
+              <span class="usage-{{ color }}" data-process-row="{{ key }}" title="{{ hint }}" hidden>{{ label }} <b data-process-count="{{ key }}">–</b></span>
+              {% endfor %}
+            </div>
+          </div>
           <div class="status-services" data-status-services></div>
           {# The CPU and memory of the server minute by minute over the last hour. #}
           <div class="status-metric status-metric-history" data-status-history hidden>

@@ -19,7 +19,7 @@ from __future__ import annotations
 import copy
 import json
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +29,8 @@ STATE_KEY = 'radiologs_rca_v1'
 STATE_VERSION = 2
 WORKSPACE_STATE_KEY = 'radiologs_rca_import_v1'
 IMPORTED_STATE_KEY = 'radiologs_rca_imported_runs'
+# Application state: when the last check of each workspace that ended had begun.
+CHECKS_STATE_KEY = 'radiologs_rca_checks'
 MODES = ('off', 'remote', 'local')
 PROTOCOLS = ('ftp_then_sftp', 'sftp', 'ftp')
 SCHEDULES = ('watch', 'nightly', 'manual')
@@ -42,9 +44,10 @@ LOGGED_FIELDS = ('mode', 'poll_minutes', 'logic_version', 'campaigns', 'rca', 'l
                  'schedule.nightly_at', 'schedule.settle_minutes', 'schedule.reprocess_on_change', 'schedule.max_days_back')
 IMPORTED_KEEP = 200
 
-DEFAULTS: dict[str, Any] = {'version': STATE_VERSION, 'enabled': True, 'poll_minutes': 15, 'folders': {'root': ''}}
+DEFAULT_POLL_MINUTES = 360
+DEFAULTS: dict[str, Any] = {'version': STATE_VERSION, 'enabled': True, 'poll_minutes': DEFAULT_POLL_MINUTES, 'folders': {'root': ''}}
 WORKSPACE_DEFAULTS: dict[str, Any] = {
-    'mode': 'off', 'poll_minutes': 15, 'campaigns': [], 'rca': True, 'layer3': True,
+    'mode': 'off', 'poll_minutes': DEFAULT_POLL_MINUTES, 'campaigns': [], 'rca': True, 'layer3': True,
     # The version of the RCA logic its pipeline runs: latest (the highest one) or a version (V1.1, V1.2…).
     'logic_version': 'latest',
     'remote': {
@@ -148,6 +151,32 @@ def migrate(repository: Any, workspaces: list[tuple[Any, Any]]) -> list[tuple[An
     return moved
 
 
+# --- when the next check is ---------------------------------------------------------------------------------------------
+
+def check_before(settings: dict[str, Any], moment: datetime) -> datetime:
+    """The last time a check was due, at ``moment`` or before: every ``poll_minutes`` counted from midnight (360: at 00:00,
+    06:00, 12:00 and 18:00), and the nightly time of a pipeline of this server that runs once a day."""
+    midnight = moment.replace(hour=0, minute=0, second=0, microsecond=0)
+    step = max(1, int(settings['poll_minutes']))
+    due = midnight + timedelta(minutes=(moment.hour * 60 + moment.minute) // step * step)
+    schedule = settings['schedule']
+    if settings['mode'] == 'local' and schedule['mode'] == 'nightly':
+        hour, minute = (int(part) for part in schedule['nightly_at'].split(':'))
+        nightly = midnight.replace(hour=hour, minute=minute)
+        if due < nightly <= moment:
+            due = nightly
+    return due
+
+
+def check_due(settings: dict[str, Any], checked_at: str, moment: datetime) -> bool:
+    """Whether a check is due: none ended since the last time one was (one missed while the server was stopped, or cut
+    by a restart, is made up for)."""
+    try:
+        return datetime.fromisoformat(checked_at) < check_before(settings, moment)
+    except (TypeError, ValueError):
+        return True
+
+
 # --- per workspace ---------------------------------------------------------------------------------------------------
 
 def workspace_stored(task_repository: Any) -> dict[str, Any]:
@@ -206,7 +235,7 @@ def save_workspace_settings(task_repository: Any, config_dir: Path, form: dict[s
     if mode not in MODES:
         raise ValueError('Choose where the RadioLogs RCA runs of this workspace come from.')
     settings['mode'] = mode
-    settings['poll_minutes'] = _int(form.get('poll_minutes'), 15, 1, 1440, 'Check for new runs every (minutes)')
+    settings['poll_minutes'] = _int(form.get('poll_minutes'), DEFAULT_POLL_MINUTES, 1, 1440, 'Check for new runs every (minutes)')
     campaigns = [item.strip() for item in re.split(r'[,;\n]', str(form.get('campaigns') or '')) if item.strip()]
     settings.update(campaigns=sorted(set(campaigns), key=str.casefold), rca=bool(form.get('rca')),
                     layer3=bool(form.get('layer3')))

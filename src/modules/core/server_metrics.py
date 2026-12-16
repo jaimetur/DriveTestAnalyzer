@@ -34,6 +34,8 @@ _started = False
 _processes: dict[int, Any] = {}
 _sizes: dict[str, Any] = {}
 _services: dict[str, Any] = {}
+PROCESS_ROLES = ('web', 'workers', 'balancer', 'cache', 'database')
+_process_counts: dict[str, int] = {}
 
 
 def _tree() -> list[Any]:
@@ -102,6 +104,9 @@ def _host_metrics(path: Path | None) -> dict[str, Any]:
         if not 0 <= time.time() - raw['at'] <= 20 or not 0 <= raw['busy'] <= 100:
             return {}
         result = {'busy': raw['busy']}
+        # (How many containers of each kind run; a collector of an earlier version does not say it.)
+        result['processes'] = {role: int(count) for role, count in (raw.get('processes') or {}).items()
+                               if role in PROCESS_ROLES and 0 <= count < 1000}
         for metric in ('cpu', 'memory', 'disk'):
             result[metric] = {key: value for key, value in raw[metric].items()
                               if key in ('tool', 'postgresql', 'redis') and 0 <= value < 2 ** 64}
@@ -173,11 +178,14 @@ def sample(data_dir: Path, *, host_path: Path | None = None, services: Callable[
         'disk': {**disk_figures, 'path': str(data_dir), **{key: _sizes.get(key) for key in ('data', 'backups', 'postgresql')},
                  'sizes_measured_at': _sizes.get('measured_at')},
         'services': dict(_services),
+        # How many processes (containers, in Docker) of each kind run, as the host says, else as they say themselves.
+        'processes': {**_process_counts, **host.get('processes', {})},
     }
 
 
 def start(data_dir: Path, *, host_path: Path | None = None, backups_dir: Callable[[], Path | None] | None = None,
-          database_size: Callable[[], int] | None = None, services: Callable[[], dict[str, Any]] | None = None) -> None:
+          database_size: Callable[[], int] | None = None, services: Callable[[], dict[str, Any]] | None = None,
+          processes: Callable[[], dict[str, int]] | None = None) -> None:
     """Sample in the background from now on (once per process: the web process)."""
     global _started
     if _started:
@@ -209,6 +217,12 @@ def start(data_dir: Path, *, host_path: Path | None = None, backups_dir: Callabl
                         _services.clear()
                         _services.update(services())
                     except Exception:  # noqa: BLE001 - shown without them
+                        pass
+                    try:
+                        counts = processes() if processes is not None else {}
+                        _process_counts.clear()
+                        _process_counts.update(counts)
+                    except Exception:  # noqa: BLE001 - shown as they were
                         pass
                 figures = sample(Path(data_dir), host_path=host_path)
                 with _latest_guard:

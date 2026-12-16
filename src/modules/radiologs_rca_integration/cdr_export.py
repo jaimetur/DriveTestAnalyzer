@@ -11,6 +11,7 @@ Data tells the pipeline they are data sessions), written again only when their r
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -79,6 +80,47 @@ def _uniform_times(frame: pd.DataFrame) -> pd.DataFrame:
             values = pd.to_datetime(frame[name].astype('string').str.strip(), format='mixed', errors='coerce')
             frame[name] = values.dt.strftime('%Y-%m-%d %H:%M:%S.%f').str[:-3].fillna('')
     return frame
+
+
+def signature(task_repository: Any, campaigns: Iterable[str] = ()) -> str:
+    """What the failed calls depend on: the combined Voice and Data CDRs, their copies and the chosen campaigns."""
+    from src.modules.cdr import cdr_store
+    from src.modules.cdr.cdr_stage import combined_dataset_ids
+
+    root = cdr_store.store_root(task_repository.db_path)
+    combined = combined_dataset_ids(task_repository)
+    parts: list[Any] = [sorted({str(item).casefold() for item in campaigns if str(item).strip()})]
+    for row in task_repository.list_datasets():
+        kind = str(row['dataset_kind'] or '').casefold()
+        if kind not in ('voice', 'data') or row['status'] != 'ready' or int(row['id']) not in combined:
+            continue
+        try:
+            copy = cdr_store.manifest_file(root, kind, int(row['id'])).stat()
+            stamp = [copy.st_mtime_ns, copy.st_size]
+        except OSError:
+            stamp = []
+        parts.append([int(row['id']), kind, str(row['cdr_stage'] or ''), str(row['processed_at'] or ''), stamp])
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
+
+
+def export_when_changed(cdr_dir: Path, work_dir: Path, task_repository: Any, campaigns: Iterable[str]) -> dict[str, int]:
+    """``export`` for one workspace, only when its CDRs or campaigns changed since the last one: every CDR was read
+    again at each check to write the same files."""
+    campaigns = list(campaigns)
+    record = Path(work_dir) / 'cdr_export.json'
+    current = signature(task_repository, campaigns)
+    try:
+        last = json.loads(record.read_text(encoding='utf-8'))
+        counts = {kind: int(last['counts'][kind]) for kind in ('voice', 'data')}
+        files = {'voice': cdr_dir / VOICE_FILE, 'data': cdr_dir / DATA_FILE}
+        if last['signature'] == current and all(files[kind].is_file() == bool(count) for kind, count in counts.items()):
+            return counts
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    counts = export(cdr_dir, [(task_repository, campaigns)])
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(json.dumps({'signature': current, 'counts': counts}), encoding='utf-8')
+    return counts
 
 
 def failed_calls(task_repository: Any, campaigns: Iterable[str] = ()) -> dict[str, pd.DataFrame]:

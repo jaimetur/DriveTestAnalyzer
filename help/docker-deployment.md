@@ -269,4 +269,4 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now dta-host-metrics
 ```
 
-Restart the service after updating its script. The collector finds the containers by their names (`dta-…`). It reads container counters every three seconds and measures the PostgreSQL and Redis volumes on the data disk every ten minutes. It writes aggregate numbers to /data/drivetest-analyzer/config/host-metrics.json. The application needs no Docker socket. Without a sample from the last 20 seconds the panel falls back to local process measurements and database size. Unmeasured usage stays in Other.
+Restart the service after updating its script. The collector finds the containers by their names (`dta-…`). It reads container counters every three seconds and measures the PostgreSQL and Redis volumes on the data disk every ten minutes. It also counts the containers of each kind, for **Processes** in the panel. It writes aggregate numbers to /data/drivetest-analyzer/config/host-metrics.json. The application needs no Docker socket. Without a sample from the last 20 seconds the panel falls back to local process measurements and database size. Unmeasured usage stays in Other.

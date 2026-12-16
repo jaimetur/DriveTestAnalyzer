@@ -13,19 +13,26 @@ OUTPUT = ROOT / 'config' / 'host-metrics.json'
 GROUPS = {'tool': r'-(?:caddy-proxy-lb|web-\d\d(?:-main)?|worker-\d\d(?:-general|-interactive)?)', 'postgresql': '-postgresql-db',
           'redis': '-redis-cache'}
 
+# The same containers one by one, as the panel of the server counts them.
+ROLES = {'web': r'-web-\d\d(?:-main)?', 'workers': r'-worker-\d\d(?:-general|-interactive)?', 'balancer': '-caddy-proxy-lb',
+         'database': '-postgresql-db', 'cache': '-redis-cache'}
+
 
 def docker(*args):
     return subprocess.check_output(['docker', *args], text=True, timeout=10)
 
 
 def containers():
-    result = {}
+    """The running containers of the stack (what each is, by its identifier), and how many of each role."""
+    result, roles = {}, dict.fromkeys(ROLES, 0)
     for line in docker('ps', '--no-trunc', '--format', '{{.Names}} {{.ID}}').splitlines():
         name, identifier = line.split()
         for key, suffix in GROUPS.items():
             if re.fullmatch('dta' + suffix, name):
                 result[identifier] = key
-    return result
+        for role, suffix in ROLES.items():
+            roles[role] += bool(re.fullmatch('dta' + suffix, name))
+    return result, roles
 
 
 def storage(groups):
@@ -55,7 +62,7 @@ def collect():
     next_scan = next_storage = 0
     while True:
         if time.monotonic() >= next_scan:
-            groups = containers()
+            groups, roles = containers()
             next_scan = time.monotonic() + 30
         if time.monotonic() >= next_storage:
             disk = storage(groups)
@@ -72,7 +79,7 @@ def collect():
                 cpu[key] = cpu.get(key, 0) + (usage - previous[identifier]) * os.sysconf('SC_CLK_TCK') / (10000 * (total - last_total))
         if previous and total > last_total:
             with tempfile.NamedTemporaryFile(dir=OUTPUT.parent, mode='w', delete=False) as stream:
-                json.dump(dict(at=time.time(), cpu=cpu, memory=memory, disk=disk,
+                json.dump(dict(at=time.time(), cpu=cpu, memory=memory, disk=disk, processes=roles,
                                busy=100 * (busy - last_busy) / (total - last_total)), stream)
                 os.fchmod(stream.fileno(), 0o644)
             os.replace(stream.name, OUTPUT)
