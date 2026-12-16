@@ -169,7 +169,7 @@ footer{padding:26px 0 48px}
 <li><b>Files:</b> the signed links point at the node, never at the portal.</li>
 <li><b>Webhooks:</b> sent by the node; check them with the same secret and signature.</li>
 <li><b>Users:</b> they reach a workspace through the portal, which sends them on to its node, or straight at the node's address, which sends them to sign in on the portal and back. Either way the portal decides who may enter, and the uploads and downloads go between their browser and the node of the workspace, in its country.</li>
-<li><b>Today</b> DT Analyzer can already have workspaces on other servers (nodes), with sign-in and access on the portal. Each workspace and each deployment of a tool belongs to one customer: a tool has its own client and address per customer, and sees nothing of another. The Integration API still serves only the workspaces of the portal server, where they all are for now, so a tool calls the portal.</li>
+<li><b>Today</b> DT Analyzer can already have workspaces on other servers (nodes), with sign-in and access on the portal. Each workspace and each deployment of a tool belongs to one customer: a tool has its own client and address per customer, and sees nothing of another. Each server runs the Integration API for its own workspaces: <code>GET /catalog</code> on the portal names the server of each workspace in <code>api_url</code> (empty: the portal itself, where they all are for now), and the tool calls it there with the same token.</li>
 </ul>
 </section>
 
@@ -292,7 +292,7 @@ def verify(secret: bytes, headers, raw_body: bytes) -&gt; bool:
 <div><b>Traceability</b><code>chain_id</code> and <code>parent_id</code> on every hand-off; DT Analyzer shows the chain beside the NQ call; the portal keeps a light index of every chain across deployments.</div>
 <div><b>Versions</b><code>schema: dta.handoff/v1</code>; v1 only gains fields, anything else becomes v2, with both served during the change.</div>
 </div>
-<p class="note" style="margin-top:14px">Phases: 0 · agree these contracts → 1 · sign-in → 2 · GenBox, ETNA and ATAS hand-offs → 3 · AURA requests and results → 4 · one node per deployment, with the registry on the portal. Today the portal, its nodes and the sign-in, the access per tool and the separation of customers work; the Integration API on each node, the registry endpoint, <code>resource</code> in the token, the files per tool and “Send to …” are not built yet. Identifiers, users and figures are samples.</p>
+<p class="note" style="margin-top:14px">Phases: 0 · agree these contracts → 1 · sign-in → 2 · GenBox, ETNA and ATAS hand-offs → 3 · AURA requests and results → 4 · one node per deployment, with the registry on the portal. Today the portal, its nodes and the sign-in, the access per tool, the separation of customers and the Integration API on each node work; the registry endpoint (<code>api_url</code> in the catalog does its part meanwhile), <code>resource</code> in the token, the files per tool and “Send to …” are not built yet. Identifiers, users and figures are samples.</p>
 </section>
 <footer class="note">Draft for discussion with the tool owners.</footer>
 </div>
