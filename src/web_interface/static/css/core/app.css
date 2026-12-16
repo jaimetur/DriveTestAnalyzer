@@ -6837,9 +6837,9 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 /* The figures of the server. */
 .status-panel-server { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-content: start; gap: .85rem 1.4rem;
   padding: .85rem .95rem; border: 1px solid rgba(25, 42, 53, .1); border-radius: 12px; background: #f8fafb; }
-.status-panel-server > h3, .status-panel-server > .status-metric-users, .status-panel-server > .status-metric-processes { grid-column: 1 / -1; }
+.status-panel-server > h3, .status-panel-server > .status-metric-users { grid-column: 1 / -1; }
 /* (A line between the users and the figures of the server under them.) */
-.status-panel-server > .status-metric-users, .status-panel-server > .status-metric-processes { padding-bottom: .65rem; border-bottom: 1px solid rgba(16, 49, 74, .12); }
+.status-panel-server > .status-metric-users { padding-bottom: .65rem; border-bottom: 1px solid rgba(16, 49, 74, .12); }
 /* The machine and its activity, side by side on wide windows, one under the other on smaller ones. */
 .status-server-column { display: grid; align-content: start; gap: .85rem; min-width: 0; }
 @media (max-width: 1240px) {
@@ -6923,7 +6923,7 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .usage-legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(138px, 1fr)); gap: .15rem .6rem; font-size: .73rem; color: #435360; }
 .usage-legend span { display: flex; align-items: center; gap: .3rem; }
 .usage-legend span[hidden] { display: none; }
-.status-process-legend { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(3, auto); grid-auto-flow: column; }
+.status-process-legend { grid-template-columns: minmax(0, 1fr); }
 .usage-legend span::before { content: ""; width: .55rem; height: .55rem; border-radius: 2px; }
 .usage-legend b { margin-left: auto; font-variant-numeric: tabular-nums; }
 .status-metric-cpu svg { color: #1d9e75; }
