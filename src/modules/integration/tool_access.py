@@ -101,6 +101,9 @@ TABLE_TITLES = {
     'tool_access_requests': 'Tool Access Requests',
 }
 
+# (Added later: the customers a tool is given for, when not every one whose workspaces the user can open.)
+ADDED_ACCESS_COLUMNS = {'customers_json': "TEXT NOT NULL DEFAULT '[]'"}
+
 _READY: set[str] = set()
 # The tools of each user as the pages check them (every request of a user without DT Analyzer is turned away): kept a few
 # seconds, forgotten at any change of the access.
@@ -128,6 +131,10 @@ def ensure_schema(conn: Any) -> None:
     for column, definition in ADDED_CATALOG_COLUMNS.items():
         if column not in present:
             conn.execute(f'ALTER TABLE tool_catalog ADD COLUMN {column} {definition}')
+    present = {str(row[1]) for row in conn.execute('PRAGMA table_info(user_tool_access)').fetchall()}
+    for column, definition in ADDED_ACCESS_COLUMNS.items():
+        if column not in present:
+            conn.execute(f'ALTER TABLE user_tool_access ADD COLUMN {column} {definition}')
     for table in ('tool_catalog', 'user_tool_access', 'tool_access_requests'):
         conn.execute(f"DELETE FROM {table} WHERE tool IN ({', '.join('?' for _ in NOT_TOOLS)})", NOT_TOOLS)
     known = {str(row[0]) for row in conn.execute('SELECT tool FROM tool_catalog').fetchall()}
@@ -301,6 +308,27 @@ def granted_tools(repository: Any, username: str) -> dict[str, str]:
         ensure_schema(conn)
         rows = conn.execute('SELECT tool, role FROM user_tool_access WHERE username = ? COLLATE NOCASE', (username,)).fetchall()
     return {str(row['tool']): str(row['role'] or '') for row in rows}
+
+
+def customers_of_tool(repository: Any, username: str, name: str) -> set[str]:
+    """The customers a tool was given to a user for (none: every one whose workspaces they can open, see customers.may_enter;
+    this only ever narrows)."""
+    with repository.global_connection() as conn:
+        ensure_schema(conn)
+        row = conn.execute('SELECT customers_json FROM user_tool_access WHERE username = ? COLLATE NOCASE AND tool = ?', (username, name)).fetchone()
+    return {str(item) for item in json.loads(row[0] or '[]')} if row is not None else set()
+
+
+def set_customers_of_tool(repository: Any, username: str, name: str, customers: Iterable[str]) -> list[list[str]] | None:
+    """Give a tool a user has for some customers only (none: every one of theirs); [before, after] when it changed."""
+    wanted, before = sorted({str(item) for item in customers if str(item)}), sorted(customers_of_tool(repository, username, name))
+    if wanted == before:
+        return None
+    with repository.global_connection() as conn:
+        conn.execute('UPDATE user_tool_access SET customers_json = ? WHERE username = ? COLLATE NOCASE AND tool = ?',
+                     (json.dumps(wanted), username, name))
+    forget_checks()
+    return [before, wanted]
 
 
 def has_tool(repository: Any, username: str, role: str, name: str) -> bool:
@@ -521,7 +549,14 @@ def export_state(repository: Any) -> dict[str, Any]:
         found = tool_logo(repository, entry['tool'])
         entries.append({**{key: value for key, value in entry.items() if key != 'logo_url'},
                         'logo': f'data:{found[0]};base64,{base64.b64encode(found[1]).decode("ascii")}' if found else ''})
-    return {'catalog': entries, 'access': access_of_users(repository), 'enforced': enforced(repository)}
+    with repository.global_connection() as conn:
+        rows = conn.execute("SELECT username, tool, customers_json FROM user_tool_access WHERE customers_json <> '[]'").fetchall()
+    limited: dict[str, dict[str, list[str]]] = {}
+    for row in rows:
+        limited.setdefault(str(row['username']), {})[str(row['tool'])] = json.loads(row['customers_json'])
+    from src.modules.integration import customers
+    return {'catalog': entries, 'access': access_of_users(repository), 'enforced': enforced(repository), 'limited': limited,
+            **customers.export_state(repository)}
 
 
 def import_state(repository: Any, state: dict[str, Any], by: str, usernames: Iterable[str] | None = None) -> dict[str, int]:
@@ -552,4 +587,9 @@ def import_state(repository: Any, state: dict[str, Any], by: str, usernames: Ite
             continue
         if set_user_tools(repository, str(username), {str(name): str(role or '') for name, role in (tools or {}).items()}, by):
             users_changed += 1
+        # (The customers a tool is given for: a package without them, of an earlier version, leaves those there are.)
+        for name, chosen in ((state.get('limited') or {}).get(username) or {}).items():
+            set_customers_of_tool(repository, str(username), str(name), chosen)
+    from src.modules.integration import customers
+    customers.import_state(repository, state, by)
     return {'tools': tools_changed, 'users': users_changed}

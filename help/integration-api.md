@@ -38,7 +38,7 @@ One guide for each tool, for its product owner and developers. Each covers:
 
 - **Clients:** a super-admin registers one client per tool in **Super Admin → Integration API**. They choose:
   - the tool and a Client ID;
-  - the workspaces it may read (none means every one);
+  - its customer: it reads and is told only of what is of that customer (see [Customers](super-admin.md#customers)), and can be narrowed to some of its workspaces;
   - optional addresses: webhook, case, sign-in and sign-out notification (see [What each tool exposes](#what-each-tool-exposes)).
 - **Secrets:** shown once, when the client is registered or given **New Secret**, and entered in the configuration of the tool.
   - The client secret signs the tool in. It is kept only as a hash.

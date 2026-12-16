@@ -157,7 +157,7 @@ DT Analyzer signs its users in to every Ericsson tool (see [Users signing in to 
 - **The catalog** (**Integration API → Tools**, super-admins): each tool's title, description, colour, its **Launch Address**, its roles and its **approvers**, chosen from a list of the users by first and last name, who decide the requests for it besides the super-admins.
   - **Launch Address:** the page users open from **My tools** (the home page of the tool). The tool then sends them to DT Analyzer to sign in and gets them back at a **Sign-in Address** of its client: two different addresses, both given by the owners of the tool.
 - **Logos:** each tool can have a logo (PNG, JPEG, GIF, WebP or SVG, at most 512 KB), uploaded with **Upload Logo** in its row of the catalog (sent as soon as the image is chosen, no client needed; **Change Logo** and **Remove Logo** once it has one) or with the registration of a client: a registration with only a tool and its logo saves the logo and registers no client. **My tools**, the sign-in page of the tool, the page of a tool the user lacks and Super Admin show it; without one, its initials in its colour. It travels with the catalog in the Users & Access exports, transfers, backups and restores; App Events records each change (`tool_logo_changed`).
-- **Check the access to the tools** (same section): off, every active user enters every tool, as before.
+- **Check the access to the tools** (same section): off, every active user enters every tool of the customers whose workspaces they can open; never those of another customer (see [Customers](#customers)).
 - **Requests:** a user asks for a tool from **My tools**, from the page of a tool it lacks or from [Access Requests](#access-requests); its approvers grant (choosing the role) or refuse it in **My tools → Requests to decide**, and the user is emailed (with Email Delivery and **Access requests** checked). A user can withdraw its own request still waiting.
 - **Transfers:** the catalog and the tools of every user travel with Users & Access (exports, transfers, backups and restores).
 - **App Events:** `tool_access_requested`, `tool_access_request_decided`, `tool_access_request_withdrawn`, `tool_access_changed`, `tool_access_bulk_changed`, `tool_catalog_changed`, `tool_access_enforced_changed`, `tool_access_refused`, `user_activated_by_tool_approval`.
@@ -219,6 +219,24 @@ It is checked again every few minutes, so an update that breaks it shows here: w
 
 The keys are written to `ai-credentials.json` in the configuration folder, readable only by the server: never in the application database, exports, transfers or backups, and never shown again; on another server, save them there again. App Events records each change of the settings (`save_comment_writers`, with the key source of each writer and whether its server key was replaced or removed, never a key), each Kiro CLI installed or refused (`install_kiro_cli`, `install_kiro_cli_failed`) and the API keys each user saves or removes (`save_user_api_keys`).
 
+## Customers
+
+Nothing of a customer (users, tools or data) is ever seen from another. Each workspace and each deployment of a tool (its client) belongs to **one customer**, set in **Integration API → Customers**.
+
+| Who | Sees |
+| --- | --- |
+| A user | The workspaces given to them, and the tools they have **of the customers of those workspaces** |
+| A tool | The hand-offs, files, events and webhooks of its own customer |
+| A workspace or tool without customer | Nobody else sees it: shut, never open |
+
+- **Example:** a user with DT Analyzer, ETNA and the workspace of Customer A enters that workspace and the ETNA of Customer A. The ETNA of Customer B refuses them, and a page says why.
+- **Start:** each workspace there was got a customer with its name. Rename them, or give two workspaces to the same customer.
+- **Changes count at once:** a workspace or a customer taken away stops the tokens already given. The hand-offs opened before stay of the customer they were opened for.
+- **Servers:** the tools of a customer can be on one server or on several, in the same **Region** (a note of each customer).
+- **Super-admins** manage the platform and reach every customer.
+- **Transfers:** the customers travel with Users & Access. An import adds those missing and never changes the customer a workspace has.
+- **App Events:** `customer_created`, `customer_changed`, `customer_deleted`, `customer_workspace_assigned`, `integration_client_customer`.
+
 ## Integration API
 
 The **Integration API** panel, for super-admins only, has two parts:
@@ -230,7 +248,9 @@ The **Integration API** panel, for super-admins only, has two parts:
   - **Tool:** which tool the client is for.
   - **Client ID:** 3 to 40 lowercase letters, digits or hyphens, for example `genbox-prod`.
   - **Name:** optional.
-  - **Workspaces:** the workspaces the client may read; none chosen means every one.
+  - **Customer:** whose tool it is, required; it reads the data of this customer only (see [Customers](#customers)).
+  - **Launch Address:** optional: the page its users open from **My tools**. A user with the tool of several customers sees one card for each.
+  - **Workspaces:** to narrow the client to some workspaces of its customer; none chosen means all of them.
   - **Logo:** optional: the logo of its tool (see [Access per tool](#access-per-tool)), chosen with **Choose Logo** and shown beside it before it is sent; it can also be uploaded or changed in **Tools** without registering a client.
   - **Sign-in Addresses:** one per line, the address of the tool that receives the users once DT Analyzer has signed them in with their account (and after signing them out); not the page the users open, which is the **Launch Address** of the tool. See [Users signing in to the tools](integration-api.md#users-signing-in-to-the-tools).
   - **Webhook Address:** optional, `https://` (or `http://` inside the network): where DT Analyzer tells the tool at once of a new or changed case; empty, the tool asks for its cases from time to time. See [Webhooks](integration-api.md#catalog-and-events).

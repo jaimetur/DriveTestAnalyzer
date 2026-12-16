@@ -33,7 +33,7 @@
       <p class="interface-settings-help tool-catalog-note">The tools of each user are given in <a href="/super-admin#users">Users &amp; Access</a>; the requests for a tool are decided in <a href="/tools">My tools</a> by its approvers (and the super-admins).</p>
       <label class="interface-setting-toggle tool-access-switch">
         <span class="interface-setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span>
-        <span class="interface-setting-text"><strong>Check the access to the tools</strong><small>Off: every active user enters every tool, whatever was given to them.</small></span>
+        <span class="interface-setting-text"><strong>Check the access to the tools</strong><small>Off: every active user enters every tool of the customers whose workspaces they can open, whatever was given to them. Never those of another customer.</small></span>
         <span class="toggle-switch"><input type="checkbox" checked disabled data-no-persist data-tool-access-enforced aria-label="Check the access to the tools"><span class="toggle-slider"></span></span>
       </label>
       <p class="alert" role="alert" hidden data-tool-catalog-message></p>
@@ -47,19 +47,68 @@
       {# The users the approvers are chosen from, by first and last name, as every list of users shows them. #}
       <script type="application/json" data-tool-catalog-users>{{ user_choices() | tojson }}</script>
     </section>
+    {# Customers (ticket #244): whose each workspace and each tool is; nothing of one is ever seen from another. #}
+    <section class="configuration-card integration-clients" id="integration-customers">
+      <div class="configuration-card-head"><p class="eyebrow">Isolation</p><h3>Customers</h3></div>
+      <ul class="table-help configuration-help-list">
+        <li><strong>Nothing is shared:</strong> a tool reads and is told only of what is of its customer, and a user enters the tools of the customers whose workspaces they can open.</li>
+        <li><strong>Shut by default:</strong> a workspace or a tool without customer is seen by nobody else.</li>
+      </ul>
+      <div class="table-scroll"><table class="users-table customers-table">
+        <thead><tr><th>Customer</th><th>Workspaces</th><th>Tools</th><th></th></tr></thead>
+        <tbody>{% for item in integration.customers %}
+          <tr>
+            <td><form method="post" action="/admin/customers/{{ item.customer_id }}" class="customer-form" id="customer-{{ item.customer_id }}">
+              <input type="text" name="name" value="{{ item.name }}" aria-label="Name" required maxlength="80">
+              <input type="text" name="region" value="{{ item.region }}" placeholder="Region (eu-west-1)" aria-label="Region" maxlength="60">
+            </form></td>
+            <td>{{ item.workspaces | map(attribute='name') | join(', ') or '—' }}</td>
+            <td>{% for tool in item.clients %}<code>{{ tool.client_id }}</code>{% if not tool.active %} (inactive){% endif %}{{ ', ' if not loop.last }}{% else %}—{% endfor %}</td>
+            <td><button type="submit" form="customer-{{ item.customer_id }}" name="action" value="save" class="secondary">Save</button>
+              {% if not item.workspaces and not item.clients %}<button type="submit" form="customer-{{ item.customer_id }}" name="action" value="delete" class="secondary">Delete</button>{% endif %}</td>
+          </tr>{% else %}<tr><td colspan="4" class="table-help">No customer yet.</td></tr>{% endfor %}
+        </tbody></table></div>
+      <form method="post" action="/admin/customers" class="customer-form customer-add">
+        <input type="text" name="name" placeholder="New customer" aria-label="Name of the new customer" required maxlength="80">
+        <input type="text" name="region" placeholder="Region (eu-west-1)" aria-label="Region of the new customer" maxlength="60">
+        <button type="submit">Add Customer</button>
+      </form>
+      <h4>Customer of each workspace</h4>
+      <div class="table-scroll"><table class="users-table customers-table">
+        <thead><tr><th>Workspace</th><th>Server</th><th>Customer</th></tr></thead>
+        <tbody>{% for item in integration.customer_workspaces %}
+          <tr><td>{{ item.name }}</td><td>{{ item.node or 'This one' }}</td>
+            <td><form method="post" action="/admin/customers/workspaces" class="customer-form">
+              <input type="hidden" name="uid" value="{{ item.uid }}">
+              <select name="customer_id" aria-label="Customer of {{ item.name }}">
+                <option value="">No customer: no tool sees it</option>
+                {% for customer in integration.customers %}<option value="{{ customer.customer_id }}"{% if customer.customer_id == item.customer_id %} selected{% endif %}>{{ customer.name }}</option>{% endfor %}
+              </select><button type="submit" class="secondary">Save</button>
+            </form></td></tr>{% endfor %}
+        </tbody></table></div>
+    </section>
     <section class="configuration-card integration-clients" id="integration-clients">
       <div class="configuration-card-head"><p class="eyebrow">Connections</p><h3>Clients</h3></div>
       <p class="interface-settings-help">A client connects a tool to DT Analyzer: to sign its users in with their DT Analyzer account, or to give it cases. Register one only with the values the owners of the tool give you.</p>
     {% if integration.clients %}
     <div class="table-scroll">
       <table class="users-table integration-clients-table">
-        <thead><tr><th>Client ID</th><th>Tool</th><th>Workspaces</th><th>Webhook</th><th>Status</th><th>Created</th><th></th></tr></thead>
+        <thead><tr><th>Client ID</th><th>Tool</th><th>Customer &amp; Launch Address</th><th>Workspaces</th><th>Webhook</th><th>Status</th><th>Created</th><th></th></tr></thead>
         <tbody>
         {% for client in integration.clients %}
           <tr>
             <td><span class="integration-client-id">{% if integration.tool_logos.get(client.tool) %}<img class="tool-logo" src="{{ integration.tool_logos.get(client.tool) }}" alt="Logo of {{ integration.tool_labels.get(client.tool, client.tool) }}">{% endif %}<span><code>{{ client.client_id }}</code><br><span class="table-help">{{ client.name }}</span></span></span></td>
             <td>{{ integration.tool_labels.get(client.tool, client.tool) }}</td>
-            <td>{{ client.workspaces | join(', ') if client.workspaces else 'All' }}</td>
+            <td>{% if client.tool == 'dt-analyzer' %}<span class="table-help">A server of DT Analyzer (Nodes)</span>{% else %}
+              <form method="post" action="/admin/integration/clients/{{ client.client_id }}" class="customer-form">
+                <select name="customer_id" aria-label="Customer of {{ client.client_id }}">
+                  <option value="">No customer: sees nothing</option>
+                  {% for item in integration.customers %}<option value="{{ item.customer_id }}"{% if item.customer_id == client.customer_id %} selected{% endif %}>{{ item.name }}</option>{% endfor %}
+                </select>
+                <input type="url" name="launch_url" value="{{ client.launch_url }}" placeholder="https://tool.example.com/" aria-label="Launch address of {{ client.client_id }}" spellcheck="false">
+                <button type="submit" name="action" value="customer" class="secondary">Save</button>
+              </form>{% endif %}</td>
+            <td>{% if client.tool == 'dt-analyzer' %}—{% elif not client.customer_id %}None{% else %}{{ client.workspaces | join(', ') if client.workspaces else 'All of its customer' }}{% endif %}</td>
             <td>{{ client.webhook_url or '—' }}{% if client.redirect_uris %}<br><span class="table-help">Sign-in: {{ client.redirect_uris | join(', ') }}</span>{% endif %}{% if client.case_url_template %}<br><span class="table-help">Case: {{ client.case_url_template }}</span>{% endif %}{% if client.backchannel_logout_uri %}<br><span class="table-help">Sign-out: {{ client.backchannel_logout_uri }}</span>{% endif %}</td>
             <td><span class="pill">{{ 'Active' if client.active else 'Inactive' }}</span></td>
             <td>{{ client.created_at }}<br><span class="table-help">{{ client.created_by }}</span></td>
@@ -93,6 +142,17 @@
                 {% for value, label in integration.tool_labels.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
               </select>
             </label>
+            <label>Customer
+              <select name="customer_id">
+                <option value="">Choose the customer</option>
+                {% for item in integration.customers %}<option value="{{ item.customer_id }}">{{ item.name }}</option>{% endfor %}
+              </select>
+              <span class="table-help">Whose tool it is. It reads the data of this customer only, and only its users enter it.</span>
+            </label>
+            <label>Launch Address
+              <input type="url" name="launch_url" placeholder="https://etna-a.example.com/" spellcheck="false">
+              <span class="table-help">Optional. The page its users open from <strong>My tools</strong>, for this customer.</span>
+            </label>
             <label>Client ID
               <input type="text" name="client_id" pattern="[a-z0-9][a-z0-9-]{2,39}" placeholder="genbox-prod" spellcheck="false">
               <span class="table-help">Required to register; given by the owners of the tool.</span>
@@ -105,7 +165,7 @@
               <select name="workspaces" multiple>
                 {% for name in integration.workspaces %}<option value="{{ name }}">{{ name }}</option>{% endfor %}
               </select>
-              <span class="table-help">The workspaces whose data it may read; none chosen: every one.</span>
+              <span class="table-help">To narrow it to some workspaces of its customer; none chosen: all of them.</span>
             </label>
             <label class="integration-logo-field">Logo
               <span class="file-picker-shell integration-logo-picker">
@@ -152,6 +212,10 @@
 <style>
 .tool-catalog { margin-top: 1.2rem; }
 .integration-clients { margin-top: 1.2rem; }
+.customer-form { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; margin: 0; }
+.customer-form input[type=text], .customer-form input[type=url], .customer-form select { width: auto; min-width: 10rem; flex: 1 1 10rem; }
+.customer-form button { flex: none; }
+.customer-add { max-width: 46rem; margin: .8rem 0 1.1rem; }
 .integration-register { margin-top: .9rem; }
 .integration-register > summary { display: inline-flex; align-items: center; gap: .4rem; padding: .45rem .95rem; border: 1px solid var(--line); border-radius: 999px;
   font-weight: 700; cursor: pointer; list-style: none; }

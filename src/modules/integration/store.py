@@ -11,7 +11,7 @@ import secrets
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 from src.modules.integration.models import SCHEMA, Kind, Status, Tool, Verdict
 
@@ -125,7 +125,10 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec='seconds')
 
 
-ADDED_CLIENT_COLUMNS = {'case_url_template': "TEXT NOT NULL DEFAULT ''", 'backchannel_logout_uri': "TEXT NOT NULL DEFAULT ''"}
+ADDED_CLIENT_COLUMNS = {'case_url_template': "TEXT NOT NULL DEFAULT ''", 'backchannel_logout_uri': "TEXT NOT NULL DEFAULT ''",
+                        # The customer whose tool it is (customers.py): without one it sees nothing. And where its users open it.
+                        'customer_id': "TEXT NOT NULL DEFAULT ''", 'launch_url': "TEXT NOT NULL DEFAULT ''"}
+ADDED_COLUMNS = {'integration_clients': ADDED_CLIENT_COLUMNS, 'integration_handoffs': {'customer_id': "TEXT NOT NULL DEFAULT ''"}}
 # The databases whose tables were made, and when (checked again after a while: a restored control database).
 _SCHEMA_READY: dict[str, float] = {}
 SCHEMA_RECHECK_SECONDS = 60.0
@@ -139,10 +142,12 @@ def ensure_schema(conn: Any) -> None:
         return
     conn.executescript(SCHEMA_SQL)
     # (Columns added after the first version of the tables.)
-    present = {str(row[1]) for row in conn.execute('PRAGMA table_info(integration_clients)').fetchall()}
-    for column, definition in ADDED_CLIENT_COLUMNS.items():
-        if column not in present:
-            conn.execute(f'ALTER TABLE integration_clients ADD COLUMN {column} {definition}')
+    for table, columns in ADDED_COLUMNS.items():
+        present = {str(row[1]) for row in conn.execute(f'PRAGMA table_info({table})').fetchall()}
+        for column, definition in columns.items():
+            if column not in present:
+                conn.execute(f'ALTER TABLE {table} ADD COLUMN {column} {definition}')
+    conn.execute('CREATE INDEX IF NOT EXISTS idx_integration_handoffs_customer ON integration_handoffs(customer_id, tool, id)')
     _SCHEMA_READY[key] = time.monotonic()
 
 
@@ -169,14 +174,15 @@ def _event(conn: Any, event: str, handoff: dict[str, Any]) -> None:
 def create_handoff(repository: Any, *, tool: str, kind: str, scope: dict[str, Any], created_by: str,
                    problem_type: str | None = None, description: str | None = None, parent_id: str | None = None,
                    join_ids: list[str] | None = None, files: list[dict[str, Any]] | None = None,
-                   conn: Any = None) -> dict[str, Any]:
-    """Open a hand-off for a tool (ready); its chain is its parent's, or its own."""
+                   conn: Any = None, customer_id: str = '') -> dict[str, Any]:
+    """Open a hand-off for a tool of a customer (ready); its chain is its parent's, always of the same customer, or its
+    own."""
     def run(connection: Any) -> dict[str, Any]:
         ensure_schema(connection)
         chain_id = ulid()
         if parent_id:
-            parent = connection.execute('SELECT chain_id FROM integration_handoffs WHERE id = ?', (parent_id,)).fetchone()
-            if parent is None:
+            parent = connection.execute('SELECT chain_id, customer_id FROM integration_handoffs WHERE id = ?', (parent_id,)).fetchone()
+            if parent is None or str(parent['customer_id'] or '') != customer_id:
                 raise LookupError('The parent hand-off does not exist.')
             chain_id = parent['chain_id']
         now = now_iso()
@@ -184,11 +190,11 @@ def create_handoff(repository: Any, *, tool: str, kind: str, scope: dict[str, An
         handoff_id = ulid()
         connection.execute(
             'INSERT INTO integration_handoffs (id, chain_id, parent_id, tool, kind, problem_type, status, workspace, '
-            'scope_json, description, join_ids_json, files_json, created_by, created_at, updated_at, expires_at) '
-            'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            'scope_json, description, join_ids_json, files_json, created_by, created_at, updated_at, expires_at, customer_id) '
+            'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
             (handoff_id, chain_id, parent_id, str(tool), str(kind), problem_type, Status.ready.value,
              str(scope.get('workspace') or ''), json.dumps(scope, ensure_ascii=False), description,
-             json.dumps(join_ids or []), json.dumps(files or []), created_by, now, now, expires))
+             json.dumps(join_ids or []), json.dumps(files or []), created_by, now, now, expires, customer_id))
         handoff = _row(connection.execute('SELECT * FROM integration_handoffs WHERE id = ?', (handoff_id,)).fetchone())
         _event(connection, 'handoff.created', handoff)
         return handoff
@@ -205,10 +211,31 @@ def get_handoff(repository: Any, handoff_id: str) -> dict[str, Any] | None:
     return _row(row) if row else None
 
 
-def list_handoffs(repository: Any, *, tool: str | None, status: str | None = None, after: str | None = None,
-                  limit: int = 50) -> tuple[list[dict[str, Any]], str | None]:
-    """The hand-offs of a tool (all of them with no tool), oldest first after the cursor ``after`` (an id)."""
+def _seen(customers: Iterable[str] | None, workspaces: Iterable[str] | None, prefix: str = '') -> tuple[list[str], list[Any]]:
+    """The conditions that keep the hand-offs of some customers and workspaces (None: not limited by it; none: nothing)."""
     clauses, parameters = [], []
+    for column, values in (('customer_id', customers), ('workspace', workspaces)):
+        if values is None:
+            continue
+        values = [str(value) for value in values if str(value)]
+        clauses.append(f"{prefix}{column} IN ({', '.join('?' for _ in values)})" if values else '1 = 0')
+        parameters += values
+    return clauses, parameters
+
+
+def customer_of_handoff(repository: Any, handoff_id: str) -> str:
+    with repository.global_connection() as conn:
+        ensure_schema(conn)
+        row = conn.execute('SELECT customer_id FROM integration_handoffs WHERE id = ?', (str(handoff_id),)).fetchone()
+    return str(row[0] or '') if row else ''
+
+
+def list_handoffs(repository: Any, *, tool: str | None, status: str | None = None, after: str | None = None,
+                  limit: int = 50, customers: Iterable[str] | None = None,
+                  workspaces: Iterable[str] | None = None) -> tuple[list[dict[str, Any]], str | None]:
+    """The hand-offs of a tool (all of them with no tool) of some customers and workspaces, oldest first after the cursor
+    ``after`` (an id)."""
+    clauses, parameters = _seen(customers, workspaces)
     if tool:
         clauses.append('tool = ?')
         parameters.append(str(tool))
@@ -264,12 +291,14 @@ def set_outcome(repository: Any, handoff_id: str, outcome: dict[str, Any], *, to
             child = create_handoff(repository, tool=str(outcome['forward_to']), kind=Kind.analysis.value,
                                    scope=handoff['scope'], created_by=username, parent_id=handoff['id'],
                                    problem_type=outcome.get('problem_type') or handoff['problem_type'],
-                                   description=outcome.get('summary'), join_ids=outcome.get('join_ids'), conn=conn)
+                                   description=outcome.get('summary'), join_ids=outcome.get('join_ids'), conn=conn,
+                                   customer_id=str(row['customer_id'] or ''))
         elif verdict == Verdict.inconclusive.value and outcome.get('request_adhoc'):
             child = create_handoff(repository, tool=Tool.aura.value, kind=Kind.adhoc_test.value, scope=handoff['scope'],
                                    created_by=username, parent_id=handoff['id'], problem_type='adhoc_test',
                                    description=outcome.get('summary'), join_ids=outcome.get('join_ids'),
-                                   files=[{'name': 'request.json', 'direction': 'in'}], conn=conn)
+                                   files=[{'name': 'request.json', 'direction': 'in'}], conn=conn,
+                                   customer_id=str(row['customer_id'] or ''))
             outcome = {**outcome, 'adhoc_request_id': child['id']}
         conn.execute('UPDATE integration_handoffs SET status = ?, outcome_json = ?, claimed_by = COALESCE(claimed_by, ?), '
                      'updated_at = ? WHERE id = ?',
@@ -302,18 +331,21 @@ def expire_ready(repository: Any) -> int:
     return cancelled
 
 
-def list_events(repository: Any, *, tool: str | None, after: str | None, limit: int = 100) -> tuple[list[dict[str, Any]], str | None]:
-    clauses, parameters = [], []
+def list_events(repository: Any, *, tool: str | None, after: str | None, limit: int = 100, customers: Iterable[str] | None = None,
+                workspaces: Iterable[str] | None = None) -> tuple[list[dict[str, Any]], str | None]:
+    """The events of the hand-offs of a tool of some customers and workspaces (as list_handoffs), after a cursor."""
+    clauses, parameters = _seen(customers, workspaces, 'h.')
     if tool:
-        clauses.append('tool = ?')
+        clauses.append('e.tool = ?')
         parameters.append(str(tool))
     if after:
-        clauses.append('id > ?')
+        clauses.append('e.id > ?')
         parameters.append(int(after))
     where = f" WHERE {' AND '.join(clauses)}" if clauses else ''
     with repository.global_connection() as conn:
         ensure_schema(conn)
-        rows = conn.execute(f'SELECT * FROM integration_events{where} ORDER BY id LIMIT ?', (*parameters, int(limit) + 1)).fetchall()
+        rows = conn.execute(f'SELECT e.* FROM integration_events e JOIN integration_handoffs h ON h.id = e.handoff_id{where} '
+                            'ORDER BY e.id LIMIT ?', (*parameters, int(limit) + 1)).fetchall()
     items = [{'cursor': str(row['id']), 'event': row['event'], 'id': row['handoff_id'], 'chain_id': row['chain_id'],
               'tool': row['tool'], 'created_at': row['created_at']} for row in rows[:limit]]
     return items, (items[-1]['cursor'] if len(rows) > limit else None)
@@ -345,7 +377,7 @@ def remember(repository: Any, client_id: str, key: str, hash_value: str, status_
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# Clients (one per tool)
+# Clients (one per tool and customer)
 
 def hash_secret(secret: str) -> str:
     return hashlib.sha256(secret.encode('utf-8')).hexdigest()
@@ -353,7 +385,7 @@ def hash_secret(secret: str) -> str:
 
 def create_client(repository: Any, config_dir: Path, *, client_id: str, name: str, tool: str, created_by: str,
                   workspaces: list[str] | None = None, webhook_url: str = '', redirect_uris: list[str] | None = None,
-                  case_url_template: str = '', backchannel_logout_uri: str = '') -> str:
+                  case_url_template: str = '', backchannel_logout_uri: str = '', customer_id: str = '', launch_url: str = '') -> str:
     """Register the client of a tool; returns its secret (shown once, kept only as a hash). The secret its webhooks are
     signed with is kept encrypted with the key of this server."""
     from src.modules.core import secret_store
@@ -361,11 +393,11 @@ def create_client(repository: Any, config_dir: Path, *, client_id: str, name: st
     with repository.global_connection() as conn:
         ensure_schema(conn)
         conn.execute('INSERT INTO integration_clients (client_id, name, tool, secret_hash, workspaces_json, webhook_url, '
-                     'webhook_secret, redirect_uris_json, case_url_template, backchannel_logout_uri, created_by, created_at) '
-                     'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                     'webhook_secret, redirect_uris_json, case_url_template, backchannel_logout_uri, created_by, created_at, customer_id, '
+                     'launch_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                      (client_id, name, str(tool), hash_secret(secret), json.dumps(workspaces or []), webhook_url,
                       secret_store.encrypt(config_dir, secrets.token_urlsafe(32)), json.dumps(redirect_uris or []),
-                      case_url_template, backchannel_logout_uri, created_by, now_iso()))
+                      case_url_template, backchannel_logout_uri, created_by, now_iso(), customer_id, launch_url))
     return secret
 
 
@@ -393,7 +425,7 @@ def list_clients(repository: Any) -> list[dict[str, Any]]:
     with repository.global_connection() as conn:
         ensure_schema(conn)
         rows = conn.execute('SELECT client_id, name, tool, scopes, workspaces_json, webhook_url, redirect_uris_json, '
-                            'case_url_template, backchannel_logout_uri, active, created_by, created_at '
+                            'case_url_template, backchannel_logout_uri, active, created_by, created_at, customer_id, launch_url '
                             'FROM integration_clients ORDER BY tool, client_id').fetchall()
     return [{**dict(zip(row.keys(), row)), 'workspaces': json.loads(row['workspaces_json'] or '[]'),
              'redirect_uris': json.loads(row['redirect_uris_json'] or '[]')} for row in rows]
@@ -401,7 +433,7 @@ def list_clients(repository: Any) -> list[dict[str, Any]]:
 
 def update_client(repository: Any, client_id: str, *, active: bool | None = None, webhook_url: str | None = None,
                   workspaces: list[str] | None = None, redirect_uris: list[str] | None = None,
-                  rotate_secret: bool = False) -> str | None:
+                  rotate_secret: bool = False, customer_id: str | None = None, launch_url: str | None = None) -> str | None:
     """Change a client; with ``rotate_secret`` returns its new secret (the old one stops working)."""
     changes, values = [], []
     if active is not None:
@@ -416,6 +448,10 @@ def update_client(repository: Any, client_id: str, *, active: bool | None = None
     if redirect_uris is not None:
         changes.append('redirect_uris_json = ?')
         values.append(json.dumps(redirect_uris))
+    for column, value in (('customer_id', customer_id), ('launch_url', launch_url)):
+        if value is not None:
+            changes.append(f'{column} = ?')
+            values.append(str(value))
     secret = None
     if rotate_secret:
         secret = secrets.token_urlsafe(32)
@@ -500,12 +536,12 @@ def revoke_refresh(repository: Any, username: str) -> int:
         return conn.execute('UPDATE integration_refresh_tokens SET revoked = 1 WHERE username = ? AND revoked = 0', (username,)).rowcount
 
 
-def case_url_templates(repository: Any) -> dict[str, str]:
-    """The deep-link template of each tool ("Open in <tool>"), from its active clients."""
-    templates: dict[str, str] = {}
+def case_url_templates(repository: Any) -> dict[tuple[str, str], str]:
+    """The deep-link template of each tool of each customer ("Open in <tool>"), from its active clients."""
+    templates: dict[tuple[str, str], str] = {}
     for client in list_clients(repository):
         if client['active'] and client['case_url_template']:
-            templates.setdefault(client['tool'], client['case_url_template'])
+            templates.setdefault((client['tool'], client['customer_id']), client['case_url_template'])
     return templates
 
 

@@ -16,12 +16,13 @@ from __future__ import annotations
 import html
 import json
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 from fastapi import Depends, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
-from src.modules.integration import tool_access
+from src.modules.integration import customers, store, tool_access
 
 
 class ToolRequestPayload(BaseModel):
@@ -81,6 +82,15 @@ def install(core: Any) -> None:
         tools = [{**entry, 'has': entry['tool'] in mine, 'role': mine.get(entry['tool'], ''),
                   'address': launch_address(entry), 'pending': waiting.get(entry['tool'])}
                  for entry in tool_access.catalog(core.repository)]
+        # A tool deployed for several customers opens at the address of each: one card per customer the user has it for.
+        of_tool: dict[str, list[dict[str, Any]]] = {}
+        titles = customers.names(core.repository)
+        for client in core.deployments_of_user(user):
+            of_tool.setdefault(client['tool'], []).append({'customer': titles.get(client['customer_id'], client['customer_id']),
+                                                           'address': client['launch_url']})
+        tools = [card for entry in tools for card in (
+            [{**entry, **found, 'title': f"{entry['title']} · {found['customer']}"} for found in of_tool[entry['tool']]]
+            if entry['has'] and entry['tool'] in of_tool else [entry])]
         approvable = tool_access.approvable_tools(core.repository, user.username, user.role)
         names = core.person_names()
         approvals = [{**item, 'name': names.get(item['username'].casefold(), item['username'])}
@@ -105,9 +115,15 @@ def install(core: Any) -> None:
         entry = tool_access.tool(core.repository, tool)
         if entry is None:
             return RedirectResponse('/tools', status_code=303)
-        if tool_access.has_tool(core.repository, user.username, user.role, tool) and next.startswith('/oauth/authorize'):
+        asked = parse_qs(urlsplit(next).query).get('client_id', [''])[0] if next.startswith('/oauth/authorize') else ''
+        client = store.get_client(core.repository, asked) if asked else None
+        if client is not None and customers.may_enter(core, user.username, user.role, client):
             # (Given since: back to the tool.)
             return RedirectResponse(next, status_code=303)
+        if client is not None and tool_access.has_tool(core.repository, user.username, user.role, tool):
+            # The tool is theirs, but not that of this customer.
+            name = customers.names(core.repository).get(client['customer_id'], '')
+            entry = {**entry, 'other_customer': name or 'this customer'}
         return core.render_template(request, 'tools.html', {
             'user': page_user(user), 'tools_user': user, 'tools_user_name': core.person_name(user.username),
             'overview': overview(user), 'no_access': entry, 'next_url': next if next.startswith('/oauth/authorize') else ''})

@@ -24,7 +24,7 @@ from fastapi.openapi.models import OAuthFlowAuthorizationCode, OAuthFlowClientCr
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.security import APIKeyCookie, OAuth2, SecurityScopes
 
-from src.modules.integration import store, tokens, tool_access
+from src.modules.integration import customers, store, tokens, tool_access
 from src.modules.integration.models import (
     Catalog, Claim, EventPage, Handoff, HandoffCreate, HandoffPage, Outcome, OutcomeResult, Problem, TokenAnswer,
     TokenError, UploadResult, WebhookEvent, problem_response,
@@ -92,12 +92,14 @@ class ApiError(Exception):
 
 @dataclass
 class Caller:
-    """Who calls: a tool (its client) or a user of DT Analyzer."""
+    """Who calls: a tool (its client) or a user of DT Analyzer. ``workspaces`` and ``customers`` are what it may see: an empty
+    list is nothing, and only None (a super-admin, or a user for the customers) is not limited by it."""
     key: str
     tool: str | None
     scopes: set[str]
-    workspaces: list[str] = field(default_factory=list)
+    workspaces: list[str] | None = field(default_factory=list)
     username: str = ''
+    customers: list[str] | None = field(default_factory=list)
 
     def needs(self, scope: str) -> None:
         if scope not in self.scopes:
@@ -135,17 +137,25 @@ def caller(request: Request, security_scopes: SecurityScopes, authorization: str
         except tokens.InvalidToken as exc:
             raise ApiError(401, 'Unauthorized', str(exc), {'WWW-Authenticate': 'Bearer'}) from exc
         client_id = str(claims.get('azp') or claims.get('sub') or '')
-        # (A client deactivated in Admin, or a user deactivated in Super Admin, stops at once, not when the token expires.)
-        if claims.get('tool') and store.get_client(core.repository, client_id) is None:
+        # (A client deactivated in Admin, or a user deactivated in Super Admin, stops at once, not when the token expires; what
+        # it may see is that of its customer now, not what the token said when it was given.)
+        client = store.get_client(core.repository, client_id)
+        if client is None:
             raise ApiError(401, 'Unauthorized', 'The client of this token is not active.', {'WWW-Authenticate': 'Bearer'})
+        workspaces = customers.client_workspaces(core, client)
         user_token = 'dta_role' in claims
         if user_token:
             record = core.repository.get_user(str(claims.get('sub')))
             if record is None or not record.active:
                 raise ApiError(401, 'Unauthorized', 'The user of this token is not active.', {'WWW-Authenticate': 'Bearer'})
+            if not customers.may_enter(core, record.username, record.role, client):
+                raise ApiError(401, 'Unauthorized', 'The user of this token has no access to this tool of this customer.',
+                               {'WWW-Authenticate': 'Bearer'})
+            own = _user_workspaces(record)
+            workspaces = [name for name in workspaces if name in own]
         found = Caller(key=f"user:{claims.get('sub')}@{client_id}" if user_token else f'client:{client_id}',
-                       tool=claims.get('tool') or None, scopes=set(str(claims.get('scope') or '').split()),
-                       workspaces=list(claims.get('workspaces') or []),
+                       tool=client['tool'], scopes=set(str(claims.get('scope') or '').split()),
+                       workspaces=workspaces, customers=[client['customer_id']],
                        username=str(claims.get('preferred_username') or claims.get('sub') or ''))
     else:
         user = core.session_user(request.cookies.get(core.SESSION_COOKIE))
@@ -153,15 +163,21 @@ def caller(request: Request, security_scopes: SecurityScopes, authorization: str
             raise ApiError(401, 'Unauthorized', 'Sign in, or send a Bearer token.', {'WWW-Authenticate': 'Bearer'})
         writes = user.role in {'admin', 'super-admin'}
         found = Caller(key=f'user:{user.username}', tool=None, scopes={READ, WRITE} if writes else {READ},
-                       workspaces=[workspace.name for workspace in core.accessible_workspaces(user)], username=user.username)
+                       workspaces=None if user.role == 'super-admin' else [item.name for item in core.accessible_workspaces(user)],
+                       username=user.username, customers=None)
     _rate_limited(found.key)
     for scope in security_scopes.scopes:
         found.needs(scope)
     return found
 
 
+def _user_workspaces(record: Any) -> set[str]:
+    from src.modules.core.auth import SessionUser
+    return {item.name for item in _core().accessible_workspaces(SessionUser(record.username, record.role))}
+
+
 def _check_workspace(who: Caller, workspace: str) -> None:
-    if who.workspaces and workspace not in who.workspaces:
+    if who.workspaces is not None and workspace not in who.workspaces:
         raise ApiError(404, 'Not Found', 'The hand-off does not exist.')
 
 
@@ -207,7 +223,7 @@ def discovery(request: Request) -> dict[str, Any]:
         'token_endpoint_auth_methods_supported': ['client_secret_basic', 'client_secret_post'],
         'scopes_supported': [*USER_SCOPES, READ, WRITE], 'id_token_signing_alg_values_supported': ['RS256'],
         'claims_supported': ['sub', 'preferred_username', 'name', 'email', 'dta_role', 'workspaces', 'tools', 'tool_roles',
-                             'tool', 'tool_role'],
+                             'tool', 'tool_role', 'customer', 'customer_name'],
     }
 
 
@@ -224,16 +240,27 @@ def _user_claims(username: str, client: dict[str, Any]) -> dict[str, Any] | None
     record = core.repository.get_user(username)
     if record is None or not record.active:
         return None
-    from src.modules.core.auth import SessionUser
-    workspaces = [workspace.name for workspace in core.accessible_workspaces(SessionUser(record.username, record.role))]
-    if client['workspaces']:
-        workspaces = [name for name in workspaces if name in client['workspaces']]
     # The tools the user may enter and the role in each (ticket #247): those given in Users & Access.
     tools = tool_access.user_tools(core.repository, record.username, record.role)
+    if client['tool'] == tool_access.DT_ANALYZER:
+        # (A node of the portal: told only of the workspaces it has, never the names of those of other customers.)
+        from src.modules.nodes import registry
+        node = registry.get_node(core.repository, client_id=client['client_id'])
+        workspaces = sorted(item['name'] for item in registry.accessible_remote_workspaces(core.repository, record.username, record.role)
+                            if node is not None and item['node_id'] == node['node_id'])
+        tools = {name: role for name, role in tools.items() if name == tool_access.DT_ANALYZER}
+        customer = {}
+    else:
+        # What belongs to the customer of this tool, and nothing that says which others the user has.
+        own = _user_workspaces(record)
+        workspaces = [name for name in customers.client_workspaces(core, client) if name in own]
+        if not customers.may_enter(core, record.username, record.role, client):
+            tools.pop(client['tool'], None)
+        customer = {'customer': client['customer_id'], 'customer_name': customers.names(core.repository).get(client['customer_id'], '')}
     return {'sub': record.username, 'preferred_username': record.username, 'name': core.person_name(record.username),
             'email': record.email or '', 'dta_role': record.role, 'workspaces': workspaces, 'tools': sorted(tools),
             'tool_roles': {name: role for name, role in sorted(tools.items()) if role},
-            'tool_role': tools.get(client['tool'], '')}
+            'tool_role': tools.get(client['tool'], ''), **customer}
 
 
 def _user_tokens(request: Request, client: dict[str, Any], username: str, scope: str, nonce: str = '') -> Any:
@@ -291,10 +318,10 @@ def authorize(request: Request, response_type: str = Query(...), client_id: str 
     if user is None:
         return RedirectResponse('/login?' + urlencode({'next': f'{request.url.path}?{request.url.query}',
                                                        'tool': client['tool']}), status_code=303)
-    if not tool_access.has_tool(core.repository, user.username, user.role, client['tool']):
+    if not customers.may_enter(core, user.username, user.role, client):
         # Not back to the tool: the page that says so and asks for it (ticket #247).
         core.repository.try_add_log(user.username, 'tool_access_refused', json.dumps(
-            {'tool': client['tool'], 'client': client['client_id']}))
+            {'tool': client['tool'], 'client': client['client_id'], 'customer': client['customer_id']}))
         return RedirectResponse('/tools/no-access?' + urlencode({'tool': client['tool'],
                                                                  'next': f'{request.url.path}?{request.url.query}'}), status_code=303)
     allowed = set(USER_SCOPES) | set(str(client['scopes']).split())
@@ -351,7 +378,8 @@ def token(request: Request, grant_type: str = Form(...), client_id: str | None =
     allowed = set(str(client['scopes']).split())
     granted = sorted(set((scope or ' '.join(allowed)).split()) & allowed)
     access_token = tokens.issue(core.repository, core.application_config_dir, _issuer(request), {
-        'sub': client['client_id'], 'tool': client['tool'], 'scope': ' '.join(granted), 'workspaces': client['workspaces']})
+        'sub': client['client_id'], 'tool': client['tool'], 'scope': ' '.join(granted),
+        'workspaces': customers.client_workspaces(core, client), 'customer': client['customer_id']})
     core.repository.try_add_log(client['client_id'], 'integration_token_issued', json.dumps(
         {'client': client['client_id'], 'tool': client['tool'], 'scope': granted}))
     return {'access_token': access_token, 'token_type': 'Bearer', 'expires_in': tokens.LIFETIME_SECONDS, 'scope': ' '.join(granted)}
@@ -409,15 +437,17 @@ def logout(request: Request, client_id: str | None = Query(None), post_logout_re
 
 def _visible(who: Caller, handoff_id: str) -> dict[str, Any]:
     handoff = store.get_handoff(_core().repository, handoff_id)
-    if handoff is None or (who.tool and handoff['tool'] != who.tool):
+    if handoff is None or (who.tool and handoff['tool'] != who.tool) or (
+            who.customers is not None and store.customer_of_handoff(_core().repository, handoff_id) not in {item for item in who.customers if item}):
         raise ApiError(404, 'Not Found', 'The hand-off does not exist.')
     _check_workspace(who, handoff['scope']['workspace'])
     return handoff
 
 
-def _with_links(handoff: dict[str, Any], templates: dict[str, str] | None = None) -> dict[str, Any]:
-    """The hand-off with the links of its built files and where it opens in its tool."""
-    template = (store.case_url_templates(_core().repository) if templates is None else templates).get(handoff['tool'])
+def _with_links(handoff: dict[str, Any], templates: dict[tuple[str, str], str] | None = None) -> dict[str, Any]:
+    """The hand-off with the links of its built files and where it opens in the tool of its customer."""
+    template = (store.case_url_templates(_core().repository) if templates is None else templates).get(
+        (handoff['tool'], store.customer_of_handoff(_core().repository, handoff['id'])))
     handoff = {**handoff, 'case_url': template.replace('{handoff_id}', handoff['id']) if template else None}
     files = []
     for item in handoff['files']:
@@ -435,9 +465,10 @@ def list_handoffs(who: Caller = Security(caller, scopes=[READ]),
                   limit: int = Query(50, ge=1, le=200)) -> Any:
     """The queue of a tool: only its own hand-offs, in the workspaces it may read. Poll it with `status=ready`, or wait
     for a webhook. The `url` of each `in` file is there once the file is built."""
-    items, next_cursor = store.list_handoffs(_core().repository, tool=who.tool, status=status, after=cursor, limit=limit)
+    items, next_cursor = store.list_handoffs(_core().repository, tool=who.tool, status=status, after=cursor, limit=limit,
+                                             customers=who.customers, workspaces=who.workspaces)
     templates = store.case_url_templates(_core().repository)
-    items = [_with_links(item, templates) for item in items if not who.workspaces or item['scope']['workspace'] in who.workspaces]
+    items = [_with_links(item, templates) for item in items]
     return {'items': items, 'next_cursor': next_cursor}
 
 
@@ -452,10 +483,19 @@ async def create_handoff(request: Request, body: HandoffCreate, who: Caller = Se
 
     def run() -> Any:
         files = [{'name': 'request.json', 'direction': 'in'}] if body.kind.value == 'adhoc_test' else []
-        handoff = store.create_handoff(_core().repository, tool=body.tool.value, kind=body.kind.value,
-                                       scope=body.scope.model_dump(by_alias=True, exclude_none=True),
-                                       created_by=who.username or who.key, problem_type=body.problem_type,
-                                       description=body.description, parent_id=body.parent_id, join_ids=body.join_ids, files=files)
+        # (Of the customer of its workspace: only its tools see it, and its parent is one of the same customer.)
+        customer_id = customers.customer_of_workspace(_core(), body.scope.workspace)
+        if not customer_id:
+            raise ApiError(409, 'Conflict', f'The workspace {body.scope.workspace} has no customer yet: a super-admin gives it one '
+                                            'in Super Admin → Integration API.')
+        try:
+            handoff = store.create_handoff(_core().repository, tool=body.tool.value, kind=body.kind.value,
+                                           scope=body.scope.model_dump(by_alias=True, exclude_none=True),
+                                           created_by=who.username or who.key, problem_type=body.problem_type,
+                                           description=body.description, parent_id=body.parent_id, join_ids=body.join_ids, files=files,
+                                           customer_id=customer_id)
+        except LookupError as exc:
+            raise ApiError(404, 'Not Found', str(exc)) from exc
         _log(who, request, 201, {'handoff': handoff['id'], 'for': handoff['tool']})
         return _with_links(handoff)
     return await _idempotent(request, who, idempotency_key, run, 201)
@@ -608,7 +648,7 @@ def catalog(who: Caller = Security(caller, scopes=[READ])) -> Any:
     core = _core()
     workspaces = []
     for workspace in core.workspace_registry.list():
-        if who.workspaces and workspace.name not in who.workspaces:
+        if who.workspaces is not None and workspace.name not in who.workspaces:
             continue
         campaigns, operators = set(), set()
         try:
@@ -632,7 +672,8 @@ def events(who: Caller = Security(caller, scopes=[READ]),
            after: str | None = Query(None, description='The last cursor seen (none: from the first event).'),
            limit: int = Query(100, ge=1, le=500)) -> Any:
     """For tools without a webhook, or to catch up after one was down: every event is here, in order."""
-    items, next_cursor = store.list_events(_core().repository, tool=who.tool, after=after, limit=limit)
+    items, next_cursor = store.list_events(_core().repository, tool=who.tool, after=after, limit=limit,
+                                           customers=who.customers, workspaces=who.workspaces)
     return {'items': items, 'next_cursor': next_cursor}
 
 

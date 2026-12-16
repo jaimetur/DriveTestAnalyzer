@@ -1,13 +1,13 @@
 <!doctype html>
 <!--
-  The first deployment slide of the Architecture presentation: the DT Analyzer Portal Server and the server of each project
+  The first deployment slide of the Architecture presentation: the DT Analyzer Portal Server and the server of each customer
   with its Ericsson Active Test Suite, in the design of ../benchmarking-providers/slides.html (whose AWS and Ericsson cloud
   slides follow it). After a change, take its picture again (1920 × 1080, palette PNG) as deployment-projects.png.
 -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>One portal, a server per project</title>
+<title>One portal, a server per customer</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400..700&family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=block">
 <style>
   html, body { margin: 0; background: #F2F4F7; }
@@ -25,17 +25,17 @@
 <body>
 <section class="slide">
 <p class="kicker">Global architecture · the platform</p>
-<h2>One portal, a server per project</h2>
+<h2>One portal, a server per customer</h2>
 <svg class="drawing" width="1664" height="680" viewBox="0 0 1664 680"><defs><marker id="m27C3D6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#1F6FD0"/></marker><marker id="m3CCB9B" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#0F7A5F"/></marker><marker id="mFFB547" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#9A6B00"/></marker></defs>
 <rect x="532" y="0" width="600" height="58" rx="12" fill="#FBFCFD" stroke="#B9C7D6" stroke-width="1.5"/>
 <text x="832" y="26" class="t" fill="#12203A" text-anchor="middle">Users</text>
-<text x="832" y="48" class="s" fill="#4A5A70" text-anchor="middle">of every project, with a browser</text>
+<text x="832" y="48" class="s" fill="#4A5A70" text-anchor="middle">of every customer, with a browser</text>
 <line x1="832" y1="60" x2="832" y2="118" stroke="#1F6FD0" stroke-width="3" marker-end="url(#m27C3D6)"/>
 <text x="850" y="84" class="m" fill="#12203A" text-anchor="start">HTTPS</text>
 <text x="850" y="106" class="s" fill="#1F6FD0" text-anchor="start">sign in once, choose a workspace or a tool</text>
 <rect x="0" y="122" width="1664" height="172" rx="18" fill="#E9F1FC" stroke="#2A78D6" stroke-width="3"/>
 <text x="832" y="152" class="t" fill="#1F5FAE" text-anchor="middle">DT Analyzer Portal Server</text>
-<text x="832" y="174" class="s" fill="#4A5A70" text-anchor="middle">also a project server of its own, for UK and GE today</text>
+<text x="832" y="174" class="s" fill="#4A5A70" text-anchor="middle">also the server of some customers, for UK and GE today</text>
 <rect x="26" y="186" width="388" height="34" rx="12" fill="#FFFFFF" stroke="#B9C7D6" stroke-width="1.5"/>
 <text x="220.0" y="209" class="s" fill="#12203A" text-anchor="middle">Accounts and accesses</text>
 <rect x="434" y="186" width="388" height="34" rx="12" fill="#FFFFFF" stroke="#B9C7D6" stroke-width="1.5"/>
@@ -64,7 +64,7 @@
 <text x="458" y="366" class="s" fill="#0F7A5F" text-anchor="start">• that it is alive</text>
 <text x="458" y="388" class="s" fill="#0F7A5F" text-anchor="start">• workspaces, CPU and disk</text>
 <rect x="0" y="404" width="816" height="220" rx="18" fill="#FBFCFD" stroke="#8A99AC" stroke-width="2"/>
-<text x="408" y="434" class="t" fill="#12203A" text-anchor="middle">Server of project A</text>
+<text x="408" y="434" class="t" fill="#12203A" text-anchor="middle">Server of Customer A</text>
 <rect x="22" y="450" width="292" height="104" rx="12" fill="#FFFFFF" stroke="#B9C7D6" stroke-width="1.5"/>
 <text x="168" y="484" class="t2" fill="#12203A" text-anchor="middle">DT Analyzer</text>
 <text x="168" y="509" class="s" fill="#4A5A70" text-anchor="middle">its pages, data</text>
@@ -78,7 +78,7 @@
 <text x="408" y="490" class="m" fill="#12203A" text-anchor="middle">webhooks</text>
 <text x="408" y="528" class="s" fill="#9A6B00" text-anchor="middle">directly, not</text>
 <text x="408" y="548" class="s" fill="#9A6B00" text-anchor="middle">through the portal</text>
-<text x="408" y="596" class="s" fill="#4A5A70" text-anchor="middle">PostgreSQL · Redis · Parquet · web processes · background workers</text>
+<text x="408" y="596" class="s" fill="#4A5A70" text-anchor="middle">PostgreSQL · Redis · Parquet · web · workers · one server or several, always in the same region</text>
 <line x1="908" y1="298" x2="908" y2="400" stroke="#1F6FD0" stroke-width="3" marker-end="url(#m27C3D6)"/>
 <line x1="1288" y1="400" x2="1288" y2="298" stroke="#0F7A5F" stroke-width="3" marker-end="url(#m3CCB9B)"/>
 <text x="926" y="320" class="m" fill="#12203A" text-anchor="start">HTTPS · OIDC</text>
@@ -90,7 +90,7 @@
 <text x="1306" y="366" class="s" fill="#0F7A5F" text-anchor="start">• that it is alive</text>
 <text x="1306" y="388" class="s" fill="#0F7A5F" text-anchor="start">• workspaces, CPU and disk</text>
 <rect x="848" y="404" width="816" height="220" rx="18" fill="#FBFCFD" stroke="#8A99AC" stroke-width="2"/>
-<text x="1256" y="434" class="t" fill="#12203A" text-anchor="middle">Server of project B</text>
+<text x="1256" y="434" class="t" fill="#12203A" text-anchor="middle">Server of Customer B</text>
 <rect x="870" y="450" width="292" height="104" rx="12" fill="#FFFFFF" stroke="#B9C7D6" stroke-width="1.5"/>
 <text x="1016" y="484" class="t2" fill="#12203A" text-anchor="middle">DT Analyzer</text>
 <text x="1016" y="509" class="s" fill="#4A5A70" text-anchor="middle">its pages, data</text>
@@ -104,11 +104,13 @@
 <text x="1256" y="490" class="m" fill="#12203A" text-anchor="middle">webhooks</text>
 <text x="1256" y="528" class="s" fill="#9A6B00" text-anchor="middle">directly, not</text>
 <text x="1256" y="548" class="s" fill="#9A6B00" text-anchor="middle">through the portal</text>
-<text x="1256" y="596" class="s" fill="#4A5A70" text-anchor="middle">PostgreSQL · Redis · Parquet · web processes · background workers</text>
+<text x="1256" y="596" class="s" fill="#4A5A70" text-anchor="middle">PostgreSQL · Redis · Parquet · web · workers · one server or several, always in the same region</text>
 <line x1="470" y1="656" x2="520" y2="656" stroke="#9A6B00" stroke-width="3" stroke-dasharray="8 6"/>
 <text x="534" y="662" class="s" fill="#9A6B00" text-anchor="start">planned: today the Integration API runs only on the portal server</text>
+<line x1="832" y1="400" x2="832" y2="628" stroke="#C93434" stroke-width="4" stroke-dasharray="3 8"/>
+<text x="1640" y="662" class="s" fill="#A32D2D" text-anchor="end" font-weight="600">red line: nothing crosses between customers</text>
 </svg>
-<p class="foot">04 · Platform · The pages and data of a project stay on its server; the portal keeps who may enter</p>
+<p class="foot">04 · Platform · No user, tool or data of a customer is ever seen from another</p>
 <i class="logo"></i>
 </section>
 </body>

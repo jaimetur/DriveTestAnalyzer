@@ -70,7 +70,7 @@ def deliver_once(repository: Any, config_dir: Path, log: Callable[[str, str, dic
     with repository.global_connection() as conn:
         store.ensure_schema(conn)
         clients = [dict(zip(row.keys(), row)) for row in conn.execute(
-            "SELECT client_id, tool, webhook_url, webhook_secret, webhook_cursor FROM integration_clients "
+            "SELECT client_id, tool, customer_id, workspaces_json, webhook_url, webhook_secret, webhook_cursor FROM integration_clients "
             "WHERE active = 1 AND webhook_url <> ''").fetchall()]
     now = time.monotonic()
     for client in clients:
@@ -82,7 +82,9 @@ def deliver_once(repository: Any, config_dir: Path, log: Callable[[str, str, dic
         except secret_store.SecretUnreadable:
             LOGGER.warning('Integration webhooks: the secret of %s cannot be read on this server.', client['client_id'])
             continue
-        events, _ = store.list_events(repository, tool=client['tool'], after=str(client['webhook_cursor'] or 0) or None, limit=BATCH)
+        # (Those of its own customer only, and of the workspaces it was narrowed to: without a customer, none.)
+        events, _ = store.list_events(repository, tool=client['tool'], after=str(client['webhook_cursor'] or 0) or None, limit=BATCH,
+                                      customers=[client['customer_id']], workspaces=json.loads(client['workspaces_json'] or '[]') or None)
         for event in events:
             body = json.dumps({'event': event['event'], 'id': event['id'], 'chain_id': event['chain_id'],
                                'tool': event['tool'], 'created_at': event['created_at']}, separators=(',', ':')).encode()

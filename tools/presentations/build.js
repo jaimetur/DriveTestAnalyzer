@@ -1280,20 +1280,21 @@ async function toolsPipeline(pres, sectionTitle = 'Active testing tools') {
 }
 
 // The deployment of the solution, which closes the Architecture presentation, in the pictures of architecture/: the portal
-// with the server of each project and its suite (from deployment-projects.html beside its picture), then how a server runs
+// with the server of each customer and its suite (from deployment-projects.html beside its picture), then how a server runs
 // on AWS today and how it could run in the Ericsson cloud, the two architecture slides of the Benchmarking Providers Roadmap
 // (taken from its slides.html with their footers numbered 05 and 06), with its titles and notes.
 const PROJECTS_SLIDE = {
-  title: 'One portal, a server per project',
+  title: 'One portal, a server per customer',
   notes: 'The DT Analyzer Portal Server is the single entry: it keeps the accounts, the accesses, the sign-in and the list of '
-    + 'servers, and it is also a project server of its own, for UK and GE today. Each project can have its own server, with DT '
-    + 'Analyzer and the Ericsson Active Test Suite of the project deployed beside it, never a central suite. Users sign in once '
-    + 'in the portal over HTTPS, choose a workspace or a tool and enter already signed in (OpenID Connect); from then on their '
-    + 'browser works directly with the server of the project, so its pages and data do not pass through the portal. Every 15 '
-    + 'seconds each server calls the portal with its own secret, tells it that it is alive, its workspaces and its figures, and '
-    + 'takes who may enter, the sign-outs and the workspaces to move. DT Analyzer and the suite of a project exchange the '
-    + 'analyses directly, over HTTPS with the Integration API and webhooks: this part is planned, as today that API runs only '
-    + 'on the portal server.',
+    + 'servers, and it is also the server of some customers, for UK and GE today. Each customer can have its own server, or '
+    + 'several in the same region, with DT Analyzer and the Ericsson Active Test Suite of the customer deployed together, never a '
+    + 'central suite. Nothing crosses between customers: a user enters only the workspaces and the tools of the customers given to '
+    + 'them, and a tool exchanges data only with those of its own customer. Users sign in once in the portal over HTTPS, choose a '
+    + 'workspace or a tool and enter already signed in (OpenID Connect); from then on their browser works directly with the server '
+    + 'of the customer, so its pages and data do not pass through the portal. Every 15 seconds each server calls the portal with '
+    + 'its own secret, tells it that it is alive, its workspaces and its figures, and takes who may enter, the sign-outs and the '
+    + 'workspaces to move. DT Analyzer and the suite of a customer exchange the analyses directly, over HTTPS with the Integration '
+    + 'API and webhooks: this part is planned, as today that API runs only on the portal server.',
 };
 const DEPLOYMENT_SLIDES = [['projects', 'deployment-projects.png'], ['aws', 'deployment-aws.png'], ['ericsson', 'deployment-ericsson.png']];
 const deploymentSlide = (providers, id) => (id === 'projects' ? PROJECTS_SLIDE : providers.slides.find((item) => item.id === id));

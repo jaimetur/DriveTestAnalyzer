@@ -10,16 +10,21 @@ import json
 from pathlib import Path
 
 import src.DriveTestAnalyzer as core
-from src.modules.integration import store
+from src.modules.integration import customers, store
 
 
 def _login(client) -> None:
     assert client.post('/login', data={'username': 'admin', 'password': 'admin123'}, follow_redirects=False).status_code == 303
 
 
+def _customer() -> str:
+    """The customer of the workspace open."""
+    return customers.customer_of_workspace(core, core.active_workspace.name)
+
+
 def _token(client, tool: str, workspaces: list[str] | None = None) -> dict[str, str]:
     secret = store.create_client(core.repository, core.application_config_dir, client_id=f'{tool}-test', name=tool.upper(), tool=tool,
-                                 created_by='admin', workspaces=workspaces)
+                                 customer_id=_customer(), created_by='admin', workspaces=workspaces)
     response = client.post('/oauth/token', data={'grant_type': 'client_credentials', 'client_id': f'{tool}-test',
                                                  'client_secret': secret})
     assert response.status_code == 200, response.text
@@ -96,7 +101,7 @@ def test_the_calls_need_a_token_of_this_portal_and_its_scope(client):
     assert response.status_code == 401 and response.json()['title'] == 'Unauthorized'
     assert client.get('/api/v1/integration/handoffs', headers={'Authorization': 'Bearer abc.def.ghi'}).status_code == 401
     assert client.post('/oauth/token', data={'grant_type': 'client_credentials', 'client_id': 'nobody', 'client_secret': 'x'}).status_code == 401
-    secret = store.create_client(core.repository, core.application_config_dir, client_id='spectre-test', name='SPECTRE', tool='spectre', created_by='admin')
+    secret = store.create_client(core.repository, core.application_config_dir, client_id='spectre-test', name='SPECTRE', tool='spectre', customer_id=_customer(), created_by='admin')
     granted = client.post('/oauth/token', data={'grant_type': 'client_credentials', 'client_id': 'spectre-test',
                                                 'client_secret': secret, 'scope': 'integration:read'}).json()
     assert granted['scope'] == 'integration:read'
@@ -137,9 +142,9 @@ def test_a_tool_is_told_of_its_hand_offs_by_a_signed_webhook_and_a_failed_one_is
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         store.create_client(core.repository, core.application_config_dir, client_id='atas-test', name='ATAS', tool='atas',
-                            created_by='admin', webhook_url=f'http://127.0.0.1:{server.server_port}/dta')
-        handoff = store.create_handoff(core.repository, tool='atas', kind='analysis', scope={'workspace': 'UK'}, created_by='admin')
-        store.create_handoff(core.repository, tool='genbox', kind='analysis', scope={'workspace': 'UK'}, created_by='admin')
+                            customer_id=_customer(), created_by='admin', webhook_url=f'http://127.0.0.1:{server.server_port}/dta')
+        handoff = store.create_handoff(core.repository, customer_id=_customer(), tool='atas', kind='analysis', scope={'workspace': 'UK'}, created_by='admin')
+        store.create_handoff(core.repository, customer_id=_customer(), tool='genbox', kind='analysis', scope={'workspace': 'UK'}, created_by='admin')
         # The first delivery is refused (500): nothing is lost, it goes again (after its wait) from the same event.
         assert webhooks.deliver_once(core.repository, core.application_config_dir) == 0
         webhooks._backoff.clear()
@@ -165,7 +170,7 @@ def test_a_tool_is_told_of_its_hand_offs_by_a_signed_webhook_and_a_failed_one_is
 
 def test_a_super_admin_registers_the_client_of_a_tool_and_sees_its_secret_once(client):
     assert client.post('/login', data={'username': 'super', 'password': 'super123'}, follow_redirects=False).status_code == 303
-    page = client.post('/admin/integration/clients', data={'tool': 'genbox', 'client_id': 'genbox-prod', 'name': 'GenBox',
+    page = client.post('/admin/integration/clients', data={'customer_id': _customer(), 'tool': 'genbox', 'client_id': 'genbox-prod', 'name': 'GenBox',
                                                          'webhook_address': 'https://genbox.example.com/dta',
                                                          'redirect_uris': 'https://genbox.example.com/cb\n\nhttps://genbox.example.com/cb'})
     assert page.status_code == 200 and 'Secrets of genbox-prod' in page.text
@@ -175,8 +180,8 @@ def test_a_super_admin_registers_the_client_of_a_tool_and_sees_its_secret_once(c
     token = client.post('/oauth/token', data={'grant_type': 'client_credentials', 'client_id': 'genbox-prod', 'client_secret': secret}).json()
     headers = {'Authorization': f"Bearer {token['access_token']}"}
     assert client.get('/api/v1/integration/handoffs', headers=headers).status_code == 200
-    assert 'already exists' in client.post('/admin/integration/clients', data={'tool': 'etna', 'client_id': 'genbox-prod'}).text
-    assert 'must start with https://' in client.post('/admin/integration/clients', data={'tool': 'etna', 'client_id': 'etna-1', 'webhook_address': 'ftp://x'}).text
+    assert 'already exists' in client.post('/admin/integration/clients', data={'customer_id': _customer(), 'tool': 'etna', 'client_id': 'genbox-prod'}).text
+    assert 'must start with https://' in client.post('/admin/integration/clients', data={'customer_id': _customer(), 'tool': 'etna', 'client_id': 'etna-1', 'webhook_address': 'ftp://x'}).text
     # Deactivated, its token stops at once; a new secret replaces the old one.
     client.post('/admin/integration/clients/genbox-prod', data={'action': 'deactivate'})
     assert client.get('/api/v1/integration/handoffs', headers=headers).status_code == 401
@@ -194,7 +199,7 @@ def test_a_user_signs_in_to_a_tool_with_dt_analyzer_and_is_signed_out_of_every_t
     from src.modules.integration import tokens
 
     secret = store.create_client(core.repository, core.application_config_dir, client_id='aura-web', name='AURA', tool='aura',
-                                 created_by='admin', redirect_uris=['https://aura.example.com/callback'])
+                                 customer_id=_customer(), created_by='admin', redirect_uris=['https://aura.example.com/callback'])
     verifier = 'v' * 60
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b'=').decode()
     query = {'response_type': 'code', 'client_id': 'aura-web', 'redirect_uri': 'https://aura.example.com/callback',
@@ -319,11 +324,11 @@ def test_a_tool_opens_its_cases_and_is_told_when_a_user_signs_out_or_is_deactiva
     try:
         assert client.post('/login', data={'username': 'super', 'password': 'super123'}, follow_redirects=False).status_code == 303
         page = client.post('/admin/integration/clients', data={
-            'tool': 'genbox', 'client_id': 'genbox-cases', 'case_url_template': 'https://genbox.example.com/cases/{handoff_id}',
+            'customer_id': _customer(), 'tool': 'genbox', 'client_id': 'genbox-cases', 'case_url_template': 'https://genbox.example.com/cases/{handoff_id}',
             'backchannel_logout_uri': f'http://127.0.0.1:{server.server_port}/logout', 'redirect_uris': 'https://genbox.example.com/cb'})
         assert 'Secrets of genbox-cases' in page.text and 'Webhook secret' in page.text
         assert 'must contain {handoff_id}' in client.post('/admin/integration/clients', data={
-            'tool': 'etna', 'client_id': 'etna-cases', 'case_url_template': 'https://etna.example.com/cases'}).text
+            'customer_id': _customer(), 'tool': 'etna', 'client_id': 'etna-cases', 'case_url_template': 'https://etna.example.com/cases'}).text
         # Every hand-off of the tool says where it opens there.
         handoff = client.post('/api/v1/integration/handoffs', json={'tool': 'genbox', 'scope': {'workspace': core.active_workspace.name}}).json()
         assert handoff['case_url'] == f"https://genbox.example.com/cases/{handoff['id']}"

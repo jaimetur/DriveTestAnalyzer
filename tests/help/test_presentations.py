@@ -329,11 +329,11 @@ def test_the_server_generates_every_presentation_with_the_pictures_of_their_slid
     assert len(rendered) == 4 and [item['id'] for item in manifest['presentations'] if not item.get('drawn')] == ['overview', 'architecture', 'one-slider', 'roadmap', 'full-presentation']
     assert Image.open(current / 'workspace-config' / 'slide-01.png').size == (1920, 1080)
     # The architecture of the solution, the planned pipeline of active testing tools, that of the DT Analyzer RCA, the portal
-    # with the server of each project, and the deployment on AWS and in the Ericsson cloud of the Benchmarking Providers Roadmap: the solution one also in the Platform
+    # with the server of each customer, and the deployment on AWS and in the Ericsson cloud of the Benchmarking Providers Roadmap: the solution one also in the Platform
     # section of the Overview.
     assert [slide for section in by_id['architecture']['sections'] for slide in section['slides']] == [
         'Solution architecture', 'Active testing tools pipeline', 'DT Analyzer RCA architecture',
-        'One portal, a server per project', 'Server node deployment on AWS',
+        'One portal, a server per customer', 'Server node deployment on AWS',
         'Server node deployment in the Ericsson cloud']
     assert next(section for section in by_id['overview']['sections'] if section['title'] == 'Platform')['slides'] == ['Solution architecture', 'Enterprise-ready']
     assert Image.open(current / 'workspace-config' / 'thumb-01.png').size == (600, 338)

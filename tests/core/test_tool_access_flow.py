@@ -3,7 +3,7 @@ tools, the account let in to its tools only, and DT Analyzer's pages kept for th
 from __future__ import annotations
 
 import src.DriveTestAnalyzer as core
-from src.modules.integration import tool_access
+from src.modules.integration import customers, tool_access
 
 
 def login(client, username: str, password: str) -> None:
@@ -150,7 +150,7 @@ def test_a_tool_has_the_logo_uploaded_in_the_catalog_or_with_its_client_and_with
     # With the registration of a client: the logo of its tool; it travels with Users & Access.
     login(client, 'super', 'super123')
     svg = b'<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>'
-    assert client.post('/admin/integration/clients', data={'tool': 'etna', 'client_id': 'etna-prod'},
+    assert client.post('/admin/integration/clients', data={'customer_id': customers.customer_of_workspace(core, core.active_workspace.name), 'tool': 'etna', 'client_id': 'etna-prod'},
                        files={'logo': ('etna.svg', svg, 'image/svg+xml')}).status_code == 200
     changed = tool_access.tool(core.repository, 'etna')['logo_url']
     assert changed != etna['logo_url'] and client.get(changed).headers['content-type'] == 'image/svg+xml'
