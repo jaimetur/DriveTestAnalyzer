@@ -4003,6 +4003,8 @@ def _prepare_active_workspace(started_at: float) -> None:
         STARTUP_STATUS['message'] = 'Ready.'
         STARTUP_READY.set()
     _record_workspace_moves()
+    # (Once the workspace is open: in SQLite, a write of another thread meanwhile could keep it from opening.)
+    submit_background_task(fill_feedback_use_from_app_events)
     # The presentations of the Help, generated in the background when one is missing or they changed.
     from src.modules.help.presentations import generate_at_startup
     generate_at_startup(sys.modules[__name__])
@@ -4182,7 +4184,6 @@ async def lifespan(_: FastAPI):
     migrate_assistant_short_title(repository)
     submit_background_task(empty_workspace_trash)
     submit_background_task(fill_user_last_logins_from_app_events)
-    submit_background_task(fill_feedback_use_from_app_events)
     # Workspace schema cleanup and interrupted-job recovery happen when a
     # workspace becomes active.  Scanning every workspace here opens and
     # checkpoints every SQLite database, which can leave startup blocked for
