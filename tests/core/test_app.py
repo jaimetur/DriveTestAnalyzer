@@ -11690,6 +11690,20 @@ def test_every_single_select_opens_the_application_list_below_its_field():
     assert '.multiselect-option span { white-space: normal; overflow-wrap: anywhere; }' in stylesheet
 
 
+def test_the_main_tabs_keep_their_full_names_while_they_fit():
+    root = Path(__file__).parents[2]
+    script = (root / 'src/web_interface/static/js/core/app.js').read_text(encoding='utf-8')
+    stylesheet = (root / 'src/web_interface/static/css/core/app.css').read_text(encoding='utf-8')
+
+    # Short names come from the fit of the row (fitModuleTabs), not from a fixed window width.
+    wide = stylesheet[stylesheet.index('@media (max-width: 1800px) {'):]
+    wide = wide[:wide.index('\n}\n')]
+    assert 'module-tab-label-mobile' not in wide
+    assert '.module-tabs-primary.is-short-names .module-tab-label-mobile { display: inline; }' in stylesheet
+    fit = script[script.index('const MODULE_TAB_FIT_LEVELS = ['):script.index('function fitModuleTabs() {')]
+    assert fit.index('[]') < fit.index("['is-compact-2']") < fit.index("['is-short-names']")
+
+
 def test_the_module_tabs_stay_at_the_top_with_the_sticky_bars_below_them():
     root = Path(__file__).parents[2]
     script = (root / 'src/web_interface/static/js/core/app.js').read_text(encoding='utf-8')

@@ -171,16 +171,17 @@ a.topnav-link-logout { background: linear-gradient(135deg, #ffd8d8, #ffc6c6); bo
 .module-tab-label-mobile { display: none; }
 .module-tabs-primary .module-tab, .module-tabs-secondary .module-tab { display: inline-flex; align-items: center; gap: .45rem; }
 .module-tab-icon { flex: 0 0 auto; width: 1.15em; height: 1.15em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-/* Tab rows never overlap: they keep their content width and switch the main
-   tabs to their short names as the window narrows; they keep their icons (the
-   colour of each module) and wrap when they do not fit. */
+/* Tab rows never overlap: they keep their content width and the main tabs
+   show their full names while they fit on one row; only when they do not
+   (fitModuleTabs, app.js) they switch to their short names. They keep their
+   icons (the colour of each module) and wrap when they still do not fit. */
 .module-tabs-primary, .module-tabs-secondary { flex-shrink: 0; }
 @media (max-width: 1800px) {
   .module-tabs-primary, .module-tabs-secondary { gap: .35rem; }
   .module-tab { padding-left: .8rem; padding-right: .8rem; }
-  .module-tabs-primary .module-tab-label-desktop { display: none; }
-  .module-tabs-primary .module-tab-label-mobile { display: inline; }
 }
+.module-tabs-primary.is-short-names .module-tab-label-desktop { display: none; }
+.module-tabs-primary.is-short-names .module-tab-label-mobile { display: inline; }
 .module-tabs-secondary > a[href="/documents/view/readme"],
 .module-tabs-secondary > a[href="/documents/view/changelog"] { display: none; }
 .module-tab:hover { background: rgba(11, 122, 117, 0.08); color: #075d59; }
