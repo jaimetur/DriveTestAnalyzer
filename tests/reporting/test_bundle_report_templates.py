@@ -1352,6 +1352,8 @@ def test_with_worker_processes_the_reports_are_generated_in_advance_out_of_the_p
     monkeypatch.setattr(core, 'task_workers_enabled', lambda: True)
     monkeypatch.setattr(subprocess, 'run', worker)
     idle = next(callback for _seconds, callback in core.IDLE_TASK_CALLBACKS if callback.__name__ == 'pregenerate_when_idle')
+    # (Called here only: the idle tasks of the application would call it at the same time.)
+    monkeypatch.setattr(core, 'IDLE_TASK_CALLBACKS', [])
     idle()
     next(cell.cell_contents for cell in idle.__closure__
          if isinstance(cell.cell_contents, dict) and 'thread' in cell.cell_contents)['thread'].join(60)

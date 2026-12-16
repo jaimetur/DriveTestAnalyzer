@@ -85,6 +85,7 @@ from fastapi.testclient import TestClient
 import src.DriveTestAnalyzer as app_module
 from src.config import settings
 from src.modules.cdr import cdr_store
+from src.modules.core import server_metrics
 from src.modules.help import presentations
 from src.modules.mapping.workspace_countries import set_workspace_country
 
@@ -92,6 +93,9 @@ from src.modules.mapping.workspace_countries import set_workspace_country
 # The tests that need the columnar copy of their CDRs make it themselves (tests/cdr/test_cdr_store.py): the other tests
 # do not copy every CDR they process.
 cdr_store.AUTOMATIC = False
+# Nor is the server measured in the background: on a Mac the free space is asked to a program (osascript), which the
+# tests that watch the programs started by the application would see among them.
+server_metrics._started = True
 
 BACKGROUND_UPLOAD_PATHS = (
     '/datasets-analysis/upload', '/datasets-analysis/retry/', '/workspace/reprocess-datasets',

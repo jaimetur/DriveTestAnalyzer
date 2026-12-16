@@ -4935,8 +4935,7 @@ def test_a_dataset_is_processed_by_its_isolated_worker(client, monkeypatch) -> N
     assert response.status_code == 200
     [dataset] = app_module.repository.list_datasets()
     assert dataset['status'] == 'ready' and int(dataset['row_count']) == 1
-    # (Only the workers of the application: meanwhile the status bar may run a program of macOS to measure the disk.)
-    assert [command[1:3] for command in workers if command[1] == '-m'] == [['-m', 'src.dataset_worker']]
+    assert [command[1:3] for command in workers] == [['-m', 'src.dataset_worker']]
 
 
 def test_workspace_remove_all_deletes_every_non_processing_dataset(client) -> None:

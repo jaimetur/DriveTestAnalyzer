@@ -9758,20 +9758,43 @@ def apply_scheduled_backup_retention(config: dict[str, Any], now: datetime | Non
     return [_remove_leftover(item) for item, _info in backups if item not in kept]
 
 
+# How far back the first check of a process looks for a backup whose time passed while no process led (a deployment, a
+# restart of the server); the checks after it look back to the one before.
+RECURRING_BACKUP_CATCH_UP_SECONDS = 3600.0
+_RECURRING_BACKUP_CHECKED: list[datetime | None] = [None]
+
+
+def _due_recurring_backup(config: dict[str, Any], now: datetime, since: datetime) -> tuple[str, datetime] | None:
+    """The backup due at ``now``, or whose minute passed after ``since`` and was not made: its period and its time (the
+    latest one, when several passed)."""
+    moment = now
+    while moment > since or moment is now:
+        period = _recurring_backup_period(config, moment)
+        if period:
+            return None if config.get('last_run_period') == period else (period, moment)
+        moment = moment.replace(second=0, microsecond=0) - timedelta(minutes=1)
+    return None
+
+
 def run_recurring_backup_scheduler() -> None:
-    """Start an eligible backup once per configured period."""
+    """Start an eligible backup once per configured period; one whose time passed while the server restarted, as soon as
+    it is back."""
     global RECURRING_BACKUP_RUNNING
     config = recurring_backup_settings()
-    period = _recurring_backup_period(config, datetime.now().astimezone())
-    if not period or config.get('last_run_period') == period:
+    now = datetime.now().astimezone()
+    since = _RECURRING_BACKUP_CHECKED[0] or now - timedelta(seconds=RECURRING_BACKUP_CATCH_UP_SECONDS)
+    _RECURRING_BACKUP_CHECKED[0] = now
+    due = _due_recurring_backup(config, now, since)
+    if due is None:
         return
+    period, scheduled_at = due
     with RECURRING_BACKUP_LOCK:
         if RECURRING_BACKUP_RUNNING:
             return
         RECURRING_BACKUP_RUNNING = True
     config['last_run_period'] = period
     repository.set_application_state(RECURRING_BACKUP_STATE_KEY, json.dumps(config))
-    level = scheduled_backup_level(config, datetime.now().astimezone())
+    level = scheduled_backup_level(config, scheduled_at)
     job_id = uuid4().hex
     job = {
         'id': job_id, 'status': 'queued', 'message': 'Waiting to create scheduled backup', 'progress': 0,
@@ -9791,6 +9814,8 @@ def run_recurring_backup_scheduler() -> None:
         audit_repository.try_add_log('system', 'scheduled_database_backup_started', json.dumps({
             'job_id': job_id, 'period': period, 'level': level, 'components': config.get('components', []),
             'workspace_ids': config.get('workspace_ids', []), 'executed_by': 'system',
+            # (Later than its time: the server was restarting then.)
+            'scheduled_at': scheduled_at.isoformat(timespec='minutes'),
         }))
     def run() -> None:
         global RECURRING_BACKUP_RUNNING

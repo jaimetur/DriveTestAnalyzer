@@ -94,7 +94,7 @@ def workspace_figures(database_path: Path | str) -> dict[str, Any]:
                             continue
             for key, query in (
                     ('nq_calls', 'SELECT COUNT(*) FROM nq_calls'),
-                    ('nq_calls_total', 'SELECT COUNT(*) FROM nq_call_population WHERE is_latest'),
+                    ('nq_calls_total', 'SELECT COUNT(*) FROM nq_call_population WHERE is_latest = 1'),
                     ('nq_followed', 'SELECT COUNT(*) FROM nq_call_tracking'),
                     ('nq_rca', 'SELECT COUNT(*) FROM nq_rca_results'),
                     ('nq_comments', "SELECT COUNT(*) FROM nq_call_comments WHERE COALESCE(deleted_at, '') = ''")):

@@ -150,6 +150,25 @@ def test_a_backup_without_room_is_not_started(client, tmp_path, monkeypatch):
     assert not [path for path in tmp_path.rglob('*') if path.is_file()]
 
 
+def test_a_backup_missed_while_the_server_restarts_is_made_when_it_is_back():
+    from datetime import timedelta
+
+    config = {'enabled': True, 'recurrence': 'daily', 'execution_time': '05:30', 'last_run_period': '20261020'}
+    at = lambda hour, minute: datetime(2026, 10, 21, hour, minute, 10)
+    due = lambda now, since, **changes: core._due_recurring_backup(config | changes, now, since)
+    assert due(at(5, 30), at(5, 29)) == ('20261021', at(5, 30))
+    # The server was restarting at 05:30: made at 05:33, with the period of its time, and only once.
+    period, scheduled_at = due(at(5, 33), at(5, 29))
+    assert period == '20261021' and (scheduled_at.hour, scheduled_at.minute) == (5, 30)
+    assert due(at(5, 33), at(5, 29), last_run_period='20261021') is None
+    # Nothing is made up for once it was looked at, nor for a time long gone.
+    assert due(at(5, 35), at(5, 34)) is None and due(at(9, 0), at(8, 0)) is None
+    # One of yesterday missed over midnight keeps its day.
+    late = datetime(2026, 10, 22, 0, 2)
+    assert due(late, late - timedelta(minutes=10), execution_time='23:58')[0] == '20261021'
+    assert due(at(5, 33), at(5, 29), enabled=False) is None
+
+
 def _run_scheduler(monkeypatch, config, create):
     def run_immediately(callback, *args):
         callback(*args)
