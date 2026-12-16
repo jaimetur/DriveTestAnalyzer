@@ -164,6 +164,27 @@ def p95_level(milliseconds, config):
     return level(milliseconds, GOALS_MS[0], config['p95_warning'], config['p95'])
 
 
+def hour_levels(hour, config):
+    """The level of each figure of an hour, with the limits of the alarms: ``goal``, ``above-goal``, ``warning`` or
+    ``critical``, and '' for one without figure."""
+    limits = {rule.key: rule.threshold for rule in rules(config)}
+
+    def against(value, limit, near):
+        return '' if value is None else 'critical' if value >= limit else 'above-goal' if value >= near else 'goal'
+
+    errors = 100 * hour['errors'] / hour['requests'] if hour['requests'] else None
+    return {
+        'errors': '' if errors is None else 'critical' if errors > limits['server_errors'] else 'above-goal' if errors else 'goal',
+        'p95': '' if hour['p95'] is None else p95_level(hour['p95'], config),
+        'p99': '' if hour['p99'] is None else level(hour['p99'], GOALS_MS[1], config['interactive_warning'], config['interactive_critical']),
+        # (The CPU has no alarm: from 90% the server has no room left.)
+        'cpu': '' if hour['cpu'] is None else 'warning' if hour['cpu'] >= 90 else 'above-goal' if hour['cpu'] >= 70 else 'goal',
+        'memory': against(hour['memory'], limits['memory'], limits['memory'] - 15),
+        'disk': against(hour['disk'], limits['disk'], limits['disk'] - 15),
+        'wait': '' if hour['wait'] is None else 'warning' if hour['wait'] > limits['interactive_wait'] else 'goal',
+    }
+
+
 def goals(stats, config):
     """The goals of the response times as the status panel shows them: the time of each percentile and the share of the
     requests within its goal, coloured by the limits of the interactive alarms."""

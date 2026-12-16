@@ -309,3 +309,15 @@ def test_the_response_times_are_told_minute_by_minute(monkeypatch):
         assert minutes[now - 1]['p95_ms'] > 4000 and minutes[now - 2] == {'at': (now - 2) * 60, 'count': 0, 'p95_ms': None, 'p99_ms': None}
     finally:
         request_metrics.reset()
+
+
+def test_the_figures_of_an_hour_take_the_level_of_the_alarms():
+    config = alarms.DEFAULTS
+    hour = {'requests': 1000, 'errors': 0, 'p95': 300, 'p99': 1200, 'cpu': 8, 'memory': 11, 'disk': 35, 'wait': 0, 'users': 3}
+    assert set(alarms.hour_levels(hour, config).values()) == {'goal'}
+    busy = {**hour, 'errors': 14, 'p95': 760, 'p99': 11000, 'cpu': 93, 'memory': 80, 'disk': 86, 'wait': 4}
+    assert alarms.hour_levels(busy, config) == {'errors': 'above-goal', 'p95': 'above-goal', 'p99': 'warning', 'cpu': 'warning',
+                                                'memory': 'above-goal', 'disk': 'critical', 'wait': 'warning'}
+    assert alarms.hour_levels({**hour, 'errors': 30, 'p95': 6000}, config)['errors'] == 'critical'
+    unknown = {key: None for key in hour} | {'requests': 0, 'errors': 0}
+    assert set(alarms.hour_levels(unknown, config).values()) == {''}

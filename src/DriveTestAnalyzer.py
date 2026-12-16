@@ -10818,12 +10818,20 @@ def server_alarms_context() -> dict[str, Any]:
                 hour[key] = value if hour[key] is None else max(hour[key], value)
     settings = email_delivery_settings(repository)
     super_admins = [str(row['username']) for row in repository.list_users() if str(row['role']) == 'super-admin']
+    policy = alarms.policy(repository)
+    # (The requests of a sample are those of the 5 minutes before it: each request is in 5 samples in a row.)
+    by_hour = [dict(hour, requests=round(hour['requests'] / alarms.WINDOW_MINUTES), errors=round(hour['errors'] / alarms.WINDOW_MINUTES))
+               for _, hour in sorted(hours.items(), reverse=True)]
+    most = {key: max((hour[key] or 0 for hour in by_hour), default=0) for key in ('requests', 'users')}
+    for hour in by_hour:
+        # Each figure in the colour of its level; the requests and the users, as a bar against the busiest hour.
+        hour['levels'] = alarms.hour_levels(hour, policy)
+        hour['shares'] = {key: round(100 * (hour[key] or 0) / most[key]) if most[key] else 0 for key in most}
+        hour['day'] = datetime.fromisoformat(hour['hour']).strftime('%d %b').lstrip('0')
     return {'alarms': rows, 'raised': sum(1 for row in rows if row['raised']),
-            # (The requests of a sample are those of the 5 minutes before it: each request is in 5 samples in a row.)
-            'hours': [dict(hour, requests=round(hour['requests'] / alarms.WINDOW_MINUTES), errors=round(hour['errors'] / alarms.WINDOW_MINUTES))
-                      for _, hour in sorted(hours.items(), reverse=True)],
+            'hours': by_hour,
             'emailed': bool(settings['configured'] and settings.get('notify_server_alarms')),
-            'recipients': len(repository.user_emails(super_admins)), 'policy': alarms.policy(repository),
+            'recipients': len(repository.user_emails(super_admins)), 'policy': policy,
             'p95_warnings': alarms.P95_WARNINGS, 'fields': alarms.FIELDS, 'limits': alarms.LIMITS, 'samples_days': alarms.SAMPLES_DAYS}
 
 

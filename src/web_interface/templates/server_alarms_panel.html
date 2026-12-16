@@ -70,22 +70,23 @@
     </div>
     <h3 class="server-alarms-history-title">Last 24 Hours</h3>
     {% if server_alarms.hours %}
+    <p class="server-hour-legend"><span class="server-hour-figure is-goal">Within goal</span> <span class="server-hour-figure is-above-goal">Above goal</span> <span class="server-hour-figure is-warning">Warning</span> <span class="server-hour-figure is-critical">Critical</span></p>
     <div class="table-wrap server-alarms-table-wrap">
       <table class="server-alarms-table server-alarms-history">
         <thead><tr><th>Hour (UTC)</th><th class="numeric">Requests</th><th class="numeric">Errors</th><th class="numeric" title="The time within which 95 of every 100 requests answered: the worst 5-minute figure of the hour">p95 max</th><th class="numeric" title="The time within which 99 of every 100 requests answered: the worst 5-minute figure of the hour">p99 max</th><th class="numeric">CPU max</th><th class="numeric">Memory max</th><th class="numeric">Disk</th><th class="numeric" title="The longest wait of a job a user waits for on screen">Job wait max</th><th class="numeric">Users max</th></tr></thead>
         <tbody>
           {% for hour in server_alarms.hours %}
-          <tr>
-            <td>{{ hour.hour }}</td>
-            <td class="numeric">{{ '{:,}'.format(hour.requests) }}</td>
-            <td class="numeric">{{ hour.errors }}</td>
-            <td class="numeric">{% if hour.p95 is not none %}{{ '%.2f' | format(hour.p95 / 1000) }} s{% else %}–{% endif %}</td>
-            <td class="numeric">{% if hour.p99 is not none %}{{ '%.2f' | format(hour.p99 / 1000) }} s{% else %}–{% endif %}</td>
-            <td class="numeric">{% if hour.cpu is not none %}{{ '%.0f' | format(hour.cpu) }}%{% else %}–{% endif %}</td>
-            <td class="numeric">{% if hour.memory is not none %}{{ '%.0f' | format(hour.memory) }}%{% else %}–{% endif %}</td>
-            <td class="numeric">{% if hour.disk is not none %}{{ '%.0f' | format(hour.disk) }}%{% else %}–{% endif %}</td>
-            <td class="numeric">{% if hour.wait is not none %}{{ '%.1f' | format(hour.wait) }} s{% else %}–{% endif %}</td>
-            <td class="numeric">{{ hour.users if hour.users is not none else '–' }}</td>
+          <tr{% if not loop.first and hour.day != loop.previtem.day %} class="is-new-day"{% endif %}>
+            <th scope="row"><b>{{ hour.hour[11:16] }}</b><small>{{ hour.day }}</small></th>
+            <td class="numeric"><span class="server-hour-bar is-requests" style="--share: {{ hour.shares.requests }}%">{{ '{:,}'.format(hour.requests) }}</span></td>
+            <td class="numeric"><span class="server-hour-figure{% if hour.levels.errors %} is-{{ hour.levels.errors }}{% endif %}">{{ hour.errors }}</span></td>
+            <td class="numeric"><span class="server-hour-figure{% if hour.levels.p95 %} is-{{ hour.levels.p95 }}{% endif %}">{% if hour.p95 is not none %}{{ '%.2f' | format(hour.p95 / 1000) }} s{% else %}–{% endif %}</span></td>
+            <td class="numeric"><span class="server-hour-figure{% if hour.levels.p99 %} is-{{ hour.levels.p99 }}{% endif %}">{% if hour.p99 is not none %}{{ '%.2f' | format(hour.p99 / 1000) }} s{% else %}–{% endif %}</span></td>
+            <td class="numeric"><span class="server-hour-figure{% if hour.levels.cpu %} is-{{ hour.levels.cpu }}{% endif %}">{% if hour.cpu is not none %}{{ '%.0f' | format(hour.cpu) }}%{% else %}–{% endif %}</span></td>
+            <td class="numeric"><span class="server-hour-figure{% if hour.levels.memory %} is-{{ hour.levels.memory }}{% endif %}">{% if hour.memory is not none %}{{ '%.0f' | format(hour.memory) }}%{% else %}–{% endif %}</span></td>
+            <td class="numeric"><span class="server-hour-figure{% if hour.levels.disk %} is-{{ hour.levels.disk }}{% endif %}">{% if hour.disk is not none %}{{ '%.0f' | format(hour.disk) }}%{% else %}–{% endif %}</span></td>
+            <td class="numeric"><span class="server-hour-figure{% if hour.levels.wait %} is-{{ hour.levels.wait }}{% endif %}">{% if hour.wait is not none %}{{ '%.1f' | format(hour.wait) }} s{% else %}–{% endif %}</span></td>
+            <td class="numeric"><span class="server-hour-bar is-users" style="--share: {{ hour.shares.users }}%">{{ hour.users if hour.users is not none else '–' }}</span></td>
           </tr>
           {% endfor %}
         </tbody>

@@ -7070,6 +7070,25 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .server-alarm-state.is-critical { background: #fcebeb; color: #a32d2d; }
 .server-alarms-history-title { margin: 1.1rem 0 .4rem; font-size: 1rem; }
 .server-alarms-table-wrap { overflow-x: auto; }
+/* The last 24 hours: each figure in the colour of its level (the limits of the alarms), the requests and the users as bars,
+   and the hour always in sight while the others scroll. */
+.server-alarms-history { border-collapse: separate; border-spacing: 3px 2px; }
+.server-alarms-history :is(th, td) { border: 0; padding: 0; vertical-align: middle; }
+.server-alarms-history thead th { padding: .5rem .55rem; background: #10314a; color: #fff; white-space: nowrap; }
+.server-alarms-history thead th:first-child { border-radius: 9px 0 0 9px; } .server-alarms-history thead th:last-child { border-radius: 0 9px 9px 0; }
+.server-alarms-history th:first-child { position: sticky; left: 0; z-index: 1; }
+.server-alarms-history tbody th { padding: .2rem .5rem; border-radius: 7px; background: #e6edf2; color: #10314a; font-size: .82rem; letter-spacing: 0; text-transform: none; white-space: nowrap; }
+.server-alarms-history tbody th small { margin-left: .35rem; color: #5b6b7a; font-size: .7rem; font-weight: 500; }
+.server-alarms-history tr.is-new-day :is(th, td) { border-top: 8px solid transparent; background-clip: padding-box; }
+.server-hour-figure, .server-hour-bar { display: block; padding: .34rem .5rem; border-radius: 7px; background-color: #f1f4f6; color: #5b6b7a; font-weight: 700; text-align: right; }
+.server-hour-figure.is-goal { background: #d9efcb; color: #2f610c; }
+.server-hour-figure.is-above-goal { background: #fbe183; color: #5f4b00; }
+.server-hour-figure.is-warning { background: #c2560a; color: #fff; }
+.server-hour-figure.is-critical { background: #c93434; color: #fff; }
+.server-hour-bar.is-requests { background: linear-gradient(90deg, #a9d3f2 var(--share), #eaf4fb var(--share)); color: #0f3d5c; }
+.server-hour-bar.is-users { background: linear-gradient(90deg, #cfc6f7 var(--share), #f1effd var(--share)); color: #3a2f80; }
+.server-hour-legend { display: flex; flex-wrap: wrap; gap: .35rem; margin: 0 0 .5rem; }
+.server-hour-legend .server-hour-figure { display: inline-block; padding: .16rem .6rem; font-size: .74rem; }
 @media (max-width: 900px) {
   .status-panel-body.has-server { grid-template-columns: 1fr; }
 }
