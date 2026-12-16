@@ -4494,6 +4494,8 @@ async def wait_for_startup(request: Request, call_next):
     if path == '/api/startup-status':
         return JSONResponse({'ready': False, 'message': STARTUP_STATUS['message'], 'note': STARTUP_STATUS['note']},
                             headers={'Cache-Control': 'no-store'})
+    # (A restart, not an error of the server: measure_request_times leaves it out of its figures and of their alarms.)
+    request.scope['starting'] = True
     headers = {'Retry-After': '5', 'Cache-Control': 'no-store'}
     if path.startswith('/api/') or request.method != 'GET':
         detail = f"DriveTest Analyzer is starting: {STARTUP_STATUS['message']} Try again in a moment."
@@ -4519,8 +4521,9 @@ async def measure_request_times(request: Request, call_next):
         route = getattr(request.scope.get('route'), 'path', None)
         # (The user of the session, as this process knows it: never a read of the database here.)
         known = SESSIONS.get(request.cookies.get(SESSION_COOKIE) or '')
-        request_metrics.record(request.method, route or ('(not found)' if status_code == 404 else '(other)'), status_code,
-                               monotonic() - started, path=request.url.path, username=known.username if known else '')
+        if not request.scope.get('starting'):
+            request_metrics.record(request.method, route or ('(not found)' if status_code == 404 else '(other)'), status_code,
+                                   monotonic() - started, path=request.url.path, username=known.username if known else '')
         # Who has a page open (the status bar).
         if status_code < 400 and known is not None:
             online_users.seen(known.username)

@@ -372,3 +372,24 @@ def test_a_request_is_given_another_type_by_its_name(client):
         assert client.get('/api/super-admin/alarms/requests').status_code == 403
     finally:
         core.repository.delete_application_state(alarms.POLICY_KEY)
+
+
+def test_a_restart_does_not_count_as_errors_of_the_server(client, monkeypatch):
+    from src.modules.core import shared_cache
+    monkeypatch.setattr(shared_cache, 'available', lambda: False)
+    login(client)
+    request_metrics.reset()
+    try:
+        core.STARTUP_READY.clear()
+        assert [client.get(path).status_code for path in ('/api/server-status', '/workspace')] == [503, 503]
+        assert client.post('/api/demo-mode/heartbeat', json={}).status_code == 503
+        core.STARTUP_READY.set()
+        assert request_metrics.summary(5)['count'] == 0
+        # An error once started counts, also one that answers with the same code.
+        client.get('/api/server-status')
+        request_metrics.record('GET', '/api/server-status', 503, .01)
+        found = request_metrics.summary(5)
+        assert (found['count'], found['errors']) == (2, 1)
+    finally:
+        core.STARTUP_READY.set()
+        request_metrics.reset()
