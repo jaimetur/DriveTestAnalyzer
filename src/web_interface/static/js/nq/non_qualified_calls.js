@@ -10548,6 +10548,7 @@
     if (active && active.closest?.('#nq-table select, #nq-drawer textarea, #nq-drawer select, #nq-drawer input, #nq-drawer [contenteditable="true"], .nq-comment-editor')) return;
     if (Object.keys(changedFields()).length) return;
     if (rootPicker || document.querySelector('dialog[open]')) return;
+    window.startAutomaticRefresh?.();
     loadCalls({quiet: true});
     if (state.detail && !composerBody.value.trim() && !drawer.querySelector('.nq-comment-editor')) openDetail(state.detail.call.call_key, {keepTab: true});
   }, REFRESH_INTERVAL_MS);

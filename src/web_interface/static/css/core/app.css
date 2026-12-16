@@ -7107,6 +7107,7 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .server-hour-figure.is-warning { background: #f79433; color: #4a2300; }
 .server-hour-figure.is-critical { background: #b3121d; color: #fff; }
 .server-hour-bar.is-requests { background: linear-gradient(90deg, #a9d3f2 var(--share), #eaf4fb var(--share)); color: #0f3d5c; }
+.server-hour-bar.is-automatic { background: linear-gradient(90deg, #d3dae1 var(--share), #f1f4f6 var(--share)); color: #4a5966; }
 .server-hour-bar.is-users { background: linear-gradient(90deg, #cfc6f7 var(--share), #f1effd var(--share)); color: #3a2f80; }
 .status-hours-open { width: 100%; min-height: 0; margin-top: .75rem; padding: .5rem .9rem; border: 1.5px solid #0b7a75; border-radius: 999px; background: #fff; box-shadow: none; color: #0b7a75; font-size: .82rem; font-weight: 700; }
 /* (The whole window but 5% at each side.) */

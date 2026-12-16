@@ -386,10 +386,58 @@ def test_a_restart_does_not_count_as_errors_of_the_server(client, monkeypatch):
         core.STARTUP_READY.set()
         assert request_metrics.summary(5)['count'] == 0
         # An error once started counts, also one that answers with the same code.
-        client.get('/api/server-status')
-        request_metrics.record('GET', '/api/server-status', 503, .01)
+        client.get('/workspace')
+        request_metrics.record('GET', '/workspace', 503, .01)
         found = request_metrics.summary(5)
         assert (found['count'], found['errors']) == (2, 1)
     finally:
         core.STARTUP_READY.set()
         request_metrics.reset()
+
+
+def test_what_open_pages_ask_by_themselves_is_counted_apart(client):
+    metrics = core.request_metrics
+    metrics.reset()
+    for _ in range(90):
+        metrics.record('GET', '/api/background-tasks', 200, .005)
+    metrics.record('POST', '/api/demo-mode/heartbeat', 500, 30)
+    metrics.record('POST', '/api/non-qualified-calls/calls', 200, 4, automatic=True)
+    for _ in range(10):
+        metrics.record('POST', '/api/non-qualified-calls/calls', 200, .9)
+    found = metrics.summary(5, overrides='')
+    assert (found['count'], found['errors'], found['automatic']) == (10, 0, {'count': 92, 'errors': 1})
+    assert 750 < found['p50_ms'] <= 1000 and found['groups']['interactive']['count'] == 10
+    assert sum(minute['count'] for minute in found['timeline']) == 10
+    assert [item['route'] for item in found['slowest']] == ['POST /api/non-qualified-calls/calls'] and not metrics.slowest(5)
+    assert alarms.sample_of({'requests': found})['automatic'] == {'count': 92, 'errors': 1}
+    metrics.reset()
+
+
+def test_a_page_says_what_it_asks_by_itself(client):
+    login(client)
+    core.request_metrics.reset()
+    client.get('/api/scoring/theme', headers={'X-Background-Refresh': '1'})
+    client.get('/api/scoring/theme')
+    client.get('/api/background-tasks')
+    found = core.request_metrics.summary(5)
+    assert found['count'] == 1 and found['automatic']['count'] == 2
+    core.request_metrics.reset()
+
+
+def test_the_automatic_routes_exist():
+    routes = {f'{method} {route.path}' for route in core.app.routes for method in getattr(route, 'methods', None) or ()}
+    assert core.request_metrics.AUTOMATIC_ROUTES <= routes, core.request_metrics.AUTOMATIC_ROUTES - routes
+
+
+def test_the_hours_show_the_automatic_requests_apart(client):
+    clear_alarms()
+    try:
+        figures = busy(count=50, p95_ms=300, p99_ms=900)
+        figures['requests']['automatic'] = {'count': 5000, 'errors': 0}
+        alarms.check(core.repository, figures)
+        hour = core.server_hours()[0]
+        assert (hour['requests'], hour['automatic']) == (10, 1000)
+        login(client)
+        assert 'is-automatic' in client.get('/api/server-status/last-24-hours').text
+    finally:
+        clear_alarms()

@@ -13392,9 +13392,9 @@
             } catch (_error) {
               // Checked again a moment later.
             }
-            pointsLossTimer = window.setTimeout(checkPointsLoss, 5000);
+            pointsLossTimer = window.setTimeout(() => window.automaticRequests(checkPointsLoss), 5000);
           };
-          pointsLossTimer = window.setTimeout(checkPointsLoss, 5000);
+          pointsLossTimer = window.setTimeout(() => window.automaticRequests(checkPointsLoss), 5000);
         }
       } else if (status === 'failed') {
         currentResults = null;
@@ -13430,14 +13430,14 @@
           setMessage(`${state}: the results shown are those calculated on ${when}, replaced when the calculation ends.`, '');
           previousResultNote = true;
         }
-        if (!timer) timer = window.setInterval(refreshSavedScorings, 3500);
+        if (!timer) timer = window.setInterval(() => window.automaticRequests(refreshSavedScorings), 3500);
       } else if (isActive(record)) {
         currentResults = null;
         currentResultsSavedScoringId = null;
         renderCalculating(record);
         setExportLinks('', false);
         // Opening filters whose CDRs or methodology changed calculates them again: follow the calculation.
-        if (!timer) timer = window.setInterval(refreshSavedScorings, 3500);
+        if (!timer) timer = window.setInterval(() => window.automaticRequests(refreshSavedScorings), 3500);
       } else {
         currentResults = null;
         currentResultsSavedScoringId = null;
@@ -13503,7 +13503,7 @@
       // The opened Saved Scoring counts with its latest answer too: a list read before it was queued again must not stop
       // following its calculation.
       const anyActive = savedScorings.some(isActive) || Boolean(selectedSavedScoring && isActive(selectedSavedScoring));
-      if (anyActive && !timer) timer = window.setInterval(refreshSavedScorings, 3500);
+      if (anyActive && !timer) timer = window.setInterval(() => window.automaticRequests(refreshSavedScorings), 3500);
       if (!anyActive && timer) { window.clearInterval(timer); timer = null; }
     } catch (error) {
       // A refresh that fails (one of those that follow a calculation, say) keeps the list read before it.
@@ -13633,7 +13633,7 @@
       await refreshSavedScorings();
       if (isActive(selectedSavedScoring)) {
         renderSavedScorings();
-        if (!timer) timer = window.setInterval(refreshSavedScorings, 3500);
+        if (!timer) timer = window.setInterval(() => window.automaticRequests(refreshSavedScorings), 3500);
       }
       return true;
     } catch (error) {

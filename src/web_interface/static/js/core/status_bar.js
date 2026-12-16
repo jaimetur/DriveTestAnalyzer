@@ -490,7 +490,7 @@
       if (detail instanceof HTMLElement) {
         // The worst of both goals.
         const worst = LEVELS[Math.max(-1, ...goals.map((goal) => LEVELS.indexOf(goal.level)))];
-        detail.textContent = !count ? 'no requests yet' : LEVEL_NAMES[worst] || '';
+        detail.textContent = !count ? 'no requests of users yet' : LEVEL_NAMES[worst] || '';
         for (const level of LEVELS) detail.classList.toggle(`is-${level}`, Boolean(count) && level === worst);
       }
       const goalsBlock = panel.querySelector('[data-status-goals]');
@@ -498,9 +498,12 @@
       const responseChart = panel.querySelector('[data-status-response-chart]');
       if (responseChart instanceof HTMLElement) drawResponses(responseChart, Array.isArray(requests.timeline) ? requests.timeline : [], goals);
       const errors = Number(requests.errors || 0);
+      // (What the open pages ask by themselves is counted apart: it is in none of the times.)
+      const automatic = Number(requests.automatic?.count || 0);
       set('[data-status-note="requests"]', count
         ? `${count.toLocaleString('en-GB')} requests · half under ${duration(requests.p50_ms)} · ${errors ? `${errors} errors` : 'no errors'}`
         : '');
+      set('[data-status-note="automatic"]', automatic ? `Not counted: ${automatic.toLocaleString('en-GB')} automatic requests` : '');
       const slowest = panel.querySelector('[data-status-slowest]');
       const items = Array.isArray(requests.slowest) ? requests.slowest.slice(0, LISTED) : [];
       const title = panel.querySelector('[data-status-slowest-title]');

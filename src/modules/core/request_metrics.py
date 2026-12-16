@@ -24,13 +24,31 @@ BUCKETS_MS = (10, 25, 50, 100, 250, 500, 750, 1000, 2000, 2500, 3000, 4000, 5000
 GOALS_MS = (500, 2500)
 KEEP_MINUTES = 120
 FLUSH_SECONDS = 5.0
-# (requests5: older histograms had different boundaries, and their counts would be read in the wrong buckets.)
-KEY = 'requests5:{minute}'
+# (requests6: older counts had the automatic requests among the others.)
+KEY = 'requests6:{minute}'
 # The slowest routes listed need this many requests in the period (a single one may be a file being downloaded).
 SLOWEST_MIN_COUNT = 2
 # Requests that are not answers a user waits for: files of the interface, streams kept open, health checks.
 SKIPPED_PREFIXES = ('/static/',)
 SKIPPED_PATHS = frozenset({'/healthz', '/healthz/control', '/favicon.ico', '/api/background-tasks/stream', '/api/startup-status'})
+
+# What an open page asks by itself over and over: who is there, what runs, how a job is going. (Anything else a page asks
+# without its user says so with a header, see record.) These are counted apart: no user waits for them, and being many and
+# quick they hid the times of those that users do wait for.
+AUTOMATIC_ROUTES = frozenset({
+    'GET /api/background-tasks', 'GET /api/workspaces/sizes', 'GET /api/workspaces/status', 'GET /api/server-status',
+    'POST /api/demo-mode/heartbeat', 'GET /admin/import-export/transfers/offers', 'GET /admin/import-export/transfers/offers/{offer_id}',
+    'GET /admin/import-export/transfers/jobs/{job_id}', 'GET /admin/import-export/import/jobs/{job_id}',
+    'GET /admin/import-export/export/jobs/{job_id}', 'GET /api/admin-notices', 'GET /api/admin/backup-status',
+    'GET /api/mapping-assignments/unassigned', 'GET /api/feedback/due', 'GET /api/datasets/status', 'GET /api/presentations/status',
+    'GET /api/demo-videos/status', 'GET /api/ppt-designer/statuses', 'GET /api/ppt-designer/ppt-jobs',
+    'GET /api/ppt-designer/preparation-progress/{preparation_id}', 'GET /api/ppt-designer/chart-preview-jobs/{job_id}',
+    'GET /api/ppt-designer/comment-jobs/{job_id}', 'GET /api/query-builder/run/{execution_id}', 'GET /api/assistant/jobs/{job_id}',
+    'GET /api/non-qualified-calls/index-status', 'GET /api/cdr-analysis/route-comparison/status',
+    'GET /api/scoring/saved-scorings/{filter_id}/impact/status', 'POST /api/scoring/saved-scorings/match',
+})
+# How the counts of the automatic ones are told from the others.
+AUTOMATIC = '(automatic) '
 
 _guard = threading.Lock()
 # (minute, route) -> [count per bucket..., errors, total milliseconds]
@@ -57,18 +75,20 @@ def _bucket(milliseconds: float) -> int:
     return len(BUCKETS_MS)
 
 
-def record(method: str, route: str, status: int, seconds: float, *, path: str = '', username: str = '') -> None:
+def record(method: str, route: str, status: int, seconds: float, *, path: str = '', username: str = '',
+           automatic: bool = False) -> None:
     """Count one request of ``route`` (the path template of its handler) that took ``seconds``; a slow one is also kept
-    with its address and the user who asked for it."""
+    with its address and the user who asked for it. ``automatic``: the page asked for it by itself (its header says so)."""
     milliseconds = max(0.0, seconds * 1000)
-    if milliseconds >= SLOW_MS:
+    automatic = automatic or f'{method} {route}' in AUTOMATIC_ROUTES
+    if milliseconds >= SLOW_MS and not automatic:
         slow = {'at': round(time.time(), 1), 'route': f'{method} {route}', 'path': path[:300], 'ms': round(milliseconds),
                 'status': status, 'user': username}
         with _guard:
             _slow_local.append(slow)
             _slow_pending.append(slow)
     minute = int(time.time() // 60)
-    label = f'{method} {route}'
+    label = f"{AUTOMATIC if automatic else ''}{method} {route}"
     errors = len(BUCKETS_MS) + 1
     with _guard:
         for store in (_local, _pending):
@@ -166,7 +186,7 @@ def slowest(minutes: int, limit: int = 8) -> list[dict[str, Any]]:
 
 def _read(minutes: int, by_minute: dict[int, list[float]] | None = None) -> tuple[dict[str, list[float]], str]:
     """The counts of the last ``minutes`` per route: of every process (Redis) or of this one. ``by_minute`` receives those of
-    each minute, of every route together."""
+    each minute, of every route together (without the automatic ones)."""
     from src.modules.core import shared_cache
     now = int(time.time() // 60)
     wanted = range(now - minutes + 1, now + 1)
@@ -181,7 +201,7 @@ def _read(minutes: int, by_minute: dict[int, list[float]] | None = None) -> tupl
                 for field, value in (values or {}).items():
                     label, _, index = (field.decode() if isinstance(field, bytes) else field).rpartition('\t')
                     merged[label][int(index)] += float(value)
-                    if by_minute is not None:
+                    if by_minute is not None and not label.startswith(AUTOMATIC):
                         by_minute.setdefault(minute, [0.0] * (len(BUCKETS_MS) + 3))[int(index)] += float(value)
             return merged, 'server'
         except Exception:  # noqa: BLE001 - the counts of this process instead
@@ -193,7 +213,7 @@ def _read(minutes: int, by_minute: dict[int, list[float]] | None = None) -> tupl
         for (minute, label), counts in _local.items():
             if minute in wanted:
                 row = merged[label]
-                total = by_minute.setdefault(minute, [0.0] * (len(BUCKETS_MS) + 3)) if by_minute is not None else None
+                total = by_minute.setdefault(minute, [0.0] * (len(BUCKETS_MS) + 3)) if by_minute is not None and not label.startswith(AUTOMATIC) else None
                 for index, value in enumerate(counts):
                     row[index] += value
                     if total is not None:
@@ -269,11 +289,14 @@ def above(group, seconds):
 def summary(minutes: int = 15, slowest: int = 6, describe: Callable[[str], str] | None = None,
             *, overrides: str | None = None, goals: tuple[int, ...] = GOALS_MS) -> dict[str, Any]:
     """Requests of the last ``minutes``: how many, their percentiles and errors, and the routes slowest on average, each
-    with a name a person reads (``describe`` gives it from the route; the route itself without it)."""
+    with a name a person reads (``describe`` gives it from the route; the route itself without it). All of them of what users
+    ask for; ``automatic`` has how many the open pages made by themselves, and their errors."""
     by_minute: dict[int, list[float]] = {}
     last = int(time.time() // 60)
     merged, scope = _read(max(1, min(KEEP_MINUTES, minutes)), by_minute)
     errors = len(BUCKETS_MS) + 1
+    own = [merged.pop(label) for label in list(merged) if label.startswith(AUTOMATIC)]
+    automatic = {'count': int(sum(sum(counts[:errors]) for counts in own)), 'errors': int(sum(counts[errors] for counts in own))}
     overall = [0.0] * (len(BUCKETS_MS) + 3)
     routes = []
     for label, counts in merged.items():
@@ -286,7 +309,7 @@ def summary(minutes: int = 15, slowest: int = 6, describe: Callable[[str], str] 
     count = int(sum(overall[:errors]))
     routes.sort(key=lambda item: (item['mean_ms'], item['count']), reverse=True)
     return {**({'groups': grouped(merged, overrides)} if overrides is not None else {}),
-            'minutes': minutes, 'scope': scope, 'count': count, 'errors': int(overall[errors]),
+            'minutes': minutes, 'scope': scope, 'automatic': automatic, 'count': count, 'errors': int(overall[errors]),
             'mean_ms': round(overall[errors + 1] / count) if count else None,
             'p50_ms': _percentile(overall, .5), 'p95_ms': _percentile(overall, .95), 'p99_ms': _percentile(overall, .99),
             'within': {str(goal): within(overall, goal) for goal in goals},

@@ -38,8 +38,31 @@ window.sharedDeleteRefusal = (label) => `Only admins and super-admins, or the us
     if (status >= 500) return `The server failed while processing the request (HTTP ${status}). App Logs shows the error.`;
     return '';
   };
+  // What a page asks by itself says so (X-Background-Refresh), so that the server tells it from what its user asks for: the
+  // response times and the alarms count only the latter, and a page left open does not hold back the work of an idle server.
+  // It is automatic while nobody has used the page for UNATTENDED_MS, from startAutomaticRefresh() (a page that reads itself
+  // again) until the user clicks or types, and what automaticRequests(callback) asks at once (a check repeated while waiting).
+  const UNATTENDED_MS = 120000;
+  let lastUse = Date.now(), refreshing = false, repeating = false;
+  for (const kind of ['pointermove', 'wheel', 'scroll']) window.addEventListener(kind, () => { lastUse = Date.now(); }, {capture: true, passive: true});
+  for (const kind of ['pointerdown', 'keydown']) window.addEventListener(kind, () => { lastUse = Date.now(); refreshing = false; }, {capture: true, passive: true});
+  window.startAutomaticRefresh = () => { refreshing = true; };
+  window.automaticRequests = (callback) => {
+    repeating = true;
+    try { return callback(); } finally { repeating = false; }
+  };
+  const marked = (args) => {
+    if (!repeating && !refreshing && Date.now() - lastUse < UNATTENDED_MS) return args;
+    const [resource, init] = args;
+    const request = resource instanceof Request ? resource : null;
+    // (Never to another server: a header of our own would make the browser ask it for permission first.)
+    if (new URL(request ? request.url : String(resource), window.location.href).origin !== window.location.origin) return args;
+    const headers = new Headers(init?.headers || request?.headers);
+    headers.set('X-Background-Refresh', '1');
+    return [resource, {...init, headers}];
+  };
   window.fetch = async (...args) => {
-    const response = await nativeFetch(...args);
+    const response = await nativeFetch(...marked(args));
     if (response.ok || (response.status < 500 && response.status !== 413)) return response;
     if ((response.headers.get('content-type') || '').includes('application/json')) return response;
     const detail = describe(response.status);

@@ -4526,7 +4526,8 @@ async def measure_request_times(request: Request, call_next):
         known = SESSIONS.get(request.cookies.get(SESSION_COOKIE) or '')
         if not request.scope.get('starting'):
             request_metrics.record(request.method, route or ('(not found)' if status_code == 404 else '(other)'), status_code,
-                                   monotonic() - started, path=request.url.path, username=known.username if known else '')
+                                   monotonic() - started, path=request.url.path, username=known.username if known else '',
+                                   automatic=request.headers.get('x-background-refresh') == '1')
         # Who has a page open (the status bar).
         if status_code < 400 and known is not None:
             online_users.seen(known.username)
@@ -10839,12 +10840,17 @@ def server_hours() -> list[dict[str, Any]]:
     hours: dict[str, dict[str, Any]] = {}
     for sample in samples:
         hour = hours.setdefault(sample['minute'][:13], {'hour': sample['minute'][:13].replace('T', ' ') + ':00', 'requests': 0,
-                                                         'errors': 0, 'p95': None, 'p99': None, 'cpu': None, 'memory': None,
+                                                         'errors': 0, 'automatic': None, 'automatic_errors': 0, 'p95': None, 'p99': None, 'cpu': None, 'memory': None,
                                                          'disk': None, 'wait': None, 'users': None, 'samples': 0})
         requests = sample.get('requests') or {}
         hour['samples'] += 1
         hour['requests'] += int(requests.get('count') or 0)
         hour['errors'] += int(requests.get('errors') or 0)
+        # (The samples kept before they were told apart have none: their requests are of both.)
+        automatic = sample.get('automatic')
+        if automatic:
+            hour['automatic'] = (hour['automatic'] or 0) + int(automatic.get('count') or 0)
+            hour['automatic_errors'] += int(automatic.get('errors') or 0)
         jobs = sample.get('jobs') or {}
         for key, value in (('p95', requests.get('p95_ms')), ('p99', requests.get('p99_ms')), ('cpu', sample.get('cpu')),
                            ('memory', sample.get('memory')), ('disk', sample.get('disk')), ('users', sample.get('users')),
@@ -10853,9 +10859,11 @@ def server_hours() -> list[dict[str, Any]]:
                 hour[key] = value if hour[key] is None else max(hour[key], value)
     policy = alarms.policy(repository)
     # (The requests of a sample are those of the 5 minutes before it: each request is in 5 samples in a row.)
-    by_hour = [dict(hour, requests=round(hour['requests'] / alarms.WINDOW_MINUTES), errors=round(hour['errors'] / alarms.WINDOW_MINUTES))
+    by_hour = [dict(hour, requests=round(hour['requests'] / alarms.WINDOW_MINUTES), errors=round(hour['errors'] / alarms.WINDOW_MINUTES),
+                    automatic=None if hour['automatic'] is None else round(hour['automatic'] / alarms.WINDOW_MINUTES),
+                    automatic_errors=round(hour['automatic_errors'] / alarms.WINDOW_MINUTES))
                for _, hour in sorted(hours.items(), reverse=True)]
-    most = {key: max((hour[key] or 0 for hour in by_hour), default=0) for key in ('requests', 'users')}
+    most = {key: max((hour[key] or 0 for hour in by_hour), default=0) for key in ('requests', 'automatic', 'users')}
     for hour in by_hour:
         # Each figure in the colour of its level; the requests and the users, as a bar against the busiest hour.
         hour['levels'] = alarms.hour_levels(hour, policy)

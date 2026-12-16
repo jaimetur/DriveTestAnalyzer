@@ -99,7 +99,7 @@ def _evicted(figures: dict[str, Any]) -> float | None:
 
 SERVICE_RULES = (
     Rule('server_errors', 'Server errors', 2.0, '%', 'critical', _errors,
-         f'Requests of the last {WINDOW_MINUTES} minutes that ended in a server error.'),
+         f'Requests users made in the last {WINDOW_MINUTES} minutes that ended in a server error.'),
     Rule('interactive_wait', 'A job a user waits for is waiting', 2.0, 's', 'warning',
          lambda f: _waiting(f, 'interactive_seconds'),
          'A calculation a user asked for and waits for on screen has not started yet.'),
@@ -483,6 +483,7 @@ def sample_of(figures: dict[str, Any]) -> dict[str, Any]:
     requests = figures.get('requests') or {}
     return {
         'requests': {key: requests.get(key) for key in ('count', 'errors', 'p50_ms', 'p95_ms', 'p99_ms')},
+        **({'automatic': requests['automatic']} if requests.get('automatic') else {}),
         'groups': {name: {k: v for k, v in stats.items() if k != 'histogram'}
                    for name, stats in requests.get('groups', {}).items()},
         'cpu': (figures.get('cpu') or {}).get('machine_percent'),
