@@ -48,7 +48,7 @@ One guide for each tool, for its product owner and developers. Each covers:
   - `POST /oauth/token`;
   - `grant_type=client_credentials`;
   - Client ID and secret, by HTTP Basic or in the form.
-  - The token is a JWT signed with RS256, valid for 1 hour. Its claims are `sub`, `tool`, `scope` and `workspaces`.
+  - The token is a JWT signed with RS256, valid for 1 hour. Its claims are `sub`, `tool`, `scope`, `workspaces` and `customer` (the identity of its workspace, which stays the same when it is renamed).
 - **Keys:** `/oauth/jwks` publishes the public keys and `/.well-known/openid-configuration` describes the issuer. The workspace nodes and the tools check tokens with them.
 - **Scopes:** `integration:read` reads hand-offs, files, catalog and events. `integration:write` opens, claims and closes hand-offs and uploads files.
 - **Deactivate:** a deactivated client stops at once, with the tokens it still holds.

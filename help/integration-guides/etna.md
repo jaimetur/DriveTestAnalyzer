@@ -11,7 +11,7 @@
 
 ## Your client
 
-- **Registered by** a super-admin of DT Analyzer in **Super Admin → Integration API**: tool `etna`, Client ID, the workspaces it may read, webhook address, sign-in addresses, case address (`…/{handoff_id}`) and back-channel logout address.
+- **Connected by** a super-admin of DT Analyzer in **Super Admin → Integration API → Connect A Tool**, once per customer: tool `etna`, its Workspace / Customer, Connection ID (your Client ID), webhook address, sign-in addresses, case address (`…/{handoff_id}`) and back-channel logout address.
 - **Secrets:** the client secret and the webhook secret are shown **once**, at registration and at **New Secret**. Keep them in the configuration of ETNA.
 - **Token for the back end:** `POST /oauth/token` with `grant_type=client_credentials`, Client ID and secret (HTTP Basic or form). The answer is an RS256 JWT valid 1 hour, with the scopes `integration:read` and `integration:write`.
 - **Base:** every call goes to the DT Analyzer portal, under `/api/v1/integration`. ETNA never calls a workspace node.
@@ -19,7 +19,7 @@
 ## Sign-in of your users
 
 - ETNA signs its users in with DT Analyzer (OpenID Connect, authorization code with PKCE): see [What each tool exposes](../integration-api.md#what-each-tool-exposes) in the Integration with Ericsson Active Test Suite chapter.
-- The ID token says who the user is and, in the `tools` claim, the tools they may use.
+- The ID token says who the user is and, in the `tools` claim, the tools they may use; `tool_role` is their role in yours. `customer` identifies the customer and never changes; `customer_name` is its name.
 
 ## What ETNA reads
 
