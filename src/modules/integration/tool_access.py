@@ -378,9 +378,9 @@ def set_user_tools(repository: Any, username: str, tools: dict[str, str], by: st
                              'WHERE username = ? COLLATE NOCASE AND tool = ? AND status = ?',
                              (APPROVED, by, when, after, 'Given in Users & Access.', username, name, PENDING))
     if changed.get(DT_ANALYZER, [''])[0] is None:
-        # Given DT Analyzer now (a new account too): it is asked for its feedback once it has used it.
+        # Given DT Analyzer: it is asked for its feedback once it has used it.
         from src.modules.feedback import user_feedback
-        user_feedback.start_from_zero(repository, username)
+        user_feedback.activated(repository, username)
     return changed
 
 

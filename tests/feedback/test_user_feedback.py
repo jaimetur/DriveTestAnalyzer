@@ -127,21 +127,27 @@ def test_a_renamed_user_keeps_its_feedback_and_its_turn(client):
     assert feedback.answers(core.repository)[0]['username'] == 'EUSER10'
 
 
-def test_an_account_activated_again_starts_from_zero(client):
+def test_an_account_starts_from_zero_only_the_first_time_it_is_activated(client):
     repository = core.repository
     feedback.save_settings(repository, enabled=True, days=30, sign_ins=60, moment=START)
-    user_id = repository.create_user('EUSER01', 'secret123', 'user-viewer')
-    long_ago = datetime.now(timezone.utc) - timedelta(days=90)
-    with repository.global_connection() as conn:
-        conn.execute('UPDATE user_feedback_turns SET since = ? WHERE username = ?', (long_ago.isoformat(timespec='seconds'), 'euser01'))
-    feedback.request(repository, ['EUSER01'], 'super', '1 user')
-    repository.update_user(user_id, 'EUSER01', 'user-viewer', True)  # Still active: nothing changes.
-    assert feedback.due(repository, 'EUSER01') == 'requested'
+
+    def long_ago() -> None:
+        with repository.global_connection() as conn:
+            conn.execute("UPDATE user_feedback_turns SET since = '2026-01-01T00:00:00+00:00' WHERE username = 'euser01'")
+
+    # Asked for its access long ago, activated today.
+    user_id = repository.create_user('EUSER01', 'secret123', 'user-viewer', active=False)
+    long_ago()
+    repository.update_user(user_id, 'EUSER01', 'user-viewer', True)
+    assert feedback.due(repository, 'EUSER01') == ''
+    login(client, 'EUSER01', 'secret123')
+    assert 'euser01' not in feedback.not_used_yet(repository)
+    # Deactivated and activated again: it keeps its counts.
+    long_ago()
     repository.update_user(user_id, 'EUSER01', 'user-viewer', False)
     repository.update_user(user_id, 'EUSER01', 'user-viewer', True)
-    assert feedback.due(repository, 'EUSER01') == '' and 'euser01' in feedback.not_used_yet(repository)
-    feedback.signed_in(repository, 'EUSER01')
-    assert 'euser01' not in feedback.not_used_yet(repository)
-    now = datetime.now(timezone.utc)
-    assert feedback.due(repository, 'EUSER01', now + timedelta(days=29)) == ''
-    assert feedback.due(repository, 'EUSER01', now + timedelta(days=31)) == 'automatic'
+    assert feedback.due(repository, 'EUSER01') == 'automatic'
+    # Another account with the name of a deleted one is a new one.
+    repository.delete_user(user_id)
+    repository.create_user('EUSER01', 'secret123', 'user-viewer')
+    assert feedback.due(repository, 'EUSER01') == ''

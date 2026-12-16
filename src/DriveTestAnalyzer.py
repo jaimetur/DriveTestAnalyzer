@@ -17875,7 +17875,7 @@ def login(
         remember_server_address(request)
     try:
         repository.record_user_login(record.username)
-        count_feedback_sign_in(record.username)
+        count_feedback_sign_in(record.username, record.role)
     except sqlite3.Error:
         pass
     repository.try_add_log(record.username, 'login', json.dumps({
@@ -22544,10 +22544,12 @@ SYSTEM_USER_NAME = 'System'
 SYSTEM_USER_TAG = 'application'
 
 
-def count_feedback_sign_in(username: str) -> None:
+def count_feedback_sign_in(username: str, role: str) -> None:
     """A sign-in more towards the next time the user is asked for its feedback; it never stops a sign-in."""
     try:
-        user_feedback.signed_in(repository, username)
+        # (Signing in for other tools only is not using DT Analyzer.)
+        if tool_access.DT_ANALYZER in tool_access.checked_tools(repository, username, role):
+            user_feedback.signed_in(repository, username)
     except Exception:  # noqa: BLE001 - counted the next time
         logger.exception('The sign-in of %s could not be counted for its feedback.', username)
 

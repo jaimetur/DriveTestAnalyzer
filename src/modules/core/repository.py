@@ -3739,6 +3739,8 @@ class Repository:
         # only takes it away again.
         from src.modules.integration import tool_access
         tool_access.grant(self, normalized_username, tool_access.DT_ANALYZER, '', 'system')
+        from src.modules.feedback import user_feedback
+        user_feedback.start_from_zero(self, normalized_username)
         return user_id
 
     def update_user(self, user_id: int, username: str, role: str, active: bool, password: str | None = None, *,
@@ -3774,7 +3776,7 @@ class Repository:
                 conn.execute("UPDATE users SET access_requested_at = '' WHERE id = ?", (user_id,))
         if active and not existing['active']:
             from src.modules.feedback import user_feedback
-            user_feedback.start_from_zero(self, normalized_username)
+            user_feedback.activated(self, normalized_username)
 
     def set_access_requested(self, user_id: int, requested_at: str) -> None:
         """Record that an inactive account waits for activation after an access request made at ``requested_at``."""

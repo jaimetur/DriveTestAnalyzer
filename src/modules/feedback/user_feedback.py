@@ -2,8 +2,8 @@
 
 **When a user is asked:** every so many days or sign-ins (``settings``), whichever comes first, or when a super-admin asks
 for it (``request``), whatever the automatic settings say. Sending the feedback, or being shown a request of a super-admin,
-starts both counts again; *Remind me later* leaves the question for some days later. An account just created, activated or
-given DT Analyzer starts from zero, and no request reaches it until it has signed in.
+starts both counts again; *Remind me later* leaves the question for some days later. A new account starts from zero
+when it is activated for the first time, and no request reaches it until it has signed in; one activated again keeps its counts.
 
 Each answer keeps the user, the date, the version of the tool, the workspace open and whether it was asked automatically
 or by a super-admin. It is an opinion about this server: it goes with the backups of the database of the application and
@@ -112,7 +112,7 @@ def _turn(conn: Any, username: str, moment: datetime | None = None) -> dict[str,
 
 
 def start_from_zero(repository: Any, username: str, moment: datetime | None = None) -> None:
-    """An account just created, activated or given DT Analyzer: its counts start now, without what waited for it before."""
+    """A new account: its counts start now, without what was kept of another one with its name."""
     with repository.global_connection() as conn:
         _ensure(conn)
         _turn(conn, username, moment)
@@ -120,8 +120,14 @@ def start_from_zero(repository: Any, username: str, moment: datetime | None = No
                      'WHERE username = ?', (_now(moment), username.casefold()))
 
 
+def activated(repository: Any, username: str, moment: datetime | None = None) -> None:
+    """An account activated, or given DT Analyzer: its counts start now the first time; one that used the tool keeps them."""
+    if username.casefold() in not_used_yet(repository):
+        start_from_zero(repository, username, moment)
+
+
 def not_used_yet(repository: Any) -> set[str]:
-    """The accounts that have not signed in since they were created or activated, by lower-case username."""
+    """The accounts that have not used the tool since they were created, by lower-case username."""
     with repository.global_connection() as conn:
         _ensure(conn)
         return {str(row[0]) for row in conn.execute('SELECT username FROM user_feedback_turns WHERE not_used_yet = 1').fetchall()}
