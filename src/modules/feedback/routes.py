@@ -42,9 +42,11 @@ def install(core: Any) -> None:
         core.repository.try_add_log(username, action, json.dumps(details, ensure_ascii=False))
 
     def asked_users() -> dict[str, dict[str, Any]]:
-        """The users who can be asked, by lower-case username: the active ones with DT Analyzer, without the shared accounts."""
+        """The users who can be asked, by lower-case username: the active ones with DT Analyzer who have used
+        it since they have their account, without the shared accounts."""
+        unused = feedback.not_used_yet(core.repository)
         return {str(row['username']).casefold(): row for row in core.repository.list_users()
-                if row['active'] and str(row['username']).casefold() not in feedback.SHARED_ACCOUNTS
+                if row['active'] and str(row['username']).casefold() not in feedback.SHARED_ACCOUNTS | unused and row['last_login_at']
                 and tool_access.DT_ANALYZER in tool_access.checked_tools(core.repository, str(row['username']), str(row['role']))}
 
     # -- every user ---------------------------------------------------------------------------------------------------------

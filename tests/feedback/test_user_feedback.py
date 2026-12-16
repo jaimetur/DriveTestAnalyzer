@@ -76,6 +76,13 @@ def test_a_super_admin_asks_everybody_and_acts_on_the_answer(client):
     login(client, 'super', 'super123')
     asked = client.post('/api/super-admin/feedback/requests', json={'audience': 'all'})
     assert asked.status_code == 200, asked.text
+    # A new account is not asked until it has used the tool.
+    assert [item['username'] for item in asked.json()['users']] == ['super']
+    login(client, 'EUSER01', 'secret123')
+    assert client.get('/api/feedback/due').json() == {'due': ''}
+    login(client, 'ETOOLS1', 'secret123')
+    login(client, 'super', 'super123')
+    asked = client.post('/api/super-admin/feedback/requests', json={'audience': 'all'})
     names = {item['username'] for item in asked.json()['users']}
     # Neither the shared account nor who has only other tools.
     assert 'EUSER01' in names and not names & {'demo', 'ETOOLS1'}
@@ -118,3 +125,23 @@ def test_a_renamed_user_keeps_its_feedback_and_its_turn(client):
     send('EUSER09')
     feedback.rename_user(core.repository, 'EUSER09', 'EUSER10')
     assert feedback.answers(core.repository)[0]['username'] == 'EUSER10'
+
+
+def test_an_account_activated_again_starts_from_zero(client):
+    repository = core.repository
+    feedback.save_settings(repository, enabled=True, days=30, sign_ins=60, moment=START)
+    user_id = repository.create_user('EUSER01', 'secret123', 'user-viewer')
+    long_ago = datetime.now(timezone.utc) - timedelta(days=90)
+    with repository.global_connection() as conn:
+        conn.execute('UPDATE user_feedback_turns SET since = ? WHERE username = ?', (long_ago.isoformat(timespec='seconds'), 'euser01'))
+    feedback.request(repository, ['EUSER01'], 'super', '1 user')
+    repository.update_user(user_id, 'EUSER01', 'user-viewer', True)  # Still active: nothing changes.
+    assert feedback.due(repository, 'EUSER01') == 'requested'
+    repository.update_user(user_id, 'EUSER01', 'user-viewer', False)
+    repository.update_user(user_id, 'EUSER01', 'user-viewer', True)
+    assert feedback.due(repository, 'EUSER01') == '' and 'euser01' in feedback.not_used_yet(repository)
+    feedback.signed_in(repository, 'EUSER01')
+    assert 'euser01' not in feedback.not_used_yet(repository)
+    now = datetime.now(timezone.utc)
+    assert feedback.due(repository, 'EUSER01', now + timedelta(days=29)) == ''
+    assert feedback.due(repository, 'EUSER01', now + timedelta(days=31)) == 'automatic'

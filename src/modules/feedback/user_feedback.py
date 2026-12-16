@@ -2,7 +2,8 @@
 
 **When a user is asked:** every so many days or sign-ins (``settings``), whichever comes first, or when a super-admin asks
 for it (``request``), whatever the automatic settings say. Sending the feedback, or being shown a request of a super-admin,
-starts both counts again; *Remind me later* leaves the question for some days later.
+starts both counts again; *Remind me later* leaves the question for some days later. An account just created, activated or
+given DT Analyzer starts from zero, and no request reaches it until it has signed in.
 
 Each answer keeps the user, the date, the version of the tool, the workspace open and whether it was asked automatically
 or by a super-admin. It is an opinion about this server: it goes with the backups of the database of the application and
@@ -56,7 +57,8 @@ CREATE TABLE IF NOT EXISTS user_feedback_turns (
     sign_ins INTEGER NOT NULL DEFAULT 0,
     later_until TEXT NOT NULL DEFAULT '',
     request_id INTEGER NOT NULL DEFAULT 0,
-    asked_at TEXT NOT NULL DEFAULT ''
+    asked_at TEXT NOT NULL DEFAULT '',
+    not_used_yet INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS user_feedback_requests (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -109,11 +111,27 @@ def _turn(conn: Any, username: str, moment: datetime | None = None) -> dict[str,
     return {name: row[name] for name in ('username', 'since', 'sign_ins', 'later_until', 'request_id', 'asked_at')}
 
 
+def start_from_zero(repository: Any, username: str, moment: datetime | None = None) -> None:
+    """An account just created, activated or given DT Analyzer: its counts start now, without what waited for it before."""
+    with repository.global_connection() as conn:
+        _ensure(conn)
+        _turn(conn, username, moment)
+        conn.execute("UPDATE user_feedback_turns SET since = ?, sign_ins = 0, later_until = '', request_id = 0, asked_at = '', not_used_yet = 1 "
+                     'WHERE username = ?', (_now(moment), username.casefold()))
+
+
+def not_used_yet(repository: Any) -> set[str]:
+    """The accounts that have not signed in since they were created or activated, by lower-case username."""
+    with repository.global_connection() as conn:
+        _ensure(conn)
+        return {str(row[0]) for row in conn.execute('SELECT username FROM user_feedback_turns WHERE not_used_yet = 1').fetchall()}
+
+
 def signed_in(repository: Any, username: str) -> None:
     with repository.global_connection() as conn:
         _ensure(conn)
         _turn(conn, username)
-        conn.execute('UPDATE user_feedback_turns SET sign_ins = sign_ins + 1 WHERE username = ?', (username.casefold(),))
+        conn.execute('UPDATE user_feedback_turns SET sign_ins = sign_ins + 1, not_used_yet = 0 WHERE username = ?', (username.casefold(),))
 
 
 def due(repository: Any, username: str, moment: datetime | None = None) -> str:

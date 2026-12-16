@@ -3748,7 +3748,7 @@ class Repository:
         normalized_username = username.strip()
         with self.global_connection() as conn:
             self._ensure_user_access_schema_once(conn)
-            existing = conn.execute("SELECT id FROM users WHERE id = ?", (user_id,)).fetchone()
+            existing = conn.execute("SELECT id, active FROM users WHERE id = ?", (user_id,)).fetchone()
             if not existing:
                 raise ValueError("User not found")
             duplicate = conn.execute(
@@ -3772,6 +3772,9 @@ class Repository:
                     conn.execute(f'UPDATE users SET {column} = ? WHERE id = ?', (value.strip(), user_id))
             if active:
                 conn.execute("UPDATE users SET access_requested_at = '' WHERE id = ?", (user_id,))
+        if active and not existing['active']:
+            from src.modules.feedback import user_feedback
+            user_feedback.start_from_zero(self, normalized_username)
 
     def set_access_requested(self, user_id: int, requested_at: str) -> None:
         """Record that an inactive account waits for activation after an access request made at ``requested_at``."""

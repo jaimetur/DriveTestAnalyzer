@@ -269,6 +269,7 @@ def install(core: Any) -> None:
         user = core.SessionUser(username=record.username, role=record.role)
         response = RedirectResponse(core.safe_next_url(next_url) or '/workspace', status_code=303)
         core.create_session(response, user, secure=request.url.scheme == 'https')
+        core.repository.record_user_login(user.username)
         core.count_feedback_sign_in(user.username)
         response.delete_cookie(SIGN_IN_COOKIE, path='/node')
         log(record.username, 'login', json.dumps({'success': True, 'through': 'portal'}))
