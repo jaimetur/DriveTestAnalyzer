@@ -134,7 +134,7 @@ A tool signs in at the portal, calls the server that has each workspace (the por
 **Webhook** (optional; `POST`, the Webhook Address):
 - **Headers:**
   - `X-DTA-Event`: `handoff.created`, `handoff.updated` or `handoff.cancelled`.
-  - `X-DTA-Delivery`: the cursor of the event, the same in a repeat. It recognises duplicates.
+  - `X-DTA-Delivery`: the id of the delivery, the same in a repeat. It recognises duplicates: the cursor of the event from the portal, `<node>:<cursor>` from the server of a customer. Do not use it as the `after` of `GET /events`.
   - `X-DTA-Timestamp`: Unix seconds.
   - `X-DTA-Signature`: `sha256=<hex>`, the HMAC-SHA256 of `<X-DTA-Timestamp>.<raw body>` with the webhook secret.
 - **Check:** compare the signature in constant time and refuse a timestamp more than 5 minutes away, so a captured request cannot be sent again later.

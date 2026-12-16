@@ -238,7 +238,7 @@ footer{padding:26px 0 48px}
 <li><b>Signature</b>: HMAC-SHA256 with the tool's webhook secret (shown once, with the client secret, when the client is registered or given New Secret) over <code>timestamp + "." + raw body</code>. Compare in constant time; reject if the timestamp is more than 5 minutes old.</li>
 <li><b>Answer</b> 2xx within 10 seconds and do the work afterwards (GET the hand-off). Any other answer or a timeout is sent again from the same event, waiting longer each time (at most 10 minutes apart), until it is delivered; <code>GET /events</code> always has them too.</li>
 <li><b>Duplicates</b>: the same <code>X-DTA-Delivery</code> may arrive twice; ignore one already handled.</li>
-<li><b>Body</b>: only identifiers, never data: <code>{"event","id","chain_id","tool","created_at"}</code>; the cursor of the event is <code>X-DTA-Delivery</code>.</li>
+<li><b>Body</b>: only identifiers, never data: <code>{"event","id","chain_id","tool","created_at"}</code>; <code>X-DTA-Delivery</code> is only to recognise repeats: from a node it carries the node before the cursor of the event (<code>&lt;node&gt;:&lt;cursor&gt;</code>), so it is not the <code>after</code> of <code>GET /events</code>.</li>
 </ul>
 <div class="tabs"><span class="note">Verify the signature (Python)</span><button class="copy" id="copyHook">Copy</button></div>
 <pre id="hookCode">import hashlib, hmac, time
