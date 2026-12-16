@@ -294,7 +294,7 @@ The **Alarms** panel, for super-admins only, below **Integration API**, watches 
 | Alarm | Raised when | Severity |
 | --- | --- | --- |
 | Interactive p95 | at least 2 / 5 s with at least 20 interactive requests | Warning / Critical |
-| Interactive p99 | over 4 / 10 s with at least 100 interactive requests and 5 above the respective limit | Warning / Critical |
+| Interactive p99 | over 10 / 25 s with at least 100 interactive requests and 5 above the respective limit | Warning / Critical |
 | Analytical p99 | over 15 / 30 s with at least 20 analytical requests and 3 above the respective limit | Warning / Critical |
 | Heavy processing | at least 2 requests over 120 / 300 s | Warning / Critical |
 | Server errors | over 2% of the requests of the last 5 minutes ended in a server error | Critical |

@@ -14,7 +14,7 @@ def login(client, username='super', password='super123'):
     assert response.status_code == 303
 
 
-def busy(p95_ms=5600, p99_ms=11000, count=200, errors=0):
+def busy(p95_ms=5600, p99_ms=26000, count=200, errors=0):
     histogram = [0] * (len(core.request_metrics.BUCKETS_MS) + 1)
     histogram[core.request_metrics._bucket(p99_ms)] = count
     group = dict(count=count, p95_ms=p95_ms, p99_ms=p99_ms, histogram=histogram)
@@ -53,7 +53,7 @@ def test_an_alarm_is_raised_and_cleared_only_after_minutes_in_a_row():
 
 def test_the_figures_are_judged_against_the_goals_of_the_architecture():
     rules = alarms.RULES_BY_KEY
-    assert rules['response_p95'].value(busy()) == 5.6 and rules['response_p99'].value(busy()) == 11
+    assert rules['response_p95'].value(busy()) == 5.6 and rules['response_p99'].value(busy()) == 26
     # A few requests of a quiet server are no alarm.
     assert rules['response_p95'].value(busy(count=5)) is None
     assert rules['server_errors'].value(busy(errors=10)) == 5.0
@@ -219,7 +219,7 @@ def test_p99_needs_volume_and_slow_requests(client):
     for count, slow in ((99, 6), (100, 4), (100, 5)):
         figures = busy(p95_ms=100, count=count)
         histogram = figures['requests']['groups']['interactive']['histogram']
-        histogram[core.request_metrics._bucket(11000)] = slow
+        histogram[core.request_metrics._bucket(26000)] = slow
         histogram[0] = count - slow
         for _ in range(5):
             events = alarms.check(core.repository, figures)
@@ -268,10 +268,10 @@ def test_p95_colours_and_warning_boundary(client):
 
 
 def test_the_goals_of_the_status_panel_use_the_limits_of_the_alarms():
-    stats = {'p95_ms': 720, 'p99_ms': 4000, 'within': {'500': 92.1, '1000': 97.8}}
+    stats = {'p95_ms': 720, 'p99_ms': 10000, 'within': {'500': 92.1, '2500': 97.8}}
     first, second = alarms.goals(stats, alarms.DEFAULTS)
     assert (first['level'], first['warning_ms'], first['critical_ms'], first['within_percent']) == ('above-goal', 2000, 5000, 92.1)
-    assert (second['level'], second['warning_ms'], second['critical_ms'], second['within_percent']) == ('warning', 4000, 10000, 97.8)
+    assert (second['level'], second['warning_ms'], second['critical_ms'], second['within_percent']) == ('warning', 10000, 25000, 97.8) and second['goal_ms'] == 2500
     assert alarms.goals(stats, {**alarms.DEFAULTS, 'p95_warning': 0.75, 'p95': 1})[0]['level'] == 'above-goal'
     assert alarms.goals(stats, {**alarms.DEFAULTS, 'interactive_warning': 3, 'interactive_critical': 4})[1]['level'] == 'critical'
     counts = [0.0] * (len(request_metrics.BUCKETS_MS) + 3)

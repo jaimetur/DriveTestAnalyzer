@@ -3,7 +3,7 @@
 Each process counts its requests per minute and route in buckets of response time, and every few seconds adds them to
 Redis, where the counts of every process of the server meet (one hash per minute, kept two hours). Without Redis each
 process answers with its own counts. From the buckets come the percentiles the design measures itself by (a web request
-p95 under 500 ms and p99 under 1 s), shown to administrators in the panel of the status bar.
+p95 under 500 ms and p99 under 2.5 s), shown to administrators in the panel of the status bar.
 """
 from __future__ import annotations
 
@@ -19,11 +19,13 @@ LOGGER = logging.getLogger(__name__)
 # Upper bounds of the buckets, in milliseconds (the last bucket holds everything slower): up to 15 minutes, so a request
 # that keeps a user waiting minutes is told from one of 30 s.
 BUCKETS_MS = (10, 25, 50, 100, 250, 500, 1000, 2000, 2500, 3000, 4000, 5000, 6000, 8000, 10000, 15000, 20000,
-              30000, 45000, 60000, 90000, 120000, 180000, 240000, 300000, 450000, 600000, 900000)
+              25000, 30000, 45000, 60000, 90000, 120000, 180000, 240000, 300000, 450000, 600000, 900000)
+# The goals of p95 and p99 (bounds of BUCKETS_MS).
+GOALS_MS = (500, 2500)
 KEEP_MINUTES = 120
 FLUSH_SECONDS = 5.0
-# (requests3: older histograms had different boundaries, and their counts would be read in the wrong buckets.)
-KEY = 'requests3:{minute}'
+# (requests4: older histograms had different boundaries, and their counts would be read in the wrong buckets.)
+KEY = 'requests4:{minute}'
 # The slowest routes listed need this many requests in the period (a single one may be a file being downloaded).
 SLOWEST_MIN_COUNT = 2
 # Requests that are not answers a user waits for: files of the interface, streams kept open, health checks.
@@ -283,7 +285,7 @@ def summary(minutes: int = 15, slowest: int = 6, describe: Callable[[str], str] 
             'minutes': minutes, 'scope': scope, 'count': count, 'errors': int(overall[errors]),
             'mean_ms': round(overall[errors + 1] / count) if count else None,
             'p50_ms': _percentile(overall, .5), 'p95_ms': _percentile(overall, .95), 'p99_ms': _percentile(overall, .99),
-            'within': {str(goal): within(overall, goal) for goal in (500, 1000)},
+            'within': {str(goal): within(overall, goal) for goal in GOALS_MS},
             # (Minute by minute, oldest first: a minute without requests has no times.)
             'timeline': [{'at': minute * 60, 'count': int(sum(by_minute[minute][:errors])) if minute in by_minute else 0,
                           'p95_ms': _percentile(by_minute[minute], .95) if minute in by_minute else None,

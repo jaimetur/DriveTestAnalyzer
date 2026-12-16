@@ -118,7 +118,9 @@ SERVICE_RULES = (
 
 POLICY_KEY = 'server_alarm_policy_v1'
 LIMITS = [ms // 1000 for ms in request_metrics.BUCKETS_MS if ms % 1000 == 0]
-THRESHOLDS = {'interactive': (4, 10), 'analytical': (15, 30), 'heavy': (120, 300)}
+# The goals of the response times (ms), p95 and p99: what the status panel shows in green. No alarm goes with them.
+GOALS_MS = request_metrics.GOALS_MS
+THRESHOLDS = {'interactive': (10, 25), 'analytical': (15, 30), 'heavy': (120, 300)}
 FIELDS = {
     'p95_min': ('Minimum interactive p95 requests', 20),
     'interactive_min': ('Minimum interactive p99 requests', 100),
@@ -159,15 +161,15 @@ def level(milliseconds, goal, warning, critical):
 
 
 def p95_level(milliseconds, config):
-    return level(milliseconds, 500, config['p95_warning'], config['p95'])
+    return level(milliseconds, GOALS_MS[0], config['p95_warning'], config['p95'])
 
 
 def goals(stats, config):
     """The goals of the response times as the status panel shows them: the time of each percentile and the share of the
     requests within its goal, coloured by the limits of the interactive alarms."""
     found = []
-    for percent, goal, warning, critical in ((95, 500, config['p95_warning'], config['p95']),
-                                             (99, 1000, config['interactive_warning'], config['interactive_critical'])):
+    for percent, goal, warning, critical in ((95, GOALS_MS[0], config['p95_warning'], config['p95']),
+                                             (99, GOALS_MS[1], config['interactive_warning'], config['interactive_critical'])):
         value = stats.get(f'p{percent}_ms')
         if value is not None:
             found.append({'percent': percent, 'value_ms': value, 'goal_ms': goal, 'warning_ms': warning * 1000,

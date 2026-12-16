@@ -190,7 +190,7 @@ Select the bar to open its panel (a sheet from the bottom on phones, which keeps
   - **Memory:** on the production Docker host the breakdown counts anonymous and shared memory across the web and worker containers and each service. Other includes system usage.
   - **Disk:** uses the same available space calculation as Backups. DT Analyzer includes data and backups. Service volumes are measured separately every ten minutes. Other includes reserved space and files outside these folders.
   - **Response times:** how long the server took to answer the pages in the last 15 minutes, of every process of the server when Redis is there:
-    - **Two goals:** p95 under 0.5 s and p99 under 1 s (the time within which 95 and 99 of every 100 requests were answered), each with two figures.
+    - **Two goals:** p95 under 0.5 s and p99 under 2.5 s (the time within which 95 and 99 of every 100 requests were answered), each with two figures.
       - **Bar:** that time, with marks at the goal and at the Warning and Critical limits.
       - **Gauge:** the share of the requests answered within the goal (its scale starts at 80%), with a mark at the 95% or 99% wanted.
     - **Colours:** green within the goal, yellow above it, orange from Warning and red from Critical: the limits of *Interactive p95* and *Interactive p99* in Super Admin › [Alarms](super-admin.md#alarms). The word beside the title is the worst of both. These figures cover every request of 15 minutes, and the alarms only the interactive ones of 5, so they can differ.
