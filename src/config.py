@@ -97,7 +97,7 @@ class Settings:
     app_release_date: str = os.getenv("APP_RELEASE_DATE", "2026-07-14")
     app_host: str = os.getenv("APP_HOST", "0.0.0.0")
     app_port: int = int(os.getenv("APP_PORT", "7200"))
-    dev_port: int = int(os.getenv("APP_DEV_PORT", "7279"))
+    dev_port: int = int(os.getenv("APP_DEV_PORT", "7300"))
     template_dir: Path = project_path("APP_TEMPLATE_DIR", "src/web_interface/templates")
     static_dir: Path = project_path("APP_STATIC_DIR", "src/web_interface/static")
     allowed_extensions: tuple[str, ...] = (".csv", ".xlsx", ".xls", ".xlsm", ".geojson", ".json", ".zip", ".kmz", ".kml")

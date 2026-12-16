@@ -11,7 +11,7 @@
 set -euo pipefail
 
 HOST=${DEPLOY_HOST:-ndo}
-CONTAINER=dta-web-01-main
+CONTAINER=dta-web-01-control
 REMOTE=/app/data/radiologs-rca/logic/versions
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 TARGET="$ROOT/src/modules/radiologs_rca/radiologs_rca"

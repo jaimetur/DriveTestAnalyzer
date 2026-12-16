@@ -6896,6 +6896,8 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .usage-tip-row span { min-width: 4em; text-align: right; color: #c9dbe7; }
 .usage-tool { --usage-color: #078570; }
 .usage-postgresql { --usage-color: #4164cc; }
+.usage-control { --usage-color: #7c4fc4; }
+.usage-background { --usage-color: #c28a12; }
 .usage-redis { --usage-color: #dc5728; }
 .usage-other { --usage-color: #798591; }
 .status-metric-bar i[data-segment], .usage-legend span::before { background: var(--usage-color); }

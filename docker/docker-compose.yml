@@ -1,10 +1,12 @@
 # DT ANALYZER IN PRODUCTION. Nothing is changed here: how many processes run, the folders and the passwords are set in
 # .env (its lines >>> SET). Each container says what it is (CONTAINER_NAME is dta):
-#   dta-caddy-proxy-lb          the entrance (APP_PORT, 7200): shares the users among the web processes
-#   dta-web-01-main             the main web process: the administration, the schedules, and pages too
-#   dta-web-02, dta-web-03...   more web processes, which only serve pages; dta-web-NN answers on port 72NN of the machine
-#   dta-worker-01-general...    the heavy calculations; dta-worker-02-interactive only those a user waits for on screen
+#   dta-caddy-proxy-lb             the entrance (APP_PORT, 7200): shares the users among the web processes
+#   dta-web-01-control             the web process that leads: the administration, the schedules, and pages too
+#   dta-web-02-worker...           the other web processes: they work for the users, each of them in its pages
+#   dta-bg-01-worker-general...    the background workers: the heavy calculations (dta-bg-02-worker-interactive, only those
+#                                  a user waits for on screen)
 #   dta-postgresql-db, dta-redis-cache   the database and the shared cache
+# The web process NN answers on port 72NN of the machine too.
 
 # --- What the containers have in common -------------------------------------------------------------------------------
 
@@ -25,7 +27,7 @@ x-app: &app
   restart: unless-stopped
   logging: *logging
 
-x-main: &main
+x-control: &control
   <<: *app
   healthcheck:
     test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7200/healthz', timeout=5)"]
@@ -35,26 +37,29 @@ x-main: &main
     start_period: 15s
 
 x-web: &web
-  <<: *main
-  environment: {<<: *environment, DTA_LEADER: "0"}  # only the main one runs the schedules
+  <<: *control
+  environment: {<<: *environment, DTA_LEADER: "0"}  # only the control one runs the schedules
 
-x-worker: &worker
+x-background: &background
   <<: *app
   command: ["python", "-m", "src.job_worker"]
 
-# Which of them start with each WEB_PROCESSES and JOB_WORKERS of .env.
-x-from-2: &from-2 {profiles: [web-2, web-4, web-8, web-12, web-16, web-24, web-32]}
-x-from-4: &from-4 {profiles: [web-4, web-8, web-12, web-16, web-24, web-32]}
-x-from-8: &from-8 {profiles: [web-8, web-12, web-16, web-24, web-32]}
-x-from-12: &from-12 {profiles: [web-12, web-16, web-24, web-32]}
-x-from-16: &from-16 {profiles: [web-16, web-24, web-32]}
-x-from-24: &from-24 {profiles: [web-24, web-32]}
-x-from-32: &from-32 {profiles: [web-32]}
+# Which web processes start with each WEB_PROCESSES of .env: those of from-4, when it is 4 or more.
+x-from-2: &from-2 {profiles: [web-2, web-4, web-8, web-12, web-16, web-24, web-32, web-48, web-64, web-96]}
+x-from-4: &from-4 {profiles: [web-4, web-8, web-12, web-16, web-24, web-32, web-48, web-64, web-96]}
+x-from-8: &from-8 {profiles: [web-8, web-12, web-16, web-24, web-32, web-48, web-64, web-96]}
+x-from-12: &from-12 {profiles: [web-12, web-16, web-24, web-32, web-48, web-64, web-96]}
+x-from-16: &from-16 {profiles: [web-16, web-24, web-32, web-48, web-64, web-96]}
+x-from-24: &from-24 {profiles: [web-24, web-32, web-48, web-64, web-96]}
+x-from-32: &from-32 {profiles: [web-32, web-48, web-64, web-96]}
+x-from-48: &from-48 {profiles: [web-48, web-64, web-96]}
+x-from-64: &from-64 {profiles: [web-64, web-96]}
+x-from-96: &from-96 {profiles: [web-96]}
 
 services:
   # --- Load balancer ----------------------------------------------------------------------------------------------------
   # Each user always reaches the same web process (a cookie), one that does not answer gets nobody, and what belongs to the
-  # whole server goes to the main one. It writes its own configuration from WEB_PROCESSES.
+  # whole server goes to the control one. It writes its own configuration from WEB_PROCESSES.
   caddy-proxy-lb:
     image: caddy:2
     container_name: ${CONTAINER_NAME}-caddy-proxy-lb
@@ -64,8 +69,8 @@ services:
       - sh
       - -c
       - |
-        case " 1 2 4 8 12 16 24 32 " in *" $$WEB_PROCESSES "*) ;; *)
-          echo "WEB_PROCESSES=$$WEB_PROCESSES in .env: it must be 1, 2, 4, 8, 12, 16, 24 or 32."; exit 1 ;;
+        case " 1 2 4 8 12 16 24 32 48 64 96 " in *" $$WEB_PROCESSES "*) ;; *)
+          echo "WEB_PROCESSES=$$WEB_PROCESSES in .env: it must be 1, 2, 4, 8, 12, 16, 24, 32, 48, 64 or 96."; exit 1 ;;
         esac
         cat > /etc/caddy/Caddyfile <<END
         {
@@ -76,8 +81,8 @@ services:
           }
         }
         :7200 {
-          @main path /admin* /super-admin* /api/admin* /api/super-admin* /api/import-export* /api/demo-mode* /api/server-background-tasks* /radiologs-rca* /workspace-config/radiologs-rca* /api/v1/* /oauth/* /application-config* /api/admin-notices*
-          reverse_proxy @main web-01:7200 {
+          @control path /admin* /super-admin* /api/admin* /api/super-admin* /api/import-export* /api/demo-mode* /api/server-background-tasks* /radiologs-rca* /workspace-config/radiologs-rca* /api/v1/* /oauth/* /application-config* /api/admin-notices*
+          reverse_proxy @control web-01:7200 {
             flush_interval -1
           }
           reverse_proxy $$(for n in $$(seq "$$WEB_PROCESSES"); do printf 'web-%02d:7200 ' "$$n"; done) {
@@ -95,50 +100,6 @@ services:
     restart: unless-stopped
     logging: *logging
 
-  # --- Web processes ----------------------------------------------------------------------------------------------------
-  web-01: {<<: *main, container_name: "${CONTAINER_NAME}-web-01-main", ports: ["127.0.0.1:7201:7200"]}
-  web-02: {<<: [*web, *from-2], container_name: "${CONTAINER_NAME}-web-02", ports: ["127.0.0.1:7202:7200"]}
-  web-03: {<<: [*web, *from-4], container_name: "${CONTAINER_NAME}-web-03", ports: ["127.0.0.1:7203:7200"]}
-  web-04: {<<: [*web, *from-4], container_name: "${CONTAINER_NAME}-web-04", ports: ["127.0.0.1:7204:7200"]}
-  web-05: {<<: [*web, *from-8], container_name: "${CONTAINER_NAME}-web-05", ports: ["127.0.0.1:7205:7200"]}
-  web-06: {<<: [*web, *from-8], container_name: "${CONTAINER_NAME}-web-06", ports: ["127.0.0.1:7206:7200"]}
-  web-07: {<<: [*web, *from-8], container_name: "${CONTAINER_NAME}-web-07", ports: ["127.0.0.1:7207:7200"]}
-  web-08: {<<: [*web, *from-8], container_name: "${CONTAINER_NAME}-web-08", ports: ["127.0.0.1:7208:7200"]}
-  web-09: {<<: [*web, *from-12], container_name: "${CONTAINER_NAME}-web-09", ports: ["127.0.0.1:7209:7200"]}
-  web-10: {<<: [*web, *from-12], container_name: "${CONTAINER_NAME}-web-10", ports: ["127.0.0.1:7210:7200"]}
-  web-11: {<<: [*web, *from-12], container_name: "${CONTAINER_NAME}-web-11", ports: ["127.0.0.1:7211:7200"]}
-  web-12: {<<: [*web, *from-12], container_name: "${CONTAINER_NAME}-web-12", ports: ["127.0.0.1:7212:7200"]}
-  web-13: {<<: [*web, *from-16], container_name: "${CONTAINER_NAME}-web-13", ports: ["127.0.0.1:7213:7200"]}
-  web-14: {<<: [*web, *from-16], container_name: "${CONTAINER_NAME}-web-14", ports: ["127.0.0.1:7214:7200"]}
-  web-15: {<<: [*web, *from-16], container_name: "${CONTAINER_NAME}-web-15", ports: ["127.0.0.1:7215:7200"]}
-  web-16: {<<: [*web, *from-16], container_name: "${CONTAINER_NAME}-web-16", ports: ["127.0.0.1:7216:7200"]}
-  web-17: {<<: [*web, *from-24], container_name: "${CONTAINER_NAME}-web-17", ports: ["127.0.0.1:7217:7200"]}
-  web-18: {<<: [*web, *from-24], container_name: "${CONTAINER_NAME}-web-18", ports: ["127.0.0.1:7218:7200"]}
-  web-19: {<<: [*web, *from-24], container_name: "${CONTAINER_NAME}-web-19", ports: ["127.0.0.1:7219:7200"]}
-  web-20: {<<: [*web, *from-24], container_name: "${CONTAINER_NAME}-web-20", ports: ["127.0.0.1:7220:7200"]}
-  web-21: {<<: [*web, *from-24], container_name: "${CONTAINER_NAME}-web-21", ports: ["127.0.0.1:7221:7200"]}
-  web-22: {<<: [*web, *from-24], container_name: "${CONTAINER_NAME}-web-22", ports: ["127.0.0.1:7222:7200"]}
-  web-23: {<<: [*web, *from-24], container_name: "${CONTAINER_NAME}-web-23", ports: ["127.0.0.1:7223:7200"]}
-  web-24: {<<: [*web, *from-24], container_name: "${CONTAINER_NAME}-web-24", ports: ["127.0.0.1:7224:7200"]}
-  web-25: {<<: [*web, *from-32], container_name: "${CONTAINER_NAME}-web-25", ports: ["127.0.0.1:7225:7200"]}
-  web-26: {<<: [*web, *from-32], container_name: "${CONTAINER_NAME}-web-26", ports: ["127.0.0.1:7226:7200"]}
-  web-27: {<<: [*web, *from-32], container_name: "${CONTAINER_NAME}-web-27", ports: ["127.0.0.1:7227:7200"]}
-  web-28: {<<: [*web, *from-32], container_name: "${CONTAINER_NAME}-web-28", ports: ["127.0.0.1:7228:7200"]}
-  web-29: {<<: [*web, *from-32], container_name: "${CONTAINER_NAME}-web-29", ports: ["127.0.0.1:7229:7200"]}
-  web-30: {<<: [*web, *from-32], container_name: "${CONTAINER_NAME}-web-30", ports: ["127.0.0.1:7230:7200"]}
-  web-31: {<<: [*web, *from-32], container_name: "${CONTAINER_NAME}-web-31", ports: ["127.0.0.1:7231:7200"]}
-  web-32: {<<: [*web, *from-32], container_name: "${CONTAINER_NAME}-web-32", ports: ["127.0.0.1:7232:7200"]}
-
-  # --- Job workers ------------------------------------------------------------------------------------------------------
-  worker-01: {<<: *worker, profiles: [workers-1, workers-2, workers-4, workers-8], container_name: "${CONTAINER_NAME}-worker-01-general"}
-  worker-02: {<<: *worker, profiles: [workers-2, workers-4, workers-8], container_name: "${CONTAINER_NAME}-worker-02-interactive", command: ["python", "-m", "src.job_worker", "--interactive"]}
-  worker-03: {<<: *worker, profiles: [workers-4, workers-8], container_name: "${CONTAINER_NAME}-worker-03"}
-  worker-04: {<<: *worker, profiles: [workers-4, workers-8], container_name: "${CONTAINER_NAME}-worker-04"}
-  worker-05: {<<: *worker, profiles: [workers-8], container_name: "${CONTAINER_NAME}-worker-05"}
-  worker-06: {<<: *worker, profiles: [workers-8], container_name: "${CONTAINER_NAME}-worker-06"}
-  worker-07: {<<: *worker, profiles: [workers-8], container_name: "${CONTAINER_NAME}-worker-07"}
-  worker-08: {<<: *worker, profiles: [workers-8], container_name: "${CONTAINER_NAME}-worker-08"}
-
   # --- Database and cache -----------------------------------------------------------------------------------------------
   # Only the containers of this project reach them.
   db:
@@ -147,11 +108,11 @@ services:
     container_name: ${CONTAINER_NAME}-postgresql-db
     environment: {POSTGRES_DB: drivetest, POSTGRES_USER: drivetest, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-}"}
     volumes: ["${HOST_POSTGRES_DIR:-./postgres-data}:/var/lib/postgresql/data"]
-    # (Room for the connections of every web process and job worker.)
+    # (Room for the connections of every web process and background worker.)
     command:
       - bash
       - -c
-      - exec docker-entrypoint.sh postgres -c max_connections=$$(( ${DTA_DATABASE_POOL_MAX:-20} * (${WEB_PROCESSES:-1} + ${JOB_WORKERS:-0}) + 120 )) ${POSTGRES_OPTIONS:-}
+      - exec docker-entrypoint.sh postgres -c max_connections=$$(( ${DTA_DATABASE_POOL_MAX:-20} * (${WEB_PROCESSES:-1} + ${BACKGROUND_WORKERS:-0}) + 120 )) ${POSTGRES_OPTIONS:-}
     shm_size: 512mb
     healthcheck: {test: ["CMD-SHELL", "pg_isready -U drivetest -d drivetest"], interval: 10s, timeout: 5s, retries: 10}
     restart: unless-stopped
@@ -166,3 +127,112 @@ services:
     healthcheck: {test: ["CMD", "redis-cli", "ping"], interval: 10s, timeout: 5s, retries: 10}
     restart: unless-stopped
     logging: *logging
+
+  # --- Background workers -----------------------------------------------------------------------------------------------
+  bg-01: {<<: *background, profiles: [background-1, background-2, background-4, background-6, background-8], container_name: "${CONTAINER_NAME}-bg-01-worker-general"}
+  bg-02: {<<: *background, profiles: [background-2, background-4, background-6, background-8], container_name: "${CONTAINER_NAME}-bg-02-worker-interactive", command: ["python", "-m", "src.job_worker", "--interactive"]}
+  bg-03: {<<: *background, profiles: [background-4, background-6, background-8], container_name: "${CONTAINER_NAME}-bg-03-worker"}
+  bg-04: {<<: *background, profiles: [background-4, background-6, background-8], container_name: "${CONTAINER_NAME}-bg-04-worker"}
+  bg-05: {<<: *background, profiles: [background-6, background-8], container_name: "${CONTAINER_NAME}-bg-05-worker"}
+  bg-06: {<<: *background, profiles: [background-6, background-8], container_name: "${CONTAINER_NAME}-bg-06-worker"}
+  bg-07: {<<: *background, profiles: [background-8], container_name: "${CONTAINER_NAME}-bg-07-worker"}
+  bg-08: {<<: *background, profiles: [background-8], container_name: "${CONTAINER_NAME}-bg-08-worker"}
+
+  # --- Web processes ----------------------------------------------------------------------------------------------------
+  # One line each, all alike: nothing to change here.
+  web-01: {<<: *control, container_name: "${CONTAINER_NAME}-web-01-control", ports: ["127.0.0.1:7201:7200"]}
+  web-02: {<<: [*web, *from-2], container_name: "${CONTAINER_NAME}-web-02-worker", ports: ["127.0.0.1:7202:7200"]}
+  web-03: {<<: [*web, *from-4], container_name: "${CONTAINER_NAME}-web-03-worker", ports: ["127.0.0.1:7203:7200"]}
+  web-04: {<<: [*web, *from-4], container_name: "${CONTAINER_NAME}-web-04-worker", ports: ["127.0.0.1:7204:7200"]}
+  web-05: {<<: [*web, *from-8], container_name: "${CONTAINER_NAME}-web-05-worker", ports: ["127.0.0.1:7205:7200"]}
+  web-06: {<<: [*web, *from-8], container_name: "${CONTAINER_NAME}-web-06-worker", ports: ["127.0.0.1:7206:7200"]}
+  web-07: {<<: [*web, *from-8], container_name: "${CONTAINER_NAME}-web-07-worker", ports: ["127.0.0.1:7207:7200"]}
+  web-08: {<<: [*web, *from-8], container_name: "${CONTAINER_NAME}-web-08-worker", ports: ["127.0.0.1:7208:7200"]}
+  web-09: {<<: [*web, *from-12], container_name: "${CONTAINER_NAME}-web-09-worker", ports: ["127.0.0.1:7209:7200"]}
+  web-10: {<<: [*web, *from-12], container_name: "${CONTAINER_NAME}-web-10-worker", ports: ["127.0.0.1:7210:7200"]}
+  web-11: {<<: [*web, *from-12], container_name: "${CONTAINER_NAME}-web-11-worker", ports: ["127.0.0.1:7211:7200"]}
+  web-12: {<<: [*web, *from-12], container_name: "${CONTAINER_NAME}-web-12-worker", ports: ["127.0.0.1:7212:7200"]}
+  web-13: {<<: [*web, *from-16], container_name: "${CONTAINER_NAME}-web-13-worker", ports: ["127.0.0.1:7213:7200"]}
+  web-14: {<<: [*web, *from-16], container_name: "${CONTAINER_NAME}-web-14-worker", ports: ["127.0.0.1:7214:7200"]}
+  web-15: {<<: [*web, *from-16], container_name: "${CONTAINER_NAME}-web-15-worker", ports: ["127.0.0.1:7215:7200"]}
+  web-16: {<<: [*web, *from-16], container_name: "${CONTAINER_NAME}-web-16-worker", ports: ["127.0.0.1:7216:7200"]}
+  web-17: {<<: [*web, *from-24], container_name: "${CONTAINER_NAME}-web-17-worker", ports: ["127.0.0.1:7217:7200"]}
+  web-18: {<<: [*web, *from-24], container_name: "${CONTAINER_NAME}-web-18-worker", ports: ["127.0.0.1:7218:7200"]}
+  web-19: {<<: [*web, *from-24], container_name: "${CONTAINER_NAME}-web-19-worker", ports: ["127.0.0.1:7219:7200"]}
+  web-20: {<<: [*web, *from-24], container_name: "${CONTAINER_NAME}-web-20-worker", ports: ["127.0.0.1:7220:7200"]}
+  web-21: {<<: [*web, *from-24], container_name: "${CONTAINER_NAME}-web-21-worker", ports: ["127.0.0.1:7221:7200"]}
+  web-22: {<<: [*web, *from-24], container_name: "${CONTAINER_NAME}-web-22-worker", ports: ["127.0.0.1:7222:7200"]}
+  web-23: {<<: [*web, *from-24], container_name: "${CONTAINER_NAME}-web-23-worker", ports: ["127.0.0.1:7223:7200"]}
+  web-24: {<<: [*web, *from-24], container_name: "${CONTAINER_NAME}-web-24-worker", ports: ["127.0.0.1:7224:7200"]}
+  web-25: {<<: [*web, *from-32], container_name: "${CONTAINER_NAME}-web-25-worker", ports: ["127.0.0.1:7225:7200"]}
+  web-26: {<<: [*web, *from-32], container_name: "${CONTAINER_NAME}-web-26-worker", ports: ["127.0.0.1:7226:7200"]}
+  web-27: {<<: [*web, *from-32], container_name: "${CONTAINER_NAME}-web-27-worker", ports: ["127.0.0.1:7227:7200"]}
+  web-28: {<<: [*web, *from-32], container_name: "${CONTAINER_NAME}-web-28-worker", ports: ["127.0.0.1:7228:7200"]}
+  web-29: {<<: [*web, *from-32], container_name: "${CONTAINER_NAME}-web-29-worker", ports: ["127.0.0.1:7229:7200"]}
+  web-30: {<<: [*web, *from-32], container_name: "${CONTAINER_NAME}-web-30-worker", ports: ["127.0.0.1:7230:7200"]}
+  web-31: {<<: [*web, *from-32], container_name: "${CONTAINER_NAME}-web-31-worker", ports: ["127.0.0.1:7231:7200"]}
+  web-32: {<<: [*web, *from-32], container_name: "${CONTAINER_NAME}-web-32-worker", ports: ["127.0.0.1:7232:7200"]}
+  web-33: {<<: [*web, *from-48], container_name: "${CONTAINER_NAME}-web-33-worker", ports: ["127.0.0.1:7233:7200"]}
+  web-34: {<<: [*web, *from-48], container_name: "${CONTAINER_NAME}-web-34-worker", ports: ["127.0.0.1:7234:7200"]}
+  web-35: {<<: [*web, *from-48], container_name: "${CONTAINER_NAME}-web-35-worker", ports: ["127.0.0.1:7235:7200"]}
+  web-36: {<<: [*web, *from-48], container_name: "${CONTAINER_NAME}-web-36-worker", ports: ["127.0.0.1:7236:7200"]}
+  web-37: {<<: [*web, *from-48], container_name: "${CONTAINER_NAME}-web-37-worker", ports: ["127.0.0.1:7237:7200"]}
+  web-38: {<<: [*web, *from-48], container_name: "${CONTAINER_NAME}-web-38-worker", ports: ["127.0.0.1:7238:7200"]}
+  web-39: {<<: [*web, *from-48], container_name: "${CONTAINER_NAME}-web-39-worker", ports: ["127.0.0.1:7239:7200"]}
+  web-40: {<<: [*web, *from-48], container_name: "${CONTAINER_NAME}-web-40-worker", ports: ["127.0.0.1:7240:7200"]}
+  web-41: {<<: [*web, *from-48], container_name: "${CONTAINER_NAME}-web-41-worker", ports: ["127.0.0.1:7241:7200"]}
+  web-42: {<<: [*web, *from-48], container_name: "${CONTAINER_NAME}-web-42-worker", ports: ["127.0.0.1:7242:7200"]}
+  web-43: {<<: [*web, *from-48], container_name: "${CONTAINER_NAME}-web-43-worker", ports: ["127.0.0.1:7243:7200"]}
+  web-44: {<<: [*web, *from-48], container_name: "${CONTAINER_NAME}-web-44-worker", ports: ["127.0.0.1:7244:7200"]}
+  web-45: {<<: [*web, *from-48], container_name: "${CONTAINER_NAME}-web-45-worker", ports: ["127.0.0.1:7245:7200"]}
+  web-46: {<<: [*web, *from-48], container_name: "${CONTAINER_NAME}-web-46-worker", ports: ["127.0.0.1:7246:7200"]}
+  web-47: {<<: [*web, *from-48], container_name: "${CONTAINER_NAME}-web-47-worker", ports: ["127.0.0.1:7247:7200"]}
+  web-48: {<<: [*web, *from-48], container_name: "${CONTAINER_NAME}-web-48-worker", ports: ["127.0.0.1:7248:7200"]}
+  web-49: {<<: [*web, *from-64], container_name: "${CONTAINER_NAME}-web-49-worker", ports: ["127.0.0.1:7249:7200"]}
+  web-50: {<<: [*web, *from-64], container_name: "${CONTAINER_NAME}-web-50-worker", ports: ["127.0.0.1:7250:7200"]}
+  web-51: {<<: [*web, *from-64], container_name: "${CONTAINER_NAME}-web-51-worker", ports: ["127.0.0.1:7251:7200"]}
+  web-52: {<<: [*web, *from-64], container_name: "${CONTAINER_NAME}-web-52-worker", ports: ["127.0.0.1:7252:7200"]}
+  web-53: {<<: [*web, *from-64], container_name: "${CONTAINER_NAME}-web-53-worker", ports: ["127.0.0.1:7253:7200"]}
+  web-54: {<<: [*web, *from-64], container_name: "${CONTAINER_NAME}-web-54-worker", ports: ["127.0.0.1:7254:7200"]}
+  web-55: {<<: [*web, *from-64], container_name: "${CONTAINER_NAME}-web-55-worker", ports: ["127.0.0.1:7255:7200"]}
+  web-56: {<<: [*web, *from-64], container_name: "${CONTAINER_NAME}-web-56-worker", ports: ["127.0.0.1:7256:7200"]}
+  web-57: {<<: [*web, *from-64], container_name: "${CONTAINER_NAME}-web-57-worker", ports: ["127.0.0.1:7257:7200"]}
+  web-58: {<<: [*web, *from-64], container_name: "${CONTAINER_NAME}-web-58-worker", ports: ["127.0.0.1:7258:7200"]}
+  web-59: {<<: [*web, *from-64], container_name: "${CONTAINER_NAME}-web-59-worker", ports: ["127.0.0.1:7259:7200"]}
+  web-60: {<<: [*web, *from-64], container_name: "${CONTAINER_NAME}-web-60-worker", ports: ["127.0.0.1:7260:7200"]}
+  web-61: {<<: [*web, *from-64], container_name: "${CONTAINER_NAME}-web-61-worker", ports: ["127.0.0.1:7261:7200"]}
+  web-62: {<<: [*web, *from-64], container_name: "${CONTAINER_NAME}-web-62-worker", ports: ["127.0.0.1:7262:7200"]}
+  web-63: {<<: [*web, *from-64], container_name: "${CONTAINER_NAME}-web-63-worker", ports: ["127.0.0.1:7263:7200"]}
+  web-64: {<<: [*web, *from-64], container_name: "${CONTAINER_NAME}-web-64-worker", ports: ["127.0.0.1:7264:7200"]}
+  web-65: {<<: [*web, *from-96], container_name: "${CONTAINER_NAME}-web-65-worker", ports: ["127.0.0.1:7265:7200"]}
+  web-66: {<<: [*web, *from-96], container_name: "${CONTAINER_NAME}-web-66-worker", ports: ["127.0.0.1:7266:7200"]}
+  web-67: {<<: [*web, *from-96], container_name: "${CONTAINER_NAME}-web-67-worker", ports: ["127.0.0.1:7267:7200"]}
+  web-68: {<<: [*web, *from-96], container_name: "${CONTAINER_NAME}-web-68-worker", ports: ["127.0.0.1:7268:7200"]}
+  web-69: {<<: [*web, *from-96], container_name: "${CONTAINER_NAME}-web-69-worker", ports: ["127.0.0.1:7269:7200"]}
+  web-70: {<<: [*web, *from-96], container_name: "${CONTAINER_NAME}-web-70-worker", ports: ["127.0.0.1:7270:7200"]}
+  web-71: {<<: [*web, *from-96], container_name: "${CONTAINER_NAME}-web-71-worker", ports: ["127.0.0.1:7271:7200"]}
+  web-72: {<<: [*web, *from-96], container_name: "${CONTAINER_NAME}-web-72-worker", ports: ["127.0.0.1:7272:7200"]}
+  web-73: {<<: [*web, *from-96], container_name: "${CONTAINER_NAME}-web-73-worker", ports: ["127.0.0.1:7273:7200"]}
+  web-74: {<<: [*web, *from-96], container_name: "${CONTAINER_NAME}-web-74-worker", ports: ["127.0.0.1:7274:7200"]}
+  web-75: {<<: [*web, *from-96], container_name: "${CONTAINER_NAME}-web-75-worker", ports: ["127.0.0.1:7275:7200"]}
+  web-76: {<<: [*web, *from-96], container_name: "${CONTAINER_NAME}-web-76-worker", ports: ["127.0.0.1:7276:7200"]}
+  web-77: {<<: [*web, *from-96], container_name: "${CONTAINER_NAME}-web-77-worker", ports: ["127.0.0.1:7277:7200"]}
+  web-78: {<<: [*web, *from-96], container_name: "${CONTAINER_NAME}-web-78-worker", ports: ["127.0.0.1:7278:7200"]}
+  web-79: {<<: [*web, *from-96], container_name: "${CONTAINER_NAME}-web-79-worker", ports: ["127.0.0.1:7279:7200"]}
+  web-80: {<<: [*web, *from-96], container_name: "${CONTAINER_NAME}-web-80-worker", ports: ["127.0.0.1:7280:7200"]}
+  web-81: {<<: [*web, *from-96], container_name: "${CONTAINER_NAME}-web-81-worker", ports: ["127.0.0.1:7281:7200"]}
+  web-82: {<<: [*web, *from-96], container_name: "${CONTAINER_NAME}-web-82-worker", ports: ["127.0.0.1:7282:7200"]}
+  web-83: {<<: [*web, *from-96], container_name: "${CONTAINER_NAME}-web-83-worker", ports: ["127.0.0.1:7283:7200"]}
+  web-84: {<<: [*web, *from-96], container_name: "${CONTAINER_NAME}-web-84-worker", ports: ["127.0.0.1:7284:7200"]}
+  web-85: {<<: [*web, *from-96], container_name: "${CONTAINER_NAME}-web-85-worker", ports: ["127.0.0.1:7285:7200"]}
+  web-86: {<<: [*web, *from-96], container_name: "${CONTAINER_NAME}-web-86-worker", ports: ["127.0.0.1:7286:7200"]}
+  web-87: {<<: [*web, *from-96], container_name: "${CONTAINER_NAME}-web-87-worker", ports: ["127.0.0.1:7287:7200"]}
+  web-88: {<<: [*web, *from-96], container_name: "${CONTAINER_NAME}-web-88-worker", ports: ["127.0.0.1:7288:7200"]}
+  web-89: {<<: [*web, *from-96], container_name: "${CONTAINER_NAME}-web-89-worker", ports: ["127.0.0.1:7289:7200"]}
+  web-90: {<<: [*web, *from-96], container_name: "${CONTAINER_NAME}-web-90-worker", ports: ["127.0.0.1:7290:7200"]}
+  web-91: {<<: [*web, *from-96], container_name: "${CONTAINER_NAME}-web-91-worker", ports: ["127.0.0.1:7291:7200"]}
+  web-92: {<<: [*web, *from-96], container_name: "${CONTAINER_NAME}-web-92-worker", ports: ["127.0.0.1:7292:7200"]}
+  web-93: {<<: [*web, *from-96], container_name: "${CONTAINER_NAME}-web-93-worker", ports: ["127.0.0.1:7293:7200"]}
+  web-94: {<<: [*web, *from-96], container_name: "${CONTAINER_NAME}-web-94-worker", ports: ["127.0.0.1:7294:7200"]}
+  web-95: {<<: [*web, *from-96], container_name: "${CONTAINER_NAME}-web-95-worker", ports: ["127.0.0.1:7295:7200"]}
+  web-96: {<<: [*web, *from-96], container_name: "${CONTAINER_NAME}-web-96-worker", ports: ["127.0.0.1:7296:7200"]}

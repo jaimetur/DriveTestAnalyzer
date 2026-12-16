@@ -11071,15 +11071,15 @@ def test_the_production_stack_runs_the_processes_said_in_its_settings() -> None:
         return [service['container_name'].removeprefix('${CONTAINER_NAME}-') for service in services.values()
                 if not service.get('profiles') or set(service['profiles']) & set(profiles)]
 
-    assert started('web-1', 'workers-0') == ['caddy-proxy-lb', 'web-01-main']
-    assert started('postgres', 'web-4', 'workers-2') == [
-        'caddy-proxy-lb', 'web-01-main', 'web-02', 'web-03', 'web-04', 'worker-01-general', 'worker-02-interactive',
-        'postgresql-db', 'redis-cache']
-    for count in (1, 2, 4, 8, 12, 16, 24, 32):
+    assert started('web-1', 'background-0') == ['caddy-proxy-lb', 'web-01-control']
+    assert started('postgres', 'web-4', 'background-2') == [
+        'caddy-proxy-lb', 'postgresql-db', 'redis-cache', 'bg-01-worker-general', 'bg-02-worker-interactive',
+        'web-01-control', 'web-02-worker', 'web-03-worker', 'web-04-worker']
+    for count in (1, 2, 4, 8, 12, 16, 24, 32, 48, 64, 96):
         assert len(started(f'web-{count}')) == 1 + count
-    for count in (1, 2, 4, 8):
-        assert len(started(f'workers-{count}')) == 2 + count
-    for number in range(1, 33):
+    for count in (1, 2, 4, 6, 8):
+        assert len(started(f'background-{count}')) == 2 + count
+    for number in range(1, 97):
         service = services[f'web-{number:02d}']
         assert service['ports'] == [f'127.0.0.1:{7200 + number}:7200']
         # (Only the first one leads: the schedules run once.)

@@ -10,12 +10,12 @@ import time
 ROOT = Path('/data/drivetest-analyzer')
 OUTPUT = ROOT / 'config' / 'host-metrics.json'
 # What each container of the stack is, by its name (see docker-compose.yml; CONTAINER_NAME is dta).
-GROUPS = {'tool': r'-(?:caddy-proxy-lb|web-\d\d(?:-main)?|worker-\d\d(?:-general|-interactive)?)', 'postgresql': '-postgresql-db',
+GROUPS = {'tool': r'-(?:caddy-proxy-lb|web-\d\d-(?:control|worker)|bg-\d\d-worker(?:-general|-interactive)?)', 'postgresql': '-postgresql-db',
           'redis': '-redis-cache'}
 
 # The same containers one by one, as the panel of the server counts them.
-ROLES = {'web': r'-web-\d\d(?:-main)?', 'workers': r'-worker-\d\d(?:-general|-interactive)?', 'balancer': '-caddy-proxy-lb',
-         'database': '-postgresql-db', 'cache': '-redis-cache'}
+ROLES = {'control': r'-web-\d\d-control', 'web': r'-web-\d\d-worker', 'background': r'-bg-\d\d-worker(?:-general|-interactive)?',
+         'balancer': '-caddy-proxy-lb', 'database': '-postgresql-db', 'cache': '-redis-cache'}
 
 
 def docker(*args):

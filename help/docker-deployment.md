@@ -51,25 +51,26 @@ Every container starts with `CONTAINER_NAME` (`dta`):
 
 | Container | Port | What it does |
 | --- | --- | --- |
-| `dta-caddy-proxy-lb` | `APP_PORT` (`7200`) | The entrance: a load balancer (`lb`, a Caddy proxy) that shares the users among the web processes, each user always on the same one; one that does not answer gets nobody, and the administration goes to the main one. |
-| `dta-web-01-main` | `7201` | The main web process: the administration, the schedules (backups, Reporting, emails, RadioLogs RCA, alarms) and everything of the whole server, and pages too. |
-| `dta-web-02` … `dta-web-32` | `7202` … `7232` | More web processes, which only serve pages. |
-| `dta-worker-01-general`, `dta-worker-03` … `dta-worker-08` | None | Heavy calculations of any kind, one at a time each. |
-| `dta-worker-02-interactive` | None | Only the calculations a user waits for on screen. |
+| `dta-caddy-proxy-lb` | `APP_PORT` (`7200`) | The entrance: a load balancer (`lb`, a Caddy proxy) that shares the users among the web processes, each user always on the same one; one that does not answer gets nobody, and the administration goes to the control one. |
+| `dta-web-01-control` | `7201` | The web process that leads (Web Control): the administration, the schedules (backups, Reporting, emails, RadioLogs RCA, alarms) and everything of the whole server, and pages too. |
+| `dta-web-02-worker` … `dta-web-96-worker` | `7202` … `7296` | The web workers: they work for the users, reading the data, calculating and answering their pages. |
+| `dta-bg-01-worker-general`, `dta-bg-03-worker` … `dta-bg-08-worker` | None | The background workers: heavy calculations of any kind, one at a time each. |
+| `dta-bg-02-worker-interactive` | None | Only the calculations a user waits for on screen. |
 | `dta-postgresql-db`, `dta-redis-cache` | None | The database and the shared cache, reached only by the application. |
 
-- **Entrance:** users enter by `APP_PORT` only. The ports `7201` to `7232` answer only from the machine itself, to check one process.
+- **Entrance:** users enter by `APP_PORT` only. The ports `7201` to `7296` answer only from the machine itself, to check one process.
 - **HTTPS:** the balancer serves HTTP. With a gateway of the machine in front (the AWS server has one, `server-caddy-proxy-gw`, for every application it hosts), point it to `APP_PORT` only and set `APP_PUBLISH_ADDRESS=127.0.0.1` to close that port to the network; the address of each user reaches the application through both.
 
 ### How many processes
 
 Only two numbers are set, in `docker/.env` (marked `>>> SET`). The ports, the balancer and the connections of PostgreSQL follow on their own:
 
-- **`WEB_PROCESSES`:** total web processes: 1, 2, 4, 8, 12, 16, 24 or 32 (`1` by default). Recommended: as many as vCPUs the machine has. Each uses one CPU core at most and some 500 MB of memory. Users at work at the same time, approximately:
+- **`WEB_PROCESSES`:** total web processes, the control one included: 1, 2, 4, 8, 12, 16, 24, 32, 48, 64 or 96 (`1` by default). Recommended: as many as vCPUs the machine has. Each uses one CPU core at most and some 500 MB of memory. Users at work at the same time, approximately:
   - 13 times the web processes keeping every goal (95% of the requests under 0.5 s, 99% under 1 s, errors under 2%);
   - 20 times the web processes keeping only the 95% around 1.5 s.
-- **`JOB_WORKERS`:** total job workers: 0, 1, 2, 4 or 8 (`0` by default). Recommended: 2 at least. They take the heavy background jobs (Saved Scoring calculations, GAP by Core Node, Route Comparisons, Methodology Impacts, Scoring History, Auto-calculated Fields, the reads of Enrich with Smart Orchestrator and the TMA, Smart Orchestrator, CA and Map Area fields) from a durable queue in PostgreSQL, so the web processes keep answering meanwhile. A job of a worker that stops is queued again; without a worker alive the application runs them itself.
-- **Needed:** more than one web process, or any worker, needs PostgreSQL and Redis (below).
+- **`BACKGROUND_WORKERS`:** total background workers: 0, 1, 2, 4, 6 or 8 (`0` by default). Recommended: 2 at least. They take the heavy background jobs (Saved Scoring calculations, GAP by Core Node, Route Comparisons, Methodology Impacts, Scoring History, Auto-calculated Fields, the reads of Enrich with Smart Orchestrator and the TMA, Smart Orchestrator, CA and Map Area fields) from a durable queue in PostgreSQL, so the web processes keep answering meanwhile. A job of a worker that stops is queued again; without a worker alive the application runs them itself.
+- **Needed:** more than one web process, or any background worker, needs PostgreSQL and Redis (below).
+- **Large machines:** with 48 web processes or more, set `DTA_DATABASE_POOL_MAX=10`, so that PostgreSQL holds fewer connections. More than 16 web processes were not measured: repeat the load test (`tools/loadtest`) on the machine.
 - **Example:** `docker/aws` keeps the files of the AWS server as a reference, without passwords: its `.env`, and the gateway of the machine (`server-caddy-proxy-gw`) with its `Caddyfile`.
 - **Measured:** on a server of 16 vCPU, 16 web processes serve 220 users at work at the same time within every goal ([High-Concurrency Architecture](/documents/reports/high-concurrency-architecture)).
 - **To raise them:** change the numbers and start production again as above.
@@ -84,7 +85,7 @@ docker compose --env-file docker/.env -f docker/docker-compose.yml --profile "*"
 Up to v0.12.10 the only container was `drivetest-analyzer`, on port `7278`:
 
 - **Stop the former containers before starting the new ones** (`docker compose … down` with the former file): two PostgreSQL containers must never open the same folder.
-- **Keep your own values** of `docker/.env` (the folders, the password of PostgreSQL) and take the new lines: `WEB_PROCESSES`, `JOB_WORKERS` and `COMPOSE_PROFILES`.
+- **Keep your own values** of `docker/.env` (the folders, the password of PostgreSQL) and take the new lines: `WEB_PROCESSES`, `BACKGROUND_WORKERS` and `COMPOSE_PROFILES`.
 - **Port:** `APP_PORT=7278` keeps the former address.
 
 ### CPUs without AVX
@@ -106,7 +107,7 @@ Use development mode for source changes: it builds the image from the project ro
 ```env
 APP_NAME=DriveTest Analyzer
 APP_PORT=7200
-APP_DEV_PORT=7279
+APP_DEV_PORT=7300
 APP_CONFIG_DIR=/app/config
 APP_DATA_DIR=/app/data
 APP_ASSETS_DIR=/app/assets
@@ -120,8 +121,8 @@ IMAGE_TAG=latest
 CONTAINER_NAME=dta
 
 WEB_PROCESSES=1
-JOB_WORKERS=0
-COMPOSE_PROFILES=web-${WEB_PROCESSES},workers-${JOB_WORKERS}
+BACKGROUND_WORKERS=0
+COMPOSE_PROFILES=web-${WEB_PROCESSES},background-${BACKGROUND_WORKERS}
 ```
 
 Deployments created while the application was named Dashboard Analytic keep their mounted config and data folders unchanged. To update one, set `IMAGE_REPOSITORY` to `jaimetur/drivetest-analyzer` (the former `jaimetur/dashboard-analytic` image no longer receives new releases) and, optionally, `APP_NAME` and `CONTAINER_NAME` to the new name, then pull and recreate the container.
@@ -182,13 +183,13 @@ docker buildx imagetools inspect IMAGE_REPOSITORY:IMAGE_TAG
 When the pages load but nothing can be saved (a calculation stays in **Submitting…**, a setting does not save), ask the application what each of its threads is doing **before restarting it**: a restart frees whatever blocks it, and the cause is lost.
 
 ```bash
-docker exec dta-web-01-main kill -USR1 1
+docker exec dta-web-01-control kill -USR1 1
 ```
 
 - **What it writes:** the time, which thread holds the write lock of each workspace (**Workspace write locks held**), then the stack of every thread by its name, the threads that hold a lock first.
 - **Where:** in the logs of the container and in `data/diagnostics/thread-dump-<date>.txt` (the newest 20 are kept).
-- **If nothing is written** (the main thread is blocked too): `docker exec dta-web-01-main kill -USR2 1` writes the stacks to the logs, without the thread names and the lock owners.
-- **Another web process:** the same with its container (`dta-web-02`…).
+- **If nothing is written** (the main thread is blocked too): `docker exec dta-web-01-control kill -USR2 1` writes the stacks to the logs, without the thread names and the lock owners.
+- **Another web process:** the same with its container (`dta-web-02-worker`…).
 - **The service keeps running** as it was; then restart it if it stays blocked.
 
 ## Safe upgrade

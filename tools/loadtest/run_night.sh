@@ -41,7 +41,7 @@ done
 COPY_DIR=/data/drivetest-loadtest
 SOURCE_DIR=/data/drivetest-analyzer
 STACK_DIR=/data/docker/volumes/dockhand_dockhand_data/_data/stacks/Ericsson-Production/drivetest-analyzer
-PRODUCTION=dta-web-01-main
+PRODUCTION=dta-web-01-control
 PRODUCTION_DB=dta-postgresql-db
 STAMP=$(date -u +%Y-%m-%d-%H%M)
 LOG="$COPY_DIR/run-$STAMP.log"

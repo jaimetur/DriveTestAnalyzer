@@ -295,9 +295,10 @@
             <div class="status-metric-head"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2.8 20 7.2v9.6l-8 4.4-8-4.4V7.2z"/><path d="M4 7.2l8 4.5 8-4.5M12 11.7v9.5"/></svg><span>Processes</span><strong data-status-detail="processes">–</strong></div>
             <div class="usage-legend">
               {% for key, label, color, hint in [
-                ('web', 'Web', 'tool', 'They serve the pages; the first one also runs the schedules'),
-                ('workers', 'Workers', 'tool', 'They run the heavy calculations'),
-                ('balancer', 'Load balancer', 'other', 'It shares the users among the web processes'),
+                ('control', 'Web Control', 'control', 'It leads the web processes: the administration and the schedules, and pages too'),
+                ('web', 'Web Workers', 'tool', 'They work for the users: they read the data, calculate and answer each page'),
+                ('background', 'Background Workers', 'background', 'They run the heavy calculations, apart from the pages'),
+                ('balancer', 'Load Balancer', 'other', 'It shares the users among the web processes'),
                 ('cache', 'Cache', 'redis', 'Redis'),
                 ('database', 'Database', 'postgresql', 'PostgreSQL')] %}
               <span class="usage-{{ color }}" data-process-row="{{ key }}" title="{{ hint }}" hidden>{{ label }} <b data-process-count="{{ key }}">–</b></span>

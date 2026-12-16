@@ -23,7 +23,7 @@ DriveTest Analyzer separates application settings, storage roots and Docker depl
 | `APP_NAME` | Application-name setting retained by the runtime configuration. Current release branding remains DriveTest Analyzer. | `DriveTest Analyzer` |
 | `APP_HOST` | Bind address used when launching `python src/main.py`. | `0.0.0.0` |
 | `APP_PORT` | Port of the application run from its sources, and of the entrance (the load balancer) in Docker. | `7200` |
-| `APP_DEV_PORT` | Development host port mapped to the container service. | `7279` |
+| `APP_DEV_PORT` | Development host port mapped to the container service. | `7300` |
 | `DRIVETEST_ANALYZER_SECRETS_KEY` | Key that encrypts the passwords the tool keeps for itself (the [Smart Orchestrator](workspace-config.md#smart-orchestrator) connections). Without it the server creates the `secrets.key` file of `APP_CONFIG_DIR`, readable only by its user; neither travels with exports, transfers or backups. | Not set (the `secrets.key` file) |
 | `DRIVETEST_ANALYZER_REPORT_CHART_RENDERER` | Renderer for reports, previews and PPT exports. | `canvas`; use `pil` only for the legacy painter |
 | `DRIVETEST_ANALYZER_CHROMIUM` | Optional explicit Chromium-family executable used by the server Canvas renderer. | Auto-detected supported browser |
@@ -99,13 +99,13 @@ These values are consumed by Compose rather than by the Python application:
 | --- | --- |
 | `IMAGE_REPOSITORY` | Published Docker image repository. |
 | `IMAGE_TAG` | Image version to pull and run. |
-| `CONTAINER_NAME` | What the name of every container starts with (`dta`: `dta-web-01-main`, `dta-postgresql-db`…). |
-| `WEB_PROCESSES` | Total web processes: 1, 2, 4, 8, 12, 16, 24 or 32 (`1` by default; recommended: the vCPUs of the machine). More than one needs PostgreSQL (see [How many processes](docker-deployment.md#how-many-processes)). |
-| `JOB_WORKERS` | Total job workers: 0, 1, 2, 4 or 8 (`0` by default; recommended: 2 at least). They need PostgreSQL. |
+| `CONTAINER_NAME` | What the name of every container starts with (`dta`: `dta-web-01-control`, `dta-postgresql-db`…). |
+| `WEB_PROCESSES` | Total web processes: 1, 2, 4, 8, 12, 16, 24, 32, 48, 64 or 96 (`1` by default; recommended: the vCPUs of the machine). More than one needs PostgreSQL (see [How many processes](docker-deployment.md#how-many-processes)). |
+| `BACKGROUND_WORKERS` | Total background workers: 0, 1, 2, 4, 6 or 8 (`0` by default; recommended: 2 at least). They need PostgreSQL. |
 | `APP_PUBLISH_ADDRESS` | Address of the machine `APP_PORT` is published on: `127.0.0.1` behind a gateway of the machine (all of them by default). |
 | `HOST_CONFIG_DIR` | Host directory mounted at `/app/config`. |
 | `HOST_DATA_DIR` | Host directory mounted at `/app/data`. |
-| `COMPOSE_PROFILES` | What starts: `web-${WEB_PROCESSES},workers-${JOB_WORKERS}`, written so. `postgres` before them starts the PostgreSQL (`db`) and Redis (`cache`) containers with the application, reachable only by it; then set `POSTGRES_PASSWORD`, `DATABASE_URL` and `REDIS_URL` too (see `docker/.env`). |
+| `COMPOSE_PROFILES` | What starts: `web-${WEB_PROCESSES},background-${BACKGROUND_WORKERS}`, written so. `postgres` before them starts the PostgreSQL (`db`) and Redis (`cache`) containers with the application, reachable only by it; then set `POSTGRES_PASSWORD`, `DATABASE_URL` and `REDIS_URL` too (see `docker/.env`). |
 | `POSTGRES_PASSWORD` | Password of the PostgreSQL database of the `db` container: long and random, also written in `DATABASE_URL`. |
 | `HOST_POSTGRES_DIR` | Host directory of the PostgreSQL data. |
 | `POSTGRES_OPTIONS` | More settings of the PostgreSQL server, such as `-c shared_buffers=1GB`. Its `max_connections` is worked out from the processes. |

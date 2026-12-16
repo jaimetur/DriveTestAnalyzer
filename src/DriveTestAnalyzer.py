@@ -17227,8 +17227,8 @@ def _server_process_counts() -> dict[str, int]:
     the containers, the load balancer too, when it is installed: see tools/dta_host_metrics.py)."""
     from src.modules.core import app_database, job_queue, shared_cache, task_queue
     if not app_database.configured():
-        return {'web': 1}
-    counts = {'web': max(1, job_queue.instances_alive()), 'workers': task_queue.workers_alive(),
+        return {'control': 1}
+    counts = {'control': 1, 'web': max(0, job_queue.instances_alive() - 1), 'background': task_queue.workers_alive(),
               'database': int(bool(app_database.status().get('available')))}
     cache = shared_cache.status()
     return {**counts, 'cache': int(bool(cache.get('available')))} if cache.get('configured') else counts

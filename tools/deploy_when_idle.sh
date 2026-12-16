@@ -13,7 +13,7 @@ set -euo pipefail
 
 HOST=${DEPLOY_HOST:-ndo}
 STACK=/data/docker/volumes/dockhand_dockhand_data/_data/stacks/Ericsson-Production/drivetest-analyzer
-CONTAINER=dta-web-01-main
+CONTAINER=dta-web-01-control
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 WAIT_MINUTES=30
 FORCE=0
@@ -69,7 +69,7 @@ if [ "$FORCE" -eq 0 ]; then
   done
 fi
 
-remote "cd $STACK && sudo -n docker compose -p drivetest-analyzer up -d"
+remote "cd $STACK && sudo -n docker compose -p drivetest-analyzer up -d --remove-orphans"
 for _ in $(seq 1 30); do
   status=$(remote "sudo -n docker inspect -f '{{.State.Health.Status}}' $CONTAINER" 2>/dev/null || true)
   [ "$status" = healthy ] && break

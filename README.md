@@ -203,10 +203,10 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install --upgrade pip
 pip install -r requirements.txt
-python -m uvicorn src.DriveTestAnalyzer:app --reload --port 7279
+python -m uvicorn src.DriveTestAnalyzer:app --reload --port 7300
 ```
 
-Open `http://127.0.0.1:7279`.
+Open `http://127.0.0.1:7300`.
 
 ### macOS launcher
 
@@ -263,7 +263,7 @@ Local storage roots can be set in [`storage-paths.conf`](storage-paths.conf). En
 | `IMAGE_REPOSITORY` | Published container repository. |
 | `IMAGE_TAG` | Container tag to deploy. |
 | `CONTAINER_NAME` | What the name of every production container starts with (`dta`). |
-| `WEB_PROCESSES`, `JOB_WORKERS` | Total web processes and job workers. |
+| `WEB_PROCESSES`, `BACKGROUND_WORKERS` | Total web processes and background workers. |
 | `COMPOSE_PROFILES`, `POSTGRES_PASSWORD`, `HOST_POSTGRES_DIR` | `postgres` starts PostgreSQL 17 and Redis 7 with the application; the password of its database and the host folder of its data. |
 
 Before version 0.6.0 the application was named Dashboard Analytic. Variables with the former `DASHBOARD_ANALYTIC_` prefix are still read when the matching `DRIVETEST_ANALYZER_` variable is not set, and export packages, JSON exports and backups created with the former name (format identifiers and backup files starting with `dashboard-analytic-`) are still imported and restored.
@@ -301,7 +301,7 @@ Key behaviour:
 - Includes `assets/powerpoint-templates/Template_VodafoneThree.pptx` in the image.
 - Mounts configuration and workspace data outside the container.
 - Optionally starts PostgreSQL and Redis beside the application (the profile `postgres`, see [Docker deployment](help/docker-deployment.md#postgresql-and-redis)).
-- Enters by port `7200` by default (a load balancer in front of the web processes: `WEB_PROCESSES` and `JOB_WORKERS`, see [How many processes](help/docker-deployment.md#how-many-processes)).
+- Enters by port `7200` by default (a load balancer in front of the web processes: `WEB_PROCESSES` and `BACKGROUND_WORKERS`, see [How many processes](help/docker-deployment.md#how-many-processes)).
 
 Check status and logs:
 
@@ -336,8 +336,8 @@ IMAGE_TAG=latest
 CONTAINER_NAME=dta
 
 WEB_PROCESSES=1
-JOB_WORKERS=0
-COMPOSE_PROFILES=web-${WEB_PROCESSES},workers-${JOB_WORKERS}
+BACKGROUND_WORKERS=0
+COMPOSE_PROFILES=web-${WEB_PROCESSES},background-${BACKGROUND_WORKERS}
 ```
 
 ### Persistent layout

@@ -34,7 +34,7 @@ _started = False
 _processes: dict[int, Any] = {}
 _sizes: dict[str, Any] = {}
 _services: dict[str, Any] = {}
-PROCESS_ROLES = ('web', 'workers', 'balancer', 'cache', 'database')
+PROCESS_ROLES = ('control', 'web', 'background', 'balancer', 'cache', 'database')
 _process_counts: dict[str, int] = {}
 
 
