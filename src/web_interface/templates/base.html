@@ -205,7 +205,7 @@
             <a class="workspace-switcher-option workspace-switcher-remote" href="/nodes/open/{{ workspace.uid }}"><span class="workspace-switcher-option-label">{{ workspace.name }}</span><span>{{ workspace.node_name }}{% if workspace.status == 'offline' %} · not answering{% endif %}</span></a>
             {% endfor %}
             {% endif %}
-            {% if node_portal_url %}<a class="workspace-switcher-option workspace-switcher-remote" href="{{ node_portal_url }}/workspace"><span class="workspace-switcher-option-label">Every workspace</span><span>DT Analyzer Portal</span></a>{% endif %}
+            {% if node_portal_url %}<a class="workspace-switcher-option workspace-switcher-remote" href="{{ node_portal_url }}/workspace"><span class="workspace-switcher-option-label">Every workspace</span><span>DT Analyzer Portal Server</span></a>{% endif %}
           </div>
         </details>
         <button type="button" class="topnav-user-control" popovertarget="topnav-user-options" aria-haspopup="true" aria-expanded="false" title="User options" aria-label="User options for {{ user.username }}" data-user-menu-trigger><span class="topnav-link topnav-user-badge topnav-user-badge-{{ user.role }}" {% if user.role not in ['admin', 'super-admin'] and user_modules_profile.color %}style="--user-badge-color: {{ user_modules_profile.color }}"{% endif %}>{{ user.username }} ({{ user.role }} · {{ user_modules_profile.name }})</span></button>
