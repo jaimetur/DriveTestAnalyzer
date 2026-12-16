@@ -203,7 +203,7 @@ Select the bar to open its panel (a sheet from the bottom on phones, which keeps
   - **Memory:** on the production Docker host the breakdown counts anonymous and shared memory across the web and worker containers and each service. Other includes system usage.
   - **Disk:** uses the same available space calculation as Backups. DT Analyzer includes data and backups. Service volumes are measured separately every ten minutes. Other includes reserved space and files outside these folders.
   - **Response times:** how long the server took to answer the pages in the last 15 minutes, of every process of the server when Redis is there:
-    - **Two goals:** p95 under 0.5 s and p99 under 2.5 s (the time within which 95 and 99 of every 100 requests were answered), each with two figures.
+    - **Two goals:** p95 under 0.5 s and p99 under 2.5 s unless Super Admin › [Alarms](super-admin.md#alarms) sets others (the time within which 95 and 99 of every 100 requests were answered), each with two figures.
       - **Bar:** that time, with marks at the goal and at the Warning and Critical limits.
       - **Gauge:** the share of the requests answered within the goal (its scale starts at 80%), with a mark at the 95% or 99% wanted.
     - **Colours:** green within the goal, yellow above it, orange from Warning and red from Critical: the limits of *Interactive p95* and *Interactive p99* in Super Admin › [Alarms](super-admin.md#alarms). The word beside the title is the worst of both. These figures cover every request of 15 minutes, and the alarms only the interactive ones of 5, so they can differ.
@@ -218,7 +218,7 @@ Select the bar to open its panel (a sheet from the bottom on phones, which keeps
     - **What Redis holds:** the kinds of value it keeps, largest first, by module and what they are (*Scoring: results as served*, *Reporting: pieces of the reports*), with their size and how long they are kept; read again every minute at most. Redis keeps longest what is slowest to make again: the results of Scoring and the chart data of PPT Designer two weeks, the pieces of the reports and the tests of the NQ call maps a day (the cache folder keeps the reports a week and gives them back in milliseconds).
   - Whether PostgreSQL and Redis answer, with their response time.
   - **CPU & Memory history:** two charts under them, with the CPU and the memory the whole server used minute by minute in the last 60 minutes (the samples of Super Admin › [Alarms](super-admin.md#alarms)), each with its figure now at its right; the time each chart covers shows over it. The pointer over a chart (on phones, a tap or a finger sliding along it) shows the CPU and memory of the minute under it, with its time, and a line across both charts; on phones it stays until a tap elsewhere.
-  - **Open Last 24 Hours** (admins and super-admins), under those charts: the table of Super Admin › [Alarms](super-admin.md#alarms) in a dialog of its own, with the requests, errors, response times, CPU, memory, disk, job waits and users of each hour, each in the colour of its level.
+  - **Open Last 24 Hours** (admins and super-admins), under those charts: the table of Super Admin › [Alarms](super-admin.md#alarms) in a dialog of its own, with the requests, errors, response times, CPU, memory, disk, job waits and users of each hour, each in the colour of its level: green, yellow, orange (warning) and dark red (critical).
 
 Every line of the panel stays on one line, on phones too: what does not fit ends in an ellipsis, with the whole text over it.
 

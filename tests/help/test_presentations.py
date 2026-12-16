@@ -328,13 +328,14 @@ def test_the_server_generates_every_presentation_with_the_pictures_of_their_slid
     # LibreOffice renders only the decks of native slides: build.js writes the pictures of the others, as large.
     assert len(rendered) == 4 and [item['id'] for item in manifest['presentations'] if not item.get('drawn')] == ['overview', 'architecture', 'one-slider', 'roadmap', 'full-presentation']
     assert Image.open(current / 'workspace-config' / 'slide-01.png').size == (1920, 1080)
-    # The architecture of the solution, the planned pipeline of active testing tools, that of the DT Analyzer RCA, the portal
-    # with the server of each customer, and the deployment on AWS and in the Ericsson cloud of the Benchmarking Providers Roadmap: the solution one also in the Platform
+    # The architecture of the solution, the planned pipeline of active testing tools, how a user reaches a workspace or a
+    # tool, the portal with the server of each customer, the deployment on AWS and in the Ericsson cloud of the Benchmarking
+    # Providers Roadmap, and the integration of the RCA sources, the last: the solution one also in the Platform
     # section of the Overview.
     assert [slide for section in by_id['architecture']['sections'] for slide in section['slides']] == [
-        'Solution architecture', 'Active testing tools pipeline', 'DT Analyzer RCA architecture',
-        'One portal, a server per customer', 'Server node deployment on AWS',
-        'Server node deployment in the Ericsson cloud']
+        'Solution architecture', 'Active testing tools pipeline',
+        'How a user reaches a workspace or a tool', 'One portal, a server per customer', 'Server node deployment on AWS',
+        'Server node deployment in the Ericsson cloud', 'Multiple RCA Integration']
     assert next(section for section in by_id['overview']['sections'] if section['title'] == 'Platform')['slides'] == ['Solution architecture', 'Enterprise-ready']
     assert Image.open(current / 'workspace-config' / 'thumb-01.png').size == (600, 338)
     # The decks drawn by module_decks.js have their slides by section, as in their content.js.

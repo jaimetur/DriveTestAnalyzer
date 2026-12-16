@@ -1279,8 +1279,9 @@ async function toolsPipeline(pres, sectionTitle = 'Active testing tools') {
     + 'whose ad hoc drive tests come back to DT Analyzer as new CDRs.');
 }
 
-// The deployment of the solution, which closes the Architecture presentation, in the pictures of architecture/: the portal
-// with the server of each customer and its suite (from deployment-projects.html beside its picture), then how a server runs
+// The deployment of the solution in the Architecture presentation, in the pictures of architecture/: how a user reaches a
+// workspace or a tool and the portal with the server of each customer and its suite (from deployment-access.html and
+// deployment-projects.html beside their pictures), then how a server runs
 // on AWS today and how it could run in the Ericsson cloud, the two architecture slides of the Benchmarking Providers Roadmap
 // (taken from its slides.html with their footers numbered 05 and 06), with its titles and notes.
 const PROJECTS_SLIDE = {
@@ -1296,8 +1297,14 @@ const PROJECTS_SLIDE = {
     + 'workspaces to move. DT Analyzer and the suite of a customer exchange the analyses directly, over HTTPS with the Integration '
     + 'API and webhooks of the server that has the workspace, also with the portal stopped.',
 };
-const DEPLOYMENT_SLIDES = [['projects', 'deployment-projects.png'], ['aws', 'deployment-aws.png'], ['ericsson', 'deployment-ericsson.png']];
-const deploymentSlide = (providers, id) => (id === 'projects' ? PROJECTS_SLIDE : providers.slides.find((item) => item.id === id));
+const ACCESS_SLIDE = {
+  title: 'How a user reaches a workspace or a tool',
+  notes: 'The user signs in once, with a browser, in the DT Analyzer Portal Server, which checks who they are and what they may '
+    + 'open. There they choose one of their workspaces, or open a tool of the suite in My tools, and enter the server of that '
+    + 'customer already signed in (OpenID Connect over HTTPS). From then on their browser works directly with that server.',
+};
+const DEPLOYMENT_SLIDES = [['access', 'deployment-access.png'], ['projects', 'deployment-projects.png'], ['aws', 'deployment-aws.png'], ['ericsson', 'deployment-ericsson.png']];
+const deploymentSlide = (providers, id) => (id === 'access' ? ACCESS_SLIDE : id === 'projects' ? PROJECTS_SLIDE : providers.slides.find((item) => item.id === id));
 function deploymentSlides(pres, providers, sectionTitle = 'Deployment') {
   for (const [id, image] of DEPLOYMENT_SLIDES) {
     const slide = deploymentSlide(providers, id);
@@ -1309,7 +1316,7 @@ function deploymentSlides(pres, providers, sectionTitle = 'Deployment') {
 
 async function rcaArchitecture(pres, sectionTitle = 'DT Analyzer RCA') {
   const slide = pres.addSlide({ masterName: 'CONTENT', sectionTitle });
-  heading(slide, 'DT Analyzer RCA, ', 'from the CDR to the Selected Cause', 'Where it takes its data, how it decides, when it runs and where its results go');
+  heading(slide, 'Multiple RCA ', 'Integration', 'DT Analyzer RCA, from the CDR to the Selected Cause: where it takes its data, how it decides, when it runs and where its results go');
   pxLabel(slide, 'INPUTS', 86, 232, 450);
   pxLabel(slide, 'OTHER RCA SOURCES OF THE CALL', 1076, 232, 758);
   // What it reads: the CDR through the NQ index, the rest straight into the engine.
@@ -1720,10 +1727,11 @@ function presentationsOf(decks) {
         { title: 'In one slide', slides: ['DriveTest Analyzer in one slide'] },
       ] },
     { id: 'architecture', title: 'DriveTest Analyzer — Architecture', file: 'architecture.pptx', download: 'DriveTest Analyzer - Architecture.pptx',
-      description: 'How the solution is built, from the inputs the teams upload and the sources it reads to what it delivers, the pipeline of active testing tools it is to feed (planned), how the DT Analyzer RCA finds the root cause of every Non-Qualified Call, and how the solution is deployed: on AWS today and, as a proposal, in the Ericsson cloud.',
+      description: 'How the solution is built, from the inputs the teams upload and the sources it reads to what it delivers, the pipeline of active testing tools it is to feed (planned), how a user reaches each workspace and tool, how the solution is deployed (on AWS today and, as a proposal, in the Ericsson cloud), and how its RCA sources are integrated into the Selected Cause of every Non-Qualified Call.',
       sections: [{ title: 'Solution', slides: ['Solution architecture'] },
-        { title: 'Active testing tools', slides: ['Active testing tools pipeline'] }, { title: 'DT Analyzer RCA', slides: ['DT Analyzer RCA architecture'] },
-        { title: 'Deployment', slides: DEPLOYMENT_SLIDES.map(([id]) => deploymentSlide(decks['benchmarking-providers'], id).title) }] },
+        { title: 'Active testing tools', slides: ['Active testing tools pipeline'] },
+        { title: 'Deployment', slides: DEPLOYMENT_SLIDES.map(([id]) => deploymentSlide(decks['benchmarking-providers'], id).title) },
+        { title: 'Multiple RCA Integration', slides: ['Multiple RCA Integration'] }] },
     { id: 'one-slider', title: 'DriveTest Analyzer — One-slider', file: 'one-slider.pptx', download: 'DriveTest Analyzer - One-slider.pptx',
       description: 'The most important of the tool in a single slide: figures, modules, teams, platform and what comes next.',
       sections: [{ title: 'In one slide', slides: ['DriveTest Analyzer in one slide'] }] },
@@ -1832,10 +1840,10 @@ async function main() {
   await solutionArchitecture(architecture, 'Solution');
   architecture.addSection({ title: 'Active testing tools' });
   await toolsPipeline(architecture, 'Active testing tools');
-  architecture.addSection({ title: 'DT Analyzer RCA' });
-  await rcaArchitecture(architecture, 'DT Analyzer RCA');
   architecture.addSection({ title: 'Deployment' });
   deploymentSlides(architecture, decks['benchmarking-providers']);
+  architecture.addSection({ title: 'Multiple RCA Integration' });
+  await rcaArchitecture(architecture, 'Multiple RCA Integration');
   const architectureFile = path.join(OUT, 'architecture.pptx');
   await architecture.writeFile({ fileName: architectureFile });
   await applyTheme(architectureFile, THEME);

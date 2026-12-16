@@ -93,6 +93,9 @@
     </header>
     <div class="alert" role="alert" data-access-request-error hidden></div>
     <div class="alert alert-warning" role="status" data-access-request-existing hidden></div>
+    {# Two columns on wide windows: who asks and for which tools, and the workspaces and modules. #}
+    <div class="access-request-columns">
+    <div class="access-request-column">
     <section class="access-request-section" aria-labelledby="access-request-account">
       <p class="access-request-section-title" id="access-request-account"><span aria-hidden="true">1</span>Your account</p>
       <div class="access-request-grid">
@@ -113,10 +116,12 @@
     <section class="access-request-section" aria-labelledby="access-request-tools" data-access-request-tools-section>
       <p class="access-request-section-title" id="access-request-tools"><span aria-hidden="true">2</span>Tools <small>choose the tools you need</small></p>
       <div class="access-request-tiles" data-access-request-tools data-login-tool="{{ login_tool.tool if login_tool else '' }}"></div>
-      <label class="access-request-wide" data-access-request-tool-reason hidden>Why you need them <small>for the administrator and the approvers: it goes in the email of the request</small>
+      <label class="access-request-why" data-access-request-tool-reason hidden>Why you need them <small>for the administrator and the approvers: it goes in the email of the request</small>
         <textarea name="tool_reason" rows="2" maxlength="1000" placeholder="Project, team, what you will use them for"></textarea>
       </label>
     </section>
+    </div>
+    <div class="access-request-column">
     <section class="access-request-section" aria-labelledby="access-request-workspaces">
       <p class="access-request-section-title" id="access-request-workspaces"><span aria-hidden="true">3</span>Workspaces <small>those you need the tools for · choose at least one</small></p>
       <div class="access-request-tiles" data-access-request-workspaces><p class="form-note">Loading…</p></div>
@@ -125,6 +130,8 @@
       <p class="access-request-section-title" id="access-request-profile"><span aria-hidden="true">4</span>Modules Profile <small>only for DT Analyzer · choose one: the modules you need</small></p>
       <div class="access-request-tiles" data-access-request-modules></div>
     </section>
+    </div>
+    </div>
     <div class="access-request-actions">
       <button type="button" class="access-request-secondary" data-access-request-cancel>Cancel</button>
       <button type="submit" data-access-request-submit>Submit Request</button>

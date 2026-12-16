@@ -321,3 +321,42 @@ def test_the_figures_of_an_hour_take_the_level_of_the_alarms():
     assert alarms.hour_levels({**hour, 'errors': 30, 'p95': 6000}, config)['errors'] == 'critical'
     unknown = {key: None for key in hour} | {'requests': 0, 'errors': 0}
     assert set(alarms.hour_levels(unknown, config).values()) == {''}
+
+
+def test_the_goals_are_set_with_the_limits_and_colour_the_response_times(client):
+    login(client)
+    url, data = '/super-admin/alarms', {**alarms.DEFAULTS}
+    try:
+        assert client.post(url, data={**data, 'p95_goal': 2}).status_code == 422  # Not under its warning.
+        assert client.post(url, data={**data, 'p95_goal': 0.3}).status_code == 422  # Not one of the times measured.
+        assert client.post(url, data={**data, 'p95_goal': 1.0, 'interactive_goal': 5.0}, follow_redirects=False).status_code == 303
+        config = alarms.policy(core.repository)
+        assert alarms.goals_ms(config) == (1000, 5000) and alarms.p95_level(900, config) == 'goal'
+        assert alarms.goals({'p95_ms': 900, 'p99_ms': 4000, 'within': {'1000': 96.0, '5000': 99.5}}, config)[0] == {
+            'percent': 95, 'value_ms': 900, 'goal_ms': 1000, 'warning_ms': 2000, 'critical_ms': 5000, 'level': 'goal', 'within_percent': 96.0}
+        assert client.get('/api/server-status?requests=1').status_code == 200
+        # Limits saved before the goals could be set, under the usual goal.
+        core.repository.set_application_state(alarms.POLICY_KEY, '{"interactive_warning": 2, "interactive_critical": 4}')
+        assert alarms.policy(core.repository)['interactive_goal'] == 1
+    finally:
+        core.repository.delete_application_state(alarms.POLICY_KEY)
+
+
+def test_a_request_is_given_another_type_by_its_name(client):
+    login(client)
+    for _ in range(3):
+        client.get('/api/scoring/theme')
+        client.get('/workspace')
+    found = {item['route']: item for item in client.get('/api/super-admin/alarms/requests').json()['requests']}
+    assert found['GET /workspace']['name'] == 'Workspace page' and found['GET /workspace']['type'] == 'interactive'
+    try:
+        assert client.post('/super-admin/alarms', data={**alarms.DEFAULTS, 'overrides': 'heavy GET /workspace'}, follow_redirects=False).status_code == 303
+        assert alarms.exceptions(alarms.policy(core.repository)) == [('heavy', 'GET /workspace')]
+        assert request_metrics.category('GET /workspace', alarms.policy(core.repository)['overrides']) == 'heavy'
+        page = client.get('/super-admin').text
+        assert 'data-alarm-exceptions' in page and 'Workspace page' in page and 'js/core/alarm_settings.js' in page
+        core.repository.create_user('field274', 'field123', 'admin')
+        login(client, 'field274', 'field123')
+        assert client.get('/api/super-admin/alarms/requests').status_code == 403
+    finally:
+        core.repository.delete_application_state(alarms.POLICY_KEY)

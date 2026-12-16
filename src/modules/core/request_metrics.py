@@ -20,7 +20,7 @@ LOGGER = logging.getLogger(__name__)
 # that keeps a user waiting minutes is told from one of 30 s.
 BUCKETS_MS = (10, 25, 50, 100, 250, 500, 750, 1000, 2000, 2500, 3000, 4000, 5000, 6000, 8000, 10000, 15000, 20000,
               25000, 30000, 45000, 60000, 90000, 120000, 180000, 240000, 300000, 450000, 600000, 900000)
-# The goals of p95 and p99 (bounds of BUCKETS_MS).
+# The goals of p95 and p99 unless Super Admin → Alarms sets others (bounds of BUCKETS_MS).
 GOALS_MS = (500, 2500)
 KEEP_MINUTES = 120
 FLUSH_SECONDS = 5.0
@@ -263,7 +263,7 @@ def above(group, seconds):
 
 
 def summary(minutes: int = 15, slowest: int = 6, describe: Callable[[str], str] | None = None,
-            *, overrides: str | None = None) -> dict[str, Any]:
+            *, overrides: str | None = None, goals: tuple[int, ...] = GOALS_MS) -> dict[str, Any]:
     """Requests of the last ``minutes``: how many, their percentiles and errors, and the routes slowest on average, each
     with a name a person reads (``describe`` gives it from the route; the route itself without it)."""
     by_minute: dict[int, list[float]] = {}
@@ -285,7 +285,7 @@ def summary(minutes: int = 15, slowest: int = 6, describe: Callable[[str], str] 
             'minutes': minutes, 'scope': scope, 'count': count, 'errors': int(overall[errors]),
             'mean_ms': round(overall[errors + 1] / count) if count else None,
             'p50_ms': _percentile(overall, .5), 'p95_ms': _percentile(overall, .95), 'p99_ms': _percentile(overall, .99),
-            'within': {str(goal): within(overall, goal) for goal in GOALS_MS},
+            'within': {str(goal): within(overall, goal) for goal in goals},
             # (Minute by minute, oldest first: a minute without requests has no times.)
             'timeline': [{'at': minute * 60, 'count': int(sum(by_minute[minute][:errors])) if minute in by_minute else 0,
                           'p95_ms': _percentile(by_minute[minute], .95) if minute in by_minute else None,

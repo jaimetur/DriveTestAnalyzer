@@ -14,43 +14,89 @@
     <p class="table-help">Checked every minute. Warnings and critical alerts, those chosen below,
       {% if server_alarms.emailed %}can reach {{ server_alarms.recipients }} super-admins{% else %}are disabled in <a href="/admin?panel=email-delivery#email-delivery">Email Delivery</a>{% endif %}.
       App Events records every change of alarm state. Global percentiles are for diagnosis only.</p>
-    <details>
-      <summary><strong>Alarm settings</strong></summary>
+    <details class="alarm-settings" data-alarm-settings>
+      <summary><strong>Alarm settings</strong><small>Limits, when to raise an alarm, emails and the type of each request</small></summary>
       <form method="post" action="/super-admin/alarms">
-        <h3>Response times</h3>
-        <p>Five-minute windows. Interactive alerts use p95 and p99. Analytical alerts use p99. The status panel colours its 15-minute global p95 and p99 with the interactive limits. Heavy processing counts requests above each duration.</p>
-        {% macro duration(key) %}
-          <select name="{{ key }}" aria-label="{{ key|replace('_',' ') }}">
-            {% for n in (server_alarms.p95_warnings if key == 'p95_warning' else server_alarms.limits) %}<option value="{{ n }}" {% if cfg[key] == n %}selected{% endif %}>{{ n }} s</option>{% endfor %}
+        {% macro duration(key, options) %}
+          <select name="{{ key }}" aria-label="{{ key|replace('_',' ') }}" data-no-persist>
+            {% for n in options %}<option value="{{ n }}" {% if cfg[key] == n %}selected{% endif %}>{{ '%g' % n }} s</option>{% endfor %}
           </select>
         {% endmacro %}
-        <table class="server-alarms-table">
-          <thead><tr><th>Category</th><th>Warning</th><th>Critical</th></tr></thead>
-          <tbody>
-            <tr><td>Interactive p95</td><td>{{ duration('p95_warning') }}</td><td>{{ duration('p95') }}</td></tr>
-          {% for name in ['interactive','analytical','heavy'] %}
-            <tr><td>{{ name|title }}{% if name != "heavy" %} p99{% endif %}</td><td>{{ duration(name ~ '_warning') }}</td><td>{{ duration(name ~ '_critical') }}</td></tr>
-          {% endfor %}</tbody>
-        </table>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin:16px 0">
-          {% for key, field in server_alarms.fields.items() %}
-          <label>{{ field[0] }}
-            <input type="number" required min="1" max="{{ 100000 if key.endswith(('_min','_slow')) else 1440 }}" name="{{ key }}" value="{{ cfg[key] }}">
-          </label>
-          {% endfor %}
-        </div>
-        <label>Route overrides · first match wins
-          <textarea name="overrides" rows="4" maxlength="4000" style="width:100%" placeholder="heavy /api/ppt-designer/chart/*&#10;interactive GET /api/scoring/theme">{{ cfg.overrides }}</textarea>
-        </label>
-        <p class="table-help">One per line. Use interactive, analytical or heavy followed by an optional HTTP method and a route template. * matches any text.</p>
-        <h3>Email notifications</h3>
-        <p>Recovery emails wait for the recurrence interval. Only notified incidents receive a recovery email.</p>
-        {% for alarm in server_alarms.alarms %}
-          <label style="display:block"><input type="checkbox" name="email_{{ alarm.key }}" {% if alarm.key not in cfg.muted %}checked{% endif %}> {{ alarm.label }}</label>
-        {% endfor %}
-        <p><label><input type="checkbox" name="daily" {% if cfg.daily %}checked{% endif %}> Daily performance summary at 08:00 UTC</label></p>
-        <button type="submit" class="primary-button">Save alarm settings</button>
+        {% macro number(key, label) %}<input type="number" required min="1" max="{{ 100000 if key.endswith(('_min','_slow')) else 1440 }}" name="{{ key }}" value="{{ cfg[key] }}" aria-label="{{ label }}" data-no-persist>{% endmacro %}
+
+        <section class="alarm-block is-times">
+          <h3><span>1</span>Response times</h3>
+          <p>How long each type of request may take. Green within its goal; a warning or a critical alarm from the other two.</p>
+          <div class="alarm-times">
+            {% for row, type, title, note, critical in [
+              ('p95', 'interactive', 'What users click · p95', 'Pages, filters, opening a call. The time 95 of every 100 requests stay within.', 'p95'),
+              ('interactive', 'interactive', 'What users click · p99', 'The same requests: the time 99 of every 100 stay within.', 'interactive_critical'),
+              ('analytical', 'analytical', 'Calculations · p99', 'Scoring, Network Insights, maps. The time 99 of every 100 stay within.', 'analytical_critical'),
+              ('heavy', 'heavy', 'Heavy work', 'Reports, exports and charts of a PPT. The alarm counts the requests slower than each limit.', 'heavy_critical')] %}
+            <article class="alarm-time is-{{ type }}">
+              <header><h4>{{ title }} <em>{{ type | capitalize }}</em></h4>{% if server_alarms.now[row] %}<span class="server-hour-figure is-{{ server_alarms.now[row].level }}" title="In the last 5 minutes">now {{ server_alarms.now[row].text }}</span>{% endif %}</header>
+              <p>{{ note }}</p>
+              <div class="alarm-limits">
+                <label class="is-goal"><b>Goal</b>{{ duration(row ~ '_goal', server_alarms.goal_options) }}</label>
+                <label class="is-warning"><b>Warning</b>{{ duration(row ~ '_warning', server_alarms.p95_warnings if row == 'p95' else server_alarms.limits) }}</label>
+                <label class="is-critical"><b>Critical</b>{{ duration(critical, server_alarms.limits) }}</label>
+              </div>
+              <p class="alarm-sentence">
+                {% if row == 'p95' %}Only with {{ number('p95_min', 'Requests needed') }} requests or more in 5 minutes, {{ number('interactive_slow', 'Slow requests needed') }} of them over the limit.
+                {% elif row == 'interactive' %}Only with {{ number('interactive_min', 'Requests needed') }} requests or more in 5 minutes, as many over the limit as for p95.
+                {% elif row == 'analytical' %}Only with {{ number('analytical_min', 'Requests needed') }} requests or more in 5 minutes, {{ number('analytical_slow', 'Slow requests needed') }} of them over the limit.
+                {% else %}Only with {{ number('heavy_slow', 'Slow requests needed') }} requests or more over the limit in 5 minutes.{% endif %}
+              </p>
+            </article>
+            {% endfor %}
+          </div>
+        </section>
+
+        <section class="alarm-block is-when">
+          <h3><span>2</span>When an alarm starts and ends</h3>
+          <p>The server checks every minute. An alarm waits for several bad minutes in a row, so a single peak raises none.</p>
+          <ul class="alarm-sentences">
+            <li><b>Starts</b> after {{ number('persistence', 'Minutes to raise a response time') }} minutes in a row over the limit for the response times, and {{ number('other', 'Minutes to raise the other alarms') }} for the others (memory, disk, errors…).</li>
+            <li><b>Ends</b> after {{ number('recovery', 'Minutes to clear') }} minutes in a row under it.</li>
+          </ul>
+        </section>
+
+        <section class="alarm-block is-emails">
+          <h3><span>3</span>Emails to the super-admins</h3>
+          <p>Choose the alarms that send one.</p>
+          <div class="alarm-emails">
+            {% for alarm in server_alarms.alarms %}
+            <label class="is-{{ alarm.severity }}"><input type="checkbox" name="email_{{ alarm.key }}" data-no-persist {% if alarm.key not in cfg.muted %}checked{% endif %}><span>{{ alarm.label | replace(' · Critical', '') | replace(' · Warning', '') }}</span><em>{{ alarm.severity | capitalize }}</em></label>
+            {% endfor %}
+          </div>
+          <ul class="alarm-sentences">
+            <li><b>Reminder</b> every {{ number('reminder', 'Minutes between reminders') }} minutes while the alarm goes on.</li>
+            <li><b>Back to normal:</b> its email waits {{ number('grouping', 'Minutes before the email of the end') }} minutes; an alarm that comes back meanwhile sends no new one.</li>
+            <li><label class="alarm-daily"><input type="checkbox" name="daily" data-no-persist {% if cfg.daily %}checked{% endif %}> <b>Daily summary</b> of the response times, at 08:00 UTC</label></li>
+          </ul>
+        </section>
+
+        <section class="alarm-block is-types">
+          <h3><span>4</span>Type of each request <small>optional</small></h3>
+          <p>Each request is judged with the limits of its type, which the tool decides. If one is in the wrong type (an export that counts as a click, for example), choose another here.</p>
+          <div data-alarm-exceptions data-exceptions="{{ server_alarms.exceptions | tojson | forceescape }}">
+            <ul class="alarm-exceptions" data-alarm-exceptions-list></ul>
+            <button type="button" class="alarm-add" data-alarm-exceptions-add>+ Change The Type Of A Request</button>
+            <div class="alarm-requests" data-alarm-requests hidden>
+              <input type="search" placeholder="Search a request (Scoring, export, map…)" aria-label="Search a request" data-no-persist data-alarm-requests-search>
+              <p class="table-help" data-alarm-requests-note>Reading the requests of the last two hours…</p>
+              <div class="alarm-requests-list" data-alarm-requests-list></div>
+            </div>
+          </div>
+          <details class="alarm-by-hand">
+            <summary>Write them by hand</summary>
+            <p>One per line: the type (<code>interactive</code>, <code>analytical</code> or <code>heavy</code>), a space and the address. <code>*</code> stands for any text. The first line that matches wins. For example, <code>heavy /api/ppt-designer/chart/*</code></p>
+            <textarea name="overrides" rows="4" maxlength="4000" spellcheck="false" aria-label="Types written by hand" data-no-persist data-alarm-overrides>{{ cfg.overrides }}</textarea>
+          </details>
+        </section>
+        <div class="alarm-save"><button type="submit" class="primary-button">Save Alarm Settings</button></div>
       </form>
+      <script src="{{ static_path('js/core/alarm_settings.js') }}?v={{ asset_version('js/core/alarm_settings.js') }}" defer></script>
     </details>
     {% endif %}
     <div class="table-wrap server-alarms-table-wrap">

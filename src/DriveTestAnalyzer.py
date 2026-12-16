@@ -10753,6 +10753,19 @@ def server_alarm_digest(config, *, moment=None):
         repository.set_application_state(key, day)
 
 
+@app.get('/api/super-admin/alarms/requests')
+def super_admin_alarm_requests(user: SessionUser = Depends(super_admin_user)) -> JSONResponse:
+    """The requests of the last two hours by a name a person reads, the slowest first, each with the type the alarms judge it
+    with by itself: where Alarm settings chooses another one."""
+    try:
+        labels = load_module_labels(repository)
+    except Exception:  # noqa: BLE001 - the default names
+        labels = None
+    routes = request_metrics.summary(request_metrics.KEEP_MINUTES, slowest=400, describe=lambda route: request_name(route, labels))['slowest']
+    return JSONResponse({'requests': [{'route': item['route'], 'name': item['label'], 'count': item['count'], 'mean_ms': item['mean_ms'],
+                                       'type': request_metrics.category(item['route'])} for item in routes]}, headers={'Cache-Control': 'no-store'})
+
+
 @app.post('/super-admin/alarms')
 async def save_server_alarms(request: Request, user: SessionUser = Depends(super_admin_user)):
     from src.modules.core import alarms
@@ -10834,12 +10847,15 @@ def server_alarms_context() -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001 - the panel says so
         return {'error': str(exc), 'alarms': [], 'hours': [], 'raised': 0}
     settings = email_delivery_settings(repository)
+    policy = alarms.policy(repository)
     super_admins = [str(row['username']) for row in repository.list_users() if str(row['role']) == 'super-admin']
     return {'alarms': rows, 'raised': sum(1 for row in rows if row['raised']),
             'hours': by_hour,
             'emailed': bool(settings['configured'] and settings.get('notify_server_alarms')),
-            'recipients': len(repository.user_emails(super_admins)), 'policy': alarms.policy(repository),
-            'p95_warnings': alarms.P95_WARNINGS, 'fields': alarms.FIELDS, 'limits': alarms.LIMITS, 'samples_days': alarms.SAMPLES_DAYS}
+            'recipients': len(repository.user_emails(super_admins)), 'policy': policy,
+            'p95_warnings': alarms.P95_WARNINGS, 'goal_options': alarms.GOALS, 'now': alarms.times_now(repository, policy),
+            'exceptions': [{'type': group, 'pattern': pattern, 'name': request_name(pattern)} for group, pattern in alarms.exceptions(policy)],
+            'fields': alarms.FIELDS, 'limits': alarms.LIMITS, 'samples_days': alarms.SAMPLES_DAYS}
 
 
 @app.get('/api/server-status/last-24-hours', response_class=HTMLResponse)
@@ -17647,11 +17663,11 @@ def server_status(request: Request, user: SessionUser = Depends(current_user)) -
             labels = load_module_labels(repository)
         except Exception:  # noqa: BLE001 - the default names
             labels = None
-        figures['requests'] = request_metrics.summary(15, describe=lambda route: request_name(route, labels))
         from src.modules.core import alarms
+        config = alarms.policy(repository)
+        figures['requests'] = request_metrics.summary(15, describe=lambda route: request_name(route, labels), goals=alarms.goals_ms(config))
         stats = figures['requests']
         if stats.get('count'):
-            config = alarms.policy(repository)
             stats['goals'] = alarms.goals(stats, config)
         # How much the caches saved in the last 15 minutes, and what Redis holds (phase 6 of ticket #244).
         # (``server``: the figures of the Redis server, beside the answers the caches gave from Redis, ``redis``.)

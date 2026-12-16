@@ -118,8 +118,10 @@ SERVICE_RULES = (
 
 POLICY_KEY = 'server_alarm_policy_v1'
 LIMITS = [ms // 1000 for ms in request_metrics.BUCKETS_MS if ms % 1000 == 0]
-# The goals of the response times (ms), p95 and p99: what the status panel shows in green. No alarm goes with them.
-GOALS_MS = request_metrics.GOALS_MS
+# The goals the response times can have (s): what the status panel and the last 24 hours show in green. No alarm goes with them.
+GOALS = [ms / 1000 for ms in request_metrics.BUCKETS_MS if ms >= 100]
+GOAL_KEYS = {'p95_goal': ('p95_warning', 0.5), 'interactive_goal': ('interactive_warning', 2.5), 'analytical_goal': ('analytical_warning', 5),
+             'heavy_goal': ('heavy_warning', 30)}
 THRESHOLDS = {'interactive': (10, 25), 'analytical': (15, 30), 'heavy': (120, 300)}
 FIELDS = {
     'p95_min': ('Minimum interactive p95 requests', 20),
@@ -135,15 +137,44 @@ FIELDS = {
     'grouping': ('Group recurrences within (minutes)', 15),
 }
 P95_WARNINGS = [0.75, *LIMITS]
-DEFAULTS = dict(p95_warning=2, p95=5, **{key: value for key, (_, value) in FIELDS.items()})
+DEFAULTS = dict(p95_warning=2, p95=5, **{key: value for key, (_, value) in GOAL_KEYS.items()}, **{key: value for key, (_, value) in FIELDS.items()})
 for group, pair in THRESHOLDS.items():
     DEFAULTS.update({group + '_warning': pair[0], group + '_critical': pair[1]})
 
 
 def policy(repository):
     saved = json.loads(repository.get_application_state(POLICY_KEY) or '{}')
-    return {**DEFAULTS, 'daily': False, 'muted': [], 'overrides': '',
-            'p95_warning': default_warning(saved.get('p95', DEFAULTS['p95'])), **saved}
+    found = {**DEFAULTS, 'daily': False, 'muted': [], 'overrides': '',
+             'p95_warning': default_warning(saved.get('p95', DEFAULTS['p95'])), **saved}
+    for key, (warning, _) in GOAL_KEYS.items():
+        # (Limits saved before the goals could be set may be under the usual goal.)
+        if found[key] >= found[warning]:
+            found[key] = max(value for value in GOALS if value < found[warning])
+    return found
+
+
+def goals_ms(config):
+    """The goals of p95 and p99 of the interactive requests, in milliseconds."""
+    return round(config['p95_goal'] * 1000), round(config['interactive_goal'] * 1000)
+
+
+def exceptions(config):
+    """The requests judged as another type than theirs: (type, address) of each."""
+    return [tuple(line.split(maxsplit=1)) for line in config['overrides'].splitlines() if line.strip()]
+
+
+def times_now(repository, config):
+    """The response times of the last sample for each row of the settings, with its level: {row: {text, level}}."""
+    latest = samples(repository, hours=1)[-1:]
+    groups = ((latest[0].get('requests') or {}).get('groups') or {}) if latest else {}
+    found = {}
+    for row, group, metric, critical in (('p95', 'interactive', 'p95_ms', 'p95'), ('interactive', 'interactive', 'p99_ms', 'interactive_critical'),
+                                         ('analytical', 'analytical', 'p99_ms', 'analytical_critical'), ('heavy', 'heavy', 'p99_ms', 'heavy_critical')):
+        value = (groups.get(group) or {}).get(metric)
+        if value is not None:
+            found[row] = {'text': f'{value:.0f} ms' if value < 1000 else f'{value / 1000:.1f} s',
+                          'level': level(value, config[row + '_goal'] * 1000, config[row + '_warning'], config[critical])}
+    return found
 
 
 def default_warning(critical):
@@ -161,7 +192,7 @@ def level(milliseconds, goal, warning, critical):
 
 
 def p95_level(milliseconds, config):
-    return level(milliseconds, GOALS_MS[0], config['p95_warning'], config['p95'])
+    return level(milliseconds, config.get('p95_goal', DEFAULTS['p95_goal']) * 1000, config['p95_warning'], config['p95'])
 
 
 def hour_levels(hour, config):
@@ -176,7 +207,7 @@ def hour_levels(hour, config):
     return {
         'errors': '' if errors is None else 'critical' if errors > limits['server_errors'] else 'above-goal' if errors else 'goal',
         'p95': '' if hour['p95'] is None else p95_level(hour['p95'], config),
-        'p99': '' if hour['p99'] is None else level(hour['p99'], GOALS_MS[1], config['interactive_warning'], config['interactive_critical']),
+        'p99': '' if hour['p99'] is None else level(hour['p99'], goals_ms(config)[1], config['interactive_warning'], config['interactive_critical']),
         # (The CPU has no alarm: from 90% the server has no room left.)
         'cpu': '' if hour['cpu'] is None else 'warning' if hour['cpu'] >= 90 else 'above-goal' if hour['cpu'] >= 70 else 'goal',
         'memory': against(hour['memory'], limits['memory'], limits['memory'] - 15),
@@ -189,8 +220,8 @@ def goals(stats, config):
     """The goals of the response times as the status panel shows them: the time of each percentile and the share of the
     requests within its goal, coloured by the limits of the interactive alarms."""
     found = []
-    for percent, goal, warning, critical in ((95, GOALS_MS[0], config['p95_warning'], config['p95']),
-                                             (99, GOALS_MS[1], config['interactive_warning'], config['interactive_critical'])):
+    for percent, goal, warning, critical in ((95, goals_ms(config)[0], config['p95_warning'], config['p95']),
+                                             (99, goals_ms(config)[1], config['interactive_warning'], config['interactive_critical'])):
         value = stats.get(f'p{percent}_ms')
         if value is not None:
             found.append({'percent': percent, 'value_ms': value, 'goal_ms': goal, 'warning_ms': warning * 1000,
@@ -202,6 +233,11 @@ def goals(stats, config):
 def parse_policy(data):
     result = {}
     for key in DEFAULTS:
+        if key in GOAL_KEYS:
+            result[key] = float(data.get(key, DEFAULTS[key]))
+            if result[key] not in GOALS:
+                raise ValueError('Select a supported goal.')
+            continue
         if key == 'p95_warning':
             value = float(data[key]) if key in data else default_warning(int(data['p95']))
             if value not in P95_WARNINGS:
@@ -220,14 +256,17 @@ def parse_policy(data):
     for name in THRESHOLDS:
         if result[name + '_warning'] >= result[name + '_critical']:
             raise ValueError('Warning must be lower than critical for ' + name + '.')
+    for key, (warning, _) in GOAL_KEYS.items():
+        if result[key] >= result[warning]:
+            raise ValueError(f"The goal must be lower than the warning for {key.removesuffix('_goal')}.")
     overrides = str(data.get('overrides', '')).strip()
     if len(overrides) > 4000:
-        raise ValueError('Route overrides exceed 4000 characters.')
+        raise ValueError('There are too many exceptions: at most 4000 characters.')
     for line in overrides.splitlines():
         if line.strip():
             parts = line.split(maxsplit=1)
             if len(parts) != 2 or parts[0] not in THRESHOLDS or not parts[1].startswith(('/', 'GET /', 'POST /', 'PUT /', 'DELETE /', 'PATCH /')):
-                raise ValueError('Use a category followed by a path or method and path.')
+                raise ValueError('Each exception needs a type (interactive, analytical or heavy) and the address of a request.')
     return dict(result, overrides=overrides, daily=bool(data.get('daily')),
                 muted=[r.key for r in RULES if not data.get('email_' + r.key)])
 
