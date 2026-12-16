@@ -333,7 +333,8 @@ def test_the_server_generates_every_presentation_with_the_pictures_of_their_slid
     # section of the Overview.
     assert [slide for section in by_id['architecture']['sections'] for slide in section['slides']] == [
         'Solution architecture', 'Active testing tools pipeline', 'DT Analyzer RCA architecture',
-        'One portal, a server per project', 'Deployment on AWS', 'Deployment in the Ericsson cloud']
+        'One portal, a server per project', 'Server node deployment on AWS',
+        'Server node deployment in the Ericsson cloud']
     assert next(section for section in by_id['overview']['sections'] if section['title'] == 'Platform')['slides'] == ['Solution architecture', 'Enterprise-ready']
     assert Image.open(current / 'workspace-config' / 'thumb-01.png').size == (600, 338)
     # The decks drawn by module_decks.js have their slides by section, as in their content.js.
