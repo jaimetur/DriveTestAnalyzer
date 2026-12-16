@@ -100,6 +100,11 @@ def issue(repository: Any, config_dir: Path, issuer: str, claims: dict[str, Any]
 
 def verify(repository: Any, token: str, *, audience: str = AUDIENCE) -> dict[str, Any]:
     """The claims of a token signed by this portal, still valid and for ``audience``; InvalidToken otherwise."""
+    return verify_with(public_keys(repository), token, audience=audience)
+
+
+def verify_with(keys: dict[str, Any], token: str, *, audience: str = AUDIENCE) -> dict[str, Any]:
+    """``verify`` with the public keys given, by their id: how a workspace node checks a token of the portal."""
     try:
         header_b64, payload_b64, signature_b64 = token.split('.')
         header = json.loads(_unb64(header_b64))
@@ -108,7 +113,7 @@ def verify(repository: Any, token: str, *, audience: str = AUDIENCE) -> dict[str
         raise InvalidToken('The token is malformed.') from exc
     if header.get('alg') != 'RS256':
         raise InvalidToken('The token is not signed with RS256.')
-    key = public_keys(repository).get(str(header.get('kid')))
+    key = keys.get(str(header.get('kid')))
     if key is None:
         raise InvalidToken('The token is signed with an unknown key.')
     try:

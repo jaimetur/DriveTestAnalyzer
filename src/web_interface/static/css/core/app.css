@@ -141,6 +141,8 @@ label { display: grid; gap: 0.45rem; color: var(--muted); }
 .topnav-workspace-menu form { display: grid; gap: 0.35rem; }
 .topnav-workspace-menu button { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 0.58rem 0.65rem; border: 0; border-radius: 9px; background: #e4f4f0; color: #0f4d4a; font-size: 0.82rem; font-weight: 700; text-align: left; box-shadow: none; }
 .topnav-workspace-menu button:hover:not(:disabled) { background: #ccebe3; color: #073f3c; }
+.topnav-workspace-menu a.workspace-switcher-remote { display: flex; align-items: center; justify-content: space-between; gap: .6rem; padding: .58rem .65rem; border-radius: 9px; background: #e8eefb; color: #24437d; font-size: .86rem; font-weight: 700; text-decoration: none; }
+.topnav-workspace-menu a.workspace-switcher-remote:hover { background: #d6e1f8; }
 .topnav-workspace-menu button:disabled { opacity: 1; cursor: default; }
 .topnav-workspace-menu button.is-active:disabled { background: #0b7a75; color: #fff; }
 .topnav-workspace-menu button.is-unavailable:disabled { background: #e4e8eb; color: #7b8790; }

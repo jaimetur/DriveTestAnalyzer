@@ -1,0 +1,50 @@
+{# Nodes, in Super Admin: the other servers of this portal, each with the workspaces of a project (src/modules/nodes, phase 7 of
+   ticket #244). On a node, how its contact with the portal goes. #}
+  <details class="panel collapsible-panel configuration-panel admin-service-panel" open data-panel-state-key="admin:nodes" id="nodes" data-nodes-panel>
+    <summary class="collapsible-summary">
+        <div>
+          <p class="eyebrow">Server</p>
+          <h2>Nodes</h2>
+        </div>
+        <span class="pill" data-nodes-pill>–</span>
+      <span class="collapse-chip">Collapse</span>
+    </summary>
+    <div data-nodes-portal hidden>
+      <p class="table-help">Each node is another server with the workspaces of its projects: their data, pages and calculations stay on it.
+        The accounts and who opens what are always those of this portal (Users &amp; Access).</p>
+      <div class="nodes-list" data-nodes-list></div>
+      <p class="table-help" data-nodes-empty hidden>No nodes: every workspace is on this server.</p>
+      <form class="nodes-new" data-nodes-new>
+        <label>Name<input type="text" name="name" required maxlength="60" placeholder="Germany"></label>
+        <label>Address<input type="url" name="url" required maxlength="200" placeholder="https://dta.germany.example.com" spellcheck="false"></label>
+        <button type="submit">Add node</button>
+      </form>
+      <div class="nodes-secret" data-nodes-secret hidden>
+        <p><strong>Settings of <span data-nodes-secret-name></span></strong> · copy them into the <code>.env</code> of that server and start it. The secret is shown only now.</p>
+        <pre data-nodes-secret-text></pre>
+        <button type="button" class="admin-secondary-button" data-nodes-secret-copy>Copy</button>
+      </div>
+    </div>
+    <div data-nodes-node hidden>
+      <p class="table-help">This server is a node: its accounts and who opens what are those of its portal, where its users sign in.</p>
+      <p data-nodes-node-state></p>
+    </div>
+    <p class="alert" role="alert" data-nodes-error hidden></p>
+  </details>
+  <style>
+    .nodes-list { display: grid; gap: .6rem; margin: .7rem 0; }
+    .nodes-card { display: grid; gap: .35rem; padding: .8rem .95rem; border: 1px solid rgba(16, 49, 74, .14); border-left: 4px solid #8a97a1; border-radius: 12px; background: #fff; }
+    .nodes-card.is-online { border-left-color: #2e8c58; }
+    .nodes-card.is-offline { border-left-color: #c0392b; }
+    .nodes-card.is-waiting { border-left-color: #c28a12; }
+    .nodes-card header { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .7rem; }
+    .nodes-card h3 { margin: 0; font-size: 1rem; }
+    .nodes-card header small { color: #5b6b76; }
+    .nodes-card p { margin: 0; font-size: .86rem; color: #33454f; overflow-wrap: anywhere; }
+    .nodes-card footer { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .25rem; }
+    .nodes-new { display: flex; flex-wrap: wrap; align-items: end; gap: .7rem; margin-top: .8rem; }
+    .nodes-new label { flex: 1 1 14rem; }
+    .nodes-secret { margin-top: .9rem; padding: .8rem .95rem; border: 1px solid #d9b65c; border-radius: 12px; background: #fffaf0; }
+    .nodes-secret pre { margin: .5rem 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .8rem; }
+  </style>
+  <script src="{{ static_path('js/core/nodes_panel.js') }}?v={{ asset_version('js/core/nodes_panel.js') }}" defer></script>

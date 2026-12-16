@@ -66,7 +66,7 @@
   </dialog>
   {% endif %}
 
-  {% set workspace_names = {} %}{% for workspace in workspaces %}{% set _ = workspace_names.update({workspace.id: workspace.name}) %}{% endfor %}
+  {% set workspace_names = {} %}{% for workspace in access_workspaces | default(workspaces) %}{% set _ = workspace_names.update({workspace.id: workspace.name}) %}{% endfor %}
   {% set default_profile = (modules_profiles | selectattr('is_default') | list | first) %}
   {# The users by name, the default users first (user_choices). #}
   {% set user_rows = {} %}{% for row in users %}{% set _ = user_rows.update({row['username']: row}) %}{% endfor %}
@@ -86,7 +86,7 @@
       <p class="workspace-user-picker-heading">Workspace Groups</p>
       {% for group in workspace_groups %}<label><input type="checkbox" name="workspace_group_ids" value="{{ group.id }}" form="{{ form_id }}" data-group-name="{{ group.name }}" {% if group.id in group_ids %}checked{% endif %}><span>{{ group.name }} <small>· {% for workspace_id in group.workspace_ids if workspace_id in workspace_names %}{{ workspace_names[workspace_id] }}{% if not loop.last %}, {% endif %}{% else %}no workspaces{% endfor %}</small></span></label>{% else %}<p class="table-help">No Workspace Groups yet.</p>{% endfor %}
       <p class="workspace-user-picker-heading">Individual workspaces</p>
-      {% for workspace in workspaces %}<label><input type="checkbox" name="workspace_ids" value="{{ workspace.id }}" form="{{ form_id }}" data-individual-workspace {% if workspace.id in workspace_ids %}checked{% endif %} {% if workspace.id not in managed_workspace_ids %}disabled title="Only super-admins and admins with access to {{ workspace.name }} grant it"{% endif %}><span>{{ workspace.name }}</span></label>{% endfor %}
+      {% for workspace in access_workspaces | default(workspaces) %}<label><input type="checkbox" name="workspace_ids" value="{{ workspace.id }}" form="{{ form_id }}" data-individual-workspace {% if workspace.id in workspace_ids %}checked{% endif %} {% if workspace.id not in managed_workspace_ids %}disabled title="Only super-admins and admins with access to {{ workspace.name }} grant it"{% endif %}><span>{{ workspace.name }}</span></label>{% endfor %}
     </div>
   </details>
   {%- endmacro %}
@@ -359,7 +359,7 @@
         </header>
         <p class="access-card-label"><span>Workspaces</span><span class="access-card-count" data-access-card-count></span></p>
         <div class="access-chips" role="group" aria-label="Workspaces of {{ group.name }}">
-          {% for workspace in workspaces %}<label class="access-chip" style="--chip-color: #08736D" title="{{ workspace.name }}{% if workspace.id not in managed_workspace_ids %}: only super-admins and admins with access change it{% endif %}"><input type="checkbox" name="workspace_ids" value="{{ workspace.id }}" form="workspace-group-{{ group.id }}" {% if workspace.id in group.workspace_ids %}checked{% endif %} {% if workspace.id not in managed_workspace_ids %}disabled{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true">{{ folder_icon | safe }}</svg><span>{{ workspace.name }}</span></label>{% else %}<p class="table-help">No workspaces yet.</p>{% endfor %}
+          {% for workspace in access_workspaces | default(workspaces) %}<label class="access-chip" style="--chip-color: #08736D" title="{{ workspace.name }}{% if workspace.id not in managed_workspace_ids %}: only super-admins and admins with access change it{% endif %}"><input type="checkbox" name="workspace_ids" value="{{ workspace.id }}" form="workspace-group-{{ group.id }}" {% if workspace.id in group.workspace_ids %}checked{% endif %} {% if workspace.id not in managed_workspace_ids %}disabled{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true">{{ folder_icon | safe }}</svg><span>{{ workspace.name }}</span></label>{% else %}<p class="table-help">No workspaces yet.</p>{% endfor %}
         </div>
         <footer class="access-card-foot">
           <div class="access-card-users">
@@ -701,6 +701,8 @@
   {% endif %}
   {# Integration API: the clients of the active testing tools and their sign-in (super-admins only, ticket #244). #}
   {% if user.role == 'super-admin' and admin_page == 'super-admin' and integration is defined %}{% include 'integration_api_panel.html' %}{% endif %}
+  {# Nodes: the other servers of this portal, with their workspaces (super-admins only, ticket #244). #}
+  {% if user.role == 'super-admin' and admin_page == 'super-admin' and integration is defined %}{% include 'nodes_panel.html' %}{% endif %}
   {# Alarms: the alarms of the server and its figures of the last 24 hours (super-admins only, ticket #244). #}
   {% if user.role == 'super-admin' and admin_page == 'super-admin' and server_alarms is defined %}{% include 'server_alarms_panel.html' %}{% endif %}
   {% endif %}

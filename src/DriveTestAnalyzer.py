@@ -4200,6 +4200,10 @@ async def lifespan(_: FastAPI):
     from src.modules.integration import webhooks as integration_webhooks
     integration_webhooks.start(lambda: (repository, application_config_dir), lambda username, action, details: repository.try_add_log(
         username, action, json.dumps(details, ensure_ascii=False, default=str)))
+    # A node of a portal calls it every few seconds (src/modules/nodes; nothing on a server of its own).
+    from src.modules.nodes import agent as node_agent
+    node_stop = Event()
+    node_agent.start(lambda: call_portal_now() if STARTUP_READY.is_set() else {}, leader=leadership.is_leader, stop=node_stop)
     preparation_thread = Thread(target=_prepare_active_workspace, args=(startup_started_at,), name='workspace-startup', daemon=True)
     preparation_thread.start()
     preparation_thread.join(timeout=STARTUP_GRACE_SECONDS)
@@ -4211,6 +4215,7 @@ async def lifespan(_: FastAPI):
         for cancellation in QUERY_BUILDER_EXECUTIONS.values():
             cancellation.set()
     idle_task_stop.set()
+    node_stop.set()
     tasks_snapshot_stop.set()
     stop_schedules()
     # (Another process of the server takes the leadership at once.)
@@ -7372,6 +7377,34 @@ def end_user_sessions(username: str, keep_token: str | None = None) -> None:
     with suppress(sqlite3.Error):
         repository.end_user_login_sessions(username, keep_hash)
     process_notices.announce(SESSIONS_ENDED, username=username, keep=keep_hash)
+    _tell_nodes_signed_out(username)
+
+
+def _tell_nodes_signed_out(username: str) -> None:
+    """The nodes of this portal end the sessions of the user at their next call (src/modules/nodes)."""
+    from src.modules.nodes import agent, registry
+    if not agent.is_node():
+        with suppress(Exception):
+            registry.record_sign_out(repository, username)
+
+
+def call_portal_now() -> dict[str, Any]:
+    """This node tells its portal its workspaces and state, and takes the accounts that may enter it."""
+    from src.modules.core import server_metrics
+    from src.modules.nodes import agent
+    workspaces = [item for item in workspace_registry.list() if getattr(item, 'status', 'ready') in {'ready', '', None} and item.uid]
+    figures = server_metrics.latest(application_data_dir)
+
+    def apply(payload: dict[str, Any]) -> None:
+        summary = agent.apply_accounts(repository, payload, workspaces, end_user_sessions)
+        invalidate_module_access_cache()
+        repository.try_add_log('system', 'deployment_node_accounts_received', json.dumps(
+            {key: summary[key] for key in ('users_created', 'users_updated', 'ended')}))
+    return agent.call_portal(
+        repository, version=__version__, apply_accounts=apply, end_sessions=end_user_sessions,
+        workspaces=[{'uid': item.uid, 'name': item.name, 'size_bytes': workspace_disk_usage(item)} for item in workspaces],
+        state={'cpu_percent': (figures.get('cpu') or {}).get('machine_percent'), 'memory_percent': (figures.get('memory') or {}).get('machine_percent'),
+               'disk_percent': (figures.get('disk') or {}).get('percent'), 'users': len(online_users.online().get('users') or [])})
 
 
 SESSIONS_ENDED = 'sessions-ended'
@@ -7508,6 +7541,9 @@ def change_password(
     new_password_confirmation: str = Form(...),
     user: SessionUser = Depends(current_user),
 ) -> JSONResponse:
+    from src.modules.nodes import agent as node_agent
+    if node_agent.is_node():
+        raise HTTPException(status_code=403, detail='Change your password in the portal: this server has none.')
     if not current_password or not new_password:
         raise HTTPException(status_code=400, detail='All password fields are required.')
     if new_password != new_password_confirmation:
@@ -7701,6 +7737,12 @@ def cdr_field_dictionary_context(request: Request) -> dict[str, Any]:
     }
 
 
+def _node_portal_url() -> str:
+    """The address of the portal of this node ('' on any other server)."""
+    from src.modules.nodes import agent
+    return agent.portal_url() if agent.is_node() else ''
+
+
 def user_api_key_writers() -> list[str]:
     """The writers of generated comments whose API key each user saves (the user menu offers API keys for them)."""
     from src.modules.ppt_designer.comment_writers import ENGINE_LABELS, user_key_engines
@@ -7748,6 +7790,8 @@ def render_template(request: Request, template_name: str, context: dict[str, Any
         'campaign_map': _active_campaign_map() or DEFAULT_CAMPAIGN_MAP,
         'active_workspace_size': format_workspace_size(workspace_disk_usage(current_workspace())) if current_workspace() and not embedded_template_editor else None,
         'header_workspaces': header_workspaces,
+        'header_remote_workspaces': remote_workspaces_of(template_user) if isinstance(template_user, SessionUser) else [],
+        'node_portal_url': _node_portal_url(),
         'header_workspace_access': header_workspace_access,
         'header_workspace_sizes': {item.id: format_workspace_size(workspace_disk_usage(item)) for item in header_workspaces},
         'ignore_event_time_filtering': ignore_event_time_filtering(),
@@ -16378,9 +16422,11 @@ def render_admin_template(
     from src.modules.integration.store import TABLE_TITLES as INTEGRATION_TABLE_TITLES
     from src.modules.integration.tool_access import TABLE_TITLES as TOOL_ACCESS_TABLE_TITLES
     from src.modules.core.alarms import TABLE_TITLES as ALARM_TABLE_TITLES
+    from src.modules.nodes.registry import TABLE_TITLES as NODE_TABLE_TITLES
     from src.modules.core.workspace_context import TABLE_TITLES as OPEN_WORKSPACE_TABLE_TITLES
 
     friendly_tables = {
+        **NODE_TABLE_TITLES,
         WORKSPACE_REGISTRY_TABLE: 'Workspace Registry',
         'application_state': 'Application State',
         'autocalculated_fields': 'Auto-calculated Fields',
@@ -16549,8 +16595,11 @@ def render_admin_template(
             'profile_modules': [{'key': key, 'title': label['title'], 'color': label['tab_color'],
                                  'icon': TAB_ICONS[label['tab_icon']]['d'] if label['tab_icon'] else ''}
                                 for key, label in load_module_labels(repository).items()],
-            'managed_workspace_ids': [workspace.id for workspace in accessible_workspaces(user)],
+            'managed_workspace_ids': [workspace.id for workspace in accessible_workspaces(user)] + [
+                item['id'] for item in remote_workspaces_of(user)],
             'workspaces': workspace_registry.list(),
+            # (Those given to users: the workspaces of the nodes too.)
+            'access_workspaces': grantable_workspaces(),
             'backup_workspaces': accessible_workspaces(user),
             'datasets': admin_datasets,
             'vodafone_mapping_datasets': [dataset for dataset in ready_admin_datasets if dataset.get('dataset_kind') == 'mapping_vodafone'],
@@ -17555,6 +17604,13 @@ def safe_next_url(value: object) -> str:
 
 @app.get('/login', response_class=HTMLResponse)
 def login_page(request: Request) -> Response:
+    from src.modules.nodes import agent as node_agent
+    if node_agent.is_node():
+        # The accounts of a node are those of its portal, which signs them in (src/modules/nodes).
+        asked = safe_next_url(request.query_params.get('next'))
+        if session_user(request.cookies.get(SESSION_COOKIE)):
+            return RedirectResponse(asked or '/workspace', status_code=status.HTTP_303_SEE_OTHER)
+        return RedirectResponse('/node/sign-in' + (f"?{urlencode({'next': asked})}" if asked else ''), status_code=status.HTTP_303_SEE_OTHER)
     # A link of a password reset email opens the page to choose the new password.
     reset_token = str(request.query_params.get('reset_token') or '')
     reset_user = password_reset_user(reset_token) if reset_token else None
@@ -17620,6 +17676,9 @@ def login(
     workspace_id: str | None = Form(default=None),
     next_url: str = Form('', alias='next'),
 ) -> Response:
+    from src.modules.nodes import agent as node_agent
+    if node_agent.is_node():
+        raise HTTPException(status_code=403, detail='The users of this server sign in through its portal.')
     submitted_username = username.strip().casefold()
     next_url = safe_next_url(next_url)
 
@@ -17722,7 +17781,7 @@ def sign_in_wait_message(seconds: int) -> str:
 def access_request_options() -> dict[str, Any]:
     """What the access request of the login page offers: the Workspace Groups that open workspaces, with their
     workspaces, and the Modules Profiles, with their modules."""
-    names = {workspace.id: workspace.name for workspace in workspace_registry.list()}
+    names = {workspace.id: workspace.name for workspace in grantable_workspaces()}
     labels = load_module_labels(repository)
     workspace_groups = []
     for group in repository.list_workspace_groups():
@@ -18188,7 +18247,14 @@ def logout(request: Request) -> Response:
         repository.add_log(logged_in_user.username, 'logout', json.dumps({'success': True}))
     if token:
         end_session(token)
-    response = RedirectResponse('/login', status_code=status.HTTP_303_SEE_OTHER)
+    from src.modules.nodes import agent as node_agent
+    after = '/login'
+    if node_agent.is_node():
+        # (Signed out of the portal too, and so of every tool: else the next page would sign the user in again.)
+        after = f"{node_agent.portal_url()}/oauth/logout?{urlencode({'client_id': node_agent.client()[0]})}"
+    elif logged_in_user:
+        _tell_nodes_signed_out(logged_in_user.username)
+    response = RedirectResponse(after, status_code=status.HTTP_303_SEE_OTHER)
     response.delete_cookie(SESSION_COOKIE)
     return response
 
@@ -20062,6 +20128,30 @@ def accessible_workspaces(user: SessionUser) -> list[Workspace]:
     if user.role == 'super-admin':
         return workspaces
     return [item for item in workspaces if repository.user_has_workspace_access(user.username, item.id)]
+
+
+def remote_workspaces_of(user: SessionUser) -> list[dict[str, Any]]:
+    """The workspaces of the nodes of this portal a user may open (none without nodes, or on a node)."""
+    from src.modules.nodes import agent, registry
+    if agent.is_node():
+        return []
+    try:
+        return registry.accessible_remote_workspaces(repository, user.username, user.role)
+    except sqlite3.Error:
+        return []
+
+
+def grantable_workspaces() -> list[Any]:
+    """The workspaces Users & Access gives: those of this server and of its nodes, the latter with the name of theirs."""
+    from types import SimpleNamespace
+
+    from src.modules.nodes import agent, registry
+    workspaces: list[Any] = list(workspace_registry.list())
+    if not agent.is_node():
+        with suppress(sqlite3.Error):
+            workspaces += [SimpleNamespace(id=item['id'], name=f"{item['name']} · {item['node_name']}", uid=item['uid'])
+                           for item in registry.remote_workspaces(repository)]
+    return workspaces
 
 
 def workspace_access_map(user: SessionUser, workspaces: list[Workspace]) -> dict[str, bool]:
@@ -33947,13 +34037,13 @@ def granted_workspace_ids(user: SessionUser, current: Iterable[str], submitted: 
     only those they can open, and the others keep their grants."""
     if user.role == 'super-admin':
         return list(submitted)
-    managed = {workspace.id for workspace in accessible_workspaces(user)}
+    managed = {workspace.id for workspace in accessible_workspaces(user)} | {item['id'] for item in remote_workspaces_of(user)}
     return [*(item for item in current if item not in managed), *(item for item in submitted if item in managed)]
 
 
 def granted_workspace_group_workspaces(user: SessionUser, current: Iterable[str], submitted: Iterable[str]) -> list[str]:
     """The workspaces of a Workspace Group after an administrator's change, as for the workspaces granted one by one."""
-    known = {workspace.id for workspace in workspace_registry.list()}
+    known = {workspace.id for workspace in grantable_workspaces()}
     return granted_workspace_ids(user, current, [item for item in submitted if item in known])
 
 
@@ -34012,7 +34102,7 @@ def user_account_state(row: Any) -> dict[str, Any]:
     """An account as App Events records its changes: its names, role and state, its Modules Profile, Workspace Groups
     and workspaces by name."""
     user_id = int(row['id'])
-    workspace_names = {workspace.id: workspace.name for workspace in workspace_registry.list()}
+    workspace_names = {workspace.id: workspace.name for workspace in grantable_workspaces()}
     return {
         'username': row['username'], 'first_name': row['first_name'] or '', 'last_name': row['last_name'] or '',
         'email': row['email'] or '', 'role': row['role'], 'active': bool(row['active']),
@@ -34303,7 +34393,7 @@ def workspace_group_state(group_id: int) -> dict[str, Any]:
     group = next((item for item in repository.list_workspace_groups() if item['id'] == group_id), None)
     if not group:
         return {}
-    names = {workspace.id: workspace.name for workspace in workspace_registry.list()}
+    names = {workspace.id: workspace.name for workspace in grantable_workspaces()}
     return {'name': group['name'], 'description': group['description'],
             'workspaces': [names.get(item, item) for item in group['workspace_ids']]}
 
@@ -35602,6 +35692,8 @@ install_e2e_analysis_routes(sys.modules[__name__])
 # administration of the tools of every user.
 from src.modules.integration import tool_access, tool_access_routes
 tool_access_routes.install(sys.modules[__name__])
+from src.modules.nodes import routes as node_routes  # noqa: E402 - its routes need the application above
+node_routes.install(sys.modules[__name__])
 
 # The Scoring History keeps the KPI components of every CDR, indexed when the server is idle.
 from src.modules.scoring.scoring_history import install_scoring_history
