@@ -130,7 +130,7 @@ def test_non_qualified_calls_leave_out_the_excluded_operators():
     from src.modules.nq.non_qualified_calls import _filter_sql
 
     where, params = _filter_sql({'_excluded_operators': ['Lebara', 'LEB']}, 'tester', [])
-    assert "(CASE WHEN lower(COALESCE(operator, '')) IN (?, ?) THEN 0 ELSE 1 END) <> 0" in where and params[-2:] == ['lebara', 'leb']
+    assert "(CASE WHEN lower(COALESCE(operator, '')) NOT IN (?, ?) THEN 1 ELSE 0 END) <> 0" in where and params[-2:] == ['lebara', 'leb']
 
 
 def test_at_least_one_operator_label_stays_included(tmp_path):

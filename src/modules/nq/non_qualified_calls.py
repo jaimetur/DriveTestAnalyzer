@@ -6852,6 +6852,8 @@ def _filter_sql(filters: dict[str, Any], username: str, closed_statuses: list[st
     known = {field['key']: field for field in definitions or []}
     clauses: list[str] = []
     params: list[Any] = []
+    # (The conditions that name a few calls: PostgreSQL goes straight to them.)
+    named: set[str] = set()
     left_out = excluded_filters(filters)
     for field in (*FIELD_FILTERS, *DERIVED_FILTERS, *TRACKING_FILTERS):
         values = _strings(filters.get(field))
@@ -6869,9 +6871,7 @@ def _filter_sql(filters: dict[str, Any], username: str, closed_statuses: list[st
         params.extend(values)
     excluded = [str(name).strip().lower() for name in filters.get('_excluded_operators') or [] if str(name).strip()]
     if excluded:
-        # (As a CASE, whose share of the calls PostgreSQL does not guess from the names: with the hundred names of the excluded
-        # operators it took that no call was left, and joined the follow-up of thousands one by one.)
-        clauses.append(f"(CASE WHEN lower(COALESCE(operator, '')) IN ({', '.join('?' for _ in excluded)}) THEN 0 ELSE 1 END) <> 0")
+        clauses.append(f"lower(COALESCE(operator, '')) NOT IN ({', '.join('?' for _ in excluded)})")
         params.extend(excluded)
     if isinstance(filters.get('_scope_sql'), tuple):
         scope_clause, scope_params = filters['_scope_sql']
@@ -6882,6 +6882,7 @@ def _filter_sql(filters: dict[str, Any], username: str, closed_statuses: list[st
     if join_ids:
         matches = ['join_id', *(column_filter_sql(f'cdr:{column}') for column in _strings(filters.get('_call_id_columns')))]
         clauses.append('(' + ' OR '.join(f'lower({expression}) IN (SELECT value FROM json_each(?))' for expression in matches) + ')')
+        named.add(clauses[-1])
         params.extend([json.dumps(join_ids)] * len(matches))
     # The CDRs filter chooses the versions in the base query. A call whose latest CDR has it Completed, or that a
     # newer CDR no longer has (removed by NetCheck, ticket #211), is listed only on request, or while that CDR is not
@@ -6998,6 +6999,7 @@ def _filter_sql(filters: dict[str, Any], username: str, closed_statuses: list[st
         params.extend(clusters)
     if '_call_keys' in filters:
         clauses.append('call_key IN (SELECT value FROM json_each(?))')
+        named.add(clauses[-1])
         params.append(json.dumps(list(filters['_call_keys'])))
     search = str(filters.get('search') or '').strip().casefold()
     if search:
@@ -7008,6 +7010,11 @@ def _filter_sql(filters: dict[str, Any], username: str, closed_statuses: list[st
             f"OR EXISTS (SELECT 1 FROM {NQ_FIELD_VALUES_TABLE} f WHERE f.call_key = calls.call_key AND instr(lower(f.value), ?) > 0))"
         )
         params.extend([search, search, search])
+    # Each condition as a CASE, whose share of the calls PostgreSQL does not guess. It multiplies the shares of the conditions as
+    # if they had nothing to do with each other: with two that go together (the domain and the category of a root cause, or the
+    # names of the excluded operators) it took that one call was left, and read the whole follow-up again for each of the
+    # thousands there were (7 minutes instead of 1 s, ticket #277).
+    clauses = [clause if clause in named else f'(CASE WHEN {clause} THEN 1 ELSE 0 END) <> 0' for clause in clauses]
     return (' WHERE ' + ' AND '.join(clauses)) if clauses else '', params
 
 
@@ -10696,7 +10703,7 @@ def lifecycle_stats(task_repository: Any, filters: dict[str, Any], username: str
                       for name, values in durations.items() if name]
     order = [item['name'] for item in statuses]
     time_in_status.sort(key=lambda item: order.index(item['status']) if item['status'] in order else len(order))
-    stalled.sort(key=lambda item: -item['days'])
+    stalled.sort(key=lambda item: (-item['days'], item['call_key']))
     identified = sum(1 for row in in_queue if row['root_category'] or row['root_cause'])
     # Open: the calls somebody has (assigned or attended) not closed yet, every status between the first one (nobody has
     # them) and the closed ones.

@@ -2165,3 +2165,18 @@ def test_the_row_of_a_call_is_read_with_its_neighbours_and_kept(client, tmp_path
         opened = [nq.kept_source_row(repository, connection, 'voice', 7, row_id) for row_id in (1, 3, 1)]
     # (The second call is read with the first one; nothing else is read.)
     assert opened == [rows[0], rows[2], rows[0]] and reads == [[1, 3]]
+
+
+def test_the_database_never_guesses_how_many_calls_several_filters_leave():
+    """Ticket #277: with two filters that go together PostgreSQL took that one call was left and read the follow-up of all
+    again for each call. Only the conditions that name a few calls are given to it as they are."""
+    import re
+    from src.modules.nq.non_qualified_calls import _filter_sql
+
+    definitions = [{'key': name, 'source': 'dta', 'source_ref': name} for name in ('dta_domain', 'dta_category')]
+    where, params = _filter_sql({'campaign': ['Q4'], 'fields': {'dta_domain': ['RF'], 'dta_category': ['Coverage']}, 'state': ['closed'],
+                                 'search': 'x', 'join_id': ['0xA'], '_call_keys': ['k']}, 'tester', ['Closed'], definitions)
+    plain = re.sub(r'\(CASE WHEN .*? THEN 1 ELSE 0 END\) <> 0', 'guarded', where.removeprefix(' WHERE '))
+    assert [part for part in plain.split(' AND ') if part != 'guarded'] == [
+        '(lower(join_id) IN (SELECT value FROM json_each(?)))', 'call_key IN (SELECT value FROM json_each(?))']
+    assert where.count('?') == len(params)
