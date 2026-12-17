@@ -124,9 +124,9 @@ POLICY_KEY = 'server_alarm_policy_v1'
 LIMITS = [ms // 1000 for ms in request_metrics.BUCKETS_MS if ms % 1000 == 0]
 # The goals the response times can have (s): what the status panel and the last 24 hours show in green. No alarm goes with them.
 GOALS = [ms / 1000 for ms in request_metrics.BUCKETS_MS if ms >= 100]
-GOAL_KEYS = {'p95_goal': ('p95_warning', 0.5), 'interactive_goal': ('interactive_warning', 2.5), 'analytical_goal': ('analytical_warning', 5),
+GOAL_KEYS = {'p95_goal': ('p95_warning', 1), 'interactive_goal': ('interactive_warning', 2), 'analytical_goal': ('analytical_warning', 2),
              'heavy_goal': ('heavy_warning', 30)}
-THRESHOLDS = {'interactive': (10, 25), 'analytical': (15, 30), 'heavy': (120, 300)}
+THRESHOLDS = {'interactive': (10, 20), 'analytical': (10, 20), 'heavy': (120, 300)}
 FIELDS = {
     'p95_min': ('Minimum interactive p95 requests', 20),
     'interactive_min': ('Minimum interactive p99 requests', 100),
@@ -134,14 +134,14 @@ FIELDS = {
     'interactive_slow': ('Minimum slow interactive requests (p95 and p99)', 3),
     'analytical_slow': ('Minimum slow analytical requests', 3),
     'heavy_slow': ('Minimum slow heavy requests', 2),
-    'persistence': ('Latency checks to raise', 5),
+    'persistence': ('Latency checks to raise', 3),
     'other': ('Other checks to raise', 3),
     'recovery': ('Checks to clear', 3),
     'reminder': ('Reminder interval (minutes)', 120),
     'grouping': ('Group recurrences within (minutes)', 15),
 }
 P95_WARNINGS = [0.75, *LIMITS]
-DEFAULTS = dict(p95_warning=2, p95=5, **{key: value for key, (_, value) in GOAL_KEYS.items()}, **{key: value for key, (_, value) in FIELDS.items()})
+DEFAULTS = dict(p95_warning=5, p95=10, **{key: value for key, (_, value) in GOAL_KEYS.items()}, **{key: value for key, (_, value) in FIELDS.items()})
 for group, pair in THRESHOLDS.items():
     DEFAULTS.update({group + '_warning': pair[0], group + '_critical': pair[1]})
 

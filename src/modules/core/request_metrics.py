@@ -21,7 +21,7 @@ LOGGER = logging.getLogger(__name__)
 BUCKETS_MS = (10, 25, 50, 100, 250, 500, 750, 1000, 2000, 2500, 3000, 4000, 5000, 6000, 8000, 10000, 15000, 20000,
               25000, 30000, 45000, 60000, 90000, 120000, 180000, 240000, 300000, 450000, 600000, 900000)
 # The goals of p95 and p99 unless Super Admin → Alarms sets others (bounds of BUCKETS_MS).
-GOALS_MS = (500, 2500)
+GOALS_MS = (1000, 2000)
 KEEP_MINUTES = 120
 FLUSH_SECONDS = 5.0
 # (requests6: older counts had the automatic requests among the others.)

@@ -377,9 +377,9 @@ The **Alarms** panel, for super-admins only, below **Database Management**, watc
 
 | Alarm | Raised when | Severity |
 | --- | --- | --- |
-| Interactive p95 | at least 2 / 5 s with at least 20 interactive requests and 3 above the respective limit | Warning / Critical |
-| Interactive p99 | over 10 / 25 s with at least 100 interactive requests and 3 above the respective limit | Warning / Critical |
-| Analytical p99 | over 15 / 30 s with at least 20 analytical requests and 3 above the respective limit | Warning / Critical |
+| Interactive p95 | at least 5 / 10 s with at least 20 interactive requests and 3 above the respective limit | Warning / Critical |
+| Interactive p99 | over 10 / 20 s with at least 100 interactive requests and 3 above the respective limit | Warning / Critical |
+| Analytical p99 | over 10 / 20 s with at least 20 analytical requests and 3 above the respective limit | Warning / Critical |
 | Heavy processing | at least 2 requests over 120 / 300 s | Warning / Critical |
 | Server errors | over 2% of the requests of the last 5 minutes ended in a server error (the answers of a server that is starting, after an update, do not count) | Critical |
 | A job a user waits for is waiting | a calculation a user asked for on screen has not started after 2 s | Warning |
@@ -394,12 +394,12 @@ The **Alarms** panel, for super-admins only, below **Database Management**, watc
   - **A page that reads itself again:** Non-Qualified Calls does every minute.
   - **Anything a page asks** when nobody has touched it for 2 minutes.
 - **Alarm settings**, in four blocks:
-  - **Response times:** the **Goal**, **Warning** and **Critical** limit of each type of request, in seconds, with its time of the last 5 minutes beside it. The goal raises no alarm: it is what the status panel and **Last 24 Hours** show in green (0.5 s for p95 and 2.5 s for p99 of what users click, by default). Each limit must be lower than the next.
+  - **Response times:** the **Goal**, **Warning** and **Critical** limit of each type of request, in seconds, with its time of the last 5 minutes beside it. The goal raises no alarm: it is what the status panel and **Last 24 Hours** show in green (1 s for p95 and 2 s for p99 of what users click, by default). Each limit must be lower than the next.
     - **What users click** (*Interactive*, p95 and p99): pages, filters, opening a call.
     - **Calculations** (*Analytical*, p99): Scoring, Network Insights, maps, and what a change of the filters of E2E Analysis works out (opening the module, a chart or a test are clicks).
     - **Heavy work** (*Heavy*): reports, exports, charts of a PPT. Its alarm counts the requests slower than each limit.
     - **Only with … requests:** how many requests, and how many of them slow, an alarm needs in 5 minutes.
-  - **When an alarm starts and ends:** the minutes in a row over the limit that raise it and those under it that clear it. Too few requests to judge break the streak and count towards clearing.
+  - **When an alarm starts and ends:** the minutes in a row over the limit that raise it and those under it that clear it (3 and 3 by default). Too few requests to judge break the streak and count towards clearing.
   - **Emails to the super-admins:** the alarms that send one, the reminder, the wait of the email of the end and the daily summary.
   - **Type of each request** (optional): the tool gives each request its type. **Change The Type Of A Request** lists those of the last two hours by their name, the slowest first, to choose another: an export that counts as a click, for example. **×** gives it back its own type. **Write them by hand** holds the same list as text, one per line (`heavy /api/ppt-designer/chart/*`), for addresses with `*`; the first line that matches wins.
 - **Save Alarm Settings** applies changes at the next check and records them in App Events. Durations use the available histogram boundaries. The policy belongs to this server because workloads and notification rules differ between deployments. It is not a workspace template and does not travel with workspace exports, transfers or restores.
