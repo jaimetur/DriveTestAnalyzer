@@ -141,7 +141,7 @@ FIELDS = {
     'grouping': ('Group recurrences within (minutes)', 15),
 }
 P95_WARNINGS = [0.75, *LIMITS]
-DEFAULTS = dict(p95_warning=10, p95=20, **{key: value for key, (_, value) in GOAL_KEYS.items()}, **{key: value for key, (_, value) in FIELDS.items()})
+DEFAULTS = dict(p95_warning=10, p95=30, **{key: value for key, (_, value) in GOAL_KEYS.items()}, **{key: value for key, (_, value) in FIELDS.items()})
 for group, pair in THRESHOLDS.items():
     DEFAULTS.update({group + '_warning': pair[0], group + '_critical': pair[1]})
 

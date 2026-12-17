@@ -377,7 +377,7 @@ The **Alarms** panel, for super-admins only, below **Database Management**, watc
 
 | Alarm | Raised when | Severity |
 | --- | --- | --- |
-| Interactive p95 | at least 10 / 20 s with at least 10 interactive requests and 3 above the respective limit | Warning / Critical |
+| Interactive p95 | at least 10 / 30 s with at least 10 interactive requests and 3 above the respective limit | Warning / Critical |
 | Interactive p99 | over 20 / 60 s with at least 20 interactive requests and 3 above the respective limit | Warning / Critical |
 | Analytical p99 | over 20 / 60 s with at least 20 analytical requests and 3 above the respective limit | Warning / Critical |
 | Heavy processing | at least 2 requests over 60 / 300 s | Warning / Critical |
