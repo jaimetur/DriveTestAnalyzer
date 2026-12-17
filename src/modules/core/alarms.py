@@ -125,11 +125,11 @@ LIMITS = [ms // 1000 for ms in request_metrics.BUCKETS_MS if ms % 1000 == 0]
 # The goals the response times can have (s): what the status panel and the last 24 hours show in green. No alarm goes with them.
 GOALS = [ms / 1000 for ms in request_metrics.BUCKETS_MS if ms >= 100]
 GOAL_KEYS = {'p95_goal': ('p95_warning', 1), 'interactive_goal': ('interactive_warning', 2), 'analytical_goal': ('analytical_warning', 2),
-             'heavy_goal': ('heavy_warning', 30)}
-THRESHOLDS = {'interactive': (10, 20), 'analytical': (10, 20), 'heavy': (120, 300)}
+             'heavy_goal': ('heavy_warning', 6)}
+THRESHOLDS = {'interactive': (20, 60), 'analytical': (20, 60), 'heavy': (60, 300)}
 FIELDS = {
-    'p95_min': ('Minimum interactive p95 requests', 20),
-    'interactive_min': ('Minimum interactive p99 requests', 100),
+    'p95_min': ('Minimum interactive p95 requests', 10),
+    'interactive_min': ('Minimum interactive p99 requests', 20),
     'analytical_min': ('Minimum analytical p99 requests', 20),
     'interactive_slow': ('Minimum slow interactive requests (p95 and p99)', 3),
     'analytical_slow': ('Minimum slow analytical requests', 3),
@@ -141,7 +141,7 @@ FIELDS = {
     'grouping': ('Group recurrences within (minutes)', 15),
 }
 P95_WARNINGS = [0.75, *LIMITS]
-DEFAULTS = dict(p95_warning=5, p95=10, **{key: value for key, (_, value) in GOAL_KEYS.items()}, **{key: value for key, (_, value) in FIELDS.items()})
+DEFAULTS = dict(p95_warning=10, p95=20, **{key: value for key, (_, value) in GOAL_KEYS.items()}, **{key: value for key, (_, value) in FIELDS.items()})
 for group, pair in THRESHOLDS.items():
     DEFAULTS.update({group + '_warning': pair[0], group + '_critical': pair[1]})
 

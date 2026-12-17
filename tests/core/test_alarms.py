@@ -14,7 +14,7 @@ def login(client, username='super', password='super123'):
     assert response.status_code == 303
 
 
-def busy(p95_ms=11000, p99_ms=26000, count=200, errors=0):
+def busy(p95_ms=21000, p99_ms=61000, count=200, errors=0):
     histogram = [0] * (len(core.request_metrics.BUCKETS_MS) + 1)
     histogram[core.request_metrics._bucket(p99_ms)] = count
     group = dict(count=count, p95_ms=p95_ms, p99_ms=p99_ms, histogram=histogram)
@@ -53,7 +53,7 @@ def test_an_alarm_is_raised_and_cleared_only_after_minutes_in_a_row():
 
 def test_the_figures_are_judged_against_the_goals_of_the_architecture():
     rules = alarms.RULES_BY_KEY
-    assert rules['response_p95'].value(busy()) == 11 and rules['response_p99'].value(busy()) == 26
+    assert rules['response_p95'].value(busy()) == 21 and rules['response_p99'].value(busy()) == 61
     # A few requests of a quiet server are no alarm.
     assert rules['response_p95'].value(busy(count=5)) is None
     assert rules['server_errors'].value(busy(errors=10)) == 5.0
@@ -63,7 +63,7 @@ def test_the_figures_are_judged_against_the_goals_of_the_architecture():
     assert rules['postgresql'].value(down) == 1.0
     assert alarms.value_text(rules['postgresql'], 1.0) == 'down' and alarms.threshold_text(rules['postgresql']) == 'not answering'
     assert alarms.value_text(rules['background_wait'], 1200) == '20.0 min'
-    assert alarms.threshold_text(rules['response_p95']) == 'at least 10.0 s'
+    assert alarms.threshold_text(rules['response_p95']) == 'at least 20.0 s'
 
 
 def test_the_check_keeps_the_state_and_a_sample_and_tells_what_changed(client):
@@ -154,7 +154,7 @@ def test_super_admins_read_every_minute_for_the_load_tests(client):
     login(client)
     figures = client.get('/api/super-admin/alarms', params={'hours': 2}).json()
     assert len(figures['alarms']) == len(alarms.RULES) and len(figures['samples']) == 1
-    assert figures['samples'][0]['requests']['p95_ms'] == 11000
+    assert figures['samples'][0]['requests']['p95_ms'] == 21000
     core.repository.create_user('alarmadmin', 'admin1234', 'admin', first_name='Alarm', last_name='Admin')
     login(client, 'alarmadmin', 'admin1234')
     assert client.get('/api/super-admin/alarms').status_code in (401, 403)
@@ -167,13 +167,13 @@ def test_a_raised_alarm_back_under_its_limit_says_it_is_going_back_to_normal(cli
         alarms.check(core.repository, busy())
     alarms.check(core.repository, quiet())
     row = next(row for row in alarms.raised(core.repository) if row['key'] == 'response_p95')
-    assert row['clearing'] and row['status'] == '0.12 s now, under the limit of 10.0 s: back to normal within 2 min'
+    assert row['clearing'] and row['status'] == '0.12 s now, under the limit of 20.0 s: back to normal within 2 min'
     over = next(row for row in alarms.overview(core.repository) if row['key'] == 'server_errors')
     assert not over['clearing']
     for _ in range(5):
         alarms.check(core.repository, busy())
     row = next(row for row in alarms.raised(core.repository) if row['key'] == 'response_p95')
-    assert not row['clearing'] and row['status'] == '11.0 s now, at or above the limit of 10.0 s'
+    assert not row['clearing'] and row['status'] == '21.0 s now, at or above the limit of 20.0 s'
     clear_alarms()
 
 
@@ -181,7 +181,7 @@ def test_designer_and_route_exceptions(client, monkeypatch):
     metrics = core.request_metrics
     monkeypatch.setattr(core.shared_cache, 'available', lambda: False)
     metrics.reset()
-    for seconds in (137.7, 112.8, 62.6, 44.4, 23.1, 21.2):
+    for seconds in (137.7, 52.8, 46.6, 44.4, 23.1, 21.2):
         metrics.record('GET', '/api/ppt-designer/chart/{token}/{index}', 200, seconds)
     metrics.record('GET', '/api/scoring/results', 200, 21)
     metrics.record('GET', '/api/scoring/results/status', 200, .12)
@@ -203,7 +203,7 @@ def test_policy_access_validation_and_email_selection(client):
     data = {**alarms.DEFAULTS, 'daily': 'on', 'email_disk': 'on', 'overrides': 'heavy /api/custom/*'}
     url = '/super-admin/alarms'
     try:
-        assert client.post(url, data={**data, 'p95_warning': 10}).status_code == 422
+        assert client.post(url, data={**data, 'p95_warning': 20}).status_code == 422
         assert client.post(url, data={**data, 'heavy_warning': 300}).status_code == 422
         assert client.post(url, data=data, follow_redirects=False).status_code == 303
         cfg = alarms.policy(core.repository)
@@ -217,23 +217,23 @@ def test_policy_access_validation_and_email_selection(client):
 
 def test_p99_needs_volume_and_slow_requests(client):
     clear_alarms()
-    for count, slow in ((99, 6), (100, 2), (100, 3)):
+    for count, slow in ((19, 6), (20, 2), (20, 3)):
         figures = busy(p95_ms=100, count=count)
         histogram = figures['requests']['groups']['interactive']['histogram']
-        histogram[core.request_metrics._bucket(26000)] = slow
+        histogram[core.request_metrics._bucket(61000)] = slow
         histogram[0] = count - slow
         for _ in range(3):
             events = alarms.check(core.repository, figures)
-        assert any(e['send'] for e in events) == (count == 100 and slow >= 3)
+        assert any(e['send'] for e in events) == (count == 20 and slow >= 3)
     clear_alarms()
 
 
 def test_p95_needs_three_slow_requests_too(client):
     clear_alarms()
     for slow in (2, 3):
-        figures = busy(p95_ms=11000, p99_ms=300, count=20)
+        figures = busy(p95_ms=21000, p99_ms=300, count=20)
         histogram = figures['requests']['groups']['interactive']['histogram']
-        histogram[core.request_metrics._bucket(300)], histogram[core.request_metrics._bucket(11000)] = 20 - slow, slow
+        histogram[core.request_metrics._bucket(300)], histogram[core.request_metrics._bucket(21000)] = 20 - slow, slow
         for _ in range(3):
             events = alarms.check(core.repository, figures)
         assert ('response_p95' in {e['key'] for e in events if e['send']}) == (slow == 3)
@@ -266,7 +266,7 @@ def test_reminder_interval_and_daily_summary(client, monkeypatch):
 
 
 def test_p95_colours_and_warning_boundary(client):
-    assert [alarms.p95_level(ms, alarms.DEFAULTS) for ms in (999, 1000, 5000, 9999, 10000)] == [
+    assert [alarms.p95_level(ms, alarms.DEFAULTS) for ms in (999, 1000, 10000, 19999, 20000)] == [
         'goal', 'above-goal', 'warning', 'warning', 'critical']
     assert alarms.p95_level(2500, dict(p95_warning=3, p95=4)) == 'above-goal'
     assert alarms.default_warning(1) == 0.75
@@ -274,17 +274,17 @@ def test_p95_colours_and_warning_boundary(client):
     clear_alarms()
     try:
         for _ in range(3):
-            events = alarms.check(core.repository, busy(p95_ms=5000, p99_ms=5500))
+            events = alarms.check(core.repository, busy(p95_ms=10000, p99_ms=10500))
         assert [(event['key'], event['send']) for event in events] == [('response_p95_warning', True)]
     finally:
         clear_alarms()
 
 
 def test_the_goals_of_the_status_panel_use_the_limits_of_the_alarms():
-    stats = {'p95_ms': 1720, 'p99_ms': 10000, 'within': {'1000': 92.1, '2000': 97.8}}
+    stats = {'p95_ms': 1720, 'p99_ms': 20000, 'within': {'1000': 92.1, '2000': 97.8}}
     first, second = alarms.goals(stats, alarms.DEFAULTS)
-    assert (first['level'], first['warning_ms'], first['critical_ms'], first['within_percent']) == ('above-goal', 5000, 10000, 92.1)
-    assert (second['level'], second['warning_ms'], second['critical_ms'], second['within_percent']) == ('warning', 10000, 20000, 97.8) and second['goal_ms'] == 2000
+    assert (first['level'], first['warning_ms'], first['critical_ms'], first['within_percent']) == ('above-goal', 10000, 20000, 92.1)
+    assert (second['level'], second['warning_ms'], second['critical_ms'], second['within_percent']) == ('warning', 20000, 60000, 97.8) and second['goal_ms'] == 2000
     assert alarms.goals(stats, {**alarms.DEFAULTS, 'p95_warning': 2, 'p95': 3})[0]['level'] == 'above-goal'
     assert alarms.goals(stats, {**alarms.DEFAULTS, 'interactive_warning': 3, 'interactive_critical': 4})[1]['level'] == 'critical'
     counts = [0.0] * (len(request_metrics.BUCKETS_MS) + 3)
@@ -315,7 +315,7 @@ def test_the_figures_of_an_hour_take_the_level_of_the_alarms():
     config = alarms.DEFAULTS
     hour = {'requests': 1000, 'errors': 0, 'p95': 300, 'p99': 1200, 'cpu': 8, 'memory': 11, 'disk': 35, 'wait': 0, 'users': 3}
     assert set(alarms.hour_levels(hour, config).values()) == {'goal'}
-    busy = {**hour, 'errors': 14, 'p95': 1760, 'p99': 11000, 'cpu': 93, 'memory': 80, 'disk': 86, 'wait': 4}
+    busy = {**hour, 'errors': 14, 'p95': 1760, 'p99': 21000, 'cpu': 93, 'memory': 80, 'disk': 86, 'wait': 4}
     assert alarms.hour_levels(busy, config) == {'errors': 'above-goal', 'p95': 'above-goal', 'p99': 'warning', 'cpu': 'warning',
                                                 'memory': 'above-goal', 'disk': 'critical', 'wait': 'warning'}
     assert alarms.hour_levels({**hour, 'errors': 30, 'p95': 11000}, config)['errors'] == 'critical'
@@ -327,13 +327,13 @@ def test_the_goals_are_set_with_the_limits_and_colour_the_response_times(client)
     login(client)
     url, data = '/super-admin/alarms', {**alarms.DEFAULTS}
     try:
-        assert client.post(url, data={**data, 'p95_goal': 5}).status_code == 422  # Not under its warning.
+        assert client.post(url, data={**data, 'p95_goal': 10}).status_code == 422  # Not under its warning.
         assert client.post(url, data={**data, 'p95_goal': 0.3}).status_code == 422  # Not one of the times measured.
         assert client.post(url, data={**data, 'p95_goal': 1.0, 'interactive_goal': 5.0}, follow_redirects=False).status_code == 303
         config = alarms.policy(core.repository)
         assert alarms.goals_ms(config) == (1000, 5000) and alarms.p95_level(900, config) == 'goal'
         assert alarms.goals({'p95_ms': 900, 'p99_ms': 4000, 'within': {'1000': 96.0, '5000': 99.5}}, config)[0] == {
-            'percent': 95, 'value_ms': 900, 'goal_ms': 1000, 'warning_ms': 5000, 'critical_ms': 10000, 'level': 'goal', 'within_percent': 96.0}
+            'percent': 95, 'value_ms': 900, 'goal_ms': 1000, 'warning_ms': 10000, 'critical_ms': 20000, 'level': 'goal', 'within_percent': 96.0}
         assert client.get('/api/server-status?requests=1').status_code == 200
         # Limits saved before the goals could be set, under the usual goal.
         core.repository.set_application_state(alarms.POLICY_KEY, '{"interactive_warning": 2, "interactive_critical": 4}')
