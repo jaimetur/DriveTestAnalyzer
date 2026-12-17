@@ -120,46 +120,66 @@ SERVICE_RULES = (
          'Redis is full and removes the oldest values to keep new ones: the cache is too small for what is kept.'),
 )
 
-POLICY_KEY = 'server_alarm_policy_v1'
-LIMITS = [ms // 1000 for ms in request_metrics.BUCKETS_MS if ms % 1000 == 0]
-# The goals the response times can have (s): what the status panel and the last 24 hours show in green. No alarm goes with them.
-GOALS = [ms / 1000 for ms in request_metrics.BUCKETS_MS if ms >= 100]
-GOAL_KEYS = {'p95_goal': ('p95_warning', 1), 'interactive_goal': ('interactive_warning', 2), 'analytical_goal': ('analytical_warning', 2),
-             'heavy_goal': ('heavy_warning', 6)}
-THRESHOLDS = {'interactive': (20, 60), 'analytical': (20, 60), 'heavy': (60, 300)}
+POLICY_KEY = 'server_alarm_policy_v2'
+# The settings saved when only some of the types had p95 and p99 (read once more, never written: see _from_first_policy).
+FIRST_POLICY_KEY = 'server_alarm_policy_v1'
+# The types of request, each judged by its p95 and its p99.
+GROUPS = {'interactive': 'What users click', 'analytical': 'Calculations', 'heavy': 'Heavy work'}
+METRICS = ('p95', 'p99')
+# Of each type and percentile: the goal, the warning (3 times the goal) and the critical limit (6 times), in seconds; the requests
+# needed in WINDOW_MINUTES to judge it, and how many of them over the limit.
+PARTS = ('goal', 'warning', 'critical', 'min', 'slow')
+TIMES = {('interactive', 'p95'): (1, 3, 6, 20, 3), ('interactive', 'p99'): (5, 15, 30, 50, 3),
+         ('analytical', 'p95'): (5, 15, 30, 5, 2), ('analytical', 'p99'): (10, 30, 60, 5, 2),
+         ('heavy', 'p95'): (10, 30, 60, 2, 2), ('heavy', 'p99'): (20, 60, 120, 2, 2)}
+# The limits offered in the settings; any other from MIN_LIMIT to MAX_LIMIT can be written.
+LIMITS = [0.25, 0.5, 0.75, 1, 2, 3, 5, 6, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300]
+MIN_LIMIT, MAX_LIMIT = 0.1, 900
 FIELDS = {
-    'p95_min': ('Minimum interactive p95 requests', 10),
-    'interactive_min': ('Minimum interactive p99 requests', 20),
-    'analytical_min': ('Minimum analytical p99 requests', 20),
-    'interactive_slow': ('Minimum slow interactive requests (p95 and p99)', 3),
-    'analytical_slow': ('Minimum slow analytical requests', 3),
-    'heavy_slow': ('Minimum slow heavy requests', 2),
-    'persistence': ('Latency checks to raise', 3),
+    # (Each check looks at the last WINDOW_MINUTES: a single burst is in as many checks in a row, and raises nothing.)
+    'persistence': ('Latency checks to raise', WINDOW_MINUTES + 1),
     'other': ('Other checks to raise', 3),
     'recovery': ('Checks to clear', 3),
     'reminder': ('Reminder interval (minutes)', 120),
     'grouping': ('Group recurrences within (minutes)', 15),
 }
-P95_WARNINGS = [0.75, *LIMITS]
-DEFAULTS = dict(p95_warning=10, p95=30, **{key: value for key, (_, value) in GOAL_KEYS.items()}, **{key: value for key, (_, value) in FIELDS.items()})
-for group, pair in THRESHOLDS.items():
-    DEFAULTS.update({group + '_warning': pair[0], group + '_critical': pair[1]})
+DEFAULTS = {**{f'{group}_{metric}_{part}': value for (group, metric), values in TIMES.items() for part, value in zip(PARTS, values)},
+            **{key: value for key, (_, value) in FIELDS.items()}}
+
+
+def _from_first_policy(saved):
+    """The settings saved with the names of before, with those of now."""
+    names = {'p95_goal': 'interactive_p95_goal', 'p95_warning': 'interactive_p95_warning', 'p95': 'interactive_p95_critical',
+             'p95_min': 'interactive_p95_min', 'interactive_min': 'interactive_p99_min', 'analytical_min': 'analytical_p99_min',
+             **{f'{group}_{part}': f'{group}_p99_{part}' for group in GROUPS for part in ('goal', 'warning', 'critical', 'slow')}}
+    found = {names.get(key, key): value for key, value in saved.items()}
+    if 'interactive_slow' in saved:
+        found['interactive_p95_slow'] = saved['interactive_slow']
+    return found
 
 
 def policy(repository):
-    saved = json.loads(repository.get_application_state(POLICY_KEY) or '{}')
-    found = {**DEFAULTS, 'daily': False, 'muted': [], 'overrides': '',
-             'p95_warning': default_warning(saved.get('p95', DEFAULTS['p95'])), **saved}
-    for key, (warning, _) in GOAL_KEYS.items():
-        # (Limits saved before the goals could be set may be under the usual goal.)
-        if found[key] >= found[warning]:
-            found[key] = max(value for value in GOALS if value < found[warning])
+    stored = repository.get_application_state(POLICY_KEY)
+    saved = json.loads(stored) if stored else _from_first_policy(json.loads(repository.get_application_state(FIRST_POLICY_KEY) or '{}'))
+    found = {**DEFAULTS, 'daily': False, 'muted': [], 'overrides': '', **saved}
+    for group, metric in TIMES:
+        name = f'{group}_{metric}_'
+        # (Settings saved before all of them existed may cross the usual ones.)
+        if found[name + 'warning'] >= found[name + 'critical']:
+            found[name + 'warning'] = _number(found[name + 'critical'] / 2)
+        if found[name + 'goal'] >= found[name + 'warning']:
+            found[name + 'goal'] = _number(found[name + 'warning'] / 3)
     return found
+
+
+def _number(value):
+    value = round(float(value), 2)
+    return int(value) if value == int(value) else value
 
 
 def goals_ms(config):
     """The goals of p95 and p99 of the interactive requests, in milliseconds."""
-    return round(config['p95_goal'] * 1000), round(config['interactive_goal'] * 1000)
+    return round(config['interactive_p95_goal'] * 1000), round(config['interactive_p99_goal'] * 1000)
 
 
 def exceptions(config):
@@ -168,22 +188,16 @@ def exceptions(config):
 
 
 def times_now(repository, config):
-    """The response times of the last sample for each row of the settings, with its level: {row: {text, level}}."""
+    """The response times of the last sample for each type and percentile, with its level: {interactive_p95: {text, level}}."""
     latest = samples(repository, hours=1)[-1:]
     groups = (latest[0].get('groups') or {}) if latest else {}
     found = {}
-    for row, group, metric, critical in (('p95', 'interactive', 'p95_ms', 'p95'), ('interactive', 'interactive', 'p99_ms', 'interactive_critical'),
-                                         ('analytical', 'analytical', 'p99_ms', 'analytical_critical'), ('heavy', 'heavy', 'p99_ms', 'heavy_critical')):
-        value = (groups.get(group) or {}).get(metric)
+    for group, metric in TIMES:
+        value = (groups.get(group) or {}).get(metric + '_ms')
         if value is not None:
-            found[row] = {'text': f'{value:.0f} ms' if value < 1000 else f'{value / 1000:.1f} s',
-                          'level': level(value, config[row + '_goal'] * 1000, config[row + '_warning'], config[critical])}
+            found[f'{group}_{metric}'] = {'text': f'{value:.0f} ms' if value < 1000 else f'{value / 1000:.1f} s',
+                                          'level': time_level(value, config, group, metric)}
     return found
-
-
-def default_warning(critical):
-    # Older settings allowed a critical limit as low as one second.
-    return min(DEFAULTS['p95_warning'], max(n for n in P95_WARNINGS if n < critical))
 
 
 def level(milliseconds, goal, warning, critical):
@@ -195,8 +209,9 @@ def level(milliseconds, goal, warning, critical):
     return 'goal' if milliseconds < goal else 'above-goal'
 
 
-def p95_level(milliseconds, config):
-    return level(milliseconds, config.get('p95_goal', DEFAULTS['p95_goal']) * 1000, config['p95_warning'], config['p95'])
+def time_level(milliseconds, config, group='interactive', metric='p95'):
+    name = f'{group}_{metric}_'
+    return level(milliseconds, config[name + 'goal'] * 1000, config[name + 'warning'], config[name + 'critical'])
 
 
 def hour_levels(hour, config):
@@ -210,8 +225,8 @@ def hour_levels(hour, config):
     errors = 100 * hour['errors'] / hour['requests'] if hour['requests'] else None
     return {
         'errors': '' if errors is None else 'critical' if errors > limits['server_errors'] else 'above-goal' if errors else 'goal',
-        'p95': '' if hour['p95'] is None else p95_level(hour['p95'], config),
-        'p99': '' if hour['p99'] is None else level(hour['p99'], goals_ms(config)[1], config['interactive_warning'], config['interactive_critical']),
+        'p95': '' if hour['p95'] is None else time_level(hour['p95'], config),
+        'p99': '' if hour['p99'] is None else time_level(hour['p99'], config, metric='p99'),
         # (The CPU has no alarm: from 90% the server has no room left.)
         'cpu': '' if hour['cpu'] is None else 'warning' if hour['cpu'] >= 90 else 'above-goal' if hour['cpu'] >= 70 else 'goal',
         'memory': against(hour['memory'], limits['memory'], limits['memory'] - 15),
@@ -224,8 +239,8 @@ def goals(stats, config):
     """The goals of the response times as the status panel shows them: the time of each percentile and the share of the
     requests within its goal, coloured by the limits of the interactive alarms."""
     found = []
-    for percent, goal, warning, critical in ((95, goals_ms(config)[0], config['p95_warning'], config['p95']),
-                                             (99, goals_ms(config)[1], config['interactive_warning'], config['interactive_critical'])):
+    for percent, goal in zip((95, 99), goals_ms(config)):
+        warning, critical = (config[f'interactive_p{percent}_{part}'] for part in ('warning', 'critical'))
         value = stats.get(f'p{percent}_ms')
         if value is not None:
             found.append({'percent': percent, 'value_ms': value, 'goal_ms': goal, 'warning_ms': warning * 1000,
@@ -236,79 +251,66 @@ def goals(stats, config):
 
 def parse_policy(data):
     result = {}
-    for key in DEFAULTS:
-        if key in GOAL_KEYS:
-            result[key] = float(data.get(key, DEFAULTS[key]))
-            if result[key] not in GOALS:
-                raise ValueError('Select a supported goal.')
-            continue
-        if key == 'p95_warning':
-            value = float(data[key]) if key in data else default_warning(int(data['p95']))
-            if value not in P95_WARNINGS:
-                raise ValueError('Select a supported p95 warning duration.')
-            result[key] = value
-            continue
+    for (group, metric) in TIMES:
+        name, label = f'{group}_{metric}_', f'{GROUPS[group]} ({metric})'
+        for part in PARTS:
+            try:
+                value = float(str(data.get(name + part, '')).strip().replace(',', '.'))
+            except ValueError:
+                raise ValueError(f'{label}: write a number in every field.') from None
+            if part in ('min', 'slow'):
+                if not 1 <= value <= 100000 or value != int(value):
+                    raise ValueError(f'{label}: the requests are a whole number, 1 or more.')
+            elif not MIN_LIMIT <= value <= MAX_LIMIT:
+                raise ValueError(f'{label}: a time goes from {MIN_LIMIT} to {MAX_LIMIT} s.')
+            result[name + part] = _number(value)
+        if not result[name + 'goal'] < result[name + 'warning'] < result[name + 'critical']:
+            raise ValueError(f'{label}: the goal must be lower than the warning, and the warning lower than the critical limit.')
+        if result[name + 'slow'] > result[name + 'min']:
+            raise ValueError(f'{label}: the requests over the limit cannot be more than the requests needed.')
+    for key, (label, _) in FIELDS.items():
         value = int(data.get(key, ''))
-        if key not in FIELDS:
-            if value not in LIMITS:
-                raise ValueError('Select a supported duration.')
-        elif not 1 <= value <= (100000 if key.endswith(('_min', '_slow')) else 1440):
-            raise ValueError(f'{FIELDS[key][0]} is outside the allowed range.')
+        if not 1 <= value <= 1440:
+            raise ValueError(f'{label} is outside the allowed range.')
         result[key] = value
-    if result['p95_warning'] >= result['p95']:
-        raise ValueError('Warning must be lower than critical for interactive p95.')
-    for name in THRESHOLDS:
-        if result[name + '_warning'] >= result[name + '_critical']:
-            raise ValueError('Warning must be lower than critical for ' + name + '.')
-    for key, (warning, _) in GOAL_KEYS.items():
-        if result[key] >= result[warning]:
-            raise ValueError(f"The goal must be lower than the warning for {key.removesuffix('_goal')}.")
     overrides = str(data.get('overrides', '')).strip()
     if len(overrides) > 4000:
         raise ValueError('There are too many exceptions: at most 4000 characters.')
     for line in overrides.splitlines():
         if line.strip():
             parts = line.split(maxsplit=1)
-            if len(parts) != 2 or parts[0] not in THRESHOLDS or not parts[1].startswith(('/', 'GET /', 'POST /', 'PUT /', 'DELETE /', 'PATCH /')):
+            if len(parts) != 2 or parts[0] not in GROUPS or not parts[1].startswith(('/', 'GET /', 'POST /', 'PUT /', 'DELETE /', 'PATCH /')):
                 raise ValueError('Each exception needs a type (interactive, analytical or heavy) and the address of a request.')
     return dict(result, overrides=overrides, daily=bool(data.get('daily')),
                 muted=[r.key for r in RULES if not data.get('email_' + r.key)])
 
 
-def latency_rule(config, group, severity, metric='p99'):
-    limit = config['p95' if severity == 'critical' else 'p95_warning'] if metric == 'p95' else config[group + '_' + severity]
-    heavy = group == 'heavy'
-    minimum = config['p95_min' if metric == 'p95' else group + '_min'] if not heavy else 0
-    slow = config[group + '_slow']
-    key = 'response_' + metric if group == 'interactive' else group + '_' + metric
-    if severity == 'warning':
-        key += '_warning'
-    label = 'Heavy processing' if heavy else f'Response times ({metric}) · {group.title()}'
-    description = f'Last 5 minutes. At least {minimum} requests'
-    if not heavy:
-        description += f', including {slow} above the limit'
-    if heavy:
-        description = f'Last 5 minutes. Requests taking over {limit} s'
+def latency_rule(config, group, metric, severity):
+    name = f'{group}_{metric}_'
+    limit, minimum, slow = config[name + severity], config[name + 'min'], config[name + 'slow']
+    key = ('response_' + metric if group == 'interactive' else group + '_' + metric) + ('_warning' if severity == 'warning' else '')
 
     def measure(figures):
         stats = figures.get('requests', {}).get('groups', {}).get(group)
-        if not stats:
-            return None
-        if heavy:
-            return request_metrics.above(stats, limit)
-        if stats['count'] < minimum:
+        if not stats or stats['count'] < minimum:
             return None
         return stats[metric + '_ms'] / 1000
 
-    return Rule(key, label + ' · ' + severity.title(), slow - 1 if heavy else limit,
-                'requests' if heavy else 's', severity, measure, description + '.',
-                group, 0 if heavy else slow)
+    return Rule(key, f'Response times ({metric}) · {group.title()} · {severity.title()}', limit, 's', severity, measure,
+                f'{GROUPS[group]}, last {WINDOW_MINUTES} minutes. At least {minimum} requests, {slow} of them over the limit.', group, slow)
 
 
 def rules(config):
-    return (*(latency_rule(config, 'interactive', level, 'p95') for level in ('critical', 'warning')),
-            *(latency_rule(config, group, level) for group in THRESHOLDS for level in ('critical', 'warning')),
+    return (*(latency_rule(config, group, metric, severity) for group, metric in TIMES for severity in ('critical', 'warning')),
             *SERVICE_RULES)
+
+
+def email_panels():
+    """The alarms that can send an email, by severity: the response times, in the same order in both, and those of the server."""
+    return [{'severity': severity,
+             'times': [{'key': latency_rule(DEFAULTS, group, metric, severity).key, 'label': f'{GROUPS[group]} · {metric}'} for group, metric in TIMES],
+             'server': [{'key': rule.key, 'label': rule.label} for rule in SERVICE_RULES if rule.severity == severity]}
+            for severity in ('warning', 'critical')]
 
 
 RULES = rules(DEFAULTS)
@@ -334,9 +336,7 @@ def value_text(rule: Rule, value: float | None) -> str:
 
 
 def threshold_text(rule: Rule) -> str:
-    if rule.unit == 'requests':
-        return f'at least {rule.threshold + 1} requests'
-    if rule.key.startswith('response_p95'):
+    if rule.group:
         return f'at least {value_text(rule, rule.threshold)}'
     return 'not answering' if rule.unit == '' else f'over {value_text(rule, rule.threshold)}'
 
@@ -349,7 +349,7 @@ def status_text(rule: Rule, value: float | None, raised: bool, under_count: int,
     if rule.unit == '':
         return 'not answering' if value >= rule.threshold else f'answering again: back to normal within {recovery - under_count} min'
     figure, limit = value_text(rule, value), value_text(rule, rule.threshold)
-    if rule.key.startswith('response_p95') and value >= rule.threshold:
+    if rule.group and value >= rule.threshold:
         return f'{figure} now, at or above the limit of {limit}'
     if raised and value <= rule.threshold:
         return f'{figure} now, under the limit of {limit}: back to normal within {max(1, recovery - under_count)} min'
@@ -439,7 +439,7 @@ def check(repository: Any, figures: dict[str, Any], *, moment: datetime | None =
             state, happened = step(previous, 0 if rule.group and value is None else value, rule.threshold,
                                    persistence=1 if rule.at_once else config['persistence' if rule.group else 'other'],
                                    recovery=config['recovery'], eligible=eligible,
-                                   inclusive=rule.key.startswith('response_p95'))
+                                   inclusive=bool(rule.group))
             state['value'] = value
             notified = state.get('emailed_at') or ''
             if happened == 'raised' and notified and state.get('cleared_at') and elapsed(

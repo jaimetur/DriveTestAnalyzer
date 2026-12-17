@@ -89,17 +89,61 @@
   });
   find('requests-search').addEventListener('input', drawRequests);
   text.addEventListener('input', draw);
-  // A goal, a warning and a critical limit go up: said before saving.
-  settings.querySelectorAll('.alarm-time').forEach((card) => {
-    const selects = [...card.querySelectorAll('select')];
-    const problem = el('p', 'alarm-problem', 'The goal must be under the warning, and the warning under the critical limit.');
+  // The limits: written by hand or chosen from the list that ▾ opens. Each percentile says how many times its goal the warning
+  // and the critical limit are, and, before saving, what is wrong.
+  const limits = settings.querySelector('[data-alarm-limits]');
+  const offered = JSON.parse(limits.dataset.alarmLimits);
+  const [least, most] = [Number(limits.dataset.min), Number(limits.dataset.max)];
+  const value = (input) => (input.value.trim() ? Number(input.value.trim().replace(',', '.')) : NaN);
+  let menu = null;
+  const closeMenu = () => { menu?.remove(); menu = null; };
+  const openMenu = (input) => {
+    const again = menu?.parentElement === input.parentElement;
+    closeMenu();
+    if (again) return;
+    menu = el('ul', 'alarm-menu');
+    menu.append(...offered.map((seconds) => {
+      const item = el('li');
+      const button = el('button', '', `${seconds} s`);
+      button.type = 'button';
+      button.setAttribute('aria-pressed', String(seconds === value(input)));
+      button.addEventListener('click', () => {
+        input.value = seconds;
+        input.dispatchEvent(new Event('input', {bubbles: true}));
+        closeMenu();
+        input.focus({preventScroll: true});
+      });
+      item.append(button);
+      return item;
+    }));
+    input.parentElement.append(menu);
+    const current = menu.querySelector('[aria-pressed="true"]');
+    if (current) menu.scrollTop = current.offsetTop - menu.clientHeight / 2;
+  };
+  limits.querySelectorAll('[data-alarm-choose]').forEach((button) => button.addEventListener('click', () => openMenu(button.parentElement.querySelector('input'))));
+  document.addEventListener('pointerdown', (event) => { if (menu && !menu.parentElement.contains(event.target)) closeMenu(); });
+  settings.addEventListener('keydown', (event) => { if (event.key === 'Escape' && menu) { event.stopPropagation(); closeMenu(); } });
+  limits.querySelectorAll('[data-alarm-metric]').forEach((card) => {
+    const inputs = [...card.querySelectorAll('[data-alarm-value]')];
+    const times = [...card.querySelectorAll('[data-alarm-times]')];
+    const [needed, slow] = card.querySelectorAll('input[type="number"]');
+    const problem = el('p', 'alarm-problem');
+    problem.setAttribute('role', 'alert');
     card.append(problem);
     const check = () => {
-      const [goal, warning, critical] = selects.map((select) => Number(select.value));
-      problem.hidden = goal < warning && warning < critical;
-      selects[0].setCustomValidity(problem.hidden ? '' : problem.textContent);
+      const [goal, warning, critical] = inputs.map(value);
+      [warning, critical].forEach((limit, index) => {
+        const ratio = limit / goal;
+        times[index].textContent = Number.isFinite(ratio) && ratio >= 1 ? `${Number(ratio.toFixed(1))} × goal` : '';
+      });
+      const wrong = [goal, warning, critical].some((seconds) => !(seconds >= least && seconds <= most)) ? `Write a time from ${least} to ${most} s in each.`
+        : !(goal < warning && warning < critical) ? 'The goal must be under the warning, and the warning under the critical limit.'
+          : Number(slow.value) > Number(needed.value) ? 'The requests over the limit cannot be more than the requests needed.' : '';
+      problem.textContent = wrong;
+      problem.hidden = !wrong;
+      inputs[0].setCustomValidity(wrong);
     };
-    selects.forEach((select) => select.addEventListener('change', check));
+    card.addEventListener('input', check);
     check();
   });
   draw();

@@ -10768,7 +10768,7 @@ def server_alarm_digest(config, *, moment=None):
     samples = alarms.samples(repository, hours=24)
     subject = 'Server performance · ' + day
     parts = ['<h2>Last 24 hours</h2><p>Peak five-minute response times across available samples.</p>']
-    for group in ('global', *alarms.THRESHOLDS):
+    for group in ('global', *alarms.GROUPS):
         rows = [sample['requests'] if group == 'global' else sample.get('groups', {}).get(group, {}) for sample in samples]
         peaks = []
         for metric in ('p95', 'p99'):
@@ -10888,9 +10888,9 @@ def server_alarms_context() -> dict[str, Any]:
             'hours': by_hour,
             'emailed': bool(settings['configured'] and settings.get('notify_server_alarms')),
             'recipients': len(repository.user_emails(super_admins)), 'policy': policy,
-            'p95_warnings': alarms.P95_WARNINGS, 'goal_options': alarms.GOALS, 'now': alarms.times_now(repository, policy),
+            'groups': alarms.GROUPS, 'email_panels': alarms.email_panels(), 'now': alarms.times_now(repository, policy),
             'exceptions': [{'type': group, 'pattern': pattern, 'name': request_name(pattern)} for group, pattern in alarms.exceptions(policy)],
-            'fields': alarms.FIELDS, 'limits': alarms.LIMITS, 'samples_days': alarms.SAMPLES_DAYS}
+            'limits': alarms.LIMITS, 'min_limit': alarms.MIN_LIMIT, 'max_limit': alarms.MAX_LIMIT, 'samples_days': alarms.SAMPLES_DAYS}
 
 
 @app.get('/api/server-status/last-24-hours', response_class=HTMLResponse)

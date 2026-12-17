@@ -377,10 +377,9 @@ The **Alarms** panel, for super-admins only, below **Database Management**, watc
 
 | Alarm | Raised when | Severity |
 | --- | --- | --- |
-| Interactive p95 | at least 10 / 30 s with at least 10 interactive requests and 3 above the respective limit | Warning / Critical |
-| Interactive p99 | over 20 / 60 s with at least 20 interactive requests and 3 above the respective limit | Warning / Critical |
-| Analytical p99 | over 20 / 60 s with at least 20 analytical requests and 3 above the respective limit | Warning / Critical |
-| Heavy processing | at least 2 requests over 60 / 300 s | Warning / Critical |
+| What users click | p95 from 3 / 6 s (20 requests or more, 3 over the limit); p99 from 15 / 30 s (50 and 3) | Warning / Critical |
+| Calculations | p95 from 15 / 30 s; p99 from 30 / 60 s (5 requests or more, 2 over the limit) | Warning / Critical |
+| Heavy work | p95 from 30 / 60 s; p99 from 60 / 120 s (2 requests or more, 2 over the limit) | Warning / Critical |
 | Server errors | over 2% of the requests of the last 5 minutes ended in a server error (the answers of a server that is starting, after an update, do not count) | Critical |
 | A job a user waits for is waiting | a calculation a user asked for on screen has not started after 2 s | Warning |
 | A background calculation is waiting | a calculation in the background has not started after 15 minutes | Warning |
@@ -394,15 +393,18 @@ The **Alarms** panel, for super-admins only, below **Database Management**, watc
   - **A page that reads itself again:** Non-Qualified Calls does every minute.
   - **Anything a page asks** when nobody has touched it for 2 minutes.
 - **Alarm settings**, in four blocks:
-  - **Response times:** the **Goal**, **Warning** and **Critical** limit of each type of request, in seconds, with its time of the last 5 minutes beside it. The goal raises no alarm: it is what the status panel and **Last 24 Hours** show in green (1 s for p95 and 2 s for p99 of what users click, by default). Each limit must be lower than the next.
-    - **What users click** (*Interactive*, p95 and p99): pages, filters, opening a call.
-    - **Calculations** (*Analytical*, p99): Scoring, Network Insights, maps, and what a change of the filters of E2E Analysis works out (opening the module, a chart or a test are clicks).
-    - **Heavy work** (*Heavy*): reports, exports, charts of a PPT. Its alarm counts the requests slower than each limit.
-    - **Only with … requests:** how many requests, and how many of them slow, an alarm needs in 5 minutes.
-  - **When an alarm starts and ends:** the minutes in a row over the limit that raise it and those under it that clear it (3 and 3 by default). Too few requests to judge break the streak and count towards clearing.
-  - **Emails to the super-admins:** the alarms that send one, the reminder, the wait of the email of the end and the daily summary.
+  - **Response times:** each type of request has the **Goal**, **Warning** and **Critical** limit of its p95 and of its p99 (the time within which 95 and 99 of every 100 were answered), with the time of the last 5 minutes beside each.
+    - **What users click** (*Interactive*): pages, filters, opening a call. Goals of 1 s and 5 s.
+    - **Calculations** (*Analytical*): Scoring, Network Insights, maps, and what a change of the filters of E2E Analysis works out (opening the module, a chart or a test are clicks). Goals of 5 s and 10 s.
+    - **Heavy work** (*Heavy*): reports, exports, charts of a PPT. Goals of 10 s and 20 s.
+    - **By default** the warning is 3 times the goal and the critical limit 6 times; the panel says how many times each one is.
+    - **Any value**, from 0.1 to 900 s: write it, or choose one with **▾**. The goal must be lower than the warning, and the warning lower than the critical limit. With a limit that is not in the list, the requests over it are counted approximately.
+    - **From … requests … or more over the limit:** how many requests an alarm needs in 5 minutes, and how many of them slow.
+    - **The goal raises no alarm:** it is what the status panel and **Last 24 Hours** show in green, with the limits of what users click.
+  - **When an alarm starts and ends:** the minutes in a row over the limit that raise it (6 for the response times and 3 for the others, by default) and those under it that clear it (3). Each check looks at the last 5 minutes, so a single peak is seen in 5 checks in a row: 6 or more leave it out. Too few requests to judge break the streak and count towards clearing.
+  - **Emails to the super-admins:** the alarms that send one, in two panels, **Warning** and **Critical**, with the response times in the same order in both; the reminder, the wait of the email of the end and the daily summary.
   - **Type of each request** (optional): the tool gives each request its type. **Change The Type Of A Request** lists those of the last two hours by their name, the slowest first, to choose another: an export that counts as a click, for example. **×** gives it back its own type. **Write them by hand** holds the same list as text, one per line (`heavy /api/ppt-designer/chart/*`), for addresses with `*`; the first line that matches wins.
-- **Save Alarm Settings** applies changes at the next check and records them in App Events. Durations use the available histogram boundaries. The policy belongs to this server because workloads and notification rules differ between deployments. It is not a workspace template and does not travel with workspace exports, transfers or restores.
+- **Save Alarm Settings** applies changes at the next check and records them in App Events. The policy belongs to this server because workloads and notification rules differ between deployments. It is not a workspace template and does not travel with workspace exports, transfers or restores.
 - **Who is told:**
   - **App Events:** every alarm raised or cleared (`server_alarm_raised`, `server_alarm_cleared`), with its figure and threshold.
   - **Email:** enable **Server alarms** in [Email Delivery](administrator-config.md#email-delivery) and choose the alarms that send one: every warning and critical alarm by default. Super-admins receive the active users and slowest requests with each alert. Reminders default to every 120 minutes. Only notified incidents receive a recovery email, after a 15-minute delay to group recurrences. The optional daily summary reports peak five-minute global and category percentiles over the last 24 hours at 08:00 UTC.

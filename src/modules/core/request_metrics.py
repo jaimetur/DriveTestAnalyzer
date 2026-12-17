@@ -20,8 +20,8 @@ LOGGER = logging.getLogger(__name__)
 # that keeps a user waiting minutes is told from one of 30 s.
 BUCKETS_MS = (10, 25, 50, 100, 250, 500, 750, 1000, 2000, 2500, 3000, 4000, 5000, 6000, 8000, 10000, 15000, 20000,
               25000, 30000, 45000, 60000, 90000, 120000, 180000, 240000, 300000, 450000, 600000, 900000)
-# The goals of p95 and p99 unless Super Admin → Alarms sets others (bounds of BUCKETS_MS).
-GOALS_MS = (1000, 2000)
+# The goals of p95 and p99 unless Super Admin → Alarms sets others.
+GOALS_MS = (1000, 5000)
 KEEP_MINUTES = 120
 FLUSH_SECONDS = 5.0
 # (requests6: older counts had the automatic requests among the others.)
@@ -276,14 +276,27 @@ def grouped(merged, overrides):
             for name, counts in groups.items()}
 
 
-def within(counts: list[float], milliseconds: int) -> float | None:
-    """The share (%) of the requests answered within a time of BUCKETS_MS."""
+def _over(counts: list[float], milliseconds: float) -> float:
+    """How many requests took longer than a time: exact at a bound of BUCKETS_MS, else by its place between the two around it."""
+    total, low = 0.0, 0.0
+    for index, count in enumerate(counts[:len(BUCKETS_MS) + 1]):
+        high = float(BUCKETS_MS[index] if index < len(BUCKETS_MS) else BUCKETS_MS[-1] * 2)
+        if low >= milliseconds:
+            total += count
+        elif high > milliseconds:
+            total += count * (high - milliseconds) / (high - low)
+        low = high
+    return total
+
+
+def within(counts: list[float], milliseconds: float) -> float | None:
+    """The share (%) of the requests answered within a time."""
     total = sum(counts[:len(BUCKETS_MS) + 1])
-    return 100 * sum(counts[:BUCKETS_MS.index(milliseconds) + 1]) / total if total else None
+    return 100 * (total - _over(counts, milliseconds)) / total if total else None
 
 
 def above(group, seconds):
-    return int(sum(group['histogram'][BUCKETS_MS.index(seconds * 1000) + 1:]))
+    return int(_over(group['histogram'], seconds * 1000) + .5)
 
 
 def summary(minutes: int = 15, slowest: int = 6, describe: Callable[[str], str] | None = None,

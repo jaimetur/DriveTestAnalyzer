@@ -7438,27 +7438,35 @@ body:has(dialog.feedback-dialog[open]) { overflow: hidden; }
 .alarm-block h3 small { color: #6b7780; font-size: .8rem; font-weight: 500; }
 .alarm-block > p { margin: .25rem 0 .75rem; color: #435360; font-size: .88rem; }
 .alarm-times { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; }
-@media (min-width: 860px) { .alarm-times { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (min-width: 1900px) { .alarm-times { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .alarm-time { --type: #1f6fd0; min-width: 0; padding: .75rem .85rem; border: 1px solid #dde3e7; border-top: 4px solid var(--type); border-radius: 12px; background: #fff; }
 .alarm-time.is-analytical { --type: #7c4fc4; } .alarm-time.is-heavy { --type: #b45f06; }
-.alarm-time header { display: flex; align-items: center; justify-content: space-between; gap: .6rem; }
+.alarm-time header { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .7rem; margin-bottom: .6rem; } .alarm-time header small { color: #5f6f7a; font-size: .82rem; }
 .alarm-time h4 { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .5rem; margin: 0; font-size: .96rem; }
 .alarm-time h4 em { padding: .06rem .5rem; border-radius: 99px; background: var(--type); color: #fff; font-size: .7rem; font-style: normal; font-weight: 700; } .alarm-time header .server-hour-figure { padding: .14rem .6rem; border-radius: 99px; font-size: .76rem; white-space: nowrap; }
-.alarm-time > p { margin: .2rem 0 .6rem; color: #5f6f7a; font-size: .8rem; line-height: 1.4; }
+.alarm-metrics { display: grid; grid-template-columns: minmax(0, 1fr); gap: .9rem 1.3rem; }
+@media (min-width: 860px) { .alarm-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.alarm-metric { min-width: 0; } .alarm-metric h5 { display: flex; align-items: center; gap: .4rem; min-height: 1.7rem; margin: 0 0 .35rem; color: #435360; font-size: .84rem; font-weight: 500; } .alarm-metric h5 b { font-size: .95rem; }
+.alarm-metric h5 .server-hour-figure { margin-left: auto; padding: .14rem .6rem; border-radius: 99px; font-size: .76rem; white-space: nowrap; }
 .alarm-limits { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .4rem; }
-.alarm-limits label { display: grid; gap: .25rem; min-width: 0; padding: .4rem .45rem .5rem; border-radius: 10px; color: #2f610c; background: #d9efcb; font-size: .78rem; text-align: center; }
-.alarm-limits label.is-warning { background: #fbd0a3; color: #6b3200; } .alarm-limits label.is-critical { background: #f3c0c2; color: #8a0d16; }
-.alarm-settings select { box-sizing: border-box; width: 100%; min-height: 0; padding: .38rem .6rem; border: 1px solid rgba(16, 49, 74, .2); border-radius: 8px; background-color: #fff; background-image: none; color: #12203a; font-size: .9rem; font-weight: 700; }
+.alarm-limits > div { display: grid; gap: .25rem; min-width: 0; padding: .4rem .45rem .5rem; border-radius: 10px; color: #2f610c; background: #d9efcb; font-size: .78rem; text-align: center; } .alarm-limits small { min-height: 1.1em; font-size: .72rem; line-height: 1.1; opacity: .85; }
+.alarm-limits .is-warning { background: #fbd0a3; color: #6b3200; } .alarm-limits .is-critical { background: #f3c0c2; color: #8a0d16; }
+.alarm-value { position: relative; display: flex; align-items: center; min-width: 0; border: 1px solid rgba(16, 49, 74, .25); border-radius: 8px; background: #fff; } .alarm-value:focus-within { border-color: #0b7a75; box-shadow: 0 0 0 2px rgba(11, 122, 117, .2); }
+.alarm-settings .alarm-value input { flex: 1; width: 100%; min-width: 0; min-height: 0; padding: .4rem 0 .4rem .5rem; border: 0; background: none; box-shadow: none; outline: 0; color: #12203a; font-size: 1rem; font-weight: 700; }
+.alarm-value i { color: #6b7780; font-size: .78rem; font-style: normal; } .alarm-value > button { flex: none; width: 1.7rem; min-width: 0; min-height: 2rem; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; color: #4a5a66; font-size: .85rem; }
+.alarm-menu { position: absolute; z-index: 30; top: calc(100% + 4px); right: 0; left: 0; max-height: 13rem; margin: 0; padding: .25rem; overflow: auto; border: 1px solid #cfd8de; border-radius: 10px; background: #fff; box-shadow: 0 10px 28px rgba(16, 49, 74, .22); list-style: none; }
+.alarm-menu button { width: 100%; min-width: 0; min-height: 0; margin: 0; padding: .4rem .5rem; border: 0; border-radius: 7px; background: none; box-shadow: none; color: #24323c; font-size: .86rem; font-weight: 500; text-align: left; } .alarm-menu button:hover { background: #eef4f7; } .alarm-menu button[aria-pressed="true"] { background: #d7efec; color: #0a5a56; font-weight: 700; }
 .alarm-settings input[type="number"] { display: inline-block; box-sizing: border-box; width: 4.4rem; min-height: 0; margin: 0 .15rem; padding: .22rem .35rem; border: 1px solid rgba(16, 49, 74, .25); border-radius: 8px; background: #fff; color: #12203a; font-size: .88rem; font-weight: 700; text-align: center; }
-.alarm-time > .alarm-sentence { margin: .6rem 0 0; color: #33454f; line-height: 1.9; }
+.alarm-settings .alarm-metric input[type="number"] { width: 3.1rem; padding-inline: .2rem; }
+.alarm-metric > .alarm-sentence { font-size: .82rem; margin: .6rem 0 0; color: #33454f; line-height: 1.9; }
 .alarm-problem { color: #a32d2d !important; font-weight: 700; } .alarm-problem[hidden] { display: none; }
 .alarm-sentences { display: grid; gap: .35rem; margin: 0; padding: 0; list-style: none; font-size: .9rem; line-height: 1.9; }
-.alarm-emails { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(19rem, 100%), 1fr)); gap: .4rem; margin-bottom: .8rem; }
+.alarm-emails { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr)); gap: .8rem; margin-bottom: .8rem; }
+.alarm-email-panel { display: grid; align-content: start; gap: .35rem; min-width: 0; margin: 0; padding: .2rem .8rem .8rem; border: 1px solid #dde3e7; border-top: 4px solid #f79433; border-radius: 12px; background: #fff; } .alarm-email-panel.is-critical { border-top-color: #b3121d; }
+.alarm-email-panel legend { float: left; width: 100%; padding: .4rem 0 0; color: #8a4703; font-size: 1rem; font-weight: 700; } .alarm-email-panel.is-critical legend { color: #8a0d16; }
+.alarm-email-panel h4 { margin: .35rem 0 0; color: #6b7780; font-size: .74rem; letter-spacing: .04em; text-transform: uppercase; }
 .alarm-emails label { display: flex; flex-direction: row; align-items: center; gap: .5rem; min-width: 0; padding: .45rem .65rem; border: 1px solid #dde3e7; border-radius: 10px; background: #fff; color: #24323c; font-size: .84rem; font-weight: 500; cursor: pointer; }
-.alarm-emails label span { min-width: 0; } .alarm-emails em { margin-left: auto; padding: .08rem .5rem; border-radius: 99px; background: #f79433; color: #4a2300; font-size: .7rem; font-style: normal; font-weight: 700; }
-.alarm-emails .is-critical em { background: #b3121d; color: #fff; }
-.alarm-emails label:has(input:not(:checked)) { background: #f3f5f6; color: #7b8790; } .alarm-emails label:has(input:not(:checked)) em { opacity: .45; }
+.alarm-emails label span { min-width: 0; color: #24323c; font-weight: 500; }
+.alarm-emails label:has(input:not(:checked)) { background: #f3f5f6; color: #7b8790; }
 .alarm-settings input[type="checkbox"] { flex: none; width: 1.05rem; height: 1.05rem; min-height: 0; margin: 0; accent-color: #0b7a75; }
 .alarm-daily { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: .4rem; color: inherit; font-size: inherit; font-weight: 400; }
 .alarm-exceptions { display: grid; gap: .35rem; margin: 0; padding: 0; list-style: none; }
@@ -7476,4 +7484,7 @@ body:has(dialog.feedback-dialog[open]) { overflow: hidden; }
 .alarm-by-hand { margin-top: .7rem; font-size: .84rem; color: #435360; } .alarm-by-hand summary { color: #6b7780; cursor: pointer; } .alarm-by-hand p { margin: .4rem 0; line-height: 1.5; }
 .alarm-by-hand textarea { box-sizing: border-box; width: 100%; padding: .55rem .7rem; border: 1px solid rgba(16, 49, 74, .2); border-radius: 9px; background: #fff; font: .82rem/1.5 ui-monospace, Menlo, monospace; }
 .alarm-save { display: flex; justify-content: flex-end; }
+/* On phones the number takes the room of its unit, which goes beside the name of the limit. */
+@media (max-width: 520px) { .alarm-limits > div { padding-inline: .3rem; } .alarm-value i { display: none; } .alarm-limits b { font-size: .72rem; white-space: nowrap; } .alarm-limits b::after { content: " (s)"; font-weight: 500; }
+  .alarm-value > button { width: 1.35rem; } .alarm-settings .alarm-value input { padding: .4rem 0 .4rem .4rem !important; } .alarm-time { padding-inline: .6rem; } }
 @media (max-width: 520px) { .alarm-settings form { padding-inline: .6rem; } .alarm-block { padding-inline: .7rem; } .alarm-type { width: 100%; } .alarm-type button { flex: 1; padding-inline: .3rem; } }
