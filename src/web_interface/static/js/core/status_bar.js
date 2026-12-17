@@ -501,7 +501,7 @@
       // (What the open pages ask by themselves is counted apart: it is in none of the times.)
       const automatic = Number(requests.automatic?.count || 0);
       set('[data-status-note="requests"]', count
-        ? `${count.toLocaleString('en-GB')} requests · half under ${duration(requests.p50_ms)} · ${errors ? `${errors} errors` : 'no errors'}`
+        ? `${count.toLocaleString('en-GB')} user requests · half under ${duration(requests.p50_ms)} · ${errors ? `${errors} errors` : 'no errors'}`
         : '');
       set('[data-status-note="automatic"]', automatic ? `Not counted: ${automatic.toLocaleString('en-GB')} automatic requests` : '');
       const slowest = panel.querySelector('[data-status-slowest]');
