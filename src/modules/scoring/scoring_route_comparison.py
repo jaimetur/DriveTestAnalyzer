@@ -804,7 +804,7 @@ def render_route_map(cells: list[list[float]], cell_metres: int, width: int = MA
 
 
 def add_route_comparison_slides(presentation: Any, route: dict[str, Any] | None, operators: Callable[[str, str], bool], *,
-                                new_slide: Callable, subtitle: str = '', max_slides: int = 6) -> None:
+                                new_slide: Callable, subtitle: str = '', max_slides: int = 6, numbers: bool = False) -> None:
     """One slide per operator: its route over OpenStreetMap (both, only A, only B), the kilometres of each part and the
     stretches that differ most."""
     if not route or not route.get('operators'):
@@ -821,7 +821,7 @@ def add_route_comparison_slides(presentation: Any, route: dict[str, Any] | None,
         slide = new_slide(presentation, f"Route Comparison — {item.get('label') or item['operator']}",
                           ' · '.join(part for part in (subtitle, f'{first} (previous) vs {second} (current)') if part))
         new_routes = item.get('new_routes') or []
-        image = render_route_map(item['cells'], int(route['cell_metres']), labels=new_routes[:SLIDE_NEW_ROUTES])
+        image = render_route_map(item['cells'], int(route['cell_metres']), labels=new_routes[:SLIDE_NEW_ROUTES] if numbers else None)
         with Image.open(BytesIO(image)) as opened:
             ratio = opened.width / opened.height
         map_width, map_height = 7.4, 5.55
@@ -888,7 +888,7 @@ def _rate_text(value: Any) -> str:
 
 
 def export_route_powerpoint(route: dict[str, Any], template_path: Any, operators: list[str] | None = None,
-                            theme: str | None = None, *, title: str = 'Route Comparison', subtitle: str = '') -> bytes:
+                            theme: str | None = None, *, title: str = 'Route Comparison', subtitle: str = '', numbers: bool = False) -> bytes:
     """The Route Comparison on its own (CDR Analysis and its section of a Bundle Report Template): a cover, then a slide
     per operator chosen (``operators``, the Focus operators without them, every one without Focus operators), as the
     slides of the Scoring show it."""
@@ -927,7 +927,7 @@ def export_route_powerpoint(route: dict[str, Any], template_path: Any, operators
                         if chosen_regions.get('values') else '')]
             _set_structural_slide_text(cover, title, '\n'.join(line for line in [subtitle, *lines] if line))
         add_route_comparison_slides(presentation, route, lambda operator, _label=None: operator in wanted, new_slide=_slide,
-                                    max_slides=len(chosen))
+                                    max_slides=len(chosen), numbers=numbers)
         report_structure.finish(presentation)
         output = BytesIO()
         presentation.save(output)

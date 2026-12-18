@@ -14,6 +14,7 @@
   ];
   const PART_INDEX = {both: 0, only_a: 1, only_b: 2};
   const SELECTION_KEY = 'scoring-route-comparison';
+  const LABELS_KEY = `${SELECTION_KEY}:stretch-numbers`;
   const options = new Map();
   const routes = new Map();
   // The comparison drawn for each choice, so that the Operators chips (which draw the tab again) do not ask for it again.
@@ -63,8 +64,8 @@
   };
 
   // A map of the cells of one operator: drag to move, the wheel to zoom towards the pointer, + − and Fit, and a larger view.
-  // (``labels``: the new stretches, each with its number where it is written, ticket #280.)
-  function routeMap(cells, cellMetres, hidden, legend = null, labels = []) {
+  // (``labels``: the new stretches, each with its number where it is written when ``labelsShown()``, ticket #280.)
+  function routeMap(cells, cellMetres, hidden, legend = null, labels = [], labelsShown = () => false) {
     const box = element('div', 'scoring-route-map');
     const canvas = element('canvas', 'scoring-route-canvas');
     canvas.setAttribute('role', 'img');
@@ -137,7 +138,7 @@
       }
       context.globalAlpha = 1;
       // The number of each new stretch (NR-01 is 01): the 20 longest always, the others from the zoom of a region on.
-      if (!hidden.has(2) && labels.length) {
+      if (labelsShown() && !hidden.has(2) && labels.length) {
         context.font = '700 11px system-ui, sans-serif';
         context.textAlign = 'center';
         context.textBaseline = 'middle';
@@ -529,6 +530,11 @@
         legend.querySelector('.scoring-route-legend-head')?.setAttribute('aria-expanded', String(!folded));
       }
     };
+    // The numbers of the new stretches on the maps: hidden at first, shown with the switch of the legend (on every map,
+    // remembered on this browser; the PowerPoint and Word follow it).
+    let numbered = false;
+    try { numbered = window.localStorage.getItem(LABELS_KEY) === '1'; } catch (_error) { /* per viewer only */ }
+    const numberSwitches = [];
     const mapLegend = () => {
       const legend = element('div', 'scoring-route-legend');
       legend.classList.toggle('is-folded', folded);
@@ -552,6 +558,19 @@
         entries[index].push(entry);
         list.append(entry);
       }
+      const numbers = element('button', 'scoring-route-legend-entry scoring-route-legend-switch', 'Numbers of the new routes');
+      numbers.type = 'button';
+      numbers.setAttribute('role', 'switch');
+      numbers.setAttribute('aria-checked', String(numbered));
+      numbers.title = 'Show or hide the number of each new stretch (NR-01 is 01) on every map, to find it in the table below';
+      numbers.addEventListener('click', () => {
+        numbered = !numbered;
+        try { window.localStorage.setItem(LABELS_KEY, numbered ? '1' : '0'); } catch (_error) { /* per viewer only */ }
+        numberSwitches.forEach(item => item.setAttribute('aria-checked', String(numbered)));
+        maps.forEach(map => map.draw());
+      });
+      numberSwitches.push(numbers);
+      list.append(numbers);
       legend.append(head, list);
       legends.push(legend);
       return legend;
@@ -563,7 +582,7 @@
       const title = element('h5', 'scoring-route-operator-name', item.label || item.operator);
       const color = ctx.safeHexColor(item.color);
       if (color) title.style.color = color;
-      const map = routeMap(item.cells, route.cell_metres, hidden, mapLegend(), item.new_routes || []);
+      const map = routeMap(item.cells, route.cell_metres, hidden, mapLegend(), item.new_routes || [], () => numbered);
       maps.push(map);
       card.append(title, summaryCards(item.summary, route, item.nq), map.box, newRoutesTable(item, route, map), stretchesTable(item.stretches, map));
       grid.append(card);
@@ -690,5 +709,8 @@
         regions.join('|'), regions.length && stored.region_exclude ? 'exclude' : ''].map(String) : null;
   };
 
-  window.ScoringRouteComparison = {render, selection: exportSelection};
+  // Whether the maps show the numbers of the new stretches, as the exports draw them.
+  const numbersShown = () => { try { return window.localStorage.getItem(LABELS_KEY) === '1'; } catch (_error) { return false; } };
+
+  window.ScoringRouteComparison = {render, selection: exportSelection, numbersShown};
 })();
