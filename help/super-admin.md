@@ -378,7 +378,7 @@ The **Alarms** panel, for super-admins only, below **Database Management**, watc
 | Alarm | Raised when | Severity |
 | --- | --- | --- |
 | Interactions | p95 from 3 / 6 s (20 requests or more, 3 over the limit); p99 from 15 / 30 s (50 and 3) | Warning / Critical |
-| Calculations | p95 from 15 / 30 s; p99 from 30 / 60 s (5 requests or more, 2 over the limit) | Warning / Critical |
+| Calculations | p95 from 30 / 60 s; p99 from 90 / 180 s (5 requests or more, 2 over the limit) | Warning / Critical |
 | Heavy work | p95 from 30 / 60 s; p99 from 60 / 120 s (2 requests or more, 2 over the limit) | Warning / Critical |
 | Server errors | over 2% of the requests of the last 5 minutes ended in a server error (the answers of a server that is starting, after an update, do not count) | Critical |
 | A job a user waits for is waiting | a calculation a user asked for on screen has not started after 2 s | Warning |
@@ -395,7 +395,7 @@ The **Alarms** panel, for super-admins only, below **Database Management**, watc
 - **Alarm settings**, in four blocks:
   - **Response times:** each type of request has the **Goal**, **Warning** and **Critical** limit of its p95 and of its p99 (the time within which 95 and 99 of every 100 were answered), with the time of the last 5 minutes beside each.
     - **Interactions** (*Interactive*): pages, filters, opening a call. Goals of 1 s and 5 s.
-    - **Calculations** (*Analytical*): Scoring, Network Insights, maps, and what a change of the filters of E2E Analysis works out (opening the module, a chart or a test are interactions). Goals of 5 s and 10 s.
+    - **Calculations** (*Analytical*): Scoring, Network Insights, maps, and what a change of the filters of E2E Analysis works out (opening the module, a chart or a test are interactions). Goals of 10 s and 30 s.
     - **Heavy work** (*Heavy*): reports, exports, PPT, CDR processing, backups. Goals of 10 s and 20 s.
     - **By default** the warning is 3 times the goal and the critical limit 6 times; the panel says how many times each one is.
     - **Any value**, from 0.1 to 900 s: write it, or choose one with **▾**. The goal must be lower than the warning, and the warning lower than the critical limit. With a limit that is not in the list, the requests over it are counted approximately.
