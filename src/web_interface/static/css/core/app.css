@@ -7151,8 +7151,8 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .server-hour-bar.is-automatic { background: linear-gradient(90deg, #d3dae1 var(--share), #f1f4f6 var(--share)); color: #4a5966; }
 .server-hour-bar.is-users { background: linear-gradient(90deg, #cfc6f7 var(--share), #f1effd var(--share)); color: #3a2f80; }
 .status-hours-open { flex: none; min-height: 0; margin: 0; padding: .4rem 1rem; border: 1.5px solid #0b7a75; border-radius: 999px; background: #fff; box-shadow: none; color: #0b7a75; font-size: .82rem; font-weight: 700; }
-/* (The whole window but 5% at each side.) */
-.server-hours-dialog { box-sizing: border-box; width: 90vw; max-width: none; height: 90dvh; max-height: none; padding: 0; overflow: hidden; border: 0; border-radius: 18px;
+/* (The whole window but 3% at each side.) */
+.server-hours-dialog { box-sizing: border-box; width: 94vw; max-width: none; height: 94dvh; max-height: none; padding: 0; overflow: hidden; border: 0; border-radius: 18px;
   background: #fff; color: var(--text); box-shadow: 0 24px 72px rgba(7, 21, 31, .34); }
 .server-hours-dialog[open] { display: flex; flex-direction: column; }
 .server-hours-dialog::backdrop { background: rgba(9, 28, 40, .48); backdrop-filter: blur(3px); }
@@ -7166,7 +7166,7 @@ body:has(dialog.server-hours-dialog[open]) { overflow: hidden; }
 .server-hours-body .server-hour-legend { position: sticky; left: 0; width: max-content; margin: .8rem 1rem .5rem; }
 .server-hours-body .server-alarms-history { min-width: max-content; font-size: clamp(.8rem, min(1.55dvh, 1.02vw), 1.05rem); }
 /* (Its 25 hours share the height there is.) */
-.server-hours-body :is(.server-hour-figure, .server-hour-bar) { padding: max(.19rem, calc((90dvh - 12.8rem) / 47 - .7em)) .42rem; }
+.server-hours-body :is(.server-hour-figure, .server-hour-bar) { padding: max(.19rem, calc((94dvh - 11.5rem) / 50 - .7em)) .42rem; }
 .server-hours-body thead th { padding-inline: .42rem; }
 .server-hours-body thead { position: sticky; top: 0; z-index: 3; }
 /* (White around its cells: no figure shows between them as the hours scroll under.) */
