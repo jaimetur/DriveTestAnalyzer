@@ -50,6 +50,31 @@ def test_each_user_keeps_their_own_panel_selection(scoring_api):
     assert load_scoring_selection(repository, 'usera')[0]['context_filters']['Region'] == ['South']
 
 
+def test_the_optional_steps_and_choices_are_still_there_when_the_page_opens_again(client, scoring_api):
+    from src.modules.scoring.scoring_area_summary import normalize_area_summary_request
+
+    url = '/api/scoring/selection'
+    steps = {
+        'core_nodes': {'sources': ['PCG'], 'min_tests': 40}, 'methodology_impact': True,
+        'region_groups': [{'name': 'VMO2', 'regions': ['VMO2 North', 'VMO2 South']}],
+        'trend_region_groups': [{'name': 'Both', 'regions': ['Vendor A', 'VMO2 North']}],
+        'country_campaigns': ['@latest-campaign'],
+        'shown_areas': {'values': ['London'], 'exclude': True}, 'trend_shown_areas': {'values': ['London'], 'exclude': False},
+    }
+    areas = {'breakdown': 'Region', 'cities': ['London'], 'trend_breakdown': 'Region', 'trend_cities': []}
+    expected = normalize_area_summary_request({**areas, **steps})
+    assert set(steps) <= set(expected)
+    selection = {**_selection(scoring_api), 'area_summary': {**areas, **steps}}
+    assert client.put(url, json={'selection': selection}).status_code == 200
+    saved = client.get(url).json()['selection']
+    assert {key: saved['area_summary'].get(key) for key in steps} == {key: expected[key] for key in steps}
+    # Saved again as it was read, it stays the same; switched off, nothing is said of them.
+    client.put(url, json={'selection': saved})
+    assert client.get(url).json()['selection'] == saved
+    client.put(url, json={'selection': {**selection, 'area_summary': areas}})
+    assert not set(steps) & set(client.get(url).json()['selection']['area_summary'])
+
+
 def test_the_calculation_event_records_its_filters(client, scoring_api):
     repository = scoring_api['repository']
     response = client.post('/api/scoring/saved-scorings', json={

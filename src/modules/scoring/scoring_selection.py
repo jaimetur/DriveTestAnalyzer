@@ -28,6 +28,9 @@ SCORING_CONTEXT_FILTER_FIELDS = ('Region', 'Cluster', 'City', 'Operator', 'Opera
 # Filters that are not aggregation levels: saved selections only list them when used.
 SCORING_OPTIONAL_CONTEXT_FILTERS = frozenset({'Cluster', 'Operator_Vendor', 'Vendor_Operator', *TEST_FILTER_FIELDS})
 MAX_TRACKED_CLIENTS = 64
+# What the Calculation panel chooses beyond the Geographical Areas & Scoring Trends of a report configuration.
+SCORING_ONLY_AREA_OPTIONS = ('core_nodes', 'methodology_impact', 'region_groups', 'trend_region_groups', 'country_campaigns',
+                             'shown_areas', 'trend_shown_areas')
 
 
 def _profile_context(repository: Repository) -> tuple[dict[str, dict[str, Any]], str]:
@@ -280,8 +283,14 @@ def _fallback_selection(
 def _normalize_area_summary(raw: object) -> dict[str, Any]:
     """The Geographical Areas & Scoring Trends of the calculation, always included: the Breakdown and Separate cities of
     its Geographical Areas and trends, the time split and the campaigns of its trends."""
+    from src.modules.scoring.scoring_area_summary import normalize_area_summary_request
     from src.modules.scoring.scoring_reports import DEFAULT_AREA_SUMMARY, _normalize_area_summary as normalize
-    summary = normalize(raw if isinstance(raw, dict) else DEFAULT_AREA_SUMMARY)
+    raw = raw if isinstance(raw, dict) else DEFAULT_AREA_SUMMARY
+    summary = normalize(raw)
+    # The steps and choices a report configuration does not have, as the request of a calculation keeps them: left out,
+    # the page opened again with them switched off. (Node Impact Analysis has its own draft, see save_scoring_selection.)
+    asked = normalize_area_summary_request({key: value for key, value in raw.items() if key != 'node_impact'})
+    summary.update({key: asked[key] for key in SCORING_ONLY_AREA_OPTIONS if key in asked})
     # (Main Cities stay as such: the Main Cities of the workspace when the scoring is calculated.)
     return summary
 
