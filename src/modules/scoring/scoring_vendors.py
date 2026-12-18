@@ -9,6 +9,19 @@ from typing import Any
 from src.modules.cdr.column_names import column_identity, vendor_only_value
 
 
+def plain_copy(value: Any) -> Any:
+    """A copy of a result or a part of it (JSON: dicts, lists and plain values), as copy.deepcopy makes it and several
+    times faster; anything else is copied by copy.deepcopy."""
+    kind = type(value)
+    if kind is dict:
+        return {key: plain_copy(item) for key, item in value.items()}
+    if kind is list:
+        return [plain_copy(item) for item in value]
+    if value is None or kind in (str, int, float, bool):
+        return value
+    return copy.deepcopy(value)
+
+
 def scoring_vendor_name(value: object, operators: Iterable[object] = ()) -> str:
     """Remove known operator prefixes, including operator names with underscores."""
     text = re.sub(r'\s+- All(?: Vendors)?$', '', '' if value is None else str(value).strip(), flags=re.IGNORECASE)
@@ -56,18 +69,30 @@ def scoring_vendor_operators(catalogues: dict, groups: list[dict] | None = None)
 
 def normalize_scoring_vendor_result(result: dict[str, Any], groups: list[dict] | None = None) -> dict[str, Any]:
     """Copy saved result rows for consistent vendor labels in web and exports."""
-    normalized = copy.deepcopy(result)
+    normalized = plain_copy(result)
     operators = scoring_vendor_operators({}, groups)
+    # (The same few columns and vendors in every row: each worked out once.)
+    identities: dict[Any, str] = {}
+    labels: dict[str, str] = {}
+
+    def identity(key: Any) -> str:
+        found = identities.get(key)
+        if found is None:
+            found = identities[key] = column_identity(key)
+        return found
     for rows in normalized.values():
         if isinstance(rows, list):
             for row in rows:
                 if isinstance(row, dict):
-                    operators.extend(value for key, value in row.items() if column_identity(key) == 'operator' and value)
+                    operators.extend(value for key, value in row.items() if identity(key) == 'operator' and value)
     for rows in normalized.values():
         if isinstance(rows, list):
             for row in rows:
                 if isinstance(row, dict):
                     for key, value in row.items():
-                        if column_identity(key) == 'vendor' and value is not None:
-                            row[key] = scoring_vendor_group(value, operators)
+                        if identity(key) == 'vendor' and value is not None:
+                            name = str(value)
+                            if name not in labels:
+                                labels[name] = scoring_vendor_group(value, operators)
+                            row[key] = labels[name]
     return normalized

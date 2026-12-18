@@ -1,7 +1,6 @@
 """Presentation-ready scoring and GAP tables derived from saved job results."""
 from __future__ import annotations
 
-import copy
 import json
 import math
 import re
@@ -12,7 +11,7 @@ from src.modules.core.idle_work import give_way
 from src.modules.cdr.column_names import campaign_sort_key
 from src.modules.mapping.mapping_order import vendor_order_key
 from src.modules.cdr.nr_mode import SAME_OPERATOR_NSA, SAME_OPERATOR_NSA_LABEL, campaign_nr_mode, campaign_pair_key
-from src.modules.scoring.scoring_vendors import normalize_scoring_vendor_result
+from src.modules.scoring.scoring_vendors import normalize_scoring_vendor_result, plain_copy
 from src.modules.scoring.scoring_config import validate_scoring_configuration
 from src.modules.scoring.scoring_kpi_exclusions import EXCLUDED_FLAG
 from src.modules.scoring.scoring_insights import build_scoring_insights
@@ -51,7 +50,7 @@ def _positive_scoring_environments(configuration: dict[str, Any]) -> list[str]:
 
 def normalize_result_gaps(result: dict[str, Any] | None) -> dict[str, Any]:
     """Return a copied result using positive=operator-above-reference GAP signs."""
-    normalized = copy.deepcopy(result) if isinstance(result, dict) else {}
+    normalized = plain_copy(result) if isinstance(result, dict) else {}
     direction = normalized.get('gap_direction')
     if direction != 'operator_minus_reference':
         if direction in {None, '', 'baseline_minus_operator'}:
@@ -161,8 +160,12 @@ def scoring_coverage_notes(result: dict[str, Any]) -> dict[str, list[str]]:
 def build_scoring_views(job: dict[str, Any] | None, result: dict[str, Any] | None,
                         operator_mapping_groups: list[dict[str, Any]] | None = None,
                         workspace_configuration: dict[str, Any] | None = None, *,
-                        vendor_mapping_groups: list[dict[str, Any]] | None = None) -> dict[str, list[dict[str, Any]]]:
+                        vendor_mapping_groups: list[dict[str, Any]] | None = None,
+                        only: str = '') -> dict[str, list[dict[str, Any]]]:
     """Build reference-style KPI matrices and signed GAP tables with numerical ordering for individual comparisons.
+
+    The calculations of the areas use a part of the views, so only that part is built for them: ``only='tables'``, the
+    score tables; ``only='places'``, the cards and rankings of the places (of ``insights``) too.
 
     The source ``result`` remains untouched. Combined values use every configured
     environment with a positive scoring allocation in the same aggregation context.
@@ -295,10 +298,14 @@ def build_scoring_views(job: dict[str, Any] | None, result: dict[str, Any] | Non
             # (The NSA campaigns are the reference: they have no GAP of their own.)
             continue
         _apply_all_vendor_reference(table, score_tables, baseline_aliases, gap_priority_rank)
+        if only:
+            continue
         gap_summary_tables.append(_build_gap_summary_table(table, gap_priority_rank, baseline_aliases))
         gap_tables.extend(_build_gap_tables(table, gap_priority_rank, baseline_aliases))
 
-    hierarchy_levels = _hierarchy_levels(job, result)
+    if only == 'tables':
+        return {'score_tables': score_tables}
+    hierarchy_levels = [] if only else _hierarchy_levels(job, result)
     hierarchy_score_tables, hierarchy_gap_tables = _build_hierarchy_tables(
         score_tables, hierarchy_levels, requested_baseline, baseline_aliases,
         operator_mapping_groups or [], metrics, gap_priority_rank,
@@ -309,7 +316,9 @@ def build_scoring_views(job: dict[str, Any] | None, result: dict[str, Any] | Non
     selected_levels = [level for level in (_HIERARCHY_LEVELS.get(_level_identity(item)) for item in levels) if level]
     insights = build_scoring_insights(score_tables, configuration, selected_levels, result,
                                       location_minimum=int(job.get('location_minimum') or 2),
-                                      national_cards=bool(job.get('national_cards')))
+                                      national_cards=bool(job.get('national_cards')), places_only=only == 'places')
+    if only:
+        return {'score_tables': score_tables, 'insights': insights}
     if result.get('geographical'):
         # The Geographical Areas come from the calculations of the Breakdown and Separate cities of its Geographical
         # Areas & Scoring Trends on the whole country, whatever its Split by (results calculated before them by a job
@@ -664,7 +673,7 @@ def _build_hierarchy_tables(
             for code, row in by_code.items():
                 if code not in templates:
                     templates[code] = {
-                        key: copy.deepcopy(value) for key, value in row.items()
+                        key: plain_copy(value) for key, value in row.items()
                         if key not in {'values', 'gaps', 'gap_colors', 'gap_partial', 'gap_environments'}
                     }
 
@@ -687,7 +696,7 @@ def _build_hierarchy_tables(
                 source_row = source_rows[leaf_id].get(code)
                 cell = source_row.get('values', {}).get(raw_operator) if source_row else None
                 if cell is not None:
-                    row['values'][leaf_id] = copy.deepcopy(cell)
+                    row['values'][leaf_id] = plain_copy(cell)
                 elif by_campaign and source_row is None and source_rows[leaf_id]:
                     row['values'][leaf_id] = _not_applicable_hierarchy_value()
                 else:
@@ -718,7 +727,7 @@ def _build_hierarchy_tables(
         for leaf_id in leaf_ids:
             table, raw_operator = leaf_sources[leaf_id]
             raw_total = table.get('total', {}).get('values', {}).get(raw_operator)
-            total_values[leaf_id] = copy.deepcopy(raw_total) if raw_total is not None else {'points': None, 'complete': False}
+            total_values[leaf_id] = plain_copy(raw_total) if raw_total is not None else {'points': None, 'complete': False}
         total_gaps = {}
         total_gap_partial = {}
         total_gap_environments = {}
@@ -783,11 +792,11 @@ def _build_hierarchy_tables(
         gap_rows = []
         for row in rows:
             gap_rows.append({
-                key: copy.deepcopy(row[key]) for key in ('category', 'kpi', 'kpi_code', 'kpi_type') if key in row
+                key: plain_copy(row[key]) for key in ('category', 'kpi', 'kpi_code', 'kpi_type') if key in row
             } | {
                 'gaps': dict(row['gaps']), 'gap_colors': dict(row['gap_colors']),
                 'gap_partial': dict(row['gap_partial']),
-                'gap_environments': copy.deepcopy(row['gap_environments']),
+                'gap_environments': plain_copy(row['gap_environments']),
             })
         gap_matrix = {
             'context': {'environment': environment},
@@ -801,7 +810,7 @@ def _build_hierarchy_tables(
             'total': {
                 'gaps': dict(total_gaps),
                 'gap_partial': dict(total_gap_partial),
-                'gap_environments': copy.deepcopy(total_gap_environments),
+                'gap_environments': plain_copy(total_gap_environments),
             },
             'gap_scale_max': gap_scale_max,
             'gap_scale_colors': {'zero': _GAP_NEUTRAL, 'positive': _GAP_POSITIVE_MAX, 'negative': _GAP_NEGATIVE_MAX},
@@ -1219,7 +1228,7 @@ def _mode_total(
     gap_partial: dict[str, bool] | None = None,
     gap_environments: dict[str, list[str]] | None = None,
 ) -> dict[str, Any]:
-    output = copy.deepcopy(total)
+    output = plain_copy(total)
     output['gaps'] = gaps
     output['gap_partial'] = gap_partial or {operator: False for operator in operators}
     output['gap_environments'] = gap_environments or {operator: [] for operator in operators}
@@ -1236,10 +1245,10 @@ def _attach_score_table_modes(table: dict[str, Any], _gap_priority_rank: dict[st
     category_rows: list[dict[str, Any]] = []
     for category, category_items in _category_groups_in_source_order(rows):
         for item in category_items:
-            expanded_rows.append({**copy.deepcopy(item), 'row_type': 'kpi'})
+            expanded_rows.append({**plain_copy(item), 'row_type': 'kpi'})
         subtotal = _score_category_row(category, category_items, operators, scale_max)
         expanded_rows.append(subtotal)
-        category_rows.append(copy.deepcopy(subtotal))
+        category_rows.append(plain_copy(subtotal))
     average_gaps = {
         operator: _average_numbers([row.get('gaps', {}).get(operator) for row in rows])
         for operator in operators
@@ -1330,10 +1339,10 @@ def _priority_rows_with_category_totals(
     subtotals = {row['category']: row for row in category_rows}
     expanded = []
     for index, row in enumerate(ordered):
-        expanded.append({**copy.deepcopy(row), 'row_type': 'kpi'})
+        expanded.append({**plain_copy(row), 'row_type': 'kpi'})
         category = str(row.get('category') or 'Other')
         if last_positions[category] == index:
-            expanded.append(copy.deepcopy(subtotals[category]))
+            expanded.append(plain_copy(subtotals[category]))
     return expanded
 
 
@@ -1406,7 +1415,7 @@ def _attach_scalar_gap_modes(
         'gap_points': mean_gap, 'gap_label': 'Average KPI GAP',
         'gap_partial': mean_partial, 'gap_environments': mean_environments,
     }
-    table['category_total'] = copy.deepcopy(table['expanded_total'])
+    table['category_total'] = plain_copy(table['expanded_total'])
 
 
 def _moved_max_points(record: dict[str, Any] | None) -> float | None:

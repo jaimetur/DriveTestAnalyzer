@@ -26,10 +26,12 @@ COMBINED = 'Combined'
 
 def build_scoring_insights(score_tables: list[dict[str, Any]], configuration: dict[str, Any],
                            levels: list[str], result: dict[str, Any] | None = None, *,
-                           location_minimum: int = 2, national_cards: bool = False) -> dict[str, Any]:
+                           location_minimum: int = 2, national_cards: bool = False,
+                           places_only: bool = False) -> dict[str, Any]:
     """Insights for every environment of the views; each item names its environment. The location cards need
     ``location_minimum`` locations in a group (one for the Geographical calculation of the separate cities); with
-    ``national_cards`` (the National calculation of the Geographical Areas) they are the cards of the whole country."""
+    ``national_cards`` (the National calculation of the Geographical Areas) they are the cards of the whole country;
+    ``places_only``: only the location cards and rankings."""
     environments = list(dict.fromkeys(str(table['context'].get('environment')) for table in score_tables))
     scopes = _scopes(score_tables)
     insights: dict[str, list[dict[str, Any]]] = {
@@ -46,6 +48,9 @@ def build_scoring_insights(score_tables: list[dict[str, Any]], configuration: di
         summaries = {scope: summary for scope, summary in summaries.items() if summary is not None}
         insights['location_cards'].extend(_national_cards(summaries, levels, environment) if national_cards
                                           else _location_cards(summaries, levels, environment, location_minimum))
+        if places_only:
+            insights['location_rankings'].extend(_location_rankings(summaries, levels, environment, cities))
+            continue
         insights['campaign_trends'].extend(_campaign_trends(summaries, levels, environment))
         insights['campaign_comparisons'].extend(_campaign_comparisons(
             scopes, levels, environment, methodology_names,
@@ -58,6 +63,8 @@ def build_scoring_insights(score_tables: list[dict[str, Any]], configuration: di
         insights['levers'].extend(_levers(scopes, levels, environment))
         insights['points_at_stake'].extend(_points_at_stake(scopes, levels, environment, formulas))
         insights['location_rankings'].extend(_location_rankings(summaries, levels, environment, cities))
+    if places_only:
+        return {key: insights[key] for key in ('location_cards', 'location_rankings')}
     insights['campaign_scope'] = _campaign_scope(score_tables, configuration, result, environments)
     # What one point of an environment is worth in All Environments, so every Points Lost view and Where to act count
     # in its points, as Where the points go and the points lost per KPI.

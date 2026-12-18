@@ -123,7 +123,6 @@ from src.modules.scoring.scoring_vendors import normalize_scoring_vendor_result,
 from src.modules.cdr.cdr_auto_selection import campaign_presets, is_flex_cdr
 from src.modules.scoring.scoring_served_result import (
     ResultViewsError, packed_payload, saved_scoring_payload as _saved_scoring_payload,
-    scoring_result_payload as _scoring_result_payload,
 )
 from src.modules.scoring.saved_scorings import (
     POINTS_LOSS_STOPPED,

@@ -653,7 +653,8 @@ def geographical_insights(job: dict[str, Any], result: dict[str, Any], operator_
         # By campaign, the rows of each methodology are scored with it.
         if result.get('methodology_groups') and not source.get('methodology_groups'):
             payload['methodology_groups'] = result['methodology_groups']
-        views = build_scoring_views(source_job, payload, operator_mapping_groups, vendor_mapping_groups=vendor_mapping_groups)
+        views = build_scoring_views(source_job, payload, operator_mapping_groups, vendor_mapping_groups=vendor_mapping_groups,
+                                    only='places')
         for key in insights:
             found = (views.get('insights') or {}).get(key) or []
             # The groups of Regions: cards and rankings of their own level.
@@ -754,7 +755,8 @@ def _summary_areas(job: dict[str, Any], result: dict[str, Any], summary: dict[st
             payload = {**source, 'configuration': configuration}
             if summary.get('methodology_groups') and not source.get('methodology_groups'):
                 payload['methodology_groups'] = summary['methodology_groups']
-        views = build_scoring_views(source_job, payload, operator_mapping_groups, vendor_mapping_groups=vendor_mapping_groups)
+        views = build_scoring_views(source_job, payload, operator_mapping_groups, vendor_mapping_groups=vendor_mapping_groups,
+                                    only='tables')
         field = item.get('field')
         single = _single_value(source.get('scoring') or [], field) if field else None
         # An area measured in a single campaign has no campaign in its scope: it is that campaign.

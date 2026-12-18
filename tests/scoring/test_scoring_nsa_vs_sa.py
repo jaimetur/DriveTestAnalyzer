@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import gzip
+import json
 import pytest
 
 from src.modules.scoring import saved_scorings, scoring_history
@@ -460,6 +462,15 @@ def test_the_charts_name_the_operators_out_of_scope_at_their_foot(tmp_path):
     calculated = saved_scorings.calculate_saved_scoring(repository, saved['id'])
     groups = repository.list_operator_mapping_groups()
     payload = core._saved_scoring_payload(calculated, groups, [], None)
+    # Its pieces built apart and put together as JSON are the same result (ticket #287).
+    from src.modules.scoring.scoring_served_result import packed_payload, packed_saved_scoring
+    ran = []
+
+    def run(pieces):
+        ran.extend(pieces)
+        return [piece() for piece in reversed(pieces)][::-1]
+    packed = packed_saved_scoring(calculated, groups, [], None, run)
+    assert len(ran) == 12 and json.loads(gzip.decompress(packed)) == json.loads(gzip.decompress(packed_payload(payload)))
     assert payload['out_of_scope'] == ['SA · Three']
     assert not any(column.get('out_of_scope') for matrix in payload['views']['hierarchy_score_tables']
                    for column in matrix['hierarchy_columns'])
