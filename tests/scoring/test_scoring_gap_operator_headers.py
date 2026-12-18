@@ -33,7 +33,7 @@ def test_web_gap_headers_preserve_hierarchy_and_use_operator_fill():
     template = (root / 'src/web_interface/templates/scoring.html').read_text()
     assert 'const row = gapBaseline && depthIndex === 0 ? firstRow' in script
     assert 'for (const block of gapBaseline ? [] : blocks)' in script
-    assert '], blocks, baseline);' in script
+    assert '], blocks, campaignTable ? campaignTable.gap_header_label : baseline);' in script
     assert "th.style.setProperty('--operator-text', categoryLegendTextColor(presentation.color));" in script
     assert 'th.scoring-gap-header.scoring-gap-operator-header { background: color-mix(in srgb, var(--operator-accent' in template
 

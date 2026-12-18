@@ -25197,8 +25197,9 @@ def _saved_scoring_result_key(task_repository: Repository, saved_scoring: dict[s
 
 
 # The version of the results kept as served: another one builds them again (2: Saved Filters renamed Saved Scorings;
-# 3: the Campaign Comparison of All Environments with the points of each environment, ticket #236).
-SCORING_RESULTS_VERSION = 3
+# 3: the Campaign Comparison of All Environments with the points of each environment, ticket #236; 4: the group of each
+# Campaign Comparison, which GAP Analysis against another campaign needs, ticket #278).
+SCORING_RESULTS_VERSION = 4
 
 
 def _saved_scoring_result_file(task_repository: Repository, key: tuple) -> Path:

@@ -1568,8 +1568,10 @@ def test_multilevel_hierarchy_export_uses_editable_nested_tables_and_one_chart_p
                       if title == 'GAP Analysis — All vs EE']
     individual_gap_slides = [
         slide for slide, title in zip(presentation.slides, titles)
-        if title.startswith('GAP Analysis —') and title != 'GAP Analysis — All vs EE'
+        if title.startswith('GAP Analysis —') and title.endswith(' vs EE') and title != 'GAP Analysis — All vs EE'
     ]
+    # (The GAP between the two latest campaigns of each operator follows them, ticket #278.)
+    assert sum(1 for title in titles if title.startswith('GAP Analysis —') and not title.endswith(' vs EE')) == 1
     assert max(presentation.slides.index(slide) for slide in all_gap_slides) < min(
         presentation.slides.index(slide) for slide in individual_gap_slides
     )

@@ -104,8 +104,10 @@ def test_gap_kpi_order_is_a_gap_setting_shared_with_the_gap_tables_and_the_kpi_g
     setting = gap_group[gap_group.index('KPI order') - 400:gap_group.index('data-gap-kpi-order-setting')]
     assert 'data-scoring-config-key' not in setting
     # Each GAP table and the KPI GAP Profile offer the same choice, and the exports follow it.
-    for name in ('renderHierarchyGapViews', 'renderGapSummaryViews'):
-        assert 'controls.append(label, gapKpiOrderControl());' in _function_source(script, name)
+    assert 'controls.append(label, gapKpiOrderControl());' in _function_source(script, 'renderGapSummaryViews')
+    # (The hierarchy GAP table also has the GAP against choice and its campaigns, ticket #278.)
+    assert ("controls.append(...(against?.controls || []), label, ...(against?.campaignControls || []), gapKpiOrderControl());"
+            in _function_source(script, 'renderHierarchyGapViews'))
     assert 'controls.append(gapKpiOrderControl());' in _function_source(script, 'renderKpiGapProfiles')
     assert "gapKpiOrder === 'all'" in _function_source(script, 'profileTable')
     assert '&gap_kpi_order=${encodeURIComponent(gapKpiOrder)}' in _function_source(script, 'setExportLinks')

@@ -1001,7 +1001,9 @@ def test_gap_value_choice_is_sent_only_to_powerpoint_export():
     assert "+ (kind === 'ppt' ? `&gap_kpi_order=${encodeURIComponent(gapKpiOrder)}` : '')" in script
     # The Campaign Comparison split by environment as the page shows it (ticket #236), also to the PowerPoint and Word only.
     assert ("+ (kind === 'ppt' && insightSelections.get('campaign-comparison-split') === 'environment' ? "
-            "'&comparison_split=environment' : '');") in script
+            "'&comparison_split=environment' : '')") in script
+    # GAP Analysis against another campaign as the page shows it (ticket #278): to the GAP CSV and the PowerPoint and Word.
+    assert "+ (['ppt', 'gap'].includes(kind) && insightSelections.get('gap-against') === 'campaign'" in script
 
 
 def test_export_selected_scoring_report_asks_for_scorings_environments_and_format():
