@@ -17,6 +17,8 @@ from src.dataset_worker import use_parent_databases
 
 
 def main() -> None:
+    # (The process that waits for this one counts its work, see job_times.)
+    app_module.job_times.count_elsewhere()
     try:
         os.nice(5)
     except OSError:

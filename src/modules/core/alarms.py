@@ -125,10 +125,11 @@ POLICY_KEY = 'server_alarm_policy_v2'
 FIRST_POLICY_KEY = 'server_alarm_policy_v1'
 # The types of request, each judged by its p95 and its p99.
 GROUPS = {'interactive': 'What users click', 'analytical': 'Calculations', 'heavy': 'Heavy work'}
+# (The background jobs a user launches are calculations or heavy work too, see job_times.)
 # How the status panel and the last 24 hours name each type: its name, what it holds in two words and in one line.
 TYPE_NAMES = {'interactive': ('Clicks', 'pages, filters', 'pages, filters, opening a call'),
               'analytical': ('Calculations', 'Scoring, maps', 'Scoring, Network Insights, maps'),
-              'heavy': ('Heavy work', 'reports, exports', 'reports, exports, charts of a PPT')}
+              'heavy': ('Heavy work', 'reports, exports', 'reports, exports, PPT, CDR processing, backups')}
 METRICS = ('p95', 'p99')
 # Of each type and percentile: the goal, the warning (3 times the goal) and the critical limit (6 times), in seconds; the requests
 # needed in WINDOW_MINUTES to judge it, and how many of them over the limit.
@@ -285,10 +286,17 @@ def parse_policy(data):
     for line in overrides.splitlines():
         if line.strip():
             parts = line.split(maxsplit=1)
-            if len(parts) != 2 or parts[0] not in GROUPS or not parts[1].startswith(('/', 'GET /', 'POST /', 'PUT /', 'DELETE /', 'PATCH /')):
+            if len(parts) != 2 or parts[0] not in GROUPS or not parts[1].startswith(('/', 'GET /', 'POST /', 'PUT /', 'DELETE /', 'PATCH /', 'JOB ')):
                 raise ValueError('Each exception needs a type (interactive, analytical or heavy) and the address of a request.')
     return dict(result, overrides=overrides, daily=bool(data.get('daily')),
                 muted=[r.key for r in RULES if not data.get('email_' + r.key)])
+
+
+def judged(figures):
+    """The figures of each type that the alarms judge: without the background jobs, whose time is that of their data (a CDR takes
+    minutes to process with the server in perfect health). Those have the alarms of the jobs that wait."""
+    requests = figures.get('requests') or {}
+    return requests.get('answers') or requests.get('groups') or {}
 
 
 def latency_rule(config, group, metric, severity):
@@ -297,7 +305,7 @@ def latency_rule(config, group, metric, severity):
     key = ('response_' + metric if group == 'interactive' else group + '_' + metric) + ('_warning' if severity == 'warning' else '')
 
     def measure(figures):
-        stats = figures.get('requests', {}).get('groups', {}).get(group)
+        stats = judged(figures).get(group)
         if not stats or stats['count'] < minimum:
             return None
         return stats[metric + '_ms'] / 1000
@@ -439,7 +447,7 @@ def check(repository: Any, figures: dict[str, Any], *, moment: datetime | None =
             previous = states.get(rule.key) or {'key': rule.key, 'raised': 0, 'over_count': 0, 'under_count': 0}
             value = rule.value(figures)
             eligible = value is None or not rule.slow or request_metrics.above(
-                figures['requests']['groups'][rule.group], rule.threshold) >= rule.slow
+                judged(figures)[rule.group], rule.threshold) >= rule.slow
             if rule.group and previous.get('checked_at') and elapsed(when, previous['checked_at']) > 90:
                 previous.update(over_count=0, under_count=0)
             state, happened = step(previous, 0 if rule.group and value is None else value, rule.threshold,

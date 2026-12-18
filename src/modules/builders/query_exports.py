@@ -10,6 +10,7 @@ from threading import BoundedSemaphore, Thread
 from uuid import uuid4
 
 from src.modules.builders.query_builder import iter_query_csv
+from src.modules.core import job_times
 
 _slots = BoundedSemaphore(2)
 TTL = 1800
@@ -48,7 +49,7 @@ def start(root, workspace, user, datasets, sql, filters, expected, log):
         folder = location(root, workspace, user, token)
         folder.mkdir(parents=True, mode=0o700)
         publish(folder, 'running')
-        Thread(target=_write, args=(folder, workspace.database_path, datasets, sql, filters, expected, log),
+        Thread(target=job_times.bind(_write), args=(folder, workspace.database_path, datasets, sql, filters, expected, log),
                daemon=True, name='query-csv').start()
         return token
     except Exception:

@@ -15,7 +15,7 @@ import os
 import shutil
 import sqlite3
 
-from src.modules.core import leadership, workspace_store
+from src.modules.core import job_times, leadership, workspace_store
 import subprocess
 import tempfile
 import threading
@@ -363,7 +363,7 @@ class PresentationGenerator:
         if wait:
             self._generate(figures, key, requested_by, reason)
         else:
-            threading.Thread(target=self._generate, args=(figures, key, requested_by, reason), name='presentations', daemon=True).start()
+            threading.Thread(target=job_times.bind(self._generate, requested_by), args=(figures, key, requested_by, reason), name='presentations', daemon=True).start()
         return True
 
     def _generate(self, figures: dict[str, Any], key: str, requested_by: str, reason: str = '') -> None:

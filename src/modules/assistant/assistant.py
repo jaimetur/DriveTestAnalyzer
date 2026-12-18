@@ -30,6 +30,7 @@ from fastapi import Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
+from src.modules.core import job_times
 from src.modules.ppt_designer import comment_writers as writers
 from src.modules.assistant import assistant_charts as charts_module
 from src.modules.assistant.assistant_privacy import CODE, Pseudonymizer, dumps, workspace_pseudonymizer
@@ -998,7 +999,7 @@ def start_question(core: Any, *, repository_factory: Callable[[], Any], workspac
         finally:
             job['finished'] = time.monotonic()
 
-    thread = threading.Thread(target=contextvars.Context().run, args=(work,), name=f'assistant-{job["id"][:8]}', daemon=True)
+    thread = threading.Thread(target=contextvars.Context().run, args=(job_times.bind(work),), name=f'assistant-{job["id"][:8]}', daemon=True)
     thread.start()
     job['thread'] = thread
     return job

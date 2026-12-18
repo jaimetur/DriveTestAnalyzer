@@ -23,7 +23,7 @@ import uuid
 from threading import Event, Lock, Thread
 from typing import Any, Callable
 
-from src.modules.core import app_database, leadership
+from src.modules.core import app_database, job_times, leadership
 from src.modules.core.task_processes import json_value
 
 LOGGER = logging.getLogger(__name__)
@@ -214,7 +214,9 @@ def resume(taken: tuple[list[dict[str, Any]], list[dict[str, Any]]], on_resumed:
         try:
             if resumer is None:
                 raise LookupError(f'No way to resume the jobs of kind {job["kind"]}.')
-            resumer(job)
+            # (Still of the user who asked for it.)
+            with job_times.launched_by(str(job.get('requested_by') or '')):
+                resumer(job)
             resumed.append(job)
         except Exception as exc:  # noqa: BLE001 - the others are resumed
             error = f'Not resumed after an application restart: {type(exc).__name__}: {exc}'

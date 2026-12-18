@@ -32,6 +32,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
+from src.modules.core import job_times
+
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 GENERATOR = PROJECT_ROOT / 'tools' / 'demo_videos'
 MANIFEST = 'videos.json'
@@ -764,7 +766,7 @@ class DemoVideoGenerator:
         if wait:
             self._generate(wanted, requested_by, reason)
         else:
-            threading.Thread(target=self._generate, args=(wanted, requested_by, reason), name='demo-videos', daemon=True).start()
+            threading.Thread(target=job_times.bind(self._generate, requested_by), args=(wanted, requested_by, reason), name='demo-videos', daemon=True).start()
         return True
 
     def _generate(self, ids: list[str], requested_by: str, reason: str) -> None:

@@ -42,7 +42,7 @@ from src.modules.mapping.mapping_order import dimension_order_key, operator_orde
 from src.modules.core.output_layout import NETWORK_INSIGHTS_FOLDER, module_output_dir
 from src.modules.cdr import cdr_store
 from src.modules.cdr.cdr_stage import START_COLUMNS, row_windows
-from src.modules.core import cache_stats, workspace_cache
+from src.modules.core import cache_stats, job_times, workspace_cache
 from src.modules.network_insights import insights_cache
 from src.modules.network_insights import inventory_insights as ii
 from src.modules.network_insights import network_insights_favourites as ni_favourites
@@ -2740,7 +2740,7 @@ def install_network_insights_routes(core: Any) -> None:
             finally:
                 snapshot_warming.release()
 
-        Thread(target=workspace_context.bind(run), name='network-insights-snapshots', daemon=True).start()
+        Thread(target=workspace_context.bind(job_times.bind(run)), name='network-insights-snapshots', daemon=True).start()
 
     def polygon_names(task_repository, longitude: pd.Series, latitude: pd.Series, dimension: str) -> pd.Series | None:
         """The imported Region or Cluster polygon of each position (newest upload first), or None without polygons."""

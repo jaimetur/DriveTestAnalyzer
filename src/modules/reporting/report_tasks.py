@@ -30,6 +30,7 @@ from typing import Any, Callable
 from urllib.parse import urlencode
 
 from src.branding import canonical_format
+from src.modules.core import job_times
 from src.modules.mapping.value_maps import ValueMapper
 from src.modules.cdr.cdr_auto_selection import (
     ALL_CAMPAIGNS, CAMPAIGN_PRESET_LABELS, LATEST_CAMPAIGN, SINGLE_CAMPAIGN_PRESETS, campaign_presets, one_campaign, campaign_values, cdr_campaigns, complete_campaign_cdrs, describe_cdrs,
@@ -1393,13 +1394,16 @@ def install_report_task_routes(core: Any) -> None:
             active_runs.add((database, run_id))
         active = core.active_workspace
         is_active = bool(active and str(Path(active.database_path).resolve()) == database)
+        # (Of who asked for it; a scheduled one, of the server.)
+        run = get_run(task_repository, run_id) or {}
+        username = 'system' if run.get('trigger') == 'schedule' else str(run.get('requested_by') or '')
         if workspace_id and not is_active:
-            worker_executor.submit(run_in_worker, workspace_id, database, run_id)
+            worker_executor.submit(job_times.bind(run_in_worker, username), workspace_id, database, run_id)
         elif is_active and core.task_workers_enabled():
             # (Still one at a time, as the runs of the active workspace are.)
-            executor.submit(run_in_worker, active.id, database, run_id)
+            executor.submit(job_times.bind(run_in_worker, username), active.id, database, run_id)
         else:
-            executor.submit(execute_run, database, run_id)
+            executor.submit(job_times.bind(execute_run, username), database, run_id)
 
     def start_run(task_repository, task: dict[str, Any], trigger: str, username: str, workspace_id: str | None = None,
                   control: dict[str, Any] | None = None) -> int:
@@ -1515,7 +1519,7 @@ def install_report_task_routes(core: Any) -> None:
                 with catalogue_backfills_lock:
                     catalogue_backfills.discard(key)
 
-        Thread(target=workspace_context.bind(run), name='reporting-catalogue-backfill', daemon=True).start()
+        Thread(target=workspace_context.bind(job_times.bind(run)), name='reporting-catalogue-backfill', daemon=True).start()
         return True
 
     @app.get('/api/reporting/options')

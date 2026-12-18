@@ -16,16 +16,18 @@ from collections import defaultdict, deque
 from typing import Any, Callable
 
 LOGGER = logging.getLogger(__name__)
-# Upper bounds of the buckets, in milliseconds (the last bucket holds everything slower): up to 15 minutes, so a request
+# Upper bounds of the buckets, in milliseconds (the last bucket holds everything slower): up to 4 hours, so a request
 # that keeps a user waiting minutes is told from one of 30 s.
 BUCKETS_MS = (10, 25, 50, 100, 250, 500, 750, 1000, 2000, 2500, 3000, 4000, 5000, 6000, 8000, 10000, 15000, 20000,
-              25000, 30000, 45000, 60000, 90000, 120000, 180000, 240000, 300000, 450000, 600000, 900000)
+              25000, 30000, 45000, 60000, 90000, 120000, 180000, 240000, 300000, 450000, 600000, 900000,
+              # (The background jobs, such as processing a CDR.)
+              1200000, 1800000, 2700000, 3600000, 5400000, 7200000, 10800000, 14400000)
 # The goals of p95 and p99 unless Super Admin → Alarms sets others.
 GOALS_MS = (1000, 5000)
 KEEP_MINUTES = 120
 FLUSH_SECONDS = 5.0
-# (requests6: older counts had the automatic requests among the others.)
-KEY = 'requests6:{minute}'
+# (requests7: older counts have fewer buckets.)
+KEY = 'requests7:{minute}'
 # The slowest routes listed need this many requests in the period (a single one may be a file being downloaded).
 SLOWEST_MIN_COUNT = 2
 # Requests that are not answers a user waits for: files of the interface, streams kept open, health checks.
@@ -49,6 +51,10 @@ AUTOMATIC_ROUTES = frozenset({
 })
 # How the counts of the automatic ones are told from the others.
 AUTOMATIC = '(automatic) '
+# The method of a background job, counted as a request when it ends (``JOB module/what it does``, see job_times).
+JOB = 'JOB'
+# How a request that only launched a job is told from the same one when it did the work itself: it is a click.
+LAUNCHED = '(launched a job) '
 
 _guard = threading.Lock()
 # (minute, route) -> [count per bucket..., errors, total milliseconds]
@@ -76,19 +82,21 @@ def _bucket(milliseconds: float) -> int:
 
 
 def record(method: str, route: str, status: int, seconds: float, *, path: str = '', username: str = '',
-           automatic: bool = False) -> None:
+           automatic: bool = False, launched: bool = False) -> None:
     """Count one request of ``route`` (the path template of its handler) that took ``seconds``; a slow one is also kept
-    with its address and the user who asked for it. ``automatic``: the page asked for it by itself (its header says so)."""
+    with its address and the user who asked for it. ``automatic``: the page asked for it by itself (its header says so).
+    ``launched``: it launched a background job, which is counted apart when it ends."""
     milliseconds = max(0.0, seconds * 1000)
     automatic = automatic or f'{method} {route}' in AUTOMATIC_ROUTES
+    route_label = f"{LAUNCHED if launched and not automatic else ''}{method} {route}"
     if milliseconds >= SLOW_MS and not automatic:
-        slow = {'at': round(time.time(), 1), 'route': f'{method} {route}', 'path': path[:300], 'ms': round(milliseconds),
+        slow = {'at': round(time.time(), 1), 'route': route_label, 'path': path[:300], 'ms': round(milliseconds),
                 'status': status, 'user': username}
         with _guard:
             _slow_local.append(slow)
             _slow_pending.append(slow)
     minute = int(time.time() // 60)
-    label = f"{AUTOMATIC if automatic else ''}{method} {route}"
+    label = f"{AUTOMATIC if automatic else ''}{route_label}"
     errors = len(BUCKETS_MS) + 1
     with _guard:
         for store in (_local, _pending):
@@ -250,12 +258,17 @@ def _percentile(counts: list[float], share: float) -> float | None:
 
 def category(route: str, overrides: str = '') -> str:
     from fnmatch import fnmatchcase
+    if route.startswith(LAUNCHED):
+        return 'interactive'
     method, _, path = route.partition(' ')
     for line in overrides.splitlines():
         if line.strip():
             group, pattern = line.split(maxsplit=1)
             if fnmatchcase(path if pattern.startswith('/') else route, pattern):
                 return group
+    if method == JOB:
+        from src.modules.core import job_times
+        return job_times.kind_of(route)
     if path.startswith('/api/e2e-analysis/'):
         # What a change of its filters works out is a calculation; opening a test or a chart, a click.
         return ('heavy' if path.endswith(('/csv', '/preview', '/export')) else
@@ -277,9 +290,11 @@ def category(route: str, overrides: str = '') -> str:
     return 'interactive'
 
 
-def grouped(merged, overrides):
+def grouped(merged, overrides, *, jobs=True):
     groups = {name: [0.0] * (len(BUCKETS_MS) + 3) for name in ('interactive', 'analytical', 'heavy')}
     for route, counts in merged.items():
+        if not jobs and route.startswith(JOB + ' '):
+            continue
         bucket = groups[category(route, overrides)]
         for index, count in enumerate(counts):
             bucket[index] += count
@@ -316,15 +331,18 @@ def summary(minutes: int = 15, slowest: int = 6, describe: Callable[[str], str] 
             type_goals: dict[str, tuple[int, ...]] | None = None) -> dict[str, Any]:
     """Requests of the last ``minutes``: how many, their percentiles and errors, and the routes slowest on average, each
     with a name a person reads (``describe`` gives it from the route; the route itself without it). All of them of what users
-    ask for; ``automatic`` has how many the open pages made by themselves, and their errors. With ``type_goals`` (the goals of
+    ask for, the background jobs they launched too; ``automatic`` has how many the open pages made by themselves and the jobs
+    of the server (``jobs``), and their errors. ``answers``: the types without the background jobs. With ``type_goals`` (the goals of
     each type of request, see category), ``types`` has the same figures of each type apart."""
     by_minute: dict[Any, list[float]] = {}
     last = int(time.time() // 60)
     merged, scope = _read(max(1, min(KEEP_MINUTES, minutes)), by_minute,
                           (lambda route: category(route, overrides or '')) if type_goals is not None else None)
     errors = len(BUCKETS_MS) + 1
+    server_jobs = int(sum(sum(counts[:errors]) for label, counts in merged.items() if label.startswith(f'{AUTOMATIC}{JOB} ')))
     own = [merged.pop(label) for label in list(merged) if label.startswith(AUTOMATIC)]
-    automatic = {'count': int(sum(sum(counts[:errors]) for counts in own)), 'errors': int(sum(counts[errors] for counts in own))}
+    automatic = {'count': int(sum(sum(counts[:errors]) for counts in own)), 'errors': int(sum(counts[errors] for counts in own)),
+                 'jobs': server_jobs}
     overall = [0.0] * (len(BUCKETS_MS) + 3)
     routes = []
     for label, counts in merged.items():
@@ -358,7 +376,7 @@ def summary(minutes: int = 15, slowest: int = 6, describe: Callable[[str], str] 
                        # (Also those asked for once: one slow calculation is what a user waited for.)
                        'slowest': [item for item in routes if category(item['route'], overrides or '') == name][:slowest]}
     return {**({'types': types} if type_goals is not None else {}),
-            **({'groups': grouped(merged, overrides)} if overrides is not None else {}),
+            **({'groups': grouped(merged, overrides), 'answers': grouped(merged, overrides, jobs=False)} if overrides is not None else {}),
             'minutes': minutes, 'scope': scope, 'automatic': automatic, 'count': count, 'errors': int(overall[errors]),
             'mean_ms': round(overall[errors + 1] / count) if count else None,
             'p50_ms': _percentile(overall, .5), 'p95_ms': _percentile(overall, .95), 'p99_ms': _percentile(overall, .99),

@@ -483,11 +483,11 @@ def test_what_open_pages_ask_by_themselves_is_counted_apart(client):
     for _ in range(10):
         metrics.record('POST', '/api/non-qualified-calls/calls', 200, .9)
     found = metrics.summary(5, overrides='')
-    assert (found['count'], found['errors'], found['automatic']) == (10, 0, {'count': 92, 'errors': 1})
+    assert (found['count'], found['errors'], found['automatic']) == (10, 0, {'count': 92, 'errors': 1, 'jobs': 0})
     assert 750 < found['p50_ms'] <= 1000 and found['groups']['interactive']['count'] == 10
     assert sum(minute['count'] for minute in found['timeline']) == 10
     assert [item['route'] for item in found['slowest']] == ['POST /api/non-qualified-calls/calls'] and not metrics.slowest(5)
-    assert alarms.sample_of({'requests': found})['automatic'] == {'count': 92, 'errors': 1}
+    assert alarms.sample_of({'requests': found})['automatic'] == {'count': 92, 'errors': 1, 'jobs': 0}
     metrics.reset()
 
 

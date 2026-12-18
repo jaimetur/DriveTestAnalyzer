@@ -55,7 +55,7 @@ from threading import Lock
 from typing import Any, Callable, Iterable, Iterator
 
 from src.modules.cdr import cdr_field_dictionary, l3_dt_logs
-from src.modules.core import app_database, idle_work, kept_reads, workspace_store
+from src.modules.core import app_database, idle_work, job_times, kept_reads, workspace_store
 from src.modules.core.kept_reads import PAGES_IGNORE, kept
 from src.modules.core.repository import uncounted_workspace_writes, workspace_write_lock
 from src.modules.cdr.cdr_field_profiles import NETCHECK_PROFILE, CdrFieldProfile, workspace_field_profile
@@ -6506,7 +6506,7 @@ def _learn_later(task_repository: Any) -> None:
         except Exception:  # noqa: BLE001 - the next read of the calls asks for it again
             logger.warning('What the DT Analyzer RCA learns could not be worked out again', exc_info=True)
 
-    threading.Thread(target=work, name='nq-dta-learning', daemon=True).start()
+    threading.Thread(target=job_times.bind(work), name='nq-dta-learning', daemon=True).start()
 
 
 # The DT Analyzer RCA of every call takes over a minute in a workspace of 58,000 rows: it is calculated in the background,
@@ -6554,7 +6554,7 @@ def _calculate_dta_later(task_repository: Any) -> None:
             with _learning_guard:
                 _dta_calculating.discard(key)
 
-    threading.Thread(target=work, name='nq-dta-rca', daemon=True).start()
+    threading.Thread(target=job_times.bind(work), name='nq-dta-rca', daemon=True).start()
 
 
 def _dta_ready(task_repository: Any, *, wait: bool = False) -> None:
@@ -13313,7 +13313,7 @@ def install_non_qualified_calls_routes(core: Any) -> None:
             finally:
                 events.put(None)
 
-        threading.Thread(target=workspace_context.bind(run), name='nq-analyses-import', daemon=True).start()
+        threading.Thread(target=workspace_context.bind(job_times.bind(run)), name='nq-analyses-import', daemon=True).start()
 
         def lines() -> Any:
             while (event := events.get()) is not None:

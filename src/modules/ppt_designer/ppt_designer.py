@@ -27,6 +27,7 @@ from uuid import uuid4
 
 import pandas as pd
 from src.modules.cdr.column_names import campaign_sort_key, column_identity, compact_campaign_value, sort_vendor_values, vendor_filter_column, vendor_filter_value, vendor_filter_values, vendor_match_values
+from src.modules.core import job_times
 from src.modules.ppt_designer import ppt_design_cache, ppt_retention
 from src.modules.core import cache_stats
 from src.modules.core.app_event_details import changed_values
@@ -3152,11 +3153,13 @@ def install_design_routes(core):
             snapshot_token = next((token for token, value in snapshots.items() if value is snapshot), '')
             if snapshot_token:
                 design_ppt_data_tokens[(str(Path(task_repository.db_path).resolve()), job_id, user.username)] = snapshot_token
-        core.submit_background_task(
-            prepare_and_render_design_ppt_job,
-            job_id, run_token, task_repository, user, design_id, raw_definition,
-            explicit_selections, snapshot, export_time, previous_output, theme,
-        )
+        # (Of its user also when a restart left it for this process to generate.)
+        with job_times.launched_by(user.username):
+            core.submit_background_task(
+                prepare_and_render_design_ppt_job,
+                job_id, run_token, task_repository, user, design_id, raw_definition,
+                explicit_selections, snapshot, export_time, previous_output, theme,
+            )
         task_repository.add_log(user.username, 'export_design_ppt', json.dumps({
             'design_id': design_id, 'job_id': job_id, 'output': str(destination),
             'auto_comments': str(design_ppt_job(task_repository, job_id)['auto_comments'] or 'off'),
@@ -5109,7 +5112,7 @@ def install_design_routes(core):
                 if removable is None:
                     break
                 comment_jobs.pop(removable, None)
-        background_tasks.add_task(run_design_comment_job, job_id, design_id, payload, user, workspace_key())
+        background_tasks.add_task(job_times.bind(run_design_comment_job), job_id, design_id, payload, user, workspace_key())
         return JSONResponse({'state': 'processing', 'job_id': job_id, 'done': 0, 'total': total}, status_code=202)
 
     def run_kiro_brief_job(job_id: str, design_id: str, payload: GenerateAllComments, user, workspace: str) -> None:
@@ -5182,7 +5185,7 @@ def install_design_routes(core):
                 if removable is None:
                     break
                 comment_jobs.pop(removable, None)
-        background_tasks.add_task(run_kiro_brief_job, job_id, design_id, payload, user, workspace_key())
+        background_tasks.add_task(job_times.bind(run_kiro_brief_job), job_id, design_id, payload, user, workspace_key())
         return JSONResponse({'state': 'processing', 'job_id': job_id, 'done': 0, 'total': total}, status_code=202)
 
     @app.get('/api/ppt-designer/comment-briefs/{brief_id}.zip')
@@ -6146,7 +6149,7 @@ def install_design_routes(core):
                 with lock:
                     campaign_backfills.difference_update((database, dataset_id) for dataset_id in pending)
 
-        Thread(target=workspace_context.bind(run), name='design-campaign-backfill', daemon=True).start()
+        Thread(target=workspace_context.bind(job_times.bind(run)), name='design-campaign-backfill', daemon=True).start()
 
     def design_campaign_values(
         definition, selected_by_kind, task_repository, *, wait: bool = True,
@@ -6844,7 +6847,7 @@ def install_design_routes(core):
                 result = {'status': 'failed', 'code': 500, 'detail': f'PPT preparation failed: {exc}'}
             remember_preparation_result(preparation_id, workspace, user.username, result)
 
-        Thread(target=workspace_context.bind(execute_in_background), name='design-preparation', daemon=True).start()
+        Thread(target=workspace_context.bind(job_times.bind(execute_in_background)), name='design-preparation', daemon=True).start()
         return JSONResponse({'preparation_id': preparation_id, 'status': 'queued'}, status_code=202)
 
     @app.post('/api/ppt-designer/filter-options')
@@ -8416,7 +8419,7 @@ def install_design_routes(core):
                     break
                 interactive_chart_preview_jobs.pop(removable, None)
         background_tasks.add_task(
-            run_interactive_chart_filter_preview, job_id, token, index, request, user,
+            job_times.bind(run_interactive_chart_filter_preview), job_id, token, index, request, user,
         )
         return JSONResponse(
             {'state': 'processing', 'job_id': job_id}, status_code=202,
@@ -8958,7 +8961,7 @@ def install_design_routes(core):
         task_repository.try_add_log('system', 'design_warmup_started', json.dumps({
             'resumed': warmups[workspace]['resumed'], 'idle_seconds': round(core.application_idle_seconds()),
         }))
-        Thread(target=run_warmup, args=(workspace, activity_at), name='design-warmup', daemon=True).start()
+        Thread(target=job_times.bind(run_warmup), args=(workspace, activity_at), name='design-warmup', daemon=True).start()
 
     def warmup_task_payloads(workspace) -> list[dict]:
         """The warm-up in the background tasks card while it runs (with Stop), and a moment after it pauses or ends."""

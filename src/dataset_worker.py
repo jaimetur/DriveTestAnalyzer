@@ -32,6 +32,8 @@ from src.modules.core.workspaces import WorkspaceRegistry
 
 
 def main() -> None:
+    # (The process that waits for this one counts its work, see job_times.)
+    app_module.job_times.count_elsewhere()
     # Keep interactive processes ahead of this optional background worker.
     try:
         os.nice(10)

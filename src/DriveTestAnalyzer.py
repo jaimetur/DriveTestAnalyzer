@@ -81,7 +81,7 @@ from src.modules.core.task_processes import (
 )
 from src.modules.cdr import cdr_store
 from src.modules.ppt_designer import design_slides, ppt_design_cache
-from src.modules.core import cache_stats, control_store, demo_mode as demo_mode_module, idle_work, leadership, notifications, online_users, process_notices, request_metrics, shared_cache, workspace_cache, workspace_context, workspace_store
+from src.modules.core import cache_stats, control_store, demo_mode as demo_mode_module, idle_work, job_times, leadership, notifications, online_users, process_notices, request_metrics, shared_cache, workspace_cache, workspace_context, workspace_store
 from src.modules.core.auth import AttemptLimiter, SessionUser, password_needs_rehash, verify_password
 from src.modules.mapping.workspace_countries import country_options
 from src.modules.mapping.operator_roles import (
@@ -4516,18 +4516,24 @@ async def measure_request_times(request: Request, call_next):
         return await call_next(request)
     started = monotonic()
     status_code = 500
+    # (The user of the session, as this process knows it: never a read of the database here.)
+    known = SESSIONS.get(request.cookies.get(SESSION_COOKIE) or '')
+    automatic = (request.headers.get('x-background-refresh') == '1'
+                 or f'{request.method} {request.url.path}' in request_metrics.AUTOMATIC_ROUTES)
+    # (The background jobs it launches are of its user, see job_times.)
+    launcher, launcher_token = job_times.begin_request(known.username if known else '', automatic=automatic)
     try:
         response = await call_next(request)
         status_code = response.status_code
         return response
     finally:
+        job_times.end_request(launcher_token)
         route = getattr(request.scope.get('route'), 'path', None)
-        # (The user of the session, as this process knows it: never a read of the database here.)
         known = SESSIONS.get(request.cookies.get(SESSION_COOKIE) or '')
         if not request.scope.get('starting'):
             request_metrics.record(request.method, route or ('(not found)' if status_code == 404 else '(other)'), status_code,
                                    monotonic() - started, path=request.url.path, username=known.username if known else '',
-                                   automatic=request.headers.get('x-background-refresh') == '1')
+                                   automatic=automatic, launched=launcher.launched)
         # Who has a page open (the status bar).
         if status_code < 400 and known is not None:
             online_users.seen(known.username)
@@ -6143,15 +6149,17 @@ def resume_interrupted_dataset_processing(workspace: Workspace) -> list[int]:
         three_mapping_id = options.get('three_mapping_dataset_id')
         region_mapping_id = options.get('region_mapping_dataset_id')
         batch_priority = bool(options.get('batch_priority'))
-        future = _submit_workspace_job(
-            task_repository, _resume_dataset_in_worker,
-            dataset_id, dataset_path, username,
-            vodafone_mapping_id, three_mapping_id,
-            task_repository, workspace, region_mapping_id,
-            phase=0 if str(row['dataset_kind'] or '') in REFERENCE_DATASET_KINDS else 1,
-            dataset_id=dataset_id, dataset_kind=str(row['dataset_kind'] or ''),
-            batch_priority=batch_priority,
-        )
+        # (Still of the user who uploaded it.)
+        with job_times.launched_by(username):
+            future = _submit_workspace_job(
+                task_repository, _resume_dataset_in_worker,
+                dataset_id, dataset_path, username,
+                vodafone_mapping_id, three_mapping_id,
+                task_repository, workspace, region_mapping_id,
+                phase=0 if str(row['dataset_kind'] or '') in REFERENCE_DATASET_KINDS else 1,
+                dataset_id=dataset_id, dataset_kind=str(row['dataset_kind'] or ''),
+                batch_priority=batch_priority,
+            )
         _track_dataset_future(dataset_id, task_repository, future)
         task_repository.try_add_log('system', 'resume_interrupted_dataset', json.dumps({
             'dataset_id': dataset_id, 'file': dataset_path.name, 'executed_by': 'system',
@@ -10790,7 +10798,8 @@ def super_admin_alarm_requests(user: SessionUser = Depends(super_admin_user)) ->
         labels = None
     routes = request_metrics.summary(request_metrics.KEEP_MINUTES, slowest=400, describe=lambda route: request_name(route, labels))['slowest']
     return JSONResponse({'requests': [{'route': item['route'], 'name': item['label'], 'count': item['count'], 'mean_ms': item['mean_ms'],
-                                       'type': request_metrics.category(item['route'])} for item in routes]}, headers={'Cache-Control': 'no-store'})
+                                       'type': request_metrics.category(item['route'])} for item in routes
+                                      if not item['route'].startswith(request_metrics.LAUNCHED)]}, headers={'Cache-Control': 'no-store'})
 
 
 @app.post('/super-admin/alarms')
@@ -10839,7 +10848,7 @@ def server_hours() -> list[dict[str, Any]]:
     hours: dict[str, dict[str, Any]] = {}
     for sample in samples:
         hour = hours.setdefault(sample['minute'][:13], {'hour': sample['minute'][:13].replace('T', ' ') + ':00', 'requests': 0,
-                                                         'errors': 0, 'automatic': None, 'automatic_errors': 0, 'cpu': None, 'memory': None,
+                                                         'errors': 0, 'automatic': None, 'automatic_errors': 0, 'automatic_jobs': 0, 'cpu': None, 'memory': None,
                                                          'disk': None, 'wait': None, 'users': None, 'samples': 0,
                                                          'groups': {group: {'requests': None, 'p95': None, 'p99': None} for group in alarms.GROUPS}})
         requests = sample.get('requests') or {}
@@ -10851,6 +10860,7 @@ def server_hours() -> list[dict[str, Any]]:
         if automatic:
             hour['automatic'] = (hour['automatic'] or 0) + int(automatic.get('count') or 0)
             hour['automatic_errors'] += int(automatic.get('errors') or 0)
+            hour['automatic_jobs'] += int(automatic.get('jobs') or 0)
         jobs = sample.get('jobs') or {}
         # Each type of request apart: how many, and the worst of its times (a quiet hour or an older sample has none).
         for group, figures in (sample.get('groups') or {}).items():
@@ -10870,6 +10880,7 @@ def server_hours() -> list[dict[str, Any]]:
     by_hour = [dict(hour, requests=round(hour['requests'] / alarms.WINDOW_MINUTES), errors=round(hour['errors'] / alarms.WINDOW_MINUTES),
                     automatic=None if hour['automatic'] is None else round(hour['automatic'] / alarms.WINDOW_MINUTES),
                     automatic_errors=round(hour['automatic_errors'] / alarms.WINDOW_MINUTES),
+                    automatic_jobs=round(hour['automatic_jobs'] / alarms.WINDOW_MINUTES),
                     groups={group: {**row, 'requests': None if row['requests'] is None else max(min(1, row['requests']), round(row['requests'] / alarms.WINDOW_MINUTES))}
                             for group, row in hour['groups'].items()})
                for _, hour in sorted(hours.items(), reverse=True)]
@@ -15559,7 +15570,7 @@ def _start_received_transfer(offer_id: str) -> None:
     # keeps a status request in between from closing it as an abandoned import.
     ACTIVE_TRANSFER_IMPORTS.add(offer_id)
     Thread(
-        target=_run_received_transfer,
+        target=job_times.bind(_run_received_transfer),
         args=(offer_id,),
         name=f'incoming-transfer-{offer_id[:8]}',
         daemon=True,
@@ -15617,7 +15628,7 @@ def _start_transfer_preview(offer_id: str) -> None:
         if offer_id in PREPARING_TRANSFER_PREVIEWS:
             return
         PREPARING_TRANSFER_PREVIEWS.add(offer_id)
-    Thread(target=_prepare_transfer_preview, args=(offer_id,), name=f'transfer-preview-{offer_id[:8]}', daemon=True).start()
+    Thread(target=job_times.bind(_prepare_transfer_preview), args=(offer_id,), name=f'transfer-preview-{offer_id[:8]}', daemon=True).start()
 
 
 def _prepare_transfer_preview(offer_id: str) -> None:
@@ -15901,6 +15912,7 @@ def _run_transfer_job(job_id: str) -> None:
                 stop_if_cancelled()
             with TRANSFER_LOCK:
                 job.update({'status': 'awaiting_acceptance', 'remote_offer_id': offer_id})
+            job_times.pause()  # (Until somebody accepts it there.)
 
             acceptance_deadline = monotonic() + 3600
             while monotonic() < acceptance_deadline:
@@ -15920,6 +15932,7 @@ def _run_transfer_job(job_id: str) -> None:
                 sleep(2)
             else:
                 raise TimeoutError('The destination server did not accept the transfer within one hour.')
+            job_times.resume()
 
             with TRANSFER_LOCK:
                 job.update({
@@ -16107,7 +16120,7 @@ def start_transfer_job(
     # The dedicated thread still lets the HTTP response return promptly while
     # the destination super-admin reviews the offer.
     Thread(
-        target=_run_transfer_job,
+        target=job_times.bind(_run_transfer_job),
         args=(job_id,),
         name=f'server-transfer-{job_id[:8]}',
         daemon=True,
@@ -16219,7 +16232,7 @@ def start_transfer_request_job(
         'job_id': job_id, 'source': source, 'targets': targets, 'workspace_ids': destinations,
     }))
     Thread(
-        target=_run_transfer_request_job,
+        target=job_times.bind(_run_transfer_request_job),
         args=(job_id,),
         name=f'transfer-request-{job_id[:8]}',
         daemon=True,
@@ -16364,6 +16377,7 @@ def _run_transfer_request_job(job_id: str) -> None:
                 stop_if_cancelled()
             with TRANSFER_LOCK:
                 job.update({'status': 'awaiting_acceptance', 'remote_request_id': request_id, 'phase': ''})
+            job_times.pause()  # (Until somebody accepts it there.)
 
             # A super-admin of the source has an hour to accept; the package then takes as long as its export there.
             remote: dict[str, Any] = {}
@@ -16381,10 +16395,12 @@ def _run_transfer_request_job(job_id: str) -> None:
                 remote = response.json()
                 remote_status = str(remote.get('status') or '')
                 if remote_status == 'available':
+                    job_times.resume()
                     break
                 if remote_status in {'rejected', 'failed', 'expired', 'cancelled', 'sent'}:
                     raise ValueError(remote.get('error') or 'The source server rejected the transfer request.')
                 if remote_status in {'accepted', 'exporting'}:
+                    job_times.resume()
                     if export_deadline is None:
                         export_deadline = monotonic() + 86400
                     with TRANSFER_LOCK:
@@ -17544,7 +17560,15 @@ def request_name(route: str, labels: dict[str, dict[str, Any]] | None = None) ->
     """A request of the panel of the status bar as a user would say it: its module, by the short name of its tab
     (``labels``, as Interface Settings names them), and what it does (``NQ Calls: opening a call``), a page by its module
     (``Scoring page``), else its address."""
+    if route.startswith(request_metrics.LAUNCHED):
+        return f'{request_name(route.removeprefix(request_metrics.LAUNCHED), labels)} (starting it)'
     method, _, path = route.partition(' ')
+    if method == request_metrics.JOB:
+        # (A background job, see job_times: its module and what it does.)
+        key, _, name = path.partition('/')
+        label = ((labels or {}).get(key) or MODULE_TABS.get(key) or {}).get('short_title') or next(
+            (item['label'] for item in FEATURES if item['key'] == key), '')
+        return f'{label}: {name}' if label else name
     feature = next((item for item in FEATURES if feature_for_path(path) == item['key']), None)
     named = REQUEST_NAMES.get(route)
     if feature is None:
@@ -18879,7 +18903,7 @@ def start_preparing_help_guides() -> Thread | None:
     from src.modules.core import leadership
     if not HELP_GUIDES_AT_STARTUP or os.environ.get('DTA_DEMO_INSTANCE') == '1' or not leadership.is_control():
         return None
-    thread = Thread(target=prepare_help_guides, name='help-guides', daemon=True)
+    thread = Thread(target=job_times.bind(prepare_help_guides), name='help-guides', daemon=True)
     thread.start()
     return thread
 
@@ -23560,7 +23584,7 @@ def _chart_builder_read_ahead(dataset_ids: Iterable[int]) -> None:
                     _chart_builder_dataset_columns(int(item['id']), _chart_builder_version(item), [column])
         except Exception:  # noqa: BLE001 - reading ahead never gets in the way of the page: the chart reads them itself
             pass
-    Thread(target=workspace_context.bind(read), name='chart-builder-read-ahead', daemon=True).start()
+    Thread(target=workspace_context.bind(job_times.bind(read)), name='chart-builder-read-ahead', daemon=True).start()
 
 
 @app.get('/chart-builder', response_class=HTMLResponse)
@@ -23784,7 +23808,7 @@ async def run_query_builder(request: Request, user: SessionUser = Depends(curren
                 'result': None, 'detail': None, 'finished_at': None,
             }
         worker = Thread(
-            target=_run_query_builder_job,
+            target=job_times.bind(_run_query_builder_job),
             args=(execution_id, workspace.database_path, datasets, query_sql,
                   offset, column_filters, user.username),
             name='query-builder-run', daemon=True,
@@ -24874,7 +24898,8 @@ def _queue_deferred_points_loss(task_repository: Repository, filter_id: int, use
     from src.modules.scoring.saved_scorings import queue_points_loss, resume_deferred_points_loss
     if not resume_deferred_points_loss(task_repository, filter_id):
         return False
-    queue_points_loss(task_repository, filter_id, *_points_loss_submitters(task_repository, filter_id))
+    with job_times.on_the_side():
+        queue_points_loss(task_repository, filter_id, *_points_loss_submitters(task_repository, filter_id))
     task_repository.try_add_log(username, 'points_loss_map_deferred_queued', json.dumps(
         {'saved_scoring_id': int(filter_id), 'opened': username != 'system'}, ensure_ascii=False))
     return True
@@ -29453,8 +29478,12 @@ def radiologs_rca_cycle(requested: dict[str, str] | None = None, due_ids: set[st
             while turns and not RADIOLOGS_RCA_STOP.is_set() and float(RADIOLOGS_RCA_STATE.get('drain_until') or 0) <= time_module.time():
                 again = []
                 for workspace, task_repository, settings in turns:
+                    began = monotonic()
                     try:
                         processed = radiologs_rca_run_day(engine, workspace, task_repository, settings)
+                        if processed:  # (Each day is a job: of who pressed Run Now, else of the server.)
+                            job_times.count('radiologs_rca_cycle', monotonic() - began,
+                                            RADIOLOGS_RCA_STATE.get('asked_by', {}).get(workspace.id, '') if requested is not None else '')
                     except Exception as exc:  # noqa: BLE001 - shown on its page, tried again on the next check
                         radiologs_rca_workspace_state(workspace.id)['error'] = str(exc)
                         task_repository.try_add_log('RadioLogs RCA', 'radiologs_rca_failed', json.dumps({'error': str(exc)}))
@@ -29514,6 +29543,8 @@ def radiologs_rca_loop(stop_event: Event) -> None:
                         asked[workspace_id] = action
                 requests.clear()
                 radiologs_rca_cycle(asked)
+                for workspace_id in asked:
+                    RADIOLOGS_RCA_STATE.get('asked_by', {}).pop(workspace_id, None)
             else:
                 # (A deployment waits: the checks due are made after it.)
                 if float(RADIOLOGS_RCA_STATE.get('drain_until') or 0) <= now:
@@ -29936,6 +29967,7 @@ def run_workspace_radiologs_rca(action: str = Form('run'), user: SessionUser = D
     """Run Now: the pipeline of this server for the active workspace, then the import, in the background."""
     if not current_workspace():
         return workspace_radiologs_rca_redirect({'radiologs_rca_error': 'Open a workspace first.'})
+    RADIOLOGS_RCA_STATE.setdefault('asked_by', {})[current_workspace().id] = user.username
     RADIOLOGS_RCA_STATE['requests'].add(('run', current_workspace().id))
     RADIOLOGS_RCA_WAKE.set()
     repository.try_add_log(user.username, 'radiologs_rca_requested', json.dumps({'action': 'run', 'workspace': current_workspace().name}))

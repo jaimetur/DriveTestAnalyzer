@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from threading import Condition, Thread, local
 from typing import Any, Callable
 
-from src.modules.core import workspace_context
+from src.modules.core import job_times, workspace_context
 
 # A calculation waiting this long goes before those queued after it, whatever their priority.
 AGING_SECONDS = 5 * 60
@@ -59,6 +59,8 @@ class _ScheduledTask:
     slot: str = ''
     # The workspace of the request that queued it, which it works on (see workspace_context).
     workspace: Any = field(default_factory=workspace_context.in_context)
+    # Who launched it, for the response times (see job_times).
+    launched: Any = None
 
     @property
     def changes_data(self) -> bool:
@@ -131,7 +133,7 @@ class BackgroundTaskScheduler:
             self._sequence += 1
             self._pending.append(_ScheduledTask(
                 future, callback, args, kwargs, workspace_key, tuple(priority), self._sequence, parallel,
-                bool(read_only), bool(interactive), after,
+                bool(read_only), bool(interactive), after, launched=job_times.launching(callback),
             ))
             self._condition.notify_all()
         if after is not None:
@@ -314,7 +316,9 @@ class BackgroundTaskScheduler:
             self._running.task = task
             try:
                 with workspace_context.using(task.workspace):
-                    task.future.set_result(task.callback(*task.args, **task.kwargs))
+                    task.future.set_result(job_times.run(
+                        task.callback, *task.args, _launched=task.launched,
+                        _kind=job_times.CALCULATION if task.read_only else job_times.HEAVY, **task.kwargs))
             except BaseException as exc:
                 task.future.set_exception(exc)
             finally:

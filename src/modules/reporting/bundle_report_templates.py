@@ -35,7 +35,7 @@ from typing import Any, Callable
 from src.modules.core import code_signature
 from src.modules.core.idle_work import give_way, idle_work
 from src.modules.reporting import pptx_compose as compose, report_structure
-from src.modules.core import cache_stats, shared_cache, workspace_cache
+from src.modules.core import cache_stats, job_times, shared_cache, workspace_cache
 from src.modules.cdr.cdr_auto_selection import (
     ALL_CAMPAIGNS, CAMPAIGN_PRESET_LABELS, campaign_presets, complete_campaign_cdrs, one_campaign, resolve_campaign_filter,
     sort_campaigns,
@@ -3641,6 +3641,7 @@ def _register_reporting_artifact(core: Any) -> None:
                     tempfile.TemporaryDirectory(prefix='report-pregeneration-') as folder:
                 artifacts = generate({'options': {'filters': {'favourites': [str(favourite['id'])]}}, 'formats': formats, 'reuse': True},
                                      Path(folder), datetime.now().strftime('%Y%m%d_%H%M%S'), owner)
+            job_times.count('pregenerate_when_idle', time.monotonic() - started)
             failed = [item.get('error') for item in artifacts if item.get('status') != 'ready']
             details = next((item.get('details') for item in artifacts if item.get('status') == 'ready'), []) or []
             repository.try_add_log('system', 'report_pregeneration_failed' if failed else 'report_pregenerated', json.dumps({
@@ -3671,7 +3672,9 @@ def _register_reporting_artifact(core: Any) -> None:
                    '--pregenerate', ','.join(due), '--parent-pid', str(os.getpid()),
                    '--global-db', str(core.repository.global_db_path),
                    '--workspace-registry-db', str(core.workspace_registry.registry_path)]
+        started = time.monotonic()
         exit_code = subprocess.run(command, cwd=core.PROJECT_ROOT, check=False).returncode
+        job_times.count('pregenerate_when_idle', time.monotonic() - started)
         if exit_code:
             repository.try_add_log('system', 'report_pregeneration_failed', json.dumps(
                 {'error': f'The report worker stopped unexpectedly (exit code {exit_code}).', 'report_ids': due}))

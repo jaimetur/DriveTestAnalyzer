@@ -23,6 +23,7 @@ from pathlib import Path
 from threading import Lock, Thread
 from typing import Any, Callable
 
+from src.modules.core import job_times
 from src.modules.nodes import registry
 
 LOGGER = logging.getLogger(__name__)
@@ -192,7 +193,7 @@ def once(key: str, work: Callable[[], Any]) -> bool:
         finally:
             with _guard:
                 _running.discard(key)
-    Thread(target=run, name=f'workspace-move-{key[:12]}', daemon=True).start()
+    Thread(target=job_times.bind(run), name=f'workspace-move-{key[:12]}', daemon=True).start()
     return True
 
 

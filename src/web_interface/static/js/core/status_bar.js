@@ -483,11 +483,12 @@
       requestsBlock.hidden = false;
       const count = Number(requests.count || 0);
       const errors = Number(requests.errors || 0);
-      // (What the open pages ask by themselves is counted apart: it is in none of the times.)
+      // (What the open pages ask by themselves and the jobs of the server are counted apart: they are in none of the times.)
       const automatic = Number(requests.automatic?.count || 0);
+      const jobs = Number(requests.automatic?.jobs || 0);
       const figure = (value) => value.toLocaleString('en-GB');
       set('[data-status-note="requests"]', [count ? `${figure(count)} user request${count === 1 ? '' : 's'}` : 'No requests of users yet',
-        count ? (errors ? `${figure(errors)} error${errors === 1 ? '' : 's'}` : 'no errors') : '', automatic ? `not counted: ${figure(automatic)} automatic` : ''].filter(Boolean).join(' · '));
+        count ? (errors ? `${figure(errors)} error${errors === 1 ? '' : 's'}` : 'no errors') : '', automatic ? `not counted: ${figure(automatic)} automatic${jobs ? ` (${figure(jobs)} job${jobs === 1 ? '' : 's'})` : ''}` : ''].filter(Boolean).join(' · '));
       for (const [key, stats] of Object.entries(requests.types || {})) {
         const card = panel.querySelector(`[data-status-type="${key}"]`);
         if (!(card instanceof HTMLElement)) continue;

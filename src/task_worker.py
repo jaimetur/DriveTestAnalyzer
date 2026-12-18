@@ -56,6 +56,7 @@ def _prepare_worker() -> None:
     (the state the pages show lives there). The views of a result are built here: this process is already apart from
     the server (it builds them in a process of its own, ticket #188)."""
     app_module.RUNNING_IN_TASK_WORKER = True
+    app_module.job_times.count_elsewhere()
     app_module.SCORING_RESULT_APART = False
     saved_scorings.CORE_NODES_QUEUE = lambda repository, filter_id: _followup('core_nodes', repository, filter_id)
     saved_scorings.RECALCULATION_QUEUE = _recalculation
