@@ -7528,7 +7528,10 @@ def period_label(moment: datetime, granularity: str) -> str:
     return f'{moment.year}-{moment.month:02d}'
 
 
+STATUS_HISTORY_FIELDS = frozenset({'status', 'status_auto'})
 KEYED_READ_CHUNK = 500
+# How much of a long text of the history Progress View reads to tell whether something was written.
+HISTORY_TEXT_START = 200
 # With more calls than this, the history or comments of the calls are read once and kept for the calls in Python.
 KEYED_READ_SCAN = 4000
 
@@ -7565,31 +7568,45 @@ def progress_stats(task_repository: Any, filters: dict[str, Any], username: str,
     base, base_params = _base_sql(untracked_status(task_repository, options), task_repository, _scope(filters))
     where, params = _filter_sql(_resolve_key_filters(task_repository, filters), username,
                                 [item['name'] for item in options['statuses'] if item['closed']], list_fields(task_repository))
-    with task_repository.connection() as connection:
-        calls = connection.execute(
-            f'WITH calls AS ({base}) SELECT call_key, start_time, status, team, analyst, service, result, queue FROM calls{where}',
-            [*base_params, *params],
-        ).fetchall()
-        keys = [str(row['call_key']) for row in calls]
-        history = _rows_of_calls(connection, f'SELECT id, call_key, field, old_value, new_value, changed_by, changed_at '
-                                             f'FROM {NQ_CALL_HISTORY_TABLE}', keys, order='changed_at, id')
-        comments = _rows_of_calls(connection, f'SELECT id, call_key, created_by, created_at, deleted_at FROM {NQ_CALL_COMMENTS_TABLE}',
-                                  keys, order='created_at, id')
-    queued_keys = {str(row['call_key']) for row in calls if str(row['queue'] or '')}
     lists = queue_statuses(options, status_rules(task_repository))
     # Analysed: the calls past their analysis, out of the queues (Analysis Finished, Under Implementation, Under Planning,
     # Closed by default); the long texts the analysts write in the tabs of a call count with its comments.
     waiting_or_queued = {name.casefold() for name in (*lists['waiting'], *lists['in_queue'])}
     lists = {**lists, 'analysed': [item['name'] for item in options['statuses'] if item['name'].casefold() not in waiting_or_queued],
              'text_fields': [f"field:{field['key']}" for field in list_fields(task_repository) if field['type'] == 'long_text']}
+    # Of each change only what is counted is read: the values of a change of status, and of a long text whether something
+    # was written (its start: the whole texts of every change of every call were most of what the panel waited for).
+    texts = lists['text_fields']
+    written = f"WHEN field IN ({', '.join('?' for _ in texts)}) THEN substr(new_value, 1, {HISTORY_TEXT_START}) " if texts else ''
+    with task_repository.connection() as connection:
+        # The calls once, in a table of the connection: their changes and comments are chosen by the database (the history of
+        # a workspace has those of every version and sample of every call, more than half of them of other calls).
+        connection.execute('DROP TABLE IF EXISTS temp.nq_progress_once')
+        connection.execute(
+            f'CREATE TEMP TABLE nq_progress_once AS WITH calls AS ({base}) '
+            f'SELECT call_key, start_time, status, team, analyst, service, result, queue FROM calls{where}', [*base_params, *params])
+        calls = connection.execute('SELECT call_key, start_time, status, team, analyst, service, result, queue '
+                                   'FROM temp.nq_progress_once').fetchall()
+        of_these = 'WHERE call_key IN (SELECT call_key FROM temp.nq_progress_once)'
+        history = connection.execute(
+            f"SELECT id, call_key, field, CASE WHEN field IN ('status', 'status_auto') THEN old_value ELSE '' END AS old_value, "
+            f"CASE WHEN field IN ('status', 'status_auto') THEN new_value {written}ELSE '' END AS new_value, "
+            f'changed_by, changed_at FROM {NQ_CALL_HISTORY_TABLE} {of_these} ORDER BY changed_at, id', texts).fetchall()
+        comments = connection.execute(f'SELECT id, call_key, created_by, created_at, deleted_at FROM {NQ_CALL_COMMENTS_TABLE} '
+                                      f'{of_these} ORDER BY created_at, id').fetchall()
+        connection.execute('DROP TABLE IF EXISTS temp.nq_progress_once')
+    queued_keys = {str(row[0]) for row in calls if str(row[7] or '')}
 
-    def part(in_queue: bool) -> dict[str, Any]:
-        keep = (lambda key: key in queued_keys) if in_queue else (lambda key: key not in queued_keys)
-        return _progress_of([row for row in calls if keep(str(row['call_key']))],
-                            [row for row in history if keep(str(row['call_key']))],
-                            [row for row in comments if keep(str(row['call_key']))], options, closed_names, granularity, lists)
+    def split(rows: list[Any], position: int) -> tuple[list[Any], list[Any]]:
+        """The rows of the calls in a queue and those of the others (the call is their value ``position``), each read once."""
+        inside: list[Any] = []
+        outside: list[Any] = []
+        for row in rows:
+            (inside if str(row[position]) in queued_keys else outside).append(row)
+        return inside, outside
 
-    queued, tracked = part(True), part(False)
+    parts = list(zip(split(calls, 0), split(history, 1), split(comments, 1)))
+    queued, tracked = (_progress_of(*rows, options, closed_names, granularity, lists) for rows in parts)
     # The timeline of the calls in a queue, with the backlog of the tracked calls beside its own (each carried over the
     # periods without a change of its own).
     tracked_backlog = {period['period']: period['backlog'] for period in tracked['periods']}
@@ -7634,11 +7651,17 @@ def progress_stats(task_repository: Any, filters: dict[str, Any], username: str,
 def _progress_of(calls: list[Any], history: list[Any], comments: list[Any], options: dict[str, Any], closed_names: set[str],
                  granularity: str, lists: dict[str, list[str]] | None = None) -> dict[str, Any]:
     """The Progress View statistics of some calls with their history and comments."""
+    # What the calls count, read once below for all of it (a wide selection has tens of thousands, and each count read them
+    # all again): the values of each distribution, the workload of each team and analyst, and the calls of each status.
+    counted: dict[str, dict[str, int]] = {name: {} for name in ('status', 'team', 'analyst', 'service', 'result')}
+    loads: dict[str, dict[str, dict[str, Any]]] = {'team': {}, 'analyst': {}}
+    of_status: dict[str, int] = {}
+
     def distribution(field: str, empty: str, order: list[str] | None = None) -> list[dict[str, Any]]:
         counts: dict[str, int] = {}
-        for row in calls:
-            value = str(row[field] or '') or empty
-            counts[value] = counts.get(value, 0) + 1
+        for value, count in counted[field].items():
+            value = value or empty
+            counts[value] = counts.get(value, 0) + count
         ordered = [name for name in (order or []) if name in counts]
         ordered += sorted((name for name in counts if name not in ordered), key=lambda name: (-counts[name], name.casefold()))
         return [{'value': name, 'count': counts[name]} for name in ordered]
@@ -7647,14 +7670,21 @@ def _progress_of(calls: list[Any], history: list[Any], comments: list[Any], opti
     closed_at: dict[str, datetime] = {}
     timeline: dict[str, dict[str, Any]] = {}
 
+    # (The period of each day and its counts once: asked for by every change, comment and call.)
+    of_day: dict[int, dict[str, Any]] = {}
+
     def bucket(moment: datetime | None) -> dict[str, Any] | None:
         if moment is None:
             return None
-        label = period_label(moment, granularity)
-        return timeline.setdefault(label, {
-            'period': label, 'detected': 0, 'attended': 0, 'comments': 0, 'changes': 0,
-            'closed': 0, 'reopened': 0, 'statuses': {}, 'close_days': [],
-        })
+        day = moment.toordinal()
+        found = of_day.get(day)
+        if found is None:
+            label = period_label(moment, granularity)
+            found = of_day[day] = timeline.setdefault(label, {
+                'period': label, 'detected': 0, 'attended': 0, 'comments': 0, 'changes': 0,
+                'closed': 0, 'reopened': 0, 'statuses': {}, 'close_days': [],
+            })
+        return found
 
     def follow_up(key: str, moment: datetime | None) -> None:
         if moment is not None and (key not in first_followup or moment < first_followup[key]):
@@ -7665,24 +7695,27 @@ def _progress_of(calls: list[Any], history: list[Any], comments: list[Any], opti
     text_fields = set(lists.get('text_fields', []))
     new_user = lambda: {'changes': 0, 'comments': 0, 'analysed': 0, 'closed': 0}
     activity: dict[str, dict[str, int]] = {}
-    for row in history:
-        moment = _parse_time(row['changed_at'])
-        key = str(row['call_key'])
+    # (Each change by the position of its values, id, call, field, values, user and moment: there are hundreds of thousands.)
+    for _id, key, field, old_value, new_value, changed_by, changed_at in history:
+        moment = _parse_time(changed_at)
+        key = str(key)
         # Assigning the call (and the status the rules give it then) does not attend it (ticket #122).
-        if row['field'] not in ASSIGNMENT_HISTORY_FIELDS:
+        if field not in ASSIGNMENT_HISTORY_FIELDS:
             follow_up(key, moment)
-        user = activity.setdefault(str(row['changed_by'] or '—'), new_user())
+        user = activity.get(changed_by or '—')
+        if user is None:
+            user = activity.setdefault(str(changed_by or '—'), new_user())
         user['changes'] += 1
         # A long text written in a tab of the call (Comments, Description, Findings…) is a comment of the user too.
-        if row['field'] in text_fields and str(row['new_value'] or '').strip():
+        if field in text_fields and str(new_value or '').strip():
             user['comments'] += 1
         target = bucket(moment)
         if target is not None:
             target['changes'] += 1
         # A status chosen by hand or set by the Status Rules (as importing analyses does) moves the call alike.
-        if row['field'] not in {'status', 'status_auto'} or target is None:
+        if field not in STATUS_HISTORY_FIELDS or target is None:
             continue
-        new_value, old_value = str(row['new_value']), str(row['old_value'])
+        new_value, old_value = str(new_value), str(old_value)
         target['statuses'][new_value] = target['statuses'].get(new_value, 0) + 1
         # Analysed: the call moved past its analysis by the change of the user.
         if new_value.casefold() in analysed_names and old_value.casefold() not in analysed_names:
@@ -7701,14 +7734,42 @@ def _progress_of(calls: list[Any], history: list[Any], comments: list[Any], opti
         target = bucket(moment)
         if target is not None:
             target['comments'] += 1
-    for row in calls:
-        target = bucket(_parse_time(row['start_time']))
+    now = datetime.now()
+    ages: dict[str, int] = {label: 0 for _limit, label in AGE_BUCKETS}
+    ages['Unknown date'] = 0
+    starts: dict[str, datetime | None] = {}
+    open_total = 0
+    for key, start_time, status, team, analyst, service, result, _queue in calls:
+        moment = starts[str(key)] = _parse_time(start_time)
+        target = bucket(moment)
         if target is not None:
             target['detected'] += 1
+        for name, value in (('status', status), ('team', team), ('analyst', analyst), ('service', service), ('result', result)):
+            value = str(value or '')
+            counted[name][value] = counted[name].get(value, 0) + 1
+        # (As each count of before read it: the status as it is for the open, closed and analysed calls.)
+        state = str(status).casefold()
+        of_status[str(status or '').casefold()] = of_status.get(str(status or '').casefold(), 0) + 1
+        closed = state in closed_names
+        for field, value in (('team', team), ('analyst', analyst)):
+            name = str(value or '') or 'Unassigned'
+            entry = loads[field].get(name)
+            if entry is None:
+                entry = loads[field][name] = {'name': name, 'open': 0, 'analysed': 0, 'closed': 0, 'total': 0}
+            entry['total'] += 1
+            entry['analysed'] += state in analysed_names
+            entry['closed' if closed else 'open'] += 1
+        if closed:
+            continue
+        open_total += 1
+        if moment is None:
+            ages['Unknown date'] += 1
+            continue
+        days = (now - moment).total_seconds() / 86400
+        ages[next(label for limit, label in AGE_BUCKETS if limit is None or days < limit)] += 1
     for key, moment in first_followup.items():
         bucket(moment)['attended'] += 1
     # The days to close count from the call (imported analyses follow a call up and close it at once).
-    starts = {str(row['call_key']): _parse_time(row['start_time']) for row in calls}
     close_days = {key: (moment - starts[key]).total_seconds() / 86400 for key, moment in closed_at.items()
                   if starts.get(key) is not None and moment >= starts[key]}
     for key, days in close_days.items():
@@ -7722,54 +7783,39 @@ def _progress_of(calls: list[Any], history: list[Any], comments: list[Any], opti
         days = item.pop('close_days')
         periods.append({**item, 'backlog': max(backlog, 0), 'avg_days_to_close': round(sum(days) / len(days), 1) if days else None})
 
-    open_calls = [row for row in calls if str(row['status']).casefold() not in closed_names]
-    now = datetime.now()
-    ages: dict[str, int] = {label: 0 for _limit, label in AGE_BUCKETS}
-    ages['Unknown date'] = 0
-    for row in open_calls:
-        moment = _parse_time(row['start_time'])
-        if moment is None:
-            ages['Unknown date'] += 1
-            continue
-        days = (now - moment).total_seconds() / 86400
-        ages[next(label for limit, label in AGE_BUCKETS if limit is None or days < limit)] += 1
-
     def workload(field: str) -> list[dict[str, Any]]:
-        rows: dict[str, dict[str, Any]] = {}
-        for row in calls:
-            name = str(row[field] or '') or 'Unassigned'
-            entry = rows.setdefault(name, {'name': name, 'open': 0, 'analysed': 0, 'closed': 0, 'total': 0})
-            entry['total'] += 1
-            entry['analysed'] += str(row['status']).casefold() in analysed_names
-            entry['closed' if str(row['status']).casefold() in closed_names else 'open'] += 1
-        return sorted(rows.values(), key=lambda entry: (-entry['open'], -entry['total'], entry['name'].casefold()))
+        return sorted(loads[field].values(), key=lambda entry: (-entry['open'], -entry['total'], entry['name'].casefold()))
+
+    def in_statuses(names: Iterable[str]) -> int:
+        """The calls in some statuses (their names in lower case)."""
+        return sum(of_status.get(name, 0) for name in set(names))
 
     # Attended or not, In Queues and Assigned: by the NQ Call Status of each call (tickets #172, #173), as Lifecycle & Phases
     # counts them; the first follow-up of the history only times the answer.
     lists = lists or queue_statuses(options, [])
     waiting = {name.casefold() for name in lists['waiting']}
     first = {name.casefold() for name in lists['first']}
-    attended = [str(row['call_key']) for row in calls if str(row['status'] or '').casefold() not in waiting]
+    attended_total = len(calls) - in_statuses(waiting)
     response_days = []
     for key in first_followup:
         if starts.get(key) is not None and first_followup[key] >= starts[key]:
             response_days.append((first_followup[key] - starts[key]).total_seconds() / 86400)
     total = len(calls)
-    closed_total = total - len(open_calls)
+    closed_total = total - open_total
     # Of the calls not attended, those in the first status are In Queues; the others (Assigned) have a team or an analyst.
-    in_first = sum(1 for row in calls if str(row['status'] or '').casefold() in first)
+    in_first = in_statuses(first)
     # Under analysis: attended and still in a status of the queues (the queues list them before the waiting calls).
     listed = {name.casefold() for name in lists['in_queue']}
-    in_analysis = sum(1 for row in calls if str(row['status'] or '').casefold() in listed - waiting)
+    in_analysis = in_statuses(listed - waiting)
     return {
         'summary': {
-            'total': total, 'attended': len(attended), 'not_attended': total - len(attended),
-            'not_attended_assigned': total - len(attended) - in_first, 'in_queues': in_first, 'in_analysis': in_analysis,
+            'total': total, 'attended': attended_total, 'not_attended': total - attended_total,
+            'not_attended_assigned': total - attended_total - in_first, 'in_queues': in_first, 'in_analysis': in_analysis,
             # The calls whose analysis is finished, its implementation not decided yet (the card after Under Analysis).
-            'analysis_finished': sum(1 for row in calls if str(row['status'] or '').casefold() == ANALYSIS_FINISHED.casefold()),
+            'analysis_finished': in_statuses([ANALYSIS_FINISHED.casefold()]),
             # Those analysed whose measure is being evaluated or implemented (the card after Analysis Finished).
-            'under_implementation': sum(1 for row in calls if str(row['status'] or '').casefold() == UNDER_IMPLEMENTATION.casefold()),
-            'under_planning': sum(1 for row in calls if str(row['status'] or '').casefold() == UNDER_PLANNING.casefold()), 'open': len(open_calls), 'closed': closed_total,
+            'under_implementation': in_statuses([UNDER_IMPLEMENTATION.casefold()]),
+            'under_planning': in_statuses([UNDER_PLANNING.casefold()]), 'open': open_total, 'closed': closed_total,
             'closure_rate': round(closed_total * 100 / total, 1) if total else 0.0,
             'comments': sum(1 for row in comments if not row['deleted_at']),
             'changes': len(history), 'contributors': len(activity),
