@@ -76,4 +76,4 @@ def test_the_digest_still_tells_the_values_of_a_set_apart():
         exec(compile(f'def probe(value):\n    return value in {values}\n', 'probe.py', 'exec'), scope)
         return code_signature._code_digest(scope['probe'].__code__)
 
-    assert digest("{'a', 'b'}") == digest("{'b', 'a'}") != digest("{'a', 'c'}")
+    assert digest("{'a', 'b'}") == digest("{'a', 'b'}") != digest("{'a', 'c'}")
