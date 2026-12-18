@@ -36,7 +36,7 @@ CACHE_KIND = 'route-comparison'
 # The cells of each CDR, which every comparison that uses it reads.
 CELLS_KIND = 'route-cells'
 # The version of the calculation: a new one calculates every comparison again.
-ROUTE_VERSION = 7
+ROUTE_VERSION = 8
 # The version of the cells of each CDR (read again only when it changes).
 CELLS_VERSION = 4
 CELL_METRES = 250
@@ -368,9 +368,10 @@ def _isolated_cells(codes: np.ndarray, parts: np.ndarray, driven: dict[str, np.n
 
 
 def compare_cells(first: pd.DataFrame, second: pd.DataFrame, cell_metres: int = CELL_METRES,
-                  options: dict[str, Any] | None = None) -> dict[str, Any]:
+                  options: dict[str, Any] | None = None, counted: tuple[pd.DataFrame, pd.DataFrame] | None = None) -> dict[str, Any]:
     """The route of every operator in both campaigns, cell by cell: the cells, their part, the kilometres and tests of each
-    part and the stretches that differ most."""
+    part and the stretches that differ most. ``counted``, the cells of the tests to count in each campaign when they are
+    not all those that draw the route (the tests of one service: the route is where the car drove, whatever it tested)."""
     both = pd.concat([first.assign(run=0), second.assign(run=1)], ignore_index=True)
     if both.empty:
         return {'cell_metres': cell_metres, 'operators': []}
@@ -394,6 +395,14 @@ def compare_cells(first: pd.DataFrame, second: pd.DataFrame, cell_metres: int = 
     # A few cells of one campaign only next to the route of the other are the same road, not a route that changed.
     parts[_isolated_cells(codes, parts, driven, options['loose_cells'], options['loose_distance'])] = BOTH
     counts['part'] = parts
+    if counted is not None:
+        # The tests counted in each cell: those of the service chosen (none where it has no test).
+        for column, frame in zip(('tests_a', 'tests_b'), counted):
+            frame = frame.astype({'row': 'int64', 'column': 'int64', 'tests': 'int64'}) if len(frame) else frame
+            own = frame.groupby(['operator', 'row', 'column'], sort=False)['tests'].sum().rename(column).reset_index() if len(frame) \
+                else pd.DataFrame(columns=['operator', 'row', 'column', column])
+            counts = counts.drop(columns=[column]).merge(own, on=['operator', 'row', 'column'], how='left')
+            counts[column] = counts[column].fillna(0).astype('int64')
     # The City and Region of each cell: those most of its tests name.
     if 'zone' not in both.columns:
         both['zone'] = ''
@@ -659,14 +668,21 @@ def calculate_route(repository: Any, prepared: dict[str, Any], report: Callable[
     """The comparison of a prepared selection."""
     progress = report or (lambda _value, _message: None)
     selection = prepared['selection']
-    cells = {}
+    cells, counted = {}, {}
     for step, name in enumerate(('a', 'b')):
-        cells[name] = _read_cells(repository, prepared['runs'][name], selection['nr_mode'], selection['service'],
+        # The route is that of every test of the campaign, whatever the service chosen: the calls of one service alone start
+        # too far from each other, and from those of the other campaign, to tell a road from another (with Voice alone,
+        # hundreds of cells of the same road were new). The service chooses the tests counted on it.
+        cells[name] = _read_cells(repository, prepared['runs'][name], selection['nr_mode'], 'all',
                                   int(selection['cell']), lambda message, step=step: progress(10 + 40 * step, message))
+        if selection['service'] != 'all':
+            counted[name] = _read_cells(repository, prepared['runs'][name], selection['nr_mode'], selection['service'],
+                                        int(selection['cell']), lambda _message: None)
     if cells['a'].empty and cells['b'].empty:
         raise ValueError('The tests of these campaigns have no positions to place on a map.')
     progress(90, 'Comparing the routes')
-    result = compare_cells(cells['a'], cells['b'], int(selection['cell']), prepared.get('options'))
+    result = compare_cells(cells['a'], cells['b'], int(selection['cell']), prepared.get('options'),
+                           (counted['a'], counted['b']) if counted else None)
     # The colour of each operator in the Operator Maps and whether it is a Focus operator (the chips choose those first).
     from src.modules.mapping.mapping_order import mapping_group
     from src.modules.mapping.operator_roles import FOCUS, names_with_role

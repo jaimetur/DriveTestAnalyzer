@@ -263,3 +263,18 @@ def test_cdr_analysis_compares_the_routes_of_two_campaigns_without_a_saved_scori
     assert other['key'] != state['key'] and other['route']['options']['loose_cells'] == 0
     status = client.get('/api/cdr-analysis/route-comparison/status', params={'key': state['key'], 'regions': 'North'}).json()
     assert status['status'] == 'completed' and status['route']['region_filter']['values'] == ['North']
+
+
+def test_the_route_is_that_of_every_test_and_a_service_only_chooses_the_tests_counted():
+    from src.modules.scoring.scoring_route_comparison import cells_of, compare_cells
+    # Both campaigns drive the same road of 20 cells with a test in each. The calls of one service start every 5 cells, and
+    # not in the same cells in both campaigns: alone they would say that the road changed.
+    step = 250 / 111_320
+    road = [('VF', 53.0 + index * step, -1.5, 'Leeds') for index in range(20)]
+    first, second = cells_of(_positions(road), 250), cells_of(_positions(road), 250)
+    calls_a, calls_b = cells_of(_positions(road[0::5]), 250), cells_of(_positions(road[2::5]), 250)
+    alone = compare_cells(calls_a, calls_b, 250, {'loose_cells': 0})['operators'][0]
+    assert alone['summary']['km_only_b'] > 0
+    operator = compare_cells(first, second, 250, {'loose_cells': 0}, (calls_a, calls_b))['operators'][0]
+    assert operator['summary']['km_only_a'] == 0 and operator['summary']['km_only_b'] == 0 and operator['new_routes'] == []
+    assert (operator['summary']['km_both'], operator['summary']['tests_a'], operator['summary']['tests_b']) == (5.0, 4, 4)

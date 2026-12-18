@@ -634,8 +634,9 @@
     }
     body.append(grid);
     body.append(element('p', 'scoring-chart-footnote',
-      `The tests (${route.selection.service === 'all' ? 'Data tests, Voice calls and Speech samples' : route.selection.service}) `
-      + `at their start position, grouped in cells of ${route.cell_metres} m: a cell stands for ${route.cell_metres} m of route. `
+      'The route: every test (Data tests, Voice calls and Speech samples) at its start position, grouped in cells of '
+      + `${route.cell_metres} m: a cell stands for ${route.cell_metres} m of route. `
+      + (route.selection.service === 'all' ? '' : `The tests and Non-Qualified Calls counted are those of ${route.selection.service} only. `)
       + 'Scored on the whole country with the filters of the Saved Scoring (its Region, Cluster and City filters aside)'
       + (route.region_filter?.values?.length
         ? `; shown for ${route.region_filter.exclude ? 'every Region but' : 'the Regions'} ${route.region_filter.values.join(', ')} (each cell in the Region most of its tests name).`
