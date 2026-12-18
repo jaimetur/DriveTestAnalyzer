@@ -1487,7 +1487,7 @@ def test_workspaces_before_the_vendor_2_get_it_with_p1_to_p4_and_the_e2e_team(cl
     with repository.connection() as connection:
         connection.execute(f"UPDATE {nq.NQ_CALL_OPTIONS_TABLE} SET name = 'E2E stream' WHERE kind = 'team' AND name = 'E2E Team'")
         connection.execute(f"INSERT INTO {nq.NQ_TEAM_MEMBERS_TABLE} (team, username) VALUES ('E2E stream', 'super')")
-    patch(client, calls['0xA1'], {'team': 'E2E stream', 'root_cause': 'Tunnel Issue',
+    patch(client, calls['0xA1'], {'team': 'E2E stream', 'root_cause': 'TAU reject',
                                   'fields': {'priority': '2', 'implementation_stream': 'E2E stream'}})
     # And the domain Core 2G/4G/5G, with a call in it and in the shared filters.
     with repository.connection() as connection:
@@ -1513,7 +1513,7 @@ def test_workspaces_before_the_vendor_2_get_it_with_p1_to_p4_and_the_e2e_team(cl
     root = nq.list_root_causes(repository)
     assert 'CORE' in [domain['name'] for domain in root['domains']]
     assert not {'Core', 'Core 2G/4G/5G'} & {domain['name'] for domain in root['domains']}
-    assert next(item for item in root['causes'] if item['name'] == 'Tunnel Issue')['domain'] == 'CORE'
+    assert next(item for item in root['causes'] if item['name'] == 'TAU reject')['domain'] == 'CORE'
     assert call['root_domain'] == 'CORE'
     assert json.loads(repository.get_workspace_state(nq.SAVED_FILTERS_STATE_KEY))['root_domain'] == ['CORE', 'RF']
 
