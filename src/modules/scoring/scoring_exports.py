@@ -156,6 +156,56 @@ def export_scoring_csv(job: dict[str, Any], result: dict[str, Any], kind: str,
     return output.getvalue()
 
 
+def export_campaign_gap_csv(job: dict[str, Any], result: dict[str, Any],
+                            operator_mapping_groups: list[dict[str, Any]] | None = None, *, environment: str = 'all',
+                            vendor_mapping_groups: list[dict[str, Any]] | None = None,
+                            baseline: str | None = None, compared: str | None = None) -> str:
+    """The GAP between two campaigns of GAP Analysis (each operator against itself, ticket #278) as a flat table: per
+    environment, operator, group of the other levels and KPI, its value and points in both campaigns and their GAP
+    (compared minus baseline), closed by the Total KPI GAP of each column. The latest two campaigns by default."""
+    from src.modules.scoring.scoring_campaign_gap import campaign_gap_matrix
+    views = build_scoring_views(job, result, operator_mapping_groups, vendor_mapping_groups=vendor_mapping_groups)
+    _validate_environment(views, environment)
+    matrices = views.get('hierarchy_gap_tables') or []
+    if environment != 'all':
+        matrices = [matrix for matrix in matrices if matrix.get('context', {}).get('environment') == environment]
+    fields = ['table_type', 'row_type', 'environment', 'operator', 'vendor', 'region', 'cluster', 'city',
+              'baseline_campaign', 'compared_campaign', 'category', 'kpi_code', 'kpi', 'kpi_type',
+              'baseline_kpi_value', 'compared_kpi_value', 'baseline_points', 'compared_points', 'gap_points']
+    output = StringIO(newline='')
+    writer = csv.DictWriter(output, fieldnames=fields)
+    writer.writeheader()
+    written = False
+    for original in matrices:
+        name = original.get('context', {}).get('environment')
+        comparisons = [item for item in (views.get('insights') or {}).get('campaign_comparisons', [])
+                       if item.get('environment') == name]
+        matrix = campaign_gap_matrix(original, comparisons, baseline=baseline, compared=compared)
+        if matrix is None:
+            continue
+        written = True
+        rows = matrix['rows'] + [{'row_type': 'total', 'category': 'Total', 'kpi': 'Total KPI GAP', 'kpi_code': '',
+                                  'kpi_type': '', 'gaps': matrix['total']['gaps']}]
+        for row in rows:
+            for column in matrix['hierarchy_columns']:
+                context = {**matrix.get('context', {}), **column.get('context', {})}
+                points = (row.get('campaign_points') or {}).get(column['id']) or {}
+                writer.writerow({
+                    'table_type': 'gap_campaigns',
+                    'row_type': row.get('row_type') or ('category' if row.get('methodology_changed') else 'kpi'),
+                    **{field: context.get(field) for field in ('environment', 'vendor', 'region', 'cluster', 'city')},
+                    'operator': column.get('operator'),
+                    'baseline_campaign': matrix['baseline_campaign'], 'compared_campaign': matrix['compared_campaign'],
+                    **{field: row.get(field, '') for field in ('category', 'kpi_code', 'kpi', 'kpi_type')},
+                    'baseline_kpi_value': points.get('previous_value'), 'compared_kpi_value': points.get('latest_value'),
+                    'baseline_points': points.get('previous_points'), 'compared_points': points.get('latest_points'),
+                    'gap_points': row.get('gaps', {}).get(column['id']),
+                })
+    if not written:
+        raise ValueError('This Saved Scoring has no two campaigns to compare: add Campaign to Break down by.')
+    return output.getvalue()
+
+
 def _validate_environment(views: dict, environment: str) -> None:
     """Validate against the saved result, including custom methodology environments."""
     available = {matrix.get('context', {}).get('environment')
@@ -452,11 +502,13 @@ def _add_gap_color_scale(slide, matrix: dict, *, left: float, width: float, top:
         shape.fill.solid()
         shape.fill.fore_color.rgb = _theme_rgb(color)
         shape.line.fill.background()
-    _text(slide, f'−{maximum:.2f} (operator trails)', top + .01, left=left + width * .15,
+    # (Between two campaigns: worse or better than the baseline campaign.)
+    trails, leads = matrix.get('gap_scale_labels') or ('operator trails', 'operator leads')
+    _text(slide, f'−{maximum:.2f} ({trails})', top + .01, left=left + width * .15,
           width=width * .16, size=6.5, height=.13, align=PP_ALIGN.RIGHT)
     _text(slide, '0', top + .01, left=bar_left + bar_width * .45,
           width=bar_width * .1, size=6.5, height=.13, align=PP_ALIGN.CENTER)
-    _text(slide, f'+{maximum:.2f} (operator leads)', top + .01, left=left + width * .69,
+    _text(slide, f'+{maximum:.2f} ({leads})', top + .01, left=left + width * .69,
           width=width * .16, size=6.5, height=.13)
 
 
@@ -1894,7 +1946,9 @@ def _add_hierarchy_chart_categories(data: CategoryChartData, columns: list[dict]
 def _hierarchy_header_groups(table, columns: list[dict], levels: list[str], *, start_col: int,
                              leaf_width: int, header_rows: int, physical_column_width: float,
                              leaf_label: str = 'Score', header_color: str | None = None,
-                             gap_reference: str | None = None) -> None:
+                             gap_reference: str | None = None, gap_label: str | None = None) -> None:
+    """``gap_reference``: the operator each operator header is compared with (*VF − EE*); ``gap_label``: what follows the
+    operator instead (*VF · 26-Q4 − 26-Q3*, the GAP between two campaigns)."""
     for level_index, level in enumerate(levels):
         start = 0
         while start < len(columns):
@@ -1914,7 +1968,9 @@ def _hierarchy_header_groups(table, columns: list[dict], levels: list[str], *, s
             if right_column > left_column:
                 cell.merge(table.cell(level_index, right_column))
             label = _hierarchy_display_value(representative['path'][level_index])
-            if level == 'Operator' and gap_reference:
+            if level == 'Operator' and gap_label:
+                label = f'{label} · {gap_label}'
+            elif level == 'Operator' and gap_reference:
                 label = f'{label} − {gap_reference}'
             color = representative['color'] if level == 'Operator' else (header_color or '#E6ECFA')
             header_size = min(7.5, max(5.0, physical_column_width * leaf_width
@@ -2294,12 +2350,33 @@ def _add_gap_total_row(table, rows: list[dict], column_ids: list[str | None], *,
         values = [row.get('gaps', {}).get(column_id) if column_id is not None
                   else row.get('gap_points') for row in rows]
         valid = [float(value) for value in values if value is not None and isfinite(float(value))]
-        partial = len(valid) < len(values) or any(
+        # (The KPIs of a category compared as a whole between two campaigns have no GAP of their own to miss.)
+        expected = sum(1 for row in rows if not row.get('in_changed_category'))
+        partial = len(valid) < expected or any(
             row.get('gap_partial', {}).get(column_id, False) if column_id is not None
             else row.get('gap_partial', False) for row in rows
         )
         text = _number(sum(valid) if valid else None) + ('*' if valid and partial else '')
         _cell(table.cell(index, offset), text, color='#D7E0E5', size=size, bold=True)
+
+
+def _campaign_gap_slide(presentation, views: dict, gap_matrix: dict, accepted: Callable[..., bool]) -> None:
+    """GAP Analysis between two campaigns: each accepted operator against itself, in one table (see
+    scoring_campaign_gap). Nothing without a Campaign level or two campaigns to compare."""
+    from src.modules.scoring.scoring_campaign_gap import campaign_gap_matrix
+    environment = gap_matrix.get('context', {}).get('environment')
+    environment = 'Combined' if environment == 'All Environments' else environment
+    comparisons = [item for item in (views.get('insights') or {}).get('campaign_comparisons', [])
+                   if item.get('environment') == environment]
+    chosen = views.get('_gap_campaigns') or {}
+    matrix = campaign_gap_matrix(gap_matrix, comparisons, baseline=chosen.get('baseline'), compared=chosen.get('compared'))
+    if matrix is None or not matrix['rows']:
+        return
+    columns = [column for column in matrix['hierarchy_columns']
+               if accepted(column['operator'], column['operator'])] or matrix['hierarchy_columns']
+    projected = _hierarchy_gap_projection(matrix, columns, views.get('_gap_kpi_order') or 'category')
+    _hierarchy_gap_tables(presentation, [projected],
+                          title=f"GAP Analysis — {matrix['compared_campaign']} vs {matrix['baseline_campaign']}")
 
 
 def _hierarchy_gap_tables(presentation, matrices: list[dict], *,
@@ -2335,6 +2412,7 @@ def _hierarchy_gap_tables(presentation, matrices: list[dict], *,
         _hierarchy_header_groups(table, columns, levels, start_col=3, leaf_width=1,
                                  header_rows=header_rows, physical_column_width=leaf_width,
                                  leaf_label='GAP', gap_reference=_operator_label(matrix, matrix['baseline_operator']),
+                                 gap_label=matrix.get('gap_header_label'),
                                  header_color=_GAP_SUMMARY_COMPARISON_HEADER)
         data_font = min(7, metric_font)
         for index, label in enumerate(('Category', 'KPI', 'Type of KPI')):
@@ -3144,6 +3222,8 @@ def _add_scoring_block(presentation, job: dict[str, Any], result: dict[str, Any]
     views['_gap_kpi_order'] = job.get('_gap_kpi_order') or 'category'
     # The Campaign Comparison of All Environments split by environment, as the page showed it (ticket #236).
     views['_comparison_split'] = bool(job.get('_comparison_split'))
+    # The campaigns of the GAP between two campaigns chosen on the page ({baseline, compared}, ticket #278).
+    views['_gap_campaigns'] = job.get('_gap_campaigns') if isinstance(job.get('_gap_campaigns'), dict) else {}
     views['_panel_operators'] = panel_operators
     boundary_cache: dict[str, dict] = {}
 
@@ -3333,6 +3413,10 @@ def _add_scoring_block(presentation, job: dict[str, Any], result: dict[str, Any]
                                 presentation, [operator_matrix],
                                 title=f'GAP Analysis — {operator} vs {reference}', show_priority=True,
                             )
+                    # Each operator against itself in another campaign (ticket #278): the two latest campaigns, or
+                    # those chosen on the page.
+                    if _option(options, 'gap', 'campaigns'):
+                        _campaign_gap_slide(presentation, views, gap_matrix, panel_operators('gap', 'campaigns'))
                 section('gap')
                 closing_stages(current_environment)
     elif matrices:

@@ -26208,6 +26208,9 @@ def scoring_saved_scoring_export(
     nr_charts: str | None = None,
     gap_kpi_order: str | None = None,
     comparison_split: str | None = None,
+    gap_against: str | None = None,
+    gap_baseline_campaign: str | None = None,
+    gap_compared_campaign: str | None = None,
     user: SessionUser = Depends(current_user),
 ) -> Response:
     if table_mode is not None and table_mode not in {'expanded', 'summary'}:
@@ -26219,6 +26222,12 @@ def scoring_saved_scoring_export(
     # The Campaign Comparison of All Environments as the page shows it: one Δ or split by environment (ticket #236).
     if comparison_split is not None and comparison_split not in {'none', 'environment'}:
         raise HTTPException(status_code=400, detail='The Campaign Comparison split must be none or environment.')
+    # GAP Analysis against the reference operator or another campaign, as the page shows it (ticket #278): the CSV of the
+    # GAP table shown, and the campaigns of the GAP between two campaigns of the PowerPoint and Word.
+    if gap_against is not None and gap_against not in {'reference', 'campaign'}:
+        raise HTTPException(status_code=400, detail='GAP against must be reference or campaign.')
+    gap_campaigns = {'baseline': (gap_baseline_campaign or '').strip()[:120], 'compared': (gap_compared_campaign or '').strip()[:120]}
+    gap_campaigns = {name: value for name, value in gap_campaigns.items() if value}
     # NSA vs SA: each NR Mode on its own, as the results of the page show it (see scoring_exports.export_scoring_report).
     from src.modules.scoring.scoring_reports import NR_CHARTS, NR_LAYOUTS
     if (nr_layout is not None and nr_layout not in NR_LAYOUTS) or (nr_charts is not None and nr_charts not in NR_CHARTS):
@@ -26270,6 +26279,8 @@ def scoring_saved_scoring_export(
             **({'nr_layout': nr_layout, 'nr_charts': nr_charts or 'same'} if export_kind in {'ppt', 'word'} and nr_layout else {}),
             **({'gap_kpi_order': gap_kpi_order} if export_kind in {'ppt', 'word'} and gap_kpi_order else {}),
             **({'comparison_split': comparison_split} if export_kind in {'ppt', 'word'} and comparison_split else {}),
+            **({'gap_against': gap_against} if gap_against else {}),
+            **({'gap_campaigns': gap_campaigns} if gap_campaigns else {}),
         }))
         return response
     from src.modules.scoring.scoring_views import normalize_result_gaps
@@ -26326,6 +26337,22 @@ def scoring_saved_scoring_export(
             if reliable is None:
                 raise HTTPException(status_code=400, detail='This Saved Scoring has no Most Reliable scoring.')
             result = reliable
+        if export_kind == 'gap' and gap_against == 'campaign':
+            # The GAP between two campaigns shown on the page: each operator against itself (ticket #278).
+            from src.modules.scoring.scoring_exports import export_campaign_gap_csv
+            try:
+                content = export_campaign_gap_csv(
+                    saved_scoring, result, operator_mapping_groups, environment=selected_environment,
+                    vendor_mapping_groups=vendor_mapping_groups,
+                    baseline=gap_campaigns.get('baseline'), compared=gap_campaigns.get('compared'),
+                )
+            except ValueError:
+                # No two campaigns to compare: the page shows the GAP table against the reference, exported below.
+                content = None
+            if content is not None:
+                return logged_export(Response(content.encode('utf-8-sig'), media_type='text/csv', headers={
+                    'Content-Disposition': f'attachment; filename="saved-scoring-{filter_id}-gap-campaigns.csv"',
+                }))
         if table_mode is not None:
             from src.modules.scoring.scoring_exports import export_scoring_csv
             try:
@@ -26369,6 +26396,7 @@ def scoring_saved_scoring_export(
             export_job['_operator_choices'] = operator_choices
             export_job['_gap_kpi_order'] = gap_kpi_order or 'category'
             export_job['_comparison_split'] = comparison_split == 'environment'
+            export_job['_gap_campaigns'] = gap_campaigns
             # The panels the workspace exports and their operators; every operator in the Focus Operators panels when
             # the export dialog asks for it.
             export_job['_export_panels'] = load_export_panels(task_repository)

@@ -57,6 +57,7 @@
     ['@previous-campaign', 'Previous campaign'], ['@all-campaigns', 'All available campaigns']];
   const GAP_OPTIONS = [
     ['all_operators', 'Table comparing all the chosen operators'], ['individual', 'Individual tables against the reference'],
+    ['campaigns', 'Table comparing two campaigns of each operator'],
     ['parts', 'GAP by part over the campaigns'], ['profile', 'KPI GAP Profile'],
   ];
 
@@ -84,7 +85,7 @@
         campaign_comparison_split: false},
       geographical_areas: {chart: true, cards: true, ranking: true, versus: true},
       trends: {trend: true, areas: true},
-      gap: {all_operators: true, individual: true, parts: true, profile: true},
+      gap: {all_operators: true, individual: true, campaigns: true, parts: true, profile: true},
       points: {stake: true, kpis: true, map: true, postal_map: true, vendors: true, site_types: true, ran_vendors: true, site_classes: true, sites: true,
         stretches: true},
       nns: {ranks: true},

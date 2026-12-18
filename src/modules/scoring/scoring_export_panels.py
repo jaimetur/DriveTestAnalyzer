@@ -49,6 +49,7 @@ EXPORT_PANELS: tuple[tuple[str, str, tuple[tuple[str, str, str], ...]], ...] = (
     ('gap', 'GAP Analysis', (
         ('all_operators', 'Table comparing all the chosen operators', ALL_OPERATORS),
         ('individual', 'Individual tables against the reference', FOCUS_OPERATORS),
+        ('campaigns', 'Table comparing two campaigns of each operator (the two latest, or those chosen on the page)', ALL_OPERATORS),
         ('parts', 'GAP by part over the campaigns', FOCUS_OPERATORS),
         ('profile', 'KPI GAP Profile', FOCUS_OPERATORS))),
     ('points', 'Points Lost', (

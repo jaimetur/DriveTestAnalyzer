@@ -524,6 +524,10 @@ def _campaign_comparisons(scopes: dict[tuple, dict[str, dict[str, Any]]], levels
                 'environment': environment, 'operator': operator, 'label': style.get('label') or operator,
                 'color': style.get('color'),
                 'title': _group_label(latest['context'], levels, {'Campaign'}),
+                # The values of the other levels of the group, by field: the GAP between two campaigns of GAP Analysis
+                # finds with them the comparison of each of its columns (ticket #278).
+                'group_context': {name: latest['context'].get(name) for name in _CONTEXT_FIELDS
+                                  if name != 'campaign' and latest['context'].get(name) not in (None, '')},
                 'previous_campaign': campaigns[-2], 'latest_campaign': campaigns[-1],
                 'previous_methodology': methodologies[-2], 'latest_methodology': methodologies[-1],
                 **compared, 'campaigns': campaigns, 'methodologies': methodologies, 'kpis': kpis,

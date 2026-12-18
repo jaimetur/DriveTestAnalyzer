@@ -4139,7 +4139,11 @@
       const query = `table_mode=${encodeURIComponent(selectedTableMode())}&gap_layout=${encodeURIComponent(selectedGapLayout())}&environment=${encodeURIComponent(selectedEnvironment || 'all')}`
         + (kind === 'ppt' ? `&gap_kpi_order=${encodeURIComponent(gapKpiOrder)}` : '')
         // The Campaign Comparison split by environment as the page shows it (ticket #236).
-        + (kind === 'ppt' && insightSelections.get('campaign-comparison-split') === 'environment' ? '&comparison_split=environment' : '');
+        + (kind === 'ppt' && insightSelections.get('campaign-comparison-split') === 'environment' ? '&comparison_split=environment' : '')
+        // GAP Analysis against another campaign as the page shows it (ticket #278): its CSV and its two campaigns.
+        + (['ppt', 'gap'].includes(kind) && insightSelections.get('gap-against') === 'campaign'
+          ? `&gap_against=campaign&gap_baseline_campaign=${encodeURIComponent(insightSelections.get('gap-campaign-baseline') || '')}`
+            + `&gap_compared_campaign=${encodeURIComponent(insightSelections.get('gap-campaign-compared') || '')}` : '');
       const gapOption = kind === 'ppt' ? `&show_gap_values=${showGapValues() ? 'true' : 'false'}&theme=${encodeURIComponent(activeTheme?.id || 'netcheck')}` : '';
       // CSV files carry the selected scoring; PowerPoint and Word carry both scorings.
       const scoringOption = kind !== 'ppt' && typeof effectiveScoring === 'function'
@@ -4794,7 +4798,9 @@
       container.append(bar);
     }
     const scale = document.createElement('span');
-    scale.textContent = `−${maximum.toFixed(2)} (operator trails) · 0 · +${maximum.toFixed(2)} (operator leads)`;
+    // (Between two campaigns: worse or better than the baseline campaign.)
+    const [trails, leads] = Array.isArray(tableData?.gap_scale_labels) ? tableData.gap_scale_labels : ['operator trails', 'operator leads'];
+    scale.textContent = `−${maximum.toFixed(2)} (${trails}) · 0 · +${maximum.toFixed(2)} (${leads})`;
     container.append(scale);
     pane.append(container);
   }
@@ -4930,7 +4936,9 @@
       const values = rows.map(item => columnId === null ? item?.gap_points : item?.gaps?.[columnId]);
       const valid = values.filter(value => value !== null && value !== undefined && value !== ''
         && Number.isFinite(Number(value))).map(Number);
-      const partial = valid.length < values.length || rows.some(item => columnId === null
+      // (The KPIs of a category compared as a whole between two campaigns have no GAP of their own to miss.)
+      const expected = rows.filter(item => !item?.in_changed_category).length;
+      const partial = valid.length < expected || rows.some(item => columnId === null
         ? item?.gap_partial === true : item?.gap_partial?.[columnId] === true);
       addMatrixGapCell(row, valid.length ? valid.reduce((sum, value) => sum + value, 0) : null,
         '#D7E0E5', partial);
@@ -5791,7 +5799,10 @@
               th.style.setProperty('--operator-text', categoryLegendTextColor(presentation.color));
             }
             if (gapBaseline) {
-              th.textContent = `${canonicalOperatorName(entry.value) || entry.value} − ${gapBaseline}`;
+              // (Between two campaigns the operator is followed by them: VF · 26-Q4 − 26-Q3.)
+              th.textContent = tableData?.gap_header_label
+                ? `${canonicalOperatorName(entry.value) || entry.value} · ${tableData.gap_header_label}`
+                : `${canonicalOperatorName(entry.value) || entry.value} − ${gapBaseline}`;
               th.classList.add('scoring-gap-operator-header');
               th.style.setProperty('--operator-text', categoryLegendTextColor(presentation.color));
             }
@@ -6012,24 +6023,157 @@
     pane.append(expandedSection);
   }
 
-  function renderHierarchyGapViews(pane, tableData, scoreTable) {
+  // GAP Analysis against another campaign (ticket #278): each operator against itself, its points in the compared
+  // campaign minus its points in the baseline campaign, as the Campaign Comparison of the Scoring Tables gives them
+  // (campaignComparisonRows), for every operator and group of the other levels side by side (as campaign_gap_matrix of
+  // scoring_campaign_gap builds it for the documents and the CSV).
+  // The campaigns that can be compared, in their order (those of the comparisons, the longest list first).
+  function campaignGapCampaigns(items) {
+    const lists = items.map(item => item.campaigns).sort((left, right) => right.length - left.length);
+    if (!lists.length) return [];
+    const order = new Map(lists[0].map((name, index) => [name, index]));
+    return [...new Set(lists.flat())].sort((left, right) => (order.get(left) ?? order.size) - (order.get(right) ?? order.size));
+  }
+
+  // The shade of a GAP of a table built on the page, as gap_color of the views gives it.
+  function gapShadeColor(value, maximum, colors) {
+    if (value === null || value === undefined) return '';
+    const neutral = safeHexColor(firstValue(colors, ['zero', 'neutral'], '')) || '#FFFFFF';
+    if (!value) return neutral;
+    const end = safeHexColor(firstValue(colors, value > 0 ? ['advantage', 'positive'] : ['loss', 'negative'], ''));
+    if (!end) return '';
+    const ratio = maximum > 0 ? Math.min(1, Math.abs(value) / maximum) : 1;
+    return blendHex(neutral, end, Math.max(.05, ratio ** .85) * .85);
+  }
+
+  function campaignGapTable(tableData, styleSource, items, baseline, target) {
+    const text = value => (value === null || value === undefined ? '' : String(value));
+    const withoutCampaign = column => (Array.isArray(column.path) ? column.path : []).filter(entry => entry?.level !== 'Campaign');
+    const columns = [];
+    const styles = {};
+    const deltas = new Map();
+    const categories = new Map();
+    const notes = [];
+    const seen = new Set();
+    for (const source of hierarchyColumnEntries(tableData, styleSource, true)) {
+      const path = withoutCampaign(source);
+      const id = path.map(entry => `${entry.level}=${text(entry.value)}`).join(' | ');
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const operator = hierarchyColumnOperator(source);
+      const context = Object.fromEntries(Object.entries(source.context || {}).filter(([name]) => name !== 'campaign'));
+      const {styleSource: _source, sourceIndex: _index, ...rest} = source;
+      columns.push({...rest, id, path, context, operator, is_reference: false});
+      styles[id] = {...firstValue(styleSource?.operator_styles || {}, [source.id], {}), operator, is_reference: false,
+        position: columns.length - 1, label: path.map(entry => `${entry.level}: ${hierarchyDisplayValue(entry)}`).join(' · ')};
+      const item = items.find(candidate => text(candidate.label || candidate.operator) === operator
+        && Object.entries(context).every(([name, value]) => name === 'environment' || text(candidate.group_context[name]) === text(value)));
+      const from = item ? item.campaigns.indexOf(baseline) : -1, to = item ? item.campaigns.indexOf(target) : -1;
+      if (from < 0 || to < 0) continue;
+      const outcome = campaignComparisonRows(item, from, to);
+      deltas.set(id, new Map(outcome.rows.filter(row => row.kind === 'kpi').map(row => [text(row.kpi_code), row])));
+      for (const row of outcome.rows.filter(candidate => candidate.kind === 'category')) {
+        if (!categories.has(text(row.category))) categories.set(text(row.category), new Map());
+        categories.get(text(row.category)).set(id, row);
+      }
+      const note = campaignComparisonNote({...outcome, previous_campaign: baseline, latest_campaign: target,
+        previous_methodology: item.methodologies?.[from], latest_methodology: item.methodologies?.[to]});
+      if (note && !notes.includes(note)) notes.push(note);
+    }
+    const ids = columns.map(column => column.id);
+    const cells = rowOf => {
+      const gaps = {}, points = {};
+      for (const id of ids) {
+        const row = rowOf(id);
+        gaps[id] = row && !row.in_category ? row.delta ?? null : null;
+        points[id] = row ? {previous_points: row.previous_points, latest_points: row.latest_points,
+          previous_value: row.previous_value, latest_value: row.latest_value} : null;
+      }
+      return {gaps, campaign_points: points};
+    };
+    const rows = [];
+    const added = new Set();
+    for (const source of Array.isArray(tableData.rows) ? tableData.rows : []) {
+      if (source?.row_type === 'category') continue;
+      const code = text(source.kpi_code), category = text(source.category);
+      if (!ids.some(id => deltas.get(id)?.has(code))) continue;
+      if (categories.has(category) && !added.has(category)) {
+        added.add(category);
+        rows.push({category: source.category, kpi: `${category} · methodology changed`, kpi_code: '', kpi_type: '',
+          methodology_changed: true, ...cells(id => categories.get(category).get(id))});
+      }
+      rows.push({category: source.category, kpi: source.kpi, kpi_code: source.kpi_code, kpi_type: source.kpi_type,
+        ...cells(id => deltas.get(id)?.get(code)), ...(categories.has(category) ? {in_changed_category: true} : {})});
+    }
+    const maximum = Math.max(0, ...rows.flatMap(row => Object.values(row.gaps).filter(value => value !== null).map(Math.abs)));
+    const colors = tableData.gap_scale_colors || {};
+    for (const row of rows) {
+      row.gap_colors = Object.fromEntries(ids.map(id => [id, gapShadeColor(row.gaps[id], maximum, colors)]));
+      row.gap_partial = {};
+      row.gap_environments = {};
+    }
+    return {
+      context: {...(tableData.context || {})}, operators: ids, baseline_operator: '', operator_styles: styles,
+      hierarchy_columns: columns,
+      hierarchy_levels: (Array.isArray(tableData.hierarchy_levels) ? tableData.hierarchy_levels : []).filter(level => level !== 'Campaign'),
+      rows, gap_scale_max: maximum, gap_scale_colors: colors,
+      gap_scale_labels: [`worse than ${baseline}`, `better than ${baseline}`],
+      gap_header_label: `${target} − ${baseline}`, baseline_campaign: baseline, compared_campaign: target, notes,
+    };
+  }
+
+  // What GAP Analysis compares each operator with: the reference operator (the default) or another campaign, offered
+  // when Campaign is a Break down by level with two campaigns or more. Returns its controls and, against another
+  // campaign, the table of the two campaigns chosen (by default the latest and the one before it).
+  function campaignGapView(tableData, styleSource, comparisons, reference) {
+    const items = (Array.isArray(comparisons) ? comparisons : []).filter(item => item?.group_context
+      && typeof item.group_context === 'object' && Array.isArray(item.campaigns) && Array.isArray(item.kpis));
+    const campaigns = campaignGapCampaigns(items);
+    const levels = Array.isArray(tableData?.hierarchy_levels) ? tableData.hierarchy_levels : [];
+    if (campaigns.length < 2 || !levels.includes('Campaign')) return null;
+    const {wrapper: againstControl, value: against} = insightSelect('gap-against',
+      [['reference', `Reference operator (${reference})`], ['campaign', 'Another campaign']], 'GAP against', 'reference');
+    againstControl.querySelector('select').title = 'Compare each operator with the reference operator, or with itself in another campaign';
+    if (against !== 'campaign') return {controls: [againstControl], table: null};
+    let target = insightSelections.get('gap-campaign-compared');
+    if (!campaigns.includes(target)) target = campaigns[campaigns.length - 1];
+    let baseline = insightSelections.get('gap-campaign-baseline');
+    if (!campaigns.includes(baseline) || baseline === target) {
+      const position = campaigns.indexOf(target);
+      baseline = position ? campaigns[position - 1] : campaigns[1];
+    }
+    insightSelections.set('gap-campaign-compared', target);
+    insightSelections.set('gap-campaign-baseline', baseline);
+    const options = campaigns.map(name => [name, name]);
+    const {wrapper: targetControl} = insightSelect('gap-campaign-compared', options, 'Compared campaign', target);
+    const {wrapper: baselineControl} = insightSelect('gap-campaign-baseline', options, 'Baseline campaign', baseline);
+    return {controls: [againstControl], campaignControls: [targetControl, baselineControl],
+      table: campaignGapTable(tableData, styleSource, items, baseline, target)};
+  }
+
+  function renderHierarchyGapViews(pane, sourceTable, scoreTable, comparisons = []) {
     disconnectScoringValueObservers(pane);
     pane.replaceChildren();
-    if (!tableData) {
+    if (!sourceTable) {
       const empty = document.createElement('div');
       empty.className = 'scoring-empty';
       empty.textContent = 'No hierarchical GAP table is available for this environment.';
       pane.append(empty);
       return;
     }
-    const styleSource = scoreTable || tableData;
-    const baselineRaw = String(tableData.baseline_operator || 'the reference operator');
-    const baseline = canonicalOperatorName(baselineRaw) || baselineRaw;
+    const referenceRaw = String(sourceTable.baseline_operator || 'the reference operator');
+    const reference = canonicalOperatorName(referenceRaw) || referenceRaw;
+    // Against another campaign, the table of the two campaigns chosen takes the place of the GAP table of the views.
+    const against = campaignGapView(sourceTable, scoreTable || sourceTable, comparisons, reference);
+    const campaignTable = against?.table || null;
+    const tableData = campaignTable || sourceTable;
+    const styleSource = campaignTable || scoreTable || sourceTable;
+    const baseline = campaignTable ? '' : reference;
     const allColumns = hierarchyColumnEntries(tableData, styleSource, false)
-      .filter(column => !hierarchyColumnIsReference(column)
-        && hierarchyColumnOperator(column).toLocaleLowerCase() !== baseline.toLocaleLowerCase());
+      .filter(column => campaignTable || (!hierarchyColumnIsReference(column)
+        && hierarchyColumnOperator(column).toLocaleLowerCase() !== baseline.toLocaleLowerCase()));
     const operators = [...new Set(allColumns.map(hierarchyColumnOperator).filter(Boolean))];
-    const comparisonStateKey = gapComparisonIdentity(tableData, 'hierarchy-gap');
+    const comparisonStateKey = gapComparisonIdentity(sourceTable, 'hierarchy-gap');
     let comparison = gapComparisonSelections.get(comparisonStateKey) || 'all';
     const selectedOperator = comparison.startsWith('operator:') ? comparison.slice('operator:'.length) : null;
     if (selectedOperator && !operators.includes(selectedOperator)) comparison = 'all';
@@ -6045,11 +6189,14 @@
     const rows = orderGapRows(Array.isArray(tableData.rows) ? tableData.rows : [],
       item => columns.map(column => firstValue(item?.gaps || {}, [column.id], null)), sortByGap,
       item => latestColumns.map(column => firstValue(item?.gaps || {}, [column.id], null)), gapKpiOrder === 'category');
-    const comparisonLabel = comparison === 'all' ? `All vs ${baseline}` : `${selectedOperator} vs ${baseline}`;
+    const versus = campaignTable ? `${campaignTable.compared_campaign} vs ${campaignTable.baseline_campaign}` : `vs ${baseline}`;
+    const comparisonLabel = campaignTable
+      ? `${comparison === 'all' ? 'All operators' : selectedOperator} · ${versus}`
+      : comparison === 'all' ? `All vs ${baseline}` : `${selectedOperator} vs ${baseline}`;
     const scaleRows = rows.flatMap(item => columns.map(column => ({gap_points: firstValue(item?.gaps || {}, [column.id], null)})))
       .filter(item => item.gap_points !== null && item.gap_points !== undefined && Number.isFinite(Number(item.gap_points)));
     appendContextHeader(pane, tableData, 'gap', 'GAP Analysis');
-    if (operators.length) {
+    if (operators.length || against) {
       const controls = document.createElement('div');
       controls.className = 'scoring-comparison-controls scoring-gap-comparison-controls';
       const label = document.createElement('label');
@@ -6057,21 +6204,25 @@
       const select = document.createElement('select');
       select.dataset.hierarchyGapOperator = '';
       select.dataset.hierarchyGapStateKey = comparisonStateKey;
-      select.setAttribute('aria-label', 'Choose all operators or one operator to compare with the reference');
+      select.setAttribute('aria-label', campaignTable ? 'Choose all operators or one operator to compare between the two campaigns'
+        : 'Choose all operators or one operator to compare with the reference');
       const allOption = document.createElement('option');
       allOption.value = 'all';
-      allOption.textContent = `All vs ${baseline}`;
+      allOption.textContent = campaignTable ? 'All operators' : `All vs ${baseline}`;
       allOption.selected = comparison === 'all';
       select.append(allOption);
-      appendFocusOptions(select, operators.map(operator => [`operator:${operator}`, `${operator} vs ${baseline}`, operator, operator]));
+      appendFocusOptions(select, operators.map(operator => [`operator:${operator}`,
+        campaignTable ? operator : `${operator} vs ${baseline}`, operator, operator]));
       select.value = comparison;
       label.append(select);
-      controls.append(label, gapKpiOrderControl());
+      controls.append(...(against?.controls || []), label, ...(against?.campaignControls || []), gapKpiOrderControl());
       pane.append(controls);
     }
     const note = document.createElement('p');
     note.className = 'scoring-context-note';
-    note.textContent = `KPI GAP compares ${comparison === 'all' ? 'each hierarchy leaf' : selectedOperator} with ${baseline} at the same context.`;
+    note.textContent = campaignTable
+      ? `KPI GAP compares ${comparison === 'all' ? 'each operator' : selectedOperator} in ${campaignTable.compared_campaign} with itself in ${campaignTable.baseline_campaign} at the same context: green improved, red got worse.`
+      : `KPI GAP compares ${comparison === 'all' ? 'each hierarchy leaf' : selectedOperator} with ${baseline} at the same context.`;
     const gapInfo = document.createElement('div');
     gapInfo.className = 'scoring-gap-info';
     gapInfo.append(note);
@@ -6079,7 +6230,8 @@
     if (!columns.length) {
       const empty = document.createElement('div');
       empty.className = 'scoring-empty';
-      empty.textContent = 'No operators can be compared with the selected reference operator.';
+      empty.textContent = campaignTable ? 'No operator was measured in both campaigns.'
+        : 'No operators can be compared with the selected reference operator.';
       pane.append(empty);
       return;
     }
@@ -6094,12 +6246,12 @@
     const thead = document.createElement('thead');
     appendHierarchyHeaders(thead, styleSource, columns, [
       ['Category', 'category'], ['KPI', 'kpi'], ['Type of KPI', 'type'],
-    ], blocks, baseline);
+    ], blocks, campaignTable ? campaignTable.gap_header_label : baseline);
     const tbody = document.createElement('tbody');
     for (let index = 0; index < rows.length; index += 1) {
       const item = rows[index];
       const row = document.createElement('tr');
-      if (item?.row_type === 'category') {
+      if (item?.row_type === 'category' || item?.methodology_changed) {
         row.classList.add('scoring-category-subtotal');
         row.style.fontWeight = '700';
       }
@@ -6128,8 +6280,20 @@
       const gapColors = item?.gap_colors && typeof item.gap_colors === 'object' ? item.gap_colors : {};
       const gapPartial = item?.gap_partial && typeof item.gap_partial === 'object' ? item.gap_partial : {};
       const gapEnvironments = item?.gap_environments && typeof item.gap_environments === 'object' ? item.gap_environments : {};
-      for (const column of columns) addMatrixGapCell(row, firstValue(gaps, [column.id], null), firstValue(gapColors, [column.id], ''),
-        firstValue(gapPartial, [column.id], false), firstValue(gapEnvironments, [column.id], []));
+      for (const column of columns) {
+        addMatrixGapCell(row, firstValue(gaps, [column.id], null), firstValue(gapColors, [column.id], ''),
+          firstValue(gapPartial, [column.id], false), firstValue(gapEnvironments, [column.id], []));
+        if (!campaignTable) continue;
+        // Between two campaigns: the points and the value of the KPI in both.
+        const points = item?.campaign_points?.[column.id];
+        const side = (campaign, value, score) => `${campaign}: ${insightNumber(score, 2)} points`
+          + (value === null || value === undefined ? '' : ` (value ${insightNumber(value, 2)})`);
+        row.lastElementChild.title = !points ? 'Not measured in these campaigns.'
+          : item?.in_changed_category ? `${side(campaignTable.baseline_campaign, points.previous_value, points.previous_points)} · `
+            + `${side(campaignTable.compared_campaign, points.latest_value, points.latest_points)}. Its category is compared as a whole: the methodology changed.`
+            : `${side(campaignTable.baseline_campaign, points.previous_value, points.previous_points)} · `
+            + `${side(campaignTable.compared_campaign, points.latest_value, points.latest_points)}`;
+      }
       tbody.append(row);
     }
     applyGapCategoryRunColors(tbody);
@@ -6139,6 +6303,12 @@
     wrapper.append(table);
     pane.append(wrapper);
     observeScoringValueCells(table, wrapper);
+    for (const text of campaignTable?.notes || []) {
+      const changed = document.createElement('p');
+      changed.className = 'scoring-context-note';
+      changed.textContent = text.replace('no Δ of their own', 'no GAP of their own');
+      pane.append(changed);
+    }
     if (!rows.length) {
       const empty = document.createElement('div');
       empty.className = 'scoring-empty';
@@ -13148,7 +13318,8 @@
     if (shouldRenderPane('gap')) {
       const gapTotals = normalizeRows(payload.gap_totals ?? []);
       if (displayHierarchyGapTable) {
-        renderHierarchyGapViews(gapPane, displayHierarchyGapTable, displayHierarchyScoreTable);
+        renderHierarchyGapViews(gapPane, displayHierarchyGapTable, displayHierarchyScoreTable,
+          insightItems(payload, 'campaign_comparisons', effectiveEnvironment));
       } else if (displayGapSummaryTables.length) {
         renderGapSummaryViews(gapPane, displayGapSummaryTables);
       } else if (hasGapViews) {
