@@ -525,7 +525,9 @@ _NQ_DESCRIBERS: dict[str, Callable[[Any], str]] = {
         for item in details.get('comparisons') or [] if isinstance(item, dict)) or 'no two campaigns to compare') + '.',
     'nq_new_routes_failed': lambda details: f"NQ Calls in new routes could not be found: {details.get('error')}.",
     'nq_people_roles_saved': lambda details: f"Analysts & Reviewers saved: {value_text(details.get('changes'))}.",
-    'nq_dta_rca_calculated': lambda details: f"DT Analyzer RCA calculated again for {details.get('rows')} rows after its rules were saved.",
+    'nq_dta_rca_calculated': lambda details: f"DT Analyzer RCA calculated again for {details.get('rows')} rows" + (
+        f" in {details.get('seconds')} s, in the background." if details.get('seconds') is not None else ' after its rules were saved.'),
+    'nq_dta_rca_failed': lambda details: f"DT Analyzer RCA could not be calculated again: {details.get('error')}.",
 }
 
 

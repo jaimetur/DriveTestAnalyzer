@@ -24709,6 +24709,16 @@ def _calculate_route_job(task_repository: Repository, prepared: dict[str, Any],
             'db_path': str(Path(task_repository.db_path).resolve()), 'prepared': prepared}, on_progress=report, log_failure=False)
 
 
+def _calculate_nq_dta_rca(task_repository: Repository) -> int | None:
+    """The DT Analyzer RCA of the Non-Qualified Calls calculated in a worker process (ticket #284)."""
+    from src.modules.nq.non_qualified_calls import refresh_dta_rca
+    if not task_workers_enabled():
+        return refresh_dta_rca(task_repository, wait=False)
+    with _interrupted_when_stopping():
+        return _run_in_task_worker(task_repository, 'nq.dta_rca', {'db_path': str(Path(task_repository.db_path).resolve())},
+                                   log_failure=False)
+
+
 def _calculate_impact_job(task_repository: Repository, prepared: dict[str, Any],
                           report: Callable[[int, str], None] | None = None) -> dict[str, Any]:
     """A Methodology Impact calculated in a worker process (ticket #244), its steps reported here as it goes. Both
@@ -25644,6 +25654,9 @@ from src.modules.core.task_processes import FILL_TASKS as _FILL_TASKS  # noqa: E
 for _fill_task_name, _fill_module_name in _FILL_TASKS.items():
     importlib.import_module(_fill_module_name).FILL = _fill_in_worker(_fill_task_name, _fill_module_name)
 _scoring_impact_module.CALCULATE = _calculate_impact_job
+import src.modules.nq.non_qualified_calls as _non_qualified_calls_module  # noqa: E402
+
+_non_qualified_calls_module.DTA_CALCULATE = _calculate_nq_dta_rca
 
 # With PostgreSQL, only the App Events of the workspaces go through its inbox (here and in the worker processes, which
 # import this module), see app_event_inbox.

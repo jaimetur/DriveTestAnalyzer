@@ -8648,7 +8648,7 @@
     $('nq-dta-rules-summary').textContent = `${number(rules.length)} rules, ${number(enabled)} enabled · ${number(total - unexplained)} Non-Qualified Calls `
       + `with a root cause found from their CDR, ${number(unexplained)} not identified`
       + `${dtaRules.settings?.learn ? ` · ${number(dtaRules.learned || 0)} learned from the analysts` : ''}`
-      + `${dtaRules.pending ? ' · the calls take the rules when the indexing of the CDRs ends' : ''}.`;
+      + `${dtaRules.pending ? ' · the calls are being calculated again in the background' : ''}.`;
   };
   if (dtaRulesDialog) {
     document.querySelectorAll('[data-nq-dta-rules-open]').forEach((button) => button.addEventListener('click', async () => {
@@ -8688,7 +8688,7 @@
           body: JSON.stringify({rules: collectDtaRules(), defaults: dtaDefaultsShown, learn: $('nq-dta-learn').checked})});
         dtaRulesDialog.close();
         toast(saved.calculated === null || saved.calculated === undefined
-          ? 'DT Analyzer RCA Rules saved: the calls take them when the indexing of the CDRs ends.'
+          ? 'DT Analyzer RCA Rules saved: the calls take them in a few minutes, once they are calculated again in the background.'
           : `DT Analyzer RCA Rules saved: ${number(saved.calculated)} calls calculated again.`);
         await loadState();
         if (state.detail) openDetail(state.detail.call.call_key, {keepTab: true});

@@ -46,7 +46,7 @@ It reads every call through the field profile of the CDR type of the workspace, 
 | KPIs | Throughput (Mbit/s), service access time (s), DNS time (ms) and success (%), TCP round-trip time (ms), packet loss (%), latency (ms), call setup time (s), duration (s), speech quality (MOS), RTP packet loss (%) and jitter (ms). |
 | Tests around | The other operators tested at the same moment and place, how many failed too and whether the failure is **shared**, and the tests of the operator at the same place at other times with their median LTE RSRP and SINR; see [Confidence and shared failures](#confidence-and-shared-failures). |
 
-The calls are calculated when indexed, and again when its rules, the [Root Cause Catalog](root-cause-analysis.md#root-cause-catalog), the Network Inventory or the [Serving Networks](workspace-config.md#serving-networks) change; importing or deleting RadioLogs RCA results calculates their calls again, and a log imported, processed again or deleted those of its campaign.
+The calls are calculated when indexed, and again when its rules, the [Root Cause Catalog](root-cause-analysis.md#root-cause-catalog), the Network Inventory or the [Serving Networks](workspace-config.md#serving-networks) change; importing or deleting RadioLogs RCA results calculates their calls again, and a log imported, processed again or deleted those of its campaign. It is done in the background: the pages keep the former results until it ends, and nobody waits for it.
 
 ## The evidence
 
@@ -115,7 +115,7 @@ The DT Analyzer RCA finds a lack of resources in three ways:
 - **How they apply:** tried from top to bottom, the first enabled rule of the service of the call (Voice, Speech, Data, or every service when none is checked) whose conditions hold — all of them, or any — gives its Root Category and Root Cause from the catalog, with their domain and the [evidence](dt-analyzer-rca.md). A rule without conditions takes every call of its services that reaches it; a disabled rule is skipped. Each rule shows the NQ calls it explains.
 - **Conditions:** a number compared (<, ≤, >, ≥, =, ≠) with a value in the unit shown; a text that contains, or does not contain, one of its words, separated by commas (`a+b` needs both); any value empty or not empty.
 - **Default rules:** the same in every workspace, listed in [Default rules](#default-rules); **Default Rules** fills the dialog with them and **Save** applies them.
-- **Saving** calculates every call again at once (while the CDRs are being indexed, when the indexing ends). The rules travel with the NQ Calls Configuration (export, import, transfers and backups). The values they give stay in the [Root Cause Catalog](root-cause-analysis.md#root-cause-catalog).
+- **Saving** calculates every call again in the background, which takes a few minutes in a large workspace (while the CDRs are being indexed, when the indexing ends); the calls keep their former results until then. The rules travel with the NQ Calls Configuration (export, import, transfers and backups). The values they give stay in the [Root Cause Catalog](root-cause-analysis.md#root-cause-catalog).
 
 > [!WARNING]
 > **The order of the rules matters.** A rule only takes the calls the rules above it leave, so a broad rule high in the list hides the rules below it.

@@ -6509,15 +6509,66 @@ def _learn_later(task_repository: Any) -> None:
     threading.Thread(target=work, name='nq-dta-learning', daemon=True).start()
 
 
+# The DT Analyzer RCA of every call takes over a minute in a workspace of 58,000 rows: it is calculated in the background,
+# in a worker process (the application sets how), and the calls keep their former results meanwhile. The first user to open
+# the module after the Root Cause Catalog changed waited 103 s for it (ticket #284).
+DTA_CALCULATE: Callable[[Any], int | None] | None = None
+# A calculation that failed is not tried again by every read of the calls.
+DTA_RETRY_SECONDS = 10 * 60
+_dta_calculating: set[str] = set()
+_dta_retry_at: dict[str, float] = {}
+
+
+def _calculate_dta_later(task_repository: Any) -> None:
+    """Calculate the DT Analyzer RCA again in the background, once in the whole server."""
+    from src.modules.core import leases
+    key = _workspace_key(task_repository.db_path)
+    with _learning_guard:
+        if key in _dta_calculating or time.monotonic() < _dta_retry_at.get(key, float('-inf')):
+            return
+        _dta_calculating.add(key)
+    lease = f'nq-dta-rca:{key}'
+
+    def work() -> None:
+        taken = False
+        try:
+            # (A change still being saved is read once it is.)
+            time.sleep(LEARNING_WAIT_SECONDS)
+            taken = leases.take(lease)
+            if not taken or not _dta_outdated(task_repository):
+                return
+            began = time.monotonic()
+            rows = DTA_CALCULATE(task_repository) if DTA_CALCULATE else refresh_dta_rca(task_repository, wait=False)
+            # (None: the calls are being indexed, and the indexing calculates them when it ends.)
+            if rows is not None:
+                task_repository.try_add_log('system', 'nq_dta_rca_calculated', json.dumps(
+                    {'rows': rows, 'seconds': round(time.monotonic() - began, 1)}))
+        except Exception as exc:  # noqa: BLE001 - a later read of the calls asks for it again
+            logger.warning('The DT Analyzer RCA could not be calculated again', exc_info=True)
+            with _learning_guard:
+                _dta_retry_at[key] = time.monotonic() + DTA_RETRY_SECONDS
+            task_repository.try_add_log('system', 'nq_dta_rca_failed', json.dumps({'error': str(exc)[:500] or type(exc).__name__}))
+        finally:
+            if taken:
+                leases.release(lease)
+            with _learning_guard:
+                _dta_calculating.discard(key)
+
+    threading.Thread(target=work, name='nq-dta-rca', daemon=True).start()
+
+
 def _dta_ready(task_repository: Any, *, wait: bool = False) -> None:
-    """The DT Analyzer RCA calculated again before the calls are read when its rules or the Root Cause Catalog
-    changed, and what it learns when the decisions of the analysts changed (a moment later, in the background, unless
-    ``wait``), unless the calls are being indexed."""
+    """Before the calls are read: the DT Analyzer RCA is calculated again in the background when its rules or the Root
+    Cause Catalog changed (the calls keep their former results until it ends), and what it learns when the decisions of
+    the analysts changed (a moment later, in the background, unless ``wait``), unless the calls are being indexed."""
     # (Every read of the calls asks it: that there is nothing to calculate is kept until the workspace changes.)
     if kept(task_repository, 'nq-dta-ready', '', lambda: _dta_up_to_date(task_repository), ignores=PAGES_IGNORE):
         return
     if _dta_outdated(task_repository):
-        refresh_dta_rca(task_repository, wait=False)
+        if LEARNING_IN_PROCESS:
+            refresh_dta_rca(task_repository, wait=False)
+        else:
+            _calculate_dta_later(task_repository)
     elif str(task_repository.get_workspace_state(nq_dta_rca.LEARNED_FINGERPRINT_STATE_KEY) or '') != _dta_learning_fingerprint(task_repository):
         if wait or LEARNING_IN_PROCESS:
             _learn_now(task_repository)
@@ -6540,7 +6591,7 @@ def _dta_up_to_date(task_repository: Any) -> bool:
 
 def dta_rules_payload(task_repository: Any) -> dict[str, Any]:
     """The rules of the DT Analyzer RCA of the workspace, the default ones, the Non-Qualified Calls each rule explains
-    and whether the calls still wait for their calculation (while the CDRs are being indexed)."""
+    and whether the calls still wait for their calculation (in the background, or when the indexing of the CDRs ends)."""
     # (Who turns the learning on or off sees at once how many calls learned.)
     _dta_ready(task_repository, wait=True)
     rules = nq_dta_rca.load_rules(task_repository)
@@ -13813,13 +13864,16 @@ def install_non_qualified_calls_routes(core: Any) -> None:
 
     @core.app.put('/api/non-qualified-calls/dta-rca/rules')
     def nq_save_dta_rca_rules(payload: DtaRulesPayload, user=Depends(config_user)) -> JSONResponse:
-        """Save the rules of the DT Analyzer RCA (admins and super-admins): every call is calculated again at once,
-        or when the indexing of the CDRs ends."""
+        """Save the rules of the DT Analyzer RCA (admins and super-admins): every call is calculated again in the
+        background, or when the indexing of the CDRs ends."""
         repository = workspace_repository(user)
         translate(lambda: nq_dta_rca.save_rules(repository, payload.rules, user.username, defaults=payload.defaults))
         if payload.learn is not None:
             nq_dta_rca.save_settings(repository, {'learn': payload.learn}, user.username)
-        calculated = refresh_dta_rca(repository, wait=False)
+        with _learning_guard:
+            _dta_retry_at.pop(_workspace_key(repository.db_path), None)
+        # (Otherwise the answer asks for it in the background, see _dta_ready.)
+        calculated = refresh_dta_rca(repository, wait=False) if LEARNING_IN_PROCESS else None
         if calculated is not None:
             log_action(repository, user, 'nq_dta_rca_calculated', {'rows': calculated})
         return JSONResponse({**dta_rules_payload(repository), 'calculated': calculated})

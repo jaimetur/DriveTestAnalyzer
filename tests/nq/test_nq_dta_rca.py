@@ -1045,3 +1045,43 @@ def test_what_it_learns_is_worked_out_after_the_request_and_once(tmp_path, monke
     # Whoever asks for it (the rules of the DT Analyzer RCA) has it at once.
     nq._dta_ready(repository, wait=True)
     assert len(calls) == 2 and calls[1] != 'nq-dta-learning'
+
+
+def test_every_call_is_calculated_again_after_the_request_and_once(tmp_path, monkeypatch):
+    """Ticket #284: the first user to open the module after the Root Cause Catalog changed waited 103 s for it."""
+    import threading
+    import time
+    from types import SimpleNamespace
+
+    events, calls, ended = [], [], threading.Event()
+    repository = SimpleNamespace(db_path=tmp_path / 'workspace.db', get_workspace_state=lambda _key: 'before',
+                                 try_add_log=lambda _user, action, details: (events.append((action, details)), ended.set()))
+    monkeypatch.setattr(nq, 'LEARNING_IN_PROCESS', False)
+    monkeypatch.setattr(nq, 'LEARNING_WAIT_SECONDS', 0.2)
+    monkeypatch.setattr(nq, '_dta_retry_at', {})
+    monkeypatch.setattr(nq, 'kept', lambda *_args, **_kwargs: False)
+    monkeypatch.setattr(nq, '_dta_outdated', lambda _repository: True)
+
+    def calculate(_repository):
+        calls.append(threading.current_thread().name)
+        if len(calls) > 1:
+            raise RuntimeError('no room left')
+        return 7
+    monkeypatch.setattr(nq, 'DTA_CALCULATE', calculate)
+
+    def wait_until_idle():
+        deadline = time.monotonic() + 3
+        while nq._dta_calculating and time.monotonic() < deadline:
+            time.sleep(0.02)
+    began = time.monotonic()
+    for wait in (False, False, True):
+        nq._dta_ready(repository, wait=wait)
+    assert time.monotonic() - began < 0.15 and calls == []
+    assert ended.wait(3)
+    wait_until_idle()
+    assert calls == ['nq-dta-rca'] and events[0][0] == 'nq_dta_rca_calculated' and '"rows": 7' in events[0][1]
+    # One that fails is told, and not tried again by every read of the calls.
+    nq._dta_ready(repository)
+    wait_until_idle()
+    nq._dta_ready(repository)
+    assert len(calls) == 2 and not nq._dta_calculating and events[1][0] == 'nq_dta_rca_failed' and 'no room left' in events[1][1]

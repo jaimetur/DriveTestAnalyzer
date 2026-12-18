@@ -113,6 +113,11 @@ def _impact_calculate(payload: dict[str, Any]) -> Any:
     return calculate_impact(_workspace_repository(payload), payload['prepared'], _progress)
 
 
+def _nq_dta_rca(payload: dict[str, Any]) -> Any:
+    from src.modules.nq.non_qualified_calls import refresh_dta_rca
+    return refresh_dta_rca(_workspace_repository(payload), wait=False)
+
+
 def _history_sync(payload: dict[str, Any]) -> Any:
     from src.modules.scoring.scoring_history import sync_history
     return sync_history(_workspace_repository(payload), _progress)
@@ -168,6 +173,7 @@ TASKS: dict[str, Callable[[dict[str, Any]], Any]] = {
     **{name: _fill_task(module_name) for name, module_name in FILL_TASKS.items()},
     'auto_fields.materialize': _auto_fields_materialize,
     'auto_fields.combined_columns': _auto_fields_combined_columns,
+    'nq.dta_rca': _nq_dta_rca,
     'scoring_history.sync': _history_sync,
     'saved_scoring.calculate': _saved_scoring_calculate,
     'saved_scoring.keep_result': _saved_scoring_keep_result,
