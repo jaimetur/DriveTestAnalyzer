@@ -1690,7 +1690,11 @@ def edit_saved_scoring(
         'nr_mode', 'dataset_ids', 'levels', 'baseline_operator', 'context_filters', 'scoring_profile_id', 'area_summary')}
     # (Another map of its Postal Codes is the same selection, with another result.)
     if prepared['selection_key'] == saved_scoring['selection_key'] and postal_areas.chosen_map(prepared['snapshot']) == postal_areas.chosen_map(saved_scoring):
-        return {'saved_scoring': saved_scoring, 'changed': False,
+        # (Its optional steps calculated apart are not part of its selection: it takes them, with the result it has.)
+        with repository.connection() as connection:
+            row = connection.execute(f'SELECT * FROM {SAVED_SCORINGS_TABLE} WHERE id = ?', (int(filter_id),)).fetchone()
+            _keep_optional_pages(connection, row, prepared)
+        return {'saved_scoring': get_saved_scoring(repository, filter_id), 'changed': False,
                 'previous': previous, 'merged_filter_id': None}
     updated, merged_filter_id = _replace_selection(repository, filter_id, prepared, username)
     if updated is None:

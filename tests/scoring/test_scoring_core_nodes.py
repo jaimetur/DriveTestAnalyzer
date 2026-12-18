@@ -153,6 +153,43 @@ def test_a_saved_scoring_of_cdrs_with_nodes_has_its_gap_by_core_node(client, tmp
     assert _normalize_options({'gap': {'core_nodes': False}})['core_nodes'] == {'nodes': False}
 
 
+def test_calculate_scoring_calculates_the_gap_by_core_node_of_a_scoring_already_calculated(client, tmp_path, monkeypatch):
+    """Switched on (or with other settings) in a scoring whose scores are up to date, Calculate Scoring and Update Favourite
+    calculate it at once, without its tab being opened (ticket #286)."""
+    assert client.post('/login', data={'username': 'admin', 'password': 'admin123'}, follow_redirects=False).status_code == 303
+    active = app_module.active_workspace
+    repository = Repository(active.database_path, global_db_path=app_module.repository.db_path,
+                            workspace_registry_db_path=app_module.workspace_registry.registry_path)
+    repository.initialize()
+    methodology = _methodology('NetCheck_2026-Q3')
+    repository.replace_scoring_profiles({'active_profile_id': methodology['id'], 'profiles': [methodology]})
+    ids = _add_cdrs(repository, tmp_path, with_core_nodes(synthetic_cdr_frames(campaigns=('2026-Q3',), repeats=1)), '2026-Q3')
+    saved, _created = saved_scorings.save_saved_scoring(repository, ids, ['Operator', 'Campaign'], 'NSA', username='admin',
+                                                        baseline_operator='EE')
+    saved_scorings.calculate_saved_scoring(repository, saved['id'])
+    finished = saved_scorings.get_saved_scoring(repository, saved['id'])['finished_at']
+    queued = []
+    monkeypatch.setattr(app_module, '_queue_core_nodes', lambda _repository, filter_id, username='system': queued.append((filter_id, username)))
+    selection = {'dataset_ids': ids, 'aggregation_levels': ['Operator', 'Campaign'], 'nr_mode': 'NSA', 'baseline_operator': 'EE'}
+    url = '/api/scoring/saved-scorings'
+    # Off, there is nothing to calculate.
+    assert client.post(url, json=selection).json()['cached'] and not queued
+    answer = client.post(url, json={**selection, 'area_summary': {'core_nodes': True}}).json()
+    assert answer['cached'] and answer['saved_scoring']['id'] == saved['id'] and answer['saved_scoring']['area_summary']['core_nodes']
+    assert queued == [(saved['id'], 'admin')]
+    assert any(json.loads(row['details']).get('source') == 'Calculate Scoring' for row in repository.list_logs()
+               if row['action'] == 'scoring_core_nodes_requested')
+    # Calculated, it is not calculated again until its settings change (here by Update Favourite, which keeps them).
+    assert saved_scorings.refresh_core_nodes(repository, saved['id'])
+    client.post(url, json={**selection, 'area_summary': {'core_nodes': True}})
+    assert len(queued) == 1
+    edited = client.post(f"{url}/{saved['id']}/edit", json={**selection, 'area_summary': {'core_nodes': {'sources': ['PCG'], 'min_tests': 10}}}).json()
+    assert edited['changed'] is False and edited['saved_scoring']['area_summary']['core_nodes']['min_tests'] == 10
+    assert len(queued) == 2
+    # The scores are the same ones.
+    assert saved_scorings.get_saved_scoring(repository, saved['id'])['finished_at'] == finished
+
+
 def test_enrichment_fields_never_outdate_a_saved_scoring_and_its_gap_by_core_node_is_updated_alone(client, tmp_path, monkeypatch):
     assert client.post('/login', data={'username': 'admin', 'password': 'admin123'}, follow_redirects=False).status_code == 303
     active = app_module.active_workspace

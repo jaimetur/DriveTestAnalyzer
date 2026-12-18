@@ -2818,6 +2818,21 @@
     return 'Node Impact Analysis requires ' + (missing.length ? missing.join(', ') + ' and ' : '') + last + '.';
   }
 
+  // The optional steps calculated apart (GAP by Core Node, Methodology Impact) that differ from the scoring shown, when
+  // nothing else does: [block, title, whether it is switched on].
+  function apartChanges() {
+    if (typeof configChangedBlocks !== 'function' || !shownSavedScoringId() || !selectionMatchesShown) return [];
+    const changed = configChangedBlocks();
+    return [['nodes', 'GAP by Core Node', coreNodesEnabled], ['impact', 'Methodology Impact', impactEnabled]]
+      .filter(([key]) => changed.has(key)).map(([key, title, input]) => [key, title, Boolean(input?.checked)]);
+  }
+
+  function apartChangesText(changes) {
+    const on = changes.filter(([, , enabled]) => enabled).map(([, title]) => title).join(' and ');
+    return on ? `Only ${on} is to be calculated: Calculate Scoring calculates it on its own, the scores stay as they are.`
+      : `Only ${changes.map(([, title]) => title).join(' and ')} is switched off: Calculate Scoring applies it, nothing is calculated again.`;
+  }
+
   function updateCalculationMatch(ready) {
     if (submittingCalculation) return;
     const payload = calculationPayload();
@@ -2885,7 +2900,6 @@
             : `Saved Scoring ${savedScoringIdOf(existing)} has this selection: Save Changes merges it into the one being edited.`;
           kind = '';
         }
-        showCalculateAction(Boolean(existing?.up_to_date) && !isActive(existing) && !editingSavedScoring);
         // A new selection that is a Saved Scoring with its result up to date (a Favourite Scoring chosen in the blocks)
         // opens at once, without Open Scoring; not while the scoring is closed, nor the one already open or opening.
         const openNow = !refresh && existing?.up_to_date && !isActive(existing) && !editingSavedScoring
@@ -2909,6 +2923,10 @@
               ...(saved.methodology_impact ? {methodology_impact: true} : {})}};
           }
         }
+        // The scoring shown with another optional step calculated apart: there is something to calculate, not to open.
+        const apart = existing?.up_to_date && !isActive(existing) ? apartChanges() : [];
+        if (apart.length) text = apartChangesText(apart);
+        showCalculateAction(Boolean(existing?.up_to_date) && !isActive(existing) && !editingSavedScoring && !apart.length);
         if (typeof scheduleConfigStrip === 'function') scheduleConfigStrip();
         selectionStatus = {key, text, kind};
         setMessage(text, kind);
@@ -13936,8 +13954,10 @@
       openConfigBlock('comparison');
       return false;
     }
-    // A new scoring always opens on Summary.
-    showResultTab('summary');
+    // A new scoring always opens on Summary; with only an optional step of the scoring shown to calculate, on its tab.
+    const apart = force ? [] : apartChanges();
+    const apartTab = apart.find(([, , enabled]) => enabled)?.[0] || '';
+    showResultTab(apartTab || 'summary');
     syncResultTableControls();
     persistScoringViewState();
     submittingCalculation = true;
@@ -13972,7 +13992,15 @@
         const result = {saved_scoring: savedScoring, scoring: body.scoring || [], gap: body.gap || [], warnings: body.warnings || []};
         resultCache.set(id, result);
       }
-      if (body.changed === false) setMessage('The Saved Scoring already had this selection: nothing changed.', 'success');
+      // The same result with other optional steps: the one on the page is kept with them (its tabs read them there).
+      const kept = resultCache.get(id) || (shown.id === id ? shown.results : null);
+      if (apart.length && !isActive(savedScoring) && kept?.saved_scoring) {
+        resultCache.set(id, {...kept, saved_scoring: {...kept.saved_scoring, area_summary: savedScoring.area_summary}});
+      }
+      if (apart.length && !isActive(savedScoring)) {
+        setMessage(apartTab ? `${apart.filter(([, , enabled]) => enabled).map(([, title]) => title).join(' and ')} is calculated in the background: the scores stay as they are.`
+          : 'The change is applied: nothing had to be calculated again.', 'success');
+      } else if (body.changed === false) setMessage('The Saved Scoring already had this selection: nothing changed.', 'success');
       else if (cached) setMessage('Loaded the previously calculated result.', 'success');
       else if (isActive(savedScoring)) setMessage(selectionStatus.text, 'busy');
       else setMessage('Scoring calculation added to the background queue.', 'success');

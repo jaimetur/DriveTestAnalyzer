@@ -24546,6 +24546,19 @@ def saved_scorings_match(payload: SavedScoringRequest, user: SessionUser = Depen
     return {'saved_scoring': saved_scoring}
 
 
+def _queue_changed_core_nodes(task_repository: Repository, saved_scoring: dict[str, Any], username: str) -> None:
+    """Calculate at once the GAP by Core Node of a Saved Scoring whose scores are ready, when its step was just switched
+    on or has other settings (the scoring itself has nothing to calculate, and its tab may not be opened)."""
+    from src.modules.scoring.saved_scorings import core_nodes_settings, core_nodes_state
+    if not core_nodes_settings(saved_scoring.get('area_summary')):
+        return
+    state = core_nodes_state(task_repository, saved_scoring['id'])['state']
+    if state in {'missing', 'stale'}:
+        _queue_core_nodes(task_repository, saved_scoring['id'], username)
+        task_repository.try_add_log(username, 'scoring_core_nodes_requested', json.dumps(
+            {'saved_scoring_id': saved_scoring['id'], 'state': state, 'source': 'Calculate Scoring'}, ensure_ascii=False))
+
+
 @app.post('/api/scoring/saved-scorings')
 def saved_scorings_save(payload: SavedScoringRequest, user: SessionUser = Depends(current_user)) -> dict[str, Any]:
     """Use a selection: its Saved Scoring with its saved result, calculated in the background when needed."""
@@ -24566,6 +24579,8 @@ def saved_scorings_save(payload: SavedScoringRequest, user: SessionUser = Depend
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not cached:
         _queue_saved_scoring_calculation(task_repository, saved_scoring['id'])
+    else:
+        _queue_changed_core_nodes(task_repository, saved_scoring, user.username)
     # The selection calculated (filters, Split by, reference and methodology), to know what a result was asked for.
     task_repository.try_add_log(user.username, 'scoring_calculation_requested', json.dumps({
         'saved_scoring_id': saved_scoring['id'], 'starred': bool(saved_scoring.get('pinned')), 'name': saved_scoring.get('name') or '',
@@ -25124,6 +25139,8 @@ def scoring_saved_scorings_edit(filter_id: int, payload: SavedScoringRequest,
     saved_scoring = edited['saved_scoring']
     if edited['changed']:
         _queue_saved_scoring_calculation(task_repository, saved_scoring['id'])
+    else:
+        _queue_changed_core_nodes(task_repository, saved_scoring, user.username)
     task_repository.try_add_log(user.username, 'edit_saved_scoring', json.dumps({
         'saved_scoring_id': saved_scoring['id'], 'name': saved_scoring.get('name') or '', 'changed': edited['changed'],
         'previous': edited['previous'],

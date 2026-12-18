@@ -728,7 +728,7 @@ _DESCRIBERS: dict[str, Callable[[Any], str]] = {
         details.get('environment'), 'methodology scale' if details.get('scaled') else 'measured points']),
     'scoring_core_nodes_requested': lambda details: (
         f"GAP by core node of Saved Scoring {details.get('saved_scoring_id')} "
-        f"{'queued on its own (its step switched on and not calculated yet' if details.get('automatic') else 'asked to be calculated again ('}"
+        f"{'queued on its own (its step switched on and not calculated yet' if details.get('automatic') else 'queued on its own by Calculate Scoring (' if details.get('source') else 'asked to be calculated again ('}"
         f"{', ' if details.get('automatic') else ''}{details.get('state')})."),
     'scoring_core_nodes_calculated': lambda details: (
         f"GAP by core node of Saved Scoring {details.get('saved_scoring_id')} calculated again in {details.get('seconds_taken')} s."),

@@ -1692,7 +1692,7 @@ def test_calculation_match_controls_cover_pending_cache_and_stale_responses():
     script = SCORING_SCRIPT.read_text(encoding='utf-8')
     payload = {'snippets': {
         name: _function_source(script, name)
-        for name in ('calculationPayload', 'updateCalculationMatch')
+        for name in ('calculationPayload', 'apartChanges', 'updateCalculationMatch')
     }}
     program = r"""
 const vm = require('node:vm');
@@ -2486,6 +2486,32 @@ process.stdout.write(JSON.stringify(context.out));
 """
     result = _run_node_json(program, payload)
     assert result == ['#ffd600', '#ffd600', '#c62828', '#c62828', '#c62828', '#c62828', '#c62828']
+
+
+def test_a_step_calculated_apart_is_offered_to_calculate_not_to_open():
+    """The scoring shown with its GAP by Core Node (or Methodology Impact) changed has something to calculate, though its
+    scores are up to date (ticket #286)."""
+    script = SCORING_SCRIPT.read_text(encoding='utf-8')
+    program = '\n'.join(_function_source(script, name) for name in ('apartChanges', 'apartChangesText'))
+    program += r"""
+let shownId = '8', selectionMatchesShown = true, changed = new Set(['nodes']);
+const shownSavedScoringId = () => shownId, configChangedBlocks = () => changed;
+const coreNodesEnabled = {checked: true}, impactEnabled = {checked: false};
+const on = [apartChanges(), apartChangesText(apartChanges())];
+coreNodesEnabled.checked = false;
+const off = apartChangesText(apartChanges());
+changed = new Set(); const none = apartChanges();
+changed = new Set(['nodes']); selectionMatchesShown = false; const other = apartChanges();
+selectionMatchesShown = true; shownId = ''; const closed = apartChanges();
+console.log(JSON.stringify({on, off, none, other, closed}));
+"""
+    result = _run_node_json(program, {})
+    assert result['on'] == [[['nodes', 'GAP by Core Node', True]],
+                            'Only GAP by Core Node is to be calculated: Calculate Scoring calculates it on its own, the scores stay as they are.']
+    assert result['off'] == 'Only GAP by Core Node is switched off: Calculate Scoring applies it, nothing is calculated again.'
+    assert result['none'] == result['other'] == result['closed'] == []
+    match = _function_source(script, 'updateCalculationMatch')
+    assert '!editingSavedScoring && !apart.length' in match
 
 
 def test_optional_tabs_follow_switches_even_with_an_incomplete_node_list():
