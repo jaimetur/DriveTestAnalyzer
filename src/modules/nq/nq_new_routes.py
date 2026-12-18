@@ -414,8 +414,8 @@ def annotate(task_repository: Any, route: dict[str, Any] | None, view: dict[str,
                           for entry in new_routes]
         new = sum(entry['nq_calls'] for entry in new_routes)
         common = int((visible & (part[own] == routes.BOTH)).sum())
-        # Where each call started, for the map: [longitude, latitude, 1 on a new stretch].
-        points = [[round(_number(calls[index]['longitude']), 5), round(_number(calls[index]['latitude']), 5), int(stretch[index] > 0)]
+        # Where each call started, for the map: [longitude, latitude, its new stretch (0 on none)].
+        points = [[round(_number(calls[index]['longitude']), 5), round(_number(calls[index]['latitude']), 5), int(stretch[index])]
                   for index in own[visible & located].tolist()]
         unlocated = 0 if chosen.get('values') else int((~located).sum())
         tests_new = sum(int(entry['tests']) for entry in new_routes)

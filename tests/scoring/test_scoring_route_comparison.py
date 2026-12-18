@@ -115,7 +115,7 @@ def test_the_routes_of_two_campaigns_are_compared_once_in_the_background(workspa
     status = client.get('/api/cdr-analysis/route-comparison/status', params={'key': state['key']}).json()
     assert status['status'] == 'completed'
     # The Region filter shows some Regions only (or every Region but them) from the same comparison, not calculated again.
-    assert route['regions'] == ['North', 'South'] and all(len(cell) == 3 for cell in vodafone['cells'])
+    assert route['regions'] == ['North', 'South'] and all(len(cell) == 4 for cell in vodafone['cells'])
     north = client.get('/api/cdr-analysis/route-comparison', params={'regions': 'North'}).json()
     left_out = client.get('/api/cdr-analysis/route-comparison',
                           params={'regions': 'North', 'region_exclude': 'true'}).json()

@@ -115,6 +115,7 @@
         <label>Test Name<select data-nq-filter="test_name" data-multiselect-exclude multiple size="1" data-multiselect-no-values-label="Loading values…" data-multiselect-empty-label="All values" aria-label="Test Name"></select></label>
         <label>Result<select data-nq-filter="result" data-multiselect-exclude multiple size="1" data-multiselect-no-values-label="Loading values…" data-multiselect-empty-label="All values" aria-label="Result"></select></label>
         <label title="How the CDRs see each call: the latest version, changed between CDRs, a newer version in a CDR that is not chosen, Removed in a newer CDR (removed by NetCheck) or Completed in a newer CDR (both listed only when chosen here)">CDR Version<select data-nq-filter="version" multiple size="1" data-multiselect-no-values-label="Loading values…" data-multiselect-empty-label="All values" aria-label="CDR Version"></select></label>
+        <label title="The calls on the routes the latest campaign drove and the one before it did not">NQ Calls in new routes<select data-nq-filter="new_route" data-multiselect-exclude data-multiselect-groups="true" multiple size="1" data-multiselect-no-values-label="No new routes with calls" data-multiselect-empty-label="All values" aria-label="NQ Calls in new routes"></select></label>
       </div>
       </section>
       {# The fields of Fields & Sections and the follow-up, each in the card of its source (non_qualified_calls.js,
@@ -143,7 +144,6 @@
         <label>Global Status<em class="nq-filter-alias">Analysis Finished</em><select data-nq-filter="status" data-multiselect-exclude multiple size="1" data-multiselect-no-values-label="Loading values…" data-multiselect-empty-label="All values" aria-label="Global Status"></select></label>
         <label title="Whether the status follows the Status Rules or was set by hand">Status Set<select data-nq-filter="status_mode" data-multiselect-exclude multiple size="1" data-multiselect-no-values-label="Loading values…" data-multiselect-empty-label="All values" aria-label="Status Set"></select></label>
         <label title="How far each call has been followed up: attended or not, stalled, closed, with a team, an analyst, comments or a root cause">Follow-up<select data-nq-filter="state" multiple size="1" data-multiselect-no-values-label="Loading values…" data-multiselect-empty-label="All values" aria-label="Follow-up"></select></label>
-        <label>NQ Calls in new routes<select data-nq-filter="new_route" data-multiselect-exclude data-multiselect-groups="true" multiple size="1" data-multiselect-no-values-label="No new routes with calls" data-multiselect-empty-label="All values" aria-label="NQ Calls in new routes"></select></label>
       </div>
       </section>
       <section class="nq-filter-card nq-filter-source-card" data-nq-origin="analyst" data-nq-filter-card="analyst">

@@ -93,8 +93,9 @@ def test_the_calls_of_the_latest_campaign_are_placed_on_its_new_stretches(worksp
     operators = state['route']['operators']
     assert sum(item['nq']['new'] for item in operators) == placed
     assert all(item['nq']['new'] == sum(stretch['nq_calls'] for stretch in item['new_routes']) for item in operators)
-    # (Where each call started, for the dots of the map: those on a new stretch are marked.)
-    assert all(sum(point[2] for point in item['nq_points']) == item['nq']['new'] for item in operators)
+    # (Where each call started, for the dots of the map, with its new stretch, which the page highlights with its cells.)
+    assert all(sum(1 for point in item['nq_points'] if point[2]) == item['nq']['new'] for item in operators)
+    assert all({point[2] for point in item['nq_points'] if point[2]} <= {cell[3] for cell in item['cells']} for item in operators)
     assert all(item['nq']['url'].startswith('/non-qualified-calls#new-routes=') and not item['nq']['note'] for item in operators)
     # Another comparison (other settings) counts its own calls and says that the filter is not of it.
     other = client.get('/api/cdr-analysis/route-comparison', params={'nr_mode': 'NSA', 'campaign_a': '2026-Q2', 'campaign_b': '2026-Q3',

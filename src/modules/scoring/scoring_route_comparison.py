@@ -623,7 +623,9 @@ def view_route(route: dict[str, Any] | None, regions: Any = None) -> dict[str, A
                     entry[1] += int(cell[5])
             new_routes = [{**stretch, 'km': round(shown_cells[stretch['number']][0] * cell_km, 2), 'tests': shown_cells[stretch['number']][1]}
                           for stretch in new_routes if stretch['number'] in shown_cells]
-        operators.append({**item, 'summary': summary, 'cells': [[cell[0], cell[1], int(cell[2])] for cell in cells],
+        # (Each cell as [longitude, latitude, part, new stretch]: the page highlights the stretch chosen in its table.)
+        operators.append({**item, 'summary': summary,
+                          'cells': [[cell[0], cell[1], int(cell[2]), int(cell[6]) if len(cell) > 6 else 0] for cell in cells],
                           'stretches': stretches[:TOP_STRETCHES], 'new_routes': new_routes})
     return {**route, 'regions': names, 'region_filter': chosen, 'operators': operators}
 

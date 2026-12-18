@@ -214,7 +214,7 @@ def test_the_cdr_analysis_section_has_the_route_comparison_of_its_campaigns(clie
     monkeypatch.setattr(bundle_report_templates.SectionGenerator, 'route_prepared',
                         lambda generator, section: asked.append(section['options']['campaigns']) or {'key': 'f' * 64})
     monkeypatch.setattr(scoring_route_comparison, 'read_route', lambda repository, key: route)
-    monkeypatch.setattr(scoring_route_comparison, 'render_route_map', lambda cells, cell_metres, width=0, labels=None: _png())
+    monkeypatch.setattr(scoring_route_comparison, 'render_route_map', lambda cells, cell_metres, width=0, **_drawn: _png())
     monkeypatch.setattr('src.modules.reporting.pptx_to_docx.document_pdf', lambda content, suffix: None)
     definition = bundle_report_templates.normalize_definition({})
     for section in definition['sections']:

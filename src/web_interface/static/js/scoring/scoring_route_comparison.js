@@ -16,6 +16,7 @@
   const SELECTION_KEY = 'scoring-route-comparison';
   const LABELS_KEY = `${SELECTION_KEY}:stretch-numbers`;
   const CALLS_KEY = `${SELECTION_KEY}:nq-calls`;
+  const ONLY_NQ_KEY = `${SELECTION_KEY}:only-nq`;
   const NQ_COLOR = '#be123c';
   const options = new Map();
   const routes = new Map();
@@ -90,6 +91,8 @@
     const lats = cells.map(cell => cell[1]);
     const whole = cells.length ? [Math.min(...lons), Math.min(...lats), Math.max(...lons), Math.max(...lats)] : [-8, 50, 2, 59];
     const view = {zoom: 6, x: 0, y: 0};
+    // The new stretches chosen in the table (their numbers), highlighted on the map.
+    let selected = new Set();
     const size = () => [canvas.clientWidth || 600, canvas.clientHeight || 420];
     const draw = () => {
       const [width, height] = size();
@@ -141,21 +144,44 @@
       }
       context.globalAlpha = 1;
       // The Non-Qualified Calls of the current campaign where they started: dark red dots over the route (blue is the route of the previous campaign).
-      if (pointsShown() && points.length) {
-        const radius = Math.max(3.5, Math.min(6, side / 2 + 1.5));
+      const radius = Math.max(3.5, Math.min(6, side / 2 + 1.5));
+      const dots = (chosen, size, ring) => {
+        if (!pointsShown() || !points.length) return;
         context.fillStyle = NQ_COLOR;
-        context.strokeStyle = '#fff';
-        context.lineWidth = 1.5;
-        for (const [lon, lat] of points) {
+        context.strokeStyle = ring;
+        context.lineWidth = size > radius ? 2.5 : 1.5;
+        for (const [lon, lat, stretch] of points) {
+          if (!chosen(stretch)) continue;
           const [x, y] = world(lon, lat, view.zoom);
           const px = x - originX;
           const py = y - originY;
-          if (px < -radius || py < -radius || px > width + radius || py > height + radius) continue;
+          if (px < -size || py < -size || px > width + size || py > height + size) continue;
           context.beginPath();
-          context.arc(px, py, radius, 0, 2 * Math.PI);
+          context.arc(px, py, size, 0, 2 * Math.PI);
           context.fill();
           context.stroke();
         }
+      };
+      if (!selected.size) dots(() => true, radius, '#fff');
+      else {
+        // The stretches chosen in the table stand out: the rest of the map under a veil, their squares larger with a dark
+        // edge and their Non-Qualified Calls larger, with a dark ring.
+        dots(stretch => !selected.has(stretch), radius, '#fff');
+        context.fillStyle = 'rgba(255,255,255,.55)';
+        context.fillRect(0, 0, width, height);
+        const large = Math.max(side + 2, 6);
+        for (const [color, size] of [['#111827', large + 4], [PARTS[2].color, large]]) {
+          context.fillStyle = color;
+          for (const [lon, lat, , stretch] of cells) {
+            if (!selected.has(stretch)) continue;
+            const [x, y] = world(lon, lat, view.zoom);
+            const px = x - originX;
+            const py = y - originY;
+            if (px < -size || py < -size || px > width + size || py > height + size) continue;
+            context.fillRect(px - size / 2, py - size / 2, size, size);
+          }
+        }
+        dots(stretch => selected.has(stretch), radius + 2.5, '#111827');
       }
       // The number of each new stretch (NR-01 is 01): the 20 longest always, the others from the zoom of a region on.
       if (labelsShown() && !hidden.has(2) && labels.length) {
@@ -274,7 +300,8 @@
     } else {
       window.requestAnimationFrame(() => fit());
     }
-    return {box, fit, draw};
+    const select = (numbers) => { selected = new Set(numbers); draw(); };
+    return {box, fit, draw, select};
   }
 
   // ---- The section ---------------------------------------------------------------------------------------------------
@@ -408,10 +435,12 @@
   // The new stretches of an operator (ticket #280): "All new routes", then each route of the CDR (those with most new
   // Non-Qualified Calls first, then most new kilometres) with its stretches, and a subtotal when it has several. A click
   // zooms the map to the stretch.
-  function newRoutesTable(item, route, map) {
+  function newRoutesTable(item, route, map, shared) {
     const stretches = item.new_routes || [];
     const box = element('div', 'scoring-route-table scoring-route-new');
-    box.append(element('h5', '', `New routes of ${route.campaigns.b.label}`));
+    const title = element('div', 'scoring-route-new-head');
+    title.append(element('h5', '', `New routes of ${route.campaigns.b.label}`));
+    box.append(title);
     if (!stretches.length) {
       box.append(element('p', 'scoring-chart-footnote', `${route.campaigns.b.label} drove no route that ${route.campaigns.a.label} did not.`));
       return box;
@@ -424,6 +453,7 @@
     thead.append(head);
     table.append(thead);
     const body = element('tbody');
+    table.append(body);
     const zoomTo = (bounds) => {
       const [west, south, east, north] = bounds;
       const pad = .02;
@@ -433,10 +463,14 @@
     const boundsOf = items => [Math.min(...items.map(entry => entry.bounds[0])), Math.min(...items.map(entry => entry.bounds[1])),
       Math.max(...items.map(entry => entry.bounds[2])), Math.max(...items.map(entry => entry.bounds[3]))];
     const sum = (items, key) => items.reduce((total, entry) => total + Number(entry[key] || 0), 0);
-    const line = (className, name, cdrRoute, zone, items, url, title) => {
+    // The row chosen: its stretches stand out on the map with their Non-Qualified Calls; a second click, or All new routes,
+    // shows the map as it was.
+    let chosenKey = '';
+    const line = (className, name, cdrRoute, zone, items, url, hint, key) => {
       const row = element('tr', className);
       row.tabIndex = 0;
-      row.title = title;
+      row.title = hint;
+      row.setAttribute('aria-selected', String(Boolean(key) && key === chosenKey));
       const tests = sum(items, 'tests');
       const calls = sum(items, 'nq_calls');
       const cells = [name, cdrRoute, zone || '—', number(sum(items, 'km'), 1), number(tests)];
@@ -455,12 +489,17 @@
         }
         row.append(cell);
       }
-      const zoom = () => zoomTo(boundsOf(items));
-      row.addEventListener('click', zoom);
-      row.addEventListener('keydown', (event) => { if (event.key === 'Enter') zoom(); });
+      const choose = () => {
+        const again = Boolean(key) && key === chosenKey;
+        chosenKey = key && !again ? key : '';
+        map.select(chosenKey ? items.map(entry => entry.number) : []);
+        body.querySelectorAll('tr').forEach(other => other.setAttribute('aria-selected', String(other === row && Boolean(chosenKey))));
+        if (!again) zoomTo(boundsOf(items));
+      };
+      row.addEventListener('click', choose);
+      row.addEventListener('keydown', (event) => { if (event.key === 'Enter') choose(); });
       body.append(row);
     };
-    line('is-total', 'All new routes', '', '', stretches, item.nq?.url, 'Click to zoom the map to every new route');
     const groups = new Map();
     for (const stretch of stretches) {
       if (!groups.has(stretch.cdr_route)) groups.set(stretch.cdr_route, []);
@@ -469,19 +508,41 @@
     // The routes with Non-Qualified Calls first (most calls first), then by their new kilometres; so their stretches.
     const ordered = [...groups.entries()].sort((left, right) => sum(right[1], 'nq_calls') - sum(left[1], 'nq_calls')
       || sum(right[1], 'km') - sum(left[1], 'km') || left[0].localeCompare(right[0]));
-    for (const [cdrRoute, items] of ordered) {
-      items.sort((left, right) => Number(right.nq_calls || 0) - Number(left.nq_calls || 0) || left.number - right.number);
-      if (items.length > 1) {
-        line('is-subtotal', `${cdrRoute} (${items.length} stretches)`, cdrRoute, items[0].zone, items, items[0].nq_route_url,
-          'Click to zoom the map to the new stretches of this route');
+    for (const [, items] of ordered) items.sort((left, right) => Number(right.nq_calls || 0) - Number(left.nq_calls || 0) || left.number - right.number);
+    const rows = () => {
+      body.replaceChildren();
+      const only = withNq && shared.onlyNq;
+      line('is-total', 'All new routes', '', '', stretches, item.nq?.url, 'Click to zoom the map to every new route', '');
+      for (const [cdrRoute, items] of ordered) {
+        const listed = only ? items.filter(entry => entry.nq_calls) : items;
+        if (!listed.length) continue;
+        // (The subtotal of a route is that of all its new stretches, also when only those with calls are listed.)
+        if (listed.length > 1) {
+          line('is-subtotal', `${cdrRoute} (${items.length} stretches)`, cdrRoute, items[0].zone, items, items[0].nq_route_url,
+            'Click to highlight the new stretches of this route on the map and zoom to them', `route:${cdrRoute}`);
+        }
+        for (const stretch of listed) {
+          line(listed.length > 1 ? 'is-nested' : '', stretch.name, stretch.cdr_route, stretch.zone, [stretch], stretch.nq_url,
+            'Click to highlight this stretch and its Non-Qualified Calls on the map and zoom to it', `stretch:${stretch.number}`);
+        }
       }
-      for (const stretch of items) line(items.length > 1 ? 'is-nested' : '', stretch.name, stretch.cdr_route, stretch.zone, [stretch], stretch.nq_url, 'Click to zoom the map to this stretch');
+    };
+    if (withNq) {
+      // Only the routes and stretches with Non-Qualified Calls: a switch for every table, remembered on this browser.
+      const only = element('button', 'scoring-route-new-switch', 'Only with NQ Calls');
+      only.type = 'button';
+      only.setAttribute('role', 'switch');
+      only.setAttribute('aria-checked', String(shared.onlyNq));
+      only.title = 'List only the routes and stretches with Non-Qualified Calls (in every table)';
+      only.addEventListener('click', () => shared.setOnlyNq(!shared.onlyNq));
+      title.append(only);
+      shared.tables.push(() => { only.setAttribute('aria-checked', String(shared.onlyNq)); rows(); });
     }
-    table.append(body);
+    rows();
     const scroll = element('div', 'scoring-route-new-scroll');
     scroll.append(table);
     box.append(scroll);
-    const notes = ['A new stretch: the squares driven only in the current campaign about 5 km or less from each other, in one route of the CDR; its pieces of less than 1 km are one stretch.'];
+    const notes = ['A new stretch: the squares driven only in the current campaign about 5 km or less from each other, in one route of the CDR; its pieces of less than 1 km are one stretch. Click a row to highlight it on the map (again to stop).'];
     if (withNq) notes.push('NQ rate: the NQ Calls of the stretch over its tests.');
     if (item.nq?.note) notes.push(item.nq.note);
     box.append(element('p', 'scoring-chart-footnote', notes.join(' ')));
@@ -559,6 +620,13 @@
     let numbered = false;
     try { numbered = window.localStorage.getItem(LABELS_KEY) === '1'; } catch (_error) { /* per viewer only */ }
     const numberSwitches = [];
+    // The tables of new routes list only those with Non-Qualified Calls when their switch is on (off at first).
+    const tableState = {onlyNq: false, tables: [], setOnlyNq(value) {
+      tableState.onlyNq = value;
+      try { window.localStorage.setItem(ONLY_NQ_KEY, value ? '1' : '0'); } catch (_error) { /* per viewer only */ }
+      tableState.tables.forEach(update => update());
+    }};
+    try { tableState.onlyNq = window.localStorage.getItem(ONLY_NQ_KEY) === '1'; } catch (_error) { /* per viewer only */ }
     // The Non-Qualified Calls of the current campaign on the maps: shown at first, hidden with their switch.
     let callsDrawn = true;
     try { callsDrawn = window.localStorage.getItem(CALLS_KEY) !== '0'; } catch (_error) { /* per viewer only */ }
@@ -629,7 +697,7 @@
       const map = routeMap(item.cells, route.cell_metres, hidden, mapLegend(), item.new_routes || [], () => numbered,
         item.nq_points || [], () => callsDrawn);
       maps.push(map);
-      card.append(title, summaryCards(item.summary, route, item.nq), map.box, newRoutesTable(item, route, map), stretchesTable(item.stretches, map));
+      card.append(title, summaryCards(item.summary, route, item.nq), map.box, newRoutesTable(item, route, map, tableState), stretchesTable(item.stretches, map));
       grid.append(card);
     }
     body.append(grid);
