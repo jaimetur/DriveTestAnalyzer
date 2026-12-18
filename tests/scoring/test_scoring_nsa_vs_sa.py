@@ -602,8 +602,8 @@ def test_gap_against_nsa_vs_sa_puts_each_operator_in_sa_beside_itself_in_nsa(tmp
     job = {**calculated, '_export_panels': export_panels_only('gap.nr_modes', 'gap.all_operators')}
     content = export_scoring_powerpoint(job, result, template, [], nr_layout='interleaved')
     titles = [title for _tag, title in _nr_mode_slides(content)]
-    gap_titles = [title for title in titles if 'GAP Analysis' in title]
-    assert gap_titles[0].startswith('GAP Analysis — NSA vs SA · 26-Q3')
+    gap_titles = [title for title in titles if 'GAP Analysis —' in title]
+    assert gap_titles[0].startswith('GAP Analysis — NSA vs SA · 26-Q3'), gap_titles
     assert sum(title.startswith('GAP Analysis — NSA vs SA') for title in gap_titles) < len(gap_titles)
     single, _ = saved_scorings.save_saved_scoring(repository, ids['NSA'], ['Operator'], 'NSA')
     single_job = {**saved_scorings.calculate_saved_scoring(repository, single['id']),
