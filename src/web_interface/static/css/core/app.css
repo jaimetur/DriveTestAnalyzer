@@ -7327,7 +7327,10 @@ body:has(dialog.tools-request-dialog[open]) { overflow: hidden; }
 [data-auto-cdr-groups] .scoring-source-card { grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:.12rem .45rem; padding:.55rem .65rem; background:#fff; }
 .scoring-source-card .auto-cdr-name { font-size:.9rem; }
 .scoring-source-card .auto-cdr-meta { grid-column:1; color:#52697b; font-size:.92rem; }
-.scoring-source-card .qb-nr { grid-area:1 / 2 / 3 / 3; align-self:center; color:#193141; }
+.scoring-source-card .scoring-source-modes { grid-area:1 / 2 / 3 / 3; align-self:center; display:flex; gap:.3rem; }
+.scoring-source-card .qb-nr { margin-left:0; color:#fff; }
+.scoring-source-card .qb-nr[data-nr="NSA"] { background:#1d4ed8; }
+.scoring-source-card .qb-nr[data-nr="SA"] { background:#be185d; }
 .scoring-source-card .auto-cdr-note { grid-column:1 / -1; }
 
 /* The feedback of the users (src/modules/feedback): the question each one is asked and its panel in Super Admin. A score has

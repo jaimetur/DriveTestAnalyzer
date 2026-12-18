@@ -147,9 +147,46 @@
     name.textContent = label.replace(/^(\d{4})-Q([1-4])/, '$1 Q$2').replace(/-Flex$/i,'').replace(/-(NSA|SA)\b/gi,'')
       .replace(/^(\d{4} Q[1-4])-/,'$1 · ') + (week ? ' · ' + week[1] : '');
     meta.replaceChildren(element('small','',period || row.name));
-    if (row.nr) item.append(element('span','qb-nr',row.nr));
+    if (row.nr) {
+      const modes = element('span','scoring-source-modes');
+      const tag = element('span','qb-nr',row.nr);
+      tag.dataset.nr = row.nr;
+      modes.append(tag);
+      item.append(modes);
+    }
     if (note) item.append(note);
     item.classList.add('scoring-source-card');
+  }
+
+  // NSA vs SA: the NSA and SA CDRs of a campaign (same campaign and note) are one card with a tag per NR Mode.
+  function mergeNrModeCards(members) {
+    const cards = new Map();
+    const merged = new Set();
+    const text = (item, selector) => item.querySelector(selector)?.textContent.trim() || '';
+    for (const item of members) {
+      const modes = item.querySelector(':scope > .scoring-source-modes');
+      if (!modes) continue;
+      const key = [text(item,'.auto-cdr-name'), text(item,'.auto-cdr-note')].join('|');
+      const first = cards.get(key);
+      const kept = first?.querySelector(':scope > .scoring-source-modes');
+      const mode = modes.firstElementChild?.dataset.nr;
+      if (!first || [...kept.children].some(tag => tag.dataset.nr === mode)) {
+        if (!first) cards.set(key, item);
+        continue;
+      }
+      // (Measured on other days: the days of each NR Mode.)
+      if (text(first,'.auto-cdr-meta') !== text(item,'.auto-cdr-meta')) {
+        const days = first.querySelector('.auto-cdr-meta small') || first.querySelector('.auto-cdr-meta');
+        days.textContent = `${kept.firstElementChild.dataset.nr}: ${text(first,'.auto-cdr-meta')} · ${mode}: ${text(item,'.auto-cdr-meta')}`;
+      }
+      kept.append(...modes.children);
+      [...kept.children].sort((left, right) => (left.dataset.nr === 'SA') - (right.dataset.nr === 'SA')).forEach(tag => kept.append(tag));
+      first.title = first.title + '\n' + item.title;
+      first.dataset.sourceIds = [first.dataset.sourceIds || first.dataset.sourceId, item.dataset.sourceId].join(',');
+      item.remove();
+      merged.add(item);
+    }
+    return members.filter(item => !merged.has(item));
   }
 
   // Automatic selections never acquire checkboxes. Keep exclusions and per-CDR notes intact.
@@ -184,7 +221,7 @@
           audit('automatic', open ? 'expand' : 'collapse', [], {kind:column.dataset.kind, section:group.key});
         });
         section.querySelector('small').textContent = members.length;
-        section.append(...members);
+        section.append(...(host.matches('[data-auto-cdr-groups]') ? mergeNrModeCards(members) : members));
         list.append(section);
       }
     });
