@@ -159,11 +159,15 @@ def export_scoring_csv(job: dict[str, Any], result: dict[str, Any], kind: str,
 def export_campaign_gap_csv(job: dict[str, Any], result: dict[str, Any],
                             operator_mapping_groups: list[dict[str, Any]] | None = None, *, environment: str = 'all',
                             vendor_mapping_groups: list[dict[str, Any]] | None = None,
-                            baseline: str | None = None, compared: str | None = None) -> str:
+                            baseline: str | None = None, compared: str | None = None,
+                            nr_modes: bool = False, quarter: str | None = None) -> str:
     """The GAP between two campaigns of GAP Analysis (each operator against itself, ticket #278) as a flat table: per
     environment, operator, group of the other levels and KPI, its value and points in both campaigns and their GAP
-    (compared minus baseline), closed by the Total KPI GAP of each column. The latest two campaigns by default."""
-    from src.modules.scoring.scoring_campaign_gap import campaign_gap_matrix
+    (compared minus baseline), closed by the Total KPI GAP of each column. The latest two campaigns by default.
+
+    ``nr_modes``: the GAP of NSA vs SA instead (ticket #282), the NSA campaign of ``quarter`` (the latest with both NR
+    Modes by default) as baseline and its SA campaign as compared (``table_type`` gap_nsa_vs_sa)."""
+    from src.modules.scoring.scoring_campaign_gap import campaign_gap_matrix, nr_mode_pairs
     views = build_scoring_views(job, result, operator_mapping_groups, vendor_mapping_groups=vendor_mapping_groups)
     _validate_environment(views, environment)
     matrices = views.get('hierarchy_gap_tables') or []
@@ -180,6 +184,12 @@ def export_campaign_gap_csv(job: dict[str, Any], result: dict[str, Any],
         name = original.get('context', {}).get('environment')
         comparisons = [item for item in (views.get('insights') or {}).get('campaign_comparisons', [])
                        if item.get('environment') == name]
+        if nr_modes:
+            pairs = nr_mode_pairs(comparisons)
+            if not pairs:
+                continue
+            pair = next((item for item in pairs if item['quarter'].casefold() == str(quarter or '').casefold()), pairs[-1])
+            baseline, compared = pair['nsa'], pair['sa']
         matrix = campaign_gap_matrix(original, comparisons, baseline=baseline, compared=compared)
         if matrix is None:
             continue
@@ -191,7 +201,7 @@ def export_campaign_gap_csv(job: dict[str, Any], result: dict[str, Any],
                 context = {**matrix.get('context', {}), **column.get('context', {})}
                 points = (row.get('campaign_points') or {}).get(column['id']) or {}
                 writer.writerow({
-                    'table_type': 'gap_campaigns',
+                    'table_type': 'gap_nsa_vs_sa' if nr_modes else 'gap_campaigns',
                     'row_type': row.get('row_type') or ('category' if row.get('methodology_changed') else 'kpi'),
                     **{field: context.get(field) for field in ('environment', 'vendor', 'region', 'cluster', 'city')},
                     'operator': column.get('operator'),
@@ -202,7 +212,8 @@ def export_campaign_gap_csv(job: dict[str, Any], result: dict[str, Any],
                     'gap_points': row.get('gaps', {}).get(column['id']),
                 })
     if not written:
-        raise ValueError('This Saved Scoring has no two campaigns to compare: add Campaign to Break down by.')
+        raise ValueError('This Saved Scoring has no quarter with NSA and SA campaigns to compare.' if nr_modes
+                         else 'This Saved Scoring has no two campaigns to compare: add Campaign to Break down by.')
     return output.getvalue()
 
 
@@ -2238,7 +2249,8 @@ def _hierarchy_gap_projection(matrix: dict, columns: list[dict], kpi_order: str 
         }
         for row in projected.get('rows', [])
     ]
-    compared = [column for column in columns if not column.get('is_reference')]
+    # (NSA vs SA: the NSA and SA columns of an operator hold its points, not a GAP.)
+    compared = [column for column in columns if not column.get('is_reference') and column.get('nr_side', 'gap') == 'gap']
     if projected.get('table_mode') == 'summary':
         # (A summary keeps its category rows: one operator's are ordered by their GAP in the latest campaign.)
         if len({column['operator'] for column in compared}) == 1:
@@ -2379,6 +2391,24 @@ def _campaign_gap_slide(presentation, views: dict, gap_matrix: dict, accepted: C
                           title=f"GAP Analysis — {matrix['compared_campaign']} vs {matrix['baseline_campaign']}")
 
 
+def _nr_mode_gap_slide(presentation, views: dict, gap_matrix: dict, accepted: Callable[..., bool]) -> None:
+    """GAP Analysis NSA vs SA (ticket #282): each accepted operator in SA beside itself in NSA in a quarter, the points of
+    both NR Modes and their GAP in one table (see scoring_campaign_gap.nr_mode_gap_matrix). Nothing without a quarter with
+    both NR Modes."""
+    from src.modules.scoring.scoring_campaign_gap import nr_mode_gap_matrix
+    environment = gap_matrix.get('context', {}).get('environment')
+    environment = 'Combined' if environment == 'All Environments' else environment
+    comparisons = [item for item in (views.get('insights') or {}).get('campaign_comparisons', [])
+                   if item.get('environment') == environment]
+    matrix = nr_mode_gap_matrix(gap_matrix, comparisons, quarter=views.get('_gap_quarter'))
+    if matrix is None or not matrix['rows'] or not matrix['hierarchy_columns']:
+        return
+    columns = [column for column in matrix['hierarchy_columns']
+               if accepted(column['operator'], column['operator'])] or matrix['hierarchy_columns']
+    projected = _hierarchy_gap_projection(matrix, columns, views.get('_gap_kpi_order') or 'category')
+    _hierarchy_gap_tables(presentation, [projected], title=matrix['title'])
+
+
 def _hierarchy_gap_tables(presentation, matrices: list[dict], *,
                           title: str = 'GAP Analysis — All vs reference',
                           show_priority: bool = False) -> None:
@@ -2446,8 +2476,11 @@ def _hierarchy_gap_tables(presentation, matrices: list[dict], *,
         table.rows[len(table.rows) - 1].height = Inches(.28)
         _add_gap_total_row(table, metrics, [column['id'] for column in columns], size=leaf_font)
         header_rows = apply_scorecard(
-            table, header_rows=header_rows, metrics=metrics, total={}, total_label='Total KPI GAP', font=_FONT,
-            value_columns=[(index, 'GAP', column['id']) for index, column in enumerate(columns, 3)],
+            table, header_rows=header_rows, metrics=metrics, total={},
+            total_label=matrix.get('total_label') or 'Total KPI GAP', font=_FONT,
+            # (NSA vs SA: the points of each NR Mode are plain values beside their GAP.)
+            value_columns=[(index, 'GAP' if column.get('nr_side', 'gap') == 'gap' else 'Value', column['id'])
+                           for index, column in enumerate(columns, 3)],
             # The KPIs take the width the GAP columns do not need (each keeps about an inch).
             drop_leaf_header=True, label_width=max(3.0, min(4.6, table_width - 1.0 * len(columns))),
         )
@@ -3224,6 +3257,7 @@ def _add_scoring_block(presentation, job: dict[str, Any], result: dict[str, Any]
     views['_comparison_split'] = bool(job.get('_comparison_split'))
     # The campaigns of the GAP between two campaigns chosen on the page ({baseline, compared}, ticket #278).
     views['_gap_campaigns'] = job.get('_gap_campaigns') if isinstance(job.get('_gap_campaigns'), dict) else {}
+    views['_gap_quarter'] = str(job.get('_gap_quarter') or '')
     views['_panel_operators'] = panel_operators
     boundary_cache: dict[str, dict] = {}
 
@@ -3417,6 +3451,10 @@ def _add_scoring_block(presentation, job: dict[str, Any], result: dict[str, Any]
                     # those chosen on the page.
                     if _option(options, 'gap', 'campaigns'):
                         _campaign_gap_slide(presentation, views, gap_matrix, panel_operators('gap', 'campaigns'))
+                    # Each operator in SA beside itself in NSA (ticket #282), with the whole result of an NSA vs SA
+                    # scoring: the latest quarter with both NR Modes, or the one chosen on the page.
+                    if _option(options, 'gap', 'nr_modes'):
+                        _nr_mode_gap_slide(presentation, views, gap_matrix, panel_operators('gap', 'nr_modes'))
                 section('gap')
                 closing_stages(current_environment)
     elif matrices:
@@ -3760,13 +3798,21 @@ def _add_nr_mode_block(presentation, job: dict[str, Any], result: dict[str, Any]
                 if _slide_section(slide) != 'cover':
                     _tag_nr_mode_slide(slide, mode)
         ranges.append((mode, slides))
-    if whole or merged:
+    # The GAP of NSA vs SA (each operator in SA beside itself in NSA, ticket #282) needs both NR Modes: it comes from the
+    # whole result, before the GAP Analysis of each NR Mode.
+    nr_mode_gap = 'gap' not in whole and _option(options, 'gap', 'nr_modes')
+    if whole or merged or nr_mode_gap:
         trend_parts = [found for found in (part_of(part) for part in parts) if found] if merged else None
-        add(None, job, result, _options_of_groups(options, whole | merged, keep=True), trend_parts=trend_parts)
+        whole_options = _options_of_groups(options, whole | merged | ({'gap'} if nr_mode_gap else set()), keep=True)
+        if nr_mode_gap:
+            whole_options['gap'] = {**{name: False for name in whole_options.get('gap') or {}}, 'nr_modes': True}
+        add(None, job, result, whole_options, trend_parts=trend_parts)
     for part in parts:
         found = part_of(part)
         if found is not None:
-            add(part['nr_mode'], *found, _options_of_groups(options, whole | merged, keep=False))
+            part_options = _options_of_groups(options, whole | merged, keep=False)
+            part_options['gap'] = {**(part_options.get('gap') or {}), 'nr_modes': False}
+            add(part['nr_mode'], *found, part_options)
     _arrange_nr_mode_slides(presentation, ranges, layout)
 
 

@@ -58,6 +58,7 @@
   const GAP_OPTIONS = [
     ['all_operators', 'Table comparing all the chosen operators'], ['individual', 'Individual tables against the reference'],
     ['campaigns', 'Table comparing two campaigns of each operator'],
+    ['nr_modes', 'Table comparing NSA and SA of each operator (NSA vs SA)'],
     ['parts', 'GAP by part over the campaigns'], ['profile', 'KPI GAP Profile'],
   ];
 

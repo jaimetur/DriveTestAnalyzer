@@ -553,3 +553,60 @@ def test_bundle_report_templates_show_each_nr_mode_as_chosen(monkeypatch, tmp_pa
     assert "const nrViews = selection.nr_mode === 'NSA+SA' && typeof selectedNrLayout !== 'undefined'" in page
     assert "if (typeof nrLayoutControl !== 'undefined' && nrLayoutControl && !nrLayoutControl.hidden) {" in page
     assert "url.searchParams.set('nr_layout', selectedNrLayout);" in page
+
+
+def test_gap_against_nsa_vs_sa_puts_each_operator_in_sa_beside_itself_in_nsa(tmp_path):
+    """Ticket #282: the points of each KPI in NSA and in SA and their GAP, without the reference Same operator in NSA."""
+    import csv
+    from io import StringIO
+    from src.modules.scoring.scoring_campaign_gap import nr_mode_gap_matrix, nr_mode_headline, nr_mode_pairs
+    from src.modules.scoring.scoring_exports import export_campaign_gap_csv, export_scoring_powerpoint
+    from src.modules.scoring.scoring_views import build_scoring_views
+    repository, ids = _workspace(tmp_path)
+    saved, _ = saved_scorings.save_saved_scoring(repository, [*ids['NSA'], *ids['SA']], ['Operator'], NSA_VS_SA)
+    calculated = saved_scorings.calculate_saved_scoring(repository, saved['id'])
+    assert calculated['status'] == 'completed', calculated['error']
+    result = calculated['result']
+    views = build_scoring_views(calculated, result, [])
+    gap_table = views['hierarchy_gap_tables'][0]
+    environment = gap_table['context']['environment']
+    comparisons = [item for item in views['insights']['campaign_comparisons'] if item['environment'] == environment]
+    pairs = nr_mode_pairs(comparisons)
+    assert [(pair['quarter'], pair['nsa'], pair['sa']) for pair in pairs] == [('26-Q3', '26-Q3-NSA', '26-Q3-SA')]
+
+    matrix = nr_mode_gap_matrix(gap_table, comparisons)
+    assert matrix['gap_against'] == 'nr_mode' and matrix['hierarchy_levels'] == ['Operator', 'NR Mode']
+    assert matrix['title'] == 'GAP Analysis — NSA vs SA · 26-Q3'
+    # Three columns per operator: its points in NSA, in SA, and their GAP.
+    sides = [(column['operator'], column['nr_side']) for column in matrix['hierarchy_columns']]
+    operators = list(dict.fromkeys(operator for operator, _side in sides))
+    assert sides == [(operator, side) for operator in operators for side in ('nsa', 'sa', 'gap')]
+    for operator in operators:
+        nsa, sa, gap = (f'Operator={operator} | NR Mode={label}' for label in ('NSA', 'SA', 'GAP'))
+        for row in matrix['rows']:
+            if row['gaps'][gap] is not None:
+                assert row['gaps'][gap] == pytest.approx(row['gaps'][sa] - row['gaps'][nsa])
+        assert matrix['total']['gaps'][gap] == pytest.approx(matrix['total']['gaps'][sa] - matrix['total']['gaps'][nsa])
+        headline = nr_mode_headline(matrix, operator)
+        assert headline.startswith(f'{operator}: SA ') and 'NSA' in headline
+    # No quarter with both NR Modes: no table.
+    assert nr_mode_gap_matrix(gap_table, [{**item, 'campaigns': ['26-Q3-NSA']} for item in comparisons]) is None
+
+    # The CSV: the NSA campaign as baseline and the SA one as compared.
+    rows = list(csv.DictReader(StringIO(export_campaign_gap_csv(calculated, result, [], nr_modes=True))))
+    assert {(row['table_type'], row['baseline_campaign'], row['compared_campaign']) for row in rows} == {
+        ('gap_nsa_vs_sa', '26-Q3-NSA', '26-Q3-SA')}
+
+    # The documents: one slide of the whole result, before the GAP Analysis of each NR Mode, and only in NSA vs SA.
+    template = Path(__file__).resolve().parents[2] / 'assets/powerpoint-templates/Template_VodafoneThree.pptx'
+    job = {**calculated, '_export_panels': export_panels_only('gap.nr_modes', 'gap.all_operators')}
+    content = export_scoring_powerpoint(job, result, template, [], nr_layout='interleaved')
+    titles = [title for _tag, title in _nr_mode_slides(content)]
+    gap_titles = [title for title in titles if 'GAP Analysis' in title]
+    assert gap_titles[0].startswith('GAP Analysis — NSA vs SA · 26-Q3')
+    assert sum(title.startswith('GAP Analysis — NSA vs SA') for title in gap_titles) < len(gap_titles)
+    single, _ = saved_scorings.save_saved_scoring(repository, ids['NSA'], ['Operator'], 'NSA')
+    single_job = {**saved_scorings.calculate_saved_scoring(repository, single['id']),
+                  '_export_panels': export_panels_only('gap.nr_modes', 'gap.all_operators')}
+    assert not [title for _tag, title in _nr_mode_slides(export_scoring_powerpoint(single_job, single_job['result'], template, []))
+                if 'NSA vs SA' in title]

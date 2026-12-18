@@ -4143,7 +4143,10 @@
         // GAP Analysis against another campaign as the page shows it (ticket #278): its CSV and its two campaigns.
         + (['ppt', 'gap'].includes(kind) && insightSelections.get('gap-against') === 'campaign'
           ? `&gap_against=campaign&gap_baseline_campaign=${encodeURIComponent(insightSelections.get('gap-campaign-baseline') || '')}`
-            + `&gap_compared_campaign=${encodeURIComponent(insightSelections.get('gap-campaign-compared') || '')}` : '');
+            + `&gap_compared_campaign=${encodeURIComponent(insightSelections.get('gap-campaign-compared') || '')}` : '')
+        // GAP Analysis NSA vs SA as the page shows it (ticket #282): its CSV and its quarter.
+        + (['ppt', 'gap'].includes(kind) && insightSelections.get('gap-against') === 'nr-mode'
+          ? `&gap_against=nr_mode&gap_quarter=${encodeURIComponent(insightSelections.get('gap-nr-quarter') || '')}` : '');
       const gapOption = kind === 'ppt' ? `&show_gap_values=${showGapValues() ? 'true' : 'false'}&theme=${encodeURIComponent(activeTheme?.id || 'netcheck')}` : '';
       // CSV files carry the selected scoring; PowerPoint and Word carry both scorings.
       const scoringOption = kind !== 'ppt' && typeof effectiveScoring === 'function'
@@ -4922,17 +4925,31 @@
     row.append(td);
   }
 
-  function appendGapTotals(table, rows, columnIds) {
+  // ``nrColumns`` (NSA vs SA): the columns of the table, whose NSA and SA ones total the points of the operator.
+  function appendGapTotals(table, rows, columnIds, nrColumns = null) {
     const footer = document.createElement('tfoot');
     const row = document.createElement('tr');
     row.className = 'scoring-total-row';
     row.style.fontWeight = '700';
     const label = document.createElement('td');
     label.colSpan = 3;
-    label.textContent = 'Total KPI GAP';
+    label.textContent = nrColumns ? 'Total points · KPI GAP' : 'Total KPI GAP';
     label.style.backgroundColor = themedColor('#D7E0E5');
     row.append(label);
     for (const columnId of columnIds) {
+      const side = nrColumns?.find(column => column.id === columnId)?.nr_side;
+      if (side && side !== 'gap') {
+        const points = rows.map(item => item?.gaps?.[columnId]).filter(value => value !== null && value !== undefined).map(Number);
+        const cell = document.createElement('td');
+        cell.dataset.numeric = 'true';
+        cell.dataset.column = 'nr-points';
+        cell.dataset.nrMode = side;
+        cell.style.backgroundColor = themedColor('#D7E0E5');
+        cell.textContent = points.length ? formatMatrixNumber(points.reduce((sum, value) => sum + value, 0)) : 'N/A';
+        cell.title = `Sum of the KPI points of the operator in ${side === 'sa' ? 'SA' : 'NSA'}.`;
+        row.append(cell);
+        continue;
+      }
       const values = rows.map(item => columnId === null ? item?.gap_points : item?.gaps?.[columnId]);
       const valid = values.filter(value => value !== null && value !== undefined && value !== ''
         && Number.isFinite(Number(value))).map(Number);
@@ -5784,6 +5801,7 @@
           th.dataset.column = block.column || 'hierarchy';
           th.dataset.hierarchyLevel = entry.level;
           th.dataset.hierarchyDepth = String(depthIndex);
+          if (entry.level === 'NR Mode' && groupedColumns[0].nr_side) th.dataset.nrMode = groupedColumns[0].nr_side;
           th.textContent = entry.value || 'Not specified';
           th.title = `${entry.level}: ${entry.value || 'Not specified'}`;
           th.setAttribute('aria-label', `${entry.level}: ${entry.value || 'Not specified'}`);
@@ -6122,18 +6140,105 @@
     };
   }
 
-  // What GAP Analysis compares each operator with: the reference operator (the default) or another campaign, offered
-  // when Campaign is a Break down by level with two campaigns or more. Returns its controls and, against another
-  // campaign, the table of the two campaigns chosen (by default the latest and the one before it).
-  function campaignGapView(tableData, styleSource, comparisons, reference) {
+  // GAP Analysis NSA vs SA (ticket #282): each operator in SA beside itself in NSA in a quarter, the points (and the KPI
+  // value) of both NR Modes and their GAP, SA minus NSA (as nr_mode_gap_matrix of scoring_campaign_gap builds it for the
+  // documents). The quarters with an NSA and an SA campaign, in the order of the campaigns.
+  function nrModeGapPairs(campaigns) {
+    const quarters = new Map();
+    for (const campaign of campaigns) {
+      const quarter = nrModeQuarter(campaign);
+      const key = quarter.toLocaleLowerCase();
+      if (!quarters.has(key)) quarters.set(key, {quarter});
+      quarters.get(key)[/(^|[_\- ])SA($|[_\- ])/i.test(String(campaign)) ? 'sa' : 'nsa'] = campaign;
+    }
+    return [...quarters.values()].filter(pair => pair.nsa && pair.sa);
+  }
+
+  function nrModeGapTable(tableData, styleSource, items, pair) {
+    const base = campaignGapTable(tableData, styleSource, items, pair.nsa, pair.sa);
+    const measured = base.hierarchy_columns.filter(column => base.rows.some(row => row.campaign_points?.[column.id]));
+    const measuredOperators = new Set(measured.map(column => column.operator));
+    const withoutPair = [...new Set(base.hierarchy_columns.map(column => column.operator))]
+      .filter(operator => !measuredOperators.has(operator));
+    const columns = [];
+    const styles = {};
+    for (const column of measured) {
+      for (const [side, label] of [['nsa', 'NSA'], ['sa', 'SA'], ['gap', 'GAP']]) {
+        const id = `${column.id} | NR Mode=${label}`;
+        columns.push({...column, id, source_id: column.id, nr_side: side, path: [...column.path, {level: 'NR Mode', value: label}]});
+        styles[id] = {...base.operator_styles[column.id], position: columns.length - 1,
+          label: `${base.operator_styles[column.id]?.label || column.id} · ${label}`};
+      }
+    }
+    const rows = base.rows.map(source => {
+      const gaps = {}, values = {}, colors = {};
+      for (const column of columns) {
+        const points = source.campaign_points?.[column.source_id] || {};
+        if (column.nr_side === 'gap') {
+          gaps[column.id] = source.gaps[column.source_id] ?? null;
+          colors[column.id] = source.gap_colors[column.source_id] || '';
+          continue;
+        }
+        const name = column.nr_side === 'nsa' ? 'previous' : 'latest';
+        // (A category compared as a whole keeps the points of its KPIs in their own rows: the totals count them once.)
+        gaps[column.id] = source.methodology_changed ? null : points[`${name}_points`] ?? null;
+        values[column.id] = points[`${name}_value`] ?? null;
+        colors[column.id] = '';
+      }
+      const {campaign_points: _points, ...rest} = source;
+      return {...rest, gaps, kpi_values: values, gap_colors: colors, gap_partial: {}, gap_environments: {}};
+    });
+    return {...base, gap_against: 'nr_mode', quarter: pair.quarter, nsa_campaign: pair.nsa, sa_campaign: pair.sa,
+      without_pair: withoutPair, operators: columns.map(column => column.id), operator_styles: styles,
+      hierarchy_columns: columns, hierarchy_levels: [...base.hierarchy_levels, 'NR Mode'], rows,
+      gap_scale_labels: ['SA below NSA', 'SA above NSA'], gap_header_label: pair.quarter};
+  }
+
+  // What NSA vs SA says of an operator in a sentence: how far its SA score is from its NSA one and the KPIs where SA
+  // loses most (as nr_mode_headline of scoring_campaign_gap).
+  function nrModeGapHeadline(table, operator) {
+    const leaves = table.hierarchy_columns.filter(column => column.nr_side === 'gap' && column.operator === operator).map(column => column.id);
+    const sum = row => {
+      const values = leaves.map(id => row.gaps[id]).filter(value => value !== null && value !== undefined);
+      return values.length ? values.reduce((total, value) => total + Number(value), 0) : null;
+    };
+    const gaps = table.rows.map(row => [sum(row), String(row.kpi || row.kpi_code || '')]).filter(([value]) => value !== null);
+    if (!gaps.length) return null;
+    const total = gaps.reduce((sumOf, [value]) => sumOf + value, 0);
+    const worst = gaps.filter(([value]) => value < -.005).sort((left, right) => left[0] - right[0]).slice(0, 3);
+    const position = Math.abs(total) < .005 ? 'level with' : `${Math.abs(total).toFixed(2)} points ${total > 0 ? 'above' : 'below'}`;
+    return {operator, total, text: `SA ${position} NSA`
+      + (worst.length ? `; largest losses in ${worst.map(([value, name]) => `${name} (${formatMatrixNumber(value, true)})`).join(', ')}.` : '.')};
+  }
+
+  // What GAP Analysis compares each operator with: the reference operator (the default), another campaign (offered
+  // when Campaign is a Break down by level with two campaigns or more) or, in an NSA vs SA scoring (``nrModes``: part
+  // when the table is that of one NR Mode, whole when it holds both), itself in the other NR Mode. Returns its controls
+  // and, against another campaign or NSA vs SA, the table that takes the place of the GAP table of the views.
+  function campaignGapView(tableData, styleSource, comparisons, reference, nrModes = '') {
     const items = (Array.isArray(comparisons) ? comparisons : []).filter(item => item?.group_context
       && typeof item.group_context === 'object' && Array.isArray(item.campaigns) && Array.isArray(item.kpis));
     const campaigns = campaignGapCampaigns(items);
     const levels = Array.isArray(tableData?.hierarchy_levels) ? tableData.hierarchy_levels : [];
-    if (campaigns.length < 2 || !levels.includes('Campaign')) return null;
+    const pairs = nrModes === 'whole' && levels.includes('Campaign') ? nrModeGapPairs(campaigns) : [];
+    // (The whole result of NSA vs SA mixes the campaigns of both NR Modes: another campaign is compared in each of them.)
+    const withCampaigns = levels.includes('Campaign') && (nrModes === 'whole' ? pairs.length >= 2 : campaigns.length >= 2);
+    if (!withCampaigns && !nrModes) return null;
     const {wrapper: againstControl, value: against} = insightSelect('gap-against',
-      [['reference', `Reference operator (${reference})`], ['campaign', 'Another campaign']], 'GAP against', 'reference');
-    againstControl.querySelector('select').title = 'Compare each operator with the reference operator, or with itself in another campaign';
+      [['reference', `Reference operator (${reference})`], ...(withCampaigns ? [['campaign', 'Another campaign']] : []),
+        ...(nrModes ? [['nr-mode', 'NSA vs SA']] : [])], 'GAP against', 'reference');
+    againstControl.querySelector('select').title = 'Compare each operator with the reference operator, with itself in another campaign'
+      + (nrModes ? ' or, in SA, with itself in NSA' : '');
+    if (against === 'nr-mode') {
+      if (!pairs.length) return {controls: [againstControl], table: null, empty: 'No quarter has both an NSA and an SA campaign to compare.'};
+      const stored = String(insightSelections.get('gap-nr-quarter') || '').toLocaleLowerCase();
+      const pair = pairs.find(item => item.quarter.toLocaleLowerCase() === stored) || pairs[pairs.length - 1];
+      insightSelections.set('gap-nr-quarter', pair.quarter);
+      const {wrapper: quarterControl} = insightSelect('gap-nr-quarter', pairs.map(item => [item.quarter, hierarchyDisplayValue({level: 'Campaign', value: item.quarter})]),
+        'Quarter', pair.quarter);
+      return {controls: [againstControl], campaignControls: pairs.length > 1 ? [quarterControl] : [],
+        table: nrModeGapTable(tableData, styleSource, items, pair)};
+    }
     if (against !== 'campaign') return {controls: [againstControl], table: null};
     let target = insightSelections.get('gap-campaign-compared');
     if (!campaigns.includes(target)) target = campaigns[campaigns.length - 1];
@@ -6151,7 +6256,7 @@
       table: campaignGapTable(tableData, styleSource, items, baseline, target)};
   }
 
-  function renderHierarchyGapViews(pane, sourceTable, scoreTable, comparisons = []) {
+  function renderHierarchyGapViews(pane, sourceTable, scoreTable, comparisons = [], nrModes = '') {
     disconnectScoringValueObservers(pane);
     pane.replaceChildren();
     if (!sourceTable) {
@@ -6164,8 +6269,11 @@
     const referenceRaw = String(sourceTable.baseline_operator || 'the reference operator');
     const reference = canonicalOperatorName(referenceRaw) || referenceRaw;
     // Against another campaign, the table of the two campaigns chosen takes the place of the GAP table of the views.
-    const against = campaignGapView(sourceTable, scoreTable || sourceTable, comparisons, reference);
+    const against = campaignGapView(sourceTable, scoreTable || sourceTable, comparisons, reference, nrModes);
     const campaignTable = against?.table || null;
+    // NSA vs SA: each operator has its points in NSA, in SA and their GAP; only the GAP columns order and colour.
+    const nrModeTable = campaignTable?.gap_against === 'nr_mode' ? campaignTable : null;
+    const isGapColumn = column => !column.nr_side || column.nr_side === 'gap';
     const tableData = campaignTable || sourceTable;
     const styleSource = campaignTable || scoreTable || sourceTable;
     const baseline = campaignTable ? '' : reference;
@@ -6185,15 +6293,17 @@
     // (the KPI order). All operators keep the order of the methodology within each category, or across all categories
     // are ordered by their mean GAP in the latest campaign.
     const sortByGap = comparison !== 'all' || gapKpiOrder === 'all';
-    const latestColumns = latestCampaignColumns(columns);
+    const gapColumns = columns.filter(isGapColumn);
+    const latestColumns = latestCampaignColumns(gapColumns);
     const rows = orderGapRows(Array.isArray(tableData.rows) ? tableData.rows : [],
-      item => columns.map(column => firstValue(item?.gaps || {}, [column.id], null)), sortByGap,
+      item => gapColumns.map(column => firstValue(item?.gaps || {}, [column.id], null)), sortByGap,
       item => latestColumns.map(column => firstValue(item?.gaps || {}, [column.id], null)), gapKpiOrder === 'category');
-    const versus = campaignTable ? `${campaignTable.compared_campaign} vs ${campaignTable.baseline_campaign}` : `vs ${baseline}`;
+    const versus = nrModeTable ? `NSA vs SA · ${hierarchyDisplayValue({level: 'Campaign', value: nrModeTable.quarter})}`
+      : campaignTable ? `${campaignTable.compared_campaign} vs ${campaignTable.baseline_campaign}` : `vs ${baseline}`;
     const comparisonLabel = campaignTable
       ? `${comparison === 'all' ? 'All operators' : selectedOperator} · ${versus}`
       : comparison === 'all' ? `All vs ${baseline}` : `${selectedOperator} vs ${baseline}`;
-    const scaleRows = rows.flatMap(item => columns.map(column => ({gap_points: firstValue(item?.gaps || {}, [column.id], null)})))
+    const scaleRows = rows.flatMap(item => gapColumns.map(column => ({gap_points: firstValue(item?.gaps || {}, [column.id], null)})))
       .filter(item => item.gap_points !== null && item.gap_points !== undefined && Number.isFinite(Number(item.gap_points)));
     appendContextHeader(pane, tableData, 'gap', 'GAP Analysis');
     if (operators.length || against) {
@@ -6204,7 +6314,8 @@
       const select = document.createElement('select');
       select.dataset.hierarchyGapOperator = '';
       select.dataset.hierarchyGapStateKey = comparisonStateKey;
-      select.setAttribute('aria-label', campaignTable ? 'Choose all operators or one operator to compare between the two campaigns'
+      select.setAttribute('aria-label', nrModeTable ? 'Choose all operators or one operator to compare between NSA and SA'
+        : campaignTable ? 'Choose all operators or one operator to compare between the two campaigns'
         : 'Choose all operators or one operator to compare with the reference');
       const allOption = document.createElement('option');
       allOption.value = 'all';
@@ -6220,17 +6331,46 @@
     }
     const note = document.createElement('p');
     note.className = 'scoring-context-note';
-    note.textContent = campaignTable
+    note.textContent = against?.empty ? against.empty : nrModeTable
+      ? `${comparison === 'all' ? 'Each operator' : selectedOperator} in SA (${nrModeTable.sa_campaign}) beside itself in NSA (${nrModeTable.nsa_campaign}) at the same context: the points of each KPI in both NR Modes, with its value below, and their GAP, SA minus NSA. Green: SA scores higher; red: lower.`
+      : campaignTable
       ? `KPI GAP compares ${comparison === 'all' ? 'each operator' : selectedOperator} in ${campaignTable.compared_campaign} with itself in ${campaignTable.baseline_campaign} at the same context: green improved, red got worse.`
       : `KPI GAP compares ${comparison === 'all' ? 'each hierarchy leaf' : selectedOperator} with ${baseline} at the same context.`;
     const gapInfo = document.createElement('div');
     gapInfo.className = 'scoring-gap-info';
     gapInfo.append(note);
     pane.append(gapInfo);
+    if (against?.empty) return;
+    if (nrModeTable) {
+      // What it says of each operator in a sentence, the Focus operators first.
+      const {focused, others} = focusSplit([...new Set(columns.map(hierarchyColumnOperator))].map(operator => ({operator, label: operator})));
+      const headlines = [...focused, ...others].map(item => nrModeGapHeadline(nrModeTable, item.operator)).filter(Boolean);
+      if (headlines.length) {
+        const list = document.createElement('ul');
+        list.className = 'scoring-nr-gap-headlines';
+        for (const headline of headlines) {
+          const entry = document.createElement('li');
+          entry.dataset.gap = headline.total > .005 ? 'gain' : headline.total < -.005 ? 'loss' : 'zero';
+          const name = document.createElement('strong');
+          name.textContent = canonicalOperatorName(headline.operator) || headline.operator;
+          entry.append(name, document.createTextNode(`: ${headline.text}`));
+          list.append(entry);
+        }
+        pane.append(list);
+      }
+      if (nrModeTable.without_pair.length) {
+        const missing = document.createElement('p');
+        missing.className = 'scoring-context-note';
+        missing.textContent = `Without both NR Modes in ${hierarchyDisplayValue({level: 'Campaign', value: nrModeTable.quarter})}: `
+          + `${nrModeTable.without_pair.map(operator => canonicalOperatorName(operator) || operator).join(', ')}.`;
+        pane.append(missing);
+      }
+    }
     if (!columns.length) {
       const empty = document.createElement('div');
       empty.className = 'scoring-empty';
-      empty.textContent = campaignTable ? 'No operator was measured in both campaigns.'
+      empty.textContent = nrModeTable ? 'No operator was measured in both NR Modes.'
+        : campaignTable ? 'No operator was measured in both campaigns.'
         : 'No operators can be compared with the selected reference operator.';
       pane.append(empty);
       return;
@@ -6281,8 +6421,38 @@
       const gapPartial = item?.gap_partial && typeof item.gap_partial === 'object' ? item.gap_partial : {};
       const gapEnvironments = item?.gap_environments && typeof item.gap_environments === 'object' ? item.gap_environments : {};
       for (const column of columns) {
+        if (!isGapColumn(column)) {
+          // The points of the KPI in NSA or SA, with its value below.
+          const cell = document.createElement('td');
+          cell.dataset.numeric = 'true';
+          cell.dataset.column = 'nr-points';
+          cell.dataset.nrMode = column.nr_side;
+          const points = firstValue(gaps, [column.id], null);
+          const value = item?.kpi_values?.[column.id];
+          const figure = document.createElement('span');
+          figure.className = 'scoring-nr-points';
+          figure.textContent = points === null || points === undefined ? (item?.methodology_changed ? '' : 'N/A') : formatMatrixNumber(points);
+          cell.append(figure);
+          if (value !== null && value !== undefined && !item?.methodology_changed) {
+            const kpiValue = document.createElement('small');
+            kpiValue.className = 'scoring-nr-kpi-value';
+            kpiValue.textContent = insightNumber(value, 2);
+            cell.append(kpiValue);
+          }
+          const mode = column.nr_side === 'sa' ? 'SA' : 'NSA';
+          cell.title = points === null || points === undefined ? `Not measured in ${mode}.`
+            : `${mode}: ${insightNumber(points, 2)} points` + (value === null || value === undefined ? '' : ` (value ${insightNumber(value, 2)})`);
+          row.append(cell);
+          continue;
+        }
         addMatrixGapCell(row, firstValue(gaps, [column.id], null), firstValue(gapColors, [column.id], ''),
           firstValue(gapPartial, [column.id], false), firstValue(gapEnvironments, [column.id], []));
+        if (nrModeTable) {
+          const value = firstValue(gaps, [column.id], null);
+          row.lastElementChild.title = value === null || value === undefined ? 'Not measured in both NR Modes.'
+            : Number(value) > 0 ? 'SA scores higher than NSA for this KPI.' : Number(value) < 0 ? 'SA scores lower than NSA for this KPI.' : 'SA and NSA score the same for this KPI.';
+          continue;
+        }
         if (!campaignTable) continue;
         // Between two campaigns: the points and the value of the KPI in both.
         const points = item?.campaign_points?.[column.id];
@@ -6298,7 +6468,8 @@
     }
     applyGapCategoryRunColors(tbody);
     table.append(thead, tbody);
-    appendGapTotals(table, rows, columns.map(column => column.id));
+    if (nrModeTable) table.classList.add('scoring-nr-gap-table');
+    appendGapTotals(table, rows, columns.map(column => column.id), nrModeTable ? columns : null);
     applyScorecardLayout(table);
     wrapper.append(table);
     pane.append(wrapper);
@@ -12982,7 +13153,9 @@
     const together = selectedNrCharts === 'same';
     // (The Methodology Impact and the Route Comparison compare one NR Mode at a time, chosen in their tab.)
     // (The GAP by Core Node lists the campaigns of both NR Modes: drawn once.)
-    const whole = panesToRender.filter(name => (sameOperator && name === 'gap') || (together && name === 'charts') || name === 'impact'
+    // (GAP against NSA vs SA compares both NR Modes: one table of the whole result, ticket #282.)
+    const nrModeGap = insightSelections.get('gap-against') === 'nr-mode';
+    const whole = panesToRender.filter(name => ((sameOperator || nrModeGap) && name === 'gap') || (together && name === 'charts') || name === 'impact'
       || name === 'nodes' || name === 'comparison');
     const merged = together ? panesToRender.filter(name => name === 'trends') : [];
     const split = panesToRender.filter(name => !whole.includes(name) && !merged.includes(name));
@@ -13318,8 +13491,10 @@
     if (shouldRenderPane('gap')) {
       const gapTotals = normalizeRows(payload.gap_totals ?? []);
       if (displayHierarchyGapTable) {
+        // (NSA vs SA: the table of one NR Mode, or that of the whole result with both.)
         renderHierarchyGapViews(gapPane, displayHierarchyGapTable, displayHierarchyScoreTable,
-          insightItems(payload, 'campaign_comparisons', effectiveEnvironment));
+          insightItems(payload, 'campaign_comparisons', effectiveEnvironment),
+          savedPayload.nr_mode_part ? 'part' : (Array.isArray(savedPayload?.nr_mode_parts) && savedPayload.nr_mode_parts.length >= 2 ? 'whole' : ''));
       } else if (displayGapSummaryTables.length) {
         renderGapSummaryViews(gapPane, displayGapSummaryTables);
       } else if (hasGapViews) {

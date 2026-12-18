@@ -6,6 +6,7 @@ operator and group of the other Break down by levels side by side, in the shape 
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from src.modules.scoring.scoring_insights import comparison_note, comparison_rows
@@ -171,4 +172,133 @@ def campaign_gap_matrix(gap_matrix: dict[str, Any], comparisons: list[dict[str, 
             f'Each operator in {compared} minus the same operator in {baseline}, at the same context. Positive values are '
             'green (it improved); negative values are red. A KPI measured in only one of the campaigns is N/A.', *notes])),
         'gap_direction': 'compared_campaign_minus_baseline_campaign',
+        # (What the campaigns with different methodologies say, on its own.)
+        'methodology_notes': notes,
     }
+
+
+# GAP Analysis NSA vs SA (ticket #282): each operator in SA against itself in NSA in the same quarter, with the points of
+# both NR Modes beside their GAP.
+NR_MODE_LEVEL = 'NR Mode'
+NR_MODE_SIDES = (('nsa', 'NSA'), ('sa', 'SA'), ('gap', 'GAP'))
+_NR_MODE_IN_LABEL = re.compile(r'(^|[_\- ])(NSA|SA)(?=$|[_\- ])', re.IGNORECASE)
+
+
+def nr_mode_quarter(campaign: Any) -> str:
+    """The quarter (or period) of a campaign of an NSA vs SA scoring, without its NR Mode: 26-Q3 of 26-Q3-SA."""
+    return _NR_MODE_IN_LABEL.sub('', _text(campaign)).strip('_- ')
+
+
+def nr_mode_pairs(comparisons: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """The quarters (or periods) with an NSA and an SA campaign, in the order of the campaigns: their name and both
+    campaigns."""
+    from src.modules.cdr.nr_mode import campaign_nr_mode
+    quarters: dict[str, dict[str, str]] = {}
+    for campaign in campaign_gap_campaigns(comparisons):
+        quarters.setdefault(nr_mode_quarter(campaign).casefold(), {'quarter': nr_mode_quarter(campaign)})[
+            campaign_nr_mode(campaign).lower()] = campaign
+    return [pair for pair in quarters.values() if 'nsa' in pair and 'sa' in pair]
+
+
+def nr_mode_gap_matrix(gap_matrix: dict[str, Any], comparisons: list[dict[str, Any]], *,
+                       quarter: str | None = None, gap_color: Any = None) -> dict[str, Any] | None:
+    """A hierarchy GAP table of NSA vs SA: per operator and group of the other levels, its points in the NSA campaign of
+    a quarter, in the SA campaign, and their GAP (SA minus NSA), KPI by KPI.
+
+    Built on campaign_gap_matrix with the NSA campaign as baseline and the SA one as compared, so its figures are those
+    of the Campaign Comparison. Each operator has three columns under a last level NR Mode (``nr_side`` nsa, sa or gap);
+    ``gaps`` holds the points of the NSA and SA columns and the GAP of the third, ``kpi_values`` the KPI value of the NSA
+    and SA columns. ``quarter``: the latest with both NR Modes by default. The operators without both NR Modes in the
+    quarter are left out and named (``without_pair`` and the note). None without a quarter with both NR Modes."""
+    pairs = nr_mode_pairs(comparisons)
+    if not pairs:
+        return None
+    pair = next((item for item in pairs if item['quarter'].casefold() == _text(quarter).casefold()), pairs[-1])
+    base = campaign_gap_matrix(gap_matrix, comparisons, baseline=pair['nsa'], compared=pair['sa'], gap_color=gap_color)
+    if base is None:
+        return None
+    measured = [column for column in base['hierarchy_columns']
+                if any((row.get('campaign_points') or {}).get(column['id']) for row in base['rows'])]
+    without_pair = list(dict.fromkeys(_text(column.get('operator')) for column in base['hierarchy_columns']
+                                      if column not in measured))
+    without_pair = [operator for operator in without_pair
+                    if operator not in {_text(column.get('operator')) for column in measured}]
+    columns: list[dict[str, Any]] = []
+    styles: dict[str, dict[str, Any]] = {}
+    for column in measured:
+        for side, label in NR_MODE_SIDES:
+            leaf_id = f"{column['id']} | {NR_MODE_LEVEL}={label}"
+            columns.append({**column, 'id': leaf_id, 'source_id': column['id'], 'nr_side': side,
+                            'path': [*column['path'], {'level': NR_MODE_LEVEL, 'value': label}],
+                            'label': f"{column['label']} · {label}"})
+            styles[leaf_id] = {**(base['operator_styles'].get(column['id']) or {}), 'position': len(columns) - 1,
+                               'label': f"{column['label']} · {label}", 'fullpath': f"{column['label']} · {label}"}
+    leaf_ids = [column['id'] for column in columns]
+    rows = []
+    for source in base['rows']:
+        values: dict[str, Any] = {}
+        kpi_values: dict[str, Any] = {}
+        colors: dict[str, str] = {}
+        for column in columns:
+            points = (source.get('campaign_points') or {}).get(column['source_id']) or {}
+            if column['nr_side'] == 'gap':
+                values[column['id']] = source['gaps'].get(column['source_id'])
+                colors[column['id']] = source['gap_colors'].get(column['source_id'])
+                continue
+            name = 'previous' if column['nr_side'] == 'nsa' else 'latest'
+            # (A category compared as a whole keeps the points of its KPIs in their own rows: the totals count them once.)
+            values[column['id']] = None if source.get('methodology_changed') else points.get(f'{name}_points')
+            kpi_values[column['id']] = points.get(f'{name}_value')
+            colors[column['id']] = '#FFFFFF'
+        rows.append({**{name: value for name, value in source.items() if name != 'campaign_points'},
+                     'gaps': values, 'kpi_values': kpi_values, 'gap_colors': colors,
+                     'gap_partial': {leaf_id: False for leaf_id in leaf_ids},
+                     'gap_environments': {leaf_id: [] for leaf_id in leaf_ids}})
+    totals = {}
+    for leaf_id in leaf_ids:
+        valid = [row['gaps'][leaf_id] for row in rows if row['gaps'][leaf_id] is not None]
+        totals[leaf_id] = sum(valid) if valid else None
+    notes = [
+        f"Each operator in SA ({pair['sa']}) beside itself in NSA ({pair['nsa']}), at the same context: the points of each "
+        'KPI in both NR Modes and their GAP, SA minus NSA. Positive values are green (SA scores higher); negative values '
+        'are red. A KPI measured in only one NR Mode has no GAP.',
+        *([f"Without both NR Modes in {pair['quarter']}: {', '.join(without_pair)}."] if without_pair else []),
+        *base['methodology_notes'],
+    ]
+    return {
+        **{name: value for name, value in base.items() if name != 'note'},
+        'title': f"GAP Analysis — NSA vs SA · {pair['quarter']}",
+        'gap_against': 'nr_mode', 'quarter': pair['quarter'], 'quarters': [item['quarter'] for item in pairs],
+        'nsa_campaign': pair['nsa'], 'sa_campaign': pair['sa'], 'without_pair': without_pair,
+        'operators': leaf_ids, 'operator_styles': styles, 'hierarchy_columns': columns,
+        'hierarchy_levels': [*base['hierarchy_levels'], NR_MODE_LEVEL],
+        'rows': rows,
+        'total': {'gaps': totals, 'gap_partial': {leaf_id: False for leaf_id in leaf_ids},
+                  'gap_environments': {leaf_id: [] for leaf_id in leaf_ids}},
+        'gap_scale_labels': ['SA below NSA', 'SA above NSA'],
+        'total_label': 'Total points · KPI GAP',
+        'gap_header_label': pair['quarter'],
+        'note': ' '.join(notes),
+        'gap_direction': 'sa_minus_nsa',
+    }
+
+
+def nr_mode_headline(matrix: dict[str, Any], operator: str) -> str:
+    """What NSA vs SA says of an operator in a sentence: how far its SA score is from its NSA one and the KPIs where SA
+    loses most (those of every group of the other levels added). Empty without a GAP."""
+    leaves = [column['id'] for column in matrix['hierarchy_columns']
+              if column.get('nr_side') == 'gap' and _text(column.get('operator')) == _text(operator)]
+    totals = [matrix['total']['gaps'].get(leaf_id) for leaf_id in leaves]
+    totals = [value for value in totals if value is not None]
+    if not totals:
+        return ''
+    total = sum(totals)
+    losses = []
+    for row in matrix['rows']:
+        values = [row['gaps'].get(leaf_id) for leaf_id in leaves]
+        values = [value for value in values if value is not None]
+        if values and sum(values) < -.005:
+            losses.append((sum(values), _text(row.get('kpi') or row.get('kpi_code'))))
+    worst = ', '.join(f'{name} ({value:.2f})' for value, name in sorted(losses)[:3])
+    position = 'level with' if abs(total) < .005 else f"{abs(total):.2f} points {'above' if total > 0 else 'below'}"
+    return f'{operator}: SA {position} NSA' + (f'; largest losses in {worst}.' if worst else '.')
