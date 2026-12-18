@@ -186,6 +186,12 @@ def test_calculate_scoring_calculates_the_gap_by_core_node_of_a_scoring_already_
     edited = client.post(f"{url}/{saved['id']}/edit", json={**selection, 'area_summary': {'core_nodes': {'sources': ['PCG'], 'min_tests': 10}}}).json()
     assert edited['changed'] is False and edited['saved_scoring']['area_summary']['core_nodes']['min_tests'] == 10
     assert len(queued) == 2
+    # While its scoring is calculated again it waits for it: its CDRs do have TMA Logs.
+    for status, state in (('queued', 'waiting'), ('processing', 'waiting'), ('failed', 'failed'), ('completed', 'stale')):
+        with repository.connection() as connection:
+            connection.execute(f'UPDATE {saved_scorings.SAVED_SCORINGS_TABLE} SET status = ? WHERE id = ?', (status, saved['id']))
+        assert client.get(f"{url}/{saved['id']}/core-nodes?poll=true").json() == {'state': state}
+    assert len(queued) == 2
     # The scores are the same ones.
     assert saved_scorings.get_saved_scoring(repository, saved['id'])['finished_at'] == finished
 

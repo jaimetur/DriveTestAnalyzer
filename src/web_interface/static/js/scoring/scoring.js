@@ -10555,9 +10555,15 @@
         window.setTimeout(() => check(true), 5000);
         return;
       }
-      if (['fresh', 'none', 'off'].includes(state)) {
+      if (state === 'waiting') {
+        note.textContent = 'The scoring is being calculated: the GAP by Core Node follows in the background once it is ready.';
+        window.setTimeout(() => check(), 5000);
+        return;
+      }
+      if (['fresh', 'none', 'off', 'failed'].includes(state)) {
         note.textContent = state === 'off' ? 'The GAP by Core Node is switched off for this scoring (step 7).'
           : state === 'none' ? 'The GAP by Core Node needs CDRs with TMA Logs.'
+          : state === 'failed' ? 'The scoring was not calculated: the GAP by Core Node needs it first.'
             : 'No core network node has enough tests.';
         card.replaceChildren(card.firstElementChild, holder);
         return;

@@ -3132,19 +3132,22 @@ def _shared_node_jobs(workspace: str) -> dict[int, bool]:
 
 def core_nodes_state(repository: Repository, filter_id: int, *, include_section: bool = False) -> dict[str, Any]:
     """Whether the GAP by core node of a Saved Scoring is that of the TMA fields its CDRs have now and the settings of its
-    step: ``off`` (its step is switched off), ``none`` (its CDRs have none), ``missing`` (not calculated yet), ``stale``
-    (its CDRs have other TMA fields now, or its settings changed), ``fresh``, or ``calculating``."""
+    step: ``off`` (its step is switched off), ``none`` (its CDRs have none), ``waiting`` (its scoring is being calculated:
+    it follows), ``missing`` (not calculated yet), ``stale`` (its CDRs have other TMA fields now, or its settings
+    changed), ``fresh``, or ``calculating``."""
     key = (str(Path(repository.db_path).resolve()), int(filter_id))
     with _CORE_NODE_JOBS_GUARD:
         if key in _CORE_NODE_JOBS:
             return {'state': 'calculating'}
     saved_scoring = get_saved_scoring(repository, filter_id, include_result=True)
-    if not saved_scoring or saved_scoring.get('status') != 'completed':
+    if not saved_scoring:
         return {'state': 'none'}
     if not core_nodes_settings(saved_scoring.get('area_summary')):
         return {'state': 'off'}
     if not _cdrs_have_node_fields(repository, saved_scoring.get('dataset_ids') or []):
         return {'state': 'none'}
+    if saved_scoring.get('status') != 'completed':
+        return {'state': 'waiting' if saved_scoring.get('status') in ('queued', 'processing') else 'failed'}
     current = _core_nodes_signature(repository, saved_scoring)
     section = (saved_scoring.get('result') or {}).get(core_nodes_module.KEY)
     if isinstance(section, dict) and 'signature' in section and section['signature'] == current:
