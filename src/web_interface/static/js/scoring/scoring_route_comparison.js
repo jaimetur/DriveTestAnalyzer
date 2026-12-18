@@ -151,7 +151,8 @@
         context.strokeStyle = ring;
         context.lineWidth = size > radius ? 2.5 : 1.5;
         for (const [lon, lat, stretch] of points) {
-          if (!chosen(stretch)) continue;
+          // (A call follows the part of the route it is on: hidden with the new routes, or with the route driven in both.)
+          if (hidden.has(stretch ? 2 : 0) || !chosen(stretch)) continue;
           const [x, y] = world(lon, lat, view.zoom);
           const px = x - originX;
           const py = y - originY;
