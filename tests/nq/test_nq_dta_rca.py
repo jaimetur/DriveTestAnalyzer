@@ -1019,3 +1019,29 @@ def test_the_values_of_the_filters_are_the_same_in_one_group_or_in_several(clien
     monkeypatch.setattr(nq, '_groups_at_once', lambda _repository: 4)
     nq.kept_reads._kept.clear()
     assert nq.available_filter_values(repository, {'nr_mode': ['NSA']}, 'super') == before and before
+
+
+def test_what_it_learns_is_worked_out_after_the_request_and_once(tmp_path, monkeypatch):
+    """Ticket #279: an analyst who gave a root cause to one call after another waited at every save for it."""
+    import threading
+    import time
+    from types import SimpleNamespace
+
+    repository = SimpleNamespace(db_path=tmp_path / 'workspace.db', get_workspace_state=lambda _key: 'before')
+    calls, started = [], threading.Event()
+    monkeypatch.setattr(nq, 'LEARNING_IN_PROCESS', False)
+    monkeypatch.setattr(nq, 'LEARNING_WAIT_SECONDS', 0.2)
+    monkeypatch.setattr(nq, 'kept', lambda *_args, **_kwargs: False)
+    monkeypatch.setattr(nq, '_dta_outdated', lambda _repository: False)
+    monkeypatch.setattr(nq, '_dta_learning_fingerprint', lambda _repository: 'changed')
+    monkeypatch.setattr(nq, '_learn_now', lambda _repository: (calls.append(threading.current_thread().name), started.set()))
+    began = time.monotonic()
+    for _ in range(5):
+        nq._dta_ready(repository)
+    # The reads of the calls go on at once, and the saves of these moments are learned from together.
+    assert time.monotonic() - began < 0.15 and calls == []
+    assert started.wait(3) and calls == ['nq-dta-learning']
+    time.sleep(0.1)
+    # Whoever asks for it (the rules of the DT Analyzer RCA) has it at once.
+    nq._dta_ready(repository, wait=True)
+    assert len(calls) == 2 and calls[1] != 'nq-dta-learning'

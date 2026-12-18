@@ -30,6 +30,8 @@ os.environ['DTA_POINTS_LOSS_IN_PROCESS'] = '1'
 os.environ['DTA_DATASET_WORKER_IN_PROCESS'] = '1'
 # The heavy background jobs run in this process too, not in worker processes (task_processes has tests of its own).
 os.environ['DTA_TASK_WORKERS_IN_PROCESS'] = '1'
+# What the DT Analyzer RCA learns from the analysts is worked out at once, not a moment later in the background.
+os.environ['DTA_NQ_LEARNING_IN_PROCESS'] = '1'
 # The tests never reach the PostgreSQL database or Redis of a deployment (tests/core/test_shared_services.py and
 # tests/core/test_job_queue.py use the test servers given with DTA_TEST_DATABASE_URL and DTA_TEST_REDIS_URL).
 os.environ.pop('DATABASE_URL', None)

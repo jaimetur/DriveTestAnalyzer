@@ -6352,21 +6352,61 @@ def _refresh_dta_learning(task_repository: Any) -> int:
     return len(learned)
 
 
-def _dta_ready(task_repository: Any) -> None:
+# What the DT Analyzer RCA learns is worked out again a moment after the decisions of the analysts change, once for those
+# of that moment and never in the request that reads the calls: an analyst who gives a root cause to one call after another
+# waited for it at every save, with the reads of the page behind it (4.5 s each, ticket #279). In the tests, at once.
+LEARNING_IN_PROCESS = os.environ.get('DTA_NQ_LEARNING_IN_PROCESS') == '1'
+LEARNING_WAIT_SECONDS = 2.0
+_learning_waiting: set[str] = set()
+_learning_guard = Lock()
+
+
+def _learn_now(task_repository: Any) -> None:
+    lock = _sync_lock(task_repository)
+    if lock.acquire(blocking=False):
+        try:
+            _refresh_dta_learning(task_repository)
+        finally:
+            lock.release()
+
+
+def _learn_later(task_repository: Any) -> None:
+    """Work out again what the DT Analyzer RCA learns, in the background and once for the changes of these seconds."""
+    key = str(task_repository.db_path)
+    with _learning_guard:
+        if key in _learning_waiting:
+            return
+        _learning_waiting.add(key)
+
+    def work() -> None:
+        try:
+            time.sleep(LEARNING_WAIT_SECONDS)
+        finally:
+            # (Forgotten before it reads the decisions: one saved from now on asks for it again.)
+            with _learning_guard:
+                _learning_waiting.discard(key)
+        try:
+            _learn_now(task_repository)
+        except Exception:  # noqa: BLE001 - the next read of the calls asks for it again
+            logger.warning('What the DT Analyzer RCA learns could not be worked out again', exc_info=True)
+
+    threading.Thread(target=work, name='nq-dta-learning', daemon=True).start()
+
+
+def _dta_ready(task_repository: Any, *, wait: bool = False) -> None:
     """The DT Analyzer RCA calculated again before the calls are read when its rules or the Root Cause Catalog
-    changed, and what it learns when the decisions of the analysts changed, unless the calls are being indexed."""
+    changed, and what it learns when the decisions of the analysts changed (a moment later, in the background, unless
+    ``wait``), unless the calls are being indexed."""
     # (Every read of the calls asks it: that there is nothing to calculate is kept until the workspace changes.)
     if kept(task_repository, 'nq-dta-ready', '', lambda: _dta_up_to_date(task_repository), ignores=PAGES_IGNORE):
         return
     if _dta_outdated(task_repository):
         refresh_dta_rca(task_repository, wait=False)
     elif str(task_repository.get_workspace_state(nq_dta_rca.LEARNED_FINGERPRINT_STATE_KEY) or '') != _dta_learning_fingerprint(task_repository):
-        lock = _sync_lock(task_repository)
-        if lock.acquire(blocking=False):
-            try:
-                _refresh_dta_learning(task_repository)
-            finally:
-                lock.release()
+        if wait or LEARNING_IN_PROCESS:
+            _learn_now(task_repository)
+        else:
+            _learn_later(task_repository)
 
 
 def _dta_outdated(task_repository: Any) -> bool:
@@ -6385,7 +6425,8 @@ def _dta_up_to_date(task_repository: Any) -> bool:
 def dta_rules_payload(task_repository: Any) -> dict[str, Any]:
     """The rules of the DT Analyzer RCA of the workspace, the default ones, the Non-Qualified Calls each rule explains
     and whether the calls still wait for their calculation (while the CDRs are being indexed)."""
-    _dta_ready(task_repository)
+    # (Who turns the learning on or off sees at once how many calls learned.)
+    _dta_ready(task_repository, wait=True)
     rules = nq_dta_rca.load_rules(task_repository)
     pending = str(task_repository.get_workspace_state(nq_dta_rca.FINGERPRINT_STATE_KEY) or '') != dta_rca_fingerprint(task_repository)
     with task_repository.connection() as connection:

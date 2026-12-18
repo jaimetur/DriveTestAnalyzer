@@ -124,6 +124,7 @@ The DT Analyzer RCA finds a lack of resources in three ways:
 
 - **Pattern:** calls explained by the same rule, of the same service, whose failure the provider describes the same way (Failure Classification, Category and Subcategory).
 - **What it learns:** a call takes the Root Category and Cause the analysts gave most other calls of its pattern when at least 2 of them, and more than half of those decided, agree (its own decision never counts); also for the calls the rules leave Not identified. The other calls keep what their rule gives.
+- **When:** a few seconds after an analyst saves a Root Category or Cause, in the background; this dialog always has it up to date.
 - **Shown:** the evidence says what was learned and from how many calls (*Learned from the analysts: 3 of the 3 other calls of the rule “Voice failure with good radio”…*), the card of the source says **Learned from the analysts**, and the dialog counts the calls that learned.
 - **When:** after each new decision of the analysts and each indexing (also **Reindex**); turning it off gives every call the root cause of its rule again. The setting travels with the rules.
 
