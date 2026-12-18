@@ -47,6 +47,7 @@ import uuid
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from functools import lru_cache
 from operator import itemgetter
 from pathlib import Path
 from io import BytesIO
@@ -7496,7 +7497,13 @@ def stalled_days(status: str, updated_at: Any, start_time: Any, closed: set[str]
 
 
 def _parse_time(value: Any) -> datetime | None:
-    text = _text(value).replace('T', ' ')
+    return _parse_time_text(value if type(value) is str else _text(value))
+
+
+@lru_cache(maxsize=400_000)
+def _parse_time_text(value: str) -> datetime | None:
+    """(Kept: Progress View reads the moments of every change of every call, several times each.)"""
+    text = value.strip().replace('T', ' ')
     if not text:
         return None
     try:

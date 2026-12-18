@@ -127,7 +127,11 @@ _SAVEPOINT = re.compile(r'^\s*(SAVEPOINT|RELEASE|ROLLBACK\s+TO)\b', re.IGNORECAS
 def _name_index(names: tuple[str, ...]) -> dict[str, int]:
     """The position of each column by its name ignoring case (the first of the same name), shared by every row of the
     same columns: built once instead of for each of the rows of a large read (3 s for 200,000 rows)."""
-    return {name.casefold(): position for position, name in reversed(list(enumerate(names)))}
+    index = {name.casefold(): position for position, name in reversed(list(enumerate(names)))}
+    # (Each name as it is written too: found at once, without folding its case for every value read.)
+    for name in names:
+        index.setdefault(name, index[name.casefold()])
+    return index
 
 
 class PortableRow:
@@ -140,7 +144,12 @@ class PortableRow:
         self._index = _name_index(self._names)
 
     def __getitem__(self, key: Any) -> Any:
-        if isinstance(key, (int, slice)):
+        # (Read millions of times by a panel over every call of a workspace: the name as written first.)
+        if type(key) is str:
+            position = self._index.get(key)
+            if position is not None:
+                return self._values[position]
+        elif isinstance(key, (int, slice)):
             return self._values[key]
         try:
             return self._values[self._index[str(key).casefold()]]

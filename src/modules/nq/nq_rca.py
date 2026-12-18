@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import re
 from collections import Counter
 from threading import Lock
@@ -283,7 +284,7 @@ def _first_match(items: list[dict[str, Any]], text: str, match: str, domain: str
 _MEMO_SIZE = 8
 # (Read without the lock: a request asks for it once per call, thousands of times, and under load its threads queued on
 # the lock; the tuple is only ever replaced whole, ticket #244.)
-_memos: tuple[tuple[Any, Any, dict[Any, Any]], ...] = ()
+_memos: tuple[tuple[Any, Any, dict[Any, Any], str | None], ...] = ()
 _memos_guard = Lock()
 
 
@@ -296,8 +297,14 @@ def _memo(root: Any, rule: Any) -> dict[Any, Any]:
         for entry in _memos:
             if entry[0] is root and entry[1] is rule:
                 return entry[2]
-        memo: dict[Any, Any] = {}
-        _memos = ((root, rule, memo), *_memos)[:_MEMO_SIZE]
+        # The same catalog and rule read again (each request has a copy of its own) keep what was worked out with them:
+        # every call of a workspace was matched against every keyword again at each read (1 s of the Root Cause Analysis).
+        try:
+            content = json.dumps([root, rule], sort_keys=True, default=str)
+        except (TypeError, ValueError):
+            content = None
+        memo: dict[Any, Any] = next((entry[2] for entry in _memos if content is not None and entry[3] == content), {})
+        _memos = ((root, rule, memo, content), *_memos)[:_MEMO_SIZE]
         return memo
 
 

@@ -1395,7 +1395,13 @@ def order_queue(rows: list[dict[str, Any]], priorities: list[str]) -> list[dict[
     ordered = sorted(rows, key=lambda row: str(row.get('start_time') or ''))
     ordered.sort(key=lambda row: -float(row['expected_points']) if row.get('expected_points') is not None else math.inf)
     ordered.sort(key=lambda row: row.get('queue_step') or 0)
-    ordered.sort(key=lambda row: campaign_sort_key(str(row.get('campaign') or '')), reverse=True)
+    # (The key of each campaign once: a queue has thousands of calls of a few campaigns.)
+    keys: dict[str, Any] = {}
+    for row in rows:
+        campaign = str(row.get('campaign') or '')
+        if campaign not in keys:
+            keys[campaign] = campaign_sort_key(campaign)
+    ordered.sort(key=lambda row: keys[str(row.get('campaign') or '')], reverse=True)
     ordered.sort(key=lambda row: rank.get(str(row.get('priority') or '').casefold(), len(rank)))
     return ordered
 
@@ -3307,6 +3313,8 @@ def panel(repository: Any, filters: Any, username: str, view: str = 'all') -> di
     ones apart."""
     from src.modules.nq import non_qualified_calls as nq
     from src.modules.cdr.column_names import compact_campaign_value
+    # (The label of each campaign once, not for each of the thousands of calls of a wide selection.)
+    campaign_labels: dict[Any, str] = {}
 
     settings = load_settings(repository)
     options = nq.list_options(repository)
@@ -3407,7 +3415,9 @@ def panel(repository: Any, filters: Any, username: str, view: str = 'all') -> di
                                   (clusters, row['group_key'], row['group_size'])):
             if not key or (size or 0) < 2:
                 continue
-            campaign = compact_campaign_value(row['campaign']) or str(row['campaign'] or '')
+            campaign = campaign_labels.get(row['campaign'])
+            if campaign is None:
+                campaign = campaign_labels[row['campaign']] = compact_campaign_value(row['campaign']) or str(row['campaign'] or '')
             group = groups.setdefault(key, {
                 'key': key, 'operator': str(row['operator'] or ''), 'nr_mode': str(row['nr_mode'] or ''), 'campaign': campaign,
                 'size': int(size), 'calls': 0, 'kinds': {KIND_LABELS[name]: 0 for name in (VOICE, WHATSAPP, DATA)}, 'places': {},
