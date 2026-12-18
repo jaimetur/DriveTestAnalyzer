@@ -15,6 +15,8 @@
   const PART_INDEX = {both: 0, only_a: 1, only_b: 2};
   const SELECTION_KEY = 'scoring-route-comparison';
   const LABELS_KEY = `${SELECTION_KEY}:stretch-numbers`;
+  const CALLS_KEY = `${SELECTION_KEY}:nq-calls`;
+  const NQ_COLOR = '#be123c';
   const options = new Map();
   const routes = new Map();
   // The comparison drawn for each choice, so that the Operators chips (which draw the tab again) do not ask for it again.
@@ -65,7 +67,8 @@
 
   // A map of the cells of one operator: drag to move, the wheel to zoom towards the pointer, + − and Fit, and a larger view.
   // (``labels``: the new stretches, each with its number where it is written when ``labelsShown()``, ticket #280.)
-  function routeMap(cells, cellMetres, hidden, legend = null, labels = [], labelsShown = () => false) {
+  // (``points``: the Non-Qualified Calls of the current campaign, drawn as dots when ``pointsShown()``.)
+  function routeMap(cells, cellMetres, hidden, legend = null, labels = [], labelsShown = () => false, points = [], pointsShown = () => false) {
     const box = element('div', 'scoring-route-map');
     const canvas = element('canvas', 'scoring-route-canvas');
     canvas.setAttribute('role', 'img');
@@ -137,6 +140,23 @@
         }
       }
       context.globalAlpha = 1;
+      // The Non-Qualified Calls of the current campaign where they started: dark red dots over the route (blue is the route of the previous campaign).
+      if (pointsShown() && points.length) {
+        const radius = Math.max(3.5, Math.min(6, side / 2 + 1.5));
+        context.fillStyle = NQ_COLOR;
+        context.strokeStyle = '#fff';
+        context.lineWidth = 1.5;
+        for (const [lon, lat] of points) {
+          const [x, y] = world(lon, lat, view.zoom);
+          const px = x - originX;
+          const py = y - originY;
+          if (px < -radius || py < -radius || px > width + radius || py > height + radius) continue;
+          context.beginPath();
+          context.arc(px, py, radius, 0, 2 * Math.PI);
+          context.fill();
+          context.stroke();
+        }
+      }
       // The number of each new stretch (NR-01 is 01): the 20 longest always, the others from the zoom of a region on.
       if (labelsShown() && !hidden.has(2) && labels.length) {
         context.font = '700 11px system-ui, sans-serif';
@@ -386,7 +406,8 @@
   const rate = value => (value === null || value === undefined ? '—' : `${number(value, 2)}%`);
 
   // The new stretches of an operator (ticket #280): "All new routes", then each route of the CDR (those with most new
-  // kilometres first) with its stretches, and a subtotal when it has several. A click zooms the map to the stretch.
+  // Non-Qualified Calls first, then most new kilometres) with its stretches, and a subtotal when it has several. A click
+  // zooms the map to the stretch.
   function newRoutesTable(item, route, map) {
     const stretches = item.new_routes || [];
     const box = element('div', 'scoring-route-table scoring-route-new');
@@ -445,8 +466,11 @@
       if (!groups.has(stretch.cdr_route)) groups.set(stretch.cdr_route, []);
       groups.get(stretch.cdr_route).push(stretch);
     }
-    const ordered = [...groups.entries()].sort((left, right) => sum(right[1], 'km') - sum(left[1], 'km') || left[0].localeCompare(right[0]));
+    // The routes with Non-Qualified Calls first (most calls first), then by their new kilometres; so their stretches.
+    const ordered = [...groups.entries()].sort((left, right) => sum(right[1], 'nq_calls') - sum(left[1], 'nq_calls')
+      || sum(right[1], 'km') - sum(left[1], 'km') || left[0].localeCompare(right[0]));
     for (const [cdrRoute, items] of ordered) {
+      items.sort((left, right) => Number(right.nq_calls || 0) - Number(left.nq_calls || 0) || left.number - right.number);
       if (items.length > 1) {
         line('is-subtotal', `${cdrRoute} (${items.length} stretches)`, cdrRoute, items[0].zone, items, items[0].nq_route_url,
           'Click to zoom the map to the new stretches of this route');
@@ -457,7 +481,7 @@
     const scroll = element('div', 'scoring-route-new-scroll');
     scroll.append(table);
     box.append(scroll);
-    const notes = ['A new stretch: the squares driven only in the current campaign within 2 km of each other, in one route of the CDR.'];
+    const notes = ['A new stretch: the squares driven only in the current campaign about 5 km or less from each other, in one route of the CDR; its pieces of less than 1 km are one stretch.'];
     if (withNq) notes.push('NQ rate: the NQ Calls of the stretch over its tests.');
     if (item.nq?.note) notes.push(item.nq.note);
     box.append(element('p', 'scoring-chart-footnote', notes.join(' ')));
@@ -535,6 +559,11 @@
     let numbered = false;
     try { numbered = window.localStorage.getItem(LABELS_KEY) === '1'; } catch (_error) { /* per viewer only */ }
     const numberSwitches = [];
+    // The Non-Qualified Calls of the current campaign on the maps: shown at first, hidden with their switch.
+    let callsDrawn = true;
+    try { callsDrawn = window.localStorage.getItem(CALLS_KEY) !== '0'; } catch (_error) { /* per viewer only */ }
+    const callSwitches = [];
+    const withCalls = route.operators.some(item => item.nq);
     const mapLegend = () => {
       const legend = element('div', 'scoring-route-legend');
       legend.classList.toggle('is-folded', folded);
@@ -570,6 +599,21 @@
         maps.forEach(map => map.draw());
       });
       numberSwitches.push(numbers);
+      if (withCalls) {
+        const calls = element('button', 'scoring-route-legend-entry scoring-route-legend-switch scoring-route-legend-calls', `NQ Calls of ${route.campaigns.b.label}`);
+        calls.type = 'button';
+        calls.setAttribute('role', 'switch');
+        calls.setAttribute('aria-checked', String(callsDrawn));
+        calls.title = 'Show or hide the Non-Qualified Calls of the current campaign (dark red dots, where each one started) on every map';
+        calls.addEventListener('click', () => {
+          callsDrawn = !callsDrawn;
+          try { window.localStorage.setItem(CALLS_KEY, callsDrawn ? '1' : '0'); } catch (_error) { /* per viewer only */ }
+          callSwitches.forEach(item => item.setAttribute('aria-checked', String(callsDrawn)));
+          maps.forEach(map => map.draw());
+        });
+        callSwitches.push(calls);
+        list.append(calls);
+      }
       list.append(numbers);
       legend.append(head, list);
       legends.push(legend);
@@ -582,7 +626,8 @@
       const title = element('h5', 'scoring-route-operator-name', item.label || item.operator);
       const color = ctx.safeHexColor(item.color);
       if (color) title.style.color = color;
-      const map = routeMap(item.cells, route.cell_metres, hidden, mapLegend(), item.new_routes || [], () => numbered);
+      const map = routeMap(item.cells, route.cell_metres, hidden, mapLegend(), item.new_routes || [], () => numbered,
+        item.nq_points || [], () => callsDrawn);
       maps.push(map);
       card.append(title, summaryCards(item.summary, route, item.nq), map.box, newRoutesTable(item, route, map), stretchesTable(item.stretches, map));
       grid.append(card);
@@ -712,5 +757,7 @@
   // Whether the maps show the numbers of the new stretches, as the exports draw them.
   const numbersShown = () => { try { return window.localStorage.getItem(LABELS_KEY) === '1'; } catch (_error) { return false; } };
 
-  window.ScoringRouteComparison = {render, selection: exportSelection, numbersShown};
+  const callsShown = () => { try { return window.localStorage.getItem(CALLS_KEY) !== '0'; } catch (_error) { return true; } };
+
+  window.ScoringRouteComparison = {render, selection: exportSelection, numbersShown, callsShown};
 })();

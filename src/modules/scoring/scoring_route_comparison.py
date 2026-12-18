@@ -36,7 +36,7 @@ CACHE_KIND = 'route-comparison'
 # The cells of each CDR, which every comparison that uses it reads.
 CELLS_KIND = 'route-cells'
 # The version of the calculation: a new one calculates every comparison again.
-ROUTE_VERSION = 6
+ROUTE_VERSION = 7
 # The version of the cells of each CDR (read again only when it changes).
 CELLS_VERSION = 4
 CELL_METRES = 250
@@ -56,9 +56,13 @@ MIN_STRETCH_CELLS = 4
 # of the other campaign).
 ROUTE_OPTIONS = {'near': (1, 0, 3), 'loose_cells': (4, 0, 20), 'loose_distance': (2, 0, 5)}
 # The new stretches (ticket #280): the cells driven only in the current campaign next to each other inside one route of the
-# CDR (its City: G_Level_4 in NetCheck). Cells this far apart are still the same stretch: a road driven fast leaves cells
-# without a test between two with one (with 2 km the new roads of the UK campaigns are one stretch each, with 500 m six).
-STRETCH_REACH_METRES = 2000
+# CDR (its City: G_Level_4 in NetCheck). Cells about this far apart are still the same stretch, whatever the cell size: a
+# road driven fast leaves kilometres without a test (in the UK campaigns of 2026 a new road is one stretch with 5 km, and
+# was cut in pieces with 1 km). The new cells are gathered in squares of half this side: those of one route in the same
+# square or in two squares next to each other are one stretch.
+STRETCH_REACH_METRES = 5000
+# The pieces shorter than this that touch no other stretch are gathered in one stretch per route of the CDR.
+MIN_STRETCH_KM = 1.0
 # The route of the cells no test names a route of.
 UNKNOWN_ROUTE = 'Unknown route'
 
@@ -439,8 +443,8 @@ def stretch_name(number: int, cdr_route: str, km: float) -> str:
 
 def _new_stretches(cells: pd.DataFrame, cell_km: float) -> tuple[np.ndarray, list[dict[str, Any]]]:
     """The new stretches of the route of one operator: the number of the stretch of each of its cells (0 for the cells that
-    are not new) and the stretches, the longest first. A stretch is the new cells within STRETCH_REACH_METRES of each other
-    in one route of the CDR; the stretches of fewer than MIN_STRETCH_CELLS cells next to another one are part of it (a
+    are not new) and the stretches, the longest first. A stretch is the new cells about STRETCH_REACH_METRES or less from
+    each other in one route of the CDR; the stretches of fewer than MIN_STRETCH_CELLS cells next to another one are part of it (a
     new road that crosses two routes of the CDR is cut where the route changes, not in crumbs)."""
     numbers = np.zeros(len(cells), dtype='int64')
     new = np.flatnonzero(cells['part'].to_numpy() == ONLY_B)
@@ -449,29 +453,35 @@ def _new_stretches(cells: pd.DataFrame, cell_km: float) -> tuple[np.ndarray, lis
     codes = ((cells['row'].to_numpy(dtype='int64')[new] + _HALF) << 21) | (cells['column'].to_numpy(dtype='int64')[new] + _HALF)
     routes = cells['city'].to_numpy(dtype=object)[new]
     index_of = {int(code): index for index, code in enumerate(codes)}
-    # (From 2 to 10 cells: the reach of the smallest cells is shorter, not to look around each one in hundreds of cells.)
-    reach = min(10, max(2, round(STRETCH_REACH_METRES / (cell_km * 1000))))
-    offsets = [int(offset) for offset in _offsets(reach) if offset]
-    # The cells of each stretch (those of one route within reach of each other) and the stretches each one touches.
-    group = np.full(len(new), -1, dtype='int64')
-    members: list[list[int]] = []
-    touching: list[set[int]] = []
-    for start in range(len(new)):
-        if group[start] >= 0:
-            continue
-        number = len(members)
-        group[start] = number
-        found, queue = [start], [start]
-        while queue:
-            code = int(codes[queue.pop()])
-            for offset in offsets:
-                other = index_of.get(code + offset)
-                if other is not None and group[other] < 0 and routes[other] == routes[start]:
-                    group[other] = number
-                    found.append(other)
-                    queue.append(other)
-        members.append(found)
-        touching.append(set())
+    # The squares that gather the new cells (half the reach on a side), by route of the CDR: the cells of a route in one
+    # square, or in two squares next to each other, are one stretch.
+    side = max(1, round(STRETCH_REACH_METRES / 2 / (cell_km * 1000)))
+    square_row = cells['row'].to_numpy(dtype='int64')[new] // side
+    square_column = cells['column'].to_numpy(dtype='int64')[new] // side
+    squares: dict[tuple[Any, int, int], int] = {}
+    square_of = np.asarray([squares.setdefault((routes[index], int(square_row[index]), int(square_column[index])), len(squares))
+                            for index in range(len(new))], dtype='int64')
+    joined_square = list(range(len(squares)))
+
+    def square_root(item: int) -> int:
+        while joined_square[item] != item:
+            joined_square[item] = joined_square[joined_square[item]]
+            item = joined_square[item]
+        return item
+    for (route, down, across), item in squares.items():
+        for step_down in (-1, 0, 1):
+            for step_across in (-1, 0, 1):
+                other = squares.get((route, down + step_down, across + step_across))
+                if other is not None and square_root(other) != square_root(item):
+                    joined_square[square_root(other)] = square_root(item)
+    roots: dict[int, int] = {}
+    group = np.asarray([roots.setdefault(square_root(int(item)), len(roots)) for item in square_of], dtype='int64')
+    members: list[list[int]] = [[] for _ in roots]
+    for index, number in enumerate(group.tolist()):
+        members[number].append(index)
+    # The stretches each one touches: those with a cell within two cells of one of its own.
+    touching: list[set[int]] = [set() for _ in roots]
+    offsets = [int(offset) for offset in _offsets(2) if offset]
     for index, code in enumerate(codes):
         for offset in offsets:
             other = index_of.get(int(code) + offset)
@@ -499,6 +509,15 @@ def _new_stretches(cells: pd.DataFrame, cell_km: float) -> tuple[np.ndarray, lis
     joined: dict[int, list[int]] = {}
     for item, found in enumerate(members):
         joined.setdefault(root(item), []).extend(found)
+    # The pieces of less than a kilometre left alone (a detour of a street, a patch of a few cells) are one stretch per
+    # route of the CDR, not a row each: with small cells a campaign leaves hundreds of them.
+    short_cells = max(1, round(MIN_STRETCH_KM / cell_km))
+    gathered: dict[Any, list[int]] = {}
+    for key in [key for key, found in joined.items() if len(found) < short_cells]:
+        found = joined.pop(key)
+        gathered.setdefault(_most_common(pd.Series(routes[found])), []).extend(found)
+    for offset, found in enumerate(gathered.values()):
+        joined[-1 - offset] = found
     longitude = cells['longitude'].to_numpy(dtype='float64')[new]
     latitude = cells['latitude'].to_numpy(dtype='float64')[new]
     tests = cells['tests_b'].to_numpy(dtype='int64')[new]
@@ -759,10 +778,13 @@ MAP_WIDTH_PX = 1500
 SLIDE_NEW_ROUTES = 6
 
 
+NQ_POINT_COLOR = '#BE123C'
+
+
 def render_route_map(cells: list[list[float]], cell_metres: int, width: int = MAP_WIDTH_PX,
-                     labels: list[dict[str, Any]] | None = None) -> bytes:
+                     labels: list[dict[str, Any]] | None = None, points: list[list[float]] | None = None) -> bytes:
     """The cells of one operator over OpenStreetMap in grey, as the web map draws them, as a PNG; ``labels``, the new
-    stretches whose number is written on it."""
+    stretches whose number is written on it, and ``points``, the Non-Qualified Calls drawn on it ([longitude, latitude])."""
     from io import BytesIO
 
     from PIL import Image, ImageDraw, ImageOps
@@ -791,6 +813,9 @@ def render_route_map(cells: list[list[float]], cell_metres: int, width: int = MA
                 continue
             x, y = project(lat, lon)
             draw.rectangle([x - side / 2, y - side / 2, x + side / 2, y + side / 2], fill=fill)
+    for lon, lat, *_rest in points or []:
+        x, y = project(lat, lon)
+        draw.ellipse([x - 6, y - 6, x + 6, y + 6], fill=(190, 18, 60, 235), outline=(255, 255, 255, 255), width=2)
     for label in labels or []:
         x, y = project(label['center'][1], label['center'][0])
         text = f"{int(label['number']):02d}"
@@ -804,7 +829,8 @@ def render_route_map(cells: list[list[float]], cell_metres: int, width: int = MA
 
 
 def add_route_comparison_slides(presentation: Any, route: dict[str, Any] | None, operators: Callable[[str, str], bool], *,
-                                new_slide: Callable, subtitle: str = '', max_slides: int = 6, numbers: bool = False) -> None:
+                                new_slide: Callable, subtitle: str = '', max_slides: int = 6, numbers: bool = False,
+                                calls: bool = True) -> None:
     """One slide per operator: its route over OpenStreetMap (both, only A, only B), the kilometres of each part and the
     stretches that differ most."""
     if not route or not route.get('operators'):
@@ -821,7 +847,8 @@ def add_route_comparison_slides(presentation: Any, route: dict[str, Any] | None,
         slide = new_slide(presentation, f"Route Comparison — {item.get('label') or item['operator']}",
                           ' · '.join(part for part in (subtitle, f'{first} (previous) vs {second} (current)') if part))
         new_routes = item.get('new_routes') or []
-        image = render_route_map(item['cells'], int(route['cell_metres']), labels=new_routes[:SLIDE_NEW_ROUTES] if numbers else None)
+        image = render_route_map(item['cells'], int(route['cell_metres']), labels=new_routes[:SLIDE_NEW_ROUTES] if numbers else None,
+                                 points=item.get('nq_points') if calls else None)
         with Image.open(BytesIO(image)) as opened:
             ratio = opened.width / opened.height
         map_width, map_height = 7.4, 5.55
@@ -875,7 +902,7 @@ def add_route_comparison_slides(presentation: Any, route: dict[str, Any] | None,
         if not stretches:
             lines.append(('Both campaigns drove the same route.', 9, False, '#1F2937'))
         text(8.15, 4.4, 4.9, 2.4, lines)
-        legend = ' · '.join(PART_LABELS)
+        legend = ' · '.join(PART_LABELS) + (f' · Dark red dots: the Non-Qualified Calls of {second}' if calls and item.get('nq_points') else '')
         chosen = route.get('region_filter') or {}
         regions = (f"; {'every Region but' if chosen.get('exclude') else 'Regions'} {', '.join(chosen['values'])}"
                    if chosen.get('values') else '')
@@ -888,7 +915,8 @@ def _rate_text(value: Any) -> str:
 
 
 def export_route_powerpoint(route: dict[str, Any], template_path: Any, operators: list[str] | None = None,
-                            theme: str | None = None, *, title: str = 'Route Comparison', subtitle: str = '', numbers: bool = False) -> bytes:
+                            theme: str | None = None, *, title: str = 'Route Comparison', subtitle: str = '', numbers: bool = False,
+                            calls: bool = True) -> bytes:
     """The Route Comparison on its own (CDR Analysis and its section of a Bundle Report Template): a cover, then a slide
     per operator chosen (``operators``, the Focus operators without them, every one without Focus operators), as the
     slides of the Scoring show it."""
@@ -927,7 +955,7 @@ def export_route_powerpoint(route: dict[str, Any], template_path: Any, operators
                         if chosen_regions.get('values') else '')]
             _set_structural_slide_text(cover, title, '\n'.join(line for line in [subtitle, *lines] if line))
         add_route_comparison_slides(presentation, route, lambda operator, _label=None: operator in wanted, new_slide=_slide,
-                                    max_slides=len(chosen), numbers=numbers)
+                                    max_slides=len(chosen), numbers=numbers, calls=calls)
         report_structure.finish(presentation)
         output = BytesIO()
         presentation.save(output)

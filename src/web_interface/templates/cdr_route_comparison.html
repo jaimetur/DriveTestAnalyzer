@@ -188,7 +188,8 @@
         const query = new URLSearchParams({nr_mode: nrMode, campaign_a: campaignA, campaign_b: campaignB, service, cell,
           ...Object.fromEntries(Object.entries(options()).map(([key, value]) => [key, String(value)])),
           ...(regions ? {regions, region_exclude: exclude === 'exclude' ? 'true' : ''} : {}),
-          operators: (read(CHIPS_KEY) || []).join('|'), ...(window.ScoringRouteComparison.numbersShown?.() ? {numbers: 'true'} : {})});
+          operators: (read(CHIPS_KEY) || []).join('|'), ...(window.ScoringRouteComparison.numbersShown?.() ? {numbers: 'true'} : {}),
+          ...(window.ScoringRouteComparison.callsShown?.() === false ? {calls: 'false'} : {})});
         window.location.href = `/datasets-analysis/route-comparison/export/${button.dataset.cdrRouteExport}?${query}`;
       });
     }

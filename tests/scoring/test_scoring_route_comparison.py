@@ -141,21 +141,28 @@ def test_the_routes_of_two_campaigns_are_compared_once_in_the_background(workspa
 
 def test_the_new_cells_are_split_in_stretches_named_by_their_route_of_the_cdr():
     # Both campaigns drive Leeds. The current one also drives a road to the east that crosses York (6 cells) and ends with
-    # two cells Hull names, and, far to the north, five cells of Leeds with a cell without a test between each two.
+    # two cells Hull names, and, far to the north, five cells of Leeds with a cell without a test between each two, and
+    # 12 km further two more cells of Leeds, each on its own.
     step = 250 / 111_320
     leeds = [('VF', 53.0 + index * step, -1.5, 'Leeds') for index in range(5)]
     first = _positions(leeds)
     second = _positions(leeds + [('VF', 53.0, -1.4 + index * step * 1.7, 'York') for index in range(6)]
                         + [('VF', 53.0, -1.4 + (6 + index) * step * 1.7, 'Hull') for index in range(2)]
-                        + [('VF', 53.2 + index * step * 2, -1.4, 'Leeds') for index in range(5)])
+                        + [('VF', 53.2 + index * step * 2, -1.4, 'Leeds') for index in range(5)]
+                        + [('VF', 53.33 + index * .08, -1.4, 'Leeds') for index in range(2)])
     operator = compare_positions(first, second, 250)['operators'][0]
     # The two cells of Hull are part of the stretch of York they end (a route of the CDR is cut where it changes, not in
     # crumbs); the cells of Leeds two cells apart are one stretch, of a route the previous campaign drove too.
     assert [(item['number'], item['name'], item['cdr_route'], item['km'], item['tests']) for item in operator['new_routes']] == [
-        (1, 'NR-01 · York · 2 km', 'York', 2.0, 8), (2, 'NR-02 · Leeds · 1.2 km', 'Leeds', 1.25, 5)]
+        (1, 'NR-01 · York · 2 km', 'York', 2.0, 8), (2, 'NR-02 · Leeds · 1.2 km', 'Leeds', 1.25, 5),
+        # (The pieces of less than a kilometre left alone, kilometres apart, are one stretch of their route.)
+        (3, 'NR-03 · Leeds · 0.5 km', 'Leeds', 0.5, 2)]
     # Each cell carries the number of its stretch (0 when it is not new).
     numbers = [cell[6] for cell in operator['cells']]
-    assert numbers.count(1) == 8 and numbers.count(2) == 5 and numbers.count(0) == 5
+    assert numbers.count(1) == 8 and numbers.count(2) == 5 and numbers.count(3) == 2 and numbers.count(0) == 5
+    # The reach of a stretch is the same with smaller cells: the cells of Leeds 500 m apart are still one stretch.
+    small = compare_positions(first, second, 100)['operators'][0]
+    assert [item['cdr_route'] for item in small['new_routes']].count('York') == 1
     assert all(cell[2] == ONLY_B for cell in operator['cells'] if cell[6])
     west, south, east, north = operator['new_routes'][0]['bounds']
     assert west <= operator['new_routes'][0]['center'][0] <= east and south <= operator['new_routes'][0]['center'][1] <= north

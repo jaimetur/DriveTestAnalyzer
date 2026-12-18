@@ -25936,7 +25936,7 @@ def cdr_route_status(request: Request, key: str, regions: str = '', region_exclu
 @app.get('/datasets-analysis/route-comparison/export/{export_kind}')
 def cdr_route_export(export_kind: str, nr_mode: str = '', campaign_a: str = '', campaign_b: str = '', cell: int = 0,
                      service: str = '', regions: str = '', region_exclude: str = '', near: int | None = None,
-                     loose_cells: int | None = None, loose_distance: int | None = None, operators: str = '', numbers: bool = False,
+                     loose_cells: int | None = None, loose_distance: int | None = None, operators: str = '', numbers: bool = False, calls: bool = True,
                      user: SessionUser = Depends(current_user)) -> Response:
     """The PowerPoint or Word of a Route Comparison of CDR Analysis already calculated: a slide per operator chosen."""
     if export_kind not in {'ppt', 'word'}:
@@ -25958,7 +25958,7 @@ def cdr_route_export(export_kind: str, nr_mode: str = '', campaign_a: str = '', 
     export_theme = load_user_theme(task_repository, user.username, CDR_ANALYSIS_THEME_MODULE)
     try:
         deck = export_route_powerpoint(route, settings.powerpoint_templates_dir / TEMPLATE_NAMES['nsa'], chosen, export_theme,
-                                       title='CDR Analysis: Route Comparison', numbers=numbers)
+                                       title='CDR Analysis: Route Comparison', numbers=numbers, calls=calls)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     content = module_document('dataset_analysis', deck, 'word' if export_kind == 'word' else 'powerpoint',
@@ -25967,7 +25967,7 @@ def cdr_route_export(export_kind: str, nr_mode: str = '', campaign_a: str = '', 
     filename = route_filename(route, stamp, 'docx' if export_kind == 'word' else 'pptx')
     task_repository.try_add_log(user.username, f'export_cdr_route_comparison_{export_kind}', json.dumps({
         **prepared['selection'], 'options': prepared['options'], 'regions': route.get('region_filter'), 'operators': chosen,
-        'numbers': numbers, 'file_name': filename}, default=str))
+        'numbers': numbers, 'nq_calls': calls, 'file_name': filename}, default=str))
     media_type = ('application/vnd.openxmlformats-officedocument.wordprocessingml.document' if export_kind == 'word'
                   else 'application/vnd.openxmlformats-officedocument.presentationml.presentation')
     return Response(content, media_type=media_type, headers={'Content-Disposition': f"attachment; filename*=UTF-8''{quote(filename)}"})

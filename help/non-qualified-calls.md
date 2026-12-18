@@ -549,7 +549,7 @@ Follow up the calls one by one. The **NQ Calls** panel lists one row per call, w
 The filter **NQ Calls in new routes** (Automatic Fields Filters) keeps the calls that started on a route the latest campaign drove and the campaign before it did not.
 
 - **What is new:** the squares driven only in the current campaign, as [Route Comparison](datasets-analysis.md#route-comparison) of CDR Analysis finds them, for the operator of the call.
-- **New stretch:** the new squares within 2 km of each other in one route of the CDR (its City as the CDR names it), named `NR-01 · Blackburn to Leeds · 62 km`: its number (per operator, the longest first), the route of the CDR and its kilometres. A route of the CDR has several new stretches, one or none, so a route the previous campaign drove too can have a new stretch.
+- **New stretch:** the new squares about 5 km or less from each other in one route of the CDR (its City as the CDR names it), named `NR-01 · Blackburn to Leeds · 62 km`: its number (per operator, the longest first), the route of the CDR and its kilometres. A route of the CDR has several new stretches, one or none, so a route the previous campaign drove too can have a new stretch.
 - **All new routes** (first, on its own): every call on a new stretch, with their number.
 - **Stretches:** below, under their route of the CDR (with its calls), each with its calls and the operators and NR Modes that have it; the button of a route ticks all its stretches. Stretches without calls are not listed.
 - **Include / Exclude:** Exclude keeps every call but those on new routes, to compare two campaigns on the roads both drove.
