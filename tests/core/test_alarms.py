@@ -204,7 +204,7 @@ def test_policy_access_validation_and_email_selection(client):
     url = '/super-admin/alarms'
     try:
         assert client.post(url, data={**data, 'interactive_p95_warning': 6}).status_code == 422
-        assert client.post(url, data={**data, 'heavy_p99_warning': 120}).status_code == 422
+        assert client.post(url, data={**data, 'heavy_p99_warning': 180}).status_code == 422
         assert client.post(url, data=data, follow_redirects=False).status_code == 303
         cfg = alarms.policy(core.repository)
         assert cfg['daily'] and 'disk' not in cfg['muted'] and {'response_p95', 'response_p95_warning'} <= set(cfg['muted'])
@@ -286,8 +286,8 @@ def test_every_type_is_judged_by_its_p95_and_its_p99(client):
         assert (warning, critical) == (3 * goal, 6 * goal) and slow <= needed
     clear_alarms()
     histogram = [0] * (len(request_metrics.BUCKETS_MS) + 1)
-    histogram[request_metrics._bucket(70000)] = 2
-    figures = {'requests': {'groups': {'heavy': dict(count=2, p95_ms=70000, p99_ms=70000, histogram=histogram)}}}
+    histogram[request_metrics._bucket(100000)] = 2
+    figures = {'requests': {'groups': {'heavy': dict(count=2, p95_ms=100000, p99_ms=100000, histogram=histogram)}}}
     try:
         for _ in range(6):
             events = alarms.check(core.repository, figures)
@@ -390,7 +390,7 @@ def test_the_figures_of_an_hour_take_the_level_of_the_alarms():
     # (The same times in each type: each is judged with its own goal and limits.)
     busy = {**hour, 'errors': 14, 'groups': dict.fromkeys(quick, {'p95': 1760, 'p99': 21000}), 'cpu': 93, 'memory': 80, 'disk': 86, 'wait': 4}
     assert alarms.hour_levels(busy, config) == {'errors': 'above-goal', 'interactive_p95': 'above-goal', 'interactive_p99': 'warning',
-                                                'analytical_p95': 'goal', 'analytical_p99': 'goal', 'heavy_p95': 'goal', 'heavy_p99': 'above-goal', 'cpu': 'warning',
+                                                'analytical_p95': 'goal', 'analytical_p99': 'goal', 'heavy_p95': 'goal', 'heavy_p99': 'goal', 'cpu': 'warning',
                                                 'memory': 'above-goal', 'disk': 'critical', 'wait': 'warning'}
     assert alarms.hour_levels({**hour, 'errors': 30}, config)['errors'] == 'critical'
     unknown = {key: None for key in hour} | {'requests': 0, 'errors': 0}

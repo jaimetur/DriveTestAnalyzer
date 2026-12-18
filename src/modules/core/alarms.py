@@ -136,7 +136,7 @@ METRICS = ('p95', 'p99')
 PARTS = ('goal', 'warning', 'critical', 'min', 'slow')
 TIMES = {('interactive', 'p95'): (1, 3, 6, 20, 3), ('interactive', 'p99'): (5, 15, 30, 50, 3),
          ('analytical', 'p95'): (10, 30, 60, 5, 2), ('analytical', 'p99'): (30, 90, 180, 5, 2),
-         ('heavy', 'p95'): (10, 30, 60, 2, 2), ('heavy', 'p99'): (20, 60, 120, 2, 2)}
+         ('heavy', 'p95'): (10, 30, 60, 2, 2), ('heavy', 'p99'): (30, 90, 180, 2, 2)}
 # The limits offered in the settings; any other from MIN_LIMIT to MAX_LIMIT can be written.
 LIMITS = [0.25, 0.5, 0.75, 1, 2, 3, 5, 6, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300]
 MIN_LIMIT, MAX_LIMIT = 0.1, 900
