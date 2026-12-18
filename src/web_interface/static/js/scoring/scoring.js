@@ -2827,8 +2827,12 @@
       .filter(([key]) => changed.has(key)).map(([key, title, input]) => [key, title, Boolean(input?.checked)]);
   }
 
-  function apartChangesText(changes) {
+  function apartChangesText(changes, calculating = false) {
     const on = changes.filter(([, , enabled]) => enabled).map(([, title]) => title).join(' and ');
+    if (calculating) {
+      return on ? `The scoring is being calculated: Calculate Scoring adds ${on} to it, without starting it again.`
+        : `The scoring is being calculated: Calculate Scoring switches ${changes.map(([, title]) => title).join(' and ')} off, without starting it again.`;
+    }
     return on ? `Only ${on} is to be calculated: Calculate Scoring calculates it on its own, the scores stay as they are.`
       : `Only ${changes.map(([, title]) => title).join(' and ')} is switched off: Calculate Scoring applies it, nothing is calculated again.`;
   }
@@ -2923,9 +2927,15 @@
               ...(saved.methodology_impact ? {methodology_impact: true} : {})}};
           }
         }
-        // The scoring shown with another optional step calculated apart: there is something to calculate, not to open.
-        const apart = existing?.up_to_date && !isActive(existing) ? apartChanges() : [];
-        if (apart.length) text = apartChangesText(apart);
+        // The scoring shown with another optional step calculated apart: there is something to calculate, not to open
+        // (also while its scores are being calculated: the step is added to it, see save_saved_scoring).
+        const calculating = Boolean(existing) && isActive(existing);
+        const apart = !editingSavedScoring && (existing?.up_to_date || calculating) ? apartChanges() : [];
+        if (apart.length) {
+          text = apartChangesText(apart, calculating);
+          kind = '';
+          calculateButton.disabled = false;
+        }
         showCalculateAction(Boolean(existing?.up_to_date) && !isActive(existing) && !editingSavedScoring && !apart.length);
         if (typeof scheduleConfigStrip === 'function') scheduleConfigStrip();
         selectionStatus = {key, text, kind};
@@ -13974,19 +13984,21 @@
     if (editSaveButton) editSaveButton.disabled = true;
     setMessage(force ? 'Submitting a fresh scoring calculation…' : 'Submitting scoring calculation…', 'busy');
     const shown = {results: currentResults, id: currentResultsSavedScoringId, savedScoring: selectedSavedScoring};
-    renderSubmitting(force);
+    // (With only a step calculated apart, the results shown stay: they are the same ones.)
+    if (!apart.length) renderSubmitting(force);
     try {
       await persistCalculationSelection();
       const body = await requestJson(url, {method: 'POST', body: JSON.stringify(payload)});
       const savedScoring = body.saved_scoring || body;
       const id = savedScoringIdOf(savedScoring);
       if (!id) throw new Error('The scoring service did not return the Saved Scoring.');
-      if (force) recalculatingSavedScorings.add(String(id)); else recalculatingSavedScorings.delete(String(id));
-      // Its wait counts from the click.
-      waitingSince.set(`calc-${id}`, waitingSince.get('submit') || Date.now());
+      const added = apart.length > 0 && isActive(savedScoring);
+      if (force) recalculatingSavedScorings.add(String(id)); else if (!added) recalculatingSavedScorings.delete(String(id));
+      // Its wait counts from the click (from the one that started it, for a step added meanwhile).
+      if (!added) waitingSince.set(`calc-${id}`, waitingSince.get('submit') || Date.now());
       if (isActive(savedScoring)) {
         selectionStatus = {key: JSON.stringify(calculationPayload()), kind: 'busy',
-          text: `${force ? 'Recalculating' : 'Calculating'} the scoring of the selected CDRs and filters…`};
+          text: `${recalculatingSavedScorings.has(String(id)) ? 'Recalculating' : 'Calculating'} the scoring of the selected CDRs and filters…`};
       }
       selectedSavedScoringId = id;
       selectedSavedScoring = savedScoring;
@@ -14002,6 +14014,10 @@
       const kept = resultCache.get(id) || (shown.id === id ? shown.results : null);
       if (apart.length && !isActive(savedScoring) && kept?.saved_scoring) {
         resultCache.set(id, {...kept, saved_scoring: {...kept.saved_scoring, area_summary: savedScoring.area_summary}});
+      }
+      if (added && shown.id === id && currentResults?.saved_scoring) {
+        currentResults = {...currentResults, saved_scoring: {...currentResults.saved_scoring, area_summary: savedScoring.area_summary}};
+        renderResult(currentResults, savedScoring);
       }
       if (apart.length && !isActive(savedScoring)) {
         setMessage(apartTab ? `${apart.filter(([, , enabled]) => enabled).map(([, title]) => title).join(' and ')} is calculated in the background: the scores stay as they are.`

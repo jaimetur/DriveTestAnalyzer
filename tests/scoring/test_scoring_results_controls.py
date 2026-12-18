@@ -2500,15 +2500,21 @@ const coreNodesEnabled = {checked: true}, impactEnabled = {checked: false};
 const on = [apartChanges(), apartChangesText(apartChanges())];
 coreNodesEnabled.checked = false;
 const off = apartChangesText(apartChanges());
+const running = [apartChangesText(apartChanges(), true)];
+coreNodesEnabled.checked = true; running.push(apartChangesText(apartChanges(), true));
 changed = new Set(); const none = apartChanges();
 changed = new Set(['nodes']); selectionMatchesShown = false; const other = apartChanges();
 selectionMatchesShown = true; shownId = ''; const closed = apartChanges();
-console.log(JSON.stringify({on, off, none, other, closed}));
+console.log(JSON.stringify({on, off, running, none, other, closed}));
 """
     result = _run_node_json(program, {})
     assert result['on'] == [[['nodes', 'GAP by Core Node', True]],
                             'Only GAP by Core Node is to be calculated: Calculate Scoring calculates it on its own, the scores stay as they are.']
     assert result['off'] == 'Only GAP by Core Node is switched off: Calculate Scoring applies it, nothing is calculated again.'
+    # (Also while the scores are being calculated: the button is not disabled then.)
+    assert result['running'] == [
+        'The scoring is being calculated: Calculate Scoring switches GAP by Core Node off, without starting it again.',
+        'The scoring is being calculated: Calculate Scoring adds GAP by Core Node to it, without starting it again.']
     assert result['none'] == result['other'] == result['closed'] == []
     match = _function_source(script, 'updateCalculationMatch')
     assert '!editingSavedScoring && !apart.length' in match

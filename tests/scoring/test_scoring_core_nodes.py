@@ -192,8 +192,29 @@ def test_calculate_scoring_calculates_the_gap_by_core_node_of_a_scoring_already_
             connection.execute(f'UPDATE {saved_scorings.SAVED_SCORINGS_TABLE} SET status = ? WHERE id = ?', (status, saved['id']))
         assert client.get(f"{url}/{saved['id']}/core-nodes?poll=true").json() == {'state': state}
     assert len(queued) == 2
+    # A step switched on meanwhile is kept with the calculation running, which is not started again.
+    with repository.connection() as connection:
+        connection.execute(f"UPDATE {saved_scorings.SAVED_SCORINGS_TABLE} SET status = 'processing' WHERE id = ?", (saved['id'],))
+    answer = client.post(url, json={**selection, 'area_summary': {'core_nodes': True, 'methodology_impact': True}}).json()
+    assert answer['cached'] and answer['saved_scoring']['status'] == 'processing'
+    assert answer['saved_scoring']['area_summary']['methodology_impact'] is True and len(queued) == 2
+    with repository.connection() as connection:
+        connection.execute(f"UPDATE {saved_scorings.SAVED_SCORINGS_TABLE} SET status = 'completed' WHERE id = ?", (saved['id'],))
     # The scores are the same ones.
     assert saved_scorings.get_saved_scoring(repository, saved['id'])['finished_at'] == finished
+    # Switched on while the scores are being calculated, it is queued when they end.
+    client.post(url, json=selection)
+    after, original = [], saved_scorings._attach_mapping_boundaries
+
+    def switched_on_meanwhile(*args):
+        client.post(url, json={**selection, 'area_summary': {'core_nodes': True}})
+        return original(*args)
+    monkeypatch.setattr(saved_scorings, '_attach_mapping_boundaries', switched_on_meanwhile)
+    monkeypatch.setattr(saved_scorings, 'CORE_NODES_QUEUE', lambda _repository, filter_id: after.append(filter_id))
+    monkeypatch.setattr(app_module, '_queue_saved_scoring_calculation', lambda *_args, **_kwargs: None)
+    assert client.post(url, json={**selection, 'force': True}).json()['saved_scoring']['area_summary'].get('core_nodes') is None
+    saved_scorings.calculate_saved_scoring(repository, saved['id'])
+    assert after == [saved['id']]
 
 
 def test_enrichment_fields_never_outdate_a_saved_scoring_and_its_gap_by_core_node_is_updated_alone(client, tmp_path, monkeypatch):

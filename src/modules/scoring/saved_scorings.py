@@ -4401,9 +4401,10 @@ def _save_scoring_result(repository: Repository, saved_scoring: dict[str, Any], 
     with repository.connection() as connection:
         connection.execute(f'UPDATE {SAVED_SCORINGS_TABLE} SET calculation_count = calculation_count + 1 WHERE id = ?',
                            (int(filter_id),))
-    # Its GAP by core node, in the background (see CORE_NODES_QUEUE), when its step is switched on.
+    # Its GAP by core node, in the background (see CORE_NODES_QUEUE), when its step is switched on
+    # now (it can be switched while the scores are being calculated).
     if CORE_NODES_QUEUE is not None and core_nodes_module.KEY not in result \
-            and core_nodes_settings((saved_scoring or {}).get('area_summary')):
+            and core_nodes_settings((get_saved_scoring(repository, filter_id) or {}).get('area_summary')):
         try:
             if _cdrs_have_node_fields(repository, dataset_ids):
                 CORE_NODES_QUEUE(repository, filter_id)
