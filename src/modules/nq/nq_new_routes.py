@@ -252,8 +252,13 @@ _running: set[str] = set()
 
 
 def needs_refresh(task_repository: Any) -> bool:
-    current = fingerprint(task_repository)
-    return str(task_repository.get_workspace_state(FINGERPRINT_STATE_KEY) or '') != current
+    """Whether what the table depends on changed since it was filled (never while it cannot be told: the idle check of the
+    server goes on)."""
+    try:
+        current = fingerprint(task_repository)
+        return str(task_repository.get_workspace_state(FINGERPRINT_STATE_KEY) or '') != current
+    except Exception:
+        return False
 
 
 def refresh(task_repository: Any, username: str = 'system') -> dict[str, Any]:
@@ -296,7 +301,9 @@ def refresh(task_repository: Any, username: str = 'system') -> dict[str, Any]:
                 'VALUES (?, ?, ?, ?, ?, ?, ?)', rows)
     task_repository.set_workspace_state(SUMMARY_STATE_KEY, json.dumps(summary))
     task_repository.set_workspace_state(FINGERPRINT_STATE_KEY, stamp)
-    task_repository.try_add_log(username, 'nq_new_routes_calculated', json.dumps({'comparisons': summary, 'settings': load_settings(task_repository)}))
+    # (A workspace without two campaigns to compare has nothing to tell, each time its CDRs are indexed.)
+    if summary:
+        task_repository.try_add_log(username, 'nq_new_routes_calculated', json.dumps({'comparisons': summary, 'settings': load_settings(task_repository)}))
     return {'comparisons': summary}
 
 
