@@ -10751,7 +10751,7 @@ def server_alarms_check() -> list[dict[str, Any]]:
 
 
 def server_alarm_digest(config, *, moment=None):
-    """Send one opt-in summary after 08:00 UTC, using the last 24 hours of samples."""
+    """Send one opt-in summary after 08:00 UTC, using the last 24 hours of samples (see alarm_digest)."""
     from src.modules.core import alarms
     now = moment or datetime.now(timezone.utc)
     day = now.date().isoformat()
@@ -10765,18 +10765,17 @@ def server_alarm_digest(config, *, moment=None):
     recipients = list(repository.user_emails(users).values())
     if not recipients:
         return
-    samples = alarms.samples(repository, hours=24)
+    from src.modules.core import alarm_digest
+    since = now - timedelta(hours=24)
+    kept = alarms.samples(repository, hours=48)
+    samples = [sample for sample in kept if sample['minute'] >= since.isoformat()[:16]]
+    before = [sample for sample in kept if sample['minute'] < since.isoformat()[:16]]
     subject = 'Server performance · ' + day
-    parts = ['<h2>Last 24 hours</h2><p>Peak five-minute response times across available samples.</p>']
-    for group in ('global', *alarms.GROUPS):
-        rows = [sample['requests'] if group == 'global' else sample.get('groups', {}).get(group, {}) for sample in samples]
-        peaks = []
-        for metric in ('p95', 'p99'):
-            values = [row[metric + '_ms'] for row in rows if row.get(metric + '_ms') is not None]
-            peaks.append(f'{metric} {max(values) / 1000:.2f} s' if values else f'{metric} unavailable')
-        parts.append(f'<p><strong>{group.title()}</strong> {" · ".join(peaks)}</p>')
-    if notifications.deliver(repository, kind='server_alarm', recipients=recipients, subject=subject,
-                             html_body=notifications.email_page(__app_name__, subject, parts),
+    base = server_alarm_base_url()
+    found = alarm_digest.figures(samples, before, {**alarms.DEFAULTS, **config}, alarms.overview(repository), alarms.now_iso(since))
+    body = alarm_digest.page(__app_name__, day, found, f'{base}/super-admin#server-alarms' if base else '')
+    if notifications.deliver(repository, kind='server_alarm', recipients=recipients, subject=subject, html_body=body,
+                             details={'summary': {key: found[key] for key in ('requests', 'errors', 'automatic', 'users', 'verdict')}},
                              switch='notify_server_alarms', background=False):
         repository.set_application_state(key, day)
 
