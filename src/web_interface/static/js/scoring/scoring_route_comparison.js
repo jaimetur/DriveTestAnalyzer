@@ -17,7 +17,7 @@
   const LABELS_KEY = `${SELECTION_KEY}:stretch-numbers`;
   const CALLS_KEY = `${SELECTION_KEY}:nq-calls`;
   const ONLY_NQ_KEY = `${SELECTION_KEY}:only-nq`;
-  const NQ_COLOR = '#be123c';
+  const NQ_COLOR = '#111827';
   const options = new Map();
   const routes = new Map();
   // The comparison drawn for each choice, so that the Operators chips (which draw the tab again) do not ask for it again.
@@ -143,13 +143,13 @@
         }
       }
       context.globalAlpha = 1;
-      // The Non-Qualified Calls of the current campaign where they started: dark red dots over the route (blue is the route of the previous campaign).
-      const radius = Math.max(3.5, Math.min(6, side / 2 + 1.5));
+      // The Non-Qualified Calls of the current campaign where they started: black dots with a thick white ring, which read over the grey, blue and orange of the route.
+      const radius = Math.max(4, Math.min(6.5, side / 2 + 2));
       const dots = (chosen, size, ring) => {
         if (!pointsShown() || !points.length) return;
         context.fillStyle = NQ_COLOR;
         context.strokeStyle = ring;
-        context.lineWidth = size > radius ? 2.5 : 1.5;
+        context.lineWidth = 2.5;
         for (const [lon, lat, stretch] of points) {
           // (A call follows the part of the route it is on: hidden with the new routes, or with the route driven in both.)
           if (hidden.has(stretch ? 2 : 0) || !chosen(stretch)) continue;
@@ -182,7 +182,7 @@
             context.fillRect(px - size / 2, py - size / 2, size, size);
           }
         }
-        dots(stretch => selected.has(stretch), radius + 2.5, '#111827');
+        dots(stretch => selected.has(stretch), radius + 2.5, '#fff');
       }
       // The number of each new stretch (NR-01 is 01): the 20 longest always, the others from the zoom of a region on.
       if (labelsShown() && !hidden.has(2) && labels.length) {
@@ -421,7 +421,7 @@
     if (nq) {
       const share = nq.campaign ? ` · ${number(100 * nq.new / nq.campaign, 1)}% of the ${number(nq.campaign)} of ${b}` : '';
       const item = element('div', 'scoring-route-card scoring-route-card-nq');
-      item.style.setProperty('--route-color', '#be123c');
+      item.style.setProperty('--route-color', NQ_COLOR);
       item.append(element('span', 'scoring-route-card-title', 'NQ Calls in new routes'), element('strong', '', number(nq.new)),
         element('small', '', `${rate(nq.rate_new)} of their tests${share}`),
         element('small', '', `Routes driven in both: ${number(nq.common)} NQ Calls, ${rate(nq.rate_common)}`));
@@ -673,7 +673,7 @@
         calls.type = 'button';
         calls.setAttribute('role', 'switch');
         calls.setAttribute('aria-checked', String(callsDrawn));
-        calls.title = 'Show or hide the Non-Qualified Calls of the current campaign (dark red dots, where each one started) on every map';
+        calls.title = 'Show or hide the Non-Qualified Calls of the current campaign (black dots with a white ring, where each one started) on every map';
         calls.addEventListener('click', () => {
           callsDrawn = !callsDrawn;
           try { window.localStorage.setItem(CALLS_KEY, callsDrawn ? '1' : '0'); } catch (_error) { /* per viewer only */ }

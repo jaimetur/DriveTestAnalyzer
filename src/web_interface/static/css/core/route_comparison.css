@@ -48,13 +48,13 @@
 /* The switch of the numbers of the new stretches, in the legend: a track with its knob instead of the square of a part. */
 .scoring-route-legend-switch::before { width: 1.5rem; height: .8rem; border-radius: 999px; background: radial-gradient(circle at .4rem 50%, #fff .26rem, transparent .3rem) #cbd5e1; }
 .scoring-route-legend-switch[aria-checked="true"]::before { background: radial-gradient(circle at 1.1rem 50%, #fff .26rem, transparent .3rem) #f97316; }
-.scoring-route-legend-calls[aria-checked="true"]::before { background: radial-gradient(circle at 1.1rem 50%, #fff .26rem, transparent .3rem) #be123c; }
+.scoring-route-legend-calls[aria-checked="true"]::before { background: radial-gradient(circle at 1.1rem 50%, #fff .26rem, transparent .3rem) #111827; }
 .scoring-route-new-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .3rem .8rem; margin-bottom: .35rem; }
 .scoring-route-new-head h5 { margin: 0; }
 /* The switch of the rows with Non-Qualified Calls, light over the buttons of the app, with its track and knob. */
 .scoring-route-body button.scoring-route-new-switch { display: inline-flex; align-items: center; gap: .4rem; padding: .15rem .55rem; border: 1px solid #d6dbe3; border-radius: 999px; background: #fff; background-image: none; box-shadow: none; color: #1f2937; -webkit-text-fill-color: #1f2937; font-size: .74rem; font-weight: 600; cursor: pointer; }
 .scoring-route-new-switch::before { content: ''; width: 1.5rem; height: .8rem; border-radius: 999px; background: radial-gradient(circle at .4rem 50%, #fff .26rem, transparent .3rem) #cbd5e1; }
-.scoring-route-new-switch[aria-checked="true"]::before { background: radial-gradient(circle at 1.1rem 50%, #fff .26rem, transparent .3rem) #be123c; }
+.scoring-route-new-switch[aria-checked="true"]::before { background: radial-gradient(circle at 1.1rem 50%, #fff .26rem, transparent .3rem) #111827; }
 /* The row chosen, whose stretches stand out on the map. */
 .scoring-route-new-table tbody tr[aria-selected="true"] td { background: #ffedd5; box-shadow: inset 0 1px 0 #f97316, inset 0 -1px 0 #f97316; }
 .scoring-route-new-scroll { max-height: 26rem; overflow: auto; border: 1px solid #eef1f5; border-radius: 10px; }

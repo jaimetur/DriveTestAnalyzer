@@ -796,7 +796,7 @@ MAP_WIDTH_PX = 1500
 SLIDE_NEW_ROUTES = 6
 
 
-NQ_POINT_COLOR = '#BE123C'
+NQ_POINT_COLOR = '#111827'
 
 
 def render_route_map(cells: list[list[float]], cell_metres: int, width: int = MAP_WIDTH_PX,
@@ -833,7 +833,7 @@ def render_route_map(cells: list[list[float]], cell_metres: int, width: int = MA
             draw.rectangle([x - side / 2, y - side / 2, x + side / 2, y + side / 2], fill=fill)
     for lon, lat, *_rest in points or []:
         x, y = project(lat, lon)
-        draw.ellipse([x - 6, y - 6, x + 6, y + 6], fill=(190, 18, 60, 235), outline=(255, 255, 255, 255), width=2)
+        draw.ellipse([x - 7, y - 7, x + 7, y + 7], fill=(17, 24, 39, 255), outline=(255, 255, 255, 255), width=3)
     for label in labels or []:
         x, y = project(label['center'][1], label['center'][0])
         text = f"{int(label['number']):02d}"
@@ -895,7 +895,7 @@ def add_route_comparison_slides(presentation: Any, route: dict[str, Any] | None,
         nq = item.get('nq')
         if nq:
             cards.append(('NQ Calls in new routes', f"{nq['new']:,}",
-                          f"{_rate_text(nq.get('rate_new'))} of their tests · in both: {_rate_text(nq.get('rate_common'))}", '#BE123C'))
+                          f"{_rate_text(nq.get('rate_new'))} of their tests · in both: {_rate_text(nq.get('rate_common'))}", NQ_POINT_COLOR))
         for index, (title, value, detail, color) in enumerate(cards):
             column, row = index % 2, index // 2
             left, top = 8.15 + column * 2.45, 1.5 + row * .95
@@ -920,7 +920,7 @@ def add_route_comparison_slides(presentation: Any, route: dict[str, Any] | None,
         if not stretches:
             lines.append(('Both campaigns drove the same route.', 9, False, '#1F2937'))
         text(8.15, 4.4, 4.9, 2.4, lines)
-        legend = ' · '.join(PART_LABELS) + (f' · Dark red dots: the Non-Qualified Calls of {second}' if calls and item.get('nq_points') else '')
+        legend = ' · '.join(PART_LABELS) + (f' · Black dots: the Non-Qualified Calls of {second}' if calls and item.get('nq_points') else '')
         chosen = route.get('region_filter') or {}
         regions = (f"; {'every Region but' if chosen.get('exclude') else 'Regions'} {', '.join(chosen['values'])}"
                    if chosen.get('values') else '')
