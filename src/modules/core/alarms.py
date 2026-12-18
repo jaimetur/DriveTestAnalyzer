@@ -127,9 +127,9 @@ FIRST_POLICY_KEY = 'server_alarm_policy_v1'
 GROUPS = {'interactive': 'What users click', 'analytical': 'Calculations', 'heavy': 'Heavy work'}
 # (The background jobs a user launches are calculations or heavy work too, see job_times.)
 # How the status panel and the last 24 hours name each type: its name, what it holds in two words and in one line.
-TYPE_NAMES = {'interactive': ('Clicks', 'pages, filters', 'pages, filters, opening a call'),
-              'analytical': ('Calculations', 'Scoring, maps', 'Scoring, Network Insights, maps'),
-              'heavy': ('Heavy work', 'reports, exports', 'reports, exports, PPT, CDR processing, backups')}
+TYPE_NAMES = {'interactive': ('Clicks', 'pages, filters, …', 'pages, filters, opening a call, …'),
+              'analytical': ('Calculations', 'Scoring, maps, …', 'Scoring, Network Insights, maps, …'),
+              'heavy': ('Heavy work', 'reports, exports, …', 'reports, exports, PPT, CDR processing, backups, …')}
 METRICS = ('p95', 'p99')
 # Of each type and percentile: the goal, the warning (3 times the goal) and the critical limit (6 times), in seconds; the requests
 # needed in WINDOW_MINUTES to judge it, and how many of them over the limit.

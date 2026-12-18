@@ -93,6 +93,26 @@
     document.documentElement.classList.toggle('status-panel-open', show);
     if (show) { place(); refresh(); }
   };
+  // Its table, here and in Super Admin › Alarms, comes with the hours in UTC: they are said in the local time of who
+  // opens it, a day apart from the other where the local day changes, with the UTC hour on hover.
+  const localHours = (root) => {
+    let previous = '';
+    root.querySelectorAll('[data-server-hour]').forEach((cell) => {
+      const at = new Date(cell.dataset.serverHour);
+      if (Number.isNaN(at.getTime())) return;
+      const day = at.toLocaleDateString('en-GB', {day: 'numeric', month: 'short'});
+      cell.title = `${cell.textContent.trim().slice(0, 5)} UTC`;
+      cell.querySelector('b').textContent = at.toLocaleTimeString('en-GB', {hour: '2-digit', minute: '2-digit'});
+      cell.querySelector('small').textContent = day;
+      cell.closest('tr').classList.toggle('is-new-day', Boolean(previous) && day !== previous);
+      previous = day;
+    });
+    root.querySelectorAll('[data-server-hours-title]').forEach((title) => {
+      title.textContent = 'Hour';
+      title.title = 'In your local time; the UTC hour shows over each one';
+    });
+  };
+  localHours(document);
   // The last 24 hours of the server, hour by hour, in a dialog of their own (administrators).
   const openHours = async (button) => {
     button.disabled = true;
@@ -103,6 +123,7 @@
       dialog.className = 'server-hours-dialog';
       dialog.setAttribute('aria-labelledby', 'server-hours-title');
       dialog.innerHTML = `<header><div><h2 id="server-hours-title">Last 24 Hours</h2><p>The figures of the server, hour by hour</p></div><button type="button" aria-label="Close">×</button></header><div class="server-hours-body">${await response.text()}</div>`;
+      localHours(dialog);
       dialog.querySelector('header button').addEventListener('click', () => dialog.close());
       dialog.addEventListener('click', (event) => { if (event.target === dialog) dialog.close(); });
       dialog.addEventListener('close', () => dialog.remove());

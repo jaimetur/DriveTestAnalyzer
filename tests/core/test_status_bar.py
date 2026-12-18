@@ -1,5 +1,6 @@
 """Ticket #246: the status bar of the header, with the background tasks and, for every user, the users with a page open
 and the CPU, memory and disk the tool uses, and the panel it opens."""
+import re
 from pathlib import Path
 
 import src.DriveTestAnalyzer as core
@@ -181,6 +182,8 @@ def test_administrators_open_the_last_24_hours_from_the_panel(client):
     assert set(answer['types']) == {'interactive', 'analytical', 'heavy'} and all(len(item['goals']) == 2 for item in answer['types'].values())
     table = client.get('/api/server-status/last-24-hours')
     assert table.status_code == 200 and 'server-hour-figure is-critical">10<' in table.text and '0.30 s' in table.text
+    # Its hours go in UTC to be said in the local time of who opens it.
+    assert re.search(r'data-server-hour="\d{4}-\d\d-\d\dT\d\d:00:00Z"', table.text) and 'data-server-hours-title' in table.text
     # The same table as in Super Admin.
     assert 'server-hour-figure is-critical">10<' in client.get('/super-admin').text
     core.repository.create_user('field273', 'field123', 'user-viewer')

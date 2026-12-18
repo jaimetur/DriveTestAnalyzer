@@ -26,7 +26,7 @@
           <h3><span>1</span>Response times</h3>
           <p>How long each type of request may take: green within its goal, then a warning and a critical alarm. Write any value, or choose one with ▾.</p>
           <div class="alarm-times" data-alarm-limits="{{ server_alarms.limits | tojson | forceescape }}" data-min="{{ server_alarms.min_limit }}" data-max="{{ server_alarms.max_limit }}">
-            {% for group, note in [('interactive', 'Pages, filters, opening a call'), ('analytical', 'Scoring, Network Insights, maps'), ('heavy', 'Reports, exports, PPT, CDR processing, backups')] %}
+            {% for group, note in [('interactive', 'Pages, filters, opening a call, …'), ('analytical', 'Scoring, Network Insights, maps, …'), ('heavy', 'Reports, exports, PPT, CDR processing, backups, …')] %}
             {% set title = server_alarms.groups[group] %}
             <article class="alarm-time is-{{ group }}">
               <header><h4>{{ title }} <em>{{ group | capitalize }}</em></h4><small>{{ note }}</small></header>
