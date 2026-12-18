@@ -18,6 +18,8 @@
   const CALLS_KEY = `${SELECTION_KEY}:nq-calls`;
   const ONLY_NQ_KEY = `${SELECTION_KEY}:only-nq`;
   const NQ_COLOR = '#111827';
+  // The Non-Qualified Calls by service (the number of each point): Voice, Data and Speech, each in its colour.
+  const NQ_SERVICES = [{label: 'Voice', color: '#7e22ce'}, {label: 'Data', color: '#06b6d4'}, {label: 'Speech', color: '#facc15'}];
   const options = new Map();
   const routes = new Map();
   // The comparison drawn for each choice, so that the Operators chips (which draw the tab again) do not ask for it again.
@@ -69,7 +71,9 @@
   // A map of the cells of one operator: drag to move, the wheel to zoom towards the pointer, + − and Fit, and a larger view.
   // (``labels``: the new stretches, each with its number where it is written when ``labelsShown()``, ticket #280.)
   // (``points``: the Non-Qualified Calls of the current campaign, drawn as dots when ``pointsShown()``.)
-  function routeMap(cells, cellMetres, hidden, legend = null, labels = [], labelsShown = () => false, points = [], pointsShown = () => false) {
+  // (``hiddenServices``: the services of the calls hidden with their entry of the legend.)
+  function routeMap(cells, cellMetres, hidden, legend = null, labels = [], labelsShown = () => false, points = [], pointsShown = () => false,
+    hiddenServices = new Set()) {
     const box = element('div', 'scoring-route-map');
     const canvas = element('canvas', 'scoring-route-canvas');
     canvas.setAttribute('role', 'img');
@@ -143,31 +147,39 @@
         }
       }
       context.globalAlpha = 1;
-      // The Non-Qualified Calls of the current campaign where they started: black dots with a thick white ring, which read over the grey, blue and orange of the route.
+      // The Non-Qualified Calls of the current campaign where they started: dots over the route.
       const radius = Math.max(4, Math.min(6.5, side / 2 + 2));
-      const dots = (chosen, size, ring) => {
+      // (Each one in the colour of its service, with a white ring and a dark edge that part it from the route below.)
+      const dots = (chosen, size) => {
         if (!pointsShown() || !points.length) return;
-        context.fillStyle = NQ_COLOR;
-        context.strokeStyle = ring;
-        context.lineWidth = 2.5;
-        for (const [lon, lat, stretch] of points) {
-          // (A call follows the part of the route it is on: hidden with the new routes, or with the route driven in both.)
-          if (hidden.has(stretch ? 2 : 0) || !chosen(stretch)) continue;
-          const [x, y] = world(lon, lat, view.zoom);
-          const px = x - originX;
-          const py = y - originY;
-          if (px < -size || py < -size || px > width + size || py > height + size) continue;
-          context.beginPath();
-          context.arc(px, py, size, 0, 2 * Math.PI);
-          context.fill();
-          context.stroke();
+        for (const edge of [true, false]) {
+          for (const [lon, lat, stretch, service = 0] of points) {
+            // (A call follows the part of the route it is on: hidden with the new routes, or with the route driven in both.)
+            if (hidden.has(stretch ? 2 : 0) || hiddenServices.has(service) || !chosen(stretch)) continue;
+            const [x, y] = world(lon, lat, view.zoom);
+            const px = x - originX;
+            const py = y - originY;
+            if (px < -size - 4 || py < -size - 4 || px > width + size + 4 || py > height + size + 4) continue;
+            context.beginPath();
+            context.arc(px, py, edge ? size + 2.6 : size, 0, 2 * Math.PI);
+            if (edge) {
+              context.fillStyle = NQ_COLOR;
+              context.fill();
+            } else {
+              context.fillStyle = (NQ_SERVICES[service] || NQ_SERVICES[0]).color;
+              context.strokeStyle = '#fff';
+              context.lineWidth = 2;
+              context.fill();
+              context.stroke();
+            }
+          }
         }
       };
-      if (!selected.size) dots(() => true, radius, '#fff');
+      if (!selected.size) dots(() => true, radius);
       else {
         // The stretches chosen in the table stand out: the rest of the map under a veil, their squares larger with a dark
         // edge and their Non-Qualified Calls larger, with a dark ring.
-        dots(stretch => !selected.has(stretch), radius, '#fff');
+        dots(stretch => !selected.has(stretch), radius);
         context.fillStyle = 'rgba(255,255,255,.55)';
         context.fillRect(0, 0, width, height);
         const large = Math.max(side + 2, 6);
@@ -182,7 +194,7 @@
             context.fillRect(px - size / 2, py - size / 2, size, size);
           }
         }
-        dots(stretch => selected.has(stretch), radius + 2.5, '#fff');
+        dots(stretch => selected.has(stretch), radius + 2.5);
       }
       // The number of each new stretch (NR-01 is 01): the 20 longest always, the others from the zoom of a region on.
       if (labelsShown() && !hidden.has(2) && labels.length) {
@@ -633,7 +645,10 @@
     try { callsDrawn = window.localStorage.getItem(CALLS_KEY) !== '0'; } catch (_error) { /* per viewer only */ }
     const callSwitches = [];
     const withCalls = route.operators.some(item => item.nq);
-    const mapLegend = () => {
+    // The services of the calls hidden on the maps (a click on Voice, Data or Speech in the legend), and their entries.
+    const hiddenServices = new Set();
+    const serviceEntries = NQ_SERVICES.map(() => []);
+    const mapLegend = (points = []) => {
       const legend = element('div', 'scoring-route-legend');
       legend.classList.toggle('is-folded', folded);
       const head = element('button', 'scoring-route-legend-head', 'Legend');
@@ -673,7 +688,7 @@
         calls.type = 'button';
         calls.setAttribute('role', 'switch');
         calls.setAttribute('aria-checked', String(callsDrawn));
-        calls.title = 'Show or hide the Non-Qualified Calls of the current campaign (black dots with a white ring, where each one started) on every map';
+        calls.title = 'Show or hide the Non-Qualified Calls of the current campaign (dots where each one started: Voice purple, Data cyan, Speech yellow) on every map';
         calls.addEventListener('click', () => {
           callsDrawn = !callsDrawn;
           try { window.localStorage.setItem(CALLS_KEY, callsDrawn ? '1' : '0'); } catch (_error) { /* per viewer only */ }
@@ -682,6 +697,25 @@
         });
         callSwitches.push(calls);
         list.append(calls);
+        // Each service of the calls of this operator, in its colour, with its calls: a click hides or shows it on every map.
+        const services = element('div', 'scoring-route-legend-services');
+        for (const [index, service] of NQ_SERVICES.entries()) {
+          const count = points.filter(point => (point[3] || 0) === index).length;
+          if (!count) continue;
+          const entry = element('button', 'scoring-route-legend-entry scoring-route-legend-service', `${service.label} (${number(count)})`);
+          entry.type = 'button';
+          entry.style.setProperty('--route-color', service.color);
+          entry.setAttribute('aria-pressed', String(!hiddenServices.has(index)));
+          entry.title = `Click to hide or show the Non-Qualified Calls of ${service.label} on every map`;
+          entry.addEventListener('click', () => {
+            if (hiddenServices.has(index)) hiddenServices.delete(index); else hiddenServices.add(index);
+            serviceEntries[index].forEach(item => item.setAttribute('aria-pressed', String(!hiddenServices.has(index))));
+            maps.forEach(map => map.draw());
+          });
+          serviceEntries[index].push(entry);
+          services.append(entry);
+        }
+        if (services.childElementCount) list.append(services);
       }
       list.append(numbers);
       legend.append(head, list);
@@ -695,8 +729,8 @@
       const title = element('h5', 'scoring-route-operator-name', item.label || item.operator);
       const color = ctx.safeHexColor(item.color);
       if (color) title.style.color = color;
-      const map = routeMap(item.cells, route.cell_metres, hidden, mapLegend(), item.new_routes || [], () => numbered,
-        item.nq_points || [], () => callsDrawn);
+      const map = routeMap(item.cells, route.cell_metres, hidden, mapLegend(item.nq_points || []), item.new_routes || [], () => numbered,
+        item.nq_points || [], () => callsDrawn, hiddenServices);
       maps.push(map);
       card.append(title, summaryCards(item.summary, route, item.nq), map.box, newRoutesTable(item, route, map, tableState), stretchesTable(item.stretches, map));
       grid.append(card);

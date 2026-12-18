@@ -228,7 +228,8 @@ def campaign_calls(task_repository: Any, route: dict[str, Any], service: str = '
         rows = connection.execute(
             f"SELECT call_key, operator, service, campaign, latitude, longitude FROM {nq.NQ_CALL_LATEST_TABLE} "
             f"WHERE version_state NOT IN {nq.UNLISTED_VERSION_STATES} AND nr_mode = ?", (nr_mode,)).fetchall()
-    return [{'call_key': str(row['call_key']), 'operator': str(row['operator'] or ''), 'latitude': row['latitude'], 'longitude': row['longitude']}
+    return [{'call_key': str(row['call_key']), 'operator': str(row['operator'] or ''), 'latitude': row['latitude'], 'longitude': row['longitude'],
+             'service': str(row['service'] or '')}
             for row in rows if campaign_identity(row['campaign']) in wanted and (service == 'all' or str(row['service']) == service)]
 
 
@@ -435,8 +436,10 @@ def annotate(task_repository: Any, route: dict[str, Any] | None, view: dict[str,
                           for entry in new_routes]
         new = sum(entry['nq_calls'] for entry in new_routes)
         common = int((visible & (part[own] == routes.BOTH)).sum())
-        # Where each call started, for the map: [longitude, latitude, its new stretch (0 on none)].
-        points = [[round(_number(calls[index]['longitude']), 5), round(_number(calls[index]['latitude']), 5), int(stretch[index])]
+        # Where each call started, for the map: [longitude, latitude, its new stretch (0 on none), its service (the number of
+        # routes.NQ_SERVICES: Voice, Data, Speech)].
+        points = [[round(_number(calls[index]['longitude']), 5), round(_number(calls[index]['latitude']), 5), int(stretch[index]),
+                   routes.NQ_SERVICES.index(calls[index]['service']) if calls[index]['service'] in routes.NQ_SERVICES else 0]
                   for index in own[visible & located].tolist()]
         unlocated = 0 if chosen.get('values') else int((~located).sum())
         tests_new = sum(int(entry['tests']) for entry in new_routes)

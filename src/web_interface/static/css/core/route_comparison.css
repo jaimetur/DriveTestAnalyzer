@@ -49,6 +49,9 @@
 .scoring-route-legend-switch::before { width: 1.5rem; height: .8rem; border-radius: 999px; background: radial-gradient(circle at .4rem 50%, #fff .26rem, transparent .3rem) #cbd5e1; }
 .scoring-route-legend-switch[aria-checked="true"]::before { background: radial-gradient(circle at 1.1rem 50%, #fff .26rem, transparent .3rem) #f97316; }
 .scoring-route-legend-calls[aria-checked="true"]::before { background: radial-gradient(circle at 1.1rem 50%, #fff .26rem, transparent .3rem) #111827; }
+/* The services of the calls, in the legend: a round dot of the colour of each one, with its white ring and dark edge. */
+.scoring-route-legend-services { display: flex; flex-wrap: wrap; gap: .25rem; padding-left: .9rem; }
+.scoring-route-legend-service::before { border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1.5px #111827; box-sizing: border-box; width: .85rem; height: .85rem; }
 .scoring-route-new-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .3rem .8rem; margin-bottom: .35rem; }
 .scoring-route-new-head h5 { margin: 0; }
 /* The switch of the rows with Non-Qualified Calls, light over the buttons of the app, with its track and knob. */

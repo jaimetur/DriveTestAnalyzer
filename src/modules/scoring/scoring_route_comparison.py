@@ -797,6 +797,11 @@ SLIDE_NEW_ROUTES = 6
 
 
 NQ_POINT_COLOR = '#111827'
+# The services of the Non-Qualified Calls drawn on the maps, in the order of their number in each point, with the colour
+# of each one (a white ring and a dark edge around it: they read over the grey, blue and orange of the route).
+NQ_SERVICES = ('voice', 'data', 'speech')
+NQ_SERVICE_COLORS = ('#7E22CE', '#06B6D4', '#FACC15')
+NQ_SERVICE_LABELS = ('Voice', 'Data', 'Speech')
 
 
 def render_route_map(cells: list[list[float]], cell_metres: int, width: int = MAP_WIDTH_PX,
@@ -831,9 +836,12 @@ def render_route_map(cells: list[list[float]], cell_metres: int, width: int = MA
                 continue
             x, y = project(lat, lon)
             draw.rectangle([x - side / 2, y - side / 2, x + side / 2, y + side / 2], fill=fill)
-    for lon, lat, *_rest in points or []:
+    for lon, lat, *rest in points or []:
         x, y = project(lat, lon)
-        draw.ellipse([x - 7, y - 7, x + 7, y + 7], fill=(17, 24, 39, 255), outline=(255, 255, 255, 255), width=3)
+        color = NQ_SERVICE_COLORS[int(rest[1]) if len(rest) > 1 and 0 <= int(rest[1]) < len(NQ_SERVICE_COLORS) else 0]
+        draw.ellipse([x - 9, y - 9, x + 9, y + 9], fill=(17, 24, 39, 255))
+        draw.ellipse([x - 8, y - 8, x + 8, y + 8], fill=tuple(int(color[index:index + 2], 16) for index in (1, 3, 5)) + (255,),
+                     outline=(255, 255, 255, 255), width=3)
     for label in labels or []:
         x, y = project(label['center'][1], label['center'][0])
         text = f"{int(label['number']):02d}"
@@ -920,7 +928,7 @@ def add_route_comparison_slides(presentation: Any, route: dict[str, Any] | None,
         if not stretches:
             lines.append(('Both campaigns drove the same route.', 9, False, '#1F2937'))
         text(8.15, 4.4, 4.9, 2.4, lines)
-        legend = ' · '.join(PART_LABELS) + (f' · Black dots: the Non-Qualified Calls of {second}' if calls and item.get('nq_points') else '')
+        legend = ' · '.join(PART_LABELS) + (f' · Dots: the Non-Qualified Calls of {second} (Voice purple, Data cyan, Speech yellow)' if calls and item.get('nq_points') else '')
         chosen = route.get('region_filter') or {}
         regions = (f"; {'every Region but' if chosen.get('exclude') else 'Regions'} {', '.join(chosen['values'])}"
                    if chosen.get('values') else '')
