@@ -355,14 +355,44 @@ def test_the_response_times_are_told_minute_by_minute(monkeypatch):
         request_metrics.reset()
 
 
+def test_each_type_of_request_is_told_apart_against_its_own_goals(monkeypatch):
+    from src.modules.core import shared_cache
+    monkeypatch.setattr(shared_cache, 'available', lambda: False)
+    request_metrics.reset()
+    try:
+        now = int(request_metrics.time.time() // 60)
+        for ago, route, seconds in ((2, 'GET /scoring', 0.2), (2, 'GET /scoring', 0.2), (1, 'POST /api/scoring/results', 14),
+                                    (1, request_metrics.AUTOMATIC + 'GET /api/background-tasks', 0.01)):
+            counts = request_metrics._local[(now - ago, route)]
+            counts[request_metrics._bucket(seconds * 1000)] += 1
+            counts[-1] += seconds * 1000
+        goals = {group: alarms.goals_ms(alarms.DEFAULTS, group) for group in alarms.GROUPS}
+        types = request_metrics.summary(15, overrides='', type_goals=goals)['types']
+        assert {name: item['count'] for name, item in types.items()} == {'interactive': 2, 'analytical': 1, 'heavy': 0}
+        assert all(len(item['timeline']) == 15 for item in types.values())
+        assert [item['count'] for item in types['analytical']['timeline'] if item['count']] == [1]
+        # One slow calculation is listed, though nobody asked for it twice; a click never among the calculations.
+        assert [item['route'] for item in types['analytical']['slowest']] == ['POST /api/scoring/results']
+        assert [goal['level'] for goal in alarms.goals(types['analytical'], alarms.DEFAULTS, 'analytical')] == ['above-goal', 'above-goal']
+        assert [(goal['value_ms'], goal['level']) for goal in alarms.goals(types['heavy'], alarms.DEFAULTS, 'heavy')] == [(None, ''), (None, '')]
+        # An exception of Super Admin > Alarms moves a request to another type here too.
+        types = request_metrics.summary(15, overrides='heavy /api/scoring/*', type_goals=goals)['types']
+        assert (types['analytical']['count'], types['heavy']['count']) == (0, 1)
+    finally:
+        request_metrics.reset()
+
+
 def test_the_figures_of_an_hour_take_the_level_of_the_alarms():
     config = alarms.DEFAULTS
-    hour = {'requests': 1000, 'errors': 0, 'p95': 300, 'p99': 1200, 'cpu': 8, 'memory': 11, 'disk': 35, 'wait': 0, 'users': 3}
+    quick = {'interactive': {'p95': 300, 'p99': 1200}, 'analytical': {'p95': 300, 'p99': 1200}, 'heavy': {'p95': 300, 'p99': 1200}}
+    hour = {'requests': 1000, 'errors': 0, 'groups': quick, 'cpu': 8, 'memory': 11, 'disk': 35, 'wait': 0, 'users': 3}
     assert set(alarms.hour_levels(hour, config).values()) == {'goal'}
-    busy = {**hour, 'errors': 14, 'p95': 1760, 'p99': 21000, 'cpu': 93, 'memory': 80, 'disk': 86, 'wait': 4}
-    assert alarms.hour_levels(busy, config) == {'errors': 'above-goal', 'p95': 'above-goal', 'p99': 'warning', 'cpu': 'warning',
+    # (The same times in each type: each is judged with its own goal and limits.)
+    busy = {**hour, 'errors': 14, 'groups': dict.fromkeys(quick, {'p95': 1760, 'p99': 21000}), 'cpu': 93, 'memory': 80, 'disk': 86, 'wait': 4}
+    assert alarms.hour_levels(busy, config) == {'errors': 'above-goal', 'interactive_p95': 'above-goal', 'interactive_p99': 'warning',
+                                                'analytical_p95': 'goal', 'analytical_p99': 'above-goal', 'heavy_p95': 'goal', 'heavy_p99': 'above-goal', 'cpu': 'warning',
                                                 'memory': 'above-goal', 'disk': 'critical', 'wait': 'warning'}
-    assert alarms.hour_levels({**hour, 'errors': 30, 'p95': 11000}, config)['errors'] == 'critical'
+    assert alarms.hour_levels({**hour, 'errors': 30}, config)['errors'] == 'critical'
     unknown = {key: None for key in hour} | {'requests': 0, 'errors': 0}
     assert set(alarms.hour_levels(unknown, config).values()) == {''}
 
@@ -482,11 +512,19 @@ def test_the_hours_show_the_automatic_requests_apart(client):
     try:
         figures = busy(count=50, p95_ms=300, p99_ms=900)
         figures['requests']['automatic'] = {'count': 5000, 'errors': 0}
+        figures['requests']['groups'] = {'interactive': {'count': 45, 'p95_ms': 300, 'p99_ms': 900, 'histogram': [0.0] * (len(request_metrics.BUCKETS_MS) + 1)},
+                                         'analytical': {'count': 2, 'p95_ms': 31000, 'p99_ms': 31000, 'histogram': [0.0] * (len(request_metrics.BUCKETS_MS) + 1)},
+                                         'heavy': {'count': 0, 'p95_ms': None, 'p99_ms': None, 'histogram': [0.0] * (len(request_metrics.BUCKETS_MS) + 1)}}
         alarms.check(core.repository, figures)
         hour = core.server_hours()[0]
         assert (hour['requests'], hour['automatic']) == (10, 1000)
+        # (Two calculations of the 5 minutes of the sample: less than one a minute, still one.)
+        assert {name: (row['requests'], row['p95']) for name, row in hour['groups'].items()} == {
+            'interactive': (9, 300), 'analytical': (1, 31000), 'heavy': (0, None)}
+        assert (hour['levels']['interactive_p95'], hour['levels']['analytical_p95'], hour['levels']['heavy_p95']) == ('goal', 'critical', '')
         login(client)
-        assert 'is-automatic' in client.get('/api/server-status/last-24-hours').text
+        table = client.get('/api/server-status/last-24-hours').text
+        assert 'is-automatic' in table and 'server-hour-type is-analytical' in table and 'server-hour-figure is-critical">31.0 s<' in table
     finally:
         clear_alarms()
 

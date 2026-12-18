@@ -125,6 +125,10 @@ POLICY_KEY = 'server_alarm_policy_v2'
 FIRST_POLICY_KEY = 'server_alarm_policy_v1'
 # The types of request, each judged by its p95 and its p99.
 GROUPS = {'interactive': 'What users click', 'analytical': 'Calculations', 'heavy': 'Heavy work'}
+# How the status panel and the last 24 hours name each type: its name, what it holds in two words and in one line.
+TYPE_NAMES = {'interactive': ('Clicks', 'pages, filters', 'pages, filters, opening a call'),
+              'analytical': ('Calculations', 'Scoring, maps', 'Scoring, Network Insights, maps'),
+              'heavy': ('Heavy work', 'reports, exports', 'reports, exports, charts of a PPT')}
 METRICS = ('p95', 'p99')
 # Of each type and percentile: the goal, the warning (3 times the goal) and the critical limit (6 times), in seconds; the requests
 # needed in WINDOW_MINUTES to judge it, and how many of them over the limit.
@@ -177,9 +181,9 @@ def _number(value):
     return int(value) if value == int(value) else value
 
 
-def goals_ms(config):
-    """The goals of p95 and p99 of the interactive requests, in milliseconds."""
-    return round(config['interactive_p95_goal'] * 1000), round(config['interactive_p99_goal'] * 1000)
+def goals_ms(config, group='interactive'):
+    """The goals of p95 and p99 of a type of requests, in milliseconds."""
+    return round(config[f'{group}_p95_goal'] * 1000), round(config[f'{group}_p99_goal'] * 1000)
 
 
 def exceptions(config):
@@ -223,10 +227,13 @@ def hour_levels(hour, config):
         return '' if value is None else 'critical' if value >= limit else 'above-goal' if value >= near else 'goal'
 
     errors = 100 * hour['errors'] / hour['requests'] if hour['requests'] else None
+    times = {}
+    for group, metric in TIMES:
+        value = ((hour.get('groups') or {}).get(group) or {}).get(metric)
+        times[f'{group}_{metric}'] = '' if value is None else time_level(value, config, group, metric)
     return {
+        **times,
         'errors': '' if errors is None else 'critical' if errors > limits['server_errors'] else 'above-goal' if errors else 'goal',
-        'p95': '' if hour['p95'] is None else time_level(hour['p95'], config),
-        'p99': '' if hour['p99'] is None else time_level(hour['p99'], config, metric='p99'),
         # (The CPU has no alarm: from 90% the server has no room left.)
         'cpu': '' if hour['cpu'] is None else 'warning' if hour['cpu'] >= 90 else 'above-goal' if hour['cpu'] >= 70 else 'goal',
         'memory': against(hour['memory'], limits['memory'], limits['memory'] - 15),
@@ -235,17 +242,16 @@ def hour_levels(hour, config):
     }
 
 
-def goals(stats, config):
-    """The goals of the response times as the status panel shows them: the time of each percentile and the share of the
-    requests within its goal, coloured by the limits of the interactive alarms."""
+def goals(stats, config, group='interactive'):
+    """The goals of the response times of a type of requests as the status panel shows them: the time of each percentile and
+    the share of the requests within its goal, coloured by the limits of its alarms (without requests, no time nor level)."""
     found = []
-    for percent, goal in zip((95, 99), goals_ms(config)):
-        warning, critical = (config[f'interactive_p{percent}_{part}'] for part in ('warning', 'critical'))
+    for percent, goal in zip((95, 99), goals_ms(config, group)):
+        warning, critical = (config[f'{group}_p{percent}_{part}'] for part in ('warning', 'critical'))
         value = stats.get(f'p{percent}_ms')
-        if value is not None:
-            found.append({'percent': percent, 'value_ms': value, 'goal_ms': goal, 'warning_ms': warning * 1000,
-                          'critical_ms': critical * 1000, 'level': level(value, goal, warning, critical),
-                          'within_percent': stats['within'][str(goal)]})
+        found.append({'percent': percent, 'value_ms': value, 'goal_ms': goal, 'warning_ms': warning * 1000,
+                      'critical_ms': critical * 1000, 'level': '' if value is None else level(value, goal, warning, critical),
+                      'within_percent': stats['within'].get(str(goal))})
     return found
 
 

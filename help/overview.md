@@ -66,8 +66,8 @@ Long operations continue while the user navigates between modules or signs out. 
 The status bar of the header counts the tasks running and queued from any application page (and, for admins and super-admins, the CPU, memory and disk the tool uses). Selecting it opens a panel whose cards group the live tasks by execution context, with their label, detail, percentage, elapsed time and progress bar (see [Status bar and background tasks](web-interface.md#status-bar-and-background-tasks)):
 
 - **Yellow — Active workspace**: work attached to the workspace currently open in the browser.
-- **Blue — Other workspace**: work that continues for a different workspace after the user switches away from it.
-- **Red — System tasks**: deployment-wide work such as portable-package and server-transfer operations.
+- **Blue — Other workspaces**: work that continues for other workspaces after the user switches away from them, in one card, each task under the name of its workspace.
+- **Red — Server**: deployment-wide work such as portable-package and server-transfer operations.
 
 Cards identify the real active preparation or rendering task. An **Interrupt task** action appears when the job supports cancellation.
 

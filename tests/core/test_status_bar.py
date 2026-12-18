@@ -166,9 +166,16 @@ def test_administrators_open_the_last_24_hours_from_the_panel(client):
     with core.repository.global_connection() as conn:
         alarms.ensure_schema(conn)
         conn.execute("INSERT INTO server_samples (sampled_at, figures) VALUES (?, ?)", (
-            datetime.now(timezone.utc).isoformat()[:16], '{"requests": {"count": 500, "errors": 50, "p95_ms": 300, "p99_ms": 900}, "cpu": 12, "users": 3}'))
+            datetime.now(timezone.utc).isoformat()[:16], '{"requests": {"count": 500, "errors": 50, "p95_ms": 300, "p99_ms": 900}, "groups": {"interactive": {"count": 500, "p95_ms": 300, "p99_ms": 900}}, "cpu": 12, "users": 3}'))
     login(client)
     assert 'data-status-hours-open' in client.get('/workspace').text
+    # The response times apart for each type of request, under the figures of the machine, and their level beside the server.
+    page = client.get('/workspace').text
+    for kind in ('interactive', 'analytical', 'heavy'):
+        assert f'data-status-type="{kind}"' in page and f'data-status-type-chip="{kind}"' in page
+    assert page.index('data-status-type-chip') < page.index('data-status-cache ') < page.index('data-status-type="interactive"')
+    answer = client.get('/api/server-status?requests=1').json()['requests']
+    assert set(answer['types']) == {'interactive', 'analytical', 'heavy'} and all(len(item['goals']) == 2 for item in answer['types'].values())
     table = client.get('/api/server-status/last-24-hours')
     assert table.status_code == 200 and 'server-hour-figure is-critical">10<' in table.text and '0.30 s' in table.text
     # The same table as in Super Admin.

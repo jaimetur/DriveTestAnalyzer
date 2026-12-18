@@ -8587,7 +8587,7 @@ document.querySelectorAll('[data-export-package-form]').forEach((form) => {
       hidePendingOfferReminder();
       if (accepted) {
         showInfoDialog(
-          `The request was accepted. The package is created in the background and ${requester} downloads it; the System tasks card follows it.`,
+          `The request was accepted. The package is created in the background and ${requester} downloads it; the Server card of the background tasks follows it.`,
           {title: 'Transfer request accepted', tone: 'info'},
         );
       }
@@ -8829,7 +8829,7 @@ document.querySelectorAll('[data-export-package-form]').forEach((form) => {
     }
   };
   window.addEventListener('drivetest-analyzer:review-incoming-transfer', (event) => {
-    // The System tasks card is a durable fallback for browsers which delayed
+    // The Server card is a durable fallback for browsers which delayed
     // the automatic prompt while the page was in the background.
     const offerId = String(event?.detail?.offerId || '');
     if (reviewingOffer || pollingOffers) {
@@ -13424,7 +13424,7 @@ if (queueNode) {
     const heading = document.createElement('h3');
     heading.className = 'background-task-workspace';
     heading.textContent = group.workspace_id === '__server__'
-      ? 'System tasks'
+      ? 'Server'
       : group.is_active
       ? `Active workspace · ${group.workspace_name}`
       : String(group.workspace_name || 'Workspace');
@@ -13451,7 +13451,9 @@ if (queueNode) {
         if (Number.isFinite(leftTime) !== Number.isFinite(rightTime)) return Number.isFinite(leftTime) ? -1 : 1;
         return left.index - right.index;
       })
-      .map(({task}) => task);
+      .map(({task}) => task)
+      // (What runs first, then what waits in its order: what does not fit in the card is the end of the queue.)
+      .sort((left, right) => Number(taskIsQueued(left)) - Number(taskIsQueued(right)));
     const taskCount = document.createElement('span');
     taskCount.className = 'background-task-count';
     taskCount.textContent = `${tasks.length} task${tasks.length === 1 ? '' : 's'}`;
@@ -13470,7 +13472,7 @@ if (queueNode) {
       stopAll.setAttribute('aria-label', stopAll.title);
       stopAll.addEventListener('click', async () => {
         const accepted = await showConfirmDialog(
-          `Stop all ${stoppableTasks.length} interruptible background task${stoppableTasks.length === 1 ? '' : 's'} in “${String(group.workspace_name || 'System tasks')}”?`,
+          `Stop all ${stoppableTasks.length} interruptible background task${stoppableTasks.length === 1 ? '' : 's'} in “${String(group.workspace_name || 'Server tasks')}”?`,
           {title: 'Interrupt all background tasks', confirmLabel: 'Stop all'},
         );
         if (!accepted) return;
@@ -13521,9 +13523,11 @@ if (queueNode) {
       taskHead.className = 'background-task-head';
       const label = document.createElement('span');
       label.className = 'background-task-label';
-      label.textContent = designName
+      label.textContent = `${task.workspace_label ? `${task.workspace_label} · ` : ''}${designName
         ? `PPT Design “${designName}”: ${String(task.label || 'Background task')}`
-        : String(task.label || 'Background task');
+        : String(task.label || 'Background task')}`;
+      // (One line in the panel: the whole name over it.)
+      label.title = label.textContent;
       taskHead.append(label);
       if (task.review_transfer_offer_id) {
         const review = document.createElement('button');
@@ -13605,16 +13609,44 @@ if (queueNode) {
       list.append(item);
     });
     panel.append(list);
+    const more = document.createElement('p');
+    more.className = 'background-task-more';
+    more.hidden = true;
+    panel.append(more);
     list.dataset.restoreScrollTop = String(panelScrollPositions.get(panelStateKey) || 0);
     list.addEventListener('scroll', () => {
       if (list.dataset.restoringScroll === 'true') return;
       panelScrollPositions.set(panelStateKey, list.scrollTop);
+      tellMore(list);
     }, {passive: true});
     return panel;
   };
 
+  // A card shows three rows of tasks and scrolls: under them, how many are further down.
+  const tellMore = (list) => {
+    const more = list.parentElement?.querySelector('.background-task-more');
+    const view = list.getBoundingClientRect();
+    if (!more || !view.height) return;
+    const scrolls = list.scrollHeight > list.clientHeight + 4;
+    const below = [...list.children].filter((item) => { const box = item.getBoundingClientRect(); return box.top + box.height / 2 > view.bottom; }).length;
+    more.hidden = !scrolls;
+    more.textContent = below ? `▾ ${below} more: scroll to see ${below === 1 ? 'it' : 'them'}` : '▴ Scroll up to see the first ones';
+  };
+  const listSizes = typeof ResizeObserver === 'function' ? new ResizeObserver((entries) => entries.forEach((entry) => tellMore(entry.target))) : null;
+
+  // The tasks of the other workspaces share one card, each under the name of its workspace.
+  const withOtherWorkspacesTogether = (groups) => {
+    const isOther = (group) => !group.is_active && !group.dock && !['__server__', '__client__'].includes(String(group.workspace_id));
+    const others = groups.filter(isOther);
+    if (!others.length) return groups;
+    return [...groups.filter((group) => !isOther(group)), {
+      workspace_id: '__others__', workspace_name: 'Other workspaces', is_active: false,
+      tasks: others.flatMap((group) => group.tasks.map((task) => ({...task, workspace_label: String(group.workspace_name || 'Workspace')}))),
+    }];
+  };
+
   const render = (groups) => {
-    const normalized = Array.isArray(groups) ? groups.filter((group) => Array.isArray(group.tasks) && group.tasks.length) : [];
+    const normalized = withOtherWorkspacesTogether(Array.isArray(groups) ? groups.filter((group) => Array.isArray(group.tasks) && group.tasks.length) : []);
     const visiblePanelKeys = new Set(normalized.map(group => String(group.workspace_id)));
     minimizedPanels.forEach((_value, key) => {
       if (!visiblePanelKeys.has(key)) minimizedPanels.delete(key);
@@ -13666,6 +13698,12 @@ if (queueNode) {
     otherDock.replaceChildren(...otherGroups.map(refreshPanel));
     systemDock.replaceChildren(...systemGroups.map(refreshPanel));
     keepMovedPanelsInView();
+    // The server always second, whichever the first one; alone, or in twos and threes, the cards take the whole row.
+    const cards = [...activeDock.children, ...otherDock.children];
+    cards.splice(1, 0, ...systemDock.children);
+    cards.forEach((card, index) => { card.style.order = String(index); });
+    root.dataset.cards = String(cards.length);
+    root.querySelectorAll('.background-task-list').forEach((list) => { listSizes?.observe(list); tellMore(list); });
     root.querySelectorAll('[data-restore-scroll-top]').forEach((list) => {
       const restoredScrollTop = Number(list.dataset.restoreScrollTop) || 0;
       list.dataset.restoringScroll = 'true';

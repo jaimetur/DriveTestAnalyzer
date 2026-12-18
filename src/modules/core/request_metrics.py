@@ -184,13 +184,28 @@ def slowest(minutes: int, limit: int = 8) -> list[dict[str, Any]]:
     return found[:limit]
 
 
-def _read(minutes: int, by_minute: dict[int, list[float]] | None = None) -> tuple[dict[str, list[float]], str]:
+def _read(minutes: int, by_minute: dict[Any, list[float]] | None = None,
+          kind: Callable[[str], str] | None = None) -> tuple[dict[str, list[float]], str]:
     """The counts of the last ``minutes`` per route: of every process (Redis) or of this one. ``by_minute`` receives those of
-    each minute, of every route together (without the automatic ones)."""
+    each minute, of every route together (without the automatic ones) and, with ``kind`` (the type of a route), also those of
+    each (minute, type)."""
     from src.modules.core import shared_cache
     now = int(time.time() // 60)
     wanted = range(now - minutes + 1, now + 1)
     merged: dict[str, list[float]] = defaultdict(lambda: [0.0] * (len(BUCKETS_MS) + 3))
+    kinds: dict[str, str] = {}
+
+    def add_to_minute(minute: int, label: str, index: int, value: float) -> None:
+        if by_minute is None or label.startswith(AUTOMATIC):
+            return
+        keys: list[Any] = [minute]
+        if kind is not None:
+            if label not in kinds:
+                kinds[label] = kind(label)
+            keys.append((minute, kinds[label]))
+        for key in keys:
+            by_minute.setdefault(key, [0.0] * (len(BUCKETS_MS) + 3))[index] += value
+
     if shared_cache.available():
         try:
             flush()
@@ -201,8 +216,7 @@ def _read(minutes: int, by_minute: dict[int, list[float]] | None = None) -> tupl
                 for field, value in (values or {}).items():
                     label, _, index = (field.decode() if isinstance(field, bytes) else field).rpartition('\t')
                     merged[label][int(index)] += float(value)
-                    if by_minute is not None and not label.startswith(AUTOMATIC):
-                        by_minute.setdefault(minute, [0.0] * (len(BUCKETS_MS) + 3))[int(index)] += float(value)
+                    add_to_minute(minute, label, int(index), float(value))
             return merged, 'server'
         except Exception:  # noqa: BLE001 - the counts of this process instead
             shared_cache._failed()  # noqa: SLF001
@@ -213,11 +227,9 @@ def _read(minutes: int, by_minute: dict[int, list[float]] | None = None) -> tupl
         for (minute, label), counts in _local.items():
             if minute in wanted:
                 row = merged[label]
-                total = by_minute.setdefault(minute, [0.0] * (len(BUCKETS_MS) + 3)) if by_minute is not None and not label.startswith(AUTOMATIC) else None
                 for index, value in enumerate(counts):
                     row[index] += value
-                    if total is not None:
-                        total[index] += value
+                    add_to_minute(minute, label, index, value)
     return merged, 'process'
 
 
@@ -300,13 +312,16 @@ def above(group, seconds):
 
 
 def summary(minutes: int = 15, slowest: int = 6, describe: Callable[[str], str] | None = None,
-            *, overrides: str | None = None, goals: tuple[int, ...] = GOALS_MS) -> dict[str, Any]:
+            *, overrides: str | None = None, goals: tuple[int, ...] = GOALS_MS,
+            type_goals: dict[str, tuple[int, ...]] | None = None) -> dict[str, Any]:
     """Requests of the last ``minutes``: how many, their percentiles and errors, and the routes slowest on average, each
     with a name a person reads (``describe`` gives it from the route; the route itself without it). All of them of what users
-    ask for; ``automatic`` has how many the open pages made by themselves, and their errors."""
-    by_minute: dict[int, list[float]] = {}
+    ask for; ``automatic`` has how many the open pages made by themselves, and their errors. With ``type_goals`` (the goals of
+    each type of request, see category), ``types`` has the same figures of each type apart."""
+    by_minute: dict[Any, list[float]] = {}
     last = int(time.time() // 60)
-    merged, scope = _read(max(1, min(KEEP_MINUTES, minutes)), by_minute)
+    merged, scope = _read(max(1, min(KEEP_MINUTES, minutes)), by_minute,
+                          (lambda route: category(route, overrides or '')) if type_goals is not None else None)
     errors = len(BUCKETS_MS) + 1
     own = [merged.pop(label) for label in list(merged) if label.startswith(AUTOMATIC)]
     automatic = {'count': int(sum(sum(counts[:errors]) for counts in own)), 'errors': int(sum(counts[errors] for counts in own))}
@@ -321,16 +336,34 @@ def summary(minutes: int = 15, slowest: int = 6, describe: Callable[[str], str] 
                            'mean_ms': round(counts[errors + 1] / count), 'p95_ms': _percentile(counts, .95)})
     count = int(sum(overall[:errors]))
     routes.sort(key=lambda item: (item['mean_ms'], item['count']), reverse=True)
-    return {**({'groups': grouped(merged, overrides)} if overrides is not None else {}),
+
+    def timeline(*kind: str) -> list[dict[str, Any]]:
+        # (Minute by minute, oldest first: a minute without requests has no times.)
+        rows = []
+        for minute in range(last - minutes + 1, last + 1):
+            counts = by_minute.get((minute, *kind) if kind else minute)
+            rows.append({'at': minute * 60, 'count': int(sum(counts[:errors])) if counts else 0,
+                         'p95_ms': _percentile(counts, .95) if counts else None, 'p99_ms': _percentile(counts, .99) if counts else None})
+        return rows
+
+    types = {}
+    for name, its_goals in (type_goals or {}).items():
+        total = [0.0] * (len(BUCKETS_MS) + 3)
+        for key, counts in by_minute.items():
+            if isinstance(key, tuple) and key[1] == name:
+                total = [one + other for one, other in zip(total, counts)]
+        types[name] = {'count': int(sum(total[:errors])), 'errors': int(total[errors]),
+                       'p95_ms': _percentile(total, .95), 'p99_ms': _percentile(total, .99),
+                       'within': {str(goal): within(total, goal) for goal in its_goals}, 'timeline': timeline(name),
+                       # (Also those asked for once: one slow calculation is what a user waited for.)
+                       'slowest': [item for item in routes if category(item['route'], overrides or '') == name][:slowest]}
+    return {**({'types': types} if type_goals is not None else {}),
+            **({'groups': grouped(merged, overrides)} if overrides is not None else {}),
             'minutes': minutes, 'scope': scope, 'automatic': automatic, 'count': count, 'errors': int(overall[errors]),
             'mean_ms': round(overall[errors + 1] / count) if count else None,
             'p50_ms': _percentile(overall, .5), 'p95_ms': _percentile(overall, .95), 'p99_ms': _percentile(overall, .99),
             'within': {str(goal): within(overall, goal) for goal in goals},
-            # (Minute by minute, oldest first: a minute without requests has no times.)
-            'timeline': [{'at': minute * 60, 'count': int(sum(by_minute[minute][:errors])) if minute in by_minute else 0,
-                          'p95_ms': _percentile(by_minute[minute], .95) if minute in by_minute else None,
-                          'p99_ms': _percentile(by_minute[minute], .99) if minute in by_minute else None}
-                         for minute in range(last - minutes + 1, last + 1)],
+            'timeline': timeline(),
             'slowest': [item for item in routes if item['count'] >= SLOWEST_MIN_COUNT][:slowest]}
 
 

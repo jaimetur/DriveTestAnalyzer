@@ -234,7 +234,7 @@
     <section id="status-panel" class="status-panel" data-status-panel aria-label="Background tasks and server" hidden>
       <div class="status-panel-grip" aria-hidden="true"></div>
       <header class="status-panel-header">
-        <h2>Background tasks</h2>
+        <h2>Background tasks<span> and server</span></h2>
         <span class="status-panel-counts"><span class="status-panel-count-running"><b data-status-value="running">0</b> running</span><span class="status-panel-count-queued"><b data-status-value="queued">0</b> queued</span></span>
         <button type="button" class="status-panel-close" data-status-panel-close aria-label="Close the panel" title="Close">&times;</button>
       </header>
@@ -243,23 +243,31 @@
           <p class="status-panel-empty" data-status-panel-empty>No background task is running or waiting.</p>
           <div id="background-task-panels" class="background-task-panels" aria-live="polite" aria-label="Background tasks" hidden>
             <div class="background-task-dock background-task-dock-active" data-background-task-dock="active"></div>
-            <div class="background-task-dock background-task-dock-other" data-background-task-dock="other"></div>
             <div class="background-task-dock background-task-dock-system" data-background-task-dock="system"></div>
+            <div class="background-task-dock background-task-dock-other" data-background-task-dock="other"></div>
           </div>
         </div>
         {# The figures of the server, for every user (ticket #244). #}
         {% if true %}
         <div class="status-panel-server" data-status-server>
-          <h3>Server <span data-status-server-summary></span></h3>
           {# The alarms raised now (administrators only, Super Admin › Alarms). #}
           <ul class="status-alarms" data-status-alarms hidden></ul>
+          <div class="status-server-box status-server-line">
+          <div class="status-server-name">
+            <h3>Server <span data-status-server-summary></span></h3>
+            {# How the response times stand, so a warning is seen without going down to them. #}
+            <div class="status-type-chips">
+              {% for key, (name, short, hint) in request_types().items() %}<span class="status-level" data-status-type-chip="{{ key }}" title="Response times of the last 15 minutes: {{ hint }}" hidden>{{ name }} <b></b></span>{% endfor %}
+            </div>
+          </div>
           <div class="status-metric status-metric-users">
             <div class="status-metric-head"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3.2"/><path d="M3 20a6 6 0 0 1 12 0"/><circle cx="17" cy="9" r="2.4"/><path d="M15.5 14.2A4.6 4.6 0 0 1 21 18.6"/></svg><span>Users: <b class="status-users-count" data-status-detail="users" title="Users with a page open: a request in the last 2 minutes">–</b><small>2 min</small></span><small class="status-users-legend" data-status-users-legend hidden><i class="is-super-admin"></i>Super-admin <i class="is-admin"></i>Admin <i></i>Others: the colour of their Modules Profile</small></div>
             {# Who they are (administrators only), every one, in as many columns as the panel holds. #}
             <ul class="status-users" data-status-users hidden></ul>
           </div>
-          {# Two columns on wide windows: the machine (processes, CPU, memory, disk, services) and its activity (response times,
-             cache), so the panel shows everything without a scroll. #}
+          </div>
+          {# Three columns on wide windows: the processes and the last hour; CPU, memory, disk and services; the cache. Under
+             them, the response times. #}
           {% macro usage_bar(metric, title) %}
             {% set services = [('tool', 'DT Analyzer'), ('postgresql', 'PostgreSQL'), ('redis', 'Redis'), ('other', 'Other')] %}
             <div class="usage-target" tabindex="0" role="group" aria-label="{{ title }} usage" aria-describedby="usage-tip-{{ metric }}">
@@ -282,7 +290,8 @@
               {% endfor %}
             </div>
           {% endmacro %}
-          <div class="status-server-column status-server-machine">
+          <div class="status-server-figures">
+          <div class="status-server-box">
             {# How many processes (containers, in Docker) of each kind run. #}
             <div class="status-metric status-metric-processes" data-status-processes hidden>
               <div class="status-metric-head"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2.8 20 7.2v9.6l-8 4.4-8-4.4V7.2z"/><path d="M4 7.2l8 4.5 8-4.5M12 11.7v9.5"/></svg><span>Containers</span><strong data-status-detail="processes">–</strong></div>
@@ -298,6 +307,14 @@
                 {% endfor %}
               </div>
             </div>
+          {# The CPU and memory of the server minute by minute over the last hour. #}
+          <div class="status-metric status-metric-history" data-status-history hidden>
+            <div class="status-metric-head"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg><span>CPU &amp; Memory history <small>60 min</small></span></div>
+            <div class="status-history-chart is-cpu"><div><span>CPU</span><b data-status-history-value="cpu">–</b></div><svg viewBox="0 0 300 48" preserveAspectRatio="none" aria-hidden="true" focusable="false" data-status-history-chart="cpu"></svg></div>
+            <div class="status-history-chart is-memory"><div><span>Memory</span><b data-status-history-value="memory">–</b></div><svg viewBox="0 0 300 48" preserveAspectRatio="none" aria-hidden="true" focusable="false" data-status-history-chart="memory"></svg></div>
+          </div>
+          </div>
+          <div class="status-server-box">
           <div class="status-metric status-metric-cpu">
             <div class="status-metric-head"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg><span>CPU</span><strong data-status-detail="cpu">–</strong></div>
             {{ usage_bar('cpu', 'CPU') }}
@@ -314,26 +331,8 @@
             <small data-status-note="disk"></small>
           </div>
           <div class="status-services" data-status-services></div>
-          {# The CPU and memory of the server minute by minute over the last hour. #}
-          <div class="status-metric status-metric-history" data-status-history hidden>
-            <div class="status-metric-head"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg><span>CPU &amp; Memory history <small>60 min</small></span></div>
-            <div class="status-history-chart is-cpu"><div><span>CPU</span><b data-status-history-value="cpu">–</b></div><svg viewBox="0 0 300 48" preserveAspectRatio="none" aria-hidden="true" focusable="false" data-status-history-chart="cpu"></svg></div>
-            <div class="status-history-chart is-memory"><div><span>Memory</span><b data-status-history-value="memory">–</b></div><svg viewBox="0 0 300 48" preserveAspectRatio="none" aria-hidden="true" focusable="false" data-status-history-chart="memory"></svg></div>
-            {% if user.role in ('admin', 'super-admin') %}<button type="button" class="status-hours-open" data-status-hours-open>Open Last 24 Hours</button>{% endif %}
           </div>
-          </div>
-          <div class="status-server-column status-server-activity">
-          {# How long the requests of the last 15 minutes took, against the goals of the design (p95 < 500 ms, p99 < 1 s). #}
-          <div class="status-metric status-metric-requests" data-status-requests hidden>
-            <div class="status-metric-head"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6M12 2v3"/></svg><span>Response times <small>(last 15 minutes)</small></span><strong data-status-detail="requests">–</strong></div>
-            <div class="status-goals" data-status-goals></div>
-            {# The times of each of those minutes, with a line at each goal. #}
-            <div class="status-response-chart" data-status-response-chart hidden></div>
-            <small data-status-note="requests"></small>
-            <small data-status-note="automatic" title="What the open pages ask by themselves, with nobody waiting for it"></small>
-            <small class="status-slowest-title" data-status-slowest-title hidden>Slowest, on average</small>
-            <ol class="status-slowest" data-status-slowest></ol>
-          </div>
+          <div class="status-server-box">
           <div class="status-metric status-metric-cache" data-status-cache hidden>
             <div class="status-metric-head"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><span>Cache <small>(last 15 minutes)</small></span><strong data-status-detail="cache">–</strong></div>
             <div class="status-cache-summary">
@@ -355,6 +354,29 @@
             <small class="status-slowest-title" data-status-redis-title hidden>What Redis holds</small>
             <ol class="status-slowest" data-status-redis-contents></ol>
           </div>
+          </div>
+          </div>
+          {# How long the requests of the last 15 minutes took, a card per type (what users click, calculations, heavy work)
+             against the goals and limits of its own alarms. #}
+          <div class="status-server-box status-responses" data-status-requests hidden>
+            <div class="status-responses-head">
+              <h3>Response times <span>last 15 minutes</span></h3>
+              <small data-status-note="requests" title="The automatic requests are those the open pages make by themselves, with nobody waiting for them"></small>
+              {% if user.role in ('admin', 'super-admin') %}<button type="button" class="status-hours-open" data-status-hours-open>Open Last 24 Hours</button>{% endif %}
+            </div>
+            <div class="status-types">
+              {% for key, (name, short, hint) in request_types().items() %}
+              <section class="status-type is-{{ key }}" data-status-type="{{ key }}" aria-label="Response times: {{ name }}">
+                <header><h4>{{ name }}</h4><span class="status-level" data-type-level hidden></span><small>{{ hint }}</small></header>
+                <p class="status-type-count" data-type-count></p>
+                <div class="status-goals" data-type-goals></div>
+                {# The times of each of those minutes, with a line at the goal. #}
+                <div class="status-response-chart" data-type-chart></div>
+                <small class="status-slowest-title" data-type-slowest-title hidden>Slowest, on average</small>
+                <ol class="status-slowest" data-type-slowest></ol>
+              </section>
+              {% endfor %}
+            </div>
           </div>
         </div>
         {% endif %}

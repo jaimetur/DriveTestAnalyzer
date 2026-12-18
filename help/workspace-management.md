@@ -256,7 +256,7 @@ Ready CDRs queue default Operator scoring when compatible companion CDRs are ava
 - A queued import keeps its target workspace even if the user switches workspace, and processing continues after sign-out.
 - Stop requests are cooperative; failed or stopped work can be retried.
 - Re-uploading the same stored dataset keeps its original upload date; Updated records the latest processing operation.
-- **Task cards:** the status bar of the header counts the work running and queued; its panel shows a card for the open workspace and one for each other accessible workspace (see [Status bar and background tasks](web-interface.md#status-bar-and-background-tasks)). **Interrupt task** (■), or **Stop all** for every interruptible task of a workspace, asks for confirmation: a stopped duplication removes the incomplete copy, and a stopped import is rejected once file import has started.
+- **Task cards:** the status bar of the header counts the work running and queued; its panel shows a card for the open workspace and one for the other accessible workspaces together (see [Status bar and background tasks](web-interface.md#status-bar-and-background-tasks)). **Interrupt task** (■), or **Stop all** for every interruptible task of a card, asks for confirmation: a stopped duplication removes the incomplete copy, and a stopped import is rejected once file import has started.
 
 ## NetCheck CDR Support
 

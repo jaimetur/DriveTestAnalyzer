@@ -6817,7 +6817,7 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
   border: 1px solid var(--line-strong, rgba(25, 42, 53, .17)); border-radius: 16px; background: #fff; color: #223340;
   box-shadow: 0 2px 6px rgba(18, 32, 43, .08), 0 22px 48px rgba(18, 32, 43, .18); }
 .status-panel[hidden] { display: none; }
-.status-panel:has(.status-panel-body.has-server) { width: min(1180px, calc(100vw - 1rem)); }
+.status-panel:has(.status-panel-body.has-server) { width: min(1280px, calc(100vw - 1rem)); }
 .status-panel-grip { display: none; }
 .status-panel-header { display: flex; align-items: center; gap: .6rem; margin: 0 0 .75rem; padding-bottom: .6rem; border-bottom: 1px solid rgba(25, 42, 53, .1); }
 .status-panel-header h2 { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1rem; font-weight: 800; letter-spacing: -.01em; }
@@ -6828,17 +6828,16 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .status-panel-close { display: grid; place-items: center; width: 2rem; height: 2rem; min-height: 0; padding: 0; border: 1px solid rgba(25, 42, 53, .14); border-radius: 999px;
   background: #fff; color: #44525c; font-size: 1.2rem; line-height: 1; cursor: pointer; }
 .status-panel-close:hover { background: #f1f4f6; }
-.status-panel-body { display: grid; gap: 1rem; }
-.status-panel-body.has-server { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+.status-panel-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: .85rem; }
 .status-panel-empty { margin: .2rem 0; padding: 1rem; border: 1px dashed rgba(25, 42, 53, .18); border-radius: 12px; color: #6b7880; font-size: .86rem; text-align: center; }
 .status-panel-empty[hidden] { display: none; }
-/* The cards of the tasks, inside the panel: no longer floating, one under the other, with their colours. */
-.status-panel .background-task-panels { position: static; display: grid; gap: .6rem; }
+/* The cards of the tasks, inside the panel, with their colours: across its whole width, up to three side by side (app.js tells
+   how many and their order). The tasks of a card that has more room go in columns. */
+.status-panel .background-task-panels { --task-columns: 1; position: static; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; }
+.status-panel .background-task-panels[data-cards="1"] { --task-columns: 3; grid-template-columns: minmax(0, 1fr); }
+.status-panel .background-task-panels:is([data-cards="2"], [data-cards="4"]) { --task-columns: 2; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .status-panel .background-task-panels[hidden] { display: none; }
-.status-panel .background-task-dock { position: static; inset: auto; transform: none; display: grid; gap: .6rem; width: auto; max-width: none; max-height: none;
-  overflow: visible; pointer-events: auto; }
-.status-panel .background-task-dock:empty { display: none; }
-.status-panel .background-task-panels.has-both-sides .background-task-dock, .status-panel .background-task-panels.has-three-docks .background-task-dock { width: auto; }
+.status-panel .background-task-dock { display: contents; }
 .status-panel .background-task-panel { position: relative; max-height: none; box-shadow: none; border-radius: 12px; }
 .status-panel .background-task-panel.is-detached { position: relative; inset: auto; width: auto; }
 .status-panel .background-task-minimize-button, .status-panel .background-task-pin-button { display: none; }
@@ -6847,25 +6846,55 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .status-panel .background-task-panel.is-minimized .background-task-list { display: grid; }
 .status-panel .background-task-panel.is-minimized .background-task-stop-all-button { display: block; }
 .status-panel .background-task-panel.is-minimized .background-task-panel-header { margin-bottom: 0.72rem; padding-bottom: 0.68rem; border-bottom: 1px solid rgba(75, 32, 138, 0.28); }
-.status-panel .background-task-panel-header { min-height: 0; margin-right: 5.6rem; }
+.status-panel .background-task-panel-header { min-height: 0; margin-right: 5rem; }
+.status-panel .background-task-workspace { overflow: hidden; font-size: .8rem; letter-spacing: .02em; text-overflow: ellipsis; white-space: nowrap; }
 .status-panel .background-task-stop-all-button { top: .55rem; }
-.status-panel .background-task-list { max-height: 18rem; }
-/* The figures of the server. */
-.status-panel-server { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-content: start; gap: .85rem 1.4rem;
-  padding: .85rem .95rem; border: 1px solid rgba(25, 42, 53, .1); border-radius: 12px; background: #f8fafb; }
-.status-panel-server > h3, .status-panel-server > .status-metric-users { grid-column: 1 / -1; }
-/* (A line between the users and the figures of the server under them.) */
-.status-panel-server > .status-metric-users { padding-bottom: .65rem; border-bottom: 1px solid rgba(16, 49, 74, .12); }
-/* The machine and its activity, side by side on wide windows, one under the other on smaller ones. */
-.status-server-column { display: grid; align-content: start; gap: .85rem; min-width: 0; }
-@media (max-width: 1240px) {
-  .status-panel:has(.status-panel-body.has-server) { width: min(820px, calc(100vw - 1rem)); }
-  .status-panel-body.has-server { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
-  .status-panel-server { grid-template-columns: minmax(0, 1fr); }
-  /* (Under the machine instead of beside it: a line between them.) */
-  .status-server-activity:has(> :not([hidden])) { padding-top: .85rem; border-top: 1px solid rgba(16, 49, 74, .12); }
+.status-panel .background-task-list { grid-template-columns: repeat(var(--task-columns), minmax(0, 1fr)); align-content: start; gap: .6rem 1.3rem; max-height: 10.6rem; scrollbar-width: thin; }
+.status-panel :is(.background-task-label, .background-task-detail) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.background-task-more { margin: .5rem 0 0; padding-top: .4rem; border-top: 1px dashed currentColor; font-size: .74rem; font-weight: 700; line-height: 1.2; text-align: center; opacity: .85; }
+.background-task-more[hidden] { display: none; }
+/* The figures of the server: its line with the users, three boxes side by side and the response times. */
+.status-panel-server { display: grid; grid-template-columns: minmax(0, 1fr); gap: .85rem; }
+.status-server-box { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: .85rem; min-width: 0; padding: .75rem .95rem; border: 1px solid rgba(25, 42, 53, .1); border-radius: 12px; background: #f8fafb; }
+.status-server-box[hidden] { display: none; }
+.status-server-figures { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .85rem; }
+.status-server-line { grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: .4rem 1.6rem; padding-block: .6rem; }
+.status-server-name { display: grid; align-content: start; gap: .35rem; min-width: 0; }
+.status-panel-server .status-server-name h3 { justify-content: flex-start; }
+.status-type-chips { display: flex; flex-wrap: wrap; gap: .3rem; }
+@media (max-width: 1000px) {
+  .status-panel .background-task-panels, .status-panel .background-task-panels[data-cards] { --task-columns: 2; grid-template-columns: minmax(0, 1fr); }
+  .status-server-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .status-server-figures > :last-child { grid-column: 1 / -1; }
+  .status-server-line { grid-template-columns: minmax(0, 1fr); }
 }
-.status-server-activity > .status-metric-cache { padding-top: .85rem; border-top: 1px solid rgba(16, 49, 74, .12); }
+@media (max-width: 640px) {
+  .status-panel .background-task-panels, .status-panel .background-task-panels[data-cards] { --task-columns: 1; }
+  .status-server-figures { grid-template-columns: minmax(0, 1fr); }
+}
+/* A level of the response times in a word, in its colour. */
+.status-level { padding: .12rem .55rem; border-radius: 999px; background: #e9edf0; color: #44515d; font-size: .7rem; font-weight: 500; white-space: nowrap; }
+.status-level[hidden] { display: none; }
+.status-level b { font-weight: 700; }
+.status-level.is-goal { background: #d9efcb; color: #2f610c; }
+.status-level.is-above-goal { background: #fbe183; color: #5f4b00; }
+.status-level.is-warning { background: #fcd9b4; color: #8a3405; }
+.status-level.is-critical { background: #b3121d; color: #fff; }
+/* The response times: a card per type of request, in the colour it has in Alarms and in Last 24 Hours. */
+.status-responses { gap: .7rem; }
+.status-responses-head { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .9rem; }
+.status-panel-server .status-responses-head h3 { flex: 1 1 auto; justify-content: flex-start; }
+.status-responses-head small { color: #6b7880; font-size: .76rem; }
+.status-types { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; }
+.status-type { --type: #1f6fd0; display: grid; align-content: start; gap: .35rem; min-width: 0; padding: .7rem .85rem; border: 1px solid #dfe7ec; border-top: 4px solid var(--type); border-radius: 12px; background: #fff; }
+.status-type.is-analytical { --type: #7c4fc4; } .status-type.is-heavy { --type: #b45f06; }
+.status-type header { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 .5rem; }
+.status-type h4 { margin: 0; font-size: 1rem; }
+.status-type header .status-level { font-weight: 700; }
+.status-type header small { grid-column: 1 / -1; overflow: hidden; color: #6b7880; font-size: .74rem; text-overflow: ellipsis; white-space: nowrap; }
+.status-type-count { margin: 0; font-size: .8rem; font-weight: 600; line-height: 1.35; }
+.status-type .status-slowest-title[hidden] { display: none; }
+@media (max-width: 1000px) { .status-types { grid-template-columns: minmax(0, 1fr); } }
 /* Every line keeps to one line, on phones too: what does not fit ends in an ellipsis (its whole text in its title). */
 .status-panel-server h3 { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; min-width: 0; margin: 0; font-size: .92rem; font-weight: 800; white-space: nowrap; }
 .status-panel-server h3 span { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: #6b7880; font-size: .74rem; font-weight: 600; }
@@ -6954,28 +6983,24 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .status-metric-cache .status-metric-bar.is-full i { background: #a32d2d; }
 .status-metric-disk svg { color: #ba7517; }
 .status-metric-processes svg { color: #2f7f9a; }
-.status-metric-requests svg { color: #378add; }
 .status-metric-cache svg { color: #c2410c; }
 .status-metric-cache .status-metric-head small { margin-left: .3rem; color: #6b7880; font-size: .72rem; font-weight: 600; }
-.status-metric-requests .status-metric-head small { margin-left: .3rem; color: #6b7880; font-size: .72rem; font-weight: 600; }
-/* (Their period goes under the title where both do not fit in a line; the word at the right is never cut.) */
-.status-metric-requests .status-metric-head > span, .status-metric-cache .status-metric-head > span { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: .4rem; }
-.status-metric-requests .status-metric-head > span small, .status-metric-cache .status-metric-head > span small { margin-left: 0; }
-.status-metric-requests .status-metric-head strong, .status-metric-cache .status-metric-head strong { flex: none; }
-.status-metric-requests strong.is-goal { color: #3b6d11; }
-.status-metric-requests strong.is-above-goal { color: #806600; background: #fff3a3; }
-.status-metric-requests strong.is-warning { color: #b54708; }
-.status-metric-requests strong.is-critical { color: #a32d2d; }
-/* The goals of the response times: the time of each percentile against its goal and the limits of its alarms, and a gauge of
-   the requests within the goal. The Cache has the same gauge. */
-.status-goals { display: grid; gap: .5rem; }
-.status-goals .is-goal, .status-gauge .is-goal { --level: #3f8f1f; --level-text: #3b6d11; }
-.status-goals .is-above-goal, .status-gauge .is-above-goal { --level: #e3bd00; --level-text: #806600; }
-.status-goals .is-warning, .status-gauge .is-warning { --level: #ee7f1a; --level-text: #b54708; }
-.status-goals .is-critical, .status-gauge .is-critical { --level: #c93434; --level-text: #a32d2d; }
-.status-goal { display: grid; grid-template-columns: minmax(0, 1fr) 5.6rem; align-items: center; gap: .9rem; }
-.status-goal-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: center; gap: 0 .4rem; font-size: .76rem; color: #435360; }
-.status-goal-head b { color: var(--level-text); font-size: 1rem; font-variant-numeric: tabular-nums; }
+/* (Its period goes under the title where both do not fit in a line; the word at the right is never cut.) */
+.status-metric-cache .status-metric-head > span { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: .4rem; }
+.status-metric-cache .status-metric-head > span small { margin-left: 0; }
+.status-metric-cache .status-metric-head strong { flex: none; }
+/* The goals of a type of requests: the time of each percentile against its goal and the limits of its alarms, and the share of
+   the requests within the goal. The Cache has a gauge with the same colours. */
+.status-goals { display: grid; gap: .35rem; }
+:is(.status-goals, .status-gauge) .is-goal { --level: #3f8f1f; --level-text: #3b6d11; }
+:is(.status-goals, .status-gauge) .is-above-goal { --level: #e3bd00; --level-text: #806600; }
+:is(.status-goals, .status-gauge) .is-warning { --level: #ee7f1a; --level-text: #b54708; }
+:is(.status-goals, .status-gauge) .is-critical { --level: #c93434; --level-text: #a32d2d; }
+.status-goal { display: grid; grid-template-columns: 1.7rem minmax(0, 1fr) 5.2rem; align-items: start; gap: .6rem; color: #24323c; font-size: .8rem; }
+.status-goal > span { font-weight: 700; }
+.status-goal-figure { display: grid; justify-items: end; line-height: 1.2; white-space: nowrap; }
+.status-goal-figure b { color: var(--level-text, #6b7880); font-size: .98rem; font-variant-numeric: tabular-nums; }
+.status-goal-figure small { color: #6b7880; font-size: .68rem; }
 .status-goal-bar { position: relative; height: 10px; margin: .3rem 0 .2rem; border-radius: 4px; background: #e6eaed; }
 .status-goal-bar i { display: block; height: 100%; min-width: 3px; border-radius: 4px; background: var(--level); transition: width .5s ease; }
 .status-goal-bar s { position: absolute; top: -3px; width: 2px; height: 16px; margin-left: -1px; background: var(--level); }
@@ -6999,12 +7024,11 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .status-cache-figures dt, .status-cache-redis span { min-width: 0; color: #435360; font-weight: 400; }
 .status-cache-figures dd, .status-cache-redis b { margin: 0; color: #24323c; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .status-cache-redis { margin-top: .25rem; font-size: .76rem; }
-/* The response times minute by minute: a row of columns for p95 and another for p99, with a dashed line at the goal. */
+/* The response times minute by minute: a column each, with a dashed line at the goal. */
 .status-response-chart { margin: .3rem 0 .1rem; cursor: crosshair; touch-action: pan-y; }
 .status-response-chart[hidden] { display: none; }
 /* (A finger keeps touching the chart itself, not a column that is drawn again under it.) */
 @media (pointer: coarse) { .status-response-chart > * { pointer-events: none; } }
-.status-response-plot + .status-response-head { margin-top: 1.1rem; }
 .status-response-chart .is-goal { --level: #3f8f1f; --level-text: #3b6d11; }
 .status-response-chart .is-above-goal { --level: #e3bd00; --level-text: #806600; }
 .status-response-chart .is-warning { --level: #ee7f1a; --level-text: #b54708; }
@@ -7028,7 +7052,6 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .status-slowest-time { padding-left: .5rem; }
 .status-services { display: flex; flex-wrap: wrap; gap: .35rem; }
 /* The CPU and memory of the server over the last hour, under its figures (an area per figure, its value now at its right). */
-.status-metric-history { margin-top: .7rem; }
 .status-metric-history[hidden] { display: none; }
 .status-metric-history .status-metric-head small { margin-left: .3rem; color: #6b7880; font-size: .72rem; font-weight: 600; }
 .status-metric-history > .status-metric-head svg { color: #5f6b76; }
@@ -7052,9 +7075,9 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .status-service.is-up { background: #eaf3de; color: #3b6d11; }
 .status-service.is-down { background: #fcebeb; color: #a32d2d; }
 /* The alarms raised now, at the top of the server figures (ticket #244). */
-/* (Across the panel, above its two columns: an alarm in each line.) */
-.status-panel-server > .status-alarms { grid-column: 1 / -1; }
-.status-alarms { list-style: none; margin: .2rem 0 .55rem; padding: 0; display: grid; gap: .3rem; }
+/* (Across the panel: an alarm in each line.) */
+.status-alarms[hidden] { display: none; }
+.status-alarms { list-style: none; margin: 0; padding: 0; display: grid; gap: .3rem; }
 .status-alarm { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .1rem .6rem; padding: .32rem .6rem;
   border-radius: 8px; border-left: 4px solid #b45309; background: #fff6e5; color: #7a3e06; font-size: .76rem; }
 .status-alarm.is-critical { border-left-color: #b42318; background: #fef3f2; color: #8a1c12; }
@@ -7096,8 +7119,14 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .server-alarms-history { border-collapse: separate; border-spacing: 3px 2px; }
 .server-alarms-history :is(th, td) { border: 0; padding: 0; vertical-align: middle; }
 .server-alarms-history thead th { padding: .5rem .55rem; background: #10314a; color: #fff; white-space: nowrap; }
-.server-alarms-history thead th:first-child { border-radius: 9px 0 0 9px; } .server-alarms-history thead th:last-child { border-radius: 0 9px 9px 0; }
-.server-alarms-history th:first-child { position: sticky; left: 0; z-index: 1; }
+.server-alarms-history thead th { padding: .45rem .5rem; line-height: 1.2; }
+.server-alarms-history thead .server-hour-corner { border-radius: 9px 0 0 9px; } .server-alarms-history thead tr:first-child th:last-child { border-radius: 0 9px 9px 0; }
+.server-alarms-history :is(tbody th, .server-hour-corner) { position: sticky; left: 0; z-index: 1; }
+/* (Over the figures of each type of request, its name in the colour it has in the limits of the alarms.) */
+.server-alarms-history thead .server-hour-type { background: #1f6fd0; font-size: .8rem; text-align: center; }
+.server-alarms-history thead .server-hour-type.is-analytical { background: #7c4fc4; } .server-alarms-history thead .server-hour-type.is-heavy { background: #b45f06; }
+.server-hour-type small { display: block; font-size: .7rem; font-weight: 500; letter-spacing: 0; text-transform: none; opacity: .9; }
+.server-alarms-history td.is-first-of-type { padding-left: 5px; }
 .server-alarms-history tbody th { padding: .2rem .5rem; border-radius: 7px; background: #e6edf2; color: #10314a; font-size: .82rem; letter-spacing: 0; text-transform: none; white-space: nowrap; }
 .server-alarms-history tbody th small { margin-left: .35rem; color: #5b6b7a; font-size: .7rem; font-weight: 500; }
 .server-alarms-history tr.is-new-day :is(th, td) { border-top: 8px solid transparent; background-clip: padding-box; }
@@ -7107,9 +7136,12 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .server-hour-figure.is-warning { background: #f79433; color: #4a2300; }
 .server-hour-figure.is-critical { background: #b3121d; color: #fff; }
 .server-hour-bar.is-requests { background: linear-gradient(90deg, #a9d3f2 var(--share), #eaf4fb var(--share)); color: #0f3d5c; }
+.server-hour-bar.is-interactive { background: linear-gradient(90deg, #a9c9f3 var(--share), #eaf2fd var(--share)); color: #123f78; }
+.server-hour-bar.is-analytical { background: linear-gradient(90deg, #cdb8ef var(--share), #f3edfc var(--share)); color: #47278a; }
+.server-hour-bar.is-heavy { background: linear-gradient(90deg, #f2c590 var(--share), #fdf1e2 var(--share)); color: #6e3a05; }
 .server-hour-bar.is-automatic { background: linear-gradient(90deg, #d3dae1 var(--share), #f1f4f6 var(--share)); color: #4a5966; }
 .server-hour-bar.is-users { background: linear-gradient(90deg, #cfc6f7 var(--share), #f1effd var(--share)); color: #3a2f80; }
-.status-hours-open { width: 100%; min-height: 0; margin-top: .75rem; padding: .5rem .9rem; border: 1.5px solid #0b7a75; border-radius: 999px; background: #fff; box-shadow: none; color: #0b7a75; font-size: .82rem; font-weight: 700; }
+.status-hours-open { flex: none; min-height: 0; margin: 0; padding: .4rem 1rem; border: 1.5px solid #0b7a75; border-radius: 999px; background: #fff; box-shadow: none; color: #0b7a75; font-size: .82rem; font-weight: 700; }
 /* (The whole window but 5% at each side.) */
 .server-hours-dialog { box-sizing: border-box; width: 90vw; max-width: none; height: 90dvh; max-height: none; padding: 0; overflow: hidden; border: 0; border-radius: 18px;
   background: #fff; color: var(--text); box-shadow: 0 24px 72px rgba(7, 21, 31, .34); }
@@ -7123,16 +7155,15 @@ body:has(dialog.server-hours-dialog[open]) { overflow: hidden; }
 /* (The dialog scrolls, not the table in it: the hours and the titles of the columns stay in sight.) */
 .server-hours-body .server-alarms-table-wrap { max-height: none; overflow: visible; }
 .server-hours-body .server-hour-legend { position: sticky; left: 0; width: max-content; margin: .8rem 1rem .5rem; }
-.server-hours-body .server-alarms-history { min-width: max-content; font-size: clamp(.8rem, 1.55dvh, 1.05rem); }
+.server-hours-body .server-alarms-history { min-width: max-content; font-size: clamp(.8rem, min(1.55dvh, 1.02vw), 1.05rem); }
 /* (Its 25 hours share the height there is.) */
-.server-hours-body :is(.server-hour-figure, .server-hour-bar) { padding-block: max(.34rem, calc((90dvh - 12.5rem) / 52 - .68em)); }
-.server-hours-body thead th { position: sticky; top: 0; z-index: 2; }
-.server-hours-body thead th:first-child { z-index: 3; }
+.server-hours-body :is(.server-hour-figure, .server-hour-bar) { padding: max(.19rem, calc((90dvh - 12.8rem) / 47 - .7em)) .42rem; }
+.server-hours-body thead th { padding-inline: .42rem; }
+.server-hours-body thead { position: sticky; top: 0; z-index: 3; }
+/* (White around its cells: no figure shows between them as the hours scroll under.) */
+.server-hours-body thead th { box-shadow: 0 0 0 3px #fff; }
 .server-hour-legend { display: flex; flex-wrap: wrap; gap: .35rem; margin: 0 0 .5rem; }
 .server-hour-legend .server-hour-figure { display: inline-block; padding: .16rem .6rem; font-size: .74rem; }
-@media (max-width: 900px) {
-  .status-panel-body.has-server { grid-template-columns: 1fr; }
-}
 /* Its place in the application bar (status_bar.js): between the workspace switcher and the user, in the middle of the
    room between them, the user and the buttons at its right always at the right end; as tall as the buttons of the bar.
    On wide windows in the line of the name, the switcher right after the version (.has-status-inline); on medium windows
@@ -7191,6 +7222,7 @@ body:has(dialog.server-hours-dialog[open]) { overflow: hidden; }
   .status-panel-grip { box-sizing: content-box; padding: .35rem 2rem; background-clip: content-box; touch-action: none; }
   .status-panel-header { gap: .45rem; touch-action: pan-x; }
   .status-panel-header h2 { font-size: .95rem; }
+  .status-panel-header h2 span { display: none; }
   .status-panel-counts { gap: .25rem; }
   .status-panel-counts > span { padding: .16rem .45rem; font-size: .7rem; }
 }

@@ -10839,8 +10839,9 @@ def server_hours() -> list[dict[str, Any]]:
     hours: dict[str, dict[str, Any]] = {}
     for sample in samples:
         hour = hours.setdefault(sample['minute'][:13], {'hour': sample['minute'][:13].replace('T', ' ') + ':00', 'requests': 0,
-                                                         'errors': 0, 'automatic': None, 'automatic_errors': 0, 'p95': None, 'p99': None, 'cpu': None, 'memory': None,
-                                                         'disk': None, 'wait': None, 'users': None, 'samples': 0})
+                                                         'errors': 0, 'automatic': None, 'automatic_errors': 0, 'cpu': None, 'memory': None,
+                                                         'disk': None, 'wait': None, 'users': None, 'samples': 0,
+                                                         'groups': {group: {'requests': None, 'p95': None, 'p99': None} for group in alarms.GROUPS}})
         requests = sample.get('requests') or {}
         hour['samples'] += 1
         hour['requests'] += int(requests.get('count') or 0)
@@ -10851,8 +10852,16 @@ def server_hours() -> list[dict[str, Any]]:
             hour['automatic'] = (hour['automatic'] or 0) + int(automatic.get('count') or 0)
             hour['automatic_errors'] += int(automatic.get('errors') or 0)
         jobs = sample.get('jobs') or {}
-        for key, value in (('p95', requests.get('p95_ms')), ('p99', requests.get('p99_ms')), ('cpu', sample.get('cpu')),
-                           ('memory', sample.get('memory')), ('disk', sample.get('disk')), ('users', sample.get('users')),
+        # Each type of request apart: how many, and the worst of its times (a quiet hour or an older sample has none).
+        for group, figures in (sample.get('groups') or {}).items():
+            row = hour['groups'].get(group)
+            if row is not None:
+                row['requests'] = (row['requests'] or 0) + int(figures.get('count') or 0)
+                for metric in alarms.METRICS:
+                    value = figures.get(f'{metric}_ms')
+                    if value is not None:
+                        row[metric] = max(row[metric] or 0, value)
+        for key, value in (('cpu', sample.get('cpu')), ('memory', sample.get('memory')), ('disk', sample.get('disk')), ('users', sample.get('users')),
                            ('wait', jobs.get('interactive_seconds'))):
             if value is not None:
                 hour[key] = value if hour[key] is None else max(hour[key], value)
@@ -10860,13 +10869,18 @@ def server_hours() -> list[dict[str, Any]]:
     # (The requests of a sample are those of the 5 minutes before it: each request is in 5 samples in a row.)
     by_hour = [dict(hour, requests=round(hour['requests'] / alarms.WINDOW_MINUTES), errors=round(hour['errors'] / alarms.WINDOW_MINUTES),
                     automatic=None if hour['automatic'] is None else round(hour['automatic'] / alarms.WINDOW_MINUTES),
-                    automatic_errors=round(hour['automatic_errors'] / alarms.WINDOW_MINUTES))
+                    automatic_errors=round(hour['automatic_errors'] / alarms.WINDOW_MINUTES),
+                    groups={group: {**row, 'requests': None if row['requests'] is None else max(min(1, row['requests']), round(row['requests'] / alarms.WINDOW_MINUTES))}
+                            for group, row in hour['groups'].items()})
                for _, hour in sorted(hours.items(), reverse=True)]
     most = {key: max((hour[key] or 0 for hour in by_hour), default=0) for key in ('requests', 'automatic', 'users')}
     for hour in by_hour:
         # Each figure in the colour of its level; the requests and the users, as a bar against the busiest hour.
         hour['levels'] = alarms.hour_levels(hour, policy)
         hour['shares'] = {key: round(100 * (hour[key] or 0) / most[key]) if most[key] else 0 for key in most}
+        for group, row in hour['groups'].items():
+            busiest = max((other['groups'][group]['requests'] or 0 for other in by_hour), default=0)
+            row['share'] = round(100 * (row['requests'] or 0) / busiest) if busiest else 0
         hour['day'] = datetime.fromisoformat(hour['hour']).strftime('%d %b').lstrip('0')
     return by_hour
 
@@ -17708,10 +17722,12 @@ def server_status(request: Request, user: SessionUser = Depends(current_user)) -
             labels = None
         from src.modules.core import alarms
         config = alarms.policy(repository)
-        figures['requests'] = request_metrics.summary(15, describe=lambda route: request_name(route, labels), goals=alarms.goals_ms(config))
-        stats = figures['requests']
-        if stats.get('count'):
-            stats['goals'] = alarms.goals(stats, config)
+        # (Each type of request, what users click, calculations and heavy work, against its own goals.)
+        figures['requests'] = request_metrics.summary(15, slowest=3, describe=lambda route: request_name(route, labels), overrides=config['overrides'],
+                                                      type_goals={group: alarms.goals_ms(config, group) for group in alarms.GROUPS})
+        figures['requests'].pop('groups')
+        for group, stats in figures['requests']['types'].items():
+            stats['goals'] = alarms.goals(stats, config, group)
         # How much the caches saved in the last 15 minutes, and what Redis holds (phase 6 of ticket #244).
         # (``server``: the figures of the Redis server, beside the answers the caches gave from Redis, ``redis``.)
         figures['cache'] = {**cache_stats.summary(15, describe=lambda kind: cache_name(kind, labels)),
@@ -22719,6 +22735,15 @@ def user_choices(usernames: Iterable[str] | None = None) -> list[dict[str, Any]]
 
 
 templates.env.globals['user_choices'] = user_choices
+
+
+def request_types() -> dict[str, tuple[str, str, str]]:
+    """The types of request as the status panel and the last 24 hours name them."""
+    from src.modules.core import alarms
+    return alarms.TYPE_NAMES
+
+
+templates.env.globals['request_types'] = request_types
 
 
 def person_names() -> dict[str, str]:
