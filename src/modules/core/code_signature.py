@@ -8,12 +8,14 @@ it starts, at almost no cost), and the result keeps a digest of each of them (``
 later process, whether every one of them is still the same: a change elsewhere (another module, a page, a comment, a
 function moved) keeps the result.
 
-A function's digest is its bytecode, names and constants, without its line numbers. Work done in another process is not
-seen: it is identified by its own versions.
+A function's digest is its bytecode, names and constants, without its line numbers, and is the same in every process:
+the reports are generated in a process of their own each time, which looks for what another one kept. Work done in
+another process is not seen: it is identified by its own versions.
 """
 from __future__ import annotations
 
 import hashlib
+import importlib
 import sys
 import threading
 import types
@@ -123,11 +125,31 @@ def matches(signature: Any) -> bool:
 
 def current_digest(relative: str, qualname: str) -> str | None:
     """The digest the function has now in the code of the application, or None when it is not there any more."""
+    if relative not in _index:
+        _load_module(relative)
     with _lock:
         index = _index.get(relative)
         if index is None:
             index = _index[relative] = _index_file(relative)
     return index.get(qualname)
+
+
+def _loaded_module(path: Path) -> Any:
+    return next((module for module in list(sys.modules.values())
+                 if getattr(module, '__file__', None) and Path(module.__file__).resolve() == path), None)
+
+
+def _load_module(relative: str) -> None:
+    """Import a file of the application this process has not used yet (many are imported when first needed): a process
+    just started would otherwise take its functions as removed."""
+    parts = Path(relative).with_suffix('').parts
+    path = (SOURCE_ROOT / relative).resolve()
+    if not all(part.isidentifier() for part in parts) or not path.is_file() or _loaded_module(path) is not None:
+        return
+    try:
+        importlib.import_module('.'.join([SOURCE_ROOT.name, *(parts[:-1] if parts[-1] == '__init__' else parts)]))
+    except Exception:  # noqa: BLE001 - a module that cannot be imported has no functions: the result is made again.
+        pass
 
 
 def _code_key(code: types.CodeType) -> str:
@@ -140,9 +162,21 @@ def _code_digest(code: types.CodeType) -> str:
     digest.update(repr((code.co_names, code.co_varnames, code.co_freevars, code.co_cellvars, code.co_argcount,
                         code.co_kwonlyargcount, code.co_flags)).encode('utf-8'))
     for constant in code.co_consts:
-        # A nested function counts by its name: its own code is recorded when it runs.
-        digest.update((f'<code {constant.co_qualname}>' if isinstance(constant, types.CodeType) else repr(constant)).encode('utf-8'))
+        digest.update(_constant_text(constant).encode('utf-8'))
     return digest.hexdigest()
+
+
+def _constant_text(constant: Any) -> str:
+    """A constant of a function as text, the same in every process."""
+    if isinstance(constant, types.CodeType):
+        # A nested function counts by its name: its own code is recorded when it runs.
+        return f'<code {constant.co_qualname}>'
+    if isinstance(constant, frozenset):
+        # (``x in {'a', 'b'}``: each process gives the values of a set in another order.)
+        return f"frozenset({{{', '.join(sorted(map(_constant_text, constant)))}}})"
+    if isinstance(constant, tuple):
+        return f"({', '.join(map(_constant_text, constant))})"
+    return repr(constant)
 
 
 def _combined(digests: list[str]) -> str:
@@ -153,8 +187,7 @@ def _combined(digests: list[str]) -> str:
 def _index_file(relative: str) -> dict[str, str]:
     """Every function of a file of the application, as it is loaded now, by its qualified name."""
     path = (SOURCE_ROOT / relative).resolve()
-    module = next((module for module in list(sys.modules.values())
-                   if getattr(module, '__file__', None) and Path(module.__file__).resolve() == path), None)
+    module = _loaded_module(path)
     if module is None:
         return {}
     grouped: dict[str, list[str]] = {}

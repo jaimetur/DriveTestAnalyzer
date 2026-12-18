@@ -320,7 +320,7 @@ def test_the_settings_saved_before_keep_their_limits(client):
         assert [found[f'interactive_p95_{part}'] for part in alarms.PARTS] == [1.0, 10.0, 30, 10, 4]
         assert [found[f'interactive_p99_{part}'] for part in alarms.PARTS] == [2.0, 20, 60, 20, 4]
         assert [found[f'heavy_p99_{part}'] for part in alarms.PARTS] == [6.0, 60, 300, 2, 2]
-        assert found['daily'] and found['muted'] == ['disk'] and found['persistence'] == 3 and found['analytical_p95_goal'] == 10
+        assert found['daily'] and found['muted'] == ['disk'] and found['persistence'] == 3 and found['analytical_p95_goal'] == 5
     finally:
         core.repository.delete_application_state(alarms.FIRST_POLICY_KEY)
 
@@ -373,7 +373,7 @@ def test_each_type_of_request_is_told_apart_against_its_own_goals(monkeypatch):
         assert [item['count'] for item in types['analytical']['timeline'] if item['count']] == [1]
         # One slow calculation is listed, though nobody asked for it twice; a click never among the calculations.
         assert [item['route'] for item in types['analytical']['slowest']] == ['POST /api/scoring/results']
-        assert [goal['level'] for goal in alarms.goals(types['analytical'], alarms.DEFAULTS, 'analytical')] == ['above-goal', 'goal']
+        assert [goal['level'] for goal in alarms.goals(types['analytical'], alarms.DEFAULTS, 'analytical')] == ['above-goal', 'above-goal']
         assert [(goal['value_ms'], goal['level']) for goal in alarms.goals(types['heavy'], alarms.DEFAULTS, 'heavy')] == [(None, ''), (None, '')]
         # An exception of Super Admin > Alarms moves a request to another type here too.
         types = request_metrics.summary(15, overrides='heavy /api/scoring/*', type_goals=goals)['types']
@@ -390,7 +390,7 @@ def test_the_figures_of_an_hour_take_the_level_of_the_alarms():
     # (The same times in each type: each is judged with its own goal and limits.)
     busy = {**hour, 'errors': 14, 'groups': dict.fromkeys(quick, {'p95': 1760, 'p99': 21000}), 'cpu': 93, 'memory': 80, 'disk': 86, 'wait': 4}
     assert alarms.hour_levels(busy, config) == {'errors': 'above-goal', 'interactive_p95': 'above-goal', 'interactive_p99': 'warning',
-                                                'analytical_p95': 'goal', 'analytical_p99': 'goal', 'heavy_p95': 'goal', 'heavy_p99': 'above-goal', 'cpu': 'warning',
+                                                'analytical_p95': 'goal', 'analytical_p99': 'above-goal', 'heavy_p95': 'goal', 'heavy_p99': 'above-goal', 'cpu': 'warning',
                                                 'memory': 'above-goal', 'disk': 'critical', 'wait': 'warning'}
     assert alarms.hour_levels({**hour, 'errors': 30}, config)['errors'] == 'critical'
     unknown = {key: None for key in hour} | {'requests': 0, 'errors': 0}
@@ -522,10 +522,10 @@ def test_the_hours_show_the_automatic_requests_apart(client):
         # (Two calculations of the 5 minutes of the sample: less than one a minute, still one.)
         assert {name: (row['requests'], row['p95']) for name, row in hour['groups'].items()} == {
             'interactive': (10, 300), 'analytical': (1, 31000), 'heavy': (0, None)}
-        assert (hour['levels']['interactive_p95'], hour['levels']['analytical_p95'], hour['levels']['heavy_p95']) == ('goal', 'warning', '')
+        assert (hour['levels']['interactive_p95'], hour['levels']['analytical_p95'], hour['levels']['heavy_p95']) == ('goal', 'critical', '')
         login(client)
         table = client.get('/api/server-status/last-24-hours').text
-        assert 'is-automatic' in table and 'server-hour-type is-analytical' in table and 'server-hour-figure is-warning">31.0 s<' in table
+        assert 'is-automatic' in table and 'server-hour-type is-analytical' in table and 'server-hour-figure is-critical">31.0 s<' in table
     finally:
         clear_alarms()
 

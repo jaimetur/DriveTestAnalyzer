@@ -1,4 +1,9 @@
 """A result kept for later is made again only when a function of the application it ran changes."""
+import json
+import os
+import subprocess
+import sys
+
 from src.modules.core import code_signature, idle_work
 
 
@@ -35,3 +40,40 @@ def test_the_digest_ignores_line_numbers():
     assert code_signature._code_digest(first['probe'].__code__) == code_signature._code_digest(second['probe'].__code__)
     exec(compile(source.replace('+ 1', '+ 2'), 'probe.py', 'exec'), second)
     assert code_signature._code_digest(first['probe'].__code__) != code_signature._code_digest(second['probe'].__code__)
+
+
+def test_a_process_just_started_finds_the_same_code_another_process_recorded():
+    """The reports generated in advance run in a process of their own each time: with another digest in each process,
+    nothing kept was ever used again and every PPT was generated over and over."""
+    script = (
+        'import json, sys\n'
+        'from src.modules.core import code_signature\n'
+        'if sys.argv[1] == "record":\n'
+        '    from src.modules.ppt_designer import ppt_retention\n'
+        '    from src.modules.reporting import bundle_report_templates\n'
+        '    files = ("modules/ppt_designer/ppt_retention.py", "modules/reporting/bundle_report_templates.py")\n'
+        '    print(json.dumps({f"{name}::{function}": digest for name in files\n'
+        '                      for function, digest in code_signature._index_file(name).items()}))\n'
+        'else:\n'
+        # (Its modules are not imported yet in this process.)
+        '    assert "src.modules.ppt_designer.ppt_retention" not in sys.modules\n'
+        '    print(json.dumps(code_signature.matches(json.load(sys.stdin))))\n')
+
+    def run(mode, seed, given=''):
+        done = subprocess.run([sys.executable, '-c', script, mode], input=given, capture_output=True, text=True,
+                              cwd=code_signature.SOURCE_ROOT.parent, env={**os.environ, 'PYTHONHASHSEED': seed}, timeout=120)
+        assert done.returncode == 0, done.stderr
+        return done.stdout.strip().splitlines()[-1]
+
+    recorded = run('record', '1')
+    assert len(json.loads(recorded)) > 100
+    assert run('match', '2', recorded) == 'true'
+
+
+def test_the_digest_still_tells_the_values_of_a_set_apart():
+    def digest(values):
+        scope = {}
+        exec(compile(f'def probe(value):\n    return value in {values}\n', 'probe.py', 'exec'), scope)
+        return code_signature._code_digest(scope['probe'].__code__)
+
+    assert digest("{'a', 'b'}") == digest("{'b', 'a'}") != digest("{'a', 'c'}")
