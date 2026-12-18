@@ -174,6 +174,9 @@ def test_administrators_open_the_last_24_hours_from_the_panel(client):
     for kind in ('interactive', 'analytical', 'heavy'):
         assert f'data-status-type="{kind}"' in page and f'data-status-type-chip="{kind}"' in page
     assert page.index('data-status-type-chip') < page.index('data-status-cache ') < page.index('data-status-type="interactive"')
+    # Containers and the last hour in a box each, one under the other.
+    stack = page[page.index('status-server-stack'):page.index('status-metric-cpu')]
+    assert stack.count('class="status-server-box"') == 3 and stack.index('data-status-processes') < stack.index('data-status-history ')
     answer = client.get('/api/server-status?requests=1').json()['requests']
     assert set(answer['types']) == {'interactive', 'analytical', 'heavy'} and all(len(item['goals']) == 2 for item in answer['types'].values())
     table = client.get('/api/server-status/last-24-hours')

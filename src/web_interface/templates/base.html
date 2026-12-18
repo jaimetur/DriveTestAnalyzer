@@ -291,6 +291,7 @@
             </div>
           {% endmacro %}
           <div class="status-server-figures">
+          <div class="status-server-stack">
           <div class="status-server-box">
             {# How many processes (containers, in Docker) of each kind run. #}
             <div class="status-metric status-metric-processes" data-status-processes hidden>
@@ -307,11 +308,14 @@
                 {% endfor %}
               </div>
             </div>
-          {# The CPU and memory of the server minute by minute over the last hour. #}
+          </div>
+          {# The CPU and memory of the server minute by minute over the last hour: a box of its own, down to the end of those beside it. #}
+          <div class="status-server-box">
           <div class="status-metric status-metric-history" data-status-history hidden>
             <div class="status-metric-head"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg><span>CPU &amp; Memory history <small>60 min</small></span></div>
             <div class="status-history-chart is-cpu"><div><span>CPU</span><b data-status-history-value="cpu">–</b></div><svg viewBox="0 0 300 48" preserveAspectRatio="none" aria-hidden="true" focusable="false" data-status-history-chart="cpu"></svg></div>
             <div class="status-history-chart is-memory"><div><span>Memory</span><b data-status-history-value="memory">–</b></div><svg viewBox="0 0 300 48" preserveAspectRatio="none" aria-hidden="true" focusable="false" data-status-history-chart="memory"></svg></div>
+          </div>
           </div>
           </div>
           <div class="status-server-box">
@@ -360,7 +364,7 @@
              against the goals and limits of its own alarms. #}
           <div class="status-server-box status-responses" data-status-requests hidden>
             <div class="status-responses-head">
-              <h3>Response times <span>last 15 minutes</span></h3>
+              <h3><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6M12 2v3"/></svg>Response times <span>(last 15 minutes)</span></h3>
               <small data-status-note="requests" title="The automatic requests are those the open pages make by themselves, with nobody waiting for them"></small>
               {% if user.role in ('admin', 'super-admin') %}<button type="button" class="status-hours-open" data-status-hours-open>Open Last 24 Hours</button>{% endif %}
             </div>

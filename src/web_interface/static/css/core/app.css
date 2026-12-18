@@ -6856,7 +6856,14 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 /* The figures of the server: its line with the users, three boxes side by side and the response times. */
 .status-panel-server { display: grid; grid-template-columns: minmax(0, 1fr); gap: .85rem; }
 .status-server-box { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: .85rem; min-width: 0; padding: .75rem .95rem; border: 1px solid rgba(25, 42, 53, .1); border-radius: 12px; background: #f8fafb; }
-.status-server-box[hidden] { display: none; }
+.status-server-box[hidden], .status-server-box:has(> .status-metric[hidden]:only-child) { display: none; }
+/* Containers and the last hour: a box each, the second as tall as those beside it, its charts growing with it. */
+.status-server-stack { display: flex; flex-direction: column; gap: .85rem; min-width: 0; }
+.status-server-stack > .status-server-box:last-child { flex: 1; align-content: stretch; }
+.status-server-stack .status-metric-history:not([hidden]) { display: flex; flex-direction: column; }
+.status-server-stack .status-history-chart { flex: 1 1 auto; display: flex; flex-direction: column; }
+.status-server-stack .status-history-chart svg { flex: 1 1 2.6rem; height: 0; min-height: 2.6rem; }
+.status-server-stack .status-history-chart.is-memory svg { flex-basis: 3.6rem; height: 0; min-height: 3.6rem; }
 .status-server-figures { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .85rem; }
 .status-server-line { grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: .4rem 1.6rem; padding-block: .6rem; }
 .status-server-name { display: grid; align-content: start; gap: .35rem; min-width: 0; }
@@ -6883,7 +6890,8 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 /* The response times: a card per type of request, in the colour it has in Alarms and in Last 24 Hours. */
 .status-responses { gap: .7rem; }
 .status-responses-head { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .9rem; }
-.status-panel-server .status-responses-head h3 { flex: 1 1 auto; justify-content: flex-start; }
+.status-panel-server .status-responses-head h3 { flex: 1 1 auto; align-items: center; justify-content: flex-start; }
+.status-responses-head h3 svg { flex: none; width: 1.1rem; height: 1.1rem; fill: none; stroke: #3f7fd0; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .status-responses-head small { color: #6b7880; font-size: .76rem; }
 .status-types { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; }
 .status-type { --type: #1f6fd0; display: grid; align-content: start; gap: .35rem; min-width: 0; padding: .7rem .85rem; border: 1px solid #dfe7ec; border-top: 4px solid var(--type); border-radius: 12px; background: #fff; }
