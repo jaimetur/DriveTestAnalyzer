@@ -81,7 +81,7 @@
 
         <section class="alarm-block is-types">
           <h3><span>4</span>Type of each request <small>optional</small></h3>
-          <p>Each request is judged with the limits of its type, which the tool decides. If one is in the wrong type (an export that counts as a click, for example), choose another here.</p>
+          <p>Each request is judged with the limits of its type, which the tool decides. If one is in the wrong type (an export that counts as an interaction, for example), choose another here.</p>
           <div data-alarm-exceptions data-exceptions="{{ server_alarms.exceptions | tojson | forceescape }}">
             <ul class="alarm-exceptions" data-alarm-exceptions-list></ul>
             <button type="button" class="alarm-add" data-alarm-exceptions-add>+ Change The Type Of A Request</button>

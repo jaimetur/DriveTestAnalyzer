@@ -124,10 +124,10 @@ POLICY_KEY = 'server_alarm_policy_v2'
 # The settings saved when only some of the types had p95 and p99 (read once more, never written: see _from_first_policy).
 FIRST_POLICY_KEY = 'server_alarm_policy_v1'
 # The types of request, each judged by its p95 and its p99.
-GROUPS = {'interactive': 'What users click', 'analytical': 'Calculations', 'heavy': 'Heavy work'}
+GROUPS = {'interactive': 'Interactions', 'analytical': 'Calculations', 'heavy': 'Heavy work'}
 # (The background jobs a user launches are calculations or heavy work too, see job_times.)
 # How the status panel and the last 24 hours name each type: its name, what it holds in two words and in one line.
-TYPE_NAMES = {'interactive': ('Clicks', 'pages, filters, …', 'pages, filters, opening a call, …'),
+TYPE_NAMES = {'interactive': ('Interactions', 'pages, filters, …', 'pages, filters, opening a call, …'),
               'analytical': ('Calculations', 'Scoring, maps, …', 'Scoring, Network Insights, maps, …'),
               'heavy': ('Heavy work', 'reports, exports, …', 'reports, exports, PPT, CDR processing, backups, …')}
 METRICS = ('p95', 'p99')

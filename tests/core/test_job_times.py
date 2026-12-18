@@ -1,5 +1,5 @@
 """The background jobs in the response times (ticket #285): those a user launches are calculations or heavy work of that
-user, those of the server are automatic, and the request that launches one is a click."""
+user, those of the server are automatic, and the request that launches one is an interaction."""
 import ast
 from functools import partial
 from pathlib import Path
@@ -79,7 +79,7 @@ def test_upkeep_is_of_the_server_whoever_made_it_needed(scheduler):
     finally:
         job_times.end_request(token)
     scheduler.shutdown(wait=True)
-    # (Nor does it make a click of the request that came across it.)
+    # (Nor does it make an interaction of the request that came across it.)
     assert counted() == {'(automatic) JOB workspace/columnar copy of the CDRs': 1} and not launcher.launched
 
 

@@ -512,15 +512,16 @@ def test_the_hours_show_the_automatic_requests_apart(client):
     try:
         figures = busy(count=50, p95_ms=300, p99_ms=900)
         figures['requests']['automatic'] = {'count': 5000, 'errors': 0}
-        figures['requests']['groups'] = {'interactive': {'count': 45, 'p95_ms': 300, 'p99_ms': 900, 'histogram': [0.0] * (len(request_metrics.BUCKETS_MS) + 1)},
+        figures['requests']['groups'] = {'interactive': {'count': 52, 'p95_ms': 300, 'p99_ms': 900, 'histogram': [0.0] * (len(request_metrics.BUCKETS_MS) + 1)},
                                          'analytical': {'count': 2, 'p95_ms': 31000, 'p99_ms': 31000, 'histogram': [0.0] * (len(request_metrics.BUCKETS_MS) + 1)},
                                          'heavy': {'count': 0, 'p95_ms': None, 'p99_ms': None, 'histogram': [0.0] * (len(request_metrics.BUCKETS_MS) + 1)}}
         alarms.check(core.repository, figures)
         hour = core.server_hours()[0]
-        assert (hour['requests'], hour['automatic']) == (10, 1000)
+        # (The requests of an hour are the sum of its three types, as they show.)
+        assert (hour['requests'], hour['automatic']) == (sum(row['requests'] for row in hour['groups'].values()), 1000) == (11, 1000)
         # (Two calculations of the 5 minutes of the sample: less than one a minute, still one.)
         assert {name: (row['requests'], row['p95']) for name, row in hour['groups'].items()} == {
-            'interactive': (9, 300), 'analytical': (1, 31000), 'heavy': (0, None)}
+            'interactive': (10, 300), 'analytical': (1, 31000), 'heavy': (0, None)}
         assert (hour['levels']['interactive_p95'], hour['levels']['analytical_p95'], hour['levels']['heavy_p95']) == ('goal', 'critical', '')
         login(client)
         table = client.get('/api/server-status/last-24-hours').text

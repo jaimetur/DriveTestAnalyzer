@@ -6,7 +6,7 @@
   if (!box) return;
   const find = (name) => settings.querySelector(`[data-alarm-${name}]`);
   const text = find('overrides');
-  const TYPES = [['interactive', 'What users click'], ['analytical', 'Calculation'], ['heavy', 'Heavy work']];
+  const TYPES = [['interactive', 'Interactions'], ['analytical', 'Calculation'], ['heavy', 'Heavy work']];
   const names = new Map(JSON.parse(box.dataset.exceptions || '[]').map((item) => [item.pattern, item.name]));
   let requests = null;
   const el = (tag, className = '', value = '') => {

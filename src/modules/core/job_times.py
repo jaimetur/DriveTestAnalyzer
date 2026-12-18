@@ -2,7 +2,7 @@
 
 A job a user launches (a PPT, a scoring, a CDR processed, a backup...) counts, when it ends, as a request of its type
 with the time it took working: **Calculations** or **Heavy work**. The request that launched it, which answers at once,
-counts as a click. A job the server starts by itself (its schedules, what it prepares in advance, its upkeep) counts among
+counts as an interaction. A job the server starts by itself (its schedules, what it prepares in advance, its upkeep) counts among
 the automatic requests. The time a job waited in the queue is not in it: it has figures and alarms of its own.
 
 Who launches what is known by the context: the middleware of the requests says the user (``begin_request``), the
@@ -116,7 +116,7 @@ _KINDS = {f'{module}/{name}': kind for module, name, kind in JOBS.values()}
 
 class Launcher:
     """Who launches the jobs of a context: a user, or the server (no username). ``launched``: a job was queued, so the
-    request that did it counts as a click."""
+    request that did it counts as an interaction."""
     __slots__ = ('username', 'launched', 'within')
 
     def __init__(self, username: str = '', within: Launcher | None = None) -> None:

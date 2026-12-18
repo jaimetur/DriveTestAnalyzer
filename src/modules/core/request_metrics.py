@@ -53,7 +53,7 @@ AUTOMATIC_ROUTES = frozenset({
 AUTOMATIC = '(automatic) '
 # The method of a background job, counted as a request when it ends (``JOB module/what it does``, see job_times).
 JOB = 'JOB'
-# How a request that only launched a job is told from the same one when it did the work itself: it is a click.
+# How a request that only launched a job is told from the same one when it did the work itself: it is an interaction.
 LAUNCHED = '(launched a job) '
 
 _guard = threading.Lock()
@@ -270,7 +270,7 @@ def category(route: str, overrides: str = '') -> str:
         from src.modules.core import job_times
         return job_times.kind_of(route)
     if path.startswith('/api/e2e-analysis/'):
-        # What a change of its filters works out is a calculation; opening a test or a chart, a click.
+        # What a change of its filters works out is a calculation; opening a test or a chart, an interaction.
         return ('heavy' if path.endswith(('/csv', '/preview', '/export')) else
                 'analytical' if path.endswith(('/view', '/facets', '/panels')) else 'interactive')
     if path.endswith(('/status', '/progress', '/settings', '/theme', '/selection')) or (

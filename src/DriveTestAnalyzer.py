@@ -10849,7 +10849,7 @@ def server_hours() -> list[dict[str, Any]]:
     for sample in samples:
         hour = hours.setdefault(sample['minute'][:13], {'hour': sample['minute'][:13].replace('T', ' ') + ':00', 'requests': 0,
                                                          'errors': 0, 'automatic': None, 'automatic_errors': 0, 'automatic_jobs': 0, 'cpu': None, 'memory': None,
-                                                         'disk': None, 'wait': None, 'users': None, 'samples': 0,
+                                                         'disk': None, 'wait': None, 'users': None, 'samples': 0, 'typed': 0,
                                                          'groups': {group: {'requests': None, 'p95': None, 'p99': None} for group in alarms.GROUPS}})
         requests = sample.get('requests') or {}
         hour['samples'] += 1
@@ -10863,6 +10863,7 @@ def server_hours() -> list[dict[str, Any]]:
             hour['automatic_jobs'] += int(automatic.get('jobs') or 0)
         jobs = sample.get('jobs') or {}
         # Each type of request apart: how many, and the worst of its times (a quiet hour or an older sample has none).
+        hour['typed'] += bool(sample.get('groups'))
         for group, figures in (sample.get('groups') or {}).items():
             row = hour['groups'].get(group)
             if row is not None:
@@ -10884,6 +10885,11 @@ def server_hours() -> list[dict[str, Any]]:
                     groups={group: {**row, 'requests': None if row['requests'] is None else max(min(1, row['requests']), round(row['requests'] / alarms.WINDOW_MINUTES))}
                             for group, row in hour['groups'].items()})
                for _, hour in sorted(hours.items(), reverse=True)]
+    for hour in by_hour:
+        # Every request is of one type: the total is their sum as shown, each rounded apart (an hour with samples from
+        # before the types were told apart keeps its own).
+        if hour['typed'] == hour['samples']:
+            hour['requests'] = sum(row['requests'] or 0 for row in hour['groups'].values())
     most = {key: max((hour[key] or 0 for hour in by_hour), default=0) for key in ('requests', 'automatic', 'users')}
     for hour in by_hour:
         # Each figure in the colour of its level; the requests and the users, as a bar against the busiest hour.
@@ -17746,7 +17752,7 @@ def server_status(request: Request, user: SessionUser = Depends(current_user)) -
             labels = None
         from src.modules.core import alarms
         config = alarms.policy(repository)
-        # (Each type of request, what users click, calculations and heavy work, against its own goals.)
+        # (Each type of request, interactions, calculations and heavy work, against its own goals.)
         figures['requests'] = request_metrics.summary(15, slowest=3, describe=lambda route: request_name(route, labels), overrides=config['overrides'],
                                                       type_goals={group: alarms.goals_ms(config, group) for group in alarms.GROUPS})
         figures['requests'].pop('groups')
