@@ -434,8 +434,8 @@ def test_root_category_and_cause_are_independent_and_set_the_domain(client, tmp_
     assert client.put('/api/non-qualified-calls/root-causes', json=root).status_code == 400
     # The category follows the cause: a cause brings its category over a chosen one, and a category alone clears a cause
     # of another category.
-    other = patch(client, calls['0xB2'], {'root_category': 'Coverage', 'root_cause': 'Tunnel Issue'})
-    assert (other['root_category'], other['root_cause'], other['root_domain']) == ('Session & Mobility Management', 'Tunnel Issue', 'CORE')
+    other = patch(client, calls['0xB2'], {'root_category': 'Coverage', 'root_cause': 'TAU reject'})
+    assert (other['root_category'], other['root_cause'], other['root_domain']) == ('Session & Mobility Management', 'TAU reject', 'CORE')
     other = patch(client, other, {'root_category': 'Coverage'})
     assert (other['root_category'], other['root_cause'], other['root_domain']) == ('Coverage', '', 'RF')
 

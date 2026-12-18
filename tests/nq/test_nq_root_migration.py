@@ -332,9 +332,117 @@ def test_combined_domain_tracking_and_filters_split_without_rewriting_history():
     assert [row['root_domain'] for row in upgraded['tracking']] == ['CORE', 'E2E', 'E2E', 'E2E']
     assert upgraded['history'] == history and nq.upgrade_legacy_document(upgraded) == upgraded
     causes = upgraded['root_causes']['causes']
-    assert sum(c['domain'] == 'CORE' for c in causes) == 16
+    assert sum(c['domain'] == 'CORE' for c in causes) == 15
     assert sum(c['domain'] == 'E2E' for c in causes) == 8
     assert {c['name']: c['category'] for c in causes if c['name'].endswith('Unclear')} == {
         'Unclear': 'Indeterminate', 'E2E Unclear': 'End-to-End'}
-    assert nq._translated_filters({'root_domain': ['CORE/E2E'], 'effective_cause': ['CORE/E2E||Tunnel Issue']}) == {
-        'root_domain': ['CORE', 'E2E'], 'effective_cause': ['CORE||Tunnel Issue']}
+    assert nq._translated_filters({'root_domain': ['CORE/E2E'], 'effective_cause': ['CORE/E2E||TAU reject']}) == {
+        'root_domain': ['CORE', 'E2E'], 'effective_cause': ['CORE||TAU reject']}
+
+
+def catalog_before_tunnel_in_coverage():
+    """The default catalog as it was before ticket #283: Tunnel Issue a Root Cause of Session & Mobility Management."""
+    catalog = nq_catalog.default_root_catalog()
+    for item in catalog['categories']:
+        if item['name'] == 'Coverage':
+            item['keywords'] = [word for word in item['keywords'] if word != 'tunnel']
+        elif item['name'] == 'Session & Mobility Management':
+            item['keywords'].append('tunnel')
+    tunnel = next(item for item in catalog['causes'] if item['name'] == 'Tunnel Issue')
+    catalog['causes'].remove(tunnel)
+    catalog['causes'].append(dict(tunnel, domain='CORE', category='Session & Mobility Management'))
+    return catalog
+
+
+def test_tunnel_issue_is_a_root_cause_of_coverage_by_default():
+    root = nq_catalog.resolve_root_catalog(nq_catalog.default_root_catalog())
+    tunnel = next(item for item in root['causes'] if item['name'] == 'Tunnel Issue')
+    assert (tunnel['category'], tunnel['domain']) == ('Coverage', 'RF')
+    keywords = {item['name']: item['keywords'] for item in root['categories']}
+    assert 'tunnel' in keywords['Coverage'] and 'tunnel' not in keywords['Session & Mobility Management']
+    # The former catalog moves to the current one, and a catalog that has it elsewhere is left as it is.
+    moved, moves = nq_catalog.move_causes(catalog_before_tunnel_in_coverage())
+    assert moves == [{'cause': 'Tunnel Issue', 'from': 'Session & Mobility Management', 'to': 'Coverage'}]
+    assert [(item['name'], item['category'], item['domain'], item['keywords']) for item in moved['causes']] == [
+        (item['name'], item['category'], item['domain'], item['keywords']) for item in nq_catalog.default_root_catalog()['causes']]
+    assert moved['categories'] == nq_catalog.default_root_catalog()['categories']
+    assert nq_catalog.move_causes(moved) == (moved, [])
+    by_hand = catalog_before_tunnel_in_coverage()
+    next(item for item in by_hand['causes'] if item['name'] == 'Tunnel Issue')['category'] = 'Mobility'
+    assert nq_catalog.move_causes(by_hand) == (by_hand, [])
+
+
+def test_a_workspace_with_tunnel_issue_in_session_management_moves_it_to_coverage_once(client, tmp_path):
+    calls = setup_calls(client, tmp_path)
+    keys = {join_id: call['call_key'] for join_id, call in calls.items()}
+    repository = core.repository
+    with repository.connection() as connection:
+        nq._write_root_catalog(connection, nq_catalog.normalize_root_catalog(catalog_before_tunnel_in_coverage()))
+        for join_id, (domain, category, cause) in {'0xA1': ('CORE', 'Session & Mobility Management', 'Tunnel Issue'),
+                                                   '0xB2': ('CORE', 'Session & Mobility Management', 'TAU reject'),
+                                                   '0xC3': ('RAN', 'Mobility', 'Tunnel Issue')}.items():
+            connection.execute(
+                f"INSERT INTO {nq.NQ_CALL_TRACKING_TABLE} (call_key, status, status_mode, root_domain, root_category, root_cause, version, "
+                "updated_by, updated_at) VALUES (?, 'Not Attended', 'auto', ?, ?, ?, 1, 'super', '2026-12-01T10:00:00') "
+                "ON CONFLICT(call_key) DO UPDATE SET root_domain = excluded.root_domain, root_category = excluded.root_category, "
+                "root_cause = excluded.root_cause", (keys[join_id], domain, category, cause))
+        for field, value in (('initial_root_category', 'Session & Mobility Management'), ('initial_root_cause', 'Tunnel Issue')):
+            connection.execute(
+                f"INSERT INTO {nq.NQ_FIELD_VALUES_TABLE} (call_key, field_key, value, updated_by, updated_at) VALUES (?, ?, ?, 'super', "
+                "'2026-12-01T10:00:00') ON CONFLICT(call_key, field_key) DO UPDATE SET value = excluded.value", (keys['0xA1'], field, value))
+    repository.set_workspace_state(nq.SAVED_FILTERS_STATE_KEY, json.dumps(
+        {'root_pair': ['CORE||Tunnel Issue', 'CORE||TAU reject'], 'root_category': ['Session & Mobility Management']}))
+    repository.set_workspace_state(nq.ANALYSES_EQUIVALENCES_STATE_KEY, json.dumps(
+        {'tracking:root_cause': {'tunnel': {'to': 'Tunnel Issue', 'domain': 'CORE'}, 'tau': {'to': 'TAU reject', 'domain': 'CORE'}}}))
+    repository.set_workspace_state(nq.ANALYSIS_CENTER_V61_STATE_KEY, '')
+    repository.set_workspace_state(nq.SCHEMA_STATE_KEY, '')
+    nq.ensure_nq_tables(repository)
+    root = nq.list_root_causes(repository)
+    tunnel = next(item for item in root['causes'] if item['name'] == 'Tunnel Issue')
+    assert (tunnel['category'], tunnel['domain']) == ('Coverage', 'RF')
+    # First among the causes of Coverage: a tunnel says why the coverage was lost.
+    assert next(item['name'] for item in root['causes'] if item['category'] == 'Coverage') == 'Tunnel Issue'
+    keywords = {item['name']: item['keywords'] for item in root['categories']}
+    assert 'tunnel' in keywords['Coverage'] and 'tunnel' not in keywords['Session & Mobility Management']
+    # The calls that had both follow; a call with the cause in a category chosen by hand keeps it.
+    assert tracking_of(keys) == {'0xA1': ('RF', 'Coverage', 'Tunnel Issue', ''),
+                                 '0xB2': ('CORE', 'Session & Mobility Management', 'TAU reject', ''),
+                                 '0xC3': ('RAN', 'Mobility', 'Tunnel Issue', '')}
+    assert initial_values(keys['0xA1']) == {'initial_root_category': 'Coverage', 'initial_root_cause': 'Tunnel Issue'}
+    assert json.loads(repository.get_workspace_state(nq.SAVED_FILTERS_STATE_KEY)) == {
+        'root_pair': ['RF||Tunnel Issue', 'CORE||TAU reject'], 'root_category': ['Session & Mobility Management']}
+    equivalences = json.loads(repository.get_workspace_state(nq.ANALYSES_EQUIVALENCES_STATE_KEY))['tracking:root_cause']
+    assert (equivalences['tunnel']['domain'], equivalences['tau']['domain']) == ('RF', 'CORE')
+    log = next(row for row in repository.list_logs(limit=50) if row['action'] == 'nq_root_catalog_migrated')
+    details = json.loads(log['details'])
+    assert (details['calls_moved'], details['initial_values_moved']) == (1, 1) and 'Tunnel Issue' in details['message']
+    # Once: a cause moved back by hand stays where it was put.
+    with repository.connection() as connection:
+        backups = connection.execute(f'SELECT COUNT(*) FROM {nq.NQ_ROOT_MIGRATION_TABLE}').fetchone()[0]
+        nq._write_root_catalog(connection, nq_catalog.normalize_root_catalog(catalog_before_tunnel_in_coverage()))
+    repository.set_workspace_state(nq.SCHEMA_STATE_KEY, '')
+    nq.ensure_nq_tables(repository)
+    with repository.connection() as connection:
+        assert connection.execute(f'SELECT COUNT(*) FROM {nq.NQ_ROOT_MIGRATION_TABLE}').fetchone()[0] == backups
+    assert next(item for item in nq.list_root_causes(repository)['causes']
+                if item['name'] == 'Tunnel Issue')['category'] == 'Session & Mobility Management'
+
+
+def test_a_document_of_before_tunnel_in_coverage_imports_with_it_in_coverage(client, tmp_path):
+    calls = setup_calls(client, tmp_path)
+    document = json.loads(nq.export_tracking_document(core.repository))
+    assert document['version'] == nq.TRACKING_FORMAT_VERSION == 6
+    former = nq_catalog.resolve_root_catalog(catalog_before_tunnel_in_coverage())
+    document['root_causes'] = {**document['root_causes'], **former}
+    document['tracking'] = [{'call_key': calls['0xA1']['call_key'], 'root_domain': 'CORE',
+                             'root_category': 'Session & Mobility Management', 'root_cause': 'Tunnel Issue'}]
+    # A document of this version is taken as it is: the cause may have been put there by hand.
+    assert nq.upgrade_legacy_document(document)['tracking'] == document['tracking']
+    upgraded = nq.upgrade_legacy_document({**document, 'version': 5})
+    tunnel = next(item for item in upgraded['root_causes']['causes'] if item['name'] == 'Tunnel Issue')
+    assert (tunnel['category'], tunnel['domain'], tunnel['manual_domain']) == ('Coverage', 'RF', 'RF')
+    assert [(row['root_domain'], row['root_category'], row['root_cause']) for row in upgraded['tracking']] == [
+        ('RF', 'Coverage', 'Tunnel Issue')]
+    configuration = {'format': nq.CONFIGURATION_FORMAT, 'version': 3, 'root_causes': former}
+    assert next(item for item in nq.upgrade_legacy_document(configuration)['root_causes']['causes']
+                if item['name'] == 'Tunnel Issue')['category'] == 'Coverage'

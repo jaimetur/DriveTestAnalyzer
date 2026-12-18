@@ -132,13 +132,15 @@ INDEX_VERSION = 8
 KEY_SCHEME = '3'
 KEY_SCHEME_STATE_KEY = 'nq_calls_key_scheme'
 TRACKING_FORMAT = 'nq-call-tracking'
-# Version 4: the Asignee is the Analyst (ticket #124); version 5: the Reviewer is a follow-up value (ticket #125). Earlier
-# documents are upgraded on import.
-TRACKING_FORMAT_VERSION = 5
+# Version 4: the Asignee is the Analyst (ticket #124); version 5: the Reviewer is a follow-up value (ticket #125); version
+# 6: Tunnel Issue is a Root Cause of Coverage (ticket #283). Earlier documents are upgraded on import.
+TRACKING_FORMAT_VERSION = 6
 CONFIGURATION_FORMAT = 'nq-calls-configuration'
-# Version 2: the Asignee is the Analyst (ticket #124); version 3: the Reviewer is a follow-up value (ticket #125). Earlier
-# documents are upgraded on import.
-CONFIGURATION_FORMAT_VERSION = 3
+# Version 2: the Asignee is the Analyst (ticket #124); version 3: the Reviewer is a follow-up value (ticket #125); version
+# 4: Tunnel Issue is a Root Cause of Coverage (ticket #283). Earlier documents are upgraded on import.
+CONFIGURATION_FORMAT_VERSION = 4
+# The first version of each format written with the causes of nq_catalog.MOVED_CAUSES in their current Root Category.
+MOVED_CAUSES_FORMAT_VERSIONS = {TRACKING_FORMAT: 6, CONFIGURATION_FORMAT: 4}
 UNASSIGNED = '__unassigned__'
 # The main module whose users the lists of Analysts and Reviewers offer.
 NQ_FEATURE = 'non-qualified-calls'
@@ -420,8 +422,12 @@ DTA_ERICSSON_STATE_KEY = 'nq_dta_rca_ericsson'
 DTA_ERICSSON_MAX_PENDING = 900
 # Set once the tables and columns of this version exist, so the requests check the schema without writing.
 SCHEMA_STATE_KEY = 'nq_calls_schema'
-SCHEMA_VERSION = '2026-12-18.1'
+SCHEMA_VERSION = '2026-12-18.2'
 ANALYSIS_CENTER_V60_STATE_KEY = 'nq_analysis_center_v60'
+# Tunnel Issue is a Root Cause of Coverage, not of Session & Mobility Management (ticket #283): the catalog of each
+# workspace that still had it there, its calls, their Initial Classification, the DT Analyzer RCA rules, the saved filters
+# and the reviewed equivalences follow once (nq_catalog.MOVED_CAUSES); what they had is kept in NQ_ROOT_MIGRATION_TABLE.
+ANALYSIS_CENTER_V61_STATE_KEY = 'nq_analysis_center_v61'
 # Set once the calls removed in a newer CDR were worked out for the calls indexed before them (ticket #211).
 REMOVED_STATE_KEY = 'nq_removed_calls'
 # Indexed call fields that the suggestion rule can read, with their labels.
@@ -1201,6 +1207,9 @@ def ensure_nq_tables(task_repository: Any) -> None:
     if not task_repository.get_workspace_state(ANALYSIS_CENTER_V59_STATE_KEY):
         _upgrade_root_catalog_v59(task_repository)
         task_repository.set_workspace_state(ANALYSIS_CENTER_V59_STATE_KEY, '1')
+    if not task_repository.get_workspace_state(ANALYSIS_CENTER_V61_STATE_KEY):
+        _upgrade_root_catalog_v61(task_repository)
+        task_repository.set_workspace_state(ANALYSIS_CENTER_V61_STATE_KEY, '1')
     task_repository.set_workspace_state(SCHEMA_STATE_KEY, SCHEMA_VERSION)
 
 
@@ -5549,6 +5558,108 @@ def _upgrade_root_catalog_v60(task_repository: Any) -> dict[str, int]:
             'message': 'Root cause domains split into CORE and E2E (ticket #252).',
             'catalog_replaced': bool(counts['catalog']), 'calls_moved': counts['calls'], 'dta_results_moved': counts['dta_results'],
             'saved_filters_and_equivalences_changed': counts['states'], 'backup_table': NQ_ROOT_MIGRATION_TABLE}, ensure_ascii=False))
+    return counts
+
+
+def _moved_cause_filters(filters: Any, pairs: dict[str, str]) -> Any:
+    """Saved filters whose "domain||cause" values name a cause in the domain it has now (``pairs``: former → current)."""
+    if isinstance(filters, dict):
+        return {key: _moved_cause_filters(value, pairs) for key, value in filters.items()}
+    if isinstance(filters, list):
+        values = [pairs.get(value, value) if isinstance(value, str) else _moved_cause_filters(value, pairs) for value in filters]
+        return list(dict.fromkeys(values)) if all(isinstance(value, str) for value in values) else values
+    return filters
+
+
+def _moved_cause_rules(rules: Any, moves: list[dict[str, str]]) -> Any:
+    """DT Analyzer RCA rules that give a moved cause with its former Root Category, with the category it has now."""
+    if not isinstance(rules, list):
+        return rules
+    targets = {(move['from'].casefold(), move['cause'].casefold()): move['to'] for move in moves}
+    return [dict(rule, category=targets[key]) if isinstance(rule, dict) and (key := (
+        str(rule.get('category') or '').casefold(), str(rule.get('cause') or '').casefold())) in targets else rule for rule in rules]
+
+
+def _moved_cause_equivalences(equivalences: Any, moves: list[dict[str, str]], domains: dict[str, tuple[str, str]]) -> Any:
+    """Reviewed equivalences that give a moved cause the domain of its former Root Category, with the one it has now."""
+    if not isinstance(equivalences, dict) or not isinstance(equivalences.get('tracking:root_cause'), dict):
+        return equivalences
+    result = json.loads(json.dumps(equivalences))
+    for item in result['tracking:root_cause'].values():
+        if isinstance(item, dict) and (found := domains.get(str(item.get('to') or '').casefold())) and item.get('domain') == found[0]:
+            item['domain'] = found[1]
+    return result
+
+
+def _upgrade_root_catalog_v61(task_repository: Any) -> dict[str, int]:
+    """Once (ticket #283): the Root Causes given another Root Category (nq_catalog.MOVED_CAUSES: Tunnel Issue, of Coverage)
+    move in the catalog of a workspace that still had them in their former category, and with them the calls that had
+    both, their Initial Root Category, the DT Analyzer RCA rules, the saved filters and the reviewed equivalences. A
+    catalog that already had the cause elsewhere changes nothing. What they had is kept in NQ_ROOT_MIGRATION_TABLE; the
+    history stays as it was written."""
+    when = now_iso()
+    counts = {'calls': 0, 'initial_values': 0, 'states': 0}
+    with task_repository.connection() as connection:
+        before = _read_root_catalog(connection)
+        stored = nq_catalog.stored_root_catalog(before)
+        moved, moves = nq_catalog.move_causes(stored) if nq_catalog.is_current_catalog(stored) else (stored, [])
+        if not moves:
+            return counts
+        connection.execute(f"""CREATE TABLE IF NOT EXISTS {NQ_ROOT_MIGRATION_TABLE} (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, item_key TEXT NOT NULL DEFAULT '',
+            value_json TEXT NOT NULL DEFAULT '', saved_at TEXT NOT NULL DEFAULT '')""")
+        backup: list[tuple[str, str, str, str]] = [('catalog', 'v61', json.dumps(stored, ensure_ascii=False), when)]
+        _write_root_catalog(connection, nq_catalog.normalize_root_catalog(moved))
+        catalog = _read_root_catalog(connection)
+        domains: dict[str, tuple[str, str]] = {}
+        for move in moves:
+            cause, former, target = move['cause'], move['from'], move['to']
+            domain = domain_of(catalog, target, cause)
+            domains[cause.casefold()] = (domain_of(before, former, cause), domain)
+            for row in connection.execute(
+                    f'SELECT call_key, root_domain, root_category, root_cause FROM {NQ_CALL_TRACKING_TABLE} '
+                    'WHERE root_cause = ? COLLATE NOCASE AND root_category = ? COLLATE NOCASE', (cause, former)).fetchall():
+                backup.append(('tracking', str(row['call_key']), json.dumps(dict(row), ensure_ascii=False), when))
+                connection.execute(f'UPDATE {NQ_CALL_TRACKING_TABLE} SET root_category = ?, root_domain = ? WHERE call_key = ?',
+                                   (target, domain or str(row['root_domain'] or ''), row['call_key']))
+                counts['calls'] += 1
+            for row in connection.execute(
+                    f"SELECT category.call_key, category.value FROM {NQ_FIELD_VALUES_TABLE} category "
+                    f"JOIN {NQ_FIELD_VALUES_TABLE} cause ON cause.call_key = category.call_key AND cause.field_key = 'initial_root_cause' "
+                    "WHERE category.field_key = 'initial_root_category' AND category.value = ? COLLATE NOCASE "
+                    'AND cause.value = ? COLLATE NOCASE', (former, cause)).fetchall():
+                backup.append(('field_value', f"{row['call_key']}|initial_root_category", json.dumps(str(row['value']), ensure_ascii=False), when))
+                connection.execute(f"UPDATE {NQ_FIELD_VALUES_TABLE} SET value = ? WHERE call_key = ? AND field_key = 'initial_root_category'",
+                                   (target, row['call_key']))
+                counts['initial_values'] += 1
+        pairs = {f'{former}||{name}': f'{current}||{name}' for move in moves
+                 for name in [move['cause']] for former, current in [domains[name.casefold()]] if former != current}
+        filter_keys = [str(row[0]) for row in connection.execute(
+            'SELECT key FROM workspace_state WHERE key = ? OR key LIKE ?', (SAVED_FILTERS_STATE_KEY, f'{SAVED_FILTERS_STATE_KEY}:%'))]
+        for key, translate in ((nq_dta_rca.RULES_STATE_KEY, lambda value: _moved_cause_rules(value, moves)),
+                               *((key, lambda value: _moved_cause_filters(value, pairs)) for key in filter_keys),
+                               (ANALYSES_EQUIVALENCES_STATE_KEY, lambda value: _moved_cause_equivalences(value, moves, domains))):
+            found = connection.execute('SELECT value FROM workspace_state WHERE key = ?', (key,)).fetchone()
+            try:
+                value = json.loads(found[0]) if found and found[0] else None
+            except (TypeError, ValueError):
+                value = None
+            if value is None:
+                continue
+            translated = translate(value)
+            if translated != value:
+                backup.append(('state', key, found[0], when))
+                connection.execute('UPDATE workspace_state SET value = ? WHERE key = ?', (json.dumps(translated, ensure_ascii=False), key))
+                counts['states'] += 1
+        connection.executemany(f'INSERT INTO {NQ_ROOT_MIGRATION_TABLE} (kind, item_key, value_json, saved_at) VALUES (?, ?, ?, ?)', backup)
+        _refresh_root_domains(connection, catalog)
+    _key_filters_cache.clear()
+    if hasattr(task_repository, 'try_add_log'):
+        task_repository.try_add_log('system', 'nq_root_catalog_migrated', json.dumps({
+            'message': 'Root Causes moved to another Root Category (ticket #283): '
+                       + '; '.join(f"{move['cause']} from {move['from']} to {move['to']}" for move in moves) + '.',
+            'causes_moved': moves, 'calls_moved': counts['calls'], 'initial_values_moved': counts['initial_values'],
+            'rules_filters_and_equivalences_changed': counts['states'], 'backup_table': NQ_ROOT_MIGRATION_TABLE}, ensure_ascii=False))
     return counts
 
 
@@ -11382,6 +11493,51 @@ def upgrade_legacy_document(document: Any) -> Any:
             if isinstance(row, dict) and row.get('root_domain') else row for row in document['tracking']]
     if 'analyses_equivalences' in document:
         document['analyses_equivalences'] = _core_e2e_equivalences(document['analyses_equivalences'])
+    return _upgrade_moved_causes(document)
+
+
+def _upgrade_moved_causes(document: dict[str, Any]) -> dict[str, Any]:
+    """A tracking or configuration document written before the causes of nq_catalog.MOVED_CAUSES changed their Root
+    Category (ticket #283: Tunnel Issue, of Coverage) with them in their current one: its catalog when it still had them
+    in the former category, and then the calls that had both, their Initial Root Category, its DT Analyzer RCA rules and
+    its reviewed equivalences. A document of this version is taken as it is (the cause may have been moved by hand)."""
+    first = MOVED_CAUSES_FORMAT_VERSIONS.get(str(document.get('format') or ''))
+    root = document.get('root_causes')
+    try:
+        version = int(document.get('version') or 0)
+    except (TypeError, ValueError):
+        return document
+    if first is None or version >= first or not isinstance(root, dict):
+        return document
+    before = nq_catalog.resolve_root_catalog(json.loads(json.dumps({key: root.get(key) or [] for key in ('domains', 'categories', 'causes')})))
+    moved, moves = nq_catalog.move_causes(root)
+    if not moves:
+        return document
+    document = dict(document, root_causes=moved)
+    after = nq_catalog.resolve_root_catalog(json.loads(json.dumps({key: moved.get(key) or [] for key in ('domains', 'categories', 'causes')})))
+    domains = {move['cause'].casefold(): (domain_of(before, move['from'], move['cause']), domain_of(after, move['to'], move['cause']))
+               for move in moves}
+    targets = {(move['from'].casefold(), move['cause'].casefold()): move['to'] for move in moves}
+    if isinstance(document.get('tracking'), list):
+        document['tracking'] = [
+            dict(row, root_category=targets[key], root_domain=domains[key[1]][1] or row.get('root_domain') or '')
+            if isinstance(row, dict) and (key := (str(row.get('root_category') or '').casefold(),
+                                                  str(row.get('root_cause') or '').casefold())) in targets else row
+            for row in document['tracking']]
+    if isinstance(document.get('field_values'), list):
+        initial: dict[str, dict[str, str]] = {}
+        for item in document['field_values']:
+            if isinstance(item, dict) and item.get('field_key') in ROOT_TEXT_FIELDS and isinstance(item.get('value'), str):
+                initial.setdefault(_text(item.get('call_key')), {})[item['field_key']] = item['value'].casefold()
+        document['field_values'] = [
+            dict(item, value=targets[key]) if isinstance(item, dict) and item.get('field_key') == 'initial_root_category'
+            and (key := (initial.get(_text(item.get('call_key')), {}).get('initial_root_category', ''),
+                         initial.get(_text(item.get('call_key')), {}).get('initial_root_cause', ''))) in targets else item
+            for item in document['field_values']]
+    if isinstance(document.get('dta_rca_rules'), list):
+        document['dta_rca_rules'] = _moved_cause_rules(document['dta_rca_rules'], moves)
+    if isinstance(document.get('analyses_equivalences'), dict):
+        document['analyses_equivalences'] = _moved_cause_equivalences(document['analyses_equivalences'], moves, domains)
     return document
 
 

@@ -450,7 +450,7 @@ RADIOLOGS_RCA_INDETERMINATE_CAUSES = (
     ('Not analysed (GSM/UMTS)', 'Indeterminate', ('gsm not analysed', 'umts not analysed')),
 )
 DEFAULT_CATEGORIES = (
-    ('Coverage', 'RF', ('coverage', 'plmn lost', 'no service', 'out of service', 'ul max power')),
+    ('Coverage', 'RF', ('coverage', 'plmn lost', 'no service', 'out of service', 'ul max power', 'tunnel')),
     ('Interference', 'RF', ('interference',)),
     ('Radio Link Quality', 'RF', ('bler',)),
     ('Mobility', 'RAN', ('handover', 'mobility', 'inter-rat', 'irat', 'ping-pong', 'ping pong', 'scg failure')),
@@ -460,7 +460,7 @@ DEFAULT_CATEGORIES = (
     ('Registration & Authentication', 'CORE', ('aaa', 'authentication', 'authorization', 'registration', 'attach', 'imsi',
                                                 'security', 'service reject')),
     ('Session & Mobility Management', 'CORE', ('area update', 'tau', 'deregistered', 'bearer deactivation', 'pdu session', 'nas',
-                                                'mme', 'pcrf', 'tunnel', 'core network', 'insufficient resources')),
+                                                'mme', 'pcrf', 'core network', 'insufficient resources')),
     ('Fallback & Legacy', 'E2E', ('epsfb', 'eps fallback', 'csfb', 'srvcc', 'session in gsm', 'legacy core')),
     ('Voice Core (IMS)', 'CORE', ('volte', 'vonr', 'ims', 'sip', 'qci1', 'qci 1')),
     ('End-to-End', 'E2E', ('e2e', 'end to end', 'whatsapp')),
@@ -477,6 +477,8 @@ DEFAULT_CATEGORIES = (
 # appear is taken). Their domain is that of their category.
 DEFAULT_CAUSE_ENTRIES = (
     # Coverage: why the signal was weak; DL coverage when a source only says the downlink coverage was poor.
+    # A tunnel (no cell of its own inside) is a coverage gap: the place says why before any symptom does (ticket #283).
+    ('Tunnel Issue', 'Coverage', ('tunnel',)),
     ('Coverage hole (no service)', 'Coverage', ('plmn lost', 'no service', 'nservice', 'out of service', 'coverage gap', 'coverage hole')),
     ('UL coverage (UE at maximum power)', 'Coverage', ('ul max power', 'max power reached', 'ul coverage', 'uplink coverage', 'ul tx power')),
     ('Weak signal with low SINR', 'Coverage', ('noise limited', 'noise-limited', 'weak signal with low sinr')),
@@ -524,7 +526,6 @@ DEFAULT_CAUSE_ENTRIES = (
     ('NAS mobility management', 'Session & Mobility Management', ('nnas', 'nas')),
     ('Insufficient resources', 'Session & Mobility Management', ('insufficient resources',)),
     ('MME/PCRF/IMS issue', 'Session & Mobility Management', ('mme', 'pcrf')),
-    ('Tunnel Issue', 'Session & Mobility Management', ('tunnel',)),
     ('EPS fallback failure', 'Fallback & Legacy', ('epsfb', 'eps fallback')),
     ('CSFB or SRVCC failure', 'Fallback & Legacy', ('csfb', 'srvcc')),
     ('WhatsApp session in GSM', 'Fallback & Legacy', ('session in gsm',)),
@@ -592,6 +593,48 @@ def evidence_result(result, evidence, catalog):
     if not any(item['name'] == pending for item in catalog.get('causes', [])):
         return result
     return dict(result, domain='E2E', category='End-to-End', cause=pending)
+
+
+# The default Root Causes given another Root Category after the catalogs of the workspaces were created: (cause, former
+# category, category, keywords of the cause that go from the former category to the new one). Ticket #283: Tunnel Issue
+# is a coverage gap, not a failure of the core.
+MOVED_CAUSES = (('Tunnel Issue', 'Session & Mobility Management', 'Coverage', ('tunnel',)),)
+
+
+def move_causes(catalog: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    """A catalog (stored, ``stored_root_catalog``, or as a document carries it) with each cause of MOVED_CAUSES still in
+    its former Root Category in the new one, first among its causes, with the domain of that category when it had the domain of the former one (a
+    domain chosen otherwise is kept), and its keywords moved between both categories. Returns the catalog (the same
+    object when nothing moves) and the moves made (``cause``, ``from``, ``to``, as the catalog names them)."""
+    if not all(isinstance(catalog.get(key), list) for key in ('categories', 'causes')):
+        return catalog, []
+    categories = [dict(item) if isinstance(item, dict) else item for item in catalog['categories']]
+    causes = [dict(item) if isinstance(item, dict) else item for item in catalog['causes']]
+
+    def named(items: list[Any], name: str) -> dict[str, Any] | None:
+        return next((item for item in items if isinstance(item, dict) and str(item.get('name') or '').casefold() == name.casefold()), None)
+
+    moves = []
+    for name, former, target, words in MOVED_CAUSES:
+        cause, source, destination = named(causes, name), named(categories, former), named(categories, target)
+        if not cause or not source or not destination or str(cause.get('category') or '').casefold() != former.casefold():
+            continue
+        cause['category'] = destination['name']
+        for key in ('domain', 'manual_domain'):
+            if cause.get(key) and cause[key] == (source.get(key) or ''):
+                cause[key] = destination.get(key) or ''
+        moved = {word.casefold() for word in words}
+        source['keywords'] = [word for word in source.get('keywords') or [] if str(word).casefold() not in moved]
+        known = {str(word).casefold() for word in destination.get('keywords') or []}
+        destination['keywords'] = list(destination.get('keywords') or []) + [word for word in words if word.casefold() not in known]
+        causes.remove(cause)
+        first = next((index for index, item in enumerate(causes) if isinstance(item, dict)
+                      and str(item.get('category') or '').casefold() == target.casefold()), len(causes))
+        causes.insert(first, cause)
+        moves.append({'cause': str(cause['name']), 'from': str(source['name']), 'to': str(destination['name'])})
+    if not moves:
+        return catalog, []
+    return dict(catalog, categories=categories, causes=causes), moves
 
 
 def split_domain(name: Any, category='', cause='') -> str:
