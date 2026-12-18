@@ -25867,6 +25867,14 @@ def _cdr_route_source(near: int | None = None, loose_cells: int | None = None, l
             'area_summary': {'route_options': options}}
 
 
+def _cdr_route_view(task_repository: Repository, route: dict[str, Any], regions: str = '', region_exclude: str = '') -> dict[str, Any]:
+    """A comparison as CDR Analysis shows it: the Regions chosen, with the Non-Qualified Calls of the current campaign on
+    each new stretch (ticket #280)."""
+    from src.modules.nq import nq_new_routes
+    from src.modules.scoring.scoring_route_comparison import view_route
+    return nq_new_routes.annotate(task_repository, route, view_route(route, {'regions': regions, 'region_exclude': region_exclude}))
+
+
 @app.get('/datasets-analysis/route-comparison', response_class=HTMLResponse)
 def cdr_route_comparison_page(request: Request, user: SessionUser = Depends(current_user)) -> HTMLResponse:
     """CDR Analysis in Route Comparison mode: where two campaigns drove, operator by operator."""
@@ -25908,7 +25916,7 @@ def cdr_route_comparison(request: Request, nr_mode: str = '', campaign_a: str = 
             task_repository.try_add_log(user.username, 'cdr_route_comparison_requested', json.dumps(details(prepared), default=str))
         state = state_of(task_repository, prepared['key'])
     if state and state.get('route'):
-        state = {**state, 'route': view_route(state['route'], {'regions': regions, 'region_exclude': region_exclude})}
+        state = {**state, 'route': _cdr_route_view(task_repository, state['route'], regions, region_exclude)}
     return _scoring_impact_json(request, {**(state or {'key': prepared['key'], 'status': 'queued', 'progress': 0, 'message': '', 'error': ''}),
                                           'selection': prepared['selection']})
 
@@ -25918,9 +25926,10 @@ def cdr_route_status(request: Request, key: str, regions: str = '', region_exclu
                      user: SessionUser = Depends(current_user)) -> Response:
     """How the calculation of a Route Comparison of CDR Analysis goes, by its key."""
     from src.modules.scoring.scoring_route_comparison import state_of, view_route
-    state = state_of(scoring_repository(user), _scoring_impact_key(key)) or {'key': key, 'status': 'queued', 'progress': 0, 'message': '', 'error': ''}
+    task_repository = scoring_repository(user)
+    state = state_of(task_repository, _scoring_impact_key(key)) or {'key': key, 'status': 'queued', 'progress': 0, 'message': '', 'error': ''}
     if state.get('route'):
-        state = {**state, 'route': view_route(state['route'], {'regions': regions, 'region_exclude': region_exclude})}
+        state = {**state, 'route': _cdr_route_view(task_repository, state['route'], regions, region_exclude)}
     return _scoring_impact_json(request, state)
 
 
@@ -25943,7 +25952,7 @@ def cdr_route_export(export_kind: str, nr_mode: str = '', campaign_a: str = '', 
     state = state_of(task_repository, prepared['key'])
     if not state or state['status'] != 'completed' or not state.get('route'):
         raise HTTPException(status_code=409, detail='The Route Comparison must finish calculating before export.')
-    route = view_route(state['route'], {'regions': regions, 'region_exclude': region_exclude})
+    route = _cdr_route_view(task_repository, state['route'], regions, region_exclude)
     chosen = [name for name in operators.split('|') if name.strip()] if operators else None
     # (In the theme of CDR Analysis.)
     export_theme = load_user_theme(task_repository, user.username, CDR_ANALYSIS_THEME_MODULE)

@@ -121,7 +121,7 @@ The **Filters** panel restricts the summary, the panels, the table and the expor
 | **General Filters** | **NR Mode** (NSA or SA, first: with Campaign it says which CDRs the calls come from), **Campaign**, **Call Date** (the day of the call, whatever its time; the latest first), **Operator**, **Operator_Vendor**, **Vendor_Operator**, **Vendor**, **Region**, **Cluster**, **City**, **Service**, **Technology**, **Test Name**, **Result** and **CDR Version** (see [Daily and Final CDRs](#daily-and-final-cdrs)). |
 | **CDR Fields Filters** (blue) | The values as the CDR gives them: list fields derived from the call (such as **Session Type**), **Last Cell ID** and, with NetCheck CDRs, **G_Level_1** to **G_Level_4** (location levels, such as Drive or Walk and City or Connecting Roads). |
 | **RCA Classification Filters** (amber) | What each RCA found: **DT Analyzer RCA** (Root Domain, Root Category, Root Cause and Rule), the NetCheck RCA (**Failure Classification**, **Failure Category**, **Failure Subcategory**) and **RadioLogs RCA** (its categories and subcategories). |
-| **Automatic Fields Filters** (violet) | What DT Analyzer fills: **Global Status** (the team's *Analysis Finished*, set by the [Status Rules](#status-rules)), **Status Set** (**Automatic** or **By hand**), **Follow-up** (Attended, Not attended, Open, Stalled, Closed, With team, Assigned, Commented, With a root cause, RCA identified, RCA not identified; also set by the indicator cards) and the [NQ Prioritization](#nq-prioritization) values (**Prioritization**, **Prioritization Rule**, **Prioritization Queue**, **Scoring Impact**, **Repeated Issue**, **Hotspot ID**, **Time-Window ID**, **Cluster ID**…). |
+| **Automatic Fields Filters** (violet) | What DT Analyzer fills: **Global Status** (the team's *Analysis Finished*, set by the [Status Rules](#status-rules)), **Status Set** (**Automatic** or **By hand**), **Follow-up** (Attended, Not attended, Open, Stalled, Closed, With team, Assigned, Commented, With a root cause, RCA identified, RCA not identified; also set by the indicator cards) the [NQ Prioritization](#nq-prioritization) values (**Prioritization**, **Prioritization Rule**, **Prioritization Queue**, **Scoring Impact**, **Repeated Issue**, **Hotspot ID**, **Time-Window ID**, **Cluster ID**…) and [**NQ Calls in new routes**](#nq-calls-in-new-routes). |
 | **Analysis Team Fields Filters** (green) | What the analysts fill: **Root Domain**, **Root Category** (*Final Failure Category*), **Root Cause** (*Final Failure Subcategory*), **Priority**, **Team** (*Responsible Stream*), **Analyst** and **Reviewer** (tagged **No account** without an account), every list and Yes / No field of the analysts (Failed Party, Host Network when Failure, Band when Failure, Analysis Status, Implementation Status, Planned FY…) and **Serving Cell when Failure**. |
 | **Additional Columns Filters** | The optional columns of the table (see [Columns](#columns)). |
 | **Search** | Text in the call fields (Operator, Vendor, Campaign, Region, City, Technology, test, result, failure fields, cell, `JOIN_ID` and the CDR columns of the table), the fields of the analysts and the comments. |
@@ -543,6 +543,21 @@ Follow up the calls one by one. The **NQ Calls** panel lists one row per call, w
 
 > [!IMPORTANT]
 > **Choosing a status sets it by hand.** The list then offers **↺ Back to automatic** to give it back to the Status Rules. Below the status, each row tells whether it is **Auto** or **By hand** and when its follow-up last changed and by whom (hover for the exact time).
+
+### NQ Calls in new routes
+
+The filter **NQ Calls in new routes** (Automatic Fields Filters) keeps the calls that started on a route the latest campaign drove and the campaign before it did not.
+
+- **What is new:** the squares driven only in the current campaign, as [Route Comparison](datasets-analysis.md#route-comparison) of CDR Analysis finds them, for the operator of the call.
+- **New stretch:** the new squares within 2 km of each other in one route of the CDR (its City as the CDR names it), named `NR-01 · Blackburn to Leeds · 62 km`: its number (per operator, the longest first), the route of the CDR and its kilometres. A route of the CDR has several new stretches, one or none, so a route the previous campaign drove too can have a new stretch.
+- **All new routes** (first, on its own): every call on a new stretch, with their number.
+- **Stretches:** below, under their route of the CDR (with its calls), each with its calls and the operators and NR Modes that have it; the button of a route ticks all its stretches. Stretches without calls are not listed.
+- **Include / Exclude:** Exclude keeps every call but those on new routes, to compare two campaigns on the roads both drove.
+- **Columns:** **New Route** (the stretch of the call, empty when it is on none) and **CDR Route** (its route of the CDR, the same value as City), added with **Columns** and written in the Excel workbook. The funnel of New Route is this filter.
+- **Campaigns compared:** the latest campaign of each NR Mode against the one before it (Flex campaigns aside), every service; hover the filter to read them. A call counts by its start position; calls without a position are on no stretch.
+- **For every user:** the comparison takes the [New Routes Settings](#new-routes-settings) of the workspace, not the settings each user keeps in Route Comparison.
+- **When it is found:** in the background while the server is idle, after the CDRs are indexed, a campaign is added, the Operator Maps change or the settings are saved; an App Event tells the calls placed.
+- **From Route Comparison:** **Open** beside a stretch, a route or **All new routes** opens this module with that filter, the operator and the NR Mode.
 
 ### Columns
 
@@ -998,6 +1013,15 @@ The **DT Analyzer RCA** finds the root cause of every call from the data of its 
 | UE Tx Power | ≥ 24 dBm, 22 to 24, 15 to 22, 5 to 15, 0 to 5, −10 to 0, below −10: the ranges and colours of the KMZ files, dark red to blue, named by their range |
 
 The Map Levels travel with [NQ Calls Configuration](#nq-calls-configuration) and NQ Call Tracking: exports, transfers (the import preview tells the levels that change), backups and restores take those of the package, measure by measure.
+
+### New Routes Settings
+
+**New Routes Settings** shows every user how the routes are compared for [NQ Calls in new routes](#nq-calls-in-new-routes); admins and super-admins change it for the workspace.
+
+- **Settings:** those of [Route Comparison](datasets-analysis.md#route-comparison): **Cell size** (250 m), **Same road tolerance** (1 square), **Hide patches smaller than** (4 squares; 0 keeps them all) and **…if this close to the other route** (2 squares).
+- **Compared now:** the campaigns compared in each NR Mode and how many of the Non-Qualified Calls of the current one are on new routes.
+- **Default Settings** shows the defaults; **Save** applies them to every user and finds the new routes again in the background (reload the page to filter by them).
+- They travel with [NQ Calls Configuration](#nq-calls-configuration) and NQ Call Tracking: exports, transfers (the import preview tells the settings that change), backups and restores. The stretch of each call does not travel: it is found again from the CDRs.
 
 ### RadioLogs RCA results
 

@@ -38,6 +38,7 @@
     age: 'Age of Open Calls', root_pair: 'Root Domain · Cause', effective_domain: 'Root Domain (with suggestions)',
     effective_cause: 'Root Domain · Cause (with suggestions)', node: 'eNB / gNB', place: 'Repetition Place', hotspot: 'Hotspot',
     consecutive_issue: 'Time-Window Issue', clustered_issue: 'Clustered Issue', state: 'Follow-up',
+    new_route: 'NQ Calls in new routes',
     rca_state: 'Root Cause',
     netcheck_domain: `Root Domain (${PROVIDER_RCA})`, netcheck_category: `Root Domain · Category (${PROVIDER_RCA})`,
     netcheck_cause: `Root Domain · Cause (${PROVIDER_RCA})`, script_domain: 'Root Domain (RadioLogs RCA)',
@@ -468,6 +469,68 @@
   ['pointerdown', 'keydown'].forEach((type) => document.addEventListener(type, (event) => {
     finishFills(event.target?.closest?.('.multiselect-shell')?.previousElementSibling);
   }, true));
+  // NQ Calls in new routes (ticket #280): "All new routes", which stands alone, then the new stretches with calls under their
+  // route of the CDR (a stretch of several operators or NR Modes once, with all its calls). The comparison of the workspace
+  // names them: the latest campaign of each NR Mode against the one before it.
+  const ALL_NEW_ROUTES = () => state.newRoutes?.all || 'All new routes';
+  const fillNewRoutes = (select, payload) => {
+    state.newRoutes = payload || {stretches: []};
+    const stretches = new Map();
+    (state.newRoutes.stretches || []).forEach((item) => {
+      const entry = stretches.get(item.name) || {name: item.name, route: item.cdr_route, calls: 0, who: new Set()};
+      entry.calls += Number(item.calls || 0);
+      entry.who.add([item.operator, item.nr_mode].filter(Boolean).join(' '));
+      stretches.set(item.name, entry);
+    });
+    const listed = [...stretches.values()];
+    const compared = (state.newRoutes.comparisons || []).map((item) => `${item.nr_mode}: ${campaignLabel(item.previous)} → ${campaignLabel(item.current)}`).join(' · ');
+    const label = select.closest('label');
+    if (label) label.title = `The calls on the routes the latest campaign drove and the one before it did not${compared ? ` (${compared})` : ''}, by new stretch`;
+    const signature = JSON.stringify(listed.map((entry) => [entry.name, entry.route, entry.calls, [...entry.who]]));
+    if (select.nqNewRoutes === signature) return;
+    select.nqNewRoutes = signature;
+    const chosen = new Set([...select.selectedOptions].map((option) => option.value));
+    const total = listed.reduce((sum, entry) => sum + entry.calls, 0);
+    const all = new Option(`All new routes (${number(total)})`, ALL_NEW_ROUTES());
+    all.dataset.standaloneChoice = 'true';
+    const groups = new Map();
+    listed.forEach((entry) => {
+      if (!groups.has(entry.route)) groups.set(entry.route, []);
+      groups.get(entry.route).push(entry);
+    });
+    const nodes = [...groups.entries()].map(([route, entries]) => {
+      const group = document.createElement('optgroup');
+      group.label = route;
+      const calls = entries.reduce((sum, entry) => sum + entry.calls, 0);
+      group.dataset.groupNote = `${number(calls)} call${calls === 1 ? '' : 's'}`;
+      entries.forEach((entry) => {
+        const option = new Option(`${entry.name} (${number(entry.calls)})`, entry.name);
+        option.dataset.tag = [...entry.who].join(', ');
+        group.append(option);
+      });
+      return group;
+    });
+    select.replaceChildren(all, ...nodes);
+    [...select.options].forEach((option) => { option.selected = chosen.has(option.value); });
+    select.dataset.multiselectNoValuesLabel = 'No values available';
+    select.multiselectOffers = (option) => offered('new_route', option.value);
+    if (!select.nqNewRoutesBound) {
+      // All new routes or some stretches, not both: the one ticked last stays.
+      select.nqNewRoutesBound = true;
+      select.nqAllChosen = false;
+      select.addEventListener('change', () => {
+        const allOption = [...select.options].find((option) => option.value === ALL_NEW_ROUTES());
+        const others = [...select.options].filter((option) => option !== allOption && option.selected);
+        if (allOption?.selected && others.length) {
+          if (select.nqAllChosen) allOption.selected = false;
+          else others.forEach((option) => { option.selected = false; });
+          select.dispatchEvent(new Event('multiselect:options-updated'));
+        }
+        select.nqAllChosen = Boolean(allOption?.selected);
+      });
+    }
+    select.dispatchEvent(new Event('multiselect:options-updated'));
+  };
   const fillFilters = (payload) => {
     const values = payload.filter_options || {};
     // The values the saved filters are about to choose, the first time.
@@ -587,6 +650,10 @@
     columnHost.closest('.nq-filter-card').hidden = columnHost.hidden;
     filterSelects().forEach((select) => {
       const field = select.dataset.nqFilter;
+      if (field === 'new_route') {
+        fillNewRoutes(select, payload.new_routes);
+        return;
+      }
       if (field === 'city') {
         const present = new Set((values.city || []).map((value) => value.toLocaleLowerCase()));
         select.dataset.multiselectPresetValues = state.mainCities.filter((city) => present.has(city.toLocaleLowerCase())).join('|');
@@ -601,10 +668,13 @@
     const filters = {};
     filterSelects().forEach((select) => {
       const enabled = [...select.options];
-      const chosen = enabled.filter((option) => option.selected).map((option) => option.value);
-      // Every value or none means no restriction.
-      if (!chosen.length || chosen.length >= enabled.length) return;
+      let chosen = enabled.filter((option) => option.selected).map((option) => option.value);
       const field = select.dataset.nqFilter;
+      // (All new routes is a choice of its own, also when it is the only option of its list.)
+      const allNewRoutes = field === 'new_route' && chosen.includes(ALL_NEW_ROUTES());
+      if (allNewRoutes) chosen = [ALL_NEW_ROUTES()];
+      // Every value or none means no restriction.
+      if (!chosen.length || (chosen.length >= enabled.length && !allNewRoutes)) return;
       // A list in Exclude leaves its ticked values out (every call but theirs).
       if (isExcluding(select)) (filters.excluded ||= []).push(field);
       // Analysis fields travel together: {fields: {key: [values]}}; so do the table columns: {columns: {key: [values]}}.
@@ -658,6 +728,7 @@
   // every value, so choosing all of them (Select All / None) or none still means no restriction: the others are
   // only hidden when the list opens.
   const offered = (field, value) => {
+    if (field === 'new_route' && value === ALL_NEW_ROUTES()) return true;
     const values = state.available?.[field];
     return !values || values.has(value === state.unassigned ? '' : value);
   };
@@ -1578,7 +1649,7 @@
   };
   // The filter of each optional column: CDR filters by the CDRs (the CDR filter of the Additional Columns Filters,
   // shown with the column), the others by their own values. The CDRs of the calls follow NR Mode and Campaign.
-  const OWN_COLUMN_FILTERS = {cdr: 'datasets'};
+  const OWN_COLUMN_FILTERS = {cdr: 'datasets', new_route: 'new_route'};
   const columnFilterKey = (column) => OWN_COLUMN_FILTERS[column.key] || `column:${column.key}`;
   const columnFilters = () => optionalColumns().map((column) => ({label: column.label, filter: columnFilterKey(column)}));
   const optionColorOf = (field, value) => field.options?.find((option) => option.name === value)?.color || '';
@@ -8628,6 +8699,58 @@
     });
   }
 
+  // -- New Routes Settings dialog (ticket #280; admins and super-admins change them) ------------------------
+  // The settings of the comparison NQ Calls in new routes filters by: the cell size and the three tolerances of Route
+  // Comparison, the same for every user of the workspace, and the campaigns compared.
+  const newRoutesDialog = $('nq-new-routes-dialog');
+  if (newRoutesDialog) {
+    const fields = () => [...newRoutesDialog.querySelectorAll('[data-nq-new-routes-setting]')];
+    const show = (payload) => {
+      fields().forEach((input) => {
+        const key = input.dataset.nqNewRoutesSetting;
+        input.value = String(payload.settings[key]);
+        if (payload.ranges[key]) [input.min, input.max] = payload.ranges[key].map(String);
+      });
+      const compared = (payload.comparisons || []).map((item) => `${item.nr_mode}: ${campaignLabel(item.previous)} against ${campaignLabel(item.current)}`
+        + ` — ${number(item.new)} of its ${number(item.calls)} Non-Qualified Calls on new routes`);
+      $('nq-new-routes-compared').replaceChildren(...(compared.length ? compared : ['Not found yet: they are found while the server is idle.'])
+        .map((line) => node('li', line)));
+    };
+    $('nq-new-routes-open')?.addEventListener('click', async () => {
+      $('nq-new-routes-error').textContent = '';
+      let payload;
+      try {
+        payload = await api('/api/non-qualified-calls/new-routes');
+      } catch (error) {
+        toast(error.message, 'error');
+        return;
+      }
+      newRoutesDialog.nqDefaults = payload.defaults;
+      show(payload);
+      newRoutesDialog.showModal();
+    });
+    $('nq-new-routes-defaults')?.addEventListener('click', () => {
+      fields().forEach((input) => { input.value = String(newRoutesDialog.nqDefaults?.[input.dataset.nqNewRoutesSetting] ?? input.value); });
+    });
+    $('nq-new-routes-cancel').addEventListener('click', () => newRoutesDialog.close());
+    $('nq-new-routes-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const save = $('nq-new-routes-save');
+      save.disabled = true;
+      try {
+        const settings = Object.fromEntries(fields().map((input) => [input.dataset.nqNewRoutesSetting, Number(input.value)]));
+        const payload = await api('/api/non-qualified-calls/new-routes', {method: 'PUT', body: JSON.stringify({settings})});
+        newRoutesDialog.close();
+        toast(payload.calculating ? 'Settings saved: the new routes are being found again; reload the page in a moment to filter by them.'
+          : 'Settings saved.');
+      } catch (error) {
+        $('nq-new-routes-error').textContent = error.message;
+      } finally {
+        save.disabled = false;
+      }
+    });
+  }
+
   // -- Map Levels dialog (admins and super-admins change them) ---------------------------------------------
   // A card for each measure with its levels, the best one first (the highest power for UE Tx Power): a row for each level,
   // its colour, name and lowest value (the last one takes every value below), and the range it takes as the legends of the
@@ -10503,7 +10626,7 @@
   const CENTER_HASHES = {
     'section-nq-analysis-configuration': 'nq-config-toggle', 'fields-and-sections': 'nq-fields-open', 'statuses-and-teams': 'nq-options-open',
     'status-rules': 'nq-status-rules-open', 'prioritization-rules': 'nq-prioritization-open', 'root-cause-catalog': 'nq-root-open',
-    'dta-rca-rules': 'nq-dta-rules-open', 'map-levels': 'nq-map-levels-open',
+    'dta-rca-rules': 'nq-dta-rules-open', 'map-levels': 'nq-map-levels-open', 'new-routes-settings': 'nq-new-routes-open',
     'import-ericsson-rca-results': 'nq-rca-open', 'import-previous-nq-analyses': 'nq-analyses-open',
     'link-analysts-to-accounts': 'nq-link-analysts-open', 'analysts-and-reviewers': 'nq-people-roles-open',
   };
@@ -10515,6 +10638,30 @@
     const hash = window.location.hash.slice(1);
     const site = window.NqCallMap?.siteFromHash?.(hash);
     const callKey = hash.startsWith('call=') ? decodedHash(hash.slice(5)) : '';
+    // #new-routes=<stretch>|<stretch>&operator=<operator>&nr_mode=<NR Mode>, as Route Comparison opens the calls of its new
+    // stretches (ticket #280): those filters alone, NQ Calls in Scope Only as it is.
+    if (hash.startsWith('new-routes=')) {
+      const asked = new URLSearchParams(hash);
+      window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}`);
+      const optionOf = (field, value) => [...(root.querySelector(`[data-nq-filter="${field}"]`)?.options || [])]
+        .find((option) => option.value.toLocaleLowerCase() === String(value || '').toLocaleLowerCase())?.value;
+      const wanted = {new_route: (asked.get('new-routes') || '').split('|').map((value) => optionOf('new_route', value)).filter(Boolean)};
+      if (!wanted.new_route.length) {
+        toast('These new routes have no Non-Qualified Calls (or they are still being found).', 'error');
+        return true;
+      }
+      for (const field of ['operator', 'nr_mode']) {
+        const value = optionOf(field, asked.get(field));
+        if (value) wanted[field] = [value];
+      }
+      if (root.querySelector('[data-nq-flag="in_scope"]')?.checked) wanted.in_scope = true;
+      applySavedFilters(wanted);
+      const select = root.querySelector('[data-nq-filter="new_route"]');
+      if (select) select.nqAllChosen = wanted.new_route.includes(ALL_NEW_ROUTES());
+      scheduleLoad();
+      $('nq-table')?.scrollIntoView({block: 'center'});
+      return true;
+    }
     if (!site && !callKey) return false;
     window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}`);
     const openCall = async (key) => { if (await leaveDetail()) openDetail(key, {keepTab: false}); };

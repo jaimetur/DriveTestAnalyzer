@@ -63,7 +63,8 @@
   };
 
   // A map of the cells of one operator: drag to move, the wheel to zoom towards the pointer, + − and Fit, and a larger view.
-  function routeMap(cells, cellMetres, hidden, legend = null) {
+  // (``labels``: the new stretches, each with its number where it is written, ticket #280.)
+  function routeMap(cells, cellMetres, hidden, legend = null, labels = []) {
     const box = element('div', 'scoring-route-map');
     const canvas = element('canvas', 'scoring-route-canvas');
     canvas.setAttribute('role', 'img');
@@ -135,6 +136,30 @@
         }
       }
       context.globalAlpha = 1;
+      // The number of each new stretch (NR-01 is 01): the 20 longest always, the others from the zoom of a region on.
+      if (!hidden.has(2) && labels.length) {
+        context.font = '700 11px system-ui, sans-serif';
+        context.textAlign = 'center';
+        context.textBaseline = 'middle';
+        for (const label of labels) {
+          if (label.number > 20 && view.zoom < 9) continue;
+          const [x, y] = world(label.center[0], label.center[1], view.zoom);
+          const px = x - originX;
+          const py = y - originY - side / 2 - 10;
+          if (px < -20 || py < -20 || px > width + 20 || py > height + 20) continue;
+          const text = String(label.number).padStart(2, '0');
+          const boxWidth = context.measureText(text).width + 8;
+          context.fillStyle = '#fff';
+          context.strokeStyle = PARTS[2].color;
+          context.lineWidth = 1.5;
+          context.beginPath();
+          context.roundRect(px - boxWidth / 2, py - 8, boxWidth, 16, 5);
+          context.fill();
+          context.stroke();
+          context.fillStyle = '#9a3412';
+          context.fillText(text, px, py + .5);
+        }
+      }
     };
     const fit = (bounds = whole) => {
       const [width, height] = size();
@@ -327,7 +352,7 @@
       `Comparing the routes… ${Math.round(state.progress || 0)}%${state.message ? ` · ${state.message}` : ''}`));
   }
 
-  function summaryCards(summary, route) {
+  function summaryCards(summary, route, nq = null) {
     const cards = element('div', 'scoring-route-cards');
     const card = (title, value, detail, color) => {
       const item = element('div', 'scoring-route-card');
@@ -343,7 +368,99 @@
     card('In common', `${number(summary.common_share, 1)}%`, `${number(summary.km_both)} km driven in both`, PARTS[0].color);
     card(`Only in ${a}`, `${number(summary.km_only_a)} km`, `No longer driven in ${b}`, PARTS[1].color);
     card(`Only in ${b}`, `${number(summary.km_only_b)} km`, `New in ${b}`, PARTS[2].color);
+    // The Non-Qualified Calls of the current campaign on its new routes (ticket #280).
+    if (nq) {
+      const share = nq.campaign ? ` · ${number(100 * nq.new / nq.campaign, 1)}% of the ${number(nq.campaign)} of ${b}` : '';
+      const item = element('div', 'scoring-route-card scoring-route-card-nq');
+      item.style.setProperty('--route-color', '#be123c');
+      item.append(element('span', 'scoring-route-card-title', 'NQ Calls in new routes'), element('strong', '', number(nq.new)),
+        element('small', '', `${rate(nq.rate_new)} of their tests${share}`),
+        element('small', '', `Routes driven in both: ${number(nq.common)} NQ Calls, ${rate(nq.rate_common)}`));
+      if (nq.unlocated) item.append(element('small', '', `${number(nq.unlocated)} NQ Calls without a position are in neither`));
+      cards.append(item);
+    }
     return cards;
+  }
+
+  const rate = value => (value === null || value === undefined ? '—' : `${number(value, 2)}%`);
+
+  // The new stretches of an operator (ticket #280): "All new routes", then each route of the CDR (those with most new
+  // kilometres first) with its stretches, and a subtotal when it has several. A click zooms the map to the stretch.
+  function newRoutesTable(item, route, map) {
+    const stretches = item.new_routes || [];
+    const box = element('div', 'scoring-route-table scoring-route-new');
+    box.append(element('h5', '', `New routes of ${route.campaigns.b.label}`));
+    if (!stretches.length) {
+      box.append(element('p', 'scoring-chart-footnote', `${route.campaigns.b.label} drove no route that ${route.campaigns.a.label} did not.`));
+      return box;
+    }
+    const withNq = Boolean(item.nq);
+    const table = element('table', 'scoring-route-stretches scoring-route-new-table');
+    const head = element('tr');
+    for (const title of ['New Route', 'CDR Route', 'Type', 'km', 'Tests', ...(withNq ? ['NQ Calls', 'NQ rate', ''] : [])]) head.append(element('th', '', title));
+    const thead = element('thead');
+    thead.append(head);
+    table.append(thead);
+    const body = element('tbody');
+    const zoomTo = (bounds) => {
+      const [west, south, east, north] = bounds;
+      const pad = .02;
+      map.fit([west - pad, south - pad, east + pad, north + pad]);
+      map.box.scrollIntoView({block: 'nearest', behavior: 'smooth'});
+    };
+    const boundsOf = items => [Math.min(...items.map(entry => entry.bounds[0])), Math.min(...items.map(entry => entry.bounds[1])),
+      Math.max(...items.map(entry => entry.bounds[2])), Math.max(...items.map(entry => entry.bounds[3]))];
+    const sum = (items, key) => items.reduce((total, entry) => total + Number(entry[key] || 0), 0);
+    const line = (className, name, cdrRoute, zone, items, url, title) => {
+      const row = element('tr', className);
+      row.tabIndex = 0;
+      row.title = title;
+      const tests = sum(items, 'tests');
+      const calls = sum(items, 'nq_calls');
+      const cells = [name, cdrRoute, zone || '—', number(sum(items, 'km'), 1), number(tests)];
+      if (withNq) cells.push(number(calls), rate(tests ? 100 * calls / tests : null));
+      for (const value of cells) row.append(element('td', '', value));
+      if (withNq) {
+        const cell = element('td');
+        if (url && calls) {
+          const link = element('a', 'scoring-route-nq-link', 'Open');
+          link.href = url;
+          link.target = '_blank';
+          link.rel = 'noopener';
+          link.title = 'Open these calls in Non-Qualified Calls';
+          link.addEventListener('click', event => event.stopPropagation());
+          cell.append(link);
+        }
+        row.append(cell);
+      }
+      const zoom = () => zoomTo(boundsOf(items));
+      row.addEventListener('click', zoom);
+      row.addEventListener('keydown', (event) => { if (event.key === 'Enter') zoom(); });
+      body.append(row);
+    };
+    line('is-total', 'All new routes', '', '', stretches, item.nq?.url, 'Click to zoom the map to every new route');
+    const groups = new Map();
+    for (const stretch of stretches) {
+      if (!groups.has(stretch.cdr_route)) groups.set(stretch.cdr_route, []);
+      groups.get(stretch.cdr_route).push(stretch);
+    }
+    const ordered = [...groups.entries()].sort((left, right) => sum(right[1], 'km') - sum(left[1], 'km') || left[0].localeCompare(right[0]));
+    for (const [cdrRoute, items] of ordered) {
+      if (items.length > 1) {
+        line('is-subtotal', `${cdrRoute} (${items.length} stretches)`, cdrRoute, items[0].zone, items, items[0].nq_route_url,
+          'Click to zoom the map to the new stretches of this route');
+      }
+      for (const stretch of items) line(items.length > 1 ? 'is-nested' : '', stretch.name, stretch.cdr_route, stretch.zone, [stretch], stretch.nq_url, 'Click to zoom the map to this stretch');
+    }
+    table.append(body);
+    const scroll = element('div', 'scoring-route-new-scroll');
+    scroll.append(table);
+    box.append(scroll);
+    const notes = ['A new stretch: the squares driven only in the current campaign within 2 km of each other, in one route of the CDR.'];
+    if (withNq) notes.push('NQ rate: the NQ Calls of the stretch over its tests.');
+    if (item.nq?.note) notes.push(item.nq.note);
+    box.append(element('p', 'scoring-chart-footnote', notes.join(' ')));
+    return box;
   }
 
   function stretchesTable(stretches, map) {
@@ -446,9 +563,9 @@
       const title = element('h5', 'scoring-route-operator-name', item.label || item.operator);
       const color = ctx.safeHexColor(item.color);
       if (color) title.style.color = color;
-      const map = routeMap(item.cells, route.cell_metres, hidden, mapLegend());
+      const map = routeMap(item.cells, route.cell_metres, hidden, mapLegend(), item.new_routes || []);
       maps.push(map);
-      card.append(title, summaryCards(item.summary, route), map.box, stretchesTable(item.stretches, map));
+      card.append(title, summaryCards(item.summary, route, item.nq), map.box, newRoutesTable(item, route, map), stretchesTable(item.stretches, map));
       grid.append(card);
     }
     body.append(grid);

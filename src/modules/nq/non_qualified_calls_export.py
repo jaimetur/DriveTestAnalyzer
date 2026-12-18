@@ -26,7 +26,7 @@ FILTER_LABELS = (
     ('root_category', 'Root Category'), ('root_cause', 'Root Cause'), ('call_type', 'Call Type'), ('period', 'Period'),
     ('age', 'Age of Open Calls'), ('root_pair', 'Root Domain · Cause'),
     ('effective_domain', 'Root Domain (with suggestions)'), ('effective_cause', 'Root Domain · Cause (with suggestions)'),
-    ('node', 'eNB / gNB'), ('place', 'Repetition Place'), ('hotspot', 'Hotspot'), ('consecutive_issue', 'Time-Window Issue'), ('clustered_issue', 'Clustered Issue'), ('state', 'Follow-up'), ('rca_state', 'Root Cause'),
+    ('node', 'eNB / gNB'), ('place', 'Repetition Place'), ('hotspot', 'Hotspot'), ('consecutive_issue', 'Time-Window Issue'), ('clustered_issue', 'Clustered Issue'), ('new_route', 'NQ Calls in new routes'), ('state', 'Follow-up'), ('rca_state', 'Root Cause'),
     ('rca_match', 'RCA → Selected Root Category'), ('version', 'CDR Version'),
 )
 STATE_LABELS = {

@@ -36,9 +36,9 @@ CACHE_KIND = 'route-comparison'
 # The cells of each CDR, which every comparison that uses it reads.
 CELLS_KIND = 'route-cells'
 # The version of the calculation: a new one calculates every comparison again.
-ROUTE_VERSION = 5
+ROUTE_VERSION = 6
 # The version of the cells of each CDR (read again only when it changes).
-CELLS_VERSION = 3
+CELLS_VERSION = 4
 CELL_METRES = 250
 CELL_CHOICES = (100, 250, 500, 1000)
 METRES_PER_DEGREE = 111_320.0
@@ -55,6 +55,12 @@ MIN_STRETCH_CELLS = 4
 # this, 0 for none, are the same road...) and ``loose_distance`` (...when they are this many cells or fewer from the route
 # of the other campaign).
 ROUTE_OPTIONS = {'near': (1, 0, 3), 'loose_cells': (4, 0, 20), 'loose_distance': (2, 0, 5)}
+# The new stretches (ticket #280): the cells driven only in the current campaign next to each other inside one route of the
+# CDR (its City: G_Level_4 in NetCheck). Cells this far apart are still the same stretch: a road driven fast leaves cells
+# without a test between two with one (with 2 km the new roads of the UK campaigns are one stretch each, with 500 m six).
+STRETCH_REACH_METRES = 2000
+# The route of the cells no test names a route of.
+UNKNOWN_ROUTE = 'Unknown route'
 
 
 def normalize_route_options(raw: Any, *, only_changed: bool = False) -> dict[str, int]:
@@ -196,7 +202,7 @@ def _positions(frame: pd.DataFrame, kind: str, profile: Any, mapper: ValueMapper
         longitude = longitude.where(~missing, pd.to_numeric(frame[lon_column], errors='coerce'))
     operator_column = resolve_column_name(columns, 'Operator')
     if operator_column is None:
-        return pd.DataFrame(columns=['operator', 'latitude', 'longitude', 'city', 'region'])
+        return pd.DataFrame(columns=['operator', 'latitude', 'longitude', 'city', 'region', 'zone'])
 
     def area(field: str) -> pd.Series:
         for name in profile.area_fields.get(field, (field,)):
@@ -204,12 +210,18 @@ def _positions(frame: pd.DataFrame, kind: str, profile: Any, mapper: ValueMapper
             if column is not None:
                 return frame[column].astype('string').fillna('').str.strip()
         return pd.Series('', index=frame.index, dtype='string')
+    # The type of the route (Big Cities, Roads, Highway...): the most detailed environment column that has it.
+    zone = pd.Series('', index=frame.index, dtype='string')
+    for name in reversed(tuple(profile.environment_columns)):
+        column = resolve_column_name(columns, name)
+        if column is not None:
+            zone = zone.where(zone != '', frame[column].astype('string').fillna('').str.strip())
     raw = frame[operator_column].astype('string').fillna('').str.strip()
     # The Operator Maps label of each operator; those they exclude are left out.
     labels = {value: str(mapper.map(field_kind('operator'), value)) for value in raw.unique() if value}
     labels = {value: label for value, label in labels.items() if not mapper.excludes_operator(value, label)}
     result = pd.DataFrame({'operator': raw.map(labels).fillna(''), 'latitude': latitude, 'longitude': longitude,
-                           'city': area('City'), 'region': area('Region')})
+                           'city': area('City'), 'region': area('Region'), 'zone': zone})
     valid = (result['operator'] != '') & result['latitude'].between(-90, 90) & result['longitude'].between(-180, 180) \
         & ~((result['latitude'] == 0) & (result['longitude'] == 0))
     return result.loc[valid]
@@ -229,17 +241,20 @@ def _lon_step(row: Any, cell_metres: int) -> np.ndarray:
     return cell_metres / (METRES_PER_DEGREE * np.maximum(0.05, np.cos(np.radians(middle))))
 
 
-CELL_COLUMNS = ['operator', 'row', 'column', 'city', 'region', 'tests']
+CELL_COLUMNS = ['operator', 'row', 'column', 'city', 'region', 'zone', 'tests']
 
 
 def cells_of(positions: pd.DataFrame, cell_metres: int) -> pd.DataFrame:
-    """The tests of some positions in each cell, by operator, City and Region."""
+    """The tests of some positions in each cell, by operator, City, Region and type of route."""
     if positions.empty:
         return pd.DataFrame(columns=CELL_COLUMNS)
     row, column = _grid(positions['latitude'], positions['longitude'], cell_metres)
+
+    def text(field: str) -> Any:
+        return positions[field].astype(str).to_numpy() if field in positions.columns else ''
     frame = pd.DataFrame({'operator': positions['operator'].astype(str).to_numpy(), 'row': row, 'column': column,
-                          'city': positions['city'].astype(str).to_numpy(), 'region': positions['region'].astype(str).to_numpy()})
-    return frame.groupby(['operator', 'row', 'column', 'city', 'region'], sort=False).size().rename('tests').reset_index()
+                          'city': text('city'), 'region': text('region'), 'zone': text('zone')})
+    return frame.groupby(['operator', 'row', 'column', 'city', 'region', 'zone'], sort=False).size().rename('tests').reset_index()
 
 
 def _cdr_cells(repository: Any, source: dict[str, Any], filters: dict[str, Any], cell_metres: int, profile: Any,
@@ -259,6 +274,7 @@ def _cdr_cells(repository: Any, source: dict[str, Any], filters: dict[str, Any],
             wanted.extend(pair)
         for field in ('City', 'Region'):
             wanted.extend(profile.area_fields.get(field, (field,)))
+        wanted.extend(profile.environment_columns)
         return list(dict.fromkeys(wanted))
     try:
         frames = _load_source_frames(repository, [{**source, 'levels': ['Operator']}], lambda *_args: None, columns_of,
@@ -375,7 +391,9 @@ def compare_cells(first: pd.DataFrame, second: pd.DataFrame, cell_metres: int = 
     parts[_isolated_cells(codes, parts, driven, options['loose_cells'], options['loose_distance'])] = BOTH
     counts['part'] = parts
     # The City and Region of each cell: those most of its tests name.
-    for field in ('city', 'region'):
+    if 'zone' not in both.columns:
+        both['zone'] = ''
+    for field in ('city', 'region', 'zone'):
         counts = counts.merge(_most_tests(both, field), on=['operator', 'row', 'column'], how='left')
         counts[field] = counts[field].fillna('')
     lat_step = cell_metres / METRES_PER_DEGREE
@@ -389,17 +407,125 @@ def compare_cells(first: pd.DataFrame, second: pd.DataFrame, cell_metres: int = 
     counts['region_index'] = counts['region'].map(region_index).fillna(-1).astype('int64')
     result = []
     for operator, cells in counts.groupby('operator', sort=True):
+        numbers, new_routes = _new_stretches(cells, cell_km)
         result.append({
             'operator': str(operator),
             'summary': _summary(cells['part'].to_numpy(), cells['tests_a'].to_numpy(), cells['tests_b'].to_numpy(), cell_km),
-            # [longitude, latitude, part, Region (its number, -1 for none), tests of A, tests of B]
-            'cells': [[float(lon), float(lat), int(part), int(region), int(tests_a), int(tests_b)] for lon, lat, part, region, tests_a, tests_b
+            # [longitude, latitude, part, Region (its number, -1 for none), tests of A, tests of B, new stretch (0 for none)]
+            'cells': [[float(lon), float(lat), int(part), int(region), int(tests_a), int(tests_b), int(stretch)]
+                      for lon, lat, part, region, tests_a, tests_b, stretch
                       in zip(cells['longitude'].round(5), cells['latitude'].round(5), cells['part'], cells['region_index'],
-                             cells['tests_a'], cells['tests_b'])],
+                             cells['tests_a'], cells['tests_b'], numbers)],
             # (Every stretch: view_route keeps the longest of the Regions shown.)
             'stretches': _stretches(cells, cell_km),
+            # The new stretches (NR-01...), the longest first.
+            'new_routes': new_routes,
         })
     return {'cell_metres': cell_metres, 'regions': regions, 'operators': result}
+
+
+def stretch_code(number: int) -> str:
+    return f'NR-{int(number):02d}'
+
+
+def _km_text(km: float) -> str:
+    return f'{km:,.0f}' if km >= 10 else f'{km:,.1f}'.rstrip('0').rstrip('.')
+
+
+def stretch_name(number: int, cdr_route: str, km: float) -> str:
+    """``NR-01 · Blackburn to Leeds · 62 km``: a new stretch, as every panel and filter names it."""
+    return f'{stretch_code(number)} · {cdr_route} · {_km_text(km)} km'
+
+
+def _new_stretches(cells: pd.DataFrame, cell_km: float) -> tuple[np.ndarray, list[dict[str, Any]]]:
+    """The new stretches of the route of one operator: the number of the stretch of each of its cells (0 for the cells that
+    are not new) and the stretches, the longest first. A stretch is the new cells within STRETCH_REACH_METRES of each other
+    in one route of the CDR; the stretches of fewer than MIN_STRETCH_CELLS cells next to another one are part of it (a
+    new road that crosses two routes of the CDR is cut where the route changes, not in crumbs)."""
+    numbers = np.zeros(len(cells), dtype='int64')
+    new = np.flatnonzero(cells['part'].to_numpy() == ONLY_B)
+    if not len(new):
+        return numbers, []
+    codes = ((cells['row'].to_numpy(dtype='int64')[new] + _HALF) << 21) | (cells['column'].to_numpy(dtype='int64')[new] + _HALF)
+    routes = cells['city'].to_numpy(dtype=object)[new]
+    index_of = {int(code): index for index, code in enumerate(codes)}
+    # (From 2 to 10 cells: the reach of the smallest cells is shorter, not to look around each one in hundreds of cells.)
+    reach = min(10, max(2, round(STRETCH_REACH_METRES / (cell_km * 1000))))
+    offsets = [int(offset) for offset in _offsets(reach) if offset]
+    # The cells of each stretch (those of one route within reach of each other) and the stretches each one touches.
+    group = np.full(len(new), -1, dtype='int64')
+    members: list[list[int]] = []
+    touching: list[set[int]] = []
+    for start in range(len(new)):
+        if group[start] >= 0:
+            continue
+        number = len(members)
+        group[start] = number
+        found, queue = [start], [start]
+        while queue:
+            code = int(codes[queue.pop()])
+            for offset in offsets:
+                other = index_of.get(code + offset)
+                if other is not None and group[other] < 0 and routes[other] == routes[start]:
+                    group[other] = number
+                    found.append(other)
+                    queue.append(other)
+        members.append(found)
+        touching.append(set())
+    for index, code in enumerate(codes):
+        for offset in offsets:
+            other = index_of.get(int(code) + offset)
+            if other is not None and group[other] != group[index]:
+                touching[group[index]].add(int(group[other]))
+    # A short stretch joins the longest one it touches (the shortest ones first, so that crumbs gather on their road).
+    parent = list(range(len(members)))
+
+    def root(item: int) -> int:
+        while parent[item] != item:
+            parent[item] = parent[parent[item]]
+            item = parent[item]
+        return item
+    size = [len(found) for found in members]
+    for item in sorted(range(len(members)), key=lambda value: (len(members[value]), value)):
+        if len(members[item]) >= MIN_STRETCH_CELLS or not touching[item]:
+            continue
+        own = root(item)
+        others = {root(other) for other in touching[item]} - {own}
+        if not others:
+            continue
+        target = max(others, key=lambda value: (size[value], -value))
+        parent[own] = target
+        size[target] += size[own]
+    joined: dict[int, list[int]] = {}
+    for item, found in enumerate(members):
+        joined.setdefault(root(item), []).extend(found)
+    longitude = cells['longitude'].to_numpy(dtype='float64')[new]
+    latitude = cells['latitude'].to_numpy(dtype='float64')[new]
+    tests = cells['tests_b'].to_numpy(dtype='int64')[new]
+    regions = cells['region'].to_numpy(dtype=object)[new]
+    zones = cells['zone'].to_numpy(dtype=object)[new] if 'zone' in cells.columns else np.full(len(new), '', dtype=object)
+    stretches = []
+    for found in joined.values():
+        found = np.asarray(sorted(found), dtype='int64')
+        # (Its route of the CDR: that of most of its cells, as a stretch that took in a few cells of another route.)
+        route = _most_common(pd.Series(routes[found])) or UNKNOWN_ROUTE
+        # Where its number is written: its cell nearest to the middle of the stretch.
+        middle = int(found[np.argmin((longitude[found] - longitude[found].mean()) ** 2 + (latitude[found] - latitude[found].mean()) ** 2)])
+        stretches.append({
+            'cells': found, 'cdr_route': route, 'zone': _most_common(pd.Series(zones[found])), 'region': _most_common(pd.Series(regions[found])),
+            'km': round(len(found) * cell_km, 2), 'tests': int(tests[found].sum()),
+            'bounds': [round(float(longitude[found].min()), 5), round(float(latitude[found].min()), 5),
+                       round(float(longitude[found].max()), 5), round(float(latitude[found].max()), 5)],
+            'center': [round(float(longitude[middle]), 5), round(float(latitude[middle]), 5)],
+            'first': int(codes[found].min()),
+        })
+    stretches.sort(key=lambda item: (-len(item['cells']), item['cdr_route'], item['first']))
+    result = []
+    for number, item in enumerate(stretches, start=1):
+        numbers[new[item.pop('cells')]] = number
+        item.pop('first')
+        result.append({'number': number, 'code': stretch_code(number), 'name': stretch_name(number, item['cdr_route'], item['km']), **item})
+    return numbers, result
 
 
 def _summary(parts: np.ndarray, tests_a: np.ndarray, tests_b: np.ndarray, cell_km: float) -> dict[str, Any]:
@@ -458,8 +584,19 @@ def view_route(route: dict[str, Any] | None, regions: Any = None) -> dict[str, A
                    if full and (chosen['values'] or 'summary' not in item) else item.get('summary'))
         stretches = [stretch for stretch in item.get('stretches') or []
                      if not chosen['values'] or (stretch.get('region') in chosen['values']) != chosen['exclude']]
+        # The new stretches with the kilometres and tests of their cells in the Regions shown (their number and name stay).
+        new_routes = item.get('new_routes') or []
+        if chosen['values'] and all(len(cell) >= 7 for cell in cells):
+            shown_cells: dict[int, list[int]] = {}
+            for cell in cells:
+                if cell[6]:
+                    entry = shown_cells.setdefault(int(cell[6]), [0, 0])
+                    entry[0] += 1
+                    entry[1] += int(cell[5])
+            new_routes = [{**stretch, 'km': round(shown_cells[stretch['number']][0] * cell_km, 2), 'tests': shown_cells[stretch['number']][1]}
+                          for stretch in new_routes if stretch['number'] in shown_cells]
         operators.append({**item, 'summary': summary, 'cells': [[cell[0], cell[1], int(cell[2])] for cell in cells],
-                          'stretches': stretches[:TOP_STRETCHES]})
+                          'stretches': stretches[:TOP_STRETCHES], 'new_routes': new_routes})
     return {**route, 'regions': names, 'region_filter': chosen, 'operators': operators}
 
 
@@ -522,7 +659,9 @@ def calculate_route(repository: Any, prepared: dict[str, Any], report: Callable[
                     focus=item['operator'].casefold() in focus)
     return {'version': ROUTE_VERSION, 'key': prepared['key'], 'selection': selection,
             'options': normalize_route_options(prepared.get('options')),
-            'campaigns': {name: {'value': run['campaign'], 'label': run['label'], 'datasets': run['dataset_ids']}
+            'campaigns': {name: {'value': run['campaign'], 'label': run['label'], 'datasets': run['dataset_ids'],
+                                 # (The ways its CDRs spell it: the Non-Qualified Calls of the campaign carry one of them.)
+                                 'spellings': list(run['filters'].get('Campaign') or [])}
                           for name, run in prepared['runs'].items()},
             **result}
 
@@ -616,8 +755,14 @@ PART_LABELS = ('Driven in both', 'Only in the previous campaign (no longer drive
 MAP_WIDTH_PX = 1500
 
 
-def render_route_map(cells: list[list[float]], cell_metres: int, width: int = MAP_WIDTH_PX) -> bytes:
-    """The cells of one operator over OpenStreetMap in grey, as the web map draws them, as a PNG."""
+# The new stretches a slide lists and numbers on its map: the longest ones.
+SLIDE_NEW_ROUTES = 6
+
+
+def render_route_map(cells: list[list[float]], cell_metres: int, width: int = MAP_WIDTH_PX,
+                     labels: list[dict[str, Any]] | None = None) -> bytes:
+    """The cells of one operator over OpenStreetMap in grey, as the web map draws them, as a PNG; ``labels``, the new
+    stretches whose number is written on it."""
     from io import BytesIO
 
     from PIL import Image, ImageDraw, ImageOps
@@ -646,6 +791,12 @@ def render_route_map(cells: list[list[float]], cell_metres: int, width: int = MA
                 continue
             x, y = project(lat, lon)
             draw.rectangle([x - side / 2, y - side / 2, x + side / 2, y + side / 2], fill=fill)
+    for label in labels or []:
+        x, y = project(label['center'][1], label['center'][0])
+        text = f"{int(label['number']):02d}"
+        y -= side / 2 + 12
+        draw.rounded_rectangle([x - 12, y - 9, x + 12, y + 9], radius=5, fill=(255, 255, 255, 245), outline=(249, 115, 22, 255), width=2)
+        draw.text((x, y), text, fill=(154, 52, 18, 255), anchor='mm')
     draw.text((width - 190, height - 18), '© OpenStreetMap contributors', fill=(71, 85, 105, 255))
     output = BytesIO()
     image.save(output, format='PNG', optimize=True)
@@ -669,7 +820,8 @@ def add_route_comparison_slides(presentation: Any, route: dict[str, Any] | None,
     for item in chosen[:max_slides]:
         slide = new_slide(presentation, f"Route Comparison — {item.get('label') or item['operator']}",
                           ' · '.join(part for part in (subtitle, f'{first} (previous) vs {second} (current)') if part))
-        image = render_route_map(item['cells'], int(route['cell_metres']))
+        new_routes = item.get('new_routes') or []
+        image = render_route_map(item['cells'], int(route['cell_metres']), labels=new_routes[:SLIDE_NEW_ROUTES])
         with Image.open(BytesIO(image)) as opened:
             ratio = opened.width / opened.height
         map_width, map_height = 7.4, 5.55
@@ -694,14 +846,30 @@ def add_route_comparison_slides(presentation: Any, route: dict[str, Any] | None,
                  ('In common', f"{summary['common_share']:.1f}%", f"{summary['km_both']:,.0f} km in both", PART_COLORS[BOTH]),
                  (f'Only in {first}', f"{summary['km_only_a']:,.0f} km", f'No longer driven in {second}', PART_COLORS[ONLY_A]),
                  (f'Only in {second}', f"{summary['km_only_b']:,.0f} km", f'New in {second}', PART_COLORS[ONLY_B])]
+        # The Non-Qualified Calls of the current campaign on its new routes (when the comparison carries them, ticket #280).
+        nq = item.get('nq')
+        if nq:
+            cards.append(('NQ Calls in new routes', f"{nq['new']:,}",
+                          f"{_rate_text(nq.get('rate_new'))} of their tests · in both: {_rate_text(nq.get('rate_common'))}", '#BE123C'))
         for index, (title, value, detail, color) in enumerate(cards):
             column, row = index % 2, index // 2
             left, top = 8.15 + column * 2.45, 1.5 + row * .95
             _box(slide, left, top, .07, .8, color)
             text(left + .12, top - .02, 2.25, .85, [(title, 9, False, '#64748B'), (value, 15, True, '#111827'), (detail, 8, False, '#64748B')])
         stretches = item.get('stretches') or []
-        lines = [('Stretches that differ most', 11, True, '#111827')]
-        for stretch in stretches[:8]:
+        lines = []
+        if new_routes:
+            lines.append((f'New routes of {second}' + (' (NQ Calls, NQ rate)' if nq else ''), 11, True, '#111827'))
+            for stretch in new_routes[:SLIDE_NEW_ROUTES]:
+                calls = (f" — {int(stretch.get('nq_calls') or 0):,} NQ Calls, "
+                         f"{_rate_text(100 * (stretch.get('nq_calls') or 0) / stretch['tests'] if stretch['tests'] else None)}") if nq else ''
+                lines.append((f"{stretch['name']}{calls}", 9, False, '#1F2937'))
+            if len(new_routes) > SLIDE_NEW_ROUTES:
+                rest = new_routes[SLIDE_NEW_ROUTES:]
+                calls = f", {sum(int(stretch.get('nq_calls') or 0) for stretch in rest):,} NQ Calls" if nq else ''
+                lines.append((f"{len(rest)} shorter stretches: {sum(stretch['km'] for stretch in rest):,.1f} km{calls}", 9, False, '#64748B'))
+        lines.append(('Stretches that differ most', 11, True, '#111827'))
+        for stretch in stretches[:4 if new_routes else 8]:
             part = PART_LABELS[{'both': BOTH, 'only_a': ONLY_A, 'only_b': ONLY_B}[stretch['part']]].split(' (')[0]
             lines.append((f"{stretch['place']} — {part}: {stretch['km']:,.1f} km", 9, False, '#1F2937'))
         if not stretches:
@@ -713,6 +881,10 @@ def add_route_comparison_slides(presentation: Any, route: dict[str, Any] | None,
                    if chosen.get('values') else '')
         text(.45, 7.05, 12.4, .3, [(f"{legend}. Cells of {route['cell_metres']} m; the whole country with the filters of the "
                                     f'Saved Scoring{regions}.', 8, False, '#64748B')])
+
+
+def _rate_text(value: Any) -> str:
+    return '—' if value is None else f'{float(value):,.2f}%'
 
 
 def export_route_powerpoint(route: dict[str, Any], template_path: Any, operators: list[str] | None = None,

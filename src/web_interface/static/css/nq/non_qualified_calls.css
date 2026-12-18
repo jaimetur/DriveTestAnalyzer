@@ -520,6 +520,16 @@ body:has(.nq-drawer.is-open) { overflow: hidden; }
 .nq-options-dialog .nq-icon-action:hover { background: var(--nq-soft); }
 .nq-options-error { min-height: 1.2em; margin: 0; color: #a3263a; font-weight: 750; }
 /* Map Levels: a card for each measure, two side by side when they fit. */
+/* New Routes Settings (ticket #280): the four settings in a row of their own, their hint below each, and the campaigns compared. */
+.nq-new-routes-dialog { width: min(980px, calc(100vw - 32px)); }
+.nq-new-routes-notes { margin: .2rem 0 0; padding-left: 1.1rem; display: grid; gap: .15rem; }
+.nq-new-routes-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12.5rem), 1fr)); gap: .7rem 1rem; align-items: start; }
+.nq-new-routes-grid label { display: grid; grid-template-rows: 2.3rem auto auto; gap: .3rem; margin: 0; font-size: .82rem; font-weight: 700; color: #475569; }
+.nq-new-routes-grid label > span { align-self: end; line-height: 1.15; }
+.nq-new-routes-grid :is(input, select) { box-sizing: border-box; width: 100%; height: 2.6rem; margin: 0; }
+.nq-new-routes-grid small { font-size: .74rem; font-weight: 500; color: #64748b; }
+.nq-new-routes-compared-title { margin: .9rem 0 .2rem; font-size: .9rem; }
+.nq-new-routes-compared { margin: 0; padding-left: 1.1rem; font-size: .84rem; color: #334155; }
 .nq-map-levels-dialog { width: min(1120px, calc(100vw - 32px)); }
 .nq-map-levels { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr)); gap: .9rem; }
 .nq-map-levels-card { display: grid; align-content: start; gap: .35rem; padding: .75rem .85rem; border: 1px solid var(--nq-border); border-radius: 12px; background: var(--nq-softer); }

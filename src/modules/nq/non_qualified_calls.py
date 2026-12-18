@@ -71,7 +71,7 @@ from src.modules.nq.nq_catalog import (
     normalized_text as _normalized_text,
 )
 from src.modules.nq import nq_app_events
-from src.modules.nq import (nq_analyses, nq_analyses_rules, nq_call_map, nq_dta_rca, nq_map_levels, nq_people_roles, nq_prioritization, nq_rca,
+from src.modules.nq import (nq_analyses, nq_analyses_rules, nq_call_map, nq_dta_rca, nq_map_levels, nq_new_routes, nq_people_roles, nq_prioritization, nq_rca,
                             nq_root_migration, nq_tests_around)
 from src.modules.nq.non_qualified_calls_visuals import series_colours
 from src.modules.core import workspace_context
@@ -118,6 +118,7 @@ NQ_TABLE_TITLES = {
     NQ_ROOT_MIGRATION_TABLE: 'NQ Root Catalog Migration Backup',
     **nq_prioritization.TABLE_TITLES,
     **nq_dta_rca.TABLE_TITLES,
+    **nq_new_routes.TABLE_TITLES,
 }
 SERVICES = ('voice', 'speech', 'data')
 SERVICE_LABELS = {'voice': 'Voice', 'speech': 'Speech', 'data': 'Data'}
@@ -418,7 +419,7 @@ DTA_ERICSSON_STATE_KEY = 'nq_dta_rca_ericsson'
 DTA_ERICSSON_MAX_PENDING = 900
 # Set once the tables and columns of this version exist, so the requests check the schema without writing.
 SCHEMA_STATE_KEY = 'nq_calls_schema'
-SCHEMA_VERSION = '2026-12-14.1'
+SCHEMA_VERSION = '2026-12-18.1'
 ANALYSIS_CENTER_V60_STATE_KEY = 'nq_analysis_center_v60'
 # Set once the calls removed in a newer CDR were worked out for the calls indexed before them (ticket #211).
 REMOVED_STATE_KEY = 'nq_removed_calls'
@@ -487,7 +488,7 @@ TRACKING_FIELDS = ('status', 'team', 'analyst', 'reviewer', 'root_domain', 'root
 # The indicator cards filter by follow-up state (closed, attended, with team...) and the
 # Suggested card by the calls without a root cause that have a suggestion.
 EXTRA_FILTERS = ('nr_mode', 'call_type', 'period', 'age', 'root_pair', 'effective_domain', 'effective_cause', 'node',
-                 'state', 'rca_state', 'place', 'hotspot', 'consecutive_issue', 'clustered_issue')
+                 'state', 'rca_state', 'place', 'hotspot', 'consecutive_issue', 'clustered_issue', 'new_route')
 KEY_FILTERS = ('effective_domain', 'effective_cause', 'node', 'rca_state', 'netcheck_domain', 'netcheck_category',
                'netcheck_cause', 'script_domain', 'script_category', 'script_cause', 'dta_domain', 'dta_category', 'dta_cause',
                'netcheck_raw', 'script_raw', 'dta_raw', 'rca_match')
@@ -529,7 +530,7 @@ SORT_COLUMNS = {
     'comments': 'comment_count', 'root_technology': 'root_technology',
     'updated_at': 'updated_at', 'join_id': 'join_id', 'region': 'region', 'cluster': 'cluster', 'nr_mode': 'nr_mode',
     'cell_id': 'cell_id', 'direction': 'direction', 'session_type': 'session_type', 'end_time': 'end_time', 'cdr': 'dataset_id',
-    'version': 'version_state', 'l3_log': 'l3_log',
+    'version': 'version_state', 'l3_log': 'l3_log', 'new_route': 'new_route', 'cdr_route': 'city',
 }
 # The breakdowns of the Summary, in the order of the page and of the one-slide Executive Summary.
 BREAKDOWNS = (
@@ -967,6 +968,7 @@ def ensure_nq_tables(task_repository: Any) -> None:
         if option_columns and 'in_queue' not in option_columns:
             connection.execute(f'ALTER TABLE {NQ_CALL_OPTIONS_TABLE} ADD COLUMN in_queue INTEGER')
         nq_prioritization.ensure_columns(connection)
+        nq_new_routes.ensure_tables(connection)
         if not existed:
             connection.executemany(
                 f"INSERT OR IGNORE INTO {NQ_CALL_OPTIONS_TABLE} (kind, name, color, position, is_closed) VALUES ('status', ?, ?, ?, ?)",
@@ -2542,6 +2544,8 @@ OPTIONAL_COLUMNS = {
     'join_id': 'JOIN_ID', 'nr_mode': 'NR Mode', 'cell_id': 'Cell ID',
     'direction': 'Direction', 'session_type': 'Session Type (CDR)', 'end_time': 'End Time', 'cdr': 'CDR',
     'l3_log': 'Layer3 Logs',
+    # The new stretch of the call (NQ Calls in new routes, ticket #280) and its route of the CDR (its City as the CDR names it).
+    'new_route': 'New Route', 'cdr_route': 'CDR Route',
 }
 MAX_CDR_COLUMNS = 12
 # CDR columns exported to Excel besides those of the table.
@@ -2549,7 +2553,7 @@ MAX_EXPORT_CDR_COLUMNS = 100
 # The optional columns filtered by their own values; CDR uses the CDRs filter.
 COLUMN_FILTER_SQL = {
     'join_id': 'join_id', 'nr_mode': 'nr_mode', 'cell_id': 'cell_id', 'direction': 'direction', 'session_type': 'session_type',
-    'end_time': 'end_time', 'l3_log': 'l3_log',
+    'end_time': 'end_time', 'l3_log': 'l3_log', 'cdr_route': 'city',
 }
 MAX_COLUMN_FILTER_VALUES = 5000
 
@@ -6500,10 +6504,12 @@ def _base_sql(default: str, task_repository: Any, dataset_ids: list[int] | None 
                COALESCE(j.ues, '') AS l3_log,
                {DTA_JOINED_JSON_SQL} AS dta_json,
                {DTA_JOINED_COLUMNS_SQL},
-               {PRIORITY_COLUMNS_SQL}
+               {PRIORITY_COLUMNS_SQL},
+               {nq_new_routes.COLUMNS_SQL.format(alias='s')}
         FROM {source} s
         LEFT JOIN {NQ_CALL_TRACKING_TABLE} t ON t.call_key = s.call_key
         LEFT JOIN {nq_prioritization.PRIORITY_TABLE} p ON p.call_key = s.call_key
+        LEFT JOIN {nq_new_routes.NEW_ROUTES_TABLE} nr ON nr.call_key = s.call_key
         LEFT JOIN (SELECT call_key, COUNT(*) AS comment_count FROM {NQ_CALL_COMMENTS_TABLE}
                    WHERE deleted_at = '' GROUP BY call_key) cm ON cm.call_key = s.call_key
         LEFT JOIN (SELECT call_key, json_group_object(field_key, value) AS field_values_json FROM {NQ_FIELD_VALUES_TABLE}
@@ -6545,11 +6551,13 @@ def _sample_sql(default: str, task_repository: Any) -> tuple[str, list[Any]]:
                          WHERE c.join_id <> '' AND r.join_id = lower(c.join_id)), '{{}}') AS rca_json,
                {L3_LOG_SQL.format(alias='c')} AS l3_log,
                {DTA_JSON_SQL.replace('s.dataset_id', 'c.dataset_id').replace('s.source_row_id', 'c.source_row_id')} AS dta_json,
-               {PRIORITY_COLUMNS_SQL}
+               {PRIORITY_COLUMNS_SQL},
+               {nq_new_routes.COLUMNS_SQL.format(alias='c')}
         FROM {NQ_CALLS_TABLE} c
         JOIN {NQ_CALL_SOURCES_TABLE} s ON s.dataset_id = c.dataset_id
         LEFT JOIN {NQ_CALL_TRACKING_TABLE} t ON t.call_key = c.sample_key
         LEFT JOIN {nq_prioritization.PRIORITY_TABLE} p ON p.call_key = c.call_key
+        LEFT JOIN {nq_new_routes.NEW_ROUTES_TABLE} nr ON nr.call_key = c.call_key
         WHERE c.sample_key <> ''
     """
     values = ', '.join(f"json_extract(samples.dta_json, '$.{ref}') AS {ref}" for ref in nq_catalog.DTA_REFS)
@@ -6590,7 +6598,7 @@ FLAG_FILTERS = ('open_only', 'mine', 'without_comments', 'in_scope')
 # The filters whose values can be left out instead of kept (Exclude, ticket #193): the lists of values of the Filters
 # panel and of the columns (``field:<key>``, ``column:<key>``). ``excluded`` lists those whose values are left out.
 EXCLUDED_KEY = 'excluded'
-EXCLUDABLE_FILTERS = frozenset((*FIELD_FILTERS, *DERIVED_FILTERS, *TRACKING_FILTERS, 'nr_mode'))
+EXCLUDABLE_FILTERS = frozenset((*FIELD_FILTERS, *DERIVED_FILTERS, *TRACKING_FILTERS, 'nr_mode', 'new_route'))
 
 
 def excluded_filters(filters: Any) -> set[str]:
@@ -7038,6 +7046,16 @@ def _filter_sql(filters: dict[str, Any], username: str, closed_statuses: list[st
     if clusters:
         clauses.append(f"repeat_key IN ({', '.join('?' for _ in clusters)})")
         params.extend(clusters)
+    # NQ Calls in new routes (ticket #280): the calls of some new stretches, or of every one (All new routes).
+    new_routes = _strings(filters.get('new_route'))
+    if new_routes:
+        stretches = [value for value in new_routes if value != nq_new_routes.ALL_NEW_ROUTES]
+        if len(stretches) != len(new_routes):
+            clause = "new_route <> ''"
+        else:
+            clause = f"new_route IN ({', '.join('?' for _ in stretches)})"
+            params.extend(stretches)
+        clauses.append(_keep_or_leave_out(clause, 'new_route' in left_out))
     if '_call_keys' in filters:
         clauses.append('call_key IN (SELECT value FROM json_each(?))')
         named.add(clauses[-1])
@@ -7381,6 +7399,7 @@ def _filter_expressions(task_repository: Any, definitions: list[dict[str, Any]],
     expressions = {field: field for field in (*FIELD_FILTERS, *TRACKING_FILTERS)}
     expressions.update(DERIVED_FILTERS)
     expressions['nr_mode'] = 'nr_mode'
+    expressions['new_route'] = 'new_route'
     for definition in definitions:
         if nq_catalog.is_filter_field(definition):
             expressions[f"field:{definition['key']}"] = field_sql(definition)
@@ -10919,6 +10938,7 @@ EXPORT_COLUMNS = (
     ('Technology', 'technology'), ('Test Name', 'test_name'), ('Session Type (CDR)', 'session_type'), ('Direction', 'direction'),
     ('Result', 'result'), ('Failure Phase', 'failure_phase'), ('Failure Technology', 'failure_technology'),
     ('Cell ID', 'cell_id'), ('Latitude', 'latitude'), ('Longitude', 'longitude'),
+    ('New Route', 'new_route'), ('CDR Route', 'cdr_route'),
     ('CDR Version', 'version_label'), ('Latest CDR', 'latest_dataset_name'),
     ('NQ Samples', 'nq_samples'),
 )
@@ -11278,6 +11298,8 @@ def _configuration(task_repository: Any) -> dict[str, Any]:
         'dta_rca_rules': nq_dta_rca.load_rules(task_repository),
         'dta_rca_settings': nq_dta_rca.load_settings(task_repository),
         'map_levels': nq_map_levels.load_levels(task_repository),
+        # The settings of the comparison of NQ Calls in new routes.
+        'new_routes': nq_new_routes.load_settings(task_repository),
         # The Analysts & Reviewers: the roles of the users that do not take both.
         'people_roles': nq_people_roles.load_roles(task_repository),
     }
@@ -11616,7 +11638,7 @@ def predicted_configuration(current: dict[str, Any], incoming: dict[str, Any]) -
     if incoming_fields and isinstance(predicted.get('fields'), list):
         predicted['fields'] = _merged_fields(predicted['fields'], incoming_fields)
     for key, kind in (('sections', list), ('status_rules', list), ('table_columns', dict), ('column_order', list), ('prioritization', dict),
-                      ('dta_rca_rules', list), ('dta_rca_settings', dict), ('map_levels', dict), ('people_roles', dict)):
+                      ('dta_rca_rules', list), ('dta_rca_settings', dict), ('map_levels', dict), ('new_routes', dict), ('people_roles', dict)):
         if isinstance(incoming.get(key), kind):
             predicted[key] = incoming[key]
     layouts = {str(item.get('username') or '').casefold(): item for item in predicted.get('user_layouts') or [] if isinstance(item, dict)}
@@ -11776,6 +11798,11 @@ def configuration_changes(before: Any, after: Any) -> list[str]:
         # A package exported before the Map Levels has none: the workspace keeps its levels.
         was = nq_map_levels.normalize_levels_safe(old.get('map_levels'))
         lines += [f'Map Levels · {line}' for line in nq_map_levels.changes(was, nq_map_levels.merged_levels(was, new['map_levels']))]
+    if isinstance(new.get('new_routes'), dict):
+        # (A package exported before NQ Calls in new routes has none: the workspace keeps its settings.)
+        was_routes = nq_new_routes.normalize_settings(old.get('new_routes'))
+        lines += [f'NQ Calls in new routes · {line}'
+                  for line in nq_new_routes.setting_changes(was_routes, nq_new_routes.normalize_settings({**was_routes, **new['new_routes']}))]
     if isinstance(new.get('people_roles'), dict):
         # A package exported before the Analysts & Reviewers has none: the workspace keeps its roles.
         lines += [f'Analysts & Reviewers · {line}' for line in nq_people_roles.changes(old.get('people_roles'), new['people_roles'])]
@@ -11867,6 +11894,10 @@ def _merge_configuration(task_repository: Any, document: dict[str, Any]) -> None
         # The Map Levels of the package replace those of the workspace, measure by measure (one that is not valid is left).
         nq_map_levels.store_levels(task_repository, nq_map_levels.merged_levels(nq_map_levels.load_levels(task_repository),
                                                                                 document['map_levels']))
+    if isinstance(document.get('new_routes'), dict):
+        # The settings of NQ Calls in new routes of the package (the new stretches are found again while idle).
+        nq_new_routes.store_settings(task_repository, nq_new_routes.normalize_settings(
+            {**nq_new_routes.load_settings(task_repository), **document['new_routes']}))
     if isinstance(document.get('people_roles'), dict):
         # The Analysts & Reviewers of the package replace those of the workspace.
         nq_people_roles.store_roles(task_repository, document['people_roles'])
@@ -12180,6 +12211,9 @@ def install_non_qualified_calls_routes(core: Any) -> None:
             return
         if nq_prioritization.needs_calculation(repository):
             nq_prioritization.start(repository, core.submit_background_task)
+        # The new stretch of each call (NQ Calls in new routes), when the CDRs, the campaigns or its settings changed.
+        elif nq_new_routes.needs_refresh(repository):
+            nq_new_routes.start(repository, core.submit_background_task)
 
     def prioritization_tasks(workspace: Any) -> list[dict[str, Any]]:
         job = nq_prioritization.job(workspace.database_path)
@@ -12273,6 +12307,10 @@ def install_non_qualified_calls_routes(core: Any) -> None:
     class PeopleRolesPayload(BaseModel):
         # The roles of each user by username ({'analyst': bool, 'reviewer': bool}); a user left out takes both.
         roles: dict[str, dict[str, bool]] = Field(default_factory=dict)
+
+    class NewRoutesPayload(BaseModel):
+        # The settings of the comparison of NQ Calls in new routes (nq_new_routes.default_settings); one left out stays.
+        settings: dict[str, Any] = Field(default_factory=dict)
 
     class MapLevelsPayload(BaseModel):
         # The levels of each measure (nq_map_levels.MEASURES); a measure left out keeps its levels.
@@ -12682,6 +12720,7 @@ def install_non_qualified_calls_routes(core: Any) -> None:
             prioritization = nq_prioritization.load_settings(repository)
             return JSONResponse({
                 'sync': sync, 'options': list_options(repository), 'filter_options': filter_options(repository, layouts['effective']),
+                'new_routes': nq_new_routes.filter_payload(repository),
                 'datasets': indexed_datasets(repository), 'users': nq_users(), 'accounts': workspace_users(),
                 'people_roles': nq_people_roles.load_roles(repository), 'user_names': user_names(),
                 'default_users': list(DEFAULT_USERS),
@@ -13526,6 +13565,21 @@ def install_non_qualified_calls_routes(core: Any) -> None:
     def nq_map_levels_read(user=Depends(core.current_user)) -> JSONResponse:
         """The Map Levels of the workspace (the levels the maps colour each measure by), their defaults and the measures."""
         return JSONResponse(nq_map_levels.payload(workspace_repository(user)))
+
+    @core.app.get('/api/non-qualified-calls/new-routes')
+    def nq_new_routes_read(user=Depends(core.current_user)) -> JSONResponse:
+        """NQ Calls in new routes: the new stretches with calls, the comparisons they come from and the settings."""
+        return JSONResponse(nq_new_routes.filter_payload(workspace_repository(user)))
+
+    @core.app.put('/api/non-qualified-calls/new-routes')
+    def nq_new_routes_save(payload: NewRoutesPayload, user=Depends(config_user)) -> JSONResponse:
+        """Save the settings of the comparison of NQ Calls in new routes (admins and super-admins) and find the new
+        stretches of the calls again in the background."""
+        repository = workspace_repository(user)
+        _settings, changes = translate(lambda: nq_new_routes.save_settings(repository, payload.settings))
+        log_action(repository, user, 'nq_new_routes_saved', {'changes': changes or ['No change']})
+        started = bool(changes) and nq_new_routes.start(repository, core.submit_background_task, user.username)
+        return JSONResponse({**nq_new_routes.filter_payload(repository), 'calculating': started})
 
     @core.app.put('/api/non-qualified-calls/people-roles')
     def nq_people_roles_save(payload: PeopleRolesPayload, user=Depends(config_user)) -> JSONResponse:

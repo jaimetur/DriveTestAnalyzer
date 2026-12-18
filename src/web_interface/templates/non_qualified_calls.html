@@ -64,6 +64,7 @@
       <button type="button" role="menuitem" id="nq-root-open"><svg class="nq-menu-icon" viewBox="0 0 24 24" aria-hidden="true">{{ section_icons['book'] | safe }}</svg><strong>Root Cause Catalog</strong><span>Domains, Root Categories and Root Causes, with their keywords</span></button>
       <button type="button" role="menuitem" id="nq-dta-rules-open" data-nq-dta-rules-open><svg class="nq-menu-icon" viewBox="0 0 24 24" aria-hidden="true">{{ section_icons['function'] | safe }}</svg><strong>DT Analyzer RCA Rules</strong><span>How the DT Analyzer RCA finds the root cause of every call from the data of its CDR</span></button>
       <button type="button" role="menuitem" id="nq-map-levels-open" data-nq-map-levels-open><svg class="nq-menu-icon" viewBox="0 0 24 24" aria-hidden="true">{{ section_icons['map'] | safe }}</svg><strong>Map Levels</strong><span>The levels of RSRP, RSRQ, SINR and UE Tx Power the maps of the calls and NQ Maps colour the samples and the logs by</span></button>
+      <button type="button" role="menuitem" id="nq-new-routes-open" data-nq-new-routes-open><svg class="nq-menu-icon" viewBox="0 0 24 24" aria-hidden="true">{{ section_icons['map'] | safe }}</svg><strong>New Routes Settings</strong><span>How the routes of the latest campaign are compared with the one before it for the filter NQ Calls in new routes</span></button>
       {# The imports of root causes: the RadioLogs RCA results, and the analyses of the previous tool (shown to every
          editor; only admins and super-admins can use it). #}
       <div class="nq-menu-separator" role="separator"></div>
@@ -142,6 +143,7 @@
         <label>Global Status<em class="nq-filter-alias">Analysis Finished</em><select data-nq-filter="status" data-multiselect-exclude multiple size="1" data-multiselect-no-values-label="Loading values…" data-multiselect-empty-label="All values" aria-label="Global Status"></select></label>
         <label title="Whether the status follows the Status Rules or was set by hand">Status Set<select data-nq-filter="status_mode" data-multiselect-exclude multiple size="1" data-multiselect-no-values-label="Loading values…" data-multiselect-empty-label="All values" aria-label="Status Set"></select></label>
         <label title="How far each call has been followed up: attended or not, stalled, closed, with a team, an analyst, comments or a root cause">Follow-up<select data-nq-filter="state" multiple size="1" data-multiselect-no-values-label="Loading values…" data-multiselect-empty-label="All values" aria-label="Follow-up"></select></label>
+        <label>NQ Calls in new routes<select data-nq-filter="new_route" data-multiselect-exclude data-multiselect-groups="true" multiple size="1" data-multiselect-no-values-label="No new routes with calls" data-multiselect-empty-label="All values" aria-label="NQ Calls in new routes"></select></label>
       </div>
       </section>
       <section class="nq-filter-card nq-filter-source-card" data-nq-origin="analyst" data-nq-filter-card="analyst">
@@ -604,6 +606,36 @@
       <button type="button" class="nq-secondary-action" id="nq-dta-rules-default" title="The rules every workspace starts with; Save applies them">Default Rules</button></span></div></fieldset>
     <p class="nq-options-error" id="nq-dta-rules-error" role="alert"></p>
     <footer><button type="button" class="nq-secondary-action" id="nq-dta-rules-cancel">{{ 'Cancel' if nq_can_configure else 'Close' }}</button><button type="submit" class="nq-primary-action" id="nq-dta-rules-save"{% if not nq_can_configure %} hidden{% endif %}>Save</button></footer>
+  </form>
+</dialog>
+<dialog class="nq-options-dialog nq-new-routes-dialog" id="nq-new-routes-dialog" aria-labelledby="nq-new-routes-title">
+  <form method="dialog" class="nq-options-form" id="nq-new-routes-form">
+    <header><h2 id="nq-new-routes-title">New Routes Settings</h2>
+      <ul class="form-note nq-new-routes-notes">
+        <li><b>What it sets:</b> how the routes of two campaigns are compared for the filter <b>NQ Calls in new routes</b> and the columns <b>New Route</b> and <b>CDR Route</b>.</li>
+        <li><b>Campaigns:</b> the latest campaign of each NR Mode against the one before it, every service.</li>
+        <li><b>For everyone:</b> the same settings for every user of the workspace; Route Comparison of CDR Analysis keeps its own on each browser.</li>
+        <li><b>After Save:</b> the new routes are found again in the background.</li>
+      </ul>
+    </header>
+    {% if not nq_can_configure %}{{ role_warning('the New Routes Settings') }}{% endif %}
+    <fieldset class="nq-config-fieldset"{{ config_lock }}>
+      <div class="nq-new-routes-grid">
+        <label><span>Cell size</span>
+          <select data-nq-new-routes-setting="cell" data-native-select>{% for value in [100, 250, 500, 1000] %}<option value="{{ value }}">{{ '1 km' if value == 1000 else value ~ ' m' }}</option>{% endfor %}</select>
+          <small>The squares the route is compared with. Default 250 m.</small></label>
+        <label><span>Same road tolerance (squares)</span><input type="number" step="1" data-nq-new-routes-setting="near">
+          <small>Both campaigns are the same road when their squares are this close. Default 1.</small></label>
+        <label><span>Hide patches smaller than (squares)</span><input type="number" step="1" data-nq-new-routes-setting="loose_cells">
+          <small>Smaller new patches on a road of both campaigns are not new. Default 4; 0 keeps them all.</small></label>
+        <label><span>…if this close to the other route (squares)</span><input type="number" step="1" data-nq-new-routes-setting="loose_distance">
+          <small>Only patches this close to the other campaign are hidden. Default 2.</small></label>
+      </div>
+    </fieldset>
+    <h3 class="nq-new-routes-compared-title">Compared now</h3>
+    <ul class="nq-new-routes-compared" id="nq-new-routes-compared"></ul>
+    <p class="nq-options-error" id="nq-new-routes-error" role="alert"></p>
+    <footer><button type="button" class="nq-secondary-action" id="nq-new-routes-defaults"{% if not nq_can_configure %} hidden{% endif %}>Default Settings</button><button type="button" class="nq-secondary-action" id="nq-new-routes-cancel">{{ 'Cancel' if nq_can_configure else 'Close' }}</button><button type="submit" class="nq-primary-action" id="nq-new-routes-save"{% if not nq_can_configure %} hidden{% endif %}>Save</button></footer>
   </form>
 </dialog>
 <dialog class="nq-options-dialog nq-map-levels-dialog" id="nq-map-levels-dialog" aria-labelledby="nq-map-levels-title">

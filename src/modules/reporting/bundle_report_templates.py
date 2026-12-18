@@ -2313,6 +2313,10 @@ class SectionGenerator:
                     route = calculate_route(self.repository, prepared)
                     scoring_cache.write(self.repository, CACHE_KIND, prepared['key'], route)
                 from src.config import settings
+                # (With the Non-Qualified Calls of the current campaign on each new stretch, ticket #280.)
+                from src.modules.nq import nq_new_routes
+                from src.modules.scoring.scoring_route_comparison import view_route
+                route = nq_new_routes.annotate(self.repository, route, view_route(route))
                 decks.append((ROUTE_PANEL, export_route_powerpoint(route, settings.powerpoint_template, theme=self.definition['theme'],
                                                                    title='Route Comparison')))
             except ValueError as exc:

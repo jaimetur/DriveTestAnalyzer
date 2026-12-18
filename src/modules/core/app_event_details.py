@@ -519,6 +519,11 @@ _NQ_DESCRIBERS: dict[str, Callable[[Any], str]] = {
     'nq_summary_export_powerpoint': _nq_export('Executive Summary, Progress Status and Root Cause Analysis (PowerPoint)'),
     'nq_summary_export_word': _nq_export('Executive Summary, Progress Status and Root Cause Analysis (Word)'),
     'nq_map_levels_saved': lambda details: f"Map Levels saved: {value_text(details.get('changes'))}.",
+    'nq_new_routes_saved': lambda details: f"Settings of NQ Calls in new routes saved: {value_text(details.get('changes'))}.",
+    'nq_new_routes_calculated': lambda details: 'NQ Calls in new routes found: ' + (', '.join(
+        f"{item.get('nr_mode')} {item.get('previous')} against {item.get('current')}: {item.get('new')} of {item.get('calls')} calls"
+        for item in details.get('comparisons') or [] if isinstance(item, dict)) or 'no two campaigns to compare') + '.',
+    'nq_new_routes_failed': lambda details: f"NQ Calls in new routes could not be found: {details.get('error')}.",
     'nq_people_roles_saved': lambda details: f"Analysts & Reviewers saved: {value_text(details.get('changes'))}.",
     'nq_dta_rca_calculated': lambda details: f"DT Analyzer RCA calculated again for {details.get('rows')} rows after its rules were saved.",
 }
