@@ -12773,7 +12773,7 @@ def install_non_qualified_calls_routes(core: Any) -> None:
             prioritization = nq_prioritization.load_settings(repository)
             return JSONResponse({
                 'sync': sync, 'options': list_options(repository), 'filter_options': filter_options(repository, layouts['effective']),
-                'new_routes': nq_new_routes.filter_payload(repository),
+                'new_routes': nq_new_routes.filter_payload(repository, core.submit_background_task),
                 'datasets': indexed_datasets(repository), 'users': nq_users(), 'accounts': workspace_users(),
                 'people_roles': nq_people_roles.load_roles(repository), 'user_names': user_names(),
                 'default_users': list(DEFAULT_USERS),
@@ -13622,7 +13622,7 @@ def install_non_qualified_calls_routes(core: Any) -> None:
     @core.app.get('/api/non-qualified-calls/new-routes')
     def nq_new_routes_read(user=Depends(core.current_user)) -> JSONResponse:
         """NQ Calls in new routes: the new stretches with calls, the comparisons they come from and the settings."""
-        return JSONResponse(nq_new_routes.filter_payload(workspace_repository(user)))
+        return JSONResponse(nq_new_routes.filter_payload(workspace_repository(user), core.submit_background_task))
 
     @core.app.put('/api/non-qualified-calls/new-routes')
     def nq_new_routes_save(payload: NewRoutesPayload, user=Depends(config_user)) -> JSONResponse:

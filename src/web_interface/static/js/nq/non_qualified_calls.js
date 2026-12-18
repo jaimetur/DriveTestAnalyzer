@@ -486,7 +486,7 @@
     const compared = (state.newRoutes.comparisons || []).map((item) => `${item.nr_mode}: ${campaignLabel(item.previous)} → ${campaignLabel(item.current)}`).join(' · ');
     const label = select.closest('label');
     if (label) label.title = `The calls on the routes the latest campaign drove and the one before it did not${compared ? ` (${compared})` : ''}, by new stretch`;
-    const signature = JSON.stringify(listed.map((entry) => [entry.name, entry.route, entry.calls, [...entry.who]]));
+    const signature = JSON.stringify([Boolean(state.newRoutes.pending), ...listed.map((entry) => [entry.name, entry.route, entry.calls, [...entry.who]])]);
     if (select.nqNewRoutes === signature) return;
     select.nqNewRoutes = signature;
     const chosen = new Set([...select.selectedOptions].map((option) => option.value));
@@ -512,7 +512,9 @@
     });
     select.replaceChildren(all, ...nodes);
     [...select.options].forEach((option) => { option.selected = chosen.has(option.value); });
-    select.dataset.multiselectNoValuesLabel = 'No values available';
+    // (While the new routes are being found, the list says so; they come with the next reload of the page.)
+    select.dataset.multiselectNoValuesLabel = state.newRoutes.pending ? 'Being found… reload in a moment' : 'No new routes with calls';
+    if (!listed.length) all.textContent = state.newRoutes.pending ? 'Being found… reload in a moment' : 'All new routes (0)';
     select.multiselectOffers = (option) => offered('new_route', option.value);
     if (!select.nqNewRoutesBound) {
       // All new routes or some stretches, not both: the one ticked last stays.

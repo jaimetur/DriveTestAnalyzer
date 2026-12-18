@@ -556,7 +556,7 @@ The filter **NQ Calls in new routes** (General Filters, after CDR Version) keeps
 - **Columns:** **New Route** (the stretch of the call, empty when it is on none) and **CDR Route** (its route of the CDR, the same value as City), added with **Columns** and written in the Excel workbook. The funnel of New Route is this filter.
 - **Campaigns compared:** the latest campaign of each NR Mode against the one before it (Flex campaigns aside), every service; hover the filter to read them. A call counts by its start position; calls without a position are on no stretch.
 - **For every user:** the comparison takes the [New Routes Settings](#new-routes-settings) of the workspace, not the settings each user keeps in Route Comparison.
-- **When it is found:** in the background while the server is idle, after the CDRs are indexed, a campaign is added, the Operator Maps change or the settings are saved; an App Event tells the calls placed.
+- **When it is found:** in the background, when the module is opened or while the server is idle (the list says *Being found…* meanwhile; reload the page in a moment), after the CDRs are indexed, a campaign is added, the Operator Maps change or the settings are saved; an App Event tells the calls placed.
 - **From Route Comparison:** **Open** beside a stretch, a route or **All new routes** opens this module with that filter, the operator and the NR Mode.
 
 ### Columns

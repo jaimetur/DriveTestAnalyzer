@@ -337,9 +337,30 @@ def summary(task_repository: Any) -> list[dict[str, Any]]:
     return [item for item in stored if isinstance(item, dict)] if isinstance(stored, list) else []
 
 
-def filter_payload(task_repository: Any) -> dict[str, Any]:
+# When each workspace was last checked for what its table depends on, by a page: at most once a minute.
+_checked: dict[str, float] = {}
+CHECK_SECONDS = 60
+
+
+def ensure_fresh(task_repository: Any, submit: Any, username: str = 'system') -> bool:
+    """Fill the table in the background when what it depends on changed, as the idle check of the server does, for the
+    page that reads it (a busy server is never idle); whether it is being filled."""
+    import time
+    key = str(task_repository.db_path)
+    if key in _running:
+        return True
+    now = time.monotonic()
+    if now - _checked.get(key, -CHECK_SECONDS) < CHECK_SECONDS:
+        return False
+    _checked[key] = now
+    return needs_refresh(task_repository) and start(task_repository, submit, username)
+
+
+def filter_payload(task_repository: Any, submit: Any = None) -> dict[str, Any]:
     """What the filter **NQ Calls in new routes** offers: the new stretches with calls (their route of the CDR, operator, NR
-    Mode and calls), the comparisons they come from and the settings."""
+    Mode and calls), the comparisons they come from and the settings; with ``submit``, the table is filled in the
+    background when it is out of date (``pending``)."""
+    pending = bool(submit) and ensure_fresh(task_repository, submit)
     with task_repository.connection() as connection:
         try:
             rows = connection.execute(
@@ -350,7 +371,7 @@ def filter_payload(task_repository: Any) -> dict[str, Any]:
     stretches = [{'name': str(row['new_route']), 'cdr_route': str(row['cdr_route']), 'operator': str(row['operator']),
                   'nr_mode': str(row['nr_mode']), 'km': float(row['km'] or 0), 'calls': int(row['calls'])} for row in rows]
     stretches.sort(key=lambda item: (item['cdr_route'].casefold(), -item['km'], item['name'], item['operator']))
-    return {'all': ALL_NEW_ROUTES, 'stretches': stretches, 'comparisons': summary(task_repository),
+    return {'all': ALL_NEW_ROUTES, 'stretches': stretches, 'comparisons': summary(task_repository), 'pending': pending,
             'settings': load_settings(task_repository), 'defaults': default_settings(), 'cell_choices': list(routes.CELL_CHOICES),
             'ranges': {key: [low, high] for key, (_default, low, high) in routes.ROUTE_OPTIONS.items()}, 'labels': SETTING_LABELS}
 
