@@ -494,3 +494,54 @@ process.stdout.write(JSON.stringify(log));
                          'filters': '{"Campaign":["@latest-2-campaigns"],"City":["Manchester"]}'}
     assert arrived == {'lists': {'Campaign': '@latest-campaign @latest-2-campaigns* Q2 Q3', 'City': 'London Manchester*'},
                        'filters': '{"Campaign":["@latest-2-campaigns"],"City":["Manchester"]}'}
+
+
+def test_a_reloaded_page_has_the_selection_of_the_scoring_it_shows():
+    function = _function_source(SCORING_SCRIPT.read_text(encoding='utf-8'), 'alignSelectionWithShownScoring')
+    program = r'''
+const run = (changes, calls = 1) => {
+  const state = {selectionLoaded: true, savedScoringsRead: true, userSelectedSavedScoring: true, selectionDirty: false,
+    pinnedCdrs: false, chosen: [2, 1], ...changes};
+  let {selectionLoaded, savedScoringsRead, userSelectedSavedScoring, selectionDirty, pinnedCdrs} = state;
+  let selectionAligned = false, editingSavedScoring = null;
+  const selectedSavedScoring = {id: 7, dataset_ids: ['1', '2']};
+  const selectedDatasetIds = () => state.chosen;
+  const restored = [];
+  const restoreCalculationSelectionFromSavedScoring = (scoring, options) => restored.push([scoring.id, options.automaticCdrs]);
+  ''' + function + r'''
+  for (let call = 0; call < calls; call += 1) alignSelectionWithShownScoring();
+  return restored;
+};
+process.stdout.write(JSON.stringify({
+  reload: run({}, 3), otherCdrs: run({chosen: [1]}), pinned: run({pinnedCdrs: true}),
+  waiting: [run({selectionLoaded: false}), run({savedScoringsRead: false})],
+  newTab: run({userSelectedSavedScoring: false}), changed: run({selectionDirty: true}),
+}));
+'''
+    result = _run_node_json(program, {})
+    # Once, with its CDRs still automatic when they are the ones it was calculated with.
+    assert result['reload'] == [[7, True]]
+    assert result['otherCdrs'] == result['pinned'] == [[7, False]]
+    # Not before both are read, nor in a new tab (the selection opens its scoring), nor over a change just made.
+    assert result['waiting'] == [[], []] and result['newTab'] == [] and result['changed'] == []
+
+
+def test_a_change_of_an_optional_step_alone_is_saved_with_the_selection():
+    function = _function_source(SCORING_SCRIPT.read_text(encoding='utf-8'), 'scoringOnlyAreaOptionsKey')
+    program = r'''
+const coreNodesSignature = value => (value ? JSON.stringify(value) : null);
+''' + function + r'''
+const key = summary => JSON.stringify(scoringOnlyAreaOptionsKey(summary));
+const group = (name, ...regions) => ({name, regions});
+const changes = [{core_nodes: {min_tests: 30}}, {methodology_impact: true}, {region_groups: [group('A', 'North')]},
+  {trend_region_groups: [group('A', 'North')]}, {country_campaigns: ['Q1']}, {shown_areas: {values: ['London'], exclude: false}},
+  {trend_shown_areas: {values: ['London'], exclude: true}}];
+process.stdout.write(JSON.stringify({
+  different: new Set([{}, ...changes].map(key)).size === changes.length + 1,
+  order: key({shown_areas: {values: ['B', 'A']}, region_groups: [group('A', 'X', 'Y')]})
+    === key({shown_areas: {values: ['A', 'B'], exclude: false}, region_groups: [group('A', 'Y', 'X'), group('a', 'Z')]}),
+}));
+'''
+    assert _run_node_json(program, {}) == {'different': True, 'order': True}
+    script = SCORING_SCRIPT.read_text(encoding='utf-8')
+    assert 'scoringOnlyAreaOptionsKey(' in _function_source(script, 'calculationSelectionKey')

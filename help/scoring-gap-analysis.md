@@ -102,7 +102,7 @@ Everything happens in the **Scoring & GAP Analysis** panel, with the results bel
 
 1. Click a block. Its dialog starts with the values of the scoring shown (and the changes not calculated yet) and marks with **changed** what differs.
 2. Choose how to apply:
-   - **Apply (calculate later):** keeps the changes; the block is marked and the strip counts the blocks not calculated yet. Optional tabs and their menu links follow the switches immediately. Turning off the open tab returns to **Summary**. A newly enabled step without results shows how to complete it. In step 8, **Save as draft** keeps an incomplete node list privately and leaves Node Impact Analysis off. The calculated results and report exports keep the previous selection until **Calculate Scoring** or **Discard changes** (back to the scoring shown).
+   - **Apply (calculate later):** keeps the changes; the block is marked and the strip counts the blocks not calculated yet. Optional tabs and their menu links follow the switches immediately. Turning off the open tab returns to **Summary**. A newly enabled step without results shows how to complete it. In step 8, **Save as draft** keeps an incomplete node list privately and leaves Node Impact Analysis off. The calculated results and report exports keep the previous selection until **Calculate Scoring** or **Discard changes** (back to the scoring shown). Reloading the page also returns to the selection of the scoring shown: changes not calculated are not kept.
    - **Apply & Calculate:** calculates at once, once their CDRs are chosen, or opens the Saved Scoring that already has them.
    - **Cancel**, **×** or <kbd>Esc</kbd>: gives the block back its values (<kbd>Esc</kbd> closes an open list first).
 

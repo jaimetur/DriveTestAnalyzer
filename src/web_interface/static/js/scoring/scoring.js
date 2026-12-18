@@ -1738,8 +1738,25 @@
           selection.area_summary.trend_cities.map(String), Boolean(selection.area_summary.trend_main_cities)] : null,
         node_impact: selection?.area_summary?.node_impact || null,
         nns_breakdown: nnsSignature(selection?.area_summary?.nns_breakdown),
+        ...scoringOnlyAreaOptionsKey(selection?.area_summary || {}),
       }))(selection?.area_summary || {}),
     });
+  }
+
+  // The choices of the steps that only a calculation has (see SCORING_ONLY_AREA_OPTIONS of the server): a change of one of
+  // them alone is saved with the selection too.
+  function scoringOnlyAreaOptionsKey(summary) {
+    const sorted = values => (Array.isArray(values) ? values : []).map(String).sort();
+    const shown = value => (value?.values?.length ? [sorted(value.values), Boolean(value.exclude)] : null);
+    // (Of two groups of Regions with the same name the first is kept, as the server does.)
+    const groups = values => Object.entries((Array.isArray(values) ? values : []).reduce((kept, group) => (
+      {[`${group.name}`.toLocaleLowerCase()]: [String(group.name), sorted(group.regions)], ...kept}), {})).sort();
+    return {
+      core_nodes: coreNodesSignature(summary.core_nodes), methodology_impact: summary.methodology_impact === true,
+      region_groups: groups(summary.region_groups), trend_region_groups: groups(summary.trend_region_groups),
+      country_campaigns: sorted(summary.country_campaigns),
+      shown_areas: shown(summary.shown_areas), trend_shown_areas: shown(summary.trend_shown_areas),
+    };
   }
 
   // The NNS Break-down tab (ticket #195): each city and the connecting roads campaign by campaign with their serving
@@ -2673,6 +2690,21 @@
     scheduleAutoCdrRefresh({delay: 0});
   });
 
+  // Opened again with the scoring it had (a reload, or a link to one), the page has the selection of that scoring: changes
+  // left without calculating are not kept. Once, when both the selection and the Saved Scorings are read.
+  let savedScoringsRead = false;
+  let selectionAligned = false;
+  function alignSelectionWithShownScoring() {
+    if (selectionAligned || !selectionLoaded || !savedScoringsRead) return;
+    selectionAligned = true;
+    // (In a new tab the selection of the user decides which scoring opens; one changed meanwhile stays.)
+    if (!userSelectedSavedScoring || !selectedSavedScoring || selectionDirty || editingSavedScoring) return;
+    const ids = values => values.map(String).sort().join('|');
+    restoreCalculationSelectionFromSavedScoring(selectedSavedScoring, {
+      automaticCdrs: !pinnedCdrs && ids(selectedDatasetIds()) === ids(selectedSavedScoring.dataset_ids || []),
+    });
+  }
+
   async function loadCalculationSelection() {
     if (calculationPanel) {
       calculationPanel.inert = true;
@@ -2700,6 +2732,7 @@
         await persistCalculationSelection({force: true});
       }
       selectionWarnings({warnings: initialWarnings});
+      alignSelectionWithShownScoring();
     } catch (error) {
       applyNrFilter(true);
       selectionLoaded = true;
@@ -13864,6 +13897,8 @@
       selectedSavedScoring = requested || retained || ordered.find(isComplete) || ordered[0] || null;
       selectedSavedScoringId = selectedSavedScoring ? savedScoringIdOf(selectedSavedScoring) : null;
       userSelectedSavedScoring = Boolean(requested || retained);
+      savedScoringsRead = true;
+      if (typeof alignSelectionWithShownScoring === 'function') alignSelectionWithShownScoring();
       renderSavedScorings();
       if (selectedSavedScoring) {
         const hasCached = cachedResultCurrent(savedScoringIdOf(selectedSavedScoring), selectedSavedScoring) && isComplete(selectedSavedScoring);
