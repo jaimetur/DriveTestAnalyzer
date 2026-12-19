@@ -20,7 +20,7 @@ from pathlib import Path, PurePosixPath
 from statistics import median
 from typing import Any, Iterable, Iterator
 
-from src.modules.core.module_labels import MAIN_MODULES, RETIRED_MODULES
+from src.modules.core.module_labels import MAIN_MODULES, MODULE_TABS, RETIRED_MODULES, load_module_labels
 from src.modules.core.repository import Repository, local_now_iso
 
 # The kinds of ticket, chosen when it is opened (the tickets of before the types are bugs).
@@ -193,6 +193,29 @@ def _text(value: object, maximum: int) -> str:
     return str(value or '').replace('\r\n', '\n').strip()[:maximum]
 
 
+def module_names(repository: Repository) -> dict[str, str]:
+    """The key of each module a ticket can be about by the names it goes by, in lower case: its key, its titles (also the
+    one given in Interface Settings) and, for Builders, its two tools."""
+    names = {'': '', 'general': '', 'chart builder': 'builders', 'query builder': 'builders'}
+    labels = load_module_labels(repository)
+    for key, title in [*MAIN_MODULES, *RETIRED_MODULES.items()]:
+        tab = MODULE_TABS.get(key, {})
+        for name in (title, tab.get('title'), tab.get('nav_title'), labels.get(key, {}).get('title')):
+            if name:
+                names.setdefault(str(name).strip().casefold(), key)
+    # A key always names its own module, whatever title another one was given.
+    names.update({key: key for key, _title in [*MAIN_MODULES, *RETIRED_MODULES.items()]})
+    return names
+
+
+def module_key(repository: Repository, value: object) -> str:
+    """The key a ticket keeps for a module given by its key or by its name, so each module is one everywhere."""
+    key = module_names(repository).get(_text(value, 60).casefold())
+    if key is None:
+        raise ValueError('Choose a module of the tool.')
+    return key
+
+
 def _new_uid() -> str:
     return uuid.uuid4().hex
 
@@ -221,12 +244,13 @@ def create_ticket(repository: Repository, *, title: str, description: str, modul
         raise ValueError('Choose the type of the ticket: Bug, Improvement or New Feature.')
     if priority not in PRIORITIES:
         raise ValueError('Choose a priority from P1 to P5.')
+    module = module_key(repository, module)
     now = local_now_iso()
     with repository.global_connection() as conn:
         cursor = conn.execute(
             'INSERT INTO tickets (uid, ticket_type, title, description, module, priority, status, app_version, browser, created_by, '
             "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'new', ?, ?, ?, ?, ?)",
-            (_new_uid(), ticket_type, title, _text(description, MAX_TEXT_LENGTH), _text(module, 60), priority,
+            (_new_uid(), ticket_type, title, _text(description, MAX_TEXT_LENGTH), module, priority,
              _text(app_version, MAX_VERSION_LENGTH), _text(browser, 400), username, now, now),
         )
         ticket_id = int(cursor.lastrowid)
@@ -1116,6 +1140,8 @@ def ticket_references(repository: Repository, texts: Iterable[object]) -> dict[s
 
 def update_ticket(repository: Repository, ticket_id: int, username: str, values: dict[str, Any]) -> dict[str, list[str]]:
     """Change fields of a ticket, recording what changed in its timeline; returns the changes as {field: [old, new]}."""
+    if 'module' in values:
+        values = {**values, 'module': module_key(repository, values['module'])}
     with repository.global_connection() as conn:
         row = conn.execute('SELECT * FROM tickets WHERE id = ?', (int(ticket_id),)).fetchone()
         if row is None:
@@ -1445,12 +1471,13 @@ def ticket_center_payload(repository: Repository, *, attachments: bool = True) -
 def merge_ticket_center(repository: Repository, payload: object, files: dict[str, bytes]) -> dict[str, int]:
     """Merge a Ticket Center package: the tickets, comments and attachments this server does not have are added, and a
     ticket or comment changed later on the other server takes its newer content. Nothing here is deleted; a ticket
-    without a valid type is a bug."""
+    without a valid type is a bug, and a module given by its name takes its key (one this tool does not have stays)."""
     if not isinstance(payload, dict) or payload.get('format') != EXPORT_FORMAT or not isinstance(payload.get('tickets'), list):
         raise ValueError('The Ticket Center file is not valid.')
     summary = {'created': 0, 'updated': 0, 'comments': 0, 'attachments': 0}
     fields = ('ticket_type', 'title', 'description', 'module', 'priority', 'status', 'app_version', 'fixed_version', 'browser',
               'created_by', 'assigned_to', 'created_at', 'updated_at', 'resolved_at')
+    modules = module_names(repository)
     with repository.global_connection() as conn:
         for ticket in payload['tickets']:
             if not isinstance(ticket, dict) or not str(ticket.get('uid') or '').strip() or not str(ticket.get('title') or '').strip():
@@ -1458,6 +1485,7 @@ def merge_ticket_center(repository: Repository, payload: object, files: dict[str
             values = {field: str(ticket.get(field) or '') for field in fields}
             if values['ticket_type'] not in TICKET_TYPES:
                 values['ticket_type'] = DEFAULT_TICKET_TYPE
+            values['module'] = modules.get(values['module'].strip().casefold(), values['module'])
             if values['priority'] not in PRIORITIES:
                 values['priority'] = DEFAULT_PRIORITY
             if values['status'] not in STATUSES:

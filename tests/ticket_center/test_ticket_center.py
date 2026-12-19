@@ -851,6 +851,29 @@ def test_the_type_travels_with_the_tickets(client):
     assert sorted((ticket['title'], ticket['ticket_type']) for ticket in list_tickets(core.repository)) == [('Dark theme', 'new_feature'), ('Untyped', 'bug')]
 
 
+def test_a_module_given_by_its_name_is_saved_by_its_key(client):
+    from src.modules.ticket_center.ticket_center import create_ticket, get_ticket, list_tickets, merge_ticket_center, ticket_center_payload, update_ticket
+
+    def create(module):
+        return create_ticket(core.repository, title='Any', description='', module=module, priority='P3', username='super', app_version='1', ticket_type='bug')
+
+    for name, key in (('PPT Designer', 'ppt-designer'), ('scoring', 'scoring'), ('Scoring & GAP Analysis', 'scoring'),
+                      ('Query Builder', 'builders'), ('General', ''), ('', '')):
+        assert get_ticket(core.repository, create(name))['module'] == key
+    with pytest.raises(ValueError, match='Choose a module of the tool'):
+        create('No such module')
+    ticket_id = create('workspace')
+    assert update_ticket(core.repository, ticket_id, 'super', {'module': 'E2E Analysis'}) == {'module': ['workspace', 'e2e-analysis']}
+    assert update_ticket(core.repository, ticket_id, 'super', {'module': 'E2E Analysis'}) == {}
+    # A package made with the names takes the keys; a module this tool does not have is kept as it came.
+    ticket = ticket_center_payload(core.repository)[0]['tickets'][0]
+    payload = {**ticket_center_payload(core.repository)[0], 'tickets': [
+        {**ticket, 'uid': 'named', 'title': 'Named', 'module': 'Reporting'}, {**ticket, 'uid': 'other', 'title': 'Other', 'module': 'Later module'}]}
+    merge_ticket_center(core.repository, payload, {})
+    modules = {item['title']: item['module'] for item in list_tickets(core.repository)}
+    assert (modules['Named'], modules['Other']) == ('reporting', 'Later module')
+
+
 def test_the_bugs_report_tables_settings_and_events_take_the_ticket_center_names(client):
     """Ticket Center was Bugs Report: an application database and App Events of before are renamed in place."""
     from src.modules.core.module_labels import MODULE_LABELS_STATE_KEY, load_module_labels
