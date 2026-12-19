@@ -51,6 +51,9 @@ AUTOMATIC_ROUTES = frozenset({
 })
 # How the counts of the automatic ones are told from the others.
 AUTOMATIC = '(automatic) '
+# How the requests of who has not signed in are told from those of the users: robots that go round the internet, an expired
+# session on its way to the login page, a visitor of the public pages.
+VISITOR = '(visitor) '
 # The method of a background job, counted as a request when it ends (``JOB module/what it does``, see job_times).
 JOB = 'JOB'
 # How a request that only launched a job is told from the same one when it did the work itself: it is an interaction.
@@ -82,21 +85,23 @@ def _bucket(milliseconds: float) -> int:
 
 
 def record(method: str, route: str, status: int, seconds: float, *, path: str = '', username: str = '',
-           automatic: bool = False, launched: bool = False) -> None:
+           automatic: bool = False, launched: bool = False, visitor: bool = False) -> None:
     """Count one request of ``route`` (the path template of its handler) that took ``seconds``; a slow one is also kept
     with its address and the user who asked for it. ``automatic``: the page asked for it by itself (its header says so).
-    ``launched``: it launched a background job, which is counted apart when it ends."""
+    ``launched``: it launched a background job, which is counted apart when it ends. ``visitor``: nobody signed in asked for
+    it; one that failed counts among the others, so that no error of the server is lost."""
     milliseconds = max(0.0, seconds * 1000)
     automatic = automatic or f'{method} {route}' in AUTOMATIC_ROUTES
+    visitor = visitor and not automatic and status < 500
     route_label = f"{LAUNCHED if launched and not automatic else ''}{method} {route}"
-    if milliseconds >= SLOW_MS and not automatic:
+    if milliseconds >= SLOW_MS and not automatic and not visitor:
         slow = {'at': round(time.time(), 1), 'route': route_label, 'path': path[:300], 'ms': round(milliseconds),
                 'status': status, 'user': username}
         with _guard:
             _slow_local.append(slow)
             _slow_pending.append(slow)
     minute = int(time.time() // 60)
-    label = f"{AUTOMATIC if automatic else ''}{route_label}"
+    label = f"{AUTOMATIC if automatic else VISITOR if visitor else ''}{route_label}"
     errors = len(BUCKETS_MS) + 1
     with _guard:
         for store in (_local, _pending):
@@ -195,7 +200,7 @@ def slowest(minutes: int, limit: int = 8) -> list[dict[str, Any]]:
 def _read(minutes: int, by_minute: dict[Any, list[float]] | None = None,
           kind: Callable[[str], str] | None = None) -> tuple[dict[str, list[float]], str]:
     """The counts of the last ``minutes`` per route: of every process (Redis) or of this one. ``by_minute`` receives those of
-    each minute, of every route together (without the automatic ones) and, with ``kind`` (the type of a route), also those of
+    each minute, of every route together (without the automatic ones and those of visitors) and, with ``kind`` (the type of a route), also those of
     each (minute, type)."""
     from src.modules.core import shared_cache
     now = int(time.time() // 60)
@@ -204,7 +209,7 @@ def _read(minutes: int, by_minute: dict[Any, list[float]] | None = None,
     kinds: dict[str, str] = {}
 
     def add_to_minute(minute: int, label: str, index: int, value: float) -> None:
-        if by_minute is None or label.startswith(AUTOMATIC):
+        if by_minute is None or label.startswith((AUTOMATIC, VISITOR)):
             return
         keys: list[Any] = [minute]
         if kind is not None:
@@ -332,7 +337,7 @@ def summary(minutes: int = 15, slowest: int = 6, describe: Callable[[str], str] 
     """Requests of the last ``minutes``: how many, their percentiles and errors, and the routes slowest on average, each
     with a name a person reads (``describe`` gives it from the route; the route itself without it). All of them of what users
     ask for, the background jobs they launched too; ``automatic`` has how many the open pages made by themselves and the jobs
-    of the server (``jobs``), and their errors. ``answers``: the types without the background jobs. With ``type_goals`` (the goals of
+    of the server (``jobs``), and their errors; ``visitors``, how many came from who has not signed in. ``answers``: the types without the background jobs. With ``type_goals`` (the goals of
     each type of request, see category), ``types`` has the same figures of each type apart."""
     by_minute: dict[Any, list[float]] = {}
     last = int(time.time() // 60)
@@ -343,6 +348,7 @@ def summary(minutes: int = 15, slowest: int = 6, describe: Callable[[str], str] 
     own = [merged.pop(label) for label in list(merged) if label.startswith(AUTOMATIC)]
     automatic = {'count': int(sum(sum(counts[:errors]) for counts in own)), 'errors': int(sum(counts[errors] for counts in own)),
                  'jobs': server_jobs}
+    visitors = {'count': int(sum(sum(merged.pop(label)[:errors]) for label in list(merged) if label.startswith(VISITOR)))}
     overall = [0.0] * (len(BUCKETS_MS) + 3)
     routes = []
     for label, counts in merged.items():
@@ -377,7 +383,7 @@ def summary(minutes: int = 15, slowest: int = 6, describe: Callable[[str], str] 
                        'slowest': [item for item in routes if category(item['route'], overrides or '') == name][:slowest]}
     return {**({'types': types} if type_goals is not None else {}),
             **({'groups': grouped(merged, overrides), 'answers': grouped(merged, overrides, jobs=False)} if overrides is not None else {}),
-            'minutes': minutes, 'scope': scope, 'automatic': automatic, 'count': count, 'errors': int(overall[errors]),
+            'minutes': minutes, 'scope': scope, 'automatic': automatic, 'visitors': visitors, 'count': count, 'errors': int(overall[errors]),
             'mean_ms': round(overall[errors + 1] / count) if count else None,
             'p50_ms': _percentile(overall, .5), 'p95_ms': _percentile(overall, .95), 'p99_ms': _percentile(overall, .99),
             'within': {str(goal): within(overall, goal) for goal in goals},

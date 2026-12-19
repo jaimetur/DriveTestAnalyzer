@@ -365,7 +365,7 @@
           <div class="status-server-box status-responses" data-status-requests hidden>
             <div class="status-responses-head">
               <h3><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6M12 2v3"/></svg>Response times <span>(last 15 minutes)</span></h3>
-              <small data-status-note="requests" title="The background jobs users launch are among their requests, once they end. The automatic ones are those the open pages make by themselves and the background jobs the server starts"></small>
+              <small data-status-note="requests" title="The background jobs users launch are among their requests, once they end. The automatic ones are those the open pages make by themselves and the background jobs the server starts; those of visitors, what was asked for without signing in"></small>
               {% if user.role in ('admin', 'super-admin') %}<button type="button" class="status-hours-open" data-status-hours-open>Open Last 24 Hours</button>{% endif %}
             </div>
             <div class="status-types">

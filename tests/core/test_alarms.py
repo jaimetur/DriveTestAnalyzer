@@ -502,6 +502,35 @@ def test_a_page_says_what_it_asks_by_itself(client):
     core.request_metrics.reset()
 
 
+def test_who_has_not_signed_in_is_counted_as_a_visitor(client):
+    metrics = core.request_metrics
+    client.cookies.clear()
+    metrics.reset()
+    for path in ('/', '/login', '/reporting', '/robots.txt'):
+        client.get(path, follow_redirects=False)
+    found = metrics.summary(5, overrides='')
+    assert (found['count'], found['visitors'], found['groups']['interactive']['count']) == (0, {'count': 4}, 0)
+    assert not any(minute['count'] for minute in found['timeline']) and not found['slowest']
+    assert alarms.sample_of({'requests': found})['visitors'] == {'count': 4}
+    # Signing in, what a user asks for (a public page too) and what another server asks for with its key are not of visitors.
+    login(client)
+    client.get('/documents/view/help')
+    client.get('/logout', follow_redirects=False)
+    client.cookies.clear()
+    client.get('/api/unknown', headers={'Authorization': 'Bearer any'})
+    found = metrics.summary(5)
+    assert (found['count'], found['visitors']['count']) == (4, 4)
+    # An error of the server counts whoever asked for it, and what an open page repeats is automatic.
+    automatic = found['automatic']['count']
+    metrics.record('GET', '/', 500, 3, visitor=True)
+    metrics.record('GET', '/', 200, 3, visitor=True)
+    metrics.record('GET', '/api/background-tasks', 200, .01, visitor=True)
+    found = metrics.summary(5)
+    assert (found['count'], found['errors'], found['visitors']['count'], found['automatic']['count'] - automatic) == (5, 1, 5, 1)
+    assert [item['status'] for item in metrics.slowest(5)] == [500]
+    metrics.reset()
+
+
 def test_the_automatic_routes_exist():
     routes = {f'{method} {route.path}' for route in core.app.routes for method in getattr(route, 'methods', None) or ()}
     assert core.request_metrics.AUTOMATIC_ROUTES <= routes, core.request_metrics.AUTOMATIC_ROUTES - routes
@@ -512,6 +541,7 @@ def test_the_hours_show_the_automatic_requests_apart(client):
     try:
         figures = busy(count=50, p95_ms=300, p99_ms=900)
         figures['requests']['automatic'] = {'count': 5000, 'errors': 0}
+        figures['requests']['visitors'] = {'count': 35}
         figures['requests']['groups'] = {'interactive': {'count': 52, 'p95_ms': 300, 'p99_ms': 900, 'histogram': [0.0] * (len(request_metrics.BUCKETS_MS) + 1)},
                                          'analytical': {'count': 2, 'p95_ms': 31000, 'p99_ms': 31000, 'histogram': [0.0] * (len(request_metrics.BUCKETS_MS) + 1)},
                                          'heavy': {'count': 0, 'p95_ms': None, 'p99_ms': None, 'histogram': [0.0] * (len(request_metrics.BUCKETS_MS) + 1)}}
@@ -519,13 +549,14 @@ def test_the_hours_show_the_automatic_requests_apart(client):
         hour = core.server_hours()[0]
         # (The requests of an hour are the sum of its three types, as they show.)
         assert (hour['requests'], hour['automatic']) == (sum(row['requests'] for row in hour['groups'].values()), 1000) == (11, 1000)
+        assert (hour['visitors'], hour['shares']['visitors']) == (7, 100)
         # (Two calculations of the 5 minutes of the sample: less than one a minute, still one.)
         assert {name: (row['requests'], row['p95']) for name, row in hour['groups'].items()} == {
             'interactive': (10, 300), 'analytical': (1, 31000), 'heavy': (0, None)}
         assert (hour['levels']['interactive_p95'], hour['levels']['analytical_p95'], hour['levels']['heavy_p95']) == ('goal', 'warning', '')
         login(client)
         table = client.get('/api/server-status/last-24-hours').text
-        assert 'is-automatic' in table and 'server-hour-type is-analytical' in table and 'server-hour-figure is-warning">31.0 s<' in table
+        assert '>Visitors</th>' in table and 'is-automatic' in table and 'server-hour-type is-analytical' in table and 'server-hour-figure is-warning">31.0 s<' in table
     finally:
         clear_alarms()
 

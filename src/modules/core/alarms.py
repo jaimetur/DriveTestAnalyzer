@@ -497,7 +497,7 @@ def sample_of(figures: dict[str, Any]) -> dict[str, Any]:
     requests = figures.get('requests') or {}
     return {
         'requests': {key: requests.get(key) for key in ('count', 'errors', 'p50_ms', 'p95_ms', 'p99_ms')},
-        **({'automatic': requests['automatic']} if requests.get('automatic') else {}),
+        **{key: requests[key] for key in ('automatic', 'visitors') if requests.get(key)},
         'groups': {name: {k: v for k, v in stats.items() if k != 'histogram'}
                    for name, stats in requests.get('groups', {}).items()},
         'cpu': (figures.get('cpu') or {}).get('machine_percent'),
