@@ -556,7 +556,7 @@ def test_the_hours_show_the_automatic_requests_apart(client):
         assert (hour['levels']['interactive_p95'], hour['levels']['analytical_p95'], hour['levels']['heavy_p95']) == ('goal', 'warning', '')
         login(client)
         table = client.get('/api/server-status/last-24-hours').text
-        assert '>Visitors</th>' in table and 'is-automatic' in table and 'server-hour-type is-analytical' in table and 'server-hour-figure is-warning">31.0 s<' in table
+        assert '>Visitors<br>Requests</th>' in table and 'is-automatic' in table and 'server-hour-type is-analytical' in table and 'server-hour-figure is-warning">31.0 s<' in table
     finally:
         clear_alarms()
 
