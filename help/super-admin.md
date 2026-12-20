@@ -30,6 +30,7 @@ guide:super-admin.md
 | <span class="guide-sub">↳ Protect and schedule the backups</span> | <span class="guide-sub">↳ [Backup Protection](#backup-protection)</span> |
 | <span class="guide-sub">↳ Browse the tables of a database</span> | <span class="guide-sub">↳ [Database Viewer](#database-viewer)</span> |
 | Watch the alarms and the figures of the server | [Alarms](#alarms) |
+| Unlock a username, or ban and unban an address | [Sign-in Security](#sign-in-security) |
 | Ask the users for their feedback and see what to improve | [User Feedback](#user-feedback) |
 | Reset the application | [Reset Application](#reset-application) |
 | Check the platform regularly | [Operational checklist](#operational-checklist) |
@@ -387,6 +388,8 @@ The **Alarms** panel, for super-admins only, below **Database Management**, watc
 | The control process does not answer | `dta-web-01-control` has been down or hung for 2 minutes and another process does its work ([how it works](docker-deployment.md#if-the-control-container-is-down)) | Critical |
 | Disk used / Memory used | the data disk is over 85% full, or the memory of the server over 90% used | Critical |
 | Redis removing values for room | Redis removes over 100 values a minute to keep new ones: the cache is too small | Warning |
+| Addresses attacking the server | an address was banned in the last hour ([Sign-in Security](#sign-in-security)) | Critical |
+| Usernames locked | several wrong passwords in a row locked a username in the last hour ([Sign-in Security](#sign-in-security)) | Warning |
 
 - **Automatic requests:** an open page asks the server by itself, with nobody using it. These are counted apart: they are in none of the response times, errors nor alarms, which judge only what users ask for. They are:
   - **The checks every page repeats:** who is there, what runs in the background, how a job is going.
@@ -411,7 +414,7 @@ The **Alarms** panel, for super-admins only, below **Database Management**, watc
 - **Save Alarm Settings** applies changes at the next check and records them in App Events. The policy belongs to this server because workloads and notification rules differ between deployments. It is not a workspace template and does not travel with workspace exports, transfers or restores.
 - **Who is told:**
   - **App Events:** every alarm raised or cleared (`server_alarm_raised`, `server_alarm_cleared`), with its figure and threshold.
-  - **Email:** enable **Server alarms** in [Email Delivery](administrator-config.md#email-delivery) and choose the alarms that send one: every warning and critical alarm by default. Super-admins receive the active users and slowest requests with each alert. Reminders default to every 120 minutes. Only notified incidents receive a recovery email, after a 15-minute delay to group recurrences. The optional **daily summary**, at 08:00 UTC, tells what the last 24 hours were like: the requests of the users (beside the day before), the errors, the users at once and the automatic requests; the usual and the worst response time of each type with the share of the minutes within its goal; the requests and the level of each hour, the busiest and the slowest ones; the alarms of the day, and the CPU, memory, disk and job waits of the server.
+  - **Email:** enable **Server alarms** in [Email Delivery](administrator-config.md#email-delivery) and choose the alarms that send one: every warning and critical alarm by default. Super-admins receive the active users and slowest requests with each alert. Reminders default to every 120 minutes. Only notified incidents receive a recovery email, after a 15-minute delay to group recurrences. The optional **daily summary**, at 08:00 UTC, tells what the last 24 hours were like: the requests of the users (beside the day before), the errors, the users at once and the automatic requests; the usual and the worst response time of each type with the share of the minutes within its goal; the requests and the level of each hour, the busiest and the slowest ones; the alarms of the day, the addresses banned and usernames locked, and the CPU, memory, disk and job waits of the server.
   - **Status panel:** admins and super-admins see the alarms raised at the top of **Server**, each linking to this panel (see [Status bar and background tasks](web-interface.md#status-bar-and-background-tasks)).
 - **The table of alarms:** each alarm with its threshold, its last figure and its state (since when it is raised, or when it was last cleared); a raised alarm whose figure is back under its limit says it goes back to normal within the minutes left.
 - **Background jobs:** a job counts once it ends, with the time it worked (the time it waited for its turn is in **Job wait**).
@@ -419,6 +422,33 @@ The **Alarms** panel, for super-admins only, below **Database Management**, watc
   - **Started by the server** (its schedules, what it prepares in advance, its upkeep): in **Automatic Requests**.
   - **In the alarms:** the alarms of the response times leave the jobs out: processing a CDR takes minutes on a healthy server. So Last 24 Hours can show a red **Heavy work** without an alarm. The jobs that wait too long have alarms of their own.
 - **Last 24 Hours:** the figures of the server hour by hour, in your local time (the UTC hour shows over each one; the first row is the hour in progress), each in the colour of its level: green within its goal, yellow above it, orange a warning and red a critical figure, with the limits of the alarms (the CPU, without alarm, yellow from 70% and orange from 90%; memory and disk yellow in the 15 points below their limit; errors yellow with any, red over 2% of the requests). Requests (of each type too), automatic requests, visitors requests and users are bars against the busiest hour. The figures: **User Requests** (the sum of the three types) and their errors; for **Interactions**, **Calculations** and **Heavy work**, the requests and the worst p95 and p99 of each, against the goal and limits of that type (`–` without any, or in the hours before they were told apart); the **Automatic Requests**, which the open pages make by themselves or are jobs the server started, with how many are jobs (`–` in the hours before they were counted apart, whose requests are of both), the **Visitors Requests** (`–` in the hours before they were counted apart), the highest CPU and memory, the disk, the longest wait of a job a user waited for and the most users with a page open. The figures of every minute are kept 14 days in the **Server Samples** table, and the state of each alarm in **Server Alarms** (see [Database Viewer](#database-viewer)); they describe this server, so they are not exported, transferred, backed up or restored.
+
+## Sign-in Security
+
+The **Sign-in Security** panel, for super-admins only, below **Alarms**, shows the addresses banned and the usernames locked, and what happened in the last 30 days.
+
+- **Usernames:** 3 wrong passwords in a row lock the sign-in for 5 minutes, 3 more for 10, and twice as long each time, up to 24 hours.
+  - **Meanwhile:** nobody signs in with that username, not even with the right password. Whoever is already signed in goes on working.
+  - **Starts over:** with the right password, a new one ([Forgot your password?](#forgotten-passwords) or a reset by a super-admin), **Unlock**, or a day without wrong passwords.
+- **Addresses:** one that attacks the server is banned for 1 hour, and twice as long each time it comes back, up to 7 days.
+
+| Attack | Banned after |
+| --- | --- |
+| Wrong passwords, of any username | 20 in 10 minutes |
+| Requests looking for weaknesses (`/.env`, `/wp-login.php`, …) | 3 in 10 minutes |
+| Pages that do not exist | 40 in 10 minutes |
+| Wrong keys or tokens of the Integration API | 60 in 10 minutes |
+| Requests without signing in | 600 in a minute |
+
+- **Addresses of an office:** many users can share one.
+  - **Higher limits:** three times those of the table where somebody signed in during the last 30 days.
+  - **Users already signed in** go on working from a banned address; only new sign-ins wait.
+  - **Never banned:** the addresses and networks of that list. Add there those of your offices and VPN.
+  - **Private networks** are never banned (behind a proxy they may be everybody): their attacks are only told.
+- **Ban an address:** by hand, an address or a network such as `203.0.113.0/24`, for the hours you choose. **Unban** lifts any ban at once.
+- **Who is told:** both are [alarms](#alarms), with their emails chosen in **Alarm settings**. The first email goes within a minute and the next ones together, every 15 minutes (the wait of the email of the end). The **daily summary** lists those of the day.
+- **App Events:** `sign_in_locked`, `sign_in_unlocked`, `address_banned`, `address_unbanned`, `attack_detected`, `never_banned_addresses_saved`. Each failed sign-in keeps its address.
+- **Tables:** **Sign In Locks**, **Network Addresses** and **Security Events** (kept 90 days). They describe this server, so they do not travel with exports or transfers.
 
 ## User Feedback
 

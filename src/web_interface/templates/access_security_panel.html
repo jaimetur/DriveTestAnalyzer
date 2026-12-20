@@ -1,0 +1,69 @@
+{# Sign-in Security, in Super Admin: the addresses banned and the usernames locked (src/modules/core/access_guard.py). #}
+  {% set security = access_security %}
+  <details class="panel collapsible-panel configuration-panel admin-service-panel access-security" open data-panel-state-key="admin:access-security" id="access-security">
+    <summary class="collapsible-summary">
+        <div>
+          <p class="eyebrow">Server</p>
+          <h2>Sign-in Security</h2>
+        </div>
+        <span class="pill {% if security.bans or security.locks %}server-alarms-pill-raised{% endif %}">{{ security.bans | length }} banned · {{ security.locks | length }} locked</span>
+      <span class="collapse-chip">Collapse</span>
+    </summary>
+    <div class="access-security-body">
+    {% if security.error %}<p class="alert" role="alert">The bans could not be read: {{ security.error }}</p>{% endif %}
+    {% if security.failed %}<p class="alert" role="alert">{{ security.failed }}</p>{% endif %}
+    {% if security.notice %}<p class="notice success-notice" role="status">{{ security.notice }}</p>{% endif %}
+    <ul class="table-help access-security-rules">
+      <li><b>Usernames:</b> 3 wrong passwords in a row lock the sign-in for 5 minutes, 3 more for 10, and twice as long each time (up to 24 hours).</li>
+      <li><b>Addresses:</b> banned for 1 hour, twice as long each time (up to 7 days), after {% for attack in security.attacks %}{{ attack.limit }} {{ attack.what }}{% if attack.minutes > 1 %} in {{ attack.minutes }} minutes{% endif %}{% if loop.revindex == 2 %} or {% elif not loop.last %}, {% endif %}{% endfor %}. Three times more where users signed in lately.</li>
+      <li><b>Users already signed in</b> go on working from a banned address.</li>
+      <li><b>Emails:</b> chosen in <a href="#server-alarms">Alarms</a> › Alarm settings.</li>
+    </ul>
+    <h3>Banned addresses</h3>
+    {% if security.bans %}
+    <div class="table-wrap"><table class="access-security-table">
+      <thead><tr><th>Address</th><th>Why</th><th>Until</th><th></th></tr></thead>
+      <tbody>{% for ban in security.bans %}
+        <tr><td><strong>{{ ban.address }}</strong></td><td>{{ ban.reason }}{% if ban.banned_by %}<small>By {{ ban.banned_by }}</small>{% endif %}</td>
+          <td>{{ ban.banned_until[:16] | replace('T', ' ') }} UTC</td>
+          <td><form method="post" action="/super-admin/access-security"><input type="hidden" name="action" value="unban"><input type="hidden" name="address" value="{{ ban.address }}"><button type="submit">Unban</button></form></td></tr>
+      {% endfor %}</tbody>
+    </table></div>
+    {% else %}<p class="table-help">No address is banned.</p>{% endif %}
+    <h3>Locked usernames</h3>
+    {% if security.locks %}
+    <div class="table-wrap"><table class="access-security-table">
+      <thead><tr><th>Username</th><th>Last tried from</th><th>Until</th><th></th></tr></thead>
+      <tbody>{% for lock in security.locks %}
+        <tr><td><strong>{{ lock.username }}</strong><small>Locked {{ lock.locks }} time{% if lock.locks != 1 %}s{% endif %} in a row</small></td><td>{{ lock.address or '–' }}</td>
+          <td>{{ lock.locked_until[:16] | replace('T', ' ') }} UTC</td>
+          <td><form method="post" action="/super-admin/access-security"><input type="hidden" name="action" value="unlock"><input type="hidden" name="username" value="{{ lock.username }}"><button type="submit">Unlock</button></form></td></tr>
+      {% endfor %}</tbody>
+    </table></div>
+    {% else %}<p class="table-help">No username is locked.</p>{% endif %}
+    <div class="access-security-forms">
+      <form method="post" action="/super-admin/access-security" class="configuration-card">
+        <h3>Ban an address</h3>
+        <input type="hidden" name="action" value="ban">
+        <label>Address or network<input type="text" name="address" required placeholder="203.0.113.7 or 203.0.113.0/24" spellcheck="false" autocomplete="off" data-no-persist></label>
+        <label>Hours<input type="number" name="hours" min="1" max="8760" value="24" required data-no-persist></label>
+        <label>Reason<input type="text" name="reason" maxlength="200" autocomplete="off" data-no-persist></label>
+        <button type="submit">Ban</button>
+      </form>
+      <form method="post" action="/super-admin/access-security" class="configuration-card">
+        <h3>Never banned</h3>
+        <input type="hidden" name="action" value="never_ban">
+        <label>Addresses or networks, one per line<textarea name="never_ban" rows="5" spellcheck="false" data-no-persist>{{ security.never_ban | join('\n') }}</textarea></label>
+        {% if security.own_address %}<p class="table-help">Your address now is <b>{{ security.own_address }}</b>.</p>{% endif %}
+        <button type="submit">Save</button>
+      </form>
+    </div>
+    <details class="access-security-history">
+      <summary><strong>Last 30 days</strong> · {{ security.events | length }}{% if security.events | length == 100 %}+{% endif %} events</summary>
+      {% if security.events %}<div class="table-wrap"><table class="access-security-table">
+        <thead><tr><th>When</th><th>What happened</th></tr></thead>
+        <tbody>{% for event in security.events %}<tr><td>{{ event.at[:16] | replace('T', ' ') }} UTC</td><td>{{ event.text }}.</td></tr>{% endfor %}</tbody>
+      </table></div>{% else %}<p class="table-help">Nothing happened.</p>{% endif %}
+    </details>
+    </div>
+  </details>

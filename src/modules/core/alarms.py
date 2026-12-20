@@ -62,6 +62,8 @@ class Rule:
     slow: int = 0
     # Raised at the first check (what it tells was waited for already).
     at_once: bool = False
+    # Counts what happened in the last hour: each event has an email of its own (see access_guard).
+    events: bool = False
 
 
 def _requests(figures: dict[str, Any]) -> dict[str, Any]:
@@ -97,6 +99,11 @@ def _evicted(figures: dict[str, Any]) -> float | None:
     return None if 'evicted_per_minute' not in redis else float(redis['evicted_per_minute'])
 
 
+def _happened(figures: dict[str, Any], key: str) -> float | None:
+    value = (figures.get('security') or {}).get(key)
+    return None if value is None else float(value)
+
+
 SERVICE_RULES = (
     Rule('server_errors', 'Server errors', 2.0, '%', 'critical', _errors,
          f'Requests users made in the last {WINDOW_MINUTES} minutes that ended in a server error.'),
@@ -118,6 +125,10 @@ SERVICE_RULES = (
          'The memory of the server is nearly used up.'),
     Rule('redis_evictions', 'Redis removing values for room', 100.0, '/min', 'warning', _evicted,
          'Redis is full and removes the oldest values to keep new ones: the cache is too small for what is kept.'),
+    Rule('attacks', 'Addresses attacking the server', 0.0, 'in the last hour', 'critical', lambda f: _happened(f, 'attacks'),
+         'An address tried many passwords or keys, looked for weaknesses or flooded the server, and was banned.', at_once=True, events=True),
+    Rule('sign_in_locked', 'Usernames locked', 0.0, 'in the last hour', 'warning', lambda f: _happened(f, 'sign_in_locked'),
+         'Several wrong passwords in a row locked the sign-in of a username.', at_once=True, events=True),
 )
 
 POLICY_KEY = 'server_alarm_policy_v2'
@@ -340,6 +351,8 @@ def value_text(rule: Rule, value: float | None) -> str:
     """A figure as a person reads it (2.1 s, 87%, down)."""
     if value is None:
         return '–'
+    if rule.events:
+        return f'{value:g} {rule.unit}'
     if rule.unit == '':
         return 'down' if value >= rule.threshold else 'up'
     if rule.unit == 's':
@@ -350,6 +363,8 @@ def value_text(rule: Rule, value: float | None) -> str:
 
 
 def threshold_text(rule: Rule) -> str:
+    if rule.events:
+        return f'any {rule.unit}'
     if rule.group:
         return f'at least {value_text(rule, rule.threshold)}'
     return 'not answering' if rule.unit == '' else f'over {value_text(rule, rule.threshold)}'
@@ -360,6 +375,8 @@ def status_text(rule: Rule, value: float | None, raised: bool, under_count: int,
     limit, that it is clearing (it stays raised until CLEAR_AFTER checks in a row under it)."""
     if value is None:
         return ''
+    if rule.events:
+        return value_text(rule, value)
     if rule.unit == '':
         return 'not answering' if value >= rule.threshold else f'answering again: back to normal within {recovery - under_count} min'
     figure, limit = value_text(rule, value), value_text(rule, rule.threshold)
@@ -459,7 +476,7 @@ def check(repository: Any, figures: dict[str, Any], *, moment: datetime | None =
             if happened == 'raised' and notified and state.get('cleared_at') and elapsed(
                     when, state['cleared_at']) >= (config['grouping'] + state['over_count'] - 1) * 60:
                 notified = state['emailed_at'] = ''
-            notify = rule.key not in config['muted']
+            notify = rule.key not in config['muted'] and not rule.events
             if notified and not state['raised'] and not notify:
                 state['emailed_at'] = ''
             if not happened and notified and notify:

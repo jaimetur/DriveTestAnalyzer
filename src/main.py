@@ -79,6 +79,11 @@ def environment_flag(name: str) -> bool:
     return str(os.environ.get(name) or '').strip().casefold() in {'1', 'true', 'yes', 'on'}
 
 
+# The proxies believed when they say where a request comes from: those of the machine or of a private network, never the
+# client itself, which could pass for another address (see access_guard). FORWARDED_ALLOW_IPS names others.
+PRIVATE_NETWORKS = '127.0.0.0/8,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,169.254.0.0/16,fc00::/7,fe80::/10'
+
+
 if __name__ == "__main__":
     reload_enabled = environment_flag('DRIVETEST_ANALYZER_RELOAD')
     bind_port = int(os.environ.get('DRIVETEST_ANALYZER_BIND_PORT') or settings.app_port)
@@ -87,7 +92,7 @@ if __name__ == "__main__":
         host=settings.app_host,
         port=bind_port,
         proxy_headers=True,
-        forwarded_allow_ips="*",
+        forwarded_allow_ips=os.environ.get('FORWARDED_ALLOW_IPS') or PRIVATE_NETWORKS,
         log_config=execution_log_config(),
         reload=reload_enabled,
         reload_dirs=[str(Path(__file__).resolve().parent)] if reload_enabled else None,

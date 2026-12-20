@@ -7120,6 +7120,15 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .server-alarm-state.is-normal { background: #eaf3de; color: #3b6d11; }
 .server-alarm-state.is-warning { background: #fff1d6; color: #9a4b05; }
 .server-alarm-state.is-critical { background: #fcebeb; color: #a32d2d; }
+.access-security h3 { margin: 1rem 0 .4rem; font-size: 1rem; }
+.access-security-rules { margin: 0; padding-left: 1.1rem; }
+.access-security-table { width: 100%; border-collapse: collapse; font-size: .86rem; }
+.access-security-table :is(th, td) { padding: .42rem .6rem; border-bottom: 1px solid #e3e8ee; text-align: left; vertical-align: middle; overflow-wrap: anywhere; }
+.access-security-table small { display: block; color: #6b7785; font-size: .75rem; }
+.access-security-table form { margin: 0; text-align: right; }
+.access-security-forms { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 1rem; align-items: start; margin-top: 1rem; }
+.access-security-forms h3 { margin-top: 0; }
+.access-security-history { margin-top: 1rem; }
 .server-alarms-history-title { margin: 1.1rem 0 .4rem; font-size: 1rem; }
 .server-alarms-table-wrap { overflow-x: auto; }
 /* The last 24 hours: each figure in the colour of its level (the limits of the alarms), the requests and the users as bars,

@@ -336,8 +336,8 @@ def _copy_client_workspace(template: Path, root: Path) -> None:
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client_workspace_template: Path) -> TestClient:
     _copy_client_workspace(client_workspace_template, tmp_path)
     _prepare_client_folders(tmp_path, monkeypatch, create=False)
-    # (The wrong passwords of a test do not make the next one wait, nor does it inherit the addresses it signed in from.)
-    app_module.SIGN_IN_ATTEMPTS.clear()
+    # (The wrong passwords and the bans of a test do not reach the next one, nor does it inherit the addresses it signed in from.)
+    app_module.access_guard.forget_schemas()
     app_module._open_workspace_access.clear()
     app_module.demo_mode.forget()
     # (What each user had open in the test before, as this process kept it.)

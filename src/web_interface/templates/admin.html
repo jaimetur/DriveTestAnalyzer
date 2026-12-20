@@ -1188,6 +1188,8 @@
   </details>
   {# Alarms: the alarms of the server and its figures of the last 24 hours (super-admins only, ticket #244). #}
   {% if user.role == 'super-admin' and admin_page == 'super-admin' and server_alarms is defined %}{% include 'server_alarms_panel.html' %}{% endif %}
+  {# Sign-in Security: the addresses banned and the usernames locked (super-admins only). #}
+  {% if user.role == 'super-admin' and admin_page == 'super-admin' and access_security is defined %}{% include 'access_security_panel.html' %}{% endif %}
   {# User Feedback: what the users think of the tool (super-admins only). #}
   {% if user.role == 'super-admin' and admin_page == 'super-admin' and integration is defined %}{% include 'feedback_panel.html' %}{% endif %}
   {% endif %}

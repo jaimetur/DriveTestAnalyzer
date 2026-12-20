@@ -122,6 +122,7 @@ Runtime `config/` and `data/` directories use project-local defaults but are exc
 - `src/modules/ppt_designer/ppt_designer.py`: PPT definitions, direct combined-CDR SQL selections, preview/model caches, live previews, filtered chart data and PPT Designer jobs.
 - `src/modules/cdr_analysis/canvas_chart_renderer.mjs`: Node/Chromium-compatible Canvas rendering used for consistent interactive and exported charts.
 - `src/modules/core/auth.py`: password and authentication helpers.
+- `src/modules/core/access_guard.py`: usernames locked after wrong passwords and addresses banned.
 - `src/utils/`: chart, filesystem and font utilities shared by modules.
 
 ## Browser layer

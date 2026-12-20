@@ -2,12 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import math
 import os
 import secrets
 from dataclasses import dataclass, field
-from threading import Lock
-from time import monotonic
 
 
 @dataclass(slots=True)
@@ -63,43 +60,3 @@ def password_needs_rehash(stored_hash: str) -> bool:
         return int(stored.split('$')[1]) < SCRYPT_LOG_N
     except (IndexError, ValueError):
         return True
-
-
-class AttemptLimiter:
-    """Slows down the guessing of a secret: after ``allowed`` failures in a row for a key (a username), the next tries
-    wait, twice as long after each further failure, up to ``longest`` seconds. A success, or ``forget`` seconds without
-    failures, starts over. Kept in memory: a restart forgives everybody."""
-
-    def __init__(self, allowed: int = 5, first_wait: float = 30.0, longest: float = 300.0, forget: float = 1800.0) -> None:
-        self.allowed, self.first_wait, self.longest, self.forget = allowed, first_wait, longest, forget
-        self._failures: dict[str, tuple[int, float, float]] = {}
-        self._lock = Lock()
-
-    def wait_seconds(self, key: str) -> int:
-        """The seconds a key must still wait before its next try (0: it may try now)."""
-        now = monotonic()
-        with self._lock:
-            count, last, until = self._failures.get(key.casefold(), (0, 0.0, 0.0))
-            if count and now - last > self.forget:
-                self._failures.pop(key.casefold(), None)
-                return 0
-            return max(0, math.ceil(until - now))
-
-    def failed(self, key: str) -> None:
-        now = monotonic()
-        with self._lock:
-            count, last, _until = self._failures.get(key.casefold(), (0, 0.0, 0.0))
-            count = 1 if count and now - last > self.forget else count + 1
-            wait = min(self.longest, self.first_wait * 2 ** (count - self.allowed)) if count >= self.allowed else 0.0
-            self._failures[key.casefold()] = (count, now, now + wait)
-            if len(self._failures) > 10000:  # Tries with made-up usernames must not grow it without end.
-                for stale in sorted(self._failures, key=lambda item: self._failures[item][1])[:5000]:
-                    self._failures.pop(stale, None)
-
-    def succeeded(self, key: str) -> None:
-        with self._lock:
-            self._failures.pop(key.casefold(), None)
-
-    def clear(self) -> None:
-        with self._lock:
-            self._failures.clear()

@@ -184,6 +184,21 @@ def locked(key: str) -> bool:
         return False
 
 
+def increment(key: str, amount: int, ttl_seconds: float) -> int | None:
+    """Add ``amount`` to the count every process shares under ``key``, kept ``ttl_seconds`` after the last time: the
+    count now, or None without Redis."""
+    if not available():
+        return None
+    try:
+        with client().pipeline() as pipe:
+            pipe.incrby(KEY_PREFIX + key, int(amount))
+            pipe.pexpire(KEY_PREFIX + key, max(1, int(ttl_seconds * 1000)))
+            return int(pipe.execute()[0])
+    except Exception:  # noqa: BLE001 - each process counts its own
+        _failed()
+        return None
+
+
 def delete(*keys: str) -> bool:
     """Forget the values kept under ``keys`` (whether Redis was told)."""
     if not keys or not available():

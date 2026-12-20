@@ -64,31 +64,6 @@ def test_passwords_are_scrypt_hashes_and_those_of_earlier_versions_move_at_the_n
     assert login(client, 'ELEGACY', 'legacy-pass').status_code == 303
 
 
-def test_wrong_passwords_in_a_row_make_a_username_wait(client, monkeypatch):
-    for _attempt in range(5):
-        assert login(client, 'admin', 'wrong').status_code == 401
-    waiting = login(client, 'ADMIN', 'admin123')  # (Also the right password, and whatever the case of the username.)
-    assert waiting.status_code == 429 and 'Too many wrong passwords for this username. Try again in 30 seconds.' in waiting.text
-    assert [row['details'] for row in core.repository.list_logs(limit=5) if row['action'] == 'login'][0].count('too_many_attempts') == 1
-    assert login(client).status_code == 303  # Another username signs in.
-    # Each further wrong password doubles the wait, up to five minutes; a right one, once it may be tried, starts over.
-    limiter = auth.AttemptLimiter()
-    now = [1000.0]
-    monkeypatch.setattr(auth, 'monotonic', lambda: now[0])
-    waits = []
-    for _attempt in range(10):
-        limiter.failed('User')
-        waits.append(limiter.wait_seconds('user'))
-        now[0] += 400
-    assert waits == [0, 0, 0, 0, 30, 60, 120, 240, 300, 300]
-    limiter.succeeded('USER')
-    assert limiter.wait_seconds('user') == 0
-    limiter.failed('user')
-    now[0] += 1801
-    limiter.failed('user')  # Half an hour later the count starts again.
-    assert limiter.wait_seconds('user') == 0
-
-
 def test_where_the_emails_lead_is_set_by_admins_and_follows_the_addresses_of_the_server(client):
     new_user('EEDITOR', 'user-editor', workspace=True)
     assert login(client).status_code == 303  # A super-admin signs in at http://testserver: an address of this server.

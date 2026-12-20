@@ -274,6 +274,7 @@ def _login(details: dict[str, Any]) -> str:
         login = details.get('username') or ''
         reason = field_label(str(details.get('reason') or 'failed'))
         return f"Failed sign-in{f' as {login}' if login else ''} ({reason})" + (
+            f" from {details['address']}" if details.get('address') else '') + (
             f" to workspace {details['workspace_id']}." if details.get('workspace_id') else '.')
     return 'Signed in' + (f" as {details['role']}" if details.get('role') else '') + (
         f" to workspace {details.get('workspace') or details.get('workspace_id')}." if details.get('workspace') or details.get('workspace_id') else '.')
@@ -746,6 +747,15 @@ _DESCRIBERS: dict[str, Callable[[Any], str]] = {
         f"Server alarm raised ({details.get('severity')}): {details.get('label')} {details.get('value')} "
         f"({details.get('threshold')})."),
     'server_alarm_cleared': lambda details: f"Server alarm cleared: {details.get('label')} back to {details.get('value')}.",
+    'sign_in_locked': lambda details: (
+        f"Sign-in of {details.get('username')} locked for {details.get('minutes')} minutes after several wrong passwords in a row"
+        + (f" from {details['address']}" if details.get('address') else '')
+        + ('' if details.get('user_exists') else ' (there is no user with that username)') + '.'),
+    'sign_in_unlocked': lambda details: f"Sign-in of {details.get('username')} unlocked.",
+    'address_banned': lambda details: f"Address {details.get('address')} banned for {details.get('hours')} h: {details.get('reason') or 'by hand'}.",
+    'address_unbanned': lambda details: f"Address {details.get('address')} no longer banned.",
+    'attack_detected': lambda details: (
+        f"Attack from {details.get('address')}: {details.get('reason')}. Not banned: it is an address of a private network."),
     'server_alarms_failed': lambda details: f"The alarms of the server could not be checked: {details.get('error')}.",
     'shared_services_checked': lambda details: '; '.join(
         f"{name}: " + ('not configured' if not item.get('configured') else
@@ -881,6 +891,7 @@ _SERVER_ACTIONS = {
 _SERVER_ACTION_PREFIXES = (('scheduled_database_backup_', 'scheduler'),)
 _REMOTE_ACTION_PREFIXES = ('incoming_server_transfer_', 'incoming_transfer_import_', 'incoming_transfer_request_')
 _PUBLIC_ACTIONS = {'access_request': 'access-request', 'access_change_request': 'access-request', 'login': 'sign-in',
+                   'sign_in_locked': 'sign-in', 'attack_detected': 'page',
                    'logout': 'sign-in', 'password_reset_requested': 'sign-in', 'password_reset': 'sign-in',
                    'download_reporting_file_link': 'page', 'demo_mode_sign_in_refused': 'sign-in'}
 # The module of the events of earlier versions, which did not record the page they came from (by action, or its start).
@@ -909,7 +920,8 @@ _MODULE_ACTIONS = (
                'import_recovered_transfer_package', 'reset_application', 'admin_notices_seen', 'create_report_template',
                'save_report_template', 'delete_report_template', 'rename_report_template', 'duplicate_report_template',
                'import_report_template', 'export_report_template', 'activate_report_template', 'change_report_template_type',
-               'copy_report_template_content', 'report_templates_nr_mode_merged')),
+               'copy_report_template_content', 'report_templates_nr_mode_merged', 'sign_in_unlocked', 'address_banned',
+               'address_unbanned', 'never_banned_addresses_saved', 'access_security_refused')),
     ('config', ('operator_mapping_', 'vendor_mapping_', 'campaign_map', 'main_cities_save', 'save_workspace_calculated_dimensions',
                 'export_workspace_calculated_dimensions', 'import_workspace_calculated_dimensions',
                 'rematerialize_workspace_auto_calculated_fields', 'save_auto_calculated_field', 'delete_auto_calculated_field',

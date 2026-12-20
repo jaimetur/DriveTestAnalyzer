@@ -52,9 +52,10 @@ def _type(samples: list[dict[str, Any]], config: dict[str, Any], group: str) -> 
 
 
 def figures(samples: list[dict[str, Any]], before: list[dict[str, Any]], config: dict[str, Any],
-            states: list[dict[str, Any]], since: str) -> dict[str, Any]:
+            states: list[dict[str, Any]], since: str, security: list[dict[str, Any]] = ()) -> dict[str, Any]:
     """What the day was like. ``samples`` are those of the last 24 hours and ``before`` those of the 24 hours before them;
-    ``states`` the alarms as alarms.overview gives them, and ``since`` the first minute of the day (ISO, UTC)."""
+    ``states`` the alarms as alarms.overview gives them, ``since`` the first minute of the day (ISO, UTC) and ``security`` the
+    addresses banned and usernames locked (access_guard.events)."""
     requests, errors = _requests(samples)
     automatic = _requests([sample for sample in samples if sample.get('automatic')], 'automatic')[0]
     types = [_type(samples, config, group) for group in alarms.GROUPS]
@@ -94,6 +95,8 @@ def figures(samples: list[dict[str, Any]], before: list[dict[str, Any]], config:
         'slowest': sorted((hour for hour in judged if hour['level'] != 'goal'), key=lambda hour: -(hour['p95'] or 0))[:3],
         'hours_within_goal': sum(1 for hour in judged if hour['level'] == 'goal'), 'hours_judged': len(judged),
         'alarms': raised, 'verdict': verdict,
+        'security': [{'at': event['at'][11:16], 'text': event['text'], 'severity': alarms.RULES_BY_KEY[event['alarm']].severity,
+                      'alarm': event['alarm']} for event in security if event['alarm'] in alarms.RULES_BY_KEY],
         'machine': {'cpu_max': max(number('cpu'), default=None), 'cpu_usual': median(number('cpu')) if number('cpu') else None,
                     'memory_max': max(number('memory'), default=None), 'disk': (number('disk') or [None])[-1],
                     'wait_max': max(waits, default=0.0)},
@@ -229,6 +232,16 @@ def page(app_name: str, day: str, found: dict[str, Any], link: str = '') -> str:
         rows.append(f'<tr><td style="padding:2px 16px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">{lines}</table></td></tr>')
     else:
         rows.append(f'<tr><td style="padding:2px 16px;font-size:13px">{_chip("None raised", "goal")}</td></tr>')
+    # The addresses banned and the usernames locked.
+    if found.get('security'):
+        count = {key: sum(1 for item in found['security'] if item['alarm'] == key) for key in ('attacks', 'sign_in_locked')}
+        rows.append(_section('Security', f"{count['attacks']} addresses attacking the server and {count['sign_in_locked']} usernames locked (UTC)."))
+        lines = ''.join(f'<tr><td valign="top" style="padding:4px 8px 4px 0;white-space:nowrap">{_chip(item["at"], item["severity"])}</td>'
+                        f'<td style="padding:4px 0;font-size:13px;overflow-wrap:anywhere">{html.escape(item["text"])}.</td></tr>'
+                        for item in found['security'][:20])
+        more = len(found['security']) - 20
+        rows.append(f'<tr><td style="padding:2px 16px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">{lines}</table>'
+                    + (f'<div style="padding:4px 0;color:#6b7780;font-size:12px">… and {more} more.</div>' if more > 0 else '') + '</td></tr>')
     # The machine.
     machine = found['machine']
     percent = lambda value: '–' if value is None else f'{value:.0f}%'  # noqa: E731

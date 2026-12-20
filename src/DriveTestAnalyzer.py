@@ -81,8 +81,8 @@ from src.modules.core.task_processes import (
 )
 from src.modules.cdr import cdr_store
 from src.modules.ppt_designer import design_slides, ppt_design_cache
-from src.modules.core import cache_stats, control_store, demo_mode as demo_mode_module, idle_work, job_times, leadership, notifications, online_users, process_notices, request_metrics, shared_cache, workspace_cache, workspace_context, workspace_store
-from src.modules.core.auth import AttemptLimiter, SessionUser, password_needs_rehash, verify_password
+from src.modules.core import access_guard, cache_stats, control_store, demo_mode as demo_mode_module, idle_work, job_times, leadership, notifications, online_users, process_notices, request_metrics, shared_cache, workspace_cache, workspace_context, workspace_store
+from src.modules.core.auth import SessionUser, password_needs_rehash, verify_password
 from src.modules.mapping.workspace_countries import country_options
 from src.modules.mapping.operator_roles import (
     drop_excluded_operators, drop_out_of_scope_operators, excluded_operators, normalize_mapping_role, normalize_nr_modes,
@@ -4622,6 +4622,66 @@ async def work_on_the_workspace_of_the_user(request: Request, call_next):
         return await call_next(request)
     finally:
         workspace_context.reset(token)
+
+
+def request_address(request: Request) -> str:
+    """The address a request comes from, as access_guard counts it ('' when it has none)."""
+    return access_guard.address_of(request.client.host if request.client else '')
+
+
+def count_attack(address: str, kind: str, amount: int = 1) -> None:
+    """Count something an attacker does (see access_guard.ATTACKS); over its limit its address is banned, and App Events
+    says so. An error here never reaches the request."""
+    try:
+        happened = access_guard.count(repository, address, kind, amount)
+        if happened:
+            repository.try_add_log('system', happened.pop('kind'), json.dumps(happened, ensure_ascii=False))
+    except Exception:  # noqa: BLE001 - the request is answered all the same
+        logger.exception('An attack from %s could not be counted', address)
+
+
+def banned_response(request: Request, seconds: int) -> Response:
+    wait = access_guard.duration_text(seconds / 60)
+    detail = (f'This address is blocked for {wait} because of too many failed sign-ins or suspicious requests. '
+              'If it is the address of your office, ask an administrator to unblock it.')
+    headers = {'Retry-After': str(seconds), 'Cache-Control': 'no-store'}
+    if request.url.path.startswith('/api/') or 'text/html' not in request.headers.get('accept', ''):
+        return JSONResponse({'detail': detail}, status_code=status.HTTP_403_FORBIDDEN, headers=headers)
+    return HTMLResponse('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+                        f'<title>{html.escape(__app_name__)}</title></head><body style="font:16px/1.5 system-ui,sans-serif;max-width:34rem;margin:15vh auto;padding:0 16px">'
+                        f'<h1 style="font-size:1.4rem">Access blocked</h1><p>{html.escape(detail)}</p></body></html>',
+                        status_code=status.HTTP_403_FORBIDDEN, headers=headers)
+
+
+@app.middleware('http')
+async def refuse_banned_addresses(request: Request, call_next):
+    """A banned address gets nothing (see access_guard), except for the users already signed in from it: it may be that
+    of a whole office. What is asked for without signing in is counted, to ban whoever attacks."""
+    path = request.url.path
+    address = request_address(request)
+    if not address or not STARTUP_READY.is_set() or path in ('/healthz', '/healthz/control'):
+        return await call_next(request)
+    if access_guard.stale():
+        try:
+            await run_in_threadpool(access_guard.refresh, repository)
+        except Exception:  # noqa: BLE001 - the bans known until now go on
+            logger.exception('The banned addresses could not be read')
+    token = request.cookies.get(SESSION_COOKIE) or ''
+    banned = access_guard.banned_seconds(address)
+    if banned and not (token and (SESSIONS.get(token) or await run_in_threadpool(session_user, token))):
+        return banned_response(request, banned)
+    response = await call_next(request)
+    if path.startswith('/static/') or (token and SESSIONS.get(token)):
+        return response
+    if access_guard.is_probe(path, request.url.query):
+        await run_in_threadpool(count_attack, address, 'probe')
+    elif response.status_code == 404 and not access_guard.is_harmless(path):
+        await run_in_threadpool(count_attack, address, 'missing')
+    elif response.status_code == 401 and (request.headers.get('authorization') or path == '/oauth/token'):
+        await run_in_threadpool(count_attack, address, 'key')
+    if f'{request.method} {path}' not in request_metrics.AUTOMATIC_ROUTES and access_guard.flood_step(address):
+        await run_in_threadpool(count_attack, address, 'flood', access_guard.FLOOD_STEP)
+    return response
 
 
 @app.get('/api/startup-status')
@@ -10654,6 +10714,7 @@ def server_alarm_figures() -> dict[str, Any]:
     figures['users'] = online_users.online().get('count')
     # (These figures are made by the process that leads: the stand-in, only while the control one is down.)
     figures['stand_in'] = leadership.is_standby()
+    figures['security'] = access_guard.figures(repository)
     return figures
 
 
@@ -10760,8 +10821,128 @@ def server_alarms_check() -> list[dict[str, Any]]:
                                  switch='notify_server_alarms', background=False, details={'alarms': [event['key'] for event in emailed]}):
             alarms.mark_emailed(repository, [event['key'] for event in emailed if event['event'] in ('raised', 'reminder')])
             alarms.mark_emailed(repository, [event['key'] for event in emailed if event['event'] == 'recovery'], recovered=True)
-    server_alarm_digest(figures.get('policy') or alarms.policy(repository))
+    config = figures.get('policy') or alarms.policy(repository)
+    email_security_events(config)
+    server_alarm_digest(config)
     return events
+
+
+# When the latest email of security events was sent, or tried.
+SECURITY_EMAIL_KEY = 'security_events_emailed_at'
+
+
+def email_security_events(config: dict[str, Any]) -> None:
+    """Email the super-admins the usernames locked and the addresses banned since the latest email: at once the first
+    time, and then together every ``grouping`` minutes while they go on (an attack from many addresses is one email)."""
+    from src.modules.core import alarms
+    access_guard.prune(repository)
+    settings = email_delivery_settings(repository)
+    if not settings['configured'] or not settings.get('notify_server_alarms'):
+        return
+    happened = access_guard.events(repository, hours=24, unsent=True)
+    # (Those of an alarm without emails are never told later.)
+    access_guard.mark_emailed(repository, [event['id'] for event in happened if event['alarm'] in config['muted']])
+    happened = [event for event in happened if event['alarm'] not in config['muted']]
+    now = alarms.now_iso()
+    latest = repository.get_application_state(SECURITY_EMAIL_KEY)
+    if not happened or (latest and alarms.elapsed(now, latest) < config['grouping'] * 60):
+        return
+    super_admins = [str(row['username']) for row in repository.list_users() if str(row['role']) == 'super-admin']
+    recipients = list(repository.user_emails(super_admins).values())
+    if not recipients:
+        return
+    repository.set_application_state(SECURITY_EMAIL_KEY, now)
+    subject, body = security_events_email(happened)
+    if notifications.deliver(repository, kind='server_alarm', recipients=recipients, subject=subject, html_body=body,
+                             switch='notify_server_alarms', background=False, details={'events': [event['text'] for event in happened[:50]]}):
+        access_guard.mark_emailed(repository, [event['id'] for event in happened])
+
+
+def security_events_email(happened: list[dict[str, Any]]) -> tuple[str, str]:
+    """The subject and body of the email of the addresses banned and the usernames locked."""
+    attacks = [event for event in happened if event['alarm'] == 'attacks']
+    locked = [event for event in happened if event['alarm'] == 'sign_in_locked']
+    plural = lambda items, one, many: f'{len(items)} {one if len(items) == 1 else many}'  # noqa: E731
+    subject = 'Server security: ' + ', '.join(part for part in (
+        plural(attacks, 'address attacking', 'addresses attacking') if attacks else '',
+        plural(locked, 'username locked', 'usernames locked') if locked else '') if part)
+
+    def listed(items: list[dict[str, Any]]) -> str:
+        lines = [f"{datetime.fromisoformat(event['at']).astimezone().strftime('%d %b %H:%M')} · {html.escape(event['text'])}." for event in items[:40]]
+        return '<br>'.join(lines + ([f'… and {len(items) - 40} more.'] if len(items) > 40 else []))
+
+    parts = []
+    if attacks:
+        parts.append(notifications.callout('Critical · Addresses attacking the server', listed(attacks), colour='#B42318', background='#FEF3F2'))
+    if locked:
+        parts.append(notifications.callout('Warning · Usernames locked', listed(locked), colour='#B45309', background='#FFF6E5'))
+    parts.append('<p>Super Admin › Sign-in Security unblocks an address or a username, and keeps the addresses never banned.</p>')
+    base = server_alarm_base_url()
+    if base:
+        parts.append(notifications.button('Open Super Admin › Sign-in Security', f'{base}/super-admin#access-security'))
+    return subject, notifications.email_page(__app_name__, subject, [f'<div style="max-width:640px">{"".join(parts)}</div>'])
+
+
+def access_security_context(request: Request) -> dict[str, Any]:
+    """Super Admin › Sign-in Security: the addresses banned and the usernames locked now, and the latest events."""
+    try:
+        return {'bans': access_guard.bans(repository), 'locks': access_guard.locks(repository),
+                'events': access_guard.events(repository, hours=24 * 30, limit=100),
+                'never_ban': access_guard.never_banned(repository), 'own_address': request_address(request),
+                'attacks': [{'what': what, 'limit': limit, 'minutes': window // 60} for limit, window, what in access_guard.ATTACKS.values()],
+                'notice': request.query_params.get('security_notice') or '', 'failed': request.query_params.get('security_error') or ''}
+    except Exception as exc:  # noqa: BLE001 - the panel says so
+        return {'error': str(exc), 'bans': [], 'locks': [], 'events': [], 'never_ban': [], 'attacks': []}
+
+
+def _security_saved(notice: str = '', error: str = '') -> RedirectResponse:
+    return RedirectResponse('/super-admin?' + urlencode({'security_error': error} if error else {'security_notice': notice}) + '#access-security',
+                            status_code=status.HTTP_303_SEE_OTHER)
+
+
+@app.post('/super-admin/access-security')
+def save_access_security(
+    request: Request, action: str = Form(...), address: str = Form(''), username: str = Form(''), hours: str = Form('24'),
+    reason: str = Form(''), never_ban: str = Form(''), user: SessionUser = Depends(super_admin_user),
+) -> Response:
+    """Ban or unban an address, unlock a username, or keep the addresses never banned."""
+    try:
+        if action == 'unlock':
+            access_guard.unlock(repository, username)
+            repository.try_add_log(user.username, 'sign_in_unlocked', json.dumps({'username': username}))
+            return _security_saved(f'{username} can sign in again.')
+        if action == 'never_ban':
+            before = access_guard.never_banned(repository)
+            kept = access_guard.save_never_banned(repository, never_ban)
+            repository.try_add_log(user.username, 'never_banned_addresses_saved', json.dumps({
+                'added': [item for item in kept if item not in before], 'removed': [item for item in before if item not in kept]}))
+            return _security_saved('Addresses never banned saved.')
+        network = access_guard.parse_network(address)
+        if action == 'unban':
+            access_guard.unban(repository, network)
+            repository.try_add_log(user.username, 'address_unbanned', json.dumps({'address': network}))
+            return _security_saved(f'{network} is no longer banned.')
+        if action != 'ban':
+            raise ValueError('Unknown action.')
+        if not hours.isdigit() or not 1 <= int(hours) <= 24 * 365:
+            raise ValueError('The hours of a ban go from 1 to 8760.')
+        if '/' not in network:
+            network = access_guard.address_of(network)
+        elif ipaddress.ip_network(network).prefixlen < (16 if ':' not in network else 32):
+            raise ValueError('That network is too large to ban.')
+        if not access_guard.is_public(network):
+            raise ValueError(f'{network} is an address of a private network: it may be that of every user.')
+        if access_guard.is_never_banned(repository, network):
+            raise ValueError(f'{network} is among the addresses never banned.')
+        own = request_address(request)
+        if own and access_guard.is_within(own, [network]):
+            raise ValueError(f'{network} is your own address.')
+        access_guard.ban(repository, network, reason.strip()[:200] or 'Banned by hand', hours=int(hours), by=user.username)
+        repository.try_add_log(user.username, 'address_banned', json.dumps({'address': network, 'hours': int(hours), 'reason': reason.strip()[:200]}))
+        return _security_saved(f'{network} is banned for {access_guard.duration_text(60 * int(hours))}.')
+    except ValueError as exc:
+        repository.try_add_log(user.username, 'access_security_refused', json.dumps({'action': action, 'error': str(exc)}))
+        return _security_saved(error=str(exc))
 
 
 def server_alarm_digest(config, *, moment=None):
@@ -10786,7 +10967,8 @@ def server_alarm_digest(config, *, moment=None):
     before = [sample for sample in kept if sample['minute'] < since.isoformat()[:16]]
     subject = 'Server performance · ' + day
     base = server_alarm_base_url()
-    found = alarm_digest.figures(samples, before, {**alarms.DEFAULTS, **config}, alarms.overview(repository), alarms.now_iso(since))
+    found = alarm_digest.figures(samples, before, {**alarms.DEFAULTS, **config}, alarms.overview(repository), alarms.now_iso(since),
+                                 access_guard.events(repository, hours=24))
     body = alarm_digest.page(__app_name__, day, found, f'{base}/super-admin#server-alarms' if base else '')
     if notifications.deliver(repository, kind='server_alarm', recipients=recipients, subject=subject, html_body=body,
                              details={'summary': {key: found[key] for key in ('requests', 'errors', 'automatic', 'users', 'verdict')}},
@@ -16644,6 +16826,7 @@ def render_admin_template(
     from src.modules.integration.store import TABLE_TITLES as INTEGRATION_TABLE_TITLES
     from src.modules.integration.tool_access import TABLE_TITLES as TOOL_ACCESS_TABLE_TITLES
     from src.modules.core.alarms import TABLE_TITLES as ALARM_TABLE_TITLES
+    from src.modules.core.access_guard import TABLE_TITLES as ACCESS_GUARD_TABLE_TITLES
     from src.modules.nodes.registry import TABLE_TITLES as NODE_TABLE_TITLES
     from src.modules.feedback.user_feedback import TABLE_TITLES as FEEDBACK_TABLE_TITLES
     from src.modules.core.workspace_context import TABLE_TITLES as OPEN_WORKSPACE_TABLE_TITLES
@@ -16709,6 +16892,7 @@ def render_admin_template(
         **INTEGRATION_TABLE_TITLES,
         **TOOL_ACCESS_TABLE_TITLES,
         **ALARM_TABLE_TITLES,
+        **ACCESS_GUARD_TABLE_TITLES,
         **OPEN_WORKSPACE_TABLE_TITLES,
     }
     global_database_tables = (set(repository.list_global_database_tables()) - {'report_templates'}) if current_workspace() else set()
@@ -16805,6 +16989,7 @@ def render_admin_template(
             'admin_page': admin_page,
             **(admin_services_context(request) if admin_page == 'admin' and not workspace_config_page and user.role in {'admin', 'super-admin'} else {}),
             **({'integration': integration_admin_context(request)} if admin_page == 'super-admin' and not workspace_config_page and user.role == 'super-admin' else {}),
+            **({'access_security': access_security_context(request)} if admin_page == 'super-admin' and not workspace_config_page and user.role == 'super-admin' else {}),
             **({'server_alarms': server_alarms_context()} if admin_page == 'super-admin' and not workspace_config_page and user.role == 'super-admin' else {}),
             'embedded_template_editor': embedded_template_editor,
             # (The figures of the presentations of the Help, in Super Admin.)
@@ -17946,12 +18131,13 @@ def login(
         raise HTTPException(status_code=403, detail='The users of this server sign in through its portal.')
     submitted_username = username.strip().casefold()
     next_url = safe_next_url(next_url)
+    address = request_address(request)
 
     def refused(message: str, reason: str, status_code: int) -> Response:
         # A failed sign-in belongs to no account: system records it, with the login typed in its details.
         repository.try_add_log('system', 'login', json.dumps({
             'success': False, 'result': 'failed', 'reason': reason,
-            'username': submitted_username or '(blank)', 'workspace_id': workspace_id or '',
+            'username': submitted_username or '(blank)', 'workspace_id': workspace_id or '', 'address': address,
         }))
         return render_template(
             request,
@@ -17964,15 +18150,18 @@ def login(
             status_code=status_code,
         )
 
-    # After several wrong passwords in a row for a username, its next tries wait (see SIGN_IN_ATTEMPTS).
-    waiting = SIGN_IN_ATTEMPTS.wait_seconds(submitted_username)
+    # Wrong passwords in a row lock a username for a while (see access_guard).
+    waiting = sign_in_locked(request, submitted_username)
     if waiting:
-        return refused(sign_in_wait_message(waiting), 'too_many_attempts', 429)
+        return refused(sign_in_wait_message(waiting), 'sign_in_locked', 429)
     record = repository.get_user(username)
     if not record or not record.active or not verify_password(password, record.password_hash):
-        SIGN_IN_ATTEMPTS.failed(submitted_username)
-        return refused('Invalid credentials', 'invalid_credentials', 401)
-    SIGN_IN_ATTEMPTS.succeeded(submitted_username)
+        message, locked = wrong_password(request, submitted_username, exists=bool(record))
+        return refused(f'Invalid credentials. {message}'.strip(), 'invalid_credentials', 429 if locked else 401)
+    # (Of many passwords tried at the same moment, the right one does not get in once the others locked it.)
+    waiting = right_password(request, submitted_username)
+    if waiting:
+        return refused(sign_in_wait_message(waiting), 'sign_in_locked', 429)
     # During a demo only its users sign in (before opening a workspace, which would change it for the demo too).
     if not demo_mode.is_allowed(record.username, record.role):
         demo_mode_event(record.username, 'demo_mode_sign_in_refused', {'started_by': (demo_mode.state() or {}).get('started_by', '')})
@@ -18032,14 +18221,40 @@ def login(
     return response
 
 
-# The wrong passwords in a row of each username: after five, its next tries wait 30 seconds, twice as long after each
-# further one, up to five minutes; a right password, or half an hour without tries, starts over. It limits how fast
-# passwords can be guessed at the sign-in and at the access request (which checks the password of an existing account).
-SIGN_IN_ATTEMPTS = AttemptLimiter()
+# Wrong passwords at the sign-in and at the access request (which checks the password of an existing account): they lock
+# the username for a while and count against the address they come from (see access_guard).
+def sign_in_locked(request: Request, username: str) -> int:
+    """The seconds the sign-in of a username is still locked: trying it meanwhile counts against the address."""
+    waiting = access_guard.locked_seconds(repository, username)
+    if waiting:
+        count_attack(request_address(request), 'sign_in')
+    return waiting
+
+
+def wrong_password(request: Request, username: str, *, exists: bool) -> tuple[str, bool]:
+    """Count a wrong password: what the user is told about the lock, and whether the username is locked now."""
+    address = request_address(request)
+    found = access_guard.wrong_password(repository, username, address, exists=exists)
+    if found['new']:
+        repository.try_add_log('system', 'sign_in_locked', json.dumps({
+            'username': username or '(blank)', 'minutes': found['minutes'], 'address': address, 'user_exists': exists}))
+    count_attack(address, 'sign_in')
+    if found['minutes']:
+        return sign_in_wait_message(found['minutes'] * 60), True
+    lasts = access_guard.duration_text(found['next_minutes'])
+    return (f'One more wrong password locks this username for {lasts}.' if found['left'] == 1 else ''), False
+
+
+def right_password(request: Request, username: str) -> int:
+    """Forget the wrong passwords of a username, whose address is one users sign in from: 0, or the seconds it is locked."""
+    waiting = access_guard.right_password(repository, username)
+    if not waiting:
+        access_guard.signed_in_from(repository, request_address(request))
+    return waiting
 
 
 def sign_in_wait_message(seconds: int) -> str:
-    wait = f'{math.ceil(seconds / 60)} minutes' if seconds > 90 else f'{seconds} seconds'
+    wait = access_guard.duration_text(math.ceil(seconds / 60)) if seconds > 90 else f'{seconds} seconds'
     return f'Too many wrong passwords for this username. Try again in {wait}.'
 
 
@@ -18171,13 +18386,13 @@ def create_access_request(request: Request, payload: AccessRequestPayload) -> JS
     if record:
         if record.role not in ACCESS_REQUEST_ROLES:
             raise HTTPException(status_code=403, detail=f'{record.username} is an administrator account: change its access in Admin.')
-        waiting = SIGN_IN_ATTEMPTS.wait_seconds(record.username)
+        waiting = sign_in_locked(request, record.username)
         if waiting:
             raise HTTPException(status_code=429, detail=sign_in_wait_message(waiting))
         if not verify_password(payload.password, record.password_hash):
-            SIGN_IN_ATTEMPTS.failed(record.username)
-            raise HTTPException(status_code=403, detail=f'The password is not the current password of {record.username}.')
-        SIGN_IN_ATTEMPTS.succeeded(record.username)
+            message, _locked = wrong_password(request, record.username, exists=True)
+            raise HTTPException(status_code=403, detail=f'The password is not the current password of {record.username}. {message}'.strip())
+        right_password(request, record.username)
         # The request keeps the address of the user unless it gives another one: it must be of Ericsson too.
         if not email and record.email and not is_access_request_address(record.email):
             raise HTTPException(status_code=400, detail=f'{ACCESS_REQUEST_EMAIL_MESSAGE[:-1]}: {record.username} has another one.')
@@ -18334,13 +18549,13 @@ def create_tools_access_request(request: Request, payload: AccessRequestPayload,
 
     record = repository.get_user(signum)
     if record:
-        waiting = SIGN_IN_ATTEMPTS.wait_seconds(record.username)
+        waiting = sign_in_locked(request, record.username)
         if waiting:
             raise HTTPException(status_code=429, detail=sign_in_wait_message(waiting))
         if not verify_password(payload.password, record.password_hash):
-            SIGN_IN_ATTEMPTS.failed(record.username)
-            raise HTTPException(status_code=403, detail=f'The password is not the current password of {record.username}.')
-        SIGN_IN_ATTEMPTS.succeeded(record.username)
+            message, _locked = wrong_password(request, record.username, exists=True)
+            raise HTTPException(status_code=403, detail=f'The password is not the current password of {record.username}. {message}'.strip())
+        right_password(request, record.username)
         username = record.username
     else:
         if payload.password != payload.password_confirmation:
@@ -18484,6 +18699,7 @@ def confirm_password_reset(request: Request, payload: PasswordResetConfirmPayloa
     if payload.password != payload.password_confirmation:
         raise HTTPException(status_code=400, detail='The passwords do not match.')
     repository.update_password(record.username, payload.password)
+    access_guard.unlock(repository, record.username)
     end_user_sessions(record.username)
     repository.try_add_log(record.username, 'password_reset', json.dumps({'active': record.active}))
     return JSONResponse({'username': record.username, 'active': record.active})
@@ -22578,6 +22794,7 @@ def listen_to_other_processes() -> None:
     process_notices.on(shared_tasks.STOP_REQUESTED, _heard_stop_request)
     process_notices.on(RUNTIME_CONFIGURATION_CHANGED, _heard_runtime_configuration)
     process_notices.on(SESSIONS_ENDED, _heard_sessions_ended)
+    process_notices.on(access_guard.BANS_CHANGED, access_guard.forget_bans)
     process_notices.on(DATA_REPLACED, _heard_data_replaced)
     for kind in (CDR_FRAMES_CHANGED, process_notices.RECONNECTED):
         process_notices.on(kind, _heard_cdr_frames_change)
@@ -30962,6 +31179,7 @@ def reset_application(username: str) -> None:
         workspace_context.forget_schemas()
         from src.modules.core import alarms as alarms_module
         alarms_module.forget_schemas()
+        access_guard.forget_schemas()
         # The databases that live in PostgreSQL go too (their markers go with the folders below).
         dropped_schemas = _reset_postgresql_state()
         for root in roots:
@@ -35091,6 +35309,7 @@ def reset_user_password(
     }
     reset_password = default_passwords.get(str(target_user['username']).casefold(), 'Ericsson123')
     repository.update_password(str(target_user['username']), reset_password)
+    access_guard.unlock(repository, str(target_user['username']))
     # A super-admin resetting their own password stays signed in on this browser.
     end_user_sessions(str(target_user['username']), keep_token=request.cookies.get(SESSION_COOKIE))
     repository.add_log(user.username, 'reset_user_password', json.dumps({'user_id': target_user_id, 'username': target_user['username']}))

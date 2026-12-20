@@ -490,6 +490,7 @@ MODULE_SECTIONS: dict[str, list[tuple[Any, ...] | None]] = {
                     ('Presentations', 'Presentations', 'presentation'), ('AI Comment Writers', 'AI Comment Writers', 'sparkle'),
                     ('Workspace / Customer Servers', 'Workspace / Customer Servers', 'users'), ('Integration API', 'Integration API', 'link'),
                     ('Database Management', 'Database Management', 'database'), ('Alarms', 'Alarms', 'bell'),
+                    ('Sign-in Security', 'Sign-in Security', 'key'),
                     ('User Feedback', 'User Feedback', 'chart')],
 }
 
