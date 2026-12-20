@@ -7471,6 +7471,11 @@ body:has(dialog.feedback-dialog[open]) { overflow: hidden; }
 .feedback-chips { display: flex; flex-wrap: wrap; gap: .3rem; margin: .45rem 0; } .feedback-chips span { padding: .12rem .5rem; border-radius: 99px; background: #f1f3f4; font-size: .75rem; } .feedback-chips b { color: var(--score); }
 .feedback-answer p { margin: .3rem 0; font-size: .9rem; overflow-wrap: anywhere; white-space: pre-line; }
 .feedback-answer footer { display: flex; flex-wrap: wrap; gap: 1rem; margin-top: .35rem; } .feedback-answer footer :is(button, a) { min-height: 0; padding: 0; border: 0; background: none; box-shadow: none; color: #0b7a75; font-size: .84rem; font-weight: 700; }
+/* (A reply of a super-admin, in the panel and in the dialog of the user, with what the user wrote.) */
+.feedback-reply { margin: .6rem 0; } .feedback-answer .feedback-reply { padding: .5rem .75rem; border-left: 4px solid #0b7a75; border-radius: 8px; background: #eef7f6; }
+.feedback-reply small { color: var(--muted); font-size: .78rem; } .feedback-reply p { margin: .25rem 0; font-size: .92rem; line-height: 1.45; overflow-wrap: anywhere; white-space: pre-line; }
+.feedback-reply blockquote { margin: .6rem 0 0; padding: .5rem .75rem; border-left: 4px solid #cfd8de; border-radius: 8px; background: #f5f7f8; } .feedback-reply blockquote p { font-size: .85rem; }
+.feedback-dialog .feedback-choice[hidden] { display: none; }
 [data-feedback-answers] { max-height: 44rem; overflow: auto; overscroll-behavior: auto; }
 [data-feedback-panel] [data-feedback-pill] { width: auto; max-width: max-content; }
 .feedback-requests { display: grid; gap: .3rem; margin: 0; padding: 0; list-style: none; font-size: .86rem; }

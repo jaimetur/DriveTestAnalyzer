@@ -7,6 +7,9 @@ discarded: only this one, which starts both counts again, or every one, so the u
 asks it again, ``ask_again``). A new account starts from zero
 when it is activated for the first time, and no request reaches it until it has signed in; one activated again keeps its counts.
 
+A super-admin can reply to an answer (``reply``): the user gets it by email and in a dialog the next time it opens a page,
+until it closes it (``unread_replies``, ``read_replies``).
+
 Each answer keeps the user, the date, the version of the tool, the workspace open and whether it was asked automatically
 or by a super-admin. It is an opinion about this server: it goes with the backups of the database of the application and
 deliberately not with exports or transfers to another server."""
@@ -79,9 +82,21 @@ CREATE TABLE IF NOT EXISTS user_feedback_discards (
     request_id INTEGER NOT NULL DEFAULT 0,
     never_again INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS user_feedback_replies (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    feedback_id INTEGER NOT NULL,
+    username TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    emailed INTEGER NOT NULL DEFAULT 0,
+    read_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_user_feedback_replies_user ON user_feedback_replies(username);
 """
 TABLE_TITLES = {'user_feedback': 'User Feedback', 'user_feedback_turns': 'User Feedback Turns',
-                'user_feedback_requests': 'User Feedback Requests', 'user_feedback_discards': 'User Feedback Discards'}
+                'user_feedback_requests': 'User Feedback Requests', 'user_feedback_discards': 'User Feedback Discards',
+                'user_feedback_replies': 'User Feedback Replies'}
 
 
 def _now(moment: datetime | None = None) -> str:
@@ -136,6 +151,8 @@ def start_from_zero(repository: Any, username: str, moment: datetime | None = No
                      "used_from = '', total_sign_ins = 0 "
                      'WHERE username = ?', (_now(moment), username.casefold()))
         conn.execute('UPDATE user_feedback_discards SET never_again = 0 WHERE username = ?', (username.casefold(),))
+        # (What was replied to the other one is not for this one.)
+        conn.execute("UPDATE user_feedback_replies SET username = '' WHERE username = ?", (username.casefold(),))
 
 
 def activated(repository: Any, username: str, moment: datetime | None = None) -> None:
@@ -352,6 +369,65 @@ def handle(repository: Any, feedback_id: int, by: str, handled: bool = True, tic
     return get(repository, feedback_id) or {}
 
 
+def reply(repository: Any, feedback_id: int, by: str, body: str, moment: datetime | None = None) -> dict[str, Any]:
+    """Keep the reply of a super-admin to a feedback, for its user to read."""
+    found = get(repository, feedback_id)
+    if found is None:
+        raise LookupError('The feedback no longer exists.')
+    body = _text(body)
+    if not body:
+        raise ValueError('Write the reply.')
+    with repository.global_connection() as conn:
+        reply_id = int(conn.execute(
+            'INSERT INTO user_feedback_replies (feedback_id, username, body, created_by, created_at) VALUES (?, ?, ?, ?, ?) RETURNING id',
+            (int(feedback_id), str(found['username']).casefold(), body, by, _now(moment))).fetchone()[0])
+    return {'id': reply_id, 'body': body, 'feedback': found}
+
+
+def reply_emailed(repository: Any, reply_id: int) -> None:
+    with repository.global_connection() as conn:
+        conn.execute('UPDATE user_feedback_replies SET emailed = 1 WHERE id = ?', (int(reply_id),))
+
+
+def replies(repository: Any) -> dict[int, list[dict[str, Any]]]:
+    """The replies to each feedback, by its id, the first one first."""
+    with repository.global_connection() as conn:
+        _ensure(conn)
+        rows = conn.execute('SELECT * FROM user_feedback_replies ORDER BY id').fetchall()
+    found: dict[int, list[dict[str, Any]]] = {}
+    for row in rows:
+        found.setdefault(int(row['feedback_id']), []).append({key: row[key] for key in ('id', 'body', 'created_by', 'created_at', 'emailed', 'read_at')})
+    return found
+
+
+def unread_replies(repository: Any, username: str) -> list[dict[str, Any]]:
+    """The replies a user has not read yet, the first one first, each with what it wrote (``said``) and when."""
+    with repository.global_connection() as conn:
+        _ensure(conn)
+        rows = conn.execute("SELECT * FROM user_feedback_replies WHERE username = ? AND read_at = '' ORDER BY id", (username.casefold(),)).fetchall()
+    result = []
+    for row in rows:
+        about = get(repository, row['feedback_id']) or {}
+        result.append({'id': int(row['id']), 'body': row['body'], 'created_by': row['created_by'], 'created_at': row['created_at'],
+                       'emailed': bool(row['emailed']), 'said': said(about), 'said_at': about.get('created_at', '')})
+    return result
+
+
+def said(found: dict[str, Any]) -> list[tuple[str, str]]:
+    """What a user wrote in its feedback: the title of each area ('' for the comment) and its text."""
+    texts = [(AREAS[area][0] if area in AREAS else area, text) for area, text in (found.get('reasons') or {}).items()]
+    return texts + ([('', found['comment'])] if found.get('comment') else [])
+
+
+def read_replies(repository: Any, username: str, reply_ids: Iterable[int], moment: datetime | None = None) -> list[int]:
+    """The user closed the dialog of some of its replies: they are not shown again. Those that were unread."""
+    ids = sorted({item['id'] for item in unread_replies(repository, username)}.intersection(map(int, reply_ids)))
+    with repository.global_connection() as conn:
+        for reply_id in ids:
+            conn.execute('UPDATE user_feedback_replies SET read_at = ? WHERE id = ?', (_now(moment), reply_id))
+    return ids
+
+
 def waiting(repository: Any) -> dict[str, dict[str, Any]]:
     """The users asked by a super-admin who have not answered yet, by lower-case username."""
     with repository.global_connection() as conn:
@@ -379,5 +455,7 @@ def rename_user(repository: Any, old: str, new: str) -> None:
         _ensure(conn)
         conn.execute('UPDATE user_feedback SET username = ? WHERE username = ? COLLATE NOCASE', (new, old))
         conn.execute('UPDATE user_feedback_discards SET username = ? WHERE username = ?', (new.casefold(), old.casefold()))
+        conn.execute('UPDATE user_feedback_replies SET username = ? WHERE username = ?', (new.casefold(), old.casefold()))
+        conn.execute('UPDATE user_feedback_replies SET created_by = ? WHERE created_by = ? COLLATE NOCASE', (new, old))
         conn.execute('DELETE FROM user_feedback_turns WHERE username = ?', (new.casefold(),))
         conn.execute('UPDATE user_feedback_turns SET username = ? WHERE username = ?', (new.casefold(), old.casefold()))

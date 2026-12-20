@@ -83,7 +83,7 @@ def test_a_super_admin_asks_everybody_and_acts_on_the_answer(client):
     # A new account is not asked until it has used the tool.
     assert [item['username'] for item in asked.json()['users']] == ['super']
     login(client, 'EUSER01', 'secret123')
-    assert client.get('/api/feedback/due').json() == {'due': ''}
+    assert client.get('/api/feedback/due').json() == {'due': '', 'replies': []}
     login(client, 'ETOOLS1', 'secret123')
     login(client, 'super', 'super123')
     asked = client.post('/api/super-admin/feedback/requests', json={'audience': 'all'})
@@ -99,7 +99,7 @@ def test_a_super_admin_asks_everybody_and_acts_on_the_answer(client):
     assert due['later_hours'] == [1, 4, 12, 24] and client.post('/api/feedback/later', json={'hours': 5}).status_code == 400
     assert client.post('/api/feedback', json={}).status_code == 400
     assert client.post('/api/feedback', json={'scores': {'response_times': 2}, 'reasons': {'response_times': 'Slow filters'}}).status_code == 200
-    assert client.get('/api/feedback/due').json() == {'due': ''}
+    assert client.get('/api/feedback/due').json() == {'due': '', 'replies': []}
 
     login(client, 'super', 'super123')
     found = client.get('/api/super-admin/feedback').json()
@@ -227,3 +227,52 @@ def test_who_discards_all_is_left_out_of_the_requests_until_a_super_admin_asks_i
     again = client.post('/api/super-admin/feedback/ask-again', json={'username': 'euser01'})
     assert again.status_code == 200 and again.json()['never_asked'] == [] and len(again.json()['users']) == 2
     assert client.post('/api/super-admin/feedback/ask-again', json={'username': 'euser01'}).status_code == 404
+
+
+def test_a_super_admin_replies_by_email_and_in_a_dialog_shown_until_it_is_closed(client, monkeypatch):
+    repository = core.repository
+    for name in ('EUSER01', 'EUSER02'):
+        repository.create_user(name, 'secret123', 'user-viewer', first_name='User', last_name=name[-1])
+    repository.set_user_email('EUSER01', 'user.a@example.com')
+    kept = feedback.send(repository, 'EUSER01', scores={'features': 2}, reasons={'features': 'More <root causes>'}, comment='', app_version='0.12.11')
+    emails = []
+    monkeypatch.setattr('src.modules.feedback.routes.notifications.deliver', lambda _repository, **email: emails.append(email) or True)
+    path = f"/api/super-admin/feedback/{kept['id']}/reply"
+    login(client, 'EUSER02', 'secret123')
+    assert client.post(path, json={'body': 'Hello'}).status_code == 403
+    login(client, 'super', 'super123')
+    assert client.post(path, json={'body': '  '}).status_code == 400
+    assert client.post('/api/super-admin/feedback/999/reply', json={'body': 'Hello'}).status_code == 404
+    sent = client.post(path, json={'body': 'An admin can\nadd <them>.', 'handled': True}).json()
+    reply = sent['answers'][0]['replies'][0]
+    assert sent['emailed'] and reply['emailed'] and not reply['read_at'] and sent['answers'][0]['handled_at']
+    assert emails[0]['recipients'] == ['user.a@example.com']
+    assert 'can<br>add &lt;them&gt;.' in emails[0]['html_body'] and 'More &lt;root causes&gt;' in emails[0]['html_body']
+
+    login(client, 'EUSER02', 'secret123')
+    assert client.get('/api/feedback/due').json()['replies'] == []
+    # Nobody marks the replies of another user as read.
+    assert client.post('/api/feedback/replies/read', json={'replies': [reply['id']]}).status_code == 200
+    login(client, 'EUSER01', 'secret123')
+    shown = client.get('/api/feedback/due').json()['replies']
+    assert [(item['body'], item['said']) for item in shown] == [('An admin can\nadd <them>.', [['Features', 'More <root causes>']])]
+    client.post('/api/feedback/replies/read', json={'replies': [reply['id']]})
+    assert client.get('/api/feedback/due').json()['replies'] == []
+    login(client, 'super', 'super123')
+    assert client.get('/api/super-admin/feedback').json()['answers'][0]['replies'][0]['read_at']
+
+
+def test_a_reply_without_an_address_is_only_shown_and_never_to_another_account_with_the_name(client):
+    repository = core.repository
+    user_id = repository.create_user('EUSER01', 'secret123', 'user-viewer')
+    kept = send('EUSER01')
+    login(client, 'super', 'super123')
+    sent = client.post(f"/api/super-admin/feedback/{kept['id']}/reply", json={'body': 'Hello'}).json()
+    assert (sent['emailed'], sent['answers'][0]['handled_at']) == (False, '')
+    feedback.rename_user(repository, 'EUSER01', 'EUSER09')
+    assert len(feedback.unread_replies(repository, 'euser09')) == 1
+    feedback.rename_user(repository, 'EUSER09', 'EUSER01')
+    repository.delete_user(user_id)
+    assert client.post(f"/api/super-admin/feedback/{kept['id']}/reply", json={'body': 'Hello'}).status_code == 409
+    repository.create_user('EUSER01', 'secret123', 'user-viewer')
+    assert feedback.unread_replies(repository, 'EUSER01') == []

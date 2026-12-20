@@ -1,4 +1,4 @@
-// The question about the tool every user is asked from time to time, or when a super-admin asks for it (src/modules/feedback).
+// The replies of a super-admin to the feedback of the user, and the question about the tool every user is asked from time to time, or when a super-admin asks for it (src/modules/feedback).
 // It waits for a quiet moment of a page just opened: never over another dialog nor while something is being typed.
 (() => {
   const CHECKED = 'drivetest-analyzer:feedback-checked';
@@ -165,17 +165,63 @@
     call('/shown', {}).catch(() => {});
   };
 
+  // What a super-admin replied, shown until the user closes it.
+  const openReplies = (replies) => {
+    const dialog = el('dialog', 'feedback-dialog');
+    dialog.setAttribute('aria-labelledby', 'feedback-reply-title');
+    const form = el('div', 'feedback-form');
+    const head = el('header', 'feedback-head');
+    const title = el('h2', '', 'Reply to your feedback');
+    title.id = 'feedback-reply-title';
+    head.append(title, el('p', '', 'Thank you for telling us what to improve.'));
+    const body = el('div', 'feedback-body');
+    const date = (value) => new Date(value).toLocaleDateString('en-GB', {day: 'numeric', month: 'short', year: 'numeric'});
+    replies.forEach((reply) => {
+      const box = el('article', 'feedback-reply');
+      box.append(el('small', '', `${reply.from} · ${date(reply.created_at)}`), el('p', '', reply.body));
+      if (reply.said.length) {
+        const said = el('blockquote');
+        said.append(el('small', '', `What you wrote on ${date(reply.said_at)}`));
+        reply.said.forEach(([area, text]) => {
+          const line = el('p');
+          if (area) line.append(el('strong', '', `${area}: `));
+          line.append(text);
+          said.append(line);
+        });
+        box.append(said);
+      }
+      body.append(box);
+    });
+    if (replies.some((reply) => reply.emailed)) body.append(el('p', 'feedback-note', 'You also have it in your email, where you can answer it.'));
+    const actions = el('div', 'feedback-actions');
+    const done = el('button', 'feedback-send', 'Got it');
+    done.type = 'button';
+    done.addEventListener('click', () => dialog.close());
+    actions.append(el('span'), done);
+    body.append(actions);
+    form.append(head, body);
+    dialog.append(form);
+    dialog.addEventListener('close', () => {
+      call('/replies/read', {replies: replies.map((reply) => reply.id)}).catch(() => {});
+      dialog.remove();
+    });
+    document.body.append(dialog);
+    dialog.showModal();
+    done.focus();
+  };
+
   const check = async () => {
     let asked;
     try {
       if (Date.now() - Number(window.sessionStorage.getItem(CHECKED) || 0) < CHECK_EVERY) return;
       asked = await call('/due');
-      if (!asked.due) window.sessionStorage.setItem(CHECKED, String(Date.now()));
+      if (!asked.due && !asked.replies.length) window.sessionStorage.setItem(CHECKED, String(Date.now()));
     } catch (_error) {
       return;
     }
-    if (!asked.due) return;
-    const wait = () => (busy() ? window.setTimeout(wait, 5000) : open(asked));
+    if (!asked.due && !asked.replies.length) return;
+    // (The replies first: the question comes with the next page.)
+    const wait = () => (busy() ? window.setTimeout(wait, 5000) : asked.replies.length ? openReplies(asked.replies) : open(asked));
     wait();
   };
   window.setTimeout(check, 4000);

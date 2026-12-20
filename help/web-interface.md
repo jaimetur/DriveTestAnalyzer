@@ -176,6 +176,7 @@ From time to time, or when a super-admin asks for it, a short dialog asks how DT
 - **Anything else?** is a free comment, optional.
 - **Send feedback** sends it with your name, the date and the version, so the team can come back to you. **Remind me later** asks again after 1, 4, 12 or 24 hours, as you choose, the next time you open a page (Escape: after 24 hours).
 - **Discard feedback**, the small link under them, asks whether to discard only this one (you are asked again when it is time for the next one) or all (you are never asked again, unless a super-admin turns it on for you).
+- **Reply to your feedback:** when a super-admin replies, a dialog shows the reply with what you wrote the next time you open a page, until you close it. It also comes by email, where you can answer it.
 
 Super-admins see the answers in [User Feedback](super-admin.md#user-feedback).
 

@@ -148,7 +148,17 @@
         row.append(line);
       });
       if (item.comment) row.append(el('p', '', item.comment));
+      item.replies.forEach((reply) => {
+        const box = el('div', 'feedback-reply');
+        box.append(el('small', '', [reply.created_by, date(reply.created_at), reply.emailed ? 'Emailed' : 'Not emailed',
+          reply.read_at ? `Read ${date(reply.read_at)}` : 'Not read yet'].join(' · ')), el('p', '', reply.body));
+        row.append(box);
+      });
       const foot = el('footer');
+      const answer = el('button', '', item.replies.length ? 'Reply Again' : 'Reply');
+      answer.type = 'button';
+      answer.addEventListener('click', () => openReply(item, titles));
+      foot.append(answer);
       if (item.ticket_id) {
         const link = el('a', '', `Ticket #${item.ticket_id}`);
         link.href = `/tickets/${item.ticket_id}`;
@@ -170,6 +180,76 @@
     find('requests-card').hidden = !state.requests.length;
     find('requests').replaceChildren(...state.requests.map((item) => el('li', '',
       `${date(item.created_at)} · ${item.audience} · ${item.answered} of ${item.asked} answered${item.discarded ? `, ${item.discarded} discarded` : ''} · by ${item.created_by}`)));
+  };
+
+  // The reply to a user, with what it wrote in view.
+  const openReply = (item, titles) => {
+    const dialog = el('dialog', 'feedback-dialog feedback-request');
+    dialog.setAttribute('aria-label', `Reply to ${item.name}`);
+    const form = el('form', 'feedback-form');
+    const head = el('header', 'feedback-head');
+    head.append(el('h2', '', `Reply to ${item.name}`), el('p', '', 'By email, and in a dialog the next time they open a page.'));
+    const body = el('div', 'feedback-body');
+    const said = [...Object.entries(item.reasons).map(([area, text]) => [titles[area] || area, text]), ...(item.comment ? [['', item.comment]] : [])];
+    if (said.length) {
+      const quote = el('blockquote');
+      said.forEach(([area, text]) => {
+        const line = el('p');
+        if (area) line.append(el('strong', '', `${area}: `));
+        line.append(text);
+        quote.append(line);
+      });
+      const box = el('div', 'feedback-reply');
+      box.append(quote);
+      body.append(box);
+    }
+    const text = el('textarea', 'feedback-comment');
+    text.setAttribute('data-no-persist', '');
+    text.setAttribute('aria-label', 'Reply');
+    text.rows = 7;
+    text.maxLength = 2000;
+    text.placeholder = 'Write the reply';
+    const line = el('label', 'feedback-choice');
+    const handled = el('input');
+    handled.type = 'checkbox';
+    handled.setAttribute('data-no-persist', '');
+    handled.defaultChecked = true;
+    line.append(handled, 'Mark as handled');
+    line.hidden = Boolean(item.handled_at);
+    const problem = el('p', 'alert');
+    problem.setAttribute('role', 'alert');
+    problem.hidden = true;
+    const actions = el('div', 'feedback-actions');
+    const cancel = el('button', 'feedback-later', 'Cancel');
+    cancel.type = 'button';
+    cancel.addEventListener('click', () => dialog.close());
+    const send = el('button', 'feedback-send', 'Send Reply');
+    send.type = 'submit';
+    actions.append(cancel, send);
+    body.append(text, line, problem, actions);
+    form.append(head, body);
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      send.disabled = true;
+      send.textContent = 'Sending…';
+      try {
+        state = await call('POST', `/${item.id}/reply`, {body: text.value, handled: !item.handled_at && handled.checked});
+        dialog.close();
+        draw();
+        say(state.emailed ? `Reply emailed to ${item.name}, who also sees it the next time they open a page.`
+          : `${item.name} sees the reply the next time they open a page. ${state.has_email ? 'The email could not be sent: see App Events and Admin → Email Delivery.' : 'It was not emailed: the account has no email address.'}`);
+      } catch (error) {
+        send.disabled = false;
+        send.textContent = 'Send Reply';
+        problem.textContent = error.message;
+        problem.hidden = false;
+      }
+    });
+    dialog.append(form);
+    dialog.addEventListener('close', () => dialog.remove());
+    document.body.append(dialog);
+    dialog.showModal();
+    text.focus();
   };
 
   const drawNeverAsked = () => {

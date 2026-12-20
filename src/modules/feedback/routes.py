@@ -1,14 +1,15 @@
 """The calls of the feedback of the users: the question each is asked, and User Feedback in Super Admin."""
 from __future__ import annotations
 
+import html
 import json
 from typing import Any
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from src.modules.core import request_metrics
+from src.modules.core import notifications, request_metrics
 from src.modules.feedback import user_feedback as feedback
 from src.modules.integration import tool_access
 
@@ -50,6 +51,15 @@ class HandledPayload(BaseModel):
     handled: bool = True
 
 
+class ReplyPayload(BaseModel):
+    body: str = ''
+    handled: bool = False
+
+
+class ReadPayload(BaseModel):
+    replies: list[int] = Field(default_factory=list)
+
+
 def install(core: Any) -> None:
     app = core.app
 
@@ -67,12 +77,20 @@ def install(core: Any) -> None:
     # -- every user ---------------------------------------------------------------------------------------------------------
     @app.get('/api/feedback/due')
     def feedback_due(user=Depends(core.current_user)) -> JSONResponse:
-        """Whether the user is asked for its feedback now, with the areas to score."""
+        """Whether the user is asked for its feedback now, with the areas to score, and the replies it has not read."""
         shared = user.username.casefold() in feedback.SHARED_ACCOUNTS
         asked = '' if shared else feedback.due(core.repository, user.username)
-        return JSONResponse({'due': asked, **({
+        replies = [] if shared else [{**item, 'from': core.person_name(item['created_by'])} for item in feedback.unread_replies(core.repository, user.username)]
+        return JSONResponse({'due': asked, 'replies': replies, **({
             'areas': [{'key': key, 'title': title, 'hint': hint} for key, (title, hint) in feedback.AREAS.items()],
             'low_score': feedback.LOW_SCORE, 'later_hours': feedback.LATER_HOURS, 'version': core.__version__} if asked else {})}, headers={'Cache-Control': 'no-store'})
+
+    @app.post('/api/feedback/replies/read')
+    def feedback_replies_read(payload: ReadPayload, user=Depends(core.current_user)) -> JSONResponse:
+        read = feedback.read_replies(core.repository, user.username, payload.replies)
+        if read:
+            log(user.username, 'feedback_reply_read', {'replies': read})
+        return JSONResponse({'ok': True})
 
     @app.post('/api/feedback/shown')
     def feedback_shown(user=Depends(core.current_user)) -> JSONResponse:
@@ -115,10 +133,13 @@ def install(core: Any) -> None:
         groups = [{'id': int(group['id']), 'name': group['name'], 'users': len(ids.intersection(map(int, group['member_ids'])))}
                   for group in core.repository.list_workspace_groups()]
         measured = request_metrics.summary(15)
+        replies = feedback.replies(core.repository)
         times = {name: '–' if measured.get(f'{name}_ms') is None else f"{measured[f'{name}_ms'] / 1000:.1f} s" for name in ('p95', 'p99')}
         return {'settings': feedback.settings(core.repository), 'measured': times, 'version': core.__version__, 'low_score': feedback.LOW_SCORE,
                 'areas': [{'key': key, 'title': title, 'hint': hint} for key, (title, hint) in feedback.AREAS.items()],
-                'answers': [{**item, 'name': names.get(item['username'].casefold(), item['username'])} for item in feedback.answers(core.repository)],
+                'answers': [{**item, 'name': names.get(item['username'].casefold(), item['username']),
+                             'replies': [{**reply, 'created_by': names.get(reply['created_by'].casefold(), reply['created_by'])}
+                                         for reply in replies.get(int(item['id']), [])]} for item in feedback.answers(core.repository)],
                 'requests': [{**item, 'created_by': names.get(item['created_by'].casefold(), item['created_by'])}
                              for item in feedback.requests(core.repository)], 'waiting': len(waiting), 'later': sum(1 for item in waiting.values() if item['later']),
                 'users': sorted(({'username': str(row['username']), 'name': names.get(name, str(row['username'])),
@@ -187,6 +208,46 @@ def install(core: Any) -> None:
             raise HTTPException(404, str(exc)) from exc
         log(user.username, 'feedback_handled' if payload.handled else 'feedback_reopened', {'feedback': feedback_id})
         return JSONResponse(overview())
+
+    def reply_email(sent: dict[str, Any], by: str, base_url: str) -> tuple[str, str]:
+        """The subject and body of the email of a reply, with what the user wrote."""
+        def lines(text: str) -> str:
+            return '<br>'.join(html.escape(line) for line in text.splitlines())
+
+        about = feedback.said(sent['feedback'])
+        parts = [f'<p><strong>{html.escape(by)}</strong> replied to the feedback you sent on {sent["feedback"]["created_at"][:10]}.</p>',
+                 notifications.callout('Reply', lines(sent['body'])),
+                 *([notifications.callout('What you wrote', '<br>'.join((f'<strong>{html.escape(title)}:</strong> ' if title else '') + lines(text) for title, text in about),
+                                          colour='#6b7280', background='#f5f6f8')] if about else []),
+                 '<p>You can answer this email.</p>']
+        subject = 'Reply to your feedback'
+        return subject, notifications.email_page(core.__app_name__, subject, parts, link=(f'Open {core.__app_name__}', base_url))
+
+    @app.post('/api/super-admin/feedback/{feedback_id}/reply')
+    def feedback_reply(feedback_id: int, payload: ReplyPayload, request: Request, user=Depends(core.super_admin_user)) -> JSONResponse:
+        """Reply to a user: by email, and in a dialog the next time it opens a page."""
+        found = feedback.get(core.repository, feedback_id)
+        if found is None:
+            raise HTTPException(404, 'The feedback no longer exists.')
+        if not any(row['active'] and str(row['username']).casefold() == found['username'].casefold() for row in core.repository.list_users()):
+            raise HTTPException(409, 'This user no longer has an active account.')
+        try:
+            sent = feedback.reply(core.repository, feedback_id, user.username, payload.body)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        if payload.handled and not found['handled_at']:
+            feedback.handle(core.repository, feedback_id, user.username)
+        addresses = core.repository.user_emails([found['username'], user.username])
+        address = addresses.get(found['username'].casefold(), '')
+        subject, body = reply_email(sent, core.person_name(user.username), core.email_base_url(request))
+        emailed = bool(address) and notifications.deliver(
+            core.repository, kind='feedback_reply', recipients=[address], subject=subject, html_body=body, actor=user.username, background=False,
+            reply_to=addresses.get(user.username.casefold(), ''), details={'feedback': feedback_id, 'reply': sent['id']})
+        if emailed:
+            feedback.reply_emailed(core.repository, sent['id'])
+        log(user.username, 'feedback_replied', {'feedback': feedback_id, 'reply': sent['id'], 'username': found['username'], 'emailed': emailed,
+                                                'handled': payload.handled})
+        return JSONResponse({**overview(), 'emailed': emailed, 'has_email': bool(address)})
 
     @app.post('/api/super-admin/feedback/{feedback_id}/ticket')
     def feedback_ticket(feedback_id: int, user=Depends(core.super_admin_user)) -> JSONResponse:

@@ -466,12 +466,13 @@ The **User Feedback** panel, for super-admins only, the last one of the page, as
   - **What to improve first:** the areas with most scores of 1 or 2, with what the users wrote; *Response times* also shows the times measured now.
   - **By version:** the average of each area in each version of the tool, the newest first.
 - **Feedback received:** each answer with its user, workspace, date, version, whether it was requested or automatic, its scores and texts.
+  - **Reply:** writes to the user, for example to explain that something already exists or to ask what it meant. The user gets it by email (see [Email Delivery](administrator-config.md#email-delivery); its answer goes to the address of who wrote the reply) and in a dialog the next time it opens a page. **Mark as handled**, checked by default, marks the answer too. The replies stay under the answer, with whether each was emailed and read; **Reply Again** sends another one.
   - **Open A Ticket:** opens an *Improvement* ticket in the [Ticket Center](ticket-center.md) with the answer, and marks it as handled.
   - **Mark As Handled:** for what needs no ticket; **Only those not handled yet** hides the rest.
 - **Requests sent:** the last requests, with how many of the users asked have answered or discarded it.
 - **Do not want to be asked:** the users who chose to discard every question, requests by hand too. **Ask Again** turns it on for one of them, its days and sign-ins from zero.
 
-App Events records each answer, reminder, request, change of the settings and handled answer (`feedback_sent`, `feedback_left_for_later`, `feedback_requested`, `feedback_settings_changed`, `feedback_handled`, `feedback_reopened`, `feedback_discarded`, `feedback_turned_off`, `feedback_turned_on_again`). The answers are in the **User Feedback**, **User Feedback Turns**, **User Feedback Requests** and **User Feedback Discards** tables (see [Database Viewer](#database-viewer)) and in the backups of the application database. They are the opinion about this server, so they are not exported nor transferred.
+App Events records each answer, reminder, request, change of the settings and handled answer (`feedback_sent`, `feedback_left_for_later`, `feedback_requested`, `feedback_settings_changed`, `feedback_handled`, `feedback_reopened`, `feedback_discarded`, `feedback_turned_off`, `feedback_turned_on_again`, `feedback_replied`, `feedback_reply_read`). The answers are in the **User Feedback**, **User Feedback Turns**, **User Feedback Requests**, **User Feedback Discards** and **User Feedback Replies** tables (see [Database Viewer](#database-viewer)) and in the backups of the application database. They are the opinion about this server, so they are not exported nor transferred.
 
 ## Reset Application
 

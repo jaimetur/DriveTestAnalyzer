@@ -320,7 +320,7 @@ def _name_comments(details: Any) -> str:
 
 _EMAIL_KINDS = {'ticket': 'Ticket Center email', 'access_request': 'Access request email', 'access_granted': 'Access granted email',
                 'password_reset': 'Password reset email', 'report': 'Reporting email', 'test': 'Test email',
-                'server_alarm': 'Server alarm email'}
+                'server_alarm': 'Server alarm email', 'feedback_reply': 'Feedback reply email'}
 
 
 def _email(sent: bool) -> Callable[[Any], str]:
