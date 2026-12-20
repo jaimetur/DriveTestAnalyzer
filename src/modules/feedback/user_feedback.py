@@ -8,7 +8,7 @@ asks it again, ``ask_again``). A new account starts from zero
 when it is activated for the first time, and no request reaches it until it has signed in; one activated again keeps its counts.
 
 A super-admin can reply to an answer (``reply``): the user gets it by email and in a dialog the next time it opens a page,
-until it closes it (``unread_replies``, ``read_replies``).
+until it closes it (``unread_replies``, ``read_replies``). It can answer there (``answer``), which reaches who replied in the same way.
 
 Each answer keeps the user, the date, the version of the tool, the workspace open and whether it was asked automatically
 or by a super-admin. It is an opinion about this server: it goes with the backups of the database of the application and
@@ -370,21 +370,63 @@ def handle(repository: Any, feedback_id: int, by: str, handled: bool = True, tic
     return get(repository, feedback_id) or {}
 
 
-def reply(repository: Any, feedback_id: int, by: str, body: str, moment: datetime | None = None) -> dict[str, Any]:
-    """Keep the reply of a super-admin to a feedback (Markdown), for its user to read."""
-    found = get(repository, feedback_id)
-    if found is None:
-        raise LookupError('The feedback no longer exists.')
+def _message(conn: Any, feedback_id: int, to: str, by: str, body: str, moment: datetime | None) -> int:
+    return int(conn.execute(
+        'INSERT INTO user_feedback_replies (feedback_id, username, body, created_by, created_at) VALUES (?, ?, ?, ?, ?) RETURNING id',
+        (int(feedback_id), to.casefold(), body, by, _now(moment))).fetchone()[0])
+
+
+def _reply_text(body: str) -> str:
     body = str(body or '').strip()
     if not body:
         raise ValueError('Write the reply.')
     if len(body) > MAX_REPLY:
         raise ValueError(f'The reply is longer than {MAX_REPLY} characters.')
+    return body
+
+
+def reply(repository: Any, feedback_id: int, by: str, body: str, moment: datetime | None = None) -> dict[str, Any]:
+    """Keep the reply of a super-admin to a feedback (Markdown), for its user to read. What the user had answered to who
+    replies is read."""
+    found = get(repository, feedback_id)
+    if found is None:
+        raise LookupError('The feedback no longer exists.')
+    body = _reply_text(body)
     with repository.global_connection() as conn:
-        reply_id = int(conn.execute(
-            'INSERT INTO user_feedback_replies (feedback_id, username, body, created_by, created_at) VALUES (?, ?, ?, ?, ?) RETURNING id',
-            (int(feedback_id), str(found['username']).casefold(), body, by, _now(moment))).fetchone()[0])
-    return {'id': reply_id, 'body': body, 'feedback': found}
+        _ensure(conn)
+        reply_id = _message(conn, feedback_id, str(found['username']), by, body, moment)
+        conn.execute("UPDATE user_feedback_replies SET read_at = ? WHERE feedback_id = ? AND username = ? AND read_at = '' AND id < ?",
+                     (_now(moment), int(feedback_id), by.casefold(), reply_id))
+    return {'id': reply_id, 'body': body, 'to': str(found['username']), 'feedback': found, 'quote': _quote(repository, reply_id)}
+
+
+def answer(repository: Any, reply_id: int, by: str, body: str, moment: datetime | None = None) -> dict[str, Any]:
+    """Keep what the reader of a reply answers to it, once, for who wrote it. That of the user of the feedback leaves it as not handled."""
+    body = _reply_text(body)
+    with repository.global_connection() as conn:
+        _ensure(conn)
+        row = conn.execute('SELECT * FROM user_feedback_replies WHERE id = ? AND username = ?', (int(reply_id), by.casefold())).fetchone()
+        if row is None:
+            raise LookupError('The reply no longer exists.')
+        feedback_id, to = int(row['feedback_id']), str(row['created_by'])
+        if conn.execute('SELECT 1 FROM user_feedback_replies WHERE feedback_id = ? AND id > ? AND username = ? AND created_by = ? COLLATE NOCASE',
+                        (feedback_id, int(reply_id), to.casefold(), by)).fetchone() is not None:
+            raise ValueError('You have already answered this reply.')
+        answer_id = _message(conn, feedback_id, to, by, body, moment)
+        conn.execute("UPDATE user_feedback_replies SET read_at = ? WHERE id = ? AND read_at = ''", (_now(moment), int(reply_id)))
+    found = get(repository, feedback_id) or {}
+    if str(found.get('username', '')).casefold() == by.casefold():
+        found = handle(repository, feedback_id, by, False)
+    return {'id': answer_id, 'body': body, 'to': to, 'feedback': found, 'quote': _quote(repository, answer_id)}
+
+
+def _quote(repository: Any, reply_id: int) -> dict[str, Any] | None:
+    """What a reply answers: the latest message before it that its reader wrote about the same feedback; None for the feedback itself."""
+    with repository.global_connection() as conn:
+        row = conn.execute('SELECT before.body, before.created_at FROM user_feedback_replies AS reply JOIN user_feedback_replies AS before '
+                           'ON before.feedback_id = reply.feedback_id AND before.id < reply.id AND LOWER(before.created_by) = reply.username '
+                           'WHERE reply.id = ? ORDER BY before.id DESC LIMIT 1', (int(reply_id),)).fetchone()
+    return {'body': row['body'], 'created_at': row['created_at']} if row is not None else None
 
 
 def reply_emailed(repository: Any, reply_id: int) -> None:
@@ -404,7 +446,8 @@ def replies(repository: Any) -> dict[int, list[dict[str, Any]]]:
 
 
 def unread_replies(repository: Any, username: str) -> list[dict[str, Any]]:
-    """The replies a user has not read yet, the first one first, each with what it wrote (``said``) and when."""
+    """The replies a user has not read yet, the first one first, each with the feedback (``about``: of whom, ``said`` and when) and
+    the message of the user it answers (``quote``)."""
     with repository.global_connection() as conn:
         _ensure(conn)
         rows = conn.execute("SELECT * FROM user_feedback_replies WHERE username = ? AND read_at = '' ORDER BY id", (username.casefold(),)).fetchall()
@@ -412,7 +455,8 @@ def unread_replies(repository: Any, username: str) -> list[dict[str, Any]]:
     for row in rows:
         about = get(repository, row['feedback_id']) or {}
         result.append({'id': int(row['id']), 'body': row['body'], 'created_by': row['created_by'], 'created_at': row['created_at'],
-                       'emailed': bool(row['emailed']), 'said': said(about), 'said_at': about.get('created_at', '')})
+                       'emailed': bool(row['emailed']), 'about': about.get('username', ''), 'said': said(about),
+                       'said_at': about.get('created_at', ''), 'quote': _quote(repository, row['id'])})
     return result
 
 

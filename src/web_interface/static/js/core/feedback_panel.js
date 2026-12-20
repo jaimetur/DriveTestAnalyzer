@@ -151,10 +151,10 @@
       });
       if (item.comment) row.append(el('p', '', item.comment));
       item.replies.forEach((reply) => {
-        const box = el('details', 'feedback-reply');
+        const box = el('details', `feedback-reply${reply.from_user ? ' is-from-user' : ''}`);
         box.open = opened.has(reply.id);
         box.addEventListener('toggle', () => opened[box.open ? 'add' : 'delete'](reply.id));
-        box.append(el('summary', '', ['Reply', reply.created_by, date(reply.created_at), reply.emailed ? 'Emailed' : 'Not emailed',
+        box.append(el('summary', '', [reply.from_user ? 'Answer' : 'Reply', reply.created_by, date(reply.created_at), reply.emailed ? 'Emailed' : 'Not emailed',
           reply.read_at ? `Read ${date(reply.read_at)}` : 'Not read yet'].join(' · ')), window.RichText.render(reply.body, {className: 'feedback-reply-text'}));
         row.append(box);
       });

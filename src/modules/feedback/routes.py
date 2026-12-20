@@ -56,6 +56,10 @@ class ReplyPayload(BaseModel):
     handled: bool = False
 
 
+class AnswerPayload(BaseModel):
+    body: str = ''
+
+
 class ReadPayload(BaseModel):
     replies: list[int] = Field(default_factory=list)
 
@@ -80,10 +84,56 @@ def install(core: Any) -> None:
         """Whether the user is asked for its feedback now, with the areas to score, and the replies it has not read."""
         shared = user.username.casefold() in feedback.SHARED_ACCOUNTS
         asked = '' if shared else feedback.due(core.repository, user.username)
-        replies = [] if shared else [{**item, 'from': core.person_name(item['created_by'])} for item in feedback.unread_replies(core.repository, user.username)]
+        replies = [] if shared else [{**item, 'from': core.person_name(item['created_by']), 'own': item['about'].casefold() == user.username.casefold(),
+                                           'about': core.person_name(item['about'])} for item in feedback.unread_replies(core.repository, user.username)]
         return JSONResponse({'due': asked, 'replies': replies, **({
             'areas': [{'key': key, 'title': title, 'hint': hint} for key, (title, hint) in feedback.AREAS.items()],
             'low_score': feedback.LOW_SCORE, 'later_hours': feedback.LATER_HOURS, 'version': core.__version__} if asked else {})}, headers={'Cache-Control': 'no-store'})
+
+    def send_message(sent: dict[str, Any], by: str, request: Request) -> tuple[bool, bool]:
+        """Email a reply, or what a user answers to it, to its reader: whether it was sent, and whether the reader has an address."""
+        addresses = core.repository.user_emails([sent['to'], by])
+        address = addresses.get(sent['to'].casefold(), '')
+        subject, body = message_email(sent, core.person_name(by), core.email_base_url(request))
+        emailed = bool(address) and notifications.deliver(
+            core.repository, kind='feedback_reply', recipients=[address], subject=subject, html_body=body, actor=by, background=False,
+            reply_to=addresses.get(by.casefold(), ''), details={'feedback': sent['feedback']['id'], 'reply': sent['id']})
+        if emailed:
+            feedback.reply_emailed(core.repository, sent['id'])
+        return emailed, bool(address)
+
+    def message_email(sent: dict[str, Any], by: str, base_url: str) -> tuple[str, str]:
+        """The subject and body of the email of a reply, with what its reader wrote before."""
+        def lines(text: str) -> str:
+            return '<br>'.join(html.escape(line) for line in text.splitlines())
+
+        found, quote = sent['feedback'], sent['quote']
+        own = str(found['username']).casefold() == sent['to'].casefold()
+        said = [] if quote else feedback.said(found)
+        parts = [f'<p><strong>{html.escape(by)}</strong> ' + (f'replied to the feedback you sent on {found["created_at"][:10]}.</p>' if own else
+                                                             f'answered your reply to the feedback of {html.escape(core.person_name(found["username"]))}.</p>'),
+                 notifications.text_block(sent['body'], base_url=base_url),
+                 *(['<p style="color:#6b7280">What you wrote:</p>', notifications.text_block(quote['body'], base_url=base_url)] if quote else []),
+                 *([notifications.callout('What you wrote', '<br>'.join((f'<strong>{html.escape(title)}:</strong> ' if title else '') + lines(text) for title, text in said),
+                                          colour='#6b7280', background='#f5f6f8')] if said else []),
+                 f'<p>You can answer in the dialog {html.escape(core.__app_name__)} shows you, or answer this email.</p>']
+        link = (f'Open {core.__app_name__}', base_url) if own else ('Open User Feedback', f'{base_url}/super-admin#user-feedback')
+        subject = 'Reply to your feedback' if own else f'Feedback: {by} answered your reply'
+        return subject, notifications.email_page(core.__app_name__, subject, parts, link=link)
+
+    @app.post('/api/feedback/replies/{reply_id}/answer')
+    def feedback_reply_answer(reply_id: int, payload: AnswerPayload, request: Request, user=Depends(core.current_user)) -> JSONResponse:
+        """Answer a reply from its dialog: who wrote it gets the answer by email and in the same dialog."""
+        try:
+            sent = feedback.answer(core.repository, reply_id, user.username, payload.body)
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        emailed, _has_email = send_message(sent, user.username, request)
+        log(user.username, 'feedback_reply_answered', {'feedback': sent['feedback'].get('id'), 'reply': reply_id, 'answer': sent['id'], 'username': sent['to'],
+                                                       'emailed': emailed})
+        return JSONResponse({'ok': True})
 
     @app.post('/api/feedback/replies/read')
     def feedback_replies_read(payload: ReadPayload, user=Depends(core.current_user)) -> JSONResponse:
@@ -138,7 +188,7 @@ def install(core: Any) -> None:
         return {'settings': feedback.settings(core.repository), 'measured': times, 'version': core.__version__, 'low_score': feedback.LOW_SCORE,
                 'areas': [{'key': key, 'title': title, 'hint': hint} for key, (title, hint) in feedback.AREAS.items()],
                 'answers': [{**item, 'name': names.get(item['username'].casefold(), item['username']),
-                             'replies': [{**reply, 'created_by': names.get(reply['created_by'].casefold(), reply['created_by'])}
+                             'replies': [{**reply, 'from_user': reply['created_by'].casefold() == item['username'].casefold(), 'created_by': names.get(reply['created_by'].casefold(), reply['created_by'])}
                                          for reply in replies.get(int(item['id']), [])]} for item in feedback.answers(core.repository)],
                 'requests': [{**item, 'created_by': names.get(item['created_by'].casefold(), item['created_by'])}
                              for item in feedback.requests(core.repository)], 'waiting': len(waiting), 'later': sum(1 for item in waiting.values() if item['later']),
@@ -209,20 +259,6 @@ def install(core: Any) -> None:
         log(user.username, 'feedback_handled' if payload.handled else 'feedback_reopened', {'feedback': feedback_id})
         return JSONResponse(overview())
 
-    def reply_email(sent: dict[str, Any], by: str, base_url: str) -> tuple[str, str]:
-        """The subject and body of the email of a reply, with what the user wrote."""
-        def lines(text: str) -> str:
-            return '<br>'.join(html.escape(line) for line in text.splitlines())
-
-        about = feedback.said(sent['feedback'])
-        parts = [f'<p><strong>{html.escape(by)}</strong> replied to the feedback you sent on {sent["feedback"]["created_at"][:10]}.</p>',
-                 notifications.text_block(sent['body'], base_url=base_url),
-                 *([notifications.callout('What you wrote', '<br>'.join((f'<strong>{html.escape(title)}:</strong> ' if title else '') + lines(text) for title, text in about),
-                                          colour='#6b7280', background='#f5f6f8')] if about else []),
-                 '<p>You can answer this email.</p>']
-        subject = 'Reply to your feedback'
-        return subject, notifications.email_page(core.__app_name__, subject, parts, link=(f'Open {core.__app_name__}', base_url))
-
     @app.post('/api/super-admin/feedback/{feedback_id}/reply')
     def feedback_reply(feedback_id: int, payload: ReplyPayload, request: Request, user=Depends(core.super_admin_user)) -> JSONResponse:
         """Reply to a user: by email, and in a dialog the next time it opens a page."""
@@ -237,17 +273,10 @@ def install(core: Any) -> None:
             raise HTTPException(400, str(exc)) from exc
         if payload.handled and not found['handled_at']:
             feedback.handle(core.repository, feedback_id, user.username)
-        addresses = core.repository.user_emails([found['username'], user.username])
-        address = addresses.get(found['username'].casefold(), '')
-        subject, body = reply_email(sent, core.person_name(user.username), core.email_base_url(request))
-        emailed = bool(address) and notifications.deliver(
-            core.repository, kind='feedback_reply', recipients=[address], subject=subject, html_body=body, actor=user.username, background=False,
-            reply_to=addresses.get(user.username.casefold(), ''), details={'feedback': feedback_id, 'reply': sent['id']})
-        if emailed:
-            feedback.reply_emailed(core.repository, sent['id'])
+        emailed, has_email = send_message(sent, user.username, request)
         log(user.username, 'feedback_replied', {'feedback': feedback_id, 'reply': sent['id'], 'username': found['username'], 'emailed': emailed,
                                                 'handled': payload.handled})
-        return JSONResponse({**overview(), 'emailed': emailed, 'has_email': bool(address)})
+        return JSONResponse({**overview(), 'emailed': emailed, 'has_email': has_email})
 
     @app.post('/api/super-admin/feedback/{feedback_id}/ticket')
     def feedback_ticket(feedback_id: int, user=Depends(core.super_admin_user)) -> JSONResponse:

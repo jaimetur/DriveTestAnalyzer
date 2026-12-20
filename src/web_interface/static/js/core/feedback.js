@@ -183,19 +183,22 @@
     dialog.setAttribute('aria-labelledby', 'feedback-reply-title');
     const form = el('div', 'feedback-form');
     const head = el('header', 'feedback-head');
-    const title = el('h2', '', 'Reply to your feedback');
+    // (Who replied to a user gets its answers here too.)
+    const own = replies.some((reply) => reply.own);
+    const title = el('h2', '', own ? 'Reply to your feedback' : 'Answer to your reply');
     title.id = 'feedback-reply-title';
-    head.append(title, el('p', '', 'Thank you for telling us what to improve.'));
+    head.append(title, el('p', '', own ? 'Thank you for telling us what to improve.' : `About the feedback of ${[...new Set(replies.map((reply) => reply.about))].join(', ')}.`));
     const body = el('div', 'feedback-body');
     const date = (value) => new Date(value).toLocaleDateString('en-GB', {day: 'numeric', month: 'short', year: 'numeric'});
     replies.forEach((reply) => {
       const box = el('article', 'feedback-reply');
       box.append(el('small', '', `${reply.from} · ${date(reply.created_at)}`),
         rich ? rich.render(reply.body, {className: 'feedback-reply-text'}) : el('p', '', reply.body));
-      if (reply.said.length) {
+      if (reply.quote || reply.said.length) {
         const said = el('blockquote');
-        said.append(el('small', '', `What you wrote on ${date(reply.said_at)}`));
-        reply.said.forEach(([area, text]) => {
+        said.append(el('small', '', `${reply.quote || reply.own ? 'What you wrote' : `What ${reply.about} wrote`} on ${date(reply.quote ? reply.quote.created_at : reply.said_at)}`));
+        if (reply.quote) said.append(rich ? rich.render(reply.quote.body, {className: 'feedback-reply-text'}) : el('p', '', reply.quote.body));
+        else reply.said.forEach(([area, text]) => {
           const line = el('p');
           if (area) line.append(el('strong', '', `${area}: `));
           line.append(text);
@@ -203,10 +206,64 @@
         });
         box.append(said);
       }
+      const start = el('button', 'feedback-later feedback-answer-reply', 'Answer');
+      start.type = 'button';
+      start.addEventListener('click', () => write(reply, box, start));
+      box.append(start);
       body.append(box);
     });
-    if (replies.some((reply) => reply.emailed)) body.append(el('p', 'feedback-note', 'You also have it in your email, where you can answer it.'));
+    if (replies.some((reply) => reply.emailed)) body.append(el('p', 'feedback-note', 'You also have it in your email.'));
     const actions = el('div', 'feedback-actions');
+    // The answer to one of them, in its place; the dialog is not closed meanwhile.
+    let writing = false;
+    const write = (reply, box, start) => {
+      const form = el('form', 'feedback-answering');
+      const text = el('textarea');
+      text.setAttribute('data-no-persist', '');
+      text.setAttribute('aria-label', 'Answer');
+      text.rows = 5;
+      text.maxLength = 10000;
+      text.placeholder = 'Write your answer';
+      const problem = el('p', 'alert');
+      problem.setAttribute('role', 'alert');
+      problem.hidden = true;
+      const row = el('div', 'feedback-actions');
+      const cancel = el('button', 'feedback-later', 'Cancel');
+      cancel.type = 'button';
+      const send = el('button', 'feedback-send', 'Send Answer');
+      send.type = 'submit';
+      row.append(cancel, send);
+      form.append(text, problem, row);
+      const state = (now) => {
+        writing = now;
+        actions.hidden = now;
+        body.querySelectorAll('.feedback-answer-reply').forEach((button) => { button.hidden = now; });
+      };
+      cancel.addEventListener('click', () => { form.remove(); state(false); start.focus(); });
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        send.disabled = true;
+        send.textContent = 'Sending…';
+        try {
+          await call(`/replies/${reply.id}/answer`, {body: text.value});
+          form.remove();
+          start.remove();
+          box.append(el('p', 'feedback-answered', `Answer sent to ${reply.from}.`));
+          state(false);
+          done.focus();
+        } catch (error) {
+          send.disabled = false;
+          send.textContent = 'Send Answer';
+          problem.textContent = error.message;
+          problem.hidden = false;
+        }
+      });
+      state(true);
+      box.append(form);
+      rich?.attach(text, {docClass: 'feedback-reply-text', label: 'Answer', onSubmit: () => form.requestSubmit()});
+      text.focus();
+      form.scrollIntoView({block: 'nearest'});
+    };
     const done = el('button', 'feedback-send', 'Got it');
     done.type = 'button';
     done.addEventListener('click', () => dialog.close());
@@ -214,6 +271,7 @@
     body.append(actions);
     form.append(head, body);
     dialog.append(form);
+    dialog.addEventListener('cancel', (event) => { if (writing) event.preventDefault(); });
     dialog.addEventListener('close', () => {
       call('/replies/read', {replies: replies.map((reply) => reply.id)}).catch(() => {});
       dialog.remove();

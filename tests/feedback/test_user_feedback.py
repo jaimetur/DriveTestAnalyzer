@@ -278,3 +278,46 @@ def test_a_reply_without_an_address_is_only_shown_and_never_to_another_account_w
     assert client.post(f"/api/super-admin/feedback/{kept['id']}/reply", json={'body': 'Hello'}).status_code == 409
     repository.create_user('EUSER01', 'secret123', 'user-viewer')
     assert feedback.unread_replies(repository, 'EUSER01') == []
+
+
+def test_a_user_answers_a_reply_from_its_dialog_and_who_replied_answers_back(client, monkeypatch):
+    repository = core.repository
+    for name in ('EUSER01', 'EUSER02'):
+        repository.create_user(name, 'secret123', 'user-viewer', first_name='User', last_name=name[-1])
+    repository.set_user_email('super', 'super@example.com')
+    emails = []
+    monkeypatch.setattr('src.modules.feedback.routes.notifications.deliver', lambda _repository, **email: emails.append(email) or True)
+    kept = feedback.send(repository, 'EUSER01', scores={'reports': 2}, reasons={'reports': 'Time of the PCAP'}, comment='', app_version='0.12.11')
+    login(client, 'super', 'super123')
+    sent = client.post(f"/api/super-admin/feedback/{kept['id']}/reply", json={'body': 'Which **one**?', 'handled': True}).json()
+    path = f"/api/feedback/replies/{sent['answers'][0]['replies'][0]['id']}/answer"
+    login(client, 'EUSER02', 'secret123')
+    assert client.post(path, json={'body': 'Mine'}).status_code == 404
+    login(client, 'EUSER01', 'secret123')
+    assert client.post(path, json={'body': ' '}).status_code == 400
+    assert client.post(path, json={'body': 'That of *Leeds*'}).status_code == 200
+    assert client.post(path, json={'body': 'Again'}).status_code == 400
+    assert client.get('/api/feedback/due').json()['replies'] == []
+    assert emails[-1]['recipients'] == ['super@example.com'] and 'Which <strong' in emails[-1]['html_body']
+
+    login(client, 'super', 'super123')
+    item = client.get('/api/super-admin/feedback').json()['answers'][0]
+    assert [(reply['from_user'], bool(reply['read_at'])) for reply in item['replies']] == [(False, True), (True, False)]
+    assert item['handled_at'] == ''
+    shown = client.get('/api/feedback/due').json()['replies']
+    assert [(reply['body'], reply['own'], reply['about'], reply['quote']['body']) for reply in shown] == [('That of *Leeds*', False, 'User 1', 'Which **one**?')]
+    assert client.post(f"/api/feedback/replies/{shown[0]['id']}/answer", json={'body': 'Thanks'}).status_code == 200
+    assert client.get('/api/feedback/due').json()['replies'] == []
+    login(client, 'EUSER01', 'secret123')
+    back = client.get('/api/feedback/due').json()['replies']
+    assert [(reply['body'], reply['own'], reply['quote']['body']) for reply in back] == [('Thanks', True, 'That of *Leeds*')]
+
+
+def test_replying_from_the_panel_reads_what_the_user_had_answered(client):
+    core.repository.create_user('EUSER01', 'secret123', 'user-viewer')
+    kept = send('EUSER01')
+    first = feedback.reply(core.repository, kept['id'], 'super', 'One')
+    feedback.answer(core.repository, first['id'], 'EUSER01', 'Two')
+    assert len(feedback.unread_replies(core.repository, 'super')) == 1
+    assert feedback.reply(core.repository, kept['id'], 'super', 'Three')['quote']['body'] == 'Two'
+    assert feedback.unread_replies(core.repository, 'super') == []
