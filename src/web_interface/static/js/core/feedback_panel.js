@@ -188,7 +188,7 @@
 
   // The reply to a user, with what it wrote in view.
   const openReply = (item, titles) => {
-    const dialog = el('dialog', 'feedback-dialog feedback-request');
+    const dialog = el('dialog', 'feedback-dialog feedback-message');
     dialog.setAttribute('aria-label', `Reply to ${item.name}`);
     const form = el('form', 'feedback-form');
     const head = el('header', 'feedback-head');

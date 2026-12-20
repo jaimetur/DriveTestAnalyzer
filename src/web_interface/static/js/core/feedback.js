@@ -179,7 +179,7 @@
   // What a super-admin replied, shown until the user closes it.
   const openReplies = async (replies) => {
     const rich = await richText();
-    const dialog = el('dialog', 'feedback-dialog');
+    const dialog = el('dialog', 'feedback-dialog feedback-message');
     dialog.setAttribute('aria-labelledby', 'feedback-reply-title');
     const form = el('div', 'feedback-form');
     const head = el('header', 'feedback-head');
@@ -187,6 +187,8 @@
     const own = replies.some((reply) => reply.own);
     const title = el('h2', '', own ? 'Reply to your feedback' : 'Answer to your reply');
     title.id = 'feedback-reply-title';
+    // (The focus on its title: on a button, a long reply would open at its end.)
+    title.tabIndex = -1;
     head.append(title, el('p', '', own ? 'Thank you for telling us what to improve.' : `About the feedback of ${[...new Set(replies.map((reply) => reply.about))].join(', ')}.`));
     const body = el('div', 'feedback-body');
     const date = (value) => new Date(value).toLocaleDateString('en-GB', {day: 'numeric', month: 'short', year: 'numeric'});
@@ -278,7 +280,8 @@
     });
     document.body.append(dialog);
     dialog.showModal();
-    done.focus();
+    title.focus();
+    dialog.scrollTop = 0;
   };
 
   const check = async () => {

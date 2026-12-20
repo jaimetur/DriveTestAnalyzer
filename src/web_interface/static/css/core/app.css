@@ -7392,6 +7392,7 @@ body:has(dialog.tools-request-dialog[open]) { overflow: hidden; }
   border: 0; border-radius: 20px; background: #fff; color: var(--text); box-shadow: 0 24px 72px rgba(7, 21, 31, .34); }
 /* (Wide enough for the limits of a request in one line.) */
 .feedback-dialog.feedback-request { width: min(640px, calc(100vw - 1.2rem)); }
+.feedback-dialog.feedback-message { width: min(820px, calc(100vw - 1.2rem)); } .feedback-message .feedback-reply-text { font-size: 1rem; } .feedback-message .feedback-head h2:focus { outline: none; }
 .feedback-dialog::backdrop { background: rgba(9, 28, 40, .48); backdrop-filter: blur(3px); }
 body:has(dialog.feedback-dialog[open]) { overflow: hidden; }
 .feedback-head { padding: 1.05rem 1.2rem; background: linear-gradient(135deg, #10314a, #0b6664); color: #fff; }
