@@ -5,6 +5,8 @@
   const find = (name) => panel.querySelector(`[data-feedback-${name}]`);
   let state = null;
   let days = 90;
+  // The replies opened, which stay so when the answers are drawn again.
+  const opened = new Set();
   const el = (tag, className = '', text = '') => {
     const node = document.createElement(tag);
     if (className) node.className = className;
@@ -149,8 +151,10 @@
       });
       if (item.comment) row.append(el('p', '', item.comment));
       item.replies.forEach((reply) => {
-        const box = el('div', 'feedback-reply');
-        box.append(el('small', '', [reply.created_by, date(reply.created_at), reply.emailed ? 'Emailed' : 'Not emailed',
+        const box = el('details', 'feedback-reply');
+        box.open = opened.has(reply.id);
+        box.addEventListener('toggle', () => opened[box.open ? 'add' : 'delete'](reply.id));
+        box.append(el('summary', '', ['Reply', reply.created_by, date(reply.created_at), reply.emailed ? 'Emailed' : 'Not emailed',
           reply.read_at ? `Read ${date(reply.read_at)}` : 'Not read yet'].join(' · ')), window.RichText.render(reply.body, {className: 'feedback-reply-text'}));
         row.append(box);
       });
