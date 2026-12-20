@@ -242,12 +242,14 @@ def test_a_super_admin_replies_by_email_and_in_a_dialog_shown_until_it_is_closed
     assert client.post(path, json={'body': 'Hello'}).status_code == 403
     login(client, 'super', 'super123')
     assert client.post(path, json={'body': '  '}).status_code == 400
+    assert client.post(path, json={'body': 'a' * 10001}).status_code == 400
     assert client.post('/api/super-admin/feedback/999/reply', json={'body': 'Hello'}).status_code == 404
-    sent = client.post(path, json={'body': 'An admin can\nadd <them>.', 'handled': True}).json()
+    sent = client.post(path, json={'body': 'An **admin** can\nadd <them>.', 'handled': True}).json()
     reply = sent['answers'][0]['replies'][0]
     assert sent['emailed'] and reply['emailed'] and not reply['read_at'] and sent['answers'][0]['handled_at']
     assert emails[0]['recipients'] == ['user.a@example.com']
-    assert 'can<br>add &lt;them&gt;.' in emails[0]['html_body'] and 'More &lt;root causes&gt;' in emails[0]['html_body']
+    # (Its Markdown, as formats.)
+    assert '>admin</strong> can' in emails[0]['html_body'] and 'add &lt;them&gt;.' in emails[0]['html_body'] and 'More &lt;root causes&gt;' in emails[0]['html_body']
 
     login(client, 'EUSER02', 'secret123')
     assert client.get('/api/feedback/due').json()['replies'] == []
@@ -255,7 +257,7 @@ def test_a_super_admin_replies_by_email_and_in_a_dialog_shown_until_it_is_closed
     assert client.post('/api/feedback/replies/read', json={'replies': [reply['id']]}).status_code == 200
     login(client, 'EUSER01', 'secret123')
     shown = client.get('/api/feedback/due').json()['replies']
-    assert [(item['body'], item['said']) for item in shown] == [('An admin can\nadd <them>.', [['Features', 'More <root causes>']])]
+    assert [(item['body'], item['said']) for item in shown] == [('An **admin** can\nadd <them>.', [['Features', 'More <root causes>']])]
     client.post('/api/feedback/replies/read', json={'replies': [reply['id']]})
     assert client.get('/api/feedback/due').json()['replies'] == []
     login(client, 'super', 'super123')

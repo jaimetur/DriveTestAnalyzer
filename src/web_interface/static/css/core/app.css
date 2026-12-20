@@ -7475,6 +7475,7 @@ body:has(dialog.feedback-dialog[open]) { overflow: hidden; }
 .feedback-reply { margin: .6rem 0; } .feedback-answer .feedback-reply { padding: .5rem .75rem; border-left: 4px solid #0b7a75; border-radius: 8px; background: #eef7f6; }
 .feedback-reply small { color: var(--muted); font-size: .78rem; } .feedback-reply p { margin: .25rem 0; font-size: .92rem; line-height: 1.45; overflow-wrap: anywhere; white-space: pre-line; }
 .feedback-reply blockquote { margin: .6rem 0 0; padding: .5rem .75rem; border-left: 4px solid #cfd8de; border-radius: 8px; background: #f5f7f8; } .feedback-reply blockquote p { font-size: .85rem; }
+.feedback-reply-text { margin-top: .25rem; font-size: .92rem; font-weight: 400; line-height: 1.5; } .feedback-panel .feedback-reply-text em { color: inherit; font: inherit; font-style: italic; } .feedback-dialog .rt-editor { margin-top: .8rem; } .feedback-dialog .rt-frame > .rt-doc { min-height: 9rem; max-height: 45dvh; overflow: auto; }
 .feedback-dialog .feedback-choice[hidden] { display: none; }
 [data-feedback-answers] { max-height: 44rem; overflow: auto; overscroll-behavior: auto; }
 [data-feedback-panel] [data-feedback-pill] { width: auto; max-width: max-content; }

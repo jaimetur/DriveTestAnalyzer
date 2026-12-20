@@ -34,6 +34,7 @@ LOW_SCORE = 2
 DEFAULTS = {'enabled': False, 'days': 30, 'sign_ins': 60}
 LATER_HOURS = (1, 4, 12, 24)
 MAX_TEXT = 2000
+MAX_REPLY = 10000
 # Accounts shared by visitors, never asked.
 SHARED_ACCOUNTS = frozenset({'demo'})
 SETTINGS_KEY = 'user_feedback_settings'
@@ -370,13 +371,15 @@ def handle(repository: Any, feedback_id: int, by: str, handled: bool = True, tic
 
 
 def reply(repository: Any, feedback_id: int, by: str, body: str, moment: datetime | None = None) -> dict[str, Any]:
-    """Keep the reply of a super-admin to a feedback, for its user to read."""
+    """Keep the reply of a super-admin to a feedback (Markdown), for its user to read."""
     found = get(repository, feedback_id)
     if found is None:
         raise LookupError('The feedback no longer exists.')
-    body = _text(body)
+    body = str(body or '').strip()
     if not body:
         raise ValueError('Write the reply.')
+    if len(body) > MAX_REPLY:
+        raise ValueError(f'The reply is longer than {MAX_REPLY} characters.')
     with repository.global_connection() as conn:
         reply_id = int(conn.execute(
             'INSERT INTO user_feedback_replies (feedback_id, username, body, created_by, created_at) VALUES (?, ?, ?, ?, ?) RETURNING id',

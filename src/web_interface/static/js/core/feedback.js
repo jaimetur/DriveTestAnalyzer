@@ -2,6 +2,7 @@
 // It waits for a quiet moment of a page just opened: never over another dialog nor while something is being typed.
 (() => {
   const CHECKED = 'drivetest-analyzer:feedback-checked';
+  const {richTextJs, richTextCss} = document.currentScript.dataset;
   const CHECK_EVERY = 2 * 60 * 1000;
   if (window.top !== window.self) return;
   const call = async (path, body) => {
@@ -165,8 +166,19 @@
     call('/shown', {}).catch(() => {});
   };
 
+  // The formats of a reply (rich_text.js), loaded only with one to show in the pages without them.
+  const richText = async () => {
+    if (!document.querySelector('link[href*="/rich_text.css"]')) document.head.append(Object.assign(el('link'), {rel: 'stylesheet', href: richTextCss}));
+    if (!window.RichText) await new Promise((resolve) => {
+      const script = Object.assign(el('script'), {src: richTextJs, onload: resolve, onerror: resolve});
+      document.head.append(script);
+    });
+    return window.RichText;
+  };
+
   // What a super-admin replied, shown until the user closes it.
-  const openReplies = (replies) => {
+  const openReplies = async (replies) => {
+    const rich = await richText();
     const dialog = el('dialog', 'feedback-dialog');
     dialog.setAttribute('aria-labelledby', 'feedback-reply-title');
     const form = el('div', 'feedback-form');
@@ -178,7 +190,8 @@
     const date = (value) => new Date(value).toLocaleDateString('en-GB', {day: 'numeric', month: 'short', year: 'numeric'});
     replies.forEach((reply) => {
       const box = el('article', 'feedback-reply');
-      box.append(el('small', '', `${reply.from} · ${date(reply.created_at)}`), el('p', '', reply.body));
+      box.append(el('small', '', `${reply.from} · ${date(reply.created_at)}`),
+        rich ? rich.render(reply.body, {className: 'feedback-reply-text'}) : el('p', '', reply.body));
       if (reply.said.length) {
         const said = el('blockquote');
         said.append(el('small', '', `What you wrote on ${date(reply.said_at)}`));

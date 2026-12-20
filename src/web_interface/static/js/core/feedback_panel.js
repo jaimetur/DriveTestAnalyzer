@@ -151,7 +151,7 @@
       item.replies.forEach((reply) => {
         const box = el('div', 'feedback-reply');
         box.append(el('small', '', [reply.created_by, date(reply.created_at), reply.emailed ? 'Emailed' : 'Not emailed',
-          reply.read_at ? `Read ${date(reply.read_at)}` : 'Not read yet'].join(' · ')), el('p', '', reply.body));
+          reply.read_at ? `Read ${date(reply.read_at)}` : 'Not read yet'].join(' · ')), window.RichText.render(reply.body, {className: 'feedback-reply-text'}));
         row.append(box);
       });
       const foot = el('footer');
@@ -207,7 +207,7 @@
     text.setAttribute('data-no-persist', '');
     text.setAttribute('aria-label', 'Reply');
     text.rows = 7;
-    text.maxLength = 2000;
+    text.maxLength = 10000;
     text.placeholder = 'Write the reply';
     const line = el('label', 'feedback-choice');
     const handled = el('input');
@@ -227,6 +227,7 @@
     send.type = 'submit';
     actions.append(cancel, send);
     body.append(text, line, problem, actions);
+    window.RichText.attach(text, {docClass: 'feedback-reply-text', label: 'Reply', onSubmit: () => form.requestSubmit()});
     form.append(head, body);
     form.addEventListener('submit', async (event) => {
       event.preventDefault();

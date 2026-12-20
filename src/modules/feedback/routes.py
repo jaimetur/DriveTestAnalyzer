@@ -216,7 +216,7 @@ def install(core: Any) -> None:
 
         about = feedback.said(sent['feedback'])
         parts = [f'<p><strong>{html.escape(by)}</strong> replied to the feedback you sent on {sent["feedback"]["created_at"][:10]}.</p>',
-                 notifications.callout('Reply', lines(sent['body'])),
+                 notifications.text_block(sent['body'], base_url=base_url),
                  *([notifications.callout('What you wrote', '<br>'.join((f'<strong>{html.escape(title)}:</strong> ' if title else '') + lines(text) for title, text in about),
                                           colour='#6b7280', background='#f5f6f8')] if about else []),
                  '<p>You can answer this email.</p>']

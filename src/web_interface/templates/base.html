@@ -714,7 +714,7 @@
   {% if user is defined and user %}<script id="person-names" type="application/json">{{ person_names() | tojson }}</script>{% endif %}
   <script src="{{ static_path('js/core/cdr_sources.js') }}?v={{ asset_version('js/core/cdr_sources.js') }}"></script>
   <script src="{{ static_path('js/core/app.js') }}?v={{ asset_version('js/core/app.js') }}"></script>
-  {% if user is defined and user and not embedded_preview %}<script src="{{ static_path('js/core/feedback.js') }}?v={{ asset_version('js/core/feedback.js') }}" defer></script>{% endif %}
+  {% if user is defined and user and not embedded_preview %}<script src="{{ static_path('js/core/feedback.js') }}?v={{ asset_version('js/core/feedback.js') }}" data-rich-text-js="{{ static_path('js/core/rich_text.js') }}?v={{ asset_version('js/core/rich_text.js') }}" data-rich-text-css="{{ static_path('css/core/rich_text.css') }}?v={{ asset_version('css/core/rich_text.css') }}" defer></script>{% endif %}
   {% if user is defined and user %}<script src="{{ static_path('js/core/status_bar.js') }}?v={{ asset_version('js/core/status_bar.js') }}"></script>{% endif %}
   <script src="{{ static_path('js/workspace/auto_calculated_fields.js') }}?v={{ asset_version('js/workspace/auto_calculated_fields.js') }}"></script>
   {% if user is defined and user and not embedded_preview %}
