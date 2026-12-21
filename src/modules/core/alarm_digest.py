@@ -63,13 +63,10 @@ def figures(samples: list[dict[str, Any]], before: list[dict[str, Any]], config:
     for sample in samples:
         hour = hours.setdefault(sample['minute'][:13], {'hour': sample['minute'][11:13], 'samples': [], 'p95': None, 'p99': None, 'users': 0})
         hour['samples'].append(sample)
-        stats = sample.get('requests') or {}
-        for metric in alarms.METRICS:
-            if stats.get(metric + '_ms') is not None:
-                hour[metric] = max(hour[metric] or 0, stats[metric + '_ms'])
         hour['users'] = max(hour['users'], int(sample.get('users') or 0))
     by_hour = []
     for _, hour in sorted(hours.items()):
+        hour.update(alarms.hour_times(hour['samples']))
         by_hour.append({'hour': hour['hour'], 'requests': _requests(hour['samples'])[0], 'p95': hour['p95'], 'p99': hour['p99'],
                         'users': hour['users'],
                         **{metric + '_level': '' if hour[metric] is None else alarms.time_level(hour[metric], config, metric=metric)

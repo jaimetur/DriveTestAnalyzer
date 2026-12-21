@@ -595,6 +595,14 @@ def test_it_learns_from_the_decisions_of_the_analysts_when_asked(client, tmp_pat
     assert client.get('/api/non-qualified-calls/dta-rca/rules').json()['learned'] == 4
     log = next(row for row in core.repository.list_logs(limit=50) if row['action'] == 'nq_dta_rca_learning')
     assert json.loads(log['details'])['learn'] is True
+    # Learning again writes only the rows that change (rewriting every one made the next change of an analyst wait).
+    with core.repository.connection() as connection:
+        connection.execute(f"CREATE TRIGGER kept_rows BEFORE DELETE ON {nq.NQ_DTA_LEARNED_TABLE} "
+                           "BEGIN SELECT RAISE(ABORT, 'a row that did not change was written again'); END")
+    core.repository.set_workspace_state(nq_dta_rca.LEARNED_FINGERPRINT_STATE_KEY, 'another')
+    assert nq._refresh_dta_learning(core.repository) == 4
+    with core.repository.connection() as connection:
+        connection.execute('DROP TRIGGER kept_rows')
     # A decision less leaves two others for the undecided call, and one for each decided call: they go back to the rule.
     client.patch(f"/api/non-qualified-calls/calls/{calls['0xE2']['call_key']}", json={'changes': {'root_category': '', 'root_cause': ''}})
     assert detail(client, calls['0xE3'])['values']['dta_rca_cause'] == 'LOS but weak signal'

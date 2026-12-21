@@ -515,7 +515,9 @@ def sample_of(figures: dict[str, Any]) -> dict[str, Any]:
     return {
         'requests': {key: requests.get(key) for key in ('count', 'errors', 'p50_ms', 'p95_ms', 'p99_ms')},
         **{key: requests[key] for key in ('automatic', 'visitors') if requests.get(key)},
-        'groups': {name: {k: v for k, v in stats.items() if k != 'histogram'}
+        # (With the times of the requests, so that an hour is judged by all of its own, see hour_times.)
+        'groups': {name: {**{k: v for k, v in stats.items() if k != 'histogram'},
+                          **({'times': times} if (times := request_metrics.sparse(stats.get('histogram') or [])) else {})}
                    for name, stats in requests.get('groups', {}).items()},
         'cpu': (figures.get('cpu') or {}).get('machine_percent'),
         'memory': (figures.get('memory') or {}).get('machine_percent'),
@@ -524,6 +526,27 @@ def sample_of(figures: dict[str, Any]) -> dict[str, Any]:
         'redis': {key: (figures.get('redis') or {}).get(key) for key in ('used_bytes', 'max_bytes', 'evicted_per_minute')},
         'users': figures.get('users'),
     }
+
+
+def hour_times(rows: Iterable[dict[str, Any]], group: str = 'interactive') -> dict[str, float | None]:
+    """The p95 and p99 of a type of request over all of its requests in some samples (an hour of them). Each request is in
+    the WINDOW_MINUTES samples that follow it, so adding them up changes no percentile. The samples kept before they had the
+    times of their requests only give the worst of their 5-minute windows, where one slow request of ten is the p95."""
+    stats = [found for row in rows if (found := (row.get('groups') or {}).get(group))]
+    histogram: dict[str, float] = {}
+    for item in stats:
+        for bound, count in (item.get('times') or {}).items():
+            histogram[bound] = histogram.get(bound, 0) + count
+    # (Of an hour with samples of both kinds, those with times.)
+    stats = [item for item in stats if item.get('times')] or stats
+    found: dict[str, float | None] = {}
+    for metric in METRICS:
+        # (No percentile of the hour is above the slowest of its windows: the bounds of a bucket may be far apart.)
+        most = max((item['p99_ms'] if histogram else item[metric + '_ms'] for item in stats
+                    if item.get('p99_ms' if histogram else metric + '_ms') is not None), default=None)
+        value = request_metrics.percentile_of(histogram, int(metric[1:]) / 100) if histogram else most
+        found[metric] = value if most is None or value is None else min(value, most)
+    return found
 
 
 def mark_emailed(repository: Any, keys: Iterable[str], *, recovered=False, moment: datetime | None = None) -> None:

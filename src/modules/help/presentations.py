@@ -349,9 +349,10 @@ class PresentationGenerator:
         return ''
 
     def ensure(self, figures: dict[str, Any], requested_by: str = 'system', *, force: bool = False, reason: str = '',
-               wait: bool = False) -> bool:
+               wait: bool = False, upkeep: bool = False) -> bool:
         """Generate the presentations again, in the background (or before returning with ``wait``), when their figures or
-        generator changed (once per change when it fails), or always with ``force``; True when a generation runs (or ran)."""
+        generator changed (once per change when it fails), or always with ``force``; True when a generation runs (or ran).
+        ``upkeep``: nobody asked for it (it follows from opening them), so its time counts among the jobs of the server."""
         key = figures_key(figures)
         with self.lock:
             if self.running:
@@ -363,7 +364,7 @@ class PresentationGenerator:
         if wait:
             self._generate(figures, key, requested_by, reason)
         else:
-            threading.Thread(target=job_times.bind(self._generate, requested_by), args=(figures, key, requested_by, reason), name='presentations', daemon=True).start()
+            threading.Thread(target=job_times.bind(self._generate, 'system' if upkeep else requested_by), args=(figures, key, requested_by, reason), name='presentations', daemon=True).start()
         return True
 
     def _generate(self, figures: dict[str, Any], key: str, requested_by: str, reason: str = '') -> None:
@@ -518,7 +519,7 @@ def install_presentation_routes(core: Any) -> None:
     def presentations(user=Depends(core.optional_user)) -> dict[str, Any]:
         # Opening them brings them up to date (a signed-in user's visit), meanwhile showing the last ones.
         if user is not None:
-            generator.ensure(presentation_figures(core), user.username)
+            generator.ensure(presentation_figures(core), user.username, upkeep=True)
         manifest = generator.manifest()
         return {**manifest, 'base': '/presentations/files', 'updating': generator.running, 'unavailable': generator.unavailable(),
                 'link_base': _PUBLIC_ADDRESS()}

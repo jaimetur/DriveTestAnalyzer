@@ -561,6 +561,36 @@ def test_the_hours_show_the_automatic_requests_apart(client):
         clear_alarms()
 
 
+def test_an_hour_is_judged_by_all_its_requests_and_not_by_its_worst_minutes():
+    def minute(at, quick, slow):
+        # (A 5-minute window as the samples keep it: its requests of 80 ms and of 4.5 s.)
+        histogram = [0] * (len(request_metrics.BUCKETS_MS) + 1)
+        histogram[request_metrics._bucket(80)], histogram[request_metrics._bucket(4500)] = quick, slow
+        group = {'count': quick + slow, 'p95_ms': request_metrics._percentile(histogram, .95),
+                 'p99_ms': request_metrics._percentile(histogram, .99), 'histogram': histogram}
+        return {'minute': f'2026-12-21T07:{at:02d}', **alarms.sample_of({'requests': {'groups': {'interactive': group}}})}
+
+    samples = [minute(at, 9, 1 if at in (20, 40) else 0) for at in range(0, 60, 5)]
+    assert samples[4]['groups']['interactive']['p95_ms'] > 4000 and 'histogram' not in samples[4]['groups']['interactive']
+    assert samples[4]['groups']['interactive']['times'] == {'100': 9, '5000': 1}
+    found = alarms.hour_times(samples)
+    assert found['p95'] <= 100 and 4000 < found['p99'] <= 5000
+    # Without the times of the requests (samples of before), the worst window; with some, only those count.
+    before = [{**sample, 'groups': {'interactive': {key: value for key, value in sample['groups']['interactive'].items() if key != 'times'}}}
+              for sample in samples]
+    assert alarms.hour_times(before)['p95'] > 4000
+    assert alarms.hour_times([before[4], *samples[9:]])['p99'] <= 100
+    assert alarms.hour_times([]) == alarms.hour_times(samples, 'heavy') == {'p95': None, 'p99': None}
+
+
+def test_a_single_request_gives_its_own_time():
+    request_metrics.reset()
+    request_metrics.record('POST', '/api/scoring/calculate', 200, 65)
+    found = request_metrics.summary(5)
+    assert (found['p95_ms'], found['p99_ms']) == (65000, 65000)
+    request_metrics.reset()
+
+
 def test_the_daily_summary_tells_what_the_day_was_like():
     from src.modules.core import alarm_digest
     def minute(hour, at, p95, count=40, errors=0):

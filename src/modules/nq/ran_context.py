@@ -161,10 +161,12 @@ class RanIndex:
             medians = grouped[['latitude', 'longitude']].median()
             firsts = grouped[['site_id', 'network', 'host_network']].first()
             site_keys = [str(key) for key in medians.index]
-            for position, key in enumerate(site_keys):
-                self.sites[key] = {'key': key, 'site_id': _text(firsts.at[key, 'site_id']), 'network': _text(firsts.at[key, 'network']),
-                                   'host_network': _text(firsts.at[key, 'host_network']), 'family': str(family),
-                                   'latitude': float(medians.at[key, 'latitude']), 'longitude': float(medians.at[key, 'longitude'])}
+            # (By columns: a cell of a DataFrame at a time took seconds with the sites of every network.)
+            columns = zip(site_keys, firsts['site_id'].tolist(), firsts['network'].tolist(), firsts['host_network'].tolist(),
+                          medians['latitude'].tolist(), medians['longitude'].tolist(), strict=True)
+            for position, (key, site_id, network, host, latitude, longitude) in enumerate(columns):
+                self.sites[key] = {'key': key, 'site_id': _text(site_id), 'network': _text(network), 'host_network': _text(host),
+                                   'family': str(family), 'latitude': float(latitude), 'longitude': float(longitude)}
                 self._positions[key] = position
             self._grids[str(family)] = _Grid(site_keys, medians['latitude'].to_numpy(dtype=float), medians['longitude'].to_numpy(dtype=float))
 

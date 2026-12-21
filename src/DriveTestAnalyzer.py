@@ -29,7 +29,7 @@ import tempfile
 import time as time_module
 import unicodedata
 import zipfile
-from collections import Counter, OrderedDict
+from collections import Counter, OrderedDict, defaultdict
 from collections.abc import Mapping
 from concurrent.futures import Future
 from contextlib import asynccontextmanager, closing, contextmanager, suppress, nullcontext
@@ -11034,7 +11034,9 @@ def server_hours() -> list[dict[str, Any]]:
     from src.modules.core import alarms
     samples = alarms.samples(repository, hours=24)
     hours: dict[str, dict[str, Any]] = {}
+    of_hour: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for sample in samples:
+        of_hour[sample['minute'][:13]].append(sample)
         hour = hours.setdefault(sample['minute'][:13], {'hour': sample['minute'][:13].replace('T', ' ') + ':00', 'requests': 0,
                                                          'errors': 0, 'automatic': None, 'automatic_errors': 0, 'automatic_jobs': 0, 'visitors': None, 'cpu': None, 'memory': None,
                                                          'disk': None, 'wait': None, 'users': None, 'samples': 0, 'typed': 0,
@@ -11053,20 +11055,19 @@ def server_hours() -> list[dict[str, Any]]:
         if sample.get('visitors'):
             hour['visitors'] = (hour['visitors'] or 0) + int(sample['visitors'].get('count') or 0)
         jobs = sample.get('jobs') or {}
-        # Each type of request apart: how many, and the worst of its times (a quiet hour or an older sample has none).
+        # Each type of request apart: how many (its times, below: a quiet hour or an older sample has none).
         hour['typed'] += bool(sample.get('groups'))
         for group, figures in (sample.get('groups') or {}).items():
             row = hour['groups'].get(group)
             if row is not None:
                 row['requests'] = (row['requests'] or 0) + int(figures.get('count') or 0)
-                for metric in alarms.METRICS:
-                    value = figures.get(f'{metric}_ms')
-                    if value is not None:
-                        row[metric] = max(row[metric] or 0, value)
         for key, value in (('cpu', sample.get('cpu')), ('memory', sample.get('memory')), ('disk', sample.get('disk')), ('users', sample.get('users')),
                            ('wait', jobs.get('interactive_seconds'))):
             if value is not None:
                 hour[key] = value if hour[key] is None else max(hour[key], value)
+    for minute, hour in hours.items():
+        for group, row in hour['groups'].items():
+            row.update(alarms.hour_times(of_hour[minute], group))
     policy = alarms.policy(repository)
     # (The requests of a sample are those of the 5 minutes before it: each request is in 5 samples in a row.)
     by_hour = [dict(hour, requests=round(hour['requests'] / alarms.WINDOW_MINUTES), errors=round(hour['errors'] / alarms.WINDOW_MINUTES),

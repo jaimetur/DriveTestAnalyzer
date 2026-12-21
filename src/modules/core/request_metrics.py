@@ -247,6 +247,8 @@ def _read(minutes: int, by_minute: dict[Any, list[float]] | None = None,
 
 
 def _percentile(counts: list[float], share: float) -> float | None:
+    """A percentile from the buckets, by its place between the bounds of its own. With the milliseconds of every request
+    after them (the counts of _read) it is never above their sum: a single request gives its own time."""
     total = sum(counts[:len(BUCKETS_MS) + 1])
     if not total:
         return None
@@ -256,9 +258,22 @@ def _percentile(counts: list[float], share: float) -> float | None:
         if count and seen + count >= target:
             low = BUCKETS_MS[index - 1] if index else 0
             high = BUCKETS_MS[index] if index < len(BUCKETS_MS) else BUCKETS_MS[-1] * 2
-            return round(low + (high - low) * (target - seen) / count)
+            value = low + (high - low) * (target - seen) / count
+            spent = counts[-1] if len(counts) == len(BUCKETS_MS) + 3 else 0
+            return round(min(value, spent) if spent else value)
         seen += count
     return float(BUCKETS_MS[-1] * 2)
+
+
+def percentile_of(histogram: dict[str, float], share: float) -> float | None:
+    """A percentile of a histogram kept by the bound of each bucket in milliseconds ('' the last one), see sparse."""
+    counts = [float(histogram.get(str(bound), 0)) for bound in (*BUCKETS_MS, '')]
+    return _percentile(counts, share)
+
+
+def sparse(histogram: list[float]) -> dict[str, int]:
+    """The buckets with requests, by their bound in milliseconds ('' the last one), as the samples of the server keep them."""
+    return {str(bound): int(count) for bound, count in zip((*BUCKETS_MS, ''), histogram) if count}
 
 
 def category(route: str, overrides: str = '') -> str:

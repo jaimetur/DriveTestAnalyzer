@@ -6460,9 +6460,23 @@ def _refresh_dta_learning(task_repository: Any) -> int:
             learned.append((int(row['dataset_id']), int(row['source_row_id']), domain_of(taxonomy, category, cause), category, cause,
                             nq_dta_rca.learned_evidence(str(row['rule']), row, count, total), count))
     with task_repository.connection() as connection:
-        connection.execute(f'DELETE FROM {NQ_DTA_LEARNED_TABLE}')
-        connection.executemany(f'INSERT OR REPLACE INTO {NQ_DTA_LEARNED_TABLE} '
-                               '(dataset_id, source_row_id, domain, category, cause, evidence, decisions) VALUES (?, ?, ?, ?, ?, ?, ?)', learned)
+        # Only the rows that changed are written: every row again (thousands, at each root cause an analyst chooses) held the
+        # workspace for seconds, and the next change of the analyst waited for it (ticket #294).
+        before = {(int(row[0]), int(row[1])): tuple(row) for row in connection.execute(
+            f'SELECT dataset_id, source_row_id, domain, category, cause, evidence, decisions FROM {NQ_DTA_LEARNED_TABLE}').fetchall()}
+        after = {(row[0], row[1]): row for row in learned}
+        gone: dict[int, list[int]] = {}
+        for key, row in before.items():
+            if after.get(key) != row:
+                gone.setdefault(key[0], []).append(key[1])
+        for dataset_id, row_ids in gone.items():
+            for start in range(0, len(row_ids), 500):
+                chunk = row_ids[start:start + 500]
+                connection.execute(f"DELETE FROM {NQ_DTA_LEARNED_TABLE} WHERE dataset_id = ? "
+                                   f"AND source_row_id IN ({', '.join('?' for _ in chunk)})", [dataset_id, *chunk])
+        if new := [row for key, row in after.items() if before.get(key) != row]:
+            connection.executemany(f'INSERT INTO {NQ_DTA_LEARNED_TABLE} '
+                                   '(dataset_id, source_row_id, domain, category, cause, evidence, decisions) VALUES (?, ?, ?, ?, ?, ?, ?)', new)
         connection.execute('INSERT INTO workspace_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
                            (nq_dta_rca.LEARNED_FINGERPRINT_STATE_KEY, fingerprint))
     return len(learned)
