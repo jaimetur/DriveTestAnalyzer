@@ -28,6 +28,8 @@ KEEP_MINUTES = 120
 FLUSH_SECONDS = 5.0
 # (requests7: older counts have fewer buckets.)
 KEY = 'requests7:{minute}'
+# The slowest request of each route in a minute, in milliseconds (a sorted set: the counts can only be added up).
+MAX_KEY = 'requests-max:{minute}'
 # The slowest routes listed need this many requests in the period (a single one may be a file being downloaded).
 SLOWEST_MIN_COUNT = 2
 # Requests that are not answers a user waits for: files of the interface, streams kept open, health checks.
@@ -63,6 +65,9 @@ _guard = threading.Lock()
 # (minute, route) -> [count per bucket..., errors, total milliseconds]
 _local: dict[tuple[int, str], list[float]] = defaultdict(lambda: [0.0] * (len(BUCKETS_MS) + 3))
 _pending: dict[tuple[int, str], list[float]] = defaultdict(lambda: [0.0] * (len(BUCKETS_MS) + 3))
+# (minute, route) -> milliseconds of its slowest request
+_local_max: dict[tuple[int, str], float] = {}
+_pending_max: dict[tuple[int, str], float] = {}
 _flusher_pid = 0
 # The slow requests one by one (from SLOW_MS): when, which, how long and who asked, so that an alarm on the response
 # times says what made them slow. Kept in Redis for every process (the latest SLOW_KEEP), else in this process.
@@ -109,6 +114,8 @@ def record(method: str, route: str, status: int, seconds: float, *, path: str = 
             counts[_bucket(milliseconds)] += 1
             counts[errors] += 1 if status >= 500 else 0
             counts[errors + 1] += milliseconds
+        for slowest_of in (_local_max, _pending_max):
+            slowest_of[(minute, label)] = max(slowest_of.get((minute, label), 0.0), milliseconds)
         _start_flusher()
     if len(_local) > 20000:
         _forget_old()
@@ -119,6 +126,7 @@ def _forget_old() -> None:
     with _guard:
         for key in [key for key in _local if key[0] < oldest]:
             del _local[key]
+            _local_max.pop(key, None)
 
 
 def _start_flusher() -> None:
@@ -148,6 +156,8 @@ def flush() -> bool:
             return True
         pending = dict(_pending)
         _pending.clear()
+        longest = dict(_pending_max)
+        _pending_max.clear()
         slow = list(_slow_pending)
         _slow_pending.clear()
     if not shared_cache.available():
@@ -167,6 +177,10 @@ def flush() -> bool:
                         pipe.hincrbyfloat(key, f'{label}\t{index}', round(value, 3))
                     else:
                         pipe.hincrby(key, f'{label}\t{index}', int(value))
+            pipe.expire(key, KEEP_MINUTES * 60)
+        for (minute, label), milliseconds in longest.items():
+            key = shared_cache.KEY_PREFIX + MAX_KEY.format(minute=minute)
+            pipe.zadd(key, {label: round(milliseconds, 3)}, gt=True)
             pipe.expire(key, KEEP_MINUTES * 60)
         pipe.execute()
         return True
@@ -244,6 +258,34 @@ def _read(minutes: int, by_minute: dict[Any, list[float]] | None = None,
                     row[index] += value
                     add_to_minute(minute, label, index, value)
     return merged, 'process'
+
+
+def _longest(minutes: int, scope: str, kind: Callable[[str], str]) -> dict[str, tuple[int, float]]:
+    """The slowest request of each type in the last ``minutes``: its minute and its milliseconds, without the automatic
+    ones and those of visitors. ``scope``: where _read found the counts."""
+    from src.modules.core import shared_cache
+    now = int(time.time() // 60)
+    wanted = range(now - minutes + 1, now + 1)
+    rows: list[tuple[int, str, float]] = []
+    if scope == 'server':
+        try:
+            pipe = shared_cache.client().pipeline(transaction=False)
+            for minute in wanted:
+                pipe.zrange(shared_cache.KEY_PREFIX + MAX_KEY.format(minute=minute), 0, -1, withscores=True)
+            rows = [(minute, label.decode() if isinstance(label, bytes) else label, float(value))
+                    for minute, values in zip(wanted, pipe.execute()) for label, value in values or ()]
+        except Exception:  # noqa: BLE001 - the figures without it
+            shared_cache._failed()  # noqa: SLF001
+    else:
+        with _guard:
+            rows = [(minute, label, value) for (minute, label), value in _local_max.items() if minute in wanted]
+    found: dict[str, tuple[int, float]] = {}
+    for minute, label, value in rows:
+        if not label.startswith((AUTOMATIC, VISITOR)):
+            name = kind(label)
+            if name not in found or value > found[name][1]:
+                found[name] = (minute, value)
+    return found
 
 
 def _percentile(counts: list[float], share: float) -> float | None:
@@ -396,8 +438,13 @@ def summary(minutes: int = 15, slowest: int = 6, describe: Callable[[str], str] 
                        'within': {str(goal): within(total, goal) for goal in its_goals}, 'timeline': timeline(name),
                        # (Also those asked for once: one slow calculation is what a user waited for.)
                        'slowest': [item for item in routes if category(item['route'], overrides or '') == name][:slowest]}
+    groups = grouped(merged, overrides) if overrides is not None else {}
+    if groups:
+        # (With its minute: a request is in the figures of the minutes after it, maybe of the next hour.)
+        for name, (minute, value) in _longest(max(1, min(KEEP_MINUTES, minutes)), scope, lambda route: category(route, overrides)).items():
+            groups[name].update(max_ms=round(value), max_at=time.strftime('%Y-%m-%dT%H:%M', time.gmtime(minute * 60)))
     return {**({'types': types} if type_goals is not None else {}),
-            **({'groups': grouped(merged, overrides), 'answers': grouped(merged, overrides, jobs=False)} if overrides is not None else {}),
+            **({'groups': groups, 'answers': grouped(merged, overrides, jobs=False)} if overrides is not None else {}),
             'minutes': minutes, 'scope': scope, 'automatic': automatic, 'visitors': visitors, 'count': count, 'errors': int(overall[errors]),
             'mean_ms': round(overall[errors + 1] / count) if count else None,
             'p50_ms': _percentile(overall, .5), 'p95_ms': _percentile(overall, .95), 'p99_ms': _percentile(overall, .99),
@@ -420,5 +467,7 @@ def reset() -> None:
     with _guard:
         _local.clear()
         _pending.clear()
+        _local_max.clear()
+        _pending_max.clear()
         _slow_local.clear()
         _slow_pending.clear()

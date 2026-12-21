@@ -7153,6 +7153,9 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .server-hour-figure.is-above-goal { background: #fbe183; color: #5f4b00; }
 .server-hour-figure.is-warning { background: #f79433; color: #4a2300; }
 .server-hour-figure.is-critical { background: #b3121d; color: #fff; }
+/* (Under the p99, the slowest request of the hour, in grey: the box over it gives up the height it takes.) */
+.server-hour-max { display: block; padding-right: .5rem; color: #6b7785; font-size: .68em; font-weight: 600; line-height: 1; text-align: right; white-space: nowrap; }
+.has-max .server-hour-figure { padding-block: 0; line-height: 1.15; }
 .server-hour-bar.is-requests { background: linear-gradient(90deg, #a9d3f2 var(--share), #eaf4fb var(--share)); color: #0f3d5c; }
 .server-hour-bar.is-interactive { background: linear-gradient(90deg, #a9c9f3 var(--share), #eaf2fd var(--share)); color: #123f78; }
 .server-hour-bar.is-analytical { background: linear-gradient(90deg, #cdb8ef var(--share), #f3edfc var(--share)); color: #47278a; }
@@ -7176,6 +7179,8 @@ body:has(dialog.server-hours-dialog[open]) { overflow: hidden; }
 .server-hours-body .server-alarms-history { min-width: max-content; font-size: clamp(.8rem, min(1.55dvh, 1.02vw), 1.05rem); }
 /* (Its 25 hours share the height there is.) */
 .server-hours-body :is(.server-hour-figure, .server-hour-bar) { padding: max(.19rem, calc((94dvh - 11.5rem) / 50 - .7em)) .42rem; }
+.server-hours-body .has-max .server-hour-figure { padding-block: max(0px, calc((94dvh - 11.5rem) / 50 - 1.1em)); }
+.server-hours-body .server-hour-max { padding-right: .42rem; }
 .server-hours-body thead th { padding-inline: .42rem; }
 .server-hours-body thead { position: sticky; top: 0; z-index: 3; }
 /* (White around its cells: no figure shows between them as the hours scroll under.) */

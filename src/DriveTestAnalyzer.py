@@ -11040,7 +11040,7 @@ def server_hours() -> list[dict[str, Any]]:
         hour = hours.setdefault(sample['minute'][:13], {'hour': sample['minute'][:13].replace('T', ' ') + ':00', 'requests': 0,
                                                          'errors': 0, 'automatic': None, 'automatic_errors': 0, 'automatic_jobs': 0, 'visitors': None, 'cpu': None, 'memory': None,
                                                          'disk': None, 'wait': None, 'users': None, 'samples': 0, 'typed': 0,
-                                                         'groups': {group: {'requests': None, 'p95': None, 'p99': None} for group in alarms.GROUPS}})
+                                                         'groups': {group: {'requests': None, 'p95': None, 'p99': None, 'max': None} for group in alarms.GROUPS}})
         requests = sample.get('requests') or {}
         hour['samples'] += 1
         hour['requests'] += int(requests.get('count') or 0)
@@ -11065,9 +11065,11 @@ def server_hours() -> list[dict[str, Any]]:
                            ('wait', jobs.get('interactive_seconds'))):
             if value is not None:
                 hour[key] = value if hour[key] is None else max(hour[key], value)
+    slowest = alarms.hour_slowest(samples)
     for minute, hour in hours.items():
         for group, row in hour['groups'].items():
-            row.update(alarms.hour_times(of_hour[minute], group))
+            row['max'] = slowest.get((minute, group))
+            row.update(alarms.hour_times(of_hour[minute], group, row['max']))
     policy = alarms.policy(repository)
     # (The requests of a sample are those of the 5 minutes before it: each request is in 5 samples in a row.)
     by_hour = [dict(hour, requests=round(hour['requests'] / alarms.WINDOW_MINUTES), errors=round(hour['errors'] / alarms.WINDOW_MINUTES),

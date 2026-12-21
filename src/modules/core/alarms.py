@@ -528,10 +528,26 @@ def sample_of(figures: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def hour_times(rows: Iterable[dict[str, Any]], group: str = 'interactive') -> dict[str, float | None]:
+def hour_slowest(samples: Iterable[dict[str, Any]]) -> dict[tuple[str, str], int]:
+    """The slowest request (milliseconds) of each hour ('2026-12-21T07') and type. An hour with samples kept before they
+    had it has none: only part of its requests would be known."""
+    found: dict[tuple[str, str], int] = {}
+    unknown: set[tuple[str, str]] = set()
+    for sample in samples:
+        for group, stats in (sample.get('groups') or {}).items():
+            if stats.get('max_ms') is not None:
+                key = (str(stats['max_at'])[:13], group)
+                found[key] = max(found.get(key, 0), stats['max_ms'])
+            elif stats.get('count'):
+                unknown.add((sample['minute'][:13], group))
+    return {key: value for key, value in found.items() if key not in unknown}
+
+
+def hour_times(rows: Iterable[dict[str, Any]], group: str = 'interactive', slowest: float | None = None) -> dict[str, float | None]:
     """The p95 and p99 of a type of request over all of its requests in some samples (an hour of them). Each request is in
     the WINDOW_MINUTES samples that follow it, so adding them up changes no percentile. The samples kept before they had the
-    times of their requests only give the worst of their 5-minute windows, where one slow request of ten is the p95."""
+    times of their requests only give the worst of their 5-minute windows, where one slow request of ten is the p95.
+    ``slowest``: the slowest request of the hour (see hour_slowest), which neither is above."""
     stats = [found for row in rows if (found := (row.get('groups') or {}).get(group))]
     histogram: dict[str, float] = {}
     for item in stats:
@@ -545,7 +561,8 @@ def hour_times(rows: Iterable[dict[str, Any]], group: str = 'interactive') -> di
         most = max((item['p99_ms'] if histogram else item[metric + '_ms'] for item in stats
                     if item.get('p99_ms' if histogram else metric + '_ms') is not None), default=None)
         value = request_metrics.percentile_of(histogram, int(metric[1:]) / 100) if histogram else most
-        found[metric] = value if most is None or value is None else min(value, most)
+        limits = [limit for limit in (most, slowest) if limit is not None]
+        found[metric] = None if value is None else min(value, *limits)
     return found
 
 

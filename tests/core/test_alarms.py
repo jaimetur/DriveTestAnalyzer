@@ -583,6 +583,42 @@ def test_an_hour_is_judged_by_all_its_requests_and_not_by_its_worst_minutes():
     assert alarms.hour_times([]) == alarms.hour_times(samples, 'heavy') == {'p95': None, 'p99': None}
 
 
+def test_the_slowest_request_of_an_hour_shows_under_its_p99(client):
+    request_metrics.reset()
+    for seconds in (.08, 4.31, 4.2):
+        request_metrics.record('GET', '/api/one', 200, seconds)
+    request_metrics.record('GET', '/api/two', 200, 9, automatic=True)
+    request_metrics.record('GET', '/api/three', 200, 8, visitor=True)
+    request_metrics.record('POST', '/api/scoring/calculate', 200, 12)
+    groups = request_metrics.summary(5, overrides='')['groups']
+    request_metrics.reset()
+    assert (groups['interactive']['max_ms'], groups['analytical']['max_ms'], 'max_ms' in groups['heavy']) == (4310, 12000, False)
+
+    # The request of 07:59 is also in the samples of the first minutes of 08h: it belongs to 07h only.
+    def sample(minute, longest, at):
+        return {'minute': minute, 'groups': {'interactive': {'count': 9, 'p95_ms': 900, 'p99_ms': 5000, 'max_ms': longest, 'max_at': at,
+                                                             'times': {'100': 8, '5000': 1}}}}
+    samples = [sample('2026-12-21T07:59', 300, '2026-12-21T07:58'), sample('2026-12-21T08:01', 4310, '2026-12-21T07:59'),
+               sample('2026-12-21T08:06', 700, '2026-12-21T08:03')]
+    found = alarms.hour_slowest(samples)
+    assert found == {('2026-12-21T07', 'interactive'): 4310, ('2026-12-21T08', 'interactive'): 700}
+    # No percentile is above it; an hour with samples of before, which did not have it, shows none.
+    assert alarms.hour_times(samples[2:], slowest=700)['p99'] == 700
+    before = {'minute': '2026-12-21T08:00', 'groups': {'interactive': {'count': 3, 'p95_ms': 90, 'p99_ms': 95}}}
+    assert alarms.hour_slowest([before, *samples]) == {('2026-12-21T07', 'interactive'): 4310}
+
+    clear_alarms()
+    try:
+        figures = busy(p95_ms=300, p99_ms=900)
+        figures['requests']['groups']['interactive'].update(max_ms=4310, max_at=alarms.datetime.now(alarms.timezone.utc).strftime('%Y-%m-%dT%H:%M'))
+        alarms.check(core.repository, figures)
+        assert core.server_hours()[0]['groups']['interactive']['max'] == 4310
+        login(client)
+        assert '>max 4.31 s</small>' in client.get('/api/server-status/last-24-hours').text
+    finally:
+        clear_alarms()
+
+
 def test_a_single_request_gives_its_own_time():
     request_metrics.reset()
     request_metrics.record('POST', '/api/scoring/calculate', 200, 65)

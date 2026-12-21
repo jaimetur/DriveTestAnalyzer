@@ -65,8 +65,9 @@ def figures(samples: list[dict[str, Any]], before: list[dict[str, Any]], config:
         hour['samples'].append(sample)
         hour['users'] = max(hour['users'], int(sample.get('users') or 0))
     by_hour = []
-    for _, hour in sorted(hours.items()):
-        hour.update(alarms.hour_times(hour['samples']))
+    slowest = alarms.hour_slowest(samples)
+    for key, hour in sorted(hours.items()):
+        hour.update(alarms.hour_times(hour['samples'], slowest=slowest.get((key, 'interactive'))))
         by_hour.append({'hour': hour['hour'], 'requests': _requests(hour['samples'])[0], 'p95': hour['p95'], 'p99': hour['p99'],
                         'users': hour['users'],
                         **{metric + '_level': '' if hour[metric] is None else alarms.time_level(hour[metric], config, metric=metric)
