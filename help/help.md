@@ -13,7 +13,7 @@ Help Navigation groups chapters under General, Main Modules, Administrative Modu
 
 ## Complete guide
 
-The whole documentation in one document: open it to read it page by page by chapter, or download it as PDF or Word. **Export** at the top of each page exports one guide.
+The whole documentation in one document: open it to read it page by page by chapter, or download it as PDF or Word. **Export** at the top of each page exports one guide. After an update the server prepares the new guides in the background, in a minute or two; until then the previous ones open.
 
 ```documentation
 all

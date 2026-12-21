@@ -104,6 +104,7 @@ JOBS: dict[str, tuple[str, str, str]] = {
     'PresentationGenerator._generate': ('', 'Presentations of the Help', HEAVY),
     'DemoVideoGenerator._generate': ('', 'Videos of the Help', HEAVY),
     'prepare_help_guides': ('', 'Guides of the Help', UPKEEP),
+    'make_help_guide': ('', 'Guides of the Help', UPKEEP),
     'empty_workspace_trash': ('', 'Emptying the trash of the workspaces', UPKEEP),
     'fill_feedback_use_from_app_events': ('', 'Upkeep of the server', UPKEEP),
     'fill_user_last_logins_from_app_events': ('', 'Upkeep of the server', UPKEEP),

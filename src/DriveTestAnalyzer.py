@@ -19027,11 +19027,14 @@ _help_export_locks: dict[str, Lock] = {}
 _help_export_locks_guard = Lock()
 
 
-def help_export_file(scope: str, doc: str, export_format: str, user: SessionUser | None) -> tuple[Path, bool, str, int, str]:
+def help_export_file(scope: str, doc: str, export_format: str, user: SessionUser | None, *,
+                     previous: bool = False) -> tuple[Path, bool, str, int, str]:
     """The Word or PDF file of a Help chapter (``scope=guide``) or of the whole documentation (``scope=all``), built when
     it is missing: its path, whether it was already there, its title, its number of chapters and the chapter asked for.
     The files are kept under the data folder (help-exports) until the chapters, the application version or the exporter
-    change, so the whole documentation is built once per change."""
+    change, so the whole documentation is built once per change. With ``previous``, a file that has to be built again is
+    answered with the one of before, at once, while the new one is made in the background."""
+    from src.modules.core import leadership
     from src.modules.help import help_export
 
     module_settings = load_module_labels(repository)
@@ -19058,9 +19061,15 @@ def help_export_file(scope: str, doc: str, export_format: str, user: SessionUser
     folder = Path(settings.data_dir) / 'help-exports'
     stem = re.sub(r'[^a-z0-9-]+', '-', f'{scope}-{Path(requested).stem}'.lower()).strip('-')
     target = folder / f'{stem}-{export_format}-{key}.{export_format}'
+    if previous and not target.is_file():
+        earlier = sorted((path.stat().st_mtime, path) for path in folder.glob(f'{stem}-{export_format}-*.{export_format}'))
+        if earlier:
+            _make_help_guide_later(scope, requested, key)
+            return earlier[-1][1], True, file_title, len(chapters), requested
     with _help_export_locks_guard:
         lock = _help_export_locks.setdefault(f'{stem}-{export_format}', Lock())
-    with lock:
+    # (Between the processes of the server too, which share the files: the second one finds it made.)
+    with lock, nullcontext() if target.is_file() else leadership.exclusive(f'help-export-{stem}-{export_format}'):
         cached = target.is_file()
         if not cached:
             content = (help_export.chapter_docx(chapters[0], __version__) if scope == 'guide'
@@ -19075,12 +19084,13 @@ def help_export_file(scope: str, doc: str, export_format: str, user: SessionUser
                         'reason': 'PDF conversion unavailable or failed'}))
                     raise HTTPException(status_code=503, detail='PDF export needs LibreOffice on the server.')
             folder.mkdir(parents=True, exist_ok=True)
-            # (Earlier files of the same export are replaced.)
-            for stale in folder.glob(f'{stem}-{export_format}-*.{export_format}'):
-                stale.unlink(missing_ok=True)
             partial = target.with_suffix(f'.{export_format}.part')
             partial.write_bytes(content)
             partial.replace(target)
+            # (Earlier files of the same export are replaced, once the new one is there: see previous.)
+            for stale in folder.glob(f'{stem}-{export_format}-*.{export_format}'):
+                if stale != target:
+                    stale.unlink(missing_ok=True)
     return target, cached, file_title, len(chapters), requested
 
 
@@ -19131,6 +19141,26 @@ def prepare_help_guides() -> dict[str, Any]:
     if made:
         repository.try_add_log('system', 'help_guides_prepared', json.dumps(result))
     return result
+
+
+_help_guides_later: set[str] = set()
+
+
+def make_help_guide(scope: str, doc: str) -> None:
+    """The PDF of a guide that changed while the server runs (a module renamed), or that startup has not reached yet."""
+    try:
+        help_export_file(scope, doc, 'pdf', None)
+    except Exception as exc:  # noqa: BLE001 - the guide of before stays
+        print(f'Unable to prepare the Help guide {doc or "of the whole documentation"}: {exc}', file=sys.stderr, flush=True)
+
+
+def _make_help_guide_later(scope: str, doc: str, key: str) -> None:
+    """``make_help_guide`` in the background, once per version of the guide in each process."""
+    with _help_export_locks_guard:
+        if not HELP_GUIDES_AT_STARTUP or key in _help_guides_later:
+            return
+        _help_guides_later.add(key)
+    Thread(target=job_times.bind(make_help_guide), args=(scope, doc), name='help-guide', daemon=True).start()
 
 
 def start_preparing_help_guides() -> Thread | None:
@@ -19184,7 +19214,7 @@ def help_guide(doc: str = '', opened: bool = False, user: SessionUser | None = D
     started = time_module.monotonic()
     scope, requested = _help_guide_scope(doc)
     try:
-        target, cached, file_title, chapters, requested = help_export_file(scope, requested, 'pdf', user)
+        target, cached, file_title, chapters, requested = help_export_file(scope, requested, 'pdf', user, previous=True)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail='Help chapter not found.') from exc
     outline = help_guide_outline(target, 1 if scope == 'all' else 2)
@@ -19208,7 +19238,7 @@ def help_guide_page(index: int, doc: str = '', thumb: bool = False, user: Sessio
 
     scope, requested = _help_guide_scope(doc)
     try:
-        target, _, _, _, _ = help_export_file(scope, requested, 'pdf', user)
+        target, _, _, _, _ = help_export_file(scope, requested, 'pdf', user, previous=True)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail='Help chapter not found.') from exc
     folder = target.parent / f'{target.stem}-pages'

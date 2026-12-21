@@ -1,6 +1,8 @@
 import json
 import re
 from io import BytesIO
+from pathlib import Path
+from threading import Thread
 
 from docx import Document
 
@@ -189,3 +191,38 @@ def test_the_guides_are_made_at_startup_only_when_they_changed(client, monkeypat
     tried = []
     monkeypatch.setattr(pptx_to_docx, 'document_pdf', lambda content, suffix, whole=False: tried.append(1) and None)
     assert core.prepare_help_guides()['guides'] == 0 and len(tried) == 1
+
+
+def test_the_guide_of_before_opens_while_the_new_one_is_made(client, monkeypatch):
+    import pymupdf
+    from threading import Event
+
+    ready, made = Event(), []
+
+    def fake_pdf(content, suffix, whole=False):
+        if made:
+            assert ready.wait(20)
+        made.append(1)
+        document = pymupdf.open()
+        for _ in range(len(made) + 1):
+            document.new_page().insert_text((72, 72), 'Page')
+        return document.tobytes()
+
+    monkeypatch.setattr(pptx_to_docx, 'document_pdf', fake_pdf)
+    monkeypatch.setattr(core, 'HELP_GUIDES_AT_STARTUP', True)
+    core._help_guides_later.clear()
+    before = client.get('/api/help/guide').json()
+    assert before['pages'] == 2 and len(made) == 1
+    # Another version: the guide of before at once, its pages too, and the new one made once in the background.
+    monkeypatch.setattr(core, '__version__', '99.0')
+    threads = []
+    monkeypatch.setattr(core, 'Thread', lambda *args, **kwargs: threads.append(Thread(*args, **kwargs)) or threads[-1])
+    assert client.get('/api/help/guide').json() == before == client.get('/api/help/guide').json()
+    assert client.get('/api/help/guide/pages/1').status_code == 200
+    assert len(threads) == 1 and len(made) == 1
+    ready.set()
+    threads[0].join(20)
+    after = client.get('/api/help/guide').json()
+    assert after['pages'] == 3 and after['key'] != before['key'] and len(made) == 2
+    folder = Path(core.settings.data_dir) / 'help-exports'
+    assert [path.stem.rsplit('-', 1)[-1] for path in folder.glob('all-pdf-*.pdf')] == [after['key']]

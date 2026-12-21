@@ -12,6 +12,7 @@
 #### 🚀 Enhancements:
 - **Quicker saves in NQ Calls:** choosing the Root Category or Root Cause of a call no longer makes the next changes wait 2 to 4 seconds: the DT Analyzer RCA, which learns from each choice, only writes the calls whose learned cause changes. The first **Failure Map** each server process opens takes about 2 seconds less ([ticket #294](https://108.132.147.165:8443/tickets/294)).
 - **Last 24 Hours tells how each hour was:** the p95 and p99 of an hour are those of all its requests, not its worst 5 minutes, where a single slow request of a quiet hour coloured it all; the daily summary judges the hours the same way. Under each p99, in grey, the slowest request of the hour. The presentations of the Help that are brought up to date when somebody opens them count among the jobs of the server ([ticket #294](https://108.132.147.165:8443/tickets/294)).
+- **The Help guide opens at once after an update:** while the server prepares in the background the guides that changed, the Help and the landing page show those of before instead of keeping the first visitor waiting (over 20 seconds for the complete guide) ([ticket #294](https://108.132.147.165:8443/tickets/294)).
 
 #### 🐛 Bug fixes:
 
