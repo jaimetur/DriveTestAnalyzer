@@ -1,5 +1,5 @@
 __app_name__ = "DriveTest Analyzer"
-__version__ = "0.12.11"
-__release_date__ = "2026-12-11"
+__version__ = "0.12.12"
+__release_date__ = "2026-12-21"
 __author__ = "Jaime Tur"
 __author_email__ = "jaime.tur@ericsson.com"
