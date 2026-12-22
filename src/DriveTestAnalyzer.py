@@ -25812,6 +25812,16 @@ def _keep_saved_scoring_result(task_repository: Repository, filter_id: int) -> N
         ensure_ascii=False))
 
 
+def _prepare_saved_scoring_result(task_repository: Repository, saved_scoring: dict[str, Any]) -> None:
+    """Build and keep a result as served before it is saved (see saved_scorings.PREPARE_RESULT, ticket #296)."""
+    saved_scoring['unavailable'] = ''
+    started = time_module.monotonic()
+    _packed_saved_scoring_result(task_repository, saved_scoring)
+    task_repository.try_add_log('system', 'scoring_result_prepared', json.dumps({
+        'saved_scoring_id': int(saved_scoring['id']), 'name': saved_scoring.get('name') or '',
+        'seconds': round(time_module.monotonic() - started, 1)}, ensure_ascii=False))
+
+
 def _add_jobs_ahead(task_repository: Repository, saved_scoring: dict[str, Any]) -> None:
     """How many jobs of the server run before a queued Saved Scoring is calculated (``jobs_ahead``), which the page shows
     while it waits (ticket #190)."""
@@ -25952,6 +25962,7 @@ def _queue_core_nodes(task_repository: Repository, filter_id: int, username: str
 import src.modules.scoring.saved_scorings as _saved_scorings_module  # noqa: E402
 
 _saved_scorings_module.CORE_NODES_QUEUE = _queue_core_nodes
+_saved_scorings_module.PREPARE_RESULT = _prepare_saved_scoring_result
 
 
 def _recalculate_saved_scoring(task_repository: Repository, filter_id: int) -> bool:

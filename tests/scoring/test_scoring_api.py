@@ -1035,6 +1035,69 @@ def test_a_favourite_scoring_opens_from_its_result_kept_on_disk(scoring_api, mon
     assert list(kept[0].parent.glob(f'{job_id}-*.json.gz')) == [newer] and newer.read_bytes() == b'packed'
 
 
+def test_a_calculation_ends_with_its_result_ready_to_be_opened(scoring_api, monkeypatch):
+    """Ticket #296: the result as served is built before the calculation ends, and before a change of the saved result (its
+    Points Lost Map, its GAP by Core Node) takes the place of the one shown."""
+    client, repository = scoring_api['client'], scoring_api['repository']
+    created = client.post('/api/scoring/saved-scorings', json={
+        'dataset_ids': scoring_api['complete_dataset_ids'], 'aggregation_levels': ['Operator', 'Region'],
+        'nr_mode': 'NSA', 'baseline_operator': 'EE'})
+    job_id = created.json()['saved_scoring']['id']
+    build, seen = app_module._saved_scoring_payload, []
+
+    def built(saved_scoring, *args):
+        row = saved_scorings._saved_scoring_row(repository, job_id)
+        seen.append((row['status'], row['message']))
+        return build(saved_scoring, *args)
+    monkeypatch.setattr(app_module, '_saved_scoring_payload', built)
+    saved_scorings.calculate_saved_scoring(repository, job_id)
+    assert seen == [('processing', 'Preparing the results to be opened')]
+
+    def opened():
+        response = client.get(f'/api/scoring/saved-scorings/{job_id}')
+        assert response.status_code == 200
+        return response.json()
+    first = opened()
+    assert first['saved_scoring']['status'] == 'completed' and first['saved_scoring']['progress'] == 100
+    assert len(seen) == 1
+    # What is prepared is what opening it would build.
+    app_module.SCORING_RESULTS_CACHE.clear()
+    fresh = build(saved_scorings.get_saved_scoring(repository, job_id, include_result=True) | {'unavailable': ''},
+                  repository.list_operator_mapping_groups(), repository.list_vendor_mapping_groups(), None)
+    assert json.loads(json.dumps(fresh, default=str))['views'] == first['views']
+
+    # Changed later: prepared first; another change meanwhile is kept too.
+    def note(result):
+        result.setdefault('notes', []).append('map')
+        if len(seen) == 1:
+            row = saved_scorings._saved_scoring_row(repository, job_id)
+            other = saved_scorings.result_files.load(repository.db_path, row['result_json'])
+            saved_scorings._update_saved_scoring(repository, job_id, result_json=json.dumps({**other, 'other': 'nodes'}))
+        return True
+    assert saved_scorings._change_saved_result(repository, job_id, note)
+    assert len(seen) == 3
+    result = saved_scorings.get_saved_scoring(repository, job_id, include_result=True)['result']
+    assert result['notes'] == ['map'] and result['other'] == 'nodes'
+    assert opened()['notes'] == ['map'] and len(seen) == 3
+
+    # Renamed while it is prepared: it is shown with its new name.
+    def rename(_result):
+        return True
+    prepare = saved_scorings.PREPARE_RESULT
+
+    def renamed_meanwhile(task_repository, saved_scoring):
+        prepare(task_repository, saved_scoring)
+        with task_repository.connection() as connection:
+            connection.execute("UPDATE saved_scorings SET name = 'Weekly' WHERE id = ?", (job_id,))
+    monkeypatch.setattr(saved_scorings, 'PREPARE_RESULT', renamed_meanwhile)
+    assert saved_scorings._change_saved_result(repository, job_id, rename)
+    assert opened()['saved_scoring']['name'] == 'Weekly'
+
+    # One that cannot be prepared is saved all the same.
+    monkeypatch.setattr(saved_scorings, 'PREPARE_RESULT', lambda *_args: 1 / 0)
+    assert saved_scorings._change_saved_result(repository, job_id, rename)
+
+
 def test_the_result_as_served_is_built_apart_alike_and_once(scoring_api, monkeypatch):
     """Ticket #188: the views of a result are built in a process of their own, so the other users are answered
     meanwhile; they are the same as built in the application, and whoever opens a result being built waits for it."""

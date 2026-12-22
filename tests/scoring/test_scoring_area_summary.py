@@ -822,3 +822,23 @@ def test_the_route_comparison_of_before_is_left_out_of_the_scoring():
     assert 'route_comparison' not in request and 'route_options' not in request
     key = lambda summary: saved_scoring_key([1], ['Operator'], 'NSA', 'EE', {}, 'p', summary)
     assert key({**request, 'route_comparison': True, 'route_options': {'loose_cells': 6}}) == key(request)
+
+
+@pytest.mark.parametrize('time_split', ['All', 'Campaign'])
+def test_the_areas_worked_out_in_parts_are_those_of_the_whole_calculation(monkeypatch, time_split):
+    # Ticket #296: each part has every row of its areas, also when only one of them has a single campaign.
+    from src.modules.scoring import scoring_area_summary
+    job, result, frames, kwargs = _calculation()
+    result['area_summary'] = calculate_area_summary(scoring_engine.calculate_scoring, frames, job['levels'],
+                                                    {'breakdown': 'City', 'cities': ['London'], 'time_split': time_split}, kwargs)
+    parts = []
+
+    def run(pieces):
+        parts.append(len(pieces))
+        # (Whatever the order they end in.)
+        return list(reversed([piece() for piece in reversed(pieces)]))
+    whole = build_area_summary(job, result)
+    assert build_area_summary(job, result, run=run) == whole
+    monkeypatch.setattr(scoring_area_summary, 'AREA_PART_ROWS', 1)
+    assert build_area_summary(job, result, run=run) == whole
+    assert whole and parts[-1] > len(result['area_summary']['passes'])

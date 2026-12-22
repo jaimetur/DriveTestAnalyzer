@@ -78,8 +78,8 @@ def saved_scoring_payload(saved_scoring: dict[str, Any], operator_groups: list[d
 
     NSA vs SA also gives the results of each NR Mode on their own (``nr_mode_parts``, NSA then SA), which the page shows
     one below the other in every tab. The views of each part and scoring need nothing of the others: ``run`` works them
-    out (one after the other when it is not given), ``encode`` is applied to each where it is built and ``placed`` to
-    what comes back."""
+    out, and the parts of their areas (one after the other when it is not given), ``encode`` is applied to each where it
+    is built and ``placed`` to what comes back."""
     from src.modules.scoring.scoring_views import normalize_result_gaps, nr_mode_result
     from src.modules.cdr.nr_mode import NR_MODES, NSA_VS_SA, normalize_scoring_nr_mode, nr_modes_of
 
@@ -104,8 +104,9 @@ def saved_scoring_payload(saved_scoring: dict[str, Any], operator_groups: list[d
              for kind in (_best, _best_areas, _reliable, _reliable_areas)]
     # (The largest first: the whole result takes as long as its NR Modes together.)
     built = dict(zip(tasks, (run or _one_by_one)([
-        _Task(_kept_areas, (keep, kind, *parts[index][:2], operator_groups, vendor_groups, fallback, encode))
-        if keep is not None and kind in (_best_areas, _reliable_areas)
+        _Task(_kept_areas if keep is not None else kind, (*((keep, kind) if keep is not None else ()), *parts[index][:2],
+                                                          operator_groups, vendor_groups, fallback, encode, run))
+        if kind in (_best_areas, _reliable_areas)
         else _Task(kind, (*parts[index][:2], operator_groups, vendor_groups, fallback, encode)) for index, kind in tasks])))
     payloads = []
     for index, (part_filter, part_result, mode) in enumerate(parts):
@@ -148,24 +149,24 @@ def _best(saved_scoring: dict[str, Any], result: dict[str, Any], operator_groups
 
 
 def _best_areas(saved_scoring: dict[str, Any], result: dict[str, Any], operator_groups: list[dict], vendor_groups: list[dict],
-                fallback: dict[str, Any] | None, encode: Callable[[Any], Any]) -> Any:
+                fallback: dict[str, Any] | None, encode: Callable[[Any], Any], run: Run | None = None) -> Any:
     """The National & Geographical Areas Trends of a result, shown in Scoring Trends."""
     from src.modules.scoring.scoring_area_summary import build_area_summary
     try:
         return encode(build_area_summary(
             saved_scoring if saved_scoring.get('configuration') or result.get('configuration') else {**saved_scoring, 'configuration': fallback},
-            result, operator_groups, vendor_mapping_groups=vendor_groups))
+            result, operator_groups, vendor_mapping_groups=vendor_groups, run=run))
     except ValueError as exc:
         raise ResultViewsError(str(exc)) from exc
 
 
 def _kept_areas(keep: Keep, kind: Callable[..., Any], saved_scoring: dict[str, Any], result: dict[str, Any],
                 operator_groups: list[dict], vendor_groups: list[dict], fallback: dict[str, Any] | None,
-                encode: Callable[[Any], Any]) -> Any:
+                encode: Callable[[Any], Any], run: Run | None = None) -> Any:
     """The areas of a scoring as they were built last time when nothing they show has changed, else built and kept."""
     from src.modules.cdr.column_names import current_campaign_map
     result = {key: value for key, value in result.items() if key not in _NOT_IN_AREAS}
-    arguments = (saved_scoring, result, operator_groups, vendor_groups, fallback, encode)
+    arguments = (saved_scoring, result, operator_groups, vendor_groups, fallback, encode, run)
     own = {key: value for key, value in saved_scoring.items() if key not in _NOT_OF_AREAS}
     try:
         # (marshal, version 2: the same values give the same bytes, several times faster than as JSON.)
@@ -211,14 +212,15 @@ def _reliable(saved_scoring: dict[str, Any], result: dict[str, Any], operator_gr
 
 
 def _reliable_areas(saved_scoring: dict[str, Any], result: dict[str, Any], operator_groups: list[dict], vendor_groups: list[dict],
-                    fallback: dict[str, Any] | None, encode: Callable[[Any], Any]) -> Any:
+                    fallback: dict[str, Any] | None, encode: Callable[[Any], Any], run: Run | None = None) -> Any:
     """The National & Geographical Areas Trends of the Most Reliable scoring of a result (None without one)."""
     from src.modules.scoring.scoring import most_reliable_result
     from src.modules.scoring.scoring_area_summary import build_area_summary
     try:
         reliable = most_reliable_result(result, _baseline(saved_scoring), saved_scoring.get('configuration') or fallback)
         return None if reliable is None else encode(build_area_summary(
-            {**saved_scoring, 'configuration': reliable['configuration']}, reliable, operator_groups, vendor_mapping_groups=vendor_groups))
+            {**saved_scoring, 'configuration': reliable['configuration']}, reliable, operator_groups, vendor_mapping_groups=vendor_groups,
+            run=run))
     except ValueError as exc:
         raise ResultViewsError(str(exc)) from exc
 

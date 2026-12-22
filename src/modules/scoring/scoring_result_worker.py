@@ -2,8 +2,8 @@
 
 Building the views of a large result keeps a processor busy for up to a minute: in the process of the application it
 would slow down the requests of every other user meanwhile. Its pieces (the whole result and each NR Mode, the Best
-Network and the Most Reliable scoring of each, and their areas) are built at the same time, each in a process forked
-from this one. The parent sends the inputs pickled on stdin; the process leaves the result as served (JSON compressed
+Network and the Most Reliable scoring of each, and their areas, split in parts) are built at the same time, each in a
+process forked from this one. The parent sends the inputs pickled on stdin; the process leaves the result as served (JSON compressed
 with gzip) in the file it was given, or the error in its error file.
 """
 from __future__ import annotations
@@ -16,8 +16,9 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-# How many pieces of a result are built at the same time (up to twelve: three parts, two scorings, their views and areas).
-PIECES_AT_ONCE = max(1, min(6, (os.cpu_count() or 1) // 2))
+# How many pieces of a result are built at the same time (up to twelve: three parts, two scorings, their views and areas;
+# and the parts of the areas), whatever their number: half the processors at most, the others are for the users.
+PIECES_AT_ONCE = max(1, min(8, (os.cpu_count() or 1) // 2))
 
 # The exit code of a result whose views cannot be built (its message is in the error file).
 VIEWS_ERROR = 3
@@ -37,27 +38,44 @@ def _watch_the_parent() -> None:
 
 
 def _piece(number: int) -> Any:
-    return _pieces[number]()
+    global _in_a_piece
+    with _room:
+        _in_a_piece = True
+        try:
+            return _pieces[number]()
+        finally:
+            _in_a_piece = False
 
 
 # What the processes of the pieces build: they are forked once it is set, so nothing is sent to them.
 _pieces: list[Callable[[], Any]] = []
+# The places of the pieces being built, shared by every process of a result, and whether this process has one.
+_room: Any = None
+_in_a_piece = False
 
 
 def run_at_once(pieces: list[Callable[[], Any]]) -> list[Any]:
     """What each piece returns, in their order, each built in a process forked from this one (Linux, where the server
-    runs; elsewhere one after the other)."""
-    global _pieces
+    runs; elsewhere one after the other). A piece may split its own work with it: its place is for its parts meanwhile."""
+    global _pieces, _room
     if PIECES_AT_ONCE < 2 or len(pieces) < 2 or not sys.platform.startswith('linux'):
         return [piece() for piece in pieces]
     import multiprocessing
     from concurrent.futures import ProcessPoolExecutor
+    context = multiprocessing.get_context('fork')
+    before, inside = _pieces, _in_a_piece
+    if _room is None:
+        _room = context.BoundedSemaphore(PIECES_AT_ONCE)
     _pieces = pieces
+    if inside:
+        _room.release()
     try:
-        with ProcessPoolExecutor(min(PIECES_AT_ONCE, len(pieces)), multiprocessing.get_context('fork'), _watch_the_parent) as pool:
+        with ProcessPoolExecutor(min(PIECES_AT_ONCE, len(pieces)), context, _watch_the_parent) as pool:
             return list(pool.map(_piece, range(len(pieces))))
     finally:
-        _pieces = []
+        _pieces = before
+        if inside:
+            _room.acquire()
 
 
 # The areas of a result are kept a day in Redis: its Points Lost Map and its GAP by Core Node, which end soon after its

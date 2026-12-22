@@ -11,6 +11,7 @@ import importlib
 import inspect
 import itertools
 import json
+import logging
 import math
 import os
 import sqlite3
@@ -57,6 +58,8 @@ from src.modules.scoring.scoring_config import (
     validate_scoring_configuration,
 )
 
+
+LOGGER = logging.getLogger(__name__)
 
 CDR_DATASET_KINDS = frozenset({'data', 'voice', 'speech'})
 DEFAULT_BASELINE_OPERATOR = 'EE'
@@ -1899,6 +1902,12 @@ def get_saved_scoring(
         row = connection.execute(f'SELECT * FROM {SAVED_SCORINGS_TABLE} WHERE id = ?', (int(filter_id),)).fetchone()
     if row is None:
         return None
+    return _read_saved_scoring(repository, row, include_result, include_internal_snapshot)
+
+
+def _read_saved_scoring(repository: Repository, row: Any, include_result: bool = True,
+                        include_internal_snapshot: bool = False) -> dict[str, Any]:
+    """get_saved_scoring, from its row."""
     saved_scoring = _row_to_saved_scoring(
         row, include_result=include_result, include_internal_snapshot=include_internal_snapshot, database=repository.db_path,
     )
@@ -1993,7 +2002,7 @@ def _claim_calculation(repository: Repository, filter_id: int, now: str) -> bool
 
 def _update_saved_scoring(repository: Repository, filter_id: int, **fields: Any) -> None:
     allowed_fields = {
-        'status', 'progress', 'message', 'result_json', 'last_error', 'started_at', 'finished_at',
+        'status', 'progress', 'message', 'result_json', 'last_error', 'started_at', 'finished_at', 'updated_at',
     }
     updates = {key: value for key, value in fields.items() if key in allowed_fields}
     if not updates:
@@ -2001,7 +2010,7 @@ def _update_saved_scoring(repository: Repository, filter_id: int, **fields: Any)
     if 'result_json' in updates:
         # (The result in its own file, written before the row takes the workspace's write lock; see result_files.)
         updates['result_json'] = result_files.store(repository.db_path, updates['result_json'])
-    updates['updated_at'] = local_now_iso()
+    updates.setdefault('updated_at', local_now_iso())
     assignments = ', '.join(f'"{column}" = ?' for column in updates)
     values = [updates[column] for column in updates]
     with repository.connection() as connection:
@@ -2009,6 +2018,67 @@ def _update_saved_scoring(repository: Repository, filter_id: int, **fields: Any)
             f'UPDATE {SAVED_SCORINGS_TABLE} SET {assignments} WHERE id = ?',
             (*values, int(filter_id)),
         )
+
+
+# Builds and keeps a result as the page is served it, before it is saved: set by the application. A calculation ends with
+# its result ready to be opened, and its Points Lost Map or GAP by Core Node replace it once theirs is (ticket #296).
+PREPARE_RESULT: Callable[[Repository, dict[str, Any]], None] | None = None
+# What may change in a Saved Scoring while its result is prepared without changing how it is served.
+_NOT_SERVED_COLUMNS = {'status', 'progress', 'message', 'result_json', 'last_error', 'started_at', 'finished_at', 'updated_at',
+                       'use_count', 'last_used_at', 'calculation_count', 'position'}
+
+
+def _saved_scoring_row(repository: Repository, filter_id: int) -> dict[str, Any] | None:
+    with repository.connection() as connection:
+        row = connection.execute(f'SELECT * FROM {SAVED_SCORINGS_TABLE} WHERE id = ?', (int(filter_id),)).fetchone()
+    return None if row is None else {key: row[key] for key in row.keys()}
+
+
+def _prepared_update(repository: Repository, filter_id: int, encoded_result: str, **fields: Any) -> dict[str, Any]:
+    """What to save a result with (see _update_saved_scoring) once it is prepared as served: the updated time it was
+    prepared with, unless the Saved Scoring was changed meanwhile (renamed, another view chosen); it is then built when
+    it is opened, as when it cannot be prepared."""
+    update = {**fields, 'result_json': result_files.store(repository.db_path, encoded_result)}
+    row = _saved_scoring_row(repository, filter_id) if PREPARE_RESULT is not None else None
+    if row is None:
+        return update
+    updated_at = local_now_iso()
+    try:
+        PREPARE_RESULT(repository, _read_saved_scoring(repository, {**row, **update, 'updated_at': updated_at}))
+    except Exception:  # noqa: BLE001 - its scores are saved all the same; opening it says what is wrong.
+        LOGGER.warning('The result of Saved Scoring #%s could not be prepared.', filter_id, exc_info=True)
+        return update
+    now = _saved_scoring_row(repository, filter_id) or {}
+    unchanged = all(now.get(key) == value for key, value in row.items() if key not in _NOT_SERVED_COLUMNS)
+    return {**update, 'updated_at': updated_at} if unchanged else update
+
+
+def _change_saved_result(repository: Repository, filter_id: int, change: Callable[[dict[str, Any]], bool], **fields: Any) -> bool | None:
+    """Change the result of a calculated Saved Scoring (``change``, which returns whether it did), prepared as served before
+    it takes the place of the one shown. One changed meanwhile by another job (its map and its GAP by Core Node end about
+    the same time) is read and changed again, so nothing is lost. None without a result."""
+    for attempt in range(5):
+        row = _saved_scoring_row(repository, filter_id)
+        if row is None or row['status'] != 'completed' or not row['result_json']:
+            return None
+        result = result_files.load(repository.db_path, row['result_json'])
+        if not isinstance(result, dict):
+            return None
+        if not change(result):
+            return False
+        encoded = json.dumps(result, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
+        # (Changed twice while it was prepared: saved at once, and built when it is opened.)
+        update = (_prepared_update(repository, filter_id, encoded, **fields) if attempt < 2
+                  else {**fields, 'result_json': result_files.store(repository.db_path, encoded)})
+        update.setdefault('updated_at', local_now_iso())
+        assignments = ', '.join(f'"{column}" = ?' for column in update)
+        with repository.connection() as connection:
+            saved = connection.execute(
+                f"UPDATE {SAVED_SCORINGS_TABLE} SET {assignments} WHERE id = ? AND status = 'completed' AND result_json = ?",
+                (*update.values(), int(filter_id), row['result_json'])).rowcount
+        if saved:
+            return True
+    return None
 
 
 # -- Export, import, transfers and backups -----------------------------------------------------------------------
@@ -2733,13 +2803,15 @@ def calculate_saved_scoring(repository: Repository, filter_id: int,
             # Postal Codes are only placed while the map is drawn apart (the scores never need them).
             result['points_loss'] = {'version': 2, 'pending': True}
             map_pending = True
+        # The maps of its CDRs and methodologies drawn before: it is complete at once.
+        map_added = map_pending and _complete_points_loss(
+            repository, saved_scoring, filter_id, [dict(source) for source in sources], dataset_ids, configuration,
+            context_filters, engine, groups, cached_only=True, into=result)
+        map_pending = map_pending and not map_added
+        # (One left for later, while the application is idle, is prepared with its map.)
         _save_scoring_result(repository, saved_scoring, filter_id, dataset_ids, configuration, result,
-                             points_loss_pending=map_pending)
-        if map_pending and _complete_points_loss(
-                repository, saved_scoring, filter_id, [dict(source) for source in sources], dataset_ids, configuration,
-                context_filters, engine, groups, cached_only=True):
-            # The maps of its CDRs and methodologies were drawn before: it is complete at once.
-            map_pending = False
+                             points_loss_pending=map_pending, points_loss_added=map_added,
+                             prepare=not (map_pending and defer_points_loss))
         if map_pending and defer_points_loss:
             _update_saved_scoring(repository, filter_id, message=POINTS_LOSS_DEFERRED_MESSAGE)
         elif map_pending:
@@ -3213,23 +3285,16 @@ def _refresh_core_nodes(repository: Repository, filter_id: int) -> bool:
     context_filters = saved_scoring.get('resolved_context_filters', saved_scoring.get('context_filters', {}))
     section = _core_nodes(repository, saved_scoring, sources, saved_scoring.get('methodology_groups') or [], configuration,
                           context_filters, _scoring_engine(), lambda _value, _message: None)
-    with repository.connection() as connection:
-        row = connection.execute(f'SELECT result_json FROM {SAVED_SCORINGS_TABLE} WHERE id = ?', (int(filter_id),)).fetchone()
-        if row is None or not row['result_json']:
-            return False
-        result = result_files.load(repository.db_path, row['result_json'])
-        if not isinstance(result, dict):
-            return False
-        # (Without a node with enough tests, an empty one with its signature: it is not calculated again each time
-        # its tab opens.)
-        result[core_nodes_module.KEY] = section or {
-            'version': core_nodes_module.VERSION, 'reference': saved_scoring['baseline_operator'], 'items': [],
-            'warnings': [], 'signature': _core_nodes_signature(repository, saved_scoring)}
-        # (Its updated time changes: the result as served is built again with it.)
-        connection.execute(f'UPDATE {SAVED_SCORINGS_TABLE} SET result_json = ?, updated_at = ? WHERE id = ?',
-                           (result_files.store(repository.db_path, json.dumps(result, ensure_ascii=False, separators=(',', ':'))),
-                            local_now_iso(), int(filter_id)))
-    return True
+    # (Without a node with enough tests, an empty one with its signature: it is not calculated again each time its tab
+    # opens.)
+    section = section or {
+        'version': core_nodes_module.VERSION, 'reference': saved_scoring['baseline_operator'], 'items': [],
+        'warnings': [], 'signature': _core_nodes_signature(repository, saved_scoring)}
+
+    def add_nodes(result: dict[str, Any]) -> bool:
+        result[core_nodes_module.KEY] = section
+        return True
+    return bool(_change_saved_result(repository, filter_id, add_nodes))
 
 
 def _nns_breakdown(repository: Repository, saved_scoring: dict[str, Any], request: dict[str, Any], nns: dict[str, Any],
@@ -3702,6 +3767,7 @@ def _points_loss_stopped(repository: Repository, filter_id: int) -> None:
                         message=POINTS_LOSS_STOPPED_MESSAGE)
 
 
+POINTS_LOSS_READY_MESSAGE = 'Scoring tables, GAP analysis and Points Lost Map are ready'
 # The message of a Favourite Scoring calculated while the application was idle whose Points Lost Map waits until the
 # scores of the other Favourite Scorings are calculated (see calculate_saved_scoring), or until it is opened.
 POINTS_LOSS_DEFERRED_MESSAGE = 'Scoring tables and GAP analysis are ready; the Points Lost Map follows the other Favourite Scorings'
@@ -4285,8 +4351,8 @@ def _complete_points_loss(repository: Repository, saved_scoring: dict[str, Any],
                           context_filters: dict[str, list[str]], engine: Any,
                           groups: list[dict[str, Any]] | None = None,
                           progress: Callable[[float, str], None] = lambda *_args: None, *,
-                          cached_only: bool = False) -> bool:
-    """Read the rows of the tests and add the Points Lost Map to a result calculated from the Scoring History (By
+                          cached_only: bool = False, into: dict[str, Any] | None = None) -> bool:
+    """Read the rows of the tests and add the Points Lost Map to a result (saved, or ``into`` one about to be) calculated from the Scoring History (By
     campaign, the map of the campaigns of each methodology with it, drawn side by side, ``progress`` their mean). With
     ``cached_only``, it is added only when every map was drawn before (see _points_loss_of); returns whether it was."""
     try:
@@ -4346,25 +4412,23 @@ def _complete_points_loss(repository: Repository, saved_scoring: dict[str, Any],
         if cached_only:
             return False
         document = {'points_loss': {'version': 2, 'error': str(exc)}}
-    with repository.connection() as connection:
-        row = connection.execute(f'SELECT status, result_json FROM {SAVED_SCORINGS_TABLE} WHERE id = ?', (int(filter_id),)).fetchone()
-    if row is None or row['status'] != 'completed' or not row['result_json']:
-        return False
-    result = result_files.load(repository.db_path, row['result_json'])
-    if not isinstance(result, dict):
-        return False
-    if not (isinstance(result.get('points_loss'), dict) and result['points_loss'].get('pending')):
+    points_loss = _serialize_result_value(document['points_loss'])
+
+    def add_map(result: dict[str, Any]) -> bool:
+        if not (isinstance(result.get('points_loss'), dict) and result['points_loss'].get('pending')):
+            return False
+        result['points_loss'] = points_loss
         return True
-    result['points_loss'] = _serialize_result_value(document['points_loss'])
-    _update_saved_scoring(repository, filter_id, result_json=json.dumps(result, ensure_ascii=False, separators=(',', ':'),
-                                                                   allow_nan=False),
-                        message='Scoring tables, GAP analysis and Points Lost Map are ready')
-    return True
+    if into is not None:
+        add_map(into)
+        return True
+    return _change_saved_result(repository, filter_id, add_map, message=POINTS_LOSS_READY_MESSAGE) is not None
 
 
 def _save_scoring_result(repository: Repository, saved_scoring: dict[str, Any], filter_id: int, dataset_ids: list[int],
-                         configuration: dict[str, Any], result: dict[str, Any], *, points_loss_pending: bool = False) -> None:
-    """Store the result of a calculation once the selected CDRs are checked unchanged."""
+                         configuration: dict[str, Any], result: dict[str, Any], *, points_loss_pending: bool = False,
+                         points_loss_added: bool = False, prepare: bool = True) -> None:
+    """Store the result of a calculation once the selected CDRs are checked unchanged, ready to be opened (``prepare``)."""
     if not isinstance(result, dict):
         raise TypeError('The scoring engine must return a result object.')
     _attach_mapping_boundaries(repository, dataset_ids, result)
@@ -4390,12 +4454,16 @@ def _save_scoring_result(repository: Repository, saved_scoring: dict[str, Any], 
     encoded_result = json.dumps(
         _serialize_result_value(result_payload), ensure_ascii=False, separators=(',', ':'), allow_nan=False,
     )
-    _update_saved_scoring(
-        repository, filter_id, status='completed', progress=100,
-        message=('Scoring tables and GAP analysis are ready; preparing the Points Lost Map' if points_loss_pending
-                 else 'Scoring tables and GAP analysis are ready'),
-        result_json=encoded_result, last_error='', finished_at=local_now_iso(),
-    )
+    completed = {'status': 'completed', 'progress': 100, 'last_error': '', 'finished_at': local_now_iso(),
+                 'message': ('Scoring tables and GAP analysis are ready; preparing the Points Lost Map' if points_loss_pending
+                             else POINTS_LOSS_READY_MESSAGE if points_loss_added
+                             else 'Scoring tables and GAP analysis are ready')}
+    if prepare and PREPARE_RESULT is not None:
+        _update_saved_scoring(repository, filter_id, progress=97, message='Preparing the results to be opened')
+        completed = _prepared_update(repository, filter_id, encoded_result, **completed)
+    else:
+        completed['result_json'] = encoded_result
+    _update_saved_scoring(repository, filter_id, **completed)
     _source_changed_retries.pop(_calculation_key(repository, filter_id), None)
     # How many times its result has been calculated, beside how many times it has been used.
     with repository.connection() as connection:

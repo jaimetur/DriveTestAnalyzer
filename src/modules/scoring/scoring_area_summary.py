@@ -21,6 +21,7 @@ or of London when they have none (see ``geographical_passes``).
 """
 from __future__ import annotations
 
+from functools import partial
 from typing import Any, Callable
 
 import pandas as pd
@@ -721,18 +722,27 @@ def _single_value(rows: list[dict[str, Any]], field: str) -> Any:
     return next(iter(values)) if len(values) == 1 else None
 
 
+# How many parts the calculations of the areas are split into when they are worked out at the same time (more than the
+# processors they get, so none waits long for the largest), and the rows of the smallest part worth it.
+AREA_PARTS = 12
+AREA_PART_ROWS = 400
+# The rows of a result split by area (what the score tables are built from).
+_AREA_ROWS = ('scoring', 'score_rows', 'totals', 'charts', 'global_kpis')
+
+
 def _summary_areas(job: dict[str, Any], result: dict[str, Any], summary: dict[str, Any],
                    operator_mapping_groups: list[dict] | None, vendor_mapping_groups: list[dict] | None,
-                   kinds: set[str] | None = None) -> list[dict[str, Any]]:
-    """The areas of a summary in order (National, the areas of the breakdown, then the cities), each with the score
-    tables of every campaign or period; ``kinds`` keeps only the calculations of those kinds."""
-    from src.modules.scoring.scoring_insights import _scopes
-    from src.modules.scoring.scoring_views import build_scoring_views
+                   kinds: set[str] | None = None,
+                   run: Callable[[list[Callable[[], Any]]], list[Any]] | None = None) -> list[dict[str, Any]]:
+    """The areas of a summary in order (National, the areas of the breakdown, then the cities), each with the points of
+    every campaign or period by environment (see _scope_summary); ``kinds`` keeps only the calculations of those kinds.
+    ``run`` works out their parts at the same time (one after the other when it is not given)."""
+    from src.modules.scoring.scoring_views import single_value_levels
 
     # A summary with campaigns of its own was scored with their methodology (By campaign, each campaign's).
     default_configuration = summary.get('configuration') or job.get('configuration') or result.get('configuration')
     chosen = [city.casefold() for city in summary.get('cities') or []]
-    areas: list[dict[str, Any]] = []
+    passes: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any], Any, Any]] = []
     for item in summary['passes']:
         # (Results of v0.12.5 kept a calculation of the trend campaigns with the area filters, 'Filtered areas': never an
         # area of the summary; they are calculated again.)
@@ -755,31 +765,96 @@ def _summary_areas(job: dict[str, Any], result: dict[str, Any], summary: dict[st
             payload = {**source, 'configuration': configuration}
             if summary.get('methodology_groups') and not source.get('methodology_groups'):
                 payload['methodology_groups'] = summary['methodology_groups']
-        views = build_scoring_views(source_job, payload, operator_mapping_groups, vendor_mapping_groups=vendor_mapping_groups,
-                                    only='tables')
         field = item.get('field')
         single = _single_value(source.get('scoring') or [], field) if field else None
         # An area measured in a single campaign has no campaign in its scope: it is that campaign.
         single_campaign = _single_value(source.get('scoring') or [], 'campaign') if 'Campaign' in item['levels'] else None
-        by_label: dict[str, dict[str, Any]] = {}
-        for scope, tables in _scopes(views.get('score_tables', [])).items():
-            context = dict(scope)
-            label = NATIONAL if field is None else context.get(field) or single
-            if label in (None, ''):
-                continue
-            area = by_label.setdefault(str(label), {'label': str(label), 'kind': item['kind'], 'campaigns': {}})
-            area['campaigns'][context.get('campaign') or single_campaign] = tables
-        found = list(by_label.values())
-        if item['kind'] == 'City' or (field == 'city' and chosen):
+        passes.append((item, source_job, payload, single, single_campaign))
+
+    parts: list[tuple[int, Callable[[], dict[str, dict[str, Any]]]]] = []
+    part_rows = max(AREA_PART_ROWS, sum(_area_row_count(payload) for _item, _job, payload, _one, _campaign in passes) // AREA_PARTS)
+    for index, (item, source_job, payload, single, single_campaign) in enumerate(passes):
+        payloads = _split_by_area(payload, item.get('field'), part_rows) if run is not None else [payload]
+        if len(payloads) > 1:
+            # (A level with a single value in the whole calculation splits nothing; one with a single value in a part only
+            # still does.)
+            levels = source_job.get('levels') or source_job.get('aggregation_levels') or []
+            levels = [levels] if isinstance(levels, str) else list(levels)
+            alone = single_value_levels(levels, payload)
+            source_job = {**source_job, 'keep_levels': [*(source_job.get('keep_levels') or []),
+                                                        *(level for level in levels if level not in alone)]}
+        parts.extend((index, partial(_areas_of_pass, item, source_job, part, single, single_campaign, operator_mapping_groups,
+                                     vendor_mapping_groups)) for part in payloads)
+    pieces = [piece for _index, piece in parts]
+    built = run(pieces) if run is not None and len(pieces) > 1 else [piece() for piece in pieces]
+    areas: list[dict[str, Any]] = []
+    for index, (item, *_rest) in enumerate(passes):
+        found = [area for (owner, _piece), by_label in zip(parts, built) if owner == index for area in by_label.values()]
+        if item['kind'] == 'City' or (item.get('field') == 'city' and chosen):
             # The chosen cities first, in the order they were chosen.
-            order = {city: index for index, city in enumerate(chosen)}
+            order = {city: position for position, city in enumerate(chosen)}
             found.sort(key=lambda area: (order.get(area['label'].casefold(), len(order)), area['label'].casefold()))
-        elif field is not None:
+        elif item.get('field') is not None:
             found.sort(key=lambda area: area['label'].casefold())
         areas.extend(found)
     # National first, then the Regions or Clusters of the breakdown, then the cities (the separate ones first).
     areas.sort(key=area_category)
     return areas
+
+
+def _area_row_count(payload: dict[str, Any]) -> int:
+    return len(payload.get('scoring') or payload.get('score_rows') or [])
+
+
+def _split_by_area(payload: dict[str, Any], field: str | None, part_rows: int) -> list[dict[str, Any]]:
+    """A calculation split by an area in parts of about ``part_rows`` rows, each with every row of its areas (the tables
+    of an area use nothing of the others); whole when it is small or not split by one."""
+    lists = {name: payload[name] for name in _AREA_ROWS if isinstance(payload.get(name), list)}
+    rows = payload.get('scoring') or payload.get('score_rows') or []
+    count = len(rows) // part_rows + 1
+    if not field or count < 2 or any(not isinstance(row, dict) or field not in row for name in lists for row in lists[name]):
+        return [payload]
+
+    def area(row: dict[str, Any]) -> str:
+        return '' if row[field] is None else str(row[field]).casefold()
+    sizes: dict[str, int] = {}
+    for row in rows:
+        sizes[area(row)] = sizes.get(area(row), 0) + 1
+    count = min(count, len(sizes))
+    if count < 2:
+        return [payload]
+    # (The largest areas first, each to the part with the fewest rows.)
+    filled = [0] * count
+    part_of: dict[str, int] = {}
+    for name in sorted(sizes, key=lambda name: (-sizes[name], name)):
+        part_of[name] = part = filled.index(min(filled))
+        filled[part] += sizes[name]
+    split: list[dict[str, Any]] = [{**payload, **{name: [] for name in lists}} for _part in range(count)]
+    for name, values in lists.items():
+        for row in values:
+            split[part_of.get(area(row), 0)][name].append(row)
+    return split
+
+
+def _areas_of_pass(item: dict[str, Any], job: dict[str, Any], payload: dict[str, Any], single: Any, single_campaign: Any,
+                   operator_mapping_groups: list[dict] | None,
+                   vendor_mapping_groups: list[dict] | None) -> dict[str, dict[str, Any]]:
+    """The areas of a calculation (or of a part of it) by their label."""
+    from src.modules.scoring.scoring_insights import _scope_summary, _scopes
+    from src.modules.scoring.scoring_views import build_scoring_views
+
+    views = build_scoring_views(job, payload, operator_mapping_groups, vendor_mapping_groups=vendor_mapping_groups, only='tables')
+    field = item.get('field')
+    by_label: dict[str, dict[str, Any]] = {}
+    for scope, tables in _scopes(views.get('score_tables', [])).items():
+        context = dict(scope)
+        label = NATIONAL if field is None else context.get(field) or single
+        if label in (None, ''):
+            continue
+        area = by_label.setdefault(str(label), {'label': str(label), 'kind': item['kind'], 'campaigns': {}})
+        area['campaigns'][context.get('campaign') or single_campaign] = {
+            environment: _scope_summary(tables, environment) for environment in tables}
+    return by_label
 
 
 def area_category(area: dict[str, Any]) -> int:
@@ -789,15 +864,17 @@ def area_category(area: dict[str, Any]) -> int:
 
 def build_area_summary(job: dict[str, Any], result: dict[str, Any], operator_mapping_groups: list[dict] | None = None,
                        *, vendor_mapping_groups: list[dict] | None = None,
-                       include_operator: Callable[[str, str], bool] | None = None) -> list[dict[str, Any]]:
+                       include_operator: Callable[[str, str], bool] | None = None,
+                       run: Callable[[list[Callable[[], Any]]], list[Any]] | None = None) -> list[dict[str, Any]]:
     """One summary per environment: the areas in order (National, the breakdown, the cities) and,
     for each operator, its points in the latest campaign, the GAP to the reference and the change
-    from the previous campaign, with its points in every campaign for the trend charts.
+    from the previous campaign, with its points in every campaign for the trend charts. ``run`` works out their parts at
+    the same time.
     """
     summary = result.get('area_summary') if isinstance(result, dict) else None
     if not isinstance(summary, dict) or not summary.get('passes'):
         return []
-    areas = _summary_areas(job, result, summary, operator_mapping_groups, vendor_mapping_groups)
+    areas = _summary_areas(job, result, summary, operator_mapping_groups, vendor_mapping_groups, run=run)
     # The areas shown in the trends (the National trend always).
     shown = shown_areas_of(job.get('area_summary'), trends=True)
     areas = [area for area in areas if area_shown(area.get('label'), shown)]
@@ -818,7 +895,7 @@ def build_national_trends(job: dict[str, Any], result: dict[str, Any], operator_
     """The scoring trend of each environment from the National calculation of National & Geographical Areas Trends with campaigns
     of their own (every campaign or period of the summary, from two on), in the form of the job's campaign trends; None
     when the summary has no campaigns of its own (the trends then come from the job's campaigns)."""
-    from src.modules.scoring.scoring_insights import MIN_TREND_CAMPAIGNS, _display, _scope_summary
+    from src.modules.scoring.scoring_insights import MIN_TREND_CAMPAIGNS, _display
 
     summary = result.get('area_summary') if isinstance(result, dict) else None
     if not isinstance(summary, dict) or not summary.get('campaigns'):
@@ -838,7 +915,7 @@ def build_national_trends(job: dict[str, Any], result: dict[str, Any], operator_
         operators: dict[str, dict[str, Any]] = {}
         maximum = None
         for index, campaign in enumerate(campaigns):
-            scope = _scope_summary(national['campaigns'][campaign], environment)
+            scope = national['campaigns'][campaign].get(environment)
             if scope is None:
                 continue
             maximum = scope['maximum'] if maximum is None else max(maximum, scope['maximum'])
@@ -858,8 +935,6 @@ def build_national_trends(job: dict[str, Any], result: dict[str, Any], operator_
 
 def _environment_summary(areas: list[dict[str, Any]], environment: str,
                          include_operator: Callable[[str, str], bool] | None) -> dict[str, Any] | None:
-    from src.modules.scoring.scoring_insights import _scope_summary
-
     campaigns = sorted({campaign for area in areas for campaign in area['campaigns'] if campaign not in (None, '')},
                        key=campaign_sort_key)
     latest = campaigns[-1] if campaigns else None
@@ -871,7 +946,7 @@ def _environment_summary(areas: list[dict[str, Any]], environment: str,
     for area in areas:
         points: dict[Any, dict[str, dict[str, Any]]] = {}
         for campaign, tables in area['campaigns'].items():
-            summary = _scope_summary(tables, environment)
+            summary = tables.get(environment)
             if summary is None:
                 continue
             maximum = summary['maximum'] if maximum is None else max(maximum, summary['maximum'])
