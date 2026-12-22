@@ -7,7 +7,9 @@ process of its own (see scoring_result_worker): the other users are answered mea
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
+import marshal
 import re
 from typing import Any, Callable, NamedTuple
 
@@ -17,6 +19,19 @@ from src.modules.mapping.operator_roles import out_of_scope_pairs
 from src.modules.scoring.saved_scorings import POINTS_LOSS_STOPPED
 from src.modules.scoring.scoring_vendors import normalize_scoring_vendor_result
 
+
+# The version of the results kept as served: another one builds them again (2: Saved Filters renamed Saved Scorings;
+# 3: the Campaign Comparison of All Environments with the points of each environment, ticket #236; 4: the group of each
+# Campaign Comparison, which GAP Analysis against another campaign needs, ticket #278).
+SCORING_RESULTS_VERSION = 4
+
+# Gives a piece of a result kept by its key, else works it out (a function without arguments) and keeps it.
+Keep = Callable[[str, Callable[[], bytes]], bytes]
+# What the National & Geographical Areas Trends do not use of a result: its Points Lost Map and its GAP by Core Node
+# arrive after its scores, and the areas are not built again for them (ticket #295).
+_NOT_IN_AREAS = ('points_loss', 'core_nodes', 'geographical')
+# What changes in a Saved Scoring without changing its areas.
+_NOT_OF_AREAS = ('result', 'status', 'progress', 'message', 'error', 'updated_at', 'name', 'pinned', 'unavailable')
 
 # Works out the pieces of a result (functions without arguments) and gives what each returns, in their order.
 Run = Callable[[list[Callable[[], Any]]], list[Any]]
@@ -39,15 +54,16 @@ def _json(value: Any) -> bytes:
 
 
 def packed_saved_scoring(saved_scoring: dict[str, Any], operator_groups: list[dict], vendor_groups: list[dict],
-                         fallback: dict[str, Any] | None, run: Run) -> bytes:
+                         fallback: dict[str, Any] | None, run: Run, keep: Keep | None = None) -> bytes:
     """``packed_payload(saved_scoring_payload(…))`` with its views worked out by ``run``, each as JSON where it is built:
-    the large pieces are only put in their place here."""
+    the large pieces are only put in their place here. ``keep`` keeps the areas for the next time it is built."""
     pieces: list[bytes] = []
 
     def placed(views: bytes) -> str:
         pieces.append(views)
         return f'{_PLACE}{len(pieces) - 1}'
-    payload = saved_scoring_payload(saved_scoring, operator_groups, vendor_groups, fallback, run=run, encode=_json, placed=placed)
+    payload = saved_scoring_payload(saved_scoring, operator_groups, vendor_groups, fallback, run=run, encode=_json, placed=placed,
+                                    keep=keep)
     text = _json(payload)
     found = re.split(rb'"' + re.escape(_PLACE_IN_JSON) + rb'(\d+)"', text)
     # (What is between the places, then the number of each place, in turns.)
@@ -57,7 +73,7 @@ def packed_saved_scoring(saved_scoring: dict[str, Any], operator_groups: list[di
 def saved_scoring_payload(saved_scoring: dict[str, Any], operator_groups: list[dict], vendor_groups: list[dict],
                           fallback: dict[str, Any] | None, *, run: Run | None = None,
                           encode: Callable[[Any], Any] = lambda value: value,
-                          placed: Callable[[Any], Any] = lambda value: value) -> dict[str, Any]:
+                          placed: Callable[[Any], Any] = lambda value: value, keep: Keep | None = None) -> dict[str, Any]:
     """The saved result of a Saved Scoring with the views of both scorings and their National & area summaries.
 
     NSA vs SA also gives the results of each NR Mode on their own (``nr_mode_parts``, NSA then SA), which the page shows
@@ -74,7 +90,8 @@ def saved_scoring_payload(saved_scoring: dict[str, Any], operator_groups: list[d
         pairs = [f"{pair['nr_mode']} · {pair['operator']}" for pair in out_of_scope_pairs(operator_groups) if pair['nr_mode'] in modes]
         return {'out_of_scope': pairs} if pairs else {}
 
-    result = normalize_scoring_vendor_result(normalize_result_gaps(saved_scoring.get('result') or {}), operator_groups)
+    result = normalize_scoring_vendor_result(normalize_result_gaps(saved_scoring.get('result') or {}), operator_groups,
+                                             shared=('area_summary', 'geographical'))
     # The whole result, then each NR Mode of NSA vs SA: (its Saved Scoring, its result, its NR Mode).
     parts: list[tuple[dict[str, Any], dict[str, Any], Any]] = [(saved_scoring, result, saved_scoring.get('nr_mode'))]
     if normalize_scoring_nr_mode(saved_scoring.get('nr_mode')) == NSA_VS_SA and _scored(result):
@@ -87,7 +104,9 @@ def saved_scoring_payload(saved_scoring: dict[str, Any], operator_groups: list[d
              for kind in (_best, _best_areas, _reliable, _reliable_areas)]
     # (The largest first: the whole result takes as long as its NR Modes together.)
     built = dict(zip(tasks, (run or _one_by_one)([
-        _Task(kind, (*parts[index][:2], operator_groups, vendor_groups, fallback, encode)) for index, kind in tasks])))
+        _Task(_kept_areas, (keep, kind, *parts[index][:2], operator_groups, vendor_groups, fallback, encode))
+        if keep is not None and kind in (_best_areas, _reliable_areas)
+        else _Task(kind, (*parts[index][:2], operator_groups, vendor_groups, fallback, encode)) for index, kind in tasks])))
     payloads = []
     for index, (part_filter, part_result, mode) in enumerate(parts):
         pieces = [built.get((index, kind)) for kind in (_best, _best_areas, _reliable, _reliable_areas)]
@@ -138,6 +157,24 @@ def _best_areas(saved_scoring: dict[str, Any], result: dict[str, Any], operator_
             result, operator_groups, vendor_mapping_groups=vendor_groups))
     except ValueError as exc:
         raise ResultViewsError(str(exc)) from exc
+
+
+def _kept_areas(keep: Keep, kind: Callable[..., Any], saved_scoring: dict[str, Any], result: dict[str, Any],
+                operator_groups: list[dict], vendor_groups: list[dict], fallback: dict[str, Any] | None,
+                encode: Callable[[Any], Any]) -> Any:
+    """The areas of a scoring as they were built last time when nothing they show has changed, else built and kept."""
+    from src.modules.cdr.column_names import current_campaign_map
+    result = {key: value for key, value in result.items() if key not in _NOT_IN_AREAS}
+    arguments = (saved_scoring, result, operator_groups, vendor_groups, fallback, encode)
+    own = {key: value for key, value in saved_scoring.items() if key not in _NOT_OF_AREAS}
+    try:
+        # (marshal, version 2: the same values give the same bytes, several times faster than as JSON.)
+        used = marshal.dumps([SCORING_RESULTS_VERSION, kind.__name__, own, result, operator_groups, vendor_groups, fallback,
+                              current_campaign_map()], 2)
+    except ValueError:
+        return kind(*arguments)
+    # (None, a result without a Most Reliable scoring, is kept as nothing.)
+    return keep(hashlib.sha1(used).hexdigest(), lambda: kind(*arguments) or b'') or None
 
 
 def _encoded(views: dict[str, Any], encode: Callable[[Any], Any]) -> dict[str, Any]:

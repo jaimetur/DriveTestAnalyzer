@@ -39,6 +39,7 @@ JOBS: dict[str, tuple[str, str, str]] = {
     '_run_auto_calculated_field_job': ('workspace', 'Auto-calculated Fields', HEAVY),
     'queue_workspace_dimension_materialization.run': ('workspace', 'Auto-calculated Fields', HEAVY),
     'queue_workspace_dimension_materialization': ('workspace', 'queueing the Auto-calculated Fields', NOTHING),
+    '_work_out_auto_field_values': ('workspace', 'values of the Auto-calculated Fields', UPKEEP),
     '_run_combined_cdr_recreation_job': ('workspace', 'combined CDR table', HEAVY),
     '_run_combined_inclusion_job': ('workspace', 'combined CDR table', HEAVY),
     '_run_dataset_management_changes': ('workspace', 'Dataset Management changes', HEAVY),

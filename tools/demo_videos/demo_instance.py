@@ -92,8 +92,8 @@ TICKET_TITLES = (
     ('improvement', 'reporting', 'Show the size of each generated report'), ('new_feature', 'reporting', 'Schedule a report on the first Monday of each month'),
     ('bug', 'workspace', 'Upload progress stops at 99%'), ('improvement', 'workspace', 'Show which CDRs are newer than the scoring'),
     ('improvement', 'network-insights', 'Compare two campaigns side by side'), ('bug', 'datasets-analysis', 'Histogram bins too wide for latency'),
-    ('new_feature', 'assistant', 'Ask the assistant for the worst cities'), ('improvement', 'chart-builder', 'Duplicate a chart with one click'),
-    ('bug', 'query-builder', 'Long queries are cut in the history'), ('improvement', '', 'Darker theme for presentations'),
+    ('new_feature', 'assistant', 'Ask the assistant for the worst cities'), ('improvement', 'builders', 'Duplicate a chart with one click'),
+    ('bug', 'builders', 'Long queries are cut in the history'), ('improvement', '', 'Darker theme for presentations'),
 )
 
 TICKETS = (

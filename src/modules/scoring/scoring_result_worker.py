@@ -60,6 +60,37 @@ def run_at_once(pieces: list[Callable[[], Any]]) -> list[Any]:
         _pieces = []
 
 
+# The areas of a result are kept a day in Redis: its Points Lost Map and its GAP by Core Node, which end soon after its
+# scores, build it again without them.
+AREAS_REDIS_SECONDS = 24 * 3600
+AREAS_LOCK_SECONDS = 300
+
+
+def _keep_areas(key: str, build: Callable[[], bytes]) -> bytes:
+    """The areas kept in Redis by ``key``, else built here and kept; built meanwhile by another process, waited for."""
+    from src.modules.core import shared_cache
+    name = f'scoring-areas:{key}'
+    found = shared_cache.get_bytes(name)
+    if found is not None:
+        return found
+    token = shared_cache.acquire(name, AREAS_LOCK_SECONDS)
+    while token is None:
+        time.sleep(0.3)
+        found = shared_cache.get_bytes(name)
+        if found is not None:
+            return found
+        token = shared_cache.acquire(name, AREAS_LOCK_SECONDS)
+    try:
+        # (Kept by another process between looking for it and taking the lock.)
+        found = shared_cache.get_bytes(name)
+        if found is None:
+            found = build()
+            shared_cache.set_bytes(name, found, AREAS_REDIS_SECONDS)
+        return found
+    finally:
+        shared_cache.release(name, token)
+
+
 def main() -> int:
     _watch_the_parent()
     payload = pickle.load(sys.stdin.buffer)
@@ -68,7 +99,7 @@ def main() -> int:
     try:
         with use_campaign_map(payload['campaign_map']):
             packed = packed_saved_scoring(payload['saved_scoring'], payload['operator_groups'], payload['vendor_groups'],
-                                          payload['fallback'], run_at_once)
+                                          payload['fallback'], run_at_once, _keep_areas)
     except ResultViewsError as exc:
         Path(payload['error_path']).write_text(str(exc), encoding='utf-8')
         return VIEWS_ERROR

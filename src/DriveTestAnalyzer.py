@@ -122,7 +122,7 @@ from src.modules.scoring.scoring_themes import THEMES as SCORING_THEMES, load_us
 from src.modules.scoring.scoring_vendors import normalize_scoring_vendor_result, scoring_vendor_name, scoring_vendor_names, scoring_vendor_operators
 from src.modules.cdr.cdr_auto_selection import campaign_presets, is_flex_cdr
 from src.modules.scoring.scoring_served_result import (
-    ResultViewsError, packed_payload, saved_scoring_payload as _saved_scoring_payload,
+    ResultViewsError, SCORING_RESULTS_VERSION, packed_payload, saved_scoring_payload as _saved_scoring_payload,
 )
 from src.modules.scoring.saved_scorings import (
     POINTS_LOSS_STOPPED,
@@ -24907,6 +24907,7 @@ TASK_TABLES_BESIDE_FILES: dict[str, tuple[str, ...]] = {
     'saved_scoring.calculate': ('saved_scorings',), 'saved_scoring.keep_result': ('saved_scorings',),
     'saved_scoring.core_nodes': ('saved_scorings',), 'scoring.route_comparison': ('saved_scorings',),
     'scoring.methodology_impact': ('saved_scorings',), 'scoring_history.sync': ('scoring_history_files',),
+    'auto_fields.values': (),  # (It only reads.)
 }
 
 
@@ -25537,12 +25538,6 @@ def _saved_scoring_result_key(task_repository: Repository, saved_scoring: dict[s
             saved_scoring.get('finished_at'), fingerprint, json.dumps(saved_scoring.get('unavailable') or '', default=str),
             *([json.dumps(shown, sort_keys=True)] if shown else []),
             *([json.dumps(core_nodes, sort_keys=True, default=str)] if core_nodes else []))
-
-
-# The version of the results kept as served: another one builds them again (2: Saved Filters renamed Saved Scorings;
-# 3: the Campaign Comparison of All Environments with the points of each environment, ticket #236; 4: the group of each
-# Campaign Comparison, which GAP Analysis against another campaign needs, ticket #278).
-SCORING_RESULTS_VERSION = 4
 
 
 def _saved_scoring_result_file(task_repository: Repository, key: tuple) -> Path:
@@ -35909,6 +35904,10 @@ def auto_calculated_fields_editor(user: SessionUser = Depends(current_user)) -> 
 # The values the fields give, by workspace, definitions and CDRs (they change only when one of those does).
 AUTO_FIELD_VALUE_SHARES: OrderedDict[tuple[Any, ...], dict[str, Any]] = OrderedDict()
 AUTO_FIELD_VALUE_SHARES_LOCK = Lock()
+# They are kept in Redis for every process (reading the CDRs takes 20 s or more), and worked out in advance while nobody
+# uses the application (ticket #295); of each workspace, the last ones worked out so.
+AUTO_FIELD_VALUE_SHARES_SECONDS = 30 * 24 * 3600
+AUTO_FIELD_VALUES_IN_ADVANCE: dict[str, str] = {}
 # The values of a field a card names one by one (most rows first); the rest go together.
 AUTO_FIELD_CARD_VALUES = 8
 
@@ -36020,19 +36019,70 @@ def auto_field_usage(dimensions: tuple[Any, ...]) -> dict[str, dict[str, list[st
     return {key: {kind: sorted(values, key=str.casefold) for kind, values in places.items()} for key, places in usage.items()}
 
 
+def _auto_field_value_shares_key(dimensions: tuple[Any, ...]) -> tuple[Any, ...]:
+    datasets = tuple((int(row['id']), str(row['updated_at'] or ''), int(row['row_count'] or 0), str(row['dataset_kind'] or ''))
+                     for source in AUTO_FIELD_CDR_SOURCES for row in _auto_field_ready_cdrs(source.removeprefix('cdr-')))
+    return str(current_workspace().id), json.dumps(calculated_dimensions_json(dimensions), sort_keys=True), datasets
+
+
+def _auto_field_value_shares_redis_key(cache_key: tuple[Any, ...]) -> str:
+    return 'auto-field-values:' + hashlib.sha1(json.dumps([__version__, AUTO_FIELD_CARD_VALUES, *cache_key]).encode('utf-8')).hexdigest()
+
+
+def _work_out_auto_field_values(task_repository: Repository) -> None:
+    """The values of the Auto-calculated Fields of a workspace, worked out in a worker process that keeps them in Redis."""
+    with suppress(TaskWorkerError):  # (Else they are worked out when the panel is opened.)
+        _run_in_task_worker(task_repository, 'auto_fields.values', {'db_path': str(Path(task_repository.db_path).resolve())})
+
+
+def _work_out_auto_field_values_when_idle() -> None:
+    """Have the values of the fields of the active workspace ready before anyone opens the panel, once for each change
+    of its fields or CDRs."""
+    if not current_workspace() or APP_SHUTTING_DOWN.is_set() or not task_workers_enabled() or not shared_cache.available():
+        return
+    dimensions = tuple(load_workspace_calculated_dimensions())
+    if not dimensions:
+        return
+    key = _auto_field_value_shares_redis_key(_auto_field_value_shares_key(dimensions))
+    workspace_id = str(current_workspace().id)
+    if AUTO_FIELD_VALUES_IN_ADVANCE.get(workspace_id) == key:
+        return
+    AUTO_FIELD_VALUES_IN_ADVANCE[workspace_id] = key
+    if shared_cache.get_json(key) is None:
+        task_repository = Repository(current_workspace().database_path, global_db_path=repository.global_db_path,
+                                     workspace_registry_db_path=workspace_registry.registry_path)
+        _submit_workspace_job(task_repository, _work_out_auto_field_values, task_repository, phase=5, read_only=True)
+
+
+register_idle_task(_work_out_auto_field_values_when_idle, MAP_AREA_FILL_IDLE_SECONDS)
+
+
 def auto_field_value_shares(dimensions: tuple[Any, ...]) -> dict[str, dict[str, Any]]:
     """The values each field (by its key) gives in the CDRs of each type it applies to, worked out on the rows the
     editor tries (every n-th row of each CDR, see auto_field_sample_rows) and counted as rows of all the CDRs: the
     values with most rows one by one, the rest together and the rows no rule gives a value."""
     normalize = _normalise_catalogue_dimension_name
     keys = {normalize(item.name) for item in dimensions}
-    datasets = tuple((int(row['id']), str(row['updated_at'] or ''), int(row['row_count'] or 0), str(row['dataset_kind'] or ''))
-                     for source in AUTO_FIELD_CDR_SOURCES for row in _auto_field_ready_cdrs(source.removeprefix('cdr-')))
-    cache_key = (str(current_workspace().id), json.dumps(calculated_dimensions_json(dimensions), sort_keys=True), datasets)
+    cache_key = _auto_field_value_shares_key(dimensions)
     with AUTO_FIELD_VALUE_SHARES_LOCK:
         if cache_key in AUTO_FIELD_VALUE_SHARES:
             AUTO_FIELD_VALUE_SHARES.move_to_end(cache_key)
             return AUTO_FIELD_VALUE_SHARES[cache_key]
+    redis_key = _auto_field_value_shares_redis_key(cache_key)
+    shares: dict[str, dict[str, Any]] | None = shared_cache.get_json(redis_key)
+    if shares is None:
+        shares = _auto_field_value_shares_of(dimensions, keys)
+        shared_cache.set_json(redis_key, shares, AUTO_FIELD_VALUE_SHARES_SECONDS)
+    with AUTO_FIELD_VALUE_SHARES_LOCK:
+        AUTO_FIELD_VALUE_SHARES[cache_key] = shares
+        while len(AUTO_FIELD_VALUE_SHARES) > 8:
+            AUTO_FIELD_VALUE_SHARES.popitem(last=False)
+    return shares
+
+
+def _auto_field_value_shares_of(dimensions: tuple[Any, ...], keys: set[str]) -> dict[str, dict[str, Any]]:
+    """auto_field_value_shares, read from the CDRs."""
+    normalize = _normalise_catalogue_dimension_name
     shares: dict[str, dict[str, Any]] = {key: {} for key in keys}
     for source in AUTO_FIELD_CDR_SOURCES:
         applying = [item for item in dimensions if source in item.sources]
@@ -36056,10 +36106,6 @@ def auto_field_value_shares(dimensions: tuple[Any, ...]) -> dict[str, dict[str, 
                 'other': round(sum(count for _value, count in given[AUTO_FIELD_CARD_VALUES:]) * scale),
                 'empty': round(int(counts.get('', 0)) * scale),
             }
-    with AUTO_FIELD_VALUE_SHARES_LOCK:
-        AUTO_FIELD_VALUE_SHARES[cache_key] = shares
-        while len(AUTO_FIELD_VALUE_SHARES) > 8:
-            AUTO_FIELD_VALUE_SHARES.popitem(last=False)
     return shares
 
 

@@ -117,6 +117,12 @@ def _nq_dta_rca(payload: dict[str, Any]) -> Any:
     return refresh_dta_rca(_workspace_repository(payload), wait=False)
 
 
+def _auto_field_values(payload: dict[str, Any]) -> Any:
+    _workspace_repository(payload)
+    app_module.auto_field_value_shares(tuple(app_module.load_workspace_calculated_dimensions()))
+    return None
+
+
 def _history_sync(payload: dict[str, Any]) -> Any:
     from src.modules.scoring.scoring_history import sync_history
     return sync_history(_workspace_repository(payload), _progress)
@@ -172,6 +178,7 @@ TASKS: dict[str, Callable[[dict[str, Any]], Any]] = {
     **{name: _fill_task(module_name) for name, module_name in FILL_TASKS.items()},
     'auto_fields.materialize': _auto_fields_materialize,
     'auto_fields.combined_columns': _auto_fields_combined_columns,
+    'auto_fields.values': _auto_field_values,
     'nq.dta_rca': _nq_dta_rca,
     'scoring_history.sync': _history_sync,
     'saved_scoring.calculate': _saved_scoring_calculate,

@@ -471,6 +471,22 @@ def test_the_charts_name_the_operators_out_of_scope_at_their_foot(tmp_path):
         return [piece() for piece in reversed(pieces)][::-1]
     packed = packed_saved_scoring(calculated, groups, [], None, run)
     assert len(ran) == 12 and json.loads(gzip.decompress(packed)) == json.loads(gzip.decompress(packed_payload(payload)))
+    # The areas are kept, and not built again when only the Points Lost Map arrives (ticket #295).
+    kept, built = {}, []
+
+    def keep(key, build):
+        if key not in kept:
+            built.append(key)
+            kept[key] = build()
+        return kept[key]
+    everything = json.loads(gzip.decompress(packed))
+    assert json.loads(gzip.decompress(packed_saved_scoring(calculated, groups, [], None, run, keep))) == everything
+    first = len(built)
+    later = {**calculated, 'updated_at': 'later', 'result': {**calculated['result'], 'points_loss': {'version': 2, 'pending': True}}}
+    packed_saved_scoring(later, groups, [], None, run, keep)
+    assert first and len(built) == first
+    packed_saved_scoring({**calculated, 'baseline_operator': 'Three'}, groups, [], None, run, keep)
+    assert len(built) > first
     assert payload['out_of_scope'] == ['SA · Three']
     assert not any(column.get('out_of_scope') for matrix in payload['views']['hierarchy_score_tables']
                    for column in matrix['hierarchy_columns'])

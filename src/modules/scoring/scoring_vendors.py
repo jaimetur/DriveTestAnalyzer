@@ -67,9 +67,11 @@ def scoring_vendor_operators(catalogues: dict, groups: list[dict] | None = None)
     return names
 
 
-def normalize_scoring_vendor_result(result: dict[str, Any], groups: list[dict] | None = None) -> dict[str, Any]:
-    """Copy saved result rows for consistent vendor labels in web and exports."""
-    normalized = plain_copy(result)
+def normalize_scoring_vendor_result(result: dict[str, Any], groups: list[dict] | None = None, *,
+                                    shared: Iterable[str] = ()) -> dict[str, Any]:
+    """Copy saved result rows for consistent vendor labels in web and exports. ``shared``: the parts of the result given
+    as they are instead of copied (for whom only reads them)."""
+    normalized = {key: value if key in shared else plain_copy(value) for key, value in result.items()}
     operators = scoring_vendor_operators({}, groups)
     # (The same few columns and vendors in every row: each worked out once.)
     identities: dict[Any, str] = {}

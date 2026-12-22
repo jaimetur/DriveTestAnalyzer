@@ -165,7 +165,8 @@ def build_scoring_views(job: dict[str, Any] | None, result: dict[str, Any] | Non
     """Build reference-style KPI matrices and signed GAP tables with numerical ordering for individual comparisons.
 
     The calculations of the areas use a part of the views, so only that part is built for them: ``only='tables'``, the
-    score tables; ``only='places'``, the cards and rankings of the places (of ``insights``) too.
+    score tables (without the rows by category the page shows); ``only='places'``, the cards and rankings of the places (of
+    ``insights``) too.
 
     The source ``result`` remains untouched. Combined values use every configured
     environment with a positive scoring allocation in the same aggregation context.
@@ -173,7 +174,9 @@ def build_scoring_views(job: dict[str, Any] | None, result: dict[str, Any] | Non
     # (Work done while the application is idle waits here while a user is using it.)
     give_way()
     job = job if isinstance(job, dict) else {}
-    result = normalize_scoring_vendor_result(result if isinstance(result, dict) else {}, operator_mapping_groups)
+    # (The calculations of the areas inside the result are only read, each copied when its own views are built.)
+    result = normalize_scoring_vendor_result(result if isinstance(result, dict) else {}, operator_mapping_groups,
+                                             shared=('area_summary', 'geographical'))
     configuration_payload = result.get('configuration')
     if configuration_payload is None:
         configuration_payload = job.get('configuration')
@@ -287,7 +290,7 @@ def build_scoring_views(job: dict[str, Any] | None, result: dict[str, Any] | Non
                 environment_records, scope_combined, include_dataset_type,
                 actual_environments, scope_metrics, scope_configuration, baseline_aliases,
                 gap_priority_rank, global_kpis_by_scope.get(scope, []),
-                scaled_environments=scaled_environments,
+                scaled_environments=scaled_environments, modes=not only,
             )
             table['operator_styles'] = styles
             score_tables.append(table)
@@ -297,7 +300,7 @@ def build_scoring_views(job: dict[str, Any] | None, result: dict[str, Any] | Non
         if table.get('nr_mode_reference'):
             # (The NSA campaigns are the reference: they have no GAP of their own.)
             continue
-        _apply_all_vendor_reference(table, score_tables, baseline_aliases, gap_priority_rank)
+        _apply_all_vendor_reference(table, score_tables, baseline_aliases, gap_priority_rank, modes=not only)
         if only:
             continue
         gap_summary_tables.append(_build_gap_summary_table(table, gap_priority_rank, baseline_aliases))
@@ -506,7 +509,8 @@ def _apply_same_operator_reference(tables: list[dict[str, Any]], priority: dict[
         _attach_score_table_modes(table, priority)
 
 
-def _apply_all_vendor_reference(table: dict, tables: list[dict], aliases: list[str], priority: dict) -> None:
+def _apply_all_vendor_reference(table: dict, tables: list[dict], aliases: list[str], priority: dict, *,
+                                modes: bool = True) -> None:
     """Populate scalar GAP cells from an All-vendor reference without adding score columns."""
     context = table['context']
     baseline = table['baseline_operator']
@@ -534,7 +538,8 @@ def _apply_all_vendor_reference(table: dict, tables: list[dict], aliases: list[s
     table['gap_scale_max'] = scale
     for row in table['rows']:
         row['gap_colors'] = {operator: gap_color(row['gaps'].get(operator), scale) for operator in table['operators']}
-    _attach_score_table_modes(table, priority)
+    if modes:
+        _attach_score_table_modes(table, priority)
 
 
 def refresh_baseline_warning(result: dict[str, Any], views: dict, baseline: str) -> None:
@@ -846,7 +851,7 @@ def _build_score_table(
     metrics: list[dict[str, Any]], configuration: dict[str, Any],
     baseline_aliases: list[str], gap_priority_rank: dict[str, int],
     global_kpi_records: list[dict[str, Any]] | None = None,
-    scaled_environments: set[str] | None = None,
+    scaled_environments: set[str] | None = None, *, modes: bool = True,
 ) -> dict[str, Any]:
     environment = context['environment']
     kept_environments = [name for name in combined_environments if name not in (scaled_environments or set())]
@@ -865,6 +870,8 @@ def _build_score_table(
     known_codes = {code for code, _ in metric_specs}
     metric_specs.extend((code, spec) for code, spec in unknown.items() if code not in known_codes)
 
+    global_kpis = _global_kpi_index(global_kpi_records or []) if environment == 'Combined' else {}
+
     rows = []
     for code, metric in metric_specs:
         row_values: dict[str, dict[str, Any]] = {}
@@ -876,9 +883,7 @@ def _build_score_table(
                 )
                 if len(kept_environments) < len(combined_environments):
                     _scale_combined_value(value, metric, combined_environments, kept_environments)
-                global_record = _find_global_kpi_record(
-                    code, operator, global_kpi_records or [],
-                )
+                global_record = global_kpis.get((code, operator))
                 if global_record is not None:
                     value['value'] = _field(global_record, 'value', 'raw_value', 'kpi_value')
                     if global_unit is None:
@@ -989,7 +994,8 @@ def _build_score_table(
         'gap_priority': [code for code in gap_priority_rank],
         'gap_direction': 'operator_minus_reference',
     }
-    _attach_score_table_modes(table, gap_priority_rank)
+    if modes:
+        _attach_score_table_modes(table, gap_priority_rank)
     return table
 
 
@@ -1659,18 +1665,15 @@ def _find_metric_record(code: str, operator: str, records: list[dict[str, Any]])
     return found
 
 
-def _find_global_kpi_record(
-    code: str, operator: str, records: list[dict[str, Any]],
-) -> dict[str, Any] | None:
-    """Find a saved cross-environment raw KPI for this exact comparison context."""
+def _global_kpi_index(records: list[dict[str, Any]]) -> dict[tuple[Any, Any], dict[str, Any]]:
+    """The saved cross-environment raw KPIs of a comparison context by (KPI code, operator), the first of each."""
+    found: dict[tuple[Any, Any], dict[str, Any]] = {}
     for record in records:
         environment = str(_field(record, 'environment') or '').strip().casefold()
         if environment and environment not in {'all environments', 'combined'}:
             continue
-        if _record_view_code(record) != code or _operator_name(record) != operator:
-            continue
-        return record
-    return None
+        found.setdefault((_record_view_code(record), _operator_name(record)), record)
+    return found
 
 
 def _metrics_for_context(
@@ -1836,8 +1839,11 @@ def _canonical_environment(
     value: Any,
     configured_environments: list[str] | tuple[str, ...] | set[str] | None = None,
 ) -> str:
-    text = str(value or '').strip()
-    configured = [str(name) for name in configured_environments or []]
+    return _canonical_environment_of(str(value or '').strip(), tuple(str(name) for name in configured_environments or []))
+
+
+@lru_cache(maxsize=8192)
+def _canonical_environment_of(text: str, configured: tuple[str, ...]) -> str:
     configured_by_identity = {name.casefold(): name for name in configured}
     if text.casefold() in configured_by_identity:
         return configured_by_identity[text.casefold()]
@@ -1872,11 +1878,16 @@ def _level_identity(value: Any) -> str:
 
 
 def _field(record: dict[str, Any], *names: str) -> Any:
+    # (The records of a result have the same few sets of columns: the column of each field is looked for once per set.)
+    column = _field_column(tuple(record), names)
+    return None if column is None else record[column[0]]
+
+
+@lru_cache(maxsize=8192)
+def _field_column(columns: tuple[Any, ...], names: tuple[str, ...]) -> tuple[Any] | None:
+    """The first of ``columns`` that is one of ``names`` (in a tuple), or None."""
     wanted = {_key(name) for name in names}
-    for key, value in record.items():
-        if _key(key) in wanted:
-            return value
-    return None
+    return next(((column,) for column in columns if _key(column) in wanted), None)
 
 
 @lru_cache(maxsize=8192)
@@ -1954,6 +1965,7 @@ def _mapping_aliases(requested: str, groups: list[dict[str, Any]]) -> list[str]:
     return [requested]
 
 
+@lru_cache(maxsize=8192)
 def _operator_identity(name: str) -> str:
     identity = re.sub(r'[^a-z0-9]+', '', str(name).casefold())
     if identity.endswith('uk'):
@@ -2047,6 +2059,8 @@ def _records(value: Any) -> list[dict[str, Any]]:
 
 
 def _number(value: Any) -> float | None:
+    if type(value) is float:  # (Nearly every value of a result.)
+        return (value or 0.0) if math.isfinite(value) else None
     if value is None or isinstance(value, bool):
         return None
     try:

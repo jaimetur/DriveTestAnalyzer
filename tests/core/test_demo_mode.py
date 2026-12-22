@@ -370,3 +370,11 @@ def test_a_request_closed_before_its_body_is_refused_without_an_error_of_the_ser
     with pytest.raises(HTTPException) as refused:
         asyncio.run(core.json_object(ClosedRequest()))
     assert refused.value.status_code == 400
+
+
+def test_the_example_tickets_of_the_demo_videos_are_about_modules_of_the_tool():
+    # Ticket #295: a module the tool does not know stops the whole demo instance.
+    from src.modules.core.module_labels import MAIN_MODULES
+    from tools.demo_videos.demo_instance import TICKET_TITLES, TICKETS
+    used = {module for _type, module, _title in TICKET_TITLES} | {ticket[2] for ticket in TICKETS}
+    assert used <= {'', *(key for key, _title in MAIN_MODULES)}

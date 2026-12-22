@@ -215,7 +215,7 @@ The **Auto-calculated Fields** panel follows Mappings & Reference Data, with a c
 
 - its name and number of **rules**, or **Formula**;
 - **Applies to:** each CDR type it is a column of (CDR-DATA in green, CDR-VOICE in blue, CDR-SPEECH in purple) with the state of its tables: up to date, **updating** (with progress) or waiting for an update;
-- the values it gives, as a bar with the share of rows of each value: the most frequent one by one, the rest as *Other values* and rows no rule takes as *No value* (read as the editor tries a field, on up to 150,000 rows per CDR type; until then, or without CDRs of its types, the values its rules give);
+- the values it gives, as a bar with the share of rows of each value: the most frequent one by one, the rest as *Other values* and rows no rule takes as *No value* (read as the editor tries a field, on up to 150,000 rows per CDR type; until then, or without CDRs of its types, the values its rules give). They are worked out in advance after a change of the fields or CDRs, while nobody uses the application, and shared by every process of the server;
 - **From** (the fields it reads) and **When no rule applies** (what the other rows get);
 - **Used in:** the PPT Templates whose charts show, split or filter by it, the PPT Designs that filter by it or use those templates, the Query Builder queries and the fields that read it (hover a count for their names).
 

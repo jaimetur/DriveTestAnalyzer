@@ -2373,6 +2373,9 @@ BACKGROUND_LOG_KINDS = frozenset({'l3_dt_logs', 'tma_logs'})
 PREGENERATION_IDLE_SECONDS = 120
 PREGENERATION_RECENT_DAYS = 45
 PREGENERATION_RECHECK_SECONDS = 600
+# A report whose workspace has not changed since it was checked is checked again only after this long, which keeps its
+# documents and sections in the cache (ticket #295).
+PREGENERATION_UNCHANGED_SECONDS = 6 * 3600
 # The composed documents (PowerPoint, the packed Word and their previews), inside the section cache.
 DOCUMENT_CACHE_FOLDER = 'documents'
 DOCUMENT_CACHE_VERSION = 8
@@ -3545,7 +3548,8 @@ def _register_reporting_artifact(core: Any) -> None:
                                    *[f'Skipped: {warning}' for warning in result.warnings]]
                         artifacts.append({'module': 'bundle_report_template', 'title': favourite['name'], 'format': export_format,
                                           'file_name': destination.name, 'size': destination.stat().st_size, 'status': 'ready',
-                                          'details': details, 'omissions': result.omissions})
+                                          'details': details, 'omissions': result.omissions,
+                                          'document_reused': result.document_reused})
                     if with_preview:
                         progress(97, 'Preparing the preview')
                         target = folder / RUN_REPORT_FOLDER
@@ -3582,7 +3586,7 @@ def _register_reporting_artifact(core: Any) -> None:
     # Reports generated in advance: while nobody uses the application, the reports in use (generated in the last
     # PREGENERATION_RECENT_DAYS, or on a schedule) are generated in the background with the sections they lack (after new
     # CDRs, a change of their inputs or an update of the application), so generating or sending them takes seconds.
-    pregeneration: dict[str, Any] = {'thread': None, 'checked': {}}
+    pregeneration: dict[str, Any] = {'thread': None, 'checked': {}, 'versions': {}}
 
     def reports_in_use(repository: Any) -> list[tuple[dict[str, Any], dict[str, Any]]]:
         from src.modules.reporting.report_tasks import list_runs, report_tasks_by_favourite
@@ -3608,12 +3612,25 @@ def _register_reporting_artifact(core: Any) -> None:
         return any(run['status'] in {'queued', 'running', 'stopping'} for run in list_runs(repository, limit=20))
 
     def due_now(repository: Any, favourite: dict[str, Any]) -> bool:
-        """Whether a report in use is checked now: each one at most every PREGENERATION_RECHECK_SECONDS."""
+        """Whether a report in use is checked now: each one at most every PREGENERATION_RECHECK_SECONDS, and every
+        PREGENERATION_UNCHANGED_SECONDS while nothing is written in its workspace."""
         key = (str(repository.db_path), str(favourite['id']))
-        if time.monotonic() - pregeneration['checked'].get(key, -PREGENERATION_RECHECK_SECONDS) < PREGENERATION_RECHECK_SECONDS:
+        checked = pregeneration['checked'].get(key)
+        if checked is not None and time.monotonic() - checked < PREGENERATION_RECHECK_SECONDS:
             return False
-        pregeneration['checked'][key] = time.monotonic()
+        version = workspace_as_it_is(repository)
+        if checked is not None and version is not None and version == pregeneration['versions'].get(key) \
+                and time.monotonic() - checked < PREGENERATION_UNCHANGED_SECONDS:
+            return False
+        pregeneration['checked'][key], pregeneration['versions'][key] = time.monotonic(), version
         return True
+
+    def workspace_as_it_is(repository: Any) -> Any:
+        """What changes with every write in the workspace by any process, App Events aside (None without Redis)."""
+        from src.modules.core import shared_cache
+
+        found = shared_cache.workspace_table_versions(str(Path(repository.db_path).resolve()))
+        return None if found is None else (found[0], {table: count for table, count in found[1].items() if table != 'audit_logs'})
 
     def pregenerate(repository: Any, only: set[str] | None = None, *, whole_process: bool = False) -> None:
         """Generate in this process the reports in use that are due, or only those given (chosen by the server, for a
@@ -3643,7 +3660,10 @@ def _register_reporting_artifact(core: Any) -> None:
                                      Path(folder), datetime.now().strftime('%Y%m%d_%H%M%S'), owner)
             job_times.count('pregenerate_when_idle', time.monotonic() - started)
             failed = [item.get('error') for item in artifacts if item.get('status') != 'ready']
-            details = next((item.get('details') for item in artifacts if item.get('status') == 'ready'), []) or []
+            ready = [item for item in artifacts if item.get('status') == 'ready']
+            if not failed and ready and all(item.get('document_reused') for item in ready):
+                continue  # (It was ready already: nothing was generated.)
+            details = next((item.get('details') for item in ready), []) or []
             repository.try_add_log('system', 'report_pregeneration_failed' if failed else 'report_pregenerated', json.dumps({
                 'report': favourite['name'], 'report_id': favourite['id'], 'formats': formats,
                 'seconds': round(time.monotonic() - started, 1), 'errors': failed,

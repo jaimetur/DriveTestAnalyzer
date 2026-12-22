@@ -466,6 +466,16 @@ def test_workspace_config_shows_a_card_per_field(client, tmp_path: Path, monkeyp
     assert voice['rows'] == len(RATS) and voice['tried'] == len(RATS) and voice['other'] == 0 and voice['empty'] == 0
     assert {item['value']: item['rows'] for item in voice['values']} == {'SA': 5, 'NSA': 2, 'Others': 4}
     assert insights['shares'][keys['Test_Family']] == {}
+    # Kept in Redis, another process gives them without reading the CDRs (ticket #295).
+    kept = {}
+    monkeypatch.setattr(core.shared_cache, 'get_json', lambda key: json.loads(kept[key]) if key in kept else None)
+    monkeypatch.setattr(core.shared_cache, 'set_json', lambda key, value, _seconds: kept.update({key: json.dumps(value)}) or True)
+    core.AUTO_FIELD_VALUE_SHARES.clear()
+    assert client.get('/api/workspace/auto-calculated-fields/insights').json()['shares'] == insights['shares']
+    assert any(key.startswith('auto-field-values:') for key in kept)
+    core.AUTO_FIELD_VALUE_SHARES.clear()
+    monkeypatch.setattr(core, 'auto_field_sample_rows', lambda *_args: pytest.fail('The CDRs were read again.'))
+    assert client.get('/api/workspace/auto-calculated-fields/insights').json()['shares'] == insights['shares']
 
 
 def test_fields_worked_out_in_a_worker_process_are_those_worked_out_here(client, tmp_path, monkeypatch) -> None:
