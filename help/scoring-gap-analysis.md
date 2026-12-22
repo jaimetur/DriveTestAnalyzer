@@ -1070,7 +1070,7 @@ Export the results as CSV, images, PowerPoint or Word, and know what each save, 
 - **Report (PPT/Word) → Custom report…:** the [report editor](#report-scenarios) with one scenario that takes the CDRs, NR Mode, filters, Break down by, Country Areas & Scoring Trends, GAP reference, methodology and theme of the page, and only chooses its content (scorings, environments and sections, remembered for the next time); no saved configurations, theme or JSON files. The reports of [Reporting](reporting.md) keep their own filters.
 - **Methodology Impact** has its own [exports](#methodology-impact).
 - **NNS Break-down → Export to Excel:** its tables as an Excel workbook (see [NNS Break-down](#nns-break-down)).
-- A progress dialog stays open while a document is generated.
+- A progress dialog stays open while a document is generated (about a minute for the largest ones). The server generates it apart, so the pages of everyone else keep their speed.
 
 **Word** documents (and the PowerPoint, which ends with the closing slide) are composed as the Scoring section of a report of [Reporting](reporting.md#how-a-report-is-composed): portrait pages rendered exactly as the PowerPoint with LibreOffice (in the Docker image), under the title of each scoring and environment. Without LibreOffice, one page per slide with the tables and charts rebuilt.
 

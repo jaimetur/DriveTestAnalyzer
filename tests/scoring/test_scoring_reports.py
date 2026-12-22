@@ -333,3 +333,44 @@ def test_report_api_shows_each_nr_mode_as_the_page_chooses_without_remembering_i
         assert response.status_code == 400 and 'NSA vs SA must be' in response.json()['detail']
     response = client.get('/scoring/saved-scorings/1/export/ppt?nr_layout=other')
     assert response.status_code == 400 and 'NSA vs SA must be' in response.json()['detail']
+
+
+def _slides(content):
+    # (Plain text: that of python-pptx compares itself element by element.)
+    return [[str.__str__(shape._element.xml) for shape in slide.shapes] for slide in Presentation(BytesIO(content)).slides]
+
+
+def test_the_documents_are_generated_in_a_process_of_their_own_alike(scoring_api, monkeypatch):
+    # Ticket #297: the PowerPoint of a Saved Scoring and of a scoring report are generated apart, the same as in the
+    # application, and what cannot be generated is told alike.
+    import src.DriveTestAnalyzer as core
+    from src.modules.scoring import saved_scorings
+
+    client, repository = scoring_api['client'], scoring_api['repository']
+    created = client.post('/api/scoring/saved-scorings', json={
+        'dataset_ids': scoring_api['complete_dataset_ids'], 'aggregation_levels': ['Operator', 'Region'],
+        'nr_mode': 'NSA', 'baseline_operator': 'EE', 'area_summary': {'breakdown': 'Region', 'cities': []}})
+    job_id = created.json()['saved_scoring']['id']
+    saved_scorings.calculate_saved_scoring(repository, job_id)
+    report = {'configuration': {'scenarios': [default_scenario(name='National')]}, 'nr_mode': 'NSA',
+              'dataset_ids': scoring_api['complete_dataset_ids']}
+    page = f'/scoring/saved-scorings/{job_id}/export/ppt'
+    answers = {}
+    for apart in (False, True):
+        monkeypatch.setattr(core, 'SCORING_RESULT_APART', apart)
+        answers[apart] = [client.get(page), client.post('/api/scoring/report/ppt', json=report),
+                          client.get(page, params={'environments': 'Nowhere'})]
+    for here, there in zip(answers[False][:2], answers[True][:2]):
+        assert here.status_code == there.status_code == 200, there.text
+        assert _slides(here.content) == _slides(there.content) != []
+        # (The same name, but for its time.)
+        assert here.headers['content-disposition'][45:] == there.headers['content-disposition'][45:]
+    assert answers[False][2].status_code == answers[True][2].status_code == 400
+    assert answers[False][2].json() == answers[True][2].json()
+
+    # A Saved Scoring removed while the report was prepared is exported as it was read.
+    request = {'entries': [{'saved_scoring_id': job_id, 'job': {}, 'scenario': None,
+                            'saved_scoring': saved_scorings.get_saved_scoring(repository, job_id, include_result=True)}],
+               'template': str(TEMPLATE), 'operator_groups': [], 'options': {}, 'format': None}
+    monkeypatch.setattr(core, 'get_saved_scoring', lambda *_args, **_kwargs: None)
+    assert _slides(core._scoring_document(repository, {**request, 'entries': [{**request['entries'][0], 'saved_scoring_id': 999999}]})[0])

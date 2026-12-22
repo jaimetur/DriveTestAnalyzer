@@ -3323,7 +3323,7 @@ def _add_scoring_block(presentation, job: dict[str, Any], result: dict[str, Any]
     areas_base = panel_operators('trends', 'areas')
     area_summaries = build_area_summary(
         job, result, operator_mapping_groups, vendor_mapping_groups=vendor_mapping_groups,
-        include_operator=None if areas_base is _all_operators else areas_base,
+        include_operator=None if areas_base is _all_operators else areas_base, run=RUN_AT_ONCE,
     )
     if trend_parts:
         # The trends of each NR Mode, as an NSA or an SA calculation gives them, on one axis of quarters.
@@ -3335,7 +3335,7 @@ def _add_scoring_block(presentation, job: dict[str, Any], result: dict[str, Any]
             part_trends.append((part_views.get('insights') or {}).get('campaign_trends') or [])
             part_summaries.append(build_area_summary(
                 part_job, part_result, operator_mapping_groups, vendor_mapping_groups=vendor_mapping_groups,
-                include_operator=None if areas_base is _all_operators else areas_base))
+                include_operator=None if areas_base is _all_operators else areas_base, run=RUN_AT_ONCE))
         views.setdefault('insights', {})['campaign_trends'] = _nr_mode_trends(*part_trends)
         area_summaries = _nr_mode_area_summaries(*part_summaries)
 
@@ -3814,6 +3814,11 @@ def _add_nr_mode_block(presentation, job: dict[str, Any], result: dict[str, Any]
             part_options['gap'] = {**(part_options.get('gap') or {}), 'nr_modes': False}
             add(part['nr_mode'], *found, part_options)
     _arrange_nr_mode_slides(presentation, ranges, layout)
+
+
+# How the areas of a document are worked out at the same time: set by the process a document is generated in (see
+# scoring_document_worker), which can fork; None works them out one after the other.
+RUN_AT_ONCE: Callable[[list[Callable[[], Any]]], list[Any]] | None = None
 
 
 def export_scoring_powerpoint(job: dict[str, Any], result: dict[str, Any], template_path: Path,

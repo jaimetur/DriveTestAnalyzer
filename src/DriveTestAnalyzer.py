@@ -25751,6 +25751,47 @@ def _build_saved_scoring_result(saved_scoring: dict[str, Any], operator_groups: 
         return result_path.read_bytes()
 
 
+# The PowerPoint and Word of Scoring generated at the same time, each in a process of its own (ticket #297).
+SCORING_DOCUMENT_PROCESSES = 2
+_scoring_document_processes = BoundedSemaphore(SCORING_DOCUMENT_PROCESSES)
+
+
+def _scoring_document(task_repository: Repository, request: dict[str, Any]) -> tuple[bytes, str]:
+    """The PowerPoint or Word of a request (see scoring_document_worker.scoring_document) and its file name, generated in a
+    process of its own, so the requests of the other users are answered meanwhile. The tests generate it here."""
+    from src.modules.scoring import scoring_document_worker as worker
+    if not SCORING_RESULT_APART:
+        return worker.scoring_document(task_repository, request)
+    import pickle
+    import subprocess
+    from src.modules.cdr.column_names import current_campaign_map
+    with _scoring_document_processes, tempfile.TemporaryDirectory(prefix='scoring-document-') as name:
+        folder = Path(name)
+        # (Only which Saved Scorings: the process reads them, with their results; one no longer there, removed while the
+        # other scenarios of a report were calculated, goes as it was read.)
+        def kept(entry: dict[str, Any]) -> bool:
+            return (get_saved_scoring(task_repository, entry['saved_scoring_id']) or {}).get('status') == 'completed'
+        entries = [{key: value for key, value in entry.items() if key != 'saved_scoring' or not kept(entry)}
+                   for entry in request['entries']]
+        inputs = pickle.dumps({**request, 'entries': entries, 'folder': name, 'campaign_map': current_campaign_map(),
+                               'database': str(task_repository.db_path), 'global_database': str(repository.global_db_path),
+                               'workspace_registry': str(workspace_registry.registry_path)}, protocol=pickle.HIGHEST_PROTOCOL)
+        try:
+            with open(folder / 'stderr.txt', 'wb') as errors:
+                process = subprocess.run([sys.executable, '-m', 'src.modules.scoring.scoring_document_worker'], input=inputs,
+                                         cwd=str(PROJECT_ROOT), stdout=subprocess.DEVNULL, stderr=errors, check=False)
+        except OSError:
+            # (A process cannot be started: the document is generated here, as before.)
+            logger.warning('A Scoring document could not be generated in a process of its own.', exc_info=True)
+            return worker.scoring_document(task_repository, request)
+        if process.returncode == worker.VIEWS_ERROR:
+            raise ValueError((folder / worker.ERROR_FILE).read_text(encoding='utf-8'))
+        if process.returncode != 0 or not (folder / worker.DOCUMENT_FILE).is_file():
+            detail = (folder / 'stderr.txt').read_text(encoding='utf-8', errors='replace')[-2000:]
+            raise RuntimeError(f'The Scoring document could not be generated (exit code {process.returncode}): {detail}')
+        return (folder / worker.DOCUMENT_FILE).read_bytes(), (folder / worker.NAME_FILE).read_text(encoding='utf-8')
+
+
 def _store_saved_scoring_result(path: Path, packed: bytes) -> None:
     """Keep a result on disk (written aside, then moved in place), the older ones of its Saved Scoring removed."""
     try:
@@ -26624,7 +26665,11 @@ def scoring_saved_scoring_export(
     if gap_layout is not None and gap_layout not in {'end', 'adjacent'}:
         raise HTTPException(status_code=400, detail='GAP layout must be end or adjacent.')
     task_repository = scoring_repository(user)
-    saved_scoring = get_saved_scoring(task_repository, filter_id, include_result=True)
+    # (The process that generates a PowerPoint or Word reads the result itself; here it is only read to check the
+    # environment of the page.)
+    document = export_kind in {'ppt', 'word'}
+    without_result = document and (str(environment or 'all').strip() or 'all').casefold() == 'all'
+    saved_scoring = get_saved_scoring(task_repository, filter_id, include_result=not without_result)
     if not saved_scoring:
         raise HTTPException(status_code=404, detail='Saved Scoring not found.')
     if saved_scoring['status'] != 'completed':
@@ -26755,49 +26800,31 @@ def scoring_saved_scoring_export(
         return logged_export(Response(content.encode('utf-8-sig'), media_type='text/csv', headers={
             'Content-Disposition': f'attachment; filename="saved-scoring-{filter_id}-{export_kind}.csv"',
         }))
-    if export_kind in {'ppt', 'word'}:
-        from src.modules.scoring.scoring_exports import export_scoring_powerpoint, prepare_scoring_display_selections
-        from src.modules.cdr.cdr_report_filenames import build_scoring_report_filename
+    if document:
+        export_job = _scoring_export_job_with_catalogue_defaults(task_repository, saved_scoring)
         try:
-            if not saved_scoring.get('configuration') and not result.get('configuration'):
-                saved_scoring['configuration'] = export_configuration or task_repository.get_scoring_configuration()
-            export_job = _scoring_export_job_with_catalogue_defaults(task_repository, saved_scoring)
-            export_job['_operator_choices'] = operator_choices
-            export_job['_gap_kpi_order'] = gap_kpi_order or 'category'
-            export_job['_comparison_split'] = comparison_split == 'environment'
-            export_job['_gap_campaigns'] = gap_campaigns
-            export_job['_gap_quarter'] = gap_quarter
-            # The panels the workspace exports and their operators; every operator in the Focus Operators panels when
-            # the export dialog asks for it.
-            export_job['_export_panels'] = load_export_panels(task_repository)
-            export_job['_all_operators'] = all_operators
-            export_job['_scoring_display_selections'] = prepare_scoring_display_selections(
-                export_job, result, settings.powerpoint_templates_dir / TEMPLATE_NAMES['nsa'],
-            )
-            content = export_scoring_powerpoint(
-                export_job, result, settings.powerpoint_templates_dir / TEMPLATE_NAMES['nsa'],
-                operator_mapping_groups, table_mode=table_mode or 'expanded',
-                vendor_mapping_groups=vendor_mapping_groups,
-                gap_layout=gap_layout or 'end', environment=selected_environment,
-                show_gap_values=show_gap_values,
-                split_charts=split_charts, theme=export_theme,
-                scorings=export_scorings, environments=export_environments,
-                nr_layout=nr_layout, nr_charts=nr_charts or 'same',
-            )
+            content, filename = _scoring_document(task_repository, {
+                'entries': [{'saved_scoring_id': filter_id, 'job': {
+                    'context_filters': export_job.get('context_filters'),
+                    '_operator_choices': operator_choices, '_gap_kpi_order': gap_kpi_order or 'category',
+                    '_comparison_split': comparison_split == 'environment', '_gap_campaigns': gap_campaigns,
+                    '_gap_quarter': gap_quarter,
+                    # The panels the workspace exports and their operators; every operator in the Focus Operators panels
+                    # when the export dialog asks for it.
+                    '_export_panels': load_export_panels(task_repository), '_all_operators': all_operators}}],
+                'template': str(settings.powerpoint_templates_dir / TEMPLATE_NAMES['nsa']),
+                'operator_groups': operator_mapping_groups,
+                'options': {
+                    'table_mode': table_mode or 'expanded', 'vendor_mapping_groups': vendor_mapping_groups,
+                    'gap_layout': gap_layout or 'end', 'environment': selected_environment, 'show_gap_values': show_gap_values,
+                    'split_charts': split_charts, 'theme': export_theme, 'scorings': export_scorings,
+                    'environments': export_environments, 'nr_layout': nr_layout, 'nr_charts': nr_charts or 'same'},
+                'format': 'word' if export_kind == 'word' else 'powerpoint',
+            })
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        filename = build_scoring_report_filename(
-            datetime.now(), export_job.get('nr_mode') or 'NSA', export_job.get('context_filters'),
-            display_selections=export_job['_scoring_display_selections'],
-        )
-        media_type = 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
-        # Composed as the Scoring section of a Bundle Report Template (PowerPoint and Word alike).
-        from src.modules.reporting.bundle_report_templates import module_document
-        content = module_document('scoring', content, 'word' if export_kind == 'word' else 'powerpoint', 'Scoring & GAP Analysis',
-                                  theme=export_theme)
-        if export_kind == 'word':
-            filename = str(Path(filename).with_suffix('.docx'))
-            media_type = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+        media_type = ('application/vnd.openxmlformats-officedocument.wordprocessingml.document' if export_kind == 'word'
+                      else 'application/vnd.openxmlformats-officedocument.presentationml.presentation')
         disposition = f"attachment; filename*=UTF-8''{quote(filename)}"
         return logged_export(Response(content, media_type=media_type, headers={
             'Content-Disposition': disposition,
@@ -26929,51 +26956,38 @@ def _completed_scenario_calculation(task_repository: Repository, base: dict[str,
 
 
 def build_scoring_report_document(task_repository: Repository, base: dict[str, Any], configuration: Any,
-                                  username: str, *, split_charts: bool = True) -> tuple[bytes, str, dict[str, Any]]:
+                                  username: str, *, split_charts: bool = True,
+                                  export_format: str | None = None) -> tuple[bytes, str, dict[str, Any]]:
     """PowerPoint of a scoring report: every scenario of the configuration, from its own Saved Scoring.
 
-    ``base`` gives the CDRs, NR Mode, GAP reference and methodology shared by the scenarios.
+    ``base`` gives the CDRs, NR Mode, GAP reference and methodology shared by the scenarios. With ``export_format``
+    (powerpoint or word), the document composed as the Scoring section of a Bundle Report Template, generated in a process
+    of its own; without it, the slides for whoever composes them.
     """
-    from src.modules.scoring.scoring_exports import export_scoring_report, prepare_scoring_display_selections
     from src.modules.scoring.scoring_reports import normalize_report_configuration
-    from src.modules.scoring.scoring_views import normalize_result_gaps
-    from src.modules.cdr.cdr_report_filenames import build_scoring_report_filename
+    from src.modules.scoring.scoring_document_worker import scoring_document
 
     report = normalize_report_configuration(configuration)
-    operator_mapping_groups = task_repository.list_operator_mapping_groups()
-    template = settings.powerpoint_templates_dir / TEMPLATE_NAMES['nsa']
     export_panels = load_export_panels(task_repository)
     entries = []
     for scenario in report['scenarios']:
         saved_scoring = _scenario_saved_scoring(task_repository, base, scenario, username)
-        result = normalize_scoring_vendor_result(normalize_result_gaps(saved_scoring.get('result') or {}),
-                                                 operator_mapping_groups)
-        if not saved_scoring.get('configuration') and not result.get('configuration'):
-            saved_scoring['configuration'] = task_repository.get_scoring_configuration()
         export_job = _scoring_export_job_with_catalogue_defaults(task_repository, saved_scoring)
-        export_job['_scoring_display_selections'] = prepare_scoring_display_selections(export_job, result, template)
         # The panels the workspace exports and their operators (every operator in the Focus Operators panels with
         # all_operators).
-        export_job['_export_panels'] = export_panels
-        export_job['_all_operators'] = report['all_operators']
-        entries.append({'scenario': scenario, 'job': export_job, 'result': result})
-    content = export_scoring_report(
-        entries, template, operator_mapping_groups, split_charts=split_charts,
-        vendor_mapping_groups=task_repository.list_vendor_mapping_groups(), theme=report['theme'],
-        nr_layout=report.get('nr_layout'), nr_charts=report.get('nr_charts') or 'same',
-    )
-    first = entries[0]['job']
-    if len(entries) == 1:
-        filename = build_scoring_report_filename(
-            datetime.now(), first.get('nr_mode') or 'NSA', first.get('context_filters'),
-            display_selections=first['_scoring_display_selections'],
-        )
-    else:
-        names = ', '.join(entry['scenario']['name'] for entry in entries)
-        stem = re.sub(r'[\\/:*?"<>|]+', '-', f"{datetime.now():%Y%m%d_%H%M%S} - Scoring & GAP Analysis - "
-                                             f"{nr_mode_label(first.get('nr_mode') or 'NSA')} - {names}")[:200].rstrip(' .-')
-        filename = f'{stem}.pptx'
-    return content, filename, first
+        entries.append({'scenario': scenario, 'saved_scoring_id': int(saved_scoring['id']), 'saved_scoring': saved_scoring, 'job': {
+            'context_filters': export_job.get('context_filters'), '_export_panels': export_panels,
+            '_all_operators': report['all_operators']}})
+    request = {
+        'entries': entries, 'template': str(settings.powerpoint_templates_dir / TEMPLATE_NAMES['nsa']),
+        'operator_groups': task_repository.list_operator_mapping_groups(),
+        'options': {'split_charts': split_charts, 'vendor_mapping_groups': task_repository.list_vendor_mapping_groups(),
+                    'theme': report['theme'], 'nr_layout': report.get('nr_layout'), 'nr_charts': report.get('nr_charts') or 'same'},
+        'format': export_format,
+    }
+    generate = _scoring_document if export_format else scoring_document
+    content, filename = generate(task_repository, request)
+    return content, filename, {**entries[0]['saved_scoring'], **entries[0]['job']}
 
 
 class ScoringReportRequest(BaseModel):
@@ -27034,18 +27048,12 @@ def scoring_report(export_kind: str, payload: ScoringReportRequest, user: Sessio
         remember_last_configuration(task_repository, payload.configuration)
         content, filename, _first = build_scoring_report_document(
             task_repository, base, configuration, user.username, split_charts=payload.split_charts,
+            export_format='word' if export_kind == 'word' else 'powerpoint',
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    media_type = 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
-    # Composed as the Scoring section of a Bundle Report Template (PowerPoint and Word alike).
-    from src.modules.reporting.bundle_report_templates import module_document
-    from src.modules.scoring.scoring_reports import normalize_report_configuration
-    content = module_document('scoring', content, 'word' if export_kind == 'word' else 'powerpoint', 'Scoring & GAP Analysis',
-                              theme=normalize_report_configuration(payload.configuration)['theme'])
-    if export_kind == 'word':
-        filename = str(Path(filename).with_suffix('.docx'))
-        media_type = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    media_type = ('application/vnd.openxmlformats-officedocument.wordprocessingml.document' if export_kind == 'word'
+                  else 'application/vnd.openxmlformats-officedocument.presentationml.presentation')
     task_repository.try_add_log(user.username, f'export_scoring_report_{export_kind}', json.dumps({
         'file': filename, 'datasets': len(payload.dataset_ids), 'nr_mode': payload.nr_mode,
         **({'nr_layout': payload.nr_layout, 'nr_charts': payload.nr_charts or 'same'} if payload.nr_layout else {}),
