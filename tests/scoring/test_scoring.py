@@ -494,3 +494,33 @@ def test_results_saved_before_scaling_are_scaled_when_opened():
     assert saved['environment_scaling']['scaled_environments'] == ['DriveConnectionroad']
     assert saved['notices'] == expected['notices']
     assert _combined_overall(saved, 'EE')['weighted_points'] == pytest.approx(_combined_overall(expected, 'EE')['weighted_points'])
+
+
+def test_the_best_of_the_operators_is_the_one_of_its_own_group():
+    # Ticket #296: the operators each row is compared with are grouped once: those of its KPI, campaign, area and
+    # environment, one without the area named apart, and those without a value left out.
+    import copy
+    from src.modules.scoring import scoring as engine
+    config = copy.deepcopy(load_initial_scoring_configuration())
+    metric, environment, rule = next(
+        (metric, environment, context['thresholds']['ultra']['rule']) for metric in config['metrics']
+        for environment, context in metric['contexts'].items()
+        if isinstance(context['thresholds'].get('ultra'), dict) and context['thresholds']['ultra']['rule'] in {'best_min', 'best_max'})
+    seen = []
+
+    def score(value, _thresholds, ultra, *_args):
+        seen.append((value, ultra))
+        return 1.0
+    values = {('Leeds', 'EE'): 10.0, ('Leeds', 'O2'): 20.0, ('York', 'EE'): 5.0, ('York', 'O2'): None, (None, 'EE'): 1.0}
+    rows = [{'kpi_code': metric['code'], 'environment': environment, 'city': city, 'operator': operator, 'value': value,
+             'max_points': 1.0, 'samples': 10} for (city, operator), value in values.items()]
+    original, engine.interpolate_score = engine.interpolate_score, score
+    try:
+        engine.finish_scoring(rows, [], keys=['environment', 'city', 'operator'], dimensions=['Operator', 'City'], config=config,
+                              baseline_operator='EE', baseline_aliases=['EE'], warnings=[], campaigns=[], points_loss_document=None)
+    except KeyError:
+        pass  # (Only the values compared are looked at here: the rows have not every field of a calculation.)
+    finally:
+        engine.interpolate_score = original
+    leeds = 10.0 if rule == 'best_min' else 20.0
+    assert seen == [(10.0, leeds), (20.0, leeds), (5.0, 5.0), (1.0, 1.0)]

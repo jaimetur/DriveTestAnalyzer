@@ -1065,6 +1065,16 @@ def finish_scoring(
     metric_by_code = {metric['code']: metric for metric in config['metrics']}
     # The KPIs the Excluded KPIs of the methodology left without tests give their points to the others of their group.
     exclusions = reweight_excluded_kpis(rows, keys, config)
+    # The values of the operators each row is compared with, grouped once: looked for among every row for each of them, the
+    # hundreds of cities of a breakdown took most of the calculation (ticket #296).
+    peer_keys = [key for key in keys if key != 'operator']
+
+    def peer_group(row: dict) -> tuple:
+        return (row['kpi_code'], *(row.get(key) for key in peer_keys))
+    peers_by_group: dict[tuple, list] = {}
+    for row in rows:
+        if row['value'] is not None:
+            peers_by_group.setdefault(peer_group(row), []).append(row['value'])
     for row in rows:
         if row['value'] is None:
             continue
@@ -1073,8 +1083,7 @@ def finish_scoring(
         thresholds = metric_context['thresholds']
         ultra = thresholds.get('ultra')
         if isinstance(ultra, dict) and ultra['rule'] in {'best_min', 'best_max'}:
-            peers = [r['value'] for r in rows if r['kpi_code'] == row['kpi_code'] and r['value'] is not None
-                     and all(r.get(key) == row.get(key) for key in keys if key != 'operator')]
+            peers = peers_by_group[peer_group(row)]
             ultra_value = min(peers) if ultra['rule'] == 'best_min' else max(peers)
         else:
             ultra_value = None
