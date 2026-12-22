@@ -257,7 +257,7 @@ def test_vendor_filter_selects_all_matching_operator_prefixes_and_outputs_legacy
     saved['gap'][0]['vendor'] = 'O2'
     with opened(repository.db_path) as connection:
         connection.execute(
-            'UPDATE saved_scorings SET result_json = ? WHERE id = ?',
+            "UPDATE saved_scorings SET result_json = ?, updated_at = 'legacy' WHERE id = ?",
             (json.dumps(saved, ensure_ascii=False), job['id']),
         )
 
@@ -322,7 +322,7 @@ def test_legacy_all_vendor_baseline_warning_is_refreshed_for_api_and_ppt(scoring
     saved['warnings'] = [legacy_warning]
     with opened(repository.db_path) as connection:
         connection.execute(
-            'UPDATE saved_scorings SET result_json = ? WHERE id = ?',
+            "UPDATE saved_scorings SET result_json = ?, updated_at = 'legacy' WHERE id = ?",
             (json.dumps(saved, ensure_ascii=False), job['id']),
         )
     saved_snapshot = deepcopy(saved)

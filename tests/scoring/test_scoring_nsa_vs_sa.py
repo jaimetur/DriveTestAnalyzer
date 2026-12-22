@@ -467,10 +467,10 @@ def test_the_charts_name_the_operators_out_of_scope_at_their_foot(tmp_path):
     ran = []
 
     def run(pieces):
-        ran.extend(pieces)
+        ran.append(len(pieces))
         return [piece() for piece in reversed(pieces)][::-1]
     packed = packed_saved_scoring(calculated, groups, [], None, run)
-    assert len(ran) == 12 and json.loads(gzip.decompress(packed)) == json.loads(gzip.decompress(packed_payload(payload)))
+    assert ran[0] == 12 and json.loads(gzip.decompress(packed)) == json.loads(gzip.decompress(packed_payload(payload)))
     # The areas are kept, and not built again when only the Points Lost Map arrives (ticket #295).
     kept, built = {}, []
 

@@ -583,8 +583,11 @@ def test_favourite_scorings_out_of_date_are_calculated_while_the_application_is_
     favourite, _ = saved_scorings.save_saved_scoring(repository, ids, ['Operator'], 'NSA')
     saved_scorings.update_saved_scoring(repository, favourite['id'], name='Weekly view', pinned=True)
     other, _ = saved_scorings.save_saved_scoring(repository, ids, ['Operator', 'Campaign'], 'NSA')
-    for item in (favourite, other):
-        saved_scorings.calculate_saved_scoring(repository, item['id'])
+    with monkeypatch.context() as patched:
+        # (Calculated without preparing their results, as before ticket #296.)
+        patched.setattr(saved_scorings, 'PREPARE_RESULT', None)
+        for item in (favourite, other):
+            saved_scorings.calculate_saved_scoring(repository, item['id'])
     queued = []
     deferred = []
     monkeypatch.setattr(app_module, '_queue_saved_scoring_calculation',

@@ -34,7 +34,7 @@ def _mark_scoring_result_as_legacy(repository: Repository, job_id: int) -> None:
     result.pop('gap_direction', None)
     with opened(repository.db_path) as connection:
         connection.execute(
-            'UPDATE saved_scorings SET result_json = ? WHERE id = ?',
+            "UPDATE saved_scorings SET result_json = ?, updated_at = 'legacy' WHERE id = ?",
             (json.dumps(result, ensure_ascii=False), job_id),
         )
 
