@@ -6756,6 +6756,7 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
    Help / App Logs / Config. On a phone the panel rises from the bottom. */
 .status-bar { --status-cpu: #1d9e75; --status-memory: #7f77dd; --status-disk: #d98a10; --status-running: #639922; --status-queued: #378add;
   --status-separator: rgba(126, 139, 152, .24); --status-track: rgba(25, 42, 53, .1);
+  --status-none: #8b98a3; --status-goal: #0f6e56; --status-above-goal: #8a6a00; --status-warning: #b45f06; --status-critical: #c0392b;
   display: inline-flex; flex: 0 0 auto; align-items: stretch; align-self: stretch; gap: 0; min-height: 0; margin: 0 0 0 auto; padding: 2px;
   border: 1px solid rgba(126, 139, 152, .24); border-radius: 10px; background: linear-gradient(135deg, #f8fafb, #eef2f5); color: #223340;
   font: inherit; font-size: .76rem; font-weight: 750; line-height: 1; cursor: pointer; box-shadow: none; font-variant-numeric: tabular-nums;
@@ -6778,6 +6779,18 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .status-bar-memory b { color: #534ab7; }
 .status-bar-disk svg, .status-bar-disk .status-bar-gauge i { color: var(--status-disk); }
 .status-bar-disk b { color: #94560a; }
+.status-bar-times { --status-time: var(--status-none); }
+.status-bar .is-goal { --status-time: var(--status-goal); }
+.status-bar .is-above-goal { --status-time: var(--status-above-goal); }
+.status-bar .is-warning { --status-time: var(--status-warning); }
+.status-bar .is-critical { --status-time: var(--status-critical); }
+.status-bar .status-bar-times :is(svg, b, small) { color: var(--status-time); }
+.status-bar .status-bar-times .status-bar-figure { row-gap: 1.5px; }
+.status-bar .status-bar-times small { opacity: 1; }
+.status-bar-levels { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 1px; width: 100%; }
+.status-bar-levels i { position: relative; display: block; height: 2px; overflow: hidden; border-radius: 1px; background: var(--status-track); }
+.status-bar-levels i::after { content: ""; position: absolute; inset: 0 auto 0 0; width: var(--level, 0); border-radius: inherit; background: var(--status-time); transition: width .5s ease; }
+.status-bar-times:hover { background: var(--status-track); }
 .status-bar-running { display: inline-flex; color: var(--status-running); }
 .status-bar-running-count { color: #3b6d11; }
 .status-bar-queued { display: inline-flex; color: var(--status-queued); }
@@ -6792,6 +6805,7 @@ html.is-navigating body::after { content: ""; position: fixed; top: 0; right: 0;
 .title-block:has(.status-bar) { flex: 1 1 auto; align-self: stretch; }
 .status-bar.is-in-app-bar { --status-cpu: #5dcaa5; --status-memory: #afa9ec; --status-disk: #ef9f27; --status-running: #97c459; --status-queued: #85b7eb;
   --status-separator: rgba(255, 255, 255, .16); --status-track: rgba(255, 255, 255, .18);
+  --status-none: #8b98a3; --status-goal: #5dcaa5; --status-above-goal: #f2d45c; --status-warning: #ef9f27; --status-critical: #ff8f84;
   align-self: center; border-color: rgba(255, 255, 255, .2); border-radius: 999px; background: rgba(255, 255, 255, .08); color: #fff; font-size: .72rem; }
 .status-bar.is-in-app-bar:hover, .status-bar.is-in-app-bar[aria-expanded="true"] { background: rgba(255, 255, 255, .16); border-color: rgba(255, 255, 255, .34); }
 .status-bar.is-in-app-bar:focus-visible { outline-color: #fff; }
@@ -7234,6 +7248,12 @@ body:has(dialog.server-hours-dialog[open]) { overflow: hidden; }
 .title-row > .status-bar[data-place="title"] { margin-left: auto; }
 .topnav > .status-bar[data-place="row"] { grid-column: 1 / -1; flex: 1 0 100%; justify-content: space-between; margin: 0; }
 .topnav > .status-bar[data-place="row"] .status-bar-item { flex: 1 1 0; justify-content: center; }
+/* With the response times (administrators) its figures stand closer, so that it takes no more room than without them. */
+.topbar .status-bar.has-times.is-in-app-bar .status-bar-item { gap: .16rem; padding-inline: .14rem; }
+.topbar:not(.has-status-small) .topnav > .status-bar.has-times:is([data-place="inline"], [data-place="corner"], [data-place="lifted"]) .status-bar-item { gap: .26rem; padding-inline: .3rem; }
+.topbar .topnav > .status-bar.has-times[data-place="row"] .status-bar-item { flex: 1 1 auto; padding-inline: .12rem; }
+.topbar .status-bar.has-times.is-in-app-bar .status-bar-times,
+.topbar:not(.has-status-small) .topnav > .status-bar.has-times:is([data-place="inline"], [data-place="corner"], [data-place="lifted"]) .status-bar-times { padding-block: 0; }
 @media (max-width: 640px), (orientation: landscape) and (max-width: 1024px) and (max-height: 600px) {
   .status-panel { top: auto; right: 0; bottom: var(--bottom-nav, 0px); left: 0; width: 100%; max-height: 80vh; padding: .5rem .9rem calc(1rem + env(safe-area-inset-bottom, 0px));
     border-radius: 18px 18px 0 0; border-bottom: 0; }

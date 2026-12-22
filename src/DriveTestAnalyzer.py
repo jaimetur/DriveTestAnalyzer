@@ -17942,6 +17942,12 @@ def server_status(request: Request, user: SessionUser = Depends(current_user)) -
                                  for row in alarms.raised(repository)]
         except Exception:  # noqa: BLE001 - shown without them
             figures['alarms'] = []
+        # The response times of each type of request in the bar itself (ticket #300): a click opens Last 24 Hours, of
+        # administrators too.
+        try:
+            figures['times'] = alarms.bar_times(repository)
+        except Exception:  # noqa: BLE001 - shown without them
+            figures['times'] = {}
     # (With the panel open, how long the requests of the last 15 minutes took, phase 7 of ticket #244.)
     if request.query_params.get('requests') == '1':
         try:

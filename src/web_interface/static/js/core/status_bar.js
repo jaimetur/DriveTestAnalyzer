@@ -114,8 +114,10 @@
   };
   localHours(document);
   // The last 24 hours of the server, hour by hour, in a dialog of their own (administrators).
-  const openHours = async (button) => {
-    button.disabled = true;
+  let openingHours = false;
+  const openHours = async (failed) => {
+    if (openingHours) return;
+    openingHours = true;
     try {
       const response = await fetch('/api/server-status/last-24-hours', {credentials: 'same-origin', cache: 'no-store'});
       if (!response.ok) throw new Error();
@@ -131,12 +133,14 @@
       document.body.append(dialog);
       dialog.showModal();
     } catch (_error) {
-      button.textContent = 'Could not be read. Try again';
+      failed();
     } finally {
-      button.disabled = false;
+      openingHours = false;
     }
   };
-  panel.querySelector('[data-status-hours-open]')?.addEventListener('click', (event) => openHours(event.currentTarget));
+  const hoursButton = panel.querySelector('[data-status-hours-open]');
+  const openHoursFromPanel = () => openHours(() => { hoursButton.textContent = 'Could not be read. Try again'; });
+  hoursButton?.addEventListener('click', openHoursFromPanel);
   // Dragged down from its grip or its header, or from its content scrolled to the top, the sheet follows the finger and
   // closes when let go far or fast enough; otherwise it goes back.
   let drag = null;
@@ -179,7 +183,12 @@
   };
   panel.addEventListener('touchend', letGo);
   panel.addEventListener('touchcancel', letGo);
-  bar.addEventListener('click', (event) => { event.preventDefault(); open(panel.hidden); });
+  bar.addEventListener('click', (event) => {
+    event.preventDefault();
+    // (The response times open their last 24 hours; the panel, with its own button for them, when they cannot be read.)
+    if (event.target instanceof Element && event.target.closest('[data-status-times]')) openHours(() => open(true));
+    else open(panel.hidden);
+  });
   panel.querySelector('[data-status-panel-close]')?.addEventListener('click', () => open(false));
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape' || panel.hidden) return;
@@ -402,6 +411,36 @@
   // The figures of the server (administrators): every 5 s with the panel open, every 15 s closed, never while hidden.
   let timer = null;
   let fetching = false;
+  // The response times of the bar (ticket #300): the p95 of the interactions, with its stopwatch in the colour of its
+  // level, and a bar per type of request, longer the worse the worst of its p95 and p99 is, as its card in the panel.
+  const TIME_TYPES = {interactive: 'Interactions', analytical: 'Calculations', heavy: 'Heavy work'};
+  const LEVEL_WIDTHS = {goal: 33, 'above-goal': 55, warning: 78, critical: 100};
+  const barTime = (milliseconds) => {
+    const seconds = Number(milliseconds) / 1000;
+    // (No longer than two figures, whatever the time: 0.4 s, 12 s, 2.5 m, 12 m.)
+    const short = (value) => (value < 9.95 ? Math.max(0.1, value).toFixed(1) : String(Math.round(value)));
+    return Math.round(seconds) > 99 ? [short(seconds / 60), 'm'] : [short(seconds), 's'];
+  };
+  const showTimes = (times) => {
+    const item = bar.querySelector('[data-status-times]');
+    if (!item || !times) return;
+    const paint = (node, level) => LEVELS.forEach((name) => node.classList.toggle(`is-${name}`, name === level));
+    const own = times.interactive || {};
+    const [figure, unit] = own.p95_ms == null ? ['–', ''] : barTime(own.p95_ms);
+    item.querySelector('[data-status-time]').textContent = figure;
+    item.querySelector('[data-status-time-unit]').textContent = unit;
+    paint(item, own.p95_level);
+    const said = Object.entries(TIME_TYPES).map(([key, name]) => {
+      const stats = times[key] || {};
+      const line = item.querySelector(`[data-status-time-level="${key}"]`);
+      paint(line, stats.level);
+      line.style.setProperty('--level', `${LEVEL_WIDTHS[stats.level] || 0}%`);
+      return stats.p95_ms == null ? `${name}: no requests`
+        : `${name}: p95 ${duration(stats.p95_ms)} · p99 ${duration(stats.p99_ms)} · ${LEVEL_NAMES[stats.level]}`;
+    });
+    item.title = ['Response times of the last 15 minutes', ...said, 'Click to open Last 24 Hours'].join('\n');
+  };
+  let barLength = '';
   const show = (data) => {
     if (!data || data.visible === false || !data.cpu) return;
     const cpu = data.cpu;
@@ -422,6 +461,10 @@
     // The users with a page open (a request in the last 2 minutes), of every process of the server.
     const users = data.users && typeof data.users === 'object' ? data.users : null;
     set('[data-status-value="users"]', users ? String(Number(users.count || 0)) : '–');
+    showTimes(data.times);
+    // (Figures with more or fewer digits change its width: its place is worked out again.)
+    const length = [...bar.querySelectorAll('.status-bar-figure b')].map((node) => node.textContent.length).join();
+    if (length !== barLength) { barLength = length; settleSoon(); }
     if (!withServer) return;
     if (users) {
       const names = Array.isArray(users.users) ? users.users : [];

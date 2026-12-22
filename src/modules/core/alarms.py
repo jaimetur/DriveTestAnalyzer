@@ -135,6 +135,9 @@ POLICY_KEY = 'server_alarm_policy_v2'
 # The settings saved when only some of the types had p95 and p99 (read once more, never written: see _from_first_policy).
 FIRST_POLICY_KEY = 'server_alarm_policy_v1'
 # The types of request, each judged by its p95 and its p99.
+# The response times of the status bar, kept in Redis for a few seconds (see bar_times).
+BAR_TIMES_KEY = 'status-bar-times'
+BAR_TIMES_SECONDS = 10
 GROUPS = {'interactive': 'Interactions', 'analytical': 'Calculations', 'heavy': 'Heavy work'}
 # (The background jobs a user launches are calculations or heavy work too, see job_times.)
 # How the status panel and the last 24 hours name each type: its name, what it holds in two words and in one line.
@@ -264,6 +267,24 @@ def goals(stats, config, group='interactive'):
         found.append({'percent': percent, 'value_ms': value, 'goal_ms': goal, 'warning_ms': warning * 1000,
                       'critical_ms': critical * 1000, 'level': '' if value is None else level(value, goal, warning, critical),
                       'within_percent': stats['within'].get(str(goal))})
+    return found
+
+
+def bar_times(repository):
+    """The response times of the last 15 minutes for the status bar of the header: the p95 and p99 of each type of requests
+    with their levels, and ``level``, the worst of both, as its card in the panel. Shared by every process for
+    BAR_TIMES_SECONDS: each open page of an administrator asks for them every few seconds."""
+    from src.modules.core import request_metrics, shared_cache
+    kept = shared_cache.get_json(BAR_TIMES_KEY)
+    if isinstance(kept, dict):
+        return kept
+    config = policy(repository)
+    found = {}
+    for group, stats in request_metrics.type_times(15, config['overrides']).items():
+        levels = ['' if stats[f'{metric}_ms'] is None else time_level(stats[f'{metric}_ms'], config, group, metric) for metric in ('p95', 'p99')]
+        found[group] = {**stats, 'p95_level': levels[0], 'p99_level': levels[1],
+                        'level': max(levels, key=('', 'goal', 'above-goal', 'warning', 'critical').index)}
+    shared_cache.set_json(BAR_TIMES_KEY, found, BAR_TIMES_SECONDS)
     return found
 
 

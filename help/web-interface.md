@@ -85,7 +85,7 @@ A round button at the bottom left, in the colour of the current module, appears 
 ## Header controls
 
 - **Logo:** takes the page back to its top. **Name of the application:** opens **About** (logo, version, release date, author and links to the Help, Readme and Changelog). **Version badge:** opens the Changelog.
-- **Status bar:** the background tasks running and queued, the users with a page open and the CPU, memory and disk the server uses; it opens the panel of [Status bar and background tasks](#status-bar-and-background-tasks).
+- **Status bar:** the background tasks running and queued, the users with a page open the CPU, memory and disk the server uses and, for administrators, the response times; it opens the panel of [Status bar and background tasks](#status-bar-and-background-tasks).
 - **Active-workspace badge:** switches workspace, for you only: each user has its own workspace open, and the others keep theirs (see [Workspace Lifecycle](workspace-management.md#workspace-lifecycle)). The workspace-size badge is recalculated after dataset and report operations.
 - **Username badge:** shows the role and the Modules Profile of the account (Full Access for a super-admin without one), with a left edge in the colour of the role for admins and super-admins and in that of the profile for the other users. Hover or focus it for its menu:
   - **Change password**;
@@ -193,6 +193,11 @@ Each figure has its own colour and icon:
 
 - **Tasks:** the background tasks running (green; its arrow turns while work runs) and queued (blue hourglass).
 - **Users, CPU, RAM and Disk** (every user): how many users have a page open (a request in the last 2 minutes), the share of the CPU and memory of the whole server in use (the tool and everything else it runs: the panel splits the share of the tool) and the share of the data disk in use, each with a small gauge. They refresh every 15 seconds, every 5 with the panel open, and not while the tab is hidden.
+- **Response times** (admins and super-admins): how long the server took to answer the users in the last 15 minutes, as in the cards of the panel.
+  - **Time:** the p95 of the **Interactions**, the time within which 95 of every 100 were answered; over 99 seconds it shows in minutes (*2.5m*). The stopwatch and the time have the colour of its level: green within the goal, yellow above it, orange from Warning and red from Critical.
+  - **Bars:** from top to bottom, **Interactions**, **Calculations** and **Heavy work**, each longer and in the colour of its level, the worst of its p95 and p99. A type without requests has an empty bar.
+  - **Pointer over it:** the p95, the p99 and the level of each type.
+  - **Click:** opens **Last 24 Hours** at once; the rest of the bar opens the panel.
 
 Select the bar to open its panel (a sheet from the bottom on phones, which keeps the page under it still and closes when dragged down by its top); **×**, Escape or a click outside close it. On wide windows it shows, from top to bottom, the tasks across its whole width, the line of the server with its users, the figures of the server in three columns (the containers with the last hour under them; CPU, memory and disk; the cache) and the response times, as tall as the window allows.
 
@@ -227,7 +232,7 @@ Select the bar to open its panel (a sheet from the bottom on phones, which keeps
         - **Launched by a user** (a PPT, a report, a scoring, a CDR processed, a backup…): it counts in **Calculations** or **Heavy work** with the time it worked, once it ends. Until then it is only in the cards above, so **Heavy work** can say *No requests* while a PPT is being generated. The request that launched it counts in **Interactions**.
         - **Started by the server** (its schedules, the reports it [prepares in advance](reporting.md), its upkeep): it counts among the automatic requests, with the number of jobs in brackets.
         - **Waiting time:** the time a job waited for its turn is not in these times; Last 24 Hours has it in **Job wait**.
-    - **Open Last 24 Hours** (admins and super-admins): the table of Super Admin › [Alarms](super-admin.md#alarms) in a dialog of its own, with the requests and response times of each type, the errors, automatic requests, visitors requests, CPU, memory, disk, job waits and users of each hour, each in the colour of its level.
+    - **Open Last 24 Hours** (admins and super-admins; the response times of the bar open it too): the table of Super Admin › [Alarms](super-admin.md#alarms) in a dialog of its own, with the requests and response times of each type, the errors, automatic requests, visitors requests, CPU, memory, disk, job waits and users of each hour, each in the colour of its level.
 
 Every line of the panel stays on one line, on phones too: what does not fit ends in an ellipsis, with the whole text over it.
 

@@ -26,7 +26,7 @@ def test_administrators_see_the_figures_of_the_server(client):
     assert figures['disk']['total'] > 0 and 0 <= figures['disk']['percent'] <= 100
 
     page = client.get('/workspace').text
-    for marker in ('class="status-bar"', 'data-status-value="cpu"', 'data-status-value="memory"', 'data-status-value="disk"',
+    for marker in ('class="status-bar has-times"', 'data-status-value="cpu"', 'data-status-value="memory"', 'data-status-value="disk"',
                    'data-status-value="running"', 'data-status-value="queued"', 'id="status-panel"',
                    'class="status-panel-body has-server"', 'data-status-server', 'js/core/status_bar.js'):
         assert marker in page, marker
@@ -38,7 +38,7 @@ def test_administrators_see_the_figures_of_the_server(client):
     # The page brings it at the end of the row of Help / App Logs / Config, and status_bar.js moves it into the corner of
     # the application bar, whose links stay as they were.
     secondary = page.index('class="module-tabs-secondary"')
-    assert secondary < page.index('class="status-bar"') < page.index('class="module-tabs-primary"')
+    assert secondary < page.index('class="status-bar has-times"') < page.index('class="module-tabs-primary"')
     topnav = page[page.index('<nav class="topnav">'):page.index('</header>')]
     assert 'status-bar' not in topnav
     # The cards of the tasks live in the panel now, not floating at the bottom of the page.
@@ -190,6 +190,36 @@ def test_administrators_open_the_last_24_hours_from_the_panel(client):
     login(client, 'field273', 'field123')
     assert 'data-status-hours-open' not in client.get('/workspace').text
     assert client.get('/api/server-status/last-24-hours').status_code == 403
+
+
+def test_administrators_see_the_response_times_in_the_bar(client, monkeypatch):
+    from src.modules.core import alarms, request_metrics
+    login(client)
+    page = client.get('/workspace').text
+    bar = page[page.index('class="status-bar has-times"'):page.index('class="status-bar-item status-bar-tasks"')]
+    assert 'data-status-times' in bar and [bar.index(f'data-status-time-level="{kind}"') for kind in alarms.GROUPS] == sorted(
+        bar.index(f'data-status-time-level="{kind}"') for kind in alarms.GROUPS)
+    # The same figures and levels as the cards of the panel: the worst of the p95 and the p99.
+    request_metrics.reset()
+    monkeypatch.setattr(shared_cache, 'available', lambda: False)
+    for _ in range(98):
+        request_metrics.record('GET', '/workspace', 200, 0.3)
+    for _ in range(2):
+        request_metrics.record('GET', '/workspace', 200, 20)
+    request_metrics.record('POST', '/api/scoring/calculate', 200, 100)
+    answer = client.get('/api/server-status?requests=1').json()
+    for kind, card in answer['requests']['types'].items():
+        shown = answer['times'][kind]
+        levels = [goal['level'] for goal in card['goals']]
+        assert [shown['p95_level'], shown['p99_level']] == levels
+        assert shown['level'] == max(levels, key=('', 'goal', 'above-goal', 'warning', 'critical').index)
+    assert (answer['times']['interactive']['p95_level'], answer['times']['interactive']['level']) == ('goal', 'warning')
+    assert answer['times']['analytical']['level'] == 'critical' and answer['times']['heavy']['p95_ms'] is None
+    # The bar asks for them without the rest of the panel; the others get none.
+    assert set(client.get('/api/server-status').json()['times']) == set(alarms.GROUPS)
+    core.repository.create_user('field300', 'field123', 'user-viewer')
+    login(client, 'field300', 'field123')
+    assert 'data-status-times' not in client.get('/workspace').text and 'times' not in client.get('/api/server-status').json()
 
 
 def heartbeat(client, idle, unsaved=()):

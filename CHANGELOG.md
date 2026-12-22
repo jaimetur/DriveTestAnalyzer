@@ -18,6 +18,7 @@
 - **PowerPoint and Word of Scoring generated apart:** a large document, which takes about a minute, no longer slows down the pages of the other users ([ticket #297](https://108.132.147.165:8443/tickets/297)).
 - **Auto-calculated Fields opens at once:** the values each field gives are worked out in advance, while nobody uses the application, and shared by every process of the server; reading them from the CDRs took over 20 seconds ([ticket #295](https://108.132.147.165:8443/tickets/295)).
 - **Reports in advance without needless work:** a report in use is checked again when something changes in its workspace (every 6 hours otherwise), not every 10 minutes, and App Events records only the reports that were generated ([ticket #295](https://108.132.147.165:8443/tickets/295)).
+- **Response times in the status bar:** administrators see beside the CPU, memory and disk a stopwatch with the p95 of the Interactions of the last 15 minutes and, under it, a small bar for Interactions, Calculations and Heavy work, longer and in the colour of its level. A click opens **Last 24 Hours**; the rest of the bar still opens the panel, and the header takes no more room than before at any window size ([ticket #300](https://108.132.147.165:8443/tickets/300)).
 
 #### 🐛 Bug fixes:
 - **Demo videos:** they are brought up to date again after an update of the tool; two modules of their example tickets no longer existed ([ticket #295](https://108.132.147.165:8443/tickets/295)).
