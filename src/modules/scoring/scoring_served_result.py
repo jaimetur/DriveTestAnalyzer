@@ -22,8 +22,9 @@ from src.modules.scoring.scoring_vendors import normalize_scoring_vendor_result
 
 # The version of the results kept as served: another one builds them again (2: Saved Filters renamed Saved Scorings;
 # 3: the Campaign Comparison of All Environments with the points of each environment, ticket #236; 4: the group of each
-# Campaign Comparison, which GAP Analysis against another campaign needs, ticket #278).
-SCORING_RESULTS_VERSION = 4
+# Campaign Comparison, which GAP Analysis against another campaign needs, ticket #278; 5: each area with its own split and
+# each operator with its own maximum points, ticket #299).
+SCORING_RESULTS_VERSION = 5
 
 # Gives a piece of a result kept by its key, else works it out (a function without arguments) and keeps it.
 Keep = Callable[[str, Callable[[], bytes]], bytes]

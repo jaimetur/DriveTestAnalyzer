@@ -13,7 +13,7 @@ from src.modules.mapping.mapping_order import vendor_order_key
 from src.modules.cdr.nr_mode import SAME_OPERATOR_NSA, SAME_OPERATOR_NSA_LABEL, campaign_nr_mode, campaign_pair_key
 from src.modules.scoring.scoring_vendors import normalize_scoring_vendor_result, plain_copy
 from src.modules.scoring.scoring_config import validate_scoring_configuration
-from src.modules.scoring.scoring_kpi_exclusions import EXCLUDED_FLAG
+from src.modules.scoring.scoring_kpi_exclusions import EXCLUDED_FLAG, maximum_of
 from src.modules.scoring.scoring_insights import build_scoring_insights
 from src.modules.scoring.scoring_themes import BASE_THEME, THEMES
 
@@ -280,6 +280,10 @@ def build_scoring_views(job: dict[str, Any] | None, result: dict[str, Any] | Non
                 scope_configuration = group_configurations[tag]
                 scope_metrics = scope_configuration['metrics']
                 scope_combined = _positive_scoring_environments(scope_configuration)
+        # (With several methodologies, an environment can lack results in the campaigns of one of them only.)
+        scope_scaled = scaled_environments if not group_configurations else {
+            _canonical_environment(name, configured_environments)
+            for record in environment_records.get('Combined', []) for name in record.get('scaled_environments') or []}
         styles = _operator_styles(all_operators.get(scope, set()), operator_mapping_groups or [])
         operators = sorted(styles, key=lambda name: (styles[name]['position'], styles[name]['label'].casefold(), name.casefold()))
         actual_environments = {environment for environment in environment_records if environment != 'Combined'}
@@ -295,7 +299,7 @@ def build_scoring_views(job: dict[str, Any] | None, result: dict[str, Any] | Non
                 environment_records, scope_combined, include_dataset_type,
                 actual_environments, scope_metrics, scope_configuration, baseline_aliases,
                 gap_priority_rank, global_kpis_by_scope.get(scope, []),
-                scaled_environments=scaled_environments, modes=not only,
+                scaled_environments=scope_scaled, modes=not only,
             )
             table['operator_styles'] = styles
             score_tables.append(table)
@@ -714,6 +718,10 @@ def _build_hierarchy_tables(
                 cell = source_row.get('values', {}).get(raw_operator) if source_row else None
                 if cell is not None:
                     row['values'][leaf_id] = plain_copy(cell)
+                    # (Its own maximum when it is not that of the row: another methodology, or points moved.)
+                    maximum = maximum_of(source_row, raw_operator)
+                    if maximum != (_number(row.get('max_points')) or 0.0):
+                        row['values'][leaf_id]['max_points'] = maximum
                 elif by_campaign and source_row is None and source_rows[leaf_id]:
                     row['values'][leaf_id] = _not_applicable_hierarchy_value()
                 else:
@@ -883,6 +891,10 @@ def _build_score_table(
     metric_specs.extend((code, spec) for code, spec in unknown.items() if code not in known_codes)
 
     global_kpis = _global_kpi_index(global_kpi_records or []) if environment == 'Combined' else {}
+    # The maximum of every row is that of one operator (the reference, or the first one measured), so they add up to the
+    # maximum of the table; an operator whose Excluded KPIs moved other points keeps its own in its values.
+    measured = {_operator_name(record) for record in source_rows}
+    leader = next((name for name in [baseline_operator, *operators] if name in measured), None)
 
     rows = []
     for code, metric in metric_specs:
@@ -907,11 +919,11 @@ def _build_score_table(
         maximum = _metric_max_points(metric, environment, combined_environments)
         if maximum is None:
             maximum = _unknown_max_points(code, source_rows, environment, combined_environments)
-        # The points the Excluded KPIs of the methodology moved: those of the reference operator (or the first one).
-        moved = [value['max_points'] for name in [baseline_operator, *operators]
-                 if 'max_points' in (value := row_values.get(name) or {})]
-        if moved:
-            maximum = moved[0]
+        # The points the Excluded KPIs of the methodology moved: each operator has its own.
+        if any('max_points' in value for value in row_values.values()):
+            for value in row_values.values():
+                value.setdefault('max_points', maximum)
+            maximum = row_values[leader]['max_points'] if leader in row_values else maximum
         weight_percent = maximum * 100.0 / global_max_points if maximum is not None and global_max_points > 0 else None
         gaps = {}
         gap_partial = {}
@@ -1288,6 +1300,10 @@ def _score_category_row(
     category: str, rows: list[dict[str, Any]], operators: list[str], gap_scale_max: float,
 ) -> dict[str, Any]:
     max_points = sum(number for row in rows if (number := _number(row.get('max_points'))) is not None)
+    # (Those of each operator: a KPI its methodology does not have gives it none.)
+    own_maximum = {operator: sum(maximum_of(row, operator) for row in rows
+                                 if not (row.get('values', {}).get(operator) or {}).get('not_applicable'))
+                   for operator in operators}
     weights = [number for row in rows if (number := _number(row.get('weight_percent'))) is not None]
     values: dict[str, dict[str, Any]] = {}
     for operator in operators:
@@ -1306,7 +1322,7 @@ def _score_category_row(
             'complete': complete,
             'value': None,
             'kpi_value': None,
-            'score': known_points / max_points if known_points is not None and max_points > 0 else None,
+            'score': known_points / own_maximum[operator] if known_points is not None and own_maximum[operator] > 0 else None,
             'sample_count': sum(_integer(cell.get('sample_count')) or 0 for cell in cells),
             'threshold_band': 'Unavailable',
             'color': THRESHOLD_COLORS['Unavailable'],
@@ -2044,7 +2060,8 @@ def _coverage_note(
         )
     weighted_rows = [row for row in rows if row.get('max_points') is None or (_number(row.get('max_points')) or 0.0) > 0]
     missing = sum(1 for row in weighted_rows
-                  if any(not row['values'].get(operator, {}).get('complete', False) for operator in operators))
+                  if any(not cell.get('complete', False) for operator in operators
+                         if not ((cell := row['values'].get(operator, {})).get('excluded') and not cell.get('max_points'))))
     if missing:
         notes.append(f'Incomplete KPI coverage: {missing} of {len(weighted_rows)} weighted KPI rows have at least one missing operator score.')
     partial_note = _partial_gap_note(rows, operators)

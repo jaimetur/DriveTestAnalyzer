@@ -150,17 +150,23 @@ def _merge_points_loss(documents: list[Any]) -> Any:
     return merged
 
 
+def _pass_key(item: dict[str, Any]) -> tuple:
+    """What tells a calculation of an area summary from the others: the groups of Regions are scored by Region too, and
+    are never put together with the Regions themselves."""
+    return (item.get('kind'), str(item.get('field')), tuple(item.get('cities') or []),
+            tuple((group.get('name'), tuple(group.get('regions') or [])) for group in item.get('region_groups') or []))
+
+
 def _merge_area_summaries(summaries: list[Any]) -> Any:
     """One National & area summary from those of each methodology: each pass with the rows of every campaign."""
     summaries = [summary for summary in summaries if isinstance(summary, dict)]
     if not summaries:
         return None
     merged = plain_copy(summaries[0])
-    passes = {(item.get('kind'), str(item.get('field')), tuple(item.get('cities') or [])): item
-              for item in merged.get('passes', [])}
+    passes = {_pass_key(item): item for item in merged.get('passes', [])}
     for summary in summaries[1:]:
         for item in summary.get('passes', []):
-            key = (item.get('kind'), str(item.get('field')), tuple(item.get('cities') or []))
+            key = _pass_key(item)
             target = passes.get(key)
             if target is None:
                 merged.setdefault('passes', []).append(plain_copy(item))
@@ -171,10 +177,18 @@ def _merge_area_summaries(summaries: list[Any]) -> Any:
                 continue
             source_result, target_result = item.get('result') or {}, target.setdefault('result', {})
             for field, value in source_result.items():
-                if isinstance(value, list):
-                    target_result[field] = [*(target_result.get(field) or []), *value]
+                if field in _RESULT_LISTS:
+                    target_result[field] = [*(target_result.get(field) or []), *(value or [])]
+                elif isinstance(value, list):
+                    # (What describes the calculation, such as its split and its campaigns: each value once.)
+                    kept = target_result.get(field) or []
+                    target_result[field] = [*kept, *(entry for entry in value if entry not in kept)]
                 else:
                     target_result.setdefault(field, value)
+    from src.modules.scoring.scoring import environment_scaling
+    for item in merged.get('passes', []):
+        if (item.get('result') or {}).get('totals'):
+            item['result']['environment_scaling'] = environment_scaling(item['result']['totals'])
     return merged
 
 
@@ -227,7 +241,8 @@ def merge_results(parts: list[tuple[dict[str, Any], dict[str, Any]]]) -> dict[st
         for group, result in parts:
             for item in (result.get(key) or {}).get('passes', []):
                 for field, value in (item.get('result') or {}).items():
-                    if isinstance(value, list):
+                    # (Only its rows: its split, aliases and campaigns are kept as they are.)
+                    if field in _RESULT_LISTS:
                         item['result'][field] = _tag(value, group['profile_id'])
         merged[key] = _merge_area_summaries([result.get(key) for _group, result in parts])
     merged['configuration'] = display_configuration(groups)
@@ -241,6 +256,12 @@ def rows_of(rows: Any, profile_id: str) -> list[dict[str, Any]]:
     return [row for row in rows or [] if isinstance(row, dict) and row.get('methodology') == profile_id]
 
 
+def has_own_methodology(summary: Any) -> bool:
+    """Whether an area summary was scored apart, with campaigns (and so methodologies) of its own."""
+    return isinstance(summary, dict) and bool(summary.get('campaigns') or summary.get('configuration')
+                                              or summary.get('methodology_groups'))
+
+
 def split_result(result: dict[str, Any], group: dict[str, Any]) -> dict[str, Any]:
     """The part of a result By campaign that one methodology scored, with that methodology."""
     part = {**result, 'configuration': group['configuration'], 'methodology_groups': None}
@@ -248,10 +269,13 @@ def split_result(result: dict[str, Any], group: dict[str, Any]) -> dict[str, Any
         part[field] = rows_of(result.get(field), group['profile_id'])
     for key in ('area_summary', 'geographical'):
         summary = result.get(key)
-        if isinstance(summary, dict):
+        if has_own_methodology(summary):
+            # (Scored with the methodologies of its own campaigns, not with those of the result.)
+            part.pop(key)
+        elif isinstance(summary, dict):
             part[key] = {**summary, 'passes': [
                 item if item.get('reuses_summary') or item.get('reuses_job') else
-                {**item, 'result': {field: (rows_of(value, group['profile_id']) if isinstance(value, list) else value)
+                {**item, 'result': {field: (rows_of(value, group['profile_id']) if field in _RESULT_LISTS else value)
                                     for field, value in (item.get('result') or {}).items()}}
                 for item in summary.get('passes') or []]}
     return part

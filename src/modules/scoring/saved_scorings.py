@@ -31,7 +31,7 @@ from src.modules.network import postal_areas
 from src.modules.cdr.column_names import campaign_sort_key, column_identity, resolve_column_name
 from src.modules.cdr.enrichment_fields import is_enrichment_field
 from src.modules.scoring.scoring_area_summary import (
-    COUNTRY_CAMPAIGNS_KEY, OPTIONAL_PAGES, VIEW_OPTIONS, WARNING_PREFIXES, area_summary_levels, area_summary_part_enabled, country_area_summary, trend_area_summary, calculate_area_summary, calculate_area_summary_from_history,
+    COUNTRY_CAMPAIGNS_KEY, OPTIONAL_PAGES, REGION_GROUPS_KEY, VIEW_OPTIONS, WARNING_PREFIXES, area_summary_levels, area_summary_part_enabled, country_area_summary, trend_area_summary, calculate_area_summary, calculate_area_summary_from_history,
     calculate_geographical, calculate_geographical_from_history, geographical_levels, has_area_filters,
     whole_country_filters, without_optional_pages, detach_geographical,
     detach_area_summary, normalize_area_summary_request, resolve_main_cities, with_breakdown_cities,
@@ -76,6 +76,8 @@ AGGREGATION_CONTRACT_VERSION = 2
 # The Geographical Areas of a result: those of the Breakdown and Separate cities of its Geographical Areas & Scoring
 # Trends, on the whole country.
 GEOGRAPHICAL_AREAS_VERSION = 2
+# The groups of Regions of a scoring with several methodologies, kept apart from the Regions themselves.
+REGION_GROUPS_VERSION = 2
 SCORING_CONTEXT_FILTER_FIELDS = ('Region', 'Cluster', 'City', 'Operator', 'Operator_Vendor', 'Vendor_Operator', 'Vendor', 'Campaign',
                                  *TEST_FILTER_FIELDS)
 SCORING_CONTEXT_FILTER_COLUMNS = {
@@ -1029,6 +1031,17 @@ def _prepare_saved_scoring_once(
     # Results calculated before the Geographical Areas followed the Breakdown and Separate cities on the whole country
     # are calculated again; with Main Cities, the result changes with the Main Cities of the workspace.
     key_area_summary = {**key_area_summary, 'geographical_version': GEOGRAPHICAL_AREAS_VERSION}
+    # Results calculated before v0.12.12 are calculated again when it cannot be told from them what they scored: groups of
+    # Regions put together with the Regions of another methodology, and Country Areas without the methodologies of its own
+    # campaigns when they are not those of the job (ticket #299).
+    methodologies = {configuration_hash(group['configuration']) for group in groups} or {configuration_hash(configuration)}
+    several = [len(groups) > 1, *(len((part or {}).get('methodology_groups') or []) > 1 for part in (area_trends, area_countries))]
+    if normalized_area_summary.get(REGION_GROUPS_KEY) and any(several):
+        key_area_summary['region_groups_version'] = REGION_GROUPS_VERSION
+    if area_countries is not None and area_countries.get('configuration') and not {
+            configuration_hash(group['configuration'])
+            for group in area_countries.get('methodology_groups') or [area_countries]} <= methodologies:
+        key_area_summary['countries_version'] = 2
     # The NNS Break-down (when switched on) changes with the CDRs and methodologies of its campaigns, the Master Grid and
     # the Multivendor Mapping (the scenario of each serving site).
     nns_request = requested_nns_breakdown(normalized_area_summary)
@@ -2917,13 +2930,17 @@ def _country_geographical(repository: Repository, saved_scoring: dict[str, Any],
                 [dict(source) for source in sources], {**filters, 'Campaign': list(group['campaigns'])}, engine, progress)
             parts.append((group, {**part, 'geographical': detach_geographical(part)}))
         result = merge_results(parts)
+        own = {'methodology_groups': result['methodology_groups'], 'configuration': result['configuration']}
     else:
         country_configuration = (validate_scoring_configuration(countries['configuration']) if countries.get('configuration')
                                  else configuration)
         result, _from_history = _scoring_result(repository, country_filter, country_configuration, dataset_ids, sources,
                                                 filters, engine, progress)
         result = {**result, 'geographical': detach_geographical(result)}
-    return result.get('geographical')
+        own = {'configuration': country_configuration}
+    geographical = result.get('geographical')
+    # Its campaigns and methodologies, which its views use instead of the job's.
+    return {**geographical, 'campaigns': list(countries.get('campaigns') or []), **own} if geographical else None
 
 
 def _trend_area_summary(repository: Repository, saved_scoring: dict[str, Any], trends: dict[str, Any],
@@ -2954,6 +2971,7 @@ def _trend_area_summary(repository: Repository, saved_scoring: dict[str, Any], t
             'operator_mappings': saved_scoring.get('operator_mappings', {}),
             'operator_groups': repository.list_operator_mapping_groups(),
             **({'nr_mode_campaigns': True} if _compares_nr_modes(saved_scoring) else {}),
+            **({'region_groups_version': REGION_GROUPS_VERSION} if area_summary.get(REGION_GROUPS_KEY) else {}),
         })
         cached = scoring_cache.read_object(repository, 'trends', key)
         if cached is not None:

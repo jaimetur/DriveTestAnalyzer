@@ -21,6 +21,7 @@
 
 #### 🐛 Bug fixes:
 - **Demo videos:** they are brought up to date again after an update of the tool; two modules of their example tickets no longer existed ([ticket #295](https://108.132.147.165:8443/tickets/295)).
+- **Exact points in the Scoring Trends per area and Country Areas:** each area keeps its own split, each operator its own maximum points and each campaign its own methodology. In scorings with several methodologies or Excluded KPIs, some areas showed points of others in Most Reliable Network, and an operator could lose points when another one had an excluded KPI, in both scorings. The results already calculated show the right points without calculating them again ([ticket #299](https://108.132.147.165:8443/tickets/299)).
 
 #### 📚 Documentation:
 

@@ -35,6 +35,7 @@ from src.modules.scoring.scoring_impact_maps import build_maps, impact_map
 from src.modules.scoring.scoring_config import BEST_NETWORK_SCORING, MOST_RELIABLE_SCORING
 from src.modules.scoring.scoring_history import HistoryUnavailable, calculate_scoring_from_history, history_gap
 from src.modules.scoring.scoring_insights import _kpi_rows, _losses, _service, loss_kinds
+from src.modules.scoring.scoring_kpi_exclusions import maximum_of
 from src.modules.scoring.scoring_methodologies import methodology_for
 from src.modules.scoring.scoring_selection import _complete_campaign_groups, auto_scoring_cdr_ids
 from src.modules.scoring.scoring_vendors import scoring_vendor_operators
@@ -424,7 +425,7 @@ def _category_part(before: dict[str, dict], after: dict[str, dict], environments
         groups: dict[str, dict[str, Any]] = {}
         for row in _kpi_rows(table):
             maximum = _number(row.get('max_points')) or 0.0
-            if maximum <= 0:
+            if maximum <= 0 and not any(maximum_of(row, name) > 0 for name in operators):
                 continue
             group = groups.setdefault(str(row.get('category') or ''), {
                 'service': _service(row), 'maximum': 0.0, 'points': {}})
@@ -488,10 +489,19 @@ def _kpi_part(pairs: list[tuple[dict | None, dict | None]], changes: dict[str, A
     return part
 
 
+def scored(row: dict[str, Any]) -> bool:
+    """Whether a KPI row gives points to some operator."""
+    return (_number(row.get('max_points')) or 0) > 0 or any(maximum_of(row, name) > 0 for name in row.get('values') or {})
+
+
 def _gap_of(table: dict[str, Any] | None, operator: str, reference: str, rows: list[dict[str, Any]]) -> float | None:
-    """What an operator is ahead of the reference on some KPI rows of its table (those both measured)."""
+    """What an operator is ahead of the reference on some KPI rows of its table (those both measured, or excluded for one
+    of them only, which has their points in its other KPIs)."""
+    def points_of(row: dict[str, Any], name: str) -> float | None:
+        excluded = (((row or {}).get('values') or {}).get(name) or {}).get('excluded')
+        return 0.0 if excluded else _points(row, name)
     gaps = [points - other for row in rows
-            if (points := _points(row, operator)) is not None and (other := _points(row, reference)) is not None]
+            if (points := points_of(row, operator)) is not None and (other := points_of(row, reference)) is not None]
     return sum(gaps) if gaps else None
 
 
@@ -521,10 +531,10 @@ def _gap_part(pairs: list[tuple[dict | None, dict | None]], before: dict[str, di
                 totals[name] = {**cell, 'flip': _flip(cell)}
         categories = []
         names = dict.fromkeys(str(row.get('category') or '') for row in [*rows_after, *rows_before]
-                              if (_number(row.get('max_points')) or 0) > 0)
+                              if scored(row))
         for category in names:
-            members_before = [row for row in rows_before if str(row.get('category') or '') == category and (_number(row.get('max_points')) or 0) > 0]
-            members_after = [row for row in rows_after if str(row.get('category') or '') == category and (_number(row.get('max_points')) or 0) > 0]
+            members_before = [row for row in rows_before if str(row.get('category') or '') == category and scored(row)]
+            members_after = [row for row in rows_after if str(row.get('category') or '') == category and scored(row)]
             cells = {}
             for name in compared:
                 cell = _shift(_gap_of(first, name, reference, members_before), _gap_of(second, name, reference, members_after),
@@ -563,7 +573,7 @@ def _points_lost_part(pairs: list[tuple[dict | None, dict | None]], before: dict
                 for metric in configuration.get('metrics') or []}
 
     def lost(row: dict[str, Any] | None, name: str) -> float | None:
-        points, maximum = _points(row, name), _number((row or {}).get('max_points')) or 0.0
+        points, maximum = _points(row, name), maximum_of(row, name)
         return max(0.0, maximum - points) if points is not None and maximum > 0 else None
 
     formulas_before, formulas_after = formulas(configuration_before), formulas(configuration_after)
@@ -583,7 +593,7 @@ def _points_lost_part(pairs: list[tuple[dict | None, dict | None]], before: dict
                                     'parts_after': {key: _rounded(value) for key, value in parts_after.items()}}
         categories = []
         names = dict.fromkeys(str(row.get('category') or '') for row in [*rows_after, *rows_before]
-                              if (_number(row.get('max_points')) or 0) > 0)
+                              if scored(row))
         for category in names:
             cells = {}
             for name in operators:

@@ -641,7 +641,11 @@ def geographical_insights(job: dict[str, Any], result: dict[str, Any], operator_
     geographical = result.get('geographical') if isinstance(result, dict) else None
     if not isinstance(geographical, dict):
         return insights
-    configuration = result.get('configuration') or job.get('configuration')
+    from src.modules.scoring.scoring_methodologies import has_own_methodology
+    # Country Areas with campaigns of its own was scored with their methodologies.
+    configuration = geographical.get('configuration') or result.get('configuration') or job.get('configuration')
+    methodology_groups = geographical.get('methodology_groups') or (
+        None if has_own_methodology(geographical) else result.get('methodology_groups'))
     passes = [item for item in geographical.get('passes') or [] if isinstance(item, dict)]
     if not any(item.get('kind') == NATIONAL for item in passes):
         # Results calculated before the scoring Nationwide was one of them: the job's own calculation when it is of the
@@ -671,8 +675,8 @@ def geographical_insights(job: dict[str, Any], result: dict[str, Any], operator_
                       'national_cards': item['kind'] == NATIONAL}
         payload = {**source, 'configuration': source.get('configuration') or configuration}
         # By campaign, the rows of each methodology are scored with it.
-        if result.get('methodology_groups') and not source.get('methodology_groups'):
-            payload['methodology_groups'] = result['methodology_groups']
+        if methodology_groups and not source.get('methodology_groups'):
+            payload['methodology_groups'] = methodology_groups
         views = build_scoring_views(source_job, payload, operator_mapping_groups, vendor_mapping_groups=vendor_mapping_groups,
                                     only='places')
         for key in insights:
@@ -718,8 +722,11 @@ def detach_area_summary(result: dict[str, Any]) -> dict[str, Any]:
     return {**result, 'area_summary': {**summary, 'passes': passes}}
 
 
-def most_reliable_area_summary(summary: Any, transform: Callable[[dict], dict | None]) -> Any:
-    """The area summary of the Most Reliable scoring: each calculation transformed like the job's own result."""
+def most_reliable_area_summary(summary: Any, transform: Callable[[dict], dict | None],
+                               baseline_aliases: list[str] | None = None) -> Any:
+    """The area summary of the Most Reliable scoring: each calculation transformed like the job's own result, with its
+    own split: without it, the points of different areas would be put together. (Results By campaign saved before v0.12.12
+    lack the split and the aliases of the reference, which are read from the calculation and from the job.)"""
     if not isinstance(summary, dict) or not isinstance(summary.get('passes'), list):
         return summary
     # The calculations of a summary with campaigns of its own follow their methodology.
@@ -728,7 +735,9 @@ def most_reliable_area_summary(summary: Any, transform: Callable[[dict], dict | 
     for item in summary['passes']:
         # (A calculation that reuses the job's or the summary's reads their transformed rows.)
         if isinstance(item, dict) and isinstance(item.get('result'), dict) and not (item.get('reuses_job') or item.get('reuses_summary')):
-            reliable = transform({**item['result'], **own})
+            source = item['result']
+            reliable = transform({**source, **own, 'aggregation_levels': list(item.get('levels') or source.get('aggregation_levels') or []),
+                                  'baseline_aliases': list(source.get('baseline_aliases') or baseline_aliases or [])})
             if reliable is None:
                 continue
             item = {**item, 'result': reliable}
@@ -756,6 +765,7 @@ def _summary_areas(job: dict[str, Any], result: dict[str, Any], summary: dict[st
     """The areas of a summary in order (National, the areas of the breakdown, then the cities), each with the points of
     every campaign or period by environment (see _scope_summary); ``kinds`` keeps only the calculations of those kinds.
     ``run`` works out their parts at the same time (one after the other when it is not given)."""
+    from src.modules.scoring.scoring_methodologies import has_own_methodology
     from src.modules.scoring.scoring_views import single_value_levels
 
     # A summary with campaigns of its own was scored with their methodology (By campaign, each campaign's).
@@ -782,8 +792,10 @@ def _summary_areas(job: dict[str, Any], result: dict[str, Any], summary: dict[st
                           'baseline_aliases': job.get('baseline_aliases') or source.get('baseline_aliases'),
                           'configuration': configuration}
             payload = {**source, 'configuration': configuration}
-            if summary.get('methodology_groups') and not source.get('methodology_groups'):
-                payload['methodology_groups'] = summary['methodology_groups']
+            # Each campaign with the methodology it was scored with: those of the summary, else those of the result.
+            groups = summary.get('methodology_groups') or (None if has_own_methodology(summary) else result.get('methodology_groups'))
+            if groups and not source.get('methodology_groups'):
+                payload['methodology_groups'] = groups
         field = item.get('field')
         single = _single_value(source.get('scoring') or [], field) if field else None
         # An area measured in a single campaign has no campaign in its scope: it is that campaign.

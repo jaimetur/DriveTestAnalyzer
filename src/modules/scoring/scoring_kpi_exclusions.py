@@ -180,6 +180,14 @@ def redistribute(members: list[dict[str, Any]]) -> dict[str, set[str]]:
     return destinations
 
 
+def maximum_of(row: dict[str, Any] | None, operator: str) -> float:
+    """The maximum points of an operator in a KPI row of a score table: its own when the Excluded KPIs moved the points of
+    some operator of the row (one can have tests left where another has none), else those of the row."""
+    value = ((row or {}).get('values') or {}).get(operator) or {}
+    maximum = value.get('max_points', (row or {}).get('max_points'))
+    return float(maximum) if isinstance(maximum, (int, float)) and not isinstance(maximum, bool) else 0.0
+
+
 def environment_points(metrics: list[dict[str, Any]], environment: str, excluded: set[str],
                        dataset_type: str | None = None) -> dict[str, float]:
     """The maximum points of each KPI in an environment without results, when the KPIs ``excluded`` are left without

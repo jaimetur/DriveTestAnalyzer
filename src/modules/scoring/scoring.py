@@ -1146,7 +1146,8 @@ def most_reliable_result(result: dict, baseline_operator: str = 'EE', configurat
     groups = result.get('methodology_groups')
     if isinstance(groups, list) and len(groups) > 1:
         # Scored By campaign: each campaign with the Most Reliable points of its own methodology.
-        from src.modules.scoring.scoring_methodologies import merge_results, split_result
+        from src.modules.scoring.scoring_area_summary import most_reliable_area_summary
+        from src.modules.scoring.scoring_methodologies import has_own_methodology, merge_results, split_result
         parts = []
         for group in groups:
             reliable = most_reliable_result(split_result(result, group), baseline_operator, group['configuration'])
@@ -1155,6 +1156,11 @@ def most_reliable_result(result: dict, baseline_operator: str = 'EE', configurat
         if not parts:
             return None
         merged = merge_results(parts)
+        for key in ('area_summary', 'geographical'):
+            if has_own_methodology(result.get(key)):
+                merged[key] = most_reliable_area_summary(
+                    result[key], lambda item: most_reliable_result(item, baseline_operator, result.get('configuration')),
+                    result.get('baseline_aliases'))
         return {**merged, 'configuration_hash': configuration_hash(merged['configuration']),
                 'scoring_kind': MOST_RELIABLE_SCORING}
     rows = result.get('scoring')
@@ -1201,8 +1207,7 @@ def most_reliable_result(result: dict, baseline_operator: str = 'EE', configurat
         if key in result:
             from src.modules.scoring.scoring_area_summary import most_reliable_area_summary
             reliable[key] = most_reliable_area_summary(
-                result[key], lambda item: most_reliable_result(item, baseline_operator, snapshot),
-            )
+                result[key], lambda item: most_reliable_result(item, baseline_operator, snapshot), aliases)
     return {**result, **reliable, 'scoring': reliable_rows,
             'global_kpis': [row for row in result.get('global_kpis') or [] if row.get('kpi_code') in metrics],
             'totals': totals, 'charts': [dict(row) for row in totals], 'gap': gap,

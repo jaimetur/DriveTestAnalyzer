@@ -12,6 +12,7 @@ import re
 from typing import Any, Callable
 
 from src.modules.cdr.column_names import campaign_sort_key as shared_campaign_sort_key, compact_campaign_value
+from src.modules.scoring.scoring_kpi_exclusions import maximum_of
 
 LOCATION_LEVELS = ('City', 'Cluster', 'Region')
 MAX_LOCATION_CARDS = 12
@@ -226,7 +227,7 @@ def _environment_points(table: dict[str, Any], operator: str) -> dict[str, Any]:
     """Voice and Data points of one operator in one environment table, with their maxima."""
     totals = {'Voice': 0.0, 'Data': 0.0, 'max_Voice': 0.0, 'max_Data': 0.0, 'measured': False, 'complete': True}
     for row in _kpi_rows(table):
-        maximum = _number(row.get('max_points')) or 0.0
+        maximum = maximum_of(row, operator)
         if maximum <= 0:
             continue
         service = _service(row)
@@ -502,7 +503,8 @@ def _campaign_comparisons(scopes: dict[tuple, dict[str, dict[str, Any]]], levels
         # Every KPI with points in a campaign of the group, in the order of the latest campaign first.
         campaign_rows = [{row['kpi_code']: row for row in _kpi_rows(table)} for table in tables]
         kpi_codes = list(dict.fromkeys(row['kpi_code'] for table in reversed(tables) for row in _kpi_rows(table)
-                                       if (_number(row.get('max_points')) or 0) > 0))
+                                       if (_number(row.get('max_points')) or 0) > 0
+                                       or any(maximum_of(row, name) > 0 for name in row.get('values') or {})))
         campaigns = [_display('Campaign', table['context'].get('campaign')) for table in tables]
         methodologies = [(methodology_names or {}).get(str(table['context'].get('campaign'))) or None for table in tables]
         for operator in latest.get('operators', []):
@@ -515,7 +517,7 @@ def _campaign_comparisons(scopes: dict[tuple, dict[str, dict[str, Any]]], levels
                     points = _number(value.get('points'))
                     values.append({'value': _number(value.get('value')), 'points': points} if points is not None else None)
                 # The maximum points of the methodology each campaign was scored with (none where it has no such KPI).
-                maxima = [_number((rows_by_code.get(code) or {}).get('max_points')) for rows_by_code in campaign_rows]
+                maxima = [maximum_of(rows_by_code[code], operator) if code in rows_by_code else None for rows_by_code in campaign_rows]
                 kpi = {'kpi_code': code, 'kpi': row.get('kpi'), 'category': row.get('category'),
                        'service': _service(row), 'values': values, 'max_points': maxima}
                 if environments:
@@ -712,7 +714,7 @@ def _kpi_gap_profiles(scopes: dict[tuple, dict[str, dict[str, Any]]], environmen
                 to_reference: dict[str, float | None] = {}
                 for name in columns:
                     source = next((item for item in _kpi_rows(tables[name]) if item['kpi_code'] == row['kpi_code']), None)
-                    maximum = _number((source or {}).get('max_points')) or 0.0
+                    maximum = maximum_of(source, operator)
                     points = _number((((source or {}).get('values') or {}).get(operator) or {}).get('points'))
                     # All Environments counts in its own points, as Where the points go: when an environment without
                     # results in any series is scaled out of it, the others weigh up to the full maximum of the KPI.
@@ -771,11 +773,12 @@ def _combined_weights(scopes: dict[tuple, dict[str, dict[str, Any]]]) -> dict[tu
         for name, source in tables.items():
             if name == COMBINED:
                 continue
-            maxima = {row['kpi_code']: _number(row.get('max_points')) or 0.0 for row in _kpi_rows(source)}
+            sources = {row['kpi_code']: row for row in _kpi_rows(source)}
             for row in _kpi_rows(combined):
                 operator = next((operator for operator in combined.get('operators', [])
-                                 if name in ((((row.get('values') or {}).get(operator) or {}).get('environment_values')) or {})), None)
-                weight = _combined_weight(row, operator, name, maxima.get(row['kpi_code']) or 0.0) if operator else 1.0
+                                 if name in ((((row.get('values') or {}).get(operator) or {}).get('environment_values')) or {})
+                                 and maximum_of(sources.get(row['kpi_code']), operator) > 0), None)
+                weight = _combined_weight(row, operator, name, maximum_of(sources.get(row['kpi_code']), operator)) if operator else 1.0
                 if abs(weight - 1) > 1e-9:
                     weights[(campaign, row['kpi_code'], _environment_identity(name))] = weight
     return weights
@@ -887,11 +890,18 @@ def _part_gaps(table: dict[str, Any], by_reliability: bool) -> dict[str, dict[st
     """Each operator's GAP to the reference in every part of the scoring (the sum of the GAPs of its KPIs)."""
     gaps: dict[str, dict[str, float]] = {}
     for row in _kpi_rows(table):
-        if (_number(row.get('max_points')) or 0) <= 0:
+        reference = table.get('baseline_operator')
+        values = row.get('values') or {}
+        if not any(maximum_of(row, operator) > 0 for operator in values):
             continue
         part = _part_of(row, by_reliability)
         for operator, gap in (row.get('gaps') or {}).items():
             value = _number(gap)
+            own, other = values.get(operator) or {}, values.get(reference) or {}
+            if value is None and bool(own.get('excluded')) != bool(other.get('excluded')):
+                # (Excluded for one of them only, which has its points in the other KPIs of the part.)
+                points = [0.0 if cell.get('excluded') else _number(cell.get('points')) for cell in (own, other)]
+                value = points[0] - points[1] if None not in points else None
             if value is not None and operator != table.get('baseline_operator'):
                 gaps.setdefault(operator, {})[part] = gaps.get(operator, {}).get(part, 0.0) + value
     return gaps
@@ -1091,7 +1101,7 @@ def _levers(scopes, levels: list[str], environment: str) -> list[dict[str, Any]]
                              'service': _service(row), 'kpi_type': row.get('kpi_type'), 'unit': row.get('unit'),
                              'value': _number((values.get(operator) or {}).get('value')),
                              'reference_value': _number((values.get(reference) or {}).get('value')),
-                             'gap': gap, 'max_points': _number(row.get('max_points'))})
+                             'gap': gap, 'max_points': maximum_of(row, operator)})
             if not rows:
                 continue
             rows.sort(key=lambda item: item['gap'])
@@ -1134,7 +1144,7 @@ def _losses(table: dict[str, Any], operator: str, formulas: dict[str, str]) -> t
     parts = dict.fromkeys(LOSS_KINDS, 0.0)
     kpis: dict[str, list] = {kind: [] for kind in LOSS_KINDS}
     for row in _kpi_rows(table):
-        maximum = _number(row.get('max_points')) or 0.0
+        maximum = maximum_of(row, operator)
         points = _number(((row.get('values') or {}).get(operator) or {}).get('points'))
         if maximum <= 0 or points is None:
             continue
@@ -1152,7 +1162,7 @@ def _service_losses(table: dict[str, Any], operator: str, formulas: dict[str, st
     quality (``below_kpis``)."""
     services: dict[str, dict[str, Any]] = {}
     for row in _kpi_rows(table):
-        maximum = _number(row.get('max_points')) or 0.0
+        maximum = maximum_of(row, operator)
         points = _number(((row.get('values') or {}).get(operator) or {}).get('points'))
         if maximum <= 0 or points is None or maximum - points <= 0:
             continue
