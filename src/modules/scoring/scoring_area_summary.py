@@ -451,6 +451,25 @@ def calculate_area_summary(calculate: Callable[..., dict], frames: dict[str, pd.
             'time_split': area_summary.get('time_split') or 'Campaign', 'passes': passes, 'warnings': warnings}
 
 
+def history_calculations(levels: list[str], area_summary: dict[str, Any] | None, areas: dict[str, Any] | None,
+                         geographical: bool, job_filtered: bool) -> list[tuple[list[str], dict[str, Any]]]:
+    """The calculations of the areas of a job that calculate_area_summary_from_history and, without an area summary,
+    calculate_geographical_from_history ask for: ``(levels, options)`` of each."""
+    if area_summary:
+        period = normalize_time_split(area_summary.get('time_split'))
+        return [(item['levels'], {'time_split': period, 'cities': None if REGION_GROUPS_KEY in item else item.get('cities'),
+                                  'region_groups': item.get(REGION_GROUPS_KEY)})
+                for item in _passes(levels, area_summary, job_filtered) if not item['reuses_job']]
+    if not geographical:
+        return []
+    identities = {column_identity(level) for level in levels}
+    return [(item['levels'], {'cities': None if REGION_GROUPS_KEY in item else item.get('cities'),
+                              'region_groups': item.get(REGION_GROUPS_KEY)})
+            for item in geographical_passes(levels, areas)
+            if job_filtered or 'cities' in item or REGION_GROUPS_KEY in item
+            or {column_identity(level) for level in item['levels']} != identities]
+
+
 def calculate_area_summary_from_history(calculate: Callable[..., dict], levels: list[str], area_summary: dict[str, Any],
                                         progress: Callable[[int, str], None] | None = None, *,
                                         job_filtered: bool = False) -> dict[str, Any]:

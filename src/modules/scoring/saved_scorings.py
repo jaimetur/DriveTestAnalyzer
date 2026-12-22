@@ -252,14 +252,33 @@ def _context_filter_cache_values(context_filters: dict[str, list[str]]) -> dict[
     return {field: items for field, items in values.items() if items or field not in SCORING_OPTIONAL_CONTEXT_FILTERS}
 
 
+class _Serialized(dict):
+    """A part of a result that already is strict JSON values, not converted again (see _serialize_result_value)."""
+
+
+# The values of a result that stay as they are, by their exact type.
+_PLAIN_TYPES = frozenset({str, int, bool, type(None)})
+
+
 def _serialize_result_value(value: Any) -> Any:
     """Convert pandas and NumPy scalars into strict JSON values."""
-    if value is None:
-        return None
-    if isinstance(value, (str, bool, int)):
+    # (The largest results hold millions of values: the usual types first, by their exact type.)
+    kind = type(value)
+    if kind in _PLAIN_TYPES:
+        return value
+    if kind is float:
+        return value if math.isfinite(value) else None
+    if kind is dict:
+        return {key if type(key) is str else str(key): child if type(child) in _PLAIN_TYPES else _serialize_result_value(child)
+                for key, child in value.items()}
+    if kind is list:
+        return [child if type(child) in _PLAIN_TYPES else _serialize_result_value(child) for child in value]
+    if kind is _Serialized:
+        return dict(value)
+    if isinstance(value, (str, int)):
         return value
     if isinstance(value, float):
-        return value if math.isfinite(value) else None
+        return float(value) if math.isfinite(value) else None
     if isinstance(value, (datetime, date, pd.Timestamp)):
         return value.isoformat()
     if isinstance(value, Path):
@@ -705,7 +724,7 @@ def _result_key(
 
 def _row_to_saved_scoring(
     row: Any, *, include_result: bool = False, include_snapshot: bool = True,
-    include_internal_snapshot: bool = False, database: Any = None,
+    include_internal_snapshot: bool = False, database: Any = None, result: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     if row is None:
         raise ValueError('The Saved Scoring was not found.')
@@ -713,7 +732,8 @@ def _row_to_saved_scoring(
     dataset_ids = _decode_json(row['dataset_ids_json'], [])
     levels = _decode_json(row['levels_json'], [])
     cdr_refs = _decode_json(row['cdr_refs_json'], [])
-    result = result_files.load(database, row['result_json']) if include_result else None
+    if result is None and include_result:
+        result = result_files.load(database, row['result_json'])
     # (Its file gone, deleted by hand: it shows as failed, to be calculated again.)
     result_missing = include_result and result is None and result_files.is_reference(row['result_json'])
     if not isinstance(source_metadata_payload, dict):
@@ -1906,10 +1926,11 @@ def get_saved_scoring(
 
 
 def _read_saved_scoring(repository: Repository, row: Any, include_result: bool = True,
-                        include_internal_snapshot: bool = False) -> dict[str, Any]:
-    """get_saved_scoring, from its row."""
+                        include_internal_snapshot: bool = False, result: dict[str, Any] | None = None) -> dict[str, Any]:
+    """get_saved_scoring, from its row (and its ``result``, when it is already decoded)."""
     saved_scoring = _row_to_saved_scoring(
         row, include_result=include_result, include_internal_snapshot=include_internal_snapshot, database=repository.db_path,
+        result=result,
     )
     if include_result and not include_internal_snapshot:
         _apply_current_environment_labels(repository, saved_scoring)
@@ -2023,6 +2044,8 @@ def _update_saved_scoring(repository: Repository, filter_id: int, **fields: Any)
 # Builds and keeps a result as the page is served it, before it is saved: set by the application. A calculation ends with
 # its result ready to be opened, and its Points Lost Map or GAP by Core Node replace it once theirs is (ticket #296).
 PREPARE_RESULT: Callable[[Repository, dict[str, Any]], None] | None = None
+# Called when a result is about to be prepared, so what prepares it is ready by the time the result is (ticket #298).
+PREPARE_AHEAD: Callable[[], None] | None = None
 # What may change in a Saved Scoring while its result is prepared without changing how it is served.
 _NOT_SERVED_COLUMNS = {'status', 'progress', 'message', 'result_json', 'last_error', 'started_at', 'finished_at', 'updated_at',
                        'use_count', 'last_used_at', 'calculation_count', 'position'}
@@ -2034,8 +2057,9 @@ def _saved_scoring_row(repository: Repository, filter_id: int) -> dict[str, Any]
     return None if row is None else {key: row[key] for key in row.keys()}
 
 
-def _prepared_update(repository: Repository, filter_id: int, encoded_result: str, **fields: Any) -> dict[str, Any]:
-    """What to save a result with (see _update_saved_scoring) once it is prepared as served: the updated time it was
+def _prepared_update(repository: Repository, filter_id: int, encoded_result: str, result: dict[str, Any],
+                     **fields: Any) -> dict[str, Any]:
+    """What to save a result (and its JSON) with (see _update_saved_scoring) once it is prepared as served: the updated time it was
     prepared with, unless the Saved Scoring was changed meanwhile (renamed, another view chosen); it is then built when
     it is opened, as when it cannot be prepared."""
     update = {**fields, 'result_json': result_files.store(repository.db_path, encoded_result)}
@@ -2044,7 +2068,7 @@ def _prepared_update(repository: Repository, filter_id: int, encoded_result: str
         return update
     updated_at = local_now_iso()
     try:
-        PREPARE_RESULT(repository, _read_saved_scoring(repository, {**row, **update, 'updated_at': updated_at}))
+        PREPARE_RESULT(repository, _read_saved_scoring(repository, {**row, **update, 'updated_at': updated_at}, result=result))
     except Exception:  # noqa: BLE001 - its scores are saved all the same; opening it says what is wrong.
         LOGGER.warning('The result of Saved Scoring #%s could not be prepared.', filter_id, exc_info=True)
         return update
@@ -2061,6 +2085,8 @@ def _change_saved_result(repository: Repository, filter_id: int, change: Callabl
         row = _saved_scoring_row(repository, filter_id)
         if row is None or row['status'] != 'completed' or not row['result_json']:
             return None
+        if attempt == 0 and PREPARE_RESULT is not None and PREPARE_AHEAD is not None:
+            PREPARE_AHEAD()
         result = result_files.load(repository.db_path, row['result_json'])
         if not isinstance(result, dict):
             return None
@@ -2068,7 +2094,7 @@ def _change_saved_result(repository: Repository, filter_id: int, change: Callabl
             return False
         encoded = json.dumps(result, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
         # (Changed twice while it was prepared: saved at once, and built when it is opened.)
-        update = (_prepared_update(repository, filter_id, encoded, **fields) if attempt < 2
+        update = (_prepared_update(repository, filter_id, encoded, result, **fields) if attempt < 2
                   else {**fields, 'result_json': result_files.store(repository.db_path, encoded)})
         update.setdefault('updated_at', local_now_iso())
         assignments = ', '.join(f'"{column}" = ?' for column in update)
@@ -2726,21 +2752,29 @@ def calculate_saved_scoring(repository: Repository, filter_id: int,
             from src.modules.scoring.scoring_methodologies import merge_results
             parts, map_pending = [], False
             share = 90 / len(groups)
-            for index, group in enumerate(groups):
+            jobs = []
+            for group in groups:
                 group_configuration = validate_scoring_configuration(group['configuration'])
-                group_filter = {**job_filter, 'configuration': group_configuration}
+                jobs.append(({**job_filter, 'configuration': group_configuration}, group_configuration,
+                             {**context_filters, 'Campaign': list(group['campaigns'])}))
+            _calculate_ahead(repository, jobs, dataset_ids, engine,
+                             lambda: update_progress(6, 'Calculating the scores of each methodology and their areas'))
+            for index, (group, (group_filter, group_configuration, group_filters)) in enumerate(zip(groups, jobs)):
 
                 def group_progress(progress: int, message: str, index: int = index, name: str = group['profile_name']) -> None:
                     update_progress(round(index * share + progress * share / 100), f'{name}: {message}')
                 group_result, from_history = _scoring_result(
                     repository, group_filter, group_configuration, dataset_ids, [dict(source) for source in sources],
-                    {**context_filters, 'Campaign': list(group['campaigns'])}, engine, group_progress)
+                    group_filters, engine, group_progress)
                 map_pending = map_pending or from_history
                 parts.append((group, group_result))
             result = merge_results(parts)
             if map_pending:
                 result['points_loss'] = {'version': 2, 'pending': True}
         else:
+            job_filter = {**job_filter}
+            _calculate_ahead(repository, [(job_filter, configuration, context_filters)], dataset_ids, engine,
+                             lambda: update_progress(6, 'Calculating the scores and their areas'))
             result, map_pending = _scoring_result(repository, job_filter, configuration, dataset_ids, sources,
                                                   context_filters, engine, update_progress)
         if countries:
@@ -2924,7 +2958,7 @@ def _trend_area_summary(repository: Repository, saved_scoring: dict[str, Any], t
         cached = scoring_cache.read_object(repository, 'trends', key)
         if cached is not None:
             update_progress(95, 'National & Country Areas Trends: reused from a calculation of the same CDRs and methodology')
-            return cached
+            return _Serialized(cached)
     trend_filter = {**saved_scoring, 'dataset_ids': dataset_ids, 'levels': levels, 'source_fingerprint': fingerprint,
                     'geographical': False}
 
@@ -2934,11 +2968,15 @@ def _trend_area_summary(repository: Repository, saved_scoring: dict[str, Any], t
     if len(groups) > 1:
         from src.modules.scoring.scoring_methodologies import merge_results
         parts = []
+        jobs = []
         for group in groups:
             group_configuration = validate_scoring_configuration(group['configuration'])
-            part, _from_history = _scoring_result(
-                repository, {**trend_filter, 'configuration': group_configuration}, group_configuration, dataset_ids,
-                [dict(source) for source in sources], {**filters, 'Campaign': list(group['campaigns'])}, engine, progress)
+            jobs.append(({**trend_filter, 'configuration': group_configuration}, group_configuration,
+                         {**filters, 'Campaign': list(group['campaigns'])}))
+        _calculate_ahead(repository, jobs, dataset_ids, engine, lambda: progress(10, 'Calculating their areas and cities'))
+        for group, (group_filter, group_configuration, group_filters) in zip(groups, jobs):
+            part, _from_history = _scoring_result(repository, group_filter, group_configuration, dataset_ids,
+                                                  [dict(source) for source in sources], group_filters, engine, progress)
             parts.append((group, detach_area_summary(part)))
         result = merge_results(parts)
         summary = result.get('area_summary') or {}
@@ -2946,6 +2984,8 @@ def _trend_area_summary(repository: Repository, saved_scoring: dict[str, Any], t
     else:
         trend_configuration = (validate_scoring_configuration(trends['configuration']) if trends.get('configuration')
                                else configuration)
+        _calculate_ahead(repository, [(trend_filter, trend_configuration, filters)], dataset_ids, engine,
+                         lambda: progress(10, 'Calculating their areas and cities'))
         result, _from_history = _scoring_result(repository, trend_filter, trend_configuration, dataset_ids, sources,
                                                 filters, engine, progress)
         summary = detach_area_summary(result).get('area_summary') or {}
@@ -2961,6 +3001,7 @@ def _trend_area_summary(repository: Repository, saved_scoring: dict[str, Any], t
     if key is not None:
         summary = _serialize_result_value(summary)
         scoring_cache.write_object(repository, 'trends', key, summary)
+        return _Serialized(summary)
     return summary
 
 
@@ -3662,52 +3703,126 @@ def _engine_kwargs(repository: Repository, saved_scoring: dict[str, Any], config
     return call_kwargs
 
 
+# Works out several calculations at the same time, each in a process of its own, and gives what each returns in their
+# order (None for one that could not be worked out there): set by the worker processes of the server (task_worker), never by
+# a process that serves pages. Without it they are worked out one after the other.
+CALCULATE_AT_ONCE: Callable[[list[Callable[[], Any]]], list[Any]] | None = None
+
+
+class _HistoryCalculations:
+    """The calculations of a Saved Scoring from the Scoring History with one methodology: what they read of the workspace is
+    read once, and those worked out ahead (see _calculate_ahead) are given as they are."""
+
+    def __init__(self, repository: Repository, saved_scoring: dict[str, Any], configuration: dict[str, Any],
+                 dataset_ids: list[int], context_filters: dict[str, list[str]]) -> None:
+        """Raises HistoryUnavailable when the Scoring History does not hold them."""
+        from src.modules.scoring.scoring_history import read_history
+
+        self.repository, self.dataset_ids = repository, dataset_ids
+        catalogues = repository.cdr_catalogues_by_dataset(dataset_ids)
+        self.options = {
+            'baseline_operator': saved_scoring['baseline_operator'], 'configuration': configuration,
+            'baseline_aliases': saved_scoring.get('baseline_aliases', []),
+            'operator_mappings': saved_scoring.get('operator_mappings', {}), 'context_filters': context_filters,
+            'vendor_operators': scoring_vendor_operators(catalogues, repository.list_operator_mapping_groups()),
+            **({'nr_mode_campaigns': True} if _compares_nr_modes(saved_scoring) else {}),
+        }
+        self.reads = read_history(repository, dataset_ids, configuration)
+        self.ahead: dict[str, Any] = {}
+
+    @staticmethod
+    def _key(levels: list[str], country: bool, options: dict[str, Any]) -> str:
+        return json.dumps([list(levels), country, {key: value for key, value in options.items() if value is not None}],
+                          sort_keys=True, default=str)
+
+    def calculate(self, levels: list[str], *, country: bool = False, **options: Any) -> dict[str, Any]:
+        """The scoring at a split (``country``: of the whole country, whatever the area filters of the job)."""
+        found = self.ahead.pop(self._key(levels, country, options), None)
+        return found if found is not None else self._calculated(levels, country, options)
+
+    def _calculated(self, levels: list[str], country: bool, options: dict[str, Any]) -> dict[str, Any]:
+        from src.modules.scoring.scoring_history import calculate_scoring_from_history
+
+        shared = {**self.options, 'context_filters': whole_country_filters(self.options['context_filters'])} if country else self.options
+        return calculate_scoring_from_history(self.repository, self.dataset_ids, levels, reads=self.reads, **options, **shared)
+
+    def wanted(self, saved_scoring: dict[str, Any]) -> dict[str, Callable[[], dict[str, Any]]]:
+        """The calculations _history_result asks for, by their key."""
+        from src.modules.scoring.scoring_area_summary import history_calculations
+
+        levels = saved_scoring['levels']
+        found = [(levels, False, {}), *((item, True, options) for item, options in history_calculations(
+            levels, saved_scoring.get('area_summary'), _geographical_areas(saved_scoring), saved_scoring.get('geographical', True),
+            has_area_filters(self.options['context_filters'])))]
+        return {self._key(*item): partial(self._calculated, *item) for item in found}
+
+
+def _calculate_ahead(repository: Repository, jobs: list[tuple[dict[str, Any], dict[str, Any], dict[str, list[str]]]],
+                     dataset_ids: list[int], engine: Any, report: Callable[[], None]) -> None:
+    """Work out at the same time the calculations of several jobs of the same CDRs (each a Saved Scoring, its methodology
+    and its filters, such as those of each methodology By campaign), which _history_result then finds done
+    (``history_calculations`` of each job). Whatever cannot be worked out here is calculated when it is asked for."""
+    from src.modules.scoring import scoring as scoring_engine
+    from src.modules.scoring.scoring_history import HistoryUnavailable, history_gap
+
+    if CALCULATE_AT_ONCE is None or engine is not scoring_engine:
+        return
+    owners: list[tuple[_HistoryCalculations, str]] = []
+    pieces: list[Callable[[], Any]] = []
+    for saved_scoring, configuration, context_filters in jobs:
+        if history_gap(repository, dataset_ids, saved_scoring['levels'], configuration, context_filters):
+            return
+        try:
+            calculations = _HistoryCalculations(repository, saved_scoring, configuration, dataset_ids, context_filters)
+        except HistoryUnavailable:
+            return
+        saved_scoring['history_calculations'] = calculations
+        for key, piece in calculations.wanted(saved_scoring).items():
+            owners.append((calculations, key))
+            pieces.append(piece)
+    if len(pieces) < 2:
+        return
+    report()
+    for (calculations, key), result in zip(owners, CALCULATE_AT_ONCE(pieces)):
+        if result is not None:
+            calculations.ahead[key] = result
+
+
 def _history_result(repository: Repository, saved_scoring: dict[str, Any], configuration: dict[str, Any], dataset_ids: list[int],
                     context_filters: dict[str, list[str]], engine: Any, update_progress) -> dict[str, Any] | None:
     """The scoring (and area summary) of the saved_scoring from the Scoring History when it holds every selected CDR at its
     current revision with every KPI of the methodology, and the split and filters are its dimensions; else None."""
     from src.modules.scoring import scoring as scoring_engine
-    from src.modules.scoring.scoring_history import HistoryUnavailable, calculate_scoring_from_history, history_gap
+    from src.modules.scoring.scoring_history import HistoryUnavailable, history_gap
 
     if engine is not scoring_engine:
         return None
-    update_progress(4, f'Checking the Scoring History of the {len(dataset_ids)} CDRs')
-    # Why the rows of the CDRs are read instead, told while they are read.
-    saved_scoring['history_gap'] = history_gap(repository, dataset_ids, saved_scoring['levels'], configuration,
-                                              context_filters)
-    if saved_scoring['history_gap']:
-        return None
+    calculations = saved_scoring.pop('history_calculations', None)
+    if calculations is None:
+        update_progress(4, f'Checking the Scoring History of the {len(dataset_ids)} CDRs')
+        # Why the rows of the CDRs are read instead, told while they are read.
+        saved_scoring['history_gap'] = history_gap(repository, dataset_ids, saved_scoring['levels'], configuration,
+                                                  context_filters)
+        if saved_scoring['history_gap']:
+            return None
     update_progress(20, 'Calculating from the Scoring History')
-    catalogues = repository.cdr_catalogues_by_dataset(dataset_ids)
-    options = {
-        'baseline_operator': saved_scoring['baseline_operator'], 'configuration': configuration,
-        'baseline_aliases': saved_scoring.get('baseline_aliases', []), 'operator_mappings': saved_scoring.get('operator_mappings', {}),
-        'context_filters': context_filters,
-        'vendor_operators': scoring_vendor_operators(catalogues, repository.list_operator_mapping_groups()),
-        **({'nr_mode_campaigns': True} if _compares_nr_modes(saved_scoring) else {}),
-    }
     try:
-        result = calculate_scoring_from_history(repository, dataset_ids, saved_scoring['levels'], **options)
+        if calculations is None:
+            calculations = _HistoryCalculations(repository, saved_scoring, configuration, dataset_ids, context_filters)
+        result = calculations.calculate(saved_scoring['levels'])
         job_filtered = has_area_filters(context_filters)
+        # The summary and the Geographical views are scored on the whole country, whatever the job's area filters.
+        country = partial(calculations.calculate, country=True)
         if saved_scoring.get('area_summary'):
-            # The summary is scored on the whole country, whatever the job's area filters.
-            summary_options = {**options, 'context_filters': whole_country_filters(context_filters)}
-
-            def calculate(levels: list[str], *, time_split: str | None = None, cities=None, region_groups=None) -> dict[str, Any]:
-                return calculate_scoring_from_history(repository, dataset_ids, levels, time_split=time_split,
-                                                      cities=cities, region_groups=region_groups, **summary_options)
-            summary = calculate_area_summary_from_history(calculate, saved_scoring['levels'], saved_scoring['area_summary'],
+            summary = calculate_area_summary_from_history(country, saved_scoring['levels'], saved_scoring['area_summary'],
                                                           update_progress, job_filtered=job_filtered)
             result['warnings'] = [*(result.get('warnings') or []), *summary.pop('warnings')]
             result['area_summary'] = summary
         if saved_scoring.get('geographical', True):
             # Its Breakdown and Separate cities on the whole country: those equal to the job's own calculation or to one
             # of the summary are read from them.
-            country_options = {**options, 'context_filters': whole_country_filters(context_filters)}
             geographical = calculate_geographical_from_history(
-                lambda levels, *, cities=None, region_groups=None: calculate_scoring_from_history(
-                    repository, dataset_ids, levels, cities=cities, region_groups=region_groups, **country_options),
-                saved_scoring['levels'], update_progress, result.get('area_summary'), _geographical_areas(saved_scoring),
+                country, saved_scoring['levels'], update_progress, result.get('area_summary'), _geographical_areas(saved_scoring),
                 reuse_job=not job_filtered)
             if geographical:
                 result['geographical'] = geographical
@@ -4431,6 +4546,8 @@ def _save_scoring_result(repository: Repository, saved_scoring: dict[str, Any], 
     """Store the result of a calculation once the selected CDRs are checked unchanged, ready to be opened (``prepare``)."""
     if not isinstance(result, dict):
         raise TypeError('The scoring engine must return a result object.')
+    if prepare and PREPARE_RESULT is not None and PREPARE_AHEAD is not None:
+        PREPARE_AHEAD()
     _attach_mapping_boundaries(repository, dataset_ids, result)
     result.setdefault('configuration', configuration)
     result.setdefault('configuration_hash', configuration_hash(configuration))
@@ -4451,16 +4568,15 @@ def _save_scoring_result(repository: Repository, saved_scoring: dict[str, Any], 
         'warnings': result.get('warnings', []),
         **{key: value for key, value in result.items() if key not in {'scoring', 'gap', 'charts', 'warnings'}},
     }
-    encoded_result = json.dumps(
-        _serialize_result_value(result_payload), ensure_ascii=False, separators=(',', ':'), allow_nan=False,
-    )
+    result_payload = _serialize_result_value(result_payload)
+    encoded_result = json.dumps(result_payload, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
     completed = {'status': 'completed', 'progress': 100, 'last_error': '', 'finished_at': local_now_iso(),
                  'message': ('Scoring tables and GAP analysis are ready; preparing the Points Lost Map' if points_loss_pending
                              else POINTS_LOSS_READY_MESSAGE if points_loss_added
                              else 'Scoring tables and GAP analysis are ready')}
     if prepare and PREPARE_RESULT is not None:
         _update_saved_scoring(repository, filter_id, progress=97, message='Preparing the results to be opened')
-        completed = _prepared_update(repository, filter_id, encoded_result, **completed)
+        completed = _prepared_update(repository, filter_id, encoded_result, result_payload, **completed)
     else:
         completed['result_json'] = encoded_result
     _update_saved_scoring(repository, filter_id, **completed)

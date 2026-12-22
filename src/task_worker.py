@@ -58,6 +58,8 @@ def _prepare_worker() -> None:
     app_module.job_times.count_elsewhere()
     saved_scorings.CORE_NODES_QUEUE = lambda repository, filter_id: _followup('core_nodes', repository, filter_id)
     saved_scorings.RECALCULATION_QUEUE = _recalculation
+    from src.modules.scoring.scoring_result_worker import calculate_at_once
+    saved_scorings.CALCULATE_AT_ONCE = calculate_at_once
     app_module._queue_saved_scoring_calculation = (
         lambda repository, filter_id, defer_points_loss=False: _followup('calculate', repository, filter_id,
                                                                          defer_points_loss=bool(defer_points_loss)))

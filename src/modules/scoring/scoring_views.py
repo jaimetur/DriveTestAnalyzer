@@ -5,7 +5,7 @@ import json
 import math
 import re
 from functools import lru_cache
-from typing import Any
+from typing import Any, Iterable
 
 from src.modules.core.idle_work import give_way
 from src.modules.cdr.column_names import campaign_sort_key
@@ -48,9 +48,11 @@ def _positive_scoring_environments(configuration: dict[str, Any]) -> list[str]:
     return sorted(set(active), key=_environment_sort_key)
 
 
-def normalize_result_gaps(result: dict[str, Any] | None) -> dict[str, Any]:
-    """Return a copied result using positive=operator-above-reference GAP signs."""
-    normalized = plain_copy(result) if isinstance(result, dict) else {}
+def normalize_result_gaps(result: dict[str, Any] | None, *, shared: Iterable[str] = ()) -> dict[str, Any]:
+    """Return a copied result using positive=operator-above-reference GAP signs. ``shared``: the parts of the result given
+    as they are instead of copied (for whom only reads them)."""
+    normalized = ({key: value if key in shared else plain_copy(value) for key, value in result.items()}
+                  if isinstance(result, dict) else {})
     direction = normalized.get('gap_direction')
     if direction != 'operator_minus_reference':
         if direction in {None, '', 'baseline_minus_operator'}:
@@ -161,12 +163,13 @@ def build_scoring_views(job: dict[str, Any] | None, result: dict[str, Any] | Non
                         operator_mapping_groups: list[dict[str, Any]] | None = None,
                         workspace_configuration: dict[str, Any] | None = None, *,
                         vendor_mapping_groups: list[dict[str, Any]] | None = None,
-                        only: str = '') -> dict[str, list[dict[str, Any]]]:
+                        only: str = '', without_areas: bool = False) -> dict[str, list[dict[str, Any]]]:
     """Build reference-style KPI matrices and signed GAP tables with numerical ordering for individual comparisons.
 
     The calculations of the areas use a part of the views, so only that part is built for them: ``only='tables'``, the
     score tables (without the rows by category the page shows); ``only='places'``, the cards and rankings of the places (of
-    ``insights``) too.
+    ``insights``) too; ``only='areas'``, the insights that come from the calculations of the areas inside the result alone
+    (nothing of its Points Lost Map), which ``without_areas`` leaves out of the whole views.
 
     The source ``result`` remains untouched. Combined values use every configured
     environment with a positive scoring allocation in the same aggregation context.
@@ -241,6 +244,8 @@ def build_scoring_views(job: dict[str, Any] | None, result: dict[str, Any] | Non
                 'hierarchy_score_tables': [], 'hierarchy_gap_tables': [],
                 'threshold_legend': [dict(item) for item in THRESHOLD_LEGEND],
                 'gap_direction': 'operator_minus_reference'}
+    if only == 'areas':
+        return {'insights': _area_insights(job, result, operator_mapping_groups, vendor_mapping_groups)}
 
     contexts: dict[tuple[Any, ...], dict[str, list[dict[str, Any]]]] = {}
     all_operators: dict[tuple[Any, ...], set[str]] = {}
@@ -322,19 +327,8 @@ def build_scoring_views(job: dict[str, Any] | None, result: dict[str, Any] | Non
                                       national_cards=bool(job.get('national_cards')), places_only=only == 'places')
     if only:
         return {'score_tables': score_tables, 'insights': insights}
-    if result.get('geographical'):
-        # The Geographical Areas come from the calculations of the Breakdown and Separate cities of its Geographical
-        # Areas & Scoring Trends on the whole country, whatever its Split by (results calculated before them by a job
-        # split by an area have none and keep their own); the Summary's places ranked were built from its own rows above.
-        from src.modules.scoring.scoring_area_summary import geographical_insights
-        extra = geographical_insights(job, result, operator_mapping_groups, vendor_mapping_groups=vendor_mapping_groups)
-        insights['location_cards'] = extra['location_cards']
-        insights['location_rankings'] = extra['location_rankings']
-    # National & Geographical Areas Trends with campaigns of their own give the scoring trend of their campaigns.
-    from src.modules.scoring.scoring_area_summary import build_national_trends
-    national_trends = build_national_trends(job, result, operator_mapping_groups, vendor_mapping_groups=vendor_mapping_groups)
-    if national_trends is not None:
-        insights['campaign_trends'] = national_trends
+    if not without_areas:
+        insights.update(_area_insights(job, result, operator_mapping_groups, vendor_mapping_groups))
     return {
         'score_tables': score_tables,
         'insights': insights,
@@ -370,6 +364,24 @@ _HIERARCHY_CONTEXT_FIELDS = {
     'Campaign': 'campaign',
     'Dataset Type': 'dataset_type',
 }
+
+
+def _area_insights(job: dict[str, Any], result: dict[str, Any], operator_mapping_groups: list[dict[str, Any]] | None,
+                   vendor_mapping_groups: list[dict[str, Any]] | None) -> dict[str, list[dict[str, Any]]]:
+    """The insights of a result that come from the calculations of the areas inside it, in the place of its own."""
+    from src.modules.scoring.scoring_area_summary import build_national_trends, geographical_insights
+    insights = {}
+    if result.get('geographical'):
+        # The Geographical Areas come from the calculations of the Breakdown and Separate cities of its Geographical
+        # Areas & Scoring Trends on the whole country, whatever its Split by (results calculated before them by a job
+        # split by an area have none and keep their own); the Summary's places ranked are built from its own rows.
+        extra = geographical_insights(job, result, operator_mapping_groups, vendor_mapping_groups=vendor_mapping_groups)
+        insights.update({key: extra[key] for key in ('location_cards', 'location_rankings')})
+    # National & Geographical Areas Trends with campaigns of their own give the scoring trend of their campaigns.
+    national_trends = build_national_trends(job, result, operator_mapping_groups, vendor_mapping_groups=vendor_mapping_groups)
+    if national_trends is not None:
+        insights['campaign_trends'] = national_trends
+    return insights
 
 
 def single_value_levels(levels: list[str], result: dict[str, Any]) -> list[str]:

@@ -454,6 +454,34 @@ def test_saved_scorings_reuse_the_points_lost_maps_and_trends_of_the_same_cdrs_a
     assert north['points_loss'] != national['points_loss']
 
 
+def test_the_calculations_worked_out_at_once_give_the_same_result(history_repository, monkeypatch):
+    # The worker processes of the server work out the splits of a scoring at the same time (ticket #298). A piece that fails
+    # there (None) is calculated when it is asked for.
+    from src.modules.scoring import scoring_cache
+
+    repository, ids, _configuration = history_repository
+    scoring_history.sync_history(repository)
+    monkeypatch.setattr(scoring_cache, 'read_object', lambda *args, **kwargs: None)
+    area = {'breakdown': 'Region', 'cities': ['London'], 'time_split': 'Campaign', 'campaigns': ['@all-campaigns']}
+
+    def calculated():
+        saved, _cached = saved_scorings.save_saved_scoring(repository, ids, ['Operator', 'Campaign'], 'NSA', area_summary=area, force=True)
+        result = saved_scorings.calculate_saved_scoring(repository, saved['id'], lambda job: None)['result']
+        return {key: value for key, value in result.items() if key != 'points_loss'}
+
+    one_by_one = calculated()
+    assert one_by_one['area_summary']['passes'] and one_by_one['scoring']
+    for lost in (None, 0):
+        ran = []
+
+        def at_once(pieces):
+            ran.append(len(pieces))
+            return [None if index == lost else piece() for index, piece in enumerate(pieces)]
+        monkeypatch.setattr(saved_scorings, 'CALCULATE_AT_ONCE', at_once)
+        assert json.dumps(calculated(), sort_keys=True) == json.dumps(one_by_one, sort_keys=True)
+        assert ran and all(count > 1 for count in ran)
+
+
 def test_rows_are_read_only_from_the_cdrs_of_the_chosen_campaigns():
     sources = [{'metadata': {'campaigns': ['UK_Q2_2026']}}, {'metadata': {'campaigns': ['UK_Q3_2026']}}, {'metadata': {'campaigns': []}}]
     assert saved_scorings._campaign_sources(sources, {'Campaign': ['2026-Q3']}) == sources[1:]

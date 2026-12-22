@@ -12,6 +12,7 @@ import copy
 from typing import Any, Iterable
 
 from src.modules.cdr.column_names import campaign_sort_key
+from src.modules.scoring.scoring_vendors import plain_copy
 
 BY_CAMPAIGN = 'by-campaign'
 BY_CAMPAIGN_NAME = 'By campaign'
@@ -131,7 +132,7 @@ def _merge_points_loss(documents: list[Any]) -> Any:
         return None
     if any(document.get('pending') for document in documents):
         return {'version': 2, 'pending': True}
-    merged = copy.deepcopy(documents[0])
+    merged = plain_copy(documents[0])
     for document in documents[1:]:
         for key, value in document.items():
             if key in ('shares', 'serving_tests'):
@@ -154,7 +155,7 @@ def _merge_area_summaries(summaries: list[Any]) -> Any:
     summaries = [summary for summary in summaries if isinstance(summary, dict)]
     if not summaries:
         return None
-    merged = copy.deepcopy(summaries[0])
+    merged = plain_copy(summaries[0])
     passes = {(item.get('kind'), str(item.get('field')), tuple(item.get('cities') or [])): item
               for item in merged.get('passes', [])}
     for summary in summaries[1:]:
@@ -162,7 +163,7 @@ def _merge_area_summaries(summaries: list[Any]) -> Any:
             key = (item.get('kind'), str(item.get('field')), tuple(item.get('cities') or []))
             target = passes.get(key)
             if target is None:
-                merged.setdefault('passes', []).append(copy.deepcopy(item))
+                merged.setdefault('passes', []).append(plain_copy(item))
                 passes[key] = merged['passes'][-1]
                 continue
             if item.get('reuses_summary') or target.get('reuses_summary'):
@@ -185,7 +186,7 @@ def merge_results(parts: list[tuple[dict[str, Any], dict[str, Any]]]) -> dict[st
     """One result from the result of each methodology (``(group, result)`` pairs): every row keeps the methodology it
     was scored with."""
     groups = [group for group, _result in parts]
-    merged = copy.deepcopy(parts[-1][1])
+    merged = plain_copy(parts[-1][1])
     for field in _RESULT_LISTS:
         merged[field] = [row for group, result in parts for row in _tag(result.get(field), group['profile_id'])]
     # A warning of the area summary concerns the campaigns of one methodology only.

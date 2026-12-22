@@ -19,7 +19,7 @@ import time
 from functools import lru_cache
 from pathlib import Path
 from threading import Lock
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Iterable, NamedTuple
 
 import pandas as pd
 
@@ -939,27 +939,61 @@ def _merged(entries: list[tuple[Any, int, int, frozenset]], slots: int) -> list[
     return merged
 
 
+class HistoryReads(NamedTuple):
+    """What a calculation reads of the workspace, read once for every calculation of the same CDRs and methodology: with
+    it a calculation reads nothing else, so it can be worked out in another process (see saved_scorings)."""
+    sources: dict[int, Any]
+    records: dict[int, Any]
+    mapping_names: Any
+    nr_modes: dict[int, str]
+    out_of_scope: dict[str, set[str]]
+    windows: dict[int, str]
+
+
+def read_history(repository: Any, dataset_ids: Iterable[int], configuration: dict | None,
+                 given: dict[int, tuple[dict[str, Any], Any]] | None = None) -> HistoryReads:
+    """What calculate_scoring_from_history reads (``given``: the groups of each source worked out from rows)."""
+    config = validate_scoring_configuration(configuration)
+    dataset_ids = [int(value) for value in dataset_ids]
+    sources = {key: item[0] for key, item in given.items()} if given is not None else _sources(repository, dataset_ids, config)
+    # The NR Mode of each CDR now (Workspace can change it after the CDR was indexed): NSA vs SA names its campaigns with
+    # it, and the operators out of scope in it (the NR Modes of the Operator Maps) are left out.
+    chosen = set(dataset_ids)
+    nr_modes = {int(row['id']): dataset_nr_mode(row['dataset_kind'], row['nr_mode'], row['file_name'])
+                for row in repository.list_datasets() if int(row['id']) in chosen}
+    # A Daily CDR read with the Weekly CDR before it gives only its days after the Weekly CDR (ticket #213).
+    from src.modules.cdr.cdr_stage import row_windows
+    return HistoryReads(
+        sources, {key: item[1] for key, item in given.items()} if given is not None
+        else {key: _source_records(repository, str(source['source_key'])) for key, source in sources.items()},
+        repository.list_operator_mappings() if hasattr(repository, 'list_operator_mappings') else [], nr_modes,
+        {mode: {name.casefold() for name in out_of_scope_operators(repository, mode)} for mode in NR_MODES},
+        {} if given is not None else row_windows(repository, dataset_ids))
+
+
 def calculate_scoring_from_history(
     repository: Any, dataset_ids: Iterable[int], levels: Iterable[str] = ('Operator',), *,
     baseline_operator: str = 'EE', configuration: dict | None = None, baseline_aliases: Iterable[str] = (),
     operator_mappings: dict[str, str] | None = None, context_filters: dict[str, list[str]] | None = None,
     time_split: str | None = None, cities: Iterable[str] | None = None, vendor_operators: Iterable[str] = (),
     nr_mode_campaigns: bool = False, region_groups: Iterable[dict[str, Any]] | None = None,
-    given: dict[int, tuple[dict[str, Any], '_SourceRecords']] | None = None,
+    given: dict[int, tuple[dict[str, Any], '_SourceRecords']] | None = None, reads: HistoryReads | None = None,
 ) -> dict[str, Any]:
     """The scoring of the CDRs at the split and filters, as ``scoring.calculate_scoring`` calculates it from their rows,
     from the Scoring History (without the points-lost map, which needs the rows of the tests).
 
     ``cities`` keeps the tests of those cities (the separate cities of a National & area summary); ``region_groups``
     ([{name, regions}]) keeps the tests of each group of Regions, their Region named after the group; ``vendor_operators``
-    are the operator names the Vendor filter removes from vendor names, as when the CDR rows are loaded. With
+    are the operator names the Vendor filter removes from vendor names, as when the CDR rows are loaded. ``reads``: what
+    it reads of the workspace, already read (read_history). With
     ``nr_mode_campaigns`` (NSA vs SA) each campaign and period names the NR Mode of its CDR, as the rows are loaded then.
     """
     config = validate_scoring_configuration(configuration)
     dataset_ids = [int(value) for value in dataset_ids]
     dimensions = _dimensions(levels)
     # (``given``: the groups of each source worked out from rows, see calculate_scoring_from_frames.)
-    sources = {key: item[0] for key, item in given.items()} if given is not None else _sources(repository, dataset_ids, config)
+    sources, source_records, mapping_names, nr_modes, out_of_scope, windows = (
+        reads if reads is not None else read_history(repository, dataset_ids, config, given))
     metrics = config['metrics']
     signatures = {metric['code']: metric_signature(metric) for metric in metrics}
     # The days whose tests the Excluded KPIs of the methodology leave out, by KPI.
@@ -977,7 +1011,6 @@ def calculate_scoring_from_history(
     environments = config['scope']['environments']
     # The context filters, matched as the CDR rows are loaded: trimmed and whatever their case.
     filters: dict[str, set[str]] = {}
-    mapping_names = repository.list_operator_mappings() if hasattr(repository, 'list_operator_mappings') else []
     for field, values in (context_filters or {}).items():
         values = [str(value) for value in values or [] if str(value).strip()]
         if not values:
@@ -997,14 +1030,6 @@ def calculate_scoring_from_history(
     missing_by_kind: dict[str, dict[str, set[str]]] = {}
     campaign_values: dict[str, str] = {}
     warnings: list[str] = []
-    # The NR Mode of each CDR now (Workspace can change it after the CDR was indexed): NSA vs SA names its campaigns with
-    # it, and the operators out of scope in it (the NR Modes of the Operator Maps) are left out.
-    nr_modes = {int(row['id']): dataset_nr_mode(row['dataset_kind'], row['nr_mode'], row['file_name'])
-                for row in repository.list_datasets() if int(row['id']) in set(dataset_ids)}
-    out_of_scope = {mode: {name.casefold() for name in out_of_scope_operators(repository, mode)} for mode in NR_MODES}
-    # A Daily CDR read with the Weekly CDR before it gives only its days after the Weekly CDR (ticket #213).
-    from src.modules.cdr.cdr_stage import row_windows
-    windows = {} if given is not None else row_windows(repository, dataset_ids)
     # Whether each value of a dimension passes its filter, worked out once per value.
     known_values: dict[tuple[str, Any], bool] = {}
 
@@ -1030,7 +1055,7 @@ def calculate_scoring_from_history(
         missing_by_kind.setdefault(kind, {})
         for signature, missing in indexed_metrics.items():
             missing_by_kind[kind].setdefault(signature, set()).add(missing)
-        records = given[dataset_id][1] if given is not None else _source_records(repository, str(source['source_key']))
+        records = source_records[dataset_id]
         kept = []
         for index, record_values in enumerate(records.values):
             values = dict(record_values)

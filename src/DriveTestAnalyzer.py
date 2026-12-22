@@ -25719,36 +25719,75 @@ def _built_saved_scoring_result(key: tuple | None, saved_scoring: dict[str, Any]
             _scoring_results_building.pop(key, None)
 
 
+class _ScoringResultProcess:
+    """A process that builds the result of a Saved Scoring (see scoring_result_worker), with a folder of its own."""
+
+    def __init__(self) -> None:
+        self.directory = tempfile.TemporaryDirectory(prefix='scoring-result-')
+        self.folder = Path(self.directory.name)
+        with open(self.folder / 'stderr.txt', 'wb') as errors:
+            self.process = subprocess.Popen([sys.executable, '-m', 'src.modules.scoring.scoring_result_worker'], cwd=str(PROJECT_ROOT),
+                                            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=errors)
+
+
+# The process started ahead for the next result, while its result is saved (it takes over a second to be ready).
+_scoring_result_process_ahead: list[_ScoringResultProcess] = []
+_scoring_result_process_guard = Lock()
+
+
+def _start_scoring_result_process_ahead() -> None:
+    """Have the process of the next result ready by the time it is needed; not needed, it ends by itself."""
+    if not SCORING_RESULT_APART:
+        return
+    with _scoring_result_process_guard:
+        if _scoring_result_process_ahead and _scoring_result_process_ahead[0].process.poll() is None:
+            return
+        _scoring_result_process_ahead.clear()
+        try:
+            _scoring_result_process_ahead.append(_ScoringResultProcess())
+        except OSError:
+            pass
+
+
 def _build_saved_scoring_result(saved_scoring: dict[str, Any], operator_groups: list[dict], vendor_groups: list[dict],
                                 fallback: dict[str, Any] | None) -> bytes:
     if not SCORING_RESULT_APART:
         return packed_payload(_saved_scoring_payload(saved_scoring, operator_groups, vendor_groups, fallback))
-    import pickle
-    import subprocess
-    from src.modules.scoring.scoring_result_worker import VIEWS_ERROR
-    with _scoring_result_processes, tempfile.TemporaryDirectory(prefix='scoring-result-') as folder:
-        result_path, error_path = Path(folder) / 'result.json.gz', Path(folder) / 'error.txt'
-        from src.modules.cdr.column_names import current_campaign_map
-        # (With the Campaign Map of the workspace, which names the campaigns of the views.)
-        inputs = pickle.dumps({'saved_scoring': saved_scoring, 'operator_groups': operator_groups, 'vendor_groups': vendor_groups,
-                               'fallback': fallback, 'campaign_map': current_campaign_map(),
-                               'result_path': str(result_path), 'error_path': str(error_path)},
-                              protocol=pickle.HIGHEST_PROTOCOL)
-        try:
-            with open(Path(folder) / 'stderr.txt', 'wb') as errors:
-                process = subprocess.run([sys.executable, '-m', 'src.modules.scoring.scoring_result_worker'], input=inputs,
-                                         cwd=str(PROJECT_ROOT), stdout=subprocess.DEVNULL, stderr=errors, check=False)
-        except OSError:
-            # (A process cannot be started: the result is built here, as before.)
-            logger.warning('The result of a Saved Scoring could not be built in a process of its own.', exc_info=True)
-            return packed_payload(_saved_scoring_payload(saved_scoring, operator_groups, vendor_groups, fallback))
-        if process.returncode == VIEWS_ERROR:
-            raise ResultViewsError(error_path.read_text(encoding='utf-8'))
-        if process.returncode != 0 or not result_path.is_file():
-            detail = (Path(folder) / 'stderr.txt').read_text(encoding='utf-8', errors='replace')[-2000:]
-            raise RuntimeError(f'The result of Saved Scoring #{saved_scoring.get("id")} could not be built '
-                               f'(exit code {process.returncode}): {detail}')
-        return result_path.read_bytes()
+    from src.modules.cdr.column_names import current_campaign_map
+    from src.modules.scoring.scoring_result_worker import NOT_NEEDED, VIEWS_ERROR, inputs_of
+    with _scoring_result_processes:
+        with _scoring_result_process_guard:
+            running = _scoring_result_process_ahead.pop() if _scoring_result_process_ahead else None
+        while True:
+            try:
+                running = running or _ScoringResultProcess()
+            except OSError:
+                # (A process cannot be started: the result is built here, as before.)
+                logger.warning('The result of a Saved Scoring could not be built in a process of its own.', exc_info=True)
+                return packed_payload(_saved_scoring_payload(saved_scoring, operator_groups, vendor_groups, fallback))
+            with running.directory:
+                process, folder = running.process, running.folder
+                result_path, error_path = folder / 'result.json.gz', folder / 'error.txt'
+                try:
+                    # (With the Campaign Map of the workspace, which names the campaigns of the views.)
+                    process.communicate(inputs_of(
+                        saved_scoring, operator_groups=operator_groups, vendor_groups=vendor_groups, fallback=fallback,
+                        campaign_map=current_campaign_map(), result_path=str(result_path), error_path=str(error_path)))
+                except BaseException:
+                    process.kill()
+                    process.wait()
+                    raise
+                if process.returncode == NOT_NEEDED:
+                    # (Started ahead too long ago: another one.)
+                    running = None
+                    continue
+                if process.returncode == VIEWS_ERROR:
+                    raise ResultViewsError(error_path.read_text(encoding='utf-8'))
+                if process.returncode != 0 or not result_path.is_file():
+                    detail = (folder / 'stderr.txt').read_text(encoding='utf-8', errors='replace')[-2000:]
+                    raise RuntimeError(f'The result of Saved Scoring #{saved_scoring.get("id")} could not be built '
+                                       f'(exit code {process.returncode}): {detail}')
+                return result_path.read_bytes()
 
 
 # The PowerPoint and Word of Scoring generated at the same time, each in a process of its own (ticket #297).
@@ -26004,6 +26043,7 @@ import src.modules.scoring.saved_scorings as _saved_scorings_module  # noqa: E40
 
 _saved_scorings_module.CORE_NODES_QUEUE = _queue_core_nodes
 _saved_scorings_module.PREPARE_RESULT = _prepare_saved_scoring_result
+_saved_scorings_module.PREPARE_AHEAD = _start_scoring_result_process_ahead
 
 
 def _recalculate_saved_scoring(task_repository: Repository, filter_id: int) -> bool:

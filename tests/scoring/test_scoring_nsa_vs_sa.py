@@ -470,7 +470,7 @@ def test_the_charts_name_the_operators_out_of_scope_at_their_foot(tmp_path):
         ran.append(len(pieces))
         return [piece() for piece in reversed(pieces)][::-1]
     packed = packed_saved_scoring(calculated, groups, [], None, run)
-    assert ran[0] == 12 and json.loads(gzip.decompress(packed)) == json.loads(gzip.decompress(packed_payload(payload)))
+    assert ran[0] == 18 and json.loads(gzip.decompress(packed)) == json.loads(gzip.decompress(packed_payload(payload)))
     # The areas are kept, and not built again when only the Points Lost Map arrives (ticket #295).
     kept, built = {}, []
 
@@ -482,7 +482,10 @@ def test_the_charts_name_the_operators_out_of_scope_at_their_foot(tmp_path):
     everything = json.loads(gzip.decompress(packed))
     assert json.loads(gzip.decompress(packed_saved_scoring(calculated, groups, [], None, run, keep))) == everything
     first = len(built)
-    later = {**calculated, 'updated_at': 'later', 'result': {**calculated['result'], 'points_loss': {'version': 2, 'pending': True}}}
+    # (Its counters and dates change in between: they must not count as other areas, ticket #298.)
+    later = {**calculated, 'updated_at': 'later', 'started_at': 'later', 'finished_at': 'later', 'last_used_at': 'later',
+             'use_count': 9, 'calculation_count': 9, 'position': 9, 'last_error': 'none',
+             'result': {**calculated['result'], 'points_loss': {'version': 2, 'pending': True}}}
     packed_saved_scoring(later, groups, [], None, run, keep)
     assert first and len(built) == first
     packed_saved_scoring({**calculated, 'baseline_operator': 'Three'}, groups, [], None, run, keep)

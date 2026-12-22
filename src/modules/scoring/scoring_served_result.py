@@ -29,9 +29,10 @@ SCORING_RESULTS_VERSION = 4
 Keep = Callable[[str, Callable[[], bytes]], bytes]
 # What the National & Geographical Areas Trends do not use of a result: its Points Lost Map and its GAP by Core Node
 # arrive after its scores, and the areas are not built again for them (ticket #295).
-_NOT_IN_AREAS = ('points_loss', 'core_nodes', 'geographical')
-# What changes in a Saved Scoring without changing its areas.
-_NOT_OF_AREAS = ('result', 'status', 'progress', 'message', 'error', 'updated_at', 'name', 'pinned', 'unavailable')
+_NOT_IN_AREAS = ('points_loss', 'core_nodes')
+# What changes in a Saved Scoring without changing its areas (its counters change between its scores and its map, ticket #298).
+_NOT_OF_AREAS = ('result', 'status', 'progress', 'message', 'error', 'last_error', 'updated_at', 'name', 'pinned', 'unavailable',
+                 'started_at', 'finished_at', 'use_count', 'last_used_at', 'calculation_count', 'position')
 
 # Works out the pieces of a result (functions without arguments) and gives what each returns, in their order.
 Run = Callable[[list[Callable[[], Any]]], list[Any]]
@@ -50,7 +51,12 @@ def packed_payload(payload: dict[str, Any]) -> bytes:
 
 
 def _json(value: Any) -> bytes:
-    return json.dumps(jsonable_encoder(value), ensure_ascii=False, allow_nan=False, separators=(',', ':')).encode('utf-8')
+    try:
+        # (A saved result and its views are already plain values: converting each of them first took longer than this.)
+        text = json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(',', ':'))
+    except TypeError:
+        text = json.dumps(jsonable_encoder(value), ensure_ascii=False, allow_nan=False, separators=(',', ':'))
+    return text.encode('utf-8')
 
 
 def packed_saved_scoring(saved_scoring: dict[str, Any], operator_groups: list[dict], vendor_groups: list[dict],
@@ -90,8 +96,9 @@ def saved_scoring_payload(saved_scoring: dict[str, Any], operator_groups: list[d
         pairs = [f"{pair['nr_mode']} · {pair['operator']}" for pair in out_of_scope_pairs(operator_groups) if pair['nr_mode'] in modes]
         return {'out_of_scope': pairs} if pairs else {}
 
-    result = normalize_scoring_vendor_result(normalize_result_gaps(saved_scoring.get('result') or {}), operator_groups,
-                                             shared=('area_summary', 'geographical'))
+    read_only = ('area_summary', 'geographical')
+    result = normalize_scoring_vendor_result(normalize_result_gaps(saved_scoring.get('result') or {}, shared=read_only),
+                                             operator_groups, shared=read_only)
     # The whole result, then each NR Mode of NSA vs SA: (its Saved Scoring, its result, its NR Mode).
     parts: list[tuple[dict[str, Any], dict[str, Any], Any]] = [(saved_scoring, result, saved_scoring.get('nr_mode'))]
     if normalize_scoring_nr_mode(saved_scoring.get('nr_mode')) == NSA_VS_SA and _scored(result):
@@ -101,16 +108,20 @@ def saved_scoring_payload(saved_scoring: dict[str, Any], operator_groups: list[d
             if part_result.get('totals'):
                 parts.append(({**nr_mode_result(own, mode), 'nr_mode': mode}, part_result, mode))
     tasks = [(index, kind) for index, (_filter, part_result, _mode) in enumerate(parts) if _scored(part_result)
-             for kind in (_best, _best_areas, _reliable, _reliable_areas)]
+             for kind in _PIECES]
     # (The largest first: the whole result takes as long as its NR Modes together.)
     built = dict(zip(tasks, (run or _one_by_one)([
         _Task(_kept_areas if keep is not None else kind, (*((keep, kind) if keep is not None else ()), *parts[index][:2],
                                                           operator_groups, vendor_groups, fallback, encode, run))
-        if kind in (_best_areas, _reliable_areas)
+        if kind not in (_best, _reliable)
         else _Task(kind, (*parts[index][:2], operator_groups, vendor_groups, fallback, encode)) for index, kind in tasks])))
     payloads = []
     for index, (part_filter, part_result, mode) in enumerate(parts):
-        pieces = [built.get((index, kind)) for kind in (_best, _best_areas, _reliable, _reliable_areas)]
+        pieces = [built.get((index, kind)) for kind in _PIECES]
+        for views, places in ((pieces[0], pieces[2]), (pieces[3], pieces[5])):
+            if views is not None:
+                _with_places(views['views'], places)
+        del pieces[5], pieces[2]
         payloads.append({**_result_payload(part_filter, part_result, *pieces, placed), **out_of_scope(mode)})
     payload = payloads[0]
     if len(payloads) > 2:
@@ -140,7 +151,8 @@ def _best(saved_scoring: dict[str, Any], result: dict[str, Any], operator_groups
     """The views of the Best Network scoring of a result, and its warnings with them."""
     from src.modules.scoring.scoring_views import build_scoring_views, refresh_baseline_warning
     try:
-        views = build_scoring_views(saved_scoring, result, operator_groups, fallback, vendor_mapping_groups=vendor_groups)
+        views = build_scoring_views(saved_scoring, result, operator_groups, fallback, vendor_mapping_groups=vendor_groups,
+                                    without_areas=True)
         told = {'warnings': result.get('warnings', [])}
         refresh_baseline_warning(told, views, _baseline(saved_scoring))
     except ValueError as exc:
@@ -160,12 +172,51 @@ def _best_areas(saved_scoring: dict[str, Any], result: dict[str, Any], operator_
         raise ResultViewsError(str(exc)) from exc
 
 
+def _best_places(saved_scoring: dict[str, Any], result: dict[str, Any], operator_groups: list[dict], vendor_groups: list[dict],
+                 fallback: dict[str, Any] | None, encode: Callable[[Any], Any], run: Run | None = None) -> Any:
+    """The insights of a result that come from its Geographical Areas and its National trend: its Points Lost Map changes
+    nothing of them, so they are kept as the areas are."""
+    return _places(saved_scoring, result, operator_groups, vendor_groups, fallback, encode)
+
+
+def _reliable_places(saved_scoring: dict[str, Any], result: dict[str, Any], operator_groups: list[dict], vendor_groups: list[dict],
+                     fallback: dict[str, Any] | None, encode: Callable[[Any], Any], run: Run | None = None) -> Any:
+    """``_best_places`` of the Most Reliable scoring of a result (None without one)."""
+    from src.modules.scoring.scoring import most_reliable_result
+    try:
+        reliable = most_reliable_result(result, _baseline(saved_scoring), saved_scoring.get('configuration') or fallback)
+    except ValueError as exc:
+        raise ResultViewsError(str(exc)) from exc
+    return None if reliable is None else _places(saved_scoring, reliable, operator_groups, vendor_groups, None, encode)
+
+
+def _places(saved_scoring: dict[str, Any], result: dict[str, Any], operator_groups: list[dict], vendor_groups: list[dict],
+            fallback: dict[str, Any] | None, encode: Callable[[Any], Any]) -> Any:
+    from src.modules.scoring.scoring_views import build_scoring_views
+    try:
+        views = build_scoring_views(saved_scoring, result, operator_groups, fallback, vendor_mapping_groups=vendor_groups, only='areas')
+    except ValueError as exc:
+        raise ResultViewsError(str(exc)) from exc
+    return encode(views.get('insights') or {})
+
+
+def _with_places(views: dict[str, Any], places: Any) -> None:
+    """Put the insights of ``_places`` (encoded or not) in the place of those of the views they belong to."""
+    if not places or 'insights' not in views:
+        return
+    if isinstance(places, bytes):
+        # (Each insight goes in its place as JSON: these come together, so they are read and written again; they are small.)
+        places = {key: _json(value) for key, value in json.loads(places).items()}
+    views['insights'].update(places)
+
+
 def _kept_areas(keep: Keep, kind: Callable[..., Any], saved_scoring: dict[str, Any], result: dict[str, Any],
                 operator_groups: list[dict], vendor_groups: list[dict], fallback: dict[str, Any] | None,
                 encode: Callable[[Any], Any], run: Run | None = None) -> Any:
     """The areas of a scoring as they were built last time when nothing they show has changed, else built and kept."""
     from src.modules.cdr.column_names import current_campaign_map
-    result = {key: value for key, value in result.items() if key not in _NOT_IN_AREAS}
+    left_out = _NOT_IN_AREAS if kind in (_best_places, _reliable_places) else (*_NOT_IN_AREAS, 'geographical')
+    result = {key: value for key, value in result.items() if key not in left_out}
     arguments = (saved_scoring, result, operator_groups, vendor_groups, fallback, encode, run)
     own = {key: value for key, value in saved_scoring.items() if key not in _NOT_OF_AREAS}
     try:
@@ -200,7 +251,7 @@ def _reliable(saved_scoring: dict[str, Any], result: dict[str, Any], operator_gr
         reliable = most_reliable_result(result, baseline, saved_scoring.get('configuration') or fallback)
         if reliable is None:
             return None
-        views = build_scoring_views(saved_scoring, reliable, operator_groups, vendor_mapping_groups=vendor_groups)
+        views = build_scoring_views(saved_scoring, reliable, operator_groups, vendor_mapping_groups=vendor_groups, without_areas=True)
         refresh_baseline_warning(reliable, views, baseline)
     except ValueError as exc:
         raise ResultViewsError(str(exc)) from exc
@@ -223,6 +274,10 @@ def _reliable_areas(saved_scoring: dict[str, Any], result: dict[str, Any], opera
             run=run))
     except ValueError as exc:
         raise ResultViewsError(str(exc)) from exc
+
+
+# The pieces of each scoring of a result: its views, its areas and the insights of its places.
+_PIECES = (_best, _best_areas, _best_places, _reliable, _reliable_areas, _reliable_places)
 
 
 def _baseline(saved_scoring: dict[str, Any]) -> str:
