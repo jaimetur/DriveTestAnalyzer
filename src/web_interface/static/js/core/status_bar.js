@@ -430,11 +430,9 @@
     item.querySelector('[data-status-time]').textContent = figure;
     item.querySelector('[data-status-time-unit]').textContent = unit;
     paint(item, own.p95_level);
+    item.querySelector('[data-status-time-level]').style.width = `${LEVEL_WIDTHS[own.p95_level] || 0}%`;
     const said = Object.entries(TIME_TYPES).map(([key, name]) => {
       const stats = times[key] || {};
-      const line = item.querySelector(`[data-status-time-level="${key}"]`);
-      paint(line, stats.level);
-      line.style.setProperty('--level', `${LEVEL_WIDTHS[stats.level] || 0}%`);
       return stats.p95_ms == null ? `${name}: no requests`
         : `${name}: p95 ${duration(stats.p95_ms)} · p99 ${duration(stats.p99_ms)} · ${LEVEL_NAMES[stats.level]}`;
     });

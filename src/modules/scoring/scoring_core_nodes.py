@@ -642,7 +642,7 @@ def build_grouped(repository: Any, frames: dict[str, pd.DataFrame], kwargs: dict
     (frame_groups), and each ranking (a source, an operator and a campaign) adds those groups up again by node, with the
     other operators beside every node and the operator as a whole (ALL): seconds instead of scoring the rows again for
     each ranking. The nodes scored, Not identified and the flags are those of build; medians and 90th percentiles are
-    those of the sketches, as in every scoring from the history."""
+    those of the tests, as in every scoring from the history."""
     from src.modules.scoring.scoring_config import validate_scoring_configuration
     from src.modules.scoring.scoring_history import _RecordsView, calculate_scoring_from_groups, frame_groups
     from src.modules.scoring.scoring_kpi_exclusions import exclusion_windows

@@ -3,11 +3,11 @@
 Each ready Data, Voice and Speech CDR is read once (in the background, when the server is idle) and its tests are
 grouped by day, campaign, operator, vendor, environment selectors, Region, Cluster and City. For every group and every
 KPI of the workspace methodologies the history keeps what the KPI needs to be calculated again over any set of
-groups: the sums and counts of its ratio terms and averages, and a mergeable sketch of the values of its medians and
-90th percentiles (approximate, within 0.25 %). A scoring calculation over the indexed CDRs then adds the groups of its
-period, areas and split instead of reading the CDR rows, and scores the KPI values with the thresholds of its
-methodology, so any methodology, period (days, weeks, months, quarters, campaigns, years) and area can be scored
-from the same history.
+groups: the sums and counts of its ratio terms and averages, and every value of its medians and 90th percentiles with
+how many tests gave it, so they are exactly those of the tests (ticket #301). A scoring calculation over the indexed
+CDRs then adds the groups of its period, areas and split instead of reading the CDR rows, and scores the KPI values
+with the thresholds of its methodology, so any methodology, period (days, weeks, months, quarters, campaigns, years)
+and area can be scored from the same history.
 """
 from __future__ import annotations
 
@@ -61,10 +61,9 @@ LEVEL_DIMENSIONS = {'Operator': 'operator', 'Vendor': 'vendor', 'Region': 'regio
 FILTER_DIMENSIONS = {'Region': 'region', 'Cluster': 'cluster', 'City': 'city', 'Operator': 'operator',
                      'Operator_Vendor': 'operator_vendor', 'Vendor_Operator': 'operator_vendor', 'Vendor': 'vendor',
                      'Campaign': 'campaign'}
-# The relative accuracy of the sketches of medians and percentiles.
-SKETCH_ACCURACY = 0.0025
-_GAMMA = (1 + SKETCH_ACCURACY) / (1 - SKETCH_ACCURACY)
-_LOG_GAMMA = math.log(_GAMMA)
+# How the values of medians and percentiles are kept: the values themselves (they were ranges of 0.25 % before ticket
+# #301). Part of the signature of each KPI, so a history that kept them otherwise is indexed again.
+VALUES_KEPT = 'exact'
 _PACKET_FORMULA = '100 * SUM(totalpacketlost) / SUM(Packets_Sent)'
 _PACKET_FIELDS = ('Packets_Lost', 'Packets_Discarded', 'Packets_Corrupted', 'Packets_Not_Sent')
 
@@ -141,7 +140,7 @@ def ensure_history_tables(repository: Any) -> None:
 def metric_signature(metric: dict[str, Any]) -> str:
     """The identity of what a KPI measures: its source and calculation (not its thresholds or points)."""
     payload = json.dumps({'kind': metric['source_kind'], 'calculation': metric['calculation'], 'v': HISTORY_VERSION,
-                          'sketch': SKETCH_ACCURACY}, sort_keys=True, ensure_ascii=False)
+                          'sketch': VALUES_KEPT}, sort_keys=True, ensure_ascii=False)
     return hashlib.sha1(payload.encode('utf-8')).hexdigest()[:16]
 
 
@@ -162,55 +161,23 @@ def workspace_metrics(repository: Any) -> dict[str, dict[str, Any]]:
     return metrics
 
 
-def _sketch_key(value: float) -> int:
-    return math.ceil(math.log(value) / _LOG_GAMMA)
+def _exact_quantile(kept: dict[Any, int] | tuple[Any, Any], quantile: float) -> float | None:
+    """The value at ``quantile`` of the values and how many tests gave each (by value, or as two columns in the order of
+    the values), as pandas interpolates it (position quantile * (n - 1)): the same as over the tests."""
+    import numpy as np
 
-
-def _sketch_value(key: int) -> float:
-    return 2 * _GAMMA ** key / (_GAMMA + 1)
-
-
-def _sketch_keys(values: pd.Series) -> pd.Series:
-    """The bucket of each value: positive ones by their logarithm, 'z' for zero and negative ones mirrored."""
-    keys = pd.Series('z', index=values.index, dtype=object)
-    positive = values > 0
-    negative = values < 0
-    if positive.any():
-        keys[positive] = 'p' + (pd.Series(values[positive]).map(_sketch_key)).astype(str)
-    if negative.any():
-        keys[negative] = 'n' + (pd.Series(-values[negative]).map(_sketch_key)).astype(str)
-    return keys
-
-
-def _sketch_quantile(sketch: dict[str, int], quantile: float) -> float | None:
-    """The value at ``quantile`` of a sketch, as pandas interpolates it (position quantile * (n - 1))."""
-    count = sum(sketch.values())
-    if not count:
+    if isinstance(kept, dict):
+        ordered = sorted((float(value), amount) for value, amount in kept.items())
+        kept = (np.array([value for value, _amount in ordered]),
+                np.array([amount for _value, amount in ordered], dtype=np.int64))
+    values, amounts = kept
+    if not len(values):
         return None
-
-    def order(key: str) -> tuple[int, float]:
-        if key == 'z':
-            return 1, 0.0
-        if key.startswith('n'):
-            return 0, -int(key[1:])
-        return 2, int(key[1:])
-
-    def value(key: str) -> float:
-        if key == 'z':
-            return 0.0
-        return -_sketch_value(int(key[1:])) if key.startswith('n') else _sketch_value(int(key[1:]))
-
-    position = quantile * (count - 1)
-    lower, upper = math.floor(position), math.ceil(position)
-    ordered = sorted(sketch.items(), key=lambda item: order(item[0]))
-    found: dict[int, float] = {}
-    seen = 0
-    for key, amount in ordered:
-        for rank in (lower, upper):
-            if rank not in found and seen <= rank < seen + amount:
-                found[rank] = value(key)
-        seen += amount
-    return found[lower] + (found[upper] - found[lower]) * (position - lower)
+    ends = np.cumsum(amounts)
+    position = quantile * (int(ends[-1]) - 1)
+    lower = math.floor(position)
+    first, last = (float(values[np.searchsorted(ends, rank, side='right')]) for rank in (lower, math.ceil(position)))
+    return first + (last - first) * (position - lower)
 
 
 @lru_cache(maxsize=4096)
@@ -220,7 +187,7 @@ def _term_kind(operation: str, expression: str) -> str:
     if operation == 'COUNT':
         return 'count'
     if operation in {'MEDIAN', 'PCT90'}:
-        return 'sketch'
+        return 'values'
     return 'numeric'
 
 
@@ -238,7 +205,7 @@ def _parse_formula(formula: str) -> tuple[str, Any]:
 
 
 def _term_frame(frame: pd.DataFrame, operation: str, expression: str, prefix: str) -> pd.DataFrame:
-    """The per-row parts of a term, summed per group later: the sum and count, or the sketch bucket of each value."""
+    """The per-row parts of a term, summed per group later: the sum and count, or each value itself."""
     expression = expression.strip()
     kind = _term_kind(operation, expression)
     if kind == 'condition':
@@ -248,8 +215,8 @@ def _term_frame(frame: pd.DataFrame, operation: str, expression: str, prefix: st
         present = frame[expression].notna().astype(float)
         return pd.DataFrame({f'{prefix}s': present, f'{prefix}c': present})
     values = _numeric(frame, expression)
-    if kind == 'sketch':
-        return pd.DataFrame({f'{prefix}k': _sketch_keys(values).where(values.notna(), None),
+    if kind == 'values':
+        return pd.DataFrame({f'{prefix}k': values.astype(float),
                              f'{prefix}c': values.notna().astype(float)})
     return pd.DataFrame({f'{prefix}s': values, f'{prefix}c': values.notna().astype(float)})
 
@@ -282,7 +249,7 @@ def _clean_key(key: Any) -> tuple:
 
 
 def _group_components(parts: pd.DataFrame, group_keys: pd.DataFrame) -> dict[tuple, dict[str, Any]]:
-    """The components of a KPI for each group: sums and counts, and the sketches of the bucketed values."""
+    """The components of a KPI for each group: sums and counts, and how many tests gave each value."""
     if parts.empty:
         return {}
     keys = group_keys.loc[parts.index]
@@ -304,17 +271,17 @@ def _group_components(parts: pd.DataFrame, group_keys: pd.DataFrame) -> dict[tup
         counts = buckets.groupby([*key_columns, column], dropna=False, sort=False).size()
         for index, amount in counts.items():
             key, bucket = _clean_key(tuple(index[:-1])), index[-1]
-            result.setdefault(key, {}).setdefault(column, {})[str(bucket)] = int(amount)
+            result.setdefault(key, {}).setdefault(column, {})[repr(float(bucket))] = int(amount)
     return result
 
 
 def merge_components(target: dict[str, Any], source: dict[str, Any]) -> dict[str, Any]:
-    """Add the components of a group to those of others: sums (None while none had a value), counts and sketches."""
+    """Add the components of a group to those of others: sums (None while none had a value), counts and values."""
     for name, value in source.items():
         if isinstance(value, dict):
-            sketch = target.setdefault(name, {})
+            kept = target.setdefault(name, {})
             for bucket, amount in value.items():
-                sketch[bucket] = sketch.get(bucket, 0) + amount
+                kept[bucket] = kept.get(bucket, 0) + amount
         elif value is not None:
             current = target.get(name)
             target[name] = value if current is None else current + value
@@ -332,9 +299,8 @@ def _term_value(components: dict[str, Any], operation: str, expression: str, pre
         return float(total), int(total)
     if not count:
         return None, 0
-    if kind == 'sketch':
-        sketch = components.get(f'{prefix}k') or {}
-        return _sketch_quantile(sketch, 0.5 if operation == 'MEDIAN' else 0.9), count
+    if kind == 'values':
+        return _exact_quantile(components.get(f'{prefix}k') or {}, 0.5 if operation == 'MEDIAN' else 0.9), count
     total = components.get(f'{prefix}s')
     if total is None:
         return None, 0
@@ -724,7 +690,8 @@ def _matcher(values: Iterable[str]) -> Any:
 
 class _SourceRecords:
     """The groups of a history source as columns, read once and kept (see _source_records): the dimensions and rows of
-    each group, and per KPI signature its sums and counts (NaN where a group has none) and the buckets of its sketches."""
+    each group, and per KPI signature its sums and counts (NaN where a group has none) and the values of its medians and
+    percentiles."""
 
     def __init__(self, records: list[Any]) -> None:
         self._load([{dimension: record[dimension] for dimension in DIMENSIONS} for record in records],
@@ -750,16 +717,16 @@ class _SourceRecords:
             for signature, components in metrics.items():
                 entry = self.signatures.get(signature)
                 if entry is None:
-                    entry = self.signatures[signature] = {'scalars': {}, 'sketches': {}}
+                    entry = self.signatures[signature] = {'scalars': {}, 'values': {}}
                     self._held[signature] = np.zeros(size, dtype=bool)
                 self._held[signature][index] = True
                 for name, value in components.items():
                     if isinstance(value, dict):
-                        sketch = entry['sketches'].setdefault(name, ([], [], []))
+                        kept = entry['values'].setdefault(name, ([], [], []))
                         for bucket, amount in value.items():
-                            sketch[0].append(index)
-                            sketch[1].append(bucket)
-                            sketch[2].append(amount)
+                            kept[0].append(index)
+                            kept[1].append(bucket)
+                            kept[2].append(amount)
                     else:
                         column = entry['scalars'].get(name)
                         if column is None:
@@ -770,9 +737,9 @@ class _SourceRecords:
                             if not isinstance(value, int) or isinstance(value, bool):
                                 column[2] = False
         for entry in self.signatures.values():
-            for name, (indexes, buckets, amounts) in list(entry['sketches'].items()):
-                entry['sketches'][name] = (np.array(indexes, dtype=np.int64), np.array(buckets, dtype=object),
-                                           np.array(amounts, dtype=np.int64))
+            for name, (indexes, buckets, amounts) in list(entry['values'].items()):
+                entry['values'][name] = (np.array(indexes, dtype=np.int64), np.array([float(bucket) for bucket in buckets]),
+                                         np.array(amounts, dtype=np.int64))
         self.size = size
 
     def has(self, index: int, signature: str) -> bool:
@@ -789,10 +756,10 @@ class _SourceRecords:
             if present[index]:
                 value = values[index]
                 found[name] = None if value != value else (int(value) if integer else float(value))
-        for name, (indexes, buckets, amounts) in entry['sketches'].items():
+        for name, (indexes, buckets, amounts) in entry['values'].items():
             chosen = indexes == index
             if chosen.any():
-                found[name] = {str(bucket): int(amount) for bucket, amount in zip(buckets[chosen], amounts[chosen])}
+                found[name] = {float(bucket): int(amount) for bucket, amount in zip(buckets[chosen], amounts[chosen])}
         return found
 
 
@@ -868,7 +835,8 @@ def warm_records(repository: Any, budget_seconds: float = 10.0) -> int:
 
 def _merged(entries: list[tuple[Any, int, int, frozenset]], slots: int) -> list[dict[str, dict[str, Any]]]:
     """The components of each group (slot) adding up the records of ``entries`` ((records, index, slot, signatures left
-    out), in their order): as merge_components adds them record after record, sums in the same order."""
+    out), in their order): as merge_components adds them record after record, sums in the same order (the
+    values of medians and percentiles as two columns, not by value)."""
     import numpy as np
 
     merged: list[dict[str, dict[str, Any]]] = [{} for _ in range(slots)]
@@ -885,7 +853,7 @@ def _merged(entries: list[tuple[Any, int, int, frozenset]], slots: int) -> list[
     signatures = list(dict.fromkeys(signature for records, *_rest in runs for signature in records.signatures))
     for signature in signatures:
         totals: dict[str, Any] = {}
-        sketch_parts: dict[str, list[Any]] = {}
+        value_parts: dict[str, list[Any]] = {}
         held_any = np.zeros(slots, dtype=bool)
         for records, indexes, run_slots, dropped in runs:
             entry = records.signatures.get(signature)
@@ -912,15 +880,15 @@ def _merged(entries: list[tuple[Any, int, int, frozenset]], slots: int) -> list[
                 np.add.at(total[1], slots_array[valued], 1)
                 if not integer:
                     total[3][slots_array[valued]] = False
-            if entry['sketches']:
+            if entry['values']:
                 # (A record can add up in several groups, such as the groups of Regions that hold its Region.)
                 pairs = pd.DataFrame({'record': indexes_array, 'slot': slots_array})
-                for name, (sketch_indexes, buckets, amounts) in entry['sketches'].items():
-                    joined = pd.DataFrame({'record': sketch_indexes, 'bucket': buckets, 'amount': amounts}).merge(
+                for name, (value_indexes, buckets, amounts) in entry['values'].items():
+                    joined = pd.DataFrame({'record': value_indexes, 'bucket': buckets, 'amount': amounts}).merge(
                         pairs, on='record', how='inner', sort=False)
                     if not joined.empty:
-                        sketch_parts.setdefault(name, []).append((joined['slot'].to_numpy(), joined['bucket'].to_numpy(),
-                                                                  joined['amount'].to_numpy()))
+                        value_parts.setdefault(name, []).append((joined['slot'].to_numpy(), joined['bucket'].to_numpy(),
+                                                                 joined['amount'].to_numpy()))
         for slot in np.flatnonzero(held_any):
             merged[int(slot)][signature] = {}
         for name, (sums, counts, present, integer) in totals.items():
@@ -930,12 +898,14 @@ def _merged(entries: list[tuple[Any, int, int, frozenset]], slots: int) -> list[
                     components[name] = int(sums[slot]) if integer[slot] else float(sums[slot])
                 else:
                     components.setdefault(name, None)
-        for name, parts in sketch_parts.items():
-            frame = pd.DataFrame({'slot': np.concatenate([part[0] for part in parts]),
-                                  'bucket': np.concatenate([part[1] for part in parts]),
-                                  'amount': np.concatenate([part[2] for part in parts])})
-            for (slot, bucket), amount in frame.groupby(['slot', 'bucket'], sort=False)['amount'].sum().items():
-                merged[int(slot)].setdefault(signature, {}).setdefault(name, {})[str(bucket)] = int(amount)
+        for name, parts in value_parts.items():
+            # The values of each group in their order, with how many tests gave each (see _exact_quantile).
+            value_slots, values, amounts = (np.concatenate([part[column] for part in parts]) for column in range(3))
+            order = np.lexsort((values, value_slots))
+            value_slots, values, amounts = value_slots[order], values[order], amounts[order]
+            starts = np.flatnonzero(np.r_[True, value_slots[1:] != value_slots[:-1]])
+            for start, end in zip(starts, [*starts[1:], len(value_slots)]):
+                merged[int(value_slots[start])].setdefault(signature, {})[name] = (values[start:end], amounts[start:end])
     return merged
 
 
@@ -1342,8 +1312,8 @@ def calculate_scoring_from_frames(
 ) -> dict[str, Any]:
     """The scoring of rows already read, as the Scoring History calculates it (calculate_scoring_from_history): the rows
     of each CDR type grouped by their dimensions and the levels of the scoring (frame_groups), the components of every
-    KPI of each group and the same merge. Medians and 90th percentiles are those of the sketches (within SKETCH_ACCURACY),
-    as in every scoring from the history. ``spread_level``: the groups whose value of that level is SPREAD_VALUE are
+    KPI of each group and the same merge. Medians and 90th percentiles are those of the tests, as in every scoring from
+    the history. ``spread_level``: the groups whose value of that level is SPREAD_VALUE are
     given to every other value of it of their CDR type (calculated once, see scoring._spread_rows)."""
     from src.modules.scoring.scoring import SPREAD_VALUE
     config = validate_scoring_configuration(configuration)

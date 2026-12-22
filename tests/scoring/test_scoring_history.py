@@ -15,8 +15,6 @@ from tests.support.scoring_fixtures import load_initial_scoring_configuration
 OPERATORS = ('EE', 'Vodafone UK', 'Three UK')
 PLACES = (('London', 'South', 'C1'), ('Leeds', 'North', 'C2'), ('Glasgow', 'North', 'C3'))
 DAYS = ('2026-07-06 10:00:00', '2026-07-07 11:00:00', '2026-07-15 09:30:00')
-# Medians and 90th percentiles come from sketches, within a quarter of a percent.
-APPROXIMATE = {'K20', 'K25', 'K32'}
 
 
 def _base(generator, operator, place, day):
@@ -107,28 +105,28 @@ def _assert_same(rows_result, history_result):
         right = {key(row): row for row in history_result[part]}
         assert set(left) == set(right), part
         for row_key, row in left.items():
-            approximate = row.get('kpi_code') in APPROXIMATE or part == 'totals'
             for field in fields:
                 expected, actual = row.get(field), right[row_key].get(field)
                 if expected is None or actual is None:
                     assert expected is None and actual is None, (part, field, row_key)
-                elif field == 'value' and approximate:
-                    assert actual == pytest.approx(expected, rel=0.01), (part, field, row_key)
-                elif field == 'weighted_points' and approximate:
-                    assert actual == pytest.approx(expected, abs=1.5), (part, field, row_key)
                 else:
                     assert actual == pytest.approx(expected, rel=1e-9, abs=1e-9), (part, field, row_key)
     assert sorted(rows_result['warnings']) == sorted(history_result['warnings'])
 
 
-def test_sketches_give_medians_and_percentiles_within_a_quarter_of_a_percent():
+def test_the_history_gives_the_medians_and_percentiles_of_the_tests_exactly():
     generator = random.Random(5)
-    values = pd.Series([generator.uniform(0.5, 900) for _ in range(500)] + [0.0, 0.0])
-    sketch = {}
-    for key in scoring_history._sketch_keys(values):
-        sketch[key] = sketch.get(key, 0) + 1
-    for quantile in (0.5, 0.9):
-        assert scoring_history._sketch_quantile(sketch, quantile) == pytest.approx(values.quantile(quantile), rel=0.0025)
+    for size in (1, 2, 3, 10, 11, 502):
+        # (Repeated values, zero and negative ones too, spread over several groups of the history.)
+        values = pd.Series([generator.choice([0.0, -3.25, 7.1, generator.uniform(0.5, 900)]) for _ in range(size)])
+        groups = pd.DataFrame({'day': [str(index % 4) for index in range(size)]})
+        for operation, quantile in (('MEDIAN', 0.5), ('PCT90', 0.9)):
+            parts = scoring_history._term_frame(pd.DataFrame({'Mean_Data_Rate': values}), operation, 'Mean_Data_Rate', 't')
+            merged = {}
+            for components in scoring_history._group_components(parts, groups).values():
+                scoring_history.merge_components(merged, json.loads(json.dumps(components)))
+            value, count = scoring_history._term_value(merged, operation, 'Mean_Data_Rate', 't')
+            assert count == size and value == pytest.approx(values.quantile(quantile), rel=1e-13, abs=1e-13)
 
 
 @pytest.mark.parametrize('levels, context_filters, time_split', [

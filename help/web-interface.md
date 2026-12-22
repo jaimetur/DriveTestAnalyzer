@@ -194,9 +194,8 @@ Each figure has its own colour and icon:
 - **Tasks:** the background tasks running (green; its arrow turns while work runs) and queued (blue hourglass).
 - **Users, CPU, RAM and Disk** (every user): how many users have a page open (a request in the last 2 minutes), the share of the CPU and memory of the whole server in use (the tool and everything else it runs: the panel splits the share of the tool) and the share of the data disk in use, each with a small gauge. They refresh every 15 seconds, every 5 with the panel open, and not while the tab is hidden.
 - **Response times** (admins and super-admins): how long the server took to answer the users in the last 15 minutes, as in the cards of the panel.
-  - **Time:** the p95 of the **Interactions**, the time within which 95 of every 100 were answered; over 99 seconds it shows in minutes (*2.5m*). The stopwatch and the time have the colour of its level: green within the goal, yellow above it, orange from Warning and red from Critical.
-  - **Bars:** from top to bottom, **Interactions**, **Calculations** and **Heavy work**, each longer and in the colour of its level, the worst of its p95 and p99. A type without requests has an empty bar.
-  - **Pointer over it:** the p95, the p99 and the level of each type.
+  - **Time:** the p95 of the **Interactions**, the time within which 95 of every 100 were answered; over 99 seconds it shows in minutes (*2.5m*). The stopwatch, the time and the bar under it have the colour of its level, and the bar is longer the worse it is: green within the goal, yellow above it, orange from Warning and red from Critical.
+  - **Pointer over it:** the p95, the p99 and the level of **Interactions**, **Calculations** and **Heavy work**.
   - **Click:** opens **Last 24 Hours** at once; the rest of the bar opens the panel.
 
 Select the bar to open its panel (a sheet from the bottom on phones, which keeps the page under it still and closes when dragged down by its top); **×**, Escape or a click outside close it. On wide windows it shows, from top to bottom, the tasks across its whole width, the line of the server with its users, the figures of the server in three columns (the containers with the last hour under them; CPU, memory and disk; the cache) and the response times, as tall as the window allows.

@@ -197,8 +197,8 @@ def test_administrators_see_the_response_times_in_the_bar(client, monkeypatch):
     login(client)
     page = client.get('/workspace').text
     bar = page[page.index('class="status-bar has-times"'):page.index('class="status-bar-item status-bar-tasks"')]
-    assert 'data-status-times' in bar and [bar.index(f'data-status-time-level="{kind}"') for kind in alarms.GROUPS] == sorted(
-        bar.index(f'data-status-time-level="{kind}"') for kind in alarms.GROUPS)
+    # One gauge, that of the Interactions, as those of the other figures.
+    assert bar.count('data-status-time-level') == 1 and bar.count('class="status-bar-gauge"') == bar.count('data-status-gauge') + 1
     # The same figures and levels as the cards of the panel: the worst of the p95 and the p99.
     request_metrics.reset()
     monkeypatch.setattr(shared_cache, 'available', lambda: False)

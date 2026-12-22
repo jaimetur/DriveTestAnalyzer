@@ -31,7 +31,7 @@ from src.modules.scoring.scoring_config import (
 
 # Semantic engine version only. Configuration identity is added to job versions
 # after the workspace snapshot has been supplied explicitly.
-METHOD_VERSION = 'campaign-gap-global-kpi-v7'
+METHOD_VERSION = 'campaign-gap-global-kpi-v8'
 AGGREGATION_CONTRACT_VERSION = 2
 # Time splits of the Campaign level: each test falls in the period of its start time.
 TIME_SPLITS = ('Daily', 'Weekly', 'Monthly', 'Quarterly', 'Yearly')
