@@ -31,7 +31,7 @@ from src.modules.scoring.scoring_config import (
 
 # Semantic engine version only. Configuration identity is added to job versions
 # after the workspace snapshot has been supplied explicitly.
-METHOD_VERSION = 'campaign-gap-global-kpi-v8'
+METHOD_VERSION = 'campaign-gap-global-kpi-v9'
 AGGREGATION_CONTRACT_VERSION = 2
 # Time splits of the Campaign level: each test falls in the period of its start time.
 TIME_SPLITS = ('Daily', 'Weekly', 'Monthly', 'Quarterly', 'Yearly')
@@ -918,8 +918,6 @@ def _points_loss_entries(kind: str, frame: pd.DataFrame, valid: pd.Series, group
                 if field == points_loss.STRETCH:
                     # Tests off the routes have no stretch.
                     field_shares.pop(points_loss.NOT_SPECIFIED, None)
-                if field in points_loss.SERVING_FIELDS:
-                    field_shares = points_loss._capped_shares(field_shares, field)
                 if field_shares:
                     shares[field] = field_shares
             for pair_field, firsts, seconds, positions, totals, bounds in by_pair:

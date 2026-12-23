@@ -664,6 +664,7 @@ The points lost of each test are also shared among the cells that served its sta
 **Sites to review:**
 
 - **Columns:** network, Vendor, city or route, points lost, failed tests (calls and tests that missed the Reliable KPIs) and points lost in earlier campaigns.
+- **Points and failed tests:** the sum of every KPI and test of the site, whatever its position in each KPI.
 - **Priority:** **High** with 1 point or more lost and losses on the site in an earlier campaign; **Medium** with one of the two; **Low** with neither.
 - An operator none of whose serving cells is in the inventories has no sites; a note gives its points lost that cannot be assigned.
 - **Site Area Map:** for users of Non-Qualified Calls, each site is a link to the [map of the site](non-qualified-calls.md#map-of-a-site) in a floating panel, with its NQ calls and those of the sites around it and the table of their `JOIN_ID`s. It navigates as the [map of a call](non-qualified-calls.md#map-of-the-call) (see [Tips & shortcuts](#tips-shortcuts)).

@@ -1567,8 +1567,7 @@ def _serving_views(maps: list[dict[str, Any]], result: dict[str, Any] | None) ->
                     continue
                 route = area.get('route_name') or area['name'].split('\x1e')[0]
                 routes.setdefault(route, []).append({
-                    'label': _bearing_label(area['latitude'], area['longitude'], places), 'points': area['points'],
-                    'latitude': area['latitude'], 'longitude': area['longitude'], 'vendor': area.get('vendor'),
+                    'points': area['points'], 'latitude': area['latitude'], 'longitude': area['longitude'], 'vendor': area.get('vendor'),
                     'region': area.get('region')})
             ordered = sorted(routes.items(), key=lambda pair: -sum(row['points'] for row in pair[1]))[:MAX_STRETCH_ROUTES]
             if ordered:
@@ -1576,7 +1575,8 @@ def _serving_views(maps: list[dict[str, Any]], result: dict[str, Any] | None) ->
                 stretch_routes = [{
                     'route': route, 'points': sum(row['points'] for row in stretches),
                     'path': (places.get(route) or {}).get('points') or [],
-                    'stretches': sorted(stretches, key=lambda row: -row['points'])[:MAX_ROUTE_STRETCHES],
+                    'stretches': [{'label': _bearing_label(row['latitude'], row['longitude'], places), **row}
+                                  for row in sorted(stretches, key=lambda row: -row['points'])[:MAX_ROUTE_STRETCHES]],
                     # [latitude, longitude, points, performance owner (Region)] of every stretch.
                     'all_stretches': [[row['latitude'], row['longitude'], round(row['points'], 3), row.get('region') or '']
                                       for row in stretches],

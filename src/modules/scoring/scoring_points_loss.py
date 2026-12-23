@@ -72,8 +72,7 @@ SERVING_SOURCES = {'vendor': ('Vendor',), 'network': ('Serving_Network',), 'host
 SITE_SEPARATOR = '\x1e'
 # A stretch of a route is the route and a cell of this grid (about 22 km by 20 km in the UK).
 STRETCH_LATITUDE_STEP, STRETCH_LONGITUDE_STEP = .18, .3
-# Every KPI keeps the shares of at most this many sites and stretches; the rest of its losses are Other.
-MAX_SITE_SHARES, MAX_STRETCH_SHARES = 80, 160
+# In the maps drawn before ticket #303, the losses of a KPI out of its 80 worst sites and 160 worst stretches.
 OTHER = 'Other'
 # The fields of a share entry that are not the fields of its scoring series.
 ENTRY_FIELDS = frozenset({'environment', 'kpi_code', 'areas', 'weight', 'tests'})
@@ -522,8 +521,6 @@ def _category_shares(frame: pd.DataFrame, weights: pd.Series, total: float) -> d
         if field == STRETCH:
             # Tests off the routes have no stretch.
             field_shares.pop(NOT_SPECIFIED, None)
-        if field in SERVING_FIELDS:
-            field_shares = _capped_shares(field_shares, field)
         if field_shares:
             shares[field] = field_shares
     lost = values > 0
@@ -558,20 +555,6 @@ def serving_counts(frame: pd.DataFrame, *, areas: bool = True) -> dict[str, dict
     return counts
 
 
-def _capped_shares(shares: dict[str, float], field: str) -> dict[str, float]:
-    """The sites and stretches that lose most of a KPI; the rest of its losses is Other (vendors and kinds of site
-    are few, so they are all kept)."""
-    limit = {SITE: MAX_SITE_SHARES, STRETCH: MAX_STRETCH_SHARES}.get(field)
-    if limit is None or len(shares) <= limit:
-        return shares
-    ordered = sorted(shares.items(), key=lambda item: -item[1])
-    kept = dict(ordered[:limit])
-    rest = sum(share for _name, share in ordered[limit:])
-    if rest > 0:
-        kept[OTHER] = round(kept.get(OTHER, 0.0) + rest, 6)
-    return kept
-
-
 def area_shares(frame: pd.DataFrame, weights: pd.Series) -> dict[str, dict[str, float]]:
     """Share of the KPI's weight in each area, for every area field of the rows."""
     total = float(weights.sum())
@@ -588,7 +571,7 @@ def area_shares(frame: pd.DataFrame, weights: pd.Series) -> dict[str, dict[str, 
         field_shares = {str(area): round(float(value) / total, 6) for area, value in by_area.items() if value > 0
                         and not (field == STRETCH and area == NOT_SPECIFIED)}
         if field_shares:
-            shares[field] = _capped_shares(field_shares, field) if field in SERVING_FIELDS else field_shares
+            shares[field] = field_shares
     city, area = AREA_COLUMN.format('City'), AREA_COLUMN.format(AREA)
     if city in frame and area in frame:
         # Where each City (or route) loses: the share of each City in each map area.

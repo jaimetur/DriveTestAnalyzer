@@ -23,8 +23,9 @@ from src.modules.scoring.scoring_vendors import normalize_scoring_vendor_result
 # The version of the results kept as served: another one builds them again (2: Saved Filters renamed Saved Scorings;
 # 3: the Campaign Comparison of All Environments with the points of each environment, ticket #236; 4: the group of each
 # Campaign Comparison, which GAP Analysis against another campaign needs, ticket #278; 5: each area with its own split and
-# each operator with its own maximum points, ticket #299; 6: the Points Lost Map of Most Reliable once, ticket #302).
-SCORING_RESULTS_VERSION = 6
+# each operator with its own maximum points, ticket #299; 6: the Points Lost Map of Most Reliable once, ticket #302;
+# 7: every site and stretch, ticket #303).
+SCORING_RESULTS_VERSION = 7
 
 # Gives a piece of a result kept by its key, else works it out (a function without arguments) and keeps it.
 Keep = Callable[[str, Callable[[], bytes]], bytes]
@@ -97,7 +98,7 @@ def saved_scoring_payload(saved_scoring: dict[str, Any], operator_groups: list[d
         pairs = [f"{pair['nr_mode']} · {pair['operator']}" for pair in out_of_scope_pairs(operator_groups) if pair['nr_mode'] in modes]
         return {'out_of_scope': pairs} if pairs else {}
 
-    read_only = ('area_summary', 'geographical')
+    read_only = ('area_summary', 'geographical', 'points_loss')
     result = normalize_scoring_vendor_result(normalize_result_gaps(saved_scoring.get('result') or {}, shared=read_only),
                                              operator_groups, shared=read_only)
     # The whole result, then each NR Mode of NSA vs SA: (its Saved Scoring, its result, its NR Mode).

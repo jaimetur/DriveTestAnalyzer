@@ -177,9 +177,10 @@ def build_scoring_views(job: dict[str, Any] | None, result: dict[str, Any] | Non
     # (Work done while the application is idle waits here while a user is using it.)
     give_way()
     job = job if isinstance(job, dict) else {}
-    # (The calculations of the areas inside the result are only read, each copied when its own views are built.)
+    # (The calculations of the areas inside the result are only read, each copied when its own views are built; its Points
+    # Lost Map, with every site and stretch, is only read too.)
     result = normalize_scoring_vendor_result(result if isinstance(result, dict) else {}, operator_mapping_groups,
-                                             shared=('area_summary', 'geographical'))
+                                             shared=('area_summary', 'geographical', 'points_loss'))
     configuration_payload = result.get('configuration')
     if configuration_payload is None:
         configuration_payload = job.get('configuration')
