@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Iterable
 
-from src.modules.core import request_metrics
+from src.modules.core import request_metrics, user_actions
 
 RAISE_AFTER = 3
 CLEAR_AFTER = 3
@@ -523,6 +523,10 @@ def check(repository: Any, figures: dict[str, Any], *, moment: datetime | None =
                                'send': notify and (happened in ('reminder', 'recovery') or (happened == 'raised' and not notified)),
                                'emailed_at': state.get('emailed_at') or '', 'raised_at': state.get('raised_at') or ''})
         minute = when[:16]
+        kept = conn.execute('SELECT figures FROM server_samples WHERE sampled_at = ?', (minute,)).fetchone()
+        if kept and figures.get('actions') is not None:
+            # (Another check of the same minute, after a restart: the actions it counted are not counted again.)
+            figures = {**figures, 'actions': user_actions.add_up([json.loads(str(kept[0]) or '{}').get('actions'), figures['actions']])}
         conn.execute('INSERT INTO server_samples (sampled_at, figures) VALUES (?, ?) ON CONFLICT(sampled_at) DO UPDATE SET figures = excluded.figures',
                      (minute, json.dumps(sample_of(figures), separators=(',', ':'))))
         oldest = now_iso((moment or datetime.now(timezone.utc)) - timedelta(days=SAMPLES_DAYS))[:16]
@@ -546,6 +550,8 @@ def sample_of(figures: dict[str, Any]) -> dict[str, Any]:
         'jobs': figures.get('jobs') or {},
         'redis': {key: (figures.get('redis') or {}).get(key) for key in ('used_bytes', 'max_bytes', 'evicted_per_minute')},
         'users': figures.get('users'),
+        # (What the users did, by the hour it ended: each action in one sample only, see user_actions.)
+        **({'actions': figures['actions']} if figures.get('actions') is not None else {}),
     }
 
 

@@ -65,7 +65,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
-from starlette.datastructures import QueryParams
+from starlette.datastructures import Headers, QueryParams
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES as GZIP_DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
 from starlette.requests import ClientDisconnect
 
@@ -81,7 +81,7 @@ from src.modules.core.task_processes import (
 )
 from src.modules.cdr import cdr_store
 from src.modules.ppt_designer import design_slides, ppt_design_cache
-from src.modules.core import access_guard, cache_stats, control_store, demo_mode as demo_mode_module, idle_work, job_times, leadership, notifications, online_users, process_notices, request_metrics, shared_cache, workspace_cache, workspace_context, workspace_store
+from src.modules.core import access_guard, cache_stats, control_store, demo_mode as demo_mode_module, idle_work, job_times, leadership, notifications, online_users, process_notices, request_metrics, shared_cache, user_actions, workspace_cache, workspace_context, workspace_store
 from src.modules.core.auth import SessionUser, password_needs_rehash, verify_password
 from src.modules.mapping.workspace_countries import country_options
 from src.modules.mapping.operator_roles import (
@@ -4520,11 +4520,14 @@ async def measure_request_times(request: Request, call_next):
     known = SESSIONS.get(request.cookies.get(SESSION_COOKIE) or '')
     automatic = (request.headers.get('x-background-refresh') == '1'
                  or f'{request.method} {request.url.path}' in request_metrics.AUTOMATIC_ROUTES)
+    # (What the user did, which this request is part of, see user_actions.)
+    action, answer = user_actions.begin(request.headers.get(user_actions.HEADER) or ''), Headers()
     # (The background jobs it launches are of its user, see job_times.)
-    launcher, launcher_token = job_times.begin_request(known.username if known else '', automatic=automatic)
+    launcher, launcher_token = job_times.begin_request(known.username if known else '', automatic=automatic, action=action[0])
     try:
         response = await call_next(request)
         status_code = response.status_code
+        answer = response.headers
         # (Not the cookie of an expired session being cleared, which is sent empty.)
         signs_in = any(value.startswith(f'{SESSION_COOKIE}=') and not value.startswith(f'{SESSION_COOKIE}=""')
                        for value in response.headers.getlist('set-cookie'))
@@ -4535,7 +4538,16 @@ async def measure_request_times(request: Request, call_next):
         # (Whoever signs in or out is a user, and so are the tools and servers that identify themselves with a key.)
         visitor = known is None and not signs_in and not any(
             request.headers.get(name) for name in ('authorization', 'x-dashboard-transfer-secret', 'x-dta-signature'))
+        asked_by = known
         known = SESSIONS.get(request.cookies.get(SESSION_COOKIE) or '')
+        person = known or asked_by
+        embedded = request.headers.get('sec-fetch-dest') in ('iframe', 'image', 'script', 'style', 'font', 'video', 'audio')
+        user_actions.end(action, method=request.method, route=route or request.url.path, status=status_code, seconds=monotonic() - started,
+                         username=person.username if person else '', address=request_address(request) or '', signed_in=person is not None or signs_in,
+                         counted=not automatic and not request.scope.get('starting'), launched=launcher.launched,
+                         content_type=answer.get('content-type') or '', embedded=embedded,
+                         attachment=(answer.get('content-disposition') or '').startswith('attachment'),
+                         navigates=request.headers.get('sec-fetch-mode') == 'navigate')
         if not request.scope.get('starting'):
             request_metrics.record(request.method, route or ('(not found)' if status_code == 404 else '(other)'), status_code,
                                    monotonic() - started, path=request.url.path, username=known.username if known else '',
@@ -10806,6 +10818,7 @@ def server_alarms_check() -> list[dict[str, Any]]:
     if shared_cache.acquire('alarms', alarms.CHECK_SECONDS - 5) is None:
         return []
     figures = server_alarm_figures()
+    figures['actions'] = user_actions.collect((figures.get('policy') or alarms.policy(repository))['overrides'])
     events = alarms.check(repository, figures)
     for event in events:
         rule = event['rule']
@@ -11039,10 +11052,11 @@ def server_hours() -> list[dict[str, Any]]:
         of_hour[sample['minute'][:13]].append(sample)
         hour = hours.setdefault(sample['minute'][:13], {'hour': sample['minute'][:13].replace('T', ' ') + ':00', 'requests': 0,
                                                          'errors': 0, 'automatic': None, 'automatic_errors': 0, 'automatic_jobs': 0, 'visitors': None, 'cpu': None, 'memory': None,
-                                                         'disk': None, 'wait': None, 'users': None, 'samples': 0, 'typed': 0,
+                                                         'disk': None, 'wait': None, 'users': None, 'samples': 0, 'typed': 0, 'with_actions': 0,
                                                          'groups': {group: {'requests': None, 'p95': None, 'p99': None, 'max': None} for group in alarms.GROUPS}})
         requests = sample.get('requests') or {}
         hour['samples'] += 1
+        hour['with_actions'] += 'actions' in sample
         hour['requests'] += int(requests.get('count') or 0)
         hour['errors'] += int(requests.get('errors') or 0)
         # (The samples kept before they were told apart have none: their requests are of both.)
@@ -11080,19 +11094,39 @@ def server_hours() -> list[dict[str, Any]]:
                     groups={group: {**row, 'requests': None if row['requests'] is None else max(min(1, row['requests']), round(row['requests'] / alarms.WINDOW_MINUTES))}
                             for group, row in hour['groups'].items()})
                for _, hour in sorted(hours.items(), reverse=True)]
+    actions = user_actions.add_up(sample.get('actions') for sample in samples)
     for hour in by_hour:
         # Every request is of one type: the total is their sum as shown, each rounded apart (an hour with samples from
         # before the types were told apart keeps its own).
         if hour['typed'] == hour['samples']:
             hour['requests'] = sum(row['requests'] or 0 for row in hour['groups'].values())
-    most = {key: max((hour[key] or 0 for hour in by_hour), default=0) for key in ('requests', 'automatic', 'visitors', 'users')}
+        # What the users did, once per action (user_actions). The hours before it was counted, and the one it began in, show
+        # their requests, which cannot be told apart by action any more. (A sample may lack them: Redis did not answer.)
+        hour['by_action'] = hour['with_actions'] >= .9 * hour['samples']
+        found = actions.get(hour['hour'][:13].replace(' ', 'T')) or {}
+        hour['visits'] = found.get('visits', 0) if hour['by_action'] else None
+        for group, row in hour['groups'].items():
+            row['shown'] = row['requests']
+            if hour['by_action']:
+                its = found.get(group) or {'count': 0}
+                row.update(shown=its['count'], **user_actions.times(its))
+        hour['shown'] = sum(row['shown'] or 0 for row in hour['groups'].values()) if hour['by_action'] else hour['requests']
+    most = {key: max((hour[key] or 0 for hour in by_hour), default=0) for key in ('automatic', 'users')}
+
+    def share(value: int | None, others: Iterable[int | None]) -> int:
+        busiest = max((other or 0 for other in others), default=0)
+        return round(100 * (value or 0) / busiest) if busiest else 0
     for hour in by_hour:
-        # Each figure in the colour of its level; the requests and the users, as a bar against the busiest hour.
+        # Each figure in the colour of its level; the actions and the users, as a bar against the busiest hour.
         hour['levels'] = alarms.hour_levels(hour, policy)
         hour['shares'] = {key: round(100 * (hour[key] or 0) / most[key]) if most[key] else 0 for key in most}
+        # (The actions against those of the busiest hour, the requests of the hours of before against theirs.)
+        alike = [other for other in by_hour if other['by_action'] == hour['by_action']]
+        hour['shares'].update(shown=share(hour['shown'], (other['shown'] for other in alike)),
+                              visitors=share(hour['visits'], (other['visits'] for other in alike)) if hour['by_action']
+                              else share(hour['visitors'], (other['visitors'] for other in alike)))
         for group, row in hour['groups'].items():
-            busiest = max((other['groups'][group]['requests'] or 0 for other in by_hour), default=0)
-            row['share'] = round(100 * (row['requests'] or 0) / busiest) if busiest else 0
+            row['share'] = share(row['shown'], (other['groups'][group]['shown'] for other in alike))
         hour['day'] = datetime.fromisoformat(hour['hour']).strftime('%d %b').lstrip('0')
     return by_hour
 

@@ -51,18 +51,40 @@ window.sharedDeleteRefusal = (label) => `Only admins and super-admins, or the us
     repeating = true;
     try { return callback(); } finally { repeating = false; }
   };
+  // What the user does is counted by action, not by request (Last 24 Hours): each request says of which one it is, so that a
+  // click counts once with everything it asks for (X-User-Action: its id and the seconds since it began; 'open' before
+  // anything is clicked, the page itself). The first request after a click or a key begins one, unless those of the action
+  // before are still on their way and the click was a while ago: they go on with it.
+  // (Only what the user does: some pages fire a change of their own fields.)
+  const CLICK_MS = 1000;
+  let action = '', actionAt = 0, clickedAt = 0, running = 0;
+  for (const kind of ['pointerdown', 'keydown', 'change', 'drop']) window.addEventListener(kind, (event) => { if (event.isTrusted) clickedAt = Date.now(); }, {capture: true, passive: true});
+  const userAction = () => {
+    const now = Date.now();
+    if (clickedAt && (!running || now - clickedAt < CLICK_MS)) {
+      action = Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+      actionAt = now;
+      clickedAt = 0;
+    }
+    return action ? `${action}.${Math.max(0, Math.round((now - actionAt) / 1000))}` : 'open';
+  };
   const marked = (args) => {
-    if (!repeating && !refreshing && Date.now() - lastUse < UNATTENDED_MS) return args;
+    const automatic = repeating || refreshing || Date.now() - lastUse >= UNATTENDED_MS;
     const [resource, init] = args;
     const request = resource instanceof Request ? resource : null;
     // (Never to another server: a header of our own would make the browser ask it for permission first.)
-    if (new URL(request ? request.url : String(resource), window.location.href).origin !== window.location.origin) return args;
+    const url = new URL(request ? request.url : String(resource), window.location.href);
+    if (url.origin !== window.location.origin || !url.protocol.startsWith('http')) return args;
     const headers = new Headers(init?.headers || request?.headers);
-    headers.set('X-Background-Refresh', '1');
+    if (automatic) headers.set('X-Background-Refresh', '1');
+    else headers.set('X-User-Action', userAction());
     return [resource, {...init, headers}];
   };
   window.fetch = async (...args) => {
-    const response = await nativeFetch(...marked(args));
+    const request = marked(args);
+    running += 1;
+    let response;
+    try { response = await nativeFetch(...request); } finally { running -= 1; }
     if (response.ok || (response.status < 500 && response.status !== 413)) return response;
     if ((response.headers.get('content-type') || '').includes('application/json')) return response;
     const detail = describe(response.status);

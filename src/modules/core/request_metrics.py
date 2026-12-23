@@ -89,6 +89,11 @@ def _bucket(milliseconds: float) -> int:
     return len(BUCKETS_MS)
 
 
+def bucket_bound(milliseconds: float) -> str:
+    """The bucket of a time by its bound, as sparse keeps them."""
+    return str((*BUCKETS_MS, '')[_bucket(milliseconds)])
+
+
 def record(method: str, route: str, status: int, seconds: float, *, path: str = '', username: str = '',
            automatic: bool = False, launched: bool = False, visitor: bool = False) -> None:
     """Count one request of ``route`` (the path template of its handler) that took ``seconds``; a slow one is also kept
@@ -116,7 +121,7 @@ def record(method: str, route: str, status: int, seconds: float, *, path: str = 
             counts[errors + 1] += milliseconds
         for slowest_of in (_local_max, _pending_max):
             slowest_of[(minute, label)] = max(slowest_of.get((minute, label), 0.0), milliseconds)
-        _start_flusher()
+        start_flusher()
     if len(_local) > 20000:
         _forget_old()
 
@@ -129,7 +134,7 @@ def _forget_old() -> None:
             _local_max.pop(key, None)
 
 
-def _start_flusher() -> None:
+def start_flusher() -> None:
     global _flusher_pid
     if _flusher_pid == os.getpid():
         return
@@ -142,6 +147,8 @@ def _flush_loop() -> None:
     while _flusher_pid == pid:
         time.sleep(FLUSH_SECONDS)
         try:
+            from src.modules.core import user_actions
+            user_actions.flush()
             flush()
             _forget_old()
         except Exception:  # noqa: BLE001 - counts of requests: never in the way of the requests themselves

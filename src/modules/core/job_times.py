@@ -19,7 +19,7 @@ from contextvars import ContextVar
 from functools import partial
 from typing import Any, Callable, Iterator
 
-from src.modules.core import request_metrics
+from src.modules.core import request_metrics, user_actions
 
 HEAVY, CALCULATION = 'heavy', 'analytical'
 # What only keeps the server ready (copies, indexes, values read ahead): of the server, also when the request or the job of
@@ -118,11 +118,12 @@ _KINDS = {f'{module}/{name}': kind for module, name, kind in JOBS.values()}
 
 class Launcher:
     """Who launches the jobs of a context: a user, or the server (no username). ``launched``: a job was queued, so the
-    request that did it counts as an interaction."""
-    __slots__ = ('username', 'launched', 'within')
+    request that did it counts as an interaction. ``action``: what the user did, which its jobs are part of (user_actions)."""
+    __slots__ = ('username', 'launched', 'within', 'action')
 
-    def __init__(self, username: str = '', within: Launcher | None = None) -> None:
+    def __init__(self, username: str = '', within: Launcher | None = None, action: str = '') -> None:
         self.within = within
+        self.action = action
         self.username = '' if username == 'system' else str(username or '')
         self.launched = False
 
@@ -158,9 +159,9 @@ def count_elsewhere() -> None:
     _counting = False
 
 
-def begin_request(username: str, *, automatic: bool = False) -> tuple[Launcher, Any]:
+def begin_request(username: str, *, automatic: bool = False, action: str = '') -> tuple[Launcher, Any]:
     """What this request launches is of its user; of nobody when the page asked for it by itself."""
-    launcher = Launcher('' if automatic else username)
+    launcher = Launcher('' if automatic else username, action='' if automatic else action)
     return launcher, _launcher.set(launcher)
 
 
@@ -171,7 +172,8 @@ def end_request(token: Any) -> None:
 @contextmanager
 def launched_by(username: str) -> Iterator[None]:
     """What is launched inside is of ``username`` (of the server with 'system' or without one)."""
-    token = _launcher.set(Launcher(username, within=_launcher.get()))
+    current = _launcher.get()
+    token = _launcher.set(Launcher(username, within=current, action=current.action if current and current.username == username else ''))
     try:
         yield
     finally:
@@ -182,7 +184,7 @@ def launched_by(username: str) -> Iterator[None]:
 def on_the_side() -> Iterator[None]:
     """A job queued inside is of the same user, but is not what the request was made for: it keeps its type."""
     current = _launcher.get()
-    token = _launcher.set(Launcher(current.username if current else ''))
+    token = _launcher.set(Launcher(current.username if current else '', action=current.action if current else ''))
     try:
         yield
     finally:
@@ -197,6 +199,8 @@ def launching(callback: Callable[..., Any]) -> Launcher | None:
         while launcher is not None:
             launcher.launched = True
             launcher = launcher.within
+    if found is not None and job_of(callback)[2] != UPKEEP:
+        user_actions.job_queued(found.action)
     return found
 
 
@@ -226,13 +230,18 @@ def kind_of(route: str) -> str:
 
 def run(callback: Callable[..., Any], *args: Any, _launched: Launcher | None = None, _kind: str = HEAVY, **kwargs: Any) -> Any:
     """Run a job of ``_launched`` and count it, with the time it worked. One that runs inside another is part of it."""
+    action = _launched.action if _launched else ''
     if _clock.get() is not None:
-        return callback(*args, **kwargs)
+        try:
+            return callback(*args, **kwargs)
+        finally:
+            if job_of(callback, _kind)[2] != UPKEEP:
+                user_actions.job_ended(action)
     module, name, kind = job_of(callback, _kind)
     username = _launched.username if _launched else ''
-    launcher_token, clock = _launcher.set(Launcher(username)), _Clock()
+    launcher_token, clock = _launcher.set(Launcher(username, action=action)), _Clock()
     clock_token = _clock.set(clock)
-    status = 500
+    status, began = 500, time.monotonic()
     try:
         result = callback(*args, **kwargs)
         status = 200
@@ -243,6 +252,9 @@ def run(callback: Callable[..., Any], *args: Any, _launched: Launcher | None = N
         if _counting and kind != NOTHING:
             owner = '' if kind == UPKEEP else username
             request_metrics.record(request_metrics.JOB, f'{module}/{name}', status, clock.seconds(), username=owner, automatic=not owner)
+        if kind != UPKEEP:
+            user_actions.job_ended(action, f'{request_metrics.JOB} {module}/{name}' if kind != NOTHING else '',
+                                   waited=time.monotonic() - began - clock.seconds())
 
 
 def count(function: str, seconds: float, username: str = '') -> None:
@@ -257,7 +269,7 @@ def bind(callback: Callable[..., Any], username: str | None = None) -> Callable[
     """A job for a thread of its own: of who launches it now (or of ``username``), counted when it ends."""
     launched = launching(callback)
     if username is not None:
-        launched = Launcher(username)
+        launched = Launcher(username, action=launched.action if launched else '')
 
     def bound(*args: Any, **kwargs: Any) -> Any:
         return run(callback, *args, _launched=launched, **kwargs)
