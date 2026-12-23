@@ -1692,9 +1692,11 @@ button.nq-rate-box:hover { transform: translateY(-1px); box-shadow: 0 6px 14px r
 .nq-panel-count.is-queued strong { font-size: 1.35rem; }
 .nq-panel-count[hidden] { display: none; }
 @media (max-width: 640px) {
-  .non-qualified-calls .collapsible-summary:has(> .nq-panel-corner) { min-height: 3.9rem; }
-  .non-qualified-calls .collapsible-summary > .nq-panel-corner { position: absolute; top: .7rem; right: .75rem; z-index: 1; gap: .3rem; }
-  .non-qualified-calls .nq-panel-corner .collapse-chip { position: static; }
+  /* The badges in a line of their own below the title, which they would cover: only the Collapse button stays beside it. */
+  .non-qualified-calls .collapsible-summary:has(> .nq-panel-corner) { flex-wrap: wrap; }
+  .non-qualified-calls .collapsible-summary:has(> .nq-panel-corner) > div:first-child { flex: 1 1 100%; }
+  .non-qualified-calls .collapsible-summary > .nq-panel-corner { display: contents; }
+  .nq-panel-counts { flex: 1 0 100%; justify-content: flex-start; gap: .35rem .65rem; margin: .2rem -4.65rem .2rem 0; }
   .nq-panel-count { padding: .22rem .6rem; font-size: .72rem; }
   .nq-panel-count strong { font-size: .92rem; }
   .nq-panel-count.is-queued { padding: .28rem .7rem; font-size: .76rem; }
