@@ -1149,13 +1149,15 @@ def most_reliable_result(result: dict, baseline_operator: str = 'EE', configurat
         from src.modules.scoring.scoring_area_summary import most_reliable_area_summary
         from src.modules.scoring.scoring_methodologies import has_own_methodology, merge_results, split_result
         parts = []
+        # (Its Points Lost Map holds every campaign once: it is not split nor put together again.)
+        scored = {key: value for key, value in result.items() if key != 'points_loss'}
         for group in groups:
-            reliable = most_reliable_result(split_result(result, group), baseline_operator, group['configuration'])
+            reliable = most_reliable_result(split_result(scored, group), baseline_operator, group['configuration'])
             if reliable is not None:
                 parts.append(({**group, 'configuration': reliable['configuration']}, reliable))
         if not parts:
             return None
-        merged = merge_results(parts)
+        merged = {**merge_results(parts), 'points_loss': result.get('points_loss')}
         for key in ('area_summary', 'geographical'):
             if has_own_methodology(result.get(key)):
                 merged[key] = most_reliable_area_summary(

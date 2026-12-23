@@ -118,3 +118,35 @@ def test_every_figure_shown_is_the_exact_one(workspace, monkeypatch, selection, 
     for scoring_name in ('best_network', 'most_reliable'):
         for view in ('score tables', 'trends', 'Country Areas'):
             assert counts.get(f'{scoring_name} {view}'), (view, counts)
+
+
+def test_the_points_lost_map_of_most_reliable_loses_the_points_of_its_tables(workspace, monkeypatch):
+    """A scoring with several methodologies tells each point lost once, in every place and in its total (ticket #302)."""
+    from src.modules.scoring.scoring_views import build_scoring_views
+
+    repository, ids = workspace
+    saved, _reused = saved_scorings.save_saved_scoring(
+        repository, ids, ['Operator', 'Campaign'], 'NSA', scoring_profile_id=BY_CAMPAIGN, force=True)
+    stored = saved_scorings.calculate_saved_scoring(repository, saved['id'], lambda job: None)
+    assert stored['status'] == 'completed', stored['error']
+    result = stored['result']
+    assert len(result['methodology_groups']) == 3
+    places = [{'campaign': row['campaign'], 'operator': row['operator'], 'environment': row['environment'],
+               'kpi_code': row['kpi_code'], 'areas': {'City': {'Leeds': 0.75, 'London': 0.25}}, 'weight': 4, 'tests': True}
+              for row in result['scoring'] if row.get('score') is not None]
+    result = {**result, 'points_loss': {'version': 2, 'shares': places, 'areas': {}, 'serving_tests': []}}
+    reliable = scoring.most_reliable_result(result, 'EE')
+    for shown in (result, reliable):
+        lost: dict[tuple, float] = {}
+        for row in shown['scoring']:
+            if row.get('score') is not None:
+                key = (row['campaign'], row['operator'], row['environment'])
+                lost[key] = lost.get(key, 0) + row['max_points'] - row['weighted_points']
+        maps = [item for item in build_scoring_views({**stored, 'configuration': shown['configuration']}, shown, [])['insights']['points_loss_maps']
+                if item['field'] == 'City' and item['environment'] != 'Combined']
+        assert {item['context']['campaign'] for item in maps} == set(CAMPAIGNS)
+        for item in maps:
+            expected = lost[(item['context']['campaign'], item['operator'], item['environment'])]
+            assert item['total'] == pytest.approx(expected)
+            assert {area['name']: area['points'] for area in item['areas']} == pytest.approx(
+                {'Leeds': expected * 0.75, 'London': expected * 0.25})
