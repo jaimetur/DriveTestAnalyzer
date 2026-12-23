@@ -2415,7 +2415,7 @@
     const badges = node('span', undefined, 'nq-panel-counts');
     const badge = node('span', '…', 'nq-panel-count');
     badge.title = 'Non-Qualified Calls that match the current filters';
-    const queued = node('span', '…', 'nq-panel-count');
+    const queued = node('span', '…', 'nq-panel-count is-queued');
     queued.title = 'Of the filtered calls, those the queues of the NQ Prioritization list: prioritized and in a status marked In Queue (waiting or under analysis); the tracked calls left out';
     badges.append(badge, queued);
     chip.replaceWith(corner);

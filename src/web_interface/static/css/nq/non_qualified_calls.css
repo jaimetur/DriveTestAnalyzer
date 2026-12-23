@@ -1682,12 +1682,13 @@ button.nq-rate-box:hover { transform: translateY(-1px); box-shadow: 0 6px 14px r
 .nq-done-left { --done-color: #b9a8ae; }
 .nq-done-warning { margin: 0; padding: 0.5rem 0.75rem; border-radius: 10px; background: #fff4e0; color: #7a4a00; font-size: 0.84rem; font-weight: 650; }
 /* The calls that match the filters, in every panel: a badge below its Collapse button, and beside it,
-   with the same look, those in a queue (the tracked ones left out). */
+   with the same look in amber, those in a queue (the tracked ones left out). */
 .nq-panel-corner { display: flex; flex: 0 0 auto; flex-direction: column; align-items: flex-end; gap: .35rem; margin-left: auto; }
 .nq-panel-corner .collapse-chip { margin-left: 0; }
 .nq-panel-count { display: inline-flex; align-items: baseline; gap: .3rem; padding: .45rem 1.15rem; border-radius: 999px; background: linear-gradient(135deg, #e0507a, var(--nq-color)); color: #fff; font-size: .95rem; font-weight: 750; font-variant-numeric: tabular-nums; white-space: nowrap; box-shadow: 0 0 0 3px #fff, 0 0 0 5px var(--nq-color), 0 6px 16px rgba(125, 18, 56, .35); }
 .nq-panel-count strong { font-size: 1.35rem; font-weight: 900; line-height: 1; }
 .nq-panel-counts { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: .85rem; margin: 5px; }
+.nq-panel-count.is-queued { background: linear-gradient(135deg, #d97706, #b45309); box-shadow: 0 0 0 3px #fff, 0 0 0 5px #b45309, 0 6px 16px rgba(180, 83, 9, .35); }
 .nq-panel-count[hidden] { display: none; }
 @media (max-width: 640px) {
   /* The badges in a line of their own below the title, which they would cover: only the Collapse button stays beside it. */
