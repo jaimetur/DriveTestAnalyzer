@@ -2406,8 +2406,8 @@
       }
     });
   };
-  // Every panel shows, in badges below its Collapse button, how many calls match the filters and, standing out beside
-  // them, how many of those are in a queue of the NQ Prioritization (the tracked calls left out).
+  // Every panel shows, in badges below its Collapse button, how many calls match the filters and, beside them,
+  // how many of those are in a queue of the NQ Prioritization (the tracked calls left out).
   const panelCounts = [...root.querySelectorAll('details.panel > summary.collapsible-summary')].map((summary) => {
     const chip = summary.querySelector(':scope > .collapse-chip');
     if (!chip) return null;
@@ -2415,7 +2415,7 @@
     const badges = node('span', undefined, 'nq-panel-counts');
     const badge = node('span', '…', 'nq-panel-count');
     badge.title = 'Non-Qualified Calls that match the current filters';
-    const queued = node('span', '…', 'nq-panel-count is-queued');
+    const queued = node('span', '…', 'nq-panel-count');
     queued.title = 'Of the filtered calls, those the queues of the NQ Prioritization list: prioritized and in a status marked In Queue (waiting or under analysis); the tracked calls left out';
     badges.append(badge, queued);
     chip.replaceWith(corner);

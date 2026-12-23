@@ -1681,26 +1681,22 @@ button.nq-rate-box:hover { transform: translateY(-1px); box-shadow: 0 6px 14px r
 .nq-done-pending { --done-color: #e59a2b; }
 .nq-done-left { --done-color: #b9a8ae; }
 .nq-done-warning { margin: 0; padding: 0.5rem 0.75rem; border-radius: 10px; background: #fff4e0; color: #7a4a00; font-size: 0.84rem; font-weight: 650; }
-/* The calls that match the filters, in every panel: a badge below its Collapse button. */
+/* The calls that match the filters, in every panel: a badge below its Collapse button, and beside it,
+   with the same look, those in a queue (the tracked ones left out). */
 .nq-panel-corner { display: flex; flex: 0 0 auto; flex-direction: column; align-items: flex-end; gap: .35rem; margin-left: auto; }
 .nq-panel-corner .collapse-chip { margin-left: 0; }
-.nq-panel-count { display: inline-flex; align-items: baseline; gap: .3rem; padding: .35rem .95rem; border-radius: 999px; background: linear-gradient(135deg, var(--nq-color), var(--nq-dark)); color: #fff; font-size: .86rem; font-weight: 750; font-variant-numeric: tabular-nums; white-space: nowrap; box-shadow: 0 4px 12px rgba(125, 18, 56, .25); }
-.nq-panel-count strong { font-size: 1.15rem; font-weight: 900; line-height: 1; }
-/* Beside it, standing out, the filtered calls in a queue (the tracked ones left out). */
-.nq-panel-counts { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: .4rem; }
-.nq-panel-count.is-queued { padding: .45rem 1.15rem; background: linear-gradient(135deg, #e0507a, var(--nq-color)); font-size: .95rem; box-shadow: 0 0 0 3px #fff, 0 0 0 5px var(--nq-color), 0 6px 16px rgba(125, 18, 56, .35); }
-.nq-panel-count.is-queued strong { font-size: 1.35rem; }
+.nq-panel-count { display: inline-flex; align-items: baseline; gap: .3rem; padding: .45rem 1.15rem; border-radius: 999px; background: linear-gradient(135deg, #e0507a, var(--nq-color)); color: #fff; font-size: .95rem; font-weight: 750; font-variant-numeric: tabular-nums; white-space: nowrap; box-shadow: 0 0 0 3px #fff, 0 0 0 5px var(--nq-color), 0 6px 16px rgba(125, 18, 56, .35); }
+.nq-panel-count strong { font-size: 1.35rem; font-weight: 900; line-height: 1; }
+.nq-panel-counts { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: .85rem; margin: 5px; }
 .nq-panel-count[hidden] { display: none; }
 @media (max-width: 640px) {
   /* The badges in a line of their own below the title, which they would cover: only the Collapse button stays beside it. */
   .non-qualified-calls .collapsible-summary:has(> .nq-panel-corner) { flex-wrap: wrap; }
   .non-qualified-calls .collapsible-summary:has(> .nq-panel-corner) > div:first-child { flex: 1 1 100%; }
   .non-qualified-calls .collapsible-summary > .nq-panel-corner { display: contents; }
-  .nq-panel-counts { flex: 1 0 100%; justify-content: flex-start; gap: .35rem .65rem; margin: .2rem -4.65rem .2rem 0; }
-  .nq-panel-count { padding: .22rem .6rem; font-size: .72rem; }
-  .nq-panel-count strong { font-size: .92rem; }
-  .nq-panel-count.is-queued { padding: .28rem .7rem; font-size: .76rem; }
-  .nq-panel-count.is-queued strong { font-size: 1rem; }
+  .nq-panel-counts { flex: 1 0 100%; justify-content: flex-start; margin: .4rem -4.65rem .3rem 5px; }
+  .nq-panel-count { padding: .28rem .7rem; font-size: .76rem; }
+  .nq-panel-count strong { font-size: 1rem; }
 }
 /* Failures by Type, Technology & Serving Cell. */
 .nq-failures { display: grid; gap: 1.1rem; }
